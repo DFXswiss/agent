@@ -1,5 +1,4 @@
 {
-  "nav": "GitHub",
   "loading": "Loading the GitHub accounts…",
   "load-failed": "The GitHub accounts could not be loaded: {reason}",
   "unverified": "The organization is being checked…",

@@ -6,6 +6,13 @@ bis er anders entscheidet (Teil C), und die Regeln zur Pflege dieser Datei (Teil
 ([spec/](spec/00-overview.md)), Architekturentscheide ([adr/](adr/README.md)) und Code leiten sich hieraus ab; die
 Rückverfolgung je Anforderung steht in [spec/01-requirements.md](spec/01-requirements.md).
 
+**Grundsatz: Alles liegt zentral auf agent.dfx.swiss ([E-50](#e-50)).** Alles, was eine Sitzung braucht –
+Passwörter, Tokens, Schlüssel, verbundene Konten, Abos, Einstellungen –, ist zentral auf agent.dfx.swiss
+gespeichert und von dort auf jedem Gerät der Plattform verfügbar, ohne Handgriff eines Benutzers oder Betreibers je
+Gerät. Nichts davon liegt nur auf einem Gerät, nur in einem Browser oder nur bei einem lokalen Agenten. Eine Lösung,
+die das nicht erfüllt, ist falsch, auch wenn sie funktioniert. Was dem heute noch widerspricht, steht in
+[Teil D](#d-offen).
+
 **Rangfolge.** Teil B ist jünger als Teil A: Widerspricht eine Regel aus Teil B dem Konzept, gilt die Regel (die
 jüngere ausdrückliche Aussage des Auftraggebers). Teil C gilt nur, solange der Auftraggeber nichts anderes
 entscheidet. Nichts in Spezifikation, ADRs oder Code darf diesen Teilen widersprechen; bekannte, noch nicht
@@ -1185,6 +1192,31 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   `agent_hub/agents/scope.py`, [agent-parity.md](agent-parity.md)); zwei ungeschriebene Ungleichbehandlungen stehen
   unter [Offene Abweichungen](#d-offen).
 
+<a id="e-50"></a>
+
+### E-50 – Alles liegt zentral auf agent.dfx.swiss und ist auf jedem Gerät ohne Handgriff verfügbar
+
+- **Datum:** 2026-12-02
+- **Regel:** Alles, was eine Sitzung braucht – Passwörter, Tokens, Schlüssel, verbundene Konten, Abos,
+  Einstellungen –, ist zentral auf agent.dfx.swiss gespeichert und von dort auf jedem Gerät der Plattform verfügbar,
+  ohne Handgriff eines Benutzers oder Betreibers je Gerät. Nichts davon liegt nur auf einem Gerät, nur in einem
+  Browser oder nur bei einem lokalen Agenten. Ein neues Gerät, ein weiterer Browser oder ein neuer Agent ändert
+  daran nichts: Was gespeichert ist, bleibt gültig und ist sofort nutzbar.
+- **Wortlaut:** „bist du sicher dass das die richtige vorgehensweise ist? muss das nicht zentral über
+  agent.dfx.swiss gemanaged werden????“ – „ich denke du machst das alles komplett falsch und alles viel zu
+  kompliziert“ – „also nochmals: agent.dfx.swiss ist das zentrale element und dort muss alles gespeichert
+  sein! passwörter oder auth tokens und co, alles muss vollständig zentral gespeichert werden. wenn du das nicht tust
+  dann haben unsere kunden eine schlechte benutzererfahrung oder wir haben ein totales durcheinander in der
+  architektur. stelle bitte unmissverständlich klar in den agent repo dass alles gespeichert werden muss, sonst
+  können wir nicht effeizient arbeiten“
+- **Bezug:** dehnt [E-31](#e-31) (Abos zentral) und [E-32](#e-32) (nichts läuft lokal) auf alle Zugangsdaten und
+  Einstellungen aus; schärft [Idee 30](#k-idee-30) (Verschlüsselung ohne UX-Nachteile): Die Verschlüsselung bleibt,
+  darf aber keinen Handgriff je Gerät verlangen. Anlass: Am selben Tag kam ein zweites Gerät zur Plattform;
+  Sitzungen anderer Mitglieder konnten dort ihr eigenes GitHub-Konto nicht benutzen, Geheimnisse des Betreibers
+  mussten von Hand von Gerät zu Gerät kopiert werden, und ein Wechsel des Haupt-Agenten machte die GitHub-Konten der
+  Organisation für alle Aufgaben unbrauchbar.
+- **Umsetzung:** offen – jede Stelle, die heute widerspricht, steht unter [Offene Abweichungen](#d-offen).
+
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
 **Dies sind Auslegungen, keine Entscheide des Auftraggebers.** Sie lösen Widersprüche zwischen Konzept und Regeln und
@@ -1336,7 +1368,7 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
 
 ### Offene Abweichungen
 
-Stand 2026-12-01. Was hier steht, widerspricht dem gebauten Stand noch und wird vom genannten Paket geschlossen.
+Stand 2026-12-02. Was hier steht, widerspricht dem gebauten Stand noch und wird vom genannten Paket geschlossen.
 
 | Regel / Stelle | Gebauter Stand heute | Schließt |
 |---|---|---|
@@ -1347,4 +1379,10 @@ Stand 2026-12-01. Was hier steht, widerspricht dem gebauten Stand noch und wird 
 | [A13](#a-13) Default-Workgroup | Das Schreibrecht in der Default-Workgroup lässt sich nicht herabsetzen | KOR-55 |
 | [E-32](#e-32) Arbeitsweisen | Werkzeug `agent`, alter Hub und die Werkzeuge, mit denen die Plattform gebaut wird, laufen lokal; es gibt keine wählbare Arbeitsweise; A38 kann die Slots nicht auf Programme verschiedener Anbieter legen (nur Claude Code, [§4 Punkt 6](#k-4-b6)) | Pakete nach [ADR-098](adr/098-working-modes.md) §9 |
 | [E-49](#e-49) Arbeitsweise einschalten im gehosteten Orchestrator | Eine Person schaltet eine Arbeitsweise im Web ein. Eine Plattform-Session und ihr Agent tun das nur über die Operation `task.mode` mit dem Zitat der Anweisung ([ADR-098](adr/098-working-modes.md) §3). Der gehostete Orchestrator darf aber keine Operation ausführen ([ADR-320](adr/320-hosted-orchestrator.md) §3) und kann deshalb eine Arbeitsweise auch auf ausdrückliche Anweisung seiner Person nicht einschalten (ausser den Arbeitsweisen, die seine eigene Aufgabe weitergibt). Auflistung, Ausschalten und Weitergeben sind freigegeben. Vorläufig gilt die geschriebene Ausnahme in [ADR-320](adr/320-hosted-orchestrator.md) §3: Der Orchestrator verweist die Person zum Einschalten auf das Web. Varianten: (A) Das Profil `orchestrator` bekommt genau die Operation `task.mode`, nur für andere Aufgaben als die eigene. Die Zitatprüfung des Runners lässt nur die Anweisung der Person einschalten. (B) Die Ausnahme bleibt dauerhaft. Empfehlung: A. Das Einschalten auf ausdrückliche Anweisung gehört zum Verwalten anderer Sessions, die Zitatprüfung schliesst eigenmächtiges Einschalten aus, und nur so ist der Agent der Person gleichgestellt (E-49) | Entscheid des Owners offen |
+| [E-50](#e-50) Zugangsdaten eines Benutzers auf einem neuen Gerät | Persönliche Zugangsdaten (GitHub-Konten, Claude-Abo, API-Schlüssel) liegen unter dem Credential-Schlüssel `CK` ihres Benutzers. Ein neues Gerät bekommt `CK` erst, wenn ein Halter – Browser oder Agent des Benutzers oder ein Gerät, das `CK` schon hat – ihn beim nächsten Abgleich für das Gerät einpackt ([spec/04-crypto.md](spec/04-crypto.md) §5.2a und §6.3, W2). Bis dahin fehlen sie dort, und Sitzungen des Benutzers warten auf diesem Gerät, ohne dass jemand den Grund sieht (so am 2026-12-02 mit dem zweiten Gerät) | Paket noch nicht vergeben |
+| [E-50](#e-50) ohne Zustimmung keine Zugangsdaten | [ADR-060](adr/060-direct-admission-of-existing-accounts.md) Punkt 3: Wer per `admit` aufgenommen wurde, hat nicht zugestimmt; die Geräte dieser Organisation bekommen seinen `CK` nie (W2 für `cred` nur in Organisationen, in denen der Benutzer zugestimmt hat, [spec/04-crypto.md](spec/04-crypto.md) §6.3). Seine eigenen Zugangsdaten sind dort nicht verfügbar, bis er selbst beitritt. Das widerspricht E-50 direkt | Entscheid des Owners (Zustimmung oder überall verfügbar), dann Paket |
+| [E-50](#e-50) Geheimnisse des Betreibers auf der Platte eines Geräts | Die Betreiber-Abos sind Token-Dateien (`OPERATOR_SUBSCRIPTION_DIR`, [ADR-052](adr/052-operator-subscriptions.md); der Umzug auf zentrale Anmeldungen, [ADR-090](adr/090-every-subscription-logged-in-centrally.md) §5, ist nicht abgeschlossen), das Betreiber-GitHub-Token ist eine Datei (`OPERATOR_GITHUB_TOKEN_FILE`, [ADR-053](adr/053-operator-github-account.md), [ADR-078](adr/078-github-identities.md) §7), die Schlüssel des Modell-Zugangs sind Dateien (`OPENROUTER_KEY_FILE`, `AGENT_RUNNER_OPENROUTER_MANAGEMENT_KEY_FILE`, [ADR-081](adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md); [spec/05-runner.md](spec/05-runner.md) §2). Jedes Plattform-Gerät braucht sie von Hand kopiert, und ein Prozess auf einem Rechner des Betreibers erneuert und kopiert die Abo-Dateien | Paket noch nicht vergeben |
+| [E-50](#e-50) Kopplung und Schlüssel eines lokalen Agenten | Die Kopplung und die privaten Schlüssel eines Agenten liegen nur auf seinem Rechner (`~/.agent-platform` oder Schlüsselbund, [spec/11-agent-access.md](spec/11-agent-access.md) §8.1). Ein anderer Rechner oder ein neuer Agent beginnt ohne sie und muss neu gekoppelt werden; bei einem Widerruf löscht das Werkzeug sie | Entscheid des Owners (eigener Schlüssel je Agent oder zentral), dann Paket |
+| [E-50](#e-50) Konten der Organisation hängen am eintragenden Agenten | Ein Firmen-Datensatz (GitHub-Konto mit Signierschlüssel) gilt nur, solange sein Verfasser ein aktiver Admin oder dessen nicht widerrufener Agent ist ([spec/04-crypto.md](spec/04-crypto.md) §4.4, [ADR-078](adr/078-github-identities.md), `src/agent_runner/credentials/identities.py` `_author_key`). Ersetzt eine neue Kopplung den Agenten ([ADR-082](adr/082-agent-own-identity.md) §3, [ADR-320](adr/320-hosted-orchestrator.md) §1), werden alle diese Konten auf jedem Gerät ungültig (so am 2026-12-02) | Paket in Arbeit (beliebig viele Orchestratoren je Person, nichts ersetzt einen anderen Agenten) |
+| [E-50](#e-50) Neues Plattform-Gerät nicht für alle Organisationen | Ein Plattform-Gerät dient einer Organisation erst, wenn ein Admin es einer Workgroup oder der ganzen Organisation zuweist ([ADR-075](adr/075-resource-choice.md) §5, [ADR-079](adr/079-no-approval-as-precondition.md) §3 a); erst dann bekommt es Schlüssel und Zugangsdaten. Ein neues Plattform-Gerät steht also nicht von selbst allen Organisationen zur Verfügung | Paket noch nicht vergeben |
 | Ideen 27–47, §16 | Stand je Idee in [spec/01-requirements.md](spec/01-requirements.md) Block R-16 | dort genannt |

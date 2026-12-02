@@ -49,6 +49,7 @@ import { useDeviceNames } from '../../screens/devices/labels';
 import { useDirectory } from '../../screens/tasks/hooks';
 import { IdentityName, useIdentities } from '../../settings/sections/github/identities';
 import '../../../core/i18n/lazy/operations';
+import '../../../core/i18n/lazy/identities';
 
 /** "as <identity>, triggered by <name>" of an operation (module comment); nothing for an operation without either. */
 function Attribution({ org, row }: { readonly org: string; readonly row: OperationRow }) {

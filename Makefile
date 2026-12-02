@@ -22,7 +22,7 @@ RUNNER_TESTS = tests/platform/runner tests/platform/guest tests/platform/guest_l
 TOP_TESTS = $(sort $(wildcard tests/platform/test_*.py))
 
 .PHONY: platform-ci platform-ci-steps platform-ci-concurrent $(PLATFORM_CI_STEPS) platform-ci-linux \
-	platform-test-hub platform-test-runner platform-test-affected contracts-version runner-crypto-copy \
+	platform-test-hub platform-test-runner platform-test-affected platform-web-check contracts-version runner-crypto-copy \
 	runner-crypto-copy-check
 
 platform-ci: $(PLATFORM_CI_STEPS)
@@ -81,10 +81,23 @@ platform-test-runner:
 
 # The tests a merge of the base into a branch touches (HOT-43, scripts/affected_tests.py): the merge lane runs these
 # after the merge and the full platform-ci only before the merge into the base. SINCE: the branch before the merge.
+# When the web client differs from SINCE or from where the branch left WEB_BASE, the release checks of the web build
+# run as well (platform-web-check): two changes that each fit the first-load budget can exceed it together, and a
+# release build refuses such a base. A revision git cannot resolve runs the checks.
 SINCE ?= HEAD^1
+WEB_BASE ?= origin/develop
 platform-test-affected:
 	$(PYTHON) -m pytest $(PYTEST_ARGS) -n $(PLATFORM_TEST_WORKERS) -m "not linux and not live" \
 		$$($(PYTHON) scripts/affected_tests.py $(SINCE))
+	@if git diff --quiet $(SINCE) HEAD -- web 2>/dev/null \
+		&& git diff --quiet "$$(git merge-base $(WEB_BASE) HEAD 2>/dev/null || echo unknown)" HEAD -- web 2>/dev/null; \
+		then echo "platform-test-affected: web unchanged since $(SINCE) and $(WEB_BASE)"; \
+		else $(MAKE) --no-print-directory platform-web-check; fi
+
+# The checks of `npm run build -- --release` (reproducible build, CSP/SRI, first-load budget; web/scripts/build-check.mjs)
+# without the rest of platform-web: a few seconds, so every pull request that touches the web client can run them.
+platform-web-check:
+	cd web && npm ci --no-audit --no-fund && npm run build:check
 
 platform-contracts:
 	$(PYTHON) -m pytest $(PYTEST_ARGS) -q tests/platform/test_contracts_version.py tests/platform/test_derived_files.py
@@ -92,9 +105,10 @@ platform-contracts:
 platform-ci-linux:
 	scripts/guest-ci.sh
 
+# The release checks first: a failing test further on must not hide a build that a release refuses.
 platform-web:
-	cd web && npm run lint && npm run typecheck && npm run test:coverage && npm run test:e2e \
-		&& npm run build:check && npm run build
+	cd web && npm run build:check && npm run lint && npm run typecheck && npm run test:coverage && npm run test:e2e \
+		&& npm run build
 
 contracts-version:
 	$(PYTHON) scripts/contracts_version.py

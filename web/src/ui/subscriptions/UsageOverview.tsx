@@ -31,7 +31,7 @@ import { personName } from '../names/names';
 import { useReason } from '../settings/sections/github/reason';
 import { useAppEnv } from '../shell/context';
 import { PeopleUsage } from '../task-tabs/people';
-import { percent, useTexts } from './ProviderList';
+import { percent, useTexts } from './texts';
 import { REFRESH_MS } from './useSubscriptions';
 import '../../core/i18n/lazy/subusage';
 

@@ -22,7 +22,18 @@ from types import MappingProxyType
 
 KINDS = ("retention", "latest", "entity", "record")
 
-GROWING = frozenset({"event", "context_chunk", "context_object", "outbox_receipt", "metric_sample", "metric_rollup"})
+GROWING = frozenset(
+    {
+        "event",
+        "context_chunk",
+        "context_object",
+        "outbox_receipt",
+        "metric_sample",
+        "metric_rollup",
+        "subscription_sample",
+        "operator_sample",
+    }
+)
 """The tables that grow with time, not with use: each needs a `retention` rule."""
 
 BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
@@ -45,6 +56,14 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "outbox_receipt": ("retention", "1 h below the device's position (outbox.prune_receipts)"),
         "metric_sample": ("retention", "raw samples 7 h (monitoring rollup pass)"),
         "metric_rollup": ("retention", "5-minute rollups 90 days (monitoring rollup pass)"),
+        "subscription_sample": (
+            "retention",
+            "one reading per subscription and 5-minute bucket, 90 days (subscriptions.prune_history)",
+        ),
+        "operator_sample": (
+            "retention",
+            "one reading per token file and 5-minute bucket, 90 days (subscriptions.prune_history)",
+        ),
         "ceremony": ("retention", "passkey ceremonies live 300 s, purged after a day"),
         "request_nonce": ("retention", "request nonces expire with their time window"),
         "browser_live": ("latest", "the newest live frame of a watched browser, replaced by the next"),
