@@ -497,7 +497,7 @@ const WHOLE = new Set(['five_hour', 'seven_day', FULLEST]);
  * all models stays only while it blocks Fable – the hub names it as the binding window of an exhausted `fable_state`,
  * or it is used up itself (also when the 5 hours are fuller and the release is the week's) –, so the third level shows
  * why; a week of another model goes. A token file: the hub's fullest of its 5 hours and week of Fable.
- * Everything after (`providerGroups`, the subscriptions, the table) counts the rows it is given, so free, usable now,
+ * Everything after (`providerGroups`, `sections`, the subscriptions) counts the rows it is given, so free, usable now,
  * next release, the totals and the order follow the switch.
  */
 export function forFable(rows: readonly SubscriptionRow[], fable: boolean): SubscriptionRow[] {

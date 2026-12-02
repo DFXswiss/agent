@@ -110,7 +110,7 @@
   "why.left": "Nicht gezählt:",
   "why.left.category": "{name} – nur Ansicht",
   "why.left.unmeasured": "{name} – noch nicht gemessen",
-  "why.left.unreadable": "{name} – Messung nicht lesbar",
+  "why.left.unreadable": "{name} – {status}, noch keine Messung zum Zählen",
   "why.left.no-figure": "{name} – kein gezähltes Fenster oder kein Status vom Hub",
   "why.scope.workspace": "Abos nur zur Ansicht zählen hier nie, und nie in „jetzt nutzbar“.",
   "why.scope.view": "Keine Session nutzt diese Abos: ihre Werte zählen nur hier, nie in DFX Workspace oder „jetzt nutzbar“.",

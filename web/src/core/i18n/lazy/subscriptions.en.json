@@ -110,7 +110,7 @@
   "why.left": "Not counted:",
   "why.left.category": "{name} – view only",
   "why.left.unmeasured": "{name} – not measured yet",
-  "why.left.unreadable": "{name} – its measurement cannot be read",
+  "why.left.unreadable": "{name} – {status}, no measurement to count yet",
   "why.left.no-figure": "{name} – no counted window or no state of the hub",
   "why.scope.workspace": "Subscriptions only to look at never count here, and never in “usable now”.",
   "why.scope.view": "No session uses these subscriptions: their figures count only here, never in DFX Workspace or “usable now”.",

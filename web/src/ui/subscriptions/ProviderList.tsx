@@ -204,7 +204,12 @@ function AccountWindow({
   const { t, release, windowName, freeText } = useTexts();
   const name = windowName(factor.window);
   return (
-    <div className={`${GRID} py-0.5 text-sm`} data-testid="subscriptions.account.window" data-window={factor.window}>
+    // as high as the touch target of its (i): the (i) of two windows never overlap (06-web.md section 12.1)
+    <div
+      className={`${GRID} min-h-11 py-0.5 text-sm`}
+      data-testid="subscriptions.account.window"
+      data-window={factor.window}
+    >
       <span className="flex min-w-0 flex-col pl-10">
         <span>{name}</span>
         <span className="text-xs text-gray-600" data-testid="subscriptions.account.reset">
@@ -399,7 +404,9 @@ function Account({
                 </dl>
                 {row.source === 'record' && (
                   <Link
-                    to={row.primary ? '/settings#settings-credentials' : '/settings#settings-subscription-logins'}
+                    // the own subscription where its login lives (`loginPath`), a further one in its section, the
+                    // same form of address
+                    to={row.primary ? loginPath(row) : '/settings#subscription-logins'}
                     className="ml-10 inline-flex min-h-11 items-center self-start text-xs text-blue-800 underline"
                     data-testid="subscriptions.account.manage"
                   >

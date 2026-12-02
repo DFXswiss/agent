@@ -1,7 +1,7 @@
 // "My subscriptions" with readings (KOR-68, ADR-091, rule E-30) against the real hub and the device double: the device
 // logs the user's subscription in (relay, it stores the record) and reports its windows; the card on the home page
 // and the page show what is left in three levels – the total, a click the subscription with its one line, a click its
-// 5 hours and week with their resets –, "Fable" on and off, "least free first" and the table – on the desktop
+// 5 hours and week with their resets –, "Fable" on and off and "least free first" – on the desktop
 // and on both phones (layout, touch targets and accessibility). The page shows every subscription once (06-web.md
 // section 12.3b): in its category ("DFX Workspace" by its use), with what the former table showed on its third level and
 // an (i) at every figure. The pictures of the card and the page – light and with a dark colour scheme requested – are
@@ -254,10 +254,7 @@ test('the readings show once, in their category on three levels, sorted, with an
   // what the table showed: its status and its facts on the third level
   await expect(page.getByTestId('subscriptions.account.fact.status')).toHaveText('logged in');
   await expect(page.getByTestId('subscriptions.account.fact.use')).toHaveText('own sessions');
-  await expect(page.getByTestId('subscriptions.account.manage')).toHaveAttribute(
-    'href',
-    '/settings#settings-credentials',
-  );
+  await expect(page.getByTestId('subscriptions.account.manage')).toHaveAttribute('href', '/settings#credentials');
   await page.getByTestId('subscriptions.sort').check();
   await page.screenshot({ path: info.outputPath('page.png'), fullPage: true });
   expect(await layoutProblems(page)).toEqual([]);

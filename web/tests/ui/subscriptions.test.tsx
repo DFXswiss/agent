@@ -1,8 +1,9 @@
 // U-WEB-ui-subscriptions (KOR-68, rule E-30): the card "My subscriptions" of the home page (hidden while loading, the
 // way to add one, the three levels: total, subscriptions, windows), the page `/subscriptions` (loading, failure and
 // reload, empty with "Add subscription", "Fable" and "least free first", the three levels with the one figure of every
-// subscription – usable or not, when, net free – and its counted windows, the table with every column and "Log in
-// now", the redirect when locked), its refresh, the settings link and the guard. The data come from the
+// subscription – usable or not, when, net free – and its counted windows, every subscription once in its category
+// (2026-12-02) with the facts the former table showed and "Log in now", the (i) of every figure, the redirect when
+// locked), its refresh, the settings link and the guard. The data come from the
 // fake hub routes of KOR-69 and are opened like in the browser (`loadSubscriptions`).
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -964,7 +965,8 @@ describe('the page', () => {
     ).toEqual([
       'subscription – not measured yet',
       'team-b – not measured yet',
-      'Beta – its measurement cannot be read',
+      // never "not readable": what it needs
+      'Beta – Login needed, no measurement to count yet',
     ]);
     fireEvent.click(within(why).getByTestId('subscriptions.section.why.close'));
     // the focus is back on the (i)
@@ -1267,7 +1269,7 @@ describe('the page', () => {
         .map((term) => term.textContent),
     ).toEqual(['Status', 'Note', 'Use', 'Listed', 'Plan', 'Changed']);
     // the own subscription is changed in the credentials section, a further one in "Claude subscriptions"
-    expect(own.getByTestId('subscriptions.account.manage')).toHaveAttribute('href', '/settings#settings-credentials');
+    expect(own.getByTestId('subscriptions.account.manage')).toHaveAttribute('href', '/settings#credentials');
     expect(own.getByTestId('subscriptions.account.manage')).toHaveTextContent('Your own subscription: in the settings');
     expect(facts(id(1))).toEqual([
       ['status', 'logged in'],
@@ -1279,7 +1281,7 @@ describe('the page', () => {
     ]);
     expect(within(account(id(1))).getByTestId('subscriptions.account.manage')).toHaveAttribute(
       'href',
-      '/settings#settings-subscription-logins',
+      '/settings#subscription-logins',
     );
     expect(within(account(id(1))).getByTestId('subscriptions.account.manage')).toHaveTextContent(
       'Name, note, use, log out and remove: in the settings',

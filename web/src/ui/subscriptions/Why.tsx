@@ -21,8 +21,8 @@ import { Sheet } from '../responsive/Sheet';
 import { BUTTON } from '../settings/sections/credentials/DevicePicker';
 import { percent, useTexts } from './texts';
 
-/** The (i) button and, opened, its sheet titled `title` with `children`. The sheet is rendered into the document body,
- *  so neither its clicks nor its keys reach the line the button stands in (they neither open nor close it). */
+/** The (i) button and, opened, its sheet titled `title` with `children`. The sheet is rendered into the document body:
+ *  a dialog is not part of the markup of the line the button stands in (no line handles its clicks or keys). */
 export function Explain({
   figure,
   title,
@@ -279,7 +279,11 @@ export function WhyTotal({
             {LEFT.flatMap((reason) =>
               left(reason).map((part) => (
                 <Item key={part.row.key} testId="subscriptions.why.left">
-                  {t(`subscriptions.why.left.${reason}`, { name: rowName(part.row) })}
+                  {/* never "not readable" (2026-12-01): one without a measurement says what it needs */}
+                  {t(`subscriptions.why.left.${reason}`, {
+                    name: rowName(part.row),
+                    status: t(`subscriptions.status.${part.row.status}`, { code: part.row.code ?? '' }),
+                  })}
                 </Item>
               )),
             )}
