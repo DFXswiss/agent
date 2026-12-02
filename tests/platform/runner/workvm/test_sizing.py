@@ -246,6 +246,44 @@ def test_a_larger_start_takes_the_mark_of_the_start_it_cancels(world: World, mon
     assert answer["resources"]["reason"] == "enlarged"
 
 
+def test_the_mark_stays_when_the_first_job_does_not_start(world: World) -> None:
+    """The mirror of the first job on a replacement VM fails: the mark stays, so the next job is mirrored and says
+    `enlarged`."""
+
+    async def body(vms: WorkVms) -> tuple[CallFailed, dict[str, Any], dict[str, str], dict[str, str]]:
+        await guest(vms)
+        await vms.request(session(), {})
+        await vms.request(session(), {"size": "large"})
+        world.export_error = GuestRefused("files", 400, "size_exceeded")
+        with pytest.raises(CallFailed) as caught:
+            await vms.call(None, session(), "workvm_exec", run("jest"))
+        marks = dict(vms.enlarged)
+        world.export_error = None
+        retried = await vms.call(None, session(), "workvm_exec", run("jest"))
+        return caught.value, retried, marks, dict(vms.enlarged)
+
+    failed, retried, marks, after = world.run(body)
+    assert failed.error == "unavailable"
+    assert list(marks.values()) == ["standard"]
+    assert retried["resources"]["reason"] == "enlarged"
+    assert "synced" in retried
+    assert after == {}
+
+
+def test_a_main_sessions_own_vm_is_replaced_beside_the_task_vm(world: World) -> None:
+    """A main session with its own VM and a task VM: only its own VM is replaced, by a session VM; the task VM stays."""
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        await guest(vms)
+        await vms.request(session(), {})
+        await vms.request(session(), {"scope": "session"})
+        return await vms.call(None, session(), "workvm_exec", run("bash ci.sh"))
+
+    result = world.run(body)
+    assert result["resources"]["reason"] == "enlarged"
+    assert sorted((vm.scope, vm.size) for vm in live(world)) == [("session", "large"), ("task", "standard")]
+
+
 def test_a_main_sessions_own_vm_is_replaced_by_an_own_vm(world: World) -> None:
     """A main session that works in its own session VM keeps working in its own one, not in the task VM."""
 
