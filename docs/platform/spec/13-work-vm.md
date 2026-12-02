@@ -97,8 +97,8 @@ test-all:
 {"scripts": {"test": "vitest run"}, "agent-resources": {"test": "cpus=8 memory=16GiB"}}
 ```
 
-**Which file** – the command is split like the shell splits it (quotes, lines, `;`, `&&`, `||`, `|`, `&`, sub-shells,
-redirections; a quoted operator or `#` is text; a line continuation joins lines, a `#` that starts a word outside quotes
+**Which file** – the command is split like the shell splits it (quotes, lines, `;`, `&&`, `||`, `|`, `&`, also written
+together as in `(…)>log`, sub-shells and process substitutions `<(…)`, redirections; a quoted operator or `#` is text; a line continuation joins lines, a `#` that starts a word outside quotes
 begins a comment to the line end, the lines of a here-document `<<EOF` … `EOF` are text); `cd`, `cd -`, `pushd` and `popd` move the working directory (inside a
 sub-shell until it closes; a brace group `{ …; }` and the words of `if`/`while` keep it; an absolute path inside
 `/workspace` needs no known directory); prefixes are skipped (`VAR=value`,

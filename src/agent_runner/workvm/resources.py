@@ -25,7 +25,8 @@ header or comment block, or an `agent-resources` entry of a `package.json` that 
 a text in this format is an error that names the file and the line (`DeclarationError`); it is never ignored.
 
 **Resolution** (`declared`): the command of the job is split like the shell splits it (`_tokens`: quotes, lines,
-operators `;`, `&&`, `||`, `|`, `&` outside quotes, sub-shells, redirections dropped; a line continuation joins lines,
+operators `;`, `&&`, `||`, `|`, `&` outside quotes, also written together, sub-shells (a process substitution
+`<(...)` is one), redirections dropped; a line continuation joins lines,
 a `#` that starts a word outside quotes begins a comment, the lines of a here-document are text); `cd`, `cd -`,
 `pushd` and `popd` move the working directory of the following commands (inside a sub-shell only until it closes; a
 brace group `{ ...; }` and the words of `if`/`while` keep it; an absolute path inside `/workspace` needs no known
@@ -111,6 +112,11 @@ _GROUPING = frozenset({"{", "}", "!", "if", "then", "else", "elif", "fi", "do", 
 """Words of a brace group or a compound command that run the command after them in the same directory."""
 _PUNCTUATION = ";&|()<>"
 """The characters of the shell's operators (`_tokens`)."""
+_OPERATORS = (
+    *("<<<", "&>>", ";;&", "&&", "||", ";;", ";&", "|&", ">>", "<<", "<&", ">&", "<>", ">|", "&>"),
+    *(";", "&", "|", "(", ")", "<", ">"),
+)
+"""The shell's operators, longer before shorter (the first one that starts there is the one)."""
 _HEREDOC = re.compile(r"<<(-?)[ \t]*(?:'([^'\n]*)'|\"([^\"\n]*)\"|\\?([^\s;&|()<>'\"]+))")
 _EXTENSION = re.compile(r"\.[A-Za-z0-9]{1,8}$")
 _ARGUMENTS: Mapping[str, frozenset[str]] = {
@@ -488,14 +494,12 @@ def _tokens(command: str) -> list[str] | None:  # noqa: PLR0912 - one branch per
                 tokens.append(_LINE)
                 index = _past_bodies(command, index + 1, heredocs)
                 heredocs = []
-            elif char in _PUNCTUATION:
-                end = index
-                while end < length and command[end] in _PUNCTUATION:
-                    end += 1
-                tokens.append(_Operator(command[index:end]))
-                if command[index:end] == "<<" and (match := _HEREDOC.match(command, index)) is not None:
+            elif char in _PUNCTUATION:  # the longest operator of the shell here (`)>log`: `)`, then `>`)
+                operator = next(operator for operator in _OPERATORS if command.startswith(operator, index))
+                tokens.append(_Operator(operator))
+                if operator == "<<" and (match := _HEREDOC.match(command, index)) is not None:
                     heredocs.append((next(text for text in match.groups()[1:] if text is not None), match[1] == "-"))
-                index = end
+                index += len(operator)
             else:
                 index += 1
     if word is not None:
@@ -584,7 +588,8 @@ class _Resolver:
         for token in [*tokens, _LINE]:
             if skip:  # the target of a redirection; of `<<` the delimiter of a here-document
                 skip = False
-                continue
+                if not isinstance(token, _Operator):  # `<(...)`: the process substitution is a sub-shell
+                    continue
             if token == _LINE or (isinstance(token, _Operator) and "<" not in token and ">" not in token):
                 cwd, found = await self._simple(words, cwd, depth)
                 need = _merged(need, found)

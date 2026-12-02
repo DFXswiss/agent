@@ -398,10 +398,17 @@ def test_comments_line_continuations_and_here_documents() -> None:
         'echo "a\\\nb" "\\$x \\` \\\\ \\q" && bash ci.sh',
         "echo a\\ b ''; bash c\\i.sh",
         "echo x;# ./big.sh\nbash ci.sh",
+        # operators written together are each their own (`)>`: the sub-shell closes, then the redirection)
+        "(cd sub && true)>log; bash ci.sh",
+        "(cd sub)2>&1|tee log&&bash ci.sh",
+        "(cat)<<EOF\n./big.sh\nEOF\n./ci.sh",
+        "true&>log;bash ci.sh",
+        "diff <(cd sub && true) x; bash ci.sh",  # a process substitution is a sub-shell
         "cat <<EOF\n./big.sh\nEOF",  # nothing after the here-document
     ):
         expected = None if command.endswith("EOF") else LARGE
         assert declared(command, files) == expected, command
+    assert declared("cat <(bash ci.sh)", files) == LARGE
     assert declared("cat <<EOF\n./ci.sh", files) is None  # a here-document without its end is all text
     assert declared("cat <<A <<B\n./ci.sh\nA\n./ci.sh", files) is None  # the second one never ends
     assert declared("echo 'open; bash ci.sh", files) is None  # an open quote: the shell refuses it
