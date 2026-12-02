@@ -15,7 +15,9 @@ import { selectCountsSignature } from '../../../core/tasks/counts';
 import { byOverview, parseFilter } from '../../../core/tasks/filters';
 import { PAGE_SIZE } from '../../../core/tasks/list';
 import { clientFiltered, loadOverview, loadOverviewMore, selectOverview } from '../../../core/tasks/overview';
-import { loadTaskFields } from '../../../core/tasks/fields';
+import { loadTaskFields, notUniqueTasks } from '../../../core/tasks/fields';
+import type { TaskRow } from '../../../core/store/slices/tasks';
+import { useNotUnique } from './fieldkit';
 import { groupRows, selectGroupKeys } from '../../../core/tasks/grouping';
 import type { ColumnFilter } from '../../../core/tasks/table';
 import { taskAssignee, taskTopic } from '../../../core/tasks/tickets';
@@ -55,8 +57,8 @@ export interface TaskTableProps {
   readonly githubRepo?: string;
   /** Filters of sealed columns in the browser (the dashboard's label filter, ADR-455; empty: none). */
   readonly columns?: readonly ColumnFilter[];
-  /** Only the rows of these tasks ("Only not unique" of the dashboard; null or absent: every row). */
-  readonly only?: ReadonlySet<string> | null;
+  /** "Only not unique" of the dashboard: just the tasks the agent tool counts as not unique (`useNotUnique`). */
+  readonly notUnique?: boolean;
   /** Show the workgroup of each row (lists of several workgroups). */
   readonly showWorkgroup?: boolean;
   /** The grouping of the dashboard (ADR-455 section 5a; absent: one list). */
@@ -64,6 +66,8 @@ export interface TaskTableProps {
   /** What an empty list says. */
   readonly empty: ReactNode;
 }
+
+const NO_ROWS: readonly TaskRow[] = [];
 
 /**
  * Every loaded row in its groups (the counts of all of them), each group collapsible; `MAX_ROWS` rows are rendered at
@@ -148,7 +152,7 @@ export function TaskTable({
   githubOrg = '',
   githubRepo = '',
   columns = NO_COLUMNS,
-  only = null,
+  notUnique = false,
   showWorkgroup = false,
   group = null,
   empty,
@@ -168,11 +172,13 @@ export function TaskTable({
   );
   const select = useMemo(() => selectOverview(query), [query]);
   const view = useStore(select, app.store);
-  // "Only not unique" of the dashboard: just the rows of these tasks (null: every row)
-  const rows = useMemo(
-    () => (only === null ? view.rows : view.rows.filter((row) => only.has(row.task_id))),
-    [view.rows, only],
-  );
+  // "Only not unique" of the dashboard: the same set as the table's (`useNotUnique`)
+  const found = useNotUnique(notUnique ? view.rows : NO_ROWS);
+  const rows = useMemo(() => {
+    if (!notUnique) return view.rows;
+    const doubled = notUniqueTasks(found);
+    return view.rows.filter((row) => doubled.has(row.task_id));
+  }, [view.rows, notUnique, found]);
   const info = useRowInfo(rows);
   const now = useNow(true, 30_000);
   // the search and "only mine" need the titles and owners of every merged row, not only of the shown ones; a label

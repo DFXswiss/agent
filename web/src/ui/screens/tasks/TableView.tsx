@@ -26,6 +26,7 @@ import {
   type FieldValue,
   checkUnique,
   duplicateTasks,
+  notUniqueTasks,
   editTaskFields,
   inputValue,
   loadTaskFields,
@@ -75,7 +76,7 @@ import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { personName } from '../../names/names';
 import { useAppEnv } from '../../shell/context';
-import { FieldInput, type RawValue, rawOf, useTopicDuplicates, valueError, valueHints, valueText } from './fieldkit';
+import { FieldInput, type RawValue, rawOf, useNotUnique, valueError, valueHints, valueText } from './fieldkit';
 import { useDirectories } from './hooks';
 import { LabelPicker } from './LabelsDialog';
 import { scanPages, useSearchScan } from './scan';
@@ -834,11 +835,11 @@ export function TableView(props: TableViewProps) {
       sort.direction,
     );
   }, [view.rows, sort, columns, cells, names, t]);
-  // a unique text column: the rows whose value another task of the topic holds too (ADR-455 section 2, as the agent
-  // tool counts it: every task of the topic filter's topic, `useTopicDuplicates`; and among the loaded rows, two
-  // writers at the same moment) show "not unique", and "Only not unique" keeps just them
-  const topic = props.tickets.topic === '' || props.tickets.topic === NONE ? null : props.tickets.topic;
-  const inTopic = useTopicDuplicates(wgs, topic, fields);
+  // "not unique" (ADR-455 section 2) as the agent tool counts it, the same set as the list's (`useNotUnique`: per topic
+  // of the rows, every task of it in the organization's readable workgroups, independent of the shown columns); a
+  // unique text column also marks loaded rows holding one value (two writers at the same moment)
+  const inTopic = useNotUnique(view.rows);
+  const doubled = useMemo(() => notUniqueTasks(inTopic), [inTopic]);
   const duplicates = useMemo(
     () =>
       new Map(
@@ -850,15 +851,12 @@ export function TableView(props: TableViewProps) {
       ),
     [columns, names, cells, view.rows, inTopic],
   );
-  // every loaded row that passes "Only not unique" (a value of a shown unique column another row holds) – none is ever
-  // cut; the page renders `limit` of them at a time
+  // every loaded row that passes "Only not unique" (the tool's set, the same as the list's) – none is ever cut; the
+  // page renders `limit` of them at a time
   const notUnique = config.notUnique;
   const filtered = useMemo(
-    () =>
-      notUnique && duplicates.size > 0
-        ? sorted.filter((row) => [...duplicates.values()].some((tasks) => tasks.has(row.task_id)))
-        : sorted,
-    [sorted, notUnique, duplicates],
+    () => (notUnique ? sorted.filter((row) => doubled.has(row.task_id)) : sorted),
+    [sorted, notUnique, doubled],
   );
   const [limit, setLimit] = useState(TABLE_ROWS);
   // the rows whose labels and custom values are not known yet (not read, or locked): shown as loading, not as empty
@@ -1113,7 +1111,8 @@ export function TableView(props: TableViewProps) {
           )}
         </table>
       </div>
-      {view.status === 'ready' && view.code === null && view.rows.length === 0 && !scan.loading && (
+      {/* also when "Only not unique" leaves no row: the empty text offers the reset, as in the list */}
+      {view.status === 'ready' && view.code === null && filtered.length === 0 && !scan.loading && (
         <div data-testid="table.empty">{props.empty}</div>
       )}
       <div className="flex flex-wrap items-center gap-2 text-sm text-gray-700">

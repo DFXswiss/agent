@@ -118,6 +118,8 @@ async function world(options: { readonly more?: boolean; readonly bare?: boolean
     event(t, t.org, { kind: 'member.profile', ref: t.me.id }, { display_name: 'Ada' }),
     ...(options.bare === true ? [] : [event(t, t.org, { kind: 'wg.profile', wg: t.wg }, { name: 'Default' })]),
     event(t, t.org, { kind: 'topic.profile', ref: TOPIC }, { name: 'Security' }),
+    // the topic's definitions (its unique "ID" decides "not unique", independent of the shown columns)
+    event(t, t.org, { kind: 'topic.fields', ref: TOPIC }, { fields: FIELDS }),
   ]);
   // a bare world: task B has neither a task.meta nor a task.fields read yet
   putEvents(t.store, t.wg, [

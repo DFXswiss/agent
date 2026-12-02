@@ -17,7 +17,8 @@
 //   in the readable workgroups (hub filter `topic`, every page) and their `task.fields` before a value is written;
 //   `checkUnique` refuses a value another task holds and, when the scan could not finish, refuses to write at all.
 //   Two writers at the same moment can still collide: `duplicateTasks` names the tasks of a list holding one value,
-//   and `selectTopicDuplicates` the tasks "not unique" over every task of the topic (`scanTopic`), as the agent tool.
+//   and `selectNotUnique` the tasks "not unique" as the agent tool counts them: per topic of the rows, over every task
+//   of the topic in every workgroup of its organization the user reads (`scanScopes`), independent of shown columns.
 // - `loadTaskFields` reads the `task.fields` pages of listed rows like the titles (`list.ts` `pullMissing`, bounded).
 import { uuid7 } from '../encoding/ids';
 import { eventsBefore, NEWEST, PAGE_MAX } from '../net/pages';
@@ -31,10 +32,12 @@ import type { StoreState } from '../store/store';
 import { filterKey } from './filters';
 import { loadTasks, pullMissing, type TitleTarget } from './list';
 import { newestByRef, writeOrgEvent } from './org-events';
+import { readableWorkgroups } from './overview';
 import { pagesKey } from './paged-list';
+import { orgEntry } from '../store/slices/orgs';
 import { pullOnce, type TasksContext } from './pull';
 import { sealWg, SendError } from './send';
-import { TOPIC_PAGES, writerState } from './tickets';
+import { taskTopic, TOPIC_PAGES, writerState } from './tickets';
 
 export const TOPIC_FIELDS_KIND = 'topic.fields';
 export const TASK_FIELDS_KIND = 'task.fields';
@@ -461,32 +464,86 @@ export const scanQuietly = (context: TasksContext, wgs: readonly string[], topic
     () => false,
   );
 
+/** A topic of an organization whose tasks are checked for "not unique". */
+export interface TopicScope {
+  readonly org: string;
+  readonly topic: string;
+}
+
+/** The topics of `rows` (each once, in the order of the rows). */
+export function topicScopes(rows: readonly TaskRow[]): TopicScope[] {
+  const seen = new Map<string, TopicScope>();
+  for (const row of rows) {
+    const topic = taskTopic(row);
+    if (topic !== null) seen.set(`${row.org_id}|${topic}`, { org: row.org_id, topic });
+  }
+  return [...seen.values()];
+}
+
+/** The workgroups of `org` the signed-in user reads (none while its log or the user is unknown). */
+export function readableOf(state: StoreState, org: string): string[] {
+  const log = orgEntry(state.orgs, org).log;
+  const user = state.me.userId;
+  return log === null || user === null ? [] : readableWorkgroups(log.state, user);
+}
+
+/** The unique text fields of a topic. */
+const uniqueFields = (state: StoreState, scope: TopicScope): string[] =>
+  (selectDefsByTopic(scope.org)(state).get(scope.topic) ?? [])
+    .filter((def) => def.type === 'text' && def.unique === true)
+    .map((def) => def.id);
+
 /**
- * A selector of the tasks "not unique" in `topic` as the agent tool computes them: per unique text field of `fields`,
- * the tasks of the topic in `wgs` (the topic's lists in the store, read by `scanTopic`) whose value another task of
- * the topic holds too (trimmed, any case). The same map while the found tasks are the same; create it once per input.
+ * The topics of `scopes` that have a unique text field, with the workgroups to scan, as one text (`org|topic|wgs`,
+ * `;` between): what `scanScopes` reads; the same text while nothing changed.
  */
-export function selectTopicDuplicates(
-  wgs: readonly string[],
-  topic: string | null,
-  fields: readonly FieldDef[],
+export const selectScanKey =
+  (scopes: readonly TopicScope[]) =>
+  (state: StoreState): string =>
+    scopes
+      .filter((scope) => uniqueFields(state, scope).length > 0)
+      .map((scope) => `${scope.org}|${scope.topic}|${readableOf(state, scope.org).join(',')}`)
+      .join(';');
+
+/** Scans every topic of a `selectScanKey` text (`scanQuietly`: never rejects). */
+export async function scanScopes(context: TasksContext, key: string): Promise<void> {
+  if (key === '') return;
+  for (const part of key.split(';')) {
+    const [, topic, wgs] = part.split('|');
+    await scanQuietly(context, wgs === '' ? [] : wgs!.split(','), topic!);
+  }
+}
+
+/**
+ * A selector of the tasks "not unique" as the agent tool computes them: for each topic of `scopes`, independent of
+ * any shown column, per unique text field of the topic, the tasks of the topic in every workgroup of its organization
+ * the user reads (the topic's lists in the store, read by `scanScopes`) whose value another task of the topic holds
+ * too (trimmed, any case). Field ID → tasks; the same map while the found tasks are the same. Create it once per input.
+ */
+export function selectNotUnique(
+  scopes: readonly TopicScope[],
 ): (state: StoreState) => ReadonlyMap<string, ReadonlySet<string>> {
-  const unique = fields.filter((def) => def.type === 'text' && def.unique === true).map((def) => def.id);
-  const key = topic === null ? null : filterKey({ topic });
   let last: { readonly signature: string; readonly found: ReadonlyMap<string, ReadonlySet<string>> } | null = null;
   return (state) => {
-    const ids = key === null ? [] : wgs.flatMap((wg) => taskList(state.tasks, wg, key).ids.map((id) => [wg, id]));
-    const found = new Map(
-      unique.map((field): [string, ReadonlySet<string>] => [
-        field,
-        duplicateTasks(ids.map(([wg, id]) => [id!, selectTaskFields(wg!, id!)(state)?.values[field]])),
-      ]),
-    );
+    const found = new Map<string, ReadonlySet<string>>();
+    for (const scope of scopes) {
+      const key = filterKey({ topic: scope.topic });
+      const ids = readableOf(state, scope.org).flatMap((wg) =>
+        taskList(state.tasks, wg, key).ids.map((id): [string, string] => [wg, id]),
+      );
+      for (const field of uniqueFields(state, scope)) {
+        found.set(field, duplicateTasks(ids.map(([wg, id]) => [id, selectTaskFields(wg, id)(state)?.values[field]])));
+      }
+    }
     const signature = [...found].map(([field, tasks]) => `${field}:${[...tasks].sort().join(',')}`).join(';');
     if (last === null || last.signature !== signature) last = { signature, found };
     return last.found;
   };
 }
+
+/** Every task of a `selectNotUnique` map (any field). */
+export const notUniqueTasks = (found: ReadonlyMap<string, ReadonlySet<string>>): ReadonlySet<string> =>
+  new Set([...found.values()].flatMap((tasks) => [...tasks]));
 
 /**
  * The tasks of `topic` in the workgroups `wgs` whose value of `field` equals `value` (trimmed, any case), except

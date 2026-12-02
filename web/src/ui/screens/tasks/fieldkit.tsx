@@ -8,9 +8,12 @@ import {
   type FieldValue,
   loadFieldDefs,
   readTaskFields,
-  scanQuietly,
+  scanScopes,
   selectDefsByTopic,
-  selectTopicDuplicates,
+  selectNotUnique,
+  selectScanKey,
+  type TopicScope,
+  topicScopes,
   selectFieldDefs,
   selectFieldsLocked,
   selectTaskFields,
@@ -81,29 +84,39 @@ export function useLabelsOf(orgs: readonly string[]): ReadonlyMap<string, readon
 }
 
 /**
- * The tasks "not unique" in `topic` (null: none) per unique text field of `fields`, over every task of the topic in
- * `wgs` as the agent tool counts them: scans the topic once per input (`scanQuietly`), then reads the store.
+ * The tasks "not unique" among the topics of `rows`, as the agent tool counts them (`selectNotUnique`: per topic,
+ * every task of it in the organization's readable workgroups, independent of shown columns), field ID → tasks. Pulls
+ * the field definitions of the rows' organizations and scans each topic with a unique text field once per input.
  */
-export function useTopicDuplicates(
-  wgs: readonly string[],
-  topic: string | null,
-  fields: readonly FieldDef[],
-): ReadonlyMap<string, ReadonlySet<string>> {
+export function useNotUnique(rows: readonly TaskRow[]): ReadonlyMap<string, ReadonlySet<string>> {
   const { app } = useAppEnv();
-  const wgsKey = wgs.join(',');
-  const uniqueKey = fields
-    .filter((def) => def.type === 'text' && def.unique === true)
-    .map((def) => def.id)
-    .join(',');
-  useEffect(() => {
-    if (topic === null || uniqueKey === '' || wgsKey === '') return;
-    void scanQuietly(app.tasks, wgsKey.split(','), topic);
-  }, [app, wgsKey, topic, uniqueKey]);
-  const select = useMemo(
-    () => selectTopicDuplicates(wgsKey === '' ? [] : wgsKey.split(','), topic, fields),
-    [wgsKey, topic, fields],
+  const scopesKey = topicScopes(rows)
+    .map((scope) => `${scope.org}|${scope.topic}`)
+    .join(';');
+  const scopes = useMemo(
+    () =>
+      scopesKey === ''
+        ? []
+        : scopesKey.split(';').map((part): TopicScope => {
+            const [org, topic] = part.split('|');
+            return { org: org!, topic: topic! };
+          }),
+    [scopesKey],
   );
-  return useStore(select, app.store);
+  useEffect(() => {
+    for (const org of new Set(scopes.map((scope) => scope.org))) loadFieldDefs(app.tasks, org).catch(() => 0);
+  }, [app, scopes]);
+  const scanKey = useStore(
+    useMemo(() => selectScanKey(scopes), [scopes]),
+    app.store,
+  );
+  useEffect(() => {
+    void scanScopes(app.tasks, scanKey);
+  }, [app, scanKey]);
+  return useStore(
+    useMemo(() => selectNotUnique(scopes), [scopes]),
+    app.store,
+  );
 }
 
 /** What the task page knows of a task's values and labels. */

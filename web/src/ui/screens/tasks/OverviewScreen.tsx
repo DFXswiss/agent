@@ -34,7 +34,7 @@ import { TaskCounters, useTaskCounts } from './TaskCounters';
 import { StateFilter, TaskTable } from './TaskTable';
 import { hubKey, NO_FILTERS, type TicketFilterValues, TicketFilters, ticketFiltered } from './TicketFilters';
 import { selectLogs, useTopicsOf } from './tickets';
-import { useFieldDefs, useLabelsOf, useTopicDuplicates } from './fieldkit';
+import { useFieldDefs, useLabelsOf } from './fieldkit';
 import { GroupControl, type GroupProps, type Grouping, NO_GROUPING, useGroupName } from './Grouping';
 import { LabelsDialog } from './LabelsDialog';
 import { labelFilters, TableView } from './TableView';
@@ -151,12 +151,6 @@ export function OverviewScreen() {
       ...table.filters.filter((item) => fieldOf(item.column) !== null || item.column === 'title'),
     ],
     [labels, table.filters],
-  );
-  // "Only not unique" in the list as in the table: the tasks whose unique text another task of the topic holds
-  const duplicated = useTopicDuplicates(wgs, topicOrg === null ? null : tickets.topic, fields);
-  const notUnique = useMemo(
-    () => (table.notUnique ? new Set([...duplicated.values()].flatMap((tasks) => [...tasks])) : null),
-    [table.notUnique, duplicated],
   );
   const loaded = useTaskCounts(listOrgs, key, picked, wgs);
   // the grouping of the list and the table (ADR-455 section 5a)
@@ -508,7 +502,7 @@ export function OverviewScreen() {
           githubOrg={tickets.githubOrg}
           githubRepo={tickets.githubRepo}
           columns={listFilters}
-          only={notUnique}
+          notUnique={table.notUnique}
           showWorkgroup
           group={group}
           empty={empty}

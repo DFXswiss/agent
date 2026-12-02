@@ -18,7 +18,12 @@ import {
   EMPTY_SET,
   readTaskFields,
   scanQuietly,
-  selectTopicDuplicates,
+  notUniqueTasks,
+  readableOf,
+  scanScopes,
+  selectNotUnique,
+  selectScanKey,
+  topicScopes,
   selectFieldsLocked,
   type FieldDef,
   FIELDS_MAX,
@@ -687,13 +692,29 @@ describe('findHolders', () => {
       entry(t, t.wg, 2, { kind: 'task.fields', task: 't2' }, { values: { ref: ' a-1 ', note: 'x' }, labels: [] }),
       entry(t, t.wg, 3, { kind: 'task.fields', task: 't3' }, { values: { ref: 'B-1' }, labels: [] }),
     ]);
-    const select = selectTopicDuplicates([t.wg], TOPIC, [unique, plain]);
+    // the topics of rows: each once, rows without a topic left out
+    const rows = [row(t, { task_id: 't1', topic_id: TOPIC }), row(t, { task_id: 'x' }), row(t, { topic_id: TOPIC })];
+    const scopes = topicScopes(rows);
+    expect(scopes).toEqual([{ org: t.org, topic: TOPIC }]);
+    expect(readableOf(t.store.getState(), t.org)).toContain(t.wg);
+    expect(readableOf(t.store.getState(), 'unknown-org')).toEqual([]);
+    const select = selectNotUnique(scopes);
+    // without the topic's definitions: no unique field, nothing to scan
+    expect(select(t.store.getState()).size).toBe(0);
+    expect(selectScanKey(scopes)(t.store.getState())).toBe('');
+    await scanScopes(t.context, '');
+    expect(t.client.of(`GET /v1/workgroups/${t.wg}/tasks`)).toHaveLength(0);
+    putEvents(t.store, t.org, [entry(t, t.org, 1, { kind: 'topic.fields', ref: TOPIC }, { fields: [unique, plain] })]);
+    const scanKey = selectScanKey(scopes)(t.store.getState());
+    expect(scanKey).toBe(`${t.org}|${TOPIC}|${readableOf(t.store.getState(), t.org).join(',')}`);
     // nothing read yet: no task of the topic is known
     expect([...select(t.store.getState()).get('ref')!]).toEqual([]);
-    expect(await scanQuietly(t.context, [t.wg], TOPIC)).toBe(true);
+    await scanScopes(t.context, scanKey);
+    expect(t.client.of(`GET /v1/workgroups/${t.wg}/tasks`)[0]!.target).toContain(`topic=${TOPIC}`);
     const found = select(t.store.getState());
     expect([...found.keys()]).toEqual(['ref']);
     expect([...found.get('ref')!].sort()).toEqual(['t1', 't2']);
+    expect([...notUniqueTasks(found)].sort()).toEqual(['t1', 't2']);
     // the same map while the found tasks are the same
     putEvents(t.store, t.wg, [entry(t, t.wg, 4, { kind: 'task.fields', task: 't4' }, { values: {}, labels: [] })]);
     expect(select(t.store.getState())).toBe(found);
@@ -701,8 +722,9 @@ describe('findHolders', () => {
       entry(t, t.wg, 5, { kind: 'task.fields', task: 't3' }, { values: { ref: 'A-1' }, labels: [] }),
     ]);
     expect([...select(t.store.getState()).get('ref')!].sort()).toEqual(['t1', 't2', 't3']);
-    // without a topic nothing is read
-    expect([...selectTopicDuplicates([t.wg], null, [unique])(t.store.getState()).get('ref')!]).toEqual([]);
+    // a scan key without workgroups scans nothing
+    await scanScopes(t.context, `${t.org}|${TOPIC}|`);
+    expect(await scanQuietly(t.context, [t.wg], TOPIC)).toBe(true);
     // a scan that fails is answered with false, never a rejection
     const broken = {
       ...t.context,

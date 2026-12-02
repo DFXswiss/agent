@@ -203,7 +203,9 @@ describe('the dashboard of ADR-455', () => {
       expect(screen.getAllByTestId('table.header').map((item) => item.textContent)).toEqual(['Name▲', 'Key']),
     );
     expect(screen.getByTestId('table.filter.title')).toHaveValue('Rot');
-    await waitFor(() => expect(screen.getAllByTestId('table.row')).toHaveLength(1));
+    // "Rotate keys" is the only task of the topic with its key: not "not unique" as the tool counts it, so no row
+    await waitFor(() => expect(screen.getByTestId('table.empty')).toBeInTheDocument());
+    expect(screen.queryAllByTestId('table.row')).toHaveLength(0);
     // saved as a copy: every one of them is kept
     fireEvent.click(screen.getByTestId('views.save-as'));
     fireEvent.change(screen.getByTestId('views.name'), { target: { value: 'Copy' } });
@@ -330,6 +332,21 @@ describe('the dashboard of ADR-455', () => {
     fireEvent.change(screen.getByTestId('views.select'), { target: { value: DOUBLED } });
     expect(screen.getByTestId('tasks.overview')).toHaveAttribute('data-mode', 'list');
     await waitFor(() => expect([...titles()].sort()).toEqual(['Rotate certificates', 'Rotate keys']));
+    // the table gives the same rows
+    fireEvent.click(screen.getByTestId('tasks.mode.table'));
+    await waitFor(() =>
+      expect(
+        screen
+          .getAllByTestId('table.row')
+          .map((item) => item.dataset.task)
+          .sort(),
+      ).toEqual([A, C].sort()),
+    );
+    // without a topic filter too: A is not unique through C, a task of its topic that is not loaded in this list
+    fireEvent.change(screen.getByTestId('tickets.filter.topic'), { target: { value: '' } });
+    await waitFor(() => expect(screen.getAllByTestId('table.row').map((item) => item.dataset.task)).toEqual([A]));
+    fireEvent.click(screen.getByTestId('tasks.mode.list'));
+    await waitFor(() => expect(titles()).toEqual(['Rotate keys']));
     // C's key changes: no task holds a value twice any more, the list is empty and says so
     act(() =>
       putEvents(t.store, t.wg, [
