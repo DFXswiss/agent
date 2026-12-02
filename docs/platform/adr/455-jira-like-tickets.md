@@ -36,7 +36,8 @@ choice, views kept centrally, and a way to bring ~200 rows in at once.
 
 ### 1. History of a task ("Verlauf")
 
-The history is **not a new store**. It is read from two verified sources and joined in the client:
+The history is **not a new store**. It is read from the two sources that already record every change of a task and
+joined in the client:
 
 1. **The audit rows of the task** (`GET /v1/orgs/{org}/audit?task=<id>`, existing route and right: an org member reads
    the rows of the workgroups the member reads, so exactly the readers of the task see them; the answer's `actors`
@@ -44,14 +45,22 @@ The history is **not a new store**. It is read from two verified sources and joi
    beyond that it says how far it read) and shows oldest → newest. Rows used: `task.create` (created or captured, or
    imported – §7), `task.fields` (status, urgency, person, topic: new value; the old value is the previous one in the
    history), `task.close`, `task.link`/`task.unlink` (§4) and `event.append` of the task's sealed kinds (who and when;
-   the content comes from 2).
+   the content comes from 2). The rows come from the hub's audit chain, which the hub hash-links and signs in its
+   checkpoints; an admin verifies the whole chain with `GET /v1/orgs/{org}/audit/verify` (existing, `org:admin`). The
+   clients take the rows as the hub answers them and do not recompute the chain themselves: that check needs every row
+   of the organization, which a member may not read. What a row says in codes and IDs is the hub's record; every text
+   of the history comes from 2, which each client verifies itself. The pages are read with `action=task`, so read
+   rows (`read.*`) never use up the bound. Status changes the hub makes itself – a prompt that reopens a closed task,
+   the first prompt that moves `todo` to `inProgress` – are written as `task.fields` rows with the new `status`, so the
+   history shows them like a change by a person.
 2. **The task's signed events** `task.meta` and `task.fields` (`GET /v1/scopes/{wg}/events?kinds=task.meta,task.fields&task=<id>`),
    each verified like every event (E1–E9, author signature) and opened with the workgroup key. Consecutive bodies are
    compared field by field: title, description, GitHub organisation, repository, every custom field value and the
    labels; the author and the time come from the signed envelope.
 
-So that the first entry carries the initial values, `task.create` audit rows gain the optional plaintext fields
-`urgency`, `assignee_id`, `topic_id` (codes and IDs, as `task.fields` already carries them) and `imported: true`. An
+So that the first entry carries the initial values, `task.create` audit rows gain the plaintext fields `urgency`,
+`assignee_id`, `topic_id` (codes and IDs, as `task.fields` already carries them; written for every new task, captured
+or with an agent, so that every history starts with them) and, for an import, `imported: true`. An
 older task without them shows its initial person, topic and urgency as "not recorded". Every entry shows who (a
 person's name from the member directory, an agent account marked "by agent", a device), when, which field, and old →
 new. A sealed value the reader cannot open (a key it no longer holds) shows as "locked", never as empty.
@@ -120,11 +129,20 @@ created_at)` with `kind` one of `relates`, `blocks`, `duplicates`, a unique `(fr
 check `from_task_id <> to_task_id`. "Is blocked by" is the other side of `blocks`, "is duplicated by" the other side of
 `duplicates`; `relates` reads the same from both sides.
 
-- `POST /v1/tasks/{task}/links` `{link_id, to_task_id, kind}` (`task:write` on `task`, the other task in the same
-  organization and readable by the caller; otherwise `404 not_found` for the other task, `400 request_invalid` for the
-  same task or an unknown kind; a repetition with the same `link_id` and fields answers the stored link, other fields
-  `409 id_conflict`; the same pair and kind under another ID is `409 conflict`). Answer `{link}`.
+- `POST /v1/tasks/{task}/links` `{link_id, to_task_id, kind, direction?}` (`direction` `out` by default; `in` stores
+  the link from `to_task_id` to `task`, so "this task is blocked by X" is written from this task's side). Rights: read on
+  both tasks and write on either of them, as for `DELETE`; both in the same organization (`404 not_found` for an
+  other task the caller cannot read, `400 request_invalid` for the same task or an unknown kind; a repetition with the
+  same `link_id` and fields answers the stored link, other fields `409 id_conflict`; the same pair and kind under
+  another ID is `409 conflict`). Answer `{link}`. The rows of both tasks are locked in the order of their IDs while a
+  link is created, so the bound below holds under concurrent requests.
 - `DELETE /v1/tasks/{task}/links/{link}` (`task:write` on either task of the link) answers `{link_id}`.
+- `blocks` and `duplicates` in both directions between the same two tasks contradict each other: the second is
+  `409 conflict`.
+- **Error code `conflict`.** The existing `id_conflict` means "this ID is taken by other content" – the client repeats
+  with the same body or picks another ID – and `already_assigned` means a device or resource is held by someone else.
+  Neither says "an equal link exists under another ID": the client must not retry and must show the existing link. So
+  a code of its own is added, `409 conflict` (an equal object exists; the clients show the existing link).
 - `GET /v1/tasks/{task}/links` (`task:read`) answers `{links: [{link_id, from_task_id, to_task_id, kind, created_by,
   created_at, direction}]}` – `direction` `out` or `in` seen from `task` – only links whose other task the caller reads.
 - Audit `task.link` and `task.unlink`, one row on **each** of the two tasks (detail `{link_id, kind, other_task_id,
@@ -137,8 +155,8 @@ check `from_task_id <> to_task_id`. "Is blocked by" is the other side of `blocks
 - A link to a task the reader cannot read is not listed, and its history entry names "a task you cannot read".
 - A link note was considered; it would be a sealed text and is left out (E-25: not ordered).
 
-Agent tool: `task link --task --to --kind relates|blocks|blocked-by|duplicates|duplicated-by` (the inverse kinds swap
-the two tasks), `task unlink --task --link`, `task links --task`.
+Agent tool: `task link --task --to --kind relates|blocks|blocked-by|duplicates|duplicated-by` (the inverse kinds are
+sent with `direction: in`), `task unlink --task --link`, `task links --task`.
 
 ### 5. Table view of the dashboard
 
@@ -158,12 +176,17 @@ on the other. The table:
 - **Inline edit** of a cell where the user may write the task (`task:write`): status, urgency, person and topic through
   `PUT /v1/tasks/{task}/fields`, title and repository through a new `task.meta`, custom fields and labels through a new
   `task.fields`; a cell the user may not change is read-only.
-- **Column widths and order** are kept in the view (§6); the unsaved current table is kept in the screen's state.
+- **Column widths, order and display names** are kept in the view (§6: `widths`, `columns`, `titles`); a user renames
+  a column's header, for example title to "Name"; the unsaved current table is kept in the screen's state.
+- **All loaded rows are shown**: the table renders every loaded row (windowed, never cut), and "load all" reads the
+  remaining pages with the count of ADR-086, so a list of a few hundred rows is shown whole.
 
 The seven columns of the list above are the table with a topic "Security" whose fields are `ID` (text, unique),
-`Dringlichkeit` (integer 1–10) and `Aktiv` (yes/no), and the columns `ID`, repository, title ("Name"), `Dringlichkeit`,
-person ("Zuständig"), status ("Status": todo/inProgress/completed shown as Offen/In Arbeit/Erledigt in German) and
-`Aktiv`. A 30-character limit of a name is a convention of that list; the title allows 120.
+`Dringlichkeit` (integer 1–10) and `Aktiv` (yes/no), and the columns `ID`, repository (shown as "Repo"), title ("Name"),
+`Dringlichkeit`, person ("Zuständig"), status ("Status") and `Aktiv`, saved as a view with those display names. The
+status codes todo/inProgress/completed are shown as Offen/In Arbeit/Erledigt in German (the list's "in progress" is
+imported as `inProgress`); the repository cell shows `owner/name`, as the repository field holds it. A 30-character
+limit of a name is a convention of that list; the title allows 120.
 
 ### 5a. Grouping ("Group by")
 
@@ -187,11 +210,12 @@ Agent tool: `task list|overview --group-by topic|label|status|urgency|assignee|f
 ### 6. Saved views
 
 A view is the org-scope event kind **`view.profile`**: header `ref` = the view ID, right `org_member`, `device_pull:
-false`, sealed under the organization key. Body `{name, shared, mode, filters, columns, sort, widths?, group_by?,
-collapsed?, deleted?}` (`group_by` `topic`, `labels`, `status`, `urgency`, `assignee` or `field:<id>`; `collapsed` the
+false`, sealed under the organization key. Body `{name, shared, mode, filters, columns, sort, widths?, titles?,
+group_by?, collapsed?, deleted?}` (`titles` column key → display name) (`group_by` `topic`, `labels`, `status`, `urgency`, `assignee` or `field:<id>`; `collapsed` the
 keys of the collapsed groups – a code, an ID or `none`):
 `mode` `list` or `table`; `filters` the dashboard's filters (organization and workgroup IDs, state, overview, status,
-urgency, person, topic, GitHub organisation, repository, labels, custom field filters, "only mine", title search);
+urgency, person, topic, GitHub organisation, repository, labels, custom field filters, "not unique", "only mine",
+title search and the table's title filter);
 `columns` the ordered column keys (`number`, `title`, …, `field:<id>`); `sort` `{column, direction}`; `widths` column
 key → pixels.
 
@@ -204,9 +228,10 @@ key → pixels.
 - Stored on the hub, so the same views are on every device and browser (E-50).
 
 Web: "Views" beside the view switch (save, save as, rename, share, delete, apply). Agent tool: `task view save --org
---name [--shared] [--mode] [filters…] [--columns …] [--sort col:asc|desc]`, `task view list --org`, `task view apply
---org --view <id|name>` (the dashboard with the view's filters, columns and order, as rows of those columns), `task view
-delete`.
+--name [--shared] [--mode] [filters…] [--columns …] [--column-title KEY=TEXT] [--sort col:asc|desc]` (with `--view` it
+changes a stored view and keeps what is not given), `task view rename`, `task view share [--private]`, `task view list
+--org`, `task view apply --org --view <id|name>` (the dashboard with the view's filters, columns and order, as rows of
+those columns), `task view delete`.
 
 ### 7. Bulk import
 
