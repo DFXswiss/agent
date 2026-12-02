@@ -812,6 +812,9 @@ connect`) serves your user's own sessions. `status` per subscription: `logged_in
 `relogin` (the device could not renew the login: log it in again, `next`), `not_readable` (the provider refuses to show
 its quota - an older login with a setup token: log it in again, `next`) or `unverifiable`. A login made since KOR-71
 lists `expires_at` (its access token, renewed by the device well before) and `plan` (`type`, `tier`).
+When a subscription shows "Check needed", "Login needed" or "no data", the operator runbook
+`docs/platform/runbooks/subscription-relogin.md` of the repository `DFXswiss/agent` describes the login again step by
+step.
 
 `recovery new` needs your user's own key: with your own key (`identity: "own"`) it opens the settings page in your
 user's browser instead (`opened`), as `passkey add` does; tell your user to choose "New recovery code" there. For the
