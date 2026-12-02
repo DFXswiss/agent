@@ -130,15 +130,24 @@ export function route(method: string, url: string, buildDir: string): Route {
   return file(path, readIn(join(buildDir, 'assets'), path.slice('/assets'.length)), CACHE_ASSETS);
 }
 
-function sendLocal(res: ServerResponse, status: number, type: string, cache: string, body: Buffer, head: boolean) {
+/**
+ * The hub's own answer when it cannot serve (`503` with `{"error":"unavailable"}`, agent_hub/errors.py; also its page
+ * without a build): the client shows its existing text for that code.
+ */
+export const UNAVAILABLE = Buffer.from('{"error":"unavailable"}');
+
+/** A local answer with the hub's security headers (Node sends no body to a HEAD request). */
+function sendLocal(res: ServerResponse, status: number, type: string, cache: string, body: Buffer) {
   res.writeHead(status, {
     ...SECURITY_HEADERS,
     'Content-Type': type,
     'Cache-Control': cache,
     'Content-Length': String(body.length),
   });
-  res.end(head ? undefined : body);
+  res.end(body);
 }
+
+const unavailable = (res: ServerResponse) => sendLocal(res, 503, 'application/json', 'no-store', UNAVAILABLE);
 
 const isPage = (response: IncomingMessage): boolean =>
   /^text\/html\b/i.test(String(response.headers['content-type'] ?? ''));
@@ -194,8 +203,7 @@ export function createLocalServer({ key, cert, buildDir, upstream }: LocalServer
   }
 
   function forward(req: IncomingMessage, res: ServerResponse) {
-    const unreachable = () =>
-      sendLocal(res, 502, 'text/plain; charset=utf-8', CACHE_INDEX, Buffer.from('hub not reachable\n'), false);
+    const unreachable = () => unavailable(res);
     const outgoing = request(target(upstream, req, forwardHeaders(req.rawHeaders)), (response) => {
       // from here on the hub's answer is on its way; a failure ends it (pipeline below)
       outgoing.off('error', unreachable).on('error', done);
@@ -204,19 +212,11 @@ export function createLocalServer({ key, cert, buildDir, upstream }: LocalServer
       if ((req.method === 'GET' || req.method === 'HEAD') && isPage(response)) {
         response.resume();
         const body = page();
-        if (!body) {
-          return sendLocal(
-            res,
-            503,
-            'text/plain; charset=utf-8',
-            CACHE_INDEX,
-            Buffer.from('local build not ready\n'),
-            false,
-          );
-        }
+        // no local build yet: what the hub answers without a build
+        if (!body) return unavailable(res);
         const headers = forwardHeaders(response.rawHeaders, PAGE_BODY_HEADERS);
         res.writeHead(status, response.statusMessage, [...headers, 'Content-Length', String(body.length)]);
-        return void res.end(req.method === 'HEAD' ? undefined : body);
+        return void res.end(body);
       }
       res.writeHead(status, response.statusMessage, forwardHeaders(response.rawHeaders));
       // a hub that breaks off ends the answer to the page as well
@@ -241,7 +241,7 @@ export function createLocalServer({ key, cert, buildDir, upstream }: LocalServer
     const where = route(req.method!, req.url!, buildDir);
     if (where.kind === 'events') return events(res);
     if (where.kind === 'hub') return forward(req, res);
-    sendLocal(res, 200, where.type, where.cache, where.body, req.method === 'HEAD');
+    sendLocal(res, 200, where.type, where.cache, where.body);
   });
   // streams of the hub stay open as long as the page wants them
   server.requestTimeout = 0;
@@ -275,9 +275,10 @@ export function createLocalServer({ key, cert, buildDir, upstream }: LocalServer
       );
       response.pipe(socket);
     });
-    outgoing.on('error', () =>
-      socket.end('HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\nContent-Length: 0\r\n\r\n'),
-    );
+    outgoing.on('error', () => {
+      const headers = ['Content-Type', 'application/json', 'Content-Length', String(UNAVAILABLE.length)];
+      socket.end(`HTTP/1.1 503 Service Unavailable\r\n${lines([...headers, 'Connection', 'close'])}\r\n${UNAVAILABLE}`);
+    });
     outgoing.end();
   }
 

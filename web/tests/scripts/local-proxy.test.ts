@@ -20,6 +20,7 @@ import {
   publicLookup,
   readIn,
   route,
+  UNAVAILABLE,
   withBadge,
   type LocalServer,
 } from '../../local/proxy.ts';
@@ -342,11 +343,13 @@ describe('local server', () => {
       buildDir(false),
     );
     expect((await send('GET', '/empty')).status).toBe(204);
+    // what the hub itself answers without a build
     const missing = await send('GET', '/');
-    expect([missing.status, missing.body]).toEqual([503, 'local build not ready\n']);
+    expect([missing.status, missing.body]).toEqual([503, '{"error":"unavailable"}']);
+    expect(header(missing, 'content-type')).toEqual(['application/json']);
   });
 
-  it('answers 502 when the hub cannot be reached and drops a client when the hub breaks off', async () => {
+  it("answers the hub's unavailable when the hub cannot be reached and drops a client when it breaks off", async () => {
     const fake = await startFakeHub((req, res) => {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.write('{"partial":');
@@ -356,8 +359,9 @@ describe('local server', () => {
     await expect(send('GET', '/v1/broken')).rejects.toThrow();
     await fake.close();
     const unreachable = await send('GET', '/v1/config');
-    expect([unreachable.status, unreachable.body]).toEqual([502, 'hub not reachable\n']);
+    expect([unreachable.status, unreachable.body]).toEqual([503, UNAVAILABLE.toString()]);
     expect(header(unreachable, 'content-security-policy')).toEqual([SECURITY_HEADERS['Content-Security-Policy']]);
+    expect(header(unreachable, 'cache-control')).toEqual(['no-store']);
   });
 
   it('ends the answer when the hub fails while the page still sends its body', async () => {
@@ -516,7 +520,7 @@ describe('local server', () => {
     );
   });
 
-  it('returns a refused upgrade and answers 502 when the hub is not reachable', async () => {
+  it("returns a refused upgrade and answers the hub's unavailable when the hub is not reachable", async () => {
     const fake = await startFakeHub((_req, res) => {
       res.sendDate = false;
       res.writeHead(403, 'Forbidden', ['Content-Type', 'text/plain', 'Content-Length', '6']);
@@ -531,7 +535,9 @@ describe('local server', () => {
     await fake.close();
     const unreachable = raw(UPGRADE);
     await unreachable.ended;
-    expect(unreachable.received()).toBe('HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+    expect(unreachable.received()).toBe(
+      'HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nContent-Length: 23\r\nConnection: close\r\n\r\n{"error":"unavailable"}',
+    );
   });
 
   it('ends the upgrade request at the hub when the page connection breaks before the hub answered', async () => {
