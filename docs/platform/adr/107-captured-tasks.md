@@ -211,7 +211,7 @@ is still open (one setting turns it, point 3).
    its own. Web: the task lists, the overview, the start page and the pull-request list show the person filter with
    "Everyone", "Me", "Nobody" and the members; without a choice they show the stored view (point 8). The capture form
    presets the person to the creator.
-7. **Existing tasks.** Migration `NNNN_task_assignee_owner` (number from the owner; it also adds the two columns of
+7. **Existing tasks.** Migration `0070_task_assignee_owner` (number given by the owner, after #495; it also adds the two columns of
    point 8 and the link columns of point 9) sets
    `assignee_id = owner_id` where `assignee_id IS NULL` and the owner is still an active member of the task's
    organization. A task of a former member keeps null and shows under "Nobody".
