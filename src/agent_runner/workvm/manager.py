@@ -463,7 +463,7 @@ class ExecMirrors:
     def owed(self, key: tuple[str, str], command: str) -> bool:
         """A mirror of (work VM, session) that a call of `command` answered `MIRRORING` for runs or waits for its
         repetition: the repetition starts on it, whatever its `sync` and whatever another session did meanwhile. A
-        mirror whose call has not answered yet is not owed (a concurrent call with `sync: none` does not wait for it)."""
+        mirror whose call has not answered yet is not owed (a concurrent call with `sync: none` does not wait)."""
         running = self.pushing.get(key)
         if running is not None and running in self.answered and self.commands.get(running) == command:
             return True
