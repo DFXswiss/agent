@@ -142,7 +142,8 @@ evening of 2026-12-01. Changed against the decision above:
   candidate's round of the current one ended, so ticks never overlap and a slow candidate delays the next tick for all
   candidates; the guard that leaves a candidate alone while its round still runs (`keeper.running`) only takes effect
   when `keeper.run_once` is called again before an earlier call ended. The resume of a suspended session for a notice
-  runs without the lock. §3's "Every 120 s" and "two minutes" count from the end of the previous tick.
+  runs without the lock. §3's "Every 120 s" and the "two minutes" of the Consequences count from the end of the
+  previous tick.
 - **Crash between ref update and import** (§3): the row is `merging` with the merge commit before the ref moves
   (runner migration `0057_keeper_merging`). A failed ref update is checked against the branch at once: a branch that
   holds the merge goes on as moved (import, `merged` or `stale`), one that does not drops the row, and when GitHub
