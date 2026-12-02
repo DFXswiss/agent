@@ -427,8 +427,12 @@ point 9).
   that still takes one more task as large as its largest one, subagents included (§3.3.1) - no fixed number of
   sessions per VM (ADR-075 addendum 2, HOT-32) -, smallest VM ID first. A VM keeps the size it started with (it does
   not grow, ADR-075 addendum 3), so its fixed RAM and CPUs and its tasks' measured use decide how many tasks it takes.
+  A running VM of an older golden than the newest ready one takes no new task either: its guest validates against
+  older contracts (an operation type added later, e.g. `github.bundle`, is `unknown_type` there), and a VM that keeps
+  taking tasks never drains to move to the newest golden (§3.6); it keeps its sessions and their preferences (2).
   No VM with room: the order goes on - a stopped VM, then a further VM of the workgroup on a free slot of the
-  device (§3.4, §3.8), else `capacity_exhausted` and the hub places the next attempt, ADR-013, ADR-049;
+  device (§3.4, §3.8); only when that ends `capacity_exhausted` does a running VM of an older golden with room take
+  the task, else `capacity_exhausted` and the hub places the next attempt, ADR-013, ADR-049;
   (4) a stopped VM of the workgroup of the current size (restart; replaced by a VM of the newest golden instead when
   it may move, §3.6 – the new VM first, then the old one is deleted), in store order; then a stopped VM of an older
   size whose sessions may move by the rule of §3.6: a new VM of the current size replaces it (`vm.size_replaced`);
@@ -439,7 +443,7 @@ point 9).
 - Every placement is logged and counted (HOT-32): `runner.vm.placement wg_id= vm_id= reason= cpus= memory_mib=
   fits= available_mib= need_mib= load_pct= after_pct= passed_over= [from= via=] [stay=] [session_id=] [code=]` - the
   chosen VM, its size, the room measured there, the VMs passed over with their result
-  (`<vm_id>:full|unmeasured|size`, a preferred VM left without room included) and the reason `preferred`, `room`
+  (`<vm_id>:full|unmeasured|size|golden`, a preferred VM left without room included) and the reason `preferred`, `room`
   (room measured on a running VM), `restart`, `replaced`, `new_vm` (pool or clone; the start's `start_step path=`
   names which), `moved` (HOT-48: the session left the full preferred VM `from=`; `via=` names the step that found the
   new one: `preferred`, `room`, `restart`, `replaced`, `new_vm`) or `refused`; each measurement also as
@@ -447,7 +451,7 @@ point 9).
   (`reason=preferred fits=no|unknown`) names why (`stay=`, §3.3.1), and the runner writes the alert line
   `runner.alert vm_placed_full vm_id= wg_id= stay= [session_id=] fits= …`. Metrics
   `agent_runner_vm_placements_total{reason}` and `agent_runner_vm_room_checks_total{result}` (`room`, `full`,
-  `unmeasured`, `size`; 08-monitoring.md §3).
+  `unmeasured`, `size`, `golden`; 08-monitoring.md §3).
 
 #### 3.3.1 Room of a running VM (HOT-32)
 
