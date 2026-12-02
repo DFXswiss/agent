@@ -33,7 +33,7 @@ inkl Push Benachrichtigungen analog 21gifts/app").
    `task.failed`, `task.attention` in `needs_decision` (a question or approval, another decision, or a task captured
    for a person, ADR-351) and in `blocked`, and `task.reply`. Every other kind stays in the app.
 4. **Stored centrally.** `hub.push_subscription` holds each browser's endpoint and keys for its user (hub migration
-   0064); every device lists and removes every subscription of the account (Settings → Push notifications, and the
+   0067); every device lists and removes every subscription of the account (Settings → Push notifications, and the
    tool's `notifications push-devices` / `push-remove`). Only the browser's permission is given on the device itself -
    the browser asks for it and no server can. The VAPID key pair (`hub.push_key`) is created by the hub on first use:
    no secret on any machine, no operator step.

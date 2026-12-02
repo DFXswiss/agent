@@ -1,4 +1,4 @@
-"""The push key and the push subscriptions in the hub database (migration 0064).
+"""The push key and the push subscriptions in the hub database (migration 0067).
 
 - `key`: the hub's VAPID key pair; the first call creates it (`INSERT ... ON CONFLICT DO NOTHING`, so two hub processes
   that start at once keep one pair) and every later call reads it.
