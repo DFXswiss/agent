@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
+import subprocess
 import threading
 import time
 import types
@@ -69,7 +70,10 @@ class Clock:
 @pytest.fixture
 def capture(context: ControlContext) -> Iterator[tuple[Capture, Clock, list[str]]]:
     clock = Clock()
-    created = Capture(context, tmux.Tmux(run=lambda *a, **k: None, scope=False), monotonic=clock, scan_seconds=0.01)
+    def run(*args: Any, **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess([], 0, "", "")
+
+    created = Capture(context, tmux.Tmux(run=run, scope=False), monotonic=clock, scan_seconds=0.01)
     scans: list[str] = []
 
     def scan(session: Session, scanner: WorkspaceScanner) -> None:
@@ -253,6 +257,17 @@ def test_an_ack_touches_only_the_records_after_the_last_ack(journal: Journal, cl
     journal.ack(6)
     rows = dict(journal._db.execute("SELECT seq, acked_at FROM journal").fetchall())
     assert [rows[seq] for seq in range(1, 7)] == [first] * 3 + [first + 10] * 2 + [first + 20]
+
+
+def test_an_ack_reads_no_row_at_or_before_the_last_ack(journal: Journal) -> None:
+    for _ in range(4):
+        journal.append("guest.error", {"code": "scanner_failed"})
+    journal.ack(2)
+    journal._db.execute("UPDATE journal SET acked_at = NULL WHERE seq = 1")  # visible only to an unbounded update
+    journal.ack(4)
+    rows = dict(journal._db.execute("SELECT seq, acked_at FROM journal").fetchall())
+    assert rows[1] is None
+    assert all(rows[seq] is not None for seq in (2, 3, 4))
 
 
 def test_an_ack_beyond_the_head_is_refused(journal: Journal) -> None:

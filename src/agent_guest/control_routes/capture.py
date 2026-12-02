@@ -61,8 +61,10 @@ RUNNING_STATES = frozenset({"agent_starting", "prompt_delivering", "working", "i
 # States in which a session's workspace may change; any other state ends its capture.
 CAPTURE_STATES = RUNNING_STATES | {"sandbox_ready", "resuming"}
 QUIET_STATES = frozenset({"idle"})
-"""States in which the agent waits for a prompt and changes no files: the workspace is scanned once after the session
-entered one, then not again until it leaves it (HOT-55: idle sessions cost the control process nothing)."""
+"""States in which the agent waits for a prompt: the workspace is scanned once after the session entered one, then
+again only when the transcript grew (a turn between two wakes), the session works again or it ends (HOT-55: idle
+sessions cost the control process nothing). A background job the agent started may still write files meanwhile;
+they are reported at the next of these passes."""
 SCAN_SHARE = 10
 """A walk of the workspace takes at most one tenth of the time: after a walk of t seconds the next pass waits at least
 ``SCAN_SHARE * t`` (a workspace of 100 000 files walks in seconds)."""
