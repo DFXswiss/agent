@@ -2,8 +2,8 @@
 // `/o/:org/monitoring/unassigned`, right org:member): VMs whose device the overview does not list and sessions without
 // a known VM – mostly paused sessions without a VM and sessions being continued. The same rows, charts and live values
 // as the monitoring page (`view.tsx`), reached through the quiet link there; a link leads back.
-import { Link } from 'react-router-dom';
 import { useI18n } from '../../i18n';
+import { BackToMonitoring } from './parts';
 import { OverviewNotes, TreeList, useMonitoringView } from './view';
 
 export function UnassignedScreen() {
@@ -11,13 +11,7 @@ export function UnassignedScreen() {
   const view = useMonitoringView('unassigned');
   return (
     <section className="flex flex-col gap-4 p-4" data-testid="monitoring.unassigned.screen">
-      <Link
-        className="inline-flex min-h-11 items-center self-start text-sm text-gray-700 underline"
-        to={`/o/${encodeURIComponent(view.org)}/monitoring`}
-        data-testid="monitoring.unassigned.back"
-      >
-        {t('monitoring.unassigned.back')}
-      </Link>
+      <BackToMonitoring org={view.org} testId="monitoring.unassigned.back" />
       <h1 className="text-xl font-semibold" data-testid="monitoring.unassigned.title">
         {t('monitoring.unassigned.title')}
       </h1>

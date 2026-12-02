@@ -1,7 +1,8 @@
 // Small parts of the monitoring screen: a labelled value, the freshness note (stale values greyed with their age,
 // 08-monitoring.md section 6) counted by the shared second clock, the toggle buttons of the drill-down and the
-// charts.
+// charts, and the link of a subpage back to the monitoring page.
 import { memo, type ReactNode } from 'react';
+import { Link } from 'react-router-dom';
 import { type Freshness, freshness, type Sampled } from '../../../core/monitoring/overview';
 import { useI18n } from '../../i18n';
 import { useSecond } from './clock';
@@ -42,6 +43,20 @@ export const Age = memo(function Age(props: { readonly item: Sampled; readonly t
   const now = useSecond();
   return <FreshnessNote freshness={freshness(props.item, now)} testId={props.testId} />;
 });
+
+/** The link of a monitoring subpage (the unassigned entries, the device load) back to the monitoring page. */
+export function BackToMonitoring(props: { readonly org: string; readonly testId: string }) {
+  const { t } = useI18n();
+  return (
+    <Link
+      className="inline-flex min-h-11 items-center self-start text-sm text-gray-700 underline"
+      to={`/o/${encodeURIComponent(props.org)}/monitoring`}
+      data-testid={props.testId}
+    >
+      {t('monitoring.unassigned.back')}
+    </Link>
+  );
+}
 
 export function Toggle(props: {
   readonly open: boolean;

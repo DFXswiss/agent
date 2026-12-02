@@ -33,7 +33,7 @@ import {
   sameLoadRow,
 } from './load';
 import { Choices } from '../../charts/RangeSwitch';
-import { Age, Metric, Toggle } from './parts';
+import { Age, BackToMonitoring, Metric, Toggle } from './parts';
 import { LevelBadge } from './status';
 import { useUnits } from './units';
 import { OverviewNotes, selectTitles, useMonitoringView } from './view';
@@ -435,13 +435,7 @@ export function DeviceLoadPage({ org }: { readonly org: string }) {
   const admin = state !== null && userId !== null && state.isAdmin(userId);
   return (
     <section className="flex flex-col gap-4 p-4" data-testid="load.screen">
-      <Link
-        className="inline-flex min-h-11 items-center self-start text-sm text-gray-700 underline"
-        to={`/o/${encodeURIComponent(org)}/monitoring`}
-        data-testid="load.back"
-      >
-        {t('deviceload.back')}
-      </Link>
+      <BackToMonitoring org={org} testId="load.back" />
       <h1 className="text-xl font-semibold" data-testid="load.title">
         {t('deviceload.title')}
       </h1>
