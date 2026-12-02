@@ -145,8 +145,10 @@ _INPUTS = (
     " COALESCE(bool_or(depth > 0 AND state = 'working'), false) AS subagent_working,"
     " count(*) FILTER (WHERE depth > 0) AS subagents_total,"
     " count(*) FILTER (WHERE depth > 0 AND state NOT IN ('stopped', 'failed')) AS subagents_active,"
-    # the earliest GitHub quota wait of a live session (HOT-52)
-    " min(github_wait_until) FILTER (WHERE state NOT IN ('stopped', 'failed')) AS github_wait_until"
+    # the earliest GitHub quota wait of a live session that has not passed (HOT-52; a runner restarted during a wait
+    # never reports its end, and such a passed time must not hide a later wait of another session)
+    " min(github_wait_until) FILTER (WHERE state NOT IN ('stopped', 'failed') AND github_wait_until > %(now)s)"
+    " AS github_wait_until"
     " FROM hub.session WHERE task_id = t.id) s"
     " WHERE t.id = %(task)s"
 )
@@ -178,7 +180,9 @@ def read_inputs(connection: Connection, task_id: UUID | str, now: datetime) -> R
     """The inputs of the derivation of a known task."""
     row = cast(
         tuple[Any, ...],
-        connection.execute(_INPUTS, {"task": task_id, "running": list(RUNNING_OPERATION_STATES)}).fetchone(),
+        connection.execute(
+            _INPUTS, {"task": task_id, "running": list(RUNNING_OPERATION_STATES), "now": now}
+        ).fetchone(),
     )
     state, reason, state_at, main_id, main_state, main_reason, wait_until, dfx_choice, consent, org_id = row[:10]
     turn, prompt, main_working, subagent_working, total, active, running, device, assigned_to, pulls_open = row[10:20]

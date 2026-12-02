@@ -160,7 +160,7 @@ Alert rules (all `severity` + `component="agent-platform"`):
 | `agent-runner-workvm-boundary` (critical, HOT-57) | `max by (server) (1 - agent_runner_workvm_boundary_ok) > 0` (the watcher of the work VMs' boundary does not run or the anchor does not match; log line `runner.alert workvm_boundary` names the problems) | 0m |
 | `agent-runner-guest-memory-high` (HOT-55) | `sum by (server, vm)(agent_runner_vm_guest_service_memory_bytes) > 300 MB` (a fresh VM: about 50 MB; restart: `runbooks/guest-services-restart.md`) | 15m |
 | `agent-runner-guest-memory-growing` (HOT-55) | `min_over_time(sum by (server, vm)(…)[1h:1m]) - min_over_time(sum by (server, vm)(…)[1h:1m] offset 2h) > 100 MB` (the floor of the last hour rose; short peaks do not count) | 30m |
-| `agent-runner-github-quota-low` (HOT-52, ADR-370) | `min by (server, account, resource) (agent_runner_github_rate_remaining / agent_runner_github_rate_limit) < 0.2` (warning; the branch keeper already waits then, the devices dashboard's panel "GitHub quota" shows who used it) | 0m |
+| `agent-runner-github-quota-low` (HOT-52, ADR-370) | `min by (server, account, resource) ((agent_runner_github_rate_remaining / agent_runner_github_rate_limit) and on (server, account, resource) (agent_runner_github_rate_reset_timestamp_seconds > time())) < 0.2` (warning; only while the window GitHub last named has not ended - the gauges change only with the next answer; the branch keeper already waits then, the devices dashboard's panel "GitHub quota" shows who used it) | 0m |
 
 Every line of the runner log (`runner.err.log`) starts with its time, `ts=<RFC 3339 UTC with milliseconds>`, as its
 first `key=value` field (HOT-42, `agent_runner.logstamp`), so a fact line can be placed in time and parsed.

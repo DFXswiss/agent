@@ -1211,7 +1211,8 @@ groups:
               refId: A
               datasource: { type: prometheus, uid: prometheus }
               expr: >-
-                min by (server, account, resource) (agent_runner_github_rate_remaining / agent_runner_github_rate_limit)
+                min by (server, account, resource) ((agent_runner_github_rate_remaining / agent_runner_github_rate_limit)
+                and on (server, account, resource) (agent_runner_github_rate_reset_timestamp_seconds > time()))
               instant: true
               range: false
               intervalMs: 1000

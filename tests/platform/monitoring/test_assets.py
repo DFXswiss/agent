@@ -339,7 +339,8 @@ def test_rule_expressions_follow_the_sketches_of_section_5() -> None:
     )
     assert evaluator("agent-runner-subscription-unmeasurable") == {"type": "gt", "params": [1800]}
     assert expr("agent-runner-github-quota-low") == (
-        "min by (server, account, resource) (agent_runner_github_rate_remaining / agent_runner_github_rate_limit)"
+        "min by (server, account, resource) ((agent_runner_github_rate_remaining / agent_runner_github_rate_limit)"
+        " and on (server, account, resource) (agent_runner_github_rate_reset_timestamp_seconds > time()))"
     )
     assert evaluator("agent-runner-github-quota-low") == {"type": "lt", "params": [0.2]}
 

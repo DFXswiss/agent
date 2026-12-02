@@ -951,7 +951,7 @@
     {
       "id": 15,
       "title": "GitHub quota",
-      "description": "Share of each GitHub account's request quota left, per resource (HOT-52, ADR-370; alert agent-runner-github-quota-low below 20 %).",
+      "description": "Share of each GitHub account's request quota left, per resource, as GitHub named it in its last answer: after the window's reset the line stays until the next request (HOT-52, ADR-370; alert agent-runner-github-quota-low below 20 % within the window).",
       "type": "timeseries",
       "gridPos": {
         "h": 8,

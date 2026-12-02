@@ -782,6 +782,17 @@ class Pipeline:
             return
         self.line(f"waiting_answered operation_id={op.id} reason={waiting['reason']}")
 
+    async def _inform_wait(self, op: Operation, *, tell: bool) -> None:
+        """`_report_wait` (and `_tell_waiting` when `tell`) while the executor waits for GitHub's quota: they only
+        inform, so a failure of the store or the guest in them is logged and never ends the operation (review 2 of
+        HOT-52)."""
+        try:
+            await self._report_wait(op.session_id)
+            if tell:
+                await self._tell_waiting(op)
+        except (psycopg.Error, GuestError) as exc:
+            self.line(f"wait_report_failed operation_id={op.id} error={type(exc).__name__}")
+
     async def _report_wait(self, session_id: str) -> None:
         """The outbox item `session_wait` with `cause: github_quota` when the earliest end of the GitHub quota waits
         of the session's operations changed (`null` when none waits any more), towards a hub that takes it
@@ -1037,12 +1048,11 @@ class Pipeline:
                 self.line(f"quota_wait operation_id={op.id} seconds={int(wait)}")
                 self._quota_until[op.id] = (QUOTA_REASON, self.env.wall() + wait, op.session_id)
                 try:
-                    await self._report_wait(op.session_id)
-                    await self._tell_waiting(op)
+                    await self._inform_wait(op, tell=True)
                     await self.sleep(wait)
                 finally:
                     self._quota_until.pop(op.id, None)
-                await self._report_wait(op.session_id)
+                await self._inform_wait(op, tell=False)
                 continue
             retry_after = failure.retry_after or 0.0
             if attempt > len(RETRY_DELAYS) or retry_after > RETRY_AFTER_MAX_S:
@@ -1192,11 +1202,11 @@ class Pipeline:
         # an MCP call answered `pending` with `waiting` before (`_tell_waiting`) learns the end like a late one
         told = op.id in self._told
         late = op.answer.get("status") != "pending" and (self.elapsed(op) >= PENDING_AFTER_S or told)
-        if late:
-            self._told.discard(op.id)
-        if delivered and late and op.local_error is None and op.id not in self.finished:
-            self.finished.add(op.id)
-            await self._notify(op)
+        if delivered and late:
+            self._told.discard(op.id)  # kept until the end was delivered: a later delivery still sends the notice
+            if op.local_error is None and op.id not in self.finished:
+                self.finished.add(op.id)
+                await self._notify(op)
 
     async def _notify(self, op: Operation) -> None:
         if self.notify is None:

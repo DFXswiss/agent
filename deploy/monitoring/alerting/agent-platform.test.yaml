@@ -348,14 +348,20 @@ tests:
         values: '5000x60'
       - series: 'agent_runner_github_rate_remaining{server="test-device", account="account:1", resource="core"}'
         values: '4000x11 900x28 5000x20'
+      - series: 'agent_runner_github_rate_reset_timestamp_seconds{server="test-device", account="account:1", resource="core"}'
+        values: '600x39 4200x20'
       - series: 'agent_runner_github_rate_limit{server="test-device", account="account:1", resource="graphql"}'
         values: '5000x60'
       - series: 'agent_runner_github_rate_remaining{server="test-device", account="account:1", resource="graphql"}'
         values: '4900x60'
+      - series: 'agent_runner_github_rate_reset_timestamp_seconds{server="test-device", account="account:1", resource="graphql"}'
+        values: '3600x60'
       - series: 'agent_runner_github_rate_limit{server="ok-device", account="account:2", resource="core"}'
         values: '5000x60'
       - series: 'agent_runner_github_rate_remaining{server="ok-device", account="account:2", resource="core"}'
         values: '3000x60'
+      - series: 'agent_runner_github_rate_reset_timestamp_seconds{server="ok-device", account="account:2", resource="core"}'
+        values: '3600x60'
     alert_rule_test:
       - eval_time: 1m
         alertname: agent-runner-github-quota-low
@@ -366,6 +372,26 @@ tests:
           - exp_labels:
               { severity: warning, component: agent-platform, server: test-device, account: "account:1", resource: core }
       - eval_time: 12m
+        alertname: agent-runner-github-quota-low
+        exp_alerts: []
+
+  # GitHub quota below 20 % and then no request: the last answer (900 of 5000) stays in the gauges, but its window ends
+  # at minute 10 - the quota is full again, so the alarm is silent after the reset (review 2 of HOT-52).
+  - interval: 15s
+    input_series:
+      - series: 'agent_runner_github_rate_limit{server="test-device", account="account:3", resource="core"}'
+        values: '5000x400'
+      - series: 'agent_runner_github_rate_remaining{server="test-device", account="account:3", resource="core"}'
+        values: '900x400'
+      - series: 'agent_runner_github_rate_reset_timestamp_seconds{server="test-device", account="account:3", resource="core"}'
+        values: '600x400'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: agent-runner-github-quota-low
+        exp_alerts:
+          - exp_labels:
+              { severity: warning, component: agent-platform, server: test-device, account: "account:3", resource: core }
+      - eval_time: 90m
         alertname: agent-runner-github-quota-low
         exp_alerts: []
 
