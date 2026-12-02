@@ -21,6 +21,8 @@ describe('the contract', () => {
     expect(VIEW_NAMES).toEqual(contract.views);
     expect(FALLBACK).toBe(contract.fallback);
     expect(VIEW_PATTERNS).toEqual(contract.patterns);
+    // the order counts: a location without a tab is the first type of its screen
+    expect(Object.keys(VIEW_PATTERNS)).toEqual(Object.keys(contract.patterns));
     expect([...BUCKETS_MS]).toEqual(contract.buckets_ms);
     expect(BUCKETS_MS.length - 1).toBe(contract.limits.max_bucket);
     expect(MAX_COUNT).toBe(contract.limits.count);
@@ -61,7 +63,9 @@ describe('viewOf', () => {
     ['/o/org-1/monitoring', '', 'monitoring'],
     ['/o/org-1/monitoring/unassigned', '', 'monitoring.unassigned'],
     ['/o/org-1/monitoring/elsewhere', '', 'other'],
-    ['/o/org-1/t/task-1', '', 'task.terminal'],
+    // the plain link of a task opens the task, its tab "Details" (the owner's decision of 2026-12-02, ADR-105 addendum)
+    ['/o/org-1/t/task-1', '', 'task.details'],
+    ['/o/org-1/t/task-1', '?tab=terminal', 'task.terminal'],
     ['/o/org-1/t/task-1', '?tab=details', 'task.details'],
     ['/o/org-1/t/task-1', '?tab=chat', 'task.chat'],
     ['/o/org-1/t/task-1', '?tab=sessions', 'task.sessions'],
@@ -70,7 +74,7 @@ describe('viewOf', () => {
     ['/o/org-1/t/task-1', '?tab=charges', 'task.charges'],
     ['/o/org-1/t/task-1', '?tab=whiteboard', 'task.whiteboard'],
     ['/o/org-1/t/task-1', '?tab=audit', 'task.audit'],
-    ['/o/org-1/t/task-1', '?tab=nope', 'task.terminal'],
+    ['/o/org-1/t/task-1', '?tab=nope', 'task.details'],
     ['/o/org-1/s/sess-1', '', 'session.chat'],
     ['/o/org-1/s/sess-1', '?tab=chat', 'session.chat'],
     ['/o/org-1/s/sess-1', '?x=1&tab=children', 'session.children'],

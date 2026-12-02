@@ -130,7 +130,7 @@ test('renames an agent, keeps the name across a reload and names the agents as a
   await expect(page.getByTestId('task.agent.rename.input')).toHaveCount(0);
   // the hub stores the sealed event: the name comes back after a reload (the task row names the event)
   await visit(page, `/o/${user.org}/t/${task}`);
-  await openChat(page); // the task's header is on every tab but "Claude Code" (KONZEPT E-43)
+  await openChat(page); // the task's header is on every tab but "Claude Code"; the chat shows the agent's name too
   await expect(page.getByTestId('task.agent.name')).toHaveText('Report writer');
   // back to the automatic name and to a given one again
   await page.getByTestId('task.agent.rename').click();

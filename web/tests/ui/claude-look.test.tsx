@@ -4,12 +4,18 @@
 // (`claude-code-look.txt`), so the look cannot drift again: the header, a prompt, an answer, a run of tool calls folded,
 // opened and in the detailed transcript, a hook denial, a file change with its diff, a new file, the end of a turn, an
 // interrupted call, a subagent, a failed session, a guest error, the meta lines of the detailed transcript, a queued
-// instruction, the spinner, the input and the status line below it.
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+// instruction, the spinner, the input and the status line below it; and the platform's own items in the forms the
+// ADR-105 addendum records for them – an operation and its end, a work VM job and state, a test run, the browser, the
+// dedicated Mac, a run of file changes, a local session's text message, a session state, the waiting card, the model
+// access notice and the start of a session.
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
+import { formatTime } from '../../src/core/encoding/time';
 import { createI18n, formatEventTime, localTimeZone } from '../../src/core/i18n';
 import { putEvents } from '../../src/core/store/slices/events';
 import type { EventEntry } from '../../src/core/store/slices/events';
+import { putOperations } from '../../src/core/store/slices/operations';
+import { state as browserState } from '../core/browser/world';
 import { TaskScreen } from '../../src/ui/screens/task/TaskScreen';
 import { sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { MAIN, mount, TASK, verified } from './chat-world';
@@ -143,7 +149,7 @@ async function lookPage(state: 'idle' | 'working' = 'idle') {
     ],
     withdrawals: [],
   }));
-  mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${TASK}`);
+  mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${TASK}?tab=terminal`);
   await screen.findByTestId('task.terminal');
   act(() => putEvents(t.store, t.wg, [...events, queued]));
   await screen.findByTestId('chat.queue');
@@ -240,5 +246,206 @@ describe('the tab "Claude Code" draws the conversation as Claude Code 2.1.330 do
     expect(shown(failed, events)).toBe(
       expected('failed').replace('SESSION_FAILED', createI18n('en').error('oom').title),
     );
+  });
+});
+
+/** A page with the platform's own items, in the forms the ADR-105 addendum records. */
+async function platformPage(session: Record<string, unknown> = {}) {
+  const t = await taskWorld();
+  t.client.on(`GET /v1/tasks/${TASK}`, () => ({
+    task: taskRow(t, { state: 'idle' }),
+    sessions: [{ session: sessionRow(t, { state: 'idle', ...session }), transitions: [] }],
+  }));
+  t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null, next_after: null, head: 0 }));
+  t.client.on(`GET /v1/tasks/${TASK}/operations`, () => ({ operations: [], next_before: null }));
+  t.client.on('GET /v1/me/credentials', () => ({ credentials: [] }));
+  mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${TASK}?tab=terminal`);
+  await screen.findByTestId('task.terminal');
+  return t;
+}
+
+const OP = '0190f000-0000-7000-8000-0000000000b1';
+
+function operationEvent(t: TaskWorld, kind: string, body: unknown, seq: number): EventEntry {
+  const header = { id: `p${seq}`, kind, ref: OP, author: 'd1', task: TASK, session: MAIN, ts: at('12:00:30') };
+  return {
+    org: t.org,
+    scopeId: t.wg,
+    scopeSeq: seq,
+    receivedAt: null,
+    event: { header },
+    status: 'verified',
+    code: null,
+    header,
+    body,
+  };
+}
+
+describe("the platform's own items in Claude Code's forms (reference fixture)", () => {
+  it('draws operations, jobs, states, test runs, the browser, the Mac, file runs and text messages', async () => {
+    const t = await platformPage();
+    const main = (kind: string, body: unknown, time: string) =>
+      verified(t, kind, body, { session: MAIN, ts: at(time) });
+    const events = [
+      operationEvent(
+        t,
+        'operation.params',
+        { operation_id: OP, type: 'task.set_title', params: { title: 'Better title' } },
+        9001,
+      ),
+      operationEvent(t, 'operation.result', { operation_id: OP, status: 'succeeded', result: {} }, 9002),
+      main(
+        'workvm.state',
+        {
+          workvm_id: 'wvm-0123abcd',
+          state: 'created',
+          scope: 'session',
+          size: 'standard',
+          cpus: 4,
+          memory_mib: 8192,
+          disk_gib: 50,
+          implicit: false,
+          reason: null,
+          started_at: at('12:00:31'),
+          ended_at: null,
+          runtime_ms: 0,
+        },
+        '12:00:31',
+      ),
+      main(
+        'workvm.run',
+        {
+          workvm_id: 'wvm-0123abcd',
+          job_id: 'j-0123456789ab',
+          kind: 'exec',
+          command: 'make test',
+          state: 'exited',
+          exit_code: 0,
+          started_at: at('12:00:32'),
+          ended_at: at('12:00:34'),
+          duration_ms: 2000,
+          output: 'ok\n',
+          output_bytes: 3,
+        },
+        '12:00:34',
+      ),
+      main(
+        'test.run',
+        {
+          run_id: 'tr-0123456789ab',
+          operation_id: '0190f000-0000-7000-8000-00000000c009',
+          kind: 'unit',
+          command: 'npm test',
+          cwd: '/workspace',
+          size: 'standard',
+          state: 'failed',
+          exit_code: 1,
+          started_at: at('12:00:35'),
+          ended_at: at('12:01:35'),
+          duration_ms: 60_000,
+          ready_ms: 4_000,
+          summary: { passed: 12, failed: 3, skipped: null, errors: null },
+          log: null,
+          tail: 'FAIL a.test.ts\n',
+          reason: null,
+        },
+        '12:01:35',
+      ),
+      main('browser.state', browserState({ actions: 3, opened_at: null }), '12:01:36'),
+      main(
+        'mac.state',
+        {
+          mac_id: 'mac-0123abcd',
+          state: 'assigned',
+          scope: 'task',
+          purpose: 'Build the iOS app',
+          box: 'mini-01',
+          model: 'Mac mini (M6)',
+          chip: 'Apple M6',
+          position: null,
+          reason: null,
+          until: null,
+          started_at: at('12:01:37'),
+          ended_at: null,
+          runtime_ms: 0,
+        },
+        '12:01:37',
+      ),
+      main('session.file', { path: 'a.ts', op: 'edit', patch: '@@ -1 +1 @@\n-a\n+b\n' }, '12:01:38'),
+      main('session.file', { path: 'b.ts', op: 'edit', patch: '@@ -1 +1 @@\n-a\n+b\n' }, '12:01:39'),
+      verified(t, 'session.input', { text: 'Run the tests again.' }, { session: MAIN, ts: at('12:01:40') }),
+      main('session.status', { state: 'stopped' }, '12:01:41'),
+    ];
+    act(() => {
+      putOperations(t.store, [
+        {
+          operation_id: OP,
+          org_id: t.org,
+          wg_id: t.wg,
+          task_id: TASK,
+          session_id: MAIN,
+          device_id: 'd1',
+          actor_id: t.me.id,
+          type: 'task.set_title',
+          state: 'succeeded',
+          error_code: null,
+          retryable: false,
+          duplicate_of: null,
+          attempt: 1,
+          params_event_id: null,
+          result_event_id: null,
+          created_at: at('12:00:30'),
+          decided_at: null,
+          started_at: null,
+          finished_at: null,
+        },
+      ]);
+      putEvents(t.store, t.wg, events);
+    });
+    await screen.findByTestId('chat.browser.state');
+    const check = (element: HTMLElement, name: string) => expect(shown(element, events)).toBe(expected(name));
+    check(items('operation.params')[0]!, 'operation');
+    check(items('operation.result')[0]!, 'operation end');
+    check(items('workvm.state')[0]!, 'work vm state');
+    check(items('workvm.run')[0]!, 'work vm job');
+    check(items('test.run')[0]!, 'test run');
+    check(items('browser.state')[0]!, 'browser');
+    check(items('mac.state')[0]!, 'mac');
+    check(items('file-group')[0]!, 'file group');
+    check(items('session.input')[0]!, 'text message');
+    check(items('session.status')[0]!, 'session ended');
+  });
+
+  it('draws the waiting card, the model access notice and the start as Claude Code draws a notice and its status', async () => {
+    const t = await platformPage();
+    act(() =>
+      putEvents(t.store, t.wg, [
+        verified(t, 'task.meta', { title: 'T' }, { author: t.me.id }),
+        verified(
+          t,
+          'session.status',
+          {
+            state: 'waiting',
+            waiting_for: 'github_connection',
+            operation_id: '0193002d-0000-7000-8000-000000000051',
+            operation_type: 'github.list_issues',
+            repo: 'example-org/example-repo',
+            until: formatTime(Date.now() + 14 * 60_000 - 1000),
+          },
+          { session: MAIN, ts: formatTime(Date.now() - 5000), author: t.devices[0]!.id },
+        ),
+      ]),
+    );
+    const card = await screen.findByTestId('waiting.card');
+    // the connect controls are the chat's, below the notice's lines
+    const lines = claudeText(card).split('\n');
+    expect(lines.slice(0, 4).join('\n')).toBe(expected('waiting'));
+    cleanup();
+    await platformPage({ state: 'failed', state_reason: 'model_access_unavailable' });
+    expect(claudeText(await screen.findByTestId('chat.model-access'))).toBe(expected('model access'));
+    cleanup();
+    await platformPage({ state: 'requested' });
+    const start = await screen.findByTestId('terminal.start');
+    expect(claudeText(start).replace(/\d[\d,.]* s/g, '{seconds} s')).toBe(expected('start'));
   });
 });

@@ -40,7 +40,8 @@ export function OrchestratorScreen() {
     startHosted(env, (next) => live.current && setStep(next)).then(
       (started) =>
         live.current &&
-        navigate(`/o/${encodeURIComponent(started.orgId)}/t/${encodeURIComponent(started.taskId)}`, {
+        // the orchestrator's session was started: its task opens on "Claude Code" (the plain link opens "Details")
+        navigate(`/o/${encodeURIComponent(started.orgId)}/t/${encodeURIComponent(started.taskId)}?tab=terminal`, {
           replace: true,
         }),
       (caught: unknown) => live.current && setFailed(errorCode(caught)),

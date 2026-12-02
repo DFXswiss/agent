@@ -5,8 +5,9 @@
 // (`GET /v1/tasks/{task}/charges`, shown only when the hub lets the user read them, the failure in the words of the
 // tab "Costs"); below them the ticket fields with "Edit" and the status choice for writers (`TaskFields`: the same
 // form and requests as before, no write path of its own) and the linked pull requests with their state (`LinkList`,
-// as in the tab "Pull requests"). Readers see everything read-only. The task list links here (`?tab=details`); "Claude
-// Code" stays the default tab and "Chat" the second (KONZEPT E-43, ADR-105). The fields stack in one column on a phone
+// as in the tab "Pull requests"). Readers see everything read-only. It is the first tab and the default: the plain link
+// of a task opens it (the owner's decision of 2026-12-02, ADR-105 addendum); the task list links here (`?tab=details`)
+// as well, "Claude Code" and "Chat" follow it. The fields stack in one column on a phone
 // and wrap long values, so the tab never scrolls sideways.
 import { type ReactNode, useEffect, useId, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';

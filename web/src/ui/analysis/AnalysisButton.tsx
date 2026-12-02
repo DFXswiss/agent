@@ -58,7 +58,8 @@ function AnalysisDialog({ org, scope, workgroups, initial, name, onClose }: Anal
           : await prepareAnalysis(app.tasks, { org, wg, name: name(wg), scope, days, language: locale });
       kept.current = { wg, days, task };
       const sent = await sendTask(app.tasks, task);
-      navigate(`/o/${encodeURIComponent(org)}/t/${encodeURIComponent(sent.task.task_id)}`);
+      // an agent was started: its task opens on "Claude Code" with the start (the plain link opens "Details")
+      navigate(`/o/${encodeURIComponent(org)}/t/${encodeURIComponent(sent.task.task_id)}?tab=terminal`);
     } catch (failure) {
       const code = sendErrorCode(failure);
       if (!RETRYABLE.has(code)) kept.current = null;

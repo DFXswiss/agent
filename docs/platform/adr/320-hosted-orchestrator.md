@@ -34,8 +34,8 @@ developing itself.
 ### 1. One menu entry, exactly one hosted orchestrator per user
 - The main navigation has the entry **Orchestrator** for every signed-in user: below Home and Tasks, in the bar on a
   phone. It opens `/orchestrator`, a lazily loaded page that shows only the progress ("Orchestrator wird gestartet …"
-  and the current step) and then opens the orchestrator's task page, whose default tab is the Claude Code view
-  (ADR-105).
+  and the current step) and then opens the orchestrator's task page on its Claude Code view (`?tab=terminal`,
+  ADR-105; since 2026-12-02 the plain link of a task opens "Details").
 - The page runs `core/agents/hosted.ts`: `GET /v1/me/orchestrator` names the user's hosted orchestrator (its task, the
   task's newest main session and that session's orchestrator agent). Without one, the browser creates it: a task in
   the default workgroup of the user's private organization (verified log: private, founded by the user, no other active

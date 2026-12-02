@@ -91,6 +91,8 @@ describe('the button', () => {
     await waitFor(() => expect(router.state.location.pathname).toMatch(new RegExp(`^/o/${t.org}/t/`)));
     const [body] = posted(t);
     expect(router.state.location.pathname).toBe(`/o/${t.org}/t/${body!.task_id}`);
+    // an agent was started: its task opens on "Claude Code" (the plain link opens "Details")
+    expect(router.state.location.search).toBe('?tab=terminal');
     expect(body).toMatchObject({
       wg_id: t.wg,
       analysis: { scope: 'org', since: '2026-10-27T12:00:00.000Z', until: '2026-11-26T12:00:00.000Z' },

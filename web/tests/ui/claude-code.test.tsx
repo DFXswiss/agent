@@ -18,7 +18,7 @@ import { MAIN, mount, TASK, verified } from './chat-world';
 
 afterEach(() => vi.useRealTimers());
 
-/** The task page on "Claude Code" (the default tab); the hub has no events, the store gets them from the test. */
+/** The task page on "Claude Code" (`?tab=terminal`); the hub has no events, the store gets them from the test. */
 async function taskPage(
   t: TaskWorld,
   options: { session?: Record<string, unknown> | null; task?: Record<string, unknown>; search?: string } = {},
@@ -38,13 +38,26 @@ async function taskPage(
   const mounted = mount(
     t,
     [{ path: '/o/:org/t/:task', element: <TaskScreen /> }],
-    `/o/${t.org}/t/${TASK}${options.search ?? ''}`,
+    `/o/${t.org}/t/${TASK}${options.search ?? '?tab=terminal'}`,
   );
   await screen.findByTestId('task.screen');
   return { ...mounted, targets };
 }
 
 describe('task tab "Claude Code" (KONZEPT E-43, E-46)', () => {
+  it('is not where the plain link of a task opens: that is the task itself, its tab "Details"', async () => {
+    const t = await taskWorld();
+    const { router } = await taskPage(t, { search: '' });
+    expect(screen.getByTestId('task.tabs.details')).toHaveAttribute('aria-current', 'page');
+    expect(screen.queryByTestId('task.terminal')).toBeNull();
+    expect(screen.getByTestId('task.screen')).not.toHaveAttribute('data-layout');
+    // an unknown tab opens the task too; a link that names the tab opens "Claude Code"
+    await act(() => router.navigate(`/o/${t.org}/t/${TASK}?tab=nope`));
+    expect(screen.getByTestId('task.tabs.details')).toHaveAttribute('aria-current', 'page');
+    await act(() => router.navigate(`/o/${t.org}/t/${TASK}?tab=terminal`));
+    expect(await screen.findByTestId('task.terminal')).toBeInTheDocument();
+  });
+
   it('opens on the whole window: a slim bar, the text protocol in the dark look and one docked input', async () => {
     const t = await taskWorld();
     const { targets } = await taskPage(t);

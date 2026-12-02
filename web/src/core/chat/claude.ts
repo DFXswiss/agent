@@ -4,7 +4,7 @@
 // unified diff as the numbered rows Claude Code shows below "Update(path)", the runs of tool calls that its normal
 // view folds into one line ("Read 1 file, called platform 2 times · 1 failed") and the end of a turn ("Worked for 12s
 // · done 21:22"). The reference is Claude Code 2.1.330 (the version of `images/versions.json`), as the pull request of
-// this addendum compares it item by item; `web/tests/fixtures/claude-code-look.txt` holds the expected text.
+// this addendum compares it item by item; `web/tests/ui/claude-code-look.txt` holds the expected text.
 import { isRecord } from '../registry';
 import { TOOL_GROUP } from './files';
 import type { TimelineItem } from './timeline';

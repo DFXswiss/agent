@@ -1,6 +1,6 @@
 # ADR-105: A task looks like Claude Code started locally
 
-Status: Superseded by [E-46](../KONZEPT.md#e-46) as far as it rests on the terminal recording (2026-12-01; accepted 2026-11-27, revised the same evening for the client's acceptance criterion)
+Status: Superseded by [E-46](../KONZEPT.md#e-46) as far as it rests on the terminal recording (2026-12-01; accepted 2026-11-27, revised the same evening for the client's acceptance criterion); the default view changed on 2026-12-02: the task page opens on "Details", "Claude Code" is chosen (addendum below)
 
 - [KONZEPT](../KONZEPT.md): [E-43](../KONZEPT.md#e-43), [§6 Punkt 6](../KONZEPT.md#k-6-b6), [§6 Punkt 7](../KONZEPT.md#k-6-b7), [E-46](../KONZEPT.md#e-46)
 - Deviates from DESIGN.md: no
@@ -31,6 +31,10 @@ Decision for [E-43](../KONZEPT.md#e-43). Changes the default view of [§6 Punkt 
   scrolls its conversation itself on mouse wheel events.
 
 ## Decision
+> **Changed on 2026-12-02 (default view):** the task page no longer opens on "Claude Code"; an absent `tab` opens the
+> tab "Details", the task itself (addendum "The plain link opens the task" below). Everything else of decision 1 holds
+> for the tab "Claude Code" when it is chosen (`?tab=terminal`).
+
 1. **Whole window.** The task page opens on the tab **Claude Code** (`?tab=terminal`, absent `tab` = this tab). While
    it is open the page is the terminal over the whole window (`fixed inset-0`) with one slim dark bar: back to the
    tasks, the title, the tabs. Header, task menu and notices are on every other tab. The screen is the real TUI output
@@ -70,7 +74,8 @@ Without a keystroke path into the pane (§6 Punkt 7, ADR-016) these do not work 
   readable size and scrolls sideways; the TUI cannot be re-laid out per viewer.
 
 ## Consequences
-- The home send sequence (WEB-04) navigates to the task page, which opens on Claude Code with the start lines.
+- The home send sequence (WEB-04) navigates to the task page, which opens on Claude Code with the start lines (since
+  2026-12-02 explicitly with `?tab=terminal`; the plain link opens "Details", addendum below).
 - Tests and E2E specs that rely on the chat or the header open the Chat tab (`openChat`).
 - The input's geometry depends on the TUI's box rule; when a Claude Code upgrade changes the box, the input docks below
   the screen (no box found) until `core/terminal/screen.ts` follows – the Claude Code upgrade gate covers it with the
@@ -92,7 +97,7 @@ terminal view without history, the owner answered: "beides ist falsch, ich will 
 
 Decision:
 
-- The tab stays the default view of a task. It is built from Claude Code's own text log (the events of the session),
+- The tab stays the default view of a task (until 2026-12-02, see the addendum "The plain link opens the task"). It is built from Claude Code's own text log (the events of the session),
   never from a terminal recording ([E-46](../KONZEPT.md#e-46)): real, selectable text in the layout and markers of
   Claude Code, rendered by the web client; no terminal emulator, no stored screen, no pictures.
 - One source: the tab and the chat render the same timeline (`selectTimeline`). The tab is the full view: it also
@@ -168,3 +173,25 @@ Decision (E-46 stays: text only, nothing of a screen is recorded or transferred)
   /effort" and its tips are left out.
 - **Operation stays as it was:** one input, Enter sends a signed prompt, Esc interrupts, the same permissions; Ctrl+O
   only switches what is shown.
+
+## Addendum 2026-12-02: the plain link opens the task (owner's decision)
+
+Given the link `/o/<org>/t/<task>` of a task, the owner landed on "Claude Code" and said: "wenn ich sage gib mir den
+link zum task dann will ich den task, nicht claude code". Offered to hand out links with `?tab=details` instead: "nein,
+ich will dass es der default der plattform so macht".
+
+Decision (changes decision 1 as far as it sets the default, and [KONZEPT E-43](../KONZEPT.md#e-43) / [§6 Punkt
+6](../KONZEPT.md#k-6-b6), recorded there with the same words and date):
+
+- **The task is the tab "Details".** Its specification calls it "the task itself as a ticket" ([06-web.md](../spec/06-web.md)
+  section 5.2b), and the task lists already link it; no other view of the code or the KONZEPT is the task. It is the
+  first tab and opens for `/o/:org/t/:task` without `tab` or with an unknown one; "Claude Code" follows it, then
+  "Chat".
+- **Every link follows it.** The web app's own links to a task, the links of notifications and mails, the
+  `task_url` of a commit status and every link pasted from outside are the plain link, so they open the task; a link
+  with `tab` opens that tab as before (`?tab=terminal` "Claude Code").
+- **Starting an agent opens "Claude Code".** After the home composer, an analysis or the hosted orchestrator started
+  an agent, the client goes to `?tab=terminal`: the person chose to work with the agent and sees its start there
+  (06-web.md WEB-04). This is no link handed out; the plain link of the same task opens "Details".
+- The UI health report names a task page without `tab` `task.details` (`contracts/enums/ui-views.json`, order of
+  `patterns`, `contracts/changes/TASK-DEFAULT-DETAILS.md`).

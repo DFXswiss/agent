@@ -477,8 +477,8 @@ export async function isShown(page: Page, id: string): Promise<boolean> {
   if (kind === 'session' && name !== 'chat')
     return (await page.locator(`[data-testid="session.tabs.${name}"][aria-current="page"]`).count()) > 0;
   if (kind === 'tab' || kind === 'session')
-    // the default tab (the task's "Claude Code", the session's chat): shown without `aria-current` on some layouts –
-    // its content must be there
+    // the task's "Claude Code" and the session's chat (its default tab): shown without `aria-current` on some layouts
+    // – its content must be there
     return (await page.getByTestId(kind === 'tab' ? 'task.terminal' : 'chat.timeline').count()) > 0;
   return true;
 }

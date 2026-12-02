@@ -124,7 +124,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 | `/o/:org` | home: first-task composer (§4) and recent tasks of the default workgroup | org:member |
 | `/o/:org/tasks` | task overview: all tasks of the readable workgroups (§5.1a, KOR-32) | org:member |
 | `/o/:org/w/:wg` | task list + composer of a workgroup (§5.1) | wg:read |
-| `/o/:org/t/:task` | Claude Code view (§5.2a, default), tabs: Claude Code, Chat (§5.2), Details (§5.2b), Sessions, Pull requests (§5.6), Operations, Costs, Whiteboard, Audit | task:read |
+| `/o/:org/t/:task` | the task (§5.2b Details, default since 2026-12-02), tabs: Details, Claude Code (§5.2a, `?tab=terminal`), Chat (§5.2), Sessions, Pull requests (§5.6), Operations, Costs, Whiteboard, Audit | task:read |
 | `/o/:org/s/:session` | session detail: terminal (§5.5), chat of that session, children | task:read |
 | `/o/:org/whiteboard` and `/o/:org/w/:wg/whiteboard` | whiteboards (§6.1) | org:member / wg:read |
 | `/o/:org/members` | members and rights (§7.1) | org:member (edit: admin) |
@@ -723,7 +723,12 @@ Claude subscription → DFX access over OpenRouter (model) · used up until 14:0
 the time, `unusable`, `released`; an operator subscription is named "operator subscription"). A session the platform continued after its access was renewed (cause `renewed`, HOT-26, ADR-092 §5) shows the quiet line "Access renewed – continuing (Claude subscription)" / "Zugang erneuert – weiter (Claude-Abo)" instead; a session that waits because no subscription covers its model (cause `model_unavailable`, ADR-081 §4 point 8) shows "Waiting: no subscription with access to <model> free" / "Wartet: kein Abo mit Zugang zu <Modell> frei". It is read when the page opens, when the task or its main session changes state and
 after a reconnect; without a switch, or when the audit cannot be read, nothing is shown.
 
-### 5.2a Claude Code (`/o/:org/t/:task`, default tab, [E-43](../KONZEPT.md#e-43), [ADR-105](../adr/105-claude-code-view-as-task-default.md))
+### 5.2a Claude Code (`/o/:org/t/:task?tab=terminal`, [E-43](../KONZEPT.md#e-43), [ADR-105](../adr/105-claude-code-view-as-task-default.md))
+
+The second tab of the task page since the owner's decision of 2026-12-02 ("wenn ich sage gib mir den link zum task dann
+will ich den task, nicht claude code"; ADR-105 addendum): a person chooses it, and the client opens it after the home
+composer (WEB-04), an analysis or the hosted orchestrator started an agent. The plain link of a task opens Details
+(§5.2b).
 
 The full Claude Code session as text ([E-46](../KONZEPT.md#e-46); ADR-105 addendum of 2026-12-01, the owner's words
 "ich will das volle claude code, aber in text"). There is no terminal, no recorded screen and no terminal emulator: the
@@ -792,12 +797,14 @@ sees `chat.local-session` instead of the composer. A local session that was not 
 a new session), and one whose starter's agent was silent for 10 minutes fails with `local_unreachable`. After the
 session ended the tabs are as for every task (a prompt starts a platform session).
 
-### 5.2b Details (`/o/:org/t/:task?tab=details`, tab Details)
+### 5.2b Details (`/o/:org/t/:task`, default and first tab, also `?tab=details`)
 
 The task itself as a ticket: everything the platform knows about the task as an object, not its terminal, chat or
-sessions (`ui/task-tabs/details/`). The task list links here (a row of §5.1 and §5.1a opens `?tab=details`); "Claude
-Code" stays the default tab of the page and Chat the second (E-43, ADR-105), Details follows them; every other link to
-the task keeps working.
+sessions (`ui/task-tabs/details/`). Since the owner's decision of 2026-12-02 ("nein, ich will dass es der default der
+plattform so macht"; ADR-105 addendum, KONZEPT E-43) it is the first tab and opens for the plain link of a task – a
+link without `tab` or with an unknown one, from the app, a notification, a mail, a commit status or pasted from outside;
+the UI health report names it `task.details`. "Claude Code" (§5.2a) and Chat follow it. The task list links here
+(a row of §5.1 and §5.1a opens `?tab=details`); every link with a `tab` keeps opening that tab.
 
 - **About this task** (`task.details.summary`): number (`#<number>`, "–" from a hub before KOR-52), title, workgroup
   ("Workgroup without a name" until its name is known), the one state of the task's agent – the line of the start

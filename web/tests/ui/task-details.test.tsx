@@ -126,13 +126,13 @@ async function detailsPage(options: Options = {}) {
 const field = (id: string) => screen.getByTestId(`task.details.${id}`);
 
 describe('registration', () => {
-  it('registers "Details" after "Claude Code" (the default) and "Chat" (the second tab, E-43)', () => {
+  it('registers "Details" first, the default of the plain link, before "Claude Code" and "Chat" (ADR-105 addendum)', () => {
     expect(tab).toMatchObject({ id: 'details', labelKey: 'task.tab.details', Component: DetailsTab });
     expect(
       taskTabs()
         .map((entry) => entry.id)
         .slice(0, 4),
-    ).toEqual(['terminal', 'chat', 'details', 'sessions']);
+    ).toEqual(['details', 'terminal', 'chat', 'sessions']);
   });
 });
 
@@ -342,12 +342,13 @@ describe('the tab Details', () => {
     expect(screen.queryByTestId('task.details')).toBeNull();
     fireEvent.click(screen.getByTestId('task.tabs.details'));
     await screen.findByTestId('task.details');
-    expect(router.state.location.search).toBe('?tab=details');
+    // "Details" is the first tab: its link is the plain link of the task (ADR-105 addendum of 2026-12-02)
+    expect(router.state.location.search).toBe('');
     expect(screen.getAllByTestId('task.fields')).toHaveLength(1);
-    // "Claude Code" stays the default and one click away
+    // "Claude Code" is one click away
     fireEvent.click(screen.getByTestId('task.tabs.terminal'));
     await waitFor(() => expect(screen.getByTestId('task.screen')).toHaveAttribute('data-layout', 'terminal'));
-    expect(router.state.location.search).toBe('');
+    expect(router.state.location.search).toBe('?tab=terminal');
   });
 
   it('names the state of the agent from the record, its frames and the task row', async () => {

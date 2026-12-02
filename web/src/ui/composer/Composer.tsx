@@ -131,7 +131,8 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
       prepared.current = null;
       attachments.clear();
       await applyAutomatic(app.tasks, sent.task.task_id, choice, hasDefault);
-      navigate(`/o/${encodeURIComponent(org)}/t/${encodeURIComponent(sent.task.task_id)}`);
+      // the person started an agent: the task opens on "Claude Code" with its start (the plain link opens "Details")
+      navigate(`/o/${encodeURIComponent(org)}/t/${encodeURIComponent(sent.task.task_id)}?tab=terminal`);
     } catch (failure) {
       const code = sendErrorCode(failure);
       // only a retry that can succeed re-uses the request; anything else is prepared anew (e.g. after a rotation)

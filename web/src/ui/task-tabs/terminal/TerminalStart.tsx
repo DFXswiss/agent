@@ -65,11 +65,15 @@ export function TerminalStart({ task, onRetry }: { readonly task: TaskRow; reado
       {/* the waiting reason's own paragraph takes this line's colour (light on the dark page) */}
       <div
         aria-live="polite"
-        className="flex gap-2 [&_p]:font-normal [&_p]:text-inherit"
+        className="flex [&_p]:font-normal [&_p]:text-inherit"
         style={{ color: failed ? THEME.brightRed : ACCENT }}
         data-testid="terminal.start.head"
       >
-        {failed ? null : <span aria-hidden="true">✻</span>}
+        {failed ? null : (
+          <span aria-hidden="true" className="w-[2ch] shrink-0">
+            ✻
+          </span>
+        )}
         {head}
       </div>
       {failed && <p data-testid="terminal.start.body">{`  ⎿  ${message.body}`}</p>}

@@ -52,16 +52,23 @@ const put = (t: TaskWorld, ...entries: EventEntry[]) => act(() => putEvents(t.st
 
 describe('task page', () => {
   it('shows the tabs from the registry and switches by the tab parameter', async () => {
-    // the default tab is "Claude Code" (KONZEPT E-43, E-46): the text protocol; without a main session it says that
-    // Claude Code is starting
+    // the plain link opens the task itself, the tab "Details" (the owner's decision of 2026-12-02, ADR-105 addendum)
     const { t, router } = await taskPage({ search: '', task: { main_session_id: null }, session: null });
     const tabs = screen.getAllByTestId(/^task\.tabs\.[a-z]+$/).map((tab) => tab.dataset.testid);
     expect(tabs.slice(0, 4)).toEqual([
+      'task.tabs.details',
       'task.tabs.terminal',
       'task.tabs.chat',
-      'task.tabs.details',
       'task.tabs.sessions',
     ]);
+    expect(screen.getByTestId('task.tabs.details')).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByTestId('task.details.summary')).toBeInTheDocument();
+    expect(screen.queryByTestId('task.terminal')).toBeNull();
+    // "Claude Code" is a tab a person chooses: the text protocol; without a main session it says that Claude Code is
+    // starting
+    fireEvent.click(screen.getByTestId('task.tabs.terminal'));
+    await screen.findByTestId('task.terminal');
+    expect(router.state.location.search).toBe('?tab=terminal');
     expect(screen.getByTestId('task.tabs.terminal')).toHaveAttribute('aria-current', 'page');
     expect(screen.getByTestId('task.tabs.terminal')).toHaveTextContent('Claude Code');
     expect(screen.getByTestId('task.terminal.protocol')).toBeInTheDocument();
@@ -82,6 +89,10 @@ describe('task page', () => {
     expect(screen.getByTestId('task.tabs.sessions')).toHaveAttribute('aria-current', 'page');
     fireEvent.click(screen.getByTestId('task.tabs.terminal'));
     await screen.findByTestId('task.terminal');
+    expect(router.state.location.search).toBe('?tab=terminal');
+    // the first tab needs no parameter: back to the task is the plain link
+    fireEvent.click(screen.getByTestId('task.tabs.details'));
+    await screen.findByTestId('task.details.summary');
     expect(router.state.location.search).toBe('');
     expect(activeTab('?tab=nope', [{ id: 'a', label: 'A' }])).toBe('a');
     expect(t.client.of(`GET /v1/tasks/${TASK}`)).toHaveLength(1);

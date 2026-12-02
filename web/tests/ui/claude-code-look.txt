@@ -151,3 +151,69 @@
 
 ## status detailed
   {inactive|Showing detailed transcript · ctrl+o to toggle}
+
+# The platform's own items, in the forms the ADR-105 addendum records: an action with a result as a tool call, its end
+# as Claude Code reports a finished background task, a state as a `✻` status line, something a person must do as a
+# notice in the warning colour.
+
+## operation
+{success|●} {b|Rename task}(Better title)
+{inactive|  ⎿  Done · Renamed by session}
+     New title: Better title
+
+## operation end
+{success|●} Rename task finished: Done
+
+## work vm state
+{inactive|✻ Work VM created · Standard: 4 CPU, 8 GiB RAM, 50 GiB disk}
+
+## work vm job
+{success|●} {b|Command}(make test)
+{inactive|  ⎿  Exited · Exit code 0 · 2.0 s}
+     ok
+
+## test run
+{error|●} {b|Unit tests}(npm test)
+{inactive|  ⎿  }{error|Tests: 3 failed, 12 passed}
+     {inactive|Failed · Exit code 1 · 60.0 s · VM ready after 4.0 s}
+     FAIL a.test.ts
+
+## browser
+{success|●} {b|Browser open}
+{inactive|  ⎿  Page: https://example.com/}
+     {inactive|Actions: 3 · VM ready after 4.0 s}
+     {permission|Watch live}
+
+## mac
+{success|●} {b|Dedicated Mac assigned}(Build the iOS app)
+{inactive|  ⎿  mini-01: Mac mini (M6), Apple M6}
+
+## file group
+{success|●} {b|Update}(2 files)
+{inactive|  ⎿  }Changed {b|2} files
+
+## text message
+{bar,bg=userMessageBackground|❯ }{text,bg=userMessageBackground|Run the tests again.}
+
+## session ended
+{inactive|✻ Session ended}
+
+## waiting
+{warning|●} {b|Connect GitHub so that the task can go on}
+{inactive|  ⎿  }An operation of this task waits for your GitHub connection. Once it is connected, the task continues on its own.
+     {inactive|Operation: List issues · Repository: example-org/example-repo}
+     {inactive|Waits at most 14 min more.}
+
+## model access
+{warning|●} {warning|This task needs access to an AI model. Connect your Claude subscription – the task continues by itself once it is connected.}
+{inactive|  ⎿  }{permission|Connect Claude subscription}
+
+## start
+{claude|✻} {claude|Starting Claude Code in a VM – Assigning a VM ({seconds} s)}
+{text|  ⎿  ✓ Task accepted}
+{claude|     → Assigning a VM}
+{rule|     · VM ready}
+{rule|     · Sandbox ready}
+{rule|     · Starting the agent}
+{rule|     · Delivering the prompt}
+{rule|     · Agent working}

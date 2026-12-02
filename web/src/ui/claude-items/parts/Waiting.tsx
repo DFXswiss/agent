@@ -40,13 +40,13 @@ function Open({ card, task }: { readonly card: Card; readonly task: TaskRow }) {
         {isOwner ? t(`github.waiting.${kind}.body`) : t(`github.waiting.other.${kind}`, { owner: ownerName })}
       </Branch>
       <Branch first={false} color={CLAUDE.inactive}>
-        {`${t('github.waiting.operation')} `}
+        {`${t('github.waiting.operation')}: `}
         <span data-testid="waiting.operation" data-type={card.operationType}>
           {typeLabel(card.operationType)}
         </span>
         {card.repo !== null && (
           <>
-            {` · ${t('github.waiting.repo')} `}
+            {` · ${t('github.waiting.repo')}: `}
             <span data-testid="waiting.repo">{card.repo}</span>
           </>
         )}
