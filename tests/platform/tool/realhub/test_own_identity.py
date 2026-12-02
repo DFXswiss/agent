@@ -94,15 +94,22 @@ def test_the_next_agent_re_signs_what_the_previous_one_wrote(real: RealHub) -> N
     pair(real, carol)
     first = carol.agent_id
     assert run_ok(carol.tool, "credentials", "set-api-key", stdin="sk-test-" + "c" * 20)["stored"] is True
-    # Carol pairs her agent on another computer: it replaces the first one in every log
+    # Carol pairs a second agent on another computer: it joins the first one, which stays (ADR-432)
     moved = Person(carol.actor, make_tool(real.root / "carol-moved"), carol.cred_key)
     pair(real, moved)
     assert moved.agent_id != first
+    agents = {row["agent_id"]: row["state"] for row in run_ok(moved.tool, "agents", "list")["agents"]}
+    assert agents == {first: "active", moved.agent_id: "active"}
+    assert run_ok(carol.tool, "status")["agent_id"] == first
+    # what the first agent wrote stays valid for the second, nothing is re-signed by a pairing
+    listed = run_ok(moved.tool, "credentials", "list")["credentials"]
+    assert [(item["kind"], item["status"]) for item in listed] == [("anthropic_api_key", "verified")]
+    assert "credentials" not in run_ok(moved.tool, "status").get("upkeep", {})  # no rotation owed
     real.fleet.platform.ensure_root()  # the rotation reads the platform log (decertified devices)
-    # the new agent's next command rotates the credential key the replaced agent lost, re-signing its record
-    rotated = run_ok(moved.tool, "status")["upkeep"]["credentials"]
+    # only an explicit revocation ends the first agent; the credential key it lost is rotated, its record re-signed
+    revoked = run_ok(moved.tool, "agents", "revoke", "--id", first)
+    rotated = revoked["credentials"]
     assert (rotated["status"], rotated["records"], rotated["dropped"]) == ("rotated", 1, [])
-    assert "upkeep" not in run_ok(moved.tool, "status")  # handled once
     listed = run_ok(moved.tool, "credentials", "list")["credentials"]
     assert [(item["kind"], item["status"]) for item in listed] == [("anthropic_api_key", "verified")]
     agents = {row["agent_id"]: row["state"] for row in run_ok(moved.tool, "agents", "list")["agents"]}

@@ -15,9 +15,9 @@ NEXT: dict[str, str] = {
     ),
     "agent_revoked": (
         "This agent was revoked explicitly: in the settings, with `agents revoke`, or because its platform session "
-        "ended (another pairing never revokes it). The one step: pair again (`agent-platform pair --hub <url>`), "
-        "only if the user asks for it. An account of your own (no passkey): take it back with `agent-platform "
-        "recover --hub <url>` and its recovery code."
+        "ended (another pairing never revokes it). Pair again (`agent-platform pair --hub <url>`), only if the "
+        "user asks for it. An account of your own (no passkey): take it back with `agent-platform recover --hub "
+        "<url>` and its recovery code."
     ),
     "hub_unreachable": "Check the network connection and the hub address, then run the command again.",
     "hub_refused": "The hub refused the request or sent an answer that does not verify; see `hub_error`/`reason`.",
