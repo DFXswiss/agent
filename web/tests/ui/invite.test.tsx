@@ -185,9 +185,14 @@ describe('InviteScreen', () => {
     fireEvent.click(screen.getByTestId('invite.unlock'));
     const message = await screen.findByTestId('prf-required');
     expect(message).toHaveAttribute('data-context', 'register');
-    expect(message).toHaveTextContent('Sie brauchen einen Passkey, der Ihre Daten öffnen kann.');
-    expect(message).toHaveTextContent('Mit den in Bitwarden gespeicherten Passkeys');
+    // what is missing in plain words, what works and what does not, and the button with the new wording
+    expect(screen.getByTestId('prf-required.why')).toHaveTextContent('die Passkey-Erweiterung „PRF“ fehlt');
+    expect(screen.getByTestId('prf-places.works')).toHaveTextContent('Safari ab iOS 18 bzw. macOS 15');
+    expect(screen.getByTestId('prf-places.works')).toHaveTextContent('iCloud-Schlüsselbund');
+    expect(screen.getByTestId('prf-places.works')).toHaveTextContent('Google Passwortmanager');
+    expect(screen.getByTestId('prf-places.not')).toHaveTextContent('Bitwarden');
     expect(message).toHaveTextContent('Löschen Sie den eben angelegten Passkey');
+    expect(screen.getByTestId('prf-required.retry')).toHaveTextContent('Noch einmal mit einem anderen Passkey');
     expect(screen.queryByTestId('prf-required.later')).toBeNull();
     // no account, no bound invitation, signed out
     expect(hub.users.has(userId)).toBe(false);
@@ -201,6 +206,36 @@ describe('InviteScreen', () => {
     fireEvent.click(screen.getByTestId('invite.create-passkey'));
     fireEvent.click(await screen.findByTestId('invite.unlock'));
     await waitFor(() => expect(harness.router.state.location.pathname).toMatch(/^\/o\//));
+  });
+
+  it('warns before the passkey when the browser reports no PRF support, and still lets the user try', async () => {
+    vi.stubGlobal('PublicKeyCredential', { getClientCapabilities: async () => ({ 'extension:prf': false }) });
+    try {
+      const auth = new FakeAuthenticator();
+      auth.prf = false;
+      const harness = await openInvite(new SimHub(), auth, ['de']);
+      const warning = await screen.findByTestId('prf-warning');
+      expect(warning).toHaveTextContent('Mit diesem Browser klappt die Registrierung voraussichtlich nicht');
+      expect(warning).toHaveTextContent('Einladungslink aus Ihrer Nachricht');
+      expect(warning).toHaveTextContent('Google Passwortmanager');
+      expect(screen.getByTestId('invite.create-passkey')).toBeEnabled();
+      await toUnlock(harness);
+      fireEvent.click(screen.getByTestId('invite.unlock'));
+      expect(await screen.findByTestId('prf-required')).toBeInTheDocument();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('shows no warning when the browser reports PRF support', async () => {
+    vi.stubGlobal('PublicKeyCredential', { getClientCapabilities: async () => ({ 'extension:prf': true }) });
+    try {
+      await openInvite();
+      await act(async () => undefined);
+      expect(screen.queryByTestId('prf-warning')).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('says when the hub could not free the invitation at once (an older hub)', async () => {

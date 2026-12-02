@@ -1,8 +1,10 @@
-// "This passkey cannot unlock your data" (06-web.md section 3.3; KOR-22, ADR-055): a passkey whose sign-in gave no PRF
+// "This passkey cannot open your data" (06-web.md section 3.3; KOR-22, ADR-055): a passkey whose sign-in gave no PRF
 // output is not accepted for a new account, as a further passkey or as the new passkey of a recovery. One message for
-// all three, with what works and what does not (texts in the `passkeys` catalog, the one place of the provider list),
-// the hint to delete the unusable passkey in the password manager, and "Try again with another passkey".
+// all three: what is missing in plain words, the line about what happened, the browsers and places that work and those
+// that do not (`PrfPlaces`, the one place of that list), the hint to delete the unusable passkey in the password
+// manager, and "Try again with a different passkey".
 import { useI18n } from '../i18n';
+import { PrfPlaces } from './PrfPlaces';
 
 export interface PrfRequiredProps {
   /** Where the passkey was refused (the line about what happened). */
@@ -19,17 +21,16 @@ export function PrfRequired({ context, released = true, removed = true, onRetry 
   return (
     <section role="alert" className="flex flex-col gap-3" data-testid="prf-required" data-context={context}>
       <h2 className="text-xl font-semibold">{t('passkeys.prf-required.title')}</h2>
-      <p className="font-semibold">{t('passkeys.prf-required.body')}</p>
+      <p className="font-semibold" data-testid="prf-required.why">
+        {t('passkeys.prf-required.body')}
+      </p>
       {released ? (
         <p>{t(`passkeys.prf-required.${context}`)}</p>
       ) : (
         <p data-testid="prf-required.later">{t('passkeys.prf-required.later')}</p>
       )}
       {!removed && <p data-testid="prf-required.not-removed">{t('passkeys.prf-required.not-removed')}</p>}
-      <ul className="list-disc pl-6">
-        <li>{t('passkeys.prf-required.works')}</li>
-        <li>{t('passkeys.prf-required.bitwarden')}</li>
-      </ul>
+      <PrfPlaces />
       <p className="text-sm text-gray-700">{t('passkeys.prf-required.delete')}</p>
       <button
         type="button"

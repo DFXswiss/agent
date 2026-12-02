@@ -189,7 +189,7 @@ States and steps (`04-crypto.md` §5.1–§5.3):
 | `existing_account` (org invites) | "Join <org> with your existing account", "You have not joined <org> yet"; one main button: "Join <org> as <name>" when unlocked (the name of the account's own `member.profile` in its orgs), else "Join <org> with my account" (one passkey gesture signs in, unlocks and joins); the name is the account's, "Use another name in this organization" opens the field (asked for only when no org of the account has a name); side paths "Use another account", "Create a new account instead" (KOR-36) | login ceremony §3.4 if locked, in the same action; then `accept` with the registered identity (`04-crypto.md` §5.2a); `invite_registered` → error state |
 | `create_passkey` | gesture 1 explained ("Your device will ask you to create a passkey") | `POST /v1/passkeys/register/begin` (ES256 only), `navigator.credentials.create()`, `POST /v1/passkeys/register/finish` (incl. the self-wrap of the user's new `CK_1`) |
 | `unlock_passkey` | gesture 2 explained ("Confirm once more to sign in") | login ceremony §3.4; `PUT /v1/me/bundles/{slot}` with the PRF output |
-| `prf_required` | §3.3 – the new passkey gave no PRF output: the registration is withdrawn, "Try again with another passkey" returns to `intro` (KOR-22); with PRF the flow goes from `unlock_passkey` straight to `accept` | `DELETE /v1/me/registration` |
+| `prf_required` | §3.3 – the new passkey gave no PRF output: the registration is withdrawn, "Try again with a different passkey" returns to `intro` (KOR-22); with PRF the flow goes from `unlock_passkey` straight to `accept` | `DELETE /v1/me/registration` |
 | `accept` | progress "Joining …"; a failure (hub unavailable, new release) says "You have not joined yet – try again" with "Try again" in the same tab (the code stays in the screen's memory); a retry after an accept whose answer was lost finds the membership (`GET /v1/me`) and continues with `done` | `POST /v1/orgs/{org}/log` (`accept`) or `POST /v1/orgs` (genesis for platform invites, §3.1.1) |
 | `done` | navigate to `/o/:org` with the first-task composer (§4); after an org invitation the header shows "You are now a member of <org>" until closed (KOR-36) | – |
 | `missing` | no code in this tab (reloaded after the code left the address): "The invitation link is no longer in this tab … Nothing was joined. Open the invitation link once more." (KOR-36) | – |
@@ -228,13 +228,23 @@ No step of the registration asks for the recovery code, and nothing re-types it.
 
 **PRF required (KOR-22, ADR-055).** A passkey whose sign-in gives no PRF output is not accepted – at registration
 (gesture 2 of §3.1), when adding a passkey (§3.6) and for the new passkey of a recovery (§3.5). One message for all
-three: "This passkey cannot open your data. You need a passkey that can open your data.", one line about what happened
+three: "This passkey cannot open your data", what is missing in plain words (the data is encrypted with a key only the
+passkey can produce; this passkey does not deliver it – the passkey extension "PRF" is missing – because of the place
+where it was saved, not because of the user), one line about what happened
 (registration: no account was created, the invitation is still valid; adding: the passkey was not added; recovery:
-the passkey was not added, the recovery code still works), what works (the passkeys built into the device: iCloud
-Keychain on Apple devices from iOS 18 / macOS 15, Google Password Manager on Android and in Chrome), what does not
-(Bitwarden currently does not support PRF for the passkeys it stores), the hint to delete the unusable passkey in the
-password manager, and "Try again with another passkey". The provider list lives in one place, the `passkeys`
-catalog (`passkeys.prf-required.*`). Clean-up before the message: registration – `DELETE /v1/me/registration`
+the passkey was not added, the recovery code still works), what works (Safari from iOS 18 / macOS 15 with the passkey
+in iCloud Keychain, iOS 18.4 recommended; an up-to-date Chrome with the passkey in Google Password Manager), what does
+not work reliably (password manager extensions such as Bitwarden; Windows Hello depending on the Windows version), how
+to keep an extension from taking the passkey, the hint to delete the unusable passkey in the password manager, and
+"Try again with a different passkey". The browser and provider list lives in one place, `PrfPlaces` with the
+lazily added area `prf-places` (`prf-places.*`, also the texts of the warning below).
+
+**Warning before the passkey.** On both invitation pages (§3.1, §3.1.1) the part that creates a new account asks the
+browser first (`PublicKeyCredential.getClientCapabilities()`, `extension:prf`). Only an explicit `false` shows the
+warning `PrfWarning` above "Create passkey": registration will probably not work in this browser, open the invitation
+link in one of the browsers of `PrfPlaces`, and the user may still try. `true` only says that the browser forwards
+PRF, not that the place where the passkey is saved delivers it, so gesture 2 still decides; a browser without the
+method shows nothing. Clean-up before the message: registration – `DELETE /v1/me/registration`
 (`03-api.md` §4.1) deletes the unfinished account and frees the invitation at once, then the browser signs out; if the
 hub cannot (older hub), the message adds that the invitation is usable again after 24 h at the latest (orphan job);
 adding – the previous session removes the new passkey (`DELETE /v1/passkeys/{id}`, which also ends its new session);

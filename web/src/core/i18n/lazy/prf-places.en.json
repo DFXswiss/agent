@@ -1,0 +1,12 @@
+{
+  "works": "This works:",
+  "apple": "iPhone, iPad or Mac: Safari on iOS 18 or macOS 15 and later (on iPhone and iPad preferably iOS 18.4 or later), saving the passkey in iCloud Keychain (the Passwords app).",
+  "google": "Windows, Mac, Linux or Android: an up-to-date Google Chrome, saving the passkey in Google Password Manager.",
+  "not": "This does not work reliably at the moment:",
+  "managers": "Passkeys saved by a password manager extension in the browser, for example Bitwarden.",
+  "windows": "Windows Hello – depending on the Windows version the extension is missing there. On Windows, save the passkey in Chrome in Google Password Manager instead.",
+  "choose": "If a password manager extension shows its own window while the passkey is created, choose to save the passkey in the browser or on the device there, or turn the extension off for this site for a moment.",
+  "warning.title": "Registration will probably not work in this browser",
+  "warning.body": "Your account needs a passkey that can encrypt your data (the passkey extension “PRF”). This browser reports that it does not support it. Better open the invitation link from your message in one of these browsers:",
+  "warning.anyway": "You can still try here. If it fails, no account remains and your invitation is still valid."
+}

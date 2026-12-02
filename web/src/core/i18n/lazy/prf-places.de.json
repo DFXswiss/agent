@@ -1,0 +1,12 @@
+{
+  "works": "Das funktioniert:",
+  "apple": "iPhone, iPad oder Mac: Safari ab iOS 18 bzw. macOS 15 (auf iPhone und iPad am besten ab iOS 18.4), Passkey im iCloud-Schlüsselbund (App „Passwörter“) speichern.",
+  "google": "Windows, Mac, Linux oder Android: aktuelles Google Chrome, Passkey im Google Passwortmanager speichern.",
+  "not": "Das funktioniert derzeit nicht zuverlässig:",
+  "managers": "Passkeys, die eine Passwortmanager-Erweiterung im Browser speichert, etwa Bitwarden.",
+  "windows": "Windows Hello – je nach Windows-Version fehlt dort die Erweiterung. Speichern Sie den Passkey unter Windows besser in Chrome im Google Passwortmanager.",
+  "choose": "Zeigt beim Anlegen eine Passwortmanager-Erweiterung ihr eigenes Fenster, wählen Sie dort, den Passkey im Browser oder auf dem Gerät zu speichern, oder schalten Sie die Erweiterung für diese Seite kurz aus.",
+  "warning.title": "Mit diesem Browser klappt die Registrierung voraussichtlich nicht",
+  "warning.body": "Ihr Konto braucht einen Passkey, der Ihre Daten verschlüsseln kann (die Passkey-Erweiterung „PRF“). Dieser Browser meldet, dass er das nicht unterstützt. Öffnen Sie den Einladungslink aus Ihrer Nachricht besser in einem dieser Browser:",
+  "warning.anyway": "Sie können es hier trotzdem versuchen. Scheitert es, bleibt kein Konto zurück und Ihre Einladung gilt weiter."
+}

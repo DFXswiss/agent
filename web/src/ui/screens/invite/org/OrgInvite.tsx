@@ -9,8 +9,9 @@
 //   any passkey) and "Create a new account".
 // - `intro` (nobody signed in): "I already have an account – sign in and join" first (the same one-go join), then
 //   "New here – create an account with a passkey" with the display name (gesture 1, gesture 2 – the registration of
-//   WEB-03; a passkey without PRF output ends in `prf_required` with the registration withdrawn, KOR-22), and a sentence
-//   against a second account by mistake.
+//   WEB-03; a passkey without PRF output ends in `prf_required` with the registration withdrawn, KOR-22; a browser that
+//   reports no PRF support gets the warning of `PrfWarning` before the passkey exists), and a sentence against a second
+//   account by mistake.
 // → `accept` (`accept` with `sig` and `inv_sig`, self-wraps of the current package keys, `member.profile`) → the
 // remaining self-wraps queued for the job, the org installed and remembered as the last org → `/o/:org` with "You are
 // now a member of <org>" (`joined` slice). Until then every step says that the user has not joined yet. A cancelled
@@ -49,6 +50,7 @@ import { errorCode } from '../../../shell/errors';
 import { unlockSignIn, uploadMissingSlot, withdrawRegistration } from '../../../prf-missing/device';
 import { PrfRequired } from '../../../prf-missing/PrfRequired';
 import { PrfMissing } from '../../../prf-missing/PrfMissing';
+import { PrfWarning } from '../../../prf-missing/PrfWarning';
 import { useAgentCode } from '../../connect/AgentCode';
 import { RequesterMessage } from '../../connect/RequesterMessage';
 import { AgentNotice, ProposedName } from '../AgentNotice';
@@ -445,6 +447,7 @@ export function OrgInvite({
             <h3 className="font-semibold">{t('invite-org.intro.new.title')}</h3>
             {nameField(step.step === 'create_passkey')}
             <p>{t('invite.create.explain')}</p>
+            <PrfWarning />
             <button
               type="submit"
               className={PRIMARY}
