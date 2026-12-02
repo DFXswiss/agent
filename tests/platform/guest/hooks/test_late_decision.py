@@ -209,7 +209,8 @@ def test_a_turns_end_survives_a_control_process_busy_with_file_transfers(
     assert (response.status, body_of(response)) == (200, {})
     eventually(lambda: idle.ended == [event])
     assert control.reported() == []  # the session goes on
-    assert [op for op, _ in control.calls].count("session.turn_ended") == 3  # two late answers, then in time
+    assert control.late["session.turn_ended"] == 0  # both late answers were used up by the attempts
+    assert [op for op, _ in control.calls].count("session.turn_ended") == 1  # then answered in time, once
 
 
 def test_a_turns_end_whose_record_never_gets_through_still_ends_the_turn(
