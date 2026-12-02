@@ -36,8 +36,12 @@ _LIBRARIES = tuple({sysconfig.get_paths()[key] for key in ("stdlib", "platstdlib
 
 
 def _own(filename: str) -> bool:
-    """A frame of our code: neither the standard library nor an installed package."""
-    return not filename.startswith(_LIBRARIES) and "site-packages" not in filename and "dist-packages" not in filename
+    """A frame of our code: one of our packages (`agent_*`, also when installed into site-packages), else neither the
+    standard library nor an installed package."""
+    path = filename.replace("\\", "/")
+    if "/site-packages/agent_" in path or "/dist-packages/agent_" in path:
+        return True
+    return not filename.startswith(_LIBRARIES) and "site-packages" not in path and "dist-packages" not in path
 
 
 def place(exc: BaseException, frames: int = FRAMES) -> str:
@@ -48,29 +52,50 @@ def place(exc: BaseException, frames: int = FRAMES) -> str:
     if not stack:
         return "-"
     chosen = [stack[0], *[frame for frame in stack[1:] if _own(frame.filename)]][:frames]
-    return "<".join(f"{_file(frame.filename)}:{frame.lineno}:{frame.name}" for frame in chosen)
+    return "<".join(f"{_shown(frame.filename)}:{frame.lineno}:{frame.name}" for frame in chosen)
+
+
+def _shown(filename: str) -> str:
+    """The path below our package for our own frames; a library frame keeps its base name only (an installation below a
+    directory named agent_... never appears)."""
+    return _file(filename) if _own(filename) else PurePath(filename).name
 
 
 class PassAlarm:
     """The alarm of the passes of a daemon task's round (HOT-59). Since a pass no longer ends its task, the supervisor's
     `task_failing` never sees a failure a pass catches - also one that does not belong to a single VM, such as
     `OSError` `EMFILE` (too many open files) in every listing of every round. So the first unexpected failure of a pass
-    raises `runner.alert pass_failing area=<area> pass=<name> error= [errno=] at=` once, and the first round in which
-    the pass runs without one ends it (`runner.alert pass_recovered`)."""
+    raises `runner.alert pass_failing area=<area> pass=<name> error= [errno=] at=` once, and `CLEAN_PASSES` passes in
+    a row without one end it (`runner.alert pass_recovered`): a pass that fails every other round, or that had nothing
+    to do in one round, does not flap between the two (review of HOT-59)."""
+
+    CLEAN_PASSES = 3
 
     def __init__(self, log: Callable[[str], None], area: str) -> None:
         self.log = log
         self.area = area
         self.failing: dict[str, str] = {}
         """The passes whose alarm is raised, with the failure that raised it."""
+        self.clean: dict[str, int] = {}
+        """Per pass in alarm: the passes in a row without a failure since its last failure."""
 
     def failed(self, name: str, cause: str) -> None:
+        self.clean[name] = 0
         if name not in self.failing:
             self.failing[name] = cause
             self.log(f"runner.alert pass_failing area={self.area} pass={name} {cause}")
 
     def ok(self, name: str) -> None:
+        if name not in self.failing:
+            return
+        self.clean[name] = self.clean.get(name, 0) + 1
+        if self.clean[name] >= self.CLEAN_PASSES:
+            self.clear(name)
+
+    def clear(self, name: str) -> None:
+        """End the alarm of a pass at once (a pass that runs no more, such as a reconciliation that is done)."""
         if self.failing.pop(name, None) is not None:
+            self.clean.pop(name, None)
             self.log(f"runner.alert pass_recovered area={self.area} pass={name}")
 
 

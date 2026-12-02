@@ -57,6 +57,48 @@ def test_a_failure_deep_in_the_standard_library_still_names_our_place() -> None:
     assert all(not part.startswith(("decoder.py", "__init__.py")) for part in ours)
 
 
+def test_a_library_frame_below_a_directory_named_agent_keeps_only_its_base_name() -> None:
+    import json  # noqa: PLC0415
+
+    def parse() -> None:
+        json.loads("not json")
+
+    error = _caught(parse)
+    assert error.__traceback__ is not None
+    tb = error.__traceback__
+    while tb.tb_next is not None:
+        tb = tb.tb_next
+    stdlib = tb.tb_frame.f_code.co_filename
+    assert failplace.place(error).startswith(f"{stdlib.rsplit('/', 1)[-1]}:")
+    assert "/" not in failplace.place(error).split("<")[0]
+
+
+def test_our_packages_count_as_our_own_frames_also_when_installed() -> None:
+    assert failplace._own("/v/lib/python3.12/site-packages/agent_runner/vm/lima.py")
+    assert not failplace._own("/v/lib/python3.12/site-packages/psycopg/pool.py")
+
+
+def test_a_pass_that_fails_every_other_round_does_not_flap() -> None:
+    """Review of HOT-59: the alarm ends only after clean passes in a row."""
+    lines: list[str] = []
+    alarm = failplace.PassAlarm(lines.append, "workvm")
+    for _ in range(4):
+        alarm.failed("slot_pass", "error=OSError errno=EMFILE at=-")
+        alarm.ok("slot_pass")
+    alarm.ok("health_pass")  # a pass without alarm stays quiet
+    assert lines == ["runner.alert pass_failing area=workvm pass=slot_pass error=OSError errno=EMFILE at=-"]
+    for _ in range(alarm.CLEAN_PASSES - 1):
+        alarm.ok("slot_pass")
+    assert lines[-1] == "runner.alert pass_recovered area=workvm pass=slot_pass"
+    alarm.failed("reconcile", "error=RuntimeError at=-")
+    alarm.clear("reconcile")  # a pass that runs no more ends its alarm at once
+    alarm.clear("reconcile")
+    assert lines[-2:] == [
+        "runner.alert pass_failing area=workvm pass=reconcile error=RuntimeError at=-",
+        "runner.alert pass_recovered area=workvm pass=reconcile",
+    ]
+
+
 def test_a_note_outside_a_pass_is_only_the_text() -> None:
     assert failplace.note(ValueError("x")) == "error=ValueError at=-"
 

@@ -36,7 +36,8 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
   that runs longer than 60 s before each failure); `runner.alert task_recovered` ends it after the window of that
   rule without failure (HOT-59, decisions/HOT-59.md). Once the supervisor returned (7 s), the daemon gives running teardowns 1 s, cancels
   the asyncio tasks outside it, closes its pool and ends 10 s later at the latest whatever still runs
-  (`exit_watchdog`), so the service manager can always restart it. The passes of the tasks `workvm`, `workvm_health`,
+  (`exit_watchdog`), so the service manager can always restart it: normally within the 10 s below, at the latest
+  about 17 s after SIGTERM (a `limactl` call still running in a thread), before launchd's own kill at 20 s. The passes of the tasks `workvm`, `workvm_health`,
   `vm-pool` and `vm-idle` catch a failure per VM, pool entry and instance (`runner.workvm step_failed`) and per pass
   (`pass_failed`); the first failure of a pass raises `runner.alert pass_failing` once, also one of the whole device
   such as `errno=EMFILE`. The start reconciliation runs once per daemon, not again after a restart of the task; a

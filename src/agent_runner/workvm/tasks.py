@@ -39,6 +39,11 @@ async def _round(workvms: Any, name: str, work: Awaitable[Any]) -> None:
     await guarded(workvms.deps.log, "workvm", name, work, alarm=workvms.alarm)
 
 
+def _reconciled(workvms: Any) -> bool:
+    """Whether the start reconciliation is done - read anew after the pass that may have finished it."""
+    return bool(workvms.reconciled)
+
+
 async def run_workvm(context: Any) -> None:
     """The start reconciliation runs once per daemon (`WorkVms.left_over`, `reconciled`, `runs_reconciled`): a restart
     of this task after a failure never takes the VMs and test runs sessions started since for leftovers of the old
@@ -57,6 +62,8 @@ async def run_workvm(context: Any) -> None:
     while not context.stopping.is_set():
         if not workvms.reconciled:  # a leftover whose step failed is tried again (`WorkVms.reconcile`)
             await _round(workvms, "reconcile", workvms.reconcile(await workvms.left_over()))
+            if _reconciled(workvms):  # the pass runs no more: its alarm, if any, ends with it
+                workvms.alarm.clear("reconcile")
         await _round(workvms, "guard_pass", workvms.guard_pass())
         await _round(workvms, "browser_idle_pass", browsers.idle_pass())
         await _round(workvms, "idle_pass", workvms.idle_pass())

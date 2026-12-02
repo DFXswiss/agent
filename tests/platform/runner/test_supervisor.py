@@ -223,6 +223,46 @@ def test_a_task_that_fails_after_more_than_a_window_each_time_raises_the_alarm_t
     assert text.index("task_recovered") > text.index("task_failed name=t error=Boom", text.index("task_failing"))
 
 
+def test_an_hourly_alarm_does_not_recover_while_the_task_keeps_failing_now_and_then() -> None:
+    """Review of HOT-59: after the hour's alarm a failure every 5 minutes reported a recovery and the alarm flapped."""
+    clock = Clock()
+    state = {"n": 0}
+    stop: list[Callable[[], None]] = []
+
+    async def task(_ctx: object) -> None:
+        state["n"] += 1
+        if state["n"] <= 21:
+            clock.now += 70.0
+            raise Boom
+        if state["n"] <= 40:
+            clock.now += 300.0  # fewer than 21 an hour now, but never an hour without failure
+            raise Boom
+        stop[0]()
+        await asyncio.Event().wait()
+
+    sup, log = make([TaskSpec("t", task)], clock)
+    stop.append(sup.request_stop)
+    assert asyncio.run(sup.run(Ctx())) == 0
+    text = log.getvalue()
+    assert text.count("runner.alert task_failing name=t") == 1
+    assert "task_recovered" not in text
+    assert sup.failing == ["t"]
+
+
+def test_a_quick_alarm_waits_for_the_hour_while_the_hours_count_holds() -> None:
+    from agent_runner.supervisor import _TaskState  # noqa: PLC0415
+
+    clock = Clock()
+    sup, log = make([], clock)
+    state = _TaskState(TaskSpec("t", failing_until(clock, 0, []).run), recent=[0.0] * 21, alerted=True)
+    sup._settled(state)
+    assert (state.alerted, state.alert_window) == (True, 3600.0)
+    clock.now = 3600.0
+    sup._settled(state)
+    assert state.alerted is False
+    assert "runner.alert task_recovered name=t" in log.getvalue()
+
+
 def test_the_restarts_kept_stay_bounded_while_a_task_keeps_failing() -> None:
     clock = Clock()
     stop: list[Callable[[], None]] = []

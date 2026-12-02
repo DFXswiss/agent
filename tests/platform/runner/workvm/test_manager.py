@@ -12,6 +12,7 @@ from dataclasses import replace
 from datetime import timedelta
 from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import psycopg
@@ -1640,8 +1641,9 @@ def test_too_many_open_files_raises_the_alarm_once_and_names_the_errno(world: Wo
             assert not await guarded(log, "workvm", "slot_pass", vms.slot_pass(), alarm=vms.alarm)
             assert not await guarded(log, "workvm", "health_pass", vms.health_pass(), alarm=vms.alarm)
         vms.deps.lima_for, vms.deps.shell_for = plain_lima, plain_shell
-        assert await guarded(log, "workvm", "slot_pass", vms.slot_pass(), alarm=vms.alarm)
-        assert await guarded(log, "workvm", "health_pass", vms.health_pass(), alarm=vms.alarm)
+        for _ in range(vms.alarm.CLEAN_PASSES):  # the alarm ends after clean passes in a row
+            assert await guarded(log, "workvm", "slot_pass", vms.slot_pass(), alarm=vms.alarm)
+            assert await guarded(log, "workvm", "health_pass", vms.health_pass(), alarm=vms.alarm)
 
     world.run(body)
     alerts = [line for line in world.logs if line.startswith("runner.alert pass_")]
@@ -1687,6 +1689,82 @@ def test_reconcile_leaves_a_vm_alone_whose_start_runs_in_this_daemon(world: Worl
     assert sum("deleted" in line and "reason=restart" in line for line in world.logs) == 1
 
 
+def test_lima_failing_on_every_slot_raises_the_alarm_of_the_pass(world: World) -> None:
+    """Confirmation review of HOT-59: the failure of the whole device must alarm also when Lima reports it."""
+    from agent_runner.failplace import guarded  # noqa: PLC0415
+
+    async def needed(_vm: Any) -> bool:
+        return True
+
+    async def body(vms: WorkVms) -> None:
+        await request(vms)
+        vms._needed = needed  # type: ignore[method-assign,assignment]
+        world.fail_list = set(range(vms.deps.settings.slots))
+        log = vms.deps.log
+        assert not await guarded(log, "workvm", "slot_pass", vms.slot_pass(), alarm=vms.alarm)
+        assert not await guarded(log, "workvm", "sweep", vms.sweep(), alarm=vms.alarm)
+        world.fail_list = set()
+        assert await guarded(log, "workvm", "sweep", vms.sweep(), alarm=vms.alarm)
+
+    world.run(body)
+    alerts = [line.split(" at=")[0] for line in world.logs if line.startswith("runner.alert pass_failing")]
+    assert alerts == [
+        "runner.alert pass_failing area=workvm pass=slot_pass error=LimaError code=lima_failed",
+        "runner.alert pass_failing area=workvm pass=sweep error=LimaError code=lima_failed",
+    ]
+
+
+def test_a_deletion_cut_off_after_it_began_keeps_its_reason(world: World) -> None:
+    """Confirmation review of HOT-59: the reason was written only after Lima answered, so a deletion the stop cut off
+    became `restart`."""
+
+    async def cut_off(_vm: Any, *, reason: str) -> bool:
+        raise RuntimeError("the stop cancelled it")
+
+    async def body(vms: WorkVms) -> None:
+        await request(vms)
+        vm = (await records.live(vms.deps.db))[0]
+        vms._remove = cut_off  # type: ignore[method-assign,assignment]
+        with pytest.raises(RuntimeError):
+            await vms.delete(vm, reason="released")
+        await WorkVms(vms.deps).reconcile()
+
+    world.run(body)
+    assert [row["state"] for row in rows(world)] == ["deleted"]
+    assert any("deleted" in line and "reason=released" in line for line in world.logs)
+
+
+def test_an_assignment_between_the_two_reads_never_makes_an_orphan(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Confirmation review of HOT-59: an assignment turns a pool entry into a row in one transaction; whichever read
+    comes first sees it before, the second after - the pool is read first, so the name is in one of them."""
+    name = "wp-t-wvm-assigned"
+    world.instances[name] = "Running"
+    world.slot_of[name] = 0
+    assigned: list[bool] = []
+    entry = Pooled(name, 0, "img", 8192, "ready", START)
+
+    async def pool(_db: Any) -> list[Pooled]:
+        before = not assigned
+        assigned.append(True)
+        return [entry] if before else []
+
+    async def live(_db: Any, *_states: str) -> list[Any]:
+        before = not assigned
+        assigned.append(True)
+        return [] if before else [SimpleNamespace(lima_name=name)]
+
+    monkeypatch.setattr(records, "pool", pool)
+    monkeypatch.setattr(records, "live", live)
+
+    async def body(vms: WorkVms) -> int:
+        return await vms._delete_orphans("sweep")
+
+    assert world.run(body) == 0
+    assert name in world.instances
+
+
 def test_the_guard_counts_only_the_vms_it_deleted(world: World) -> None:
     """Review of HOT-59: a VM whose deletion failed was counted as deleted."""
 
@@ -1704,6 +1782,23 @@ def test_the_guard_counts_only_the_vms_it_deleted(world: World) -> None:
 
     assert world.run(body) == []
     assert any("step_failed step=guard_pass" in line for line in world.logs)
+    assert not any("boundary_failed" in line for line in world.logs)
+
+
+def test_the_guard_does_not_count_a_vm_whose_lima_deletion_failed(world: World) -> None:
+    """Confirmation review of HOT-59: a deletion Lima refused returned normally and was counted."""
+
+    async def closed() -> bool:
+        return False
+
+    async def body(vms: WorkVms) -> list[str]:
+        await request(vms)
+        vms.deps.boundary_ok = closed
+        world.fail = {"delete"}
+        return await vms.guard_pass()
+
+    assert world.run(body) == []
+    assert [row["state"] for row in rows(world)] == ["deleting"]
     assert not any("boundary_failed" in line for line in world.logs)
 
 
@@ -1733,6 +1828,19 @@ def test_a_deletion_the_restart_cut_off_keeps_its_reason(world: World) -> None:
     assert [row["state"] for row in rows(world)] == ["deleted"]
     assert any("deleted" in line and "reason=released" in line for line in world.logs)
     assert not any("reason=restart" in line for line in world.logs)
+
+
+def test_a_leftover_deleted_meanwhile_is_skipped(world: World) -> None:
+    async def body(vms: WorkVms) -> bool:
+        await request(vms)
+        vm = (await records.live(vms.deps.db))[0]
+        await vms.delete(vm, reason="released")
+        fresh = WorkVms(vms.deps)
+        await fresh.reconcile([vm])
+        return fresh.reconciled
+
+    assert world.run(body) is True
+    assert not any("adopted" in line or "reason=restart" in line for line in world.logs)
 
 
 def test_a_leftover_whose_step_failed_is_tried_again_until_it_is_settled(world: World) -> None:

@@ -121,6 +121,15 @@ class Supervisor:
             state.alerted = False
             self._line(f"task_recovered name={state.spec.name}", prefix="runner.alert")
 
+    def _settled(self, state: _TaskState) -> None:
+        """The task in alarm ran the window of its alarm without failing: recovered - unless the hour's count still
+        holds (a quick alarm of a task that failed more than 20 times this hour): then its alarm waits for the hour."""
+        now = self._clock()
+        if len([t for t in state.recent if now - t < self.policy.long_window]) > self.policy.long_limit:
+            state.alert_window = self.policy.long_window
+            return
+        self._recovered(state)
+
     @property
     def running(self) -> list[str]:
         """Names of the tasks that currently run (sorted)."""
@@ -163,7 +172,7 @@ class Supervisor:
         while True:
             started = self._clock()
             # a task in alarm that now runs the window of its alarm without failing has recovered (the loop's clock)
-            watch = loop.call_later(state.alert_window, self._recovered, state) if state.alerted else None
+            watch = loop.call_later(state.alert_window, self._settled, state) if state.alerted else None
             try:
                 await state.spec.run(self._context)
             except Exception as exc:
@@ -179,8 +188,10 @@ class Supervisor:
                 steady = len(state.recent) > self.policy.long_limit
                 if ran >= self.policy.restart_window:
                     state.failures = 0
-                    if not steady:
-                        self._recovered(state)
+                # recovered only after running the window of the rule that raised the alarm (60 s or one hour) - and
+                # never while the hour's count still holds: no task_failing / task_recovered flapping (review of HOT-59)
+                if ran >= state.alert_window and not steady:
+                    self._recovered(state)
                 state.failures += 1
                 state.active += ran
                 now = state.active
@@ -192,7 +203,7 @@ class Supervisor:
                 quick = count > self.policy.restart_limit
                 if (quick or steady) and not state.alerted:
                     state.alerted = True
-                    state.alert_window = self.policy.restart_window if quick else self.policy.long_window
+                    state.alert_window = self.policy.long_window if steady else self.policy.restart_window
                     steady_detail = f"failures={len(state.recent)} window_s={state.alert_window:g}"
                     detail = f"restarts={count}" if quick else steady_detail
                     self._line(f"task_failing name={state.spec.name} {detail}", prefix="runner.alert")

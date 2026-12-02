@@ -47,7 +47,12 @@ manager never restarted it and the whole runner stood still until a person resta
   that does not belong to a single VM (on 2026-12-02 `OSError` `EMFILE`, too many open files, in every listing of
   `slot_pass` and every probe of `health_pass`). `failplace.guarded` therefore raises `runner.alert pass_failing area=
   pass= error= errno= at=` once for the first failure of a pass - one it raised or one it caught per VM
-  (`failplace.note`) - and `pass_recovered` in the first round without one.
+  (`failplace.note`), also Lima's own failure when it fails on every slot of the pass - and `pass_recovered` after
+  three passes in a row without one (no flapping of a pass that fails every other round or had nothing to do).
+- **Orphans without a lock.** The orphan deletion lists the slots first and reads the names after (the pool entries
+  before the rows, so an assignment between the two reads is in one of them): a start inserts its row with its random
+  name before it clones, so a clone in flight is never taken for an orphan, and no start or workgroup VM admission
+  waits for the listings.
 - **Reconciliation once per daemon.** `left_over()` is taken once per `WorkVms`; the test-run and the VM
   reconciliation run once (`runs_reconciled`, `reconciled`); and the reconciliation never touches a VM this daemon
   works on (`_busy_here`: a waiter or an implicit start of it, or its lock). Each leftover is judged by its row as it

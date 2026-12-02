@@ -114,6 +114,8 @@ def run_daemon(
     # the cluster carries the daemon's pools, whose size follows the host (HOT-42, `store.pool.store_size`)
     wanted = server_connections(store_size(config.store_connections, len(specs)))
     dsn = start_store(config.pg_dir, host.cluster, connections=wanted)
+    # one stop of the store, by the main path or the exit watchdog, whichever comes first (review of HOT-59)
+    stop = _once(functools.partial(stop_store, config.pg_dir, host.cluster))
     try:
         result = migrate(dsn)
         announce("migrate", {"result": result.line})
@@ -127,7 +129,6 @@ def run_daemon(
         timers: list[threading.Timer] = []
 
         def arm(code: int) -> None:
-            stop = functools.partial(stop_store, config.pg_dir, host.cluster)
             timers.append(exit_watchdog(EXIT_GRACE_S, code, stop, host.stderr))
 
         try:
@@ -138,7 +139,23 @@ def run_daemon(
             for timer in timers:  # the event loop ended in time: the process ends on its own way
                 timer.cancel()
     finally:
-        stop_store(config.pg_dir, host.cluster)
+        stop()
+
+
+def _once(action: Callable[[], None]) -> Callable[[], None]:
+    """`action` run at most once, also from two threads (the main path and the exit watchdog); a second call waits for
+    the first to end and returns."""
+    lock = threading.Lock()
+    done: list[bool] = []
+
+    def run() -> None:
+        with lock:
+            if done:
+                return
+            done.append(True)
+            action()
+
+    return run
 
 
 def exit_watchdog(
@@ -182,19 +199,32 @@ async def _finish_stray_tasks(timeout: float, before: set[asyncio.Task[Any]], te
     `timeout`. A cancelled task's open transaction rolls back (psycopg); what it did not commit, the next daemon's
     reconciliation finds (a row left `deleting` keeps its reason)."""
     current = asyncio.current_task()
-    stray = [
-        task
-        for task in asyncio.all_tasks()
-        if task is not current and task not in before and not task.done() and not _pool_task(task)
-    ]
-    teardowns = [task for task in stray if task.get_name().startswith(registry.TEARDOWN)]
+
+    def stray() -> list[asyncio.Task[Any]]:
+        return [
+            task
+            for task in asyncio.all_tasks()
+            if task is not current and task not in before and not task.done() and not _pool_task(task)
+        ]
+
+    def is_teardown(task: asyncio.Task[Any]) -> bool:
+        return task.get_name().startswith(registry.TEARDOWN)
+
+    first = stray()
+    # the others are cancelled first: a cancelled implicit start begins its own teardown then (review of HOT-59)
+    for task in first:
+        if not is_teardown(task):
+            task.cancel()
+    await asyncio.sleep(0)
+    teardowns = [task for task in stray() if is_teardown(task)]
     if teardowns and teardown > 0:
         await asyncio.wait(teardowns, timeout=teardown)
-    for task in stray:
+    left = stray()
+    for task in left:
         task.cancel()
-    if stray:
-        await asyncio.wait(stray, timeout=timeout)
-    return len(stray)
+    if left:
+        await asyncio.wait(left, timeout=timeout)
+    return len({*first, *teardowns, *left})
 
 
 async def _serve(

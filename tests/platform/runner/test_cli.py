@@ -594,6 +594,59 @@ def test_teardowns_get_their_time_before_the_remaining_tasks_are_cancelled() -> 
     assert asyncio.run(scenario()) == (["teardown", "cancelled"], 2)
 
 
+def test_a_teardown_begun_by_the_cancel_gets_its_time_too() -> None:
+    """Review of HOT-59: a cancelled implicit start begins its teardown only then; it was not waited for."""
+    from agent_runner.registry import TEARDOWN  # noqa: PLC0415
+
+    async def scenario() -> tuple[list[str], int]:
+        done: list[str] = []
+
+        async def clean_up() -> None:
+            await asyncio.sleep(0.05)
+            done.append("teardown")
+
+        async def start() -> None:
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                torn = asyncio.create_task(clean_up(), name=f"{TEARDOWN}wvm-2")
+                await asyncio.shield(torn)
+                raise
+
+        before = asyncio.all_tasks()
+        starting = asyncio.create_task(start())
+        await asyncio.sleep(0)
+        count = await lifecycle._finish_stray_tasks(0.5, before, teardown=1.0)
+        done.append("cancelled" if starting.cancelled() else "running")
+        return done, count
+
+    assert asyncio.run(scenario()) == (["teardown", "cancelled"], 2)
+
+
+def test_a_teardown_that_overruns_its_time_is_cancelled_with_the_rest() -> None:
+    """A teardown gets its time, not more: one that is still running then is cancelled before the pool closes."""
+    from agent_runner.registry import TEARDOWN  # noqa: PLC0415
+
+    async def scenario() -> tuple[bool, int]:
+        async def endless() -> None:
+            await asyncio.Event().wait()
+
+        before = asyncio.all_tasks()
+        torn = asyncio.create_task(endless(), name=f"{TEARDOWN}wvm-3")
+        count = await lifecycle._finish_stray_tasks(0.5, before, teardown=0.01)
+        return torn.cancelled(), count
+
+    assert asyncio.run(scenario()) == (True, 1)
+
+
+def test_the_store_is_stopped_once_by_whichever_path_comes_first() -> None:
+    calls: list[str] = []
+    stop = lifecycle._once(lambda: calls.append("stop"))
+    stop()
+    stop()
+    assert calls == ["stop"]
+
+
 def test_the_exit_watchdog_ends_a_process_that_does_not_end() -> None:
     """HOT-59: whatever still runs after the supervisor returned, the process ends with its code."""
     ended: list[int] = []
