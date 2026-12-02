@@ -1300,6 +1300,9 @@
    "MAX_RATE": "rate",
    "MAX_SECONDS": "time"
   },
+  "src/agent_runner/platformjoin/reconcile.py": {
+   "MAX_JOINS": "page"
+  },
   "src/agent_runner/profiling/install.py": {
    "MAX_WHEEL": "size"
   },

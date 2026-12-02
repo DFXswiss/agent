@@ -5,9 +5,7 @@ order of the devices) and ADR-079 §3 a (platform access no longer waits for an 
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [E-11](../KONZEPT.md#e-11), [§3](../KONZEPT.md#k-3)
 - Deviates from DESIGN.md: no
-- Summary: A certified platform device joins every organization with platform access by itself (its own signed
-  `device_assign_org`), its keys come by the existing catch-up, the hub places sessions on the device with the most
-  free room, and the device list shows whom a platform device serves and how much runs on it
+- Summary: Platform devices serve every organization with platform access, without an assignment
 
 ## Context
 

@@ -99,6 +99,30 @@ def test_device_list_shows_the_vms_and_the_organization(tool: Tool, hub: HubFake
 # --- assignment to the organization: platform devices ---
 
 
+def test_a_device_that_joined_by_itself_joins_again(tool: Tool, hub: HubFake, account: User) -> None:
+    """ADR-471: a platform device that joined the organization by itself joins it again after `device unassign --org`
+    while the org has platform access; `member remove` keeps it out."""
+    org = private_org(hub, account)
+    device, seq = hub.certify_device()
+    found = hub.orgs[org]
+    joined = {"type": "device_assign_org", "device": device, "platform_seq": seq}
+    found.log = build_batch(
+        found.log,
+        org=org,
+        author=device,
+        identity=hub.platform_devices[device],
+        fields=[joined],
+        ts=TS,
+        held={},
+        platform=hub.platform_state(),
+        held_only=True,
+    ).log
+    assert found.log.state.member(device).self_joined  # type: ignore[union-attr]
+    ended = tool.run("device", "unassign", "--org", org, "--device", device)[1]
+    assert (ended["ok"], ended["joins_again"]) == (True, True), ended
+    assert not hub.orgs[org].log.state.org_assigned(device)
+
+
 def test_platform_device_for_the_whole_organization(tool: Tool, hub: HubFake, account: User) -> None:
     org = private_org(hub, account)
     default = hub.orgs[org].log.state.default_wg
