@@ -118,12 +118,14 @@ for availability; whether they stay is that task's decision.
 
 The order of the candidates (ADR-075 §3, `agent_hub.scheduler.core.ranked`) puts the free room of the device first:
 a device without the capacity warning (`capacity_low`) before one with it, then the free RAM of the real host beyond
-its reserve (`memory_free_mib`, ADR-364) measured from the device with the most of it, in whole session VMs (8 GiB; a
+its reserve (`memory_free_mib`, ADR-364) measured from the usable device with the most of it (also one that would
+only take the session as a last resort, level 4, which still ranks after all others), in whole session VMs (8 GiB; a
 runner of an older release that does not report it counts as having none free, so among such runners the order stays
 the one of ADR-075 §3), then the existing order (level, free slots, free VM memory, device ID). Every device within
-one VM of the best one ranks like it, so there the level decides: a workgroup's running VM is used before a new VM is
-started elsewhere for a difference that would not hold one more VM, and no fixed step boundary makes two close devices
-flip. A platform device that joined an organization by itself is no candidate there while the organization has no
+one VM of that best one ranks like it, so there the level decides: a workgroup's running VM is used before a new VM is
+started elsewhere for a difference that would not hold one more VM. The steps count from the best device, not from
+zero, so no fixed boundary splits the devices; two devices less than one VM apart further down can still fall into
+neighbouring steps, never more than one apart. A platform device that joined an organization by itself is no candidate there while the organization has no
 platform access (section 1). Work, browser and test VMs of a session run on the session's device
 (13-work-vm.md), so they follow the same choice. The waiting reasons, refusals (level 4) and the device a person
 chose are unchanged.
