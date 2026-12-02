@@ -134,9 +134,10 @@ run_tests() {
   return "$rc"
 }
 
-# The web build of both sides: a fresh copy of web/ (with src/agent_platform/guide.md) with its own `npm ci` (same lock file, no install scripts), built
-# with an empty environment but for PATH, HOME and the commit time, commit and version (outside a git checkout - the
-# gates copy the tree without .git - fixed values, the same for both sides). This device builds below the scratch
+# The web build of both sides: a fresh copy of web/ (and src/agent_platform/guide.md, which it emits; ADR-492)
+# with its own `npm ci` (same lock file, no install scripts), built with an empty environment but for PATH, HOME and
+# the commit time, commit and version (outside a git checkout - the gates copy the tree without .git - fixed values,
+# the same for both sides). This device builds below the scratch
 # directory, the VM below $guest_web (a `src` component), in another time zone.
 web_build() {
   local scratch="${TMPDIR:-/tmp}/guest-ci-web-$vm" epoch commit version host_node vm_node rc=0

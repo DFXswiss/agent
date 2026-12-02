@@ -59,8 +59,8 @@ change with the guide, and the served bytes are the source's bytes.
 4. **Drift is impossible to miss.**
    - `tests/platform/test_guide_source.py` (pytest, in every session and in CI): the source is package data; the web
      plugin reads it and the Vite configuration uses the plugin without a `public/` directory; the build check
-     compares the output; no code, test, script or configuration names a former copy as a path, and no Markdown link
-     targets one. It reads the readers, never the former copies, so it gives the same answer in a session's checkout
+     compares the output; no file but Markdown prose (code, tests, scripts, configuration of any kind: every file
+     that decodes as UTF-8) names a former copy as a path, and no Markdown link targets one. It reads the readers, never the former copies, so it gives the same answer in a session's checkout
      (files named `agents.md` absent) and on the real tree (still present until removed): a consumer that still needs
      a former copy fails in both instead of passing silently where the file is missing.
    - `npm run build:check` compares `agents.md` of the real build output with the source byte for byte;

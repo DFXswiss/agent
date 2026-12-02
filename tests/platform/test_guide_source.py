@@ -7,7 +7,8 @@ every guide change of a platform session left them behind and `develop` red. Now
 - the tool ships the source as package data (`agent-platform guide`);
 - the web build emits the source's bytes as `agents.md` (`web/build/guide.ts`, checked byte for byte on the real build
   output by `npm run build:check`), which the hub serves as `/agents.md`; Vite copies no `public/` directory;
-- no code, test, script or configuration reads a former copy, and no documentation links to one.
+- no file but Markdown prose (code, tests, scripts, configuration of any kind) names a former copy as a path, and no
+  Markdown link targets one.
 
 The test reads the readers, never the former copies themselves: it gives the same answer in a platform session's
 checkout (where files named `agents.md` are absent) and in CI on the real tree (where they may still exist until a
@@ -37,9 +38,6 @@ FORMER_PATH_RE = re.compile(
 SKIPPED_DIRS = frozenset({".git", "node_modules", "__pycache__", ".venv", ".mypy_cache", ".ruff_cache"})
 # The git-ignored web build output: it holds the emitted agents.md itself, not a reader of a former copy.
 BUILD_OUTPUT = ("src", "agent_hub", "static")
-TEXT_SUFFIXES = frozenset(
-    {".py", ".ts", ".tsx", ".js", ".mjs", ".cjs", ".json", ".toml", ".yml", ".yaml", ".sh", ".cfg", ".ini", ".txt"}
-)
 WEB_PLUGIN = REPO_ROOT / "web" / "build" / "guide.ts"
 VITE_CONFIG = REPO_ROOT / "web" / "vite.config.ts"
 
@@ -52,20 +50,13 @@ def tree_files(root: Path) -> Iterator[Path]:
             yield path
 
 
-def is_consumer_file(path: Path, root: Path) -> bool:
-    """Code, tests, scripts and configuration: text files that are not Markdown (prose may name a former copy as
-    history; its links are checked by `former_links`), plus extensionless scripts below `scripts/` and `images/`."""
-    rel = path.relative_to(root)
-    if path.suffix in TEXT_SUFFIXES or path.name in ("Makefile", "Dockerfile"):
-        return True
-    return path.suffix == "" and rel.parts[0] in ("scripts", "images")
-
-
 def former_path_readers(root: Path, own: Path | None = None) -> list[str]:
-    """`<file>:<line>` of every consumer file (except `own`) that names a former copy as a path."""
+    """`<file>:<line>` of every file (except `own`) that names a former copy as a path: code, tests, scripts and
+    configuration of every kind, that is every file but Markdown (prose may name a former copy as history; its links
+    are checked by `former_links`) and binary files (they do not decode as UTF-8)."""
     found = []
     for path in tree_files(root):
-        if path == own or not is_consumer_file(path, root):
+        if path == own or path.suffix == ".md":
             continue
         try:
             text = path.read_text("utf-8")
@@ -124,9 +115,13 @@ def test_readers_and_links_are_found_whether_or_not_the_copy_exists(tmp_path: Pa
     (tmp_path / "web" / "a.test.ts").write_text("ok\nreadFileSync(join(WEB_DIR, 'public', 'agents.md'));\n", "utf-8")
     (tmp_path / "scripts").mkdir()
     (tmp_path / "scripts" / "ci").write_text("tar -czf x src docs/platform/agents.md\n", "utf-8")
-    (tmp_path / "scripts" / "blob.bin").write_bytes(b"docs/platform/agents.md")
-    (tmp_path / "scripts" / "bad.py").write_bytes(b"\xff docs/platform/agents.md")
+    (tmp_path / "scripts" / "blob.png").write_bytes(b"\x89PNG\xff docs/platform/agents.md")
     (tmp_path / "Makefile").write_text("cp src/agent_platform/guide.md docs/platform/AGENTS.md\n", "utf-8")
+    etc = tmp_path / "images" / "etc"
+    (etc / "tmpfiles.d").mkdir(parents=True)
+    (etc / "a.service").write_text("[Service]\nExecStart=cat /docs/platform/agents.md\n", "utf-8")
+    (etc / "tmpfiles.d" / "a.conf").write_text("C /srv/g - - - - /web/public/agents.md\n", "utf-8")
+    (tmp_path / "web" / "index.html").write_text('<link href="/public/agents.md">\n', "utf-8")
     (tmp_path / "other").mkdir()
     (tmp_path / "other" / "tool").write_text("docs/platform/agents.md\n", "utf-8")
     (tmp_path / "web" / "node_modules").mkdir()
@@ -143,7 +138,17 @@ def test_readers_and_links_are_found_whether_or_not_the_copy_exists(tmp_path: Pa
         "[source](../../src/agent_platform/guide.md), [here](#a), [url](https://agent.dfx.swiss/agents.md).\n",
         "utf-8",
     )
-    readers = ["Makefile:1", "scripts/ci:1", "src/agent_hub/hub.py:1", "tests/test_a.py:1", "web/a.test.ts:2"]
+    readers = [
+        "Makefile:1",
+        "images/etc/a.service:2",
+        "images/etc/tmpfiles.d/a.conf:1",
+        "other/tool:1",
+        "scripts/ci:1",
+        "src/agent_hub/hub.py:1",
+        "tests/test_a.py:1",
+        "web/a.test.ts:2",
+        "web/index.html:1",
+    ]
     found_links = ["docs/platform/old.md: agents.md#top", "docs/platform/old.md: ../../web/public/agents.md"]
     # neither former copy exists in tmp_path (a platform session's checkout): the readers are found all the same
     assert former_path_readers(tmp_path, own=own) == readers
