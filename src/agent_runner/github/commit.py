@@ -52,8 +52,9 @@ user - the person who gave the instruction - is the first co-author, once, wheth
 not (`Co-authored-by: <login> <noreply address>` of that person's own primary identity; without one
 `identity_unavailable`: the person connects an own account first). Further co-authors follow as above. The pull
 request of such a task is opened by the same company account (the acting identity of every `github.*` type). The
-operator's account used as the E-06 fallback (`identity.OPERATOR`, only for a person without an own account, never in
-a private organization) is no company account here: its commit follows the rules above as before ADR-113.
+operator's account used as the E-06 fallback (usable only as `identity.OPERATOR` and holding the operator's token,
+`source:"operator"`; only for a person without an own account, never in a private organization) is no company account
+here: its commit follows the rules above as before ADR-113. Any other record of the operator's organization is one.
 
 Executor: `POST /repos/{r}/git/blobs` (base64) for every added or modified file - each blob read from the snapshot and
 checked against its SHA, each answer's SHA compared with the local one; `POST /repos/{r}/git/trees` with `base_tree` =
@@ -296,8 +297,9 @@ def _unavailable(message: str = UNAVAILABLE) -> CheckFailed:
 async def _person(
     request: PrecheckRequest, book: OrgBook, identity_id: object, resolved: identity.Resolved
 ) -> dict[str, Any]:
-    """`{name, email, signing, data, account, source}` of the identity `identity_id` (None: the acting identity);
-    `source` is why the acting user may use it (`identity.usable`: `own`, `task_org` or `operator`)."""
+    """`{name, email, signing, data, account, operator}` of the identity `identity_id` (None: the acting identity);
+    `operator`: the record is used as the operator's account of E-06 - the acting user may use it only as `operator`
+    (`identity.usable`) and it holds the operator's token (`source:"operator"`, ADR-053)."""
     data, version, source = resolved.data(), resolved.version, resolved.source
     if identity_id is not None:
         try:
@@ -324,6 +326,7 @@ async def _person(
     try:
         async with ops.identity_body(request.context, request.operation, data) as body:
             named, key = people.login_of(body), isinstance(body.get("signing_key"), dict)
+            operator_token = body.get("source") == "operator"
     except ops.NotConnected:
         raise _unavailable() from None
     if named is None:
@@ -336,14 +339,16 @@ async def _person(
         "signing": key,
         "data": data,
         "account": named[0],
-        "source": source,
+        "operator": source == identity.OPERATOR and operator_token,
     }
 
 
 def _is_company(person: Mapping[str, Any]) -> bool:
-    """A company record of the task's organization (ADR-113): owned by an organization and not used as the operator's
-    account, the E-06 fallback of ADR-053, which commits as before (the person has no own account to name)."""
-    return bool(person["data"]["identity_kind"] == identities.ORG and person.get("source") != identity.OPERATOR)
+    """A company record (ADR-113): owned by an organization and not the operator's account used as the E-06 fallback
+    of ADR-053, which commits as before (the person has no own account to name). Any other record of the operator's
+    organization - one without the operator's token, or one the task may use as its own organization's - stays a
+    company account."""
+    return bool(person["data"]["identity_kind"] == identities.ORG and not person.get("operator"))
 
 
 def _company(author: Mapping[str, Any], committer: Mapping[str, Any], choice: object) -> bool:

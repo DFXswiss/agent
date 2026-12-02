@@ -132,9 +132,10 @@ def test_the_feature_gate_refuses_a_default_while_a_device_is_outdated(studio: S
     # the enablement needs `github.enablement` of every device (ADR-113); an empty list is always allowed
     refused = studio.enable(record_id)
     assert (refused.status_code, refused.json()) == (409, {"error": "peer_outdated", "detail": {"devices": [other.id]}})
-    assert studio.scene.admin.browser.put(
-        f"/v1/github-identities/{record_id}/workgroups", json={"wg_ids": []}
-    ).status_code == 200
+    assert (
+        studio.scene.admin.browser.put(f"/v1/github-identities/{record_id}/workgroups", json={"wg_ids": []}).status_code
+        == 200
+    )
 
 
 def test_a_default_goes_away_with_its_record(studio: Studio) -> None:

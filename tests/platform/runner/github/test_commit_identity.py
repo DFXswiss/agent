@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 
+from agent_runner.credentials import cache, identities
 from agent_runner.credentials.cache import _store
 from agent_runner.crypto.encoding import b64u_encode
 from agent_runner.crypto.ids import uuid7
@@ -211,6 +212,49 @@ def test_a_company_record_without_key_is_signed_by_another_record_of_the_account
         kit.change(sid)
         refused_op = await r.run(sid, "github.commit", {**COMMIT, "github_identity": keyed_bot})
         assert refused(refused_op) == "identity_forbidden"
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_the_operators_fallback_commits_as_before_and_other_records_stay_company_accounts(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """ADR-113 section 2: a person without an own account acts through the operator's account (E-06; here the operator's
+    organization is the task's and the record is not enabled for the workgroup); its commit needs no co-author and no
+    key. Another record of that organization without the operator's token cannot act while it is not enabled; enabled
+    and named for the commit, it is a company account: it needs the person as co-author, who has no own account."""
+    github = start_github(world=seeded())
+
+    async def body(r: R10) -> None:
+        kit = Kit(r)
+        await kit.key(ORG_A)
+        kit.env.context.config.operator_github_org = ORG_A
+        await cache.purge(kit.env.context, ALICE, "github")  # alice has no own account
+        operator = kit.hub.add(bot_body(source="operator"), owner=ORG_A, kind="org")
+        other = kit.hub.add(bot_body(), owner=ORG_A, kind="org")
+        await identities.sync_owner(kit.env.context, ORG_A)
+        sid = await r.session()
+        await choose(kit.env.pool, enabled=[], session_id=sid, task_id=TASK)
+        await kit.prompts(sid, ALICE)
+        await kit.checkout(sid)
+        kit.change(sid)
+        # a record of the organization without the operator's token and not enabled here cannot act at all
+        hidden = await r.run(sid, "github.commit", {**COMMIT, "github_identity": other})
+        assert refused(hidden) == "identity_forbidden"
+        await choose(kit.env.pool, enabled=[(other, WG)], session_id=sid, task_id=TASK)
+        op = await r.run(sid, "github.commit", COMMIT)
+        assert op.state == "succeeded", op.answer
+        assert op.result is not None
+        assert op.checked is not None
+        assert op.checked["data"]["github_identity"] == operator
+        made = double_commit(github, op.result["commit_sha"])
+        assert (made.author.name, made.committer.name, made.message) == ("octo-bot", "octo-bot", "Change.")
+        assert made.signature is None
+        kit.change(sid)
+        named = await r.run(sid, "github.commit", {**COMMIT, "github_identity": other})
+        assert refused(named) == "identity_unavailable"
+        assert named.answer is not None
+        assert named.answer["error"]["message"] == commit.COMPANY_NO_PERSON
 
     run10(store_dsn, github, tmp_path, body)
 
@@ -426,16 +470,16 @@ def test_a_company_account_without_any_key_is_refused(store_dsn: str, start_gith
 # --- the pieces -------------------------------------------------------------------------------------------------
 
 
-def _person(record: str, kind: str, source: str) -> dict[str, Any]:
-    return {"data": {"github_identity": record, "identity_kind": kind}, "source": source}
+def _person(record: str, kind: str, *, operator: bool = False) -> dict[str, Any]:
+    return {"data": {"github_identity": record, "identity_kind": kind}, "operator": operator}
 
 
-def test_only_a_company_record_of_the_task_org_makes_a_company_commit() -> None:
-    """ADR-113 sections 2 and 3: a company record used as `task_org` makes a company commit (same record, signed); the
-    operator's account as the E-06 fallback (`operator`) does not - its person has no own account to name - and
-    neither does a personal record."""
-    company, operator = _person("c", "org", "task_org"), _person("o", "org", "operator")
-    own = _person("u", "user", "own")
+def test_only_the_operators_fallback_escapes_the_company_rule() -> None:
+    """ADR-113 sections 2 and 3: a company record makes a company commit (same record, signed); the operator's account
+    as the E-06 fallback (`operator`: usable only as `operator` and holding the operator's token) does not - its person
+    has no own account to name - and neither does a personal record."""
+    company, operator = _person("c", "org"), _person("o", "org", operator=True)
+    own = _person("u", "user")
     assert commit._company(company, company, None) is True
     assert commit._company(operator, operator, None) is False
     assert commit._company(operator, operator, "none") is False  # its signing stays the committer's choice

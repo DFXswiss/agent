@@ -62,9 +62,11 @@ An organization whose verified log the runner has not loaded counts as private (
 - **Who may use it.** Members of the organization in the enabled workgroups – as before, a member who may write in
   the workgroup; the runner checks membership from the verified log at every operation.
 - **The operator's account** (ADR-053, ADR-078 section 7) stays the last fallback in team organizations (E-06); it is
-  never used in a private organization. Used as that fallback it is no company account in the sense of section 3:
-  it acts only for a person without an own GitHub account, who therefore cannot be named as co-author, so its commits
-  follow ADR-078 as before.
+  never used in a private organization. Used as that fallback – a record holding the operator's token that the task
+  may use only as the operator's account, not as a company account enabled for its workgroup – it is no company
+  account in the sense of section 3: it acts only for a person without an own GitHub account, who therefore cannot be
+  named as co-author, so its commits follow ADR-078 as before. Where the operator's organization is the task's own and
+  the record is enabled for the workgroup, it is that organization's company account and section 3 applies.
 - **Migration.** Every company record a workgroup default, an organization default or a task choice names today is
   enabled for the workgroups it applies to, so these setups act as before. A company record named only per operation
   (`github_identity` of an operation or of `subagent.request`) is not enabled by the migration (the hub does not keep
