@@ -154,6 +154,7 @@ def test_the_vm_preferences_of_a_start(rig: Rig) -> None:
         assert (await starter.start(desired())).started
         first = await found.stored(session_id())
         assert found.vms.calls[-1] == {"session_id": session_id(), "prefer": []}
+        assert found.vms.tasks[-1] == desired().task_id  # a refusal names the task in the VM start queue (VM-QUEUE)
         pinned = desired(2, vm_id_pref="vm-0000abcd", resume_from=session_id())
         assert (await starter.start(pinned)).started
         assert found.vms.calls[-1] == {"session_id": session_id(2), "prefer": ["vm-0000abcd", first.vm_id]}

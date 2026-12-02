@@ -145,6 +145,17 @@ install -m 0644 -o root -g root "$IMAGES/mcp.json" /opt/agent-guest/mcp.json
 install -m 0644 -o root -g root "$IMAGES/harness/RULES.md" /opt/agent-guest/harness/RULES.md
 install -m 0644 -o root -g root "$IMAGES/mcp-orchestrator.json" /opt/agent-guest/mcp-orchestrator.json
 
+# The sampling profiler of the operator's capture (agent_guest/profiler.py, 05-runner.md section 5.6): the binary of
+# the pinned wheel, nothing fetched at capture time; only root (the control process) may run it.
+py_spy_version=$(version py_spy)
+log "py-spy $py_spy_version"
+wheel=$(fetch "$(version py_spy_wheel_url)" "$(version py_spy_wheel_sha256)" "py-spy.whl")
+rm -rf "$CACHE/py-spy"
+python3 -I -m zipfile -e "$wheel" "$CACHE/py-spy"
+install -d -m 0700 -o root -g root /opt/agent-guest/bin
+install -m 0700 -o root -g root "$CACHE/py-spy/py_spy-$py_spy_version.data/scripts/py-spy" /opt/agent-guest/bin/py-spy
+[ "$(/opt/agent-guest/bin/py-spy --version)" = "py-spy $py_spy_version" ] || die "py-spy version mismatch"
+
 # The agent tool of the main orchestrator (05-runner.md section 17.4, key-model.md KM-37): its sources from the bundle
 # and its pinned wheels, unpacked (no pip in the image); readable and executable only by root and agent-orch.
 log "agent tool"

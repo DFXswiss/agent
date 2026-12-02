@@ -304,7 +304,9 @@ class Starter:
             env.line(f"start_restart_failed session_id={sid} code=not_movable")
             return False
         try:
-            row = await env.vms.ensure_vm(desired.org_id, desired.wg_id, session_id=sid, avoid=[old])
+            row = await env.vms.ensure_vm(
+                desired.org_id, desired.wg_id, session_id=sid, avoid=[old], task_id=desired.task_id
+            )
         except RunnerError as exc:
             env.line(f"start_restart_failed session_id={sid} code={exc.code}")
             return False
@@ -373,6 +375,7 @@ class Starter:
                 session_id=desired.session_id,
                 prefer=prefer,
                 bond=Bond(desired.session_id, desired.task_id, desired.depth),
+                task_id=desired.task_id,
                 **vm_choice(desired),
             )
         except RunnerError as exc:

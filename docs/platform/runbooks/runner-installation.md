@@ -86,6 +86,16 @@ devices). `AGENT_RUNNER_TEST_MODE` MUST be `0` in production. Home: `~/.local/sh
    the runner account and sets `LOGIN_AUTOMATION=on`; the org profile sets it `off`. Logs:
    `$AGENT_RUNNER_HOME/log/runner.{out,err}.log`.
 
+   As root, the platform profile also installs what an operator's runner profile needs (ADR-465,
+   [profiling.md](profiling.md)): it downloads the pinned py-spy wheel (macOS arm64, checked by sha256) from PyPI and
+   writes its binary and the root-owned wrapper to `/usr/local/libexec/agent-runner-profile/` (that folder and every
+   one above it must be root's alone) and the sudoers rule `/etc/sudoers.d/agent-runner-profile` (checked with
+   `visudo -c` before it is written), which lets the runner account run only that wrapper as root. It stops with
+   `profile_install_failed` and one of `digest` (the download is not the pinned wheel), `archive` (no py-spy in it),
+   `sudoers` (`visudo` refused the rule), `unsafe_directory` (a folder of the path is a link, not root's, or writable
+   by others: fix its owner or mode) or, for a download that failed, `download_failed`. `service uninstall` (root)
+   removes the rule, the wrapper and the binary.
+
    The daemon **starts at once** (`RunAtLoad`), so install the service only after step 1: a daemon that is not
    enrolled keeps running with any formally valid root key, ends only its hub tasks (`not_enrolled`) and fills the
    VM pool. To prepare a device before its enrollment, stop and disable the daemon right after the install

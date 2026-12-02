@@ -94,7 +94,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from agent_runner import bulkio
-from agent_runner.admission import CI, WORK, Admission, Demand, Device, Ticket
+from agent_runner.admission import CI, DISK, TURN, WORK, Admission, Demand, Device, Ticket
 from agent_runner.credentials import acting
 from agent_runner.crypto.encoding import format_time
 from agent_runner.errors import RunnerError
@@ -281,6 +281,10 @@ class Waiter:
     """Its place in the device's admission while it waits (fewest active first, then the older)."""
     kind: str = WORK
     """Its kind in the device's admission (`work`, or `ci` for a CI VM)."""
+    task_id: str | None = None
+    """The task the VM is for (the VM start queue of the device sample, VM-QUEUE); None for a login VM."""
+    cpus: int | None = None
+    """The vCPUs of the size it asked for."""
     place: tuple[str, str] | None = None
     """The task or session whose place it holds (`Place`); None: a place of its own."""
     since: float = 0.0
@@ -829,7 +833,13 @@ class WorkVms:
             )
 
         memory_mib, disk_gib = SIZES[size][1], SIZES[size][2]
-        waiter = Waiter(secrets.token_hex(8), kind=kind, place=_place_key(session, scope))
+        waiter = Waiter(
+            secrets.token_hex(8),
+            kind=kind,
+            task_id=_task_of(session.task_id),
+            cpus=SIZES[size][0],
+            place=_place_key(session, scope),
+        )
 
         async def attempt() -> WorkVm | None:
             """A ready pool entry (`running`, standard size only), else a free slot with RAM and disk: the row
@@ -843,6 +853,8 @@ class WorkVms:
                     slot = await self._free_slot()
                     fits, free = await self._fits(memory_mib, waiter.admit, kind=kind)
                     disk = await self._disk_fits(disk_gib)
+                    if fits and not disk and waiter.admit is not None:
+                        waiter.admit.reason = DISK  # the admission let it through; the disk quota holds it back
                     if slot is not None and fits and disk:
                         row = build(slot)
                         waiter.workvm_id = row.id
@@ -901,7 +913,9 @@ class WorkVms:
         began, logged = place.began, None
         try:
             await records.wait_add(self.deps.db, waiter.ticket, waiter.slot, self.deps.now())
-            async with self.deps.admission.waits(waiter.kind, memory_mib, since=place.since) as admit:
+            async with self.deps.admission.waits(
+                waiter.kind, memory_mib, task_id=waiter.task_id, cpus=waiter.cpus, since=place.since
+            ) as admit:
                 waiter.admit = admit
                 while True:
                     # taken before the look: a slot freed while the request looks wakes the pause below at once
@@ -913,6 +927,8 @@ class WorkVms:
                             waiter.granted = True
                             self._end_place(waiter, place)
                             return found
+                    else:
+                        admit.reason = TURN  # a request before it in the FIFO goes first
                     if logged is None or (self.deps.now() - logged).total_seconds() >= WAIT_LOG_S:
                         logged = self.deps.now()
                         self._log_wait(waiter, turn, (logged - began).total_seconds())
@@ -1759,7 +1775,14 @@ class WorkVms:
         a new VM) - unless it failed for a transient reason of a busy device: then it stays stopped with its disk and
         `upstream_error` is raised (`_start_stopped`, HOT-42). Raises `timeout` when the slot did not become free
         within `WORKVM_QUEUE_SECONDS`; the VM stays stopped with its disk."""
-        waiter = Waiter(secrets.token_hex(8), slot=vm.slot, workvm_id=vm.id, place=("vm", vm.id))
+        waiter = Waiter(
+            secrets.token_hex(8),
+            slot=vm.slot,
+            workvm_id=vm.id,
+            task_id=_task_of(vm.task_id),
+            cpus=vm.cpus,
+            place=("vm", vm.id),
+        )
 
         async def attempt() -> WorkVm | None:
             while True:
@@ -3008,6 +3031,11 @@ async def _to_the_end(coroutine: Awaitable[None]) -> None:
     if cancelled:
         raise asyncio.CancelledError
     future.result()
+
+
+def _task_of(task_id: str) -> str | None:
+    """The task a queued VM is for; None for the login VM (no task, `NO_ID`)."""
+    return None if task_id == NO_ID else task_id
 
 
 def _mark_queued(ticket: str) -> None:

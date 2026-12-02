@@ -329,6 +329,67 @@ def test_after_a_size_change_new_sessions_land_in_a_new_vm_and_the_old_ones_go_o
     assert placements(harness)[-1]["reason"] == "replaced"
 
 
+def test_after_a_newer_golden_new_tasks_land_in_a_new_vm_and_the_old_one_keeps_its_own(harness: Harness) -> None:
+    """A running VM of an older golden takes no new task once a newer golden is ready (its guest lacks the newer
+    operation types, e.g. `github.bundle`, and a VM that keeps taking tasks never drains to move); it keeps its own
+    sessions, a preferred session (subagent, resume) still goes there."""
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+    first = new_session(harness)
+    old = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A, session_id=first))
+    set_state(harness, first, "working")
+    harness.add_golden("g2", minute=5)
+    second, child = new_session(harness), new_session(harness)
+
+    async def body(manager: VmManager) -> Any:
+        seen = measured(manager, {})  # the old VM would still have room: its golden alone decides
+        new = await manager.ensure_vm(ORG, WG_A, session_id=second)
+        subagent = await manager.ensure_vm(
+            ORG, WG_A, session_id=child, prefer=[old.id], bond=Bond(child, str(uuid.uuid4()), 1)
+        )
+        return new, subagent, seen, dict(manager.env.room_checks)
+
+    new, subagent, seen, checks = harness.run(body)
+    assert new.id != old.id
+    assert new.golden_version == "g2"
+    assert subagent.id == old.id
+    assert seen == [old.id]  # measured for the preferred subagent only
+    assert checks == {"golden": 1}
+    assert sessions(harness)[first] == (old.id, "working")
+    assert placements(harness)[-2]["passed_over"] == f"{old.id}:golden"
+    assert placements(harness)[-2]["reason"] == "new_vm"
+
+
+def test_without_a_slot_a_vm_of_an_older_golden_with_room_still_takes_the_new_task(harness: Harness) -> None:
+    """No slot for a VM of the newest golden (`capacity_exhausted`): a running VM of an older golden with room takes the
+    new task rather than refusing it; without room there the placement is refused."""
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+    first = new_session(harness)
+    old = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A, session_id=first))
+    set_state(harness, first, "working")
+    harness.add_golden("g2", minute=5)
+    harness.physical_mib = 32768 + 8400  # one slot, held by the old VM: no slot for a VM of the newest golden
+    second, third = new_session(harness), new_session(harness)
+    rooms: dict[str, Room] = {}
+
+    async def body(manager: VmManager) -> Any:
+        measured(manager, rooms)
+        placed = await manager.ensure_vm(ORG, WG_A, session_id=second)
+        rooms[old.id] = FULL
+        with pytest.raises(RunnerError) as caught:
+            await manager.ensure_vm(ORG, WG_A, session_id=third)
+        return placed, caught.value.code
+
+    placed, code = harness.run(body)
+    assert placed.id == old.id
+    assert code == "capacity_exhausted"
+    assert placements(harness)[-2]["reason"] == "room"
+    assert placements(harness)[-2]["passed_over"] == f"{old.id}:golden"
+    assert placements(harness)[-1]["reason"] == "refused"
+    assert placements(harness)[-1]["passed_over"] == f"{old.id}:golden,{old.id}:full"
+
+
 def test_a_stopped_vm_of_the_old_size_whose_sessions_may_not_move_stays_for_them(harness: Harness) -> None:
     harness.add_golden()
     harness.settings = settings(pool_size=0)

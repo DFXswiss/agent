@@ -105,19 +105,14 @@ def test_session_mount_fragment() -> None:
     assert lines == ["/srv/sessions /srv/sessions none bind,noexec,nosuid,nodev 0 0"]
 
 
-def test_sudoers_fragment_allows_only_restarting_the_guest_services_and_limas_reads() -> None:
+def test_sudoers_fragment_gives_root_to_the_lima_user_only() -> None:
+    """ADR-465 section 6: the operator's root in every guest VM, production goldens included - one rule for the Lima
+    default user alone (the only member of agent-ctl); no group, no session user, nothing from TEST_MODE. The service
+    restarts and Lima's reads (HOT-34) are part of it."""
     text = (FILES / "usr/local/lib/agent-guest/sudoers.in").read_text(encoding="utf-8")
     rules = [line for line in text.splitlines() if line and not line.startswith("#")]
-    assert rules == [
-        "Cmnd_Alias AGENT_GUEST_RESTART = /usr/bin/systemctl restart agent-guest-control, "
-        "/usr/bin/systemctl restart agent-guest-control.service, /usr/bin/systemctl restart agent-guest-api, "
-        "/usr/bin/systemctl restart agent-guest-api.service",
-        # HOT-34: the reads Lima's host agent runs with sudo at every start (readiness scripts, cloud-init log)
-        "Cmnd_Alias LIMA_READ = /usr/bin/cat /mnt/lima-cidata/param.env, "
-        "/usr/bin/tail -n 20 /var/log/cloud-init-output.log",
-        "@LIMA_USER@ ALL=(root) NOPASSWD: AGENT_GUEST_RESTART, LIMA_READ",
-    ]
-    assert "*" not in text  # sudoers wildcards also match blanks, i.e. further arguments
+    assert rules == ["@LIMA_USER@ ALL=(root) NOPASSWD: ALL"]
+    assert "%" not in text  # no group rule: a session user can never come into it through a group
 
 
 def test_runtime_and_state_directories() -> None:
