@@ -232,28 +232,32 @@ def test_two_sessions_never_walk_at_the_same_time(
 def test_the_hints_of_one_session_are_served_while_another_walks(
     context: ControlContext, make: Callable[..., Capture], tmp_path: Path
 ) -> None:
+    """A walk holds its own scanner; the hint job leaves that scanner's hints for later and serves the next session."""
     created = make(scan_seconds=0.02, reconcile_seconds=0.01)
     walking, release = threading.Event(), threading.Event()
 
     def scan(session: Session, scanner: WorkspaceScanner) -> None:
-        if session.id == A:
-            walking.set()
-            release.wait(5)
+        if session.id == A and not release.is_set():
+            with scanner._lock:  # as WorkspaceScanner.scan holds it for the whole walk
+                walking.set()
+                release.wait(5)
 
     created.scan = scan  # type: ignore[method-assign]
-    save(context, workspace(tmp_path, A), A)
-    base = workspace(tmp_path, B)
-    save(context, base, B)
-    created.ensure_scanner(A)
-    created.ensure_scanner(B)
+    bases = {session_id: workspace(tmp_path, session_id) for session_id in (A, B)}
+    for session_id, base in bases.items():
+        save(context, base, session_id)
+        created.ensure_scanner(session_id)
     try:
         assert walking.wait(5)
-        (base / "work" / "hinted.txt").write_text("h\n")
-        FILE_HINTS.add(B, f"{base}/work/hinted.txt")
+        for session_id, base in bases.items():  # A first: the hint job meets the walking scanner before B's
+            (base / "work" / "hinted.txt").write_text("h\n")
+            FILE_HINTS.add(session_id, f"{base}/work/hinted.txt")
         until(lambda: files(context, B) == [("hinted.txt", "write")])
-        assert not release.is_set()  # reported while the walk of A still runs
+        assert files(context, A) == []  # A's hint waits for the end of A's walk
+        assert not release.is_set()  # B's was reported while the walk of A still ran
     finally:
         release.set()
+    until(lambda: files(context, A) == [("hinted.txt", "write")])  # the next tick after the walk
 
 
 def test_the_hints_of_a_busy_scanner_wait_for_the_next_tick(
@@ -291,6 +295,38 @@ def test_a_failed_hint_check_keeps_the_hints(
     assert FILE_HINTS.take(A) == [f"{base}/work/hinted.txt"]
 
 
+def test_the_hint_job_leaves_the_hints_of_an_ending_session_to_its_last_pass(
+    context: ControlContext, make: Callable[..., Capture], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    created = make(scan_seconds=3600.0, reconcile_seconds=3600.0)
+    base = workspace(tmp_path, A)
+    save(context, base, A)
+    held = created.ensure_scanner(A)
+    hint = f"{base}/work/hinted.txt"
+
+    class Snapshot(dict[str, Any]):
+        """The sessions after A ended, but a copy taken just before."""
+
+        def copy(self) -> dict[str, Any]:
+            return {A: held}
+
+    with monkeypatch.context() as patch:
+        patch.setattr(created, "sessions", Snapshot())
+        FILE_HINTS.add(A, hint)
+        created._hint_pass()
+        assert FILE_HINTS.take(A) == [hint]  # not taken: the last pass takes it
+
+    def ending(rels: list[str]) -> bool:
+        created.sessions.pop(A)  # agent_ended took the capture while its last pass holds the scanner
+        return False
+
+    monkeypatch.setattr(held.scanner, "check_hints", ending)
+    FILE_HINTS.add(A, hint)
+    created._hint_pass()
+    assert FILE_HINTS.take(A) == []  # not queued again for a session that has ended
+    created.sessions[A] = held  # the fixture ends it
+
+
 def test_no_session_is_starved(context: ControlContext, make: Callable[..., Capture], tmp_path: Path) -> None:
     created = make(scan_seconds=3600.0, reconcile_seconds=0.01)
     walks: list[str] = []
@@ -316,34 +352,24 @@ def test_no_session_is_starved(context: ControlContext, make: Callable[..., Capt
 def test_a_last_pass_goes_before_every_waiting_reconciliation(
     context: ControlContext, make: Callable[..., Capture], tmp_path: Path
 ) -> None:
+    """The test holds the one turn as a running walk does; A's reconciliation waits for it first, B's last pass later.
+    When the turn is free, the last pass walks before the reconciliation that waited longer."""
     created = make(scan_seconds=3600.0, reconcile_seconds=0.01)
     walks: list[str] = []
-    block, walking, release = threading.Event(), threading.Event(), threading.Event()
-
-    def scan(session: Session, scanner: WorkspaceScanner) -> None:
-        if session.id == A and block.is_set() and not release.is_set():
-            walking.set()
-            release.wait(5)
-            walks.append("A held")
-            return
-        walks.append(session.id)
-
-    created.scan = scan  # type: ignore[method-assign]
-    for session_id in (A, B, C):
+    created.scan = lambda session, scanner: walks.append(session.id)  # type: ignore[method-assign]
+    for session_id in (A, B):
         save(context, workspace(tmp_path, session_id), session_id)
         created.ensure_scanner(session_id)
-    block.set()
+    assert created.scans.cancel(created.sessions[B])  # only A reconciles here
     ender = threading.Thread(target=created.agent_ended, args=(B,))
-    try:
-        assert walking.wait(5)  # a reconciliation of A runs; those of B and C fall due meanwhile
+    with created.walks.turn():
+        walks.clear()
+        time.sleep(0.05)  # A's reconciliation is due and the worker waits for the turn with it
         ender.start()
-        until(lambda: created.walks._urgent == 1)  # B's last pass waits for its turn
-        time.sleep(0.05)
-    finally:
-        release.set()
+        until(lambda: created.walks._urgent == 1)  # B's last pass waits as well
     ender.join(5)
-    held = walks.index("A held")
-    assert walks[held + 1] == B, walks  # the walk that ran, then at once the last pass, before C's reconciliation
+    until(lambda: A in walks)
+    assert walks[:2] == [B, A], walks
     assert B not in created.sessions
 
 

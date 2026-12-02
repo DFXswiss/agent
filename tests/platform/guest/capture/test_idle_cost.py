@@ -234,12 +234,17 @@ def test_a_scan_records_the_bytes_it_walked(context: ControlContext, base: Path)
     scanner = WorkspaceScanner(context.journal, SID, str(base), os.getuid())
     walked: list[int | None] = [scanner.walked_bytes]
     scanner.start()
+    walked.append(scanner.walked_bytes)  # the baseline walked the tree (ADR-468: the first reconciliation is late)
+    (base / "work" / "d.txt").write_text("12")
     scanner.scan()
     walked.append(scanner.walked_bytes)
     (base / "work" / "c.txt").write_text("1234567890")
     scanner.scan()
     walked.append(scanner.walked_bytes)
-    assert walked == [None, 8, 18]
+    assert walked == [None, 8, 10, 20]
+    indexed = WorkspaceScanner(context.journal, SID, str(base), os.getuid())
+    indexed.start()
+    assert indexed.walked_bytes is None  # from the index: nothing walked yet
 
 
 def test_the_transcript_follower_backs_off_while_nobody_writes(context: ControlContext, base: Path) -> None:

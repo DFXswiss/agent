@@ -1163,7 +1163,8 @@ the pool whose binding ended, and for any other access. Deltas of different subs
   another (woken when a status file appears; one `tmux list-sessions` for all panes, at most once a second). Without
   inotify the jobs poll as before.
 - Files (ADR-468): a file the agent writes with `Write`/`Edit` is reported at once by `PostToolUse` (and its file
-  hint is checked within 5 s, never behind a walk); a tree the platform imports is the baseline (below). The full walk
+  hint is checked within 5 s, never behind the walk of another session; while its own workspace is walked or imported,
+  at the next 5 s tick after that); a tree the platform imports is the baseline (below). The full walk
   of the workspace (mtime/size, sha256 for changed files ≤ 10 MiB) → `session.file` for changes not already reported
   is the control process's own reconciliation: at the start from the index file (a restart of `agent-guest-control`
   or a resume: 5 s after it), every `AGENT_GUEST_RECONCILE_SECONDS` (guest configuration, default 300, 5–86400) and

@@ -321,8 +321,8 @@ class WorkspaceScanner:
         self.budget = TEXT_BUDGET if budget is None else budget
         self.known: dict[str, Known] = {}
         self.walked_bytes: int | None = None
-        """The summed size of the files the last pass walked (``workspace_bytes`` of the metrics, HOT-55); None before
-        the first pass."""
+        """The summed size of the files the last pass or the baseline walked (``workspace_bytes`` of the metrics,
+        HOT-55); None before the first walk (a start from the index file walks nothing)."""
         self._texts: dict[str, bytes] = {}
         self._text_bytes = 0
         # The bytes this scanner holds of the budget; a scanner dropped without ``release`` gives them back.
@@ -420,14 +420,18 @@ class WorkspaceScanner:
             if self._load_index():
                 return True
             found: dict[str, Known] = {}
+            walked = [0]
 
             def visit(fd: int, rel: str, status: os.stat_result) -> None:
+                walked[0] += status.st_size
                 hashed = self._hash(fd, rel)
                 if hashed is not None:
                     found[rel] = Known(hashed[1].st_mtime_ns, hashed[1].st_size, hashed[0])
                     self._remember(rel, hashed[2])
 
             self._walk(visit)
+            # the size of the baseline is the workspace's until the first reconciliation (``walked_bytes``)
+            self.walked_bytes = walked[0]
             self.known = found
             self._save_index()
             return False

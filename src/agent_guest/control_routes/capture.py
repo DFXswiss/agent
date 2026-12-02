@@ -307,9 +307,12 @@ class Capture:
     def _hint_pass(self) -> float:
         """One tick of the hint job (``hints``): the file hints of every session are checked now. A scanner that a walk
         or an import holds is not waited for: its hints stay queued for the next tick."""
-        # One copy of the dict is atomic (``running_capture``): no wait for ``_lock``, which a baseline holds.
-        for capture in list(self.sessions.values()):
+        # ``dict.copy`` is one operation under the interpreter lock (like the lookup of ``running_capture``): no wait
+        # for ``_lock``, which a baseline holds for seconds.
+        for capture in self.sessions.copy().values():
             session = capture.session
+            if self.sessions.get(session.id) is not capture:
+                continue  # ended meanwhile: its last pass takes the hints
             paths = FILE_HINTS.take(session.id)
             if not paths:
                 continue
@@ -317,7 +320,7 @@ class Capture:
             try:
                 checked = capture.scanner.check_hints(_relative(session, paths))
             finally:
-                if not checked:
+                if not checked and self.sessions.get(session.id) is capture:
                     for path in paths:
                         FILE_HINTS.add(session.id, path)
         return self.scan_seconds
