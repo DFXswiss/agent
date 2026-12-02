@@ -44,17 +44,6 @@ import {
   TOPIC2,
 } from './ticketing-kit';
 
-// the uniqueness check may be made to fail (the hub reads of `findHolders` never throw by themselves)
-const holders = vi.hoisted(() => ({ fail: false }));
-vi.mock('../../src/core/tasks/fields', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../src/core/tasks/fields')>();
-  return {
-    ...actual,
-    findHolders: (...args: Parameters<typeof actual.findHolders>) =>
-      holders.fail ? Promise.reject(new Error('boom')) : actual.findHolders(...args),
-  };
-});
-
 const tt = (key: string, params?: Readonly<Record<string, string | number>>) =>
   params === undefined ? key : `${key} ${JSON.stringify(params)}`;
 
@@ -749,18 +738,33 @@ describe('the custom fields and labels of a task', () => {
     expect(t.client.of(`GET /v1/workgroups/${t.wg}/tasks`)).toHaveLength(0);
     first.view.unmount();
 
-    holders.fail = true;
-    try {
-      const own = taskRow(t, { state: 'idle', main_session_id: null, topic_id: TOPIC }) as TaskRow;
-      await panel(t, own);
-      await act(async () => undefined);
-      expect(hints('f-code')).toEqual([]);
-      fireEvent.click(within(line('f-code')).getByTestId('task.custom.edit'));
-      fireEvent.change(within(line('f-code')).getByTestId('task.custom.input'), { target: { value: 'C-3' } });
-      fireEvent.click(within(line('f-code')).getByTestId('task.custom.save'));
-      expect(await within(line('f-code')).findByTestId('task.custom.error')).toHaveAttribute('data-code');
-    } finally {
-      holders.fail = false;
-    }
+    // a check that fails outright (the hub reads of `findHolders` never throw by themselves, so the tasks context of the
+    // screen – a double, not the module – cannot read its store while it is set): no hint, and a save says why
+    let fail = false;
+    const failing = new Proxy(t.store, {
+      get(target, key) {
+        if (key === 'getState' && fail) {
+          return () => {
+            throw new Error('boom');
+          };
+        }
+        const value: unknown = Reflect.get(target, key);
+        return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+      },
+    });
+    (t.context as { store: unknown }).store = failing;
+    const own = taskRow(t, { state: 'idle', main_session_id: null, topic_id: TOPIC }) as TaskRow;
+    await panel(t, own);
+    fail = true;
+    // a newer value starts the duplicate check again; it fails and shows nothing
+    act(() => fieldSet(t, 50, TASK, { 'f-code': 'C-5' }));
+    await act(async () => undefined);
+    expect(within(line('f-code')).getByTestId('task.custom.value')).toHaveTextContent('C-5');
+    expect(hints('f-code')).toEqual([]);
+    fireEvent.click(within(line('f-code')).getByTestId('task.custom.edit'));
+    fireEvent.change(within(line('f-code')).getByTestId('task.custom.input'), { target: { value: 'C-3' } });
+    fireEvent.click(within(line('f-code')).getByTestId('task.custom.save'));
+    expect(await within(line('f-code')).findByTestId('task.custom.error')).toHaveAttribute('data-code', 'unavailable');
+    expect(t.client.of('POST /v1/events')).toHaveLength(0);
   });
 });

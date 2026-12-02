@@ -167,15 +167,16 @@ describe('the audit rows', () => {
       audit(5, 'task.close', {}, { actor_id: null, actor_kind: 'hub' }),
       audit(6, 'task.close'),
     ];
-    // the oldest close also completes the status (the same row: not by an agent)
-    expect(historyEntries(rows, [], people).map((item) => item.byAgent)).toEqual([
-      true,
-      true,
-      true,
-      true,
-      false,
-      false,
-      false,
+    // the hub pages newest first; the oldest close (an agent's) also completes the status, from the same row
+    const entries = historyEntries([...rows].reverse(), [], people);
+    expect(entries.map((item) => [item.field, item.byAgent])).toEqual([
+      ['closed', true],
+      ['status', true],
+      ['closed', true],
+      ['closed', true],
+      ['closed', true],
+      ['closed', false],
+      ['closed', false],
     ]);
   });
 
