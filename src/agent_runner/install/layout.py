@@ -12,6 +12,9 @@ from pathlib import Path
 PACKAGE_ID = "swiss.dfx.agent-runner"
 RUNNER_LABEL = "swiss.dfx.agent-runner"
 MAINTENANCE_LABEL = "swiss.dfx.agent-runner.maintenance"
+# The watcher of the work VMs' network boundary (`agent_runner.workvm.firewall.DAEMON_LABEL`, installed by
+# `agent-runner workvm install`); the maintenance daemon loads it again when it is installed but not running (HOT-57).
+WATCHER_LABEL = "swiss.dfx.agent-runner.pf"
 RUNNER_PROCESS_TYPE = "Interactive"
 """`ProcessType` of the runner's LaunchDaemon (HOT-61). Without the key launchd applies "light resource limits to the
 job, throttling its CPU usage and I/O bandwidth" (launchd.plist(5)): the runner, its PostgreSQL and the Lima host
@@ -83,6 +86,16 @@ class Layout:
     @property
     def maintenance_plist(self) -> Path:
         return self.launch_daemons / f"{MAINTENANCE_LABEL}.plist"
+
+    @property
+    def watcher_plist(self) -> Path:
+        return self.launch_daemons / f"{WATCHER_LABEL}.plist"
+
+    @property
+    def watcher_lock(self) -> Path:
+        """The lock `agent-runner workvm install|uninstall` holds while it changes the watcher
+        (`agent_runner.workvm.firewall.LOCK_PATH`); the maintenance daemon leaves the watcher alone meanwhile."""
+        return self.root / "var/run/agent.workvm.lock"
 
     @staticmethod
     def runner_home(owner_home: Path) -> Path:

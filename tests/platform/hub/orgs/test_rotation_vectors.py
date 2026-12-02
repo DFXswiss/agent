@@ -5,7 +5,9 @@ leaves by itself (then R becomes `org.rotation_pending`), and accepts the entry 
 R and the wraps of every new epoch. The batch vectors are accepted and the invalid batches refused with their codes.
 A hub batch has one appender, which authors every entry and every wrap: the two vectors whose wraps are created by
 another principal than the entries' author, and the vector whose entries have two authors, are refused earlier with
-`forbidden` (decision HUB-05 2).
+`forbidden` (decision HUB-05 2). A case or batch that adds an agent without `alongside` (the form of ADR-082, which
+replaced the user's other agents) is refused before the log rules with `client_outdated` (ADR-432): the hub adds
+agents only alongside, so it never computes the R of such a replacement any more.
 """
 
 from __future__ import annotations
@@ -25,7 +27,15 @@ from agent_hub.log.platform import verify_platform_log
 from agent_hub.log.verify import verify_log
 from agent_hub.orgs.append import append_batch
 from tests.platform.hub.conftest import HubHarness
-from tests.platform.hub.orgs.test_vectors import LABELS, _appender, _platform, _seed, _wraps_for, vector_hub
+from tests.platform.hub.orgs.test_vectors import (
+    LABELS,
+    _appender,
+    _outdated,
+    _platform,
+    _seed,
+    _wraps_for,
+    vector_hub,
+)
 
 ROTATION = json.loads(
     (Path(__file__).parents[4] / "contracts" / "vectors" / "log-rotation.json").read_text(encoding="utf-8")
@@ -68,6 +78,11 @@ def test_hub_computes_the_rotate_set(vector_hub: HubHarness, case: Json) -> None
     prefix = ROTATION["logs"][case["log"]["name"]][: case["log"]["count"]]
     _seed(vector_hub, len(prefix), private=True, log=prefix)
     entry = case["entry"]
+    if _outdated(entry):
+        with pytest.raises(HubError) as outdated:
+            _submit(vector_hub, entry["body"]["by"], [entry], [])
+        assert outdated.value.code == "client_outdated"
+        return
     # an `agent_add` that replaces an agent of a lower generation owes the replaced agent's R in its batch (ADR-082
     # section 9.1): the vector names it as `lost` of the `losers`
     required = case["required"] or ([] if case.get("self_owed") or not case.get("losers") else case["lost"])
@@ -124,6 +139,11 @@ def test_rotation_batch_vectors(vector_hub: HubHarness, vector: Json) -> None:
         with pytest.raises(HubError) as refused:
             _submit(vector_hub, args["wrapped_by"], args["append"], args["wraps"], now)
         assert refused.value.code == "forbidden"
+        return
+    if any(_outdated(entry) for entry in args["append"]):
+        with pytest.raises(HubError) as outdated:
+            _submit(vector_hub, args["wrapped_by"], args["append"], args["wraps"], now)
+        assert outdated.value.code == "client_outdated"
         return
     if "error" in vector:
         with pytest.raises(HubError) as refused:

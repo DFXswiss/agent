@@ -20,7 +20,7 @@ import {
 } from '../../../src/core/tasks/list';
 import { eventsTarget, NEWEST, PAGE_MAX } from '../../../src/core/net/pages';
 import { pullEvents, pullOnce } from '../../../src/core/tasks/pull';
-import { signCert } from '../../../src/core/crypto/agent';
+import { CERT_VERSION_REPLACING, signCert } from '../../../src/core/crypto/agent';
 import { actor } from '../log/world';
 import { taskRow, taskWorld, type TaskWorld } from './world';
 
@@ -295,7 +295,8 @@ describe('directory and titles', () => {
     const t = await taskWorld();
     const bot = await actor('list bot');
     const pub = bot.identity.public();
-    const cert = await signCert(t.me.identity.sig.privateKey, { agent: bot.id, pub, user: t.me.id, gen: 1 });
+    const certified = { agent: bot.id, pub, user: t.me.id, gen: 1 };
+    const cert = await signCert(t.me.identity.sig.privateKey, certified, CERT_VERSION_REPLACING);
     t.world.add(bot);
     await t.world.batch(t.me, [{ type: 'agent_add', subject: bot.id, user: t.me.id, pub, gen: 1, cert }]);
     setLog(t.store, t.org, t.world.log!);

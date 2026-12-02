@@ -1,13 +1,13 @@
 # ADR-432: Any number of orchestrators per person
 
-Status: Accepted (2026-12-02, decision of the owner, [E-51](../KONZEPT.md#e-51)). Supersedes
+Status: Accepted (2026-12-02, decision of the owner, [E-52](../KONZEPT.md#e-52)). Supersedes
 [ADR-082](082-agent-own-identity.md) §3 ("Exactly one, also in the logs") and, where they say that a new agent replaces
 the previous one, ADR-082 §1 (L5 "the user has no active agent"), §2 (the replacement in the confirmation batches) and
 §4 (the replacement by a new pairing as a revocation), [ADR-056](056-delegated-agent-access.md) §4a (one main
 orchestrator, `agent_one_per_user`) and [ADR-320](320-hosted-orchestrator.md) §1 ("Exactly one per user"; built in a
 second step, §7).
 
-- [KONZEPT](../KONZEPT.md): [Idee 34](../KONZEPT.md#k-idee-34), [A3](../KONZEPT.md#a-3), [E-04](../KONZEPT.md#e-04), [E-51](../KONZEPT.md#e-51)
+- [KONZEPT](../KONZEPT.md): [Idee 34](../KONZEPT.md#k-idee-34), [A3](../KONZEPT.md#a-3), [E-04](../KONZEPT.md#e-04), [E-52](../KONZEPT.md#e-52)
 - Deviates from DESIGN.md: no
 - Summary: A person has any number of orchestrators at once (local agents on one or more computers and orchestrators on the platform, in any mix); a new one is added next to the others (`alongside` in the membership log) and replaces nobody; an agent ends only by an explicit revocation, so records an agent wrote for the person or the organization stay valid
 
@@ -29,8 +29,9 @@ until the person paired again and connected each account anew. The next pairing 
 
 ### 1. The membership log: agents added `alongside`
 - `agent_add` and the `agent` member of `genesis`/`accept` take an optional member `alongside: true` (exactly `true`;
-  any other value is `header_invalid`). The certificate, the signature rules (L4) and who may append it (the user or
-  the agent itself) are unchanged.
+  any other value is `header_invalid`). The signature rules (L4) are unchanged. The user may append it; the agent
+  itself only above the generation of every agent of the user in that log. A certificate of the current form (`v: 2`,
+  §9) is valid only with `alongside`.
 - **With `alongside`** the agent rule (`log_agent`) asks: the generation differs from the generation of every other
   agent of the user in the log, and it is higher than the generation of every agent of the user that was added
   without `alongside`. No other agent is touched; the user has any number of active agents (`OrgState.agents_of`).
@@ -52,7 +53,7 @@ until the person paired again and connected each account anew. The next pairing 
 
 ### 2. The hub
 - `POST /v1/me/agents` (and the confirmation by the agent of an account without a passkey) revokes no agent any more;
-  the unique index `agent_one_per_user` is dropped (migration `0064_agents_alongside`). `replaces` is no longer
+  the unique index `agent_one_per_user` is dropped (migration `0070_agents_alongside`). `replaces` is no longer
   written.
 - Every new agent entry must be `alongside` (`409 client_outdated` for an `agent_add`, or a `genesis`/`accept` with an
   `agent` member, without it): the hub no longer revokes the other agents, so an entry that would remove them from a
@@ -69,7 +70,8 @@ until the person paired again and connected each account anew. The next pairing 
 - The web client, the agent tool (`agent_add` of a delegation and of its own addition, the `agent` member of
   `genesis`/`accept`) and the hosted orchestrator's pairing write `alongside: true`.
 - An agent adds itself to every log of its user in which **it** is missing (`selfadd`), no longer only where the user
-  has no agent.
+  has no agent, as long as its generation is above that of every agent of its user in that log; below a newer
+  sibling the tool leaves the log alone and the user's client (the web job "agents") adds it.
 - No client asks or warns any more that a pairing replaces another orchestrator.
 
 ### 4. Revocation only explicitly
@@ -136,12 +138,40 @@ opening exactly one; `hub.hosted_orchestrator` is keyed by the task, not by the 
   key no longer gives a way to *replace* the person's orchestrators, only to add more under the same conditions as
   before; the list shows every agent with its kind, computer and last use, with "Disconnect" per entry.
 - "Stolen agent key": a new pairing no longer revokes the stolen key by itself. The person revokes it explicitly
-  (settings, `agents revoke`, "Disconnect all agents"); the runbook says so.
+  (settings, `agents revoke`, "Disconnect all agents"); the runbook says so. An agent may revoke the other agents of
+  its user (§4), so a stolen agent key can also disconnect the person's other orchestrators; the person sees it in the
+  agent list and the notification and pairs again.
+- "Revoked agent": the hub's refusal of its key (`key_revoked`) is the first line. Independent of the hub, every log
+  verifier guarantees two rules: a certificate issued since this decision (`v: 2`, §9) is valid only in an entry that
+  adds its agent `alongside`, so no agent paired since then can replace other agents in a log; and an agent adds
+  itself to a log only above the generation of every agent of its user there (§3), so an agent removed in one log
+  cannot add itself to another log of its user that already holds a newer agent. An older agent missing in such a log
+  is added by the user's client, which leaves out every agent the logs or the hub revoke.
 - New row: a revoked agent and its records. Its author signatures stop verifying everywhere (`revoked_agents`), the
   records it wrote last are `unverifiable` until another agent or the person writes them again, and the web and the
   tool name the record, the reason and the one step that repairs it.
-- The surface grows with the number of active agents (each one is a full delegation of the person). Visibility and
-  the per-agent revocation are the counter, as for one agent.
+- "Stolen agent key of an account without a passkey": `agents confirm` adds further orchestrators and replaces none.
+  Several agents may hold the account's identity; revoking one ends its access at the hub but does not take back its
+  copy of the identity. The remedy is the recovery with the code (§2) and, once it exists, the rotation of the
+  identity.
+- New row: an orchestrator of the person may close a task of a hosted orchestrator of the same person (closing a task
+  is an orchestration write); the end of its session revokes that orchestrator's agent (`session_ended`). The audit
+  names the acting agent; the person sees it in the task and agent lists and opens a new one.
+- The surface grows with the number of active agents (each one is a full delegation of the person). There is no upper
+  limit on their number (the owner's order); every pairing still needs the person. Visibility and the per-agent
+  revocation are the counter, as for one agent.
+
+### 9. The certificate form of this decision
+Every certificate issued from now on carries `v: 2` in its text (`P || "agent-cert\0" || canonical({agent, gen, pub,
+user, v})`; the web client, the agent tool's delegation and the hosted orchestrator's pairing sign it). A `v: 2`
+certificate is valid in a membership log only in an entry with `alongside: true`; a `v: 1` certificate (the form of
+ADR-082) stays valid in both forms of the entry, so every existing log verifies unchanged. The hub accepts only `v: 2`
+for a new pairing (`POST /v1/me/agents`, the conversion of ADR-082 §5). Outside the logs (the agent's own anchor, the
+hub's list) both forms name the same agent and verify. An entry the agent writes itself (`agent_add` with `by ==
+subject`, or the `agent` member of `genesis`/`accept`) with `alongside` needs a generation above that of every agent of
+its user in that log; `append_batch` refuses an agent entry without `alongside` for every caller. The shared vectors
+carry both forms and the negatives (`alongside_current_cert_*`, `alongside_self_add_below_sibling`,
+`alongside_removed_agent_self_adds_in_other_log`).
 
 ## Consequences
 - The outage of 2026-12-02 cannot recur through a pairing: a new orchestrator never revokes the author of an

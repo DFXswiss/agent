@@ -13,7 +13,9 @@ Differences that follow from the hub being the appender, not a reader:
   the log rules run (ADR-026); the vector org is seeded as an org with platform access except for that case;
 - genesis cases go through `POST /v1/orgs` semantics (`create_org`), where the founder key is the caller's registered
   identity; `log_empty`, `L3_founder_not_pinned` (a reader's pinned key) and the reader rules L9/L10 have no hub
-  counterpart (the contract requires at least one entry; L10 at the hub is `header_invalid`, tested with events).
+  counterpart (the contract requires at least one entry; L10 at the hub is `header_invalid`, tested with events);
+- an appended agent entry without `alongside` (`agent_add`, or `accept` with an `agent` member) is `client_outdated`
+  before the log rules run (ADR-432: `append_batch` adds agents only alongside); the variant ends at that entry.
 
 The `admit_*` variants (ADR-060) are appended to their prefix of the vector log `admit` against the platform log with
 the identity anchors; every vector principal is registered (erin under the ID derived from its platform invitation)
@@ -44,7 +46,7 @@ from agent_hub.log.entries import entry_hash
 from agent_hub.log.platform import verify_platform_log
 from agent_hub.log.verify import verify_log
 from agent_hub.orgs import projection
-from agent_hub.orgs.append import Appender, append_batch
+from agent_hub.orgs.append import Appender, append_batch, require_alongside
 from agent_hub.orgs.genesis import create_org
 from agent_hub.orgs.projections import rebuild_orgs
 from tests.platform.hub.conftest import FixedClock, HubDatabase, HubHarness, hub_environ, start_hub
@@ -205,6 +207,9 @@ def test_broken_vector_is_refused_with_its_code(vector_hub: HubHarness, case: Js
     count = args["log"]["count"]
     appended = args.get("entries", args.get("append"))
     expected = NO_PLATFORM_ACCESS.get(case["name"], HUB_CODES.get(case["name"], case["error"]))
+    outdated = [index for index, entry in enumerate(appended) if _outdated(entry)]
+    if count and outdated:  # the hub refuses an agent entry without `alongside` before the log rules
+        appended, expected = appended[: outdated[0] + 1], "client_outdated"
     now = parse_time(args["now"]) if "now" in args else vector_hub.clock()
     if count == 0:
         with pytest.raises(HubError) as refused:
@@ -216,6 +221,15 @@ def test_broken_vector_is_refused_with_its_code(vector_hub: HubHarness, case: Js
         with pytest.raises(HubError) as refused:
             _append(vector_hub, [appended[-1]], [], now)
     assert refused.value.code == expected
+
+
+def _outdated(entry: Json) -> bool:
+    """An agent entry without `alongside`, which `append_batch` refuses as `client_outdated` (ADR-432)."""
+    try:
+        require_alongside([entry])
+    except HubError:
+        return True
+    return False
 
 
 def _wraps_for(log_states: Any, batch: tuple[int, int], entries: list[Json] | None = None) -> list[Json]:

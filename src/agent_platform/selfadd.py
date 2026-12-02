@@ -7,12 +7,14 @@ every organization of `GET /v1/me` whose verified log has the user as an active 
 appends `agent_add{by: itself, alongside: true}` with its certificate and generation (signed with its own key, L5;
 ADR-432: the user's other agents in that log stay). The agent holds no key of that organization yet: the keys
 follow by catch-up from their holders; the batch wraps only what the agent already holds (`agent_history`, the keys
-it learned). A refusal (for example a generation that log does not allow any more) is reported per org.
+it learned). An agent adds itself only above the generation of every agent of its user in that log (ADR-432, the
+log rule `log_agent`); where a newer agent of the user already is, the tool leaves the log alone and the user's client
+adds the older agent (the web job "agents"). A refusal is reported per org.
 """
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
 
 from agent_platform.account import OWN, Account
 from agent_platform.batch import build_batch
@@ -25,9 +27,14 @@ from agent_runner.crypto.log.verify import VerifiedLog
 
 
 def missing(account: Account, log: VerifiedLog) -> bool:
-    """The user is an active member and this agent is not an active agent of it in the log."""
+    """The user is an active member, this agent is not an active agent of it in the log, and it may add itself there:
+    its generation is above that of every other agent of the user in the log (else only the user adds it)."""
     state = log.state
-    return state.member(account.user_id) is not None and state.member(account.agent_id) is None
+    if state.member(account.user_id) is None or state.member(account.agent_id) is not None:
+        return False
+    gen = int(account.state["gen"])
+    others = (p for p in state.principals.values() if p.parent == account.user_id and p.id != account.agent_id)
+    return all(gen > cast(int, p.gen) for p in others)
 
 
 def add(account: Account, org: str) -> dict[str, Any] | None:

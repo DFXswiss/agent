@@ -245,6 +245,13 @@ def test_the_generation_and_the_certificate_are_checked(world: World) -> None:
     }
     response = session.post("/v1/me/agents", json=other)
     assert (response.status_code, response.json()) == (401, {"error": "signature_invalid"})
+    # ADR-432: the user's own certificate in the form of ADR-082 is no longer accepted for a new pairing
+    replacing = {
+        **handover(agent, user.id, user.identity).body,
+        "cert": certificate(agent, user.id, user.identity, 1, 1),
+    }
+    response = session.post("/v1/me/agents", json=replacing)
+    assert (response.status_code, response.json()) == (401, {"error": "signature_invalid"})
     # a user without a registered identity has no key to check a certificate under
     bare = uuid7(hub.clock())
     stranger = paired(hub)

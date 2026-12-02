@@ -7,9 +7,12 @@ watcher script is run for real by `/bin/sh` with stub commands in place of `warp
 
 from __future__ import annotations
 
+import fcntl
 import ipaddress
+import os
 import plistlib
 import subprocess
+import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
@@ -473,12 +476,10 @@ def test_install_plan_loads_only_the_anchor_never_the_main_ruleset() -> None:
     assert plan[4] == InstallStep("write", f"{path}.up", firewall.render_up_template(SLOTS, 500))
     assert plan[5] == InstallStep("write", f"{path}.watch", firewall.watch_script(SLOTS), mode=0o755)
     assert plan[6].path == "/Library/LaunchDaemons/swiss.dfx.agent-runner.pf.plist"
-    assert [s.argv for s in plan[7:]] == [
-        ("/sbin/pfctl", "-a", ANCHOR, "-f", path),
-        ("/bin/launchctl", "bootout", "system/swiss.dfx.agent-runner.pf"),
-        ("/bin/launchctl", "bootstrap", "system", "/Library/LaunchDaemons/swiss.dfx.agent-runner.pf.plist"),
-    ]
-    assert [s.may_fail for s in plan] == [False] * 8 + [True, False]
+    assert plan[7].argv == ("/sbin/pfctl", "-a", ANCHOR, "-f", path)
+    # the watcher is reloaded and waited for, never booted out and bootstrapped blindly (HOT-57)
+    assert plan[8:] == [InstallStep("reload", "/Library/LaunchDaemons/swiss.dfx.agent-runner.pf.plist")]
+    assert [s.may_fail for s in plan] == [False] * 9
     for step in plan:
         assert "/etc/pf.conf" not in step.argv
         assert step.path != "/etc/pf.conf"
@@ -489,9 +490,7 @@ def test_install_plan_loads_only_the_anchor_never_the_main_ruleset() -> None:
 
 def test_uninstall_plan_stops_the_watcher_first_and_never_loads_pf_conf() -> None:
     plan = firewall.uninstall_plan()
-    assert plan[0] == InstallStep(
-        "run", argv=("/bin/launchctl", "bootout", "system/swiss.dfx.agent-runner.pf"), may_fail=True
-    )
+    assert plan[0] == InstallStep("unload", "/Library/LaunchDaemons/swiss.dfx.agent-runner.pf.plist")
     assert plan[3] == InstallStep("run", argv=("/sbin/pfctl", "-a", ANCHOR, "-F", "all"), may_fail=True)
     removed = [step.path for step in plan if step.action == "remove"]
     assert removed == [
@@ -528,6 +527,7 @@ def run_watcher(
     mains: Sequence[str] = (),
     anchor_empty_at: Sequence[int] = (),
     unordered_at: Sequence[int] = (),
+    client_seconds: int = 5,
 ) -> str:
     """Run the watcher for `rounds` rounds; round i answers `warp[i]` / `route[i]` and the main ruleset `mains[i]`
     (default `LIVE_MAIN`); in the rounds of `anchor_empty_at` the anchor reads empty. Returns the stub log."""
@@ -547,6 +547,7 @@ def run_watcher(
 [ "$1 $2" = "--accept-tos status" ] || exit 2
 answer=$(sed -n "${{n}}p" "{tmp_path}/warp")
 [ "$answer" = fail ] && exit 1
+[ "$answer" = hang ] && exec sleep 30
 echo "$answer"
 ''',
     )
@@ -563,7 +564,10 @@ printf \'   route to: x\\n  interface: %s\\n\' "$iface"
         f'''if [ "$1" = -s ]; then cat "{tmp_path}/pf_info"; exit 0; fi
 if [ "$1" = -sr ]; then
   n=$(cat "{tmp_path}/n" 2>/dev/null || echo 0); n=$((n + 1)); echo $n > "{tmp_path}/n"
-  if [ "$n" -gt {rounds} ]; then kill -TERM "$(cat "{tmp_path}/pid")"; exit 1; fi
+  if [ "$n" -gt {rounds} ]; then
+    cp "{tmp_path}/state" "{tmp_path}/state.seen" 2>/dev/null
+    kill -TERM "$(cat "{tmp_path}/pid")"; exit 1
+  fi
   cat "{tmp_path}/main.$n"; exit 0
 fi
 if [ "$1" = -E ]; then echo "pfctl -E" >> "{log}"; {enable}; exit 0; fi
@@ -598,13 +602,17 @@ exit 0
         anchor_up_path=str(tmp_path / "up"),
         state_path=str(tmp_path / "state"),
         seconds=0,
+        client_seconds=client_seconds,
     )
     watcher = _stub(tmp_path / "watch", script.removeprefix("#!/bin/sh\n"))
     log.write_text("")
     # the stub ends the watcher itself (its own parent may be a command substitution's subshell)
     start = f'echo $$ > "{tmp_path}/pid"; exec /bin/sh "{watcher}"'
     result = subprocess.run(["/bin/sh", "-c", start], capture_output=True, text=True, timeout=60, check=False)
-    assert result.returncode != 0  # ended by the stub's TERM after the last round
+    assert result.returncode == 143  # ended by the stub's TERM after the last round, through its trap
+    # HOT-57: a watcher that ends leaves no state behind (`state.seen` is the state the stub saw before it ended it)
+    assert not (tmp_path / "state").exists()
+    assert not (tmp_path / "state.new").exists()
     return log.read_text()
 
 
@@ -626,7 +634,7 @@ def test_watcher_loads_the_tunnel_interface_and_writes_its_state(tmp_path: Path)
     assert log[1] == f"pfctl -q -a {ANCHOR} -f -"
     assert log[2] == TCP_UDP_601.format("utun4")
     assert log[3:] == [f"route -n get {probe}"]  # unchanged: no reload in round two
-    assert (tmp_path / "state").read_text() == "ok utun4\n"
+    assert (tmp_path / "state.seen").read_text() == "ok utun4\n"
 
 
 def test_watcher_falls_back_to_the_fail_closed_anchor(tmp_path: Path) -> None:
@@ -644,13 +652,23 @@ def test_watcher_falls_back_to_the_fail_closed_anchor(tmp_path: Path) -> None:
         f"pfctl -q -a {ANCHOR} -f -",
         TCP_UDP_601.format("utun12"),
     ]
-    assert (tmp_path / "state").read_text() == "ok utun12\n"
+    assert (tmp_path / "state.seen").read_text() == "ok utun12\n"
+
+
+def test_watcher_takes_a_client_that_does_not_answer_as_disconnected(tmp_path: Path) -> None:
+    """A hanging `warp-cli` is killed after `client_seconds`: the round goes on fail-closed and writes its state."""
+    started = time.monotonic()
+    log = run_watcher(tmp_path, ["hang", CONNECTED], ["utun4", "utun4"], rounds=2, client_seconds=1)
+    assert time.monotonic() - started < 20
+    assert loads(log)[:1] == [f"pfctl -q -a {ANCHOR} -f {tmp_path}/down"]
+    assert (tmp_path / "state.seen").read_text() == "ok utun4\n"
+    assert not (tmp_path / "state.client").exists()
 
 
 def test_watcher_writes_the_fail_closed_state(tmp_path: Path) -> None:
     log = run_watcher(tmp_path, ["Status update: Disconnected"], [""], rounds=1)
     assert loads(log) == [f"pfctl -q -a {ANCHOR} -f {tmp_path}/down"]
-    assert (tmp_path / "state").read_text() == "ok -\n"
+    assert (tmp_path / "state.seen").read_text() == "ok -\n"
 
 
 def test_watcher_retries_a_failed_load_and_refreshes(tmp_path: Path) -> None:
@@ -684,7 +702,7 @@ def test_watcher_stops_the_slots_without_an_effective_hook(tmp_path: Path, main:
     # round two loads nothing; when the hook is back, round three loads the anchor again
     assert [line for line in lines[:first_kill] if line.startswith("pfctl -q")] == [f"pfctl -q -a {ANCHOR} -f -"]
     assert [line for line in lines[first_kill:] if line.startswith("pfctl -q")] == [f"pfctl -q -a {ANCHOR} -f -"]
-    assert (tmp_path / "state").read_text() == "ok utun4\n"
+    assert (tmp_path / "state.seen").read_text() == "ok utun4\n"
 
 
 def test_watcher_stops_the_slots_when_another_child_comes_first(tmp_path: Path) -> None:
@@ -695,26 +713,26 @@ def test_watcher_stops_the_slots_when_another_child_comes_first(tmp_path: Path) 
         "pkill -KILL -u agentwvm01",
     ]
     assert lines.index("pkill -KILL -u agentwvm00") > lines.index(f"pfctl -q -a {ANCHOR} -f -")
-    assert (tmp_path / "state").read_text() == "unordered\n"
+    assert (tmp_path / "state.seen").read_text() == "unordered\n"
 
 
 def test_watcher_writes_unhooked_while_the_hook_is_missing(tmp_path: Path) -> None:
     log = run_watcher(tmp_path, [CONNECTED], ["utun4"], rounds=1, mains=[""])
     assert loads(log) == []
-    assert (tmp_path / "state").read_text() == "unhooked\n"
+    assert (tmp_path / "state.seen").read_text() == "unhooked\n"
     assert "route" not in log  # the client is not even asked
 
 
 def test_watcher_enables_pf_again_when_it_was_disabled(tmp_path: Path) -> None:
     log = run_watcher(tmp_path, [CONNECTED, CONNECTED], ["utun4", "utun4"], rounds=2, pf_on=False)
     assert log.splitlines().count("pfctl -E") == 1
-    assert (tmp_path / "state").read_text() == "ok utun4\n"
+    assert (tmp_path / "state.seen").read_text() == "ok utun4\n"
 
 
 def test_watcher_stops_the_slots_while_pf_stays_disabled(tmp_path: Path) -> None:
     log = run_watcher(tmp_path, [CONNECTED], ["utun4"], rounds=1, pf_on=False, enable_works=False)
     assert log.splitlines()[:3] == ["pfctl -E", "pkill -KILL -u agentwvm00", "pkill -KILL -u agentwvm01"]
-    assert (tmp_path / "state").read_text() == "unhooked\n"
+    assert (tmp_path / "state.seen").read_text() == "unhooked\n"
 
 
 def test_watch_script_refuses_invalid_slots() -> None:
@@ -740,11 +758,82 @@ class Files:
         self.removed.append(path)
 
 
+LAUNCHCTL = "/bin/launchctl"
+JOB = "system/swiss.dfx.agent-runner.pf"
+PLIST = "/Library/LaunchDaemons/swiss.dfx.agent-runner.pf.plist"
+NOT_FOUND = 'Could not find service "swiss.dfx.agent-runner.pf" in domain for system\n'
+
+
+class Launchd:
+    """A double of `launchctl` for the watcher's LaunchDaemon (HOT-57), as launchd behaves on macOS:
+
+    - `bootout` of a loaded job answers at once, but the old watcher still ends its round: `print` shows the job for
+      `ending` more calls (`state = running`), then launchd no longer knows it (exit 113);
+    - a `bootstrap` while the job is still known fails (`Bootstrap failed: 5: Input/output error`);
+    - the first `lost` bootstraps answer 0 and do not stick (the job is unknown at the next `print`) - the state the
+      incident left: plist written, nothing loaded, no watcher process;
+    - a bootstrapped job shows `spawn scheduled` for `starts` prints, then `running` (never with `never_runs`).
+
+    Every other command (pfctl) answers 0 with no output; `calls` keeps every argv."""
+
+    def __init__(
+        self, *, loaded: bool = True, ending: int = 0, lost: int = 0, starts: int = 0, never_runs: bool = False
+    ) -> None:
+        self.job: str | None = "running" if loaded else None
+        self.ending = ending
+        self.lost = lost
+        self.starts = starts
+        self.never_runs = never_runs
+        self.left = 0
+        self.calls: list[tuple[str, ...]] = []
+
+    def __call__(self, argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:
+        key = tuple(argv)
+        self.calls.append(key)
+        assert timeout > 0
+        code, out = 0, ""
+        if key == (LAUNCHCTL, "bootout", JOB):
+            if self.job is None:
+                code, out = 3, "Boot-out failed: 3: No such process\n"
+            else:
+                self.job, self.left = "ending", self.ending
+        elif key == (LAUNCHCTL, "bootstrap", "system", PLIST):
+            if self.job is not None:
+                code, out = 5, "Bootstrap failed: 5: Input/output error\n"
+            elif self.lost:
+                self.lost -= 1
+            else:
+                self.job, self.left = "starting", self.starts
+        elif key == (LAUNCHCTL, "print", JOB):
+            code, out = self.print()
+        return subprocess.CompletedProcess(list(argv), code, out, "")
+
+    def print(self) -> tuple[int, str]:
+        if self.job == "ending":
+            if self.left == 0:
+                self.job = None
+            else:
+                self.left -= 1
+                return 0, f"{JOB} = {{\n\tactive count = 1\n\tstate = running\n}}\n"
+        if self.job is None:
+            return 113, NOT_FOUND
+        if self.job == "starting" and (self.never_runs or self.left > 0):
+            self.left -= 1
+            return 0, f"{JOB} = {{\n\tstate = spawn scheduled\n}}\n"
+        self.job = "running"
+        return 0, f"{JOB} = {{\n\tactive count = 1\n\tpath = {PLIST}\n\tstate = running\n}}\n"
+
+    def verbs(self) -> list[str]:
+        return [key[1] for key in self.calls if key[0] == LAUNCHCTL]
+
+
 def test_apply_writes_and_runs_without_touching_pf_conf() -> None:
     files = Files("pass in all\n")
-    answers: Answers = {("/bin/launchctl", "bootout", "system/swiss.dfx.agent-runner.pf"): (3, "")}
-    run = FakeRun(answers)
-    firewall.apply(firewall.install_plan(SLOTS, 500), run, files.write, files.read, files.remove)
+    launchd = Launchd(loaded=False)
+    slept: list[float] = []
+    firewall.apply(
+        firewall.install_plan(SLOTS, 500), launchd, files.write, files.read, files.remove, sleep=slept.append
+    )
     assert files.writes == [
         ("/etc/pf.anchors/agent.workvm", 0o644),
         ("/etc/pf.anchors/agent.workvm.sample", 0o644),
@@ -753,13 +842,272 @@ def test_apply_writes_and_runs_without_touching_pf_conf() -> None:
         ("/Library/LaunchDaemons/swiss.dfx.agent-runner.pf.plist", 0o644),
     ]
     assert files.content["/etc/pf.conf"] == "pass in all\n"
-    assert len(run.calls) == 5
+    assert launchd.verbs() == ["bootout", "print", "bootstrap", "print"]
+    assert len(launchd.calls) == 7  # three pfctl calls
+    assert files.removed == ["/var/run/agent.workvm.state"]
+    assert slept == []
+
+
+# -- the watcher's reload (HOT-57) against the launchd double ----------------------------------------------------
+
+
+def test_reload_waits_for_the_old_watcher_and_retries_a_bootstrap_that_did_not_stick() -> None:
+    """The incident's sequence: `bootout` answers while the old watcher still ends, and a `bootstrap` right then does
+    not stick. The reload waits until launchd forgot the old job, removes the old state, bootstraps again when the job
+    does not appear, and returns only once launchd runs it."""
+    launchd = Launchd(ending=3, lost=1, starts=2)
+    removed: list[str] = []
+    slept: list[float] = []
+
+    def remove(path: str) -> None:
+        assert "bootstrap" not in launchd.verbs()  # the old state goes before the new watcher can write one
+        removed.append(path)
+
+    firewall.reload_watcher(launchd, remove, slept.append)
+    assert launchd.job == "running"
+    assert removed == [firewall.STATE_PATH]
+    verbs = launchd.verbs()
+    assert verbs[:5] == ["bootout", "print", "print", "print", "print"]  # three times still there, then gone
+    assert verbs.count("bootstrap") == 2
+    # the attempt that did not stick is unloaded again (launchd already forgot it) before the next bootstrap
+    assert verbs[5:] == [
+        "bootstrap",
+        *["print"] * firewall.START_POLLS,
+        "bootout",
+        "print",
+        "bootstrap",
+        "print",
+        "print",
+        "print",
+    ]
+    assert set(slept) == {firewall.POLL_SECONDS}
+    assert len(slept) == 3 + (firewall.START_POLLS - 1) + 2
+
+
+def test_reload_unloads_again_after_a_failed_bootstrap() -> None:
+    """A bootstrap that fails (exit code) is not trusted: the job is unloaded and waited for before the next attempt."""
+    launchd = Launchd(loaded=False)
+    failures = [1]
+
+    def run(argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:
+        if tuple(argv) == (LAUNCHCTL, "bootstrap", "system", PLIST) and failures:
+            failures.pop()
+            return subprocess.CompletedProcess(list(argv), 5, "Bootstrap failed: 5: Input/output error\n", "")
+        return launchd(argv, timeout)
+
+    firewall.reload_watcher(run, lambda _path: None, lambda _s: None)
+    assert launchd.job == "running"
+    assert launchd.verbs() == ["bootout", "print", "bootout", "print", "bootstrap", "print"]
+
+
+def test_reload_waits_through_a_print_that_fails() -> None:
+    """Only launchd's "could not find service" (113) means the job is gone; a `print` that fails otherwise (a
+    timeout) is no reason to bootstrap while the old watcher may still end its round."""
+    launchd = Launchd(ending=1)
+    failed = [1]
+
+    def run(argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:
+        if tuple(argv) == (LAUNCHCTL, "print", JOB) and failed:
+            failed.pop()
+            return subprocess.CompletedProcess(list(argv), 1, "", "")
+        return launchd(argv, timeout)
+
+    firewall.reload_watcher(run, lambda _path: None, lambda _s: None)
+    assert launchd.verbs()[:4] == ["bootout", "print", "print", "bootstrap"]
+    assert launchd.job == "running"
+
+
+def test_reload_fails_when_a_watcher_that_never_ran_does_not_go() -> None:
+    launchd = Launchd(loaded=False, never_runs=True, ending=firewall.UNLOAD_POLLS + 5)
+    with pytest.raises(RunnerError) as caught:
+        firewall.reload_watcher(launchd, lambda _path: None, lambda _s: None)
+    assert (caught.value.code, caught.value.name) == ("workvm_firewall_install", "watcher_not_unloaded")
+    assert launchd.verbs().count("bootstrap") == 1
+
+
+def test_the_old_plan_left_no_watcher_where_the_reload_recovers() -> None:
+    """The plan before HOT-57 (`bootout`, at once `bootstrap`, exit codes only) against the same double: its
+    bootstrap failed while the old watcher was still ending, and `bootout` may fail; nothing waited or checked.
+    The double then holds no job at all - what the device showed after the update."""
+    launchd = Launchd(ending=1)
+    launchd((LAUNCHCTL, "bootout", JOB), 30.0)
+    failed = launchd((LAUNCHCTL, "bootstrap", "system", PLIST), 30.0)
+    assert (failed.returncode, failed.stdout) == (5, "Bootstrap failed: 5: Input/output error\n")
+    assert launchd((LAUNCHCTL, "print", JOB), 30.0).returncode == 0  # still ending
+    assert launchd((LAUNCHCTL, "print", JOB), 30.0).returncode == 113  # gone: no watcher, nothing loaded
+    firewall.reload_watcher(launchd, lambda _path: None, lambda _s: None)
+    assert firewall.watcher_daemon(launchd) == "running"
+
+
+def test_reload_fails_when_the_old_watcher_does_not_go() -> None:
+    launchd = Launchd(ending=firewall.UNLOAD_POLLS + 5)
+    removed: list[str] = []
+    with pytest.raises(RunnerError) as caught:
+        firewall.reload_watcher(launchd, removed.append, lambda _s: None)
+    assert (caught.value.code, caught.value.name) == ("workvm_firewall_install", "watcher_not_unloaded")
+    assert "bootstrap" not in launchd.verbs()
+    assert removed == []
+
+
+@pytest.mark.parametrize("launchd", [Launchd(loaded=False, never_runs=True), Launchd(loaded=False, lost=99)])
+def test_reload_fails_when_the_watcher_never_runs(launchd: Launchd) -> None:
+    with pytest.raises(RunnerError) as caught:
+        firewall.reload_watcher(launchd, lambda _path: None, lambda _s: None)
+    assert (caught.value.code, caught.value.name) == ("workvm_firewall_install", "watcher_not_running")
+    assert launchd.verbs().count("bootstrap") == firewall.BOOTSTRAP_ATTEMPTS
+
+
+def test_watcher_daemon_reads_launchd() -> None:
+    assert firewall.watcher_daemon(Launchd()) == "running"
+    assert firewall.watcher_daemon(Launchd(loaded=False)) == "absent"
+    assert firewall.watcher_daemon(FakeRun({(LAUNCHCTL, "print", JOB): (0, "{\n}\n")})) == "unknown"
+    assert firewall.watcher_daemon(FakeRun({(LAUNCHCTL, "print", JOB): (1, "\tstate = running\n")})) == "unknown"
+    assert firewall.watcher_daemon(FakeRun({(LAUNCHCTL, "print", JOB): (113, NOT_FOUND)})) == "absent"
+
+
+def test_the_watcher_lock_is_exclusive(tmp_path: Path) -> None:
+    path = str(tmp_path / "lock")
+    with firewall.watcher_lock(path):
+        other = os.open(path, os.O_RDWR)
+        try:
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        finally:
+            os.close(other)
+    other = os.open(path, os.O_RDWR)
+    try:
+        fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)  # free again
+    finally:
+        os.close(other)
+    assert firewall.LOCK_PATH == "/var/run/agent.workvm.lock"
+
+
+# -- verify, the state file (HOT-57) -----------------------------------------------------------------------------
+
+
+def test_verify_waits_for_the_new_watcher_and_returns_the_status() -> None:
+    states = iter([None, None, "ok utun4"])
+    slept: list[float] = []
+    status = firewall.verify(FakeRun(healthy()), lambda: next(states), SLOTS, 500, slept.append)
+    assert (status.problems, status.egress) == ((), EGRESS)
+    assert slept == [firewall.POLL_SECONDS] * 2
+
+
+@pytest.mark.parametrize(
+    ("state", "anchor", "reason"),
+    [
+        (None, LIVE_ANCHOR, "watcher_down"),
+        ("unhooked", LIVE_ANCHOR, "watcher_unhooked"),
+        ("ok utun4", live_anchor().replace("user = 602", "user = 603"), "anchor_mismatch"),
+        ("ok -", "", "anchor_missing"),
+    ],
+)
+def test_verify_ends_with_the_reason(state: str | None, anchor: str, reason: str) -> None:
+    answers = {**healthy(), ("/sbin/pfctl", "-a", ANCHOR, "-sr"): (0, anchor)}
+    slept: list[float] = []
+    with pytest.raises(RunnerError) as caught:
+        firewall.verify(FakeRun(answers), lambda: state, SLOTS, 500, slept.append)
+    assert (caught.value.code, caught.value.name) == ("workvm_firewall_install", reason)
+    assert len(slept) == firewall.VERIFY_POLLS - 1
+
+
+@pytest.mark.parametrize(
+    ("state", "problem"),
+    [
+        ("ok utun4", None),
+        ("ok -", None),
+        (None, "watcher_down"),
+        ("unhooked", "watcher_unhooked"),
+        ("unordered", "watcher_unordered"),
+        ("", "watcher_state"),
+        ("garbage", "watcher_state"),
+    ],
+)
+def test_state_problem(state: str | None, problem: str | None) -> None:
+    assert firewall.state_problem(state) == problem
+
+
+def test_read_state_takes_only_a_fresh_file(tmp_path: Path) -> None:
+    """A state file older than `STATE_FRESH_SECONDS` belongs to a watcher that no longer rewrites it (killed without
+    its trap): it counts as no state, like a missing or unreadable file (HOT-57)."""
+    path = tmp_path / "state"
+    path.write_text("ok utun4\n")
+    written = path.stat().st_mtime
+    assert firewall.read_state(str(path), lambda: written + 1) == "ok utun4"
+    assert firewall.read_state(str(path), lambda: written + firewall.STATE_FRESH_SECONDS + 1) is None
+    assert firewall.read_state(str(tmp_path / "missing")) is None
+    assert firewall.read_state(str(tmp_path)) is None  # a directory
+    path.write_bytes(b"\xff\xfe")
+    assert firewall.read_state(str(path), lambda: written) is None
+
+
+# -- retired slot accounts (HOT-57) ------------------------------------------------------------------------------
+
+
+def test_render_blocks_retired_accounts_entirely() -> None:
+    text = firewall.render(SLOTS, EGRESS, 500, retired=[640, 620])
+    lines = text.splitlines()
+    assert lines[-4:] == [
+        "# retired slot account",
+        "block return out quick user 620",
+        "# retired slot account",
+        "block return out quick user 640",
+    ]
+    assert firewall.render_up_template(SLOTS, 500, [620]).endswith("block return out quick user 620\n")
+    assert firewall.render(SLOTS, EGRESS, 500) == rendered()  # without retired accounts unchanged
+
+
+@pytest.mark.parametrize("retired", [[601], [620, 620], [100], [2**31 + 1], list(range(700, 801))])
+def test_render_refuses_bad_retired_accounts(retired: list[int]) -> None:
+    with pytest.raises(RunnerError) as caught:
+        firewall.render(SLOTS, None, 500, retired)
+    assert (caught.value.code, caught.value.name) == ("workvm_firewall_invalid", "retired")
+
+
+def test_check_accepts_the_block_rules_of_retired_accounts_only() -> None:
+    """A block-all rule of an account that is not a slot only takes traffic away, so `check` needs no list of the
+    retired accounts; any other extra rule is still a mismatch."""
+    answers = healthy()
+    answers[firewall.READ_COMMANDS[1]] = (0, LIVE_ANCHOR + "block return out quick all user = 620\n")
+    assert firewall.check(FakeRun(answers), SLOTS, 500).problems == ()
+    for extra in (
+        "block return out quick all\n",
+        "pass out quick all user = 620\n",
+        "block return out quick all user = 601\n",
+    ):
+        answers[firewall.READ_COMMANDS[1]] = (0, LIVE_ANCHOR + extra)
+        assert firewall.check(FakeRun(answers), SLOTS, 500).problems == ("anchor_mismatch",), extra
+
+
+def test_verify_requires_the_block_rules_of_the_retired_accounts() -> None:
+    """The install's own check compares the retired accounts' block rules too (`check(retired=...)`)."""
+    answers = healthy()
+    with_rule = LIVE_ANCHOR + "block return out quick all user = 620\n"
+    answers[firewall.READ_COMMANDS[1]] = (0, with_rule)
+    status = firewall.verify(FakeRun(answers), lambda: "ok utun4", SLOTS, 500, lambda _s: None, retired=[620])
+    assert status.problems == ()
+    answers[firewall.READ_COMMANDS[1]] = (0, LIVE_ANCHOR)
+    with pytest.raises(RunnerError) as caught:
+        firewall.verify(FakeRun(answers), lambda: "ok utun4", SLOTS, 500, lambda _s: None, retired=[620])
+    assert caught.value.name == "anchor_mismatch"
+
+
+def test_retired_uids_reads_the_install_anchor_file() -> None:
+    assert firewall.retired_uids(firewall.render(SLOTS, None, 500, retired=[640, 620])) == {620, 640}
+    assert firewall.retired_uids(rendered(None)) == frozenset()
+    assert firewall.retired_uids("# retired slot account\npass out all\nblock return out quick user 650\n") == set()
+
+
+def test_install_plan_passes_the_retired_accounts_to_every_anchor_file() -> None:
+    plan = firewall.install_plan(SLOTS, 500, retired=[620])
+    for step in (plan[0], plan[2], plan[4]):
+        assert step.content.endswith("block return out quick user 620\n")
 
 
 def test_apply_uninstall_removes_files_and_the_legacy_lines() -> None:
     files = Files('anchor "agent.workvm"\npass in all\n')
     files.content["/etc/pf.anchors/agent.workvm"] = "x"
-    run = FakeRun({("/sbin/pfctl", "-a", ANCHOR, "-F", "all"): (1, "")})
+    run = FakeRun({("/sbin/pfctl", "-a", ANCHOR, "-F", "all"): (1, ""), (LAUNCHCTL, "print", JOB): (113, NOT_FOUND)})
     firewall.apply(firewall.uninstall_plan(), run, files.write, files.read, files.remove)
     assert files.content == {"/etc/pf.conf": "pass in all\n"}
     assert files.writes == [("/etc/pf.conf", 0o644)]
@@ -767,6 +1115,17 @@ def test_apply_uninstall_removes_files_and_the_legacy_lines() -> None:
     files.writes.clear()
     firewall.apply([InstallStep("unpatch", "/etc/pf.conf")], run, files.write, files.read, files.remove)
     assert files.writes == []
+
+
+def test_apply_uninstall_stops_while_the_watcher_does_not_go() -> None:
+    """The anchor is flushed only once launchd forgot the watcher: one still ending its round could load it again."""
+    files = Files("")
+    run = FakeRun({})  # `print` keeps answering without a state: never gone
+    with pytest.raises(RunnerError) as caught:
+        firewall.apply(firewall.uninstall_plan(), run, files.write, files.read, files.remove, sleep=lambda _s: None)
+    assert caught.value.name == "watcher_not_unloaded"
+    assert not any(argv[:2] == ("/sbin/pfctl", "-a") for argv, _ in run.calls)
+    assert files.removed == []
 
 
 def test_apply_stops_at_a_failing_check() -> None:

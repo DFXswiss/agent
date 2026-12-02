@@ -175,9 +175,12 @@ def handover(
     return Handover(secret=r, claim=claim, body=body)
 
 
-def certificate(agent: TestAgent, user_id: uuid.UUID | str, identity: Identity, gen: int) -> str:
-    """The user's delegation certificate of the agent (ADR-082 section 9.1)."""
-    return agent_format.sign_cert(identity.sig, str(agent.agent_id), agent.identity.public(), str(user_id), gen)
+def certificate(
+    agent: TestAgent, user_id: uuid.UUID | str, identity: Identity, gen: int, version: int = agent_format.CERT_VERSION
+) -> str:
+    """The user's delegation certificate of the agent (ADR-082 section 9.1; ADR-432: `v: 2` unless `version`)."""
+    pub = agent.identity.public()
+    return agent_format.sign_cert(identity.sig, str(agent.agent_id), pub, str(user_id), gen, version=version)
 
 
 def user_with_identity(hub: HubHarness) -> tuple[uuid.UUID, Identity]:

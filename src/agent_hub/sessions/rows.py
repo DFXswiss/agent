@@ -24,12 +24,17 @@ ADR-097 section 1). The ticket fields of ADR-107 (E-41): `status` (`todo`, `inPr
 null without one); a captured task has no session, so its `main_session_id` is null. `modes` lists the working modes
 that are on for a task (`task_mode`, by name; ADR-098 section 3) and is left out while none is on.
 A closed task names who booked it as completed (`completed_by`: `user`, `system` or `agent`, HOT-53),
-absent while it is open and for a task closed before the hub recorded it.
+absent while it is open and for a task closed before the hub recorded it. `no_pr_at` is the "no PR" mark of a task
+that changed a repository without a pull request (contracts/changes/DRAFT-PR.md): the earliest first change its
+sessions reported (`session.draft_missing_since`) plus `NO_PR_AFTER`; the task list shows "No PR" from that time on.
+It is left out while none is reported, for a closed task (the mark steers a task that is still open) and while the
+task has a linked pull request that is open or merged (a `pr_link` whose `outcome` is not `closed`). The time needs
+no write when it passes, so a session that stops writing before the limit is marked as well.
 """
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -38,6 +43,12 @@ import psycopg
 from agent_hub.crypto.encoding import format_time
 
 Connection = psycopg.Connection[Any]
+NO_PR_AFTER = timedelta(minutes=10)
+"""How long after its first change of a repository a task without a pull request is shown as "no PR" (DRAFT-PR). The
+guest gives the instruction to open the draft with that first change; branch, signed initial commit, push and draft
+are four operations of a minute or two, so a session that follows it is never marked, and ten minutes still mark a
+task long before the 30 to 60 minutes of code without a pull request observed on 2026-12-02
+(`agent_guest.draftpr.FLAG_MINUTES` names the same minutes in the instruction)."""
 TASK_FIELDS = (
     "task_id",
     "org_id",
@@ -75,11 +86,15 @@ TASK_COLUMNS = (
     " 'way', m.way, 'origin_task', m.origin_task,"
     " 'changed_at', to_char(m.changed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')) ORDER BY m.mode)"
     " FROM hub.task_mode m WHERE m.task_id = t.id AND m.state = 'on'),"
-    " t.completed_by"
+    " t.completed_by,"
+    " (SELECT min(s.draft_missing_since) FROM hub.session s WHERE s.task_id = t.id AND t.state <> 'closed'"
+    " AND NOT EXISTS (SELECT 1 FROM hub.pr_link l WHERE l.task_id = t.id AND l.outcome IS DISTINCT FROM 'closed'))"
 )
 """The task columns: `TASK_FIELDS`, then the chosen device and VM (ADR-075; `placement` only when one is chosen) and
-the working modes that are on (ADR-098 section 3; `modes` only when there is one) and who booked a closed task as
-completed (HOT-53; `completed_by` only when known)."""
+the working modes that are on (ADR-098 section 3; `modes` only when there is one), who booked a closed task as
+completed (HOT-53; `completed_by` only when known) and the "no PR" mark (contracts/changes/DRAFT-PR.md;
+`no_pr_at` only while a session reported a first change and the task has no linked pull request that is open or
+merged)."""
 SESSION_FIELDS = (
     "session_id",
     "task_id",
@@ -165,13 +180,15 @@ def _zip(names: tuple[str, ...], row: tuple[Any, ...]) -> dict[str, Any]:
 
 def _task(row: tuple[Any, ...]) -> dict[str, Any]:
     found = _zip(TASK_FIELDS, row[: len(TASK_FIELDS)])
-    device, vm, modes, completed_by = row[len(TASK_FIELDS) :]
+    device, vm, modes, completed_by, first_change = row[len(TASK_FIELDS) :]
     if device is not None:
         found["placement"] = {"device_id": str(device), "vm_id": vm}
     if modes is not None:
         found["modes"] = modes
     if completed_by is not None:
         found["completed_by"] = completed_by
+    if first_change is not None:
+        found["no_pr_at"] = as_json(first_change + NO_PR_AFTER)
     return found
 
 

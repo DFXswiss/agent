@@ -5,6 +5,7 @@
 - **Everything is stored centrally** ([KONZEPT E-50](docs/platform/KONZEPT.md#e-50)): everything a session needs – passwords, tokens, keys, connected accounts, subscriptions, settings – is stored on agent.dfx.swiss and available on every device of the platform without a manual step per device. Never build something that keeps it only on one device, only in one browser or only with one local agent.
 - Branch from `develop`. Never push to `develop` or `main`.
 - Push the branch to this repository or to a fork of it. GitHub may hold the workflow runs of a pull request from a fork; the guard approves them as described in [docs/a38-guard.md](docs/a38-guard.md#how-fork-github-actions-are-meant-to-work).
+- Open the **draft** pull request before you write any code: the first step of a task that will change this repository is the branch, one signed initial commit (an empty commit is allowed), the push and the draft pull request ([docs/pull-request-lifecycle.md](docs/pull-request-lifecycle.md), "Draft publication"). A task that already holds written files without a draft opens it immediately, as the next rule says for a commit.
 - As soon as the first signed task commit exists, push and open a **draft** pull request immediately ([docs/pull-request-lifecycle.md](docs/pull-request-lifecycle.md)). Stay draft until **Ready for review** (below). A human merges; only then is the pull request completed.
 - Sign commits with the GitHub identity that owns the commits.
 - Public repository: English for commits and comments. The visible pull-request summary is an `EN:` block, optionally followed by a labeled `DE:` block.
@@ -98,6 +99,14 @@ Title: the first eight characters of the session id, then ` - `, then the title.
 Visible summary: at most four sentences of English, then at most four sentences of German, labeled `EN:` / `DE:` on their own lines. Details go in `<details>`.
 
 Commit messages: a short English sentence ending with a period. No session-id prefix on commits. No force-push except rebasing an unmerged feature branch onto its current base. Do not squash the feature branch.
+
+## Work of other sessions
+
+Many sessions work in this repository at the same time. Read another session's branch, pull request, or workspace only to diagnose. Do not commit to, push, rebase, or close it, and do not change its task state, even to unblock it; report the blocker to its owner instead. The only exception is work a person or a coordinator order explicitly assigns for that pull request, such as a [conflicts mandate](docs/conflict-mandate.md).
+
+## Python versions
+
+The package supports Python 3.11 and later (`requires-python` in `pyproject.toml`); CI runs 3.12. Code must behave the same on every supported version. `Path.exists()` raises some `OSError`s up to Python 3.13 (for example a name that is too long) but returns `False` for every `OSError` from 3.14 on. Do not use it to tell a missing path from an unreadable one: call `stat()` and handle `FileNotFoundError` separately from other `OSError`s.
 
 ## Legacy hub `agent_core` (former repository agent-core)
 

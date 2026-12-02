@@ -15,7 +15,8 @@ open).
   the connection time and whether the platform minted the token are printed, never the token or the key seed. A record
   that does not open is `unverifiable` with its code; a company record is `company` with its organization and times
   (KM-35) once its header and author signature verify as the devices check them (ADR-432 section 5: the author is an
-  active admin of the organization in its verified log, or any active agent of one that the log does not revoke);
+  active admin of the organization in its verified log, or any active agent of one that no verified log of the user's
+  organizations revokes, `Account.user_states`, as the devices judge it);
   otherwise it is `unverifiable` with its code (`author_revoked` for a revoked agent) and `next`, the one
   step that repairs it (an admin connects the account again). A company record whose read or log the hub refuses
   stays `company` (not checked).
@@ -252,7 +253,8 @@ def company_code(account: Account, meta: Meta) -> str | None:
         if (header["id"], header["owner"], header["kind"]) != (meta.id, meta.owner_id, KIND):
             raise CryptoError("header_invalid")
         author = str(header["author"])
-        if author in revoked_agents([log.state]):
+        # revoked in any verified log of the user's orgs, like the devices judge it (ADR-082 section 9.1, ADR-432)
+        if author in revoked_agents([log.state, *account.user_states()]):
             return AUTHOR_REVOKED
         if not log.state.is_admin(author):
             raise CryptoError("wrap_unauthorized")

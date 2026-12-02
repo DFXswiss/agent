@@ -28,7 +28,9 @@
 //    agent of the user is replaced (removed at the same `seq`). With `alongside: true` (ADR-432): `gen` differs
 //    from every other agent's of the user and is above that of every agent added without `alongside`; no other agent
 //    is touched. The `agent` member of `genesis`/`accept` (only for a user) adds the agent by the same rule; the
-//    entry's `sig` is then made by the agent's key.
+//    entry's `sig` is then made by the agent's key. A certificate of the current form (`v: 2`) is valid only with
+//    `alongside`, one of the form of ADR-082 (`v: 1`) in both forms. An entry the agent writes itself (`by ==
+//    subject`, or the `agent` member) with `alongside` needs a `gen` above that of every agent of the user in the log.
 //    Every right of an agent author resolves through `OrgState.acting`; "self" rules (leaving, self-demotion) compare
 //    `acting(by)` with the subject. `remove` of a user removes all its active agents at the same `seq`.
 //    Support (ADR-096): `support_grant {wg, access}` by an active admin or a user with effective `write` on the
@@ -53,7 +55,7 @@ import {
   succeeds,
 } from './entries';
 import type { PlatformState } from './platform';
-import { verifyCert } from '../crypto/agent';
+import { CERT_VERSION_REPLACING, CERT_VERSIONS, verifyCert } from '../crypto/agent';
 import { b64uDecode } from '../encoding/b64u';
 import type { AgentMember } from './entries';
 import {
@@ -107,19 +109,31 @@ interface NewAgent {
   readonly cert: string;
   /** ADR-432: added next to the user's other agents. */
   readonly alongside: boolean;
+  /** The entry is written by the agent itself (`agent_add` with `by == subject`, or the `agent` member). */
+  readonly byAgent: boolean;
 }
 
 const memberOf = (body: Body): AgentMember | undefined => body.agent as AgentMember | undefined;
 
+/** The certificate holds: the current form (`v: 2`, ADR-432) only where the agent is added `alongside`, the form of
+ *  ADR-082 (`v: 1`) in either form of the entry. */
 const certValid = (userSig: string, agent: NewAgent): Promise<boolean> =>
-  succeeds(() => verifyCert(b64uDecode(userSig), agent.cert, { ...agent, agent: agent.id }));
+  succeeds(() =>
+    verifyCert(
+      b64uDecode(userSig),
+      agent.cert,
+      { ...agent, agent: agent.id },
+      agent.alongside ? CERT_VERSIONS : [CERT_VERSION_REPLACING],
+    ),
+  );
 
 /**
  * L5 of a new agent (`log_agent`) and the state with it: the user is an active user member, the subject is new (or
  * the same agent returning after its user rejoined) and the certificate holds. Without `alongside` the generation is
  * higher than that of every other agent of the user and every active agent of the user is replaced (removed at this
  * `seq`); with it (ADR-432) the generation differs from every other agent's and is higher than that of every agent
- * of the user added without `alongside`, and no other agent is touched.
+ * of the user added without `alongside`, and no other agent is touched. An agent that writes the entry itself adds
+ * itself `alongside` only above the generation of every agent of the user in the log; below, only the user adds it.
  */
 async function addAgent(state: OrgState, agent: NewAgent, seq: number): Promise<OrgState> {
   const user = state.member(agent.user);
@@ -132,9 +146,10 @@ async function addAgent(state: OrgState, agent: NewAgent, seq: number): Promise<
       former.kem === agent.pub.kem &&
       former.sig === agent.pub.sig);
   const others = state.agentsOf(agent.user).filter((other) => other.id !== agent.id);
-  const ordered = agent.alongside
-    ? others.every((other) => agent.gen !== other.gen && (other.alongside || agent.gen > other.gen!))
-    : others.every((other) => agent.gen > other.gen!);
+  const ordered =
+    agent.alongside && !agent.byAgent
+      ? others.every((other) => agent.gen !== other.gen && (other.alongside || agent.gen > other.gen!))
+      : others.every((other) => agent.gen > other.gen!);
   const valid = user !== null && user.kind === USER && returning && ordered && (await certValid(user.sig, agent));
   if (!valid) fail('log_agent');
   const replaced = agent.alongside ? [] : state.activeAgents(agent.user);
@@ -177,6 +192,7 @@ function agentAdd(state: OrgState, body: Body, seq: number): Promise<OrgState> {
     gen: body.gen as number,
     cert: body.cert as string,
     alongside: body.alongside === true,
+    byAgent: body.by === body.subject,
   };
   return addAgent(state, agent, seq);
 }
@@ -189,6 +205,7 @@ const joiningAgent = (body: Body, member: AgentMember): NewAgent => ({
   cert: member.cert,
   user: body.subject as string,
   alongside: member.alongside === true,
+  byAgent: true, // the agent's key signs the entry
 });
 
 async function genesis(body: Body, entry: Body, founder: string): Promise<OrgState> {

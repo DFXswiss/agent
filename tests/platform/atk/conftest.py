@@ -29,8 +29,9 @@ golden runs mode ``hooks`` only: the hook fault switch exists only in TEST_MODE 
 
 One VM per mode is provisioned with the runner's pool provisioning (``agent_runner.vm.pool.Provisioner``: clone,
 start with the control token parameter, health, sandbox self-test). The clone carries one extra Lima provisioning
-step (``EVIDENCE_SUDO``) that gives the Lima default user ``sudo`` for the evidence collection; the boot hardening
-still runs and everything a session sees is the production configuration (decisions ATS-01).
+step (``EVIDENCE_SUDO``) that gives the Lima default user ``sudo`` for the evidence collection (since ADR-465 section
+6 production goldens give that user root as well, so it adds nothing); the boot hardening still runs and everything a
+session sees is the production configuration (decisions ATS-01).
 
 The runner stand-in of ATK-33/38/40 (``runner_standin.RunnerStandIn``: the runner's formal checks and tarball rewrite,
 the GitHub double) is started once per suite run (decisions ATS-02).

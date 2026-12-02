@@ -43,7 +43,9 @@ never chosen as the `context` of the device state, and pruned on its own: comple
 `409 id_conflict`. Members with `task:read` read a complete log of the task (`task_log`, `task_log_chunk`); the hub
 holds no key.
 
-**Pull-request links** (`POST /v1/device/pr-links` `{session_id, epoch, tag, sealed?}`, `device:session` as above):
+**Pull-request links** (`POST /v1/device/pr-links` `{session_id, epoch, tag, sealed?}`, `device:session` as above,
+but also from a subagent session - the runner registers every pull request with the session that opened it, and before
+DRAFT-PR a subagent's link was refused with `400 request_invalid` at `/session_id`, so its task never learned it):
 the tag is stored for the session's workgroup and an epoch of it (`400 request_invalid` at `/epoch`) with the sealed
 body when the runner sends one (04-crypto.md section 4.11a; NULL from an older runner); the same tag for the same task
 again is `replayed`, for another task `409 id_conflict` (the first task keeps the link). A tag a person linked before
@@ -64,6 +66,11 @@ tasks with `list_links`: newest first by `created_at`, then epoch and tag descen
 rows with an opaque cursor (the position of the last row; a malformed cursor is `400 request_invalid` at `/cursor`).
 A row is `pr_link_row`: `{epoch, tag, sealed, task_id, session_id, linked_by, created_at}`, exactly one of
 `session_id` and `linked_by` set; nothing about the pull request is in clear.
+
+The "no PR" mark (contracts/changes/DRAFT-PR.md) is derived from the links (`agent_hub.sessions.rows`, `no_pr_at`), so
+every change of a task's links - a device's new or replacing link, a person's link or unlink, and an outcome
+(`agent_hub.tasks.completion`) - records the `task` frame of a task that carries a reported first change
+(`mark_frame`), and the task list drops or shows the badge at once. A task without one gets no extra frame.
 """
 
 from __future__ import annotations
@@ -83,6 +90,8 @@ from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical, forma
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.device.access import DeviceView
 from agent_hub.errors import HubError
+from agent_hub.sessions import rows
+from agent_hub.sessions.effects import Effects
 
 Connection = psycopg.Connection[Any]
 STALE_UPLOAD = timedelta(hours=6)
@@ -551,6 +560,20 @@ def complete_checkpoint(connection: Connection, task_id: str, object_id: str) ->
     return {"object_id": str(row[0]), "session_id": str(row[1]), "created_at": format_time(row[2]), "size": row[3]}
 
 
+def mark_frame(connection: Connection, effects: Effects | None, task_id: UUID) -> None:
+    """The `task` frame of a task with a reported first change after its links changed (module docstring); nothing
+    without `effects` (a caller outside a request, e.g. the volume script) or for a task without a first change."""
+    if effects is None:
+        return
+    found = connection.execute(
+        "SELECT t.org_id FROM hub.task t WHERE t.id = %s"
+        " AND EXISTS (SELECT 1 FROM hub.session s WHERE s.task_id = t.id AND s.draft_missing_since IS NOT NULL)",
+        (task_id,),
+    ).fetchone()
+    if found is not None:
+        effects.org_frame(found[0], "task", rows.task_json(connection, task_id) or {})
+
+
 def link_pr(
     connection: Connection,
     view: DeviceView,
@@ -561,9 +584,12 @@ def link_pr(
     tag: str,
     sealed: str | None,
     now: datetime,
+    effects: Effects | None = None,
 ) -> bool:
-    """Store the tag of a pull request the session created (module docstring); True for a replay."""
-    session = own_session(connection, view, device, session_id)
+    """Store the tag of a pull request the session created (module docstring); True for a replay. A subagent's pull
+    request is the task's as well: the runner registers each one with the session that opened it. A new link refreshes
+    the task's attention record and its "no PR" mark (`effects`: their frames, sent by the caller after the commit)."""
+    session = own_session(connection, view, device, session_id, main=False)
     known = connection.execute(
         "SELECT 1 FROM hub.scope_epoch WHERE scope = 'wg' AND scope_id = %s AND epoch = %s", (session.wg_id, epoch)
     ).fetchone()
@@ -576,6 +602,11 @@ def link_pr(
     ).fetchone()
     if stored is not None:
         _device_audit(connection, session, device, now=now, action=PR_LINKED, tag=tag, epoch=epoch)
+        # an open pull request is an input of the attention record ("waiting for the merge", HOT-53)
+        from agent_hub.attention import store as attention  # noqa: PLC0415 - the attention area reads this table
+
+        attention.refresh(connection, session.task_id, now, effects or Effects())
+        mark_frame(connection, effects, session.task_id)
         return False
     found = cast(tuple[Any, ...], _find(connection, session.wg_id, epoch, tag, lock=True))
     if found[5] is not None:
@@ -585,6 +616,11 @@ def link_pr(
             (session.task_id, session.session_id, sealed, now, session.wg_id, epoch, tag),
         )
         _device_audit(connection, session, device, now=now, action=LINKED, tag=tag, epoch=epoch, replaced=True)
+        from agent_hub.attention import store as attention  # noqa: PLC0415 - the attention area reads this table
+
+        attention.refresh(connection, session.task_id, now, effects or Effects())
+        for task_id in dict.fromkeys((session.task_id, found[3])):  # the person's task may have lost its link
+            mark_frame(connection, effects, task_id)
         return False
     if found[3] != session.task_id:
         raise HubError("id_conflict")
@@ -685,6 +721,7 @@ def link_by_user(
     sealed: str,
     task_id: str,
     now: datetime,
+    effects: Effects | None = None,
 ) -> tuple[bool, dict[str, Any]]:
     """A person links a pull request to a task (module docstring): `(created, pr_link_row)`."""
     task = connection.execute("SELECT wg_id FROM hub.task WHERE id = %s", (task_id,)).fetchone()
@@ -709,10 +746,20 @@ def link_by_user(
     _user_audit(
         connection, user, (_org_of(connection, wg_id), wg_id), now=now, action=LINKED, row=stored, replaced=False
     )
+    mark_frame(connection, effects, stored[3])
     return True, _link_row(stored)
 
 
-def unlink(connection: Connection, user: UUID, wg_id: UUID, *, epoch: int, tag: str, now: datetime) -> None:
+def unlink(
+    connection: Connection,
+    user: UUID,
+    wg_id: UUID,
+    *,
+    epoch: int,
+    tag: str,
+    now: datetime,
+    effects: Effects | None = None,
+) -> None:
     """Remove a person's link (module docstring)."""
     row = _find(connection, wg_id, epoch, tag, lock=True)
     if row is None:
@@ -721,6 +768,7 @@ def unlink(connection: Connection, user: UUID, wg_id: UUID, *, epoch: int, tag: 
         raise HubError("id_conflict")
     connection.execute("DELETE FROM hub.pr_link WHERE wg_id = %s AND epoch = %s AND tag = %s", (wg_id, epoch, tag))
     _user_audit(connection, user, (_org_of(connection, wg_id), wg_id), now=now, action=UNLINKED, row=row)
+    mark_frame(connection, effects, row[3])
 
 
 def expire(connection: Connection, now: datetime) -> int:

@@ -7,7 +7,8 @@ counters. The guest validates no part of `$defs/capacity` (`scripts/guest_versio
 - `common.json#/$defs/capacity` gains three optional counters a runner reports in its heartbeat
   (`vm.lifecycle.VmManager.report`):
   - `memory_free_mib`: the RAM a new VM may take now as far as the memory goes, whatever the CPU (the room of
-    `vm.capacity.compute` before the CPU cut, `Capacity.memory_free_mib`);
+    `vm.capacity.compute` before the CPU cut, `Capacity.memory_free_mib`), at most `vm_memory_budget_mib` (what idle
+    work VMs give back may count beyond what they really use);
   - `cpu_load_pct`: the host's 1-minute load average per core in whole percent (100 = every core busy);
   - `cpu_load_max_pct`: the admission's bound for that load in whole percent (`CPU_LOAD_MAX_PERCENT`, else about 1-2
     cores stay free, `vm.capacity.host_cpu_ratio`). The load is rounded to the side of the admission's verdict

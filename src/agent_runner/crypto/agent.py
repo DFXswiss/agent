@@ -49,9 +49,12 @@ its method (`method`, today only `PROOF_METHODS` = `agent-signature-v1`):
 
 The agent's own identity (ADR-082 sections 1, 2 and 9.1): the agent is a sub-principal of its user.
 
-- `cert_text`/`sign_cert`/`verify_cert`: the delegation certificate, the user's Ed25519 signature over
-  `P || "agent-cert\0" || canonical({"agent", "gen", "pub": {kem, sig}, "user", "v": 1})` with the generation
+- `cert_text`/`sign_cert`/`verify_cert`/`cert_version`: the delegation certificate, the user's Ed25519 signature
+  over `P || "agent-cert\0" || canonical({"agent", "gen", "pub": {kem, sig}, "user", "v"})` with the generation
   `gen` >= 1 the hub counts per user. Every verifier checks it under the user's signing key from its verified log.
+  `v` is 2 (`CERT_VERSION`, ADR-432) for every certificate issued now: in a membership log it is valid only in an
+  entry that adds its agent `alongside`. `v: 1` (`CERT_VERSION_REPLACING`) is the form of ADR-082, still valid in
+  both forms of the entry so that existing logs verify unchanged; the hub accepts only `v: 2` for a new pairing.
 - `seal_user`/`open_user`: the agent's anchor, the user's **public** identity keys and the certificate sealed like the
   identity (`k` from `r`, AES-GCM inner with AAD = info, HPKE outer), `info = P || "agent-user\0" ||
   canonical({"agent", "user"})`, plaintext exactly `canonical({"cert", "kem", "sig"})` (`header_invalid` otherwise).
@@ -110,7 +113,9 @@ LABEL_AGENT_CERT = b"agent-cert\x00"
 LABEL_AGENT_USER = b"agent-user\x00"
 LABEL_ORCHESTRATOR_KEY = b"orchestrator-key\x00"
 LABEL_ORCHESTRATOR_HANDOVER = b"orchestrator-handover\x00"
-CERT_VERSION = 1
+CERT_VERSION = 2
+CERT_VERSION_REPLACING = 1
+CERT_VERSIONS = (CERT_VERSION, CERT_VERSION_REPLACING)
 MAX_GEN = 2**31 - 1
 SIGNATURE_BYTES = 64
 _PUB_KEYS = frozenset({"kem", "sig"})
@@ -425,26 +430,65 @@ def public_keys(pub: object) -> dict[str, str]:
     return _public(b64u_decode(value["kem"], RAW_KEY_BYTES), b64u_decode(value["sig"], RAW_KEY_BYTES))
 
 
-def cert_text(agent_id: str, pub: object, user_id: str, gen: object) -> bytes:
-    """The text of the delegation certificate (`header_invalid` for malformed IDs, keys or generation)."""
+def cert_text(agent_id: str, pub: object, user_id: str, gen: object, version: int = CERT_VERSION) -> bytes:
+    """The text of the delegation certificate of `version` (`header_invalid` for malformed IDs, keys or generation
+    or an unknown version)."""
+    if version not in CERT_VERSIONS:
+        fail("header_invalid")
     certified = {
         "agent": fields.uuid(agent_id),
         "gen": require_int(gen, 1, MAX_GEN),
         "pub": public_keys(pub),
         "user": fields.uuid(user_id),
-        "v": CERT_VERSION,
+        "v": version,
     }
     return P + LABEL_AGENT_CERT + canonical(certified)
 
 
-def sign_cert(user_sig: Ed25519PrivateKey, agent_id: str, pub: object, user_id: str, gen: object) -> str:
+def sign_cert(
+    user_sig: Ed25519PrivateKey, agent_id: str, pub: object, user_id: str, gen: object, *, version: int = CERT_VERSION
+) -> str:
     """The user's b64u signature over `cert_text` (made by the user's client at the confirmation)."""
-    return b64u_encode(ed25519_sign(user_sig, cert_text(agent_id, pub, user_id, gen)))
+    return b64u_encode(ed25519_sign(user_sig, cert_text(agent_id, pub, user_id, gen, version)))
 
 
-def verify_cert(user_sig_pub: bytes, cert: object, *, agent_id: str, pub: object, user_id: str, gen: object) -> None:
-    """`signature_invalid` unless `cert` is the user's signature over `cert_text`."""
-    ed25519_verify_b64u(user_sig_pub, cert, cert_text(agent_id, pub, user_id, gen))
+def cert_version(
+    user_sig_pub: bytes,
+    cert: object,
+    *,
+    agent_id: str,
+    pub: object,
+    user_id: str,
+    gen: object,
+    versions: tuple[int, ...] = CERT_VERSIONS,
+) -> int:
+    """The first of `versions` under whose `cert_text` `cert` is the user's signature (`signature_invalid` for none,
+    `header_invalid` for malformed fields or a malformed signature)."""
+    texts = [(version, cert_text(agent_id, pub, user_id, gen, version)) for version in versions]
+    code = "signature_invalid"
+    for version, text in texts:
+        try:
+            ed25519_verify_b64u(user_sig_pub, cert, text)
+        except CryptoError as error:
+            code = error.code
+            continue
+        return version
+    fail(code)
+
+
+def verify_cert(
+    user_sig_pub: bytes,
+    cert: object,
+    *,
+    agent_id: str,
+    pub: object,
+    user_id: str,
+    gen: object,
+    versions: tuple[int, ...] = CERT_VERSIONS,
+) -> None:
+    """`signature_invalid` unless `cert` is the user's signature over `cert_text` of one of `versions` (by default
+    every version: a certificate of either form names the same agent, keys and generation)."""
+    cert_version(user_sig_pub, cert, agent_id=agent_id, pub=pub, user_id=user_id, gen=gen, versions=versions)
 
 
 def user_info(agent_id: str, user_id: str) -> bytes:

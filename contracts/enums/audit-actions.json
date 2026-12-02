@@ -74,6 +74,14 @@
       "group": "notification"
     },
     {
+      "action": "notification.push_subscribe",
+      "group": "notification"
+    },
+    {
+      "action": "notification.push_unsubscribe",
+      "group": "notification"
+    },
+    {
       "action": "invite.lookup",
       "group": "invite"
     },
@@ -383,6 +391,10 @@
     },
     {
       "action": "session.context_fallback",
+      "group": "runner"
+    },
+    {
+      "action": "session.pr_missing",
       "group": "runner"
     },
     {
@@ -1099,6 +1111,14 @@
     },
     {
       "action": "read.me.mailboxes",
+      "group": "read"
+    },
+    {
+      "action": "read.push.key",
+      "group": "read"
+    },
+    {
+      "action": "read.me.push_subscriptions",
       "group": "read"
     },
     {

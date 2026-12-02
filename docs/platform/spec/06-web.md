@@ -140,6 +140,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 | `/orchestrator` | the user's hosted orchestrators (ADR-320, ADR-432 §7, 11-agent-access.md §11a): the list (the numbered name "Orchestrator", "Orchestrator 2", ..., the sealed title where it differs, state, device, last use; a hint when the hub cut the list at 100) with "New orchestrator", "Open" and "Close" (asks first); opening the page only reads the list. "New orchestrator" and "Open" show the progress while that one is created or started and approved in the background, then open its task page | user |
 | `/settings` | account: passkeys, recovery code, language, model access, credentials, GitHub, quotas, connected agents (§3.6, §8, §8.3) | user |
 | `/subscriptions` | every subscription of the user with its readings (§4.0 "My subscriptions", ADR-091) | user |
+| `/subscriptions/usage` | who used how much of the user's subscriptions (§4.0 "Who used how much", ADR-103) | user |
 | `/platform/invites` | platform invitations (§7.4) | platform:inviter |
 | `/security` | security page (§10.5) | anon |
 | `*` | not found | – |
@@ -292,16 +293,31 @@ overview with the list of its chosen tile, the composer, the subscriptions.
 
 - **One overview of all tasks** first, at the very top (`core/attention/tiles.ts`; the counting of
   contracts/changes/HOME-COUNTS.md): one set of tiles with one way of counting, summed over every organization of the
-  user (`…/attention/summary` of each org) – "Needs a decision" (`open_waiting`: `needs_decision`, a question, an
-  approval or a decision of a person), "No agent" (`open_no_agent`: `blocked` and `done` without `done/closed`, with
-  "of which n stuck" = `blocked`) and "Running" (`open_working`: `working`). Every task that is not closed counts in
-  exactly one of the three; their sum is shown as "n open". Beside them, apart and not part of the sum, "Finished
-  today" (`done_since`, `since` = local midnight; a finished task that is not closed also counts in "No agent"). There
-  is no second set of counters on the page. The head links the task dashboard (§5.1a).
+  user (`…/attention/summary` of each org) – one tile per situation instead of the collective tile "No agent"
+  (HOT-53, [ADR-387](../adr/387-tasks-the-system-books-as-completed.md) §3; the owner on 2026-12-01: „dann muss es
+  auch im system so gebucht und angezeigt werden“):
+
+  | Tile | English | Deutsch | Counter: records |
+  |---|---|---|---|
+  | `answer` | Waiting for an answer | Wartet auf Antwort | `open_answer`: `needs_decision/question`, `approval` |
+  | `person` | With a person | Bei einer Person | `open_person`: `needs_decision/assigned` (the entry names the person: "Waiting for Ada" / "Wartet auf Ada") |
+  | `merge` | Waiting for the merge | Wartet auf Merge | `open_merge`: `needs_decision/merge` (the entry names its pull requests, `PullLine`) |
+  | `decision` | Needs a decision | Braucht eine Entscheidung | `open_decision`: every other `needs_decision` (a connection, credit, a computer, model quota) and the user's subscriptions that need their owner |
+  | `stuck` | Stuck | Steckt fest | `open_stuck`: `blocked` except `quota_wait` (what somebody must push; its restart is HOT-51's); cards "Failed" |
+  | `paused` | Paused | Pausiert | `open_paused`: `blocked/quota_wait` – waits for model quota and continues by itself; cards "Paused" |
+  | `result` | Result ready | Ergebnis liegt vor | `open_result`: `done` without `done/closed` and `done/unstarted` – the agent ended its turn and nobody booked the task done |
+  | `todo` | No agent started | Kein Agent gestartet | `open_todo`: `done/unstarted` – nobody started an agent on the task (a captured task); cards "No agent started" |
+  | `working` | Running | Läuft | `open_working`: `working` |
+
+  Every task that is not closed counts in exactly one of them; their sum is shown as "n open" (the same numbers as
+  the task dashboard, §5.1a, and `task overview`). Beside them, apart and not part of the sum, "Finished today"
+  (`closed_since`, `since` = local midnight: the tasks closed today, by a person, by the system after their pull
+  requests ended, or by their agent). There is no second set of counters on the page. The head links the task
+  dashboard (§5.1a).
 - **A tile is a switch**: right below the tiles the list of exactly its tasks of the shown organization
-  (`?show=waiting|no_agent|working|done`; "Needs a decision" while the address names none, so what needs a person
-  comes first): the lists `needs_decision`, `…/attention?overview=no_agent`, `working` and `done` with `since` = local
-  midnight (the latter with the link to the default workgroup's task list). Every other organization with tasks in
+  (`?show=answer|person|merge|decision|stuck|result|todo|working|done`; "Waiting for an answer" while the address names
+  none, the former `no_agent` opens "Stuck" and `waiting` "Waiting for an answer", so what needs a person comes first): the lists `…/attention?situation=<tile>` and, for "Finished today",
+  `…/attention?situation=closed` with `since` = local midnight (with the link to the default workgroup's task list). Every other organization with tasks in
   the chosen tile is named with its number as a link to the same tile there. The shown organization's numbers follow
   its live channel, the others are loaded again after a reconnect and every 30 s. The navigation entry Home (sidebar,
   navigation row, phone bottom bar) carries the count of decisions on the user's own tasks
@@ -368,6 +384,16 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   less the used share (free again after its reset); a total as the mean of the figures it counts, with each figure,
   the sum, the count and the subscriptions left out and why (`headlineParts`). The lines open and close with a button
   (`aria-expanded`). The card, the page and their texts load lazily. The settings link the page.
+  **"Net free" over time** (SUB-HISTORY, ADR-091 §3c, 2026-12-02): at the very top of the page, above the switches and
+  the categories, a line chart of the course of "net x% free" (`FreeChart`): one line per category and provider – the
+  total its line in the category shows ("DFX Workspace · Claude", "View only · Claude") –, y the share left (0–100 %),
+  x the time, the range switch (1 h, 5 h, 24 h, 7, 30, 90 days), legend and tooltip (uPlot), a
+  sparkline per line on a phone and the accessible data table (§9.1); it follows "Fable". The browser computes every
+  point with the page's code from the hub's samples (`GET /v1/me/subscriptions/history`), at the step's end – now for
+  the step that holds now, so its point is the total the categories show; a record used up until a release that has
+  passed by then is usable again, as the page's list computes it –; a step in which no subscription of a line was
+  measured in the step or at most 30 minutes before its end (now for the current step) is a gap. Read when shown, when
+  the range changes and every minute; only the user reads it.
   **Never "not readable"** (SUB-NEED, 2026-12-01: ""nicht lesbar" darf es nicht geben"): a subscription that cannot
   be measured, or soon will not be, shows on the card and the page what is to be done, with its button
   and since when (`NeedLine`) – "Login needed – log in now · for 13 h", "Check needed – pass the check now", or "Login
@@ -383,19 +409,34 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   they are no task) as long as the hub names the need; a `subscription.attention`
   notification arriving live (the stream is opened with `account=1`) loads them again at once. The page has its own
   navigation entry "Subscriptions" ("Abos") for every signed-in user, right below Orchestrator in the sidebar and the
-  navigation row, on phones under "More" (`screens/subscriptions/nav.ts`); the settings keep their link to it.
-- **Who used how much** (KOR-75, [ADR-103](../adr/103-subscription-usage-per-person.md)): a section of the page
-  `/subscriptions` below the categories. The period is the running 5-hour window, the running week or a span of days the
-  user chooses (at most 92; an invalid span is refused before any request). Per subscription a heading (an own one by
-  its name as in the list, another person's as "Subscription of <name>"), the span, the measured use of the window
-  with its age or "no measurement", and a table (scrolling sideways on a phone): person (oneself "you", an agent as
-  "Agent of …"), input, output, cache read, cache write, tokens in total, sessions, share of the tokens and "share of
-  the quota (estimated)" (`≈ 30%`, "—" without a measurement), with a total line for an own subscription used by
-  several people. A note says that the share is an estimate (the provider measures per subscription only); for a chosen
-  span that the provider measures no quota for it. Another person's subscription shows the user's own row only. Below,
-  the usage through DFX access per person of the active organization (the `people` of `GET /v1/orgs/{org}/billing`,
-  ADR-083 §2) and a link to the settings section "Credit and usage". Data: `GET /v1/me/subscriptions/usage`, refreshed
-  every minute.
+  navigation row, on phones under "More" (`screens/subscriptions/nav.ts`), marked as the current page also on its
+  sub-page "Who used how much" (`nested`); the settings keep their link to it.
+  **Preview of the next 7 days** (ADR-091 §3d, 2026-12-02): the chart "Net free over time" at the top of the page
+  (ADR-091 §3c) has next to its range switch the switch "Preview next 7 days", on by default. On, the chart continues
+  right of a line "now" over the next 168 hours on the same linear time axis, on a light background with the caption
+  "Preview · without further use": each line dashed and as steps (one step at each reset of a counted window and each
+  release of an exhausted subscription), a dot where it reaches 100 % – the page's own total (`sections`) at each later
+  time if nothing more is used, following "Fable" and the categories as the list does; its value at "now" is the
+  figure the list shows. One sentence above the chart explains it; below the chart, per line, when it reaches 50 %,
+  75 % and 100 % free ("from 14:05 (in 1 h 30 min)" as a release is written, "already now", "not within 7 days"). The
+  tooltip, the legend and the data table mark the foreseen values ("· preview", now "· now"); a phone's sparkline draws
+  the preview the same way, labelled with the newest measured value as "now" and the caption. Off, the chart is the course alone. Computed in the browser (`core/subscriptions/preview.ts`), no
+  route of its own; the agent tool's `subscriptions history --preview` gives the same.
+- **Who used how much** (KOR-75, [ADR-103](../adr/103-subscription-usage-per-person.md)): the sub-page
+  `/subscriptions/usage` of the page `/subscriptions` (2026-12-02: the section below the categories made the page too
+  long), linked below the page's heading ("Who used how much"); a link "Back to My subscriptions" leads back. The same
+  rule as the page: the unlocked user, the overview once the user's subscriptions are read. Only the sub-page reads the
+  usage, and only while it is open; it loads lazily. The period is the running 5-hour window, the running week or a
+  span of days the user chooses (at most 92; an invalid span is refused before any request). Per subscription a
+  heading (an own one by its name as in the list, another person's as "Subscription of <name>"), the span, the
+  measured use of the window with its age or "no measurement", and a table (scrolling sideways on a phone): person
+  (oneself "you", an agent as "Agent of …"), input, output, cache read, cache write, tokens in total, sessions, share
+  of the tokens and "share of the quota (estimated)" (`≈ 30%`, "—" without a measurement), with a total line for an
+  own subscription used by several people. A note says that the share is an estimate (the provider measures per
+  subscription only); for a chosen span that the provider measures no quota for it. Another person's subscription
+  shows the user's own row only. Below, the usage through DFX access per person of the active organization (the
+  `people` of `GET /v1/orgs/{org}/billing`, ADR-083 §2) and a link to the settings section "Credit and usage". Data:
+  `GET /v1/me/subscriptions/usage`, refreshed every minute.
 - **The list of a tile**: "Needs a decision" longest waiting first, the others newest first. It is a windowed list
   paged by the hub (50 per page; at most 50 entries in the DOM, moved by 25, the window of the chat bundling, §5.2);
   an empty list shows one short line. It carries no number of its own: the tile does. The tile counts every
@@ -418,13 +459,14 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   |---|---|---|---|
   | `working` | Agent is working | Agent arbeitet | only while a session works: `working/working` while the main session is unknown or `working`; `working/operation`, `working/subagents` |
   | `result` | Result ready – waiting for you | Ergebnis liegt vor – wartet auf dich | `done/idle`; a `working` record whose main session is already `idle`, `stopping` or `stopped` |
-  | `question` | Question for you | Frage an dich | every `needs_decision` record except `assigned` |
-  | `assigned` | Waiting for the assigned person | Wartet auf die zugewiesene Person | `needs_decision/assigned` |
+  | `question` | Question for you | Frage an dich | every `needs_decision` record except `assigned` and `merge` |
+  | `merge` | Waiting for the merge | Wartet auf Merge | `needs_decision/merge`: the task's own pull request waits for its merge (HOT-53) |
+  | `assigned` | Waiting for the assigned person | Wartet auf die zugewiesene Person | `needs_decision/assigned`; with the person's name where the directory knows it: "Waiting for Ada" / "Wartet auf Ada" (HOT-53) |
   | `starting` | Starting | Startet | `working/queued`, `working/starting`, a main session in a start state |
   | `failed` | Failed | Fehlgeschlagen | every `blocked` record except `quota_wait`, a failed main session |
   | `paused` | Paused | Pausiert | `blocked/quota_wait` (waiting for model quota, continues by itself), a suspended main session |
   | `closed` | Closed | Abgeschlossen | a closed task; `done/closed` while the row is not open again (a reopened row overtakes it) |
-  | `none` | No agent started | Kein Agent gestartet | a task without a main session (E-41), also under the hub's `done/idle` |
+  | `none` | No agent started | Kein Agent gestartet | a task without a main session (E-41): the hub's `done/unstarted` (HOT-53), from an older hub `done/idle` |
 
   Without a record (or with a category the release does not know) the main session's state decides, then the task
   row's. Beside the word, after " · ", the reason in plain words (ADR-076 §1 table, `quota_wait` / `quota_choice` with
@@ -433,9 +475,12 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   `idle`, `closed`, `working`, `starting` and an unknown reason add nothing. The line after it follows the state word,
   never the tile the card stands in: "Running for 5 min" (`working`), "Starting for …", "Waiting for …" (`question`,
   `assigned`), "Failed for …" (`failed`), "Paused for …", "Finished 14:05" (`result`, `closed`), "Captured 14:05"
-  (`none`); the subagents only while the agent works. The tile "No agent" reads "No agent is working: failed, paused,
-  not started, or the result is ready and waits for you" with the note "of which 2 failed or paused" (the `blocked`
-  records), "Running" reads "An agent is starting or working".
+  (`none`); the subagents only while the agent works. Each tile of the start page holds the tasks of one situation
+  (HOT-53, the table above), and its words are those of its cards: "Stuck" holds the cards "Failed", "Paused" the cards
+  "Paused", "No agent started" the cards "No agent started", "Waiting for the merge" the cards "Waiting for the merge",
+  "Result ready" the cards "Result ready – waiting for you"; "Running" holds "Agent is working" and "Starting" (and a
+  card whose session already ended its turn before the record followed), "Waiting for an answer" and "Needs a
+  decision" the cards "Question for you" (with the reason beside it), "With a person" the cards "Waiting for …".
 - **The same word everywhere**: the rows of the task lists (§5.1, §5.1a) show this word as their state badge ("Result
   ready – waiting for you", never "Ready"): from the task's attention record and main session where the browser holds
   them, else from what the list's overview filter says of the row (`overviewHint`: a row listed under "Needs a
@@ -499,7 +544,10 @@ situation view – scope `org` –, the current one in the workgroup view – sc
 preset 7) and, for scope `org`, the sentence "Der Bericht ist für alle Mitglieder der Workgroup <name> sichtbar und
 kann Summen aller Workgroups enthalten, die du lesen kannst." "Starten" sends the task through the ordinary send
 sequence (§4.3) with the fixed title and prompt of `contracts/tasks/analysis.json` in the UI language and
-`analysis {scope, since, until}`, then opens it. `peer_outdated` names the devices to update. Analysis tasks carry the
+`analysis {scope, since, until}`, then opens it. `peer_outdated` names the devices to update. A task whose row names
+`no_pr_at` (ten minutes after its first change of a repository without a pull request, while it has none linked that
+is open or merged; contracts/changes/DRAFT-PR.md) carries the red badge "kein PR" / "No PR" in the task lists and the
+situation view once the list's clock reaches that time, with the time as tooltip. Analysis tasks carry the
 badge "Analyse" in lists and on the task page; the task's profile (`analysis`) is shown without the change button
 (with the sentence that an analysis only reads and a way to start an ordinary task). On every output of an analysis
 task the chat offers "Übernehmen": the person chooses the workgroup's or the organization's whiteboard (only where
@@ -639,12 +687,11 @@ task without a main session "Start agent" (its first prompt: title, blank line, 
 **Task dashboard (KOR-77, [ADR-108](../adr/108-task-dashboard.md)).** §5.1a is the dashboard of every task the
 user reads: every organization of `GET /v1/me` with a verified log and every readable workgroup there, captured tasks
 and agent tasks in one list; with several organizations each row names "organization · workgroup", and the filters
-offer the organization and the workgroups of all of them. On top the counters of the start page's three groups of
-the open tasks ("Running", "Needs a decision", "No agent" – the words of the start page's tiles, §4.0; the hub's
-`overview`, a captured task that was
-never started has no agent), then per status and per urgency
+offer the organization and the workgroups of all of them. On top the counters of the start page's tiles of the open
+tasks (HOT-53: the situations, the hub's `by_situation` and filter `situation`; a captured task that was never started
+has no agent and counts as "No agent started"), then per status and per urgency
 (`GET /v1/orgs/{org}/tasks/counts` per organization shown, summed; under the hub filters of the list); a click on a
-counter sets that filter, a second click clears it (the three groups are also a filter of both task lists). They load
+counter sets that filter, a second click clears it (the tiles are also a filter of both task lists). They load
 again when a filter changes, when a row of the shown workgroups appears or changes its state, status or urgency, and
 after a reconnect; a list filtered by group loads again then too (a row frame does not carry the group); a failed request keeps
 the last numbers and says so. Sort: latest activity (default), newest, most urgent (`order=urgency`). Home links the
@@ -712,15 +759,20 @@ the look of Claude Code started locally.
 - Model access card and queue as in §5.2; readers see the protocol, no input, and a quiet "You have read access".
 
 **Local sessions ([E-47](../KONZEPT.md#e-47), [ADR-308](../adr/308-local-agent-desktop-launcher.md) §8).** When the
-main session row says `local_session: true`, the session runs on its starter's own Mac. The tab shows its text
+main session row says `local_session: true`, the session runs on its starter's own computer, which is no device (ADR-308
+second revision): the Sessions tab shows no device for it (`task.sessions.device.none`). The tab shows its text
 protocol like every other. While the session has not ended it takes no prompts; its starter writes text messages in
 the same input (`useComposer`: one `session.input` event per message, `core/sessions/input.ts`,
-`POST /v1/sessions/{id}/input`, at most 4096 characters, which the runner writes into the session with Enter) and sees
+`POST /v1/sessions/{id}/input`, at most 4096 characters, which the starter's agent - `agent-platform local bridge` -
+writes into the session with Enter) and sees
 `task.terminal.local-session.reopen` (`agent-platform local open <session>` reopens it locally); every other reader
 sees `task.terminal.local-session.read-only` and no input. The chat (§5.2) does the same with its composer
 (`chat.composer` with `data-local`, placeholder `task.chat.local-session.placeholder`, no files); every other reader
-sees `chat.local-session` instead of the composer. After the session ended the tabs are as for every task (a prompt
-starts a platform session).
+sees `chat.local-session` instead of the composer. A local session that was not taken over is never silent: its
+`session.status` `failed` with `details {local: "not_adopted", cause}` is the chat row `task.chat.status.local_not_adopted`
+(Claude Code may still run in the terminal of the computer; the row names the cause and says to end it there and start
+a new session), and one whose starter's agent was silent for 10 minutes fails with `local_unreachable`. After the
+session ended the tabs are as for every task (a prompt starts a platform session).
 
 ### 5.2b Details (`/o/:org/t/:task?tab=details`, tab Details)
 
@@ -1090,8 +1142,9 @@ Without a switch by hand the VM stays on its version; a switch continues the ses
   VMs, in cores) – each red while that input is short by the runner's rule (DEVICE-CPU; the memory bar of a runner
   that does not report its free memory follows `capacity_low`), the **capacity-low badge** when `capacity_low`
   (`03-api.md` §4.6.2) with its reason ("Capacity low: CPU", "…: memory", "…: CPU and memory"; without a reason for a
-  runner that reports neither input) and its (i): the rule with the device's load, bound, free memory and threshold,
-  and the details CPUs (only while there is no CPU bar, which names the cores; §12.3b), memory, free disk, running
+  runner that reports neither input) and its (i): the rule with the device's load, bound, free memory and threshold
+  (the load per core in percent when the runner does not report its cores; an (i) still open when a poll ends the
+  warning stays and says that the warning has ended), and the details CPUs (only while there is no CPU bar, which names the cores; §12.3b), memory, free disk, running
   VMs, active sessions, the limits "sessions per VM" and "VMs" and, per VM, its workgroup and sessions ("vm-… ·
   Research · 3 of 16 sessions") (ADR-075). The rows come from the verified log, the presence from the hub's list (pages of
   200, newest enrolment first, §7.1): while older pages exist the list ends with the last device the loaded pages
@@ -1412,6 +1465,26 @@ must equal `location.origin`.
 Shows build hash, commit, platform root key fingerprint (SHA-256, grouped hex), hub key ID, and a plain explanation:
 what the hub sees (`04-crypto.md` §7) and what it cannot see; that web E2EE depends on the delivered JavaScript and
 how to compare the build hash with the published one; that execution devices process plaintext of their workgroups.
+
+### 10.6 Installable app and push notifications
+
+- The website can be installed on a phone and on a desktop (request of 2026-12-02). The build writes
+  `manifest.webmanifest` (name, start URL `/`, scope `/`, `display: standalone`, theme colour, icons), `icons/*.png`
+  (192, 512, a maskable 512 and the 180 px Apple touch icon) and the service worker `sw.js` next to `index.html`; all of
+  them are listed in `build-manifest.json`. `index.html` links the manifest and the Apple touch icon and carries the
+  meta lines of an installed app. The hub delivers the manifest and the worker revalidated (`no-cache`) and the icons
+  for a day (`agent_hub.static_routes`); the CSP admits them with `manifest-src 'self'; worker-src 'self'`.
+- The service worker handles push only: it has no `fetch` handler and keeps no cache of the app, so it can never serve
+  or keep code - every script still comes from the hub, integrity-checked (§10.2). It is registered at `/` with
+  `updateViaCache: 'none'` only when the person switches push on; at every start of an app that has one, the client
+  asks it to update and renews the subscription (`skipWaiting` and `clients.claim`: a new build takes over at once).
+  The push code and the settings section load on demand, outside the first load (§12.2).
+- Push notifications (03-api.md §4.9): switched on per browser in Settings → Push notifications, which asks the
+  browser's permission only on the person's click; the section lists every push subscription of the account from the
+  hub (rule E-50: the subscriptions are stored on agent.dfx.swiss, only the browser's consent is given on the device)
+  and removes any of them. On an iPhone, push works only in the app added to the home screen; the section says so in
+  Safari. The worker turns the content-free payload into a fixed sentence in German or English, opens the task's page
+  on a click (same origin only) and sets the app badge to the unread count.
 
 ## 11. Background jobs (`core/jobs`)
 

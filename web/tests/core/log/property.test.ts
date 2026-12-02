@@ -16,7 +16,7 @@
 // implementations written here from the current definitions without them (they share none of its indexes or
 // `changedPrincipals`).
 import { describe, expect, it } from 'vitest';
-import { signCert } from '../../../src/core/crypto/agent';
+import { CERT_VERSION, CERT_VERSION_REPLACING, signCert } from '../../../src/core/crypto/agent';
 import { CryptoError } from '../../../src/core/crypto/errors';
 import { ed25519KeyPair } from '../../../src/core/crypto/keys';
 import { buildPlatformEntries, entryHash, type Entry, type LogFields } from '../../../src/core/log/entries';
@@ -156,7 +156,14 @@ async function randomWorld(seed: number, steps: number): Promise<Run> {
         world.add(agent);
         const gen = nextGen(user.id);
         const pub = agent.identity.public();
-        const cert = await signCert(user.identity.sig.privateKey, { agent: agent.id, pub, user: user.id, gen });
+        // ADR-432: the current certificate form only with `alongside`, the form of ADR-082 in either form
+        const alongside = counter % 2 === 0;
+        const version = alongside && counter % 4 === 0 ? CERT_VERSION : CERT_VERSION_REPLACING;
+        const cert = await signCert(
+          user.identity.sig.privateKey,
+          { agent: agent.id, pub, user: user.id, gen },
+          version,
+        );
         const fields: LogFields = {
           type: 'agent_add',
           subject: agent.id,
@@ -164,7 +171,7 @@ async function randomWorld(seed: number, steps: number): Promise<Run> {
           pub,
           gen,
           cert,
-          ...(counter % 2 === 0 ? { alongside: true as const } : {}),
+          ...(alongside ? { alongside: true as const } : {}),
         };
         await world.batch(user, [fields]);
         agentEntries += 1;

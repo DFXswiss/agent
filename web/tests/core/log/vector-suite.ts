@@ -86,6 +86,7 @@ export class LogContext {
           a.session_device ?? null,
           a.excluded ?? [],
           await this.roster(a),
+          a.session_starter ?? null,
         ),
       check_replay: async (a) => events.checkReplay(a.stored, a.incoming),
     };
@@ -216,6 +217,18 @@ const POSITIVE: Record<string, (data: Any) => Promise<void>> = {
     for (const [user, readers] of Object.entries(data.alongside_valid.cred_readers as Record<string, string[]>)) {
       same([...wraps.credReaders([alongside.state], user)].sort(), readers, `alongside cred readers ${user}`);
     }
+    // a second org of the same user: an older agent added there by the user, below a sibling that added itself
+    const alongsideOther = await ctx.log({ ...data.alongside_valid.other, founder: data.founder });
+    same(
+      alongsideOther.states.map((s) => ({ seq: s.seq, hash: s.head })),
+      data.alongside_valid.other.heads,
+      'alongside other heads',
+    );
+    same(
+      [...wraps.revokedAgents([alongside.state, alongsideOther.state])].sort(),
+      data.alongside_valid.other.revoked_agents,
+      'alongside other revoked',
+    );
     // ADR-096: releases to support (read, write, revoked with rotation, archived)
     const support = await ctx.log({ ...data.support_valid, founder: data.founder });
     same(

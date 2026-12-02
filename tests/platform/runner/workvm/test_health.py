@@ -115,6 +115,21 @@ def test_the_unresponsive_count_is_a_device_metric() -> None:
     state = manager.SlotState(total=7, held=7, free=0, stopped=0, waiting=2, unresponsive=1)
     found = {metric.name: metric for metric in textfile._workvm_slots(_Snapshot(state))}  # type: ignore[arg-type]
     assert found["agent_runner_workvm_unresponsive"].samples == [((), 1)]
+    assert found["agent_runner_workvm_boundary_ok"].samples == [((), 1)]
+
+
+def test_the_boundary_is_a_device_metric(world: World) -> None:
+    """HOT-57: `agent_runner_workvm_boundary_ok` is 0 while the boundary does not hold (the alert rule
+    `agent-runner-workvm-boundary` fires on it); a device without slots reports 1 (nothing to hold)."""
+    from agent_runner.metrics import textfile  # noqa: PLC0415
+
+    world.boundary = False
+    state = world.run(lambda vms: vms.slot_state())
+    assert state.boundary_ok is False
+    found = {metric.name: metric for metric in textfile._workvm_slots(_Snapshot(state))}  # type: ignore[arg-type]
+    assert found["agent_runner_workvm_boundary_ok"].samples == [((), 0)]
+    world.settings = manager.Settings(**{**world.settings.__dict__, "slots": 0})
+    assert world.run(lambda vms: vms.slot_state()).boundary_ok is True
 
 
 class _Snapshot:

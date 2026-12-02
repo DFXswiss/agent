@@ -31,10 +31,15 @@ valid under the user's signing key in the state before the entry. The generation
 `alongside` (ADR-432):
 
 - without it (the form of ADR-082 before ADR-432): `gen` is greater than the generation of every other agent of the
-  user in the log, and every active agent of the user is replaced (removed at the same `seq`);
+  user in the log, and every active agent of the user is replaced (removed at the same `seq`); `cert` must be of the
+  form of ADR-082 (`v: 1`);
 - with `alongside: true`: `gen` differs from the generation of every other agent of the user in the log and is greater
   than the generation of every agent of the user added without `alongside` (an agent such an entry superseded never
-  comes back); no other agent is touched, so a user has any number of active agents.
+  comes back); no other agent is touched, so a user has any number of active agents. `cert` may be of either form
+  (`v: 1` or `v: 2`).
+- an entry the agent writes itself (`agent_add` with `by == subject`, or the `agent` member of `genesis`/`accept`,
+  signed by the agent's key) with `alongside`: `gen` is in addition greater than the generation of every agent of the
+  user in the log; an older agent is added only by its user.
 
 An agent authors every other entry with the rights of its user (`OrgState.acting`); `remove` of a user removes all its
 active agents at the same `seq`; an agent is removed by itself (leaving), its user (or one of the user's agents) or an
@@ -93,9 +98,20 @@ def _signer(body: Body, own: str) -> str:
     return own if agent is None else agent["pub"]["sig"]
 
 
-def _add_agent(state: OrgState, user: str, agent: Body, seq: int) -> OrgState:
+def _cert_valid(user_sig: str, agent: Body, user: str, *, alongside: bool) -> bool:
+    """The user's certificate of the agent: a certificate of the current form (`v: 2`, ADR-432) only in an entry that
+    adds its agent `alongside`, one of the form of ADR-082 (`v: 1`) in either form of the entry."""
+    versions = agent_format.CERT_VERSIONS if alongside else (agent_format.CERT_VERSION_REPLACING,)
+    agent_id, pub, gen = cast(str, agent["id"]), agent["pub"], agent["gen"]
+    texts = [agent_format.cert_text(agent_id, pub, user, gen, version) for version in versions]
+    return any(signature_valid(b64u_decode(user_sig), agent["cert"], text) for text in texts)
+
+
+def _add_agent(state: OrgState, user: str, agent: Body, seq: int, *, by_agent: bool) -> OrgState:
     """The agent rule of ADR-082 sections 1 and 9.1 and ADR-432 (`log_agent`): without `alongside` the new agent
-    replaces every active agent of the user, with it the user's other agents stay."""
+    replaces every active agent of the user, with it the user's other agents stay. An entry written by the agent
+    itself (`by_agent`: an `agent_add` with `by == subject`, or the `agent` member of `genesis`/`accept`) adds it
+    `alongside` only above the generation of every agent of the user in the log; below, only the user adds it."""
     agent_id, gen, pub = cast(str, agent["id"]), cast(int, agent["gen"]), cast(dict[str, str], agent["pub"])
     alongside = agent.get("alongside") is True
     parent = state.member(user)
@@ -106,16 +122,16 @@ def _add_agent(state: OrgState, user: str, agent: Body, seq: int) -> OrgState:
         former.removed_with_user and former.parent == user and former.gen == gen and (former.kem, former.sig) == keys
     )
     others = [p for p in state.principals.values() if p.parent == user and p.id != agent_id]
-    if alongside:  # a generation is never reused and never older than an agent that replaced its predecessors
+    if alongside and not by_agent:  # a generation is never reused and never older than a replacing agent
         ordered = all(gen != p.gen and (p.alongside or gen > cast(int, p.gen)) for p in others)
-    else:
+    else:  # the form of ADR-082, and an agent adding itself: above every other agent of the user in the log
         ordered = all(gen > cast(int, p.gen) for p in others)
     valid = (
         parent is not None
         and parent.kind == USER
         and allowed
         and ordered
-        and signature_valid(b64u_decode(parent.sig), agent["cert"], agent_format.cert_text(agent_id, pub, user, gen))
+        and _cert_valid(parent.sig, agent, user, alongside=alongside)
     )
     if not valid:
         fail("log_agent")
@@ -142,7 +158,7 @@ def _join_agent(state: OrgState, body: Body, seq: int) -> OrgState:
     if agent is None:
         return state
     user = cast(str, body["subject"])
-    after = _add_agent(state, user, agent, seq)
+    after = _add_agent(state, user, agent, seq, by_agent=True)  # the agent's key signs the entry
     joined = replace(after.principals[user], join_agent=cast(str, agent["id"]))
     return replace(after, principals={**after.principals, user: joined})
 
@@ -482,7 +498,11 @@ def _agent_add(state: OrgState, body: Body, entry: Body, seq: int) -> OrgState:
     if by not in (user, subject):
         fail("log_agent")
     return _add_agent(
-        state, user, {"id": subject, **{k: body[k] for k in ("pub", "gen", "cert", "alongside") if k in body}}, seq
+        state,
+        user,
+        {"id": subject, **{k: body[k] for k in ("pub", "gen", "cert", "alongside") if k in body}},
+        seq,
+        by_agent=by == subject,
     )
 
 

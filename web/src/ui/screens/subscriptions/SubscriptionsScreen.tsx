@@ -9,17 +9,19 @@
 // left first. The table that showed the same subscriptions a second time is gone: what only it showed is on the third
 // level. At the very top, above the categories, the course of "net x% free" over time (`FreeChart`, ADR-091 section
 // 3c, 2026-12-02): one line per category and provider, each the total the categories below show, following the switch
-// "Fable". Only the user reads it (the data are the user's own, `loadSubscriptions`).
+// "Fable", with the preview of the next 7 days (ADR-091 section 3d: how each line recovers without further use, and
+// when it reaches 50, 75 and 100 % free). Only the user reads it (the data are the user's own, `loadSubscriptions`).
 // "Add subscription" and "Log in now" open the login dialogs of KOR-69 (ADR-090 section 2: the login runs on a
 // platform device, the user opens the link and pastes the code). A subscription is never "not readable" (2026-12-01):
 // one that needs something says what (`NeedLine`: "Login needed – log in now · for 13 h", why below); the button opens
 // its login on this page – automatic for one with its own mailbox, so the provider's check for humans is shown here –,
 // `?login=<id>` (the home page's "Needs your decision", a notification) opens it at once, and the own subscription's
 // login is in the settings. Name, note, use, log out and remove are in the settings section "Claude subscriptions",
-// linked from the third level of each subscription. Below, "Who used how much" (ADR-103, `UsageOverview`): the people
-// who used the user's subscriptions, and the user's own use of other people's.
+// linked from the third level of each subscription. "Who used how much" (ADR-103: the people who used the user's
+// subscriptions, and the user's own use of other people's) is the sub-page `/subscriptions/usage`
+// (`SubscriptionUsageScreen`), linked below the heading; this page does not read the usage.
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { forFable, LOGIN_PARAM, loginPath, sections } from '../../../core/subscriptions/subscriptions';
 import { useNow } from '../../countdown/useNow';
 import { useStore } from '../../hooks/useStore';
@@ -30,17 +32,15 @@ import { AddSubscription } from '../../subscriptions/AddSubscription';
 import { FreeChart } from '../../subscriptions/FreeChart';
 import { useParallel } from '../../subscriptions/fields';
 import { SubscriptionLogin } from '../../subscriptions/SubscriptionLogin';
-import { useReason } from '../../settings/sections/github/reason';
+import { SubscriptionsLoadState } from '../../subscriptions/LoadState';
 import { type OnLogin, SectionList } from '../../subscriptions/ProviderList';
 import { TICK_MS, useTexts } from '../../subscriptions/texts';
-import { UsageOverview } from '../../subscriptions/UsageOverview';
 import { useSubscriptions } from '../../subscriptions/useSubscriptions';
 import '../../../core/i18n/lazy/subscription-login';
 
 export function SubscriptionsScreen() {
   const { app } = useAppEnv();
   const { t, rowName } = useTexts();
-  const reason = useReason();
   const location = useLocation();
   const unlocked = useStore((state) => state.session.phase === 'unlocked', app.store);
   const { rows, error, reload } = useSubscriptions();
@@ -96,24 +96,23 @@ export function SubscriptionsScreen() {
       <header className="flex flex-col gap-1">
         <h1 className="text-2xl font-semibold">{t('subscriptions.title')}</h1>
         <p className="text-sm text-gray-700">{t('subscriptions.intro')}</p>
+        <Link
+          className="inline-flex min-h-11 items-center self-start underline"
+          to="/subscriptions/usage"
+          data-testid="subscriptions.usage.link"
+        >
+          {t('subscriptions.usage.link')}
+        </Link>
       </header>
-      {error !== null && (
-        <p role="alert" data-testid="subscriptions.load-failed" data-code={error}>
-          {t('subscriptions.load-failed', { reason: reason(error) })}{' '}
-          <button type="button" className="min-h-11 underline" onClick={reload} data-testid="subscriptions.reload">
-            {t('subscriptions.reload')}
-          </button>
-        </p>
-      )}
-      {rows === null && error === null && <p data-testid="subscriptions.loading">{t('subscriptions.loading')}</p>}
+      <SubscriptionsLoadState rows={rows} error={error} reload={reload} />
       {rows !== null && rows.length === 0 && (
         <p className="text-gray-700" data-testid="subscriptions.empty">
           {t('subscriptions.empty')}
         </p>
       )}
       {rows !== null && rows.length > 0 && (
-        // at the very top, above the list: "net free" of every provider over time (ADR-091 section 3c, 2026-12-02)
-        <FreeChart rows={rows} fable={fable} />
+        // at the very top, above the list: "net free" per category and provider over time (ADR-091 section 3c)
+        <FreeChart rows={rows} fable={fable} now={now} />
       )}
       {shown !== null && shown.length > 0 && (
         <>
@@ -166,7 +165,6 @@ export function SubscriptionsScreen() {
           <SectionList sections={sections(shown, now, sorted)} now={now} fable={fable} onLogin={onLogin} />
         </>
       )}
-      {rows !== null && <UsageOverview rows={rows} now={now} />}
       {rows !== null && (
         <div className="flex flex-col gap-1">
           {adding === 'none' && (

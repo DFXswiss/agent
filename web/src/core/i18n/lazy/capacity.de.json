@@ -7,6 +7,7 @@
   "why.title": "Warum die Kapazität knapp ist",
   "why.close": "Schließen",
   "why.rule": "Die Kapazität eines Geräts ist knapp, wenn seine CPU-Last über der Grenze liegt, bis zu der es neue VMs startet, oder wenn weniger als 10 % seines Arbeitsspeichers für VMs frei sind.",
+  "why.ended": "Die Warnung ist vorbei: nichts ist mehr knapp.",
   "why.cpu.short": "CPU: Last {load} von {cores} Kernen, über der Grenze {bound} – knapp.",
   "why.cpu.ok": "CPU: Last {load} von {cores} Kernen, innerhalb der Grenze {bound} – nicht knapp.",
   "why.cpu.short.percent": "CPU: Last {load} % je Kern, über der Grenze {bound} % – knapp.",

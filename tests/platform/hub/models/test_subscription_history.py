@@ -183,16 +183,14 @@ def test_every_token_file_of_a_snapshot_keeps_its_sample(keys: Keys) -> None:
     soon = format_time(clock + timedelta(hours=1))
     read = keys.bill.meter.time(-120)
     at = keys.bill.meter.time(-60)
-    _snapshot(
-        keys,
-        at,
-        _subscription("seat-a", "exhausted", windows=[window("five_hour", 100, soon)], fetched_at=read),
-        _subscription("seat-b", "blocked"),  # never read: at the time of the snapshot
-    )
+    seat_a = _subscription("seat-a", "exhausted", windows=[window("five_hour", 100, soon)], fetched_at=read)
+    _snapshot(keys, at, seat_a, _subscription("seat-b", "blocked"))  # seat-b never read: at the time of the snapshot
     rows = keys.rows("SELECT label, bucket, at, entry FROM hub.operator_sample ORDER BY label")
     assert [(row[0], row[2]) for row in rows] == [("seat-a", parse_time(read)), ("seat-b", parse_time(at))]
     assert rows[0][1] == bucket_start(parse_time(read))
-    assert rows[0][3] == {
+    # the snapshot entry with its windows: the answer computes the entry of `GET /v1/orgs/{org}/quotas` from it
+    assert rows[0][3] == seat_a
+    assert history.file_sample(parse_time(read), rows[0][3], parse_time(read))["entry"] == {
         "label": "seat-a",
         "state": "exhausted",
         "readable": True,
@@ -208,6 +206,74 @@ def test_every_token_file_of_a_snapshot_keeps_its_sample(keys: Keys) -> None:
     assert keys.rows("SELECT entry->>'state' FROM hub.operator_sample WHERE label = 'seat-a'") == [("usable",)]
     _snapshot(keys, keys.bill.meter.time(), _subscription("seat-a", "exhausted", fetched_at=keys.bill.meter.time(-90)))
     assert keys.rows("SELECT entry->>'state' FROM hub.operator_sample WHERE label = 'seat-a'") == [("exhausted",)]
+    # a snapshot older than the stored one, with the same read, changes no sample (nor the stored snapshot)
+    late = _subscription("seat-a", "usable", fetched_at=keys.bill.meter.time(-90))
+    _snapshot(keys, keys.bill.meter.time(-30), late)
+    assert keys.rows("SELECT entry->>'state' FROM hub.operator_sample WHERE label = 'seat-a'") == [("exhausted",)]
+
+
+def test_a_token_file_sample_names_its_entry_after_each_later_reset() -> None:
+    """`GET /v1/orgs/{org}/quotas` computes a file's entry at the time of the request: its fullest window and the
+    release for Fable change when a window resets, so the sample gives the entry from each later reset on."""
+    at = parse_time("2026-12-02T12:00:00.000Z")
+    later = {minutes: format_time(at + timedelta(minutes=minutes)) for minutes in (5, 10, 30, 90)}
+    entry = _subscription(
+        "seat-a",
+        "usable",
+        fetched_at=format_time(at),
+        windows=[
+            window("five_hour", 80, later[5]),
+            window("seven_day", 60, later[90]),
+            window("weekly:Fable", 100, later[10]),
+            # a week of another model that resets in between: the entry stays as it is, no further variant
+            window("weekly:opus", 10, later[30]),
+        ],
+    )
+    sample = history.file_sample(at, entry, at + timedelta(hours=1))
+    assert sample["at"] == format_time(at)
+    assert (sample["entry"]["used_percent"], sample["entry"]["fable"]["release"]) == (80, later[10])
+    # 12:05 the 5 hours reset: the week binds (60 %), Fable still used up; 12:10 the week of Fable resets: released;
+    # the reset of the week at 13:30 lies after `until`
+    assert [
+        (item["from"], item["entry"]["used_percent"], item["entry"]["fable"]["release"]) for item in sample["later"]
+    ] == [
+        (later[5], 60, later[10]),
+        (later[10], 60, None),
+    ]
+    # nothing resets before `until`: no `later`
+    assert "later" not in history.file_sample(at, entry, at + timedelta(minutes=5))
+    # a sample written before the snapshot entry was kept (the computed entry): given as it is
+    computed = sample["entry"]
+    assert history.file_sample(at, computed, at + timedelta(hours=1)) == {"at": format_time(at), "entry": computed}
+    # ... stored before 2026-12-02 with the Fable value of the old rule (freer than the general one): lifted (#445)
+    stale = {**computed, "fable": {**computed["fable"], "used_percent": 30}}
+    lifted = history.file_sample(at, stale, at + timedelta(hours=1))["entry"]
+    assert lifted["fable"]["used_percent"] == computed["used_percent"] == 80
+
+
+def test_a_primary_record_limited_without_an_end_names_no_release(keys: Keys) -> None:
+    """A latest limit without `until` keeps the primary record used up for an unknown time: its sample names no
+    release, so the chart keeps it used up after a window's reset, as the list does."""
+    meter = keys.bill.meter
+    writer = meter.scene.writer
+    primary = _primary(meter, writer)
+    clock = meter.hub.clock()
+    meter.execute(
+        "INSERT INTO hub.quota_limit (owner_id, at, until, readable, device_id, fetched_at)"
+        " VALUES (%s, %s, NULL, true, %s, %s)",
+        writer.id,
+        clock - timedelta(hours=1),
+        meter.low.id,
+        clock - timedelta(hours=1),
+    )
+    first = meter.time(-600)
+    resets = format_time(clock + timedelta(hours=1))
+    body = meter.quota_body(writer.id, window("five_hour", 100, resets), fetched=first)
+    body["limited"] = {"at": format_time(clock - timedelta(hours=1)), "until": None, "readable": True}
+    assert meter.status("quota", body, meter.low) == ("ok", None)
+    [(_bucket, _at, _reading, state, fable)] = _samples(meter, primary)
+    assert state == {"usable": False, "binding": "five_hour", "release": None}
+    assert fable == {"usable": False, "binding": "five_hour", "release": None}
 
 
 def test_samples_older_than_the_retention_are_pruned(keys: Keys) -> None:
@@ -226,6 +292,20 @@ def test_samples_older_than_the_retention_are_pruned(keys: Keys) -> None:
     assert [row[1] for row in _samples(meter, record)] == [parse_time(kept)]
     assert keys.rows("SELECT at FROM hub.operator_sample") == [(parse_time(kept),)]
     assert jobs.prune_history(keys.hub) == 0
+    # the newest sample of a subscription stays whatever its age (the page counts its newest reading): a record and a
+    # file measured only before the retention keep that one sample; a file no device lists any more loses it
+    lonely = _further(meter, writer)
+    older = format_time(meter.hub.clock() - history.RETENTION - timedelta(minutes=40))
+    _reading(meter, writer, lonely, older, window("seven_day", 7))
+    # the device lists seat-b with its read of back then (its only sample)
+    seat_a = _subscription("seat-a", "usable", fetched_at=kept)
+    _snapshot(keys, meter.time(-45), seat_a, _subscription("seat-b", "usable", fetched_at=older))
+    assert jobs.prune_history(keys.hub) == 0
+    assert [row[1] for row in _samples(meter, lonely)] == [parse_time(older)]
+    assert keys.rows("SELECT label FROM hub.operator_sample ORDER BY label") == [("seat-a",), ("seat-b",)]
+    _snapshot(keys, meter.time(-30), seat_a)
+    assert jobs.prune_history(keys.hub) == 1
+    assert keys.rows("SELECT label FROM hub.operator_sample ORDER BY label") == [("seat-a",)]
 
 
 @pytest.mark.parametrize(
@@ -256,6 +336,42 @@ def test_the_longest_range_of_the_web_is_allowed() -> None:
     found = history.checked("2026-08-23T12:00:00.000Z", "2026-11-21T12:00:00.000Z", "21600", now)
     assert (found.since, found.until, found.step) == (now - timedelta(days=90), now, 21600)
     assert history.checked("2026-11-21T11:00:00.000Z", None, "300", now).until == now
+
+
+def test_a_stored_token_file_sample_reads_with_the_fable_value_of_todays_rule() -> None:
+    """2026-12-02: a sample stored by the old rule (5 hours and week of Fable only) reads with the fuller of its Fable
+    value and its general value - what `operator_entry` gives now - so Fable is never freer than the general view."""
+    week, fable_reset = "2026-11-26T12:00:00.000Z", "2026-11-26T14:00:00.000Z"
+
+    def entry(used: float | None, fable: object) -> Json:
+        return {"label": "max-01", "used_percent": used, "resets_at": week, "fable": fable}
+
+    def stored(used: float | None) -> Json:
+        return {"used_percent": used, "resets_at": fable_reset, "release": None}
+
+    # the week fuller than the week of Fable: the week's value and reset
+    floored = history.fable_floor(entry(90, stored(10)))["fable"]
+    assert floored == {"used_percent": 90, "resets_at": week, "release": None}
+    # a file without a week of Fable stored no Fable value: the general one
+    assert history.fable_floor(entry(60, stored(None)))["fable"]["used_percent"] == 60
+    # the stored Fable value fuller or equal, with a reset no earlier (none: never): unchanged
+    for fable in (stored(95), stored(90), {**stored(90), "resets_at": week}, {**stored(90), "resets_at": None}):
+        assert history.fable_floor(entry(90, fable)) == entry(90, fable)
+    # fuller or equal with an earlier reset - the old rule's 5 hours as full as the week, or a week of Fable that resets
+    # first: its value with the week's reset, or Fable would read 100 % free after it while the general view is still
+    # bound by the week
+    early = "2026-11-26T09:00:00.000Z"
+    for used in (30, 60):
+        floored = history.fable_floor(entry(30, {**stored(used), "resets_at": early}))["fable"]
+        assert floored == {"used_percent": used, "resets_at": week, "release": None}
+    assert history.fable_floor({**entry(30, {**stored(60), "resets_at": early}), "resets_at": None})["fable"] == {
+        "used_percent": 60,
+        "resets_at": None,
+        "release": None,
+    }
+    # nothing measured, or an older hub without a Fable part: unchanged
+    assert history.fable_floor(entry(None, stored(10))) == entry(None, stored(10))
+    assert history.fable_floor(entry(90, None)) == entry(90, None)
 
 
 def test_the_history_lists_the_own_records_and_the_granted_token_files(keys: Keys) -> None:
@@ -343,3 +459,80 @@ def test_the_history_lists_the_own_records_and_the_granted_token_files(keys: Key
     )
     assert refused.status_code == 400
     assert refused.json()["error"] == "request_invalid"
+
+
+def test_a_token_file_the_devices_no_longer_list_counts_in_no_point(keys: Keys) -> None:
+    """The page lists only the files of the devices' current snapshots: a file measured in the span and then dropped
+    from the snapshot is no longer in the answer, so the web and the CLI count the same files."""
+    meter = keys.bill.meter
+    writer = meter.scene.writer
+    keys.bill.platform(keys.issuer)
+    _grant_operator_subscriptions(keys)
+    since = bucket_start(meter.hub.clock()) - timedelta(hours=1)
+    query = {"since": format_time(since), "until": format_time(since + timedelta(hours=1)), "step": "1800"}
+    seat_a = _subscription("seat-a", "usable", fetched_at=format_time(since + timedelta(minutes=5)))
+    measured = since + timedelta(minutes=10)
+    seat_c = _subscription("seat-c", "usable", fetched_at=format_time(measured))
+    _snapshot(keys, format_time(measured), seat_a, seat_c)
+
+    def labels() -> list[str]:
+        [org] = _history(writer, **query).json()["operator"]
+        return [item["label"] for item in org["subscriptions"]]
+
+    assert labels() == ["seat-a", "seat-c"]
+    _snapshot(keys, format_time(since + timedelta(minutes=20)), seat_a)
+    assert labels() == ["seat-a"]
+    # two devices: B still lists seat-a (read at +5 min), A read it later (+12 min) and then dropped it - the page
+    # shows B's read, so A's sample counts no more
+    keys.bill.platform(keys.device)
+    _snapshot(keys, format_time(since + timedelta(minutes=21)), seat_a, device=keys.device)
+    late = _subscription("seat-a", "usable", fetched_at=format_time(since + timedelta(minutes=12)))
+    _snapshot(keys, format_time(since + timedelta(minutes=22)), late)
+
+    def reads() -> list[str]:
+        [org] = _history(writer, **query).json()["operator"]
+        seat = {item["label"]: item for item in org["subscriptions"]}["seat-a"]
+        return [sample["entry"]["fetched_at"] for sample in seat["samples"]]
+
+    assert reads() == [late["fetched_at"]]
+    _snapshot(keys, format_time(since + timedelta(minutes=23)), seat_c)
+    assert reads() == [seat_a["fetched_at"]]
+
+
+def test_a_read_sample_beats_a_newer_one_never_read_and_the_span_may_end_in_the_future(keys: Keys) -> None:
+    """The page keeps the newest read of a label: in a step a sample of a device that never read the file counts only
+    without a read one, also before the span. The web and the CLI read up to the end of the step that holds now."""
+    meter = keys.bill.meter
+    writer = meter.scene.writer
+    keys.bill.platform(keys.issuer)
+    keys.bill.platform(keys.device)
+    _grant_operator_subscriptions(keys)
+    since = bucket_start(meter.hub.clock()) - timedelta(minutes=30)
+    resets = format_time(since + timedelta(minutes=45))
+    for start in (since - timedelta(minutes=30), since):
+        read = format_time(start + timedelta(minutes=5))
+        windows = [window("five_hour", 70, resets)]
+        _snapshot(keys, read, _subscription("seat-a", "usable", fetched_at=read, windows=windows))
+        # the other device lists the file without having read it, later in the same step
+        _snapshot(
+            keys, format_time(start + timedelta(minutes=10)), _subscription("seat-a", "usable"), device=keys.device
+        )
+    until = since + timedelta(hours=1)  # half an hour in the future
+    query = {"since": format_time(since), "until": format_time(until), "step": "1800"}
+    response = _history(writer, **query)
+    assert response.status_code == 200, response.text
+    [org] = response.json()["operator"]
+    [seat] = org["subscriptions"]
+    before, inside = seat["samples"]
+    assert [before["at"], inside["at"]] == [
+        format_time(since - timedelta(minutes=25)),
+        format_time(since + timedelta(minutes=5)),
+    ]
+    assert inside["entry"]["used_percent"] == 70
+    # the 5 hours reset within the span: from then on the entry has no window left that binds
+    assert inside["later"] == [
+        {
+            "from": resets,
+            "entry": {**inside["entry"], "used_percent": 0, "fable": {**inside["entry"]["fable"], "used_percent": 0}},
+        }
+    ]

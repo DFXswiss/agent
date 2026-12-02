@@ -123,3 +123,37 @@ changed, `scripts/affected_tests.py`, plus the top-level tests; anything it cann
 - A session that changes guest contracts runs `scripts/guest_version.py --bump` instead of editing a table.
 - Not covered: a conflict in content both sides changed still needs the session; the keeper does not act on a pull
   request of a fork, on a task without a live main session or while a turn runs.
+
+## Amendment (2026-12-01, review of HOT-43)
+
+The owner's rule: Warten auf Platz ist immer ein Fehler. Instructions to sessions arrived late or not at all on the
+evening of 2026-12-01. Changed against the decision above:
+
+- **No slots** (§2 "Slots" is withdrawn): nothing uses `github.heavy` any more - also not `github.bundle` (HOT-58),
+  which took a slot meanwhile; the module is left as an empty docstring until it can be deleted (a commit operation
+  cannot remove a file the base still holds). No whole-repository walk waits for a place; the walks run in the `bulkio`
+  pool, which grows with the load instead of holding eight threads.
+- **Time limit** (§2): the 10 minutes end before the workspace import; a started import is never cut off, so the
+  preparation and the digest always follow it.
+- **The keeper gives way to instructions** (§3): GitHub reads, the export and the merge run without the session's lock;
+  the lock is taken only for the switch (ref update, import, notice), never while a delivery waits for it, and the
+  keeper stops at every safe point when a prompt arrived. The candidates of one tick run side by side, and a failure
+  ends only its own candidate's round. The daemon's loop (`github/tasks.py`) starts the next tick only after every
+  candidate's round of the current one ended, so ticks never overlap and a slow candidate delays the next tick for all
+  candidates; the guard that leaves a candidate alone while its round still runs (`keeper.running`) only takes effect
+  when `keeper.run_once` is called again before an earlier call ended. The resume of a suspended session for a notice
+  runs without the lock. §3's "Every 120 s" and the "two minutes" of the Consequences count from the end of the
+  previous tick.
+- **Crash between ref update and import** (§3): the row is `merging` with the merge commit before the ref moves
+  (runner migration `0057_keeper_merging`). A failed ref update is checked against the branch at once: a branch that
+  holds the merge goes on as moved (import, `merged` or `stale`), one that does not drops the row, and when GitHub
+  cannot say the row stays. The next round finishes a row left behind as `stale` (the notice asks for a checkout) when
+  the branch holds the merge commit - its head or an ancestor, also with commits on top - or drops it.
+- **Late notices** (§3): a notice that could not be handed over is handed over by a later round, except a conflict or
+  behind notice of an older base tip or one the branch caught up with by itself, which is dropped; untold merges of
+  the keeper on older tips come with the next notice.
+- **Signed** (§3, "The keeper's merge commit is not signed" is withdrawn): the merge commit carries the resolved
+  identity as author and committer and its SSH signature over exactly the commit object GitHub stores; an identity
+  without a signing key gets `behind` and the keeper does not merge.
+- **Tracked artefacts** (§1): the workspace digest leaves out only artefacts the compared tree does not track; the
+  remembered state keeps the tracked ones (`workspace_state.artefacts`).

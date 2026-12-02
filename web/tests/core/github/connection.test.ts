@@ -27,7 +27,7 @@ import { HubError } from '../../../src/core/net/signedFetch';
 import type { RequestView } from '../../../src/core/requests/client';
 import { setProfile } from '../../../src/core/store/slices/me';
 import { blockOrg, ensureOrg, setLog } from '../../../src/core/store/slices/orgs';
-import { signCert } from '../../../src/core/crypto/agent';
+import { CERT_VERSION_REPLACING, signCert } from '../../../src/core/crypto/agent';
 import type { LogFields } from '../../../src/core/log/entries';
 import { setActiveOrg } from '../../../src/core/store/slices/session';
 import { actor, type Actor, idOf, T0, World } from '../log/world';
@@ -235,7 +235,8 @@ describe('credentialKey and authorKey', () => {
     const [bot, newer, foreign] = [await actor('gh bot'), await actor('gh bot 2'), await actor('gh foreign')];
     const add = async (user: Actor, agent: Actor, gen: number): Promise<LogFields> => {
       const pub = agent.identity.public();
-      const cert = await signCert(user.identity.sig.privateKey, { agent: agent.id, pub, user: user.id, gen });
+      const fields = { agent: agent.id, pub, user: user.id, gen };
+      const cert = await signCert(user.identity.sig.privateKey, fields, CERT_VERSION_REPLACING);
       return { type: 'agent_add', subject: agent.id, user: user.id, pub, gen, cert };
     };
     t.world.add(bot, newer);
