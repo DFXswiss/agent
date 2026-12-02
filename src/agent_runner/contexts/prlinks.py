@@ -11,7 +11,8 @@ is then sent once more without it, so the link exists ("details unavailable") in
 The operations are read from `runner.operation` (`store.pr_link_work`), not from the single `op_finished` notifier of
 RUN-14 (which pings sessions and is only called for answers that came after the MCP call returned `pending`): every
 succeeded operation is registered exactly once, also after a restart, a hub outage or an operation that finished in
-time. An accepted registration is `done`; a transport failure, `not_found` (a hub without the endpoint) or
+time. An accepted registration is `done` and keeps its epoch and tag (`runner.context_pr_link`, HOT-53: the outcomes of
+`contexts.outcomes` name the link by them); a transport failure, `not_found` (a hub without the endpoint) or
 `unavailable`/`rate_limited` is retried with backoff; any other refusal is `refused` (log line).
 """
 
@@ -60,7 +61,7 @@ async def register(env: ContextEnv, pull: PullRequest) -> str:
         if refused.code in RETRY_CODES:
             return await _retry(env, pull, f"code={refused.code}")
         return await _state(env, pull, "refused", f"pr_link_refused code={refused.code}")
-    return await _state(env, pull, "done", "pr_link_registered")
+    return await _state(env, pull, "done", "pr_link_registered", link=(epoch, tag))
 
 
 async def _post(env: ContextEnv, body: dict[str, object], sealed: str) -> None:
@@ -74,9 +75,11 @@ async def _post(env: ContextEnv, body: dict[str, object], sealed: str) -> None:
         await env.hub.request("POST", TARGET, body)
 
 
-async def _state(env: ContextEnv, pull: PullRequest, state: str, line: str) -> str:
+async def _state(
+    env: ContextEnv, pull: PullRequest, state: str, line: str, *, link: tuple[int, str] | None = None
+) -> str:
     async with env.sessions.transaction() as conn:
-        await store.pr_link_state(conn, pull.operation_id, state)
+        await store.pr_link_state(conn, pull.operation_id, state, link=link)
     env.line(f"{line} operation_id={pull.operation_id}")
     return state
 

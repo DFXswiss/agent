@@ -6,8 +6,8 @@ Routes (`ROUTES`, the REST subset the runner uses, 05-runner.md §11.4 and §12.
   parameters; JSON answers when ``Accept`` names ``application/json``, else form-encoded like GitHub) and
   ``GET /login/device`` (an informational page; the decision is made through ``POST /_double/device``).
 - REST on the API host: user, installations and ``GET /user/repos``, repositories, commits, tarball (``302`` to the
-  codeload-like route ``GET /codeload/{owner}/{repo}/legacy.tar.gz/{ref}``), one file's contents
-  (``GET …/contents/{path}?ref=``, ADR-382), refs, the Git Data API, compare, pull
+  codeload-like route ``GET /codeload/{owner}/{repo}/legacy.tar.gz/{ref}``), contents (``GET …/contents/{path}?ref=``:
+  a file base64-encoded or a directory's entries, HOT-54), refs, the Git Data API, compare, pull
   requests (``GET …/pulls`` filters by ``state``, ``head``, ``base`` and sorts by ``sort``/``direction``;
   ``PATCH …/pulls/{number}`` changes ``title``, ``body`` and ``state``, HOT-30), issues
   (``GET …/issues``: issues and pull requests in issue form, filtered by ``state`` and ``labels``, sorted by
@@ -16,6 +16,8 @@ Routes (`ROUTES`, the REST subset the runner uses, 05-runner.md §11.4 and §12.
   the number is a pull request).
 - Forks (HOT-33): ``GET``/``POST …/forks`` and ``POST …/merge-upstream`` as `agent_doubles.github.repos` describes
   them; a pull request's ``head`` may name a branch of another account's fork (``<owner>:<branch>``).
+- Renamed repositories (HOT-56): every repository route answers a former name with ``301``/``307`` and ``Location``
+  (`agent_doubles.github.repos`, ``former_names``).
 - Git Data commits (KOR-47, ADR-078 "Pre-study"): ``POST …/git/commits`` takes ``author`` and ``committer``
   (``{name, email, date?}``; ``date`` in ISO 8601, stored in UTC with ``+0000``; the author defaults to the
   authenticated user with its ``email``, else its ``<id>+<login>@users.noreply.github.com`` address, at the double's
@@ -54,8 +56,9 @@ without the installation permission ``403 Resource not accessible by integration
 token (``gho_``, the device flow of the OAuth App or a seeded one) reaches every repository of its user; an
 organisation's OAuth App restriction and classic-token policy answer ``403`` with GitHub's messages (KOR-65).
 Unknown routes answer ``404``, are journaled and are
-failures; so are invalid JSON bodies, forced ref updates (the runner never forces) and a codeload request that
-carries an ``Authorization`` header (a token forwarded across the redirect).
+failures; so are invalid JSON bodies, forced ref updates outside a fork (the runner forces only the task's own fork
+branch, `github.rebase` of FIX-02; there ``force: true`` moves the branch to any commit, as at GitHub) and a codeload
+request that carries an ``Authorization`` header (a token forwarded across the redirect).
 
 Every API answer carries the rate-limit headers (``x-ratelimit-limit``/``-remaining``/``-used``/``-reset``/
 ``-resource``) per user; faults (`agent_doubles.github.faults`) inject errors, rate limits, delays and disconnects.
@@ -183,8 +186,8 @@ _PARAM_PATTERNS = {
     "sha": r"[^/]+",
     "tree": r".+",
     "ref": r".+",
-    "basehead": r".+",
     "path": r".+",
+    "basehead": r".+",
     "key_id": r"[0-9]+",
 }
 
@@ -873,6 +876,8 @@ class _Handler(DoubleHandler):
             sso = f"required; url={self.double.served_url}/orgs/{owner}/sso?authorization_request=x"
             raise Reply(403, render.error_body(403, SAML_MESSAGE, docs=SAML_DOCS), (("x-github-sso", sso),))
         call.repo = repo = world.repo(owner, call.params["repo"])
+        if repo is None:
+            self._check_moved(call)
         needed = WRITE_PERMISSIONS.get(call.route.name)
         self._check_policies(token, owner, repo, needed is not None)
         read_only = repo is not None and needed == "contents" and repo.key in call.the_user.readonly
@@ -887,6 +892,20 @@ class _Handler(DoubleHandler):
             raise not_found()
         if read_only or (needed is not None and inst.permissions.get(needed) != "write"):
             raise Reply(403, render.error_body(403, "Resource not accessible by integration"))
+
+    def _check_moved(self, call: Call) -> None:
+        """The redirect of a former name of a repository the token reaches (HOT-56, `repos` module docstring)."""
+        world = self.double.world
+        moved = world.moved_to(call.params["owner"], call.params["repo"])
+        if moved is None:
+            return
+        token = call.the_token
+        reached = token.reaches(moved) if token.kind != "app" else world.installation_for(call.the_user, moved)
+        if not reached:
+            return
+        url = f"{self.double.urls.api}/repositories/{moved.id}"
+        status = 301 if call.route.method == "GET" else 307
+        raise Reply(status, render.error_body(status, "Moved Permanently", url=url), (("location", url),))
 
     def _check_policies(self, token: Token, owner: str, repo: Repo | None, write: bool) -> None:
         """An organisation's restriction of OAuth Apps and of classic tokens (KOR-65), as GitHub answers it."""
@@ -1134,27 +1153,28 @@ class _Handler(DoubleHandler):
         return 302, b"", [("location", location)]
 
     def _r_contents(self, call: Call) -> Result:
-        """``GET …/contents/{path}?ref=``: one file at a branch, tag or commit (the default branch without ``ref``),
-        its content base64 in lines of 60 characters as GitHub sends it; an unknown ref, a missing path or a
-        directory is ``404`` (the comment gate reads a repository's ``CONTRIBUTING.md`` this way, ADR-382)."""
+        """``GET …/contents/{path}?ref=``: a file (base64) or the entries of a directory at the ref (default
+        branch without one); ``404`` for a path or ref the repository does not have (HOT-54)."""
         repo = call.the_repo
         sha = repo.resolve(call.query.get("ref") or repo.default_branch)
-        found = None if sha is None else repo.objects.files(repo.objects.commit(sha).tree).get(call.params["path"])
-        if found is None:
+        if sha is None:
             raise not_found()
-        data = repo.objects.blob(found.sha)
-        encoded = base64.b64encode(data).decode("ascii")
-        content = "".join(f"{encoded[start : start + 60]}\n" for start in range(0, len(encoded), 60))
-        payload = {
-            "type": "file",
-            "encoding": "base64",
-            "name": found.path.rsplit("/", 1)[-1],
-            "path": found.path,
-            "sha": found.sha,
-            "size": len(data),
-            "content": content,
-        }
-        return 200, payload, []
+        path = call.params["path"].strip("/")
+        files = repo.objects.files(repo.tree_of(sha))
+        if path in files:
+            data = repo.objects.blob(files[path].sha)
+            name = path.rpartition("/")[2]
+            payload = {"type": "file", "name": name, "path": path, "sha": files[path].sha, "size": len(data)}
+            return 200, {**payload, "encoding": "base64", "content": base64.b64encode(data).decode()}, []
+        entries: dict[str, str] = {}
+        for found in files:
+            if found.startswith(f"{path}/"):
+                first, _, rest = found[len(path) + 1 :].partition("/")
+                entries[first] = "dir" if rest else "file"
+        if not entries:
+            raise not_found()
+        listing = [{"type": kind, "name": name, "path": f"{path}/{name}"} for name, kind in sorted(entries.items())]
+        return 200, listing, []
 
     def _r_codeload(self, call: Call) -> None:
         double = self.double
@@ -1202,13 +1222,14 @@ class _Handler(DoubleHandler):
         body = call.json_body()
         repo = call.the_repo
         name = f"refs/{call.params['ref']}"
-        if body.get("force", False) is not False:
+        forced = body.get("force", False)
+        if forced is not False and (forced is not True or repo.parent is None):
             self.double.fail(f"{call.route.key}: forced ref update of {name}")
             raise unprocessable("Forced updates are refused by the double")
         if name not in repo.refs:
             raise unprocessable("Reference does not exist")
         sha = self._commit_sha(call, body.get("sha"))
-        if repo.refs[name] not in repo.ancestors(sha):
+        if not forced and repo.refs[name] not in repo.ancestors(sha):
             raise unprocessable("Update is not a fast forward")
         repo.refs[name] = sha
         return 200, render.ref(self.double.urls, repo, name, sha), []

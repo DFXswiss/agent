@@ -24,8 +24,9 @@
 //   provider needs no change here); its total – the first level of the page – is the mean of those figures over the
 //   usable and the not usable subscriptions, never the product of window totals (unreadable ones are left out and
 //   counted apart, one without a figure is left out), with "usable now: X of N" and the next release over the hub's
-//   states of its rows (counted here, as the summary of ADR-081 section 6 counts them: only the browser knows which rows
-//   are listed – names are sealed, a token file named like a record is that record). One only to look at (`viewOnly`,
+//   states of its rows. This is the ONE count of the subscriptions on the platform (ADR-091 section 3b): only the
+//   browser knows which rows are listed – names are sealed, a token file named like a record is that record –, so the
+//   hub gives no count of its own and no view shows another one. One only to look at (`viewOnly`,
 //   "measure only") counts in none of these totals; it is listed and marked "view only". The second level is every
 //   subscription with its figure, the third its counted windows (`countedWindows`).
 //
@@ -651,8 +652,8 @@ export interface ProviderGroup {
   readonly viewOnly: number;
   /** How many of its counted accounts the hub counts as usable now (`Usage`, ADR-081 section 6). */
   readonly usable: number;
-  /** Unix ms of the next release: the earliest future release among its exhausted accounts (as the summary of ADR-081
-   *  section 6 names it); null when none waits for a known one. */
+  /** Unix ms of the next release: the earliest future release among its exhausted accounts; null when none waits for
+   *  a known one. */
   readonly nextRelease: number | null;
 }
 
@@ -711,7 +712,7 @@ export function loginPath(row: Pick<SubscriptionRow, 'key' | 'source' | 'primary
 /** By what is left: `ok`, `warn` (30 % left or less, from 70 % used) or `low` (10 % left or less, from 90 % used). */
 export const freeLevel = (freePercent: number): 'ok' | 'warn' | 'low' =>
   freePercent <= 10 ? 'low' : freePercent <= 30 ? 'warn' : 'ok';
-/** The time until `at` as the local dashboard writes it: days and hours, hours and minutes, minutes, below a
+/** The time until `at`: days and hours, hours and minutes, minutes, below a
  *  minute, or due. */
 export function untilParts(
   at: number,

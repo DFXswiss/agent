@@ -55,6 +55,7 @@ from agent_hub.analysis import request as analysis_request
 from agent_hub.attention import store as attention_store
 from agent_hub.audit.chain import ACTING_AGENT
 from agent_hub.audit.recorder import unchanged
+from agent_hub.auth.keys import Principal
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
@@ -63,6 +64,7 @@ from agent_hub.events.store import StoredEvent, append_events, hub_error, stored
 from agent_hub.github import identities
 from agent_hub.http.context import HubContext
 from agent_hub.log.events import check_replay
+from agent_hub.modes.choice import choose
 from agent_hub.notifications import rules
 from agent_hub.orgs import rights
 from agent_hub.placement import service as placement
@@ -70,7 +72,7 @@ from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
 from agent_hub.scheduler import load
 from agent_hub.scheduler.core import CATEGORIES, WAITING_FOR_DEVICE, Decision, NoPlacement, Placement
 from agent_hub.sessions import localinput as local_sessions
-from agent_hub.sessions import prompts, rows
+from agent_hub.sessions import prompts, recovery, rows
 from agent_hub.sessions.derive import ENDING, FINAL, IDLE, SCHEDULING, STOPPED, STOPPING
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.lifecycle import create_main_session
@@ -222,6 +224,30 @@ def _replayed_create(
     }
 
 
+def _choose_modes(
+    context: HubContext,
+    connection: Connection,
+    *,
+    principal: Principal | None,
+    user: UUID,
+    task: TaskRow,
+    modes: Sequence[str],
+    effects: Effects,
+) -> None:
+    """The working modes chosen with a new task: only what the person names, nothing by default (ADR-098 section 2);
+    a captured task keeps them for its first start (ADR-107)."""
+    if modes:
+        choose(
+            context,
+            connection,
+            principal=cast(Principal, principal),
+            user=user,
+            task=task,
+            names=modes,
+            effects=effects,
+        )
+
+
 @dataclass(frozen=True)
 class NewTask:
     """What decides the profile snapshot of a new task (`_profile_snapshot`)."""
@@ -265,6 +291,20 @@ def _check_local(
         raise HubError("request_invalid", detail={"pointers": ["/local"]})
 
 
+def _create_detail(
+    checked: analysis_request.Analysis | None, *, captured: bool, local: bool, orchestrator: bool
+) -> dict[str, Any]:
+    """The detail of the audit `task.create`: the origin, the user's hosted orchestrator (ADR-320), an analysis's
+    scope, a captured (ADR-107) or local task (ADR-308)."""
+    detail: dict[str, Any] = {"origin": "browser", **({"orchestrator": True} if orchestrator else {})}
+    if checked is not None:
+        detail["analysis"] = checked.scope
+    if captured:
+        detail["captured"] = True
+    detail.update({"local": True} if local else {})
+    return detail
+
+
 def _placed(
     context: HubContext,
     connection: Connection,
@@ -299,18 +339,21 @@ def create_task(
     github_identity: UUID | None = None,
     author: str | None = None,
     analysis: Mapping[str, Any] | None = None,
+    modes: Sequence[str] = (),
+    principal: Principal | None = None,
     ticket: Ticket | None = None,
     orchestrator: bool = False,
     local: bool = False,
 ) -> Outcome:
     """`POST /v1/tasks` (module docstring); `requested` is the chosen device and VM of the request, `author` the
     author of the events (the user's own-identity agent, ADR-082; default the user), `analysis` the request's
-    analysis (ADR-097), `ticket` its ticket fields (ADR-107), `orchestrator` the user's hosted orchestrator (ADR-320:
-    only in the user's private organization, one per user, with the built-in profile `orchestrator`; never captured,
-    an analysis or local). `events` holds the `task.meta` and the `prompt`, or only the `task.meta` of a captured
-    task: no session, no scheduler decision, state `idle`, status `todo`. `local` (ADR-308): only the `task.meta` and
-    a device without a VM; the main session is local and placed on that device, which the caller enrolled
-    (`agent_hub.sessions.localinput.require_own_device`), without the scheduler."""
+    analysis (ADR-097), `modes` the working modes the creating person chooses and `principal` the request's principal
+    (ADR-098 section 3, `agent_hub.modes.choice`), `ticket` its ticket fields (ADR-107), `orchestrator` the user's
+    hosted orchestrator (ADR-320: only in the user's private organization, one per user, with the built-in profile
+    `orchestrator`; never captured, an analysis or local). `events` holds the `task.meta` and the `prompt`, or only the
+    `task.meta` of a captured task: no session, no scheduler decision, state `idle`, status `todo`. `local` (ADR-308):
+    only the `task.meta` and a device without a VM; the main session is local and placed on that device, which the
+    caller enrolled (`agent_hub.sessions.localinput.require_own_device`), without the scheduler."""
     now = context.clock()
     fields_given = ticket or Ticket()
     given = Given(
@@ -389,14 +432,12 @@ def create_task(
         )
         placement.store_for_new_task(connection, task_id, pin)
         task = TaskRow(task_id, org_id, wg_id, user, state, None)
-        detail: dict[str, Any] = {"origin": "browser", **({"orchestrator": True} if orchestrator else {})}
-        if checked is not None:
-            detail["analysis"] = checked.scope
-        if captured:
-            detail["captured"] = True
-        detail.update({"local": True} if local else {})
+        detail = _create_detail(checked, captured=captured, local=local, orchestrator=orchestrator)
         audit(connection, actor, "task.create", task, now, detail=detail)
         outcome = Outcome(body={}, stored=stored)
+        _choose_modes(
+            context, connection, principal=principal, user=user, task=task, modes=modes, effects=outcome.effects
+        )
         if decision is None:
             # a captured task's attention record: `done/idle`, no agent works on it (ADR-107 section 6, ADR-108)
             attention_store.refresh(connection, task_id, now, outcome.effects)
@@ -542,6 +583,8 @@ def add_prompt(
             session_id = str(main.id)
             if main.device_id is None:  # it waits with the task's scheduling reason
                 waiting = CATEGORIES.get(task.state_reason or "") == WAITING_FOR_DEVICE
+                # a person wrote: the platform's automatic attempt waits no longer for its time (HOT-51)
+                recovery.hurry(connection, main.id)
             else:
                 waiting = not presence.is_online(connection, main.device_id, now, window)
             if main.device_id is not None:

@@ -60,8 +60,8 @@
     "action": "Raise the budget or wait for the next period."
   },
   "capacity_exhausted": {
-    "title": "All slots busy",
-    "body": "All execution slots are busy – the task starts as soon as one is free.",
+    "title": "Devices fully used",
+    "body": "No execution device has enough free memory or CPU right now – the task starts as soon as there is room.",
     "action": "No action needed."
   },
   "ceremony_invalid": {
@@ -404,6 +404,21 @@
     "body": "Closed, merged or a fork.",
     "action": "Open it at GitHub."
   },
+  "mode_needs": {
+    "title": "This working mode needs another one",
+    "body": "A working mode that needs another one can only be switched on together with it.",
+    "action": "Switch on the needed working modes as well."
+  },
+  "mode_needs_instruction": {
+    "title": "Only an instruction can switch this on",
+    "body": "An agent that works in a session switches on a working mode only when a person's instruction asks for it.",
+    "action": "Ask for the working mode in your instruction to the task."
+  },
+  "mode_not_instructed": {
+    "title": "Not asked for by a person",
+    "body": "Only a person's instruction can switch on a working mode; the session quoted none.",
+    "action": "Name the working mode in your instruction, or switch it on on the task page."
+  },
   "model_access_unavailable": {
     "title": "No model access",
     "body": "No usable model access is configured for this task.",
@@ -579,6 +594,11 @@
     "body": "Too many requests in a short time.",
     "action": "Wait a moment and try again."
   },
+  "recovering": {
+    "title": "Starting again after a fault",
+    "body": "The session failed for a reason of the platform; the platform starts it again by itself with the unanswered instruction.",
+    "action": "No action needed."
+  },
   "recovery_code_length": {
     "title": "Recovery code incomplete",
     "body": "The recovery code has the wrong length.",
@@ -668,6 +688,11 @@
     "title": "Too large",
     "body": "The content is larger than allowed.",
     "action": "Shorten the content and try again."
+  },
+  "stalled": {
+    "title": "Session stalled",
+    "body": "The session stayed longer in a start, resume or stop than the platform allows, so the platform ended it.",
+    "action": "No action needed while the platform starts it again; if that does not help either, retry the task."
   },
   "statement_invalid": {
     "title": "Sign-in statement invalid",

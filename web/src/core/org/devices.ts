@@ -82,6 +82,11 @@ export const DETAIL_FIELDS = [
   'sessions_active',
   'sessions_per_vm',
   'vms_max',
+  // the stock of dedicated Macs of the device (ADR-325 section 9), only when it has one
+  'macs_total',
+  'macs_free',
+  'macs_assigned',
+  'macs_erasing',
 ] as const;
 export type DetailField = (typeof DETAIL_FIELDS)[number];
 
@@ -169,11 +174,12 @@ export async function loadOrgDevices(
   return { rows: page.items.map(hubDevice), nextBefore: page.nextBefore, truncated: page.truncated };
 }
 
-/** Used and total VM slots and the used share (0 for a device without slots). */
+/** Memory the host really uses and the memory above its reserve, in whole GiB, and the used share (0 for a device
+ * without memory). No count of VM slots (ADR-364): the real host is the only limit. */
 export function capacityUse(capacity: Capacity): { readonly used: number; readonly total: number; share: number } {
-  const total = capacity.vm_slots_total;
-  const used = Math.min(total, Math.max(0, total - capacity.vm_slots_free));
-  return { used, total, share: total === 0 ? 0 : used / total };
+  const budget = capacity.vm_memory_budget_mib;
+  const used = Math.min(budget, Math.max(0, capacity.vm_memory_used_mib));
+  return { used: Math.round(used / 1024), total: Math.round(budget / 1024), share: budget === 0 ? 0 : used / budget };
 }
 
 // --- rows ---

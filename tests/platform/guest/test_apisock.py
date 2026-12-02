@@ -240,6 +240,65 @@ def test_a_restarted_control_process_fails_no_call_of_the_pool(sock_path: str) -
             other.close()
 
 
+def test_a_request_that_was_sent_is_never_sent_again(sock_path: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review of HOT-42: the control process took the request on a pooled connection, ran it and ended before it
+    answered. The end of file after the send is `unavailable`; the request is not sent again (an `append` must not run
+    twice)."""
+    ours, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+    taken: list[bytes] = []
+
+    def take_and_end() -> None:
+        taken.append(theirs.makefile("rb").readline())
+        theirs.close()
+
+    reader = threading.Thread(target=take_and_end, daemon=True)
+    reader.start()
+    connection = object.__new__(apisock._Connection)
+    connection.socket, connection.reader = ours, ours.makefile("rb")
+    opened: list[str] = []
+    real = apisock._Connection.__init__
+
+    def counting(self: apisock._Connection, path: str, timeout: float) -> None:
+        opened.append(path)
+        real(self, path, timeout)
+
+    monkeypatch.setattr(apisock._Connection, "__init__", counting)
+    client = ApiClient(sock_path, timeout=5)
+    client._release(connection)  # alive while idle: the peek finds nothing to read
+    with pytest.raises(ApiSockError) as error:
+        client.append("guest.error", {"code": "x"})
+    reader.join(5)
+    assert error.value.code == "unavailable"
+    assert len(taken) == 1
+    assert b"journal.append" in taken[0]
+    assert opened == []  # no second connection, no second append
+    client.close()
+
+
+def test_a_send_that_fails_on_a_pooled_connection_goes_once_more(
+    sock_path: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The send itself broke (the request did not leave): once more on a new connection."""
+    ours, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+    connection = object.__new__(apisock._Connection)
+    connection.socket, connection.reader = ours, ours.makefile("rb")
+    real = socket.socket.sendall
+
+    def broken_once(self: socket.socket, data: bytes) -> None:
+        if self is ours:
+            raise BrokenPipeError
+        real(self, data)
+
+    monkeypatch.setattr(socket.socket, "sendall", broken_once)
+    client = ApiClient(sock_path, timeout=5)
+    client._release(connection)
+    try:
+        assert client.call("echo", {"n": 1})["args"] == {"n": 1}
+    finally:
+        client.close()
+        theirs.close()
+
+
 def test_a_new_connection_that_breaks_is_not_tried_again(sock_path: str, monkeypatch: pytest.MonkeyPatch) -> None:
     client = ApiClient(sock_path, timeout=5)
 

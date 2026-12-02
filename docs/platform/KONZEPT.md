@@ -834,7 +834,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   nichts aus, alles läuft über Plattform-Operationen ([§10 Punkt 3](#k-10-b3)). Der delegierte Hauptorchestrator ist
   [Idee 34](#k-idee-34).
 - **Umsetzung:** offen – Zielbild, Wahl und Abbaupfad [ADR-098](adr/098-working-modes.md) (KOR-72); gebaut wird in
-  den dort in §9 genannten Paketen.
+  den dort in §9 genannten Paketen. Schritt 1 (Grundlage: Katalog, Wahl per Oberfläche, Werkzeug und Satz, Ausschalten,
+  Treiber-Rahmen, nur ein Testmodus) in KOR-75, [spec/18-working-modes.md](spec/18-working-modes.md).
 
 <a id="e-33"></a>
 
@@ -1156,6 +1157,34 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** gebaut – [ADR-308](adr/308-local-agent-desktop-launcher.md) (LCL-01); nach E-46 auf Textprotokoll
   und Texteingabe umgestellt (LCL-02).
 
+<a id="e-49"></a>
+
+### E-49 – Ein KI-Agent ist seinem Nutzer gleichgestellt
+
+- **Datum:** 2026-12-01
+- **Regel:** Ein KI-Agent, der für einen Nutzer handelt, ist diesem Nutzer gleichgestellt: Was der Nutzer auf der
+  Plattform darf, darf sein Agent auf dieselbe Weise und mit derselben Wirkung – dieselben Rechte, dieselben
+  Prüfungen, dieselbe Zuordnung im Audit, im Verbrauch und bei GitHub (der Agent handelt für seinen Nutzer, und die
+  Folgen gehören dem Nutzer wie bei dessen eigener Anweisung). Das gilt für jede Identität, mit der der Agent
+  auftritt, auch für eine eigene Identität des Agenten. Eine Ungleichbehandlung ist nur erlaubt, wenn eine
+  geschriebene Ausnahme in dieser Datei oder in der Spezifikation den Fall und den Grund nennt; jede andere
+  Ungleichbehandlung ist ein Fehler und wird behoben. Dass ein Eingriff über den Agenten kam, darf angezeigt werden;
+  es mindert seine Wirkung nicht.
+- **Wortlaut:** „prüfe bitte mit einem eigenen agenten ob es im agent repo nicht unmissverständlich klar geregelt
+  ist, dass ein ki agent gleichberechtigt mit einem menschen sein muss, ich bin der meinung das haben wir klar als
+  anfgorderung definiert, wenn das nicht klar als regel drinsteht dann muss das ergänzt werden“
+- **Bezug:** fasst [E-04](#e-04) (der Agent kann alles, was ein Mensch mit Passkey in der Oberfläche kann),
+  [E-26](#e-26) (KI-Agenten sind Nutzer wie Menschen), [E-27](#e-27) (alles, auch ohne Mensch) und [A3](#a-3) (der
+  Agent hält die Identität seines Nutzers) zu einer Regel über Rechte und Zuordnung zusammen, nicht nur über
+  Funktionen; ergänzt [A15](#a-15): die Anweisung des Agenten trägt seinen Nutzer. Die geschriebenen Ausnahmen bleiben
+  und sind abschließend: die WebAuthn-Zeremonien, die einen Authenticator brauchen
+  ([spec/11-agent-access.md](spec/11-agent-access.md) §6); die Passkey-Zustimmung des Menschen zu einem neuen
+  Hauptorchestrator seines Kontos ([Idee 34](#k-idee-34), [A3](#a-3), [E-27](#e-27)); das Lösen einer Prüfung für
+  Menschen, das nie ein Agent übernimmt ([E-39](#e-39)).
+- **Umsetzung:** teils – die Funktionsgleichheit ist gebaut ([ADR-056](adr/056-delegated-agent-access.md),
+  `agent_hub/agents/scope.py`, [agent-parity.md](agent-parity.md)); zwei ungeschriebene Ungleichbehandlungen stehen
+  unter [Offene Abweichungen](#d-offen).
+
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
 **Dies sind Auslegungen, keine Entscheide des Auftraggebers.** Sie lösen Widersprüche zwischen Konzept und Regeln und
@@ -1307,14 +1336,15 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
 
 ### Offene Abweichungen
 
-Stand 2026-11-27. Was hier steht, widerspricht dem gebauten Stand noch und wird vom genannten Paket geschlossen.
+Stand 2026-12-01. Was hier steht, widerspricht dem gebauten Stand noch und wird vom genannten Paket geschlossen.
 
 | Regel / Stelle | Gebauter Stand heute | Schließt |
 |---|---|---|
 | [E-11](#e-11) übrige Freigaben | Team-Organisationen brauchen für DFX-Geräte weiter die Freigabe und Plattform-Einladungen die Rolle `inviter`, bis der Auftraggeber nennt, welche Schalter umgelegt werden (gebaut, [ADR-079](adr/079-no-approval-as-precondition.md); ein Startguthaben gibt es nicht, [E-14](#e-14), entschieden 2026-11-25); welche Organisationen die Betreiber-Abos nutzen, entscheidet er (Liste im Plattform-Log); das Betreiber-GitHub-Konto bleibt beim Betreiber | Entscheid des Auftraggebers, KOR-47 |
 | [E-34](#e-34), [A20](#a-20) CI-Runner | Kein CI-Dienst; selbst gehostete GitHub-Actions-Läufe laufen nicht über agent.dfx.swiss | Paket noch nicht vergeben (Entscheide [spec/16-ci-runners.md §13](spec/16-ci-runners.md#13-open-decisions)) |
 | [E-35](#e-35), [E-36](#e-36) Gemeinsame Kapazität ([A21](#a-21)) | Runner laufen auf eigenen Rechnern neben der Plattform; die Kapazität der Plattform zählt nur RAM | Paket noch nicht vergeben (Entscheide [spec/16-ci-runners.md §13](spec/16-ci-runners.md#13-open-decisions); [§6.6](spec/16-ci-runners.md#66-shared-capacity)) |
-| [E-34](#e-34), [E-35](#e-35) gerätegebundene Läufe | Gerätegebundene Läufe (Deploy) laufen heute auf einem Runner ausserhalb der Plattform; das widerspricht E-34 und E-35, und [A20](#a-20) erfasst sie nicht | Paket noch nicht vergeben (Entscheide [spec/16-ci-runners.md §13](spec/16-ci-runners.md#13-open-decisions), D-1) |
+| [E-34](#e-34), [E-35](#e-35) gerätegebundene Läufe | Gerätegebundene Läufe (Deploy) laufen heute auf einem Runner ausserhalb der Plattform; das widerspricht E-34 und E-35, und [A20](#a-20) erfasst sie nicht. Entschieden am 2026-11-27 (D-1 (c), [spec/16-ci-runners.md §13](spec/16-ci-runners.md#13-open-decisions)): signiertes Pull-Deployment – der Zielserver holt sein Update selbst, kein Runner auf ihm | Signiertes Pull-Deployment nach D-1 (c); Paket noch nicht vergeben |
 | [A13](#a-13) Default-Workgroup | Das Schreibrecht in der Default-Workgroup lässt sich nicht herabsetzen | KOR-55 |
 | [E-32](#e-32) Arbeitsweisen | Werkzeug `agent`, alter Hub und die Werkzeuge, mit denen die Plattform gebaut wird, laufen lokal; es gibt keine wählbare Arbeitsweise; A38 kann die Slots nicht auf Programme verschiedener Anbieter legen (nur Claude Code, [§4 Punkt 6](#k-4-b6)) | Pakete nach [ADR-098](adr/098-working-modes.md) §9 |
+| [E-49](#e-49) Arbeitsweise einschalten im gehosteten Orchestrator | Eine Person schaltet eine Arbeitsweise im Web ein. Eine Plattform-Session und ihr Agent tun das nur über die Operation `task.mode` mit dem Zitat der Anweisung ([ADR-098](adr/098-working-modes.md) §3). Der gehostete Orchestrator darf aber keine Operation ausführen ([ADR-320](adr/320-hosted-orchestrator.md) §3) und kann deshalb eine Arbeitsweise auch auf ausdrückliche Anweisung seiner Person nicht einschalten (ausser den Arbeitsweisen, die seine eigene Aufgabe weitergibt). Auflistung, Ausschalten und Weitergeben sind freigegeben. Vorläufig gilt die geschriebene Ausnahme in [ADR-320](adr/320-hosted-orchestrator.md) §3: Der Orchestrator verweist die Person zum Einschalten auf das Web. Varianten: (A) Das Profil `orchestrator` bekommt genau die Operation `task.mode`, nur für andere Aufgaben als die eigene. Die Zitatprüfung des Runners lässt nur die Anweisung der Person einschalten. (B) Die Ausnahme bleibt dauerhaft. Empfehlung: A. Das Einschalten auf ausdrückliche Anweisung gehört zum Verwalten anderer Sessions, die Zitatprüfung schliesst eigenmächtiges Einschalten aus, und nur so ist der Agent der Person gleichgestellt (E-49) | Entscheid des Owners offen |
 | Ideen 27–47, §16 | Stand je Idee in [spec/01-requirements.md](spec/01-requirements.md) Block R-16 | dort genannt |

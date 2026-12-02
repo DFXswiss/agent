@@ -20,6 +20,7 @@ import pytest
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.client import JournalRecord
 from agent_runner.guestlink.errors import GuestError
+from agent_runner.mac.manager import NO_STOCK
 from agent_runner.sessions.journal import JournalRecordInvalid
 from agent_runner.sessions.records import LocalSession
 from agent_runner.vm.records import VmRow
@@ -133,6 +134,11 @@ ACCEPTED: list[tuple[str, Json]] = [
     ("workvm_kill", {"job_id": JOB}),
     *[("workvm_kill", {"job_id": JOB, "signal": signal}) for signal in ("TERM", "INT", "HUP", "KILL")],
     ("workvm_status", {}),
+    ("workvm_status", {"target": "mac"}),
+    ("workvm_exec", {"command": "xcodebuild -version", "target": "mac"}),
+    ("workvm_output", {"job_id": JOB, "target": "vm"}),
+    ("workvm_kill", {"job_id": JOB, "target": "mac"}),
+    ("workvm_sync", {"direction": "from_vm", "path": "build", "target": "mac"}),
     ("workvm_sync", {"direction": "to_vm"}),
     ("workvm_sync", {"direction": "from_vm", "path": "src/a b.py"}),
     ("workvm_sync", {"direction": "from_vm", "path": "a" * 4096}),
@@ -192,6 +198,9 @@ def test_parse_accepts_valid_calls(tool: str, arguments: Json) -> None:
 
 
 REFUSED_ARGUMENTS: list[tuple[str, Json]] = [
+    ("workvm_exec", {"command": "x", "target": "macbook"}),
+    ("workvm_status", {"target": None}),
+    ("workvm_browse", {"url": "https://example.com/", "target": "mac"}),
     ("workvm_exec", {}),
     ("workvm_exec", {"command": ""}),
     ("workvm_exec", {"command": "a" * 65537}),
@@ -410,6 +419,49 @@ def calls_with(workvms: FakeWorkVms | None, browsers: FakeWorkVms | None = None)
 @pytest.fixture(autouse=True)
 def no_browsers(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(journal, "browsers_for", lambda context: None)
+    monkeypatch.setattr(journal, "macs_for", lambda context: None)
+
+
+def test_a_call_with_target_mac_goes_to_the_dedicated_mac_without_the_target() -> None:
+    env, workvms, macs = FakeEnv(), FakeWorkVms(), FakeWorkVms()
+    calls = Calls(cast(WorkVms, workvms), None, cast(Any, macs))
+    answer = answer_of(calls, env, "workvm_kill", {"job_id": JOB, "target": "mac"})
+    assert answer == {"status": "ok", "result": {"tool": "workvm_kill"}}
+    assert (workvms.calls, macs.calls) == ([], [(env, SESSION_A, "workvm_kill", {"job_id": JOB})])
+
+
+def test_a_call_with_target_vm_goes_to_the_work_vm_without_the_target() -> None:
+    env, workvms, macs = FakeEnv(), FakeWorkVms(), FakeWorkVms()
+    answer_of(Calls(cast(WorkVms, workvms), None, cast(Any, macs)), env, "workvm_status", {"target": "vm"})
+    assert (workvms.calls, macs.calls) == ([(env, SESSION_A, "workvm_status", {})], [])
+
+
+def test_target_mac_without_dedicated_macs_and_its_failures() -> None:
+    env = FakeEnv()
+    assert answer_of(calls_with(FakeWorkVms()), env, "workvm_status", {"target": "mac"}) == {
+        "status": "error",
+        "error": {"error": "unavailable", "message": NO_STOCK},
+    }
+
+    async def fail(tool: str, arguments: Mapping[str, Any]) -> Json:
+        raise CallFailed("not_found", "No dedicated Mac.")
+
+    async def crash(tool: str, arguments: Mapping[str, Any]) -> Json:
+        raise KeyError("secret-value")
+
+    env = FakeEnv()
+    failing = Calls(None, None, cast(Any, FakeWorkVms(fail)))
+    assert answer_of(failing, env, "workvm_status", {"target": "mac"}) == {
+        "status": "error",
+        "error": {"error": "not_found", "message": "No dedicated Mac."},
+    }
+    env = FakeEnv()
+    crashing = Calls(None, None, cast(Any, FakeWorkVms(crash)))
+    assert answer_of(crashing, env, "workvm_status", {"target": "mac"}) == {
+        "status": "error",
+        "error": {"error": "unavailable", "message": "The call on the dedicated Mac failed. Try again."},
+    }
+    assert env.lines == [f"runner.mac call_failed tool=workvm_status session_id={SESSION_A} error=KeyError"]
 
 
 def test_a_browser_tool_goes_to_the_browsers() -> None:
@@ -603,6 +655,7 @@ def test_calls_for_creates_once_per_context(monkeypatch: pytest.MonkeyPatch) -> 
     browsers = FakeWorkVms()
     monkeypatch.setattr(journal, "workvms_for", workvms_for)
     monkeypatch.setattr(journal, "browsers_for", lambda context: browsers)
+    monkeypatch.setattr(journal, "macs_for", lambda context: None)
     context = SimpleNamespace(_workvm_calls="not calls")
     first = journal.calls_for(context)
     assert cast(Any, first.workvms) is workvms
@@ -631,7 +684,7 @@ def record(record_body: Json) -> JournalRecord:
     )
 
 
-async def _no_profile(_conn: object, _session: object, _tool: str) -> None:
+async def _no_profile(_conn: object, _session: object, _tool: str, _target: str | None = None) -> None:
     return None
 
 

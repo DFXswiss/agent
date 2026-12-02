@@ -26,7 +26,8 @@
         "operation_refused",
         "device_failed",
         "limit_reached",
-        "vm_set_aside"
+        "vm_set_aside",
+        "quota_wait"
       ]
     },
     {
@@ -37,8 +38,7 @@
         "starting",
         "working",
         "operation",
-        "subagents",
-        "quota_wait"
+        "subagents"
       ]
     },
     {

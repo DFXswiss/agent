@@ -24,6 +24,8 @@ The concept in full (47 ideas) and the client's binding rules, which take preced
 | `14-community.md` | the community: one group chat of all users (data, API, crypto, web; KOR-26, ADR-069) |
 | `15-prerequisites.md` | the register of every code a task can wait for or be refused for, with its justification and the step the platform starts (KOR-49, ADR-079) |
 | `16-ci-runners.md` | concept, not built: self-hosted GitHub Actions jobs of the DFX organisations in throw-away Linux and macOS VMs – mechanics, trust classes, architecture, licences, hardware, operations, migration, open decisions (E-34, E-35, E-36) |
+| `17-dedicated-mac.md` | dedicated Mac (ADR-325): a whole Mac mini of the device's stock ordered like a work VM, exclusive, steered over SSH without a platform key on the box, erased and verified before the next task, billed to the second |
+| `18-working-modes.md` | working modes: the catalogue, choosing a mode (web, agent tool, a quoted sentence, passing on), the record, switching off and the frame of the drivers (ADR-098, KOR-75) |
 | `../adr/NNN-*.md` | one decision per file |
 
 Not part of the specification: `docs/host-*.md` are workspace-internal operator notes required by `PROJECT.md`

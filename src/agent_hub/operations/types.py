@@ -50,7 +50,11 @@ OPERATION_TYPES = frozenset(
         "security.report",
         "github.merge",
         "mail.find",
+        "mac.request",
+        "mac.release",
         "dfx.debug",
+        "task.mode",
+        "github.rebase",
     }
 )
 SUBAGENT_REQUEST = "subagent.request"

@@ -1,0 +1,7 @@
+{
+  "repo": "example-user/example-repo",
+  "branch": "feat/x",
+  "onto": "develop",
+  "upstream": "example-org/example-repo",
+  "expected_sha": "0123456789abcdef0123456789abcdef01234567"
+}

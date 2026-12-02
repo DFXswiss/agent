@@ -75,6 +75,35 @@ def test_a_shared_entry_serves_only_what_its_sealed_use_allows(tmp_path: Path) -
     assert VALID not in repr(pool)
 
 
+def test_the_shared_pool_serves_every_organization_the_token_files_serve(tmp_path: Path) -> None:
+    """2026-12-01: an organization that may use the token files only by the environment list (no entry in the platform
+    log) also gets the shared subscriptions of the pool - before, it was left with a used-up token file while ten
+    shared ones were free. `skipped` names why an entry is no choice."""
+    clock = Clock()
+    directory = pool_dir(tmp_path)
+    put(directory, "old-a", token(1))
+    put(directory, "old-b", token(2))
+    pool = Pool(directory=directory, orgs=frozenset({ORG}), clock=clock, wall=lambda: 5000.0)
+    pool.scan()
+    add_shared(pool, "sub-p", pool_flag=True)
+    add_shared(pool, "sub-o", orgs=(OTHER,))
+    pool.platform = lambda: cast(Any, platform({(ALICE, "operator")}, {}))  # the log grants nobody
+    assert pool.allowed("old-a", ORG)
+    assert pool.allowed("sub-p", ORG)
+    assert not pool.allowed("sub-p", OTHER)  # neither in the log nor in the environment list
+    used_up = {"old-a"}
+    pool.exhausted = lambda name: name in used_up
+    pool.refuses = lambda name, model: name == "old-b" and model == "fable"
+    assert pool.choose(org_id=ORG, model="fable") == "sub-p"
+    assert pool.skipped(ORG, "fable") == {"old-a": "exhausted", "old-b": "refuses_model", "sub-o": "not_allowed"}
+    assert pool.skipped(None) == {"old-a": "exhausted", "sub-p": "not_allowed", "sub-o": "not_allowed"}
+    # an entry of the log still wins over the list: revoked there, neither the files nor the shared pool serve it
+    pool.platform = lambda: cast(Any, platform({(ALICE, "operator")}, {ORG: False}))
+    assert not pool.allowed("old-b", ORG)
+    assert not pool.allowed("sub-p", ORG)
+    assert pool.choose(org_id=ORG) is None
+
+
 def test_a_refused_shared_entry_is_blocked_until_a_new_login(tmp_path: Path) -> None:
     clock = Clock()
     directory = pool_dir(tmp_path)

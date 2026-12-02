@@ -180,7 +180,7 @@ def test_the_hub_refuses_a_recording_kind(kind: str) -> None:
     assert kind not in eventbatch.BATCHED_KINDS
 
 
-PLAYWRIGHT_CONFIGS = ("playwright.config.ts", "web/playwright.config.ts", "e2e/platform/playwright.config.ts")
+PLAYWRIGHT_CONFIGS = ("web/playwright.config.ts", "e2e/platform/playwright.config.ts")
 
 
 def test_no_playwright_run_records_video_or_a_screencast() -> None:

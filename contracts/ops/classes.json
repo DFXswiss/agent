@@ -31,11 +31,14 @@
     "github.merge": "merge",
     "github.merge_base": "write",
     "github.push": "write",
+    "github.rebase": "write",
     "github.request_connection": "read",
     "github.update_issue": "write",
     "github.update_pull_request": "write",
     "human.approval": "ask",
     "human.question": "ask",
+    "mac.release": "run",
+    "mac.request": "run",
     "mail.find": "read",
     "person.request": "ask",
     "review.verdict": "review",
@@ -43,6 +46,7 @@
     "subagent.instruct": "delegate",
     "subagent.request": "delegate",
     "subagent.stop": "delegate",
+    "task.mode": "write",
     "task.set_title": "write",
     "test.run": "run",
     "workvm.release": "run",
@@ -90,6 +94,7 @@
   },
   "head_changing": [
     "github.commit",
-    "github.push"
+    "github.push",
+    "github.rebase"
   ]
 }

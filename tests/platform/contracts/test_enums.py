@@ -46,7 +46,9 @@ SPEC_ERRORS: dict[int, str] = {
     # ADR-078 (contracts/changes/KOR-47.md)
     " identity_forbidden"
     # ADR-308 (contracts/changes/E-47.md)
-    " input_forbidden",
+    " input_forbidden"
+    # ADR-098 (contracts/changes/KOR-75.md): a session's agent cannot switch a mode on without an instruction
+    " mode_needs_instruction",
     404: "not_found invite_unknown pairing_unknown identity_unproven",
     409: "id_conflict event_conflict seq_conflict version_conflict origin_seq_gap origin_seq_conflict no_device"
     " already_assigned rotation_required no_device_available invite_registered peer_outdated"
@@ -59,7 +61,9 @@ SPEC_ERRORS: dict[int, str] = {
     # ADR-081 section 8 (contracts/changes/HOT-39.md): the uploaded login is an organization's subscription already
     " subscription_duplicate_account"
     # ADR-308 (contracts/changes/E-47.md)
-    " session_ended session_local",
+    " session_ended session_local"
+    # ADR-098 (contracts/changes/KOR-75.md): a mode whose needs are off
+    " mode_needs",
     410: "invite_expired",
     413: "quota_exceeded",  # KOR-33 (ADR-072 section 6): a context checkpoint over its quota
     429: "rate_limited",
@@ -88,6 +92,7 @@ SPEC_OPERATION_ERRORS = (
     " workspace_dirty"  # ADR-084 (contracts/changes/KOR-48.md)
     " device_failed"  # ADR-087 section 4 (contracts/changes/KOR-58.md)
     " repo_read_only"  # HOT-33 (contracts/changes/HOT-33.md)
+    " mode_not_instructed mode_needs"  # ADR-098 section 3 (contracts/changes/KOR-75.md)
 )
 SPEC_SESSION_FAILURES = (
     "model_access_unavailable vm_start_failed guest_unreachable sandbox_failed agent_start_failed agent_exited"
@@ -102,6 +107,8 @@ SPEC_SESSION_FAILURES = (
     " device_failed"
     # 05-runner.md section 3.3 (contracts/changes/HOT-34.md): the workgroup's VM was set aside, no replacement made
     " vm_set_aside"
+    # ADR-371 (contracts/changes/HOT-51.md): the hub's watchdog ended the session in a transitional state
+    " stalled"
 )
 # 03-api.md section 6.1 / 02-data-model.md section 4.
 SPEC_OUTBOX_KINDS = (
@@ -118,6 +125,7 @@ SPEC_OUTBOX_AUDIT = (
     " mail.read"  # ADR-099 section 7 (contracts/changes/KOR-74.md)
     " dfx.read"  # ADR-110 section 6 (contracts/changes/DBG-01.md)
     " session.continued"  # ADR-070 addendum HOT-28 (contracts/changes/HOT-28.md)
+    " ci.job"  # spec 16 section 18.1 (contracts/changes/CI-01.md)
 )
 # 03-api.md section 8.1: the session platform tools that read (request_operation writes).
 SPEC_MCP_TOOLS = (
@@ -185,6 +193,7 @@ KOR47_AUDIT = "github.default github.primary task.github_identity runner.operato
 KOR50_AUDIT = "session.model_switched task.model_consent"
 # ADR-084 section 1 (contracts/changes/KOR-48.md): a person's pull-request link and its removal.
 KOR48_AUDIT = "pr.linked pr.unlinked"
+HOT53_AUDIT = "pr.outcome"
 # ADR-087 section 2 (contracts/changes/KOR-58.md): the hub marks and clears the interruption of a session.
 KOR58_AUDIT = "session.interrupted session.interruption_ended"
 KOR51_AUDIT = "agent_profile.set agent_profile.delete task.agent_profile"
@@ -195,19 +204,27 @@ KOR56_AUDIT = "support.people support.write support.name"
 KOR77_AUDIT = "task.fields"
 # ADR-099 section 7 (contracts/changes/KOR-74.md): a session read a mailbox; the reads come from INDEX.json.
 KOR74_AUDIT = "mail.read"
+KOR75_AUDIT = "task.mode_on task.mode_off task.mode_driver"  # ADR-098 sections 3 and 4
 # ADR-110 section 6 (contracts/changes/DBG-01.md): a session queried the DFX debug endpoint.
 DBG01_AUDIT = "dfx.read"
 HOT28_AUDIT = "session.continued"
 """ADR-070 addendum HOT-28 (contracts/changes/HOT-28.md): the runner continued an interrupted turn itself."""
+HOT51_AUDIT = "session.recovered session.recovery_exhausted"
+"""ADR-371 (contracts/changes/HOT-51.md): the hub started a failed session again by itself, or gave up."""
 # rule E-40, ADR-102 (KOR-76): the renewal of a browser session
 KOR76_AUDIT = "auth.session_renew"
 # ADR-109 section 3 (contracts/changes/ATT-01.md): a member committed an attachment; the reads come from INDEX.json.
 ATT01_AUDIT = "attachment.stored"
 # ADR-106 section 5: a VNC tunnel joined and ended (metadata only).
 ADR106_AUDIT = "vnc.connect vnc.close"
+# spec 16 section 18.1 (CI-01): one step of the platform's own checks of a pull request head
+CI01_AUDIT = "ci.job"
 SPEC_TASK_STATES = "scheduling starting working idle failed closed"
 # 03-api.md section 4.6.2, ADR-075 section 7: reasons of a waiting task beyond the session failure reasons
-SPEC_WAITING_REASONS = "no_device platform_access_required wg_vm_limit placement_full placement_offline keys_pending"
+SPEC_WAITING_REASONS = (
+    "no_device platform_access_required wg_vm_limit placement_full placement_offline keys_pending"
+    " recovering"  # ADR-371 (contracts/changes/HOT-51.md): the hub's automatic next attempt waits for its time
+)
 # ADR-076 section 1 (KOR-39): category -> (order, reasons).
 SPEC_ATTENTION = {
     "needs_decision": (
@@ -219,9 +236,10 @@ SPEC_ATTENTION = {
         "session_failed guest_error device_unreachable model_access_missing no_capacity operation_refused"
         " device_failed"  # ADR-087
         " limit_reached"  # ADR-088
-        " vm_set_aside",  # HOT-34
+        " vm_set_aside"  # HOT-34
+        " quota_wait",  # 2026-12-01: no agent works while it waits (before: working)
     ),
-    "working": ("since_desc", "queued starting working operation subagents quota_wait"),  # quota_*: ADR-081
+    "working": ("since_desc", "queued starting working operation subagents"),
     "done": ("since_desc", "idle closed"),
 }
 # 04-crypto.md section 4.3: (kind, scope, author kind, right).
@@ -262,6 +280,8 @@ SPEC_EVENT_MATRIX = [
     # ADR-085, 13-work-vm.md section 13.5 (contracts/changes/KOR-44.md)
     ("browser.action", "wg", "device", "device_assigned_wg_session"),
     ("browser.state", "wg", "device", "device_assigned_wg_session"),
+    # ADR-325, 17-dedicated-mac.md section 8
+    ("mac.state", "wg", "device", "device_assigned_wg_session"),
 ]
 # 03-api.md section 10 (event bodies): every kind.
 SPEC_EVENT_KINDS = (
@@ -271,7 +291,7 @@ SPEC_EVENT_KINDS = (
     " whiteboard.edit whiteboard.delete settings.workgroup support.info session.output session.tool session.hook"
     " session.file"
     " session.status session.error operation.params operation.result platform.read workvm.run"
-    " workvm.state test.run browser.action browser.state"
+    " workvm.state test.run browser.action browser.state mac.state"
 )
 
 
