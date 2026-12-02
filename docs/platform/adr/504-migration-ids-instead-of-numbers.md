@@ -1,4 +1,4 @@
-# ADR-NNN: Migration IDs instead of sequence numbers - every migration gets a unique, sortable ID when it is created
+# ADR-504: Migration IDs instead of sequence numbers - every migration gets a unique, sortable ID when it is created
 
 Status: Proposed (2026-12-02). Supersedes ADR-386 sections 1, 3 and 4 once accepted; section 2 (the check before the
 merge) stays and changes its findings (section 6 below).
@@ -204,7 +204,7 @@ The harness rules "Migrations and references in parallel branches" are rewritten
   applied ID is missing in the image.
 - Docs: `docs/platform/spec/02-data-model.md` §6, `docs/platform/agents.md` and its copies, `CONTRIBUTING.md`,
   `images/harness/RULES.md`, runbooks `hub-operation.md` and `local-development-and-tests.md`; ADR-386 gets "Superseded
-  in sections 1, 3, 4 by ADR-NNN".
+  in sections 1, 3, 4 by ADR-504".
 
 Built in this order, one pull request each: (1) loaders, `bigint`, tests; (2) tool, `released.txt`, order test;
 (3) check, keeper conversion, contract, web, harness rules; (4) docs and CONTRIBUTING.md. (1) to (3) together form
