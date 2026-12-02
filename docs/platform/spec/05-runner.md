@@ -731,8 +731,9 @@ counts only while its VM is needed, and **the free resources, not a fixed number
 - **Queue** (`WORKVM_QUEUE_SECONDS`, 13 §2): requests wait in the order of their place. The place belongs to the task
   or session (`workvm.manager.Place`), not to the request: a request that timed out keeps it for another
   `WORKVM_QUEUE_SECONDS`, and the next request of the task or session stands where the first one stood - in the queue
-  and in the device's admission (its age); the place ends with the VM, another failure, or the end of the session or
-  task. The `timeout` answer names the place and an estimate (the place times the mean interval of the work VMs
+  and in the device's admission (its age). Only the request after a time-out continues a place: a request that comes
+  while another one of the same task or session waits (parallel test runs, CI jobs) gets a place of its own, so no task
+  keeps its first age for ever. The place ends with the VM, another failure, or the end of the session or task. The `timeout` answer names the place and an estimate (the place times the mean interval of the work VMs
   admitted in the last 30 minutes, `Admission.estimate_s`; none when none was admitted). A request goes when every
   request before it that has no VM yet is a stopped VM whose own slot another VM holds (it could not start now anyway).
   A request that got its VM no longer holds the ones behind it while it boots - its `starting` row already holds its

@@ -331,6 +331,35 @@ def test_a_task_keeps_its_place_over_a_time_out_and_a_new_request(world: World) 
     assert places == []  # TASK_B got its VM, TASK_C's request was cancelled: no place is left
 
 
+def test_parallel_requests_of_one_session_do_not_carry_their_first_age_forward(world: World) -> None:
+    """Review of 7fe42228: only the request after a time-out continues a place. Test runs of one session that always
+    have one request waiting would otherwise keep the first age for ever and push every other task back; a second run
+    that comes while the first waits stands behind the task that came in between."""
+    world.settings = dataclasses.replace(world.settings, slots=1, queue_seconds=1000)
+
+    async def no_time(seconds: float) -> None:
+        await asyncio.sleep(0.01)
+
+    async def body(vms: WorkVms) -> list[Any]:
+        await vms.request(of(TASK), {})  # holds the one slot
+        vms.deps.sleep = no_time
+        waiting = []
+        for task_id, scope in ((TASK_B, "run"), (TASK_C, "task"), (TASK_B, "run")):
+            waiting.append(asyncio.ensure_future(vms.obtain(of(task_id), scope=scope, size="standard")))
+            while len(vms.queue) < len(waiting):
+                await asyncio.sleep(0.01)
+        order = [waiter.place for waiter in vms.queue]
+        for pending in waiting:
+            pending.cancel()
+        await asyncio.gather(*waiting, return_exceptions=True)
+        return [order, sorted(vms.places)]
+
+    order, places = world.run(body)
+    run_b = ("run", main_of(TASK_B))
+    assert order == [run_b, ("task", TASK_C), run_b]
+    assert places == []  # cancelled requests keep no place
+
+
 def test_the_answer_of_a_time_out_estimates_from_the_admissions_of_the_last_half_hour(world: World) -> None:
     """The estimate is the place times the mean interval of the work VMs admitted in the last 30 minutes - or, when
     none was admitted, says that there is no estimate instead of inventing one."""

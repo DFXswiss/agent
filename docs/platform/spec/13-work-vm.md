@@ -43,9 +43,10 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   follows); then `timeout` (`retryable:true`). The place in the queue belongs to the task (its task VM) or the session
   (its own VM, test runs, browser): the `timeout` message names the place, how many wait and an estimate from the
   work VMs admitted in the last 30 minutes (or says that there is none), and the place is kept for another
-  `WORKVM_QUEUE_SECONDS` - a new request of the task or session continues from it instead of joining at the back
-  (2026-12-02: under lasting load a task that asked again stood at the back every time). The `starting` answer of an
-  implicit start names its place and the same estimate.
+  `WORKVM_QUEUE_SECONDS` - the next request of the task or session continues from it instead of joining at the back
+  (2026-12-02: under lasting load a task that asked again stood at the back every time); a request made while another
+  one of the same task or session still waits gets a place of its own. The `starting` answer of an implicit start
+  that still waits names its place among the waiting requests and the same estimate.
 - `workvm.release` deletes the VM (`limactl delete -f`), its jobs and its mirror.
 - Audit: the operation record itself (`op.registered`, transitions) – request, release; the runner adds the hub
   transition reason `workvm.deleted` when it deletes a VM on its own (task closed, orphan).

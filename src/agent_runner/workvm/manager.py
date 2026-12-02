@@ -267,9 +267,10 @@ class Waiter:
 class Place:
     """The place of a task or session in the queue (2026-12-02, owner: under lasting load a request that timed out and
     came again went to the back each time - 34 waited, the oldest 26 minutes, so a task could never get its turn).
-    Requests of the same task or session share it: a new one goes where the first one stood, also after a time-out,
-    for `WORKVM_QUEUE_SECONDS` after it (`kept_until`); the place ends when the task or session gets its VM, its
-    session ends or its task closes."""
+    A time-out keeps it for `WORKVM_QUEUE_SECONDS` (`kept_until`): the next request of the task or session goes where
+    the first one stood. A request that comes while another one of the same task or session waits gets a place of its
+    own (`WorkVms._place`). The place ends when the request gets its VM or fails otherwise, when its session ends or
+    its task closes, or when nobody took it up within the kept time."""
 
     since: float
     """Since when it waits, on the admission's clock (the order of the queue and of the admission)."""
@@ -743,9 +744,11 @@ class WorkVms:
                         logged = self.deps.now()
                         self._log_wait(waiter, turn, (logged - began).total_seconds())
                     if self.deps.now() >= deadline:
-                        place.kept_until = self.deps.now() + timedelta(seconds=self.deps.settings.queue_seconds)
+                        self._keep_place(waiter, place)
+                        # retryable for the caller, never retried inside the operation: a retry after more than 60 s
+                        # ends the pipeline's retries at once (`operations.pipeline`), also for a short queue time
                         raise OperationFailed(
-                            "timeout", retryable=True, retry_after=float(self.deps.settings.queue_seconds),
+                            "timeout", retryable=True, retry_after=self.deps.settings.queue_seconds + 60.0,
                             message=self._wait_text(waiter, (self.deps.now() - began).total_seconds()),
                         )  # fmt: skip
                     await self._pause(released)
@@ -756,29 +759,40 @@ class WorkVms:
             raise
 
     def _place(self, key: tuple[str, str] | None) -> Place:
-        """The place of `key` (module docstring of `Place`): the one it still holds, else a new one at the back. Places
-        kept after a time-out that nobody took up again end here."""
+        """The place a new request of `key` waits in (`Place`): the place a time-out of `key` kept, else a new one at
+        the back. A request of `key` that comes while another one of it waits (parallel test runs, the CI jobs of one
+        session) gets a place of its own: only the request after a time-out continues an old place, so no key keeps
+        its first age for ever by always having one request waiting (review of 2026-12-02). Places kept after a
+        time-out that nobody took up again end here."""
         now = self.deps.now()
         for gone in [k for k, p in self.places.items() if p.kept_until is not None and p.kept_until <= now]:
             del self.places[gone]
         found = None if key is None else self.places.get(key)
-        if found is None:
-            found = Place(self.deps.admission.clock(), now)
-            if key is not None:
-                self.places[key] = found
-        found.kept_until = None
-        return found
+        if found is not None and found.kept_until is not None:
+            found.kept_until = None  # taken up again: it waits from its first age on
+            return found
+        fresh = Place(self.deps.admission.clock(), now)
+        if key is not None and found is None:
+            self.places[key] = fresh
+        return fresh
+
+    def _keep_place(self, waiter: Waiter, place: Place) -> None:
+        """A time-out keeps the request's place for `WORKVM_QUEUE_SECONDS` - the one of its key, or its own when the
+        key holds none (a parallel request whose key's place ended meanwhile)."""
+        key = waiter.place
+        if key is None or self.places.get(key) not in (None, place):
+            return  # the key's place belongs to another request of it that still waits
+        place.kept_until = self.deps.now() + timedelta(seconds=self.deps.settings.queue_seconds)
+        self.places[key] = place
 
     def _end_place(self, waiter: Waiter, place: Place) -> None:
-        """The place ends (its VM came, or the request failed otherwise) - unless another request of it waits on."""
+        """The place ends: its VM came, or the request failed otherwise."""
         key = waiter.place
         if key is not None and self.places.get(key) is place:
-            others = [other for other in self.queue if other is not waiter and other.place == key]
-            if not any(not other.granted for other in others):
-                del self.places[key]
+            del self.places[key]
 
     def forget_places(self, *ids: str) -> None:
-        """The places of a session or task that ended (`session_ended`)."""
+        """The places of a session or task that ended (`session_ended`, `close_task`)."""
         for key in [key for key in self.places if key[1] in ids]:
             del self.places[key]
 
@@ -1586,6 +1600,7 @@ class WorkVms:
         await self._cancel_starts([key for key, start in self.starting.items() if start.vm.task_id == task_id])
         for key in [key for key, failed in self.start_failed.items() if failed.vm.task_id == task_id]:
             del self.start_failed[key]
+        self.forget_places(task_id)  # the task's place; its sessions' places end with the sessions
         removed: list[str] = []
         for vm in await records.live(self.deps.db):
             if vm.task_id == task_id and vm.state != "deleting":
@@ -2178,11 +2193,11 @@ class WorkVms:
     def _starting_answer(self, start: Starting) -> dict[str, Any]:
         """The answer of `workvm_exec` and `workvm_browse` while the start goes on (`mcp/objects.json#/$defs/
         output_workvm_starting`)."""
-        position = self._queue_position(start)
-        message = STARTING
-        if position is not None and position > 1:
-            estimate, count, window = self.deps.admission.estimate_s(WORK, position)
-            message += f" It waits at place {position} of the device's queue; " + (
+        position, message = self._queue_position(start), STARTING
+        waiting = self._waiting_place(start)
+        if waiting is not None:
+            estimate, count, window = self.deps.admission.estimate_s(WORK, waiting)
+            message += f" It waits at place {waiting} of the device's queue; " + (
                 f"at the rate of the last {_minutes(window)} ({count} started) its turn comes in about"
                 f" {_minutes(estimate)}."
                 if estimate is not None
@@ -2202,6 +2217,15 @@ class WorkVms:
         if start.ticket is None or start.ticket not in tickets:
             return None
         return tickets.index(start.ticket) + 1
+
+    def _waiting_place(self, start: Starting) -> int | None:
+        """The place of the start among the requests that still wait (1: next) - None when it does not wait: it got its
+        slot and clones or boots, or it is not in the queue. Starts ahead that boot already do not count (as in the
+        time-out answer, `_wait_text`)."""
+        index = next((i for i, waiter in enumerate(self.queue) if waiter.ticket == start.ticket), None)
+        if start.ticket is None or index is None or self.queue[index].granted:
+            return None
+        return sum(1 for waiter in self.queue[:index] if not waiter.granted) + 1
 
     def _starting(self, session: LocalSession, scope: str, workvm_id: str) -> WorkVm:
         """The shape of the VM about to start (for its `starting` event; no row exists yet)."""
