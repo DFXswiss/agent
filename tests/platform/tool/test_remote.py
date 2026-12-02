@@ -17,7 +17,7 @@ import pytest
 from agent_platform import remote
 from agent_platform.errors import NEXT, NEXT_FOR_REASON, PlatformError
 from agent_platform.pairing import Pairing
-from agent_platform.state import Home
+from agent_platform.state import PARALLEL_REASON, Home
 from agent_runner.crypto import agent as agent_crypto
 from agent_runner.crypto.encoding import b64u_decode, b64u_encode
 
@@ -200,20 +200,22 @@ def test_success_replaces_a_paired_state_and_keeps_files_in_file_mode(tool: Tool
     assert tool.run("status")[0] == 0
 
 
-def test_a_pairing_stored_here_after_the_start_is_not_replaced_silently(tool: Tool, hub: HubFake) -> None:
-    """ADR-082 section 9.14: a pairing started on an empty computer finds, before it claims, a pairing that completed
-    here meanwhile - it stops with `already_paired` and keeps both; only a start with `--replace --reason` replaces."""
+def test_a_pairing_stored_here_after_the_start_is_replaced_only_with_a_line(tool: Tool, hub: HubFake) -> None:
+    """ADR-082 section 9.14: a pairing started on an empty computer finds, when it completes, a pairing that completed
+    here meanwhile. The person confirmed it, the hub replaced the other agent already: it is stored - never silently,
+    the journal names that it replaced one stored meanwhile."""
     user = hub.add_user()
     start(tool, hub)
     pairing_id = pending(tool)["pairing_id"]
     back = hub.confirm_remote(pairing_id, user)
     local = pair_user(tool, hub, hub.add_user())  # an account of another person, paired here meanwhile
     code, document = wait(tool, "--return-code", back)
-    assert (code, document["error"], document["agent_id"]) == (1, "already_paired", local["agent_id"])
-    assert pending(tool)["pairing_id"] == pairing_id
-    assert json.loads((tool.home / "state.json").read_text())["agent_id"] == local["agent_id"]
-    assert not (tool.home / "replacements.jsonl").exists()
-    assert hub.agents[pairing_id].state == "confirmed"  # nothing claimed
+    assert (code, document["state"], document["agent_id"]) == (0, "connected", pairing_id)
+    assert json.loads((tool.home / "state.json").read_text())["agent_id"] == pairing_id
+    lines = [json.loads(line) for line in (tool.home / "replacements.jsonl").read_text().splitlines()]
+    assert [(line["replaced"], line["agent_id"], line["reason"]) for line in lines] == [
+        (local["agent_id"], pairing_id, PARALLEL_REASON)
+    ]
 
 
 def test_keychain_lost_at_the_claim_keeps_the_key_in_the_file(tool: Tool, hub: HubFake) -> None:

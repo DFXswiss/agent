@@ -21,8 +21,9 @@ The agent cannot reach a listener on the user's computer, so the pairing runs in
    anything: a hub that forged the handover does not know the code the page derived from the browser's secret. One
    mismatch or a handover that does not open ends the pairing (`pairing_failed`). Then it claims, opens and checks the
    identity like the loopback pairing, stores the state (replacing a previous one) and returns like `pair`. A pairing
-   started without `--replace` that finds a paired state here before it claims (another pairing completed meanwhile)
-   stops with `already_paired` and keeps the pending pairing (start it again with `--replace --reason`).
+   started without `--replace` that finds a paired state here (another pairing completed meanwhile) has been confirmed
+   by the person and has replaced that agent at the hub already: it is stored and journaled with
+   `state.PARALLEL_REASON` (`Home.replace_state`, ADR-082 section 9.14).
 
 A malformed `--return-code` is `invalid_argument` and keeps the pairing (no attempt is used); a return code given
 while the pairing is still open waits for the confirmation like a plain `--wait` and returns `"state":"waiting"` at
@@ -48,7 +49,7 @@ from urllib.parse import quote
 
 from agent_platform.errors import PlatformError
 from agent_platform.hub import AgentClient, anon_request, refused, segment
-from agent_platform.pairing import DISPLAY_NAME_MAX, JS_TRIM, Handover, Pairing, guard_existing, parse_invite
+from agent_platform.pairing import DISPLAY_NAME_MAX, JS_TRIM, Handover, Pairing, parse_invite
 from agent_platform.state import KEYCHAIN, Home
 from agent_runner.crypto import agent as agent_crypto
 from agent_runner.crypto import invite as invite_format
@@ -278,8 +279,6 @@ def wait(home: Home, *, return_code: str | None, timeout: int) -> dict[str, Any]
                     "expires_at": answer.get("expires_at"),
                     "next": NEXT_CONFIRMED,
                 }
-            if pending.get("reason") is None:  # a pairing stored here since the start is replaced only on purpose
-                guard_existing(home, False, None)
             return _complete(home, pending, pairing, return_code)
         except PlatformError as error:
             if error.code in ("pairing_timeout", "pairing_failed"):

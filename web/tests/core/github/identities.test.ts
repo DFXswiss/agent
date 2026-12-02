@@ -213,13 +213,14 @@ describe('loadIdentities', () => {
       return fallback(method, target, options);
     };
     const loaded = await loadIdentities(t.context);
-    expect(loaded.map((item) => [item.id, item.status])).toEqual([
-      [COMPANY, 'unverifiable'],
-      [SECOND, 'company'],
-      [third, 'company'],
-      [gone, 'company'],
+    // every one stays listed as a company account; the one a revoked agent wrote is marked
+    expect(loaded.map((item) => [item.id, item.status, 'revokedAuthor' in item])).toEqual([
+      [COMPANY, 'company', true],
+      [SECOND, 'company', false],
+      [third, 'company', false],
+      [gone, 'company', false],
     ]);
-    expect(loaded[0]).toMatchObject({ code: 'author_not_writer' });
+    expect(loaded[0]).toMatchObject({ revokedAuthor: true });
     // offered to no task (`usableIdentities`)
     const scope = { org: t.org, wg: t.wg, private: false };
     expect(usableIdentities(loaded, null, t.me.id, scope).map((item) => item.id)).toEqual([SECOND, third, gone]);

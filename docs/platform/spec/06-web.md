@@ -1195,7 +1195,9 @@ signing key" (`signing_key:true`, outcome shown). The screen **GitHub** of an or
 its company accounts by metadata only – no browser opens them (key model KM-35): "Company account of <org> ·
 connected <date>". Admins connect one (`github.connect` with `org_id` to a device of the organization; the browser
 seals the answered body under a fresh epoch of the organization's credential key for its devices and stores it with
-`PUT /v1/github-identities/{id}`), reconnect, remove it and set or clear the organization's default. The workgroup
+`PUT /v1/github-identities/{id}`), reconnect, remove it and set or clear the organization's default. One whose newest
+version a revoked agent wrote (its header's author, ADR-082 §9.14) stays listed and says "not verifiable
+(author_not_writer)": the devices refuse it, so no task offers it, until an admin reconnects it. The workgroup
 settings offer the workgroup's default (company accounts of its organization; admins and writers). The composer offers
 "GitHub account" (Automatic, own accounts, company accounts of the task's organization; `github_identity` of
 `POST /v1/tasks`); the task header shows the task's account and lets a writer change or clear it. The operations tab

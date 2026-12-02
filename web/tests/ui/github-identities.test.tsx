@@ -20,7 +20,9 @@ import { nav } from '../../src/ui/screens/github-accounts/nav';
 import { TaskScreen } from '../../src/ui/screens/task/TaskScreen';
 import { routes as wgRoutes } from '../../src/ui/screens/wg-settings/routes';
 import { GithubSection } from '../../src/ui/settings/sections/github';
-import { TS } from '../core/log/world';
+import { signCert } from '../../src/core/crypto/agent';
+import type { LogFields } from '../../src/core/log/entries';
+import { actor, type Actor, TS } from '../core/log/world';
 import { taskRow } from '../core/tasks/world';
 import type { CredWorld } from '../core/credentials/world';
 import { BODY, company, COMPANY, type IdentityHub, own, OWN, SECOND, sealed, world } from '../core/github/identity-hub';
@@ -250,6 +252,30 @@ describe('company accounts', () => {
     expect(within(item).getByTestId('company-github.default')).toBeVisible();
     expect(screen.queryByTestId('company-github.add')).toBeNull();
     expect(within(item).queryByTestId('company-github.remove')).toBeNull();
+  });
+
+  it('says "not verifiable" for an account a revoked agent wrote and keeps its reconnect (ADR-082 §9.14)', async () => {
+    const { t, hub } = await setup();
+    const [bot, newer] = [await actor('ui company bot'), await actor('ui company bot 2')];
+    const add = async (agent: Actor, gen: number): Promise<LogFields> => {
+      const pub = agent.identity.public();
+      const cert = await signCert(t.me.identity.sig.privateKey, { agent: agent.id, pub, user: t.me.id, gen });
+      return { type: 'agent_add', subject: agent.id, user: t.me.id, pub, gen, cert };
+    };
+    t.world.add(bot, newer);
+    await t.world.batch(t.me, [await add(bot, 1)]);
+    await t.world.batch(t.me, [await add(newer, 2)]); // a new pairing supersedes bot
+    setLog(t.store, t.org, t.world.log!);
+    company(hub, COMPANY, { record: { header: { author: bot.id } } });
+    company(hub, SECOND, { record: { header: { author: newer.id } } });
+    companyPage(t);
+    await waitFor(() => expect(screen.getAllByTestId('company-github.item')).toHaveLength(2));
+    const [refused, fine] = screen.getAllByTestId('company-github.item');
+    expect(within(refused!).getByTestId('company-github.unverifiable')).toHaveTextContent(
+      'Not verifiable (author_not_writer)',
+    );
+    expect(within(refused!).getByTestId('company-github.reconnect')).toBeVisible();
+    expect(within(fine!).queryByTestId('company-github.unverifiable')).toBeNull();
   });
 
   it('connects a company account: the device answers the body, the browser seals it for the devices', async () => {

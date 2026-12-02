@@ -47,6 +47,8 @@ KEY_FILE = "agent.key"
 PENDING_FILE = "pending.json"
 PENDING_KEY_FILE = "pending.key"
 REPLACEMENTS_FILE = "replacements.jsonl"
+PARALLEL_REASON = "confirmed in the browser while another pairing completed on this computer (without --replace)"
+"""The journaled reason of a pairing that replaces one stored here meanwhile (`Home.replace_state`)."""
 KEYCHAIN_SERVICE = "agent-platform"
 DEFAULT_SECURITY = "/usr/bin/security"
 SECURITY_TIMEOUT_S = 30.0
@@ -257,21 +259,18 @@ class Home:
 
     def replace_state(self, agent_id: str, reason: str | None) -> None:
         """Right before the state of the new pairing `agent_id` is stored (ADR-082 section 9.14). Nothing paired here:
-        nothing to do. Otherwise the check of `pairing.guard_existing` runs again at this moment, since another pairing
-        may have completed here while this one waited for its confirmation: without a reason the stored pairing (also a
-        damaged one) is not replaced (`already_paired`). With one, the replacement is journaled first
-        (`note_replacement`) and only then are the previous private keys deleted, so no failure after it loses the
-        line."""
+        nothing to do. Otherwise the replacement is journaled first (`note_replacement`) and only then are the previous
+        private keys deleted, so no failure after it loses the line. A pairing started without `--replace` finds a
+        stored pairing here only when another one completed on this computer while it waited (a parallel `pair` or
+        `register`): the person has confirmed it in the browser by then and the hub has replaced the stored agent
+        already, so its state is stored all the same - never silently: the line names `PARALLEL_REASON`."""
         try:
             previous = self.load()
         except PlatformError as error:
             if error.code == "not_paired":
                 return
             previous = {}  # damaged: its keys cannot be named
-        if reason is None:
-            agent = previous.get("agent_id")
-            raise PlatformError("already_paired", **({"agent_id": agent} if isinstance(agent, str) else {}))
-        self.note_replacement(previous, agent_id, reason)
+        self.note_replacement(previous, agent_id, PARALLEL_REASON if reason is None else reason)
         if previous:
             self.delete(str(previous.get("agent_id")), previous.get("key_store"))
 

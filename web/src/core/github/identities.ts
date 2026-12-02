@@ -11,10 +11,11 @@
 //   account ID, whether the record holds a signing key, the connection time and whether the token is one the platform
 //   minted leave this module – never the token or the key seed. A record that does not verify is kept as
 //   `unverifiable` with its code. Company records stay `company` (organization, times; the login only when this
-//   browser stored the record in this sign-in, `knownLogins`) – except one whose newest version a revoked agent wrote
-//   (ADR-082 section 9.14: a new pairing superseded the admin's agent): the devices refuse it, so it is `unverifiable`
-//   `author_not_writer`, offered to no task, and is connected again into the same record. The result goes to the `githubIdentities` slice; the
-//   single connection of before (`connection.ts`) stays the primary record.
+//   browser stored the record in this sign-in, `knownLogins`); one whose newest version a revoked agent wrote (ADR-082
+//   section 9.14: a new pairing superseded the admin's agent) is marked `revokedAuthor`: the devices refuse it, so it
+//   is offered to no task, and the organization's GitHub screen says "not verifiable" with the reconnect into the same
+//   record. The result goes to the `githubIdentities` slice; the single connection of before (`connection.ts`) stays
+//   the primary record.
 // - `makePrimary`, `removeIdentity`, `setGithubDefault`, `setTaskIdentity`: `PUT /v1/github-identities/{id}/primary`,
 //   `DELETE /v1/github-identities/{id}` (`404` counts as done), `PUT /v1/github-defaults/{scope}/{scope_id}` and
 //   `PUT /v1/tasks/{task}/github-identity` (the task row in the store follows); `outdatedDevices` reads the devices of a
@@ -93,8 +94,9 @@ export interface IdentityAccount {
 }
 
 export type VerifiedIdentity = IdentityMeta & { readonly status: 'verified'; readonly account: IdentityAccount };
-/** A company account: metadata only (no browser can open it, KM-35). */
-export type CompanyIdentity = IdentityMeta & { readonly status: 'company' };
+/** A company account: metadata only (no browser can open it, KM-35). `revokedAuthor`: its newest version was written
+ *  by a revoked agent, so the devices refuse it ("not verifiable", ADR-082 section 9.14) until it is connected again. */
+export type CompanyIdentity = IdentityMeta & { readonly status: 'company'; readonly revokedAuthor?: true };
 
 export type GithubIdentity =
   VerifiedIdentity | CompanyIdentity | (IdentityMeta & { readonly status: 'unverifiable'; readonly code: string });
@@ -281,11 +283,8 @@ export async function loadIdentities(context: RequestsContext): Promise<readonly
   const identities: GithubIdentity[] = [];
   for (const meta of list.identities) {
     if (meta.ownerKind === ORG) {
-      identities.push(
-        (await companyAuthorRevoked(context, meta.id))
-          ? { ...meta, status: 'unverifiable', code: 'author_not_writer' }
-          : { ...meta, status: 'company' },
-      );
+      const revoked = await companyAuthorRevoked(context, meta.id);
+      identities.push({ ...meta, status: 'company', ...(revoked && { revokedAuthor: true as const }) });
       continue;
     }
     const answer = await fetchIdentity(context, meta.id);
@@ -574,6 +573,7 @@ export function usableIdentities(
       (item): item is CompanyIdentity =>
         !scope.private &&
         item.status === 'company' &&
+        item.revokedAuthor !== true &&
         item.ownerId === scope.org &&
         isEnabled(enablement, item.id, scope.wg),
     ),

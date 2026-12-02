@@ -273,6 +273,14 @@ def test_further_records_of_a_revoked_agent_are_never_re_signed(real: RealHub) -
     # the agent leaves every log itself
     assert run_ok(erin.tool, "agents", "revoke", "--id", revoked)["this_agent_revoked"] is True
     pair(real, erin)  # nothing is paired here any more: no --replace needed
+    # nothing is written over a primary record the disconnected agent wrote: the rotation re-signs it (section 9.5)
+    account = account_of(erin)
+    try:
+        with pytest.raises(PlatformError) as caught:
+            credentials.put_record(account, "mailbox", {"unused": True})
+        assert (caught.value.code, caught.value.fields) == ("hub_refused", {"reason": "author_not_writer"})
+    finally:
+        account.close()
     real.fleet.platform.ensure_root()
     rotated = run_ok(erin.tool, "status")["upkeep"]["credentials"]
     assert (rotated["status"], rotated["records"]) == ("rotated", 2)  # the primary mailbox and GitHub account

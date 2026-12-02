@@ -392,7 +392,7 @@ class Pairing:
         return user_id, first
 
     def _store(self, user_id: str, first: Mapping[str, Any], handover: Handover) -> None:
-        # never silent (ADR-082 section 9.14): checked again now, journaled with the reason before the old keys go
+        # never silent (ADR-082 section 9.14): journaled with the reason (or that one completed meanwhile) first
         self.home.replace_state(self.pairing_id, self.reason)
         where = self.home.store_keys(self.pairing_id, self.agent)
         self.home.save(

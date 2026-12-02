@@ -279,8 +279,9 @@ ADR-071 §3; the recovering agent then holds the identity again.
       former agent. Nothing is widened for
       an agent that was removed, for a foreign author or for a device that lost eligibility; writes that open the
       current version first (`rename`, `note`, `use`, `logout`, `mailbox change`, `set-mailbox`, ...) stay strict, and
-      a primary record whose current version a replaced agent wrote is not written over (`credentials._put` refuses
-      with `author_not_writer`, so no kept field - name, purpose, release - is lost; the rotation re-signs it).
+      a primary record whose current version a former agent of the user wrote (replaced or disconnected) is not
+      written over (`credentials._put` refuses with `author_not_writer`, so no kept field - name, purpose, release - is
+      lost; the rotation re-signs it under §9.5's rule).
     - **The re-signer's rule for further records** (`agent_platform.resign`), used only to re-sign them: an agent A of
       user U is *replaced* when, in a verified log, an `agent_add` (or the `agent` member of `genesis`/`accept`) of a
       higher generation of U removed A at the same `seq` (`verify._add_agent`) and no removal by its owner (a
@@ -338,13 +339,14 @@ ADR-071 §3; the recovering agent then holds the identity again.
     - **No silent replacement by the tool.** `pair`, `register` (also `--remote`), `register --own-account` (unless it
       resumes its own unfinished registration) and `recover` on a computer that holds a pairing (a `state.json`, also a
       damaged one) refuse with `already_paired` unless `--replace --reason <text>` is given; the reason opens the
-      pairing's message where a page confirms it. Right before the new state is stored the check runs again
-      (`Home.replace_state`: another pairing may have completed here while this one waited for its confirmation, also
-      in a parallel run of `pair`), so a pairing without a reason never replaces one stored meanwhile; with one, a line
+      pairing's message where a page confirms it. Right before the new state is stored (`Home.replace_state`), a line
       with the replaced agent (null for a damaged state), the new agent and the reason goes into `replacements.jsonl`
-      of the state directory first, which a new pairing never deletes, and only then are the old keys deleted. A remote
-      pairing started without `--replace` that finds a pairing stored here stops with `already_paired` before it
-      claims. `agents confirm` (an account of an agent alone hands itself to a remote pairing with link and code: the
+      of the state directory first, which a new pairing never deletes, and only then are the old keys deleted. A
+      pairing started without `--replace` can still find a pairing stored here then - another one completed while it
+      waited for its confirmation (a parallel `pair` or `register`, or `pair --remote` before `--wait`). By then the
+      person has confirmed it and the hub has replaced the stored agent, so refusing would leave only a revoked agent
+      here: it is stored, and the line names that it replaced one stored meanwhile (`state.PARALLEL_REASON`).
+      `agents confirm` (an account of an agent alone hands itself to a remote pairing with link and code: the
       replacement on purpose) and a session pairing (`pair --session`, confirmed on the session's page) journal their
       replacement with a fixed reason.
     - **Not changed here:** the web's own rotation (job 5) still re-seals only the primary records and the further

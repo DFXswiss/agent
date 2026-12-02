@@ -14,7 +14,7 @@ import pytest
 
 from agent_platform.errors import PlatformError
 from agent_platform.resign import REPAIR, SKEW, Resigner, left, replaced_agents
-from agent_platform.state import Home
+from agent_platform.state import PARALLEL_REASON, Home
 from agent_runner.crypto.encoding import format_time, parse_time
 from agent_runner.crypto.log import vectors as v
 from agent_runner.crypto.log.verify import VerifiedLog, verify_log
@@ -221,21 +221,18 @@ def test_the_agents_replaced_on_this_computer_come_from_the_journal(tmp_path: Pa
 def test_a_state_is_replaced_only_with_a_reason_and_journaled_before_its_keys_go(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`Home.replace_state` (ADR-082 section 9.14): the check of `guard_existing` again, right before a new state is
-    stored, so a pairing that completed meanwhile is never replaced silently; the line before the old keys go."""
+    """`Home.replace_state` (ADR-082 section 9.14): right before a new state is stored, the replacement is journaled -
+    with the reason, or, for a pairing without one that finds a pairing completed here meanwhile (the person confirmed
+    it, the hub replaced the stored agent already), with `PARALLEL_REASON` - and only then do the old keys go."""
     home = Home(tmp_path / "state", "security", False)
     home.replace_state("a1", None)  # nothing paired: nothing to do, no line
     assert not home.replacements_file.exists()
     home.ensure_dir()
     home.state_file.write_text("{damaged")
-    with pytest.raises(PlatformError) as damaged:
-        home.replace_state("a1", None)
-    assert (damaged.value.code, damaged.value.fields) == ("already_paired", {})
     home.replace_state("a1", "over a damaged state")
     home.save({"agent_id": "a1", "key_store": "file"})
-    with pytest.raises(PlatformError) as paired:
-        home.replace_state("a2", None)
-    assert (paired.value.code, paired.value.fields) == ("already_paired", {"agent_id": "a1"})
+    home.replace_state("a2", None)  # one completed meanwhile: stored, never silently
+    home.save({"agent_id": "a2", "key_store": "file"})
     order: list[str] = []
     real_note, real_delete = home.note_replacement, home.delete
 
@@ -249,13 +246,14 @@ def test_a_state_is_replaced_only_with_a_reason_and_journaled_before_its_keys_go
 
     monkeypatch.setattr(home, "note_replacement", note)
     monkeypatch.setattr(home, "delete", delete)
-    home.replace_state("a2", "on purpose")
+    home.replace_state("a3", "on purpose")
     assert order == ["journal", "delete"]
     assert not home.state_file.exists()
     lines = [json.loads(line) for line in home.replacements_file.read_text().splitlines()]
     assert [(line["replaced"], line["agent_id"], line["reason"]) for line in lines] == [
         (None, "a1", "over a damaged state"),
-        ("a1", "a2", "on purpose"),
+        ("a1", "a2", PARALLEL_REASON),
+        ("a2", "a3", "on purpose"),
     ]
 
 
