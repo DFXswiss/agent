@@ -17,8 +17,7 @@ The same thread watches the daemon's own memory (HOT-63: a client per guest call
 memory (`getrusage`, no `fork`, no event loop); when the peak grew by `MEMORY_GROWTH_BYTES` or more within
 `MEMORY_WINDOW_S`, it writes once `runner.alert memory_growing rss_bytes=<peak> grown_bytes=<growth> seconds=<s>`, and
 `runner.memory settled rss_bytes=<peak>` once the growth in the window is below half of it again. At the growth of
-HOT-63 the alert comes within half a minute, gigabytes before the loop stalls; a steady daemon never grows that fast.
-"""
+HOT-63 the alert comes within half a minute, gigabytes before the loop stalls; a steady daemon never grows that fast."""
 
 from __future__ import annotations
 

@@ -20,7 +20,10 @@ SIGTERM (and SIGINT): stop accepting work (`context.stopping` is set), await the
 left as they are; VMs keep running.
 
 A failure is logged with its type, closed code, errno name and place (`failplace.describe`: the innermost frames of the
-traceback), never its message (it may carry content, a path or a secret).
+traceback), never its message (it may carry content, a path or a secret). A task that ran out of descriptors (`EMFILE`,
+`ENFILE`, also as the cause of another exception) has `errno=<code>` in its `task_failed` line and writes
+`runner.alert open_files_exhausted task=<name> errno=<code> reason=too_many_open_files open=<n> limit=<soft>` on every
+failure (HOT-61, `files`).
 """
 
 from __future__ import annotations
@@ -32,6 +35,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, TextIO
 
+from agent_runner import files
 from agent_runner.errors import RunnerError
 from agent_runner.failplace import describe
 from agent_runner.registry import ShutdownHook, TaskSpec
@@ -211,7 +215,14 @@ class Supervisor:
                 # bounded: a task in alarm that fails at once barely moves its clock, so the window keeps every entry
                 state.restarts = [*state.restarts, now][-(self.policy.restart_limit + 1) :]
                 count = len(state.restarts)
-                self._line(f"task_failed name={state.spec.name} {describe(exc)} restarts={count}")
+                described = describe(exc)
+                code = files.exhausted(exc)
+                # HOT-61: out of descriptors also as the cause of another error (describe names a direct OSError's)
+                cause = "" if code is None or f"errno={code}" in described else f" errno={code}"
+                self._line(f"task_failed name={state.spec.name} {described} restarts={count}{cause}")
+                if code is not None:  # HOT-61: out of descriptors - never a silent restart loop
+                    self._log.write(files.alert_line(state.spec.name, code) + "\n")
+                    self._log.flush()
                 quick = count > self.policy.restart_limit
                 if (quick or steady) and not state.alerted:
                     state.alerted = True
