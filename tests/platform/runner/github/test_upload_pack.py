@@ -91,6 +91,23 @@ def test_a_redirect_or_a_refusal_is_a_github_error(status: int, kind: str) -> No
     assert caught.value.kind == kind
 
 
+def test_a_large_refusal_body_is_read_only_up_to_its_bound() -> None:
+    sent: list[int] = []
+
+    async def chunks() -> Any:
+        for _ in range(64):
+            sent.append(1)
+            yield b"x" * 4096
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(404, content=chunks())
+
+    with pytest.raises(GitHubError) as caught:
+        fetch(client(handle))
+    assert caught.value.kind == "not_found"
+    assert len(sent) < 64  # stopped after the bound, not read to the end
+
+
 def test_a_broken_connection_is_unreachable() -> None:
     def handle(request: httpx.Request) -> httpx.Response:
         raise httpx.ReadError("gone")

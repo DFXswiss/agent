@@ -171,7 +171,8 @@ def test_the_head_of_a_pull_request_from_a_renamed_fork_comes_from_the_target(
 
     async def body(r: R10) -> None:
         sid = await r.session()
-        # no pull request yet: GitHub does not serve the fork's commit from the target
+        # no pull request yet: the double serves only commits reachable from the target's refs and pull requests (real
+        # GitHub may serve objects of the fork network anyway); the error path is what this pins
         early = await r.run(sid, "github.bundle", {"repo": REPO, "ref": fork_head, "base": base})
         assert (early.state, early.error_code) == ("failed", "not_found")
         assert r.guest.imports == []

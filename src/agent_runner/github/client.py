@@ -65,6 +65,8 @@ GIT_USER_AGENT = "git/agent-runner"
 """The user agent of a Git fetch (`upload_pack`): GitHub speaks protocol version 2 with Git clients."""
 TIMEOUT_S = 30.0
 UPLOAD_PACK_TIMEOUT_S = 300.0
+MAX_REFUSAL_BYTES = 64 * 1024
+"""How much of a refused Git fetch's body is read for its classification (`upload_pack`)."""
 MAX_BODY_BYTES = 16 * 1024 * 1024
 """Upper bound of a JSON answer (pages of at most 100 items; pull-request patches are bounded by GitHub)."""
 RATE_WAIT_MAX_S = 60.0
@@ -628,8 +630,12 @@ class GitHubClient:
                 if response.status_code in REDIRECTS:
                     raise GitHubError("invalid_response", status=response.status_code)
                 if not 200 <= response.status_code < 300:
-                    raw = await response.aread()
-                    raise self._refusal(response.status_code, response.headers, _safe(raw[:MAX_BODY_BYTES]), None)
+                    raw = bytearray()
+                    async for piece in response.aiter_bytes():
+                        raw += piece[: MAX_REFUSAL_BYTES - len(raw)]
+                        if len(raw) >= MAX_REFUSAL_BYTES:
+                            break
+                    raise self._refusal(response.status_code, response.headers, _safe(bytes(raw)), None)
                 total = 0
                 async for chunk in response.aiter_bytes():
                     total += len(chunk)

@@ -15,9 +15,9 @@ Executor: one fetch over Git's smart HTTP protocol, version 2, with the token of
 (`GitHubClient.upload_pack`: to the configured web host only, never redirected): every object reachable from the head
 and the base (`gitwire.fetch_request`). GitHub serves every commit reachable from a ref of the repository, the heads of
 its pull requests included - so the head of a pull request from a fork, whatever the fork's name (HOT-56), comes from
-the target repository itself. The answer is written to the scratch directory (at most `LIMIT`, `size_exceeded`), read
-as untrusted (`gitwire.Answer`: framing, pack header and checksum; an `ERR` of GitHub is `not_found`, anything
-malformed `upstream_error`) and written as a v2 bundle with the refs `refs/heads/head` (and `refs/heads/base` when the
+the target repository itself. The answer is written to the scratch directory (the raw answer at most `LIMIT`,
+`size_exceeded`), read as untrusted (`gitwire.Answer`: framing, pack header and checksum; an `ERR` of GitHub is
+`not_found`, anything malformed `upstream_error`) and written as a v2 bundle with the refs `refs/heads/head` (and `refs/heads/base` when the
 base is another commit) and `HEAD`. A plain tar with that one file is imported into `bundles/<owner>/<name>` with
 `replace=true` (lower case as `github.checkout`; the guest checks it again). Nothing of the repository runs on the
 runner and the runner parses no object: `git clone` in the work VM indexes the pack and checks every object id. The
@@ -48,7 +48,7 @@ from agent_runner.operations.rules import branch_valid
 
 LIMIT = archives.ARCHIVE_LIMIT
 FILE = "git.bundle"
-TOO_LARGE = "The repository is larger than 512 MiB as a bundle."
+TOO_LARGE = "GitHub's answer for the repository is larger than 512 MiB."
 NOT_SERVED = "GitHub does not serve this commit from the repository."
 INVALID = "GitHub's answer was not a valid pack."
 HEAD_REF = "refs/heads/head"
@@ -105,6 +105,7 @@ def build(answer: Path, named: list[tuple[str, str]], target: Path) -> tuple[int
             while chunk := source.read(checkout.CHUNK):
                 reader.feed(chunk)
         reader.close()
+    answer.unlink()  # at most two copies in the scratch directory at a time
     size = bundle.stat().st_size
     with (
         bundle.open("rb") as source,

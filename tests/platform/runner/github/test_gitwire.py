@@ -77,6 +77,14 @@ def test_an_answer_of_the_double_is_read_whole_in_any_pieces() -> None:
     assert gitpack.reachable(objects, [base]) == [(base, "commit"), (tree, "tree"), (readme, "blob")]
 
 
+def test_many_tiny_packets_in_one_piece_are_read_in_linear_time() -> None:
+    data = valid_pack()
+    progress = gitwire.pkt(b"\x02.") * 200_000
+    raw = gitwire.pkt(b"packfile\n") + progress + gitpack.answer(data)[len(gitwire.pkt(b"packfile\n")) :]
+    out, _answer = read(raw, len(raw))
+    assert out == data
+
+
 def test_progress_and_section_lines_are_skipped() -> None:
     data = valid_pack()
     raw = (

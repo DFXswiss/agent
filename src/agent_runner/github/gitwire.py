@@ -118,22 +118,28 @@ class Answer:
         self._state = "sections"  # sections -> skip (a section's lines) -> packfile -> done
 
     def feed(self, chunk: bytes) -> None:
-        self._buffer += chunk
-        while len(self._buffer) >= 4:
-            head = self._buffer[:4]
-            if HEX4.fullmatch(head) is None:
-                raise WireInvalid("pkt length is no hex")
-            length = int(head, 16)
-            if length in (0, 1, 2):
-                self._buffer = self._buffer[4:]
-                self._special(length)
-                continue
-            if length < 4 or length > MAX_PKT:
-                raise WireInvalid("pkt length out of range")
-            if len(self._buffer) < length:
-                return
-            data, self._buffer = self._buffer[4:length], self._buffer[length:]
-            self._line(data)
+        """Read every complete pkt-line of the buffered data; the rest is kept once per call, so many tiny packets
+        cost linear time, not quadratic."""
+        buffer = self._buffer + chunk
+        position = 0
+        try:
+            while len(buffer) - position >= 4:
+                head = buffer[position : position + 4]
+                if HEX4.fullmatch(head) is None:
+                    raise WireInvalid("pkt length is no hex")
+                length = int(head, 16)
+                if length in (0, 1, 2):
+                    position += 4
+                    self._special(length)
+                    continue
+                if length < 4 or length > MAX_PKT:
+                    raise WireInvalid("pkt length out of range")
+                if len(buffer) - position < length:
+                    break
+                self._line(buffer[position + 4 : position + length])
+                position += length
+        finally:
+            self._buffer = buffer[position:]
 
     def _special(self, length: int) -> None:
         if self._state == "done":
