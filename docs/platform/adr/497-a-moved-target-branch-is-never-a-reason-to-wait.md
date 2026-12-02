@@ -60,7 +60,7 @@ is removed (`tests/platform/images/test_harness_rules.py`), and no sentence of t
   keeper still merges and renumbers when the workspace is the branch head (`merged`, `stale`), or names the numbers to
   take (`behind`).
 - **A finding of the branch's migrations the keeper renames nothing for** (a changed base migration, a name that is
-  not `NNNN_<name>.sql`, a rename held back): no merge; the notice `findings` (runner migration `0058_moved_target`
+  not `NNNN_<name>.sql`, a rename held back): no merge; the notice `findings` (runner migration `0059_moved_target`
   adds the outcome) tells the session to make the change in a commit of its own, and the same finding on a later base
   tip is not told again. Each notice says that the new head needs the checks the repository's rules require for a new head,
   to run them now, and never to wait for the target branch or merge it again without a conflict.
@@ -116,7 +116,7 @@ that this decision does not make; the text check is kept narrow and is only one 
 - Not covered: a session that stops for this reason without saying it in a sentence the patterns know, or that
   negates its excuse in the same sentence; subagent sessions (their parent is checked); pull requests opened by a
   person or on another device. The checked turn ends and the answers in a row are stored (runner migration
-  `0058_moved_target`), so a restart of the daemon neither counts nor answers a turn end again; the metric itself
+  `0059_moved_target`), so a restart of the daemon neither counts nor answers a turn end again; the metric itself
   counts since the daemon started, like every device counter.
 
 ## Open points for the owner

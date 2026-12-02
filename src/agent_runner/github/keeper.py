@@ -155,7 +155,7 @@ CAUSE = "branch"
 MERGED, STALE, CONFLICT, BEHIND, MERGING = "merged", "stale", "conflict", "behind", "merging"
 FINDINGS = "findings"
 """A clean base with a finding of the branch's migrations the keeper renames nothing for (step 4b): told, never merged
-(runner migration `0058_moved_target`)."""
+(runner migration `0059_moved_target`)."""
 FINDINGS_ATTRIBUTE = "github_keeper_findings_told"
 QUIET = "quiet"
 """The outcome of a clean base without a finding of the branch's migration numbers (step 4a): never a row, never a
