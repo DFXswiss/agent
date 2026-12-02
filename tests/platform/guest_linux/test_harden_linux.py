@@ -93,9 +93,9 @@ class Outcome:
 
 
 def harden(tmp_path: Path, value: str | None, *, earlier: str = "-", cidata: str = "ok") -> Outcome:
+    arguments = [str(tmp_path), str(FILES), "-" if value is None else value, earlier, cidata]
     done = subprocess.run(
-        ["unshare", "--mount", "--propagation", "private", "bash", "-c", SCENARIO, "scenario"]
-        + [str(tmp_path), str(FILES), "-" if value is None else value, earlier, cidata],
+        ["unshare", "--mount", "--propagation", "private", "bash", "-c", SCENARIO, "scenario", *arguments],
         capture_output=True,
         text=True,
         check=False,
@@ -121,7 +121,8 @@ def harden(tmp_path: Path, value: str | None, *, earlier: str = "-", cidata: str
 
 def assert_restricted(outcome: Outcome) -> None:
     assert outcome.rc == 0, outcome.log
-    assert RESTART in outcome.lima and LIMA_READ in outcome.lima
+    assert RESTART in outcome.lima
+    assert LIMA_READ in outcome.lima
     assert FULL not in outcome.lima
     assert "py-spy" not in outcome.lima
     assert "agent-guest-harden: operator root: off" in outcome.log

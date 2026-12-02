@@ -512,7 +512,8 @@ def sudo_answers(granted: set[str], calls: list[list[str]]) -> Any:
         if argv[4] in granted:
             return f"User {argv[4]} may run the following commands on guest:\n    (ALL) NOPASSWD: ALL\n"
         if argv[4].endswith("1"):
-            raise subprocess.CalledProcessError(1, argv, output=f"User {argv[4]} is not allowed to run sudo on guest.\n")
+            refused = f"User {argv[4]} is not allowed to run sudo on guest.\n"
+            raise subprocess.CalledProcessError(1, argv, output=refused)
         if argv[4].endswith("2"):
             raise subprocess.CalledProcessError(1, argv, output=None, stderr="sudo: unknown user\n")
         return f"User {argv[4]} is not allowed to run sudo on guest.\n"

@@ -687,15 +687,12 @@ class Pool:
             row = await records.take_pool(env.db, golden.version, org_id, wg_id, env.now(), size=size)
             if row is None:
                 return None
-            if await env.operator_root_stale(row.lima_name):
-                # booted with the other operator-root value (ADR-465 addendum; the setting changed with the daemon's
-                # restart and no refill purged it yet): never handed out, the refill replaces it
-                with contextlib.suppress(Exception):
-                    await env.delete(row)
-                self._changed()
-                env.log("vm.pool_operator_root", {"vm_id": row.id, "lima_name": row.lima_name})
-                continue
             try:
+                if await env.operator_root_stale(row.lima_name):
+                    # booted with the other operator-root value (ADR-465 addendum; the setting changed with the
+                    # daemon's restart and no refill purged it yet): never handed out, deleted below like a VM that
+                    # refuses the assignment, and the refill replaces it
+                    raise RunnerError("vm_operator_root_stale")
                 await env.emit(row)
                 async with await env.client(row) as client:
                     await client.assign(row.id, org_id, wg_id, timeout=ASSIGN_TIMEOUT_S)

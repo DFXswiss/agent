@@ -288,9 +288,7 @@ def _test_mode_check() -> str:
         (None, False),  # no parameter: a runner that does not hand it over
     ],
 )
-def test_harden_operator_root_check_grants_only_exactly_on(
-    tmp_path: Path, staged: bytes | None, granted: bool
-) -> None:
+def test_harden_operator_root_check_grants_only_exactly_on(tmp_path: Path, staged: bytes | None, granted: bool) -> None:
     path = tmp_path / "operator-root"
     if staged is not None:
         path.write_bytes(staged)

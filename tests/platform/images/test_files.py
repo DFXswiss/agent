@@ -104,7 +104,8 @@ def test_sudoers_fragment_allows_only_restarting_the_guest_services_and_limas_re
     assert "*" not in text  # sudoers wildcards also match blanks, i.e. further arguments
     assert "%" not in text  # no group rule: a session user can never come into it through a group
     # no py-spy and no other way to read a process: the operator's profile runs in the root control process
-    assert "py-spy" not in text and "ALL\n" not in text
+    assert "py-spy" not in text
+    assert "ALL\n" not in text
 
 
 def test_operator_root_fragment_gives_root_to_the_lima_user_only() -> None:
@@ -119,13 +120,15 @@ def test_operator_root_fragment_gives_root_to_the_lima_user_only() -> None:
 
 def test_only_the_two_rule_templates_name_the_lima_user() -> None:
     """Session users never get a sudo rule, in either profile: the only sudoers material of the image is the two
-    templates of the Lima default user (the TEST_MODE grant is written by harden.sh for that user alone)."""
+    templates of the Lima default user, rendered by harden.sh for that user alone (which also writes the TEST_MODE grant
+    for it)."""
     named = sorted(
         str(path.relative_to(FILES))
         for path in FILES.rglob("*")
         if path.is_file() and "@LIMA_USER@" in path.read_text(encoding="utf-8", errors="replace")
     )
     assert named == [
+        "usr/local/lib/agent-guest/harden.sh",
         "usr/local/lib/agent-guest/sudoers-operator-root.in",
         "usr/local/lib/agent-guest/sudoers.in",
     ]

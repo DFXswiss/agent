@@ -477,7 +477,7 @@ def session_sudo(ctx: Context) -> dict[str, Any]:
                 found.add(name)
     with open(f"{ctx.root}/etc/group", encoding="utf-8", errors="replace") as handle:
         for line in handle:
-            name, _password, _gid, members = (line.rstrip("\n").split(":") + ["", "", "", ""])[:4]
+            name, _password, _gid, members = [*line.rstrip("\n").split(":"), "", "", "", ""][:4]
             listed = [member for member in members.split(",") if member.startswith(SESSION_USER_PREFIX)]
             if name in SUDO_GROUPS:
                 found.update(f"{name}:{member}" for member in listed)

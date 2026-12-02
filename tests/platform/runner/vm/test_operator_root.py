@@ -13,6 +13,7 @@ records the value each guest booted with. The store is a real PostgreSQL databas
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 from pathlib import Path
 from typing import Any
@@ -49,7 +50,7 @@ def operator_sets(argv: list[str]) -> list[str]:
         (LIMA_YAML, True, {}),
         (LIMA_YAML, False, {}),
         # the comment of images/golden.yaml and a provisioning script naming the parameter are no declaration
-        ("#   limactl start --set '.param.AGENT_GUEST_OPERATOR_ROOT=\"on|off\"'\nparam:\n  X: \"\"\n", True, {}),
+        ('#   limactl start --set \'.param.AGENT_GUEST_OPERATOR_ROOT="on|off"\'\nparam:\n  X: ""\n', True, {}),
         ('provision:\n- script: |\n    echo "$PARAM_AGENT_GUEST_OPERATOR_ROOT"\n', True, {}),
     ],
 )
@@ -205,14 +206,34 @@ def test_a_pool_vm_of_the_other_setting_is_never_handed_out(harness: Harness) ->
         return await manager.pool.take(GOLDEN_REF, ORG, WG_A)
 
     assert harness.run(take) is None  # the only warm VM was stale
-    assert ("vm.pool_operator_root", {"vm_id": warm.id, "lima_name": warm.lima_name}) in harness.logs
+    assert ("vm.assign_failed", {"vm_id": warm.id, "code": "vm_operator_root_stale"}) in harness.logs
     assert {vm["id"]: vm["state"] for vm in harness.vms()}[warm.id] == "deleted"
     row = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A))
     assert (row.state, harness.fake.operator_root[row.lima_name]) == ("running", "off")
     # a warm VM of the current value is handed out as before
     fresh = harness.run(lambda manager: manager.pool.fill_one(GOLDEN_REF))
     taken = harness.run(lambda manager: manager.pool.take(GOLDEN_REF, ORG, WG_B))
-    assert taken is not None and taken.id == fresh.id
+    assert taken is not None
+    assert taken.id == fresh.id
+
+
+def test_a_take_cancelled_during_the_check_leaves_no_half_assigned_vm(harness: Harness) -> None:
+    """The check runs after the row was taken (`assigning`, the workgroup's): a cancellation there deletes it like one
+    during the assignment, so it never holds the workgroup or a slot until the next start of the daemon."""
+    harness.fake.lima_yaml = LIMA_YAML_OPERATOR_ROOT
+    harness.add_golden()
+    warm = harness.run(lambda manager: manager.pool.fill_one(GOLDEN_REF))
+
+    async def body(manager: VmManager) -> None:
+        async def cancelled(_name: str) -> bool:
+            raise asyncio.CancelledError
+
+        manager.env.operator_root_stale = cancelled  # type: ignore[method-assign]
+        with pytest.raises(asyncio.CancelledError):
+            await manager.pool.take(GOLDEN_REF, ORG, WG_A)
+
+    harness.run(body)
+    assert {vm["id"]: vm["state"] for vm in harness.vms()}[warm.id] == "deleted"
 
 
 def test_a_pool_vm_of_an_older_golden_or_without_its_instance_is_not_judged(harness: Harness) -> None:
@@ -253,7 +274,9 @@ def test_a_profile_is_taken_on_a_device_without_the_operators_root(
     assert harness.fake.operator_root[row.lima_name] == "off"
     assert profiler.unpack(answer).decode() == pyspy_fake.DUMP
     [call] = pyspy_fake.calls(log)
-    assert call[:2] == ["dump", "--pid"] and "--locals" not in call and "sudo" not in call
+    assert call[:2] == ["dump", "--pid"]
+    assert "--locals" not in call
+    assert "sudo" not in call
     # the capture reached the guest only through its control socket: no `limactl shell`, so no sudo of the Lima user
     assert [argv for argv, _ in during if argv[0] in ("shell", "copy")] == []
 
