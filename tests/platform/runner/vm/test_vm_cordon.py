@@ -2,8 +2,10 @@
 sessions (`agent-runner vm cordon`) and opens it again (`vm uncordon`); a requested `vm replace` closes it the same way
 until it is carried out. A closed VM takes no new session in any step of the placement - not as a running VM with
 room, not as a stopped VM to restart, not as a preferred VM a session may leave (the rule of a full preferred VM,
-HOT-48) -, a session tied to it stays with the reason, and so does one whose move finds no other VM (the last resort).
-The sessions on it are not touched; the state survives a restart of the runner and ends with the VM.
+HOT-48) -; a session tied to it stays with the reason when the VM has room for a new task or, a resume on its own VM,
+room for itself, else it waits (`vm_full`, ADR-364 addendum 1). A resume that left its own closed VM and finds no other
+one takes it back with that room (the last resort); a new session is refused. The sessions on it are not touched; the
+state survives a restart of the runner and ends with the VM.
 
 Lima is the fake of `guests.py` with real guest control processes, the store a real PostgreSQL database; every
 `harness.run` builds a new `VmManager` over the same instances and store, as the daemon does after a restart. The
@@ -34,7 +36,7 @@ from .test_choice import add_row, rows_only
 from .test_golden_switch import Checkpoints
 from .test_golden_switch_store import StoreHook, accept, context_row
 from .test_lifecycle import ensure, stop_vm_of
-from .test_placement import ROOM, measured, new_session, placements, sessions, set_state, settings
+from .test_placement import FULL, ROOM, measured, new_session, placements, sessions, set_state, settings
 from .test_preferred_room import alerts, complete, paused, resume_bond, two_vms
 from .test_vm_replace import lose, replace, request, running_vm
 
@@ -202,12 +204,13 @@ def test_a_new_subagent_leaves_a_closed_vm_and_a_resumed_one_stays(harness: Harn
     assert (left["reason"], left["from"], left["passed_over"]) == ("moved", closed.id, f"{closed.id}:cordoned")
 
 
-def test_a_closed_parent_vm_of_an_older_golden_is_passed_over_as_closed_and_only_the_last_resort(
+def test_a_closed_parent_vm_of_an_older_golden_is_passed_over_as_closed_and_no_fallback(
     harness: Harness,
 ) -> None:
     """The closed check comes before the new-task rule of a new subagent (ADR-075 addenda 9 and 10): its closed parent
-    VM of an older golden is passed over as `cordoned`, not `golden`, so it is no `capacity_exhausted` fallback ahead of
-    other VMs; when no other VM can be had the subagent stays there as the last resort."""
+    VM of an older golden is passed over as `cordoned`, not `golden`, so it is no `capacity_exhausted` fallback; when no
+    other VM can be had the new subagent is refused like a new task (ADR-364 addendum 1), also though the VM has
+    room."""
     with_golden(harness)
     parent = new_session(harness)
     closed = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A, session_id=parent))
@@ -219,38 +222,143 @@ def test_a_closed_parent_vm_of_an_older_golden_is_passed_over_as_closed_and_only
 
     async def body(manager: VmManager) -> Any:
         measured(manager, {})
-        placed = await manager.ensure_vm(ORG, WG_A, prefer=[closed.id], bond=Bond(str(uuid.uuid4()), task, 1))
-        return placed.id, dict(manager.env.room_checks)
+        with pytest.raises(RunnerError) as caught:
+            await manager.ensure_vm(ORG, WG_A, prefer=[closed.id], bond=Bond(str(uuid.uuid4()), task, 1))
+        return caught.value.code, dict(manager.env.room_checks)
 
-    placed, checks = harness.run(body)
-    assert placed == closed.id
+    code, checks = harness.run(body)
+    assert code == "capacity_exhausted"
     line = placements(harness)[-1]
-    assert (line["reason"], line["stay"], line["cordoned"], line["passed_over"]) == (
-        "preferred", "capacity_exhausted", "cordon", f"{closed.id}:cordoned",
+    assert (line["reason"], line["code"], line["passed_over"]) == (
+        "refused", "capacity_exhausted", f"{closed.id}:cordoned",
     )  # fmt: skip
+    assert "stay" not in line
     assert "golden" not in checks
 
 
-def test_a_move_that_finds_no_other_vm_stays_on_the_closed_vm_as_the_last_resort(harness: Harness) -> None:
-    """A running session is never refused: when the session may leave the closed VM but no other VM can be had (no
-    ready golden: `capacity_exhausted`), it stays there, logged with the code and the closed VM."""
+def test_a_new_session_that_finds_no_other_vm_is_refused_also_by_a_closed_vm_with_room(harness: Harness) -> None:
+    """A new session that may leave the closed VM but finds no other one (no ready golden: `capacity_exhausted`) is
+    refused like a new task (ADR-364 addendum 1): it has nothing on the closed VM, and the hub places the next
+    attempt."""
 
     async def body(manager: VmManager) -> Any:
         await add_row(manager, "vm-00000001")
         cordon(harness, "vm-00000001")
         measured(manager, {})
         bond = Bond(str(uuid.uuid4()), str(uuid.uuid4()))
-        chosen = await manager.ensure_vm(ORG, WG_A, prefer=["vm-00000001", "vm-00000001"], bond=bond)
-        return chosen.id, dict(manager.env.placements)
+        with pytest.raises(RunnerError) as caught:
+            await manager.ensure_vm(ORG, WG_A, prefer=["vm-00000001", "vm-00000001"], bond=bond)
+        return caught.value.code, dict(manager.env.placements)
 
-    chosen, counted = harness.run(rows_only(body), reconcile=False)
-    assert chosen == "vm-00000001"
+    code, counted = harness.run(rows_only(body), reconcile=False)
+    assert code == "capacity_exhausted"
     line = placements(harness)[-1]
-    assert (line["reason"], line["stay"], line["cordoned"], line["fits"], line["passed_over"]) == (
-        "preferred", "capacity_exhausted", "cordon", "yes", "vm-00000001:cordoned",
+    assert (line["reason"], line["code"], line["passed_over"]) == (
+        "refused", "capacity_exhausted", "vm-00000001:cordoned",
     )  # fmt: skip
-    assert "from" not in line
-    assert counted == {"preferred": 1}
+    assert "stay" not in line
+    assert counted == {"refused": 1}
+
+
+ITSELF = Room(False, 3584, 3584, 0.25, 0.5, 0, 2048)  # no room for a new task, room for a resume: 3584 - 512 >= 2048
+
+
+def resume_on_closed(harness: Harness, closed_room: Room, *, due: bool, other_room: Room = ROOM) -> Any:
+    """A resume on its own closed VM measured as `closed_room` (the other VM as `other_room`): its checkpoint is still
+    due (`due`, tied to the VM) or complete (it may leave). Returns the closed VM, the other one and the chosen VM's ID
+    or the refusal's code and detail."""
+
+    async def body(manager: VmManager) -> Any:
+        rooms: dict[str, Room] = {}
+        closed, other = await two_vms(harness, rooms)(manager)
+        rooms.clear()
+        rooms |= {closed: closed_room, other: other_room}
+        cordon(harness, closed)
+        StoreHook().install(manager)
+        session = paused(harness, closed)
+        if due:
+            accept(harness, session)
+            context_row(harness, session, due_at=NOW)
+        else:
+            complete(harness, session)
+            harness.sql("UPDATE runner.golden SET state = 'retired'")  # no new VM either
+        try:
+            chosen = await manager.ensure_vm(ORG, WG_A, prefer=[closed], bond=resume_bond(harness, session))
+        except RunnerError as exc:
+            return closed, other, (exc.code, exc.name)
+        return closed, other, chosen.id
+
+    return body
+
+
+def test_a_tied_resume_stays_on_its_closed_vm_with_room_for_itself(harness: Harness) -> None:
+    """A resume whose checkpoint is still due needs room for itself only on its closed VM (`Room.takes_resume`), not
+    room for a new task: its task is there already."""
+    with_golden(harness)
+    closed, _, chosen = harness.run(resume_on_closed(harness, ITSELF, due=True))
+    assert chosen == closed
+    line = placements(harness)[-1]
+    assert (line["reason"], line["stay"], line["cordoned"], line["fits"]) == (
+        "preferred", "checkpoint_due", "cordon", "no",
+    )  # fmt: skip
+    assert alerts(harness) == []
+
+
+def test_a_tied_resume_waits_for_room_on_its_closed_vm(harness: Harness) -> None:
+    """Without room for itself the tied resume waits (`vm_full`): no start on a VM below its reserve, closed or not;
+    the refusal and its alert name the closed VM."""
+    with_golden(harness)
+    closed, _, refused = harness.run(resume_on_closed(harness, FULL, due=True))
+    assert refused == ("vm_full", "checkpoint_due")
+    line = placements(harness)[-1]
+    assert (line["reason"], line["code"], line["stay"], line["cordoned"]) == (
+        "refused", "vm_full", "checkpoint_due", "cordon",
+    )  # fmt: skip
+    assert [(alert["vm_id"], alert["stay"]) for alert in alerts(harness)] == [(closed, "checkpoint_due")]
+
+
+def test_a_resume_that_finds_no_other_vm_takes_back_its_closed_vm_with_room_for_itself(harness: Harness) -> None:
+    """A resume with a complete checkpoint leaves its closed VM; when the other VM is full and no new VM can be made
+    it takes its own VM back as the last resort - with room for itself, like the resume whose checkpoint is due."""
+    with_golden(harness)
+    closed, _, chosen = harness.run(resume_on_closed(harness, ITSELF, due=False, other_room=FULL))
+    assert chosen == closed
+    line = placements(harness)[-1]
+    assert (line["reason"], line["stay"], line["cordoned"], str(line["passed_over"]).split(",")[0]) == (
+        "preferred", "capacity_exhausted", "cordon", f"{closed}:cordoned",
+    )  # fmt: skip
+
+
+def test_a_resume_that_finds_no_other_vm_waits_when_its_closed_vm_has_no_room(harness: Harness) -> None:
+    with_golden(harness)
+    closed, _, refused = harness.run(resume_on_closed(harness, FULL, due=False, other_room=FULL))
+    assert refused == ("vm_full", "capacity_exhausted")
+    line = placements(harness)[-1]
+    assert (line["reason"], line["code"], line["cordoned"]) == ("refused", "vm_full", "cordon")
+    assert [alert["vm_id"] for alert in alerts(harness)] == [closed]
+
+
+def test_a_new_session_never_restarts_a_closed_stopped_vm_as_the_last_resort(harness: Harness) -> None:
+    """A new session that prefers a closed stopped VM and finds no other one (no ready golden) is refused; the VM stays
+    stopped, so it cannot hold up a requested replacement."""
+    with_golden(harness)
+    stopped = stop_vm_of(harness)
+    cordon(harness, stopped.id)
+    harness.sql("UPDATE runner.golden SET state = 'retired'")
+
+    async def body(manager: VmManager) -> str:
+        measured(manager, {})
+        bond = Bond(str(uuid.uuid4()), str(uuid.uuid4()))
+        with pytest.raises(RunnerError) as caught:
+            await manager.ensure_vm(ORG, WG_A, session_id=new_session(harness), prefer=[stopped.id], bond=bond)
+        return caught.value.code
+
+    assert harness.run(body) == "capacity_exhausted"
+    assert {row["id"]: row["state"] for row in harness.live()} == {stopped.id: "stopped"}
+    line = placements(harness)[-1]
+    assert (line["reason"], line["code"], line["passed_over"]) == (
+        "refused", "capacity_exhausted", f"{stopped.id}:cordoned",
+    )  # fmt: skip
 
 
 def test_a_resume_leaves_a_closed_stopped_vm_without_restarting_it(harness: Harness) -> None:

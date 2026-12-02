@@ -278,8 +278,9 @@ counts as "no limit" (the behaviour before this ADR).
 > - Nothing running is refused: a session that may leave but whose move finds no VM (`capacity_exhausted` and the like)
 >   stays on the closed VM as the last resort - a stopped one is restarted for it - and the placement says so
 >   (`stay=<code> cordoned=cordon|replace`). New tasks are refused instead (`capacity_exhausted`) and the hub places the
->   next attempt. *Changed by ADR-364 addendum 1: the last resort is taken only when the closed VM has room for a new
->   task (a stopped one is restarted); without room the session is refused with `capacity_exhausted` like a new task.*
+>   next attempt. *Changed by ADR-364 addendum 1: only a resume takes its own closed VM back as the last resort, with
+>   room for itself or for a new task (a stopped one is restarted); without that room it waits (`vm_full`). A new
+>   session is refused with `capacity_exhausted` like a new task, and a closed stopped VM is not restarted for it.*
 > - The command touches no session: nothing is stopped, interrupted or failed; the VM drains and its idle stop follows
 >   as for every VM. The answer names the sessions on it now (`working`, `resting`, `children`).
 > - Kept in the runner store: the state survives a restart of the runner and ends with `vm uncordon` or by itself once

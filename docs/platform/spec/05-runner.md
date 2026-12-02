@@ -575,12 +575,15 @@ room, by the same rule (`VmManager._stays`) - nothing else ties it there:
 | subagent, new (its parent's VM) | yes, also while its parent works there (ADR-075 addendum 9); the closed check comes first, so a closed parent VM of an older golden is never its `capacity_exhausted` fallback | it follows the rules of a new task |
 | subagent, resumed (its own VM) | no (`stay=subagent_resume`), with room for itself, otherwise it waits (`code=vm_full`) | its conversation and workspace are only on its VM (ADR-072) |
 
-A session that may leave but whose move finds no VM (`capacity_exhausted` and the like) stays on the closed VM as the
-last resort when the VM has room for a new task, a stopped one is restarted for it (`stay=<code>`); without room it is
-refused with `capacity_exhausted` (ADR-364 addendum 1: never a start on a VM below its reserve). Every placement
-on a closed VM names it (`cordoned=cordon|replace|cordon,replace`); a stay with room writes no `vm_placed_full`. The
-sessions that live on the VM are not touched - nothing is stopped, interrupted or failed -, so it drains; the idle stop
-(§3.5) stops it once no session was active there for `VM_IDLE_SECONDS`, and a stopped closed VM is restarted only for a session tied to it or as the last resort. The state
+A resume that left its own closed VM with a complete checkpoint but whose move finds no VM (`capacity_exhausted` and
+the like) takes it back as the last resort with room for itself or for a new task, a stopped one is restarted for it
+(`stay=<code>`); without that room it waits (`code=vm_full`, detail the code). A new session is refused with the code
+instead, also by a closed VM with room, and a closed stopped VM is not restarted for it (ADR-364 addendum 1). Every
+placement on a closed VM names it (`cordoned=cordon|replace|cordon,replace`), also a resume refused with `vm_full`
+there; a stay with room writes no `vm_placed_full`. The sessions that live on the VM are not touched - nothing is
+stopped, interrupted or failed -, so it drains; the idle stop (§3.5) stops it once no session was active there for
+`VM_IDLE_SECONDS`, and a stopped closed VM is restarted only for a session tied to it or a resume as the last resort.
+The state
 is kept in the runner store, survives a restart of the runner and ends with `vm uncordon` or by itself once the VM is
 deleted or replaced (the pool task's `replace_pass` removes it, `runner.vm.cordon_ended`; a closed VM moved by the
 golden switch is replaced and so opened). Shown in `agent-runner status` (`runner.status.vm … cordoned=`) and as the
