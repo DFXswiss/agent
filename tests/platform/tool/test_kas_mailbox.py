@@ -329,6 +329,7 @@ def test_a_failure_of_one_subscription_never_stops_the_others(
     assert code == 1
     rows = {row["subscription_id"]: row for row in answer["subscriptions"]}
     assert (rows[ids[0]]["result"], rows[ids[0]]["reason"]) == ("failed", "kas_password_syntax_incorrect")
+    assert rows[ids[0]]["password_replaced"] is False
     assert "mailbox" not in stored(hub, account, ids[0])
     assert (rows[ids[1]]["reason"], rows[ids[1]]["failure"]) == ("check_failed", "timeout")
     assert rows[ids[2]]["reason"] == "check_unfinished"
@@ -339,6 +340,31 @@ def test_a_failure_of_one_subscription_never_stops_the_others(
     assert set(kas_api.passwords) == {f"m000000{n}" for n in range(2, 6)}
     assert sent == ids[1:]
     assert_no_secret(kas_api, json.dumps(answer))
+
+
+def test_an_answer_that_does_not_arrive_or_read_leaves_the_password_unknown(
+    tool: Tool, hub: HubFake, account: User, kas_api: KasFake, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    device_for(tool, hub, account)
+    store_kas(tool)
+    kas_api.accounts = [mail_account("m0000001", "ada@example.org")]
+    ada = subscription(hub, account, "ada@example.org", name="Ada")
+    kas_api.raw["update_mailaccount"] = [(200, b"<not-soap/>")]
+    code, answer = tool.run(*TAKE, "--id", ada)
+    assert code == 1
+    (row,) = answer["subscriptions"]
+    assert (row["reason"], row["password_replaced"]) == ("kas_response_invalid", "unknown")
+    assert "mailbox" not in stored(hub, account, ada)
+    handle = kas_api.handle
+
+    def lost(request: httpx.Request) -> httpx.Response:
+        if b"update_mailaccount" in request.content:
+            raise httpx.ReadTimeout("no answer", request=request)
+        return handle(request)
+
+    monkeypatch.setattr(kas, "client", lambda: httpx.Client(transport=httpx.MockTransport(lost)))
+    row = tool.run(*TAKE, "--id", ada)[1]["subscriptions"][0]
+    assert (row["reason"], row["password_replaced"]) == ("kas_unreachable", "unknown")
 
 
 def test_a_password_that_cannot_be_stored_is_reported_as_replaced(
