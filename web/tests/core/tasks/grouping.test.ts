@@ -90,6 +90,15 @@ describe('groupKeys', () => {
     expect(keys(empty, 'labels')).toEqual([NO_VALUE]);
     expect(keys(empty, 'field:f1')).toEqual([NO_VALUE]);
     expect(keys(bare, 'field:f1')).toEqual([UNKNOWN]);
+    // a task whose newest set is locked: unknown as well, never its older labels or values
+    const locked = row(t, { task_id: 't4' });
+    putEvents(t.store, t.wg, [
+      entry(t, 3, 't4', { values: { f1: 'o1' }, labels: ['l1'] }),
+      { ...entry(t, 4, 't4', null), status: 'locked', code: 'key_missing' },
+    ]);
+    expect(keys(locked, 'labels')).toEqual([UNKNOWN]);
+    expect(keys(locked, 'field:f1')).toEqual([UNKNOWN]);
+    expect(keys(locked, 'status')).toEqual(['inProgress']);
   });
 
   it('applies a field grouping only by a single-choice field of the topic that is not archived', () => {

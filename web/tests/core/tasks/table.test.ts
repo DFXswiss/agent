@@ -209,6 +209,27 @@ describe('filters', () => {
     expect(clientFiltered({ ...query, columns: [] })).toBe(false);
     expect(clientFiltered({ ...query, columns: [options('l1')] })).toBe(true);
   });
+
+  it('treats a row whose newest task.fields is locked as unknown, not as its older values', async () => {
+    const t = await taskWorld();
+    const locked = row(t, { task_id: 't4' });
+    listPage(t.store, { wg: t.wg, state: null, rows: [locked], nextBefore: null, first: true });
+    putEvents(t.store, t.wg, [
+      entry(t, 1, 'task.fields', 't4', { values: { f2: true }, labels: ['l1'] }),
+      {
+        ...entry(t, 2, 'task.fields', 't4', null),
+        status: 'locked',
+        code: 'key_missing',
+      },
+    ]);
+    const state = t.store.getState();
+    expect(valuesKnown(state, locked)).toBe(false);
+    // neither the older label and value nor "empty" match
+    expect(matchesColumns(state, locked, [options('l1')])).toBe(false);
+    expect(matchesColumns(state, locked, [bool('yes')])).toBe(false);
+    expect(matchesColumns(state, locked, [bool('empty')])).toBe(false);
+    expect(matchesColumns(state, locked, [{ column: 'status', kind: 'options', values: ['inProgress'] }])).toBe(true);
+  });
 });
 
 describe('order', () => {
