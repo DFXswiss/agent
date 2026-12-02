@@ -38,6 +38,20 @@ export class FakeHub implements PushClient {
   readonly holds = new Map<string, Promise<void>>();
   private seq = 0;
 
+  /** A row for an endpoint the browser subscribed before (the hub lists it). */
+  list(endpoint: string): void {
+    this.seq += 1;
+    this.rows.push({
+      subscription_id: `0190f000-0000-7000-8000-0000000000${String(this.seq).padStart(2, '0')}`,
+      service: 'google',
+      created_at: '2026-11-30T10:00:00.000Z',
+      last_used_at: null,
+      endpoint,
+      lang: 'en',
+      keys: {},
+    });
+  }
+
   hold(call: string): () => void {
     let release!: () => void;
     this.holds.set(
@@ -207,6 +221,7 @@ export function world(overrides: Partial<PushEnv> = {}, permission: Notification
     storage,
     subtle: webcrypto.subtle as SubtleCrypto,
     userAgent: 'Mozilla/5.0 (X11; Linux x86_64) Chrome/140.0 Safari/537.36',
+    touchPoints: 0,
     standalone: false,
     ...overrides,
   };

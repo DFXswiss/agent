@@ -34,11 +34,17 @@ afterEach(() => {
 const posts = (hub: FakeHub): number => hub.calls.filter((call) => call === 'POST /v1/me/push-subscriptions').length;
 
 describe('support', () => {
-  it('detects stock Safari on an iPhone only', () => {
+  it('detects stock Safari on an iPhone or iPad only, also an iPad that names itself a Mac', () => {
+    const mac = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/18.0 Safari/605.1.15';
     expect(isIosSafari(IPHONE_SAFARI)).toBe(true);
+    expect(isIosSafari(IPHONE_SAFARI.replace('iPhone; CPU iPhone OS', 'iPad; CPU OS'))).toBe(true);
     expect(isIosSafari(IPHONE_CHROME)).toBe(false);
     expect(isIosSafari('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15')).toBe(false);
-    expect(isIosSafari('Mozilla/5.0 (Macintosh) Version/18.0 Safari/605.1.15')).toBe(false);
+    // Safari on iPadOS: a "Macintosh" with a touch screen
+    expect(isIosSafari(mac, 5)).toBe(true);
+    expect(isIosSafari(mac)).toBe(false);
+    expect(isIosSafari(mac, 1)).toBe(false);
+    expect(isIosSafari(mac.replace('Version/18.0', 'CriOS/140.0'), 5)).toBe(false);
   });
 
   it('names what the browser offers and when the iPhone hint applies', () => {
@@ -51,6 +57,8 @@ describe('support', () => {
       iosHint: true,
     });
     expect(pushSupport(world({ userAgent: IPHONE_SAFARI, standalone: true }).env).iosHint).toBe(false);
+    const ipad = world({ userAgent: 'Mozilla/5.0 (Macintosh) Version/18.0 Safari/605.1.15', touchPoints: 5 });
+    expect(pushSupport(ipad.env).iosHint).toBe(true);
   });
 });
 
@@ -262,6 +270,65 @@ describe('resyncPush', () => {
     expect(t.storage.items.has(RENEW_KEY)).toBe(false);
   });
 
+  it('posts a subscription the hub still lists, in the current language', async () => {
+    const t = world();
+    await enablePush(t.env, 'en');
+    await resyncPush(t.env, 'de');
+    expect(t.hub.calls.slice(-3)).toEqual([
+      'GET /v1/me/push-subscriptions',
+      'GET /v1/push/key',
+      'POST /v1/me/push-subscriptions',
+    ]);
+    expect(t.hub.rows).toMatchObject([{ lang: 'de' }]);
+    expect(t.manager.current).not.toBeNull();
+  });
+
+  it('follows a removal elsewhere: a subscription the hub no longer lists is dropped here, not posted again', async () => {
+    const t = world();
+    await enablePush(t.env, 'en');
+    const mine = t.manager.current!;
+    mine.unsubscribeFails = true;
+    // removed in the settings of another device, or by the agent tool
+    t.hub.rows = [];
+    t.hub.calls = [];
+    await resyncPush(t.env, 'de');
+    expect(t.hub.calls).toEqual(['GET /v1/me/push-subscriptions']);
+    expect(mine.unsubscribe).toHaveBeenCalled();
+    expect(t.storage.items.get(OFF_KEY)).toBe('1');
+    expect(t.hub.rows).toEqual([]);
+    expect(await devicePushOn(t.env)).toBe(false);
+  });
+
+  it('does not check the list after a subscription change or while a renewal is owed', async () => {
+    const t = world();
+    t.container.registered = true;
+    t.manager.existing(t.hub.key, 'https://push.example/send/changed');
+    await resyncPush(t.env, 'en', true);
+    expect(t.hub.calls).not.toContain('GET /v1/me/push-subscriptions');
+    expect(t.hub.rows).toMatchObject([{ endpoint: 'https://push.example/send/changed' }]);
+  });
+
+  it('stops when push is switched off while the list is read, and reports a list that cannot be read', async () => {
+    const t = world();
+    await enablePush(t.env, 'en');
+    const release = t.hub.hold('GET /v1/me/push-subscriptions');
+    const resync = resyncPush(t.env, 'de');
+    await vi.waitFor(() => expect(t.hub.calls.at(-1)).toBe('GET /v1/me/push-subscriptions'));
+    t.storage.items.set(OFF_KEY, '1');
+    release();
+    await resync;
+    // only the switch on read the key: the resync stopped before it
+    expect(t.hub.calls.filter((call) => call === 'GET /v1/push/key')).toHaveLength(1);
+    expect(t.manager.current).toBeNull();
+
+    const u = world();
+    await enablePush(u.env, 'en');
+    u.hub.failures.set('GET /v1/me/push-subscriptions', new HubError('unavailable', 503));
+    await expect(resyncPush(u.env, 'de')).rejects.toMatchObject({ code: 'unavailable' });
+    expect(posts(u.hub)).toBe(1);
+    expect(u.manager.current).not.toBeNull();
+  });
+
   it('does nothing without service workers, push, a worker or a subscription', async () => {
     await resyncPush(world({ container: undefined }).env, 'en');
     await resyncPush(world({ pushManager: false }).env, 'en');
@@ -321,10 +388,13 @@ describe('resyncPush', () => {
   it('ignores a failed delete of the old row', async () => {
     const t = world();
     t.container.registered = true;
-    t.manager.existing(pushKey(1));
-    t.hub.failures.set('GET /v1/me/push-subscriptions', new HubError('unavailable', 503));
+    const old = t.manager.existing(pushKey(1));
+    t.hub.list(old.endpoint);
+    const id = t.hub.rows[0]!.subscription_id;
+    t.hub.failures.set(`DELETE /v1/me/push-subscriptions/${id}`, new HubError('unavailable', 503));
     await resyncPush(t.env, 'en');
     expect(t.manager.current?.endpoint).toBe('https://push.example/send/1');
+    expect(t.hub.calls).toContain(`DELETE /v1/me/push-subscriptions/${id}`);
   });
 
   it('keeps the old subscription when the renewal cannot be remembered', async () => {
@@ -342,20 +412,23 @@ describe('resyncPush', () => {
     const t = world();
     t.container.registered = true;
     const unknown = t.manager.existing(null);
-    await resyncPush(t.env, 'en');
+    t.hub.list(unknown.endpoint);
+    await resyncPush(t.env, 'de');
     expect(unknown.unsubscribe).not.toHaveBeenCalled();
-    expect(t.hub.rows).toMatchObject([{ endpoint: unknown.endpoint }]);
+    expect(t.hub.rows).toMatchObject([{ endpoint: unknown.endpoint, lang: 'de' }]);
     const optionless = t.manager.existing(null, 'https://push.example/send/optionless');
+    t.hub.list(optionless.endpoint);
     Object.defineProperty(optionless, 'options', { value: undefined });
-    await resyncPush(t.env, 'en');
+    await resyncPush(t.env, 'de');
     expect(optionless.unsubscribe).not.toHaveBeenCalled();
-    expect(t.hub.rows).toHaveLength(2);
+    expect(t.hub.rows).toMatchObject([{ lang: 'de' }, { endpoint: optionless.endpoint, lang: 'de' }]);
   });
 
   it('subscribes anew for a key of another length', async () => {
     const t = world();
     t.container.registered = true;
     t.manager.current = new FakeSubscription(t.manager, 'https://push.example/short', new Uint8Array(3));
+    t.hub.list('https://push.example/short');
     await resyncPush(t.env, 'en');
     expect(t.manager.subscribe).toHaveBeenCalledOnce();
   });
@@ -470,7 +543,7 @@ describe('browserPush', () => {
 
   it('reads the page', () => {
     const client = { request: vi.fn() };
-    vi.stubGlobal('navigator', { serviceWorker: 'container', userAgent: 'agent' });
+    vi.stubGlobal('navigator', { serviceWorker: 'container', userAgent: 'agent', maxTouchPoints: 5 });
     vi.stubGlobal('window', page({ PushManager: class {}, Notification: 'notification' }));
     expect(browserPush(client)).toMatchObject({
       client,
@@ -479,6 +552,7 @@ describe('browserPush', () => {
       notification: 'notification',
       storage: 'storage',
       userAgent: 'agent',
+      touchPoints: 5,
       standalone: false,
     });
     expect(browserPush(client).subtle).toBe(crypto.subtle);
@@ -498,6 +572,7 @@ describe('browserPush', () => {
       pushManager: false,
       notification: undefined,
       storage: null,
+      touchPoints: 0,
       standalone: true,
     });
     vi.stubGlobal('navigator', { userAgent: 'agent' });

@@ -135,7 +135,7 @@ const message = (data: unknown, ports: { postMessage: (value: unknown) => void }
 describe('startPush', () => {
   it('checks the worker for an update and posts the subscription again in the language', async () => {
     const t = started();
-    t.manager.existing(t.hub.key);
+    t.hub.list(t.manager.existing(t.hub.key).endpoint);
     expect(t.container.registration.update).toHaveBeenCalledOnce();
     await vi.waitFor(() => expect(t.hub.rows).toMatchObject([{ lang: 'de' }]));
     t.stop();
@@ -146,7 +146,7 @@ describe('startPush', () => {
     t.container.registered = true;
     t.manager.existing(t.hub.key);
     t.container.registration.update.mockRejectedValueOnce(new Error('offline'));
-    t.hub.failures.set('GET /v1/push/key', new HubError('unavailable', 503));
+    t.hub.failures.set('GET /v1/me/push-subscriptions', new HubError('unavailable', 503));
     const stop = startPush({
       env: t.env,
       registration: t.container.registration,
@@ -158,7 +158,7 @@ describe('startPush', () => {
       caches: undefined,
       now: () => NOW,
     });
-    await vi.waitFor(() => expect(t.hub.calls).toEqual(['GET /v1/push/key']));
+    await vi.waitFor(() => expect(t.hub.calls).toEqual(['GET /v1/me/push-subscriptions']));
     stop();
   });
 

@@ -8,7 +8,8 @@
 // - `disablePush`: deletes the hub's row of this browser's endpoint, unsubscribes and stores the Off flag that every
 //   later resync respects (also in other tabs).
 // - `resyncPush`: on every app start with a registered worker – posts the subscription again (the language follows the
-//   interface), subscribes anew when the hub's key changed (the push service refuses sends for a subscription bound to
+//   interface) unless the hub no longer lists it (removed on purpose elsewhere: this browser then switches off without
+//   posting), subscribes anew when the hub's key changed (the push service refuses sends for a subscription bound to
 //   the old key) and finishes a renewal a failure left behind. It never asks for a permission and never registers the
 //   worker: without a subscription it changes nothing, so granting a permission later is no opt-in.
 //
@@ -16,7 +17,9 @@
 // before it ends without effect.
 import {
   deleteByEndpoint,
+  endpointSha256,
   fetchPushKey,
+  listSubscriptions,
   postSubscription,
   type PushClient,
   type PushLang,
@@ -47,6 +50,8 @@ export interface PushEnv {
   readonly storage: FlagStorage | null;
   readonly subtle: Pick<SubtleCrypto, 'digest'>;
   readonly userAgent: string;
+  /** `navigator.maxTouchPoints` (0 without a touch screen). */
+  readonly touchPoints: number;
   /** Whether the page runs as an installed app (`display-mode: standalone` or iOS `navigator.standalone`). */
   readonly standalone: boolean;
 }
@@ -97,16 +102,20 @@ export const pushTurnedOff = (env: PushEnv): boolean => readFlag(env, OFF_KEY);
 /** Whether a renewal is owed and can still finish (only while the permission is granted). */
 export const pushRenewalPending = (env: PushEnv): boolean => granted(env) && readFlag(env, RENEW_KEY);
 
-/** Stock Safari on an iPhone or iPod (not Chrome or Firefox for iOS). */
-export function isIosSafari(userAgent: string): boolean {
-  return /iPhone|iPod/i.test(userAgent) && /Safari/i.test(userAgent) && !/CriOS|FxiOS|EdgiOS/i.test(userAgent);
+/**
+ * Stock Safari on an iPhone, iPod or iPad (not Chrome, Firefox or Edge for iOS). Safari on iPadOS names itself a Mac;
+ * a "Macintosh" with a touch screen (`navigator.maxTouchPoints` above 1) is an iPad.
+ */
+export function isIosSafari(userAgent: string, touchPoints = 0): boolean {
+  const ios = /iPhone|iPod|iPad/i.test(userAgent) || (/Macintosh/i.test(userAgent) && touchPoints > 1);
+  return ios && /Safari/i.test(userAgent) && !/CriOS|FxiOS|EdgiOS/i.test(userAgent);
 }
 
 export type Support = 'unsupported' | 'denied' | 'ready';
 
 /** What the browser offers for push (module comment) and whether the iPhone hint applies. */
 export function pushSupport(env: PushEnv): { readonly support: Support; readonly iosHint: boolean } {
-  const iosHint = isIosSafari(env.userAgent) && !env.standalone;
+  const iosHint = isIosSafari(env.userAgent, env.touchPoints) && !env.standalone;
   if (env.container === undefined || !env.pushManager || env.notification === undefined) {
     return { support: 'unsupported', iosHint };
   }
@@ -269,6 +278,20 @@ export async function resyncPush(env: PushEnv, lang: PushLang, changed = false):
     if (subscription === null && !changed && !pushRenewalPending(env)) return;
     const body = subscription === null ? null : subscriptionBody(subscription);
     if (subscription !== null && body === null) return;
+    // A row the hub no longer lists was removed on purpose (in the settings of another device, or by the agent tool):
+    // this browser follows – unsubscribed and switched off like Off, without a DELETE – and posts nothing that would
+    // bring the row back. Not after a subscription change or while a renewal is owed: then the hub cannot know the
+    // endpoint yet.
+    if (subscription !== null && !changed && !pushRenewalPending(env)) {
+      const own = await endpointSha256(env.subtle, subscription.endpoint);
+      const listed = (await listSubscriptions(env.client)).some((device) => device.endpointSha256 === own);
+      if (await stopped(subscription)) return;
+      if (!listed) {
+        writeFlag(env, OFF_KEY, true);
+        await subscription.unsubscribe().catch(() => undefined);
+        return;
+      }
+    }
     // owed before the key is read, so a failed read is tried again on the next start
     if (subscription === null) writeFlag(env, RENEW_KEY, true);
     const key = await fetchPushKey(env.client);
@@ -315,6 +338,7 @@ export function browserPush(client: PushClient): PushEnv {
     storage: pageStorage(),
     subtle: crypto.subtle,
     userAgent: nav.userAgent,
+    touchPoints: nav.maxTouchPoints || 0,
     standalone: window.matchMedia?.('(display-mode: standalone)').matches === true || nav.standalone === true,
   };
 }

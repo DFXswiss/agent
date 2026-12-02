@@ -39,8 +39,20 @@ export function usePushStart(client: PushClient | null, lang: PushLang, navigate
   }, [client, lang, navigate]);
 }
 
-/** Switches push off for this browser before a sign-out (module comment). */
+type Badge = { setAppBadge?(count: number): Promise<void>; clearAppBadge?(): Promise<void> };
+
+/**
+ * The app badge of an installed app follows the unread count the page knows (`GET /v1/me`, live frames, marking read),
+ * not only the pushes the worker shows; 0 clears it. Nothing where the browser has no badge.
+ */
+export function appBadge(count: number): void {
+  const nav = navigator as Navigator & Badge;
+  void (count > 0 ? nav.setAppBadge?.(count) : nav.clearAppBadge?.())?.catch(() => undefined);
+}
+
+/** Switches push off for this browser before a sign-out and clears the app badge (module comment). */
 export async function pushSignOut(client: PushClient, wait = SIGN_OUT_WAIT_MS): Promise<void> {
+  appBadge(0);
   if ((await pushRegistration()) === undefined) return;
   let timer: ReturnType<typeof setTimeout> | undefined;
   await Promise.race([

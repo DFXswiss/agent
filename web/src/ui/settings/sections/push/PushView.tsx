@@ -107,6 +107,8 @@ export function PushView({ env: given }: { readonly env?: PushEnv | undefined })
       setNotice({ text: t('pushview.removed'), alert: false });
     } catch (caught) {
       setNotice({ text: t('pushview.remove-failed', { reason: reason(caught) }), alert: true });
+      // removing this device unsubscribes it even when the hub refused: show the state it is in now
+      if (own) setOn(await devicePushOn(env));
     }
     setBusy(false);
     reload();

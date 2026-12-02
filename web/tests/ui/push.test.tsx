@@ -10,7 +10,7 @@ import { createI18n, type Locale } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
 import type { PushEnv } from '../../src/core/push/device';
 import { I18nProvider } from '../../src/ui/i18n';
-import { pushRegistration, pushSignOut, signOutHere, usePushStart } from '../../src/ui/push/start';
+import { appBadge, pushRegistration, pushSignOut, signOutHere, usePushStart } from '../../src/ui/push/start';
 import { LazyPushSection, section } from '../../src/ui/settings/sections/push';
 import { PushView } from '../../src/ui/settings/sections/push/PushView';
 import { AppEnvProvider } from '../../src/ui/shell/context';
@@ -229,6 +229,22 @@ describe('settings section "Push notifications"', () => {
     expect(t.hub.rows).toEqual([]);
   });
 
+  it('shows this device off after its removal failed at the hub', async () => {
+    const t = world();
+    t.container.registered = true;
+    const mine = t.manager.existing(t.hub.key, 'https://push.example/send/mine');
+    t.hub.rows.push({ ...ROW, service: 'google', subscription_id: 'me', endpoint: mine.endpoint });
+    t.hub.failures.set('DELETE /v1/me/push-subscriptions/me', new HubError('unavailable', 503));
+    mount(t.env, t.hub);
+    const own = await screen.findByTestId('push.devices.own');
+    expect(screen.getByTestId('push.device')).toHaveAttribute('aria-checked', 'true');
+    fireEvent.click(within(own.closest('li')!).getByTestId('push.devices.remove'));
+    expect(await screen.findByTestId('push.notice')).toHaveTextContent(/^The device could not be removed: /);
+    // this browser unsubscribed even though the hub refused
+    await waitFor(() => expect(screen.getByTestId('push.device')).toHaveAttribute('aria-checked', 'false'));
+    expect(mine.unsubscribe).toHaveBeenCalled();
+  });
+
   it('reports a list that cannot be loaded and loads it again', async () => {
     const t = world();
     t.hub.failures.set('GET /v1/me/push-subscriptions', new HubError('unavailable', 503));
@@ -329,6 +345,31 @@ describe('start of push on a signed-in page', () => {
   });
 });
 
+describe('app badge', () => {
+  afterEach(() => {
+    Reflect.deleteProperty(navigator, 'setAppBadge');
+    Reflect.deleteProperty(navigator, 'clearAppBadge');
+  });
+
+  it('sets the count, clears it at none and ignores a refusal', async () => {
+    const setAppBadge = vi.fn(async (_count: number) => undefined);
+    const clearAppBadge = vi.fn(async () => Promise.reject(new Error('not installed')));
+    Object.assign(navigator, { setAppBadge, clearAppBadge });
+    appBadge(4);
+    expect(setAppBadge).toHaveBeenCalledWith(4);
+    appBadge(0);
+    expect(clearAppBadge).toHaveBeenCalledOnce();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+
+  it('does nothing where the browser has no badge', () => {
+    expect(() => {
+      appBadge(2);
+      appBadge(0);
+    }).not.toThrow();
+  });
+});
+
 describe('push at sign-out', () => {
   const pageWith = (t: ReturnType<typeof world>) => {
     setWorker(() => t.container.getRegistration());
@@ -352,6 +393,17 @@ describe('push at sign-out', () => {
     expect(mine.unsubscribe).toHaveBeenCalled();
     expect(window.localStorage.getItem('agent-push-off')).toBe('1');
     window.localStorage.clear();
+  });
+
+  it('clears the app badge at sign-out, also without the worker', async () => {
+    const clearAppBadge = vi.fn(async () => undefined);
+    Object.assign(navigator, { clearAppBadge });
+    try {
+      await pushSignOut(world().hub);
+      expect(clearAppBadge).toHaveBeenCalledOnce();
+    } finally {
+      Reflect.deleteProperty(navigator, 'clearAppBadge');
+    }
   });
 
   it('signs out only after push was switched off', async () => {
