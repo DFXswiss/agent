@@ -271,18 +271,20 @@ def test_resume_failure_reasons(rig: Rig) -> None:
 
 def test_a_resume_tied_to_its_vm_without_room_waits(rig: Rig) -> None:
     """ADR-364 addendum 1, point 7: its own VM has no room and the session may not leave it (`vm_full`): it waits, as
-    often as it takes - never counted as an attempt, never failed, the session goes back to `suspended` (left
-    `resuming` it would count as working on the VM and be ended `stalled` by the hub's watchdog) with its prompt
-    queued - until the VM has room again."""
+    often as it takes - never counted as an attempt, never failed - before any transition: the session stays
+    `suspended` and nothing reaches the hub, so it does not count as working on the VM and the hub's watchdog of
+    undelivered prompts keeps bounding the wait (second review: a `resuming`/`suspended` flip per attempt reset it)."""
 
     async def body(env: Any) -> None:
         pk = await setup(env)
         sid = await pk.add_session(state="suspended")
+        before = await pk.kit.transitions(sid)
         pk.kit.vms.error = RunnerError("vm_full", "task_active")
         resumer = Resumer(pk.kit.session_env)
         for _ in range(resume.MAX_ATTEMPTS + 1):
             assert await resumer.resume(await pk.session(sid)) == "retry"
         assert (await pk.session(sid)).state == "suspended"
+        assert await pk.kit.transitions(sid) == before
         assert sid not in resumer.attempts
         assert any(f"resume_deferred session_id={sid} reason=vm_full" in line for line in pk.lines)
         assert not [name for name, _ in pk.guest.calls if name == "create_session"]

@@ -251,9 +251,11 @@ the words "VM-Plätze" and the old warning are gone. `agent-runner` keeps `promi
 >      the VM had left. Its task is on the VM already and counted in what is used, so it needs room for itself only:
 >      512 MiB above the reserve and no memory pressure (`vm.room.Room.takes_resume`; judging it like a new task would
 >      count its own task twice and keep a main session from its own subagents). Without that it is refused with
->      `vm_full` and waits for room `suspended` again - left `resuming` it would count as working on the VM and be
->      ended `stalled` by the hub's watchdog: the prompt stays queued (`resume_deferred reason=vm_full`, not counted as
->      an attempt; a child's instruction fails retryable), alert line `runner.alert vm_full_wait`. Only a lack of room
+>      `vm_full` and waits for room. The resume places the session before any transition, so a waiting session stays
+>      `suspended` - it does not count as working on the VM, nothing reaches the hub, and the hub's watchdog of
+>      undelivered prompts bounds the wait as for any prompt (a `resuming`/`suspended` flip per attempt would reset
+>      it): the prompt stays queued (`resume_deferred reason=vm_full`, not counted as an attempt; a child's instruction
+>      fails retryable), alert line `runner.alert vm_full_wait`. Only a lack of room
 >      (`capacity_exhausted`) is such a wait; a real failure of a resume that left its VM fails it.
 >    A guest that does not answer its metrics within 2 s (`fits=unknown`) counts as no room for all of these. A subagent
 >    on another VM than its parent works: placement, workspace, guest, credential, tools, instructions, pings and

@@ -8,10 +8,10 @@
    chosen VM, ADR-075 section 6; a VM stopped by the VM idle rule is restarted; its own VM without room is left when
    its checkpoint is complete, `Bond`, HOT-48; else a new VM). A session that may not leave its own VM without room
    (no complete checkpoint, another session of its task working there, a child) is never resumed there (ADR-364
-   addendum 1) unless the VM has room for the session itself: the placement answers `vm_full`, the session goes back
-   to `suspended` (a session left `resuming` would count as working on the VM and be ended `stalled` by the hub's
-   watchdog), the resume answers `retry` (`resume_deferred ... reason=vm_full`, not counted as an attempt) and the
-   prompt waits until the VM has room again. On a VM other than
+   addendum 1) unless the VM has room for the session itself: the placement - made before step 1 for this reason -
+   answers `vm_full`, the resume answers `retry` (`resume_deferred ... reason=vm_full`, not counted as an attempt)
+   without any transition, so the session stays `suspended` (not working on the VM) and the prompt waits for room
+   while the hub's watchdog of undelivered prompts bounds the wait. On a VM other than
    the session's (deleted, replaced by a new golden, another VM of the workgroup) the session's directories and
    transcript are not there: the session moves to that VM and is restored there from its newest context checkpoint by
    the request amenders (`contexts.restore`, ADR-072 section 7), or - when that is not possible - takes the reported
@@ -79,6 +79,7 @@ from agent_runner.sessions.stop import stop_guest
 from agent_runner.subagents import instructions
 from agent_runner.vm import records as vm_records
 from agent_runner.vm.lifecycle import Bond
+from agent_runner.vm.records import VmRow
 
 Amend = Callable[[LocalSession, dict[str, Any]], Awaitable[None]]
 """Completes the `POST /v1/sessions` request of a resumed child session (module docstring)."""
@@ -172,6 +173,23 @@ class Resumer:
     async def _resume_once(self, session: LocalSession, amend: Amend | None, made: list[str]) -> str:
         env = self.env
         sid = session.id
+        desired = await self._child_model(desired_of(env, session))
+        placed: VmRow | Exception
+        try:
+            placed = await self._place(session, desired)
+        except StartFailed as exc:
+            if exc.reason == VM_FULL:
+                # ADR-364 addendum 1: no resume on a VM below its reserve. It waits for room before any transition:
+                # the session stays as it is (`suspended`, not counted as working on the VM), nothing is reported to
+                # the hub - whose watchdog of undelivered prompts keeps bounding the wait (second review) -, and the
+                # wait is not counted as an attempt
+                env.line(f"resume_deferred session_id={sid} reason=vm_full")
+                return RETRY
+            placed = exc
+        except PoolTimeout:
+            raise  # a busy store fails nothing (`resume`)
+        except Exception as exc:
+            placed = exc  # failed below like any other failure of the resume
         async with env.transaction() as conn:
             await records.advance(conn, env.outbox, sid, "resuming", at=env.at())
             current = await records.get(conn, sid)
@@ -179,17 +197,11 @@ class Resumer:
             # stopped (or failed) meanwhile: no guest session is started again
             env.line(f"resume_ended session_id={sid}")
             return ENDED
-        desired = await self._child_model(desired_of(env, session))
         try:
-            await self._resume(session, desired, amend, made)
+            if isinstance(placed, Exception):
+                raise placed
+            await self._resume(session, desired, placed, amend, made)
         except StartFailed as exc:
-            if exc.reason == VM_FULL:
-                # ADR-364 addendum 1: no resume on a VM below its reserve; it waits for room `suspended` again (not
-                # `resuming`: that would count as working on the VM and end `stalled`), not counted as an attempt
-                async with env.transaction() as conn:
-                    await records.advance(conn, env.outbox, sid, "suspended", at=env.at())
-                env.line(f"resume_deferred session_id={sid} reason=vm_full")
-                return RETRY
             attempts = self.attempts.get(sid, 0) + 1
             self.attempts[sid] = attempts
             if exc.reason == "guest_unreachable" and attempts < MAX_ATTEMPTS:
@@ -215,18 +227,28 @@ class Resumer:
             model = await instructions.requested_model(conn, desired.session_id)
         return desired if not model else replace(desired, model_id_pref=model, model_required=True)
 
-    async def _resume(
-        self, session: LocalSession, desired: Desired, amend: Amend | None = None, made: list[str] | None = None
-    ) -> None:
-        """`made` gets the VM on which the guest session is created, before the request goes out (its side effects
-        may follow even when the answer is lost)."""
-        env = self.env
+    async def _place(self, session: LocalSession, desired: Desired) -> VmRow:
+        """Step 2: the VM the session resumes on (module docstring); `vm_full` when it must wait for room."""
         prefer = [vm for vm in (session.vm_id, desired.vm_id_pref) if vm is not None]
         try:
             bond = Bond(session.id, session.task_id, session.depth, session.vm_id)  # leaves a full VM when safe
-            row = await env.vms.ensure_vm(session.org_id, session.wg_id, prefer=prefer, bond=bond, **vm_choice(desired))
+            return await self.env.vms.ensure_vm(
+                session.org_id, session.wg_id, prefer=prefer, bond=bond, **vm_choice(desired)
+            )
         except RunnerError as exc:
             raise StartFailed(exc.code if exc.code in VM_REASONS else "vm_start_failed") from None
+
+    async def _resume(
+        self,
+        session: LocalSession,
+        desired: Desired,
+        row: VmRow,
+        amend: Amend | None = None,
+        made: list[str] | None = None,
+    ) -> None:
+        """Steps 3-4 on `row` (`_place`). `made` gets the VM on which the guest session is created, before the request
+        goes out (its side effects may follow even when the answer is lost)."""
+        env = self.env
         moved = row.id != session.vm_id
         if moved and session.depth > 0:
             raise StartFailed("vm_start_failed")  # a child's conversation exists only on its own VM

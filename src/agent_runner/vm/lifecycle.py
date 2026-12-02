@@ -15,9 +15,11 @@ workgroup for a session, in the deterministic order of ADR-075 section 4 (05-run
    continues from it, `prompts.resume`, `contexts.restore`, as after HOT-34). A resume tied to its own VM (`Bond`,
    `_stays`: `subagent_resume` for a resumed subagent, whose conversation exists only there, `task_active`, the
    checkpoint's hold such as `checkpoint_due`) needs room for itself only, its task being there already
-   (`Room.takes_resume`: `PENDING_MIB` above the reserve, no memory pressure): then it resumes there (`stay=`);
-   without that it is refused with `vm_full` and the reason as `stay=`, and `prompts.resume` waits for room (the
-   session `suspended` again, the prompt queued). A resume that left its own VM
+   (`Room.takes_resume`: `PENDING_MIB` above the reserve, no memory pressure): then it resumes there (`stay=`), and so
+   does a resume with a complete checkpoint that would otherwise leave (no move and restore while its VM has room for
+   it);
+   without that it is refused with `vm_full` and the reason as `stay=`, and `prompts.resume` waits for room (before
+   any transition: the session stays `suspended`, the prompt queued). A resume that left its own VM
    and found no room anywhere (`capacity_exhausted`) waits the same way (`vm_full`); a new session that found none is
    refused with the code (e.g. `capacity_exhausted`, the hub places the next attempt), and so is every real failure;
 2. for a new task: a running VM of the workgroup of the current size (`VM_CPUS` / `VM_MEMORY_MIB`) whose room is
@@ -533,8 +535,10 @@ class VmManager:
                     await self.touch(found.id)
                     return found, lost
                 why = await self._stays(found, bond)
-                if why is not None and room.takes_resume():
-                    # a resume tied to its VM needs room for itself only, its task is there already (`Room`)
+                own = bond is not None and bond.vm_id == found.id
+                if own and room.takes_resume():
+                    # a resume on its own VM needs room for itself only, its task is there already (`Room`) - also one
+                    # that could leave with a complete checkpoint: no move, no restore, no new VM for nothing
                     placement.room, placement.stay = room, why
                     await self.touch(found.id)
                     return found, lost

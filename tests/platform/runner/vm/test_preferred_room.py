@@ -271,6 +271,28 @@ def test_a_resume_tied_to_its_vm_takes_it_with_room_for_itself(harness: Harness)
     assert alerts(harness) == []
 
 
+def test_a_resume_with_a_complete_checkpoint_stays_where_it_has_room_for_itself(harness: Harness) -> None:
+    """Second review of ADR-364 addendum 1: a resume with a complete checkpoint could leave its own VM, but that VM has
+    room for the session itself (`Room.takes_resume`) - it resumes there, no move, no restore, no new VM."""
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+    rooms: dict[str, Room] = {}
+
+    async def body(manager: VmManager) -> Any:
+        full, _other = await two_vms(harness, rooms)(manager)
+        rooms[full] = Room(False, 3584, 3584, 0.25, 0.5, 0, 2048)
+        StoreHook().install(manager)
+        session = paused(harness, full)
+        complete(harness, session)
+        chosen = await manager.ensure_vm(ORG, WG_A, prefer=[full], bond=resume_bond(harness, session))
+        return full, chosen.id
+
+    full, chosen = harness.run(body)
+    assert chosen == full
+    line = placements(harness)[-1]
+    assert (line["reason"], line["fits"], line["passed_over"], line.get("stay")) == ("preferred", "no", "none", None)
+
+
 def test_only_a_lack_of_room_makes_a_resume_that_left_its_vm_wait(harness: Harness) -> None:
     """Review of ADR-364 addendum 1 point 7: a resume that left its own VM waits (`vm_full`) only when no VM has room
     (`capacity_exhausted`); a real failure on the way (a clone that failed) fails it as before, never an endless
