@@ -796,6 +796,7 @@ agent-platform agents list                                       # your connecte
 agent-platform agents revoke --id <agent_id>                     # or --all; revoking yourself ends your access
 agent-platform platform invite [--expires-hours 72]              # a platform invitation (inviters; anybody when open)
 agent-platform platform settings                                 # switches, operator-subscription list, your roles
+agent-platform platform fleet                                    # every device and VM (platform admins), no names
 agent-platform platform list
 agent-platform platform revoke --id <invite_id>
 agent-platform security                                          # checks the web build against its manifest
