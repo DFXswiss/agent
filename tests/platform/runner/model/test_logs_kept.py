@@ -1,0 +1,162 @@
+"""U-RUN-model (ADR-440 section 3): production logs stay with Anthropic after a model switch.
+
+Once a `loki.query` of a task succeeded (its row in `runner.operation`), no start, resume or fallback moves a session
+of that task to the platform access (OpenRouter), whatever the owner's fallback settings allow:
+
+- **fallback**: a running session on a used-up own subscription waits with `model_quota_exhausted` (no DFX choice)
+  instead of being switched to the platform access;
+- **resume**: a suspended session whose own access was removed fails `model_quota_exhausted` instead of resuming its
+  transcript on the platform access;
+- **subagent**: a child that requires a model of the platform access is refused with the plain reason, and its start
+  fails `model_quota_exhausted` (towards an older hub `model_access_unavailable`);
+- **unaffected**: a query of another task, or one that did not succeed, changes nothing.
+
+Real session starts and resumes against the fake guest over the credential hub and a real store."""
+
+from __future__ import annotations
+
+import asyncio
+import uuid
+from typing import Any
+
+import pytest
+
+from agent_runner.model import access, fallback, limits, pauses
+from agent_runner.model.access import AccessRefused
+
+from ..sessions.kit import TASK, WG, desired, session_id
+from .fallback_kit import AT, HOUR, FKit, entry, state
+from .kit import ALICE, FLASH, Env, model_env, model_kit, store_record, subscription_body
+from .test_fallback import mark, run, running, transitions
+from .test_removed_access import remove_own
+
+OWN = limits.own_key(ALICE)
+OTHER_TASK = "01930004-0000-7000-8000-000000000002"
+
+
+async def queried(pool: Any, *, task_id: str = TASK, op_state: str = "succeeded", op_type: str = "loki.query") -> None:
+    """A `loki.query` (or another type) of a session of the task, in `op_state`, as the pipeline records it."""
+    async with pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO runner.operation (id, session_id, task_id, wg_id, type, state, params)"
+            " VALUES (%s, %s, %s, %s, %s, %s, '{}')",
+            (str(uuid.uuid4()), session_id(1), task_id, WG, op_type, op_state),
+        )
+
+
+UNAFFECTED = [
+    pytest.param(None, id="no-query"),
+    pytest.param({"task_id": OTHER_TASK}, id="other-task"),
+    pytest.param({"op_state": "failed"}, id="failed-query"),
+    pytest.param({"op_type": "dfx.debug"}, id="other-type"),
+]
+
+
+@pytest.mark.parametrize("query", UNAFFECTED)
+def test_fallback_moves_an_unaffected_session_to_the_platform(store_dsn: str, query: dict[str, str] | None) -> None:
+    async def body(found: FKit) -> None:
+        sid = await running(found)
+        if query is not None:
+            await queried(found.env.pool, **query)
+        await mark(found, OWN)
+        await fallback.run_once(found.deliverer)
+        reasons = [(t["state"], t["reason"]) for t in await transitions(found, sid)]
+        assert ("suspended", "model_switched") in reasons
+        assert found.credentials()[-1][1]["access"] == "platform"
+        assert "model_logs_kept" not in found.log()
+
+    run(store_dsn, None, body, desired_state=state(entry(1, own_to_dfx=True)))
+
+
+def test_fallback_never_moves_a_session_that_read_production_logs(store_dsn: str) -> None:
+    async def body(found: FKit) -> None:
+        sid = await running(found)
+        await queried(found.env.pool)
+        await mark(found, OWN)
+        await fallback.run_once(found.deliverer)
+        last = (await transitions(found, sid))[-1]
+        assert (last["state"], last["reason"], last["wait_until"], last["dfx_choice"]) == (
+            "suspended",
+            "model_quota_exhausted",
+            "2026-11-18T12:07:00.000Z",
+            False,
+        )
+        assert [c["access"] for _s, c in found.credentials()] == []  # nothing provisioned on the platform access
+        pause = await found.pause_row(sid)
+        assert pause is not None
+        assert pause.kind == pauses.WAIT
+        # its own subscription is free again: it continues there, never on the platform access
+        found.wall.now = AT + HOUR
+        await fallback.run_once(found.deliverer)
+        assert found.guest.texts() == [fallback.AVAILABLE]
+        assert [c["access"] for _s, c in found.credentials()] == ["subscription"]
+        assert await found.pause_row(sid) is None
+
+    run(store_dsn, None, body, desired_state=state(entry(1, own_to_dfx=True, consent=True)))
+
+
+@pytest.mark.parametrize("logs", [False, True])
+def test_a_resume_keeps_the_transcript_off_the_platform_access(store_dsn: str, *, logs: bool) -> None:
+    async def body(found: FKit) -> None:
+        sid = await running(found, state_="idle")
+        await found.state(sid, "suspended")
+        if logs:
+            await queried(found.env.pool)
+        await remove_own(found)  # no own access left: only the platform access would serve the resume
+        outcome = await found.deliverer.resumer.resume(await found.stored(sid))
+        stored = await found.stored(sid)
+        if not logs:
+            assert outcome == "resumed"
+            assert (stored.model_access, found.credentials()[-1][1]["access"]) == ("platform", "platform")
+            return
+        assert outcome == "model_quota_exhausted"
+        assert stored.state == "failed"
+        last = (await transitions(found, sid))[-1]
+        assert (last["state"], last["reason"]) == ("failed", "model_quota_exhausted")
+        assert found.credentials() == []
+        assert f"model_logs_kept session_id={sid} to=-" in found.log()
+
+    run(store_dsn, None, body, desired_state=state(entry(1)))
+
+
+def test_a_subagent_that_requires_a_platform_model_is_refused_with_the_reason(store_dsn: str) -> None:
+    async def main() -> None:
+        async with model_env(store_dsn) as env:
+            await check_subagent(env)
+
+    asyncio.run(main())
+
+
+async def check_subagent(env: Env) -> None:
+    store_record(env, "claude_subscription", subscription_body())
+    found = await model_kit(env)
+    senv = found.session_env
+    child = desired(2, depth=1, parent_session_id=session_id(1), model_id_pref=FLASH, model_required=True)
+    walked = await access.walk(senv, child, probe=True)
+    assert (walked.found, walked.logs, walked.barred) == (None, False, True)  # before: only the crossing rule bars it
+    assert "fallback.own_to_dfx" in (access.refusal(senv, child, walked) or ("", ""))[1]
+    await queried(env.pool)
+    walked = await access.walk(senv, child, probe=True)
+    assert (walked.found, walked.releases, walked.logs) == (None, [], True)
+    code, text = access.refusal(senv, child, walked) or ("", "")
+    assert code == "model_not_allowed"
+    assert text == f"The model {FLASH} needs DFX model access. {access.LOGS}"
+    senv.desired = state(api=True)
+    with pytest.raises(AccessRefused) as refused:
+        await access.resolve(senv, child)
+    assert refused.value.reason == "model_quota_exhausted"
+    senv.desired = state(api=False)
+    with pytest.raises(AccessRefused) as refused:
+        await access.resolve(senv, child)
+    assert refused.value.reason == "model_access_unavailable"
+    assert f"model_logs_kept session_id={session_id(2)} to=-" in "\n".join(found.lines)
+    # its main session still starts on the owner's own subscription
+    assert (await access.resolve(senv, desired(1))).label == "subscription"
+
+
+def test_which_steps_run_anthropic_models() -> None:
+    assert [step for step in ("subscription", "api_key", access.OPERATOR, "platform") if access.anthropic(step)] == [
+        "subscription",
+        "api_key",
+        access.OPERATOR,
+    ]

@@ -7,7 +7,8 @@ Two rules, in this order:
   access to Anthropic: the runner's record of the session's model access (`runner.session.model_access`, set when the
   session starts and on every switch) is one of the owner's own Anthropic accesses (`model.provision.CREDENTIAL_KINDS`:
   `api_key` and `subscription`, whose upstream is the Anthropic API). The platform access (OpenRouter) or an access
-  not yet known is refused with `rights_denied` before the login is opened.
+  not yet known is refused with `rights_denied` before the login is opened. After a successful query the task's
+  sessions never move to such an access either (`loki.reads`, `model.access.walk`).
 - the shared rules of a task owner's own released credential (`credentials.owner_access`): only the owner's own
   instructions, a record that opens on this device, a sealed release naming the session's workgroup with the owner's
   explicit access to it, a usable body (an `https` URL, a user, a printable password).
