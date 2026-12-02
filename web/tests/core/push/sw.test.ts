@@ -125,6 +125,13 @@ describe('push', () => {
       'A task is waiting for your answer.',
     ],
     [
+      'decision',
+      'Entscheidung nötig',
+      'Eine Aufgabe wartet auf eine Entscheidung von dir.',
+      'Decision needed',
+      'A task is waiting for your decision.',
+    ],
+    [
       'assigned',
       'Neue Aufgabe für dich',
       'Dir wurde eine Aufgabe zugewiesen.',
@@ -142,7 +149,8 @@ describe('push', () => {
       kind: 'task.idle',
       variant,
       url: '/o/a/t/b',
-      tag: 'task:b',
+      // `<kind>:<task_id>`: a newer notification of the same task replaces the older one
+      tag: 'task.idle:b',
       notification_id: 'n1',
       unread: 3,
     };
@@ -157,7 +165,7 @@ describe('push', () => {
           badge: '/icons/icon-192.png',
           lang: 'de',
           data: { url: '/o/a/t/b' },
-          tag: 'task:b',
+          tag: 'task.idle:b',
           renotify: true,
         },
       ],

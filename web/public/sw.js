@@ -6,7 +6,8 @@
    - push: the hub sends no text, only the kind of event (`variant`), the page to open and the language. The
      notification text comes from the table below. A payload that is missing or cannot be read still shows a generic
      notification (the subscription promises a visible notification for every push). `unread` sets the app badge
-     where the browser supports it.
+     where the browser supports it. The `tag` (`<kind>:<task_id>`) makes a newer notification of the same task
+     replace the older one, and `renotify` alerts again for it.
    - notificationclick: opens only pages of this origin. The page is stored for a minute in the cache
      `agent-push-open` (the only cache of this worker), so a page that was asleep can still open it, then an open
      window is focused and asked to open the page with its router; without an answer it is navigated, and without a
@@ -25,6 +26,7 @@ const TEXTS = {
     done: ['Aufgabe fertig', 'Eine Aufgabe ist fertig.'],
     failed: ['Aufgabe gescheitert', 'Eine Aufgabe ist gescheitert.'],
     answer: ['Antwort nötig', 'Eine Aufgabe wartet auf deine Antwort.'],
+    decision: ['Entscheidung nötig', 'Eine Aufgabe wartet auf eine Entscheidung von dir.'],
     assigned: ['Neue Aufgabe für dich', 'Dir wurde eine Aufgabe zugewiesen.'],
     blocked: ['Aufgabe blockiert', 'Eine Aufgabe kommt nicht weiter.'],
     reply: ['Neue Antwort', 'Zu einer Aufgabe gibt es eine Antwort.'],
@@ -34,6 +36,7 @@ const TEXTS = {
     done: ['Task done', 'A task is done.'],
     failed: ['Task failed', 'A task failed.'],
     answer: ['Answer needed', 'A task is waiting for your answer.'],
+    decision: ['Decision needed', 'A task is waiting for your decision.'],
     assigned: ['New task for you', 'A task was assigned to you.'],
     blocked: ['Task blocked', 'A task cannot go on.'],
     reply: ['New reply', 'There is a reply on a task.'],
