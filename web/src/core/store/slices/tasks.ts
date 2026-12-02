@@ -138,6 +138,8 @@ export interface TaskList {
   readonly nextBefore: string | null;
   readonly status: ListStatus;
   readonly code: string | null;
+  /** Increased whenever membership from this server-authoritative list must be read from its first page again. */
+  readonly revision: number;
 }
 
 /**
@@ -157,6 +159,8 @@ export interface TasksState {
   readonly sessions: Readonly<Record<string, SessionEntry>>;
   readonly lists: Readonly<Record<string, TaskList>>;
   readonly launches: Readonly<Record<string, Launch>>;
+  /** Workgroup → accepted live `task` frames; rows read by list requests never change this signal. */
+  readonly liveChanges: Readonly<Record<string, number>>;
   /** Hub clock minus browser clock (ms) from the last `hello`; null before the first one. */
   readonly hubOffsetMs: number | null;
 }
@@ -169,7 +173,7 @@ declare module '../store' {
 
 export const slice: Slice<'tasks'> = {
   name: 'tasks',
-  initial: () => ({ tasks: {}, sessions: {}, lists: {}, launches: {}, hubOffsetMs: null }),
+  initial: () => ({ tasks: {}, sessions: {}, lists: {}, launches: {}, liveChanges: {}, hubOffsetMs: null }),
 };
 
 // --- validation of hub rows (malformed rows are ignored, never half-applied) ---
@@ -223,6 +227,7 @@ const emptyList = (wg: string, state: string | null): TaskList => ({
   nextBefore: null,
   status: 'idle',
   code: null,
+  revision: 0,
 });
 
 const idleLists = new Map<string, TaskList>();
@@ -303,19 +308,45 @@ function placeInLists(lists: TasksState['lists'], tasks: TasksState['tasks'], ro
   return next;
 }
 
+/** Applies fresh rows and updates the loaded lists they can be classified into. */
+function applyTasks(state: TasksState, rows: readonly TaskRow[]): TasksState {
+  const tasks = withRows(state, rows);
+  if (tasks === state.tasks) return state;
+  let lists = state.lists;
+  for (const row of rows) if (tasks[row.task_id] === row) lists = placeInLists(lists, tasks, row);
+  return { ...state, tasks, lists };
+}
+
 /** Applies task rows (older rows than the stored ones are ignored; lists follow the row's workgroup and state). */
 export function putTasks(store: Store, rows: readonly TaskRow[]): void {
   if (rows.length === 0) return;
+  store.update('tasks', (state) => applyTasks(state, rows));
+}
+
+/**
+ * Clears server-authoritative list membership and advances its request barrier. Responses that started before this
+ * reset must not restore either an old first page or an old pagination page.
+ */
+export function invalidateTaskLists(store: Store, wgs: readonly string[], filter: string | null): void {
+  if (wgs.length === 0) return;
   store.update('tasks', (state) => {
-    const tasks = withRows(state, rows);
-    if (tasks === state.tasks) return state;
     let lists = state.lists;
-    // a row was applied when the stored row changed (it may carry the figures of the row it replaced)
-    for (const row of rows) {
-      const applied = tasks[row.task_id]!;
-      if (applied !== state.tasks[row.task_id]) lists = placeInLists(lists, tasks, applied);
+    for (const wg of new Set(wgs)) {
+      const key = listKey(wg, filter);
+      const list = state.lists[key] ?? emptyList(wg, filter);
+      lists = {
+        ...lists,
+        [key]: {
+          ...list,
+          ids: [],
+          nextBefore: null,
+          status: 'idle',
+          code: null,
+          revision: list.revision + 1,
+        },
+      };
     }
-    return { ...state, tasks, lists };
+    return { ...state, lists };
   });
 }
 
@@ -409,7 +440,15 @@ export const frames: Readonly<Record<string, (store: Store, data: unknown, now: 
     if (Number.isFinite(hubTime)) setHubOffset(store, hubTime - now);
   },
   task: (store, data) => {
-    if (isTaskRow(data)) putTasks(store, [data]);
+    if (!isTaskRow(data)) return;
+    store.update('tasks', (state) => {
+      const next = applyTasks(state, [data]);
+      if (next === state) return state;
+      return {
+        ...next,
+        liveChanges: { ...next.liveChanges, [data.wg_id]: (next.liveChanges[data.wg_id] ?? 0) + 1 },
+      };
+    });
   },
   session: (store, data, now) => {
     if (!isRecord(data) || !isSessionRow(data.session)) return;

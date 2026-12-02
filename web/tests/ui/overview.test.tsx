@@ -6,6 +6,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
+import { applyFrame } from '../../src/core/net/frames';
 import { HubError } from '../../src/core/net/signedFetch';
 import { flushAttention, queueAttention } from '../../src/core/store/slices/attention';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
@@ -176,6 +177,74 @@ describe('task overview', () => {
     expect(openCalls() - before).toBe(9); // three overview lists across the three readable workgroups
   });
 
+  it('drops an older-page card from its stale board stage after an authoritative live attention reload', async () => {
+    const t = await taskWorld();
+    const task = 'moved-past-first-page';
+    const cursor = 'eyJzdGFnZSI6IndhaXRpbmciLCJwYWdlIjoyfQ';
+    const firstPage = Array.from({ length: 50 }, (_, index) =>
+      taskRow(t, { task_id: `waiting-${String(index).padStart(2, '0')}`, last_activity_at: at(9) }),
+    );
+    const older = taskRow(t, { task_id: task, last_activity_at: at(1) });
+    let authoritativeStage: 'waiting' | 'working' = 'waiting';
+    const route = `GET /v1/workgroups/${t.wg}/tasks`;
+    t.client.on(route, (_body, target) => {
+      const params = new URL(target, 'https://hub.example').searchParams;
+      const stage = params.get('state') === 'closed' ? 'closed' : params.get('overview');
+      const before = params.get('before');
+      if (stage === 'waiting' && before === null) return { tasks: firstPage, next_before: cursor };
+      if (stage === 'waiting' && before === cursor)
+        return { tasks: authoritativeStage === 'waiting' ? [older] : [], next_before: null };
+      if (stage === 'working') return { tasks: authoritativeStage === 'working' ? [older] : [], next_before: null };
+      if (stage === 'no_agent' || stage === 'closed') return { tasks: [], next_before: null };
+      throw new Error(`unexpected board request: ${target}`);
+    });
+    for (const scope of [t.org, t.wg])
+      t.client.on(`GET /v1/scopes/${scope}/events`, () => ({ events: [], next_before: null }));
+
+    const calls = (stage: string, before: string | null) =>
+      t.client.of(route).filter((call) => {
+        const params = new URL(call.target, 'https://hub.example').searchParams;
+        return params.get('overview') === stage && params.get('before') === before;
+      }).length;
+    const cards = (stage: 'waiting' | 'working') =>
+      within(screen.getByTestId(`tasks.board.stage.${stage}`)).queryAllByTestId('tasks.board.card');
+    const taskCards = (stage: 'waiting' | 'working') =>
+      cards(stage).filter((card) => card.getAttribute('data-task') === task);
+    const visibleTaskCards = () =>
+      screen.getAllByTestId('tasks.board.card').filter((card) => card.getAttribute('data-task') === task);
+
+    mount(t, 'en', '?view=board');
+    await waitFor(() => expect(cards('waiting')).toHaveLength(50));
+    fireEvent.click(screen.getByTestId('tasks.board.waiting.load-more'));
+    await waitFor(() => expect(calls('waiting', cursor)).toBe(1));
+    await waitFor(() => expect(taskCards('waiting')).toHaveLength(1));
+
+    const waitingReloads = calls('waiting', null);
+    const workingReloads = calls('working', null);
+    authoritativeStage = 'working';
+    act(() => {
+      setActiveOrg(t.store, t.org);
+      applyFrame(
+        t.store,
+        'attention',
+        attention(task, { category: 'working', reason: 'working', seq: 2, since: at(9), updated_at: at(9) }),
+        0,
+      );
+      flushAttention(t.store);
+    });
+
+    await waitFor(() => expect(calls('waiting', null)).toBe(waitingReloads + 1));
+    await waitFor(() => expect(calls('working', null)).toBe(workingReloads + 1));
+    await waitFor(() => expect(taskCards('working')).toHaveLength(1));
+    expect(taskCards('waiting')).toHaveLength(0);
+    expect(visibleTaskCards()).toHaveLength(1);
+
+    fireEvent.click(screen.getByTestId('tasks.board.waiting.load-more'));
+    await waitFor(() => expect(calls('waiting', cursor)).toBe(2));
+    expect(taskCards('waiting')).toHaveLength(0);
+    expect(visibleTaskCards()).toHaveLength(1);
+  });
+
   it('keeps List as the default, opens a real row preview, and puts the explicit Board choice in browser history', async () => {
     const { t } = await world();
     const router = mount(t);
@@ -339,6 +408,93 @@ describe('task overview', () => {
     await waitFor(() =>
       expect(t.client.calls.some((call) => call.target.includes(`${t.wg}/tasks?state=working`))).toBe(true),
     );
+  });
+
+  it('reloads server-filtered membership when live task frames change assignee and topic independently', async () => {
+    const t = await taskWorld({ member: true });
+    const task = 'live-filter-membership';
+    const wantedTopic = await idOf('wanted-topic');
+    const otherTopic = await idOf('other-topic');
+    putEvents(t.store, t.org, [
+      event(t, t.org, 1, { kind: 'member.profile', ref: t.me.id, author: t.me.id }, { display_name: 'Bob' }),
+      event(t, t.org, 2, { kind: 'member.profile', ref: t.ada.id, author: t.ada.id }, { display_name: 'Ada' }),
+      event(t, t.org, 3, { kind: 'topic.profile', ref: wantedTopic, author: t.ada.id }, { name: 'Wanted' }),
+      event(t, t.org, 4, { kind: 'topic.profile', ref: otherTopic, author: t.ada.id }, { name: 'Other' }),
+    ]);
+    putEvents(t.store, t.wg, [
+      event(t, t.wg, 1, { kind: 'task.meta', task, author: t.ada.id }, { title: 'Live filter task' }),
+    ]);
+    let authoritative = taskRow(t, {
+      task_id: task,
+      state: 'working',
+      assignee_id: t.ada.id,
+      topic_id: otherTopic,
+      state_at: at(1),
+      last_activity_at: at(1),
+    }) as TaskRow;
+    const route = `GET /v1/workgroups/${t.wg}/tasks`;
+    t.client.on(route, (_body, target) => {
+      const params = new URL(target, 'https://hub.example').searchParams;
+      const stage = params.get('state') === 'closed' ? 'closed' : params.get('overview');
+      if (stage === 'waiting' || stage === 'no_agent' || stage === 'closed') return { tasks: [], next_before: null };
+      if (stage !== 'working') throw new Error(`unexpected board request: ${target}`);
+      const assignee = params.get('assignee');
+      const topic = params.get('topic');
+      const matchesAssignee = assignee === null || authoritative.assignee_id === assignee;
+      const matchesTopic = topic === null || authoritative.topic_id === topic;
+      return { tasks: matchesAssignee && matchesTopic ? [authoritative] : [], next_before: null };
+    });
+    for (const scope of [t.org, t.wg])
+      t.client.on(`GET /v1/scopes/${scope}/events`, () => ({ events: [], next_before: null }));
+
+    const filteredWorkingCalls = (assignee: string | null, topic: string | null) =>
+      t.client.of(route).filter((call) => {
+        const params = new URL(call.target, 'https://hub.example').searchParams;
+        return (
+          params.get('overview') === 'working' && params.get('assignee') === assignee && params.get('topic') === topic
+        );
+      }).length;
+    const cards = () =>
+      within(screen.getByTestId('tasks.board.stage.working'))
+        .queryAllByTestId('tasks.board.card')
+        .filter((card) => card.getAttribute('data-task') === task);
+
+    mount(t, 'en', '?view=board');
+    await waitFor(() => expect(cards()).toHaveLength(1));
+    fireEvent.change(screen.getByTestId('tickets.filter.assignee'), { target: { value: t.me.id } });
+    await waitFor(() => expect(cards()).toHaveLength(0));
+    const assigneeReloads = filteredWorkingCalls(t.me.id, null);
+    expect(assigneeReloads).toBeGreaterThan(0);
+
+    authoritative = taskRow(t, {
+      task_id: task,
+      state: 'working',
+      assignee_id: t.me.id,
+      topic_id: otherTopic,
+      state_at: at(2),
+      last_activity_at: at(2),
+    }) as TaskRow;
+    act(() => applyFrame(t.store, 'task', authoritative, 0));
+    await waitFor(() => expect(filteredWorkingCalls(t.me.id, null)).toBe(assigneeReloads + 1));
+    await waitFor(() => expect(cards()).toHaveLength(1));
+
+    fireEvent.change(screen.getByTestId('tickets.filter.assignee'), { target: { value: '' } });
+    fireEvent.change(screen.getByTestId('tickets.filter.topic'), { target: { value: wantedTopic } });
+    await waitFor(() => expect(cards()).toHaveLength(0));
+    const topicReloads = filteredWorkingCalls(null, wantedTopic);
+    expect(topicReloads).toBeGreaterThan(0);
+
+    authoritative = taskRow(t, {
+      task_id: task,
+      state: 'working',
+      assignee_id: t.me.id,
+      topic_id: wantedTopic,
+      state_at: at(3),
+      last_activity_at: at(3),
+    }) as TaskRow;
+    act(() => applyFrame(t.store, 'task', authoritative, 0));
+    await waitFor(() => expect(filteredWorkingCalls(null, wantedTopic)).toBe(topicReloads + 1));
+    await waitFor(() => expect(cards()).toHaveLength(1));
   });
 
   it('falls back to all workgroups when the chosen one is no longer readable', async () => {

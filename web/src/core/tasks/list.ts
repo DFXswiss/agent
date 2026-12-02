@@ -73,6 +73,7 @@ export async function loadTasks(
   const list = taskList(store.getState().tasks, wg, filter);
   if (!refresh && (list.status === 'loading' || (more && list.nextBefore === null))) return [];
   const generation = store.generation;
+  const revision = list.revision;
   if (!refresh) listLoading(store, wg, filter);
   try {
     const body = await context.client.request('GET', listTarget(wg, filter, more ? list.nextBefore : null));
@@ -83,11 +84,18 @@ export async function loadTasks(
       (body.next_before === null || typeof body.next_before === 'string');
     if (!valid) throw new HubError('unavailable', 200);
     const rows = body.tasks as TaskRow[];
-    if (store.generation !== generation) return [];
+    if (store.generation !== generation || taskList(store.getState().tasks, wg, filter).revision !== revision) {
+      return [];
+    }
     listPage(store, { wg, state: filter, rows, nextBefore: body.next_before as string | null, first: !more, refresh });
     return rows;
   } catch (error) {
-    if (store.generation === generation && !refresh) listFailed(store, wg, filter, sendErrorCode(error));
+    if (
+      store.generation === generation &&
+      taskList(store.getState().tasks, wg, filter).revision === revision &&
+      !refresh
+    )
+      listFailed(store, wg, filter, sendErrorCode(error));
     return [];
   }
 }

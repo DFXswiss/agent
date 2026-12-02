@@ -17,7 +17,7 @@
 import { type OrgState, WG } from '../log/state';
 import { workgroupOrder } from '../org/members';
 import { orgEntry } from '../store/slices/orgs';
-import { type TaskList, taskList, type TaskRow, type TasksState } from '../store/slices/tasks';
+import { invalidateTaskLists, type TaskList, taskList, type TaskRow, type TasksState } from '../store/slices/tasks';
 import type { StoreState } from '../store/store';
 import { selectOwner, selectTitle } from './directory';
 import { comesAfter, orderOf } from './filters';
@@ -158,6 +158,19 @@ export async function loadOverview(
   refresh = false,
 ): Promise<void> {
   await Promise.all(wgs.map((wg) => loadTasks(context, wg, state, false, refresh)));
+}
+
+/**
+ * Invalidates server-authoritative membership and reads it again from the first page. The per-list revision rejects
+ * initial or pagination responses that began before the invalidation; ordinary reconnect refreshes keep their pages.
+ */
+export async function invalidateOverview(
+  context: TasksContext,
+  wgs: readonly string[],
+  state: string | null,
+): Promise<void> {
+  invalidateTaskLists(context.store, wgs, state);
+  await loadOverview(context, wgs, state);
 }
 
 /**

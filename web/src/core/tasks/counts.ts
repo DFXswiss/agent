@@ -62,16 +62,24 @@ export async function loadCounts(
 
 /**
  * A selector of what the counters depend on among the loaded rows of the workgroups in `key` (IDs joined by commas):
- * each row's ID, state, status and urgency. A text, so it changes only when a row appears or one of these changes (a
- * live row frame; the task state moves a task between the overviews), and the counters are loaded again then – not on
- * every page of the list.
+ * each row's ID, state, status, urgency, assignee and topic. A text, so it changes only when a row appears or one of
+ * these changes (a live row frame can move a task into a server-filtered list), and the counters are loaded again then.
  */
 export function selectCountsSignature(key: string): (state: StoreState) => string {
   const wgs = new Set(key === '' ? [] : key.split(','));
   return (state) =>
     Object.values(state.tasks.tasks)
       .filter((row) => wgs.has(row.wg_id))
-      .map((row) => `${row.task_id}:${row.state}:${rowStatus(row)}:${row.urgency ?? 'normal'}`)
+      .map((row) =>
+        [
+          row.task_id,
+          row.state,
+          rowStatus(row),
+          row.urgency ?? 'normal',
+          row.assignee_id ?? 'none',
+          row.topic_id ?? 'none',
+        ].join(':'),
+      )
       .sort()
       .join();
 }

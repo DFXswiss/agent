@@ -18,6 +18,7 @@ import {
   titleList,
   titles,
 } from '../../../src/core/tasks/list';
+import { invalidateOverview } from '../../../src/core/tasks/overview';
 import { eventsTarget, NEWEST, PAGE_MAX } from '../../../src/core/net/pages';
 import { pullEvents, pullOnce, pullPages } from '../../../src/core/tasks/pull';
 import { signCert } from '../../../src/core/crypto/agent';
@@ -25,6 +26,16 @@ import { actor } from '../log/world';
 import { taskRow, taskWorld, type TaskWorld } from './world';
 
 const page = (rows: unknown[], next: string | null = null) => ({ tasks: rows, next_before: next });
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((done, fail) => {
+    resolve = done;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
+}
 
 function entry(
   scope: string,
@@ -63,6 +74,7 @@ describe('loadTasks', () => {
     expect(taskList(t.store.getState().tasks, t.wg, null)).toMatchObject({ ids: ['b', 'a'], nextBefore: null });
     expect(await loadTasks(t.context, t.wg, null, true)).toEqual([]);
     expect(t.client.calls).toHaveLength(2);
+    expect(t.store.getState().tasks.liveChanges).toEqual({});
     expect(await loadTasks(t.context, t.wg, null)).toHaveLength(1);
     expect(taskList(t.store.getState().tasks, t.wg, null).ids).toEqual(['b']);
   });
@@ -139,6 +151,53 @@ describe('loadTasks', () => {
     });
     await loadTasks(t.context, t.wg, null);
     expect(t.store.getState().tasks.lists).toEqual({});
+  });
+
+  it('rejects initial and pagination responses that began before list invalidation', async () => {
+    const t = await taskWorld();
+    const filter = 'overview=working';
+    const first = deferred<unknown>();
+    const stalePage = deferred<unknown>();
+    let request = 0;
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, (_body, target) => {
+      request += 1;
+      if (request === 1) return first.promise;
+      if (request === 3 && target.includes('before=')) return stalePage.promise;
+      return page([taskRow(t, { task_id: `fresh-${request}` })], request === 2 ? 'next' : null);
+    });
+
+    const staleInitial = loadTasks(t.context, t.wg, filter);
+    await invalidateOverview(t.context, [t.wg], filter);
+    first.resolve(page([taskRow(t, { task_id: 'stale-initial' })]));
+    expect(await staleInitial).toEqual([]);
+    expect(taskList(t.store.getState().tasks, t.wg, filter).ids).toEqual(['fresh-2']);
+
+    const pagination = loadTasks(t.context, t.wg, filter, true);
+    const reloaded = invalidateOverview(t.context, [t.wg], filter);
+    stalePage.resolve(page([taskRow(t, { task_id: 'stale-page' })]));
+    expect(await pagination).toEqual([]);
+    await reloaded;
+    expect(taskList(t.store.getState().tasks, t.wg, filter).ids).toEqual(['fresh-4']);
+  });
+
+  it('does not turn a rejected stale request into a current list failure', async () => {
+    const t = await taskWorld();
+    const filter = 'overview=waiting';
+    const stale = deferred<unknown>();
+    let request = 0;
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => {
+      request += 1;
+      return request === 1 ? stale.promise : page([taskRow(t, { task_id: 'current' })]);
+    });
+    const superseded = loadTasks(t.context, t.wg, filter);
+    await invalidateOverview(t.context, [t.wg], filter);
+    stale.reject(new HubError('unavailable', 503));
+    expect(await superseded).toEqual([]);
+    expect(taskList(t.store.getState().tasks, t.wg, filter)).toMatchObject({
+      ids: ['current'],
+      status: 'ready',
+      code: null,
+    });
   });
 
   it('selects the rows of a list as a stable array', async () => {
