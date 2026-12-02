@@ -443,6 +443,27 @@ def test_concurrent_starts_of_one_session_share_one_scanner(
     assert got[0] is got[1] is got[2] is created.sessions[A]
 
 
+def test_the_end_of_a_session_waits_for_its_start_in_progress(
+    context: ControlContext, make: Callable[..., Capture], tmp_path: Path
+) -> None:
+    created = make(scan_seconds=3600.0, reconcile_seconds=3600.0)
+    walks: list[str] = []
+    created.scan = lambda session, scanner: walks.append(session.id)  # type: ignore[method-assign]
+    save(context, workspace(tmp_path, A), A)
+    starter = threading.Thread(target=created.ensure_scanner, args=(A,))
+    ender = threading.Thread(target=created.agent_ended, args=(A,))
+    with created.walks.turn():
+        starter.start()
+        until(lambda: A in created._starting)  # the baseline waits for its turn
+        ender.start()
+        time.sleep(0.05)
+        assert walks == []  # the end waits for the start, not past it
+    starter.join(5)
+    ender.join(5)
+    assert walks == [A]  # then the last pass of the started capture
+    assert created.sessions == {}
+
+
 def test_a_failed_start_lets_the_next_caller_start_again(
     context: ControlContext, make: Callable[..., Capture], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -514,9 +535,9 @@ def test_an_import_without_capture_waits_for_a_start_in_progress(
     save(context, base, A)
     imported: list[bool] = []
     starter = threading.Thread(target=created.ensure_scanner, args=(A,))
+    transient = WorkspaceScanner(context.journal, A, str(base), os.getuid())
 
     def importing() -> None:
-        transient = WorkspaceScanner(context.journal, A, str(base), os.getuid())
         with created._transient(transient, "repos/o/r", Survey({})):
             imported.append(A in created.sessions)
 
@@ -530,6 +551,7 @@ def test_an_import_without_capture_waits_for_a_start_in_progress(
     starter.join(5)
     importer.join(5)
     assert imported == [True]  # and then the running capture adopts it
+    assert transient.walked_bytes is None  # the transient scanner never started a baseline of its own
     assert created._starting == {}
 
 
