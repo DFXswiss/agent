@@ -156,15 +156,21 @@ test('"net free" over time stands at the top: a line per provider, its exact val
   // 5 hours free again in 3 hours (59 % × 18 % → 18 %), everything at 100 % when the week resets in 6 days
   const toggle = history.getByTestId('subscriptions.preview.switch');
   await expect(toggle).toBeChecked();
-  await expect(history.getByTestId('subscriptions.preview.note')).toContainText('Every step is the reset of a window.');
+  await expect(history.getByTestId('subscriptions.preview.note')).toContainText(
+    '– every step is the reset of a window.',
+  );
   const line = history.getByTestId('subscriptions.preview.line');
   await expect(line).toHaveAttribute('data-line', 'workspace:claude');
   for (const mark of ['50', '75', '100'])
-    await expect(line.locator(`[data-mark="${mark}"]`)).toHaveText(new RegExp(`^${mark}% freefrom .+ \\(in [56] d \\d+ h\\)$`));
+    await expect(line.locator(`[data-mark="${mark}"]`)).toHaveText(
+      new RegExp(`^${mark}% freefrom .+ \\(in [56] d \\d+ h\\)$`),
+    );
   const phone = info.project.name.startsWith('mobile');
   if (phone) {
-    // a sparkline of every line, labelled with its newest measured value (never a foreseen one)
-    await expect(history.getByTestId('monitoring.chart.sparkline')).toHaveText('DFX Workspace · Claude: 10.6%');
+    // a sparkline of every line, labelled with its newest measured value (never a foreseen one), with its preview
+    const spark = history.getByTestId('monitoring.chart.sparkline');
+    await expect(spark).toHaveText('DFX Workspace · Claude: 10.6%');
+    await expect(spark.locator('path[data-part="preview"]')).toHaveCount(1);
   } else {
     // the uPlot chart: legend and the tooltip with the exact value and time under the cursor; at the right end the
     // preview, marked as such

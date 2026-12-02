@@ -75,7 +75,11 @@ const C = row('c', [win('five_hour', 100, null), win('seven_day', 10, T + 2 * D)
 
 describe('the steps of the preview', () => {
   it('are the resets of the counted windows and the releases in (now, now + 7 days], each once', () => {
-    const late = row('late', [win('five_hour', 10, T + 8 * D), win('weekly:Opus', 90, T + 4 * H)], exhausted(T + 9 * D));
+    const late = row(
+      'late',
+      [win('five_hour', 10, T + 8 * D), win('weekly:Opus', 90, T + 4 * H)],
+      exhausted(T + 9 * D),
+    );
     const passed = row('passed', [win('five_hour', 10, T - H), win('seven_day', 10, T + PREVIEW_MS)], exhausted(T - H));
     expect(changes([A, B, C, late, passed, row('none', null, null)], T)).toEqual([
       T + H,

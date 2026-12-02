@@ -10,7 +10,7 @@ import { useEffect, useLayoutEffect, useRef } from 'react';
 import uPlot from 'uplot';
 import 'uplot/dist/uPlot.min.css';
 import { fitting, pointTime, splitAt, stepIndex, topPoints } from './preview';
-import { colorOf, type ChartProps } from './types';
+import { colorOf, type ChartProps, NOW_STROKE, PREVIEW_FILL, PREVIEW_TEXT } from './types';
 
 export const HEIGHT = 200;
 
@@ -40,11 +40,6 @@ function tooltipPlugin(current: { readonly current: ChartProps }, tooltip: HTMLD
     },
   };
 }
-
-/** The colours of the preview's area (canvas colours: the caption ≥ 4.5 contrast on the background). */
-export const PREVIEW_FILL = '#eff6ff';
-export const PREVIEW_TEXT = '#1e40af';
-export const NOW_STROKE = '#111827';
 
 /** The font of the texts drawn on the canvas, in canvas pixels. */
 const font = (bold: boolean) => `${bold ? '600' : '400'} ${Math.round(12 * uPlot.pxRatio)}px system-ui, sans-serif`;
@@ -90,7 +85,13 @@ function previewPlugin(current: { readonly current: ChartProps }): uPlot.Plugin 
         for (const point of topPoints(data, preview)) {
           ctx.fillStyle = colorOf(point.position);
           ctx.beginPath();
-          ctx.arc(plot.valToPos(point.x, 'x', true), plot.valToPos(preview.top, 'y', true), 4.5 * ratio, 0, 2 * Math.PI);
+          ctx.arc(
+            plot.valToPos(point.x, 'x', true),
+            plot.valToPos(preview.top, 'y', true),
+            4.5 * ratio,
+            0,
+            2 * Math.PI,
+          );
           ctx.fill();
         }
         ctx.restore();
@@ -145,8 +146,7 @@ export default function UPlotChart(props: ChartProps) {
       ],
       // in the preview the cursor (and with it the legend's values) stands on the step it is in, not on the nearest point
       cursor: {
-        dataIdx: (plot, _series, closest, seconds) =>
-          stepIndex(plot.data[0], seconds, latest.current.preview, closest),
+        dataIdx: (plot, _series, closest, seconds) => stepIndex(plot.data[0], seconds, latest.current.preview, closest),
       },
       axes: [
         {

@@ -43,16 +43,16 @@ export function splitAt(
 /** The point the cursor at `seconds` stands on: in the preview the last point at or before it (a value holds until the
  *  next point, so the nearest point could be the next step), else – and in a chart without a preview – `closest`. */
 export function stepIndex(
-  x: readonly number[],
+  x: ArrayLike<number>,
   seconds: number,
   preview: ChartPreview | undefined,
   closest: number,
 ): number {
   if (preview === undefined || seconds < preview.from) return closest;
   let found = closest;
-  x.forEach((at, index) => {
-    if (at >= preview.from && at <= seconds) found = index;
-  });
+  for (let index = 0; index < x.length; index += 1) {
+    if (x[index]! >= preview.from && x[index]! <= seconds) found = index;
+  }
   return found;
 }
 

@@ -216,7 +216,8 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
      the time of day, with the date when it is not today – "from 12/06/2026 13:00 (in 3 d 18 h)"), "already now" for a mark it holds now, "not within 7 days" for one it does not reach; a line
      without a figure has none. The tooltip, the legend ("… · preview") and the data table (the time "… · preview", now
      "… · now") mark the foreseen values, so the dashes are never the only sign of the preview. A phone's sparkline
-     shows what was measured, up to now; the milestones and the table carry the preview there.
+     draws the same on one time axis (solid up to the line "now", dashed steps on the light background after it) and
+     stays labelled with the newest measured value; the milestones and the table name the preview there.
    - **The page's own figure, no second rule.** Computed in the browser from the rows the page has (their readings and
      the hub's states), with the switch "Fable" as the list and the chart (`forFable`): the value of a line at a time
      `t` is its total of §3 (`sections`: the mean of `accountFree` of its counted subscriptions) evaluated at `t`
@@ -239,7 +240,7 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
      switching the preview off gives the past the whole width again. No other preview length and no second scale.
    - Parity: `agent-platform subscriptions history --preview [--fable]` adds `preview` – per line its points and its
      milestones, computed by the same rule from the newest measurement of each subscription (its reading and the hub's
-     states as the list shows them).
+     states as the list shows them; `agent_platform.subpreview`).
 
 4. **Where.** A card on the home page (the situation view of the landing organization, which needs no choice since
    KOR-68 stage 0), the same three levels, with a link to the page `/subscriptions` (the switches, the

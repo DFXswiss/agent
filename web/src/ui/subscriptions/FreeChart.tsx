@@ -3,10 +3,7 @@
 // only · Claude" – (y the share left in percent, 0 to 100 %; x the time), the range switch of the monitoring charts (24 h, 7, 30, 90 days), the legend and the tooltip with the exact
 // value and time (uPlot, wide screens), a sparkline of every line on a phone, and the accessible data table; a step
 // without a measurement is a gap. It follows the switch "Fable" of the page. Read when shown, when the range changes and
-// every `REFRESH_MS`; the figures are computed again with every new list of the page. Next to the range switch the
-// switch "Preview next 7 days" (on by default, ADR-091 section 3d): the chart continues the course by how every line
-// recovers if nothing more is used from now on, with one sentence of explanation above it and the milestones below
-// (`FreePreview.tsx`, `core/subscriptions/preview.ts`); off, the chart is the course alone.
+// every `REFRESH_MS`; the figures are computed again with every new list of the page.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { requestErrorCode } from '../../core/requests/client';
 import {
@@ -65,6 +62,10 @@ function useHistory(rangeId: string) {
   return { read: found !== null && found.range === rangeId ? found : null, error, reload };
 }
 
+/** The chart with, next to the range switch, the switch "Preview next 7 days" (on by default, ADR-091 section 3d): on,
+ *  the chart continues the course by how every line recovers if nothing more is used from now on, with one sentence of
+ *  explanation above it and the milestones below (`FreePreview.tsx`, `core/subscriptions/preview.ts`); off, the chart
+ *  is the course alone. */
 export function FreeChart({ rows, fable }: { readonly rows: readonly SubscriptionRow[]; readonly fable: boolean }) {
   const { t } = useTexts();
   const [rangeId, setRangeId] = useState(DEFAULT_HISTORY_RANGE);

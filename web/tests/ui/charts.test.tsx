@@ -14,8 +14,8 @@ import {
   stepIndex,
   topPoints,
 } from '../../src/ui/charts/preview';
-import { Sparkline, sparkMax, sparkPath } from '../../src/ui/charts/Sparkline';
-import { colorOf, SERIES_COLORS } from '../../src/ui/charts/types';
+import { Sparkline, sparkAhead, sparkMax, sparkPath } from '../../src/ui/charts/Sparkline';
+import { colorOf, PREVIEW_FILL, SERIES_COLORS } from '../../src/ui/charts/types';
 import { I18nProvider } from '../../src/ui/i18n';
 
 vi.mock('../../src/ui/charts/UPlotChart', () => ({
@@ -166,11 +166,29 @@ describe('a chart with a preview', () => {
     expect(fitting(['Preview · long', 'Preview'], 3, measure)).toBe('');
   });
 
-  it('shows only what was measured on a phone, and marks the foreseen rows of the data table', async () => {
+  it('draws the preview in the sparkline of a phone, and marks the foreseen rows of the data table', async () => {
     const list = { matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() };
     window.matchMedia = vi.fn(() => list) as never;
-    render(wrap(<Chart id="free" {...props} data={data} labels={['A', 'B']} preview={preview} />));
-    expect(screen.getByTestId('monitoring.chart.sparkline')).toHaveTextContent('A: 50 c · B: 20 c');
+    const view = render(wrap(<Chart id="free" {...props} data={data} labels={['A', 'B']} preview={preview} />));
+    // labelled with the newest measured value of each line, never a foreseen one
+    const spark = screen.getByTestId('monitoring.chart.sparkline');
+    expect(spark).toHaveTextContent('A: 50 c · B: 20 c');
+    // one time axis from 1 to 9 s: now (2 s) at 15 of 120; measured solid up to now, foreseen dashed as steps
+    expect(sparkAhead(data, preview, 100)).toEqual({
+      now: 15,
+      measured: ['M0.0 19.2 L15.0 16.0', 'M15.0 25.6'],
+      foreseen: ['M15.0 16.0 H60.0 V0.0 H120.0 V0.0', 'M15.0 25.6 H60.0 V12.8 H120.0 V6.4'],
+    });
+    const paths = [...view.container.querySelectorAll('svg path')];
+    expect(paths.map((path) => [path.getAttribute('d'), path.getAttribute('data-part')])).toEqual([
+      ['M0.0 19.2 L15.0 16.0', null],
+      ['M15.0 16.0 H60.0 V0.0 H120.0 V0.0', 'preview'],
+      ['M15.0 25.6', null],
+      ['M15.0 25.6 H60.0 V12.8 H120.0 V6.4', 'preview'],
+    ]);
+    expect(paths[1]).toHaveAttribute('stroke-dasharray', '4 3');
+    expect(view.container.querySelector('svg rect')).toHaveAttribute('fill', PREVIEW_FILL);
+    expect(view.container.querySelector('svg line')).toHaveAttribute('x1', '15');
     await act(async () => screen.getByTestId('monitoring.chart.table-toggle').click());
     const rows = screen.getAllByTestId('monitoring.chart.table.row');
     expect(rows.map((row) => row.getAttribute('data-kind'))).toEqual(['preview', 'preview', 'now', 'measured']);
@@ -189,6 +207,17 @@ describe('data table', () => {
     const rows = screen.getAllByTestId('monitoring.chart.table.row');
     expect(rows.map((row) => row.textContent)).toEqual(['t32 c', 't2–', 't11 c']);
     expect(rows.every((row) => row.getAttribute('data-kind') === 'measured')).toBe(true);
+    expect(screen.queryByTestId('monitoring.chart.table.cut')).toBeNull();
+  });
+
+  it('shows the points of a preview on top of the measured buckets of the longest range', () => {
+    // 360 measured steps (90 days), then now and two foreseen points: nothing is cut
+    const x = Array.from({ length: TABLE_ROWS + 3 }, (_, index) => index);
+    const data = { x, series: [{ metric: 'free', values: x.map(() => 50) }] };
+    render(wrap(<DataTable {...props} data={data} preview={{ ...preview, from: TABLE_ROWS }} timeLabel="Time" />));
+    const rows = screen.getAllByTestId('monitoring.chart.table.row');
+    expect(rows).toHaveLength(TABLE_ROWS + 3);
+    expect(rows.at(-1)).toHaveAttribute('data-kind', 'measured');
     expect(screen.queryByTestId('monitoring.chart.table.cut')).toBeNull();
   });
 

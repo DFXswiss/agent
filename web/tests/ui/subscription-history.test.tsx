@@ -153,7 +153,7 @@ describe('the course of "net free"', () => {
     expect(toggle).toBeChecked();
     expect(within(section).getByRole('checkbox', { name: 'Preview next 7 days' })).toBe(toggle);
     expect(within(section).getByTestId('subscriptions.preview.note')).toHaveTextContent(
-      'Right of “now”: how net free recovers if nothing more is used from now on. Every step is the reset of a window.',
+      'Right of “now”: how net free recovers if nothing more is used from now on – every step is the reset of a window.',
     );
     // the chart continues from the time of the read (the app's clock, T0) with the preview's texts
     expect(chart).toHaveAttribute('data-from', String(T0 / 1000));
@@ -178,7 +178,7 @@ describe('the course of "net free"', () => {
     expect(milestones).toHaveTextContent('When free again – without further use');
     const line = within(milestones).getByTestId('subscriptions.preview.line');
     expect(line).toHaveAttribute('data-line', 'workspace:claude');
-    expect(within(line).getByRole('table', { name: 'DFX Workspace · Claude' })).toBe(line);
+    expect(within(milestones).getByRole('table', { name: 'DFX Workspace · Claude' })).toBe(line);
     const marks = within(line).getAllByTestId('subscriptions.preview.mark');
     expect(marks.map((mark) => mark.getAttribute('data-mark'))).toEqual(['50', '75', '100']);
     expect(marks[0]).toHaveTextContent('50% freealready now');

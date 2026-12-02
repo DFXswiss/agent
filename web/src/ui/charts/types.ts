@@ -15,7 +15,7 @@ export interface ChartProps {
   /** The top of the y axis (a share in percent: 100); absent, the largest value with headroom. */
   readonly yMax?: number;
   /** A preview after now (`ChartPreview`); absent, every point is measured. */
-  readonly preview?: ChartPreview;
+  readonly preview?: ChartPreview | undefined;
 }
 
 /**
@@ -42,3 +42,9 @@ export interface ChartPreview {
 export const SERIES_COLORS = ['#1d4ed8', '#b45309', '#047857', '#7c3aed'] as const;
 
 export const colorOf = (index: number): string => SERIES_COLORS[index % SERIES_COLORS.length]!;
+
+/** The colours of a preview (canvas and SVG colours): its background, its caption (contrast ≥ 4.5 on that background)
+ *  and the line "now". */
+export const PREVIEW_FILL = '#eff6ff';
+export const PREVIEW_TEXT = '#1e40af';
+export const NOW_STROKE = '#111827';

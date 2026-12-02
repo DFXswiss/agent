@@ -35,8 +35,7 @@ const REACHED = 1e-9;
 export function releasedAt(rows: readonly SubscriptionRow[], now: number, t: number): SubscriptionRow[] {
   return rows.map((row) => {
     const usage = row.usage;
-    if (usage?.state !== 'exhausted' || usage.release === null || usage.release <= now || usage.release > t)
-      return row;
+    if (usage?.state !== 'exhausted' || usage.release === null || usage.release <= now || usage.release > t) return row;
     return { ...row, usage: { state: 'usable', binding: usage.binding, release: null } };
   });
 }

@@ -16,16 +16,6 @@ the holder of the platform role `operator` (a file named like an own subscriptio
 one's sealed name - is that subscription, as on the page). The answer: the range, its span and step, and per category
 that holds a subscription and provider (`lines`) its points `{at, free_percent}` (the start of the step). A malformed
 answer of the hub is `response_invalid`.
-
-`--preview` (ADR-091 section 3d, twin of `web/src/core/subscriptions/preview.ts` and the preview of the chart) adds
-`preview`: from now (`from`) to 7 days later (`until`), per line how its total recovers if nothing more is used - the
-page's figure at each later time from the newest measurement of each subscription (its reading and the hub's states as
-the list shows them): a window whose reset has passed is free again, the fuller of the week and the week of Fable binds
-at that time, an exhausted subscription is 0 % until its known release (`release` of the hub's state; of a token file
-its `until`, for Fable the later of it and `fable.release`) and counts with its windows from then on, one without a
-known release stays 0 %. Its `points` are now, every reset or release at which the total changes, and the end; its
-`milestones` name for 50, 75 and 100 % free the first point that reaches it (`from` when it holds already now, null
-when not within the 7 days).
 """
 
 from __future__ import annotations
@@ -35,6 +25,7 @@ from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlencode
 
+from agent_platform import subpreview
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
@@ -54,10 +45,6 @@ PROVIDER = ("claude", "Claude")
 WORKSPACE, VIEW = "workspace", "view"
 CATEGORIES = (WORKSPACE, VIEW)
 """The categories of the page (`CATEGORIES` of the web): what sessions may use, what is only to look at."""
-PREVIEW_MS = 7 * 86_400_000
-"""The length of the preview: 7 days (`PREVIEW_MS` of `web/src/core/subscriptions/preview.ts`)."""
-MARKS = (50, 75, 100)
-"""The marks of "net free" whose time the preview names (`MARKS` of the web)."""
 
 
 def now_ms() -> int:
@@ -91,30 +78,21 @@ def _windows(value: object) -> list[tuple[str, float, int | None]]:
     return found
 
 
-def _state(value: object) -> tuple[str, int | None]:
-    """The hub's state of a sample and the release of an exhausted one (None when unknown)."""
+def _state(value: object) -> str:
     if not isinstance(value, dict) or not isinstance(value.get("usable"), bool):
         raise unverified("response_invalid")
-    return ("usable", None) if value["usable"] else ("exhausted", _ms(value.get("release")))
+    return "usable" if value["usable"] else "exhausted"
 
 
 def _measured(
-    at: int,
-    unreadable: bool,
-    windows: list[Any],
-    *,
-    usage: tuple[str | None, int | None],
-    fable: tuple[str | None, int | None],
-    fable_windows: Any,
+    at: int, unreadable: bool, windows: list[Any], *, usage: str | None, fable: str | None, fable_windows: Any
 ) -> dict[str, Any]:
     return {
         "at": at,
         "unreadable": unreadable,
         "windows": windows,
-        "usage": usage[0],
-        "release": usage[1],
-        "fable_usage": fable[0],
-        "fable_release": fable[1],
+        "usage": usage,
+        "fable_usage": fable,
         "fable_windows": fable_windows,
     }
 
@@ -141,35 +119,17 @@ def file_sample(value: object) -> dict[str, Any] | None:
         return None
     state = entry.get("state")
     counted = state in ("usable", "exhausted")
-    until = _ms(entry.get("until")) if state == "exhausted" else None
-    usage = (state if counted else "other", until)
+    usage = state if counted else "other"
     used = entry.get("used_percent")
     windows = [] if used is None else [("fullest", float(used), _ms(entry.get("resets_at")))]
     fable = entry.get("fable")
     if not isinstance(fable, dict):
-        return _measured(at, not entry["readable"], windows, usage=usage, fable=(None, None), fable_windows=[])
+        return _measured(at, not entry["readable"], windows, usage=usage, fable=None, fable_windows=[])
     exhausted = state == "exhausted" or fable.get("release") is not None
     fable_state = "other" if not counted else "exhausted" if exhausted else "usable"
-    # released when the later of the file's own release and the release of its used-up window ends (`fileFable`)
-    releases = [found for found in (until, _ms(fable.get("release"))) if found is not None]
-    fable_release = max(releases) if fable_state == "exhausted" and releases else None
     fable_used = fable.get("used_percent")
     fable_windows = [] if fable_used is None else [("fullest", float(fable_used), _ms(fable.get("resets_at")))]
-    return _measured(
-        at,
-        not entry["readable"],
-        windows,
-        usage=usage,
-        fable=(fable_state, fable_release),
-        fable_windows=fable_windows,
-    )
-
-
-def counted_windows(sample: dict[str, Any], fable: bool) -> list[tuple[str, float, int | None]]:
-    """The windows whose shares left make the figure (`countedWindows` after `forFable` of the web): the 5 hours and
-    the week (a token file its one window), with `fable` also the week of Fable (a token file its Fable window)."""
-    windows = sample["windows"] if not fable or sample["fable_windows"] is None else sample["fable_windows"]
-    return [found for found in windows if found[0] in WHOLE or (fable and is_fable(found[0]))]
+    return _measured(at, not entry["readable"], windows, usage=usage, fable=fable_state, fable_windows=fable_windows)
 
 
 def figure(sample: dict[str, Any] | None, fable: bool, now: int) -> float | None:
@@ -182,9 +142,10 @@ def figure(sample: dict[str, Any] | None, fable: bool, now: int) -> float | None
         return 0.0
     if usage is None:
         return None
+    windows = sample["windows"] if not fable or sample["fable_windows"] is None else sample["fable_windows"]
     seen: dict[str, float] = {}
-    for name, used, resets in counted_windows(sample, fable):
-        if name not in seen:
+    for name, used, resets in windows:
+        if (name in WHOLE or (fable and is_fable(name))) and name not in seen:
             seen[name] = 100.0 if resets is not None and resets <= now else max(0.0, 100.0 - used)
     if not seen:
         return None
@@ -257,58 +218,7 @@ def _files(account: Account, answer: dict[str, Any], step: int, since: int) -> d
     return {label: sorted(steps.values(), key=lambda item: item["at"]) for label, steps in newest.items()}
 
 
-def released(sample: dict[str, Any], fable: bool, now: int, at: int) -> dict[str, Any]:
-    """The sample as it counts at `at` when nothing more is used after `now` (`releasedAt` of the web): exhausted with a
-    known release in `(now, at]`, it is usable from its release on; else as it is."""
-    key = "fable_usage" if fable else "usage"
-    release = sample["fable_release" if fable else "release"]
-    if sample[key] != "exhausted" or release is None or not now < release <= at:
-        return sample
-    return {**sample, key: "usable"}
-
-
-def changes(samples: list[dict[str, Any]], fable: bool, now: int) -> list[int]:
-    """The moments in `(now, now + PREVIEW_MS]` at which a figure can change (`changes` of the web): the resets of the
-    counted windows and the releases of the exhausted subscriptions, ascending, each once."""
-    found: set[int | None] = set()
-    for sample in samples:
-        if sample["fable_usage" if fable else "usage"] == "exhausted":
-            found.add(sample["fable_release" if fable else "release"])
-        found.update(resets for _name, _used, resets in counted_windows(sample, fable))
-    return sorted(at for at in found if at is not None and now < at <= now + PREVIEW_MS)
-
-
-def _mean(samples: list[dict[str, Any]], fable: bool, now: int, at: int) -> float | None:
-    """The total of a category at `at` without further use: the mean of the figures of its subscriptions."""
-    figures = [found for sample in samples if (found := figure(released(sample, fable, now, at), fable, at)) is not None]
-    return sum(figures) / len(figures) if figures else None
-
-
-def preview(samples: list[dict[str, Any]], fable: bool, now: int) -> dict[str, Any]:
-    """The preview of one category (`preview` and `milestones` of the web, ADR-091 section 3d): from the newest sample
-    of each of its subscriptions, its total now, at every moment it changes and at the end of the 7 days (`points`),
-    and when it reaches 50 %, 75 % and 100 % free (`milestones`: `at` the time, `from` of the preview when it holds
-    already now, null when not within the 7 days; none for a category without a figure)."""
-    end = now + PREVIEW_MS
-    moments = [now, *(at for at in changes(samples, fable, now) if at < end), end]
-    points: list[tuple[int, float | None]] = []
-    for index, moment in enumerate(moments):
-        value = _mean(samples, fable, now, moment)
-        if 0 < index < len(moments) - 1 and value == points[-1][1]:
-            continue
-        points.append((moment, value))
-    figures = [(moment, value) for moment, value in points if value is not None]
-    milestones = [
-        {"mark": mark, "at": next((_text(moment) for moment, value in figures if value >= mark - 1e-9), None)}
-        for mark in MARKS
-    ]
-    return {
-        "points": [{"at": _text(moment), "free_percent": value} for moment, value in points],
-        "milestones": milestones if figures else [],
-    }
-
-
-def history(account: Account, range_id: str, fable: bool, ahead: bool) -> dict[str, Any]:
+def history(account: Account, range_id: str, fable: bool) -> dict[str, Any]:
     """`subscriptions history` (module docstring)."""
     if range_id not in RANGES:
         raise PlatformError("invalid_argument", reason="range")
@@ -335,25 +245,16 @@ def history(account: Account, range_id: str, fable: bool, ahead: bool) -> dict[s
         rows.append((entry, records.get(entry["id"], []), [] if name is None else by_name.get(name.lower(), [])))
     pool: dict[str, Any] = {"use": {"pool": True, "orgs": []}}
     rows += [(pool, samples, []) for label, samples in files.items() if label.lower() not in names]
-    lines, foreseen = [], []
+    lines = []
     for category in CATEGORIES:
         members = [row for row in rows if (VIEW if _view_only(row[0]) else WORKSPACE) == category]
         if members:
             points = [
                 _point(members, start, start + step * 1000, fable, now) for start in range(since, until, step * 1000)
             ]
-            line = {"category": category, "provider": PROVIDER[0], "name": PROVIDER[1]}
-            lines.append({**line, "points": points})
-            # the newest measurement of each subscription: its reading and states as the list shows them now
-            newest = [
-                last for _entry, own, named in members if (last := sample_at(own, now + 1) or sample_at(named, now + 1))
-            ]
-            foreseen.append({**line, **preview(newest, fable, now)})
+            lines.append({"category": category, "provider": PROVIDER[0], "name": PROVIDER[1], "points": points})
     span = {"since": _text(since), "until": _text(until), "step": step}
-    result: dict[str, Any] = {"range": range_id, **span, "fable": fable, "lines": lines}
-    if ahead:
-        result["preview"] = {"from": _text(now), "until": _text(now + PREVIEW_MS), "lines": foreseen}
-    return result
+    return {"range": range_id, **span, "fable": fable, "lines": lines}
 
 
 def _point(rows: list[tuple[Any, ...]], start: int, end: int, fable: bool, now: int) -> dict[str, Any]:
@@ -370,7 +271,9 @@ def _point(rows: list[tuple[Any, ...]], start: int, end: int, fable: bool, now: 
 
 
 def _history(account: Account, args: Any, _context: Context) -> dict[str, Any]:
-    return history(account, args.range, args.fable, args.preview)
+    found = history(account, args.range, args.fable)
+    # the preview of the next 7 days (ADR-091 section 3d, `agent_platform.subpreview`)
+    return {**found, "preview": subpreview.preview(account, args.fable)} if args.preview else found
 
 
 def register(tree: Tree) -> None:
@@ -379,11 +282,9 @@ def register(tree: Tree) -> None:
         group,
         "history",
         _history,
-        'the course of "net free" per provider over 24 hours, 7, 30 or 90 days and, with --preview, its recovery over'
-        ' the next 7 days (the chart of "My subscriptions")',
-        example="agent-platform subscriptions history --range 7d --preview",
-        words="verlauf netto frei kurve diagramm zeitraum abos history course net free chart range subscriptions"
-        " vorschau erholung preview recovery milestones",
+        'the course of "net free" per provider over 24 hours, 7, 30 or 90 days (the chart of "My subscriptions")',
+        example="agent-platform subscriptions history --range 7d",
+        words="verlauf netto frei kurve diagramm zeitraum abos history course net free chart range subscriptions",
     )
     sub.add_argument("--range", default=DEFAULT_RANGE, help="24h (default), 7d, 30d or 90d")
     sub.add_argument("--fable", action="store_true", help="only what is left for Fable (the switch of the page)")

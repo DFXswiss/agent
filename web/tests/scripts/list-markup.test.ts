@@ -357,6 +357,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason:
       "the user's own subscriptions that need a login or a check for humans (at most 40, subscriptions-list.response.json)",
   },
+  'src/ui/subscriptions/FreePreview.tsx': {
+    count: 2,
+    reason:
+      'the milestones of the preview (ADR-091 section 3d): one table per line of the chart – the two categories by ' +
+      'provider (a closed set) – with its three marks (50, 75 and 100 % free)',
+  },
   'src/ui/subscriptions/UsageOverview.tsx': {
     count: 4,
     reason:
