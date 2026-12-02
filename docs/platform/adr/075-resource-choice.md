@@ -198,6 +198,10 @@ counts as "no limit" (the behaviour before this ADR).
 > - Not chosen: letting the runner overrule the guest's `unknown_type` (the guest has answered the session already and
 >   its contracts would refuse the result), and raising the minimum guest of HOT-38 for every new operation type.
 
+> **Addendum 9 (2026-12-02): a subagent follows the same placement rules as every other session.** Owner decision of
+> 2026-12-02: that a subagent always lands in its parent's VM regardless of the placement checks is a bug; subagents
+> follow the same rules as every other session. This replaces "a subagent lives in its parent's VM" of addendum 6.
+
 ### 2. Capacity report (runner → hub, additive)
 The `capacity` object of the heartbeat gains optional counters: `cpus`, `memory_total_mib`, `disk_free_mib`,
 `vms_running`, `sessions_active`, `work_vms_running` (the work VMs of the runner's other areas, reported through the
