@@ -182,9 +182,14 @@ function Summary({
                 workvms: formatRuntime(runtime.workvms.ms),
                 macs: formatRuntime(runtime.macs.ms),
               })
-            : t(machinesKnown === null ? 'consumption.runtime.machines-loading' : 'consumption.runtime.machines-unknown', {
-                sessions: formatRuntime(total.runtimeMs),
-              })}
+            : t(
+                machinesKnown === null
+                  ? 'consumption.runtime.machines-loading'
+                  : 'consumption.runtime.machines-unknown',
+                {
+                  sessions: formatRuntime(total.runtimeMs),
+                },
+              )}
         </Figure>
         <Figure label={t('consumption.cpu')} testId="consumption.cpu">
           {total.cpu === null
@@ -306,7 +311,9 @@ export function ConsumptionTab({ orgId, taskId }: TaskTabProps) {
           {t('consumption.load-failed', { reason: reason(read.code) })}
         </p>
       )}
-      {read.status === 'ready' && row !== undefined && <Summary found={read.found} org={orgId} wg={row.wg_id} task={taskId} />}
+      {read.status === 'ready' && row !== undefined && (
+        <Summary found={read.found} org={orgId} wg={row.wg_id} task={taskId} />
+      )}
       {items.length > 0 && (
         <section className="flex min-w-0 flex-col gap-2" aria-labelledby={breakdownId}>
           <h2 id={breakdownId} className="font-semibold">
