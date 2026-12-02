@@ -4,7 +4,7 @@
 
 - `sessions`: every session placed on the device that has not ended (`stopped`/`failed` are left out: the runner
   stops local sessions that are not desired) in a workgroup the device is still assigned to, oldest first - except the
-  local sessions on the owner's Mac (ADR-308, section `local_sessions` of `agent_hub.localsessions`) -, with the
+  local sessions of the first version (ADR-308; since its second revision a local session has no device) -, with the
   owner's model preference (`user_settings`, default `auto`). A main session names
   - `resume_from`: the task's previous main session when it had ended (`stopped`/`failed`) by the time the new one
     was created, **on any device** (a session still `stopping` is never resumed from); a session a device refused

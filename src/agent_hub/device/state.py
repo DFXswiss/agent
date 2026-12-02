@@ -68,7 +68,6 @@ SECTION_FIELDS: Mapping[str, Callable[[], Any]] = {
     "vm_switch_at": dict,  # HOT-24: the hub's time of each request of `vm_switch`
     "vm_upgrade_version": lambda: OMIT,  # HOT-24: always provided by `vmswitch` (2: `checkpoint_impossible` known)
     "agent_profiles": lambda: OMIT,
-    "local_sessions": list,  # ADR-308: the local sessions on the device's owner's Mac
     "task_modes": lambda: OMIT,
     "restore_reports": lambda: OMIT,  # always provided by the sessions area (`agent_hub.contexts.start_failures`)
 }

@@ -164,7 +164,7 @@ def test_every_allowed_comparison_still_exists() -> None:
         "if found[6] != user or author != str(user):\n    raise HubError('input_forbidden')",
         # agent_hub/tasks/queue.py: only the person's own prompt, the agent's was another person's
         "if author[0] != user:\n    raise HubError('forbidden')",
-        # agent_runner/localsessions/adopt.py: the Mac dropped the agent's message
+        # agent_runner/localsessions/adopt.py (first version, removed): the Mac dropped the agent's message
         "if event.author != adopted.desired.owner_id:\n    reason = 'author'",
         # agent_hub/community/store.py delete: the agent could not delete its user's message as its author
         "if author == user:\n    role = 'author'",

@@ -187,6 +187,12 @@ describe('chat timeline and items', () => {
         { state: 'failed', details: { step: 'x', guest_error: 'guest_protocol', guest_status: null } },
         { session: MAIN },
       ),
+      verified(
+        t,
+        'session.status',
+        { state: 'failed', reason: 'agent_start_failed', details: { local: 'not_adopted', cause: 'options_mismatch' } },
+        { session: MAIN },
+      ),
       verified(t, 'operation.params', {}, { session: MAIN }),
       verified(t, 'platform.read', { tool: 'x', arguments: {}, result_count: 0 }, { session: MAIN }),
       unverifiable,
@@ -234,6 +240,9 @@ describe('chat timeline and items', () => {
     expect(within(statuses[4]!).getByTestId('chat.status.cause')).toHaveTextContent(
       'The VM refused a call (guest_protocol).',
     );
+    // a local session the bridge on the person's computer did not take over says so, not "could not start" (ADR-308)
+    expect(statuses[5]).toHaveTextContent('The local session was not taken over (options_mismatch).');
+    expect(within(statuses[5]!).queryByTestId('chat.status.cause')).toBeNull();
     const row = screen.getAllByTestId('chat.item').find((item) => item.getAttribute('data-kind') === 'unverifiable')!;
     expect(row).toHaveTextContent('Unverifiable item (signature_invalid)');
     expect(row).toHaveAttribute('data-code', 'signature_invalid');

@@ -146,7 +146,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("hub_instance", T),
         ("connected_at", TS),
         ("last_heartbeat_at", TS),
-        ("inbox_drained", A),  # migration 0061: the scopes the device's last pull drained
+        ("inbox_drained", A),  # migration 0063_device_pull_epochs: the scopes the device's last pull drained
     ],
     "device_enrollment": [("invite_id", T), ("device_id", U), ("request", J), ("created_at", TS), ("certified_at", TS)],
     "invite": [
@@ -364,6 +364,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("recovery_cause", T),
         ("recovery_attempt", SI),
         ("placed_at", TS),
+        ("local_seen_at", TS),  # migration 0065: the last call of a local session's starter's agent (ADR-308)
+        ("local_control", T),  # migration 0065: a control kept for that call
     ],
     # 2.4.2 context checkpoints and pull-request links (KOR-33, ADR-072)
     "context_object": [
@@ -386,7 +388,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("kind", T),  # KOR-43, migration 0024
     ],
     "context_chunk": [("object_id", U), ("chunk_index", INT), ("ct", B), ("sha256", B)],
-    # failed starts from a checkpoint (migration 0064_context_start_failures)
+    # failed starts from a checkpoint (migration 0066_context_start_failures)
     "context_start_failure": [("session_id", U), ("task_id", U), ("object_id", U), ("failed_at", TS)],
     # 2.4.5 attachments of prompts (ATT-01, ADR-109, migration 0045)
     "attachment_object": [
@@ -659,7 +661,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("fetched_at", TS),
     ],
     "operator_quota": [("device_id", U), ("at", TS), ("snapshot", J), ("received_at", TS)],
-    # the course of the readings for the chart "net free" (SUB-HISTORY, migration 0061, ADR-091 section 3c)
+    # the course of the readings for the chart "net free" (SUB-HISTORY, migration 0062_subscription_history, ADR-091
+    # section 3c)
     "subscription_sample": [
         ("credential_id", U),
         ("owner_id", U),
@@ -943,7 +946,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "dfx_key_cost": ("device_id", "session_id"),
     "charge_person_daily": ("org_id", "day", "user_id", "kind"),
     "subscription_usage": ("credential_id", "slot", "user_id", "session_id"),
-    "subscription_sample": ("credential_id", "bucket"),  # SUB-HISTORY, migration 0061
+    "subscription_sample": ("credential_id", "bucket"),  # SUB-HISTORY, migration 0062_subscription_history
     "operator_sample": ("device_id", "label", "bucket"),
     "context_chunk": ("object_id", "chunk_index"),
     "attachment_chunk": ("object_id", "chunk_index"),
@@ -1112,7 +1115,8 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         ("subscription_need", "(owner_id)"),  # SUB-NEED, migration 0052
         ("subscription_usage", "(user_id, slot)"),  # KOR-75, migration 0042 (ADR-103)
         ("subscription_usage", "(owner_id)"),
-        ("subscription_sample", "(owner_id, bucket)"),  # SUB-HISTORY, migration 0061 (ADR-091 section 3c)
+        # SUB-HISTORY, migration 0062_subscription_history (ADR-091 section 3c)
+        ("subscription_sample", "(owner_id, bucket)"),
         ("subscription_sample", "(bucket)"),
         ("operator_sample", "(bucket)"),
         ("credential", "(owner_id, updated_at DESC, id DESC) WHERE (kind = 'mailbox'::text)"),  # KOR-74, migration 0040
