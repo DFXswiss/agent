@@ -49,8 +49,9 @@ Status: Accepted (2026-12-02)
   while the control process was down is still reported 5 s after its restart.
 - The file hints of PostToolUse are bounded per session (`MAX_HINTS`); paths beyond that bound were found by the next
   5 s walk and are now found by the next reconciliation.
-- `workspace_bytes` of the metrics (RUN-15 item 7) is the figure of the last walk, at most one reconciliation
-  interval old.
+- `workspace_bytes` of the metrics (RUN-15 item 7) is the figure of the last walk (the baseline or the last
+  reconciliation): for a working session at most one reconciliation interval old; a session that waits for a prompt
+  is not walked again until it works, so its figure is as old as its last walk.
 - Suites that seed files into a workspace without `Write`/`Edit` wait for the reconciliation (the ATK driver waits up
   to 360 s for the victim's index) or set `AGENT_GUEST_RECONCILE_SECONDS` low (the Linux rig: 5).
 - A baseline or last pass on the thread of an event waits for a walk that runs; a starting session's capture can thus

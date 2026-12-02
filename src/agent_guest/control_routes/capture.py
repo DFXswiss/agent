@@ -46,9 +46,11 @@ writes the index file while it holds the session's start (``Capture._starting``:
 it), so a later start does not report the import either.
 
 A restart of ``agent-guest-control`` loses the threads; the capture of a session that is still running is attached
-again at once by the start-up hook ``STARTUP`` of the restarted process (KOR-02), and by every later event or op
-(``Capture.attach_running``): the follower reads the transcript again and skips what the journal already holds, the
-scanner reports what changed since its index was written.
+again at once by the start-up hook ``STARTUP`` of the restarted process (KOR-02, ``Capture.attach_running``), and
+by every later event or op through a job of the scan worker (``Capture.attach_later``: the event or op does not wait
+for a baseline walk of another session): the follower reads the transcript again and skips what the journal already
+holds, the scanner reports what changed since its index was written (its first pass ``SCAN_SECONDS`` after the
+start).
 
 The start-up hook also removes what an older guest image recorded (``purge_recordings``, E-46): the recording file
 ``<session base>/terminal.cast`` of every session directory and the FIFO directory of its terminal recorder. The
@@ -88,6 +90,8 @@ CAPTURE_STATES = RUNNING_STATES | {"sandbox_ready", "resuming"}
 # the next of these passes.
 HINTS = "hints"
 """The key of the one hint job of the process on ``Capture.hints``."""
+ATTACH = "attach"
+"""The key (with the excluded session) of an attach job on ``Capture.scans`` (``Capture.attach_later``)."""
 SCAN_SHARE = 10
 """A walk of the workspace takes at most one tenth of the time: after a walk that cost the scanner thread t seconds of
 CPU the next pass waits at least ``SCAN_SHARE * t`` (a workspace of 100 000 files walks in seconds). CPU time, not
@@ -447,16 +451,25 @@ class Capture:
         self.follows.close()
 
     def attach_running(self, exclude: str | None = None) -> None:
-        """Attach the capture of running sessions that have none (after a restart of the control process)."""
+        """Attach the capture of running sessions that have none (after a restart of the control process); a session
+        whose start is in progress is left to it."""
         if self.closed:
             return
         for session in self.context.state.sessions():
             with self._lock:
-                attached = session.id in self.sessions
+                attached = session.id in self.sessions or session.id in self._starting
             if attached or session.id == exclude or session.state not in RUNNING_STATES:
                 continue
             if self.terminal.has_session(tmux.session_name(session.id)):
                 _logged("capture attach", partial(self.agent_starting, session.id))
+
+    def attach_later(self, exclude: str | None = None) -> None:
+        """``attach_running`` as a job of the scan worker: the op or event that asks for it never waits for the
+        baseline walk of another session. Requests with the same ``exclude`` before the job ran are one job."""
+        self.scans.schedule((ATTACH, exclude), partial(self._attach_job, exclude))
+
+    def _attach_job(self, exclude: str | None) -> None:
+        self.attach_running(exclude)
 
     # -- op -------------------------------------------------------------------------------------------------------
 
@@ -511,7 +524,7 @@ def _event(handler: Callable[[Capture, str], None]) -> Callable[[ControlContext,
         if current.closed:
             return  # a session event while the control process stops (its watchers end first)
         handler(current, session_id)
-        current.attach_running(exclude=session_id)
+        current.attach_later(exclude=session_id)
 
     return callback
 
@@ -529,7 +542,7 @@ def file_written(context: ControlContext, args: dict[str, Any]) -> dict[str, Any
     ):
         raise StateError("request_invalid")
     current = capture(context)
-    current.attach_running()
+    current.attach_later()
     return {"reported": current.file_written(args["session_id"], path, op)}
 
 

@@ -72,7 +72,7 @@ test('@E2E-40 @R-6.3 @R-P.5 @needs-vm a checkout of 3000 files adds no file chan
   orchestrator,
   authenticator,
 }) => {
-  test.setTimeout(600_000);
+  test.setTimeout(900_000); // one reconciliation interval of the guest (RECONCILE_SECONDS) is part of the test
   const files = tree();
   expect(Object.keys(files)).toHaveLength(FILES);
   await orchestrator.loadScenario('model', scenario);

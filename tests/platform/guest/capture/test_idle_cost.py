@@ -199,11 +199,12 @@ def test_a_busy_scanner_is_skipped_and_scanned_later(
     save(context, base, "working")
     held = created.ensure_scanner(SID)
     with held.scanner._lock:
+        before = len(scans)  # a first pass may have run before the lock was taken
         assert held.scanner.busy()
         time.sleep(0.1)  # ten intervals of scan_seconds (the retry of a busy scanner)
-        assert scans == []
+        assert len(scans) == before
     assert not held.scanner.busy()
-    until(lambda: len(scans) >= 1)
+    until(lambda: len(scans) > before)
 
 
 def test_the_default_walk_clock_is_the_thread_cpu_time(context: ControlContext) -> None:

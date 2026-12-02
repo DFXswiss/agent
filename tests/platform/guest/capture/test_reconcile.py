@@ -21,6 +21,7 @@ from agent_guest import scanner as scanner_module
 from agent_guest import tmux
 from agent_guest.apisock import token_sha256
 from agent_guest.control import ControlContext
+from agent_guest.control_routes import capture as capture_routes
 from agent_guest.control_routes.capture import Capture, SessionCapture, WalkTurn
 from agent_guest.control_routes.hooks import FILE_HINTS
 from agent_guest.scanner import Survey, WorkspaceScanner
@@ -422,6 +423,31 @@ def test_the_events_of_other_sessions_never_wait_for_a_walk(
         assert C not in created.sessions
     starter.join(5)
     assert C in created.sessions
+
+
+def test_an_op_attaches_other_sessions_without_waiting_for_their_baseline(
+    context: ControlContext, make: Callable[..., Capture], tmp_path: Path
+) -> None:
+    """After a restart C runs without capture and without an index: B's op asks for C's attach, which needs a baseline
+    behind the running walk; the op answers at once and C is attached by a job of the scan worker."""
+    created = make(scan_seconds=3600.0, reconcile_seconds=3600.0)
+    capture_routes.install(context, created)
+    base = workspace(tmp_path, B)
+    save(context, base, B)
+    created.ensure_scanner(B)
+    save(context, workspace(tmp_path, C), C)
+    (base / "work" / "written.txt").write_text("w\n")
+    args = {"session_id": B, "path": "written.txt", "op": "write"}
+    with created.walks.turn():  # a walk runs
+        started = time.monotonic()
+        assert capture_routes.file_written(context, args) == {"reported": True}
+        assert time.monotonic() - started < 0.5
+        until(lambda: C in created._starting)  # C's attach waits for its baseline on the scan worker
+        created.attach_running()  # a start in progress is left to it: no second start, no wait
+        assert time.monotonic() - started < 0.5
+    until(lambda: C in created.sessions)
+    assert created.sessions[C].follower is not None
+    vars(context).pop("_capture")
 
 
 def test_concurrent_starts_of_one_session_share_one_scanner(
