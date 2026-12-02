@@ -3,7 +3,9 @@
 `workvm-browser` runs `browser_evaluate` as `page.evaluate(expression)` and returns the JSON of the value (at most
 24000 characters); these tests do the same with local fixture pages (served by a route, no network). They need the
 Python package `playwright` (in the `test` extra) and a Chromium: the one of `playwright install chromium`, else a
-Chrome or Chromium on the PATH (GitHub's Ubuntu runners have Google Chrome). Without either they are skipped.
+Chrome or Chromium on the PATH (GitHub's Ubuntu runners have Google Chrome). Without either they are skipped locally;
+where the environment variable `CI` is set (GitHub Actions sets it) a missing Chromium fails them instead, so the
+coverage gate below cannot pass without running.
 
 `test_every_block_of_every_helper_runs` measures V8 block coverage of the helper code (CDP `Profiler`) over the calls
 of `COVERAGE_CALLS` and fails for any block of a helper that never ran.
@@ -12,6 +14,7 @@ of `COVERAGE_CALLS` and fails for any block of a helper that never ran.
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 from collections.abc import Iterator
@@ -122,9 +125,17 @@ PAGES = {
     "/pager-class": """<!doctype html><title>P</title><body><a href="/p9" class="next disabled">Next</a></body>""",
     "/pager-none": """<!doctype html><title>P</title><body><span>Next</span>
 <button>A button whose label is much longer than forty characters</button></body>""",
-    "/late": """<!doctype html><title>Late</title><body><div id="ghost" style="display:none">g</div>
-<script>setTimeout(() => { const d = document.createElement('div'); d.id = 'late'; d.textContent = 'here';
-document.body.append(d); }, 300);</script></body>""",
+    "/pager-parent": """<!doctype html><title>P</title><body><ul>
+<li class="disabled"><a href="#">Next</a></li><li><a href="#top">Previous</a></li></ul></body>""",
+    "/pager-rel-disabled": """<!doctype html><title>P</title><body>
+<span aria-disabled="true"><a rel="next" href="/p2">2</a></span></body>""",
+    "/broken": """<!doctype html><title>Broken</title><body><main>
+<a href="http://[::1/a.csv">broken file</a><a href="/ok.csv">ok file</a>
+<div class="it"><a class="l" href="http://[::1/x">bad</a></div><div class="it"><a class="l" href="/good">good</a></div>
+</main></body>""",
+    "/repeat": """<!doctype html><title>Repeat</title><body><main>
+<table><tr><td>a</td></tr><tr><td>a</td></tr></table><ul><li>x</li><li>x</li></ul><p>same</p><p>same</p>
+</main></body>""",
     "/long": "<!doctype html><title>Long</title><body>"
     + "".join(f"<p>Paragraph number {i} with some words in it.</p>" for i in range(600))
     + "</body>",
@@ -139,6 +150,8 @@ def launch(playwright: Any) -> Any:
             path = shutil.which(name)
             if path:
                 return playwright.chromium.launch(executable_path=path)
+    if os.environ.get("CI"):
+        pytest.fail("no Chromium in CI: the helper tests and their coverage gate must run")
     pytest.skip("no Chromium: run `playwright install chromium` or install Chrome")
 
 
@@ -186,28 +199,51 @@ def test_page_info(page: Any, build: ModuleType) -> None:
     assert info["ph"] > info["h"]
 
 
-def test_wait_for(page: Any, build: ModuleType) -> None:
-    found = run(page, build, "/late", "wait_for", {"selector": "#late", "timeout_ms": 5000})
-    assert found["found"] is True
-    assert run(page, build, "/late", "wait_for", {"selector": "#ghost"})["found"] is True
-    hidden = run(page, build, "/late", "wait_for", {"selector": "#ghost", "visible": True, "timeout_ms": 400})
-    assert hidden["found"] is False
-    assert hidden["ms"] >= 400
-    assert run(page, build, "/late", "wait_for", {"selector": "#late", "visible": True})["found"] is True
-    assert run(page, build, "/late", "wait_for", {"selector": "#never", "timeout_ms": -5})["found"] is False
-    quick = run(page, build, "/late", "wait_for", {"selector": "#never", "timeout_ms": 0})
-    assert quick["found"] is False
-    assert quick["ms"] < 1000
-    assert run(page, build, "/late", "wait_for", {"selector": "#never", "timeout_ms": "x"})["ms"] < 1000
+def test_there_is_no_waiting_helper(build: ModuleType) -> None:
+    """Waiting for a page state is the job of the existing tool browser_wait (REVIEW.md: use what already exists)."""
+    assert "wait_for" not in build.load()
 
 
-def test_wait_for_without_check_visibility(page: Any, build: ModuleType) -> None:
-    page.goto(f"{ORIGIN}/late")
+def test_shown_without_check_visibility(page: Any, build: ModuleType) -> None:
+    page.goto(f"{ORIGIN}/svg")
     page.evaluate("Element.prototype.checkVisibility = undefined")
-    expression = build.load()["wait_for"].expression
-    assert page.evaluate(expression({"selector": "#ghost", "visible": True, "timeout_ms": 0}))["found"] is False
-    page.evaluate("document.getElementById('ghost').style.display = ''")
-    assert page.evaluate(expression({"selector": "#ghost", "visible": True}))["found"] is True
+    items = page.evaluate(build.load()["items"].expression({"item": ".it", "fields": {"t": ""}}))
+    assert items == {"items": [{"t": "visible item"}], "truncated": False}
+
+
+def test_wrong_limits_give_the_default(page: Any, build: ModuleType) -> None:
+    """A limit below 1 or not a number gives the default: it never cuts rows from the end or empties a list."""
+    whole = run(page, build, "/long", "text")
+    assert (whole["chars"], whole["truncated"]) == (6000, True)
+    for bad in (-3, 0, "x", None, 0.5):
+        people = run(page, build, "/tables", "tables", {"index": 0, "max_rows": bad})
+        assert (people["tables"][0]["rows"], people["truncated"]) == ([["Ann", "London"], ["Bob", "Tokyo"]], False)
+        assert run(page, build, "/long", "text", {"max_chars": bad}) == whole
+        assert run(page, build, "/article", "links", {"limit": bad})["truncated"] is False
+        assert len(run(page, build, "/items", "items", {"item": ".q", "limit": bad})["items"]) == 3
+        assert run(page, build, "/article", "downloads", {"limit": bad})["truncated"] is False
+    assert len(run(page, build, "/tables", "tables", {"index": 1, "max_rows": 1.9})["tables"][0]["rows"]) == 1
+
+
+def test_a_link_that_does_not_parse_breaks_no_helper(page: Any, build: ModuleType) -> None:
+    ok = {"text": "ok file", "href": f"{ORIGIN}/ok.csv"}
+    assert run(page, build, "/broken", "downloads")["downloads"] == [{**ok, "ext": "csv"}]
+    assert run(page, build, "/broken", "links", {"same_origin": True})["links"] == [
+        ok,
+        {"text": "good", "href": f"{ORIGIN}/good"},
+    ]
+    assert len(run(page, build, "/broken", "links")["links"]) == 4
+    items = run(page, build, "/broken", "items", {"item": ".it", "fields": {"l": ".l@href"}})["items"]
+    assert items == [{"l": None}, {"l": f"{ORIGIN}/good"}]
+
+
+def test_a_selector_that_names_the_table_reads_it(page: Any, build: ModuleType) -> None:
+    result = run(page, build, "/tables", "tables", {"selector": "#t1"})
+    assert [(t["index"], t["id"], t["total_rows"]) for t in result["tables"]] == [(0, "t1", 2)]
+
+
+def test_text_keeps_repeated_rows_and_items(page: Any, build: ModuleType) -> None:
+    assert run(page, build, "/repeat", "text")["text"].split("\n") == ["| a |", "| a |", "- x", "- x", "same"]
 
 
 def test_text(page: Any, build: ModuleType) -> None:
@@ -367,6 +403,13 @@ def test_pager(page: Any, build: ModuleType) -> None:
     assert run(page, build, "/pager-disabled", "pager") == none
     assert run(page, build, "/pager-class", "pager") == none
     assert run(page, build, "/pager-none", "pager") == none
+    assert run(page, build, "/pager-rel-disabled", "pager") == none
+    assert run(page, build, "/pager-parent", "pager") == {
+        "next": None,
+        "prev": None,
+        "next_control": False,
+        "prev_control": True,
+    }
 
 
 def test_downloads(page: Any, build: ModuleType) -> None:
@@ -412,7 +455,6 @@ def test_display_contents_counts_as_visible(page: Any, build: ModuleType) -> Non
     assert run(page, build, "/contents", "links", {"match": "contents"})["links"][0]["text"] == "contents file"
     assert run(page, build, "/contents", "downloads")["downloads"][0]["href"] == f"{ORIGIN}/c.csv"
     assert run(page, build, "/contents", "pager")["next_control"] is True
-    assert run(page, build, "/contents", "wait_for", {"selector": "#cw", "visible": True})["found"] is True
 
 
 def test_long_urls_and_titles_stay_within_the_limit(page: Any, build: ModuleType) -> None:
@@ -436,11 +478,14 @@ COVERAGE_CALLS: list[Call] = [
     ("/contents", "links", None),
     ("/contents", "downloads", None),
     ("/contents", "pager", None),
-    ("/contents", "wait_for", {"selector": "#cw", "visible": True}),
-    ("/late", "wait_for", {"selector": "#late", "timeout_ms": 5000}),
-    ("/late", "wait_for", {"selector": "#late", "visible": True}),
-    ("/late", "wait_for", {"selector": "#ghost", "visible": True, "timeout_ms": 300}),
-    ("/late", "wait_for", {"selector": "#never", "timeout_ms": "x"}),
+    ("/pager-parent", "pager", None),
+    ("/pager-rel-disabled", "pager", None),
+    ("/broken", "downloads", None),
+    ("/broken", "links", {"same_origin": True}),
+    ("/broken", "items", {"item": ".it", "fields": {"l": ".l@href"}}),
+    ("/repeat", "text", None),
+    ("/tables", "tables", {"selector": "#t1", "max_rows": -3}),
+    ("/long", "text", {"max_chars": -5}),
     ("/article", "text", None),
     ("/article", "text", {"selector": "#nope"}),
     ("/tables", "text", None),
@@ -482,8 +527,6 @@ COVERAGE_CALLS: list[Call] = [
     ("/many", "downloads", {"limit": 500}),
 ]
 FALLBACK_CALLS: list[Call] = [
-    ("/late", "wait_for", {"selector": "#ghost", "visible": True, "timeout_ms": 0}),
-    ("/late", "wait_for", {"selector": "#late", "visible": True}),
     ("/article", "links", {"limit": 1}),
     ("/article", "text", None),
     ("/tables", "tables", None),
