@@ -66,7 +66,8 @@ NUMBERS = {
     word: value
     for value, word in enumerate(("one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"), 1)
 }
-_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
+_COMMENT = re.compile(r"<!--(?:-?>|.*?-->)", re.DOTALL)
+"""An HTML comment as GitHub reads it: `<!-->` and `<!--->` end at once and hide nothing."""
 _FENCE_OPEN = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 _FENCE_CLOSE = re.compile(r"^ {0,3}(`{3,}|~{3,})[ \t]*$")
 _INDENTED = re.compile(r"^(?: {4}|\t)")
@@ -88,7 +89,7 @@ _REPO_RULE = re.compile(
     re.MULTILINE,
 )
 _MODEL = r"[^\s.!?](?:[^!?]{0,78}[^\s.!?])?"
-"""A model name in a title: dots inside (`Claude Opus 5.5`), but no end of a sentence."""
+"""A model name in a title: dots inside (`Model A 5.5`), but no end of a sentence."""
 _REVIEW_SHAPE = re.compile(
     rf"^(?:(?:First|Second) review(?: with {_MODEL})?|(?:Erster|Zweiter) Review(?: mit {_MODEL})?"
     r"|Ready after \d+ review passes\.|Bereit nach \d+ Review-Durchläufen\."
@@ -223,8 +224,8 @@ def plain(line: str) -> str:
 def visible(body: str) -> str | None:
     """What GitHub shows of `body` unfolded; None when a `<details>` tag has no partner. Hidden: HTML comments and the
     content of a closed `<details>`. Shown: everything else, the content of a `<details open>` and the `<summary>` of a
-    shown `<details>` (as its own line, `_label`); `<br>` and `<p>` break the line. Code is text (`without_code`), so a
-    tag inside it is no tag."""
+    shown `<details>` (as its own line, `_label`); `<details>`, `<summary>`, `<br>` and `<p>` break the line. Code is
+    text (`without_code`), so a tag inside it is no tag."""
     text = _BREAK.sub("\n", _COMMENT.sub("", without_code(body)))
     kept: list[str] = []
     shown: list[bool] = []  # per enclosing <details>: True when it is open
@@ -232,8 +233,9 @@ def visible(body: str) -> str | None:
     label: int | None = None
     for match in _TAG.finditer(text):
         closing, tag = bool(match.group(1)), match.group(2).lower()
-        if all(shown):
-            kept.append(text[start : match.start()])
+        summary = tag == "summary" and bool(shown) and all(shown[:-1])  # the summary of a shown <details>
+        if all(shown) and not (summary and closing and label is not None):
+            kept.append(text[start : match.start()] + "\n")  # a block tag ends the line before it
         if tag == "details":
             if closing and not shown:
                 return None
@@ -241,7 +243,7 @@ def visible(body: str) -> str | None:
                 shown.pop()
             else:
                 shown.append(_OPEN.search(match.group(3)) is not None)
-        elif shown and not shown[-1] and all(shown[:-1]):  # the summary of a closed <details> that is itself shown
+        elif summary:
             if not closing:
                 label = match.end()
             elif label is not None:

@@ -141,32 +141,60 @@ def test_a_flag_makes_any_text_a_review_comment() -> None:
     assert not text_rules.exempt(ONE_SENTENCE, a38_review=False)
 
 
+def shown(text: str) -> list[str]:
+    """The non-blank visible lines of `text`."""
+    lines = visible(text)
+    assert lines is not None
+    return [line.strip() for line in lines.splitlines() if line.strip()]
+
+
 def test_hidden_parts_are_not_visible() -> None:
-    assert visible("A.\n<details>\nB.\n<details>\nC.\n</details>\nD.\n</details>\nE.") == "A.\n\nE."
-    assert visible("A.<!-- B.\nC. -->") == "A."
+    assert shown("A.\n<details>\nB.\n<details>\nC.\n</details>\nD.\n</details>\nE.") == ["A.", "E."]
+    assert shown("A.<!-- B.\nC. -->") == ["A."]
     assert codes("One.\n<!-- a\nhidden\nnote -->\n<details>\n<summary>More</summary>\n\nTwo.\nThree.\n</details>") == []
 
 
 def test_what_github_shows_unfolded_is_visible() -> None:
     # an open details block is shown expanded, also inside another open one; a closed one inside it stays hidden
-    assert visible("A.\n<DETAILS open>\nB.\n</Details>") == "A.\n\nB.\n"
-    assert visible("A.\n<details class='x' open=''>\nB.\n<details>\nC.\n</details>\n</details>") == "A.\n\nB.\n\n"
-    assert visible("A.\n<details>\n<details open>\nB.\n</details>\n</details>") == "A.\n"
+    assert shown("A.\n<DETAILS open>\nB.\n</Details>") == ["A.", "B."]
+    assert shown("A.\n<details class='x' open=''>\nB.\n<details>\nC.\n</details>\n</details>") == ["A.", "B."]
+    assert shown("A.\n<details>\n<details open>\nB.\n</details>\n</details>") == ["A."]
     assert codes("Done.\n<details open>\nTwo.\nThree.\n</details>") == ["summary_too_long"]
     # a summary is always shown: a short label is no sentence, but sentences or a long text in it count
-    assert visible("A.\n<details><summary>Details</summary>\nB.\n</details>") == "A.\n\n"
-    assert visible("A.\n<details><summary>Log. More.</summary>\nB.\n</details>") == "A.\n\nLog. More.\n"
+    assert shown("A.\n<details><summary>Details</summary>\nB.\n</details>") == ["A."]
+    assert shown("A.\n<details><summary>Log. More.</summary>\nB.\n</details>") == ["A.", "Log. More."]
     assert codes("Done.\n<details><summary>S1. S2. S3.</summary>\nB.\n</details>") == ["summary_too_long"]
     assert codes("Done.\n<details><summary>" + "word " * 13 + "</summary>\n</details>") == ["summary_too_long"]
     assert codes("Done.\n<details><summary>" + "w" * 60 + "</summary>\n</details>") == []
     assert codes("Done.\n<details open><summary>Label</summary>\nMore.\n</details>") == ["summary_too_long"]
+    assert shown("Done.\n<details open><summary>Label</summary>\nMore.\n</details>") == ["Done.", "More."]
     # only the summary of a shown block is shown
-    assert visible("A.\n<details>\n<details><summary>Inner. Text.</summary>\n</details>\n</details>") == "A.\n"
+    assert shown("A.\n<details>\n<details><summary>Inner. Text.</summary>\n</details>\n</details>") == ["A."]
     # <br> and <p> break the line, and a sentence also ends before a tag
-    assert visible("A.<br>B.<BR/>C.<p>D.</p>") == "A.\nB.\nC.\nD.\n"
+    assert shown("A.<br>B.<BR/>C.<p>D.</p>") == ["A.", "B.", "C.", "D."]
     assert codes("First.<br>Second.<br>Third.") == ["summary_too_long"]
     assert text_rules.sentences(["<b>One.</b><i>Two.</i>"]) == 2
     assert text_rules.sentences(["<b>Done.</b>"]) == 1
+
+
+@pytest.mark.parametrize(
+    ("text", "lines"),
+    [
+        ("Done.<details open>Two.</details>", ["Done.", "Two."]),
+        ("One.<details>x</details>Two.", ["One.", "Two."]),
+        ("Done.<details open><summary>Label</summary>More.</details>", ["Done.", "More."]),
+        ("Done.<details><summary>Log. More.</summary>x</details>", ["Done.", "Log. More."]),
+    ],
+)
+def test_a_details_or_summary_tag_ends_the_line_before_it(text: str, lines: list[str]) -> None:
+    assert shown(text) == lines
+    assert codes(text) == ["summary_too_long"]
+
+
+@pytest.mark.parametrize("text", ["One.\n<!-->\nTwo. Three.\n-->", "One.\n<!--->\nTwo. Three.\n-->"])
+def test_an_empty_html_comment_hides_nothing(text: str) -> None:
+    assert "Two. Three." in shown(text)
+    assert codes(text) == ["summary_too_long"]
 
 
 @pytest.mark.parametrize("text", ["One.\n<details>\nTwo.", "</details>\nOne.", "<details>\n</details>\n</details>"])
@@ -255,7 +283,7 @@ def test_report_and_review_in_one_comment_are_refused_with_the_guard_reason() ->
         "EN:\nSecond review with Model B\nNo defects.",
         "DE:\nZweiter Review mit Model B\nKeine Mängel.",
         "Erster Review\nBereit nach 1 Review-Durchläufen.",
-        "EN:\nFirst review with Claude Opus 5.5\nNo defects.\n\nDE:\nErster Review mit Claude Opus 5.5\nKeine Mängel.",
+        "EN:\nFirst review with Model A 5.5\nNo defects.\n\nDE:\nErster Review mit Model A 5.5\nKeine Mängel.",
         "EN:\nSecond review with Model B 6\nNo defects.",
         "Erster Review mit Model A 4.7",
         "Lane `logic-a`:\nResult: pass",

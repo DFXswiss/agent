@@ -58,7 +58,8 @@ The base branch is the binding one, as for every rule of a pull request: a pull 
 The **visible part** is what GitHub shows unfolded: everything but HTML comments and the content of a closed
 `<details>…</details>`. The content of a `<details open>` is shown, and so is the `<summary>` of a shown `<details>`;
 a summary that is a short label (at most 60 characters, no end of a sentence, like `Details`) is no part of the
-summary, a longer one or one with sentences counts as a visible line. `<br>` and `<p>` break the line. A tag inside
+summary, a longer one or one with sentences counts as a visible line. `<details>`, `<summary>`, `<br>` and `<p>` break
+the line, and `<!-->` / `<!--->` are empty comments that hide nothing, as GitHub reads them. A tag inside
 inline code or a code block as GitHub renders it (a fence closed by one at least as long or open to the end of the
 text, an indented block after a blank line) is text, not a tag, and every line of a visible code block counts (a
 pasted log belongs into `<details>`). Each non-blank visible line counts as at least one sentence; a `.`, `!` or `?`
@@ -88,7 +89,7 @@ The **kind** of a comment comes first:
   2: no defects`, `Review 1/2: no defects`, `First review approved`), also inside `<details>`, not inside code. A result word elsewhere in the sentence ("Ready for the second
   review now that CI passed.") is no review result; a result stays one when the findings were fixed afterwards
   ("Review 1: 2 findings, fixed in the next commit."). A title names the model, which may contain dots
-  (`First review with Claude Opus 5.5`), but does not end like a sentence. Such a text is refused with the
+  (`First review with Model A 5.5`), but does not end like a sentence. Such a text is refused with the
   guard's reason for a missing marker; when it names both runs, also with `review runs must be separate comments`.
   The example comment of the task - the results of Review 1 and Review 2 of several rounds in one comment - is
   refused this way, also when it hides them in `<details>`.
