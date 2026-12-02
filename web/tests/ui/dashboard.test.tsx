@@ -225,11 +225,13 @@ describe('task dashboard', () => {
     await waitFor(() => expect(titles()).toEqual(['Write docs', 'Fix payments']));
     expect(todo).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByTestId('tickets.filter.status')).toHaveValue('todo');
+    expect(screen.getByTestId('tasks.filters.more')).toHaveAttribute('data-active', '1');
     // the status counters ignore the status filter (the hub's facets): the other counts stay visible
     expect(countCalls(t).some((call) => call.target.endsWith('counts?status=todo'))).toBe(true);
     fireEvent.click(todo);
     await waitFor(() => expect(titles()).toHaveLength(3));
     expect(screen.getByTestId('tickets.filter.status')).toHaveValue('');
+    expect(screen.getByTestId('tasks.filters.more')).toHaveAttribute('data-active', '0');
     fireEvent.click(screen.getByTestId('dashboard.count.urgency.urgent'));
     expect(screen.getByTestId('tickets.filter.urgency')).toHaveValue('urgent');
     fireEvent.click(screen.getByTestId('dashboard.count.urgency.urgent'));

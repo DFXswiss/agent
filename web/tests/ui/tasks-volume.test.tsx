@@ -2,7 +2,7 @@
 // "older"/"newer" and "Load more" only on request; the rows read titles and owners through one selector per list and
 // are memoized on their content; the title search loads at most `SCAN_PAGES` further pages per request and says how
 // many tasks it searched ("Search further").
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
@@ -95,6 +95,31 @@ describe('task list window', () => {
     } finally {
       Element.prototype.scrollIntoView = original;
     }
+  });
+
+  it('keeps each board stage to a stable 50-card window with explicit older and newer moves', async () => {
+    const t = await taskWorld();
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, (_body, target) => {
+      const params = new URL(target, 'https://hub.example').searchParams;
+      const shown = !params.has('overview') || params.get('overview') === 'working';
+      return { tasks: shown && params.get('state') !== 'closed' ? rowsOf(t, 0, 120) : [], next_before: null };
+    });
+    mount(t, `/o/${t.org}/tasks`, <OverviewScreen />, '/o/:org/tasks');
+    await waitFor(() => expect(screen.getAllByTestId('tasks.row')).toHaveLength(100));
+    fireEvent.click(screen.getByTestId('tasks.view.board'));
+    const cards = () => within(screen.getByTestId('tasks.board.stage.working')).queryAllByTestId('tasks.row');
+    await waitFor(() => expect(cards()).toHaveLength(50));
+    expect(cards()[0]).toHaveAttribute('data-task', id(0));
+    fireEvent.click(screen.getByText('Show older cards'));
+    expect(cards()).toHaveLength(50);
+    expect(cards()[0]).toHaveAttribute('data-task', id(50));
+    expect(screen.getByText('Show newer cards')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Show older cards'));
+    expect(cards()).toHaveLength(20);
+    expect(cards()[0]).toHaveAttribute('data-task', id(100));
+    expect(screen.queryByText('Show older cards')).toBeNull();
+    fireEvent.click(screen.getByText('Show newer cards'));
+    expect(cards()[0]).toHaveAttribute('data-task', id(50));
   });
 });
 
@@ -229,7 +254,15 @@ describe('rows', () => {
     expect(sameTitle(missing, { status: 'missing' })).toBe(true);
     expect(sameTitle(missing, verified)).toBe(false);
     const row = { task_id: 'a' } as TaskRow;
-    const item: TaskItemData = { org: 'o', row, title: verified, owner: 'Ada', workgroup: null, now: 1 };
+    const item: TaskItemData = {
+      org: 'o',
+      row,
+      title: verified,
+      owner: 'Ada',
+      workgroup: null,
+      now: 1,
+      attention: null,
+    };
     expect(sameTaskItem(item, { ...item, title: { status: 'verified', text: 'A' } })).toBe(true);
     for (const change of [
       { row: { ...row } },
@@ -237,6 +270,7 @@ describe('rows', () => {
       { owner: null },
       { workgroup: 'Default' },
       { now: 2 },
+      { attention: {} as never },
       { title: missing },
     ]) {
       expect(sameTaskItem(item, { ...item, ...change })).toBe(false);

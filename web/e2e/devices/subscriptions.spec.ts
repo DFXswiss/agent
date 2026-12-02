@@ -346,7 +346,7 @@ test('"Fable": on all three levels only what is left for Fable, off no Fable inf
   await page.keyboard.press('Escape');
 });
 
-test('the readings and owner actions show in three levels, sorted and in the table', async ({
+test('the readings and owner actions show once, in their category on three levels, sorted, with an (i) at every figure', async ({
   page,
   baseURL,
 }, info) => {
@@ -521,7 +521,7 @@ test('the readings and owner actions show in three levels, sorted and in the tab
     await expect(used.getByTestId('subscriptions.account.free')).toHaveText(free);
   }
   await expect(used.getByTestId('subscriptions.account.old')).toHaveCount(0);
-  await used.getByTestId('subscriptions.account.summary').click();
+  await used.getByTestId('subscriptions.account.toggle').click();
   const age = used.getByTestId('subscriptions.account.age');
   await expect(age).toHaveAttribute('data-old', 'no');
   // The real 30-second display tick turns a reading older than one hour red on both levels.
@@ -536,7 +536,7 @@ test('the readings and owner actions show in three levels, sorted and in the tab
     await page.goto(`/o/${user.org}`);
     await page.getByTestId('login.submit').click();
     await expect(card.getByTestId('subscriptions.provider.total')).toHaveText('1 subscription');
-    await card.getByTestId('subscriptions.provider.summary').click();
+    await card.getByTestId('subscriptions.provider.toggle').click();
     const need = card.getByTestId('subscriptions.need');
     await expect(need).toHaveAttribute('data-status', status);
     await expect(need.getByTestId('subscriptions.need.status')).toHaveText(statusText);

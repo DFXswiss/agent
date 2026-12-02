@@ -698,9 +698,20 @@ line appears only once the org's job queue has run and is idle (`core/org/unlock
 
 Navigation entry "Tasks" directly below Home (sidebar, navigation row, phone bottom bar). All tasks of the workgroups
 the user can read (from the verified log; others are never requested), newest activity first: the lists of §5.1 per
-workgroup merged with per-workgroup cursors (a row is shown only when no unloaded row can precede it). Columns as
-§5.1 plus the workgroup; the same window and "Load more" as §5.1 (list `tasks.overview`). Filters: state, workgroup,
-"only mine" (signed owner), title search (in the browser). Empty state explains how to create a task. Details:
+workgroup merged with per-workgroup cursors (a row is shown only when no unloaded row can precede it). The default
+"List" presentation has the columns of §5.1 plus the workgroup and a selected-task preview; its explicit task link
+still opens `?tab=details`. "Board" is an explicit alternative kept in `?view=board`: its four disjoint columns use
+the authoritative task lists `overview=waiting|working|no_agent` and `state=closed`, composed with the same compatible
+hub and encrypted browser filters as List. Every column has its own truthful loaded count, cursor and bounded card
+window; a cold direct load therefore does not depend on Home having populated per-task attention records, and live
+task or attention changes refresh the authoritative lists. A card's state word still comes from its real attention,
+task and main-session state, with the column's verified overview as the fallback; a raw queued or starting state never
+fabricates a question. On phones all four columns remain selectable and the chosen one is visible. On entry, or after
+a filter change that leaves the previous column empty, the first populated column is selected; a person may still
+select and inspect an empty column until the filters change. A card opens the accessible detail sheet. State,
+workgroup, "only mine" and title search are immediate; counters and the remaining
+filters stay under one secondary control and truthfully name active selections. Empty state explains
+how to create a task. Details:
 `decisions/KOR-32.md`.
 
 **Situation filter.** The first filter, "Situation", offers four lists of the attention records ("Waiting for me",
@@ -1672,8 +1683,10 @@ Run while signed in and unlocked; serialized per org; status visible in a small 
   organization switcher, every applicable header control and Settings stay in the top bar because there is no bottom
   navigation or More sheet. From `md` to `lg`: a
   slim top bar with all header controls and a horizontal navigation row. From `lg`: a sticky 240 px left sidebar
-  plus content, with the bell in the brand row; `Arbeit`, `Workgroups` and `Organisation` navigation groups; and a
-  footer for billing, joined and platform-invitation notices, the person, organization switcher
+  plus content. Its 64 px brand row continues as one white band to the right viewport edge, and route content starts
+  below that band; the bell remains in the brand row. Below it the sidebar keeps the `Arbeit`, `Workgroups` and
+  `Organisation` navigation groups and a footer for billing, joined and platform-invitation notices, the person,
+  organization switcher
   and connection state. Settings is the last organization navigation entry instead of a header link.
 - Credential rotation toasts are fixed near the bottom right of the viewport at every breakpoint. See the
   [ACC-M3 decision on toast positioning](../decisions/ACC-M3.md).

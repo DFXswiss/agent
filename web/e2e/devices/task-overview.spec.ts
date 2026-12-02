@@ -6,9 +6,11 @@
 import { expect, type Page } from '@playwright/test';
 import { test } from '../fixtures/test.ts';
 import { addAuthenticator } from '../helpers/authenticator.ts';
+import { mainSession, walk } from '../helpers/director.ts';
 import { joinWithCode } from '../helpers/members.ts';
 import { onboard } from '../helpers/onboard.ts';
-import { freshUser, sendPrompt } from '../helpers/tasks.ts';
+import { operation } from '../helpers/operations.ts';
+import { freshUser, sendPrompt, START_STEPS } from '../helpers/tasks.ts';
 import { PageUser } from '../helpers/user.ts';
 
 /** Opens the overview the way a user does: the bottom bar on a phone, else the main navigation. */
@@ -24,7 +26,7 @@ async function openTasks(page: Page): Promise<void> {
 async function visit(page: Page, path: string): Promise<void> {
   await page.goto(path);
   await page.getByTestId('login.submit').click();
-  await expect(page).toHaveURL(new RegExp(`${path}$`));
+  await expect(page).toHaveURL(new URL(path, page.url()).toString());
 }
 
 test('the overview explains how to create a task, then lists it; Tasks sits directly below Home', async ({
@@ -54,8 +56,50 @@ test('the overview explains how to create a task, then lists it; Tasks sits dire
   // the overview is a link of its own: a reload unlocks again and shows it after the log is verified
   await visit(page, `/o/${user.org}/tasks`);
   await expect(rows.getByTestId('tasks.row.title')).toHaveText(['Summarize the open invoices']);
-  await rows.first().click();
+  await page.getByTestId('tasks.view.board').click();
+  await expect(page).toHaveURL(new RegExp(`/o/${user.org}/tasks\\?view=board$`));
+  const stage = page.getByTestId('tasks.board.stage-select');
+  if (await stage.isVisible()) await expect(stage).toHaveValue('working');
+  const card = page.getByTestId('tasks.board.card');
+  await expect(card.getByTestId('tasks.row.title')).toHaveText(['Summarize the open invoices']);
+  await card.getByTestId('tasks.board.card.title').click();
+  await page.getByTestId('tasks.preview.modal').getByTestId('tasks.preview.open').click();
   await expect(page.getByTestId('task.title')).toHaveText('Summarize the open invoices');
+});
+
+test('a cold board reload puts a real pending question only in Waiting', async ({ page, baseURL }) => {
+  test.setTimeout(120_000);
+  const user = await freshUser(page, baseURL!);
+  const task = await sendPrompt(page, 'Prepare the release notes');
+  const main = await mainSession(task);
+  await walk(main.session_id, [...START_STEPS, 'working']);
+  await expect.poll(async () => (await mainSession(task)).state, { timeout: 20_000 }).toBe('working');
+  await operation(
+    main.session_id,
+    'human.question',
+    { question: 'Which version should the notes cover?' },
+    { state: 'succeeded', result: {} },
+  );
+  await walk(main.session_id, ['idle']);
+
+  // Reload the board directly: this passkey session has never populated Home's per-task attention collection.
+  await visit(page, `/o/${user.org}/tasks?view=board`);
+  const select = page.getByTestId('tasks.board.stage-select');
+  const waiting = page.getByTestId('tasks.board.stage.waiting');
+  const card = waiting.locator(`[data-task="${task}"]`);
+  await expect(card).toHaveCount(1);
+  await card.getByTestId('tasks.board.card.title').click();
+  await expect(page.getByTestId('tasks.preview.state')).toHaveAttribute('data-agent', 'question');
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('tasks.preview.modal')).toHaveCount(0);
+  if (await select.isVisible()) {
+    await select.selectOption('working');
+    await expect(page.getByTestId('tasks.board.stage.working').locator(`[data-task="${task}"]`)).toHaveCount(0);
+    await select.selectOption('waiting');
+    await expect(page.getByTestId('tasks.board.stage.waiting').locator(`[data-task="${task}"]`)).toHaveCount(1);
+  } else {
+    await expect(page.getByTestId('tasks.board.stage.working').locator(`[data-task="${task}"]`)).toHaveCount(0);
+  }
 });
 
 test('a member sees the tasks of the workgroups they can read, never those of another one @R-8.4', async ({
@@ -135,7 +179,7 @@ test('a member sees the tasks of the workgroups they can read, never those of an
   await expect(page.getByTestId('tasks.empty')).toContainText('No task matches the filters.');
   await page.getByTestId('tasks.filter.reset').click();
   await expect(rows).toHaveCount(3);
-  await rows.filter({ hasText: 'Market report' }).click();
+  await rows.filter({ hasText: 'Market report' }).getByTestId('tasks.row.open').click();
   await expect(page.getByTestId('task.title')).toHaveText('Market report for Switzerland');
   expect(requested.filter((path) => path.includes(secret))).toEqual([]);
 });

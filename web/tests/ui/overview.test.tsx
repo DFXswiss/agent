@@ -4,13 +4,17 @@
 // fallback when the chosen workgroup is no longer readable. The Playwright spec runs the same screen against the hub.
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
+import { flushAttention, queueAttention } from '../../src/core/store/slices/attention';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
+import { setActiveOrg } from '../../src/core/store/slices/session';
+import type { TaskRow } from '../../src/core/store/slices/tasks';
 import { setLog } from '../../src/core/store/slices/orgs';
 import { I18nProvider } from '../../src/ui/i18n';
 import { OverviewScreen } from '../../src/ui/screens/tasks/OverviewScreen';
+import { boardFilterKey } from '../../src/ui/screens/tasks/TaskTable';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { record as attention } from '../core/attention/rows';
 import { idOf } from '../core/log/world';
@@ -94,7 +98,20 @@ async function world() {
     [old]: [],
   };
   for (const [wg, rows] of Object.entries(pages)) {
-    t.client.on(`GET /v1/workgroups/${wg}/tasks`, () => ({ tasks: rows, next_before: null }));
+    t.client.on(`GET /v1/workgroups/${wg}/tasks`, (_body, target) => {
+      const params = new URL(target, 'https://hub.example').searchParams;
+      const overview = params.get('overview');
+      const state = params.get('state');
+      const tasks = rows.filter((value) => {
+        const row = value as TaskRow;
+        if (state !== null && row.state !== state) return false;
+        if (overview === 'waiting') return row.task_id === 'd2' || row.task_id === 'r1';
+        if (overview === 'working') return row.task_id === 'd1';
+        if (overview === 'no_agent') return false;
+        return true;
+      });
+      return { tasks, next_before: null };
+    });
   }
   for (const scope of [t.org, t.wg, research, old]) {
     t.client.on(`GET /v1/scopes/${scope}/events`, () => ({ events: [], next_after: null, head: 0 }));
@@ -106,6 +123,21 @@ const titles = () => screen.queryAllByTestId('tasks.row.title').map((node) => no
 const listed = (t: TaskWorld) => new Set(t.client.calls.map((call) => call.target.split('?')[0]!));
 
 describe('task overview', () => {
+  it('composes each authoritative board list with compatible canonical hub filters', () => {
+    expect(boardFilterKey(null, 'waiting')).toBe('overview=waiting');
+    expect(boardFilterKey('status=todo&urgency=high&assignee=u1&topic=t1&order=urgency', 'no-agent')).toBe(
+      'status=todo&urgency=high&assignee=u1&topic=t1&overview=no_agent&order=urgency',
+    );
+    expect(boardFilterKey('working', 'waiting')).toBe('state=working&overview=waiting');
+    expect(boardFilterKey('overview=waiting', 'waiting')).toBe('overview=waiting');
+    expect(boardFilterKey('overview=waiting', 'working')).toBeUndefined();
+    expect(boardFilterKey('overview=waiting', 'closed')).toBeUndefined();
+    expect(boardFilterKey('closed', 'closed')).toBe('closed');
+    expect(boardFilterKey('closed', 'waiting')).toBeUndefined();
+    expect(boardFilterKey('failed', 'closed')).toBeUndefined();
+    expect(boardFilterKey('failed', 'no-agent')).toBe('state=failed&overview=no_agent');
+  });
+
   it('merges the readable workgroups newest activity first and never requests the others', async () => {
     const { t, research, secret, old } = await world();
     mount(t);
@@ -127,6 +159,128 @@ describe('task overview', () => {
       'Research',
       'Workgroup (archived)',
     ]);
+  });
+
+  it('reloads the authoritative open board lists after a live attention change', async () => {
+    const { t } = await world();
+    mount(t, 'en', '?view=board');
+    await waitFor(() => expect(screen.getAllByTestId('tasks.board.card')).toHaveLength(3));
+    const openCalls = () =>
+      t.client.calls.filter((call) => /[?&]overview=(waiting|working|no_agent)(?:&|$)/.test(call.target)).length;
+    const before = openCalls();
+    act(() => {
+      setActiveOrg(t.store, t.org);
+      queueAttention(t.store, attention('d1'));
+      flushAttention(t.store);
+    });
+    expect(openCalls() - before).toBe(9); // three overview lists across the three readable workgroups
+  });
+
+  it('keeps List as the default, opens a real row preview, and puts the explicit Board choice in browser history', async () => {
+    const { t } = await world();
+    const router = mount(t);
+    await waitFor(() => expect(titles()).toEqual(['Weekly report', 'Market report', 'Invoice check']));
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+    expect(screen.getByTestId('tasks.view.list')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('tasks.preview.title')).toHaveTextContent('Weekly report');
+    fireEvent.click(screen.getAllByTestId('tasks.row.preview')[1]!);
+    expect(screen.getByTestId('tasks.preview.title')).toHaveTextContent('Market report');
+    expect(screen.getByTestId('tasks.preview.workgroup')).toHaveTextContent('Research');
+    expect(screen.getByTestId('tasks.preview.owner')).toHaveTextContent('Ada');
+    expect(screen.getByTestId('tasks.preview.open')).toHaveAttribute('href', `/o/${t.org}/t/r1?tab=details`);
+    fireEvent.change(screen.getByTestId('tasks.search'), { target: { value: 'REPORT' } });
+
+    fireEvent.click(screen.getByTestId('tasks.view.board'));
+    await waitFor(() => expect(router.state.location.search).toBe('?view=board'));
+    await waitFor(() => expect(screen.getAllByTestId('tasks.board.card')).toHaveLength(2));
+    expect(screen.getByTestId('tasks.search')).toHaveValue('REPORT');
+    expect(screen.queryByTestId('tasks.list')).toBeNull();
+    expect(within(screen.getByTestId('tasks.board.stage.waiting')).getAllByTestId('tasks.board.card')).toHaveLength(1);
+    expect(within(screen.getByTestId('tasks.board.stage.working')).getAllByTestId('tasks.board.card')).toHaveLength(1);
+    const targets = t.client.calls.map((call) => call.target);
+    for (const filter of ['overview=waiting', 'overview=working', 'overview=no_agent', 'state=closed'])
+      expect(targets.some((target) => target.includes(filter))).toBe(true);
+    const cardTitle = screen.getAllByTestId('tasks.board.card.title')[0]!;
+    cardTitle.focus();
+    fireEvent.click(cardTitle);
+    expect(screen.getByTestId('tasks.preview.modal')).toHaveAttribute('role', 'dialog');
+    fireEvent.keyDown(screen.getByTestId('tasks.preview.modal'), { key: 'Escape' });
+    expect(screen.queryByTestId('tasks.preview.modal')).toBeNull();
+    expect(cardTitle).toHaveFocus();
+
+    fireEvent.click(screen.getByTestId('tasks.view.list'));
+    await waitFor(() => expect(router.state.location.search).toBe(''));
+    fireEvent.click(screen.getByTestId('tasks.view.board'));
+    await waitFor(() => expect(router.state.location.search).toBe('?view=board'));
+    await act(async () => router.navigate(-1));
+    await waitFor(() => expect(router.state.location.search).toBe(''));
+    expect(screen.getByTestId('tasks.list')).toBeInTheDocument();
+    expect(screen.getByTestId('tasks.search')).toHaveValue('REPORT');
+  });
+
+  it('updates the phone presentation at runtime and uses the accessible modal on a tablet', async () => {
+    const original = window.matchMedia;
+    type MutableMedia = EventTarget & { matches: boolean; media: string };
+    const makeMedia = (media: string, matches: boolean): MutableMedia => {
+      const target = new EventTarget() as MutableMedia;
+      target.matches = matches;
+      target.media = media;
+      return Object.assign(target, {
+        onchange: null,
+        addListener: (listener: EventListener) => target.addEventListener('change', listener),
+        removeListener: (listener: EventListener) => target.removeEventListener('change', listener),
+      });
+    };
+    const phone = makeMedia('(max-width: 767px)', false);
+    const preview = makeMedia('(max-width: 1023px)', true);
+    window.matchMedia = vi.fn((query: string) => (query === phone.media ? phone : preview) as MediaQueryList);
+    try {
+      const { t } = await world();
+      mount(t);
+      await waitFor(() => expect(titles()).toHaveLength(3));
+      const title = screen.getAllByTestId('tasks.row.preview')[0]!;
+      title.focus();
+      fireEvent.click(title);
+      const modal = screen.getByTestId('tasks.preview.modal');
+      expect(within(modal).getByTestId('tasks.preview.title')).toHaveTextContent('Weekly report');
+
+      act(() => {
+        preview.matches = false;
+        preview.dispatchEvent(new Event('change'));
+      });
+      expect(screen.queryByTestId('tasks.preview.modal')).toBeNull();
+      act(() => {
+        preview.matches = true;
+        preview.dispatchEvent(new Event('change'));
+      });
+      expect(screen.queryByTestId('tasks.preview.modal')).toBeNull();
+      fireEvent.click(screen.getByTestId('tasks.view.board'));
+      await screen.findByTestId('tasks.board');
+      expect(screen.queryByTestId('tasks.board.stage-select')).toBeNull();
+      act(() => {
+        phone.matches = true;
+        phone.dispatchEvent(new Event('change'));
+      });
+      expect(screen.getByTestId('tasks.board.stage-select')).toHaveValue('waiting');
+      fireEvent.change(screen.getByTestId('tasks.board.stage-select'), { target: { value: 'closed' } });
+      expect(screen.getByTestId('tasks.board.stage.closed')).toHaveTextContent('No loaded tasks in this stage.');
+      expect(screen.getByTestId('tasks.board.stage-select')).toHaveValue('closed');
+      fireEvent.change(screen.getByTestId('tasks.filter'), { target: { value: 'working' } });
+      await waitFor(() =>
+        expect(within(screen.getByTestId('tasks.board.stage-select')).getAllByRole('option')).toHaveLength(4),
+      );
+      await waitFor(() => expect(screen.getByTestId('tasks.board.stage-select')).toHaveValue('working'));
+      expect(screen.getByTestId('tasks.board.stage.working')).toBeVisible();
+      fireEvent.change(screen.getByTestId('tasks.board.stage-select'), { target: { value: 'working' } });
+      fireEvent.change(screen.getByTestId('tasks.search'), { target: { value: 'weekly' } });
+      await waitFor(() => expect(screen.getByTestId('tasks.board.stage-select')).toHaveValue('working'));
+      fireEvent.change(screen.getByTestId('tasks.search'), { target: { value: 'nothing' } });
+      await waitFor(() => expect(screen.getByTestId('tasks.board.stage-select')).toHaveValue('working'));
+      expect(screen.getByTestId('tasks.board.stage.working')).toHaveTextContent('No loaded tasks in this stage.');
+    } finally {
+      if (original === undefined) delete (window as { matchMedia?: unknown }).matchMedia;
+      else window.matchMedia = original;
+    }
   });
 
   it('filters by workgroup, owner, title and state, and clears the filters', async () => {
@@ -188,6 +342,9 @@ describe('task overview', () => {
     let fail = true;
     t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, (_body, target) => {
       if (fail) throw new HubError('unavailable', 503);
+      const params = new URL(target, 'https://hub.example').searchParams;
+      if ((params.has('overview') && params.get('overview') !== 'working') || params.get('state') === 'closed')
+        return { tasks: [], next_before: null };
       return target.includes('before=')
         ? { tasks: [taskRow(t, { task_id: 'old', last_activity_at: at(0) })], next_before: null }
         : { tasks: [taskRow(t, { task_id: 'new', last_activity_at: at(9) })], next_before: 'next' };
@@ -206,9 +363,11 @@ describe('task overview', () => {
     fireEvent.click(screen.getByText('Try again'));
     await waitFor(() => expect(screen.getAllByTestId('tasks.row')).toHaveLength(1));
     expect(screen.getByTestId('tasks.row.wg')).toHaveTextContent('Workgroup');
-    fireEvent.click(screen.getByTestId('tasks.more'));
-    await waitFor(() => expect(screen.getAllByTestId('tasks.row')).toHaveLength(2));
-    expect(screen.queryByTestId('tasks.more')).toBeNull();
+    fireEvent.click(screen.getByTestId('tasks.view.board'));
+    await waitFor(() => expect(screen.getAllByTestId('tasks.board.card')).toHaveLength(1));
+    fireEvent.click(screen.getByTestId('tasks.more.working'));
+    await waitFor(() => expect(screen.getAllByTestId('tasks.board.card')).toHaveLength(2));
+    expect(screen.queryByTestId('tasks.more.working')).toBeNull();
   });
 
   it('loads older pages on its own (bounded) while the title search or "only mine" finds too few rows', async () => {

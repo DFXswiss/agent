@@ -16,9 +16,9 @@
 // one that needs something says what (`NeedLine`: "Login needed – log in now · for 13 h", why below); the button opens
 // its login on this page – automatic for one with its own mailbox, so the provider's check for humans is shown here –,
 // `?login=<id>` (the home page's "Needs your decision", a notification) opens it at once, and the own subscription's
-// login is in the settings. Name, note, use, log out and remove are in the
-// settings section "Claude subscriptions". Below, "Who used how much" (ADR-103, `UsageOverview`): the people who used
-// the user's subscriptions, and the user's own use of other people's.
+// login is in the settings. Name, note, use, log out and remove are in the settings section "Claude subscriptions",
+// linked from the third level of each subscription. Below, "Who used how much" (ADR-103, `UsageOverview`): the people
+// who used the user's subscriptions, and the user's own use of other people's.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { forFable, LOGIN_PARAM, loginPath, sections } from '../../../core/subscriptions/subscriptions';
@@ -36,149 +36,6 @@ import { type OnLogin, SectionList } from '../../subscriptions/ProviderList';
 import { TICK_MS, useTexts } from '../../subscriptions/texts';
 import { useSubscriptions } from '../../subscriptions/useSubscriptions';
 import '../../../core/i18n/lazy/subscription-login';
-
-const COLUMNS = [
-  'provider',
-  'account',
-  'label',
-  'status',
-  'note',
-  'use',
-  'listed',
-  'plan',
-  'free',
-  'reset',
-  'device',
-  'checked',
-  'changed',
-] as const;
-
-function useText(row: SubscriptionRow): string {
-  const { t } = useTexts();
-  if (row.use === null) return '—';
-  if (row.use === 'own') return t('subscriptions.use.own');
-  const parts = [
-    ...(row.use.pool ? [t('subscriptions.use.pool')] : []),
-    ...(row.use.orgs.length > 0 ? [t('subscriptions.use.orgs', { n: row.use.orgs.length })] : []),
-  ];
-  return parts.length === 0 ? t('subscriptions.use.measure') : parts.join(', ');
-}
-
-function Row({
-  row,
-  now,
-  onLogin,
-}: {
-  readonly row: SubscriptionRow;
-  readonly now: number;
-  readonly onLogin: OnLogin;
-}) {
-  const { t, age, rowName } = useTexts();
-  const when = useWhen();
-  // the one figure; the windows one by one are the third level of the provider list (rule of 2026-11-30)
-  const figure = accountFree(row, now);
-  const only = viewOnly(row);
-  const cell = 'px-2 py-1';
-  return (
-    <tr className="border-t border-gray-200 align-top" data-testid="subscriptions.row" data-key={row.key}>
-      <td className={cell}>{providerName(row.provider)}</td>
-      <td className={cell}>{row.email ?? '—'}</td>
-      <td className={cell}>{rowName(row)}</td>
-      <td className={cell} data-testid="subscriptions.row.status">
-        {/* never "not readable": what is to be done, with its button and since when (2026-12-01) */}
-        {row.need !== null ? (
-          <NeedLine row={row} now={now} onLogin={onLogin} />
-        ) : (
-          t(`subscriptions.status.${row.status}`, { code: row.code ?? '' })
-        )}
-        {/* a further subscription without a token logs in again */}
-        {row.status === 'not_logged_in' && row.source === 'record' && !row.primary && (
-          <button
-            type="button"
-            className="ml-2 underline"
-            onClick={() => onLogin(row)}
-            data-testid="subscriptions.row.login"
-          >
-            {t('subscriptions.login')}
-          </button>
-        )}
-      </td>
-      <td className={cell}>{row.note ?? '—'}</td>
-      <td className={cell}>{useText(row)}</td>
-      <td className={cell}>{t(`subscriptions.source.${row.source}`)}</td>
-      <td className={cell}>{row.state ?? '—'}</td>
-      <td className={cell} data-testid="subscriptions.row.free">
-        {figure === null ? (
-          only ? (
-            <ViewOnlyMark testId="subscriptions.row.view-only" />
-          ) : (
-            '—'
-          )
-        ) : (
-          <span className="block font-semibold whitespace-nowrap" data-testid="subscriptions.row.figure">
-            {percent(figure.freePercent)} ·{' '}
-            {only ? (
-              <ViewOnlyMark testId="subscriptions.row.view-only" />
-            ) : (
-              t(figure.usable ? 'subscriptions.state.usable' : 'subscriptions.state.unusable')
-            )}
-          </span>
-        )}
-      </td>
-      <td className={cell} data-testid="subscriptions.row.reset">
-        {figure === null ? '—' : <span className="block whitespace-nowrap">{when(figure, now, only) || '—'}</span>}
-      </td>
-      <td className={cell}>
-        {row.source === 'operator'
-          ? t('subscriptions.by.file')
-          : row.reading === null
-            ? '—'
-            : t('subscriptions.by.device')}
-      </td>
-      <td className={cell}>{row.reading === null ? '—' : age(row.reading.fetchedAt, now)}</td>
-      <td className={cell}>{row.changedAt === null ? '—' : age(row.changedAt, now)}</td>
-    </tr>
-  );
-}
-
-function Table({
-  rows,
-  now,
-  onLogin,
-}: {
-  readonly rows: readonly SubscriptionRow[];
-  readonly now: number;
-  readonly onLogin: OnLogin;
-}) {
-  const { t } = useTexts();
-  return (
-    <div
-      className="overflow-x-auto rounded border border-gray-200 bg-white"
-      // the table scrolls sideways on a phone: keyboard users reach it, and it is named (axe scrollable-region-focusable)
-      tabIndex={0}
-      role="region"
-      aria-label={t('subscriptions.title')}
-      data-testid="subscriptions.table"
-    >
-      <table className="w-full min-w-[56rem] text-left text-sm">
-        <thead className="bg-gray-100">
-          <tr>
-            {COLUMNS.map((column) => (
-              <th key={column} scope="col" className="px-2 py-1 font-semibold whitespace-nowrap">
-                {t(`subscriptions.col.${column}`)}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((row) => (
-            <Row key={row.key} row={row} now={now} onLogin={onLogin} />
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
 
 export function SubscriptionsScreen() {
   const { app } = useAppEnv();
