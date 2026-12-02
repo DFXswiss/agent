@@ -46,7 +46,7 @@ kinds (`kind_not_allowed`) and the link routes (`404`), and the clients then say
 - `common.json`: `task_link_kind` (`relates`, `blocks`, `duplicates`), `task_link_direction` (`out`, `in`).
 - `api/objects.json` `task_link {link_id, from_task_id, to_task_id, kind, created_by, created_at, direction}`.
 - `api/INDEX.json` (owner `TICKETS`, section 4.6):
-  - `POST /v1/tasks/{task}/links` (`task:write`): `api/task-links-post.{request,response}.json`, request
+  - `POST /v1/tasks/{task}/links` (rights `task:read`, `task:write`): `api/task-links-post.{request,response}.json`, request
     `{link_id, to_task_id, kind, direction?}` (`direction` `in`: stored from `to_task_id` to the route's task),
     answer `{link}`; rights `task:read` on both tasks and `task:write` on either. `409 conflict` also for the reverse
     pair of every kind (`relates` reads the same both ways, mutual `blocks`/`duplicates` contradict); a task

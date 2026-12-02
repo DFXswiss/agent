@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/task-links-post.response.json",
   "title": "POST /v1/tasks/{task}/links response",
-  "description": "The stored link, seen from the task of the route (direction out).",
+  "description": "The stored link, seen from the task of the route: direction out for a request with direction out (the default), in for a request with direction in.",
   "type": "object",
   "properties": {
     "link": {

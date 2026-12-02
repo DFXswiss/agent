@@ -17,10 +17,11 @@ Design in [ADR-455](../adr/455-jira-like-tickets.md); contract changes in
    further column needs a contract change, as for every closed list.
 4. **`409 conflict` is a new error code.** ADR-455 §4 names it for the same pair and kind under another link ID; no
    existing code meant "this relation exists already" (`id_conflict` is the same ID with other content).
-5. **One insert decides every case of a new link.** `INSERT … ON CONFLICT DO NOTHING` under the lock of the task the
-   link starts at: inserted, or the stored row with that ID (same fields: the repetition; other fields:
-   `id_conflict`), or no row with that ID (the pair and kind exist: `conflict`). A delete holds the link row
-   `FOR UPDATE`, so a concurrent delete finds it gone.
+5. **One insert decides a new link.** A stored row with the link ID answers first (same fields: the repetition; other
+   fields: `id_conflict`). Otherwise both task rows are locked `FOR UPDATE` in the order of their IDs, the bound of
+   1000 links per task is counted under these locks, and `INSERT … ON CONFLICT DO NOTHING` either inserts or meets
+   `task_link_pair` (the pair and kind exist either way round: `conflict`). A delete holds the link row `FOR UPDATE`,
+   so a concurrent delete finds it gone.
 6. **`imported` lives in the audit row, not in a column.** A repetition of `POST /v1/tasks` compares it with the
    `task.create` row of the task (`detail ? 'imported'`); the task row stays as ADR-107 left it.
 7. **The history needs no new read.** `GET /v1/orgs/{org}/audit?task=` already gives a member the rows of the
