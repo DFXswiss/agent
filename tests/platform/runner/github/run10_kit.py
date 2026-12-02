@@ -111,7 +111,7 @@ class FilesGuest(OpGuest):
         try:
             if changes:
                 if not self.takes_changes:
-                    raise GuestRefused("files_import", 400, "request_invalid")  # a guest before 0.33.0
+                    raise GuestRefused("files_import", 400, "request_invalid")  # a guest without HOT-52-import-changes
                 return files.import_changes(self.session(sid), directory, body)
             return files.import_tar(self.session(sid), directory, body, replace=replace)
         except files.FilesError as error:
