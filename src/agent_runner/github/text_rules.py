@@ -4,9 +4,10 @@
 registered. Every refusal names the broken rules as `CODES` and a sentence with the fix per rule.
 
 **Visible part.** Everything outside `<details>...</details>` and outside HTML comments (`visible`); a tag inside inline
-code or a fenced code block is text, not a tag. Each non-blank visible line is counted as at least one sentence, and
-every `.`, `!` or `?` followed by a space or the line end ends one (`sentences`). A comment that is one sentence is
-accepted under every rule and needs no `<details>`.
+code or a fenced code block is text, not a tag, and every line of a visible code block counts. Each non-blank visible
+line is counted as at least one sentence, and every `.`, `!` or `?` followed by a space or the line end ends one
+(`sentences`). A comment that is one sentence is accepted under every rule and needs no `<details>`. A text with
+nothing visible - also an empty text and a new pull request without one (`written`) - has no summary.
 
 **Rules** (`Rule`): the team rule (`TEAM`: one English sentence visible, everything else in `<details>`) and a rule
 the repository's `CONTRIBUTING.md` states in the line `Visible summary: at most <n> sentences of English, then at most
@@ -23,8 +24,9 @@ reason. Without the review marker, a text - also a local CI report - that has th
 `3 findings`, `approved`, `keine Mängel` - that belongs to the review run(s) named right before it - `Review 1:`,
 `Review 2 (Model B):`, `Review 1 and Review 2 found` -, also inside `<details>`, not inside code) is refused with the
 guard's reason for a missing marker, and with the reason for both runs in one comment when it names both runs
-(`reports_review`). A clause - up to `;` or the end of a sentence - that says what was fixed is progress, not a
-result. Every other text follows the visible rule; the word "review" alone changes nothing.
+(`reports_review`); a result word elsewhere in a sentence is no review result. A pull request text never carries a
+review (`pull_shape`): the guard reads a review only from a comment of its own. Every other text follows the visible
+rule; the word "review" alone changes nothing.
 """
 
 from __future__ import annotations
@@ -49,6 +51,7 @@ CODES = (
 """Every reason of a refusal, in the order a refusal names them (ADR-382 section 3)."""
 
 MESSAGE_LIMIT = 1024
+CREATE_PULL = "github.create_pull_request"
 REVIEW = "review"
 REPORT = "report"
 TEXT = "text"
@@ -88,8 +91,6 @@ _LINK = r"\s*(?:[:=-]\s*|(?:found|finds|reports?|reported|has|had|gave|gives|is|
 _REPORTED = re.compile(rf"{_ONE_RUN}(?:\s*(?:,|and|und)\s*{_ONE_RUN})*{_LINK}{_RESULT}", re.IGNORECASE)
 """A result that belongs to the run(s) named right before it: `Review 1: no defects`, `Review 1 (Model A) found 3
 findings`, `Review 1 and Review 2 found no defects`, `First review approved`."""
-_CLAUSE_END = re.compile(r"[;!?]|\.(?=\s|$)")
-_FIXED = re.compile(r"\b(?:fix|fixed|fixes|addressed|resolved|behoben|beheben)\b", re.IGNORECASE)
 GUARD_MIXED = "local CI report and review record must be separate comments"
 """The guard's reason for one comment with both marker pairs (`a38_review.check_comment`)."""
 GUARD_NO_MARKER = "review markers missing or duplicated"
@@ -152,9 +153,14 @@ def kind(body: str, *, a38_review: bool) -> str:
     return TEXT
 
 
+def _code_lines(match: re.Match[str]) -> str:
+    return "\n".join("code" for _line in match.group(0).splitlines())
+
+
 def without_code(body: str) -> str:
-    """`body` with every fenced code block and inline code span replaced by the word `code` (one line each)."""
-    return _INLINE_CODE.sub("code", _FENCE.sub("code", body))
+    """`body` with every inline code span replaced by the word `code` and every line of a fenced code block by a line
+    `code`: code is text, not markup, and a visible block counts with every line it shows."""
+    return _INLINE_CODE.sub("code", _FENCE.sub(_code_lines, body))
 
 
 def visible(body: str) -> str | None:
@@ -258,11 +264,20 @@ def shape(body: str, *, a38_review: bool) -> list[Broken]:
                     f"The local CI report does not parse ({error}); post the generated report.md unchanged.",
                 )
             ]
+    unmarked = _unmarked(body)
+    if unmarked or found != REPORT:
+        return unmarked
+    # the guard reads only a report's block: its visible text keeps the shape `a38 run` writes
+    return summary(body, REPORT_RULE)
+
+
+def _unmarked(body: str) -> list[Broken]:
+    """`review_unmarked` for a text with the shape of an A38 review comment or with review results (module
+    docstring), empty otherwise."""
     runs = reports_review(body)
     shaped = any(_REVIEW_SHAPE.match(line.strip()) for line in body.splitlines())
     if not shaped and not runs:
-        # the guard reads only a report's block: its visible text keeps the shape `a38 run` writes
-        return summary(body, REPORT_RULE) if found == REPORT else []
+        return []
     what = "has the shape of an A38 review comment" if shaped else "reports review results"
     both = f"; it names both review runs, and the guard says: {GUARD_BOTH_RUNS}" if len(runs) > 1 else ""
     return [
@@ -274,16 +289,27 @@ def shape(body: str, *, a38_review: bool) -> list[Broken]:
     ]
 
 
+def pull_shape(body: str) -> list[Broken]:
+    """The refusals of a pull request text by its content: the guard reads a review only from a comment of its own, so a
+    pull request text carries no review block and no review results."""
+    if looks_like_review(body):
+        return [
+            Broken(
+                "review_unmarked",
+                "A pull request text is no review comment and the guard reads a review only from a comment of its"
+                " own; post each review run as its own comment as docs/a38.md defines it, with a38_review: true.",
+            )
+        ]
+    return _unmarked(body)
+
+
 def reports_review(body: str) -> set[str]:
     """The review runs (`first`, `second`) that lines of `body` report a result of (module docstring)."""
     runs: set[str] = set()
     for line in without_code(body).splitlines():
-        for clause in _CLAUSE_END.split(line):
-            if _FIXED.search(clause) is not None:
-                continue
-            for reported in _REPORTED.finditer(clause):
-                named = _RUN.finditer(reported.group(0))
-                runs |= {name for match in named for name, text in match.groupdict().items() if text}
+        for reported in _REPORTED.finditer(line):
+            named = _RUN.finditer(reported.group(0))
+            runs |= {name for match in named for name, text in match.groupdict().items() if text}
     return runs
 
 
@@ -300,7 +326,10 @@ def message(broken: list[Broken]) -> str:
     return text if len(text) <= MESSAGE_LIMIT else text[: MESSAGE_LIMIT - 3] + "..."
 
 
-def body_of(params: Mapping[str, Any]) -> str | None:
-    """The text the operation writes, None when it writes none (an update without `body`, an empty body)."""
+def written(op_type: str, params: Mapping[str, Any]) -> str | None:
+    """The text the operation leaves on GitHub: its `body`, or the empty text of a new pull request without one; None
+    only for an update that does not touch the text (no `body`)."""
     body = params.get("body")
-    return body if isinstance(body, str) and body.strip() else None
+    if body is None:
+        return "" if op_type == CREATE_PULL else None
+    return str(body)

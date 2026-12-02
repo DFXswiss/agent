@@ -57,10 +57,13 @@ requests: a one-sentence comment costs none.
 ### 3. What is judged
 
 The **visible part** is the text outside `<details>…</details>` and outside HTML comments; a tag inside inline code or
-a fenced code block is text, not a tag. Each non-blank visible line counts as at least one sentence; a `.`, `!` or
-`?` before a space or the line end ends one. A comment that is one sentence passes every rule and needs no
-`<details>`. A repository rule needs the labels for more, and for a pull request text always: `EN:` first, optionally
-`DE:`, each alone on its own line and once.
+a fenced code block is text, not a tag, and every line of a visible code block counts (a pasted log belongs into
+`<details>`). Each non-blank visible line counts as at least one sentence; a `.`, `!` or `?` before a space or the
+line end ends one. A comment that is one sentence passes every rule and needs no `<details>`. A repository rule needs
+the labels for more, and for a pull request text always: `EN:` first, optionally `DE:`, each alone on its own line and
+once. The judged text is what the operation leaves on GitHub: the `body`, also an empty one, and the empty text of a
+new pull request without a `body`; an update without `body` leaves the text as it is and is not judged. A text with
+nothing in it is refused (`summary_missing`) without a request.
 
 The **kind** of a comment comes first:
 
@@ -80,8 +83,8 @@ The **kind** of a comment comes first:
   `defects = 0`, `approved`, `passed`, `keine Mängel`) that belongs to the review run(s) named right before it
   (`Review 1: no defects`, `Review 2 (Model B): no defects`, `Review 1 and Review 2 found no defects`, `First review
   approved`), also inside `<details>`, not inside code. A result word elsewhere in the sentence ("Ready for the second
-  review now that CI passed.") is no review result, and a clause - a sentence or a part of it up to `;` - that says
-  what was fixed (`fixed`, `addressed`, `behoben`) is progress. A title names the model, which may contain dots
+  review now that CI passed.") is no review result; a result stays one when the findings were fixed afterwards
+  ("Review 1: 2 findings, fixed in the next commit."). A title names the model, which may contain dots
   (`First review with Claude Opus 5.5`), but does not end like a sentence. Such a text is refused with the
   guard's reason for a missing marker; when it names both runs, also with `review runs must be separate comments`.
   The example comment of the task - the results of Review 1 and Review 2 of several rounds in one comment - is
@@ -89,8 +92,9 @@ The **kind** of a comment comes first:
 - Everything else is a text and follows the visible rule. A progress note that mentions the word "review" without a
   result ("The second review is running.", "Fixed the 2 findings of the first review.") is a text.
 
-A pull request text is always judged by the visible rule: a review comment or a report in a pull request body does not
-count for the guard.
+A pull request text is always judged by the visible rule, and it carries no review: the guard reads a review only
+from a comment of its own, so a review block or a review result in a pull request text is refused (`review_unmarked`)
+like an unmarked review in a comment.
 
 ### 4. The refusal
 

@@ -261,6 +261,8 @@ def test_a_review_without_its_machine_block_is_refused_with_the_guard_reason(tex
         ("- Review 2 (Model B): no defects after the rebase.", {"second"}),
         ("Review 1 (Model A) found 3 findings.", {"first"}),
         ("Review 2: no defects; fixed a typo in the docs.", {"second"}),
+        ("Review 1 (Model A): 2 findings, fixed in the next commit.", {"first"}),
+        ("After the fix, Review 1 and Review 2 found no defects.", {"first", "second"}),
     ],
 )
 def test_review_results_without_the_marker_are_refused_with_the_guard_reasons(text: str, runs: set[str]) -> None:
@@ -280,7 +282,6 @@ def test_review_results_without_the_marker_are_refused_with_the_guard_reasons(te
         "First review of the draft is next.\n<details>\nReview notes.\n</details>",
         "Ready after the review.",
         "Fixed the 2 findings of the first review.",
-        "Review 1 (Model A): 2 findings, fixed in the next commit.",
         "Tests passed; the second review starts next.",
         "Ready for the second review now that CI passed.",
         "After the first review all tests passed.",
@@ -298,10 +299,19 @@ def test_a_progress_note_that_mentions_review_is_judged_as_text(text: str) -> No
 def test_code_is_text_not_markup() -> None:
     assert visible("Use `<details>` here.") == "Use code here."
     fenced = "One.\n```html\n<details>\n<summary>x</summary>\n```\n~~~\n</details>\n~~~"
-    assert visible(fenced) == "One.\ncode\ncode"
+    assert visible(fenced) == "One.\n" + "\n".join(["code"] * 7)
     assert codes("One.\n```\n<details>\n```") == ["summary_too_long"]
     # an unclosed fence is no code block: its tag still counts
     assert codes("One.\n```\n<details>") == ["details_unclosed"]
+
+
+def test_every_line_of_a_visible_code_block_counts() -> None:
+    log = "```\n" + "\n".join(f"line {number}" for number in range(200)) + "\n```"
+    assert codes(log) == ["summary_too_long"]
+    assert "202 English sentences or lines are visible" in summary(log, TEAM)[0].text
+    assert codes("EN:\nThe log follows.\n" + log, REPO_RULE) == ["summary_too_long"]
+    # in <details> it is hidden like any other text
+    assert codes(f"The log is attached.\n<details>\n\n{log}\n\n</details>") == []
 
 
 def test_a_local_ci_report_keeps_its_own_format_check() -> None:
@@ -350,11 +360,32 @@ def test_the_refusal_names_every_code_once_in_order_in_printable_ascii() -> None
     }
 
 
-def test_only_a_written_text_is_judged() -> None:
-    assert text_rules.body_of({"body": "Text."}) == "Text."
-    assert text_rules.body_of({"body": "  \n"}) is None
-    assert text_rules.body_of({"body": ""}) is None
-    assert text_rules.body_of({"title": "T"}) is None
+def test_the_text_an_operation_leaves_is_judged() -> None:
+    written = text_rules.written
+    assert written("github.comment", {"body": "Text."}) == "Text."
+    assert written("github.update_pull_request", {"body": ""}) == ""  # clears the text
+    assert written("github.update_pull_request", {"title": "T"}) is None  # leaves the text as it is
+    assert written("github.create_pull_request", {"title": "T"}) == ""  # a new pull request without a text
+    assert codes("  \n") == ["summary_missing"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "EN:\nReview 1 and Review 2 found no defects.",
+        "EN:\nThe gate is done.\n<details>\nReview 2: no defects.\n</details>",
+        "EN:\nThe gate is done.\n\n" + "<!-- A38-REVIEW:v1 -->\n```json\n{}\n```\n<!-- /A38-REVIEW:v1 -->",
+    ],
+)
+def test_a_pull_request_text_carries_no_review(text: str) -> None:
+    broken = text_rules.pull_shape(text)
+    assert [item.code for item in broken] == ["review_unmarked"]
+    assert "post each review run as its own comment" in broken[0].text
+
+
+def test_a_pull_request_text_may_mention_reviews() -> None:
+    assert text_rules.pull_shape(EN_DE_SUMMARY) == []
+    assert text_rules.pull_shape("EN:\nThe second review is next.\nThe note `Review 1: no defects` is quoted.") == []
 
 
 def test_the_review_markers_are_the_guards() -> None:

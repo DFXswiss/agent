@@ -2,13 +2,16 @@
 (ADR-382; RUN-07's registry hook `op_prechecks.PRECHECKS`).
 
 `checked(request)` runs the repository check of every type with `repo` (`precheck.repo_access`) and then judges the
-text the operation writes (`params.body`; none, or an empty one, is not judged) with `text_rules`:
+text the operation leaves on GitHub (`text_rules.written`: `params.body`, the empty text of a new pull request without
+one; an update without `body` leaves the text as it is and is not judged) with `text_rules`. A text with nothing in it
+is refused at once (`summary_missing`). Then:
 
 1. A comment: the refusals of its kind (`text_rules.shape`: report and review in one comment, a review or review
    results without the machine block, a local CI report whose block does not parse). An A38 review comment and a
    local CI report then keep their own format check; an A38 review comment is posted only when the guard would count
    it (`github.a38`).
-2. Every other comment and every pull request text: the visible rule of the binding rule of the repository: its
+2. A pull request text: no review block and no review results (`text_rules.pull_shape`), then step 3.
+3. Every other comment and every pull request text: the visible rule of the binding rule of the repository: its
    `CONTRIBUTING.md` (`.github/`, the root, `docs/`: GitHub's own order) at the base branch of the pull request
    (`params.base` of a new one, `base.ref` of an existing one) or, for an issue, the default branch. A file without a
    `Visible summary:` rule, or no file, leaves the team rule (`text_rules.TEAM`). A comment the team rule lets
@@ -31,7 +34,7 @@ from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.operations.extensions import CheckFailed, PrecheckRequest, PrecheckResult
 
 COMMENT = "github.comment"
-CREATE_PULL = "github.create_pull_request"
+CREATE_PULL = text_rules.CREATE_PULL
 GATED = (COMMENT, CREATE_PULL, "github.update_pull_request")
 """Every operation type that writes a comment or a pull request text (a test compares them with the contracts)."""
 CONTRIBUTING = (".github/CONTRIBUTING.md", "CONTRIBUTING.md", "docs/CONTRIBUTING.md")
@@ -99,11 +102,17 @@ async def binding_rule(request: PrecheckRequest) -> text_rules.Rule:
 
 async def judge(request: PrecheckRequest) -> None:
     """Raise the refusal of the text the operation writes (module docstring)."""
-    body = text_rules.body_of(request.params)
+    body = text_rules.written(request.operation.type, request.params)
     if body is None:
         return
+    if not body.strip():
+        raise refused([text_rules.MISSING])
     pull = request.operation.type != COMMENT
-    if not pull:
+    if pull:
+        broken = text_rules.pull_shape(body)
+        if broken:
+            raise refused(broken)
+    else:
         flagged = request.params.get("a38_review") is True
         broken = text_rules.shape(body, a38_review=flagged)
         if broken:

@@ -159,7 +159,6 @@ def test_texts_that_keep_the_rules_pass(store_dsn: str) -> None:
         await passes(env, "github.comment", comment(ONE_SENTENCE))
         await passes(env, "github.comment", comment("Please move the log into a `<details>` block."))
         await passes(env, "github.update_pull_request", {"number": 1, "title": "A new title"})
-        await passes(env, "github.create_pull_request", pull(""))
         assert github.seen == []  # the team rule decided: no rule was read
         await passes(env, "github.comment", comment(EN_DE_SUMMARY))
         await passes(env, "github.update_pull_request", comment(EN_DE_SUMMARY))
@@ -202,12 +201,13 @@ def test_the_team_rule_binds_without_a_repository_rule(store_dsn: str) -> None:
             github.pull = httpx.Response(200, json=answer)
             await passes(env, "github.update_pull_request", comment(EN_DE_SUMMARY))
         # the pull request text follows the same rule
-        refused = await refusal(env, "github.create_pull_request", pull(ROUNDS_COMMENT, base="release"))
+        refused = await refusal(env, "github.create_pull_request", pull(LONG_NOTE, base="release"))
         assert refused.pointers == ["/params/body"]
-        assert str(refused.message).startswith("comment_rules=summary_too_long: 16 English")
-        # a review comment in a pull request text counts for nothing: the visible rule judges it
-        review = await refusal(env, "github.create_pull_request", pull(example(FIRST_RUN), base="release"))
-        assert str(review.message).startswith("comment_rules=summary_too_long: 3 English")
+        assert str(refused.message).startswith("comment_rules=summary_too_long: 6 English")
+        # a pull request text carries no review: the guard reads a review only from a comment of its own
+        for text in (ROUNDS_COMMENT, example(FIRST_RUN)):
+            review = await refusal(env, "github.create_pull_request", pull(text, base="release"))
+            assert str(review.message).startswith("comment_rules=review_unmarked:")
 
     with_github(store_dsn, github, body)
 
@@ -229,6 +229,28 @@ def test_an_unreadable_contributing_md_leaves_the_team_rule(store_dsn: str, answ
         failed = await refusal(env, "github.comment", comment(EN_DE_SUMMARY))
         assert "the team rule" in str(failed.message)
         assert github.seen == [PULL, *tried("develop", ".github/CONTRIBUTING.md")]
+
+    with_github(store_dsn, github, body)
+
+
+def test_a_pull_request_needs_a_text_without_review_results(store_dsn: str) -> None:
+    github = GitHub()
+
+    async def body(env: Env) -> None:
+        empty = [
+            ("github.create_pull_request", {"head": "feature", "base": "main", "title": "T"}),
+            ("github.create_pull_request", pull("")),
+            ("github.update_pull_request", {"number": 1, "body": "  \n"}),
+            ("github.comment", comment(" ")),
+        ]
+        for op_type, params in empty:
+            failed = await refusal(env, op_type, params)
+            assert str(failed.message).startswith("comment_rules=summary_missing:"), op_type
+        both = pull("EN:\nReview 1 and Review 2 found no defects.")
+        reviewed = await refusal(env, "github.create_pull_request", both)
+        assert str(reviewed.message).startswith("comment_rules=review_unmarked:")
+        assert "review runs must be separate comments" in str(reviewed.message)
+        assert github.seen == []  # refused by the text alone
 
     with_github(store_dsn, github, body)
 
