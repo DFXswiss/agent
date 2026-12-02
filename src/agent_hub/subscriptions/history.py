@@ -197,10 +197,11 @@ def fable_floor(entry: dict[str, Any]) -> dict[str, Any]:
     """A stored token-file entry with its Fable value by today's rule (2026-12-02): the fullest of the 5 hours, the week
     and the week of Fable. A sample stored before counted the 5 hours and the week of Fable only, and the general value
     is the fuller of the 5 hours and the week, so today's Fable value is the fuller of the stored Fable value and the
-    general one, as `operator_entry` gives it now. Its reset is the later of the two (no reset: never): a sample keeps
-    one window, and a window counts as free once its reset has passed, so with the earlier reset Fable would read free
-    while the general value still binds. So Fable stays at least as full as the general value at every time, never
-    freer. An entry without a measurement or without a Fable part (an older hub) stays."""
+    general one, as `operator_entry` gives it now. A fuller general value comes with its reset; a stored Fable value
+    that is fuller or equal keeps the later of the two resets (no reset: never): a sample keeps one window, and a
+    window counts as free once its reset has passed, so with the earlier reset Fable would read free while the general
+    value still binds. So Fable stays at least as full as the general value at every time, never freer. An entry
+    without a measurement or without a Fable part (an older hub) stays."""
     fable, used = entry.get("fable"), entry.get("used_percent")
     if not isinstance(fable, dict) or used is None:
         return entry

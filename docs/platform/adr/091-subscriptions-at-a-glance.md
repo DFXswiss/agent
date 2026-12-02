@@ -179,8 +179,9 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
    record (primary and further) and per token file of a platform device one sample per 5-minute bucket of its
    measurement time – the reading and the hub's states (`state`, `fable_state`) as `GET /v1/me/subscriptions` gives
    them at that time, a token file's entry as `GET /v1/orgs/{org}/quotas` gives it (read back with its Fable part as
-   the fuller of it and the general value and the later of their resets, `fable_floor`: a sample stored before
-   2026-12-02 counted the week of Fable without the week) – written with each `quota` and
+   the fuller of it and the general value, `fable_floor`: the general value with its reset, a Fable part that is
+   fuller or equal with the later of the two resets; a sample stored before 2026-12-02 counted the week of Fable
+   without the week) – written with each `quota` and
    `operator_quota` item (`agent_hub.subscriptions.history`; the devices measure every 15 minutes, so every round is a
    sample; the bucket bounds the rows when a device reports more often) and kept 90 days, like the rollups of the
    monitoring (job `subscriptions.prune_history`). `GET /v1/me/subscriptions/history` gives, of each own record and,
