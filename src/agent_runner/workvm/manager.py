@@ -93,7 +93,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from agent_runner import bulkio
-from agent_runner.admission import CI, WORK, Admission, Demand, Device, Ticket
+from agent_runner.admission import CI, DISK, TURN, WORK, Admission, Demand, Device, Ticket
 from agent_runner.credentials import acting
 from agent_runner.crypto.encoding import format_time
 from agent_runner.errors import RunnerError
@@ -294,6 +294,10 @@ class Waiter:
     """Its place in the device's admission while it waits (fewest active first, then the older)."""
     kind: str = WORK
     """Its kind in the device's admission (`work`, or `ci` for a CI VM)."""
+    task_id: str | None = None
+    """The task the VM is for (the VM start queue of the device sample, VM-QUEUE); None for a login VM."""
+    cpus: int | None = None
+    """The vCPUs of the size it asked for."""
 
 
 @dataclass(frozen=True)
@@ -851,7 +855,7 @@ class WorkVms:
             )
 
         memory_mib, disk_gib = SIZES[size][1], SIZES[size][2]
-        waiter = Waiter(secrets.token_hex(8), kind=kind)
+        waiter = Waiter(secrets.token_hex(8), kind=kind, task_id=_task_of(session.task_id), cpus=SIZES[size][0])
 
         async def attempt() -> WorkVm | None:
             """A ready pool entry (`running`, standard size only), else a free slot with RAM and disk: the row
@@ -865,6 +869,8 @@ class WorkVms:
                     slot = await self._free_slot()
                     fits, free = await self._fits(memory_mib, waiter.admit, kind=kind)
                     disk = await self._disk_fits(disk_gib)
+                    if fits and not disk and waiter.admit is not None:
+                        waiter.admit.reason = DISK  # the admission let it through; the disk quota holds it back
                     if slot is not None and fits and disk:
                         row = build(slot)
                         waiter.workvm_id = row.id
@@ -913,7 +919,9 @@ class WorkVms:
         deadline = self.deps.now() + timedelta(seconds=self.deps.settings.queue_seconds)
         try:
             await records.wait_add(self.deps.db, waiter.ticket, waiter.slot, self.deps.now())
-            async with self.deps.admission.waits(waiter.kind, memory_mib) as admit:
+            async with self.deps.admission.waits(
+                waiter.kind, memory_mib, task_id=waiter.task_id, cpus=waiter.cpus
+            ) as admit:
                 waiter.admit = admit
                 while True:
                     # taken before the look: a slot freed while the request looks wakes the pause below at once
@@ -923,6 +931,8 @@ class WorkVms:
                         if found is not None:
                             waiter.granted = True
                             return found
+                    else:
+                        admit.reason = TURN  # a request before it in the FIFO goes first
                     if self.deps.now() >= deadline:
                         raise OperationFailed(
                             "timeout", message="No capacity for a work VM became free in time; request again."
@@ -1733,7 +1743,7 @@ class WorkVms:
         a new VM) - unless it failed for a transient reason of a busy device: then it stays stopped with its disk and
         `upstream_error` is raised (`_start_stopped`, HOT-42). Raises `timeout` when the slot did not become free
         within `WORKVM_QUEUE_SECONDS`; the VM stays stopped with its disk."""
-        waiter = Waiter(secrets.token_hex(8), slot=vm.slot, workvm_id=vm.id)
+        waiter = Waiter(secrets.token_hex(8), slot=vm.slot, workvm_id=vm.id, task_id=_task_of(vm.task_id), cpus=vm.cpus)
 
         async def attempt() -> WorkVm | None:
             while True:
@@ -3017,6 +3027,11 @@ async def _to_the_end(coroutine: Awaitable[None]) -> None:
     if cancelled:
         raise asyncio.CancelledError
     future.result()
+
+
+def _task_of(task_id: str) -> str | None:
+    """The task a queued VM is for; None for the login VM (no task, `NO_ID`)."""
+    return None if task_id == NO_ID else task_id
 
 
 def _mark_queued(ticket: str) -> None:

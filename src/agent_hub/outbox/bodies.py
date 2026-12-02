@@ -532,6 +532,34 @@ class SessionWaitBody(Strict):
     at: Time
 
 
+class VmQueueCounts(Strict):
+    """The waiting VM starts of a device per kind (VM-QUEUE)."""
+
+    session: Count
+    work: Count
+    ci: Count
+
+
+class VmQueueEntry(Strict):
+    """One waiting VM start (`contracts/outbox/objects.json#/$defs/vm_queue_entry`)."""
+
+    kind: Literal["session", "work", "ci"]
+    task_id: Uuid7 | None
+    memory_mib: Count
+    cpus: Annotated[int, Field(ge=1, le=1024)] | None
+    since: Time
+    reason: Literal["cpu", "memory", "disk", "macos", "turn"] | None
+    hold: bool
+    """A session the device refused: the hub places its next attempt, here or on another device."""
+
+
+class VmQueue(Strict):
+    """The VM start queue of a device sample (VM-QUEUE): counts per kind and the oldest 100 entries."""
+
+    counts: VmQueueCounts
+    entries: list[VmQueueEntry] = Field(max_length=100)
+
+
 class MetricSample(Strict):
     """One raw metric sample (02-data-model.md section 2.8)."""
 
@@ -557,6 +585,8 @@ class MetricSample(Strict):
     state: StateText
     free_vm_slots: Int4Count | None
     free_mem_bytes: Count | None
+    vm_queue: VmQueue | None = None
+    """Device samples only (VM-QUEUE): the device's VM start queue."""
 
     @model_validator(mode="after")
     def _id_of_the_kind(self) -> MetricSample:
@@ -566,6 +596,8 @@ class MetricSample(Strict):
             raise ValueError("the entity ID does not fit the entity kind")
         if (self.entity_kind == "workvm") != (self.session_id is not None):
             raise ValueError("a work VM sample names its session, no other sample does")
+        if self.vm_queue is not None and self.entity_kind != "device":
+            raise ValueError("only a device sample carries the VM start queue")
         return self
 
 
