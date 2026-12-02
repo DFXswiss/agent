@@ -8,13 +8,17 @@ client shows its not-found screen. Unknown API and asset paths get the JSON `404
 is `503 unavailable`. `GET /build-manifest.json` delivers the build manifest unchanged and revalidated (`no-cache`):
 the security page hashes its exact bytes into the build hash (06-web.md sections 10.3 and 10.5); without a build it is
 the JSON `404 not_found`. `GET /agents.md` delivers the guide for AI agents of the build (its one source
-`src/agent_platform/guide.md`, emitted into the build by the web client; ADR-056, ADR-492) as `text/markdown`,
-revalidated; without it the JSON
-`404 not_found`. The security headers (CSP) are set by `agent_hub.http.headers` on every response.
+`src/agent_platform/guide.md`, written into the build by the web client; ADR-056, ADR-492) as `text/markdown`,
+revalidated; without it the JSON `404 not_found`. The installable app (06-web.md section 10.6): `GET /manifest.webmanifest` (the web app manifest,
+`application/manifest+json`) and `GET /sw.js` (the push-only service worker, `text/javascript`; a worker's script must
+stay at the root to control the whole origin) are delivered revalidated (`no-cache`), so a new build reaches every
+installed app with its next start; `GET /icons/<name>.png` delivers the app icons for a day. Without the file each is
+the JSON `404 not_found`. The security headers (CSP) are set by `agent_hub.http.headers` on every response.
 """
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from fastapi.responses import FileResponse, Response
@@ -27,6 +31,10 @@ MANIFEST_FILE = "build-manifest.json"
 GUIDE_FILE = "agents.md"
 ASSET_CACHE = "public, max-age=31536000, immutable"
 PAGE_CACHE = "no-cache"
+APP_MANIFEST_FILE = "manifest.webmanifest"
+WORKER_FILE = "sw.js"
+ICON_CACHE = "public, max-age=86400"
+ICON_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,62}\.png")
 # 06-web.md section 2.4, path parameters as single segments; the same set as the route patterns of the web client
 # (`web/src/ui/screens/*/routes.tsx`, checked by `test_spa_routes_are_the_routes_of_the_web_client`).
 SPA_ROUTES = (
@@ -112,6 +120,33 @@ async def agent_guide(context: Context) -> Response:
     if not path.is_file():
         raise HubError("not_found")
     return Response(path.read_bytes(), media_type="text/markdown; charset=utf-8", headers={"Cache-Control": PAGE_CACHE})
+
+
+@router.get(f"/{APP_MANIFEST_FILE}", auth="anon", right="anon", include_in_schema=False)
+async def app_manifest(context: Context) -> Response:
+    return _root_file(context, APP_MANIFEST_FILE, "application/manifest+json")
+
+
+@router.get(f"/{WORKER_FILE}", auth="anon", right="anon", include_in_schema=False)
+async def service_worker(context: Context) -> Response:
+    return _root_file(context, WORKER_FILE, "text/javascript; charset=utf-8")
+
+
+@router.get("/icons/{name}", auth="anon", right="anon", include_in_schema=False)
+async def icon(name: str, context: Context) -> Response:
+    if ICON_NAME.fullmatch(name) is None:
+        raise HubError("not_found")
+    path = context.config.static_dir / "icons" / name
+    if not path.is_file():
+        raise HubError("not_found")
+    return Response(path.read_bytes(), media_type="image/png", headers={"Cache-Control": ICON_CACHE})
+
+
+def _root_file(context: HubContext, name: str, media_type: str) -> Response:
+    path = context.config.static_dir / name
+    if not path.is_file():
+        raise HubError("not_found")
+    return Response(path.read_bytes(), media_type=media_type, headers={"Cache-Control": PAGE_CACHE})
 
 
 async def spa_page(context: Context) -> Response:

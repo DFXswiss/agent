@@ -1,0 +1,5 @@
+{
+  "service": "apple",
+  "created": true,
+  "endpoint": "https://fcm.googleapis.com/fcm/send/abc123"
+}

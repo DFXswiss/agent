@@ -4,7 +4,7 @@ Status: Accepted (2026-12-02)
 
 - [KONZEPT](../KONZEPT.md): [E-03](../KONZEPT.md#e-03)
 - Deviates from DESIGN.md: no
-- Summary: `src/agent_platform/guide.md` is the only committed text of the guide for AI agents; the web build emits its bytes as `agents.md`, which the hub keeps serving at `/agents.md`; the committed copies in the documentation and the web client are no longer read by anything and are removed with ordinary git; the protected-name rule of ADR-045 stays as it is
+- Summary: `src/agent_platform/guide.md` is the only committed text of the guide for AI agents; the web build writes its bytes as `agents.md`, which the hub keeps serving at `/agents.md`; the committed copies in the documentation and the web client are no longer read by anything and are removed with ordinary git; the protected-name rule of ADR-045 stays as it is
 
 Amends ADR-056 section 8 (where the guide lives) and decision 9 of DBG-01 (the byte copies).
 
@@ -28,8 +28,9 @@ and `agent_core` (`test_import_boundaries.py`), so it cannot read the tool's pac
 
 ## Options
 
-1. **Emit `agents.md` from the source at web build time (chosen).** A small Vite plugin reads
-   `src/agent_platform/guide.md` and emits its bytes as `agents.md`; `publicDir` is switched off. The hub route, its
+1. **Write `agents.md` from the source at web build time (chosen).** A small Vite plugin reads
+   `src/agent_platform/guide.md` and writes its bytes as `agents.md` into the build output, after Vite's copy of
+   `public/` (which since #456 also holds the installable web app) and before the build manifest. The hub route, its
    headers and the URL stay unchanged; the build manifest lists the file as before. Cost: the web build needs that one
    file next to `web/` (it fails loudly without it, never ships an empty guide).
 2. **Serve the guide from the tool's package data at hub start or per request.** No build step, but the hub would
@@ -50,21 +51,26 @@ change with the guide, and the served bytes are the source's bytes.
 
 1. **One source.** `src/agent_platform/guide.md` is the guide. The tool ships it as package data
    (`agent-platform guide`), unchanged.
-2. **Served from the build.** `web/build/guide.ts` (`agentGuide()`) emits the exact bytes of the source as `agents.md`
-   into the build output; `web/vite.config.ts` has `publicDir: false`. The hub serves the file as before at
+2. **Served from the build.** `web/build/guide.ts` (`agentGuide()`, a sequential `writeBundle` hook) writes the exact
+   bytes of the source as `agents.md` into the build output. Vite still copies `public/` (the web app files), before
+   the bundle is written, so the former copy there is overwritten in every build until a person removes it; the build
+   manifest's `order: 'post'` hook runs after the plugin and lists the source's bytes. The hub serves the file as before at
    `/agents.md` (`text/markdown; charset=utf-8`, `no-cache`), so `https://agent.dfx.swiss/agents.md` stays byte-identical
    to the source. `scripts/guest-ci.sh` packs the source together with `web/` for the build comparison.
 3. **Documentation points to the source.** The documentation links `src/agent_platform/guide.md` and names the URL;
    no document links a former copy.
 4. **Drift is impossible to miss.**
    - `tests/platform/test_guide_source.py` (pytest, in every session and in CI): the source is package data; the web
-     plugin reads it and the Vite configuration uses the plugin without a `public/` directory; the build check
+     plugin reads it and writes it into the output, the Vite configuration uses the plugin, and the build check
      compares the output; no file but Markdown prose (code, tests, scripts, configuration of any kind: every file
-     that decodes as UTF-8) names a former copy as a path, and no Markdown link targets one. It reads the readers, never the former copies, so it gives the same answer in a session's checkout
-     (files named `agents.md` absent) and on the real tree (still present until removed): a consumer that still needs
-     a former copy fails in both instead of passing silently where the file is missing.
-   - `npm run build:check` compares `agents.md` of the real build output with the source byte for byte;
-     `agents-guide.test.ts` checks the plugin and the configuration.
+     that decodes as UTF-8) names a former copy as a path, and no Markdown link targets one. It reads the readers,
+     never the former copies, so it gives the same answer in a session's checkout (files named `agents.md` absent)
+     and on the real tree (still present until removed): a consumer that still needs a former copy fails in both
+     instead of passing silently where the file is missing.
+   - `npm run build:check` compares `agents.md` of the real build output with the source byte for byte. On the real
+     tree, where the stale copy in `public/` still exists, this is the proof that it never reaches the output.
+     `agents-guide.test.ts` checks the plugin (also over a stale file), its place before the manifest and that
+     `public/` holds nothing but the web app files and, until removed, the former copy.
    - The hub test serves the source's bytes unchanged.
 5. **The former copies are removed with ordinary git.** A platform commit keeps the parent's version of a protected
    file, so this change cannot delete them. Nothing reads them any more, so the tree is correct and green while they

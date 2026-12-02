@@ -26,9 +26,12 @@ export default defineConfig((): UserConfig => {
     define: { 'import.meta.env.VITE_PLATFORM_ROOT_KEY': JSON.stringify(rootKey) },
     root: WEB_DIR,
     base: '/',
-    // No public/ directory: the only file it held, the guide for AI agents, is emitted from its one source
-    // src/agent_platform/guide.md by agentGuide() (build/guide.ts, ADR-492) and delivered by the hub as `/agents.md`.
-    publicDir: false,
+    // public/ holds the files of the installable web app, delivered from the root of the build:
+    // `/manifest.webmanifest`, `/sw.js` (the push-only service worker) and `/icons/*.png` (drawn by scripts/icons.mjs).
+    // They are listed in build-manifest.json like every other file. The guide for AI agents, `/agents.md`, is written
+    // by agentGuide() from its one source src/agent_platform/guide.md (build/guide.ts, ADR-492), over the former copy
+    // in public/ until a person removes it.
+    publicDir: 'public',
     plugins: [
       agentGuide(),
       lazyIntegrity(),

@@ -5,8 +5,9 @@ Before ADR-492 two committed byte copies existed, `docs/platform/agents.md` and 
 every guide change of a platform session left them behind and `develop` red. Now:
 
 - the tool ships the source as package data (`agent-platform guide`);
-- the web build emits the source's bytes as `agents.md` (`web/build/guide.ts`, checked byte for byte on the real build
-  output by `npm run build:check`), which the hub serves as `/agents.md`; Vite copies no `public/` directory;
+- the web build writes the source's bytes as `agents.md` into its output (`web/build/guide.ts`), after Vite's copy of
+  `public/` (the installable web app and, until a person removes it, the former copy), and `npm run build:check`
+  compares that file of the real build output with the source byte for byte; the hub serves it as `/agents.md`;
 - no file but Markdown prose (code, tests, scripts, configuration of any kind) names a former copy as a path, and no
   Markdown link targets one.
 
@@ -91,14 +92,17 @@ def test_the_source_is_package_data_and_the_tool_reads_it() -> None:
     assert 'resources.files("agent_platform").joinpath("guide.md")' in lookup
 
 
-def test_the_web_build_emits_the_source_and_copies_no_public_directory() -> None:
+def test_the_web_build_writes_the_source_over_whatever_public_holds() -> None:
     plugin = WEB_PLUGIN.read_text("utf-8")
     assert "new URL('../../src/agent_platform/guide.md', import.meta.url)" in plugin
     assert (WEB_PLUGIN.parent / "../../src/agent_platform/guide.md").resolve() == SOURCE
     assert "export const GUIDE_FILE = 'agents.md';" in plugin
+    # written into the output after Vite's copy of public/ (writeBundle), not emitted beside it
+    assert "writeFileSync(join(options.dir!, GUIDE_FILE), readFileSync(source));" in plugin
+    assert "writeBundle: {" in plugin
     config = VITE_CONFIG.read_text("utf-8")
-    assert "publicDir: false," in config
     assert re.search(r"plugins: \[\s*agentGuide\(\),", config)
+    # and checked on the real output of two builds, byte for byte against the source
     check = (REPO_ROOT / "web" / "scripts" / "build-check.mjs").read_text("utf-8")
     assert "...guideProblems(dir)," in check
 

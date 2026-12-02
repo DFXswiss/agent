@@ -1,22 +1,25 @@
-// The guide for AI agents (ADR-056 section 8, ADR-492): the build emits the bytes of its one source,
+// The guide for AI agents (ADR-056 section 8, ADR-492): the build writes the bytes of its one source,
 // src/agent_platform/guide.md, as `agents.md` into the output directory, where the hub serves it as `/agents.md`.
-// Nothing under web/ is a copy of the guide: Vite copies no public/ directory.
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+// Vite copies public/ (the installable web app) first; the guide is written after that copy and before the build
+// manifest, so the former copy in public/ never reaches the output.
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Plugin, UserConfig } from 'vite';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { agentGuide, GUIDE_FILE, GUIDE_SOURCE } from '../../build/guide.ts';
 import { WEB_DIR } from '../helpers';
 
-type Emit = (file: { type: string; fileName: string; source: Uint8Array }) => string;
+type WriteBundle = { sequential: boolean; order?: string; handler: (options: { dir?: string }) => void };
 
-/** The files the plugin's generateBundle hook emits. */
-function emitted(plugin: Plugin): { fileName: string; source: Uint8Array }[] {
-  const emitFile = vi.fn<Emit>(() => 'ref');
-  (plugin.generateBundle as (this: { emitFile: Emit }) => void).call({ emitFile });
-  return emitFile.mock.calls.map(([file]) => ({ fileName: file.fileName, source: file.source }));
+/** Runs the plugin's writeBundle hook on `dir` and returns the bytes it left as agents.md. */
+function written(plugin: Plugin, dir: string): Buffer {
+  (plugin.writeBundle as unknown as WriteBundle).handler({ dir });
+  return readFileSync(join(dir, GUIDE_FILE));
 }
+
+const flat = (items: readonly unknown[]): unknown[] =>
+  items.flatMap((item) => (Array.isArray(item) ? flat(item) : [item]));
 
 describe('agents.md', () => {
   it('has its one source in the tool package', () => {
@@ -24,31 +27,42 @@ describe('agents.md', () => {
     expect(GUIDE_FILE).toBe('agents.md');
   });
 
-  it('is emitted as the exact bytes of src/agent_platform/guide.md, read at build time', () => {
+  it('is written as the exact bytes of src/agent_platform/guide.md, over a former copy, read at build time', () => {
     const plugin = agentGuide();
     expect(plugin.name).toBe('agent-platform-guide');
     expect(plugin.apply).toBe('build');
-    const [file, ...rest] = emitted(plugin);
-    expect(rest).toEqual([]);
-    expect(file!.fileName).toBe('agents.md');
-    expect(Buffer.from(file!.source).equals(readFileSync(GUIDE_SOURCE))).toBe(true);
+    // sequential and without `order: 'post'`: after Vite's copy of public/, before the manifest's post hook
+    const hook = plugin.writeBundle as unknown as WriteBundle;
+    expect(hook.sequential).toBe(true);
+    expect(hook.order).toBeUndefined();
 
-    // a changed source is what the next build emits: nothing is cached or committed in between
+    const out = mkdtempSync(join(tmpdir(), 'guide-out-'));
+    writeFileSync(join(out, GUIDE_FILE), 'a former copy, one line behind\n');
+    expect(written(plugin, out).equals(readFileSync(GUIDE_SOURCE))).toBe(true);
+
+    // a changed source is what the next build writes: nothing is cached or committed in between
     const source = join(mkdtempSync(join(tmpdir(), 'guide-')), 'guide.md');
     writeFileSync(source, '# Guide\n\nfirst\n');
     const fromTemp = agentGuide(source);
-    expect(Buffer.from(emitted(fromTemp)[0]!.source).toString('utf8')).toBe('# Guide\n\nfirst\n');
+    expect(written(fromTemp, out).toString('utf8')).toBe('# Guide\n\nfirst\n');
     writeFileSync(source, '# Guide\n\nsecond ä\n');
-    expect(Buffer.from(emitted(fromTemp)[0]!.source).toString('utf8')).toBe('# Guide\n\nsecond ä\n');
+    expect(written(fromTemp, out).toString('utf8')).toBe('# Guide\n\nsecond ä\n');
+    const fresh = join(out, 'fresh');
+    mkdirSync(fresh);
+    expect(written(fromTemp, fresh).toString('utf8')).toBe('# Guide\n\nsecond ä\n');
   });
 
-  it('comes from the plugin of the build configuration, and Vite copies no public/ directory', async () => {
+  it('comes from the plugin of the build configuration, before the build manifest', async () => {
     const { default: config } = await import('../../vite.config.ts');
     const resolved = (config as (env: object) => UserConfig)({ command: 'build', mode: 'production' });
-    expect(resolved.publicDir).toBe(false);
-    const flat = (items: readonly unknown[]): unknown[] =>
-      items.flatMap((item) => (Array.isArray(item) ? flat(item) : [item]));
     const names = (flat(resolved.plugins ?? []) as Plugin[]).map((plugin) => plugin.name);
     expect(names.filter((name) => name === 'agent-platform-guide')).toHaveLength(1);
+    expect(names.indexOf('agent-platform-guide')).toBeLessThan(names.indexOf('agent-platform-build-manifest'));
+    expect(resolved.publicDir).toBe('public');
+  });
+
+  it('is not one of the files of public/, which holds the web app files (and a former copy until removed)', () => {
+    const files = readdirSync(join(WEB_DIR, 'public')).filter((name) => name !== GUIDE_FILE);
+    expect(files.sort()).toEqual(['icons', 'manifest.webmanifest', 'sw.js']);
   });
 });
