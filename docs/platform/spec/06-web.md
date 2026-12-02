@@ -886,7 +886,7 @@ An ended test run and an ended `workvm.run` job offer their memory timeline (MEM
 §4.1): a button opens it below the card and only then reads it (`GET /v1/monitoring/job`, rights of the session's
 workgroup): the peak, a marker when the OOM killer ended the job, the charts of the job's bytes with the VM's
 MemAvailable, of the VM's memory pressure and of the cores the job used; a missed point is a gap, never 0. A job
-without a timeline yet (it reaches the hub a few seconds after the end) gets a note and "Look again".
+without a timeline yet (it reaches the hub a few seconds after the end) gets a note and the task tabs' "Reload".
 
 ### 5.4b Platform browser (KOR-44, ADR-085)
 
@@ -1365,7 +1365,8 @@ stored credentials (§8.2) shows the record with its length.
   carries no figure) and its categories (kernel, work VMs, session VMs, Lima helpers, runner software, macOS services,
   unassigned, file cache, free) with GiB or cores and percent and the measurement time; work and session VM categories open into one row per VM (what it holds on the
   device, what it was given, its status badge, the in-VM values, its task or the tasks of its sessions and what runs
-  in it now). A value without a fresh sample reads "unavailable", never 0; a footnote says that a VM keeps the host
+  in it now). A value without a fresh sample reads "unavailable", never 0 (also what runs in a work VM: "Nothing runs"
+  only from a fresh sample), and a device whose sample turned stale shows no split; a footnote says that a VM keeps the host
   RAM it once used. Read from the overview and its `metrics` frames only. The rows are the windowed list
   `monitoring.load` (the monitoring tree's window: 100 at first, 50 per move, at most 200 rendered); view type of the UI health report: `monitoring`.
 - Unassigned entries (`/o/:org/monitoring/unassigned`): VMs whose device the overview does not list and sessions

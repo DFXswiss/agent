@@ -103,7 +103,7 @@ def parse_ps(text: str) -> list[Process]:
     return found
 
 
-def parse_vm_stat(text: str) -> Pages:
+def parse_vm_pages(text: str) -> Pages:
     """`wired`, `cache` and `free` bytes of `vm_stat` (module docstring)."""
     pages = parsers.vm_stat_pages(text)
     size = pages.pop("page size")
@@ -199,7 +199,7 @@ async def sample(
     docstring)."""
     if memsize is None or ncpu is None or used_cores is None:
         return None
-    processes, pages = await asyncio.gather(probe(tools, PS_ARGV, parse_ps), probe(tools, VM_STAT_ARGV, parse_vm_stat))
+    processes, pages = await asyncio.gather(probe(tools, PS_ARGV, parse_ps), probe(tools, VM_STAT_ARGV, parse_vm_pages))
     if processes is None or pages is None:
         return None
     user = (env or os.environ).get("USER") or ""

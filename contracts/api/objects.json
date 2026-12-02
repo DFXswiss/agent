@@ -1638,7 +1638,7 @@
           ]
         },
         "job_kind": {
-          "description": "DEVICE-LOAD (work VM samples): exec or browse (a command), test (a test run's VM), ci (a CI check's VM); null = nothing runs",
+          "description": "DEVICE-LOAD (work VM samples): exec or browse (a command), test (a test run's VM), ci (a CI check's VM), unknown (the runner restarted while the VM ran and has not yet seen whether a command of before still runs); null = nothing runs",
           "anyOf": [
             {
               "type": "string",
@@ -1646,7 +1646,8 @@
                 "exec",
                 "browse",
                 "test",
-                "ci"
+                "ci",
+                "unknown"
               ]
             },
             {

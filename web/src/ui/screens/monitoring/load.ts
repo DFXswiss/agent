@@ -94,7 +94,9 @@ export function loadRows(input: LoadInput): LoadRow[] {
   const rows: LoadRow[] = [];
   for (const item of overview.devices) {
     const device = item.device_id;
-    const load = item.latest?.device_load ?? null;
+    const stale = freshness(item, now).stale;
+    // a stale device's split is no state of now: no bar and no categories, only "no load measured" (like a VM row)
+    const load = stale ? null : (item.latest?.device_load ?? null);
     rows.push({
       kind: 'device',
       key: `d ${device}`,
@@ -102,7 +104,7 @@ export function loadRows(input: LoadInput): LoadRow[] {
       item,
       label: input.labels.get(device) ?? null,
       load,
-      stale: freshness(item, now).stale,
+      stale,
     });
     if (load === null) continue;
     const vms = vmsOf(device);

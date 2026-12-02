@@ -79,9 +79,13 @@ def test_a_kernel_without_psi_and_oom_line_still_measures_meminfo() -> None:
     assert (found.psi_some_avg10, found.psi_full_total_usec, found.oom_kills_total) == (None, None, None)
 
 
-def test_available_above_total_never_gives_negative_use() -> None:
-    found = parse("MemTotal: 10 kB\nMemAvailable: 20 kB\n")
-    assert (found.used_bytes, found.total_bytes, found.available_bytes) == (0, 10240, 20480)
+def test_available_above_total_or_no_total_is_no_measurement() -> None:
+    # no kernel reports that (a root session may replace /proc/meminfo): never a used 0 that reads "enough reserve"
+    assert parse("MemTotal: 10 kB\nMemAvailable: 20 kB\n") is MISSING
+    assert parse("MemTotal: 0 kB\nMemAvailable: 0 kB\n") is MISSING
+    assert memory.from_guest({"mem_total_bytes": 10, "mem_available_bytes": 11}) is MISSING
+    full = parse("MemTotal: 10 kB\nMemAvailable: 10 kB\n")
+    assert (full.probe, full.used_bytes, full.available_bytes) == ("ok", 0, 10240)
 
 
 @pytest.mark.parametrize(

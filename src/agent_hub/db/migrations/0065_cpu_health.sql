@@ -23,7 +23,7 @@ ALTER TABLE hub.metric_sample ADD COLUMN host_mem_bytes bigint NULL CHECK (host_
 ALTER TABLE hub.metric_sample ADD COLUMN host_cpu_ratio real NULL CHECK (host_cpu_ratio >= 0);
 ALTER TABLE hub.metric_sample ADD COLUMN device_load jsonb NULL CHECK (jsonb_typeof(device_load) = 'object');
 ALTER TABLE hub.metric_sample ADD COLUMN job_id text NULL CHECK (job_id ~ '^j-[0-9a-f]{{12}}$');
-ALTER TABLE hub.metric_sample ADD COLUMN job_kind text NULL CHECK (job_kind IN ('exec', 'browse', 'test', 'ci'));
+ALTER TABLE hub.metric_sample ADD COLUMN job_kind text NULL CHECK (job_kind IN ('exec', 'browse', 'test', 'ci', 'unknown'));
 ALTER TABLE hub.metric_sample ADD COLUMN job_started_at timestamptz NULL;
 
 ALTER TABLE hub.metric_rollup ADD COLUMN cpu_busy_ratio_avg real NULL;

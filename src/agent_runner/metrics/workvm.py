@@ -36,7 +36,7 @@ daemon's work VMs every value is 0.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -86,21 +86,31 @@ class WorkvmEntry:
     job_id: str | None = None
     """The newest running command of `workvm_exec` in the VM (`j-…`, the device load page), else None."""
     job_kind: str | None = None
-    """What runs: `exec` or `browse` (a command), `test` (a test run's VM), `ci` (a CI check's VM); None: nothing."""
+    """What runs: `exec` or `browse` (a command), `test` (a test run's VM), `ci` (a CI check's VM), `unknown` (taken
+    up after a restart, `current_job`); None: nothing."""
     job_started_at: datetime | None = None
     """Since when it runs (the command's start, else the VM's creation for a test run or CI VM)."""
 
 
 JOB_SCOPES = {RUN_SCOPE: "test", CI_SCOPE: "ci"}
 """Work VMs that exist for one job: their job is the VM itself."""
+UNKNOWN_JOB = "unknown"
+"""`job_kind` of a VM whose jobs the runner does not know (`current_job`): the device load page shows "unavailable"."""
 
 
-def current_job(row: Any, runs: Mapping[str, Run]) -> tuple[str | None, str | None, datetime | None]:
-    """`(job_id, kind, started_at)` of what runs in the work VM now (`WorkvmEntry.job_*`)."""
+def current_job(
+    row: Any, runs: Mapping[str, Run], unsure: Collection[str] = ()
+) -> tuple[str | None, str | None, datetime | None]:
+    """`(job_id, kind, started_at)` of what runs in the work VM now (`WorkvmEntry.job_*`): the newest run this daemon
+    started in it; `unknown` for a VM taken up after a restart while a command of the old daemon may still run in it
+    (`WorkVms.unsure`), never "nothing"; a run's own command ends `runs` once its final state was read (`_record`, at
+    the latest by the next idle pass)."""
     running = [(run.started_at, job_id, run) for job_id, run in runs.items() if run.workvm_id == row.id]
     if running:
         started, job_id, run = max(running, key=lambda item: (item[0], item[1]))
         return job_id, run.kind, started
+    if row.id in unsure:
+        return None, UNKNOWN_JOB, None
     kind = JOB_SCOPES.get(row.scope)
     return (None, kind, row.created_at) if kind is not None else (None, None, None)
 
@@ -194,7 +204,7 @@ async def survey(context: Any, tools: Tools, at: datetime, line: Any) -> Survey:
     for row in rows:
         values = host.get(row.lima_name)
         runtime = max(0, int((at - row.created_at).total_seconds()))
-        job_id, job_kind, job_started_at = current_job(row, workvms.runs)
+        job_id, job_kind, job_started_at = current_job(row, workvms.runs, workvms.unsure)
         found.append(
             WorkvmEntry(
                 workvm_id=row.id,

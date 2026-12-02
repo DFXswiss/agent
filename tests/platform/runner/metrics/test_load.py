@@ -52,11 +52,11 @@ def test_parse_ps() -> None:
             load.parse_ps(bad)
 
 
-def test_parse_vm_stat() -> None:
+def test_parse_vm_pages() -> None:
     page = 16384
-    assert load.parse_vm_stat(VM_STAT_TEXT) == Pages(131072 * page, 131072 * page, (65536 + 16384) * page)
+    assert load.parse_vm_pages(VM_STAT_TEXT) == Pages(131072 * page, 131072 * page, (65536 + 16384) * page)
     with pytest.raises(ProbeError):
-        load.parse_vm_stat(VM_STAT_TEXT.replace("File-backed pages", "Other pages"))
+        load.parse_vm_pages(VM_STAT_TEXT.replace("File-backed pages", "Other pages"))
 
 
 @pytest.mark.parametrize(("user", "slot"), [("agtwvm00", 0), ("agtwvm17", 17), ("agtwvm1", None), ("xwvm00", None)])
@@ -67,7 +67,7 @@ def test_slot_of(user: str, slot: int | None) -> None:
 def test_the_split_of_ram_and_cores() -> None:
     found = load.split(
         load.parse_ps(PS_TEXT),
-        load.parse_vm_stat(VM_STAT_TEXT),
+        load.parse_vm_pages(VM_STAT_TEXT),
         memsize=64 * GIB,
         ncpu=10,
         used_cores=6.0,

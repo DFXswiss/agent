@@ -472,6 +472,11 @@ async def _no_alert(_vm: WorkVm, _seconds: int) -> None:
 
 
 class WorkVms:
+    unsure: frozenset[str] = frozenset()
+    """Running VMs taken up after a restart of the runner (`_adopt`): commands of the old daemon may still run in them,
+    which `runs` does not know, so what runs in them is `unknown` (DEVICE-LOAD, `metrics.workvm.current_job`) until a
+    look at their jobs finds none running (`_look`), or until they stop or go. Replaced, never changed in place."""
+
     def __init__(self, deps: Deps) -> None:
         self.deps = deps
         self.locks: dict[str, asyncio.Lock] = {}
@@ -1357,6 +1362,7 @@ class WorkVms:
         self.silent.pop(vm.id, None)
         self.alerted.discard(vm.id)
         self.unavailable.discard(vm.id)
+        self.unsure -= {vm.id}
         for job_id in [job_id for job_id, run in self.runs.items() if run.workvm_id == vm.id]:
             del self.runs[job_id]
         return True
@@ -1633,6 +1639,7 @@ class WorkVms:
             stopped = await records.update(self.deps.db, vm.id, state="stopped", stopped_at=self.deps.now())
             assert stopped is not None
             await self._emit_state(stopped, "stopped", reason=reason)
+        self.unsure -= {vm.id}  # a stopped VM runs nothing
         self._wake()
         self.deps.log(f"runner.workvm stopped workvm_id={vm.id} reason={reason}")
         return True
@@ -1782,6 +1789,7 @@ class WorkVms:
 
     async def _idle_one(self, vm: WorkVm, changed: list[str]) -> None:
         await self._settle_runs(vm, at_teardown=False)
+        await self._look(vm)
         last = max(vm.last_used_at, self.last_call.get(vm.id, vm.last_used_at))
         if self.deps.now() - last < timedelta(seconds=self.deps.settings.idle_seconds):
             return
@@ -1791,6 +1799,19 @@ class WorkVms:
             running = []
         if not running and await self.stop(vm, reason="idle"):
             changed.append(vm.id)
+
+    async def _look(self, vm: WorkVm) -> None:
+        """Whether a command of the old daemon still runs in a VM taken up after a restart (`unsure`): once its job
+        list shows none running, what runs in it is known again. A VM whose alarm is raised or that does not answer
+        stays `unsure` until the next pass (HOT-45: it is not asked)."""
+        if vm.id not in self.unsure or vm.id in self.alerted:
+            return
+        try:
+            listed = await self._jobs(vm)
+        except WorkVmError:
+            return
+        if not any(job["state"] == "running" for job in listed):
+            self.unsure -= {vm.id}
 
     async def slot_pass(self) -> list[str]:
         """Reconcile the slots with the VMs that really exist (05-runner.md section 3.7): every row of a VM is compared
@@ -2067,6 +2088,8 @@ class WorkVms:
             return False
         if statuses is None:
             self.deps.log(f"runner.workvm adopted workvm_id={vm.id} state={vm.state} instance=unknown")
+            if vm.state == "running":
+                self.unsure |= {vm.id}
             return True
         status = statuses.get(vm.lima_name)
         if status is None:
@@ -2083,6 +2106,8 @@ class WorkVms:
             return True
         if state == "stopped" and vm.state == "running":
             await self._emit_state(changed, "stopped", reason="failed")
+        if state == "running":  # commands of the old daemon may still run in it (`unsure`)
+            self.unsure |= {vm.id}
         self.deps.log(f"runner.workvm adopted workvm_id={vm.id} state={state}")
         return True
 

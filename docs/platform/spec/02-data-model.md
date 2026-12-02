@@ -254,7 +254,7 @@ CPU health and device load (CPU-HEALTH, DEVICE-LOAD, hub migration `0065_cpu_hea
 VM and a work VM, `cpu_busy_ratio`, `cpu_psi_some_avg10` (real, ratio 0..1), `cpu_psi_some_total_usec` (counter),
 `load1` (real), `vcpus` (integer) and `cpu_probe` (`ok`, `unavailable`), what the VM holds on the device
 (`host_mem_bytes`, `host_cpu_ratio`), for a work VM what runs in it now (`job_id` `j-…`, `job_kind` `exec`/`browse`/
-`test`/`ci`, `job_started_at`), and for a device `device_load` (jsonb: the split of its RAM and cores,
+`test`/`ci`/`unknown`, `job_started_at`), and for a device `device_load` (jsonb: the split of its RAM and cores,
 `contracts/outbox/objects.json#/$defs/device_load`). `metric_rollup` keeps the CPU gauges as avg/max and the stall time
 as the newest value; the host share, the job and the device load are not rolled up.
 

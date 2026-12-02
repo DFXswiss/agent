@@ -1312,7 +1312,7 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
         ("metric_sample", "entity_kind", ["device", "vm", "session", "workvm"]),
         ("metric_sample", "mem_probe", ["ok", "unavailable"]),  # MEMORY-HEALTH, migration 0064_memory_health
         ("metric_sample", "cpu_probe", ["ok", "unavailable"]),  # CPU-HEALTH, migration 0065_cpu_health
-        ("metric_sample", "job_kind", ["exec", "browse", "test", "ci"]),  # DEVICE-LOAD, migration 0065_cpu_health
+        ("metric_sample", "job_kind", ["exec", "browse", "test", "ci", "unknown"]),  # DEVICE-LOAD, 0065_cpu_health
         ("usage_counter", "cost_basis", ["provider", "list_price", "subscription_equivalent"]),
         (
             "audit",

@@ -35,7 +35,6 @@
   "memory.title": "Speicher des Laufs",
   "memory.loading": "Speicherverlauf wird geladen …",
   "memory.none": "Für diesen Lauf gibt es (noch) keinen Speicherverlauf: er kommt einige Sekunden nach dem Ende.",
-  "memory.retry": "Erneut nachsehen",
   "memory.failed": "Der Speicherverlauf konnte nicht geladen werden: {reason}",
   "memory.peak": "Spitze {bytes}",
   "memory.oom": "Vom OOM-Killer beendet",

@@ -616,7 +616,7 @@ class MetricSample(Strict):
     host_cpu_ratio: Annotated[float, Field(ge=0, allow_inf_nan=False)] | None = None
     device_load: DeviceLoad | None = None
     job_id: Annotated[str, StringConstraints(pattern=r"^j-[0-9a-f]{12}$")] | None = None
-    job_kind: Literal["exec", "browse", "test", "ci"] | None = None
+    job_kind: Literal["exec", "browse", "test", "ci", "unknown"] | None = None
     job_started_at: Time | None = None
 
     @model_validator(mode="after")

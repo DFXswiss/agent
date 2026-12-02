@@ -286,15 +286,21 @@ def test_the_current_job_of_a_work_vm() -> None:
     assert workvm_metrics.current_job(test_vm, runs) == (None, "test", START)
     ci_vm = SimpleNamespace(id="wvm-0a1b2c3f", scope="ci", created_at=START)
     assert workvm_metrics.current_job(ci_vm, {}) == (None, "ci", START)
+    # taken up after a restart: a command of the old daemon may run, unknown to `runs` - never "nothing"
+    assert workvm_metrics.current_job(row, {}, {row.id}) == (None, "unknown", None)
+    assert workvm_metrics.current_job(row, runs, {row.id}) == ("j-000000000002", "browse", later)
 
 
-def test_the_current_job_matches_the_outbox_contract() -> None:
+@pytest.mark.parametrize("kind", ["browse", "unknown"])
+def test_the_current_job_matches_the_outbox_contract(kind: str) -> None:
     entry = WorkvmEntry(
         "wvm-0a1b2c3d", SESSION, "running", None, None, 8 * GIB, None, 50 * GIB, 60, None, None,
-        job_id="j-000000000002", job_kind="browse", job_started_at=START,
+        job_id="j-000000000002" if kind == "browse" else None, job_kind=kind, job_started_at=START,
     )  # fmt: skip
     samples = outbox.samples_of(snapshot(workvms=(entry,)), DEVICE_ID, [])
     assert SchemaSet(str(REPO / "contracts")).errors("outbox/metrics.json", {"samples": samples}) == []
+    if kind == "unknown":
+        return
     assert (samples[-1]["job_id"], samples[-1]["job_kind"], samples[-1]["job_started_at"]) == (
         "j-000000000002",
         "browse",

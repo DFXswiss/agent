@@ -96,10 +96,12 @@ def ratio(value: object) -> float | None:
 
 
 def measured(total: int | None, available: int | None, **values: Any) -> Memory:
-    """A sample from checked values; without both MemTotal and MemAvailable it is `unavailable`."""
-    if total is None or available is None:
+    """A sample from checked values; without both MemTotal and MemAvailable, with a MemTotal of 0 or a MemAvailable
+    above MemTotal (no kernel reports that: an answer outside the format, e.g. a `/proc/meminfo` a root session
+    replaced) it is `unavailable` - never a used 0 with "enough reserve"."""
+    if total is None or available is None or total == 0 or available > total:
         return MISSING
-    return Memory(OK, used_bytes=max(total - available, 0), total_bytes=total, available_bytes=available, **values)
+    return Memory(OK, used_bytes=total - available, total_bytes=total, available_bytes=available, **values)
 
 
 def _available(vm: Mapping[str, Any], total: int | None) -> int | None:

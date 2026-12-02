@@ -152,17 +152,20 @@ export function vmCpu(item: AnyVm, now: number): VmCpu {
 export interface RunningJob {
   /** `j-…` of a command, null for the VM of a test run or a CI check. */
   readonly id: string | null;
-  readonly kind: JobKind;
+  readonly kind: Exclude<JobKind, 'unknown'>;
   readonly since: string | null;
 }
 
 /**
  * What runs in a work VM now, from its fresh sample: null when nothing runs, undefined when it is not known (no fresh
- * sample, or a sample of an older runner without `job_kind`) - "unavailable", never "nothing runs".
+ * sample, a sample of an older runner without `job_kind`, or `unknown`: the runner restarted while the VM ran) -
+ * "unavailable", never "nothing runs".
  */
 export function runningJob(item: MonitoredWorkvm, now: number): RunningJob | null | undefined {
   const sample = item.latest;
-  if (sample === null || !isFresh(item, now) || sample.job_kind === undefined) return undefined;
+  if (sample === null || !isFresh(item, now) || sample.job_kind === undefined || sample.job_kind === 'unknown') {
+    return undefined;
+  }
   if (sample.job_kind === null) return null;
   return { id: sample.job_id ?? null, kind: sample.job_kind, since: sample.job_started_at ?? null };
 }

@@ -355,6 +355,25 @@ describe('device load', () => {
     expect(screen.getByTestId('load.no-vms')).toHaveAttribute('data-part', 'workvm');
   });
 
+  it('shows no split of a device whose sample turned stale', async () => {
+    await setup({
+      body: (w, now) => {
+        const body = loadOverview(w, now);
+        return {
+          ...body,
+          devices: body.devices.map((item) =>
+            item.device_id === DEV ? { ...item, latest: sample(now - 120_000, { device_load: LOAD }) } : item,
+          ),
+        };
+      },
+    });
+    const device = (await screen.findAllByTestId('load.device')).find((node) => node.dataset.device === DEV)!;
+    expect(within(device).getByTestId('load.device.unavailable')).toHaveTextContent('No load measured on this device.');
+    expect(within(device).queryByTestId('load.bar')).toBeNull();
+    expect(screen.queryAllByTestId('load.part').filter((node) => node.dataset.device === DEV)).toEqual([]);
+    expect(within(device).getByTestId('load.device.measured')).toBeInTheDocument(); // when it was last measured
+  });
+
   it('says that nothing runs only from a fresh sample', async () => {
     await setup({
       body: (w, now) => {

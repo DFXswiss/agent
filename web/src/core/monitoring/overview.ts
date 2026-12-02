@@ -78,8 +78,11 @@ export interface MetricSample {
 
 export type MemProbe = 'ok' | 'unavailable';
 
-/** What runs in a work VM now (`job_kind` of `contracts/api/objects.json#/$defs/metric_sample`). */
-export const JOB_KINDS = ['exec', 'browse', 'test', 'ci'] as const;
+/**
+ * What runs in a work VM now (`job_kind` of `contracts/api/objects.json#/$defs/metric_sample`); `unknown`: the runner
+ * restarted while the VM ran and has not yet seen whether a command of before still runs.
+ */
+export const JOB_KINDS = ['exec', 'browse', 'test', 'ci', 'unknown'] as const;
 export type JobKind = (typeof JOB_KINDS)[number];
 
 /** The categories of a device's RAM in bytes (`#/$defs/device_load` `ram`, besides `total_bytes`). */
