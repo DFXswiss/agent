@@ -53,6 +53,10 @@ and an optional value (versions, counts, seconds; never a secret). The order is 
   under `/Volumes`) or `unreadable` (diskutil's answer); warn `fstab_missing` (an installation before HOT-25: the
   next restart would move it) or `fstab_unreadable`. Remedy: run `workvm install` again as root; it mounts the volume
   back and writes the entry.
+- `service_throttle` (HOT-61): the installed LaunchDaemon plist of the runner; ok `interactive` with `ProcessType`
+  `Interactive` (no launchd limits), ok `no_service` without a plist; warn `throttled` otherwise (value: the
+  `ProcessType`, `default` without the key: launchd throttles CPU and I/O of the runner, its PostgreSQL and the Lima
+  host agents it starts). Remedy: install or update the runner again; the store restarts under the new plist.
 - `sync`: ok when nothing waits for an operator; one fail per marker: `device_revoked`, `sync_fatal`
   (`origin_seq_conflict`, ...), `platform_stopped`, `org_stopped`. An `origin_seq_conflict` a power cut left behind
   repairs itself (`sync.push`); a `sync_fatal` is therefore a real conflict.
@@ -90,6 +94,7 @@ from agent_runner.enroll.platform import fetch_hub_config
 from agent_runner.errors import RunnerError
 from agent_runner.github import operator as operator_github
 from agent_runner.identity import Identity
+from agent_runner.install.layout import RUNNER_PROCESS_TYPE
 from agent_runner.login.relay import LoginFailed, login_env, resolve
 from agent_runner.model.operator import IGNORED, USABLE, Pool, configured
 from agent_runner.store import pool as store_pool
@@ -104,6 +109,7 @@ from agent_runner.workvm.accounts import HOME_ROOT, VOLUME_NAME
 OK = "ok"
 WARN = "warn"
 FAIL = "fail"
+SERVICE_THROTTLE = "service_throttle"
 MAX_SKEW_S = 5
 MIN_LANDLOCK_ABI = 4
 MIB = 1024 * 1024
@@ -486,6 +492,16 @@ def _volume_in_place(found: volume.Volume, fstab: Callable[[], str | None]) -> C
     if volume.with_entry(text, found.uuid) is not None:
         return Check("workvm_volume", WARN, "fstab_missing", HOME_ROOT)
     return Check("workvm_volume", OK, "mounted", HOME_ROOT)
+
+
+def check_service_throttle(plist: Mapping[str, Any] | None) -> Check:
+    """`service_throttle` (HOT-61, module docstring): whether launchd runs the runner's daemon unthrottled."""
+    if plist is None:
+        return Check(SERVICE_THROTTLE, OK, "no_service")
+    found = plist.get("ProcessType")
+    if found == RUNNER_PROCESS_TYPE:
+        return Check(SERVICE_THROTTLE, OK, "interactive", found)
+    return Check(SERVICE_THROTTLE, WARN, "throttled", found if isinstance(found, str) and found else "default")
 
 
 def check_sync(facts: StoreFacts) -> list[Check]:

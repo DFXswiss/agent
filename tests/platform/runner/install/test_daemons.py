@@ -30,6 +30,7 @@ def test_the_runner_plist(kit: Kit) -> None:
         "UserName": "alice",
         "RunAtLoad": True,
         "KeepAlive": True,
+        "ProcessType": "Interactive",
         "EnvironmentVariables": {"PATH": "/override", "AGENT_RUNNER_HOME": "/h"},
         "StandardOutPath": str(log / "runner.out.log"),
         "StandardErrorPath": str(log / "runner.err.log"),
@@ -63,6 +64,7 @@ def test_the_maintenance_plist(kit: Kit) -> None:
         "StandardErrorPath": str(payload / "log/maintenance.log"),
     }
     assert "UserName" not in daemons.maintenance_plist(kit.system)
+    assert "ProcessType" not in daemons.maintenance_plist(kit.system)  # HOT-61: maintenance stays throttled
 
 
 def test_a_plist_is_written_atomically_with_mode_0644(tmp_path: Path) -> None:
@@ -139,6 +141,22 @@ def test_install_runner_writes_and_loads(kit: Kit) -> None:
     assert kit.run.calls == [
         [LAUNCHCTL, "bootout", f"system/{RUNNER_LABEL}"],
         [LAUNCHCTL, "bootstrap", "system", str(path)],
+    ]
+    kit.run.answer([LAUNCHCTL, "bootstrap"], rc=5)
+    with refused("service_bootstrap_failed", RUNNER_LABEL):
+        daemons.install_runner(kit.system, owner, {"AGENT_RUNNER_HOME": "/h"})
+
+
+def test_install_runner_stops_the_store_between_bootout_and_bootstrap(kit: Kit) -> None:
+    """HOT-61: the store restarts under the new plist; a failing stop (store not running) does not stop the install."""
+    owner = owner_of(kit.layout)
+    stop = ["/usr/bin/sudo", "-u", "alice", "-H", "--", "/x/pg_ctl", "-D", "/h/pg/data", "-m", "fast", "-w", "stop"]
+    kit.run.answer(stop, rc=1, stderr="pg_ctl: PID file does not exist\n")
+    daemons.install_runner(kit.system, owner, {"AGENT_RUNNER_HOME": "/h"}, stop_store=stop)
+    assert kit.run.calls == [
+        [LAUNCHCTL, "bootout", f"system/{RUNNER_LABEL}"],
+        stop,
+        [LAUNCHCTL, "bootstrap", "system", str(kit.layout.runner_plist)],
     ]
 
 

@@ -248,7 +248,8 @@ def postinstall(system: System, version: str, keys: Sequence[str]) -> dict[str, 
     found = _safe_status(ctx)
     result = enroll_pending(ctx, found is not None and found.enrolled)
     if result["enrollment"] in ("enrolled", "already", "already_enrolled"):
-        daemons.install_runner(system, ctx.owner, ctx.env)
+        # The store restarts under the new plist (HOT-61: it would keep the old daemon's launchd limits).
+        daemons.install_runner(system, ctx.owner, ctx.env, stop_store=update.stop_store_argv(ctx, layout.current))
         # The maintenance run builds the golden at once instead of at its next interval.
         daemons.kickstart(system, MAINTENANCE_LABEL)
     publish(ctx, manifest, memory, host_tools=tools, enrollment=result)

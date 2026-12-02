@@ -1,0 +1,6 @@
+# HOT-61 (docs/platform/spec/13-work-vm.md section 4, ADR-059 addendum 6): the virtual disks of a work VM run in
+# write-through mode, so the guest sends no flush requests. Each flush became an fsync of the disk image on the host;
+# a few busy work VMs issued thousands per second and stalled every writer on the host. Applies at boot and to every
+# virtio disk attached later. The price: after a crash of the host the last writes of a work VM may be missing.
+# Work VMs only: session VMs keep write back and their flushes.
+ACTION=="add|change", SUBSYSTEM=="block", KERNEL=="vd[a-z]*", ENV{DEVTYPE}=="disk", ATTR{queue/write_cache}="write through"

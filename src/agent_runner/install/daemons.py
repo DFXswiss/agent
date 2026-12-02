@@ -14,12 +14,12 @@ import os
 import plistlib
 import re
 import secrets
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 from agent_runner.errors import RunnerError
-from agent_runner.install.layout import MAINTENANCE_LABEL, RUNNER_LABEL, Layout
+from agent_runner.install.layout import MAINTENANCE_LABEL, RUNNER_LABEL, RUNNER_PROCESS_TYPE, Layout
 from agent_runner.install.owner import Owner
 from agent_runner.install.system import System
 
@@ -31,6 +31,8 @@ _UNLOADED = ("no such process", "could not find service", "not loaded", "not fou
 
 
 def runner_plist(system: System, owner: Owner, env: Mapping[str, str]) -> dict[str, Any]:
+    """The runner's daemon runs unthrottled (`ProcessType` `Interactive`, HOT-61); the maintenance daemon keeps
+    launchd's default limits."""
     layout = system.layout
     log = Layout.runner_home(owner.home) / "log"
     return {
@@ -39,6 +41,7 @@ def runner_plist(system: System, owner: Owner, env: Mapping[str, str]) -> dict[s
         "UserName": owner.name,
         "RunAtLoad": True,
         "KeepAlive": True,
+        "ProcessType": RUNNER_PROCESS_TYPE,
         "EnvironmentVariables": {"PATH": layout.runner_path(), **dict(env)},
         "StandardOutPath": str(log / "runner.out.log"),
         "StandardErrorPath": str(log / "runner.err.log"),
@@ -114,9 +117,19 @@ def kickstart(system: System, label: str) -> None:
     system.run([LAUNCHCTL, "kickstart", f"{DOMAIN}/{label}"])
 
 
-def install_runner(system: System, owner: Owner, env: Mapping[str, str]) -> None:
+def install_runner(
+    system: System, owner: Owner, env: Mapping[str, str], *, stop_store: Sequence[str] | None = None
+) -> None:
+    """Write the runner's plist and (re)load it. `stop_store` (argv) runs between bootout and bootstrap: PostgreSQL
+    detaches from the daemon that started it and keeps that daemon's launchd limits across a restart of the runner, so
+    it is stopped there and the new daemon starts it under its own plist (`store.cluster.start_store`, HOT-61). Its
+    exit code is ignored (a stopped store is no error)."""
     write_plist(system.layout.runner_plist, runner_plist(system, owner, env))
-    bootstrap(system, system.layout.runner_plist, RUNNER_LABEL)
+    bootout(system, RUNNER_LABEL)
+    if stop_store is not None:
+        system.run(list(stop_store))
+    if system.run([LAUNCHCTL, "bootstrap", DOMAIN, str(system.layout.runner_plist)]).returncode != 0:
+        raise RunnerError("service_bootstrap_failed", RUNNER_LABEL)
 
 
 def install_maintenance(system: System) -> None:

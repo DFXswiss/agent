@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 
+from agent_cli import pg
 from agent_runner import host as host_module
 from agent_runner import service
 from agent_runner.config import load_config
@@ -46,6 +47,7 @@ def test_install_under_pytest_writes_into_home_without_launchctl(
     assert data["UserName"] == "runneruser"
     assert data["RunAtLoad"] is True
     assert data["KeepAlive"] is True
+    assert data["ProcessType"] == "Interactive"  # HOT-61: no launchd throttling
     assert data["ProgramArguments"] == [sys.executable, "-m", "agent_runner", "run"]
     assert data["StandardOutPath"] == str(runner_home / "log" / "runner.out.log")
     assert data["StandardErrorPath"] == str(runner_home / "log" / "runner.err.log")
@@ -92,6 +94,55 @@ def test_install_outside_pytest_bootstraps_system_domain(
     fake_tools.answers["launchctl"] = [(0, "", "")]
     assert service.uninstall(cfg, captured.host) is True
     assert fake_tools.calls == [("launchctl", ["bootout", "system/swiss.dfx.agent-runner"])]
+
+
+def test_install_as_root_restarts_the_store_under_the_new_plist(
+    make_host: Callable[..., Any],
+    env_for: Callable[..., dict[str, str]],
+    runner_home: Path,
+    fake_tools: Any,
+    tmp_path: Path,
+) -> None:
+    """HOT-61: PostgreSQL keeps the launchd limits of the daemon that started it and survives its restart, so the
+    install stops it as the runner account between bootout and bootstrap; the new daemon starts it again."""
+    env = env_for(runner_home)
+    del env["PYTEST_CURRENT_TEST"]
+    pg_bin = tmp_path / "pgbin"
+    pg_bin.mkdir()
+    pg_ctl = pg_bin / "pg_ctl"
+    pg_ctl.write_text("#!/bin/sh\n", encoding="utf-8")
+    pg_ctl.chmod(0o755)
+    env["AGENT_PG_BIN"] = str(pg_bin)
+    runner_home.mkdir(mode=0o700)
+    (runner_home / "pg" / "data").mkdir(parents=True)
+    captured = make_host(env, geteuid=lambda: 0)
+    captured.host.launch_daemons_dir.mkdir()
+    cfg = config_for(env)
+    path = service.install(cfg, captured.host, user="runner")
+    data = str(cfg.pg_dir / "data")
+    assert fake_tools.calls == [
+        ("launchctl", ["bootout", "system/swiss.dfx.agent-runner"]),
+        ("sudo", ["-u", "runner", "-H", "--", str(pg_ctl), "-D", data, "-m", "fast", "-w", "stop"]),
+        ("launchctl", ["bootstrap", "system", str(path)]),
+    ]
+
+
+def test_the_store_stop_is_best_effort(
+    make_host: Callable[..., Any],
+    env_for: Callable[..., dict[str, str]],
+    runner_home: Path,
+    fake_tools: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No store, not root, or no `pg_ctl`: nothing runs."""
+    monkeypatch.setattr(pg, "extra_pg_bin_dirs", lambda: [])
+    env = {**env_for(runner_home), "PATH": "/nonexistent", "AGENT_PG_BIN": "/nonexistent"}
+    cfg = config_for(env)
+    service.stop_store(cfg, make_host(env, geteuid=lambda: 0).host, "runner")  # no store yet
+    (cfg.pg_dir / "data").mkdir(parents=True)
+    service.stop_store(cfg, make_host(env).host, "runner")  # not root
+    service.stop_store(cfg, make_host(env, geteuid=lambda: 0).host, "runner")  # no pg_ctl anywhere
+    assert fake_tools.calls == []
 
 
 def test_bootstrap_failure(

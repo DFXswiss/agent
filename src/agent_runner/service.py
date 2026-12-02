@@ -1,7 +1,8 @@
 """LaunchDaemon of the runner (docs/platform/spec/05-runner.md section 1.1, 00-overview.md section 7).
 
 `/Library/LaunchDaemons/swiss.dfx.agent-runner.plist` with `UserName=<runner user>`, `RunAtLoad`, `KeepAlive`,
-`EnvironmentVariables` (`AGENT_RUNNER_HOME`, `PATH` and the other non-default runner settings, see
+`ProcessType=Interactive` (no launchd throttling, HOT-61), `EnvironmentVariables` (`AGENT_RUNNER_HOME`, `PATH` and
+the other non-default runner settings, see
 decisions/RUN-01.md) and logs in `$AGENT_RUNNER_HOME/log/runner.{out,err}.log`. Install and uninstall run
 `launchctl bootout` / `bootstrap system` (root required). Under pytest the plist is written into the runner home
 and launchctl is never called (pattern of `agent_cli.daemon.install_and_start_service`).
@@ -14,13 +15,16 @@ import os
 import plistlib
 import re
 import secrets
+import shutil
 from pathlib import Path
 from typing import Any
 
+from agent_cli import pg
 from agent_runner.config import DEFAULT_HOME_RELATIVE, PREFIX, Config, check_home, environment
 from agent_runner.errors import RunnerError
 from agent_runner.host import Account, Host
 from agent_runner.identity import ensure_private_dir
+from agent_runner.install.layout import RUNNER_PROCESS_TYPE
 
 LABEL = "swiss.dfx.agent-runner"
 PLIST_NAME = f"{LABEL}.plist"
@@ -54,6 +58,7 @@ def plist_data(config: Config, host: Host, user: str) -> dict[str, Any]:
         "UserName": user,
         "RunAtLoad": True,
         "KeepAlive": True,
+        "ProcessType": RUNNER_PROCESS_TYPE,
         "EnvironmentVariables": env,
         "StandardOutPath": str(config.log_dir / "runner.out.log"),
         "StandardErrorPath": str(config.log_dir / "runner.err.log"),
@@ -119,6 +124,23 @@ def prepare(config: Config, host: Host, user: str | None) -> tuple[Config, str]:
     return config, name
 
 
+def stop_store(config: Config, host: Host, user: str) -> None:
+    """As root, between bootout and bootstrap: stop the runner's PostgreSQL as the runner account (HOT-61).
+
+    PostgreSQL detaches from the daemon that started it, keeps that daemon's launchd limits and survives a restart of
+    the runner; stopped here, the new daemon starts it under the new plist (`store.cluster.start_store`). Best effort:
+    no store, no `pg_ctl` or a stopped store is no error."""
+    data = config.pg_dir / "data"
+    if host.geteuid() != 0 or not data.is_dir():
+        return
+    search = [host.env.get("AGENT_PG_BIN", ""), host.env.get("PATH") or DEFAULT_PATH]
+    search += [str(folder) for folder in pg.extra_pg_bin_dirs()]
+    pg_ctl = shutil.which("pg_ctl", path=os.pathsep.join(part for part in search if part))
+    if pg_ctl is None:
+        return
+    host.sudo(["-u", user, "-H", "--", pg_ctl, "-D", str(data), "-m", "fast", "-w", "stop"])
+
+
 def install(config: Config, host: Host, *, user: str | None = None) -> Path:
     """Write the plist and (re)load the daemon; returns the plist path."""
     config, name = prepare(config, host, user)
@@ -127,6 +149,7 @@ def install(config: Config, host: Host, *, user: str | None = None) -> Path:
     if host.under_pytest:
         return path
     _bootout(host)
+    stop_store(config, host, name)
     done = host.launchctl(["bootstrap", DOMAIN, str(path)])
     if done.returncode != 0:
         raise RunnerError("service_bootstrap_failed")

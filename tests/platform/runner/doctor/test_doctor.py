@@ -178,7 +178,7 @@ def test_a_healthy_device_only_warns_about_the_test_mode(case: Case) -> None:
     assert list(found) == [
         "os", "lima", "vz", "postgresql", "store_connections", "golden", "guest_stand", "golden_disk", "landlock",
         "login_cli", "hub", "clock", "textfile", "operator_subscriptions", "operator_github", "test_mode",
-        "workvm_volume", "sync",
+        "workvm_volume", "service_throttle", "sync",
     ]  # fmt: skip
     assert found["os"] == [("ok", "supported", "darwin")]
     assert found["lima"] == [("ok", "version", "2.3.1")]
@@ -197,9 +197,23 @@ def test_a_healthy_device_only_warns_about_the_test_mode(case: Case) -> None:
     assert found["test_mode"] == [("warn", "test_mode_on", None)]
     assert found["operator_github"] == [("ok", "off", None)]
     assert found["workvm_volume"] == [("ok", "off", None)]
+    assert found["service_throttle"] == [("ok", "no_service", None)]
     assert found["sync"] == [("ok", "clear", None)]
     assert out.splitlines()[-1] == "runner.doctor result=warn"
     assert case.stops == [case.home / "pg"]
+
+
+def test_doctor_warns_while_the_service_runs_throttled(case: Case) -> None:
+    """HOT-61: a plist without `ProcessType=Interactive` leaves the runner under launchd's resource limits."""
+    case.enroll()
+    case.golden()
+    plist = case.home / "swiss.dfx.agent-runner.plist"
+    plist.write_bytes(plistlib.dumps({"Label": "swiss.dfx.agent-runner", "KeepAlive": True}))
+    assert check_map(case.cli("doctor")[1])["service_throttle"] == [("warn", "throttled", "default")]
+    plist.write_bytes(plistlib.dumps({"Label": "swiss.dfx.agent-runner", "ProcessType": "Background"}))
+    assert check_map(case.cli("doctor")[1])["service_throttle"] == [("warn", "throttled", "Background")]
+    plist.write_bytes(plistlib.dumps({"Label": "swiss.dfx.agent-runner", "ProcessType": "Interactive"}))
+    assert check_map(case.cli("doctor")[1])["service_throttle"] == [("ok", "interactive", "Interactive")]
 
 
 def test_doctor_shows_the_operator_subscriptions_and_the_operator_github_lines_together(

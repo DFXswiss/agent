@@ -365,6 +365,22 @@ def test_socket_dir_only_removed_when_a_real_directory(rig: Rig, sock: str) -> N
     assert (rig.fake.home / built.name / "sock").is_symlink() == (sock == "link")
 
 
+def test_the_smoke_test_checks_the_write_through_disks() -> None:
+    """HOT-61: the rule runs again, then the build fails without a virtio disk or with one still in `write back`."""
+    steps = image.SMOKE_SCRIPT.split(" && ")
+    check = [
+        "udevadm trigger --action=change --subsystem-match=block",
+        "udevadm settle",
+        "ls /sys/block/vd*/queue/write_cache",
+        "! grep -l back /sys/block/vd*/queue/write_cache",
+    ]
+    start = steps.index(check[0])
+    assert steps[start : start + 4] == check
+    assert start < steps.index("/usr/local/sbin/workvm-job selftest")
+    for character in ("'", '"', "$"):
+        assert character not in image.WRITE_THROUGH_CHECK
+
+
 def test_the_smoke_test_checks_the_job_helper_and_the_platform_browser() -> None:
     steps = image.SMOKE_SCRIPT.split(" && ")
     assert steps[-4:] == [

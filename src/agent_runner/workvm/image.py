@@ -7,7 +7,8 @@ into a stopped Lima instance in the runner's own Lima home:
 2. `limactl create --name=<prefix>wimg-build-<8 hex>` from the template + `start`.
 3. `bundle`: the `images/` tree as a tar (root-owned entries, no hidden files or caches) copied in and extracted to
    `GUEST_BUNDLE_DIR`; `provision`: `sudo bash <bundle>/images/workvm/provision.sh`.
-4. `smoke`: `python3 --version`, `node --version`, `workvm-job selftest`; `seal`: bundle removed, `sync`.
+4. `smoke`: `python3 --version`, `node --version`, every virtio disk in write-through mode (`WRITE_THROUGH_CHECK`,
+   HOT-61), `workvm-job selftest`; `seal`: bundle removed, `sync`.
 5. `stop`, the empty mode-000 `sock/` directory Lima leaves behind removed (it makes `limactl clone` fail),
    `rename` to the final name.
 6. `export` (slot accounts only, `export_dir` set): the instance's writable disk (`shell.disk_path`: `disk` with
@@ -51,14 +52,22 @@ GUEST_BUNDLE_DIR = "/tmp/agent-workvm"
 PROVISION = "images/workvm/provision.sh"
 PROVISION_TIMEOUT_S = 3600.0
 SMOKE_TIMEOUT_S = 300.0
+WRITE_THROUGH_CHECK = (
+    "udevadm trigger --action=change --subsystem-match=block && udevadm settle"
+    " && ls /sys/block/vd*/queue/write_cache && ! grep -l back /sys/block/vd*/queue/write_cache"
+)
+"""HOT-61: the udev rule of the image puts every virtio disk into write-through mode (no flush requests to the host).
+The check runs the rule again and fails when there is no virtio disk or one still reports `write back` (`grep -l`
+names it in the log). No quotes and no `$` in it: it travels through `limactl shell` and `sh -c`."""
 SMOKE_SCRIPT = (
-    "python3 --version && node --version && /usr/local/sbin/workvm-job selftest"
+    f"python3 --version && node --version && {WRITE_THROUGH_CHECK} && /usr/local/sbin/workvm-job selftest"
     " && /usr/local/bin/workvm-browser selftest"
     " && { systemctl stop workvm-browser.service || true; }"
     " && rm -rf /var/lib/workvm-browser /run/workvm-browser.sock"
 )
-"""The smoke test of a new work image: the toolchains, the job helper and the platform browser (KOR-44); the browser
-the selftest started is stopped and its profile removed, so no clone starts with a used profile."""
+"""The smoke test of a new work image: the toolchains, the write-through disks (HOT-61), the job helper and the
+platform browser (KOR-44); the browser the selftest started is stopped and its profile removed, so no clone starts
+with a used profile."""
 CHUNK = 1 << 20
 _NAME_RE = re.compile(r"^[0-9a-z]+(?:[.-][0-9a-z]+)*$")
 
