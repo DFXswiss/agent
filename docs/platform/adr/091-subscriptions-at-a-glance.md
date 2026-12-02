@@ -200,6 +200,8 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
    each with its own gaps. Parity: `agent-platform subscriptions history --range --fable` (one line per category).
    - A subscription removed since has no line part any more (its samples go with its record); one added later counts
      from its first measurement; "view only" is the use of today, not of the time of the measurement.
+3d. **Preview of the next 7 days** (2026-12-02: "dann hätte ich gern eine vorschau auf die nächsten 7 tage in dem ich
+   sehen kann wie sich das kontingent wieder auf 100% erhohlt"). In progress.
 
 4. **Where.** A card on the home page (the situation view of the landing organization, which needs no choice since
    KOR-68 stage 0), the same three levels, with a link to the page `/subscriptions` (the switches, the
