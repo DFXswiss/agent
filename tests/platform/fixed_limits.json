@@ -726,12 +726,16 @@
    "ARCHIVE_LIMIT": "page",
    "CONTENT_LIMITS": "size"
   },
+  "src/agent_runner/github/bundle.py": {
+   "LIMIT": "page"
+  },
   "src/agent_runner/github/checkout.py": {
    "ARCHIVE_LIMIT": "page",
    "CONTENT_LIMITS": "size"
   },
   "src/agent_runner/github/client.py": {
    "MAX_BODY_BYTES": "size",
+   "MAX_REFUSAL_BYTES": "size",
    "RATE_WAIT_MAX_S": "time",
    "RETRY_AFTER_MAX_S": "time"
   },
@@ -745,6 +749,9 @@
    "MAX_INTERVAL": "time",
    "MAX_SCOPES": "answer",
    "UNREACHABLE_LIMIT": "page"
+  },
+  "src/agent_runner/github/gitwire.py": {
+   "MAX_PKT": "external"
   },
   "src/agent_runner/github/issues.py": {
    "MAX_ASSIGNEES": "answer",
@@ -1319,6 +1326,9 @@
   },
   "src/agent_runner/github/fork.py": {
    "text[:1024]": "size"
+  },
+  "src/agent_runner/github/gitwire.py": {
+   "''.join((char if ' ' <= char <= '~' else '?' for char in text))[:200]": "size"
   },
   "src/agent_runner/github/reach.py": {
    "f'{TOKEN_NAME} {owner}'[:40]": "size",
