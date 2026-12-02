@@ -25,8 +25,9 @@ header or comment block, or an `agent-resources` entry of a `package.json` that 
 a text in this format is an error that names the file and the line (`DeclarationError`); it is never ignored.
 
 **Resolution** (`declared`): the command of the job is split like the shell splits it (`_tokens`: quotes, lines,
-operators `;`, `&&`, `||`, `|`, `&` outside quotes, also written together, sub-shells (a process substitution
-`<(...)` is one), redirections dropped; a line continuation joins lines,
+operators `;`, `&&`, `||`, `|`, `&` outside quotes, also written together, sub-shells, redirections dropped; a command
+substitution `$(...)` or process substitution `<(...)` is resolved on its own and stays a word of the command around
+it; a line continuation joins lines,
 a `#` that starts a word outside quotes begins a comment, the lines of a here-document are text); `cd`, `cd -`,
 `pushd` and `popd` move the working directory of the following commands (inside a sub-shell only until it closes; a
 brace group `{ ...; }` and the words of `if`/`while` keep it; an absolute path inside `/workspace` needs no known
@@ -457,11 +458,20 @@ class _Operator(str):
     __slots__ = ()
 
 
+class _Substitution(str):
+    """The command of a command substitution `$(...)` or a process substitution `<(...)`/`>(...)`: it runs on its own,
+    and its text is a part of a word of the command around it (`_tokens`)."""
+
+    __slots__ = ()
+
+
 def _tokens(command: str) -> list[str] | None:  # noqa: PLR0912 - one branch per kind of character
-    """The words and operators (`_Operator`) of `command` as the shell splits them; every line end is the word
-    `_LINE`. A quoted text stays one word (an operator or a `#` in quotes is text); a line continuation joins its
-    lines; a `#` that starts a word begins a comment up to the line end; the text lines of a here-document (`<<EOF` up
-    to the line `EOF`) are left out. An open quote is None (the shell refuses it as well)."""
+    """The words, operators (`_Operator`) and substitutions (`_Substitution`) of `command` as the shell splits them;
+    every line end is the word `_LINE`. A quoted text stays one word (an operator or a `#` in quotes is text); a
+    substitution stays a part of its word, its command comes as a token of its own before that word (`$((...))` is
+    arithmetic, no command); a line continuation joins its lines; a `#` that starts a word begins a comment up to the
+    line end; the text lines of a here-document (`<<EOF` up to the line `EOF`) are left out. An open quote or
+    parenthesis is None (the shell refuses it as well)."""
     tokens: list[str] = []
     word: str | None = None  # None: no word begun (`''` begins an empty one)
     heredocs: list[tuple[str, bool]] = []
@@ -479,6 +489,14 @@ def _tokens(command: str) -> list[str] | None:  # noqa: PLR0912 - one branch per
             if end is None:
                 return None
             word = (word or "") + _unquoted(command[index + 1 : end], char)
+            index = end + 1
+        elif command.startswith("(", index + 1) and (char == "$" or (char in "<>" and word is None)):
+            end = _matching(command, index + 1)
+            if end is None:
+                return None
+            if not command.startswith("((", index + 1):
+                tokens.append(_Substitution(command[index + 2 : end]))
+            word = (word or "") + command[index : end + 1]
             index = end + 1
         elif char not in " \t\n" and char not in _PUNCTUATION and not (char == "#" and word is None):
             word = (word or "") + char
@@ -515,6 +533,27 @@ def _closing(command: str, start: int) -> int | None:
         if command[index] == quote:
             return index
         index += 2 if quote == '"' and command[index] == "\\" else 1
+    return None
+
+
+def _matching(command: str, start: int) -> int | None:
+    """The index of the `)` that closes the `(` at `start`; quotes, `\\` and inner parentheses are skipped."""
+    depth = 0
+    index = start
+    while index < len(command):
+        char = command[index]
+        if char in "'\"":
+            end = _closing(command, index)
+            if end is None:
+                return None
+            index = end
+        elif char == "\\":
+            index += 1
+        elif char in "()":
+            depth += 1 if char == "(" else -1
+            if depth == 0:
+                return index
+        index += 1
     return None
 
 
@@ -586,10 +625,12 @@ class _Resolver:
         words: list[str] = []
         skip = False
         for token in [*tokens, _LINE]:
+            if isinstance(token, _Substitution):  # its own commands, in a sub-shell; the word around it goes on
+                need = _merged(need, await self.command(token, cwd, depth + 1))
+                continue
             if skip:  # the target of a redirection; of `<<` the delimiter of a here-document
                 skip = False
-                if not isinstance(token, _Operator):  # `<(...)`: the process substitution is a sub-shell
-                    continue
+                continue
             if token == _LINE or (isinstance(token, _Operator) and "<" not in token and ">" not in token):
                 cwd, found = await self._simple(words, cwd, depth)
                 need = _merged(need, found)

@@ -403,12 +403,23 @@ def test_comments_line_continuations_and_here_documents() -> None:
         "(cd sub)2>&1|tee log&&bash ci.sh",
         "(cat)<<EOF\n./big.sh\nEOF\n./ci.sh",
         "true&>log;bash ci.sh",
-        "diff <(cd sub && true) x; bash ci.sh",  # a process substitution is a sub-shell
+        # a substitution runs on its own and is a word of the command around it, which goes on after it
+        "diff <(cd sub && true) x; bash ci.sh",
+        "echo $(pwd) ./big.sh; bash ci.sh",
+        "cat <(sort a) ./big.sh >(tee log) ; bash ci.sh",
+        "$(which bash) ./big.sh; bash ci.sh",
+        "VERSION=$(cat VERSION) bash ci.sh",
+        "echo $(echo ')' \"(\" \\)) ./big.sh; bash ci.sh",
+        "echo $((1<<2)) ./big.sh\nbash ci.sh",  # arithmetic: no command and no here-document
+        "echo $(bash ci.sh)",
+        'echo "$(cat x)" `pwd` ./big.sh; bash ci.sh',
         "cat <<EOF\n./big.sh\nEOF",  # nothing after the here-document
     ):
         expected = None if command.endswith("EOF") else LARGE
         assert declared(command, files) == expected, command
     assert declared("cat <(bash ci.sh)", files) == LARGE
+    assert declared("echo $(pwd; bash ci.sh", files) is None  # an open parenthesis: the shell refuses it
+    assert declared("echo $(echo 'open) ; bash ci.sh", files) is None
     assert declared("cat <<EOF\n./ci.sh", files) is None  # a here-document without its end is all text
     assert declared("cat <<A <<B\n./ci.sh\nA\n./ci.sh", files) is None  # the second one never ends
     assert declared("echo 'open; bash ci.sh", files) is None  # an open quote: the shell refuses it
