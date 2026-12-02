@@ -9,6 +9,7 @@ import pytest
 from agent_cli.pr_guard_config import (
     PrGuardConfigError,
     PrGuardLookupError,
+    company_accounts,
     fetch_trusted_pr_guard,
     load_pr_guard_config,
     one_review_for,
@@ -29,6 +30,20 @@ def _config(environment_approval: object) -> dict:
 
 def _drain_config(held_run_drain: object) -> dict:
     return {**BASE, "held_run_drain": held_run_drain}
+
+
+def test_company_accounts_are_normalized_and_read_from_the_trusted_config() -> None:
+    """ADR-113: the logins of company accounts whose commits must name a human co-author."""
+    config = load_pr_guard_config(json.dumps({**BASE, "company_accounts": ["Acme-Bot", "dfx"]}))
+    assert config["company_accounts"] == ["acme-bot", "dfx"]
+    assert company_accounts(config) == frozenset({"acme-bot", "dfx"})
+    assert company_accounts(load_pr_guard_config(json.dumps(BASE))) == frozenset()
+    assert company_accounts(None) == frozenset()
+    assert company_accounts({"company_accounts": "acme-bot"}) == frozenset()
+    assert company_accounts({"company_accounts": ["ACME", 7]}) == frozenset({"acme"})
+    for broken in (["acme-bot", "ACME-BOT"], ["-bad"], "acme-bot"):
+        with pytest.raises(PrGuardConfigError):
+            load_pr_guard_config(json.dumps({**BASE, "company_accounts": broken}))
 
 
 def test_valid_held_run_drain_is_normalized() -> None:
