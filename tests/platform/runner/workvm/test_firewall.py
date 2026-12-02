@@ -1084,7 +1084,8 @@ def test_verify_requires_the_block_rules_of_the_retired_accounts() -> None:
     answers = healthy()
     with_rule = LIVE_ANCHOR + "block return out quick all user = 620\n"
     answers[firewall.READ_COMMANDS[1]] = (0, with_rule)
-    assert firewall.verify(FakeRun(answers), lambda: "ok utun4", SLOTS, 500, lambda _s: None, retired=[620]).problems == ()
+    status = firewall.verify(FakeRun(answers), lambda: "ok utun4", SLOTS, 500, lambda _s: None, retired=[620])
+    assert status.problems == ()
     answers[firewall.READ_COMMANDS[1]] = (0, LIVE_ANCHOR)
     with pytest.raises(RunnerError) as caught:
         firewall.verify(FakeRun(answers), lambda: "ok utun4", SLOTS, 500, lambda _s: None, retired=[620])

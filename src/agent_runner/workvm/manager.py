@@ -465,6 +465,8 @@ class WorkVms:
         """The VMs whose alarm is raised (once per silence)."""
         self.resume_failures: dict[str, int] = {}
         """Failed starts in a row of a stopped VM that was kept with its disk (`_keep_stopped`, HOT-42)."""
+        self.unavailable: set[str] = set()
+        """The VMs of a slot beyond the count whose `slot_unavailable` is logged (`_remove`, HOT-57)."""
         deps.admission.counters[WORK] = self.active
         """The active work, browser and test VMs count for the order of the kinds in the device's admission."""
         deps.admission.counters[CI] = self.active_ci
@@ -1157,7 +1159,9 @@ class WorkVms:
         if self._retired(vm):
             self.deps.log(f"runner.workvm slot_retired workvm_id={vm.id} slot={vm.slot}")
         elif self._beyond(vm):
-            self.deps.log(f"runner.workvm slot_unavailable workvm_id={vm.id} slot={vm.slot}")
+            if vm.id not in self.unavailable:  # once per VM, not on every sweep
+                self.unavailable.add(vm.id)
+                self.deps.log(f"runner.workvm slot_unavailable workvm_id={vm.id} slot={vm.slot}")
             await records.update(self.deps.db, vm.id, state="deleting", delete_reason=reason)
             return False
         else:
@@ -1172,6 +1176,7 @@ class WorkVms:
         self.last_call.pop(vm.id, None)
         self.silent.pop(vm.id, None)
         self.alerted.discard(vm.id)
+        self.unavailable.discard(vm.id)
         for job_id in [job_id for job_id, run in self.runs.items() if run.workvm_id == vm.id]:
             del self.runs[job_id]
         return True

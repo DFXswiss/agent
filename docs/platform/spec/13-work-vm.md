@@ -235,8 +235,10 @@ refused address-independently; private ranges are in the table.
   `/etc/pf.anchors/agent.workvm`: a VM of such a slot is marked deleted without asking Lima (`runner.workvm
   slot_retired`). A VM of a slot beyond the daemon's count that the anchor does not name as retired (an account lookup
   that failed at the start, a larger reserve without a new install) may still run: it stays `deleting` with its RAM
-  and slot counted (`runner.workvm slot_unavailable`) until a daemon that has the slot again deletes it. The running
-  daemon keeps its slot number until it restarts. `uninstall` removes the retired accounts too.
+  and slot counted (`runner.workvm slot_unavailable`, logged once) until a daemon that has the slot again deletes it.
+  The running daemon keeps its slot number until it restarts: its check then finds `anchor_mismatch` and tears its
+  work VMs down (fail-closed), so the runner is restarted right after such an install. `uninstall` removes the
+  retired accounts too.
 - `agent-runner workvm uninstall [--keep-volume]` stops the watcher (and waits until launchd forgot it), flushes the
   anchor, removes every file of
   `install` (and the lines an earlier installer put into `/etc/pf.conf`, file only), stops the slot accounts'

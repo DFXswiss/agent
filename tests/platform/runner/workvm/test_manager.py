@@ -226,6 +226,7 @@ def test_a_vm_of_a_slot_beyond_the_count_that_was_not_retired_stays_counted(worl
         fewer = WorkVms(replace(vms.deps, settings=replace(vms.deps.settings, slots=1)))
         await fewer.reconcile()
         await fewer.sweep()
+        await fewer.sweep()
         calls = list(world.calls)
         assert sorted((row["slot"], row["state"]) for row in rows(world)) == [(0, "running"), (1, "deleting")]
         await WorkVms(vms.deps).sweep()  # all slots again
@@ -233,7 +234,7 @@ def test_a_vm_of_a_slot_beyond_the_count_that_was_not_retired_stays_counted(worl
 
     calls = world.run(body)
     assert all(slot == 0 for _, slot in calls)
-    assert sum("runner.workvm slot_unavailable workvm_id=" in line for line in world.logs) == 2
+    assert sum("runner.workvm slot_unavailable workvm_id=" in line for line in world.logs) == 1  # once, not per sweep
     assert sorted((row["slot"], row["state"]) for row in rows(world)) == [(0, "running"), (1, "deleted")]
     assert ("delete", 1) in world.calls
 

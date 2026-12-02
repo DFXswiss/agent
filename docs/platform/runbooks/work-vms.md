@@ -81,8 +81,9 @@ sudo AGENT_RUNNER=<path>/agent-runner images/workvm/host-rehearsal.sh \
    the reloaded watcher runs and the loaded anchor matches (`step=watcher state=ok egress=…`); otherwise exit 1 and
    `runner.error code=workvm_firewall_install name=<reason>` - new work VMs wait until the boundary holds again. With
    fewer slots than before (`step=retired count=<n>`) the processes of the accounts beyond the new number were ended
-   and the anchor blocks them; restart the runner afterwards (until then it still schedules into those slots, and
-   those starts fail).
+   and the anchor blocks them; restart the runner right afterwards. Until it restarts it still counts the old slot
+   number: its boundary check expects rules for slots the anchor no longer has (`anchor_mismatch`), so it tears
+   down its running work VMs at once and starts none (fail-closed; plan the shrink when no work VMs run).
 
    What an update does to running work VMs (HOT-57):
    - The pf boundary stays closed in every step: the new anchor is loaded fail-closed before the watcher is reloaded
@@ -141,7 +142,7 @@ for the disk the device can give work VMs (about 100 GiB each, stopped ones incl
 | state `ok -` while the client shows connected | the route of the work VMs' resolver does not go through `utunN` | check the client's split tunnel; work VMs have no internet meanwhile (fail-closed) |
 | `pf_disabled` | someone disabled pf | The watcher enables it within 2 s; find out who disabled it. |
 | Alert `agent-runner-workvm-boundary`, `runner.alert workvm_boundary`, `doctor` `workvm_boundary fail`, `workvm status` `watcher_down`; sessions answer "network boundary … does not hold right now" | the watcher's LaunchDaemon `swiss.dfx.agent-runner.pf` has not run for more than 3 minutes (no fresh `/var/run/agent.workvm.state`), or the anchor does not match (`anchor_mismatch`) | `sudo env <runner settings> agent-runner workvm install …` again; it ends `result=ok` only with a running watcher and a matching anchor. The maintenance daemon loads an installed watcher again within 15 minutes by itself (not while `install` holds `/var/run/agent.workvm.lock`: `workvm_watcher=busy`). A watcher that runs but writes no fresh state, and `anchor_mismatch`, need `install` again. By hand: `sudo launchctl bootstrap system /Library/LaunchDaemons/swiss.dfx.agent-runner.pf.plist`. |
-| `runner.workvm slot_unavailable` | a VM of a slot beyond the daemon's slot number that `install` did not retire (an account lookup failed at the start, or the reserve grew without a new install); it may still run and stays counted | restart the runner once the accounts are readable, or run `workvm install` again; the VM is then deleted |
+| `runner.workvm slot_unavailable` | a VM of a slot beyond the daemon's slot number that `install` did not retire (an account lookup failed at the start, or the reserve grew without a new install); it may still run and stays counted | restart the runner once the accounts are readable, or run `workvm install` again; the VM is then deleted. A warm pool entry of such a slot (`pool_slot_unavailable`) leaves the pool without Lima: its VM is no longer counted and is deleted as an orphan by the next daemon that has the slot |
 | `runner.workvm volume_missing`, `doctor` `workvm_volume not_mounted`, `workvm status` `ok=no` | after a restart the volume of the slot homes hangs elsewhere (an installation without the `/etc/fstab` entry) | `workvm install` again as root (§3): it mounts the volume back and writes the entry; the daemon offers work VMs again at once. Work VMs left from before the restart count as deleted (no slot home, no instance) and never stop the work VM task. |
 
 ## 6. Removal
