@@ -1720,8 +1720,8 @@ KOR-73, ADR-100. Same PTY start; instead of step 3 the runner drives the provide
 - **Pages** are recognised by structure and address (`login/pages.py`, never the double's markers): `challenge`,
   `email`, `check_email` (link or code from the mail), `register`, `authorize`, `code`; each is handled once, then the
   runner waits `page_timeout` for another page (`unknown_page` otherwise). Once the address was sent, a check widget
-  left in the page that is invisible or already solved blocks nothing: the page is `check_email`; a challenge title,
-  stage or heading and a visible unsolved widget stay `challenge`.
+  left in the page that is invisible or solved by its own answer blocks nothing: the page is `check_email`; a
+  challenge title, stage or heading and any visible unsolved widget stay `challenge`.
 - **Mail:** INBOX + spam folder, sender filter, ≤ 1 MiB, newest first, poll 5 s, ≤ 10 min; the sign-in link
   (`https://` only), else – when the page has a code input – the six-digit code of the mail.
 - **Registration:** `account {name, birth_date?, consents?}` of the root (never stored or logged): name and date of
@@ -1731,7 +1731,8 @@ KOR-73, ADR-100. Same PTY start; instead of step 3 the runner drives the provide
   (fractions of the picture) of the user's own identity is clicked at that viewport point (an agent's click is
   ignored, `click_refused`); when the check is gone: progress `verified`; `{relay: true}`, no click within 180 s or
   the pictures used up: `human_check`. Without `extended` in the root the check gives up at once. The owner may send
-  the address from within the check, so the mailbox's turn and the time of the awaited mail start with the check. The
+  the address from within the check, so while the mail is still awaited the mailbox's turn and the time of the mail
+  start with the check (a check after the mail was read takes no turn). The
   runner log names how the check ended with the kind of the page seen last (`verify_passed kind=…`,
   `verify_timeout kind=… why=…`, `verify_relayed`, `verify_frames_used`).
 - **VNC** (ADR-106, a root with `vnc: true`): the check first answers `{step:"needs_human", vnc_available}` and, when

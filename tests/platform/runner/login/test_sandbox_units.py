@@ -714,6 +714,20 @@ def test_the_mail_sent_from_within_the_check_is_awaited_from_the_start_of_the_ch
     assert (code, seen, read) == ("C#S", [(1.0, True)], [1.0])
 
 
+def test_a_check_after_the_mail_was_read_takes_no_turn_of_the_mailbox() -> None:
+    """The turn runs from the address to the mail read (ADR-100 section 2): a later check (on the authorize page, say)
+    neither waits for logins that share the mailbox nor keeps them waiting."""
+    script = [
+        page("challenge"),
+        page("check_email"),
+        page("challenge"),
+        page("authorize", marks=["authorize"]),
+        page("code", code="C#S"),
+    ]
+    code, seen, read = _check_then_mail(script)
+    assert (code, seen, read) == ("C#S", [(1.0, True), (1.0, False)], [1.0])
+
+
 def test_a_check_after_the_address_keeps_the_time_of_the_address() -> None:
     script = [
         page("email", marks=["email", "continue"]),

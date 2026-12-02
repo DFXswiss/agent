@@ -32,21 +32,38 @@ WIDGETS = {
         '<input type="hidden" name="cf-turnstile-response" value="0.solved-by-the-owner"></div>'
     ),
     "solved recaptcha": (
-        '<div class="g-recaptcha" style="width:304px;height:78px"></div>'
-        '<textarea name="g-recaptcha-response" style="display:none">solved-by-the-owner</textarea>'
+        '<div class="g-recaptcha" style="width:304px;height:78px">'
+        '<textarea name="g-recaptcha-response" style="display:none">solved-by-the-owner</textarea></div>'
     ),
     "solved hcaptcha": (
-        '<div class="h-captcha" style="width:304px;height:78px"></div>'
-        '<textarea name="h-captcha-response" style="display:none">solved-by-the-owner</textarea>'
+        '<div class="h-captcha" style="width:304px;height:78px">'
+        '<textarea name="h-captcha-response" style="display:none">solved-by-the-owner</textarea></div>'
+    ),
+    "solved frame": (
+        f'<div id="explicit"><iframe src="{FRAME}" style="width:300px;height:65px;border:0"></iframe>'
+        '<input type="hidden" name="cf-turnstile-response" value="0.solved-by-the-owner"></div>'
     ),
 }
-"""Check widgets that block nothing: none, an invisible one, one the owner already solved."""
+"""Check widgets that block nothing: none, an invisible one, one the owner already solved (its answer inside it)."""
 OPEN_WIDGET = (
     '<div class="cf-turnstile" style="width:300px;height:65px">'
     f'<iframe src="{FRAME}" style="width:300px;height:65px;border:0"></iframe>'
     '<input type="hidden" name="cf-turnstile-response" value=""></div>'
 )
 """A visible Turnstile that still waits for a person."""
+OPEN_BESIDE_AN_ANSWER = {
+    "solved and open": WIDGETS["solved turnstile"] + '<div class="g-recaptcha" style="width:304px;height:78px"></div>',
+    "answer elsewhere": (
+        '<textarea name="g-recaptcha-response" style="display:none">filled-without-a-person</textarea>'
+        '<div class="g-recaptcha" style="width:304px;height:78px"></div>'
+    ),
+    "frame beside an answer": (
+        f'<div><iframe src="{FRAME}" style="width:300px;height:65px;border:0"></iframe></div>'
+        '<input type="hidden" name="cf-turnstile-response" value="0.filled-elsewhere">'
+    ),
+}
+"""A visible unsolved widget next to an answer that is not its own: an old solved widget, a filled response field
+outside it (reCAPTCHA v3 fills one without a person), or a frame whose own container holds no answer."""
 EMAIL_PAGE = (
     '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Claude</title></head><body><main>'
     '<form><input type="email" name="email" autocomplete="email" value="subscriber@example.test">'
@@ -99,11 +116,35 @@ def test_the_opened_code_input_of_the_page_is_marked_with_its_button(lang: str) 
 
 @pytest.mark.parametrize("lang", ["en", "de"])
 def test_a_visible_check_that_waits_for_a_person_stays_a_challenge(lang: str) -> None:
-    assert classify(fixture(lang, OPEN_WIDGET)).kind == "challenge"
+    def why(markup: str) -> tuple[str, str | None]:
+        found = classify(markup)
+        return found.kind, found.why
+
+    assert why(fixture(lang, OPEN_WIDGET)) == ("challenge", "widget")
     interstitial = fixture(lang).replace("<title>Claude</title>", "<title>Just a moment...</title>")
-    assert classify(interstitial).kind == "challenge"
-    stage = fixture(lang, '<div id="challenge-stage">Checking your browser</div>')
-    assert classify(stage).kind == "challenge"
+    assert why(interstitial) == ("challenge", "title")
+    assert why(fixture(lang, '<div id="challenge-stage">Checking your browser</div>')) == ("challenge", "stage")
+    heading = fixture(lang).replace('<div class="brand">Claude</div>', "<h1>Verify you are human</h1>")
+    assert why(heading) == ("challenge", "heading")
+
+
+@pytest.mark.parametrize("case", sorted(OPEN_BESIDE_AN_ANSWER))
+def test_an_answer_that_is_not_its_own_solves_no_widget(case: str) -> None:
+    found = classify(fixture("en", OPEN_BESIDE_AN_ANSWER[case]))
+    assert (found.kind, found.why) == ("challenge", "widget")
+
+
+def test_a_frame_right_in_the_body_has_no_container_of_its_own() -> None:
+    """The body is never a widget's container: a filled field anywhere in it solves no frame."""
+    build = (
+        "const frame = document.createElement('iframe');"
+        f"frame.src = '{FRAME}'; frame.style.cssText = 'width:300px;height:65px;border:0';"
+        "const field = document.createElement('input');"
+        "field.type = 'hidden'; field.name = 'cf-turnstile-response'; field.value = '0.filled-elsewhere';"
+        "document.body.append(frame, field);"
+    )
+    found = classify(fixture("en"), build)
+    assert (found.kind, found.why) == ("challenge", "widget")
 
 
 def test_the_email_page_keeps_its_challenge() -> None:

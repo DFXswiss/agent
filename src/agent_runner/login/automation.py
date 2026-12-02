@@ -7,7 +7,8 @@ double's markers) and handled once, then the automation waits for a different pa
 
 - `challenge` - a check for humans: handed to the owner (`human`, `HumanCheck` of `requests.py`); it returns when the
   check is gone, else the automation gives up (`human_check`). Never circumvented. The owner may send the address
-  from within the check, so the mailbox's turn and the time of the awaited mail start with it;
+  from within the check, so while the mail is still awaited the mailbox's turn and the time of the mail start with
+  it;
 - `email` - the address is typed and the continue button pressed - progress `email_entered`;
 - `check_email` - the mailbox is polled every `mail_poll` seconds until `mail_wait` (INBOX and the spam folder, sender
   filter): the sign-in link is opened (progress `magic_link_received`), else - when the page has a code input - the
@@ -163,6 +164,8 @@ class Driver:
         self.loop = asyncio.get_running_loop()
         self.lock = mail_lock(plan.mailbox)
         self.holding = False
+        self.read = False
+        """Whether the awaited mail was read (and no address entered since): a later check needs no turn."""
 
     async def next_page(self, leave: str | None) -> Page:
         """The first page that is neither transient nor `leave`, within `page_timeout` (else `unknown_page`)."""
@@ -217,14 +220,17 @@ class Driver:
 
     async def challenge(self, page: Page) -> None:
         # The owner may send the address from within the check (a widget on the e-mail page): the mail of this login
-        # is then sent before the check ends, so its turn and its time start with the check.
-        await self.hold()
-        if self.since is None:
-            self.since = self.clock()
+        # is then sent before the check ends, so its turn and its time start with the check. A check after the mail
+        # was read (on the authorize page, say) takes no turn: the turn runs from the address to the mail read.
+        if not self.read:
+            await self.hold()
+            if self.since is None:
+                self.since = self.clock()
         await self.human(self.sandbox, page)
 
     async def email(self, page: Page) -> None:
         await self.hold()
+        self.read = False
         await self.sandbox.type(target("email"), self.plan.email)
         self.since = self.clock()
         await self.sandbox.click(target("continue"))
@@ -266,6 +272,7 @@ class Driver:
                 raise AutomationFailed("mail_timeout")
             await asyncio.sleep(self.opts.mail_poll)
         kind, value = found
+        self.read = True
         self.release()
         if kind == "link":
             await self.progress("magic_link_received")
