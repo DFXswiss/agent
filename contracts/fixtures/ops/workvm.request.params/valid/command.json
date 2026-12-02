@@ -1,0 +1,5 @@
+{
+  "command": "cd repo && make test",
+  "cwd": "/workspace",
+  "scope": "session"
+}

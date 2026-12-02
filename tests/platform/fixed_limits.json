@@ -509,6 +509,9 @@
    "MAX_LIST_ITEMS": "page",
    "MAX_SAFE_INTEGER": "integer"
   },
+  "src/agent_hub/subscriptions/history.py": {
+   "MAX_POINTS": "page"
+  },
   "src/agent_hub/subscriptions/routes.py": {
    "MAX_SAFE_INTEGER": "integer"
   },
@@ -1261,6 +1264,15 @@
    "SYNC_LIMIT": "page",
    "max_size": "setting"
   },
+  "src/agent_runner/workvm/resources.py": {
+   "MAX_CPUS": "integer",
+   "MAX_DEPTH": "structure",
+   "MAX_DISK_GIB": "integer",
+   "MAX_MEMORY_MIB": "integer",
+   "MAX_SOURCES": "answer",
+   "MESSAGE_LIMIT": "size",
+   "READ_LIMIT": "size"
+  },
   "src/agent_runner/workvm/sync.py": {
    "MAX_BYTES": "size",
    "MAX_ENTRIES": "answer",
@@ -1703,6 +1715,14 @@
   "contracts/api/subscriptions-list.response.json": {
    "/properties/subscriptions/maxItems": "open"
   },
+  "contracts/api/subscriptions-history.response.json": {
+   "/properties/operator/items/properties/subscriptions/items/properties/samples/maxItems": "page",
+   "/properties/operator/items/properties/subscriptions/maxItems": "answer",
+   "/properties/operator/maxItems": "answer",
+   "/properties/step/maximum": "integer",
+   "/properties/subscriptions/items/properties/samples/maxItems": "page",
+   "/properties/subscriptions/maxItems": "answer"
+  },
   "contracts/api/subscriptions-usage.response.json": {
    "/$defs/count/maximum": "integer",
    "/$defs/percent/maximum": "integer",
@@ -1946,6 +1966,7 @@
    "/properties/provider_allowlist/maxItems": "answer"
   },
   "contracts/guest/session-files-export.request.json": {
+   "/properties/head/maximum": "size",
    "/properties/known/maxItems": "answer",
    "/properties/paths/maxItems": "answer"
   },
@@ -2087,6 +2108,10 @@
    "/$defs/result_dfx_debug/properties/rows/maxItems": "answer",
    "/$defs/result_dfx_debug/properties/rows_total/maximum": "page",
    "/$defs/result_github_get_checks/properties/check_runs/maxItems": "page",
+   "/$defs/workvm_need/properties/cpus/maximum": "integer",
+   "/$defs/workvm_need/properties/disk_gib/anyOf/0/maximum": "integer",
+   "/$defs/workvm_need/properties/memory_mib/maximum": "integer",
+   "/$defs/workvm_need/properties/sources/maxItems": "answer",
    "/$defs/result_github_get_checks/properties/statuses/maxItems": "page",
    "/$defs/result_github_get_issue/properties/assignees/maxItems": "answer",
    "/$defs/result_github_get_issue/properties/comments/maxItems": "answer",

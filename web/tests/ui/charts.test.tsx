@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
 import { Chart } from '../../src/ui/charts/Chart';
 import { DataTable, TABLE_ROWS } from '../../src/ui/charts/DataTable';
-import { Sparkline, sparkPath } from '../../src/ui/charts/Sparkline';
+import { Sparkline, sparkMax, sparkPath } from '../../src/ui/charts/Sparkline';
 import { colorOf, SERIES_COLORS } from '../../src/ui/charts/types';
 import { I18nProvider } from '../../src/ui/i18n';
 
@@ -71,6 +71,31 @@ describe('sparkline', () => {
       ),
     );
     expect(screen.getByTestId('monitoring.chart.sparkline')).toHaveTextContent('CPU: no data');
+  });
+
+  it('draws every series on one scale (or up to a fixed top) and labels the newest of each', () => {
+    expect(sparkMax([[1, null], [4]])).toBe(4);
+    expect(sparkMax([[null], []])).toBe(1);
+    expect(sparkPath([1, 2], 4)).toBe('M0.0 24.0 L120.0 16.0');
+    const two = {
+      x: [1, 2],
+      series: [
+        { metric: 'claude', values: [50, 25] },
+        { metric: 'openai', values: [100, null] },
+      ],
+    };
+    const none = { x: [1], series: [{ metric: 'claude', values: [null] }] };
+    const empty = render(wrap(<Sparkline {...props} data={none} labels={['Claude']} emptyLabel="none" />));
+    expect(screen.getByTestId('monitoring.chart.sparkline')).toHaveTextContent('Claude: none');
+    empty.unmount();
+    const view = render(wrap(<Sparkline {...props} data={two} labels={['Claude', 'ChatGPT']} emptyLabel="none" />));
+    const paths = view.container.querySelectorAll('path');
+    expect([...paths].map((path) => path.getAttribute('d'))).toEqual(['M0.0 16.0 L120.0 24.0', 'M0.0 0.0']);
+    expect([...paths].map((path) => path.getAttribute('stroke'))).toEqual([colorOf(0), colorOf(1)]);
+    expect(screen.getByTestId('monitoring.chart.sparkline')).toHaveTextContent('Claude: 25 c · ChatGPT: 100 c');
+    view.unmount();
+    render(wrap(<Sparkline {...props} data={two} labels={['Claude', 'ChatGPT']} emptyLabel="none" yMax={200} />));
+    expect(document.querySelector('path')!.getAttribute('d')).toBe('M0.0 24.0 L120.0 28.0');
   });
 
   it('cycles the series colors', () => {

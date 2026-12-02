@@ -16,6 +16,8 @@
   "asking": "action needed: {n}",
   "free": "{p} free",
   "net": "net {p} free",
+  "history.title": "Net free over time",
+  "history.title.fable": "Net free for Fable over time",
   "state.usable": "usable",
   "state.unusable": "not usable",
   "view-only": "view only",

@@ -161,39 +161,48 @@ def _own(connection: Connection, user: UUID) -> dict[str, Any]:
     }
 
 
+def operator_entry(entry: dict[str, Any], now: datetime) -> dict[str, Any]:
+    """One token file of a device's snapshot as `operator.subscriptions` names it at `now` (module docstring); also the
+    entry of its history sample (`agent_hub.subscriptions.history`, at its measurement time)."""
+    fullest = binding_window(entry["windows"], now)
+    # for Fable the fullest of the 5 hours, the week and the week of Fable: Fable use counts in all three (the week of
+    # Fable is a cap inside the week, 2026-12-02), so the general week limits it as much as its own
+    fable = binding_window(entry["windows"], now, fable=True)
+    fable_release = subscription_state(entry["windows"], now, fable=True)
+    return {
+        "label": entry["name"],
+        "state": entry["state"],
+        "readable": entry["readable"],
+        "used_percent": None if fullest is None else fullest["used_percent"],
+        "resets_at": None if fullest is None else fullest["resets_at"],
+        "limited_at": entry["limited_at"],
+        "until": entry["until"],
+        "fetched_at": entry["fetched_at"],
+        "fable": {
+            "used_percent": None if fable is None else fable["used_percent"],
+            "resets_at": None if fable is None else fable["resets_at"],
+            "release": _when(fable_release),
+        },
+    }
+
+
+OPERATOR_DEVICES = (
+    "SELECT d.id FROM hub.device d JOIN hub.org_member m ON m.org_id = %s AND m.principal_id = d.id"
+    " AND m.removed_seq IS NULL WHERE d.kind = 'platform' AND d.state = 'active'"
+)
+"""The active platform devices that are active members of an organization: whose token files it is granted."""
+
+
 def _subscriptions(connection: Connection, org: UUID, now: datetime) -> list[dict[str, Any]]:
     rows = connection.execute(
-        "SELECT q.snapshot FROM hub.operator_quota q JOIN hub.device d ON d.id = q.device_id AND d.kind = 'platform'"
-        " AND d.state = 'active' JOIN hub.org_member m ON m.org_id = %s AND m.principal_id = d.id"
-        " AND m.removed_seq IS NULL ORDER BY d.id",
+        f"SELECT q.snapshot FROM hub.operator_quota q WHERE q.device_id IN ({OPERATOR_DEVICES}) ORDER BY q.device_id",
         (org,),
     ).fetchall()
-    found = []
-    for (snapshot,) in rows:
-        for entry in sorted(snapshot, key=lambda entry: entry["name"]):
-            fullest = binding_window(entry["windows"], now)
-            # for Fable the fullest of the 5 hours, the week and the week of Fable: Fable use counts in all three (the
-            # week of Fable is a cap inside the week, 2026-12-02), so the general week limits it as much as its own
-            fable = binding_window(entry["windows"], now, fable=True)
-            fable_release = subscription_state(entry["windows"], now, fable=True)
-            found.append(
-                {
-                    "label": entry["name"],
-                    "state": entry["state"],
-                    "readable": entry["readable"],
-                    "used_percent": None if fullest is None else fullest["used_percent"],
-                    "resets_at": None if fullest is None else fullest["resets_at"],
-                    "limited_at": entry["limited_at"],
-                    "until": entry["until"],
-                    "fetched_at": entry["fetched_at"],
-                    "fable": {
-                        "used_percent": None if fable is None else fable["used_percent"],
-                        "resets_at": None if fable is None else fable["resets_at"],
-                        "release": _when(fable_release),
-                    },
-                }
-            )
-    return found
+    return [
+        operator_entry(entry, now)
+        for (snapshot,) in rows
+        for entry in sorted(snapshot, key=lambda entry: entry["name"])
+    ]
 
 
 def _platform(connection: Connection, org: UUID, now: datetime, window: int) -> bool:
