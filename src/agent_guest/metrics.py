@@ -18,8 +18,10 @@ The control process (root) reads everything itself; nothing here runs inside a s
   call (at most one sampling interval) is not counted.
 * ``workspace_bytes``: the sum of the regular files the workspace scanner of GST-05 walks
   (``WorkspaceScanner._walk``: owned by the session user, no symlinks, no ``.git``, at most ``MAX_ENTRIES`` entries),
-  cached for ``WORKSPACE_TTL`` seconds per session because a walk costs more than the runner's 2 s budget allows on
-  every call.
+  for a session with a running capture the size the scanner's last pass found (``walked_bytes``, HOT-55: no walk of
+  its own; while the session waits for a prompt that is the pass after its turn, so an import into an idle session
+  shows at its next pass), else one walk cached for
+  ``WORKSPACE_TTL`` seconds per session because a walk costs more than the runner's 2 s budget allows on every call.
 * Counters (additive contract fields, contracts/changes/RUN-15.md), counted over the journal records of the session:
   ``hook_denies`` (``session.hook`` with decision ``deny`` or ``block``), ``hook_errors`` (``guest.error``
   ``hook_handler_failed``), ``sandbox_denials`` (``session.tool`` of a tool other than ``mcp__*`` with ``is_error``
@@ -42,6 +44,9 @@ The control process (root) reads everything itself; nothing here runs inside a s
   session start never waits for ``nft``) and on every call, and removed once the session is no longer active.
   Without ``nft`` (or on any failure) the field is left out.
 
+``services`` (optional, HOT-55): resident memory and threads of ``agent-guest-control`` and ``agent-guest-api``
+(``memory.service_memory``: the processes of each unit's cgroup), left out when neither unit has a cgroup.
+
 Sessions are all cached active ones (state not ``stopped``/``failed``; no cap, ADR-088 section 3), sorted by ID; the
 runner keeps the last values of an ended session itself.
 """
@@ -59,10 +64,12 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from agent_guest import memory
 from agent_guest.control import ControlContext
+from agent_guest.control_routes import capture as capture_routes
 from agent_guest.routing import HttpError
 from agent_guest.sandbox.unit import UNIT_PREFIX
-from agent_guest.scanner import WorkspaceScanner
+from agent_guest.scanner import TextBudget, WorkspaceScanner
 from agent_guest.state import INACTIVE_STATES, Session
 
 PROC_ROOT = "/proc"
@@ -503,6 +510,10 @@ class Collector:
             )
 
     def workspace_bytes(self, context: ControlContext, session: Session) -> int:
+        # the capture's scanner walks the same files: its last pass is the value, no second walk (HOT-55)
+        running = capture_routes.running_capture(context, session.id)
+        if running is not None and running.scanner.walked_bytes is not None:
+            return _count(running.scanner.walked_bytes)
         now = self.sources.monotonic()
         cached = self.workspace.get(session.id)
         if cached is not None and now - cached[0] < WORKSPACE_TTL:
@@ -515,7 +526,9 @@ class Collector:
         if session.uid >= 0:
             # The session base holds `work`; the same directory the capture's scanner uses (Capture.base).
             base = session.workspace.rpartition("/")[0]
-            WorkspaceScanner(context.journal, session.id, base, session.uid)._walk(visit)
+            # a walk only: it keeps no texts and must not lower the sessions' shares of TEXT_BUDGET (HOT-55)
+            walker = WorkspaceScanner(context.journal, session.id, base, session.uid, budget=TextBudget(0))
+            walker._walk(visit)
         value = _count(total[0])
         self.workspace[session.id] = (now, value)
         return value
@@ -548,7 +561,11 @@ class Collector:
                 if egress is not None and session.id in egress:
                     values["egress_denied"] = egress[session.id]
                 listed.append(values)
-            return {"vm": vm, "sessions": listed}
+            answer: dict[str, Any] = {"vm": vm, "sessions": listed}
+            services = memory.service_memory(self.sources.cgroup_root, self.sources.proc_root)
+            if services:
+                answer["services"] = services
+            return answer
 
 
 _COLLECTOR = "_metrics_collector"
