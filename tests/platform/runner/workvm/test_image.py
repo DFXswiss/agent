@@ -37,6 +37,8 @@ class FakeLimactl:
     instances: dict[str, str] = field(default_factory=dict)
     fail: dict[str, tuple[int, str]] = field(default_factory=dict)
     vanish_on: str | None = None
+    vanish_skip: int = 0
+    """Calls of `vanish_on` that pass before the instance vanishes (the build stops its VM twice: reboot, stop)."""
     sock: str = "dir"
     disk: str | None = "disk"
     """The disk file a new instance gets: `disk` (Lima 2.x), `diffdisk` (older Lima) or none."""
@@ -109,7 +111,10 @@ class FakeLimactl:
             return subprocess.CompletedProcess(args, code, "", stderr)
         code, out, err = self._act(op, args)
         if op == self.vanish_on:
-            self.instances.clear()
+            if self.vanish_skip:
+                self.vanish_skip -= 1
+            else:
+                self.instances.clear()
         return subprocess.CompletedProcess(args, code, out, err)
 
     def lima(self) -> Lima:
@@ -269,9 +274,10 @@ def test_lima_error_without_detail_is_not_logged(rig: Rig) -> None:
     assert rig.logs == []
 
 
-@pytest.mark.parametrize(("vanish_on", "step"), [("stop", "stop"), ("rename", "export")])
-def test_instance_gone(rig: Rig, vanish_on: str, step: str) -> None:
+@pytest.mark.parametrize(("vanish_on", "skip", "step"), [("stop", 1, "stop"), ("rename", 0, "export")])
+def test_instance_gone(rig: Rig, vanish_on: str, skip: int, step: str) -> None:
     rig.fake.vanish_on = vanish_on
+    rig.fake.vanish_skip = skip  # the stop of the reboot before the smoke test passes
     with pytest.raises(RunnerError) as caught:
         rig.builder(export=True).build()
     assert (caught.value.code, caught.value.name) == ("workvm_image_failed", step)
