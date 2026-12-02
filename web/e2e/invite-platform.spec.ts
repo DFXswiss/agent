@@ -162,6 +162,8 @@ test('a passkey without PRF is refused with the hint; nothing remains and the sa
   await expect(page.getByTestId('prf-required.why')).toContainText('the passkey extension “PRF” is missing');
   await expect(page.getByTestId('prf-places.works')).toContainText('Google Password Manager');
   await expect(page.getByTestId('prf-places.not')).toContainText('Bitwarden');
+  // Chromium's virtual authenticator has an AAGUID of no known place: the message says that the place is not known
+  await expect(page.getByTestId('prf-required.place')).toHaveAttribute('data-place', 'unknown');
   await expect(message).toContainText('Delete the passkey you just created');
   await expect(page.getByTestId('prf-required.retry')).toHaveText('Try again with a different passkey');
   // Chromium forwards PRF (getClientCapabilities), so no warning was shown before the passkey

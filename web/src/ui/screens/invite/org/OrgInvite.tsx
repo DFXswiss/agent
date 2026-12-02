@@ -41,6 +41,7 @@ import type { PairingLink } from '../../../../core/agents/link';
 import type { Identity } from '../../../../core/crypto/keys';
 import { parseTime } from '../../../../core/encoding/time';
 import { formatEventTime } from '../../../../core/i18n';
+import { passkeyPlace } from '../../../../core/passkey/place';
 import { queueSelfWraps } from '../../../../core/jobs/self-wraps';
 import { verifiedPlatform } from '../../../../core/org/batch';
 import { noteJoined } from '../../../../core/store/slices/joined';
@@ -211,7 +212,12 @@ export function OrgInvite({
       await app.unlock(current.registration.identity);
       const slot = await app.uploadPasskeySlot(result, current.registration.identity);
       if (!slot) {
-        setStep({ step: 'prf_required', invitation: current.invitation, released: await withdrawRegistration(app) });
+        setStep({
+          step: 'prf_required',
+          invitation: current.invitation,
+          released: await withdrawRegistration(app),
+          place: passkeyPlace(current.registration.aaguid),
+        });
         return;
       }
       app.notePrf(result, slot);
@@ -481,6 +487,7 @@ export function OrgInvite({
         <PrfRequired
           context="register"
           released={step.released}
+          place={step.place}
           onRetry={() => setStep({ step: 'intro', invitation: step.invitation, notice: null })}
         />
       )}

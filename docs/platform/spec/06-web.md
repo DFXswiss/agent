@@ -230,7 +230,12 @@ No step of the registration asks for the recovery code, and nothing re-types it.
 (gesture 2 of §3.1), when adding a passkey (§3.6) and for the new passkey of a recovery (§3.5). One message for all
 three: "This passkey cannot open your data", what is missing in plain words (the data is encrypted with a key only the
 passkey can produce; this passkey does not deliver it – the passkey extension "PRF" is missing – because of the browser
-or the place where it was saved, not because of the user), one line about what happened
+or the place where it was saved, not because of the user), at registration the place where the passkey was saved and what to do
+there (from the AAGUID of the new credential, `getAuthenticatorData()` bytes 37-53 read by `passkey/aaguid.ts`, mapped by
+the lazily loaded `passkey/place.ts` to
+Google Password Manager, iCloud Keychain, the local Chrome profile, Windows Hello, 1Password, Bitwarden or Dashlane;
+any other AAGUID, zeros or a browser without the method: "your browser did not say where the passkey was saved"; the
+AAGUID is the manager's unverified claim and only selects a text), one line about what happened
 (registration: no account was created, the invitation is still valid; adding: the passkey was not added; recovery:
 the passkey was not added, the recovery code still works), what works (Safari from iOS 18 / macOS 15 with the passkey
 in iCloud Keychain, iOS 18.4 recommended; an up-to-date Chrome with the passkey in Google Password Manager), what does

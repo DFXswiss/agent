@@ -312,11 +312,15 @@ describe('OrgInvite: new user', () => {
   it('without PRF ends with the message, withdraws the registration and lets the same link work again', async () => {
     const auth = new FakeAuthenticator();
     auth.prf = false;
+    // a password manager extension took the passkey
+    auth.aaguid = 'd548826e-79b4-db40-a3d8-11116f7e8349';
     const harness = await openOrgInvite({ auth });
     fireEvent.change(await screen.findByTestId('invite.display-name'), { target: { value: 'Erin' } });
     fireEvent.click(screen.getByTestId('invite.create-passkey'));
     fireEvent.click(await screen.findByTestId('invite.unlock'));
     expect(await screen.findByTestId('prf-required')).toHaveTextContent('the passkey extension “PRF” is missing');
+    expect(screen.getByTestId('prf-required.place')).toHaveAttribute('data-place', 'bitwarden');
+    expect(screen.getByTestId('prf-required.place')).toHaveTextContent('Your passkey was saved in Bitwarden');
     expect(screen.getByTestId('prf-required.retry')).toHaveTextContent('Try again with a different passkey');
     expect(harness.hub.users.size).toBe(0);
     expect([...harness.hub.invites.values()].every((invite) => invite.registered === null)).toBe(true);

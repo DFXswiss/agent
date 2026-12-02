@@ -19,6 +19,7 @@ import { unsetRecoverySlot } from '../crypto/recovery';
 import { Secret } from '../crypto/secret';
 import { signWrap, wrapKey } from '../crypto/wrap';
 import { creationOptions } from '../passkey/options';
+import { attestedAaguid } from '../passkey/aaguid';
 import { prfEnabled } from '../passkey/prf';
 import { attestationJson } from '../passkey/response';
 import { isRecord } from '../registry';
@@ -64,6 +65,8 @@ export interface Registration {
   readonly identity: Identity;
   /** Whether the authenticator reported PRF support at `create()` (informational; gesture 2 decides). */
   readonly prfAtCreate: boolean;
+  /** The AAGUID of the new passkey (`passkey/aaguid.ts`), null when not known; names the place in the PRF message. */
+  readonly aaguid: string | null;
 }
 
 /**
@@ -126,5 +129,6 @@ export async function register(anon: AnonRequest, credentials: Credentials, invi
     credentialId: credential.id,
     identity,
     prfAtCreate: prfEnabled(attestation.getClientExtensionResults()),
+    aaguid: attestedAaguid(attestation),
   };
 }

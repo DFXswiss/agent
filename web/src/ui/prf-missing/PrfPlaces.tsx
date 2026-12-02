@@ -19,6 +19,7 @@ export function PrfPlaces() {
       <ul className="list-disc pl-6" data-testid="prf-places.not">
         <li>{t('prf-places.managers')}</li>
         <li>{t('prf-places.windows')}</li>
+        <li>{t('prf-places.chrome-profile')}</li>
       </ul>
       <p>{t('prf-places.choose')}</p>
     </div>

@@ -86,7 +86,18 @@ password manager again.
 3. **Warning before the passkey** (`PrfWarning`, both invitation pages): `PublicKeyCredential.getClientCapabilities()`
    with `extension:prf === false` shows a note (`role="note"`) with the same list; the user may still try. `true` or
    no answer shows nothing, because only the first sign-in proves PRF (decision 1 stays).
-4. **New test IDs:** `prf-required.why`, `prf-places`, `prf-places.works`, `prf-places.not`, `prf-warning`.
+4. **The place, not only the browser.** The user of the failed registration used Chrome, so the browser alone does
+   not explain it: Chrome saves a passkey in Google Password Manager (PRF), iCloud Keychain (PRF from Chrome 132 and
+   macOS 15), the local Chrome profile on a Mac (no PRF, Chromium), Windows Hello (only with a current Windows 11 and
+   Chrome) or hands it to an extension (Bitwarden, Dashlane: no PRF). The registration reads the AAGUID of the new
+   credential (`getAuthenticatorData()`, `passkey/aaguid.ts`; the table of `passkey/place.ts` with the AAGUIDs of the
+   community list loads only with the invitation screens, not with the first load) and the message names
+   the place with what to do there (`prf-places.place.*`); an unknown AAGUID, zeros (Safari and Firefox often send
+   them) or a browser without the method give the "not known" text. The AAGUID is unverified and only selects a text.
+   The client's PRF handling was checked for both calls: `create()` and `get()` both send `prf.eval.first` and read
+   `getClientExtensionResults().prf.results.first` as bytes; the Chromium browser tests run this path.
+5. **New test IDs:** `prf-required.why`, `prf-required.place` (`data-place`), `prf-places`, `prf-places.works`,
+   `prf-places.not`, `prf-warning`.
 
 ### Test IDs (`data-testid`) of the web client
 

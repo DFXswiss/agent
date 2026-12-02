@@ -7,6 +7,7 @@
 import type { OrgInvitation } from '../../../../core/account/join';
 import type { SignIn } from '../../../../core/account/login';
 import type { Registration } from '../../../../core/account/register';
+import type { PasskeyPlace } from '../../../../core/passkey/place';
 import type { SessionPhase } from '../../../../core/store/slices/session';
 import { type Store, subscribe } from '../../../../core/store/store';
 import { HubError } from '../../../../core/net/signedFetch';
@@ -28,7 +29,13 @@ export type OrgStep =
       readonly notice: string | null;
     }
   /** The new passkey gave no PRF output: the registration was withdrawn (`released`: the invitation is free now). */
-  | { readonly step: 'prf_required'; readonly invitation: OrgInvitation; readonly released: boolean }
+  | {
+      readonly step: 'prf_required';
+      readonly invitation: OrgInvitation;
+      readonly released: boolean;
+      /** Where the refused passkey was saved, null when not known (named in the message). */
+      readonly place: PasskeyPlace | null;
+    }
   | {
       readonly step: 'existing_account';
       readonly invitation: OrgInvitation;

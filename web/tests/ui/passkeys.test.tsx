@@ -62,6 +62,8 @@ describe('passkeys section', () => {
     const message = await screen.findByTestId('prf-required');
     expect(message).toHaveAttribute('data-context', 'add');
     expect(message).toHaveTextContent('The passkey was not added.');
+    // the place line belongs to the registration only
+    expect(screen.queryByTestId('prf-required.place')).toBeNull();
     expect(screen.getByTestId('passkeys.add')).toHaveAttribute('data-step', 'prf_required');
     expect(hub.users.get(userId)!.credentials.size).toBe(1);
     expect(await screen.findAllByTestId('passkeys.item')).toHaveLength(1);

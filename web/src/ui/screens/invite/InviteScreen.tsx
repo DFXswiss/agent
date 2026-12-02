@@ -27,6 +27,7 @@ import { parseInviteFragment } from '../../../core/agents/link';
 import { lookupPairing } from '../../../core/agents/lookup';
 import { formatEventTime } from '../../../core/i18n';
 import { HubError } from '../../../core/net/signedFetch';
+import { passkeyPlace } from '../../../core/passkey/place';
 import { useStore } from '../../hooks/useStore';
 import { parseTime } from '../../../core/encoding/time';
 import { useI18n } from '../../i18n';
@@ -126,7 +127,12 @@ export function InviteScreen() {
       await app.unlock(current.registration.identity);
       const uploaded = await app.uploadPasskeySlot(result, current.registration.identity);
       if (!uploaded) {
-        setStep({ step: 'prf_required', lookup: current.lookup, released: await withdrawRegistration(app) });
+        setStep({
+          step: 'prf_required',
+          lookup: current.lookup,
+          released: await withdrawRegistration(app),
+          place: passkeyPlace(current.registration.aaguid),
+        });
         return;
       }
       app.notePrf(result, uploaded);
@@ -327,6 +333,7 @@ export function InviteScreen() {
         <PrfRequired
           context="register"
           released={step.released}
+          place={step.place}
           onRetry={() => setStep({ step: 'intro', lookup: step.lookup, notice: null })}
         />
       )}
