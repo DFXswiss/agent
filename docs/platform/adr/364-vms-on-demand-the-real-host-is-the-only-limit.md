@@ -218,7 +218,7 @@ the words "VM-Plätze" and the old warning are gone. `agent-runner` keeps `promi
 >    `agent_runner_vm_swap_bytes{state="total"}` per VM (0: no swap device); a check in the image build or the guest
 >    health is a follow-up. Work VMs are whole machines of their task with 8-32 GiB and are left as they are.
 > 5. **Measurements, monitoring and alert.** The guest reports its memory pressure (PSI `some`/`full` `avg10`/`avg60`),
->    `oom_kills` (`/proc/vmstat`) and swap in `GET /v1/metrics` (contracts/changes/HOT-50-reserve.md, guest 0.29.0).
+>    `oom_kills` (`/proc/vmstat`) and swap in `GET /v1/metrics` (contracts/changes/HOT-50-reserve.md, guest 0.32.0).
 >    The runner exports per VM `agent_runner_vm_memory_available_bytes`, `agent_runner_vm_memory_reserve_bytes`,
 >    `agent_runner_vm_memory_state{state}`, `agent_runner_vm_memory_pressure_ratio{kind,window}`,
 >    `agent_runner_vm_oom_kills_total` and `agent_runner_vm_swap_bytes{state}` (08-monitoring.md §3), with the alerts
