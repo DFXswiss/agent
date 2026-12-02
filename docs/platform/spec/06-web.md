@@ -124,7 +124,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 | `/o/:org` | home: first-task composer (§4) and recent tasks of the default workgroup | org:member |
 | `/o/:org/tasks` | task overview: all tasks of the readable workgroups (§5.1a, KOR-32) | org:member |
 | `/o/:org/w/:wg` | task list + composer of a workgroup (§5.1) | wg:read |
-| `/o/:org/t/:task` | Claude Code view (§5.2a, default), tabs: Claude Code, Chat (§5.2), Details (§5.2b), Sessions, Pull requests (§5.6), Operations, Costs, Whiteboard, Audit | task:read |
+| `/o/:org/t/:task` | Claude Code view (§5.2a, default for Claude Code and older tasks), or Chat for Codex; tabs: Claude Code where applicable, Chat (§5.2), Details (§5.2b), Sessions, Pull requests (§5.6), Operations, Costs, Whiteboard, Audit | task:read |
 | `/o/:org/s/:session` | session detail: terminal (§5.5), chat of that session, children | task:read |
 | `/o/:org/whiteboard` and `/o/:org/w/:wg/whiteboard` | whiteboards (§6.1) | org:member / wg:read |
 | `/o/:org/members` | members and rights (§7.1) | org:member (edit: admin) |
@@ -519,6 +519,12 @@ with its suggestions open (at the top of the situation view, §4.0; with tasks t
 - **Device choice** (ADR-075 §6): a compact selector "Device: Automatic" listing the devices assigned to the chosen
   workgroup and, per device, "Any VM" and its live VMs with their sessions ("vm-1a2b3c4d · 3 of 16 sessions");
   preselected with the workgroup's default. The choice goes into `POST /v1/tasks` as `placement`.
+- **Agent**: Claude Code by default. Codex is offered only when the authenticated device list contains an online
+  device permitted for this workgroup that explicitly announces `agent.codex-app-server` (and, for an explicit
+  device choice, that device announces it). The selection is sealed into the initial `task.meta` and repeated as the
+  narrow `agent_kind:"codex-app-server"` request field; it is not offered for a merely present or unknown device.
+  If that capability disappears after selection, the composer keeps Codex selected, explains that the selected route
+  is unavailable and refuses submission until the person deliberately chooses Claude or a capable device.
 
 Every send creates a task (KONZEPT §2), even for a short knowledge question.
 
@@ -685,12 +691,16 @@ Claude subscription → DFX access over OpenRouter (model) · used up until 14:0
 the time, `unusable`, `released`; an operator subscription is named "operator subscription"). A session the platform continued after its access was renewed (cause `renewed`, HOT-26, ADR-092 §5) shows the quiet line "Access renewed – continuing (Claude subscription)" / "Zugang erneuert – weiter (Claude-Abo)" instead; a session that waits because no subscription covers its model (cause `model_unavailable`, ADR-081 §4 point 8) shows "Waiting: no subscription with access to <model> free" / "Wartet: kein Abo mit Zugang zu <Modell> frei". It is read when the page opens, when the task or its main session changes state and
 after a reconnect; without a switch, or when the audit cannot be read, nothing is shown.
 
-### 5.2a Claude Code (`/o/:org/t/:task`, default tab, [E-43](../KONZEPT.md#e-43), [ADR-105](../adr/105-claude-code-view-as-task-default.md))
+### 5.2a Claude Code (`/o/:org/t/:task`, default tab for Claude Code and older tasks, [E-43](../KONZEPT.md#e-43), [ADR-105](../adr/105-claude-code-view-as-task-default.md))
 
 The full Claude Code session as text ([E-46](../KONZEPT.md#e-46); ADR-105 addendum of 2026-12-01, the owner's words
 "ich will das volle claude code, aber in text"). There is no terminal, no recorded screen and no terminal emulator: the
 tab renders the task's text log, the same timeline as the chat (§5.2, `core/chat/timeline.ts` `selectTimeline`), in
 the look of Claude Code started locally.
+
+A main session with `agent_kind=codex-app-server` uses the shared Chat (§5.2) as its default and does not show this
+Claude-specific tab. An old `?tab=terminal` link to that task resolves to Chat; every other task tab remains addressable.
+An absent or unknown `agent_kind` keeps this Claude Code default for older tasks.
 
 - **Whole window:** the page is fixed over the window (`data-layout="terminal"`): one slim dark bar ("← Tasks", the
   title, the tabs), below it the text protocol (`task.terminal.protocol`, class `claude-protocol`): dark, terminal font,
@@ -724,8 +734,8 @@ starts a platform session).
 
 The task itself as a ticket: everything the platform knows about the task as an object, not its terminal, chat or
 sessions (`ui/task-tabs/details/`). The task list links here (a row of §5.1 and §5.1a opens `?tab=details`); "Claude
-Code" stays the default tab of the page and Chat the second (E-43, ADR-105), Details follows them; every other link to
-the task keeps working.
+Code" stays the default tab of the page and Chat the second for Claude Code and older tasks (E-43, ADR-105); for a
+Codex task Chat is first and Details follows it; every other link to the task keeps working.
 
 - **About this task** (`task.details.summary`): number (`#<number>`, "–" from a hub before KOR-52), title, workgroup
   ("Workgroup without a name" until its name is known), the one state of the task's agent – the line of the start
@@ -747,7 +757,7 @@ the task keeps working.
   and reads them, once the key is there (one status line, not two).
 - Phone: one column, long values wrap; the tab never scrolls sideways at 375 px.
 
-### 5.2 Chat (`/o/:org/t/:task?tab=chat`, tab Chat)
+### 5.2 Chat (`/o/:org/t/:task?tab=chat`, tab Chat; default for Codex tasks)
 
 - When the main session failed with `model_access_unavailable`, the task's owner sees a card "Connect your Claude
   subscription – the task continues by itself once it is connected" that leads to the connection (§8.2); others see

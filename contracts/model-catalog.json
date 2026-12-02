@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/model-catalog.json",
   "title": "model catalog",
-  "description": "Model catalog of the runner and the hub (05-runner.md section 10.5, 03-api.md section 2 MODEL_CATALOG): default and allowed models per access kind, OpenRouter provider allow-list and per-model limits and list prices. Rules a schema cannot state (every default and allowed model is listed under models; the platform default is allowed) are checked by the catalog tests.",
+  "description": "Model catalog of the runner and the hub (05-runner.md section 10.5, 03-api.md section 2 MODEL_CATALOG): default and allowed models per access kind, OpenRouter provider allow-list and per-model limits and list prices. Rules a schema cannot state (every default and allowed model is listed under models; every non-null default is allowed for its access kind) are checked by the catalog tests.",
   "type": "object",
   "properties": {
     "version": {
@@ -46,6 +46,35 @@
         "api_key": {
           "type": "object",
           "description": "default null: Claude Code default, no --model",
+          "properties": {
+            "default": {
+              "anyOf": [
+                {
+                  "$ref": "common.json#/$defs/model_id"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "allowed": {
+              "type": "array",
+              "items": {
+                "$ref": "common.json#/$defs/model_id"
+              },
+              "minItems": 0,
+              "maxItems": 64
+            }
+          },
+          "required": [
+            "default",
+            "allowed"
+          ],
+          "additionalProperties": false
+        },
+        "openai_api_key": {
+          "type": "object",
+          "description": "optional installed Codex route; null default disables the route and the task cannot choose a model",
           "properties": {
             "default": {
               "anyOf": [

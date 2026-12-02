@@ -28,7 +28,7 @@ def test_my_devices_lists_eligible_devices_with_presence(desk: Desk) -> None:
         # the GitHub ways the device announced on its live channel (KOR-65)
         connection.execute(
             "UPDATE hub.device SET features = %s WHERE id = %s",
-            (["log.admit", "github.ways", "github.device_flow"], scene.device.id),
+            (["log.admit", "github.ways", "github.device_flow", "agent.codex-app-server"], scene.device.id),
         )
         connection.execute("UPDATE hub.device SET features = '{}' WHERE id = %s", (scene.other_device.id,))
     body = scene.writer.browser.get("/v1/me/devices").json()
@@ -41,7 +41,7 @@ def test_my_devices_lists_eligible_devices_with_presence(desk: Desk) -> None:
         "wg_ids": [scene.wg],
         "online": True,
         "last_seen_at": "2026-11-21T11:59:55.123Z",
-        "features": ["github.device_flow", "github.ways", "log.admit"],
+        "features": ["agent.codex-app-server", "github.device_flow", "github.ways", "log.admit"],
     }
     assert by_id[scene.other_device.id]["features"] == []
     assert by_id[scene.other_device.id]["online"] is False

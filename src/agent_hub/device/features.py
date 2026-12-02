@@ -76,6 +76,8 @@ AGENT_PROFILES = "agent.profiles"
 PLATFORM_ANALYSIS = "platform.analysis"
 CREDENTIAL_OPENAI = "credential.openai"
 """The runner understands `openai_api_key` records and `credential.check` for them."""
+CODEX_APP_SERVER = "agent.codex-app-server"
+"""The installed device can execute the sandboxed Codex app-server runtime. Never announce it without that runtime."""
 MAX_FEATURES = 24
 """Room for every token a runner announces (18 with every GitHub way and `credential.openai`) and some more."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")

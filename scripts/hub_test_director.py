@@ -3,8 +3,9 @@
 The runner (and its outbox, HUB-10) is not part of the web suite, so this process plays the device side next to the
 test hub (`scripts/hub_test_server.py` starts it on `--port` with the hub's writer database and origin):
 
-- `POST /devices {"online": bool, "pool_ready": int, "free": int, "cpu_load_pct"?: int}`: a new platform device
-  with real keys (with `cpu_load_pct` it reports its CPU load and free memory as a current runner does, DEVICE-CPU) -
+- `POST /devices {"online": bool, "pool_ready": int, "free": int, "cpu_load_pct"?: int, "codex"?: bool}`: a new
+  platform device with real keys. `cpu_load_pct` reports CPU load and free memory as a current runner does
+  (DEVICE-CPU); `codex` adds the Codex app-server capability for explicit runtime selection -
   `device_invite` in the platform log (root-signed requests with the public test root key, decision WEB-01 12), the
   enrollment signed by the device (`POST /v1/device/enroll`), `device_certify` (with retries on `seq_conflict`) - so
   that the browser verifies its certification against the compiled root key. Every device created before is set
@@ -243,7 +244,9 @@ class Director:
         pool_ready: int,
         free: int = SLOTS,
         exclusive: bool = True,
+        *,
         cpu_load_pct: int | None = None,
+        codex: bool = False,
     ) -> str:
         """A certified platform device; `exclusive` (the default) makes it the first candidate (module docstring)."""
         identity = Identity.generate()
@@ -283,7 +286,8 @@ class Director:
         # what a current runner announces on its live channel (`agent_runner.sync.ws.FEATURES`): the hub holds back
         # platform-log entries an older runner could not verify (ADR-060, ADR-079, ADR-096)
         with self.pool.connection() as connection, connection.transaction():
-            connection.execute("UPDATE hub.device SET features = %s WHERE id = %s", (list(FEATURES), device_id))
+            features = [*FEATURES, *(["agent.codex-app-server"] if codex else [])]
+            connection.execute("UPDATE hub.device SET features = %s WHERE id = %s", (features, device_id))
         self.set_online(device_id, online)
         return device_id
 
@@ -558,6 +562,7 @@ def handler(director: Director) -> type[BaseHTTPRequestHandler]:
                         int(body.get("pool_ready", 0)),
                         int(body.get("free", SLOTS)),
                         cpu_load_pct=None if load is None else int(load),
+                        codex=bool(body.get("codex", False)),
                     )
                     return self._send(200, {"device_id": device})
                 if (match := ONLINE_RE.match(self.path)) is not None:

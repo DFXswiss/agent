@@ -14,13 +14,15 @@ through a signed HTTP fetch by the hint handlers.
   hub's start estimate, which depends on `pool_ready`, is not up to 15 s old). An early frame waits `EARLY_BEAT_S` (the
   outbox push spacing) first, so a burst of VM changes (pool refill) coalesces into one frame.
 - A normal close by the hub (also when a heartbeat send meets it first) is `ws_closed`, everything else `ws_failed`.
-- The upgrade request announces the runner's capabilities in the header `Agent-Features` (`features`; ADR-060: the
+- The upgrade request announces the runner's capabilities in the header `Agent-Features` (`connection_features`;
+  `features` supplies the ordinary and GitHub capabilities; ADR-060: the
   hub admits accounts into an org only while every device of it announced `log.admit`; ADR-075: `log.org_assign`
   for assignments to the whole organization, `vm.choice` for the VM of each session named in its transitions;
   KOR-65: the GitHub ways the web may offer for this device; ADR-078: `github.identities`, the hub stores GitHub
   identity choices and defaults only while every active device of the organization announced it; ADR-079:
   `log.policy` for the switches, the operator-subscription list and the role `operator` of the platform log; ADR-096:
-  `log.support` for the support release and the role `support`). A
+  `log.support` for the support release and the role `support`; the optional Codex token is derived from the exact
+  current ready golden's builder receipt and the explicit model-catalog route). A
   header, not a query parameter: an older hub refuses unknown query parameters but ignores unknown headers.
 - The same request names the device's hardware (`agent_runner.hardware`, determined once per daemon) in the header
   `Agent-Device-Name` (percent-encoded UTF-8; left out when nothing is known): the proposal for the device's label,
@@ -35,6 +37,7 @@ import asyncio
 import json
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager
+from pathlib import Path
 from typing import Any, Protocol, TextIO
 from urllib.parse import quote
 
@@ -42,12 +45,14 @@ from websockets.asyncio.client import connect as _ws_connect
 from websockets.exceptions import ConnectionClosedOK, WebSocketException
 
 from agent_runner import hardware
+from agent_runner.model.catalog import OPENAI_CATALOG_ACCESS, load_catalog
 from agent_runner.sync import outbox
 from agent_runner.sync.backoff import Backoff
 from agent_runner.sync.extensions import ConnectHook, HeartbeatSection
 from agent_runner.sync.hints import dispatch
 from agent_runner.sync.http import HubRefusal, HubTransportError, Signer, format_time
 from agent_runner.sync.push import Pusher, SyncFatal
+from agent_runner.vm import golden, records
 
 WS_TARGET = "/v1/device/ws"
 FEATURES_HEADER = "Agent-Features"
@@ -88,6 +93,7 @@ and checks it, so mixed-version hubs do not wake an older runner for that kind."
 DEVICE_FLOW = "github.device_flow"
 OAUTH_APP = "github.oauth_app"
 OPERATOR_GITHUB = "github.operator"
+CODEX_APP_SERVER = "agent.codex-app-server"
 
 
 def features(context: Any) -> tuple[str, ...]:
@@ -106,6 +112,48 @@ def features(context: Any) -> tuple[str, ...]:
     if getattr(config, "operator_github_token_file", None) is not None:
         found.append(OPERATOR_GITHUB)
     return tuple(found)
+
+
+def _codex_receipt_attested(document: object, ready: records.GoldenRef, source: golden.Source) -> bool:
+    """Whether the exact ready golden's host receipt carries the builder's pinned Codex attestation."""
+    if not isinstance(document, dict) or document.get("version") != ready.version:
+        return False
+    if document.get("lima_name") != ready.lima_name:
+        return False
+    build = document.get("build")
+    if not isinstance(build, dict):
+        return False
+    return build.get("codex_app_server") == {
+        "capability": f"codex-app-server-{source.codex_version}",
+        "sha256": source.codex_archive_sha256,
+    }
+
+
+def _read_json(path: Path) -> object:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+async def connection_features(context: Any) -> tuple[str, ...]:
+    """Features for one live connection; optional Codex metadata fails closed without blocking the socket."""
+    found = features(context)
+    config = getattr(context, "config", None)
+    pool = getattr(context, "pool", None)
+    if config is None or pool is None:
+        return found
+    try:
+        ready = await records.ready_golden(pool)
+        if ready is None or ready.version != Path(ready.version).name:
+            return found
+        catalog = await asyncio.to_thread(load_catalog, config.model_catalog)
+        if catalog.enabled_default(OPENAI_CATALOG_ACCESS) is None:
+            return found
+        source = await asyncio.to_thread(golden.load_source, config.golden_template)
+        document = await asyncio.to_thread(_read_json, config.home / "golden" / f"{ready.version}.json")
+        if _codex_receipt_attested(document, ready, source):
+            return (*found, CODEX_APP_SERVER)
+    except Exception:
+        pass
+    return found
 
 
 def name_headers(name: str | None) -> dict[str, str]:
@@ -320,9 +368,10 @@ class WsClient:
         while not stopping.is_set():
             started: float | None = None
             named = await self.name_headers()
+            current_features = await connection_features(self.context)
             signed = self.signer.sign("GET", WS_TARGET, b"")
             try:
-                headers = {**signed.headers, FEATURES_HEADER: ",".join(features(self.context)), **named}
+                headers = {**signed.headers, FEATURES_HEADER: ",".join(current_features), **named}
                 async with self.connect(self.url, headers) as socket:
                     started = self.clock()
                     self.connects += 1

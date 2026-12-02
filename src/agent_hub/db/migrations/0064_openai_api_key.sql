@@ -1,4 +1,4 @@
--- 0062_openai_api_key: OpenAI API keys use the existing credential record and device notices.
+-- 0064_openai_api_key: OpenAI API keys use the existing credential record and device notices.
 
 ALTER TABLE hub.credential_notice DROP CONSTRAINT credential_notice_kind_check;
 ALTER TABLE hub.credential_notice ADD CONSTRAINT credential_notice_kind_check

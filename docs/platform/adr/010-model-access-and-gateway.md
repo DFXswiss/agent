@@ -26,6 +26,14 @@ token of a subscription answered a Claude Code turn through the guest model gate
 endpoint accepted the same token (HTTP 200, windows `five_hour` and `seven_day`). Setup tokens remain untested, so
 quota polling stays feature-detected as decided above.
 
+## Addendum (2026-12-02): OpenAI Responses transport
+
+The same peer-bound gateway accepts the additive `POST /model/v1/responses` wire for an explicitly provisioned
+OpenAI credential. It uses the public Responses upstream without redirects, keeps credentials outside the session,
+requires a confirmed turn and stateless streaming input, and keeps its headers and usage parsing separate from the
+Messages wire. API-key and approved plan credentials share this transport but remain explicit credential choices.
+This addendum supplies transport only: launcher, catalogue exposure and onboarding remain separate increments.
+
 ## Consequences
 - Usage/cost/context are tamper-resistant (gateway, not the session).
 - Subscription via gateway injection is unverified with a real subscription token through a proxy; verified in the LIVE test with a read-only access token.

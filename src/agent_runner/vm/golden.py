@@ -12,8 +12,9 @@ section 4 `golden`; ADR-009; images/README.md build contract).
    05-runner.md section 17.4) copied in, stage-2 installer `images/provision/install.sh`, contracts to
    `/opt/agent-guest/contracts`.
 4. `exec_libs` (`ldd` of `/opt/claude/claude`, of the interpreter and of `_ctypes`; realpaths, sorted, unique)
-   -> `/opt/agent-guest/exec-paths.json`; Landlock ABI probe (< 4 fails the build) -> `/opt/agent-guest/build.json`
-   `{claude_version, guest_version, landlock_abi, exec_paths_sha256, source_sha256, built_at}`.
+   -> `/opt/agent-guest/exec-paths.json`; Landlock ABI probe (< 4 fails the build); the installed Codex record,
+   binary ownership/digest/version and `app-server --help` are probed -> `/opt/agent-guest/build.json`
+   `{claude_version, codex_app_server, guest_version, landlock_abi, exec_paths_sha256, source_sha256, built_at}`.
 5. Smoke: guest services healthy through the forwarded control socket (`GET /v1/health`, state `unassigned`, the
    versions and ABI of this build) and the API port, `claude --version`, sandbox self-test (section 4.5), Claude TUI
    start time under Landlock (`tui_start_ms`, stored in `build.json`).
@@ -64,6 +65,8 @@ GUEST_BUNDLE_DIR = "/tmp/agent-golden"
 GUEST_ROOT = "/opt/agent-guest"
 BUILD_FILE = f"{GUEST_ROOT}/build.json"
 EXEC_PATHS_FILE = f"{GUEST_ROOT}/exec-paths.json"
+CODEX_BINARY = "/opt/codex/codex"
+CODEX_INSTALL_FILE = "/opt/codex/install.json"
 TOKEN_FILE = "/etc/agent-guest/control-token"
 SERVICES = ("agent-guest-control.service", "agent-guest-api.service")
 HEALTH_TIMEOUT_S = 30.0
@@ -114,6 +117,58 @@ libc.syscall.restype = ctypes.c_long
 abi = libc.syscall(444, None, ctypes.c_size_t(0), ctypes.c_uint32(1))
 print(json.dumps({"exec_paths": listed, "exec_paths_sha256": hashlib.sha256(text.encode("ascii")).hexdigest(),
                   "landlock_abi": max(int(abi), 0), "kernel": os.uname().release}))
+"""
+
+# Runs as root inside the build VM with the binary, install record, version and archive digest as arguments. It
+# verifies that the installed ordinary root-owned binary is the one recorded by the checksum-verified installer,
+# then exercises the
+# exact app-server subcommand without credentials or network. Only a successful probe may add the capability to the
+# controlled golden build record.
+CODEX_PROBE_SCRIPT = r"""
+import hashlib, json, os, stat, subprocess, sys
+binary, record_path, expected_version, expected_archive_sha256 = sys.argv[1:]
+answer = {"ok": False}
+try:
+    with open(record_path, encoding="utf-8") as handle:
+        record = json.load(handle)
+    if not isinstance(record, dict):
+        raise ValueError("codex install record is not an object")
+    archive = record.get("archive")
+    found = os.lstat(binary)
+    record_found = os.lstat(record_path)
+    with open(binary, "rb") as handle:
+        binary_sha256 = hashlib.sha256(handle.read()).hexdigest()
+    clean_env = {"HOME": "/nonexistent", "PATH": "/usr/bin:/bin"}
+    shown = subprocess.run([binary, "--version"], capture_output=True, text=True, timeout=10, env=clean_env)
+    app_server = subprocess.run(
+        [binary, "app-server", "--help"], capture_output=True, text=True, timeout=10, env=clean_env
+    )
+    answer = {
+        "archive_sha256": archive.get("sha256") if isinstance(archive, dict) else None,
+        "binary_sha256": binary_sha256,
+        "ok": (
+            stat.S_ISREG(found.st_mode)
+            and found.st_uid == 0
+            and found.st_gid == 0
+            and stat.S_IMODE(found.st_mode) == 0o755
+            and stat.S_ISREG(record_found.st_mode)
+            and record_found.st_uid == 0
+            and record_found.st_gid == 0
+            and stat.S_IMODE(record_found.st_mode) == 0o644
+            and record.get("path") == binary
+            and record.get("version") == expected_version
+            and isinstance(archive, dict)
+            and archive.get("sha256") == expected_archive_sha256
+            and record.get("binary_sha256") == binary_sha256
+            and shown.returncode == 0
+            and shown.stdout.strip() == "codex-cli " + expected_version
+            and app_server.returncode == 0
+        ),
+        "version": record.get("version"),
+    }
+except (OSError, ValueError, subprocess.SubprocessError):
+    pass
+print(json.dumps(answer, sort_keys=True))
 """
 
 # Runs as root inside the build VM from /opt/agent-guest: `python3 -E -s -c TUI_SCRIPT TIMEOUT`. Starts Claude Code
@@ -177,6 +232,14 @@ class Source:
         return str(self.versions["claude_code"])
 
     @property
+    def codex_version(self) -> str:
+        return str(self.versions["codex"])
+
+    @property
+    def codex_archive_sha256(self) -> str:
+        return str(self.versions["codex_tarball_sha256"])
+
+    @property
     def image_digest(self) -> str:
         return str(self.versions["ubuntu_image_digest"])
 
@@ -201,6 +264,8 @@ def load_source(template: Path | None = None, *, root: Path | None = None) -> So
         raise RunnerError("golden_source_missing") from None
     match = _GUEST_VERSION_RE.search(init)
     claude = versions.get("claude_code") if isinstance(versions, dict) else None
+    codex = versions.get("codex") if isinstance(versions, dict) else None
+    codex_sha256 = versions.get("codex_tarball_sha256") if isinstance(versions, dict) else None
     digest = versions.get("ubuntu_image_digest") if isinstance(versions, dict) else None
     if (
         not path.is_file()
@@ -208,8 +273,12 @@ def load_source(template: Path | None = None, *, root: Path | None = None) -> So
         or not (tree / "contracts").is_dir()
         or match is None
         or not isinstance(claude, str)
+        or not isinstance(codex, str)
+        or not isinstance(codex_sha256, str)
         or not isinstance(digest, str)
         or not _VERSION_PART_RE.fullmatch(claude)
+        or not _VERSION_PART_RE.fullmatch(codex)
+        or not re.fullmatch(r"[0-9a-f]{64}", codex_sha256)
         or not _VERSION_PART_RE.fullmatch(match.group(1))
     ):
         raise RunnerError("golden_source_missing")
@@ -639,7 +708,37 @@ class Builder:
                 "landlock_abi": abi,
                 "source_sha256": source_sha256,
             }
-            self._write_build_file(name, info)
+        with self._step("codex"):
+            result = self.lima.shell(
+                name,
+                [
+                    "sudo",
+                    "python3",
+                    "-I",
+                    "-c",
+                    CODEX_PROBE_SCRIPT,
+                    CODEX_BINARY,
+                    CODEX_INSTALL_FILE,
+                    source.codex_version,
+                    source.codex_archive_sha256,
+                ],
+                check=False,
+            )
+            probe = self._json(result.stdout or "{}", "codex") if result.stdout.strip() else {}
+            if (
+                result.returncode != 0
+                or probe.get("ok") is not True
+                or probe.get("version") != source.codex_version
+                or probe.get("archive_sha256") != source.codex_archive_sha256
+                or not isinstance(probe.get("binary_sha256"), str)
+                or not re.fullmatch(r"[0-9a-f]{64}", probe["binary_sha256"])
+            ):
+                raise RunnerError("golden_smoke_failed", "codex")
+            info["codex_app_server"] = {
+                "capability": f"codex-app-server-{source.codex_version}",
+                "sha256": source.codex_archive_sha256,
+            }
+        self._write_build_file(name, info)
         self._smoke(name, source, info)
         self._write_build_file(name, info)
         with self._step("seal"):

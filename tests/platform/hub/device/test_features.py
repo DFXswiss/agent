@@ -17,6 +17,8 @@ from tests.platform.hub.conftest import HubHarness
         ("", ()),
         ("log.admit", ("log.admit",)),
         (" log.admit , beta_1,log.admit ", ("beta_1", "log.admit")),
+        ("agent.codex-app-server", ("agent.codex-app-server",)),
+        ("agent_kind=claude-code,agent_kind=codex", ()),
         ("Log.Admit,-x,.y,a b,é", ()),
         ("a" * 32 + "," + "b" * 33, ("a" * 32,)),
         (",".join(f"f{i:02d}" for i in range(30)), tuple(f"f{i:02d}" for i in range(features.MAX_FEATURES))),

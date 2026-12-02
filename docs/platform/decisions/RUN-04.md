@@ -21,9 +21,9 @@ ADR-021, ADR-025). The new extension points and the profile store are ADR-032.
    transition, so whichever arrives first is the transition. If the session ended meanwhile (the journal reported
    `failed`, the hub stopped it) the start stops, stops its guest session and reports `ended`; any unexpected error
    of a step (store, extension provider) fails the session with `agent_start_failed` and stops its guest session.
-4. Every transition carries `model_access`/`model_id` once chosen, `claude_session_id_present` once known and
-   `agent_version` = the Claude Code version of the VM's golden image (`runner.golden.claude_version`). The contract
-   of `session_transition` has no `agent_kind`; per ADR-021 it is always `claude-code`, the hub's column default.
+4. Every transition carries `model_access`/`model_id` once chosen, `claude_session_id_present` once known and the
+   golden image's existing `agent_version`. The contract of `session_transition` has no `agent_kind`; the hub keeps
+   the runtime selector pinned on the session independently, so a transition never changes it.
 5. Step 2 accepts the VM only when the guest says `assigned` to exactly this org and workgroup; anything else
    (unreachable, `unassigned`, another workgroup, a missing token file) is `guest_unreachable`.
 6. Failure mapping: `ensure_vm` codes `vm_start_failed`/`capacity_exhausted` pass through, every other VM error is

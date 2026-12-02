@@ -458,7 +458,8 @@
         "agent_kind": {
           "type": "string",
           "enum": [
-            "claude-code"
+            "claude-code",
+            "codex-app-server"
           ]
         },
         "agent_version": {

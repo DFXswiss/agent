@@ -48,7 +48,7 @@ from agent_hub.scheduler import load, settings
 from agent_hub.scheduler.core import CAPACITY_EXHAUSTED, Decision, NoPlacement
 from agent_hub.sessions import prompts
 from agent_hub.sessions.effects import Effects
-from agent_hub.sessions.lifecycle import create_main_session
+from agent_hub.sessions.lifecycle import create_main_session, task_agent_feature
 from agent_hub.sessions.taskstate import HUB, TaskRow
 from agent_hub.usage import binding
 
@@ -147,6 +147,7 @@ def start(connection: Connection, task: TaskRow, attempt: Attempt, effects: Effe
             binding.online_window(),
             pin=load.task_pin(connection, task.id),
             owner=task.owner_id,
+            required_feature=task_agent_feature(connection, task.id),
         )
     found = create_main_session(
         connection,

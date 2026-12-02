@@ -300,7 +300,12 @@ wipe never changes the identity (legacy rule).
 `runner.workvm` also has the scope `login` (KOR-73, migration 0039, ADR-100 §3): the browser sandbox of one Claude login, `session_id` = the login request, task, organization and workgroup the nil UUID, teardown reason `login_ended`; it counts for no limit and is not billed.
 | `ping` | `id` uuid PK, `session_id`, `kind` CHECK in (`whiteboard.entry`,`subagent.finished`,`operation.finished`), `level` NULL CHECK in (`org`,`workgroup`,`task`) (set exactly for `whiteboard.entry`), `ref`, `created_at`, `sent_at` NULL, `delivered_at` NULL | pings this device hands to a guest: the durable `pings` of `GET /v1/device/state` and the runner's own `subagent.finished`/`operation.finished` (05 §9); `sent_at` once the guest kept it (unsent rows are resent by reconcile), `delivered_at` once the guest journaled `ping.delivered`; rows of sessions ended an hour ago are deleted (RUN-14) |
 
-Further runner tables added by later migrations (`profile_event`, `prompt_event`, `workgroup_settings`,
+`profile_event` keeps the newest verified profile event in `author_sig`/`sealed`; for `task.meta`, migration 0056
+also keeps its first verified value in `origin_author_sig`/`origin_sealed`. The latter pair is immutable across later
+title edits and is reopened to authorize an explicit task runtime; legacy rows are backfilled from their current
+signed event.
+
+Further runner tables added by later migrations (`prompt_event`, `workgroup_settings`,
 `operation_result`, `metric_pending`, `read_event`, `operator_binding` – the operator's token file a session is bound
 to, file name only, ADR-052; KOR-50 / ADR-081: `access_limit` – used-up or blocked subscription accesses kept across
 restarts, `model_pause` – sessions paused for model quota; FIX-02 (migration 0041): `turn_retry` – turns a model rate

@@ -68,6 +68,7 @@ class CreateTaskRequest(BaseModel):
     events: list[dict[str, Any]] = Field(min_length=1, max_length=2)
     placement: Placement | None = None
     github_identity: str | None = None
+    agent_kind: Literal["codex-app-server"] | None = None
     analysis: dict[str, Any] | None = None
     modes: list[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,31}$")]] = Field(
         default_factory=list, max_length=16
@@ -173,6 +174,7 @@ async def create_task(context: Context, principal: CurrentPrincipal, body: Creat
         service.create_task,
         requested=requested,
         github_identity=identity,
+        agent_kind=body.agent_kind,
         author=actor(principal).id,
         analysis=body.analysis,
         modes=list(dict.fromkeys(body.modes)),

@@ -34,7 +34,14 @@ def test_task_meta_of_another_workgroup_never_displaces_the_title(rig: Rig) -> N
         async with rig.env(standard_world()) as env:
             await kit(env)
             org = next(iter(env.world.orgs.values()))
-            own = seal(org, "alice", "task.meta", label="own", task=TASK, body={"title": "Own title"})
+            own = seal(
+                org,
+                "alice",
+                "task.meta",
+                label="own",
+                task=TASK,
+                body={"title": "Own title", "agent_kind": "codex-app-server"},
+            )
             # Same task ID, signed later, but in workgroup B's scope.
             other = seal(org, "alice", "task.meta", scope_id=WG_OTHER, label="other", task=TASK, body={"title": "B"})
             other_header = {**other["header"], "ts": LATER}
@@ -52,6 +59,28 @@ def test_task_meta_of_another_workgroup_never_displaces_the_title(rig: Rig) -> N
                 newer_header = {**newer["header"], "ts": LATER}
                 assert await profiles.remember(conn, header=newer_header, sealed=newer, author_sig=_sig())
                 assert await profiles.name(conn, key, "task.meta", ORG, TASK, scope_id=WG) == "Renamed"
+                assert (
+                    await profiles.task_agent_kind(
+                        conn,
+                        key,
+                        org_id=ORG,
+                        wg_id=WG,
+                        task_id=TASK,
+                        owner_id=str(own["header"]["author"]),
+                    )
+                    == "codex-app-server"
+                )
+                assert (
+                    await profiles.task_agent_kind(
+                        conn,
+                        key,
+                        org_id=ORG,
+                        wg_id=WG,
+                        task_id=TASK,
+                        owner_id=WG_OTHER,
+                    )
+                    == profiles.ROUTE_INVALID
+                )
                 # B's title is never read for A, and a task title always needs the workgroup.
                 assert await profiles.name(conn, key, "task.meta", ORG, TASK, scope_id=WG_OTHER) is None
                 with pytest.raises(ValueError, match="scope_id"):
@@ -99,5 +128,9 @@ def test_migration_keys_existing_rows_by_their_scope(runner_dsn: str, tmp_path: 
         key = conn.execute(
             "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'profile_event_pkey'"
         ).fetchone()
+        origin = conn.execute(
+            "SELECT origin_author_sig, origin_sealed FROM runner.profile_event WHERE kind = 'task.meta'"
+        ).fetchone()
     assert rows == [(WG,)]
     assert key == ("PRIMARY KEY (kind, org_id, scope_id, object_id)",)
+    assert origin == ("s", {"header": header})

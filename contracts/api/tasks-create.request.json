@@ -38,6 +38,11 @@
       "$ref": "../common.json#/$defs/uuid",
       "description": "the GitHub identity of the task (ADR-078 section 3); optional"
     },
+    "agent_kind": {
+      "type": "string",
+      "const": "codex-app-server",
+      "description": "explicit runtime, also bound inside the starter-signed task.meta; absence preserves claude-code"
+    },
     "modes": {
       "type": "array",
       "description": "working modes the creating person chooses for the new task (ADR-098 section 3, way web or tool; an agent of a session passes on modes of its own task, way inherited); optional, nothing is chosen without it",

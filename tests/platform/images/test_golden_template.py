@@ -21,6 +21,11 @@ VERSION_KEYS = {
     "claude_code_tarball_sha256",
     "claude_code_native_tarball_url",
     "claude_code_native_tarball_sha256",
+    "codex",
+    "codex_tarball_url",
+    "codex_tarball_sha256",
+    "codex_tarball_member",
+    "codex_tarball_member_size",
     "node",
     "node_tarball_url",
     "node_tarball_sha256",
@@ -84,6 +89,17 @@ def test_node_tarball_matches_the_node_version(versions: dict[str, str]) -> None
     node = versions["node"]
     assert re.fullmatch(r"\d+\.\d+\.\d+", node)
     assert versions["node_tarball_url"] == f"https://nodejs.org/dist/v{node}/node-v{node}-linux-arm64.tar.xz"
+
+
+def test_codex_is_the_verified_official_arm64_musl_release(versions: dict[str, str]) -> None:
+    version = versions["codex"]
+    assert version == "0.166.0"
+    assert versions["codex_tarball_url"] == (
+        f"https://github.com/openai/codex/releases/download/rust-v{version}/codex-aarch64-unknown-linux-musl.tar.gz"
+    )
+    assert versions["codex_tarball_member"] == "codex-aarch64-unknown-linux-musl"
+    assert versions["codex_tarball_member_size"] == "277549176"
+    assert versions["codex_tarball_sha256"] == ("94eb707605ec2646b2e05b7edf7c4e7b3ccf02b16237c34ae9beb8cfb7f810a9")
 
 
 @pytest.mark.parametrize("key", sorted(key for key in VERSION_KEYS if key.endswith("_sha256")))
@@ -159,6 +175,7 @@ def test_token_step_only_stages_the_parameter_for_the_harden_unit(golden: dict[s
 def test_template_does_not_spell_the_versions_twice(versions: dict[str, str]) -> None:
     text = (IMAGES / "golden.yaml").read_text(encoding="utf-8")
     assert versions["claude_code"] not in text
+    assert versions["codex"] not in text
     assert versions["node"] not in text
 
 

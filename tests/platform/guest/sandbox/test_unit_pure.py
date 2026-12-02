@@ -137,6 +137,54 @@ def test_environment_is_exactly_the_allow_list() -> None:
     assert keys == sorted(keys)
 
 
+def test_codex_keeps_the_same_sandbox_with_a_closed_environment_and_binary() -> None:
+    selected = spec(agent="codex")
+    argv = unit.systemd_run(
+        selected,
+        unit.launcher_command(selected, [unit.CODEX_BINARY, "app-server"]),
+        unit_name=f"agent-session-{SID}",
+        mode="pipe",
+    )
+    assert env(argv) == {
+        "CODEX_HOME": f"/srv/sessions/{SID}/codex",
+        "HOME": f"/srv/sessions/{SID}/home",
+        "LANG": "C.UTF-8",
+        "PATH": "/usr/bin:/bin",
+        "PLATFORM_SESSION_TOKEN": TOKEN,
+        "TERM": "xterm-256color",
+    }
+    assert unit.exec_allow_list(selected) == [unit.CODEX_BINARY, PY, DYNLOAD, LIBS[1], LIBS[0]]
+    base = f"/srv/sessions/{SID}"
+    assert unit.launcher_args(selected) == [
+        "--session-dir",
+        base,
+        "--harness",
+        f"/run/agent-guest/harness/{SID}.md",
+        "--session-read-only",
+        "--rw",
+        f"{base}/work",
+        "--rw",
+        f"{base}/home",
+        "--rw",
+        f"{base}/codex",
+        "--exec",
+        unit.CODEX_BINARY,
+        "--connect",
+        "7700",
+    ]
+    codex_properties = props(argv)
+    assert (
+        f"BindReadOnlyPaths={base}/config.toml:{base}/codex/config.toml /run/agent-guest/harness/{SID}.md"
+    ) in codex_properties
+    assert [value for value in codex_properties if value.startswith("ExecPaths=")] == [
+        f"ExecPaths={unit.CODEX_BINARY} {PY} {DYNLOAD} {LIBS[1]} {LIBS[0]}"
+    ]
+    expected_common = {
+        value for value in EXPECTED_PROPERTIES if not value.startswith(("BindReadOnlyPaths=", "ExecPaths="))
+    }
+    assert expected_common <= set(codex_properties)
+
+
 def test_subagent_sessions_end_after_30_minutes() -> None:
     assert props(unit.build(spec(kind="subagent"), []))[-1] == "RuntimeMaxSec=30min"
 
@@ -148,6 +196,8 @@ def test_subagent_sessions_end_after_30_minutes() -> None:
         ({"model_env": {"ANTHROPIC_BASE_URL": "http://evil"}}, "not on the allow-list: ANTHROPIC_BASE_URL"),
         ({"model_env": {"ANTHROPIC_MODEL": ""}}, "invalid value for ANTHROPIC_MODEL"),
         ({"model_env": {"ANTHROPIC_MODEL": "a\nb"}}, "invalid value for ANTHROPIC_MODEL"),
+        ({"agent": "codex", "model_env": {"ANTHROPIC_MODEL": "x"}}, "does not accept a model environment"),
+        ({"agent": "other"}, "unknown agent"),
         ({"token": "short"}, "session token"),
         ({"token": "A" * 42 + "="}, "session token"),
         ({"kind": "root"}, "unknown session kind"),
@@ -214,6 +264,9 @@ def test_user_name_and_paths() -> None:
     assert unit.user_name(SID) == "s-0190a6c45b7ec3df1a2b3c4d5e6f70"
     assert unit.session_dir(SID) == f"/srv/sessions/{SID}"
     assert unit.harness_file(SID) == f"/run/agent-guest/harness/{SID}.md"
+    assert unit.codex_home(SID) == f"/srv/sessions/{SID}/codex"
+    assert unit.codex_config_source(SID) == f"/srv/sessions/{SID}/config.toml"
+    assert unit.codex_config_target(SID) == f"/srv/sessions/{SID}/codex/config.toml"
 
 
 def test_user_names_of_sessions_started_in_the_same_millisecond_differ() -> None:

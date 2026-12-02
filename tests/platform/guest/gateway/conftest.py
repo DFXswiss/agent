@@ -94,6 +94,7 @@ def credential_body(
     budget: dict[str, float] | None = None,
     providers: list[str] | None = None,
     extra: list[dict[str, str]] | None = None,
+    wire_api: str | None = None,
 ) -> dict[str, Any]:
     _, _, header, value, model = KINDS[kind]
     body: dict[str, Any] = {
@@ -111,6 +112,11 @@ def credential_body(
         body["budget"] = budget
     if providers is not None:
         body["provider_allowlist"] = providers
+    if wire_api is not None:
+        body["wire_api"] = wire_api
+    if wire_api == "openai_responses":
+        body["auth_header"] = "authorization"
+        body["auth_value"] = f"Bearer {KINDS[kind][1]}"
     return body
 
 

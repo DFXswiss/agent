@@ -10,6 +10,7 @@ Inputs live in the agent repository: `images/golden.yaml`, `images/versions.json
 - A change of `images/`, `src/agent_guest/` or the contracts the guest validates (any merge that touches them).
 - A Claude Code version bump – only after the upgrade gate passed
   ([claude-code-upgrade-gate.md](claude-code-upgrade-gate.md)).
+- A Codex app-server version bump after its official aarch64 musl archive and digest have been verified.
 - A new Ubuntu cloud image or Node LTS pin in `images/versions.json` (URL **and** digest/sha256 change together).
 
 ## Build (on each runner device, as the runner account)
@@ -18,9 +19,11 @@ Inputs live in the agent repository: `images/golden.yaml`, `images/versions.json
    except `golden` (Lima ≥ 2.3, `vz`, store, hub).
 2. `agent-runner image build` (optionally `--claude-version <V>`: must equal the pin, else the build refuses). The
    build creates `golden-build-<hex>`, provisions it, computes `exec-paths.json`, records `build.json`
-   (`claude_version`, `guest_version`, `landlock_abi`, `exec_paths_sha256`, `built_at`, TUI start time), runs the
-   smoke tests (guest services healthy, `claude --version`, sandbox self-test of 05 §4.5, TUI start under Landlock),
-   stops the VM and renames it `golden-<claude>-<guest>-<yyyymmdd>`. Target < 2 min. Any failed check, or Landlock
+   (`claude_version`, verified `codex_app_server` capability and archive digest, `guest_version`, `landlock_abi`,
+   `exec_paths_sha256`, `built_at`, TUI start time), runs the smoke tests (guest services healthy,
+   `claude --version`, root-owned Codex install/provenance/version and `app-server --help`, sandbox self-test of
+   05 §4.5, TUI start under Landlock), stops the VM and renames it `golden-<claude>-<guest>-<yyyymmdd>`. Target < 2
+   min. Any failed check, or Landlock
    ABI < 4, removes the build; the previous golden stays `ready`. Lima errors are appended to
    `$AGENT_RUNNER_HOME/log/image.log`.
 3. `agent-runner image list` – the new version is `ready`; exactly one golden is `ready` for new clones.

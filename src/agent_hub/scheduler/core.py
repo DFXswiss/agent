@@ -227,6 +227,8 @@ class Candidate:
     catching_up: bool = False
     """The device's inbox is still catching up on the workgroup's scope (its last pull did not drain it): another
     device with room goes first."""
+    features: frozenset[str] = frozenset()
+    """Capabilities from the device's last authenticated live-channel connection."""
 
     def considered(self) -> list[Vm]:
         """The VMs whose room counts, in the order pending sessions use it (running, other, stopped; then by ID)."""

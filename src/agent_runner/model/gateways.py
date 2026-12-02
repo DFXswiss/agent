@@ -71,7 +71,7 @@ from agent_runner.model import access, operator, pauses, provision, revocation
 from agent_runner.model.access import Stamp, provisions
 from agent_runner.orgs.db import session as store_session
 from agent_runner.prompts.resume import desired_of
-from agent_runner.sessions import records
+from agent_runner.sessions import profiles, records
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.events import fail
 from agent_runner.sessions.records import LocalSession
@@ -87,7 +87,10 @@ MOVABLE = frozenset({"working", "idle"})
 """States in which a session whose own record was deleted is moved instead of failed (`model.fallback` pauses only
 these)."""
 KEEP = "keep"
-ACCESS_OF = {credential: kind for kind, credential in provision.CREDENTIAL_KINDS.items()}
+ACCESS_OF = {
+    **{credential: kind for kind, credential in provision.CREDENTIAL_KINDS.items()},
+    provision.OPENAI_API_KEY: "api_key",
+}
 
 
 def _line(env: SessionEnv, text: str) -> None:
@@ -120,7 +123,12 @@ async def target(env: SessionEnv, session: LocalSession) -> tuple[Stamp, dict[st
 async def owner_target(env: SessionEnv, session: LocalSession) -> tuple[Stamp, dict[str, Any] | None] | str | None:
     """`target` of a session on the owner's own `subscription` or `api_key` credential."""
     kind, owner = session.model_access, session.owner_id or ""
-    credential_kind = provision.CREDENTIAL_KINDS[str(kind)]
+    desired = desired_of(env, session)
+    selected = await access.task_agent(env, desired)
+    codex = _codex_route(selected, desired.agent_kind)
+    if codex is None:
+        return None
+    credential_kind = provision.OPENAI_API_KEY if codex else provision.CREDENTIAL_KINDS[str(kind)]
     async with store_session(env.db) as conn:
         found = await cache.cached(conn, owner, credential_kind)
     if found is None:
@@ -132,9 +140,32 @@ async def owner_target(env: SessionEnv, session: LocalSession) -> tuple[Stamp, d
     if opened is None:
         return KEEP
     secret, version = opened
-    upstream = access.upstream_anthropic(env.context)
-    body = provision.owner_credential(kind=str(kind), secret=secret, upstream=upstream, catalog=env.catalog)
+    body = _owner_body(env, session, str(kind), secret, codex)
+    if body is None:
+        return None
     return Stamp(access=str(kind), owner_id=owner, version=version), body
+
+
+def _owner_body(env: SessionEnv, session: LocalSession, kind: str, secret: str, codex: bool) -> dict[str, Any] | None:
+    """The provider-specific body after route and credential validation."""
+    if codex:
+        if session.model_id is None:
+            return None
+        try:
+            return provision.openai_credential(secret=secret, catalog=env.catalog, model_id=session.model_id)
+        except ValueError:
+            return None
+    upstream = access.upstream_anthropic(env.context)
+    return provision.owner_credential(kind=kind, secret=secret, upstream=upstream, catalog=env.catalog)
+
+
+def _codex_route(selected: str, desired: str) -> bool | None:
+    """Codex for a valid explicit Codex route, Claude for an ordinary route, None for a mismatch."""
+    if selected == profiles.ROUTE_INVALID or (selected == profiles.ROUTE_MISSING and desired == access.CODEX_AGENT):
+        return None
+    if selected not in {profiles.ROUTE_MISSING, desired}:
+        return None
+    return selected == access.CODEX_AGENT
 
 
 async def operator_target(
@@ -202,8 +233,24 @@ async def withdraw(env: SessionEnv, session: LocalSession, cause: str) -> None:
 
 async def _withdraw(env: SessionEnv, session: LocalSession, cause: str) -> None:
     kind = str(session.model_access)
-    upstream = env.upstream_openrouter if kind == "platform" else access.upstream_anthropic(env.context)
-    await put(env, session, provision.withdrawn_credential(kind=kind, upstream=upstream))
+    desired = desired_of(env, session)
+    selected = await access.task_agent(env, desired)
+    codex = _codex_route(selected, desired.agent_kind)
+    if codex is not None:
+        upstream = (
+            provision.OPENAI_UPSTREAM
+            if codex
+            else env.upstream_openrouter
+            if kind == "platform"
+            else access.upstream_anthropic(env.context)
+        )
+        await put(
+            env,
+            session,
+            provision.withdrawn_credential(
+                kind=kind, upstream=upstream, wire_api="openai_responses" if codex else None
+            ),
+        )
     provisions(env.context).stamps.pop(session.id, None)
     if await _moved(env, session):
         _line(env, f"access_withdrawn session_id={session.id} access={kind} cause={cause} moved=true")
@@ -318,6 +365,14 @@ async def on_purge(context: Any, owner: str, credential_kind: str) -> None:
         return
     for session in await live_sessions(service.env, set(service.tasks)):
         if session.owner_id != owner or session.model_access != kind:
+            continue
+        desired = desired_of(service.env, session)
+        selected = await access.task_agent(service.env, desired)
+        codex = _codex_route(selected, desired.agent_kind)
+        if codex is None:
+            await withdraw(service.env, session, "route_invalid")
+            continue
+        if (credential_kind == provision.OPENAI_API_KEY) != codex:
             continue
         if await operator.bound(context, session.id) is None:
             await withdraw(service.env, session, "credential_deleted")

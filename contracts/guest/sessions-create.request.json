@@ -24,6 +24,14 @@
     "depth": {
       "$ref": "../common.json#/$defs/count"
     },
+    "agent_kind": {
+      "type": "string",
+      "enum": [
+        "claude-code",
+        "codex-app-server"
+      ],
+      "description": "explicit guest runtime; omission preserves claude-code. Codex is accepted only when the trusted local build manifest attests the pinned runtime"
+    },
     "harness": {
       "type": "object",
       "properties": {

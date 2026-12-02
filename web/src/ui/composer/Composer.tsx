@@ -23,8 +23,17 @@ import { useNavigate } from 'react-router-dom';
 import { loadGithub } from '../../core/github/connection';
 import { mentionsGithub } from '../../core/github/mention';
 import { applyAutomatic, samePlacement } from '../../core/tasks/placement';
-import { type PreparedTask, prepareTask, sendable, sendErrorCode, sendTask } from '../../core/tasks/send';
-import { PlacementSelect, useDeviceChoice } from './DeviceChoice';
+import {
+  CODEX_AGENT_KIND,
+  DEFAULT_AGENT_KIND,
+  type AgentKind,
+  type PreparedTask,
+  prepareTask,
+  sendable,
+  sendErrorCode,
+  sendTask,
+} from '../../core/tasks/send';
+import { hasCodexCapability, PlacementSelect, useCodexCapability, useDeviceChoice } from './DeviceChoice';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { useAppEnv } from '../shell/context';
@@ -74,17 +83,22 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
   const [github, setGithub] = useState(false);
   const [identity, setIdentity] = useState(AUTOMATIC);
   const [modes, setModes] = useState<readonly string[]>([]);
+  const [agentKind, setAgentKind] = useState<AgentKind>(DEFAULT_AGENT_KIND);
+  const [codexLost, setCodexLost] = useState(false);
   const directory = useDirectory(org, false);
   const prepared = useRef<PreparedTask | null>(null);
   const { devices, choice, setChoice } = useDeviceChoice(wg);
+  const codexCapable = useCodexCapability(wg, choice);
   const hasDefault = devices !== null && devices.placement !== null;
   const field = useRef<HTMLTextAreaElement>(null);
   // stays above the on-screen keyboard while typing (06-web.md section 12.1)
   const form = useRef<HTMLFormElement>(null);
   useAboveKeyboard(form);
   const label = useId();
+  const agentLabel = useId();
   const sending = status.kind === 'sending';
-  const disabled = sending || !online || !sendable(text);
+  const codexUnavailable = agentKind === CODEX_AGENT_KIND && (!codexCapable || codexLost);
+  const disabled = sending || codexUnavailable || !online || !sendable(text);
   const attachments = useAttachments();
   const handlers = attachHandlers(attachments, sending);
   const mention = mentionsGithub(text);
@@ -96,12 +110,25 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
     githubLoad.current = true;
     loadGithub(app.tasks).catch(() => undefined);
   }, [app, github, mention, githubStatus]);
-
   const send = async () => {
     if (disabled) return;
     const startedAt = Date.now();
     setStatus({ kind: 'sending', startedAt, assigning: false });
     try {
+      if (agentKind === CODEX_AGENT_KIND) {
+        let capable = false;
+        try {
+          capable = await hasCodexCapability(app.tasks, wg, choice?.device_id ?? null);
+        } catch {
+          // A capability that cannot be confirmed is unavailable; never fall back to another runtime.
+        }
+        if (!capable) {
+          prepared.current = null;
+          setCodexLost(true);
+          setStatus({ kind: 'idle' });
+          return;
+        }
+      }
       // the files first: the prompt names only objects the hub holds complete (ADR-109)
       const refs = await attachments.upload(app.tasks, org, wg);
       const known = prepared.current;
@@ -113,7 +140,8 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
         sameObjects(known.attachments, refs) &&
         samePlacement(known.placement, choice) &&
         (known.body.github_identity ?? AUTOMATIC) === identity &&
-        sameModes(known.body.modes ?? [], modes)
+        sameModes(known.body.modes ?? [], modes) &&
+        (known.body.agent_kind ?? DEFAULT_AGENT_KIND) === agentKind
           ? known
           : await prepareTask(app.tasks, {
               org,
@@ -122,6 +150,7 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
               attachments: refs,
               placement: choice,
               modes,
+              agentKind,
               ...(identity !== AUTOMATIC && { githubIdentity: identity }),
             });
       prepared.current = task;
@@ -204,10 +233,41 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
             org={org}
             devices={devices}
             value={choice}
-            onChange={setChoice}
+            onChange={(placement) => {
+              setChoice(placement);
+              setCodexLost(false);
+            }}
             testId="home"
             disabled={sending}
           />
+        )}
+        {(codexCapable || agentKind === CODEX_AGENT_KIND) && (
+          <div className="flex items-center gap-2 text-sm">
+            <label htmlFor={agentLabel}>{t('home.agent.label')}</label>
+            <select
+              id={agentLabel}
+              className="min-h-11 rounded border border-gray-300 px-2"
+              value={agentKind}
+              onChange={(event) => {
+                setAgentKind(event.target.value as AgentKind);
+                setCodexLost(false);
+              }}
+              disabled={sending}
+              data-testid="composer.agent-kind"
+            >
+              <option value={DEFAULT_AGENT_KIND}>{t('home.agent.claude')}</option>
+              <option value={CODEX_AGENT_KIND}>{t('home.agent.codex')}</option>
+            </select>
+          </div>
+        )}
+        {codexUnavailable && (
+          <p
+            role="alert"
+            className="rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950"
+            data-testid="composer.codex-unavailable"
+          >
+            {t('home.agent.codex-unavailable')}
+          </p>
         )}
         <IdentityChoice
           org={org}
