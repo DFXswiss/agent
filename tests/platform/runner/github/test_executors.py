@@ -583,7 +583,7 @@ def test_a_brief_pull_request_names_its_checks_and_goes_without_them_when_github
 ) -> None:
     """`brief: true`: the state of the head's checks as `github.get_checks` gives it (a failed run: `failure`); when
     GitHub refuses reading the checks for good the answer keeps the header and goes without `checks` (unknown); a
-    failure a retry may mend fails the read, so the operation waits for GitHub."""
+    failure a retry may mend fails the read, so the operation waits for GitHub; a refused token fails it as any read."""
     hello = github.double.world.repo("octo-org", "hello")
     assert hello is not None
     head = str(hello.refs["refs/heads/feature"])
@@ -605,5 +605,13 @@ def test_a_brief_pull_request_names_its_checks_and_goes_without_them_when_github
             refused = await execute(env, "github.get_pull_request", params)
         assert "checks" not in refused
         assert (refused["brief"], refused["head"]["sha"], refused["mergeable"]) == (True, head, True)
+
+        async def revoked(*_args: Any) -> dict[str, Any]:
+            raise GitHubError("unauthorized", status=401)
+
+        with monkeypatch.context() as patched:  # a refused token is told as in any read, not hidden
+            patched.setattr(merge, "checks_of", revoked)
+            unauthorized = await fails(env, "github.get_pull_request", params)
+        assert unauthorized.code == "github_not_connected"
 
     with_env(store_dsn, github, body)

@@ -253,12 +253,13 @@ async def _brief(client: GitHubClient, repo: str, result: dict[str, Any], cut_ti
     (there is no body). When GitHub refuses the reads of the checks for good (no access to checks, an answer that
     cannot be read) the answer goes without `checks` - their state is unknown - instead of losing the head and
     `mergeable` the agent asked for; a rate limit or a failure a retry may mend fails the read as any other, so the
-    operation waits for GitHub."""
+    operation waits for GitHub, and so does a refused token or an SSO requirement, whose answer names the person's
+    next step."""
     result.update(body=None, files=[], comments=[], truncated=cut_title, brief=True)
     try:
         found = await merge.checks_of(client, repo, str(result["head"]["sha"]))
     except GitHubError as error:
-        if error.retryable or error.kind == "rate_limited":
+        if error.retryable or error.kind in ("rate_limited", "unauthorized") or error.sso:
             raise
         return result
     result["checks"] = {"state": found["state"]}
