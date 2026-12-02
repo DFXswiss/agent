@@ -215,13 +215,16 @@ MANDATORY = [
     "There is no write. Never sign in to the DFX API yourself and never ask for its signature",
     # ADR-386 section 4 (HOT-54): migration numbers and references in parallel branches
     "## Migrations and references in parallel branches",
-    "with the next free number of that series on the current base branch",
-    "Refer to it everywhere by its full stem",
+    "your new migrations of one series take `free`, `free + 1`, ... in the order they must run",
+    "Refer to a migration everywhere by its full stem",
     "Never edit, rename or remove a migration that is on the base branch",
-    "rename only your branch's own new migration to the number it names, and update only the references to it in files"
-    " your branch adds or changes",
-    "Never change a reference to a migration or to an ADR that is on the base branch - not while renumbering, not while"
-    " resolving a merge.",
+    "restore its exact name and bytes from the base branch and put the change into a new migration",
+    "taken, used twice, a gap or a name that is not `NNNN_<name>.sql`",
+    "rename that migration of your branch to that number",
+    "update only the references to it in files your branch adds or changes",
+    "follow the rest of the notice, for example check out the branch again when it says so",
+    "While renumbering or resolving a merge, never change a reference to a migration or to an ADR that is on the base"
+    " branch; change one only when your instruction asks for it.",
 ]
 FORBIDDEN = [
     "say so in your answer",
