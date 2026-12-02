@@ -14,10 +14,17 @@ describe('PrfWarning', () => {
     render(<PrfWarning check={async () => answer} />);
     await act(async () => undefined);
     expect(screen.queryByTestId('prf-warning') !== null).toBe(shown);
+    // the hint and the warning never show together (one presentation per page)
+    expect(screen.queryByTestId('prf-hint') !== null).toBe(!shown);
     if (shown) {
       expect(screen.getByTestId('prf-places.works')).toHaveTextContent('Safari on iOS 18 or macOS 15');
+      expect(screen.getByTestId('prf-places.works')).toHaveTextContent('over USB');
       expect(screen.getByTestId('prf-places.not')).toHaveTextContent('Windows Hello');
       expect(screen.getByTestId('prf-warning')).toHaveTextContent('You can still try here.');
+    } else {
+      expect(screen.getByTestId('prf-hint')).toHaveTextContent(
+        'save it in Google Password Manager or iCloud Keychain – not in the Chrome profile',
+      );
     }
   });
 
@@ -28,6 +35,8 @@ describe('PrfWarning', () => {
     });
     const { unmount } = render(<PrfWarning check={() => pending} />);
     expect(screen.queryByTestId('prf-warning')).toBeNull();
+    // while the answer is pending the hint stands
+    expect(screen.getByTestId('prf-hint')).toBeInTheDocument();
     unmount();
     await act(async () => answer('unsupported'));
     expect(screen.queryByTestId('prf-warning')).toBeNull();

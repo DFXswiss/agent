@@ -225,6 +225,7 @@ describe('InviteScreen', () => {
       expect(warning).toHaveTextContent('Mit diesem Browser klappt die Registrierung voraussichtlich nicht');
       expect(warning).toHaveTextContent('Einladungslink aus Ihrer Nachricht');
       expect(warning).toHaveTextContent('Google Passwortmanager');
+      expect(screen.queryByTestId('prf-hint')).toBeNull();
       expect(screen.getByTestId('invite.create-passkey')).toBeEnabled();
       await toUnlock(harness);
       fireEvent.click(screen.getByTestId('invite.unlock'));
@@ -240,6 +241,7 @@ describe('InviteScreen', () => {
       await openInvite();
       await act(async () => undefined);
       expect(screen.queryByTestId('prf-warning')).toBeNull();
+      expect(screen.getByTestId('prf-hint')).toHaveTextContent('not in the Chrome profile');
     } finally {
       vi.unstubAllGlobals();
     }
@@ -255,7 +257,7 @@ describe('InviteScreen', () => {
     expect(await screen.findByTestId('prf-required.later')).toHaveTextContent('24 hours');
     // a browser that does not say where the passkey was saved
     expect(screen.getByTestId('prf-required.place')).toHaveAttribute('data-place', 'unknown');
-    expect(screen.getByTestId('prf-required.place')).toHaveTextContent('did not say where the passkey was saved');
+    expect(screen.getByTestId('prf-required.place')).toHaveTextContent('could not tell where the passkey was saved');
   });
 
   it('returns to the intro after a cancelled creation and reports refusals', async () => {

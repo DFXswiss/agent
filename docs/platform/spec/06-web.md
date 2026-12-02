@@ -234,8 +234,9 @@ or the place where it was saved, not because of the user), at registration the p
 there (from the AAGUID of the new credential, `getAuthenticatorData()` bytes 37-53 read by `passkey/aaguid.ts`, mapped by
 the lazily loaded `passkey/place.ts` to
 Google Password Manager, iCloud Keychain, the local Chrome profile, Windows Hello, 1Password, Bitwarden or Dashlane;
-any other AAGUID, zeros or a browser without the method: "your browser did not say where the passkey was saved"; the
-AAGUID is the manager's unverified claim and only selects a text), one line about what happened
+any other AAGUID, zeros or a browser without the method: "we could not tell where the passkey was saved"; the place
+line says only where the passkey was saved and what to do next, the conditions stay in the list; the AAGUID is the
+manager's unverified claim and only selects a text), one line about what happened
 (registration: no account was created, the invitation is still valid; adding: the passkey was not added; recovery:
 the passkey was not added, the recovery code still works), what works (Safari from iOS 18 / macOS 15 with the passkey
 in iCloud Keychain, iOS 18.4 recommended; an up-to-date Chrome with the passkey in Google Password Manager), what does
@@ -248,8 +249,10 @@ lazily added area `prf-places` (`prf-places.*`, also the texts of the warning be
 browser first (`PublicKeyCredential.getClientCapabilities()`, `extension:prf`). Only an explicit `false` shows the
 warning `PrfWarning` (a note, `role="note"`, like the agent notice on the same page) above "Create passkey": registration will probably not work in this browser, open the invitation
 link in one of the browsers of `PrfPlaces`, and the user may still try. `true` only says that the browser forwards
-PRF, not that the place where the passkey is saved delivers it, so gesture 2 still decides; a browser without the
-method shows nothing. Clean-up before the message: registration – `DELETE /v1/me/registration`
+PRF, not that the place where the passkey is saved delivers it, so gesture 2 still decides; then (and while the answer
+is pending, or without the method) a one-line hint names the places to save the passkey in: Google Password Manager or
+iCloud Keychain, not the Chrome profile, not an extension, Windows Hello only on Windows 11 with the update of
+February 2026. The phone over the QR code is not offered (PRF over hybrid is not documented reliably). Clean-up before the message: registration – `DELETE /v1/me/registration`
 (`03-api.md` §4.1) deletes the unfinished account and frees the invitation at once, then the browser signs out; if the
 hub cannot (older hub), the message adds that the invitation is usable again after 24 h at the latest (orphan job);
 adding – the previous session removes the new passkey (`DELETE /v1/passkeys/{id}`, which also ends its new session);

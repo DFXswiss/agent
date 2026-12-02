@@ -1,7 +1,9 @@
 // The warning before a passkey is created for a new account (06-web.md section 3.3): when this browser says it does
 // not pass the PRF extension on (`prfSupport`, `getClientCapabilities`), the registration would fail at gesture 2, so
 // the page says so before the passkey exists, names the browsers and places that work (`PrfPlaces`) and still lets the
-// user try. Nothing is shown while the answer is pending, when the browser supports PRF or cannot tell.
+// user try. Otherwise (pending, supported, cannot tell) a one-line hint names the places to save the passkey in: with
+// Chrome the place decides (Google Password Manager or iCloud Keychain, not the Chrome profile, an extension or Windows
+// Hello before the Windows 11 update of February 2026), which no browser reports in advance.
 import { useEffect, useState } from 'react';
 import '../../core/i18n/lazy/prf-places';
 import { prfSupport, type PrfSupport } from '../../core/passkey/capabilities';
@@ -25,7 +27,14 @@ export function PrfWarning({ check = prfSupport }: PrfWarningProps) {
       live = false;
     };
   }, [check]);
-  if (support !== 'unsupported') return null;
+  if (support !== 'unsupported') {
+    // the browser forwards PRF or cannot tell: whether the passkey delivers it depends on the place where it is saved
+    return (
+      <p role="note" className="rounded border border-gray-300 p-3 text-sm" data-testid="prf-hint">
+        {t('prf-places.hint')}
+      </p>
+    );
+  }
   return (
     <section
       role="note"

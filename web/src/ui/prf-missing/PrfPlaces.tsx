@@ -14,6 +14,7 @@ export function PrfPlaces() {
       <ul className="list-disc pl-6" data-testid="prf-places.works">
         <li>{t('prf-places.apple')}</li>
         <li>{t('prf-places.google')}</li>
+        <li>{t('prf-places.security-key')}</li>
       </ul>
       <h3 className="font-semibold">{t('prf-places.not')}</h3>
       <ul className="list-disc pl-6" data-testid="prf-places.not">

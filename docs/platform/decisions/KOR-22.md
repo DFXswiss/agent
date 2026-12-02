@@ -85,19 +85,27 @@ password manager again.
    Microsoft documentation), password manager extensions such as Bitwarden as "not reliable".
 3. **Warning before the passkey** (`PrfWarning`, both invitation pages): `PublicKeyCredential.getClientCapabilities()`
    with `extension:prf === false` shows a note (`role="note"`) with the same list; the user may still try. `true` or
-   no answer shows nothing, because only the first sign-in proves PRF (decision 1 stays).
+   no answer shows a one-line hint instead (`prf-places.hint`): save the passkey in Google Password Manager or iCloud
+   Keychain, not in the Chrome profile, not in an extension, and in Windows Hello only on Windows 11 with the update of
+   February 2026 – the place decides and no browser reports it in advance. Only the first sign-in proves PRF
+   (decision 1 stays; `prf.enabled` at `create()` is unreliable, Chrome before 147 forwards PRF from Windows Hello at
+   sign-in only). Not named, because not documented: the phone over the QR code (Chromium supports PRF over hybrid in
+   general, but for an iPhone a public report shows other PRF values over hybrid than on the device, which would make
+   the data unopenable later, and nothing documents Android with Google Password Manager over hybrid explicitly),
+   security keys over NFC, Proton Pass, Enpass and 1Password per operating system (sources contradict).
 4. **The place, not only the browser.** The user of the failed registration used Chrome, so the browser alone does
-   not explain it: Chrome saves a passkey in Google Password Manager (PRF), iCloud Keychain (PRF from Chrome 132 and
-   macOS 15), the local Chrome profile on a Mac (no PRF, Chromium), Windows Hello (only with a current Windows 11 and
-   Chrome) or hands it to an extension (Bitwarden, Dashlane: no PRF). The registration reads the AAGUID of the new
+   not explain it: Chrome saves a passkey in Google Password Manager (PRF, Chromium), iCloud Keychain (PRF reportedly
+   from Chrome 132 with macOS 15), the local Chrome profile on a Mac (no PRF, Chromium), Windows Hello (PRF reportedly
+   only with a current Windows 11 and browser) or hands it to an extension (Bitwarden, Dashlane: no PRF in tests).
+   The place line states only the place and the next step; the conditions stay in the list, worded as reports. The registration reads the AAGUID of the new
    credential (`getAuthenticatorData()`, `passkey/aaguid.ts`; the table of `passkey/place.ts` with the AAGUIDs of the
    community list loads only with the invitation screens, not with the first load) and the message names
-   the place with what to do there (`prf-places.place.*`); an unknown AAGUID, zeros (Safari and Firefox often send
-   them) or a browser without the method give the "not known" text. The AAGUID is unverified and only selects a text.
+   the place with what to do there (`prf-places.place.*`); an AAGUID outside the table, zeros (Safari and Firefox
+   often send them) or a browser without the method give "we could not tell where the passkey was saved". The AAGUID is unverified and only selects a text.
    The client's PRF handling was checked for both calls: `create()` and `get()` both send `prf.eval.first` and read
    `getClientExtensionResults().prf.results.first` as bytes; the Chromium browser tests run this path.
 5. **New test IDs:** `prf-required.why`, `prf-required.place` (`data-place`), `prf-places`, `prf-places.works`,
-   `prf-places.not`, `prf-warning`.
+   `prf-places.not`, `prf-warning`, `prf-hint`.
 
 ### Test IDs (`data-testid`) of the web client
 
