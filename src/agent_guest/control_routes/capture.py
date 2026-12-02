@@ -221,7 +221,11 @@ class Capture:
         self.poll = poll
         self.sessions: dict[str, SessionCapture] = {}
         self._starting: dict[str, threading.Event] = {}
-        """Sessions whose capture ``ensure_scanner`` starts now; set when the start ended (``_settled``)."""
+        """Sessions whose index a start (``ensure_scanner``), an import without capture (``_transient``) or a last pass
+        (``agent_ended``) owns now; each event is set when its owner is done. Every owner registers only while no other
+        one is registered, under ``_lock``."""
+        self._ending: set[str] = set()
+        """Sessions whose last pass runs (``agent_ended``)."""
         self.closed = False
         self._lock = threading.RLock()
         self.walks = WalkTurn()
@@ -285,15 +289,6 @@ class Capture:
                 self._hinting = True
                 self.hints.schedule(HINTS, self._hint_pass, delay=self.scan_seconds)
             return capture
-
-    def _settled(self, session_id: str) -> None:
-        """Wait until no start of the session's capture is in progress (``ensure_scanner``)."""
-        while True:
-            with self._lock:
-                pending = self._starting.get(session_id)
-            if pending is None:
-                return
-            pending.wait()
 
     def import_guard(self, session: Session) -> files.Guard:
         """The ``guard`` of ``files.import_tar`` for ``session`` (module docstring); it surveys the staged tree at
@@ -427,14 +422,21 @@ class Capture:
             _logged("transcript capture", follower.stop)
 
     def agent_ended(self, session_id: str) -> None:
-        self._settled(session_id)
-        with self._lock:
-            capture = self.sessions.pop(session_id, None)
-            if capture is None:
-                return
-            # The last pass owns the session's index like a start (``_starting``): a start or an import of the
-            # session meanwhile waits for it and then loads the index it wrote.
-            self._starting[session_id] = ending = threading.Event()
+        while True:
+            with self._lock:
+                if session_id in self._ending:
+                    return  # its last pass runs (the session's own job noticed the end as well)
+                pending = self._starting.get(session_id)
+                if pending is None:
+                    capture = self.sessions.pop(session_id, None)
+                    if capture is None:
+                        return
+                    # The last pass owns the session's index like a start (``_starting``): a start or an import of
+                    # the session meanwhile waits for it and then loads the index it wrote.
+                    self._starting[session_id] = ending = threading.Event()
+                    self._ending.add(session_id)
+                    break
+            pending.wait()  # a start of the session in progress: end the capture it attaches
         try:
             self.walks.wake()  # a reconciliation of the session that waits for its turn gives up (``_scan_pass``)
             self._stop_run(capture)
@@ -446,7 +448,8 @@ class Capture:
             capture.scanner.release()
         finally:
             with self._lock:
-                self._starting.pop(session_id)
+                del self._starting[session_id]  # nothing replaces it: every other owner waits for it first
+                self._ending.discard(session_id)
             ending.set()
 
     def close(self) -> None:

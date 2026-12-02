@@ -12,6 +12,7 @@ import subprocess
 import threading
 import time
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -648,6 +649,31 @@ def test_a_reconciliation_waits_while_an_urgent_turn_is_pending() -> None:
     turn.wake()
     waiter.join(5)
     assert granted.is_set()
+
+
+def test_the_job_of_an_ending_session_does_not_stall_its_last_pass(
+    context: ControlContext, make: Callable[..., Capture], tmp_path: Path
+) -> None:
+    """The last pass waits for its turn; meanwhile the session's own job wakes, finds the session ended and asks for
+    its end too: that request returns at once, so the last pass never waits for the job (``Ticker.cancel``, 5 s)."""
+    created = make(scan_seconds=3600.0, reconcile_seconds=0.3)
+    session = save(context, workspace(tmp_path, A), A)
+    created.ensure_scanner(A)
+    ender = threading.Thread(target=created.agent_ended, args=(A,))
+    with created.walks.turn():  # another walk runs
+        ender.start()
+        until(lambda: created.walks._urgent == 1)  # the last pass waits
+        context.state.save_session(replace(session, state="stopped"))
+        time.sleep(0.5)  # the job is due: it sees the end and calls agent_ended, which returns at once
+        started = time.monotonic()
+        created.agent_ended(A)  # the same from any other thread
+        assert time.monotonic() - started < 0.5
+    started = time.monotonic()
+    ender.join(5)
+    assert time.monotonic() - started < 2.0
+    assert created.sessions == {}
+    assert created._starting == {}
+    assert created._ending == set()
 
 
 def test_a_turn_is_granted_only_when_it_is_free() -> None:
