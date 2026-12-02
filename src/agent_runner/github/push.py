@@ -13,8 +13,13 @@ Executor: `GET /repos/{r}/git/ref/heads/{branch}`:
 
 When GitHub refuses the creation or the update (`422`: the branch appeared or moved in between) the ref is read again:
 at the commit means an earlier attempt of this operation won (succeeded), anything else is `non_fast_forward`.
-Result `{branch, sha, url}` with `url` = `<html_url>/tree/<branch>`. The push of a merge commit marks its preparation
-`pushed` (`merge_prep`, ADR-084 section 4).
+Result `{branch, sha, url, commits}` with `url` = `<html_url>/tree/<branch>` and `commits` GitHub's verification
+`{verified, reason}` of every commit of the task the push brought onto the branch, newest first (`brought`, FIX-03;
+empty when the branch was at the commit already), so the session checks that each is verified. The push of a merge
+commit marks its preparation `pushed` (`merge_prep`, ADR-084 section 4).
+
+`github.list_commits` (FIX-03, `list_commits`): every commit of a pull request with GitHub's verification - small
+enough to read for any pull request, so a session checks the verification of its commits at any time.
 
 An identity that may only read the repository pushes to its fork (HOT-33, the pre-check's `fork`; the fork is created
 at execution when there is none yet, `fork.ensure`): the same steps run against the fork, `url` is the fork's and the
@@ -23,16 +28,23 @@ result names it (`fork`).
 
 from __future__ import annotations
 
+import re
 from typing import Any
 from urllib.parse import quote
 
 from agent_runner.contexts import gittree
 from agent_runner.github import access, fork, merge_prep, ops
 from agent_runner.github.client import GitHubClient, GitHubError
+from agent_runner.operations import records
 from agent_runner.operations.extensions import OperationContext, OperationFailed, PrecheckRequest, PrecheckResult
 from agent_runner.orgs.db import session as store_session
 
 NOT_FAST_FORWARD = "The branch is not an ancestor of the commit."
+MAX_BROUGHT = 100
+"""The most commits whose verification a push names (`brought`)."""
+REASON_RE = re.compile(r"^[a-z_]{1,64}$")
+MAX_PULL_COMMITS = 250
+"""GitHub lists at most this many commits of a pull request (`list_commits`)."""
 
 
 async def check(request: PrecheckRequest) -> PrecheckResult:
@@ -103,8 +115,74 @@ async def push(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
     async with store_session(ctx.context.pool) as conn:
         await merge_prep.pushed(conn, ctx.session.id, branch, sha)
         await gittree.record_push(conn, ctx.session.id, branch, sha)  # a base for checkpoints now (HOT-37)
-    result = {"branch": branch, "sha": sha, "url": f"{url}/tree/{_ref(branch)}"}
+        mine = await records.task_commits(conn, ctx.operation.task_id)
+    commits = [] if current == sha else await brought(github, repo, sha, current, mine)
+    result = {"branch": branch, "sha": sha, "url": f"{url}/tree/{_ref(branch)}", "commits": commits}
     return result if forked is None else {**result, "fork": forked}
+
+
+def verification(commit: object) -> dict[str, Any]:
+    """`{verified, reason}` of a REST commit's `commit.verification` (FIX-03); a missing or odd answer is not verified
+    (`reason` `unknown`)."""
+    def member(value: object, name: str) -> object:
+        return value.get(name) if isinstance(value, dict) else None
+
+    found = member(member(commit, "commit"), "verification")
+    reason = member(found, "reason")
+    if not isinstance(found, dict):
+        found = {}
+    return {
+        "verified": found.get("verified") is True,
+        "reason": reason if isinstance(reason, str) and REASON_RE.fullmatch(reason) else "unknown",
+    }
+
+
+async def brought(
+    github: GitHubClient, repo: str, sha: str, old: str | None, mine: set[str] | frozenset[str]
+) -> list[dict[str, Any]]:
+    """GitHub's verification of every commit the push brought onto the branch (FIX-03), newest first: `sha` and its
+    first parents back to the branch's old head (`old`), as long as they are commits of the task (`mine`), at most
+    `MAX_BROUGHT` (`GET /repos/{r}/commits/{sha}`; an answer by SHA is answered from the response cache once read)."""
+    out: list[dict[str, Any]] = []
+    current: str | None = sha
+    while current is not None and current != old and current in mine and len(out) < MAX_BROUGHT:
+        found = await _commit(github, repo, current)
+        out.append({"sha": current, "verification": verification(found)})
+        parents = found.get("parents")
+        first = ops.obj(parents[0]).get("sha") if isinstance(parents, list) and parents else None
+        current = first if isinstance(first, str) and ops.SHA_RE.fullmatch(first) else None
+    return out
+
+
+async def _commit(github: GitHubClient, repo: str, sha: str) -> dict[str, Any]:
+    """The REST commit `sha`; `{}` when GitHub does not answer it: the branch has moved already, so a failed read
+    never fails the operation - its verification is named `unknown` (not verified) instead."""
+    try:
+        answer = await github.request("GET", f"/repos/{repo}/commits/{sha}")
+    except GitHubError:
+        return {}
+    return answer.data if isinstance(answer.data, dict) else {}
+
+
+async def verified(github: GitHubClient, repo: str, sha: str) -> dict[str, Any]:
+    """GitHub's `{verified, reason}` of one commit (`github.rebase`, FIX-03)."""
+    return verification(await _commit(github, repo, sha))
+
+
+async def list_commits(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
+    """`github.list_commits` (FIX-03): every commit of a pull request with GitHub's verification, oldest first as GitHub
+    lists them (`GET /repos/{r}/pulls/{n}/commits`, paginated). GitHub lists at most `MAX_PULL_COMMITS`; a list that
+    long is flagged `truncated` (GitHub leaves the rest out without saying so)."""
+    repo, number = str(ctx.params["repo"]), int(ctx.params["number"])
+    items = await github.items(f"/repos/{repo}/pulls/{number}/commits")
+    commits = [
+        {"sha": ops.text(ops.obj(item).get("sha"), ops.SHA_RE), "verification": verification(item)}
+        for item in items[:MAX_PULL_COMMITS]
+    ]
+    return {"commits": commits, "truncated": len(items) >= MAX_PULL_COMMITS}
+
+
+execute_list_commits = ops.executor(list_commits)
 
 
 execute = ops.executor(push)

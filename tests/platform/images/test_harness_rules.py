@@ -76,6 +76,8 @@ SPEC_OPERATIONS: dict[str, tuple[set[str], set[str]]] = {
     "github.rebase": ({"repo", "branch", "onto"}, {"upstream", "expected_sha"}),
     # HOT-58
     "github.bundle": ({"repo"}, {"ref", "base"}),
+    # FIX-03
+    "github.list_commits": ({"repo", "number"}, set()),
 }
 MANDATORY = [
     "agent.dfx.swiss",

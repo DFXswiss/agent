@@ -210,3 +210,14 @@ audits every change of the list (`runner.operator_github_users`).
 ## Deviation from DESIGN.md
 None beyond [ADR-015](015-github-app-device-flow-rest-only.md) (`docs/github-accounts.md` knew several named
 accounts with signing keys on the operator's machine; here they are platform records).
+
+## Addendum (2026-12-02, FIX-03): a commit is signed or refused
+
+Section 4 `signing` changes: the default is `key`, and a commit for which no key of the committer's GitHub account is
+usable (its own, or another record's of the same account, FIX-02) is refused `identity_unavailable` instead of
+being left unsigned. `none` is honoured only while the workgroup setting `unsigned_commits` allows it (default
+false), else `identity_forbidden`; both refusals name the identity to use. Section 3 gains one resolution step after
+the defaults: when the human's primary record does not sign, an identity the human may act with that holds a key and
+may write the repository is taken. The push names GitHub's verification of each new commit, and
+`github.list_commits` lists it per commit of a pull request. Decisions:
+[decisions/FIX-03.md](../decisions/FIX-03.md).

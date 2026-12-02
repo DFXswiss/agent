@@ -706,7 +706,12 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
         "repo branch parent_sha tree_sha",
         86400,
     ),
-    "github.push": ("repo branch commit_sha github_identity", "branch sha url fork", "repo branch commit_sha", 86400),
+    "github.push": (
+        "repo branch commit_sha github_identity",
+        "branch sha url fork commits",
+        "repo branch commit_sha",
+        86400,
+    ),
     "github.create_pull_request": (
         "repo head base title body draft github_identity",
         "number url id draft existing fork",
@@ -834,12 +839,14 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     # contracts/changes/FIX-02.md: the task's own fork branch replayed onto its upstream, moved with a lease
     "github.rebase": (
         "repo branch onto upstream expected_sha github_identity",
-        "branch onto upstream old_sha new_sha base_sha commits up_to_date url",
+        "branch onto upstream old_sha new_sha base_sha commits up_to_date url written",
         "",
         None,
     ),
     # contracts/changes/HOT-58.md: head and base commit as a Git bundle for the work VM
     "github.bundle": ("repo ref base github_identity", "repo head_sha base_sha path objects bytes", "", None),
+    # contracts/changes/FIX-03.md: the commits of a pull request with GitHub's verification
+    "github.list_commits": ("repo number github_identity", "commits truncated", "", None),
 }
 SPEC_REPO = "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$"
 # 03-api.md section 9: (type, field, longest valid value length).

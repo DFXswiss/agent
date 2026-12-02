@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -31,6 +31,20 @@ def _semaphore(context: Any) -> asyncio.Semaphore:
         found = asyncio.Semaphore(PARALLEL)
         setattr(context, ATTRIBUTE, found)
     return found
+
+
+def line_writer(context: Any) -> Callable[[str], None] | None:
+    """A writer of one line into the daemon's log stream (`context.log`) for the pre-checks, which have no session
+    environment; None without one (FIX-03: an export slot waited for in a pre-check is logged as well)."""
+    stream = getattr(context, "log", None)
+    if stream is None:
+        return None
+
+    def write(text: str) -> None:
+        stream.write(f"{text}\n")
+        stream.flush()
+
+    return write
 
 
 @asynccontextmanager

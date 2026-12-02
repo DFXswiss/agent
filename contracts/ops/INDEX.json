@@ -247,6 +247,12 @@
       "params": "ops/github.bundle.params.json",
       "result": "ops/github.bundle.result.json",
       "dedupe": false
+    },
+    {
+      "type": "github.list_commits",
+      "params": "ops/github.list_commits.params.json",
+      "result": "ops/github.list_commits.result.json",
+      "dedupe": false
     }
   ]
 }

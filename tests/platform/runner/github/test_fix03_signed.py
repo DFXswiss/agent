@@ -1,0 +1,352 @@
+"""U-RUN-github (FIX-03): a task commit is never silently unsigned, through the operation pipeline against the GitHub
+double. A commit that cannot be signed is refused with the identity to use; `signing: "none"` needs the workgroup's
+`unsigned_commits`; without an explicit choice an identity that signs and may write the repository is preferred;
+`github.list_identities` lists a company record added at the hub after another record of its owner was cached (the
+cause of the missing identity of 2026-12-02); the push and the rebase name GitHub's verification of each new commit, and
+`github.list_commits` names it for every commit of a pull request."""
+
+from __future__ import annotations
+
+import copy
+import io
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import httpx
+import pytest
+
+from agent_runner.credentials import identities
+from agent_runner.github import commit, heavy, identity, push
+from agent_runner.github.client import GitHubOptions
+from agent_runner.orgs.db import session as store_session
+from agent_runner.orgs.keys import store_scope_key
+from agent_runner.sessions import records as session_records
+
+from ..credentials.identity_kit import ORG_A, IdentityHub, choose, deliver, identity_body
+from ..credentials.kit import ALICE, ck
+from ..operations.kit import TASK, WG
+from .conftest import REPO, TOKEN
+from .run10_kit import R10, MockDouble, known_user, refused, run10, user_signing_key, world
+
+BOT_SEED = bytes(range(32, 64))
+BOT_TOKEN = "double-bot-token"  # not a secret: the double only compares it
+COMMIT = {"repo": REPO, "branch": "work", "message": "Change."}
+
+
+def seeded() -> dict[str, Any]:
+    """The RUN-10 world plus the company account `octo-bot` (103) with its signing key, reaching the repository."""
+    data = copy.deepcopy(world())
+    data["users"].append(
+        {
+            "login": "octo-bot",
+            "id": 103,
+            "name": None,
+            "email": None,
+            "tokens": [BOT_TOKEN],
+            "ssh_signing_keys": [user_signing_key(BOT_SEED)["public"]],
+        }
+    )
+    data["installations"][0]["users"].append("octo-bot")
+    return data
+
+
+def bot_body(**extra: Any) -> dict[str, Any]:
+    return identity_body(login="octo-bot", user_id=103, token=BOT_TOKEN, **extra)
+
+
+class Kit:
+    def __init__(self, r: R10) -> None:
+        self.r = r
+        self.env = r.ok.env
+        self.hub = IdentityHub(self.env.hub).install()
+
+    async def start(self) -> str:
+        async with store_session(self.env.pool) as conn:
+            await store_scope_key(conn, self.env.sync.storage_key, ("cred", ORG_A, 1), ck(ORG_A, 1), source="wrap")
+        sid = await self.r.session()
+        await deliver(self.env.pool, ALICE, 1, task_id=TASK, session_id=sid)
+        op = await self.r.run(sid, "github.checkout", {"repo": REPO})
+        assert op.state == "succeeded", op.answer
+        return sid
+
+    def change(self, sid: str, text: str) -> None:
+        (self.r.guest.work(sid) / "repos" / "octo-org" / "hello" / "README.md").write_text(text)
+
+
+def verification(github: Any, sha: str) -> tuple[bool, str]:
+    found = github.double.world.repo("octo-org", "hello").verification(sha)
+    return found.verified, found.reason
+
+
+def test_a_commit_that_cannot_be_signed_is_refused_with_the_identity_to_use(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """The committer (a record of the person's account without a key; no record of that account holds one) cannot
+    sign: refused `identity_unavailable` before anything reaches GitHub, naming the company record that signs and may
+    write the repository. Without such a record the refusal names what a person can do."""
+    github = start_github(world=seeded())
+
+    async def body(r: R10) -> None:
+        kit = Kit(r)
+        unkeyed = kit.hub.add(identity_body(token=TOKEN), owner=ALICE)
+        sid = await kit.start()
+        kit.change(sid, "one\n")
+        op = await r.run(sid, "github.commit", {**COMMIT, "github_identity": unkeyed})
+        assert refused(op) == "identity_unavailable"
+        assert op.answer is not None
+        assert op.answer["error"]["message"] == commit.NO_KEY + commit.NO_SIGNER
+        bot = kit.hub.add(bot_body(signing_key=user_signing_key(BOT_SEED)), owner=ORG_A, kind="org")
+        op = await r.run(sid, "github.commit", {**COMMIT, "github_identity": unkeyed})
+        assert refused(op) == "identity_unavailable"
+        assert op.answer is not None
+        step = commit.USE_SIGNER.format(identity=bot, login="octo-bot", repo=REPO)
+        assert op.answer["error"]["message"] == commit.NO_KEY + step
+        assert not [path for path in github.paths() if path.startswith("POST") and "git/commits" in path]
+        # the named identity commits signed, and GitHub verifies it
+        op = await r.run(sid, "github.commit", {**COMMIT, "github_identity": bot})
+        assert op.state == "succeeded", op.answer
+        assert op.result is not None
+        assert verification(github, op.result["commit_sha"]) == (True, "valid")
+
+    run10(store_dsn, github, tmp_path, body, keyed=False)
+
+
+def test_unsigned_needs_the_request_and_the_workgroup(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
+    """`signing: "none"` is refused `identity_forbidden` while the workgroup does not allow unsigned commits (the
+    default), with the identity to use; once `unsigned_commits` is set the commit is unsigned as asked."""
+    github = start_github(world=seeded())
+
+    async def body(r: R10) -> None:
+        kit = Kit(r)
+        sid = await kit.start()
+        kit.change(sid, "two\n")
+        op = await r.run(sid, "github.commit", {**COMMIT, "signing": "none"})
+        assert refused(op) == "identity_forbidden"
+        assert op.answer is not None
+        assert op.answer["error"]["message"].startswith(commit.UNSIGNED_POLICY)
+        await r.ok.settings([REPO], unsigned_commits=True)
+        op = await r.run(sid, "github.commit", {**COMMIT, "signing": "none"})
+        assert op.state == "succeeded", op.answer
+        assert op.result is not None
+        assert verification(github, op.result["commit_sha"]) == (False, "unsigned")
+        assert op.checked is not None
+        assert op.checked["data"]["commit"]["signing"] == "none"
+        kit.change(sid, "three\n")
+        op = await r.run(sid, "github.commit", COMMIT)  # the default is still signed
+        assert op.result is not None
+        assert verification(github, op.result["commit_sha"]) == (True, "valid")
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_without_a_choice_an_identity_that_signs_and_may_write_is_preferred(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """The person's primary record holds no key and no record of its account does: without `github_identity`, a choice
+    or a default the commit is made by the company record that signs and may write the repository - never unsigned.
+    A keyed record that may not write the repository, or that is not enabled for the workgroup, is not taken."""
+    data = seeded()
+    data["users"].append(
+        {
+            "login": "read-bot",
+            "id": 104,
+            "name": None,
+            "email": None,
+            "tokens": ["double-read-token"],
+            "ssh_signing_keys": [user_signing_key(bytes(range(64, 96)))["public"]],
+        }
+    )
+    github = start_github(world=data)
+
+    async def body(r: R10) -> None:
+        kit = Kit(r)
+        reader = identity_body(
+            login="read-bot", user_id=104, token="double-read-token", signing_key=user_signing_key(bytes(range(64, 96)))
+        )
+        kit.hub.add(reader, owner=ORG_A, kind="org")  # no access to the repository at all
+        hidden = kit.hub.add(bot_body(signing_key=user_signing_key(BOT_SEED)), owner=ORG_A, kind="org")
+        sid = await kit.start()
+        await choose(kit.env.pool, enabled=[], session_id=sid, task_id=TASK)
+        kit.change(sid, "four\n")
+        op = await r.run(sid, "github.commit", COMMIT)
+        assert refused(op) == "identity_unavailable"  # nothing usable signs: loud, not unsigned
+        assert op.answer is not None
+        assert op.answer["error"]["message"] == commit.NO_KEY + commit.NO_SIGNER
+        await choose(kit.env.pool, enabled=[(hidden, WG)], session_id=sid, task_id=TASK)
+        op = await r.run(sid, "github.commit", COMMIT)
+        assert op.state == "succeeded", op.answer
+        assert op.checked is not None
+        assert op.checked["data"]["github_identity"] == hidden
+        assert op.result is not None
+        assert verification(github, op.result["commit_sha"]) == (True, "valid")
+        # the push names GitHub's verification of the new commit
+        sha = op.result["commit_sha"]
+        pushed = await r.run(sid, "github.push", {"repo": REPO, "branch": "work", "commit_sha": sha})
+        assert pushed.state == "succeeded", pushed.answer
+        assert pushed.result is not None
+        assert pushed.result["commits"] == [{"sha": sha, "verification": {"verified": True, "reason": "valid"}}]
+
+    run10(store_dsn, github, tmp_path, body, keyed=False)
+
+
+def test_the_identity_list_names_a_record_added_after_its_owner_was_cached(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """Regression of 2026-12-02 10:36 UTC: a company record of the organization was cached (without a key); the record
+    with a key was added at the hub later. The list read the owner at the hub only while nothing of it was cached, so
+    the new record stayed missing until the owner's `credentials` hint reached the device (about 25 minutes). Now the
+    owner is listed at every call. `signing` says whether the identity's commits are signed."""
+    github = start_github(world=seeded())
+
+    async def body(r: R10) -> None:
+        kit = Kit(r)
+        sid = await kit.start()
+        plain = kit.hub.add(bot_body(), owner=ORG_A, kind="org")
+        await identities.sync_owner(kit.env.context, ORG_A)  # the organization's records are cached now
+        keyed = kit.hub.add(bot_body(signing_key=user_signing_key(BOT_SEED)), owner=ORG_A, kind="org")
+        op = await r.run(sid, "github.list_identities", {})
+        assert op.state == "succeeded", op.answer
+        assert op.result is not None
+        found = {item["id"]: item for item in op.result["identities"]}
+        assert keyed in found
+        assert (found[keyed]["signing"], found[keyed]["source"]) == (True, "task_org")
+        # the record without a key signs through the key of its account (FIX-02)
+        assert found[plain]["signing"] is True
+        own = next(item for item in op.result["identities"] if item["primary"])
+        assert own["signing"] is True
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_an_identity_without_any_key_of_its_account_is_listed_as_not_signing(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    github = start_github(world=seeded())
+
+    async def body(r: R10) -> None:
+        kit = Kit(r)
+        sid = await kit.start()
+        # claims octo-user's account (101) with a key, but its token is octo-bot's at GitHub: it never lends its key
+        claimed = identity_body(login="octo-bot", user_id=101, token=BOT_TOKEN, signing_key=user_signing_key(BOT_SEED))
+        kit.hub.add(claimed, owner=ORG_A, kind="org")
+        op = await r.run(sid, "github.list_identities", {})
+        assert op.result is not None
+        own = next(item for item in op.result["identities"] if item["primary"])
+        assert own["signing"] is False
+
+    run10(store_dsn, github, tmp_path, body, keyed=False)
+
+
+def test_the_commits_of_a_pull_request_with_their_verification(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """`github.list_commits`: the seeded pull request #1 holds an unsigned commit; a signed commit pushed onto its
+    branch is listed verified."""
+    github = start_github(world=seeded())
+
+    async def body(r: R10) -> None:
+        kit = Kit(r)
+        sid = await kit.start()
+        listed = await r.run(sid, "github.list_commits", {"repo": REPO, "number": 1})
+        assert listed.state == "succeeded", listed.answer
+        assert listed.result is not None
+        assert listed.result["truncated"] is False
+        assert [item["verification"] for item in listed.result["commits"]] == [
+            {"verified": False, "reason": "unsigned"}
+        ]
+        kit.change(sid, "five\n")
+        op = await r.run(sid, "github.commit", {**COMMIT, "branch": "feature"})
+        assert op.state == "succeeded", op.answer
+        assert op.result is not None
+        sha = op.result["commit_sha"]
+        pushed = await r.run(sid, "github.push", {"repo": REPO, "branch": "feature", "commit_sha": sha})
+        assert pushed.state == "succeeded", pushed.answer
+        listed = await r.run(sid, "github.list_commits", {"repo": REPO, "number": 1})
+        assert listed.result is not None
+        assert listed.result["commits"][-1] == {"sha": sha, "verification": {"verified": True, "reason": "valid"}}
+        # a push to the commit the branch is at already names nothing new
+        again = await r.run(sid, "github.push", {"repo": REPO, "branch": "feature", "commit_sha": sha}, key="again")
+        assert again.result is not None
+        assert again.result["commits"] == []
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+# --- the pieces -------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("answer", "expected"),
+    [
+        ({"commit": {"verification": {"verified": True, "reason": "valid"}}}, {"verified": True, "reason": "valid"}),
+        (
+            {"commit": {"verification": {"verified": "yes", "reason": "Odd Reason"}}},
+            {"verified": False, "reason": "unknown"},
+        ),
+        ({"commit": {}}, {"verified": False, "reason": "unknown"}),
+        (None, {"verified": False, "reason": "unknown"}),
+    ],
+)
+def test_verification_reads_githubs_answer_or_says_unknown(answer: object, expected: dict[str, Any]) -> None:
+    assert push.verification(answer) == expected
+
+
+def test_the_line_writer_writes_into_the_daemon_log() -> None:
+    """`heavy.line_writer`: the pre-checks log an export slot wait into the daemon's log stream (FIX-03)."""
+    assert heavy.line_writer(SimpleNamespace()) is None
+    stream = io.StringIO()
+    write = heavy.line_writer(SimpleNamespace(log=stream))
+    assert write is not None
+    write("runner.github heavy_wait what=commit_export waited_ms=1200")
+    assert stream.getvalue() == "runner.github heavy_wait what=commit_export waited_ms=1200\n"
+
+
+def test_a_long_commit_list_is_flagged_truncated(store_dsn: str, tmp_path: Path) -> None:
+    """GitHub lists at most 250 commits of a pull request and leaves the rest out without saying so."""
+    sha = "a" * 40
+    item = {"sha": sha, "commit": {"verification": {"verified": True, "reason": "valid"}}}
+
+    def handle(request: httpx.Request) -> httpx.Response | None:
+        if request.url.path == f"/repos/{REPO}":  # the repository access of the pre-check
+            return httpx.Response(200, json={"html_url": f"https://github.example/{REPO}"})
+        assert request.url.path == f"/repos/{REPO}/pulls/7/commits"
+        page = int(request.url.params.get("page", "1"))
+        following = f'<{MockDouble.url}/repos/{REPO}/pulls/7/commits?page={page + 1}>; rel="next"'
+        headers = {} if page == 3 else {"link": following}
+        return httpx.Response(200, json=[item] * 100, headers=headers)
+
+    async def body(r: R10) -> None:
+        r.ok.env.context.github_options = GitHubOptions(wall=MockDouble.clock, transport=known_user(handle))
+        sid = await r.session()
+        listed = await r.run(sid, "github.list_commits", {"repo": REPO, "number": 7})
+        assert listed.state == "succeeded", listed.answer
+        assert listed.result is not None
+        assert (len(listed.result["commits"]), listed.result["truncated"]) == (push.MAX_PULL_COMMITS, True)
+
+    run10(store_dsn, MockDouble(), tmp_path, body)
+
+
+def test_may_write_needs_a_write_right_and_is_kept(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
+    """`identity.may_write`: a record whose token may only read the repository, or whose request fails, may not write;
+    the answer is kept per record version and repository."""
+    github = start_github(world=seeded())
+
+    async def body(r: R10) -> None:
+        kit = Kit(r)
+        sid = await kit.start()
+        bot = kit.hub.add(bot_body(signing_key=user_signing_key(BOT_SEED)), owner=ORG_A, kind="org")
+        book = await identity.loaded(kit.env.context)
+        op = await r.run(sid, "github.list_identities", {})  # the operation of the acting user
+        async with store_session(kit.env.pool) as conn:
+            session = await session_records.get(conn, sid)
+        found = [item for item in await identity.keyed(kit.env.context, op, session, book) if item.found.id == bot]
+        assert len(found) == 1
+        assert await identity.may_write(kit.env.context, op, found[0], REPO) is True
+        assert await identity.may_write(kit.env.context, op, found[0], "octo-org/hidden") is False
+        kept = getattr(kit.env.context, identity.WRITERS)
+        assert kept[(bot, found[0].found.version, REPO)][0] is True
+        kept[(bot, found[0].found.version, REPO)] = (False, kept[(bot, found[0].found.version, REPO)][1])
+        assert await identity.may_write(kit.env.context, op, found[0], REPO) is False  # kept
+
+    run10(store_dsn, github, tmp_path, body)

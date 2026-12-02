@@ -20,7 +20,9 @@ reads the guest version from the VM's golden record (`runner.vm.golden_version` 
   answer (`operations.pipeline`), `get_operation`, `list_operations` and `list_workgroup_operations` stay valid for it.
 - A guest before `RESOURCES` knows no `resources` in the results of `workvm_exec`, `workvm.request` and `test.run`
   (ADR-390): the work VM manager leaves it out of a tool result, `without_resources(answer)` out of an operation
-  answer; `answer_for(db, vm_id, answer)` applies both older forms the guest of the VM needs.
+  answer. A guest before `VERIFICATION` knows neither `commits` (the list) of `github.push` nor `written` of
+  `github.rebase` (FIX-03): `without_verification(answer)` leaves them out. `answer_for(db, vm_id, answer)` applies
+  every older form the guest of the VM needs.
 """
 
 from __future__ import annotations
@@ -49,6 +51,9 @@ FILE_MODES = (0, 24, 0)
 RESOURCES = (0, 25, 0)
 """The first guest version that knows `resources` in the results of `workvm_exec`, `workvm.request` and `test.run`,
 `command`/`cwd` in the parameters of `workvm.request` and `head` of `files/export` (ADR-390)."""
+VERIFICATION = (0, 27, 0)
+"""The first guest version that knows GitHub's verification in the results of `github.push` (`commits`) and
+`github.rebase` (`written`), and `github.list_commits` (FIX-03)."""
 
 
 def older_code(code: Any) -> Any:
@@ -76,14 +81,30 @@ def without_resources(answer: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
+def without_verification(answer: Mapping[str, Any]) -> dict[str, Any]:
+    """An operation answer in the form a guest before `VERIFICATION` accepts: its result without the list `commits`
+    (of `github.push`; the count `commits` of `github.rebase` stays) and without `written`."""
+    out = dict(answer)
+    result = out.get("result")
+    if isinstance(result, dict):
+        out["result"] = {
+            key: value
+            for key, value in result.items()
+            if key != "written" and not (key == "commits" and isinstance(value, list))
+        }
+    return out
+
+
 async def answer_for(db_or_conn: Any, vm_id: str | None, answer: Mapping[str, Any]) -> dict[str, Any]:
     """An operation answer in the form the guest of `vm_id` accepts (`older_answer` before `FORKS`,
-    `without_resources` before `RESOURCES`)."""
+    `without_resources` before `RESOURCES`, `without_verification` before `VERIFICATION`)."""
     out = dict(answer)
     if not await current_guest(db_or_conn, vm_id, FORKS):
         out = older_answer(out)
     if not await current_guest(db_or_conn, vm_id, RESOURCES):
         out = without_resources(out)
+    if not await current_guest(db_or_conn, vm_id, VERIFICATION):
+        out = without_verification(out)
     return out
 
 

@@ -210,7 +210,7 @@ async def _export(request: PrecheckRequest, repo: str, scratch: Path) -> snapsho
     context = request.context
     try:
         guest = await snapshot.guest_for(snapshot.env_of(context), request.session)
-        async with guest, heavy.slot(context, "merge_base_export"):
+        async with guest, heavy.slot(context, "merge_base_export", heavy.line_writer(context)):
             return await snapshot.take(guest, request.session.id, checkout.directory(repo), None, scratch)
     except snapshot.NoGuest:
         raise CheckFailed("not_found", message="The session has no VM on this device.") from None

@@ -28,8 +28,14 @@ a hub cannot change them. `usable_in` reads the enablement for one record and ca
    (refused by the hub, gone, refused by the verification, or not opening - e.g. while the wrap of the organization's
    `cred` epoch has not reached this device), **holds** the operation (`github_not_connected`): it never falls through
    to H's personal account or the operator's;
-6. H's own primary record (`acting.opened`, fetched on demand);
-7. the operator's account (never in a private organization): the newest company record (header time) of the
+6. **signing first** (FIX-03, `_preferred`): for an operation that names a `repo`, when H's primary record does not
+   sign (`own_signs`: neither it nor a record of the same GitHub account H may use holds a signing key), the first
+   record H may act with (`own`, or `task_org` enabled for the workgroup) that holds a signing key and whose token may
+   write the repository (`keyed_writer`, `may_write`: `GET /repos/{repo}` grants `push`, `maintain` or `admin`, the
+   account check passes; the cached records first, the owners' lists at the hub only when none qualifies), so a
+   commit of the task is signed and never silently unsigned;
+7. H's own primary record (`acting.opened`, fetched on demand);
+8. the operator's account (never in a private organization): the newest company record (header time) of the
    operator's organization whose body has `source:"operator"`, among the cached records of that organization (listed
    at the hub first when none is cached, `identities.known`).
 
@@ -54,6 +60,7 @@ default); the resolution decides.
 from __future__ import annotations
 
 import functools
+import time
 from collections.abc import Awaitable, Callable, Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -64,7 +71,7 @@ from psycopg import AsyncConnection
 from agent_runner.credentials import acting, identities
 from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused
 from agent_runner.credentials.identities import ORG, USER, Identity
-from agent_runner.github import ops, selection
+from agent_runner.github import ops, people, selection
 from agent_runner.github.client import TOKEN_RE, GitHubError
 from agent_runner.operations.extensions import CheckFailed, PrecheckRequest, PrecheckResult
 from agent_runner.orgs.book import OrgBook, book_for
@@ -99,6 +106,8 @@ class Resolved:
     """The record's version (the key of the account check)."""
     account: object = None
     """The GitHub account ID the primary record names (`user_id`; `primary` only)."""
+    keyed: bool = False
+    """The primary record holds a signing key itself (`primary` only, FIX-03)."""
 
     def data(self) -> dict[str, Any]:
         return {
@@ -232,7 +241,7 @@ async def primary(context: Any, operation: Any) -> Resolved | None:
         async with acting.opened(context, operation, "github") as body:
             if not valid_token(body):
                 return None
-            account = body.get("user_id")
+            account, key = body.get("user_id"), isinstance(body.get("signing_key"), dict)
     except (CredentialUnavailable, HubRefusal):
         return None
     async with store_session(context.pool) as conn:
@@ -240,7 +249,7 @@ async def primary(context: Any, operation: Any) -> Resolved | None:
         version = await acting.cached_version(conn, operation, "github")
     if record_id is None or version is None:  # purged in between
         return None
-    return Resolved(record_id, operation.actor_id, USER, True, OWN, operation.actor_id, version, account)
+    return Resolved(record_id, operation.actor_id, USER, True, OWN, operation.actor_id, version, account, key)
 
 
 async def _operator(context: Any, book: OrgBook, request: PrecheckRequest, user: str) -> Resolved | None:
@@ -255,6 +264,132 @@ async def _operator(context: Any, book: OrgBook, request: PrecheckRequest, user:
             source = await usable_in(context, book, item, user=user, session=request.session)
             return Resolved(item.id, item.owner, item.owner_kind, False, source or OPERATOR, user, item.version)
     return None
+
+
+@dataclass(frozen=True)
+class Keyed:
+    """A record holding a signing key that the acting user may use (`keyed`, FIX-03)."""
+
+    found: Identity
+    source: str | None
+    """Why the acting user may act with it (`usable`, with the workgroup's enablement); None: it only lends its key to
+    commits of its own GitHub account (FIX-02, the owner is checked, not the record's enablement)."""
+    account: int
+    login: str
+
+    def data(self, user: str) -> dict[str, Any]:
+        """The pre-check data that opens the record (`Resolved.data`)."""
+        return Resolved(self.found.id, self.found.owner, self.found.owner_kind, False, "", user).data()
+
+
+def signer_owners(context: Any, book: OrgBook, user: str, org_id: str) -> list[str]:
+    """The owners whose records may sign for the acting user (FIX-02): the user, the task's organization and the
+    operator's organization while the user may use their records (`usable`; never in a private organization)."""
+    owners = [user]
+    for owner in dict.fromkeys(item for item in (org_id, operator_org(context)) if item is not None):
+        if usable(context, book, owner, ORG, user=user, org_id=org_id, enabled=True) is not None:
+            owners.append(owner)
+    return owners
+
+
+async def keyed(context: Any, operation: Any, session: Any, book: OrgBook, *, listed: bool = False) -> list[Keyed]:
+    """Every cached record of a `signer_owners` owner that opens with a valid token and login, holds a signing key and
+    is no copy of the operator's token (FIX-03), in the order of the owners and then by ID. `listed`: every owner's
+    list is read at the hub first (`identities.sync_owner`), so a record added at the hub since the cache was filled
+    is found; else only an owner with nothing cached is listed (`identities.known`)."""
+    user = str(operation.actor_id)
+    owners = signer_owners(context, book, user, session.org_id)
+    for owner in owners:
+        if listed:
+            await identities.sync_owner(context, owner)  # a failing list is logged; the cache is looked at all the same
+        else:
+            await identities.known(context, owner)
+    async with store_session(context.pool) as conn:
+        records = [found for owner in owners for found in await identities.cached_of(conn, owner)]
+    out: list[Keyed] = []
+    for found in records:
+        try:
+            async with acting.opened_identity(context, operation, found) as body:
+                named = people.login_of(body)
+                key = isinstance(body.get("signing_key"), dict) and valid_token(body)
+                copy = body.get("source") == "operator"
+        except CredentialUnavailable:
+            continue
+        if named is None or not key or copy:
+            continue
+        source = await usable_in(context, book, found, user=user, session=session)
+        out.append(Keyed(found, source, named[0], named[1]))
+    return out
+
+
+WRITERS = "github_identity_writers"
+WRITER_TTL_S = 300.0
+"""How long the answer whether a record may write a repository is kept per daemon (`may_write`)."""
+WRITE_RIGHTS = ("push", "maintain", "admin")
+
+
+async def may_write(context: Any, operation: Any, item: Keyed, repo: str) -> bool:
+    """`GET /repos/{repo}` with the record's token grants a write right, and the token is the record's account at
+    GitHub (`check_account`); kept `WRITER_TTL_S` per record version and repository. Any failure is False."""
+    kept: dict[tuple[str, int, str], tuple[bool, float]] | None = getattr(context, WRITERS, None)
+    if kept is None:
+        kept = {}
+        setattr(context, WRITERS, kept)
+    key, now = (item.found.id, item.found.version, repo.lower()), time.monotonic()
+    found = kept.get(key)
+    if found is not None and now - found[1] < WRITER_TTL_S:
+        return found[0]
+    data = item.data(str(operation.actor_id))
+    try:
+        await check_account(context, operation, data, item.found.version)
+        async with ops.identity_client(context, operation, data) as client:
+            answer = await client.request("GET", f"/repos/{repo}")
+    except (CheckFailed, ops.NotConnected, GitHubError):
+        allowed = False
+    else:
+        rights = ops.obj(answer.data).get("permissions")
+        allowed = isinstance(rights, dict) and any(rights.get(name) is True for name in WRITE_RIGHTS)
+    kept[key] = (allowed, now)
+    return allowed
+
+
+async def keyed_writer(
+    context: Any, operation: Any, session: Any, book: OrgBook, repo: str, *, skip: str | None = None
+) -> Keyed | None:
+    """The first record the acting user may act with (`own` or `task_org`; the operator's account only stands in for
+    a person without an own account) that holds a signing key and may write `repo`; `skip`: a record ID left out."""
+    for listed in (False, True):  # the cached records first; the owners' lists at the hub only when none qualifies
+        for item in await keyed(context, operation, session, book, listed=listed):
+            acts = item.source in (OWN, TASK_ORG) and item.found.id != skip
+            if acts and await may_write(context, operation, item, repo):
+                return item
+    return None
+
+
+async def own_signs(context: Any, operation: Any, session: Any, book: OrgBook, own: Resolved) -> bool:
+    """Commits of the acting user's primary record are signed: the record holds a key, or a cached record of the same
+    GitHub account that the user may use does (FIX-02)."""
+    if own.keyed:
+        return True
+    return any(item.account == own.account for item in await keyed(context, operation, session, book))
+
+
+async def _preferred(request: PrecheckRequest, book: OrgBook, own: Resolved | None) -> Resolved | None:
+    """FIX-03: without an explicit choice or default, an operation on a repository prefers an identity whose commits
+    are signed and that may write the repository - the primary record when it signs, else such a record of the user
+    or of the task's organization (enabled for the workgroup). None: none applies (the order goes on as before)."""
+    repo = request.params.get("repo")
+    if not isinstance(repo, str):
+        return None
+    context, operation, session = request.context, request.operation, request.session
+    if own is not None and await own_signs(context, operation, session, book, own):
+        return None
+    found = await keyed_writer(context, operation, session, book, repo)
+    if found is None:
+        return None
+    item = found.found
+    user = str(operation.actor_id)
+    return Resolved(item.id, item.owner, item.owner_kind, False, str(found.source), user, item.version)
 
 
 async def resolve(request: PrecheckRequest) -> Resolved:
@@ -279,7 +414,8 @@ async def resolve(request: PrecheckRequest) -> Resolved:
                 return found
     except Held:
         raise not_connected() from None
-    found = await primary(context, operation) or await _operator(context, book, request, user)
+    own = await primary(context, operation)
+    found = await _preferred(request, book, own) or own or await _operator(context, book, request, user)
     if found is None:
         raise not_connected()
     return found

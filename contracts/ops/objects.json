@@ -241,7 +241,7 @@
             "none",
             "key"
           ],
-          "description": "none, or the committer identity's own SSH signing key (default: key when it has one)"
+          "description": "key (default): signed with an SSH signing key of the committer's GitHub account, else refused identity_unavailable (FIX-03: never silently unsigned); none: unsigned, only while the workgroup setting unsigned_commits allows it (else identity_forbidden)"
         },
         "merge": {
           "type": "boolean",
@@ -826,12 +826,52 @@
         "fork": {
           "$ref": "#/$defs/repo",
           "description": "the fork of the acting identity the branch was pushed to (HOT-33); absent for the repository itself"
+        },
+        "commits": {
+          "type": "array",
+          "description": "FIX-03: GitHub's verification of every commit of the task the push brought onto the branch, newest first (empty when the branch was at the commit already); absent from runners before FIX-03",
+          "items": {
+            "$ref": "#/$defs/commit_verification"
+          },
+          "maxItems": 100
         }
       },
       "required": [
         "branch",
         "sha",
         "url"
+      ],
+      "additionalProperties": false
+    },
+    "commit_verification": {
+      "type": "object",
+      "description": "FIX-03: a commit and GitHub's verification of its signature (commit.verification of the REST API)",
+      "properties": {
+        "sha": {
+          "$ref": "#/$defs/sha"
+        },
+        "verification": {
+          "type": "object",
+          "properties": {
+            "verified": {
+              "type": "boolean"
+            },
+            "reason": {
+              "type": "string",
+              "description": "GitHub's reason (valid, unsigned, unknown_key, no_user, ...); unknown when GitHub named none",
+              "pattern": "^[a-z_]{1,64}$"
+            }
+          },
+          "required": [
+            "verified",
+            "reason"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "sha",
+        "verification"
       ],
       "additionalProperties": false
     },
@@ -867,6 +907,15 @@
         },
         "url": {
           "$ref": "#/$defs/url"
+        },
+        "written": {
+          "type": "array",
+          "description": "FIX-03: when the branch was moved, GitHub's verification of every commit written, newest first",
+          "items": {
+            "$ref": "#/$defs/commit_verification"
+          },
+          "minItems": 1,
+          "maxItems": 100
         }
       },
       "required": [
@@ -1866,6 +1915,9 @@
         },
         {
           "$ref": "#/$defs/result_github_bundle"
+        },
+        {
+          "$ref": "#/$defs/result_github_list_commits"
         }
       ],
       "description": "result of any operation type"
@@ -2857,7 +2909,7 @@
               },
               "signing": {
                 "type": "boolean",
-                "description": "the identity holds an own signing key"
+                "description": "commits of the identity are signed: it holds an own signing key, or a record of the same GitHub account the human may use holds one (FIX-02, FIX-03); false: a commit with it is refused"
               },
               "source": {
                 "type": "string",
@@ -3215,6 +3267,48 @@
       "required": [
         "repo",
         "ref"
+      ],
+      "additionalProperties": false
+    },
+    "params_github_list_commits": {
+      "type": "object",
+      "description": "github.list_commits (FIX-03): the commits of a pull request with GitHub's verification",
+      "properties": {
+        "repo": {
+          "$ref": "#/$defs/repo"
+        },
+        "number": {
+          "$ref": "#/$defs/number"
+        },
+        "github_identity": {
+          "$ref": "../common.json#/$defs/uuid",
+          "description": "the GitHub identity to act with (ADR-078 section 3); must be usable by the human the session works for"
+        }
+      },
+      "required": [
+        "repo",
+        "number"
+      ],
+      "additionalProperties": false
+    },
+    "result_github_list_commits": {
+      "type": "object",
+      "description": "FIX-03: every commit of the pull request in GitHub's order (oldest first) with commit.verification; truncated when GitHub's limit of 250 listed commits was reached",
+      "properties": {
+        "commits": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/commit_verification"
+          },
+          "maxItems": 250
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "commits",
+        "truncated"
       ],
       "additionalProperties": false
     },
