@@ -51,9 +51,12 @@ def test_what_a_guest_of_a_golden_record_supports(ledger: Path) -> None:
     # a gate never names a version after the base: that number belongs to whichever change was merged first
     assert guest_features.LAST_VERSION_GATE == contract_version.base() == (0, 31, 0)
     message = 'guest version gate 0.32.0: a gate after 0.31.0 names its change, Change("<NAME>") (ADR-491)'
+    assert guest_features.gate((0, 31, 0)) == (0, 31, 0)
+    assert guest_features.gate(Change("HOT-1")) == Change("HOT-1")
     for gate in ((0, 32, 0), (1, 0, 0)):
-        with pytest.raises(ValueError, match="^guest version gate "):
-            guest_features.supports(new, gate)
+        for guest in (new, None):  # also before the answer for a VM without a golden record
+            with pytest.raises(ValueError, match="^guest version gate "):
+                guest_features.supports(guest, gate)
     with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
         guest_features.knows("0.40.0", (0, 32, 0))
 
@@ -94,6 +97,9 @@ def test_the_changes_come_from_the_golden_of_the_vm(ledger: Path, store_dsn: str
             assert await guest_features.current_guest(pool, "vm-0000000b", hot1) is False
             assert await guest_features.current_guest(pool, "vm-0000000c", hot2) is False  # unknown VM
             assert await guest_features.current_guest(pool, None, hot1) is True  # a new VM of the current golden
+            for vm_id in (None, "vm-0000000b"):  # a version gate after 0.31.0 fails before any answer
+                with pytest.raises(ValueError, match="^guest version gate 0.32.0: "):
+                    await guest_features.current_guest(pool, vm_id, (0, 32, 0))
             async with pool.connection() as conn:
                 assert await guest_features.current_guest(conn, "vm-0000000b", hot2) is True
                 assert await guest_features.current_guest(conn, "vm-0000000b", hot1) is False

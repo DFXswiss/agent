@@ -16,9 +16,10 @@ reads the guest version and the guest's changes from the VM's golden record (`ru
 below). A change of the guest's contracts after that is one file `src/agent_guest/contract_changes/<NAME>.json`
 (`agent_guest.contract_version`), and its gate is `Change("<NAME>")`: a pull request does not pick a version, so two
 pull requests never pick the same one and a gate stays right whichever is merged first. `Change` refuses a name
-without a change file of this tree (`ValueError` at import), `knows` refuses a version gate after `LAST_VERSION_GATE`
-(`ValueError`: such a number belongs to whichever change was merged first), and a golden holds exactly the names of
-its tree (`runner.golden.guest_changes`, empty for a golden of the former rule).
+without a change file of this tree (`ValueError` at import), `gate` refuses a version gate after `LAST_VERSION_GATE`
+as the first step of `knows`, `supports` and `current_guest` (`ValueError`: such a number belongs to whichever change
+was merged first), and a golden holds exactly the names of its tree (`runner.golden.guest_changes`, empty for a
+golden of the former rule).
 
 - `current_guest(db_or_conn, vm_id, version=CURRENT)`: True when the VM's guest is at least the version `version` or
   has the change `version` (`supports`) - also for no VM yet (`vm_id` None: a new VM is cloned from the current
@@ -129,13 +130,20 @@ LAST_VERSION_GATE = contract_version.base()
 files and taken in the order of the merges, so a gate on it could name a guest without its change (ADR-491)."""
 
 
-def knows(guest_version: str | None, version: tuple[int, int, int] = CURRENT) -> bool:
-    """`guest_version` is at least `version`; `ValueError` for a gate after `LAST_VERSION_GATE` (name the change)."""
-    if version > LAST_VERSION_GATE:
+def gate(feature: Feature) -> Feature:
+    """`feature` itself; `ValueError` for a version gate after `LAST_VERSION_GATE` (it names its change instead). Every
+    entry point calls it first, so such a gate fails in every test that reaches it, not only on a VM with a record."""
+    if not isinstance(feature, Change) and feature > LAST_VERSION_GATE:
         raise ValueError(
-            f"guest version gate {'.'.join(map(str, version))}: a gate after "
+            f"guest version gate {'.'.join(map(str, feature))}: a gate after "
             f"{'.'.join(map(str, LAST_VERSION_GATE))} names its change, Change(\"<NAME>\") (ADR-491)"
         )
+    return feature
+
+
+def knows(guest_version: str | None, version: tuple[int, int, int] = CURRENT) -> bool:
+    """`guest_version` is at least `version`; `ValueError` for a gate after `LAST_VERSION_GATE` (`gate`)."""
+    gate(version)
     match = None if guest_version is None else _VERSION_RE.match(guest_version)
     if match is None:
         return False
@@ -145,6 +153,7 @@ def knows(guest_version: str | None, version: tuple[int, int, int] = CURRENT) ->
 def supports(guest: tuple[str, Sequence[str]] | None, feature: Feature) -> bool:
     """Whether a guest `(guest_version, guest_changes)` of a golden record has `feature`; None (no record) has
     nothing."""
+    gate(feature)
     if guest is None:
         return False
     if isinstance(feature, Change):
@@ -161,6 +170,7 @@ async def _guest(conn: AsyncConnection[Any], vm_id: str) -> tuple[str, list[str]
 async def current_guest(db_or_conn: Any, vm_id: str | None, version: Feature = CURRENT) -> bool:
     """True when the guest of `vm_id` has `version`: at least that version, or that named change (module docstring);
     `db_or_conn` is a pool or a connection."""
+    gate(version)
     if vm_id is None:
         return True
     if isinstance(db_or_conn, AsyncConnection):
