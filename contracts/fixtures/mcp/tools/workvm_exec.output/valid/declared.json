@@ -1,0 +1,23 @@
+{
+  "job_id": "j-0123456789ab",
+  "command": "bash scripts/ci.sh",
+  "state": "exited",
+  "exit_code": 0,
+  "output": "ok\n",
+  "output_start": 0,
+  "output_bytes": 3,
+  "duration_ms": 1200,
+  "resources": {
+    "declared": {
+      "cpus": 8,
+      "memory_mib": 16384,
+      "disk_gib": null,
+      "sources": [
+        "scripts/ci.sh:2"
+      ]
+    },
+    "size": "large",
+    "reason": "declared",
+    "message": "Resource declaration scripts/ci.sh:2: cpus=8 memory=16GiB - large 8 CPU / 16 GiB."
+  }
+}
