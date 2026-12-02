@@ -56,7 +56,8 @@ on disk, a session user) on the 11 758 files of this repository (62 MB, a 72 MB 
    the first member `.agent-import-changes.json` names every path the import writes or deletes with the git blob its
    file must have now (`null`: none); the other members are the written files. Inside the scanner's lock every named
    file is checked (another content, a link, a directory or a file of another owner: `state_conflict`, nothing
-   changes), then each written file is moved into place with one `rename` and each deleted one unlinked. Files the
+   changes; a change of the session during the moves that follow is `state_conflict` too, with the earlier moves
+   done, and the runner imports the whole tree), then each written file is moved into place with one `rename` and each deleted one unlinked. Files the
    import does not name are never opened; the scanner takes the written files as known and forgets the deleted ones
    (`changing`), so nothing is reported as a change of the session.
 4. **`github.merge_base` sends only changes**: the pre-check's export of the workspace (which it makes anyway for the
@@ -90,7 +91,7 @@ the whole tree at about a minute and a half - the checkout is the next to send o
 - An import, a checkout and the export before a commit no longer wait 5 ms per system call for the interpreter lock;
   a merge of few changes writes few files.
 - A guest before 0.32.0 refuses `changes=true` (`request_invalid`); the runner then imports the whole tree. Such a
-  guest keeps its 5 ms switch interval and its walk per file until its image is updated; the runner's switch
+  guest keeps its switch interval (5 ms, or 1 ms since HOT-55) and its walk per file until its image is updated; the runner's switch
   interval applies at once.
 - Not covered: `github.checkout` still sends the whole tree (the workspace may hold anything; it gets decisions 1 and
   2), and the keeper's import (#389) still writes the whole merged tree - both can use `changes=true` once the

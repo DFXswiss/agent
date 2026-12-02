@@ -763,6 +763,8 @@ def test_an_import_of_changes_must_match_its_list(ws: Session, control_client: C
         changes_tar({"a.txt": a}, ["b.txt"], f("a.txt", b"x")),  # a deletion without its expectation
         changes_tar({"a.txt": "nope"}, [], f("a.txt", b"x")),
         changes_tar({"../a.txt": a}, [], f("a.txt", b"x")),
+        # the list not first: a file of that name elsewhere in a repository is no list (review 1 of the merge)
+        tar_bytes(f("a.txt", b"x"), f(files.CHANGES, json.dumps({"expect": {"a.txt": a}, "delete": []}).encode())),
     ]
     for data in refused:
         reply = do_changes(control_client, data)
@@ -789,3 +791,16 @@ def test_an_import_of_changes_without_a_running_capture_updates_the_index(
     assert files.import_changes(stopped, "repos/o/r", io.BytesIO(data), guard=guard) == {"files": 1, "bytes": 3}
     index = json.loads((work(ws).parent / "capture-index.json").read_text())
     assert index["repos/o/r/a.txt"][2] == hashlib.sha256(b"a2\n").hexdigest()
+
+
+def test_an_unlink_that_meets_a_directory_is_a_state_conflict(tmp_path: Path) -> None:
+    """Review 1 of the merge: a path the session turned into a directory after the check is `state_conflict`, not an
+    error of the guest; the runner then imports the whole tree."""
+    (tmp_path / "d.txt").mkdir()
+    fd = os.open(tmp_path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        with pytest.raises(files.FilesError) as raised:
+            files._unlink(fd, "d.txt")
+    finally:
+        os.close(fd)
+    assert raised.value.code == "state_conflict"

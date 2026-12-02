@@ -147,6 +147,7 @@ def run_daemon(
             def arm(code: int) -> None:
                 timers.append(exit_watchdog(EXIT_GRACE_S, code, stop, host.stderr))
 
+            interval = sys.getswitchinterval()
             sys.setswitchinterval(SWITCH_INTERVAL_S)  # HOT-52 stage 4: file walks in threads beside the loop
             try:
                 return asyncio.run(
@@ -162,6 +163,7 @@ def run_daemon(
                     )
                 )
             finally:
+                sys.setswitchinterval(interval)
                 for timer in timers:  # the event loop ended in time: the process ends on its own way
                     timer.cancel()
         finally:

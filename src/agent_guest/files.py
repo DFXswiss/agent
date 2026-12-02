@@ -43,7 +43,9 @@ member is a regular file of ``expect`` that is not in ``delete``, and every such
 ``request_invalid``). ``dir`` must exist (``not_found``). The members are extracted into the staging directory as
 above; then, inside ``guard(dir, tree_fd, written, deleted)`` (the scanner's ``changing``), every expected file is
 checked - another content, a link, a directory or a file of another owner there is ``state_conflict`` and nothing
-changes - and each written file is moved into place with one ``rename`` (missing parents created as above), each
+changes; a change of the session during the moves that follow makes a move or an unlink fail with ``state_conflict``
+too, with the files before it already in place, and the caller imports the whole tree - and each written file is
+moved into place with one ``rename`` (missing parents created as above), each
 deleted one unlinked. Files the import does not name are never opened. Answer ``{files, bytes}`` of the written
 files.
 
@@ -561,8 +563,10 @@ def import_changes(
 
 def _read_changes(tree: int, done: _Extracted) -> tuple[dict[str, str | None], set[str]]:
     """``expect`` and ``delete`` of the ``CHANGES`` member (removed from the tree), checked against the members."""
-    size = done.regular.pop(CHANGES, None)
-    if size is None or size > MAX_CHANGES_BYTES:
+    if next(iter(done.regular), None) != CHANGES:  # the first member (a file of that name elsewhere is no list)
+        raise FilesError("request_invalid")
+    size = done.regular.pop(CHANGES)
+    if size > MAX_CHANGES_BYTES:
         raise FilesError("request_invalid")
     fd = os.open(CHANGES, READ_FLAGS, dir_fd=tree)
     try:
@@ -655,6 +659,8 @@ def _unlink(target: int, name: str) -> None:
     try:
         with contextlib.suppress(FileNotFoundError):
             os.unlink(parts[-1], dir_fd=parent)
+    except OSError:
+        raise FilesError("state_conflict") from None  # changed by the session since the check (a directory now)
     finally:
         os.close(parent)
 
