@@ -43,6 +43,7 @@ ADR-055 records the design; this file records the smaller decisions.
    `passkeys.prf-required.*` in `de` and `en`. Provider statements are limited to what has a source (report): built-in
    passkeys of Apple (iCloud Keychain, iOS 18 / macOS 15 and later) and Google (Password Manager), and Bitwarden
    "currently" without PRF for stored passkeys. 1Password and Windows Hello are not named (sources weaker or newer).
+   Amended below (2026-12-02).
 7. **The unset recovery slot** (`nonce_unset = HKDF(ed25519 seed, P‖"recovery-unset\0"‖user_id)[:12]`, zero
    plaintext of the bundle's length) is now the slot of every new account. The label exists only in the browser
    (`labels.ts`); hub and runner neither produce nor read it, so the shared vectors do not cover it.
@@ -65,6 +66,27 @@ ADR-055 records the design; this file records the smaller decisions.
     a PRF-less authenticator.
 12. **The acceptance record is history.** `acceptance/FINAL.md` describes the accepted state and is not rewritten;
     `spec/09-milestones.md` and `spec/10-work-packages.md` keep their historical wording.
+
+### Amendment of decision 6 (2026-12-02)
+
+A new user failed three times in a row at registration with a passkey without PRF: the message said that a passkey
+"that can open your data" was needed, but not what was missing nor where to create one, and the retry used the same
+password manager again.
+
+1. **The message** says in plain words what is missing (the key only the passkey can produce; the passkey extension
+   "PRF"), that the browser or the place where the passkey was saved is the cause, and the button reads "Try again
+   with a different passkey" (`passkeys.prf-required.body`, `.retry`).
+2. **One place for the list, now `PrfPlaces`** (`ui/prf-missing/PrfPlaces.tsx`) with the lazily added area
+   `prf-places` (texts load with the screens that show them, not with the first load). It replaces
+   `passkeys.prf-required.works` and `.bitwarden`. What works is named only with a vendor source: Safari from iOS 18 /
+   macOS 15 with iCloud Keychain (WebKit, Apple release notes), an up-to-date Chrome with Google Password Manager
+   (Chromium). Statements without a vendor statement are worded cautiously: iOS 18.4 as a recommendation (reports of
+   cross-device PRF bugs in early iOS 18), Windows Hello as "not reliable, depending on the Windows version" (no
+   Microsoft documentation), password manager extensions such as Bitwarden as "not reliable".
+3. **Warning before the passkey** (`PrfWarning`, both invitation pages): `PublicKeyCredential.getClientCapabilities()`
+   with `extension:prf === false` shows a note (`role="note"`) with the same list; the user may still try. `true` or
+   no answer shows nothing, because only the first sign-in proves PRF (decision 1 stays).
+4. **New test IDs:** `prf-required.why`, `prf-places`, `prf-places.works`, `prf-places.not`, `prf-warning`.
 
 ### Test IDs (`data-testid`) of the web client
 

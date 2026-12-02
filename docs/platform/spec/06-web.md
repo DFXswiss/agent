@@ -229,8 +229,8 @@ No step of the registration asks for the recovery code, and nothing re-types it.
 **PRF required (KOR-22, ADR-055).** A passkey whose sign-in gives no PRF output is not accepted – at registration
 (gesture 2 of §3.1), when adding a passkey (§3.6) and for the new passkey of a recovery (§3.5). One message for all
 three: "This passkey cannot open your data", what is missing in plain words (the data is encrypted with a key only the
-passkey can produce; this passkey does not deliver it – the passkey extension "PRF" is missing – because of the place
-where it was saved, not because of the user), one line about what happened
+passkey can produce; this passkey does not deliver it – the passkey extension "PRF" is missing – because of the browser
+or the place where it was saved, not because of the user), one line about what happened
 (registration: no account was created, the invitation is still valid; adding: the passkey was not added; recovery:
 the passkey was not added, the recovery code still works), what works (Safari from iOS 18 / macOS 15 with the passkey
 in iCloud Keychain, iOS 18.4 recommended; an up-to-date Chrome with the passkey in Google Password Manager), what does
@@ -241,7 +241,7 @@ lazily added area `prf-places` (`prf-places.*`, also the texts of the warning be
 
 **Warning before the passkey.** On both invitation pages (§3.1, §3.1.1) the part that creates a new account asks the
 browser first (`PublicKeyCredential.getClientCapabilities()`, `extension:prf`). Only an explicit `false` shows the
-warning `PrfWarning` above "Create passkey": registration will probably not work in this browser, open the invitation
+warning `PrfWarning` (a note, `role="note"`, like the agent notice on the same page) above "Create passkey": registration will probably not work in this browser, open the invitation
 link in one of the browsers of `PrfPlaces`, and the user may still try. `true` only says that the browser forwards
 PRF, not that the place where the passkey is saved delivers it, so gesture 2 still decides; a browser without the
 method shows nothing. Clean-up before the message: registration – `DELETE /v1/me/registration`

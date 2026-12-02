@@ -57,7 +57,7 @@
   "prf-missing.other": "Öffnen Sie auf einem Gerät, auf dem Sie angemeldet sind, Einstellungen → Passkeys und Wiederherstellung → Passkey hinzufügen, und fügen Sie einen Passkey hinzu, der Ihre Daten öffnen kann (etwa den im Gerät eingebauten).",
   "prf-missing.cancel": "Abmelden",
   "prf-required.title": "Dieser Passkey kann Ihre Daten nicht öffnen",
-  "prf-required.body": "Ihre Daten sind mit einem Schlüssel verschlüsselt, den nur Ihr Passkey erzeugen kann. Der eben angelegte Passkey liefert diesen Schlüssel nicht (technisch: die Passkey-Erweiterung „PRF“ fehlt). Das liegt am Ort, an dem er gespeichert wurde – oft an einer Passwortmanager-Erweiterung –, nicht an Ihnen.",
+  "prf-required.body": "Ihre Daten sind mit einem Schlüssel verschlüsselt, den nur Ihr Passkey erzeugen kann. Der eben angelegte Passkey liefert diesen Schlüssel nicht (technisch: die Passkey-Erweiterung „PRF“ fehlt). Das liegt am Browser oder am Ort, an dem er gespeichert wurde – oft an einer Passwortmanager-Erweiterung –, nicht an Ihnen.",
   "prf-required.register": "Es bleibt kein Konto zurück; Ihre Einladung gilt weiter.",
   "prf-required.add": "Der Passkey wurde nicht hinzugefügt.",
   "prf-required.recover": "Der Passkey wurde nicht hinzugefügt; Ihr Wiederherstellungscode gilt weiter.",

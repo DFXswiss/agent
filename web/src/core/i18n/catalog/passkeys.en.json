@@ -57,7 +57,7 @@
   "prf-missing.other": "On a device where you are signed in, open Settings → Passkeys and recovery → Add passkey, and add a passkey that can open your data (for example the one built into the device).",
   "prf-missing.cancel": "Sign out",
   "prf-required.title": "This passkey cannot open your data",
-  "prf-required.body": "Your data is encrypted with a key that only your passkey can produce. The passkey you just created does not deliver this key (technically: the passkey extension “PRF” is missing). This is caused by the place where it was saved – often a password manager extension – not by you.",
+  "prf-required.body": "Your data is encrypted with a key that only your passkey can produce. The passkey you just created does not deliver this key (technically: the passkey extension “PRF” is missing). This is caused by the browser or the place where it was saved – often a password manager extension – not by you.",
   "prf-required.register": "No account remains; your invitation is still valid.",
   "prf-required.add": "The passkey was not added.",
   "prf-required.recover": "The passkey was not added; your recovery code still works.",

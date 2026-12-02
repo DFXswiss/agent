@@ -28,7 +28,7 @@ export function PrfWarning({ check = prfSupport }: PrfWarningProps) {
   if (support !== 'unsupported') return null;
   return (
     <section
-      role="alert"
+      role="note"
       className="flex flex-col gap-2 rounded border border-amber-600 bg-amber-50 p-3"
       data-testid="prf-warning"
     >
