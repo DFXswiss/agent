@@ -919,6 +919,33 @@ describe('the memory and CPU bars and the reason of the warning (DEVICE-CPU)', (
   });
 });
 
+describe('whom a platform device serves (ADR-471)', () => {
+  it('shows the organizations, sessions and VMs, and says when the device joined by itself', async () => {
+    const { w, devices } = await deviceWorld({ as: 'bob' });
+    const { dev1, dev2 } = w.others;
+    devices[0] = hubRow(dev1.id, { serves: { orgs: 3, joined_by_itself: true, sessions: 5, vms: 2 } });
+    devices[1] = hubRow(dev2.id, { serves: { orgs: 1, joined_by_itself: false, sessions: 0, vms: 0 } });
+    mount(w, at, `/o/${w.org}/devices`);
+    await waitFor(() => expect(within(item(dev1.id)).getByTestId('devices.item.serves')).toBeVisible());
+    const joined = within(item(dev1.id)).getByTestId('devices.item.serves');
+    expect(joined).toHaveTextContent('Organizations served: 3 · sessions: 5 · VMs: 2');
+    expect(within(joined).getByTestId('devices.item.serves.joined')).toHaveTextContent(
+      'Joined by itself, without an assignment by an admin',
+    );
+    const assigned = within(item(dev2.id)).getByTestId('devices.item.serves');
+    expect(assigned).toHaveTextContent(/^Organizations served: 1 · sessions: 0 · VMs: 0$/);
+    expect(within(assigned).queryByTestId('devices.item.serves.joined')).toBeNull();
+  });
+
+  it('shows nothing of it for a device the hub reports no figures for', async () => {
+    const { w, devices } = await deviceWorld({ as: 'bob' });
+    devices[0] = hubRow(w.others.dev1.id);
+    mount(w, at, `/o/${w.org}/devices`);
+    await waitFor(() => expect(within(item(w.others.dev1.id)).getByTestId('devices.item.memory')).toBeVisible());
+    expect(within(item(w.others.dev1.id)).queryByTestId('devices.item.serves')).toBeNull();
+  });
+});
+
 describe('the whole organization (ADR-075)', () => {
   it('shows the capacity details, the VMs with workgroup and sessions, and "Whole organization"', async () => {
     const { w, one, devices } = await deviceWorld({ as: 'bob' });
