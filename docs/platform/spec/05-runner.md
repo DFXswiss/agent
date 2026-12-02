@@ -1156,8 +1156,11 @@ the pool whose binding ended, and for any other access. Deltas of different subs
 - Transcript: control tails `…/home/.claude/projects/<cwd-key>/<claude_session_id>.jsonl` as root; `assistant`
   text blocks → `session.output` (one record per message), `tool_use`/`tool_result` pairs → `session.tool`.
   The transcript is display content only; usage comes from the gateway (§10.4).
-- Files: `PostToolUse` + a workspace scan every 5 s (mtime/size, sha256 for changed files ≤ 10 MiB) → `session.file`
-  for changes not already reported. A tree the platform imports (`files/import`: `github.checkout`, results of a
+- Files: `PostToolUse` + a workspace scan every 5 s while the agent works (mtime/size, sha256 for changed files
+  ≤ 10 MiB) → `session.file` for changes not already reported. A session that waits for a prompt (`idle`) is scanned
+  once after its turn and again only when its transcript grows, it works again or it ends (HOT-55); a file a
+  background job of the agent writes meanwhile is reported then. A walk of t seconds makes the next pass wait at
+  least 10 t. A tree the platform imports (`files/import`: `github.checkout`, results of a
   work VM) becomes the scanner's baseline and is never reported file by file (pending changes are reported before
   the move, under the scanner lock). Dependency, virtual-environment, build and cache directories (`node_modules`,
   `.venv`, `dist`, `target`, …) are not scanned. A pass with more than 100 changed files, and the part beyond 1 000
@@ -1987,7 +1990,8 @@ Pipeline for every `request_operation`:
    record stays usable); the operator's account stays the last fallback there. A `github.commit` whose author or
    committer is a company record has that record as both, is signed with its key (`signing:"none"` is
    `identity_forbidden`, a record without key `identity_unavailable`) and names the acting human first as
-   `Co-authored-by` with the login of that human's own primary identity (`identity_unavailable` without one). The
+   `Co-authored-by` with the login of that human's own primary identity; a human without one (none, a copy of the
+   operator's account, or the committing account itself) gets no trailer and the commit goes on (ADR-113 section 3). The
    runner announces the feature `github.enablement`.
 4. Dedupe tag (`04-crypto.md` §4.10) with the current WK epoch.
 5. Encrypted `operation.params` event; `POST /v1/device/operations` (with `triggered_by` = the acting human and, for

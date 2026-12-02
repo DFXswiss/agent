@@ -246,6 +246,122 @@ def test_a_larger_start_takes_the_mark_of_the_start_it_cancels(world: World, mon
     assert answer["resources"]["reason"] == "enlarged"
 
 
+def test_the_mark_stays_when_the_first_job_does_not_start(world: World) -> None:
+    """The mirror of the first job on a replacement VM fails: the mark stays, so the next job is mirrored and says
+    `enlarged`."""
+
+    async def body(vms: WorkVms) -> tuple[CallFailed, dict[str, Any], dict[str, str], dict[str, str]]:
+        await guest(vms)
+        await vms.request(session(), {})
+        await vms.request(session(), {"size": "large"})
+        world.export_error = GuestRefused("files", 400, "size_exceeded")
+        with pytest.raises(CallFailed) as caught:
+            await vms.call(None, session(), "workvm_exec", run("jest"))
+        marks = dict(vms.enlarged)
+        world.export_error = None
+        retried = await vms.call(None, session(), "workvm_exec", run("jest"))
+        return caught.value, retried, marks, dict(vms.enlarged)
+
+    failed, retried, marks, after = world.run(body)
+    assert failed.error == "unavailable"
+    assert list(marks.values()) == ["standard"]
+    assert retried["resources"]["reason"] == "enlarged"
+    assert "synced" in retried
+    assert after == {}
+
+
+def test_a_main_sessions_own_vm_is_replaced_beside_the_task_vm(world: World) -> None:
+    """A main session with its own VM and a task VM: only its own VM is replaced, by a session VM; the task VM stays."""
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        await guest(vms)
+        await vms.request(session(), {})
+        await vms.request(session(), {"scope": "session"})
+        return await vms.call(None, session(), "workvm_exec", run("bash ci.sh"))
+
+    result = world.run(body)
+    assert result["resources"]["reason"] == "enlarged"
+    assert sorted((vm.scope, vm.size) for vm in live(world)) == [("session", "large"), ("task", "standard")]
+
+
+def test_a_repeated_call_joins_the_own_replacement_and_keeps_the_task_vm(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The own VM's larger replacement waits in the capacity queue, so it has no row yet: a repeated call joins it and
+    does not replace the task VM."""
+    monkeypatch.setattr(manager_module, "START_JOIN_SECONDS", 0.05)
+
+    async def body(vms: WorkVms) -> tuple[list[dict[str, Any]], list[tuple[str, str]]]:
+        await guest(vms)
+        await vms.request(session(), {})
+        await vms.request(session(), {"scope": "session"})
+        vms.deps.sleep = poll
+        world.free_mib = 1024  # the large replacement does not fit: it waits in the queue without a row
+        answers = [await vms.call(None, session(), "workvm_exec", run("bash ci.sh"))]
+        answers.append(await vms.call(None, session(), "workvm_exec", run("bash ci.sh")))
+        waiting = sorted((vm.scope, vm.size) for vm in await records.live(vms.deps.db))
+        world.free_mib = 1_000_000
+        for start in list(vms.starting.values()):
+            await asyncio.wait({start.task})
+        return answers, waiting
+
+    (first, second), waiting = world.run(body)
+    assert (first["state"], second["state"]) == ("starting", "starting")
+    assert first["workvm_id"] == second["workvm_id"]
+    assert waiting == [("task", "standard")]  # the replacement had no row when the second call came
+    assert sorted((vm.scope, vm.size) for vm in live(world)) == [("session", "large"), ("task", "standard")]
+
+
+def test_a_failed_own_replacement_is_answered_and_keeps_the_task_vm(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The own VM's larger replacement fails while no call waits: the next call answers that failure, once, and does
+    not fall back to (or replace) the task VM."""
+    monkeypatch.setattr(manager_module, "START_JOIN_SECONDS", 0.05)
+    gate = Gate()
+
+    async def body(vms: WorkVms) -> tuple[dict[str, Any], CallFailed]:
+        await guest(vms)
+        await vms.request(session(), {})
+        await vms.request(session(), {"scope": "session"})
+
+        async def broken(slot: int, image: str) -> str:
+            await gate.base_for(slot, image)
+            raise RuntimeError("clone failed")
+
+        vms.deps.base_for = broken
+        vms.deps.sleep = poll
+        first = await vms.call(None, session(), "workvm_exec", run("bash ci.sh"))
+        gate.event.set()
+        for start in list(vms.starting.values()):
+            await asyncio.wait({start.task})
+        with pytest.raises(CallFailed) as caught:
+            await vms.call(None, session(), "workvm_exec", run("bash ci.sh"))
+        return first, caught.value
+
+    first, failed = world.run(body)
+    assert first["state"] == "starting"
+    assert failed.error == "unavailable"
+    assert failed.message.startswith("No work VM could be obtained")
+    assert [(vm.scope, vm.size) for vm in live(world)] == [("task", "standard")]
+
+
+def test_a_smaller_vm_already_deleted_by_another_call_lets_the_replacement_go_on(world: World) -> None:
+    """`delete` answers False because another call removed the VM first: nothing holds the scope, so `_replace`
+    does not refuse."""
+
+    async def body(vms: WorkVms) -> None:
+        await guest(vms)
+        await vms.call(None, session(), "workvm_exec", run("jest"))
+        [small] = await records.live(vms.deps.db)
+        await vms.delete(small, reason="released")
+        choice = vms.size_for(resources.parse("cpus=8 memory=16GiB", "ci.sh", 2))
+        await vms._replace(small, choice)
+
+    world.run(body)
+    assert live(world) == []
+
+
 def test_a_main_sessions_own_vm_is_replaced_by_an_own_vm(world: World) -> None:
     """A main session that works in its own session VM keeps working in its own one, not in the task VM."""
 

@@ -25,7 +25,7 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from agent_runner.metrics import cpu, memory
@@ -257,16 +257,41 @@ class GuestSession:
     values: Mapping[str, int | None]
 
 
+GUEST_SERVICES = ("control", "api")
+"""The guest services whose memory `GET /v1/metrics` may report (`services`, HOT-55)."""
+
+
+@dataclass(frozen=True)
+class GuestService:
+    rss_bytes: int
+    threads: int
+
+
 @dataclass(frozen=True)
 class GuestMetrics:
     vm: Mapping[str, int]
     load1: float
     sessions: tuple[GuestSession, ...]
+    services: Mapping[str, GuestService] = field(default_factory=dict)
+    """Memory of the guest services (HOT-55); empty for a guest image that does not report it."""
     memory: Memory = MISSING
     """The VM's memory health (MEMORY-HEALTH); `unavailable` from a guest that does not send it."""
     cpu: Reading | None = None
     """The VM's CPU reading (CPU-HEALTH, `cpu.from_guest`); its counters are None from a guest that does not send
     them."""
+
+
+def _services(value: object) -> dict[str, GuestService]:
+    if value is None:
+        return {}
+    if not isinstance(value, dict) or not set(value) <= set(GUEST_SERVICES):
+        raise ProbeError("guest")
+    found: dict[str, GuestService] = {}
+    for name, item in value.items():
+        if not isinstance(item, dict) or set(item) != {"rss_bytes", "threads"}:
+            raise ProbeError("guest")
+        found[name] = GuestService(_count(item["rss_bytes"]), _count(item["threads"]))
+    return found
 
 
 def _count(value: object) -> int:
@@ -308,10 +333,12 @@ def parse_guest_metrics(data: Mapping[str, Any]) -> GuestMetrics:
             raise ProbeError("guest")
     if "cpu_count" in vm and cpu.vcpus(vm["cpu_count"]) is None:
         raise ProbeError("guest")
+    services = _services(data.get("services"))
     return GuestMetrics(
         {name: _count(vm.get(name)) for name in VM_FIELDS},
         float(load),
         parsed,
+        services,
         memory=memory.from_guest(vm),
         cpu=cpu.from_guest(vm),
     )

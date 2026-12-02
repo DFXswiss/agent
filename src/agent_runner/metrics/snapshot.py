@@ -4,7 +4,7 @@ sinks (`textfile`, `outbox`)."""
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 
 from agent_runner.github.quota import Sample
@@ -12,6 +12,7 @@ from agent_runner.metrics.cpu import Cpu
 from agent_runner.metrics.device import DeviceValues
 from agent_runner.metrics.load import DeviceLoad
 from agent_runner.metrics.memory import Memory
+from agent_runner.metrics.parsers import GuestService
 from agent_runner.metrics.session import SessionEntry
 from agent_runner.metrics.workvm import WorkvmEntry
 from agent_runner.sessions.gate import QueueState
@@ -79,6 +80,8 @@ class VmEntry:
     """CPU health inside the guest (CPU-HEALTH, `cpu.Tracker`), present and absent like `memory`."""
     host_cpu_ratio: float | None = None
     """Cores of the device the VZ process uses (`%cpu` / 100; the device load page)."""
+    guest_services: Mapping[str, GuestService] = field(default_factory=dict)
+    """Resident memory and threads of the guest services, as the guest reported them (HOT-55); empty without."""
 
 
 @dataclass(frozen=True)

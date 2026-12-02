@@ -135,6 +135,7 @@ class Sampler:
             memory=(guest.memory if guest is not None else MISSING) if row.state in PROBED_STATES else None,
             cpu=self.cpu.sample(row.id, None if guest is None else guest.cpu) if row.state in PROBED_STATES else None,
             host_cpu_ratio=host.cpu_ratio if host is not None else None,
+            guest_services=dict(guest.services) if guest is not None else {},
         )
 
     def _workvm_cpu(self, entries: tuple[workvm.WorkvmEntry, ...]) -> tuple[workvm.WorkvmEntry, ...]:
