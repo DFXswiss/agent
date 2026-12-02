@@ -38,7 +38,7 @@ import { isRecord } from '../registry';
 import { memoize } from '../store/selectors';
 import type { ScopeEvents } from '../store/slices/events';
 import type { StoreState } from '../store/store';
-import type { TasksContext } from '../tasks/pull';
+import { assertStoreGeneration, type TasksContext } from '../tasks/pull';
 import { certified, wrapCredentialKey } from '../tasks/send';
 import {
   actorOf,
@@ -573,6 +573,7 @@ export async function assignDevice(
 
 /** Renames a device: a new `device.profile` event (org scope, `ref` = device), read into the store at once. */
 export async function renameDevice(context: TasksContext, org: string, device: string, input: string): Promise<void> {
+  const generation = context.store.generation;
   const label = deviceLabel(input) ?? refuse('params_invalid');
   const actor = actorOf(context.store, org);
   const state = actor.log.state;
@@ -594,10 +595,13 @@ export async function renameDevice(context: TasksContext, org: string, device: s
     ref: device,
   });
   const event = await sealEvent(orgKey, header, bodyJson({ label }), actor.identity.sig.privateKey);
+  assertStoreGeneration(context.store, generation);
   const answer = await context.client.request('POST', '/v1/events', { body: { events: [{ event }] } });
+  assertStoreGeneration(context.store, generation);
   const result = isRecord(answer) && Array.isArray(answer.results) ? answer.results[0] : null;
   if (!isRecord(result) || result.scope_id !== org || !Number.isSafeInteger(result.scope_seq)) {
     throw new HubError('unavailable', 200);
   }
   await context.ingest(org, org, [{ scope_seq: result.scope_seq as number, received_at: null, event }]);
+  assertStoreGeneration(context.store, generation);
 }

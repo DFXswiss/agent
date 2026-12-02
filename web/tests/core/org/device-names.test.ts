@@ -20,7 +20,7 @@ import { formatTime } from '../../../src/core/encoding/time';
 import { EventReader } from '../../../src/core/store/reader';
 import { MAX_EVENTS, putEvents } from '../../../src/core/store/slices/events';
 import type { Actor } from '../log/world';
-import { orgWorld, type OrgWorld } from './world';
+import { orgWorld, resetSignIn, type OrgWorld } from './world';
 
 const CAPACITY = {
   vm_memory_budget_mib: 8192,
@@ -327,5 +327,63 @@ describe('labelling devices without a label', () => {
     expect(await labelUnnamedDevicesOnce(w.context, w.org)).toEqual([a.dev1!.id]);
     expect(await labelUnnamedDevicesOnce(w.context, w.org)).toBeNull();
     expect(w.client.of(`GET /v1/orgs/${w.org}/devices`)).toHaveLength(2);
+  });
+
+  it('drops an old profile page before ingest and lets the same user start in the fresh generation', async () => {
+    const { w, a } = await setup();
+    let release!: (answer: unknown) => void;
+    let opened!: () => void;
+    const started = new Promise<void>((resolve) => {
+      opened = resolve;
+    });
+    w.client.on(
+      `GET /v1/scopes/${w.org}/events`,
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+          opened();
+        }),
+    );
+    w.client.on(`GET /v1/orgs/${w.org}/devices`, () => ({
+      devices: [hubRow(a.dev1!.id, { name_hint: 'Mac Studio M5 Ultra' })],
+    }));
+
+    const old = labelUnnamedDevicesOnce(w.context, w.org);
+    await started;
+    resetSignIn(w);
+    w.client.on(`GET /v1/scopes/${w.org}/events`, () => ({ events: [], next_before: null, head: 0 }));
+    expect(await labelUnnamedDevicesOnce(w.context, w.org)).toEqual([a.dev1!.id]);
+
+    const ingests = w.context.ingest.mock.calls.length;
+    release({ events: [], next_before: null, head: 0 });
+    expect(await old).toBeNull();
+    expect(w.context.ingest).toHaveBeenCalledTimes(ingests);
+    expect(w.client.of(`GET /v1/orgs/${w.org}/devices`)).toHaveLength(1);
+    expect(w.client.of('POST /v1/events')).toHaveLength(1);
+  });
+
+  it('does not submit names from a device page answered after the generation changed', async () => {
+    const { w, a } = await setup();
+    let release!: (answer: unknown) => void;
+    let opened!: () => void;
+    const started = new Promise<void>((resolve) => {
+      opened = resolve;
+    });
+    w.client.on(
+      `GET /v1/orgs/${w.org}/devices`,
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+          opened();
+        }),
+    );
+
+    const old = labelUnnamedDevicesOnce(w.context, w.org);
+    await started;
+    resetSignIn(w);
+    release({ devices: [hubRow(a.dev1!.id, { name_hint: 'Mac Studio M5 Ultra' })] });
+
+    expect(await old).toBeNull();
+    expect(w.client.of('POST /v1/events')).toHaveLength(0);
   });
 });
