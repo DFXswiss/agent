@@ -137,8 +137,11 @@ evening of 2026-12-01. Changed against the decision above:
   preparation and the digest always follow it.
 - **The keeper gives way to instructions** (§3): GitHub reads, the export and the merge run without the session's lock;
   the lock is taken only for the switch (ref update, import, notice), never while a delivery waits for it, and the
-  keeper stops at every safe point when a prompt arrived. Candidates run side by side; a candidate whose round of an
-  earlier tick still runs is left alone, and a failure ends only its own candidate's round. The resume of a suspended
+  keeper stops at every safe point when a prompt arrived. The candidates of one tick run side by side, and a failure
+  ends only its own candidate's round. The daemon's loop (`github/tasks.py`) starts the next tick only after every
+  candidate's round of the current one ended, so ticks never overlap and a slow candidate delays the next tick for all
+  candidates; the guard that leaves a candidate alone while its round still runs (`keeper.running`) only takes effect
+  when `keeper.run_once` is called again before an earlier call ended. The resume of a suspended
   session for a notice runs without the lock.
 - **Crash between ref update and import** (§3): the row is `merging` with the merge commit before the ref moves
   (runner migration `0057_keeper_merging`). A failed ref update is checked against the branch at once: a branch that
