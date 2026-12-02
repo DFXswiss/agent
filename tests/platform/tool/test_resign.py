@@ -130,7 +130,8 @@ def test_a_chain_may_end_at_an_agent_whose_session_ended() -> None:
 
     def counted(method: str, path: str) -> dict[str, Any]:
         calls.append(path)
-        return answer(method, path)
+        rows: dict[str, Any] = answer(method, path)
+        return rows
 
     account: Any = SimpleNamespace(user_id=ALICE, all_user_logs=lambda: [verified(log)], call=counted)
     assert set(Resigner(account).replaced()) == {v.pid("bot"), v.pid("bot2")}
