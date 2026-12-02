@@ -126,6 +126,7 @@ SPEC_OUTBOX_AUDIT = (
     " dfx.read"  # ADR-110 section 6 (contracts/changes/DBG-01.md)
     " session.continued"  # ADR-070 addendum HOT-28 (contracts/changes/HOT-28.md)
     " ci.job"  # spec 16 section 18.1 (contracts/changes/CI-01.md)
+    " loki.read"  # ADR-440 section 5 (contracts/changes/LOKI-01.md)
 )
 # 03-api.md section 8.1: the session platform tools that read (request_operation writes).
 SPEC_MCP_TOOLS = (
@@ -221,6 +222,8 @@ ADR106_AUDIT = "vnc.connect vnc.close"
 ADR113_AUDIT = "github.enablement"
 # spec 16 section 18.1 (CI-01): one step of the platform's own checks of a pull request head
 CI01_AUDIT = "ci.job"
+# ADR-440 section 5 (contracts/changes/LOKI-01.md): a session queried the production logs.
+LOKI01_AUDIT = "loki.read"
 SPEC_TASK_STATES = "scheduling starting working idle failed closed"
 # 03-api.md section 4.6.2, ADR-075 section 7: reasons of a waiting task beyond the session failure reasons
 SPEC_WAITING_REASONS = (
