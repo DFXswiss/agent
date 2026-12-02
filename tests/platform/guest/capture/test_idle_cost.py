@@ -70,6 +70,7 @@ class Clock:
 @pytest.fixture
 def capture(context: ControlContext) -> Iterator[tuple[Capture, Clock, list[str]]]:
     clock = Clock()
+
     def run(*args: Any, **kwargs: Any) -> subprocess.CompletedProcess[str]:
         return subprocess.CompletedProcess([], 0, "", "")
 
