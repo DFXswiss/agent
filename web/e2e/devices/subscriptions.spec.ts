@@ -6,13 +6,9 @@
 // section 12.3b): in its category ("DFX Workspace" by its use), with what the former table showed on its third level and
 // an (i) at every figure. The pictures of the card and the page – light and with a dark colour scheme requested – are
 // kept in the test output. "Who used how much" (KOR-75, ADR-103): the
-// device reports a session's tokens on that subscription; the sub-page `/subscriptions/usage`, linked from the page and
-// opened directly, shows the person, the tokens and the estimated share of the measured 5-hour window, then the week
-// and a chosen span. The course of "net free" (SUB-HISTORY, ADR-091 §3c):
-// the measurement the hub kept is the chart's newest point at the top of the page – tooltip, data table, ranges and
-// "Fable" – checked as text only (E-46); with the preview of the next 7 days (ADR-091 §3d): its switch, its sentence,
-// its milestones, its marked values in the tooltip, the legend and the data table, and its value at now equal to the
-// figure of the list.
+// device reports a session's tokens on that subscription; the page shows the person, the tokens and the estimated share
+// of the measured 5-hour window, then the week and a chosen span.
+import type { Page } from '@playwright/test';
 import { expect, test } from '../fixtures/test.ts';
 import { answer, reportQuotas } from '../helpers/credentials.ts';
 import { mainSession, walk } from '../helpers/director.ts';
@@ -20,6 +16,33 @@ import { layoutProblems } from '../helpers/layout-checks.ts';
 import { seedUsage } from '../helpers/monitoring.ts';
 import { freshUser, sendPrompt, START_STEPS } from '../helpers/tasks.ts';
 import { PageUser } from '../helpers/user.ts';
+
+type FreshUser = Awaited<ReturnType<typeof freshUser>>;
+
+async function connectSubscription(
+  page: Page,
+  baseURL: string,
+  email: string,
+): Promise<{ user: FreshUser; api: PageUser }> {
+  const user = await freshUser(page, baseURL);
+  const api = await PageUser.open(page, user.recoveryCode);
+  await page.goto('/settings');
+  await page.getByTestId('login.submit').click();
+  await page.getByTestId('claude.connect').click();
+  await expect(page.getByTestId('claude.devices.select')).toHaveValue(user.device);
+  await page.getByTestId('claude.start').click();
+  await expect(page.getByTestId('claude.waiting')).toBeVisible();
+  await answer(user.device, [{ body: { step: 'authorize', url: 'https://claude.ai/oauth/authorize?code=true' } }]);
+  await expect(page.getByTestId('claude.authorize.open')).toBeVisible();
+  await page.getByTestId('claude.code').fill('the-code#state');
+  await page.getByTestId('claude.code.send').click();
+  await expect(page.getByTestId('claude.code.send')).toHaveText('Code sent');
+  await answer(user.device, [
+    { body: { step: 'done', email }, final: true, store: { kind: 'claude_subscription', email } },
+  ]);
+  await expect(page.getByTestId('claude.connected')).toBeVisible();
+  return { user, api };
+}
 
 test('who used how much: the person, the tokens and the estimated share per period', async ({
   page,
@@ -351,27 +374,7 @@ test('the readings and owner actions show once, in their category on three level
   baseURL,
 }, info) => {
   await page.clock.install({ time: new Date() });
-  const user = await freshUser(page, baseURL!);
-  const api = await PageUser.open(page, user.recoveryCode);
-  await page.goto('/settings');
-  await page.getByTestId('login.submit').click();
-  await page.getByTestId('claude.connect').click();
-  await expect(page.getByTestId('claude.devices.select')).toHaveValue(user.device);
-  await page.getByTestId('claude.start').click();
-  await expect(page.getByTestId('claude.waiting')).toBeVisible();
-  await answer(user.device, [{ body: { step: 'authorize', url: 'https://claude.ai/oauth/authorize?code=true' } }]);
-  await expect(page.getByTestId('claude.authorize.open')).toBeVisible();
-  await page.getByTestId('claude.code').fill('the-code#state');
-  await page.getByTestId('claude.code.send').click();
-  await expect(page.getByTestId('claude.code.send')).toHaveText('Code sent');
-  await answer(user.device, [
-    {
-      body: { step: 'done', email: 'seat-1@example.com' },
-      final: true,
-      store: { kind: 'claude_subscription', email: 'seat-1@example.com' },
-    },
-  ]);
-  await expect(page.getByTestId('claude.connected')).toBeVisible();
+  const { user, api } = await connectSubscription(page, baseURL!, 'seat-1@example.com');
   await reportQuotas(user.device, api.userId, [
     { window: 'five_hour', used_percent: 41, resets_in_s: 3 * 3600 + 12 * 60 },
     { window: 'seven_day', used_percent: 82, resets_in_s: 6 * 86400 },
@@ -577,4 +580,38 @@ test('the readings and owner actions show once, in their category on three level
     'the login ends soon · no mailbox stored for an automatic login',
     'log in now',
   );
+});
+
+test('a human-check account stays open with its recent quota window on Home', async ({ page, baseURL }) => {
+  const { user, api } = await connectSubscription(page, baseURL!, 'human-check@example.com');
+  await reportQuotas(user.device, api.userId, [{ window: 'five_hour', used_percent: 10, resets_in_s: 3600 }], {
+    cause: 'token_expired',
+    blocker: 'human_check',
+  });
+
+  await page.goto(`/o/${user.org}`);
+  await page.getByTestId('login.submit').click();
+  const card = page.getByTestId('subscriptions.card');
+  await expect(card.getByTestId('subscriptions.provider.total')).toHaveText('1 subscription');
+  await card.getByTestId('subscriptions.provider.toggle').click();
+
+  const account = card.getByTestId('subscriptions.account');
+  const need = account.getByTestId('subscriptions.need');
+  await expect(need).toHaveAttribute('data-status', 'check_needed');
+  await expect(need.getByTestId('subscriptions.need.status')).toHaveText('Check needed');
+  const action = need.getByRole('link', { name: 'pass the check now', exact: true });
+  await expect(action).toBeVisible();
+  await expect(action).toHaveAttribute('href', '/settings#credentials');
+
+  const toggle = account.getByTestId('subscriptions.account.toggle');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(account.getByTestId('subscriptions.account.windows')).toBeVisible();
+  const recent = account.locator('[data-window="five_hour"]');
+  await expect(recent).toBeVisible();
+  await expect(recent.getByTestId('subscriptions.account.window.free')).toHaveText('90% free');
+  await expect(account.getByTestId('subscriptions.account.age')).toHaveAttribute('data-old', 'no');
+  await expect(action).toBeVisible();
+  await expect(page).toHaveURL(new URL(`/o/${user.org}`, baseURL!).toString());
 });

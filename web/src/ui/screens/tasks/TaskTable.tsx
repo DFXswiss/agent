@@ -10,8 +10,8 @@
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef } from 'react';
 import { formatNumber } from '../../../core/i18n';
 import type { ListId } from '../../../core/lists/ids';
+import { taskList, type TaskRow } from '../../../core/store/slices/tasks';
 import type { StoreState } from '../../../core/store/store';
-import type { TaskRow } from '../../../core/store/slices/tasks';
 import { TASK_STATES } from '../../../core/tasks/countdown';
 import { byOverview, filterKey, parseFilter } from '../../../core/tasks/filters';
 import { PAGE_SIZE } from '../../../core/tasks/list';
@@ -25,6 +25,7 @@ import {
   selectOverview,
 } from '../../../core/tasks/overview';
 import { taskAssignee, taskTopic } from '../../../core/tasks/tickets';
+import { OTHER_ORGS_MS } from '../home/Overview';
 import { useLiveReload } from '../../hooks/useLiveReload';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
@@ -55,6 +56,8 @@ export interface TaskTableProps {
   readonly listId?: ListId;
   /** The workgroups to list (only ones the user can read). */
   readonly wgs: readonly string[];
+  /** Visible workgroups outside the organization covered by the current live channel. */
+  readonly fallbackWgs?: readonly string[];
   /** The hub filters as a list key (`core/tasks/filters.ts`: the state alone, or with the ticket fields; null: all). */
   readonly state: string | null;
   /** Only the tasks of this owner (null: everyone's). */
@@ -145,6 +148,7 @@ export function TaskTable({
   orgs,
   listId = 'tasks.list',
   wgs,
+  fallbackWgs = [],
   state,
   mine = null,
   search = '',
@@ -164,6 +168,8 @@ export function TaskTable({
   // the same array while the workgroups are the same (the lists load again only when they or the state change)
   const wgsKey = JSON.stringify(wgs);
   const lists = useMemo(() => JSON.parse(wgsKey) as string[], [wgsKey]);
+  const fallbackKey = JSON.stringify(fallbackWgs);
+  const fallbackLists = useMemo(() => JSON.parse(fallbackKey) as string[], [fallbackKey]);
   const query: OverviewQuery = useMemo(
     () => ({ org, wgs: lists, state, mine, search, githubOrg, githubRepo }),
     [org, lists, state, mine, search, githubOrg, githubRepo],
@@ -190,6 +196,33 @@ export function TaskTable({
   const workingData = useLoadedOverview(stageQueries.working, board && stageKeys.working !== undefined);
   const noAgentData = useLoadedOverview(stageQueries['no-agent'], board && stageKeys['no-agent'] !== undefined);
   const closedData = useLoadedOverview(stageQueries.closed, board && stageKeys.closed !== undefined);
+  const fallbackStates = useMemo(
+    () =>
+      BOARD_STAGES.flatMap((stage) => {
+        const key = stageKeys[stage];
+        return key !== undefined && byOverview(key) ? [key] : [];
+      }),
+    [stageKeys],
+  );
+  useEffect(() => {
+    if (!board || fallbackLists.length === 0 || fallbackStates.length === 0) return;
+    let running = false;
+    const refresh = () => {
+      if (running) return;
+      // Do not reset a page while its first or next page is still being read. The next bounded tick will retry.
+      const tasks = app.store.getState().tasks;
+      if (fallbackStates.some((filter) => fallbackLists.some((wg) => taskList(tasks, wg, filter).status === 'loading')))
+        return;
+      running = true;
+      void Promise.all(fallbackStates.map((filter) => invalidateOverview(app.tasks, fallbackLists, filter))).finally(
+        () => {
+          running = false;
+        },
+      );
+    };
+    const timer = setInterval(refresh, OTHER_ORGS_MS);
+    return () => clearInterval(timer);
+  }, [app, board, fallbackLists, fallbackStates]);
   const stageData: Readonly<Record<BoardStage, LoadedOverview>> = useMemo(
     () => ({ waiting: waitingData, working: workingData, 'no-agent': noAgentData, closed: closedData }),
     [waitingData, workingData, noAgentData, closedData],
