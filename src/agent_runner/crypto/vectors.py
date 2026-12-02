@@ -694,6 +694,8 @@ def build_event() -> Json:
             verify("float_epoch", _replace_header(wg_event, epoch=3.5), "header_invalid"),
             verify("extra_object_key", {**wg_event, "seq": 1}, "header_invalid"),
             verify("ct_not_b64u", {**wg_event, "ct": str(wg_event["ct"]) + "="}, "header_invalid"),
+            # one byte above the bound of every kind: the size is checked before the signature (E8 before E4)
+            verify("ct_over_limit", {**wg_event, "ct": b64u_encode(bytes(event.MAX_CT_BYTES + 1))}, "size_exceeded"),
             verify("header_changed_after_signing", _replace_header(wg_event, epoch=4), "signature_invalid"),
             verify("other_author_key", wg_event, "signature_invalid", _pk("bob")),
             verify("signature_not_b64u", {**wg_event, "sig": "*"}, "signature_invalid"),

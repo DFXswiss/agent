@@ -30,7 +30,9 @@ the host, 00-overview.md section 3 B4: a guest never speaks for another VM's ses
   again at once (`model.gateways.credential_missing`; KOR-02).
 
 A record whose body cannot be turned into an item (`JournalRecordInvalid`, a draft refused by the seal checks) is
-skipped with a fact line; the cursor moves on, so one bad record never blocks the journal.
+skipped with a fact line; the cursor moves on, so one bad record never blocks the journal. Not so a `session.state`
+record of a session on this VM: a report that cannot be read or applied ends the session `failed` with
+`guest_unreachable` (fact line `runner.journal state_unreadable`), never leaves it `working` (HOT-51, ADR-371).
 """
 
 from __future__ import annotations
@@ -47,6 +49,7 @@ from agent_runner.sessions import records
 from agent_runner.sessions.clip import cap, clip
 from agent_runner.sessions.events import fail, session_event
 from agent_runner.sessions.records import LocalSession
+from agent_runner.sync import outbox as deferred
 
 EVENT_KINDS = ("session.output", "session.tool", "session.hook", "session.file")
 # contracts `time`: YYYY-MM-DDTHH:MM:SS.mmmZ with valid field ranges
@@ -155,9 +158,35 @@ def _state_fields(record: JournalRecord) -> tuple[str, str | None, str | None]:
 
 
 async def session_state(journal: Any, conn: AsyncConnection[Any], record: JournalRecord) -> None:
+    """A guest's report on a session of this VM is never discarded (HOT-51, ADR-371 section 2): a report that cannot
+    be read or applied ends the session `failed` with `UNREADABLE` (the hub starts it again by its rules) - a session
+    whose guest said something the runner did not understand must never stay `working`."""
     session = await journal.session(conn, record)
     if session is None:
         return
+    kept = deferred.mark(conn)
+    try:
+        async with conn.transaction():
+            await _apply_state(journal, conn, session, record)
+    except ValueError as exc:
+        deferred.forget(conn, kept)  # the outbox items of the refused report go with its savepoint
+        journal.env.log(
+            f"runner.journal state_unreadable vm_id={journal.vm.id} session_id={session.id} seq={record.seq}"
+            f" error={type(exc).__name__}"
+        )
+        await fail(conn, journal.env.outbox, session.id, UNREADABLE, at=str(journal.env.at()))
+    updated = await records.get(conn, session.id)
+    assert updated is not None
+    for observer in journal.observers:
+        await observer.handle(journal, conn, updated, record.body)
+
+
+UNREADABLE = "guest_unreachable"
+"""The failure reason of a session whose guest report could not be read or applied: the guest did not answer in a
+form the runner understands (`15-prerequisites.md`)."""
+
+
+async def _apply_state(journal: Any, conn: AsyncConnection[Any], session: LocalSession, record: JournalRecord) -> None:
     state, reason, claude_id = _state_fields(record)
     # transitions carry the device time (05-runner.md section 6.1), never the guest's clock
     at = str(journal.env.at())
@@ -179,10 +208,6 @@ async def session_state(journal: Any, conn: AsyncConnection[Any], record: Journa
             moved = await records.advance(conn, outbox, session.id, target, at=at, reason=reason, fields=fields)
         if moved is not None:
             journal.reached(session.id, target)
-    updated = await records.get(conn, session.id)
-    assert updated is not None
-    for observer in journal.observers:
-        await observer.handle(journal, conn, updated, record.body)
 
 
 # -- device events ---------------------------------------------------------------------------------------------------

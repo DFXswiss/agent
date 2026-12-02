@@ -128,8 +128,19 @@ def load() -> dict[str, Any]:
     return data
 
 
+def _same_text(kind: str, place: str) -> str:
+    """A listed slice as this interpreter writes it: `ast.unparse` chooses the quotes of an f-string differently from
+    one Python 3.12 patch release to the next, so the inventory's text is parsed and written again before comparing."""
+    return ast.unparse(ast.parse(place, mode="eval").body) if kind == "slices" else place
+
+
 def _flat(places: dict[str, dict[str, Any]]) -> set[tuple[str, str, str]]:
-    return {(kind, path, place) for kind, paths in places.items() for path, names in paths.items() for place in names}
+    return {
+        (kind, path, _same_text(kind, place))
+        for kind, paths in places.items()
+        for path, names in paths.items()
+        for place in names
+    }
 
 
 def test_every_bound_is_listed_with_a_reason() -> None:

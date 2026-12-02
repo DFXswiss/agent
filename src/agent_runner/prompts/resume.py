@@ -25,8 +25,8 @@
 4. `POST /v1/sessions` with the same session ID and `resume_claude_session_id` (the guest keeps user, directories and
    transcript and starts `claude --resume <id>`) - on another VM with what the amenders set instead (`restore`) -,
    then `PUT .../credential`, which starts the agent. On its own VM the amenders marked `on_resume` still amend the
-   request (the rights profile, E-48: before, a resumed session's guest lost its profile, and with it the tool lock
-   of the orchestrator after every pause).
+   request (the rights profile, ADR-320 §3: before, a resumed session's guest lost its profile, and with it the tool
+   lock of the orchestrator after every pause).
 
 A resume is counted in the daemon's queue of starts and resumes (`sessions.gate`; no bound, HOT-42). A store that
 gives no connection in time (`PoolTimeout`, a peak) fails nothing: the resume answers `retry` (`resume_deferred ...
@@ -292,7 +292,7 @@ class Resumer:
             if amend is not None:
                 await amend(session, request)
             # moved: nothing to resume there, the amenders restore the conversation (or take the emergency path);
-            # on its own VM only those that hold for every start (the rights profile, E-48)
+            # on its own VM only those that hold for every start (the rights profile, ADR-320 §3)
             for amender in env.amenders:
                 if moved or amender.on_resume:
                     await amender.amend(env.context, session, request)

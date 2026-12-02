@@ -131,8 +131,24 @@ transcript (input and result) and in the read-only terminal (Claude Code's own r
   python3-pip pipx docker.io docker-compose-v2 sqlite3 ripgrep fd-find tmux htop`, Node LTS from the pinned tarball,
   Playwright with Chromium and its system dependencies (stage c), the helper `/usr/local/sbin/workvm-job` (§5),
   `/workspace` (root 0755). Nothing is restricted for root.
-- Build: `agent-runner workvm image build` (work account) → `limactl create` + `start` → provision → smoke (`docker
-  run --rm hello-world` skipped offline, `python3 --version`, `node --version`, `workvm-job selftest`) → stop →
+- Disks without flush requests (HOT-61, ADR-059 addendum 6): the udev rule
+  `/etc/udev/rules.d/60-workvm-write-through.rules` sets `queue/write_cache` of every virtio disk (`vd*`, at boot and
+  for every disk attached later) to `write through`, so the guest sends no flush requests. With `vmType: vz` every
+  guest flush is an `fsync` of the disk image on the host (Lima 2.3.0 attaches every disk with
+  `DiskImageSynchronizationModeFsync`, fixed in its driver, no template setting). Measured on a runner host (36 cores,
+  31 work VMs, 7 session VMs): the work VMs sent 2 299 flushes per second (nine with test runs, 65 to 449 each), the
+  host ran about 3 250 `fsync` per second, a 200-byte append of any host process took 7.14 ms on average and up to
+  3.1 s, and the runner's event loop stalled while writing a log line (sessions ended when a hook decision took more
+  than 10 s). With write through: `fsync` 2 392/s → 44/s, the append 0.42 ms on average, at most 187 ms; the VM's
+  writes rose from 985/s to 1 290/s. **Given up:** after a crash of the host (power, kernel) the last writes of a work
+  VM may be missing or its file system may need a repair; work VMs are throwaway machines (§7), whatever must survive
+  goes back into the workspace. A guest crash alone loses nothing (the data is on the host already).
+  **Session VMs keep `write back`** and their flushes: together 37 per second in the same measurement, and their
+  state (journals, checkpoints) must survive a power cut. Do not carry the rule over to the golden "for uniformity".
+- Build: `agent-runner workvm image build` (work account) → `limactl create` + `start` → provision → reboot (stop +
+  start, so the smoke test sees what a clone's boot leaves) → smoke (`docker run --rm hello-world` skipped offline,
+  `python3 --version`, `node --version`, every virtio disk in `write through` (`image.WRITE_THROUGH_CHECK`),
+  `workvm-job selftest`) → stop →
   rename `<prefix>wimg-<yyyymmdd>-<6 hex>`; record `runner.workvm_image` `ready`. Clones are APFS clones.
 
 ## 5. Jobs inside the VM (`workvm-job`)
@@ -176,7 +192,11 @@ state file while it waits and asks systemd once, for its answer.
   fails on it in a loop; a slot whose `limactl list` fails is logged (`list_failed slot=<n>`) and skipped by the
   reconciliation and the sweep.
 - The runner runs `limactl` for a slot only as `sudo -n -u <account> /usr/local/libexec/agent-runner-workvm-limactl
-  …`: the root-owned wrapper refuses every other account and sets `HOME`, `LIMA_HOME` and `PATH` itself;
+  …`: the root-owned wrapper refuses every other account and sets `HOME`, `LIMA_HOME` and `PATH` itself. Its one
+  verb of its own, `--agent-remove-partial NAME`, removes the leftover of an interrupted clone (an instance directory
+  without `lima.yaml`, which `limactl delete -f` refuses) in the account's own Lima home - only a name of Lima's rule,
+  only a real directory directly below `$LIMA_HOME`, never one with a `lima.yaml`, never through a symbolic link - and
+  answers `removed` or `absent`; the runner never touches a slot home itself (HOT-59);
   `/etc/sudoers.d/agent-runner-workvm` allows exactly that wrapper as the slot accounts and, as root, the five
   read-only `pfctl` commands of the boundary check.
 - Each slot has a pinned Lima SSH port `WORKVM_SSH_PORT_BASE + slot` (default base 47200, `ssh.localPort` in the
