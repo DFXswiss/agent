@@ -148,7 +148,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("last_heartbeat_at", TS),
         ("inbox_drained", A),  # migration 0063_device_pull_epochs: the scopes the device's last pull drained
     ],
-    # the newest VM start queue of a device (VM-QUEUE, migration 0064, 02-data-model.md section 2.8)
+    # the newest VM start queue of a device (VM-QUEUE, migration 0068_device_vm_queue, 02-data-model.md section 2.8)
     "device_vm_queue": [("device_id", U), ("ts", TS), ("counts", J), ("entries", J)],
     "device_enrollment": [("invite_id", T), ("device_id", U), ("request", J), ("created_at", TS), ("certified_at", TS)],
     "invite": [

@@ -21,7 +21,7 @@ calls – every route of a `request(METHOD, path)` or `anon(METHOD, path)` call 
 with the action rows that cover it; every route the client calls is registered at the hub; the table names no route
 that neither the client nor the hub has; every route of the table that a person's browser calls at the hub has a
 `done` row (its own command) or only `n/a`/`pending` rows with their reason; every command of a `done` row exists in
-the tool with the options it names; and the agent guide (`agents.md`) has an example of every command of the tool. A
+the tool with the options it names; and the agent guide (`src/agent_platform/guide.md`, served as `/agents.md`) has an example of every command of the tool. A
 new screen, section or route of the web client therefore fails the test until it has a row and a command; a new
 button inside an existing screen that calls no new route needs a new row by review.
 
