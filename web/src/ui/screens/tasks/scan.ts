@@ -6,6 +6,7 @@
 // bound rather than multiplying by stage. The view then says how many tasks were searched and offers to search
 // further; it never loads every page on its own.
 import { useEffect, useState } from 'react';
+import { taskList } from '../../../core/store/slices/tasks';
 import { comesAfter, orderOf } from '../../../core/tasks/filters';
 import { loadTasks, PAGE_SIZE } from '../../../core/tasks/list';
 import { type Overview, overview, type OverviewQuery } from '../../../core/tasks/overview';
@@ -42,8 +43,8 @@ export function idle(context: TasksContext, queries: readonly OverviewQuery[]): 
 }
 
 /**
- * Loads further pages of `queries` until `hits` rows match, no list has a further page, a load brings nothing (a
- * failure), `stopped()` turns true, or `SCAN_PAGES` pages were loaded in aggregate. A load already running is
+ * Loads further pages of `queries` until `hits` rows match, no list has a further page, a load fails or makes no
+ * paging progress, `stopped()` turns true, or `SCAN_PAGES` pages were loaded in aggregate. A load already running is
  * awaited first (it may come from the request this one replaced: typing a search text replaces the request at every
  * key). Among several bindings, the next page belongs to the newest loaded frontier in their common signed order;
  * this makes progress across empty-result stages without multiplying the request budget.
@@ -69,8 +70,11 @@ export async function scanPages(
         ? candidate
         : selected;
     }, available[0]!);
-    const rows = await loadTasks(context, source.view.binding!, source.query.state, true);
-    if (rows.length === 0) return;
+    const binding = source.view.binding!;
+    const cursor = taskList(context.store.getState().tasks, binding, source.query.state).nextBefore;
+    await loadTasks(context, binding, source.query.state, true);
+    const result = taskList(context.store.getState().tasks, binding, source.query.state);
+    if (result.status === 'error' || result.nextBefore === cursor) return;
   }
 }
 
