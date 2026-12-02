@@ -412,7 +412,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 4,
     reason:
       'the counted windows of one subscription (at most 3), and the counted or left-out parts of one total (at ' +
-      "most 40 subscriptions across the closed LEFT reason set, subscriptions-list.response.json)",
+      'most 40 subscriptions across the closed LEFT reason set, subscriptions-list.response.json)',
   },
   'src/ui/subscriptions/SubscriptionRequests.tsx': {
     count: 1,
