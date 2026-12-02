@@ -21,6 +21,7 @@ from typing import Any
 import pytest
 
 from agent_guest import profiler
+from agent_runner.errors import RunnerError
 from agent_runner.vm.lifecycle import VmManager
 from agent_runner.vm.pool import OPERATOR_ROOT_PARAM, UNREADABLE, operator_root_booted, operator_root_params
 from agent_runner.vm.records import GoldenRef
@@ -61,8 +62,34 @@ def test_operator_root_params_only_for_a_template_that_declares_it(
     assert operator_root_params(str(tmp_path), on) == expected
 
 
-def test_operator_root_params_of_an_unreadable_instance_is_nothing(tmp_path: Path) -> None:
-    assert operator_root_params(str(tmp_path), True) == {}
+def test_operator_root_params_of_an_unreadable_configuration_fail_the_start(tmp_path: Path) -> None:
+    """Fail closed: never a start without the parameter, which would boot the value of an earlier start."""
+    with pytest.raises(RunnerError) as refused:
+        operator_root_params(str(tmp_path), False)
+    assert refused.value.code == "vm_config_unreadable"
+
+
+def test_a_restart_with_an_unreadable_configuration_does_not_start(harness: Harness) -> None:
+    """A stopped VM that booted with `on`, on a device switched off, whose `lima.yaml` cannot be read: no `limactl
+    start` without the parameter; the restart fails and the session gets another VM."""
+    harness.fake.lima_yaml = LIMA_YAML_OPERATOR_ROOT
+    harness.settings = dataclasses.replace(SETTINGS, operator_root=True, pool_size=0)
+    harness.add_golden()
+
+    async def stopped(manager: VmManager) -> Any:
+        row = await manager.ensure_vm(ORG, WG_A)
+        return await manager.stop_vm(row.id)
+
+    old = harness.run(stopped)
+    booted = len(starts(harness, old.lima_name))
+    path = harness.fake.directory(old.lima_name) / "lima.yaml"
+    path.rename(path.with_name("lima.yaml.away"))
+    harness.settings = dataclasses.replace(harness.settings, operator_root=False)
+    row = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A, prefer=[old.id]))
+    assert row.id != old.id
+    assert len(starts(harness, old.lima_name)) == booted  # never started without the parameter
+    assert ("vm.restart_failed", {"vm_id": old.id, "code": "vm_config_unreadable"}) in harness.logs
+    assert harness.fake.operator_root[row.lima_name] == "off"
 
 
 def test_guest_params_of_an_unknown_instance_is_nothing(harness: Harness) -> None:
@@ -164,8 +191,10 @@ def test_an_unreadable_value_is_stale_on_every_device(harness: Harness, on: bool
     assert harness.run(stale) is True
 
 
-def test_operator_root_booted_of_an_older_or_unreadable_instance_is_none(tmp_path: Path) -> None:
-    assert operator_root_booted(str(tmp_path)) is None
+def test_operator_root_booted_of_an_older_or_unreadable_instance(tmp_path: Path) -> None:
+    # unreadable: never taken for the device's value (fail closed)
+    assert operator_root_booted(str(tmp_path)) == UNREADABLE
+    # a golden without the parameter: nothing to compare
     (tmp_path / "lima.yaml").write_text(LIMA_YAML, encoding="utf-8")
     assert operator_root_booted(str(tmp_path)) is None
 

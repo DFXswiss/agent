@@ -90,7 +90,8 @@ privilege. The grant is now a property of the device's install profile, not of t
    The value is no secret and stays in `lima.yaml`; a change applies to every VM at its next boot, and the warm pool
    VM of the other value is never handed out (`Pool.take` skips and deletes it) and is replaced at the next refill
    (`Pool.purge`, like a VM of another size), so a device switched off never hands out a VM that still gives the
-   runner account root. A declared value that cannot be read counts as the other value (fail closed).
+   runner account root. A `lima.yaml` or a declared value that cannot be read counts as the other value, and a start
+   whose `lima.yaml` cannot be read fails instead of going ahead without the parameter (fail closed).
 3. **Applied at every boot, fail closed.** The golden's provisioning step stages the parameter on the root-only
    tmpfs, `agent-guest-harden.service` reads it at every boot: exactly `on` writes `sudoers-operator-root.in`
    (`ALL`), anything else - `off`, an unknown value, no parameter at all - writes `sudoers.in`, the rule of

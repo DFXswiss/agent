@@ -98,7 +98,7 @@ _OPERATOR_ROOT_VALUE_RE = re.compile(
     re.MULTILINE,
 )
 UNREADABLE = "?"
-"""`operator_root_booted` of a declared parameter whose value cannot be read: never the device's value, so the VM
+"""`operator_root_booted` of a `lima.yaml` or a declared value that cannot be read: never the device's value, so the VM
 counts as stale (fail closed)."""
 
 # Runs as root at the first boot of a pool clone (Lima system provisioning; see the module docstring). The inner
@@ -308,7 +308,8 @@ class VmEnv:
 
     async def guest_params(self, name: str) -> dict[str, str]:
         """The Lima parameters of every start of instance `name` besides the control token: `operator_root_params` of
-        its `lima.yaml`; none when the instance cannot be looked up (the start itself then reports why)."""
+        its `lima.yaml` (`vm_config_unreadable` when that file cannot be read); none when the instance cannot be looked
+        up, so the start itself reports that it is missing (`LimaNotFound`, HOT-38)."""
         try:
             directory = await self.instance_dir(name)
         except RunnerError:
@@ -317,8 +318,9 @@ class VmEnv:
         return params
 
     async def operator_root_stale(self, name: str) -> bool:
-        """True when the guest of instance `name` booted with another operator-root value than the device's now
-        (`operator_root_booted`); False for a golden without the parameter or an instance that cannot be looked up."""
+        """True when the guest of instance `name` booted with another operator-root value than the device's now, or its
+        value cannot be read (`operator_root_booted`); False for a golden without the parameter or an instance that
+        cannot be looked up (its client cannot be reached either, so `take` deletes it all the same)."""
         try:
             directory = await self.instance_dir(name)
         except RunnerError:
@@ -443,12 +445,13 @@ def scrub_param(instance_dir: str) -> bool:
 def operator_root_params(instance_dir: str, on: bool) -> dict[str, str]:
     """`{OPERATOR_ROOT_PARAM: "on"|"off"}` when the instance's `lima.yaml` declares that parameter (a golden of the
     ADR-465 addendum), otherwise nothing: Lima refuses to start an instance with a parameter its template does not use,
-    and the guest of an older golden would not read it (it keeps the root rule it was built with). Unreadable: nothing
-    (the start fails on it anyway)."""
+    and the guest of an older golden would not read it (it keeps the root rule it was built with). A `lima.yaml` that
+    cannot be read is `RunnerError("vm_config_unreadable")`: the start must not go ahead without the parameter, or the
+    guest would boot with the value of an earlier start (fail closed)."""
     try:
         text = (Path(instance_dir) / "lima.yaml").read_text(encoding="utf-8")
     except OSError:
-        return {}
+        raise RunnerError("vm_config_unreadable") from None
     if _OPERATOR_ROOT_DECLARED_RE.search(text) is None:
         return {}
     return {OPERATOR_ROOT_PARAM: "on" if on else "off"}
@@ -456,12 +459,12 @@ def operator_root_params(instance_dir: str, on: bool) -> dict[str, str]:
 
 def operator_root_booted(instance_dir: str) -> str | None:
     """The `OPERATOR_ROOT_PARAM` value in the instance's `lima.yaml` - what its guest booted with at its last start
-    (`""` when none was set; `UNREADABLE` for a declaration whose value cannot be read) - or None when the template
-    does not declare it or the file is unreadable."""
+    (`""` when none was set) - or None when the template does not declare it. `UNREADABLE` when the file or the
+    declared value cannot be read: never the device's value, so the VM counts as stale (fail closed)."""
     try:
         text = (Path(instance_dir) / "lima.yaml").read_text(encoding="utf-8")
     except OSError:
-        return None
+        return UNREADABLE
     match = _OPERATOR_ROOT_VALUE_RE.search(text)
     if match is None:
         return UNREADABLE if _OPERATOR_ROOT_DECLARED_RE.search(text) else None
