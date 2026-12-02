@@ -5,17 +5,17 @@
 steps of the web: 24 h in 5 minutes, 7 days in 30 minutes, 30 days in 2 hours, 90 days in 6 hours; the window ends with
 the step that holds now) and computes, as the web does, per step, category and provider the mean of the one figure of
 the subscriptions listed by `subscriptions list` (`net` of the page: per subscription the product of the shares left of
-its counted windows - 5 hours and week, with `--fable` 5 hours and week of Fable -, 0 % while the hub's state counts it
-as not usable; one without a measurement and an unreadable one count in no total). The categories are those of the
-page: `workspace` ("DFX Workspace", every subscription sessions may use) and `view` ("View only", use "measure only"),
-each with its own total and its own gaps. A subscription
-counts in a step with its newest measurement up to the step's end, whatever its age, as on the page (the hub also gives
-the newest one before the range); a step in which no subscription was measured - none in the step and none at most
-`STALE_MS` before its end - is `null` (a gap). The token files of the organizations the verified platform log grants
-the operator's subscriptions count for the holder of the platform role `operator` (a file named like an own
-subscription - its record's own name, the primary one's sealed name - is that subscription, as on the page). The
-answer: the range, its span and step, and per category that holds a subscription and provider (`lines`) its points
-`{at, free_percent}` (the start of the step). A malformed answer of the hub is `response_invalid`.
+its counted windows - 5 hours and week, with `--fable` 5 hours and the fuller of the week and the week of Fable -, 0 %
+while the hub's state counts it as not usable; one without a measurement and an unreadable one count in no total). The
+categories are those of the page: `workspace` ("DFX Workspace", every subscription sessions may use) and `view` ("View
+only", use "measure only"), each with its own total and its own gaps. A subscription counts in a step with its newest
+measurement up to the step's end, whatever its age, as on the page (the hub also gives the newest one before the range);
+a step in which no subscription was measured - none in the step and none at most `STALE_MS` before its end - is `null`
+(a gap). The token files of the organizations the verified platform log grants the operator's subscriptions count for
+the holder of the platform role `operator` (a file named like an own subscription - its record's own name, the primary
+one's sealed name - is that subscription, as on the page). The answer: the range, its span and step, and per category
+that holds a subscription and provider (`lines`) its points `{at, free_percent}` (the start of the step). A malformed
+answer of the hub is `response_invalid`.
 """
 
 from __future__ import annotations
@@ -142,18 +142,22 @@ def figure(sample: dict[str, Any] | None, fable: bool, now: int) -> float | None
     if usage is None:
         return None
     windows = sample["windows"] if not fable or sample["fable_windows"] is None else sample["fable_windows"]
-    seen: dict[str, tuple[float, int | None]] = {}
+    seen: dict[str, float] = {}
     for name, used, resets in windows:
-        counts = (name in WHOLE and not (fable and name == "seven_day")) or (fable and is_fable(name))
-        if counts and name not in seen:
-            seen[name] = (used, resets)
+        if (name in WHOLE or (fable and is_fable(name))) and name not in seen:
+            seen[name] = 100.0 if resets is not None and resets <= now else max(0.0, 100.0 - used)
     if not seen:
         return None
     if usage != "usable":
         return 0.0
+    # the week and the week of Fable are one period, the week of Fable a cap inside the week (2026-12-02): only the
+    # fuller of them is a factor (`factors` of the web), so the Fable figure is never freer than the general one
+    weeks = [name for name in seen if name == "seven_day" or is_fable(name)]
+    week = min(weeks, key=lambda name: seen[name], default=None)
     product = 1.0
-    for used, resets in seen.values():
-        product *= (100.0 if resets is not None and resets <= now else max(0.0, 100.0 - used)) / 100
+    for name, free in seen.items():
+        if name not in weeks or name == week:
+            product *= free / 100
     return product * 100
 
 

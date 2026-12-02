@@ -1138,11 +1138,18 @@ describe('the page', () => {
           state: state(false, 'seven_day', reset),
           fable_state: state(false, 'seven_day', reset),
         }),
+        // the general week fuller than the week of Fable (80 % against 30 % used): it limits Fable as much
+        item(4, {
+          reading: measured([win('five_hour', 0, reset), win('seven_day', 80, reset), win('weekly:Fable', 30, reset)]),
+          state: state(true, 'seven_day'),
+          fable_state: state(true, 'seven_day'),
+        }),
       ],
     }));
     await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'Alpha', use: POOL });
     await serveRecord(t, 2, { ...SUBSCRIPTION, name: 'Beta', use: POOL });
     await serveRecord(t, 3, { ...SUBSCRIPTION, name: 'Gamma', use: POOL });
+    await serveRecord(t, 4, { ...SUBSCRIPTION, name: 'Delta', use: POOL });
     mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
     const provider = await screen.findByTestId('subscriptions.section');
     const fable = screen.getByTestId('subscriptions.fable');
@@ -1158,9 +1165,16 @@ describe('the page', () => {
     const openAll = () => {
       for (const found of screen.getAllByTestId('subscriptions.account.details')) toggle(found, true);
     };
-    // off, level 1: 5 hours × week – Alpha 80 × 60 = 48, Beta 90 × 70 = 63, Gamma 0 (week used up): 37 %
-    expect(screen.getByTestId('subscriptions.section.free')).toHaveTextContent('net 37% free');
-    expect(screen.getByTestId('subscriptions.section.usable')).toHaveTextContent('usable now: 2 of 3');
+    // the switch says what it combines
+    expect(fable.closest('label')).toHaveTextContent('Fable only (5h, week and week of Fable)');
+    // off, level 1: 5 hours × week – Alpha 80 × 60 = 48, Beta 90 × 70 = 63, Gamma 0 (week used up), Delta 100 × 20 =
+    // 20: 32.75 %
+    expect(screen.getByTestId('subscriptions.section.free')).toHaveTextContent('net 32.8% free');
+    expect(screen.getByTestId('subscriptions.section.usable')).toHaveTextContent('usable now: 3 of 4');
+    const offTotal = explain(screen.getByTestId('subscriptions.section.why'));
+    expect(within(offTotal).getByTestId('subscriptions.why.mode')).toHaveTextContent('Each figure: 5 hours × week.');
+    expect(offTotal).not.toHaveTextContent('Fable');
+    fireEvent.click(within(offTotal).getByTestId('subscriptions.section.why.close'));
     // levels 2 and 3: no Fable information anywhere
     toggle(provider, true);
     await screen.findByTestId('subscriptions.section.details');
@@ -1172,22 +1186,53 @@ describe('the page', () => {
       ['seven_day', '60% free'],
     ]);
     expect(providers()).not.toHaveTextContent('Fable');
-    // the (i) off: the week of Fable is no factor and not named
+    // the (i) off: the week of Fable is no factor and not named; it says what it combines
     const off = explain(within(account(id(1))).getByTestId('subscriptions.account.why'));
     expect(off).not.toHaveTextContent('Fable');
+    expect(within(off).getByTestId('subscriptions.why.general')).toHaveTextContent('Counted: 5 hours × week.');
     fireEvent.click(within(off).getByTestId('subscriptions.account.why.close'));
-    // on, level 1: 5 hours × week of Fable – Alpha 0 (its week of Fable used up), Beta 90 × 50 = 45, Gamma 0 (blocked
-    // by the week of all models): 15 %
+    // on, level 1: 5 hours × the fuller of the week and the week of Fable – Alpha 0 (its week of Fable used up), Beta
+    // 90 × min(70, 50) = 45, Gamma 0 (blocked by the week of all models), Delta 100 × min(20, 70) = 20: 16.25 % (before
+    // the fix the week was dropped: Delta showed 100 × 70 = 70 %, above its general 20 %, and the total 28.75 %)
     fireEvent.click(fable);
     expect(fable).toBeChecked();
-    expect(screen.getByTestId('subscriptions.section.free')).toHaveTextContent('net 15% free');
-    expect(screen.getByTestId('subscriptions.section.usable')).toHaveTextContent('usable now: 1 of 3');
+    expect(screen.getByTestId('subscriptions.section.free')).toHaveTextContent('net 16.3% free');
+    expect(screen.getByTestId('subscriptions.section.usable')).toHaveTextContent('usable now: 2 of 4');
     expect(screen.getByTestId('subscriptions.section.release')).toHaveTextContent('next release');
-    // the (i) on: the week of Fable is the factor in place of the week
+    const onTotal = explain(screen.getByTestId('subscriptions.section.why'));
+    expect(within(onTotal).getByTestId('subscriptions.why.mode')).toHaveTextContent(
+      'Each figure with “Fable only”: 5 hours × the fuller of the week and the week of Fable.',
+    );
+    fireEvent.click(within(onTotal).getByTestId('subscriptions.section.why.close'));
+    // the (i) on: Beta's week of Fable is the fuller week, its general week is listed but not multiplied
     const on = explain(within(account(id(2))).getByTestId('subscriptions.account.why'));
     expect(within(on).getByTestId('subscriptions.why.formula')).toHaveTextContent('90% × 50% = 45%');
-    expect(within(on).getByTestId('subscriptions.why.fable')).toHaveTextContent('the week of Fable counts');
+    expect(
+      within(on)
+        .getAllByTestId('subscriptions.why.factor')
+        .map((line) => line.textContent),
+    ).toEqual([
+      '5h: 10% used → 90% free',
+      'Week: 30% used → 70% free – not multiplied: the same 7 days, the fuller week counts',
+      'Week Fable: 50% used → 50% free',
+    ]);
+    expect(within(on).getByTestId('subscriptions.why.fable')).toHaveTextContent('5 hours × the fuller week');
     fireEvent.click(within(on).getByTestId('subscriptions.account.why.close'));
+    // Delta: the general week is fuller – it binds Fable, the week of Fable is not multiplied
+    const delta = explain(within(account(id(4))).getByTestId('subscriptions.account.why'));
+    expect(within(delta).getByTestId('subscriptions.why.formula')).toHaveTextContent('100% × 20% = 20%');
+    fireEvent.click(within(delta).getByTestId('subscriptions.account.why.close'));
+    expect(within(account(id(4))).getByTestId('subscriptions.account.free')).toHaveTextContent('net 20% free');
+    const [, , deltaFable] = within(account(id(4))).getAllByTestId('subscriptions.account.window.why');
+    const within_ = explain(deltaFable!);
+    expect(within(within_).getByTestId('subscriptions.why.window.role')).toHaveTextContent(
+      'only the fuller of the two',
+    );
+    fireEvent.click(within(within_).getByTestId('subscriptions.account.window.why.close'));
+    const [, deltaWeek] = within(account(id(4))).getAllByTestId('subscriptions.account.window.why');
+    const factor = explain(deltaWeek!);
+    expect(within(factor).getByTestId('subscriptions.why.window.role')).toHaveTextContent('one factor');
+    fireEvent.click(within(factor).getByTestId('subscriptions.account.window.why.close'));
     // level 2: the one line of each follows the switch
     const alpha = account(id(1));
     expect(alpha).toHaveAttribute('data-usable', 'no');
@@ -1196,13 +1241,15 @@ describe('the page', () => {
     expect(within(account(id(2))).getByTestId('subscriptions.account.free')).toHaveTextContent('net 45% free');
     expect(account(id(3))).toHaveAttribute('data-usable', 'no');
     expect(within(account(id(3))).getByTestId('subscriptions.account.free')).toHaveTextContent('net 0% free');
-    // level 3: the 5 hours and the week of Fable instead of the week; the week of all models only where it blocks
+    // level 3: every window Fable use counts in – the 5 hours, the week and the week of Fable
     expect(windows(id(1))).toEqual([
       ['five_hour', '80% free'],
+      ['seven_day', '60% free'],
       ['weekly:Fable', '0% free'],
     ]);
     expect(windows(id(2))).toEqual([
       ['five_hour', '90% free'],
+      ['seven_day', '70% free'],
       ['weekly:Fable', '50% free'],
     ]);
     expect(windows(id(3))).toEqual([
@@ -1213,7 +1260,7 @@ describe('the page', () => {
     // off again: everything as before
     fireEvent.click(fable);
     expect(providers()).not.toHaveTextContent('Fable');
-    expect(screen.getByTestId('subscriptions.section.free')).toHaveTextContent('net 37% free');
+    expect(screen.getByTestId('subscriptions.section.free')).toHaveTextContent('net 32.8% free');
   });
 
   it('shows no reset for a usable subscription whose windows name none', async () => {
@@ -1640,6 +1687,88 @@ describe('the (i) of every figure and the categories (2026-12-02)', () => {
     expect(fact(id(1), 'status')).toBe('not logged in');
   });
 
+  it('explains a record measured by a token file of its name that the hub counts as neither', async () => {
+    const t = await world();
+    t.client.on(LIST, () => ({ subscriptions: [item(1)] }));
+    await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'Ada', use: POOL });
+    await operator(t, [operatorSub('ada', 30, FRESH, 'blocked')]);
+    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    toggle(await screen.findByTestId('subscriptions.section'), true);
+    // the record takes the file's reading and state: 0 %, and its (i) names the file, never a state of "null"
+    expect(within(account(id(1))).getByTestId('subscriptions.account.free')).toHaveTextContent('net 0% free');
+    const why = explain(within(account(id(1))).getByTestId('subscriptions.account.why'));
+    expect(within(why).getByTestId('subscriptions.why.other')).toHaveTextContent(
+      'This subscription is measured by the token file of its name',
+    );
+    expect(why).not.toHaveTextContent('null');
+    // its one window is the file's fullest: the (i) says so, never "5 hours × week"
+    expect(within(why).getByTestId('subscriptions.why.file')).toHaveTextContent('fullest window');
+    expect(within(why).queryByTestId('subscriptions.why.general')).toBeNull();
+  });
+
+  it('names with "Fable only" the windows of a token file and of a reading without a week of Fable', async () => {
+    const t = await world();
+    const later = NOW + 86400_000;
+    t.client.on(LIST, () => ({
+      subscriptions: [
+        item(1, {
+          reading: measured([win('five_hour', 10, later), win('seven_day', 20, later)]),
+          state: state(true, 'seven_day'),
+          fable_state: state(true, 'seven_day'),
+        }),
+      ],
+    }));
+    await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'Ada', use: POOL });
+    await operator(t, [
+      { ...operatorSub('team-x', 40, FRESH), fable: { used_percent: 60, resets_at: iso(later), release: null } },
+    ]);
+    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    toggle(await screen.findByTestId('subscriptions.section'), true);
+    const text = (key: string) => {
+      const why = explain(within(account(key)).getByTestId('subscriptions.account.why'));
+      const found = why.textContent;
+      fireEvent.click(within(why).getByTestId('subscriptions.account.why.close'));
+      return found;
+    };
+    // off: the file's fullest window, the record's 5 hours × week
+    expect(text('operator:team-x')).toContain('A token file names only its fullest window');
+    expect(text(id(1))).toContain('Counted: 5 hours × week.');
+    fireEvent.click(screen.getByTestId('subscriptions.fable'));
+    // on: the file's fullest of the three windows (60 % used: 40 % free), the record without a week of Fable
+    expect(within(account('operator:team-x')).getByTestId('subscriptions.account.free')).toHaveTextContent(
+      'net 40% free',
+    );
+    expect(text('operator:team-x')).toContain('the fullest of its 5 hours, week and week of Fable');
+    expect(text(id(1))).toContain('this reading has no week of Fable: 5 hours × week');
+  });
+
+  it('names the fullest window of a used-up token file that has no window, with the switch off and on', async () => {
+    const t = await world();
+    t.client.on(LIST, () => ({ subscriptions: [] }));
+    await operator(t, [
+      {
+        ...operatorSub('team-z', null, FRESH, 'exhausted'),
+        fable: { used_percent: null, resets_at: null, release: iso(NOW + 3600_000) },
+      },
+    ]);
+    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    toggle(await screen.findByTestId('subscriptions.section'), true);
+    const text = () => {
+      const why = explain(within(account('operator:team-z')).getByTestId('subscriptions.account.why'));
+      const found = within(why).getByTestId('subscriptions.why.file').textContent;
+      expect(within(why).queryByTestId('subscriptions.why.general')).toBeNull();
+      expect(within(why).queryByTestId('subscriptions.why.fable')).toBeNull();
+      fireEvent.click(within(why).getByTestId('subscriptions.account.why.close'));
+      return found;
+    };
+    expect(within(account('operator:team-z')).getByTestId('subscriptions.account.free')).toHaveTextContent(
+      'net 0% free',
+    );
+    expect(text()).toContain('A token file names only its fullest window');
+    fireEvent.click(screen.getByTestId('subscriptions.fable'));
+    expect(text()).toContain('the fullest of its 5 hours, week and week of Fable');
+  });
+
   it('explains a used-up subscription whose release is unknown', async () => {
     const t = await world();
     t.client.on(LIST, () => ({
@@ -1685,7 +1814,11 @@ describe('the (i) of every figure and the categories (2026-12-02)', () => {
       mailbox: false,
     });
     const shown = sections([row('c1', 'claude', 20), row('o1', 'openai', 60)], NOW);
-    mount(t, [{ path: '/', element: <SectionList sections={shown} now={NOW} onLogin={() => undefined} /> }], '/');
+    mount(
+      t,
+      [{ path: '/', element: <SectionList sections={shown} now={NOW} fable={false} onLogin={() => undefined} /> }],
+      '/',
+    );
     const workspace = screen.getByTestId('subscriptions.section');
     // no provider in the line of the category: it lists them
     expect(within(workspace).getByTestId('subscriptions.section.toggle')).toHaveTextContent(/^▶DFX Workspace$/);

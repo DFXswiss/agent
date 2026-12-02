@@ -2757,7 +2757,7 @@
         },
         "fable": {
           "type": "object",
-          "description": "for using Fable only (ADR-091 section 3a): used_percent and resets_at of the fullest of the 5 hours and the week of Fable (never the week of all models), and release, the reset of the last of the 5 hours, the week and the week of Fable at 100 % or more (one without a known reset as the time of the answer; null while none is used up); absent from an older hub",
+          "description": "for using Fable only (ADR-091 section 3a): used_percent and resets_at of the fullest of the 5 hours, the week and the week of Fable (Fable use counts in all three, the week of Fable is a cap inside the week, 2026-12-02: never freer than the general value), and release, the reset of the last of the 5 hours, the week and the week of Fable at 100 % or more (one without a known reset as the time of the answer; null while none is used up); absent from an older hub",
           "properties": {
             "used_percent": {
               "anyOf": [
