@@ -1064,7 +1064,8 @@ blank line); it is part of the decision, not an addon. A row without it gets no 
 ### 5.5 Other hook handling
 
 - `PostToolUse` for `Write`/`Edit`: journal `session.file` (path, sha256 of the new content read by control,
-  size, patch ≤ 64 KiB) and `session.tool`.
+  size, patch ≤ 64 KiB) at once and `session.tool`; the file hint of the same call is checked by control within 5 s
+  without waiting for a walk of the workspace (§6.4).
 - `Stop`: main session → state `idle`; subagent session → completion (§13). `StopFailure` → `session.status`
   with error.
 - `PermissionRequest`, `PermissionDenied`: journal only (mode `dontAsk` never asks).
@@ -1230,14 +1231,26 @@ the pool whose binding ended, and for any other access. Deltas of different subs
   text blocks → `session.output` (one record per message), `tool_use`/`tool_result` pairs → `session.tool`.
   The transcript is display content only; usage comes from the gateway (§10.4).
 - Threads (HOT-55): the transcripts of all sessions are followed by one thread, woken by inotify on the project
-  directory (a line written is read at once, at most every 0.2 s); the workspaces of all sessions are scanned by one
-  further thread, and the agents of all sessions are watched by a third (woken when a status file appears; one
-  `tmux list-sessions` for all panes, at most once a second). Without inotify the jobs poll as before.
-- Files: `PostToolUse` + a workspace scan every 5 s while the agent works (mtime/size, sha256 for changed files
-  ≤ 10 MiB) → `session.file` for changes not already reported. A session that waits for a prompt (`idle`) is scanned
-  once after its turn and again only when its transcript grows, it works again or it ends (HOT-55); a file a
-  background job of the agent writes meanwhile is reported then. A walk of t seconds makes the next pass wait at
-  least 10 t. A tree the platform imports (`files/import`: `github.checkout`, results of a
+  directory (a line written is read at once, at most every 0.2 s); the workspaces of all sessions are walked by one
+  scan worker, their file hints are checked by one further thread, and the agents of all sessions are watched by
+  another (woken when a status file appears; one `tmux list-sessions` for all panes, at most once a second). Without
+  inotify the jobs poll as before.
+- Files (ADR-468): a file the agent writes with `Write`/`Edit` is reported at once by `PostToolUse` (and its file
+  hint is checked within 5 s, never behind the walk of another session; while its own workspace is walked or imported,
+  at the next 5 s tick after that); a tree the platform imports is the baseline (below). The full walk
+  of the workspace (mtime/size, sha256 for changed files ≤ 10 MiB) → `session.file` for changes not already reported
+  is the control process's own reconciliation: at the start from the index file (a restart of `agent-guest-control`
+  or a resume: 5 s after it), every `AGENT_GUEST_RECONCILE_SECONDS` (guest configuration, default 300, 5–86400) and
+  once more when the agent ends. So a change that bypasses `Write`/`Edit` and imports (a background job of the agent,
+  a tool of a later Claude Code) is reported within the reconciliation interval or at the session's end, no longer
+  within 5 s. One walk runs at a time in the guest (the pre-scan of an import excepted, ADR-057); the reconciliations
+  of the sessions take turns in the order they are due, and the last pass of an ending session goes before every
+  waiting reconciliation: it waits at most for the walk running at that moment (with an import into that walk's
+  session) and for the last passes and baselines of sessions that end or start at the same time. A session that
+  waits for
+  a prompt (`idle`) is reconciled once after its turn and again only when its transcript grows, it works again or it
+  ends (HOT-55); a file a background job of the agent writes meanwhile is reported then. A walk of t seconds makes the
+  next reconciliation wait at least 10 t. A tree the platform imports (`files/import`: `github.checkout`, results of a
   work VM) becomes the scanner's baseline and is never reported file by file (pending changes are reported before
   the move, under the scanner lock). Dependency, virtual-environment, build and cache directories (`node_modules`,
   `.venv`, `dist`, `target`, …) are not scanned. A pass with more than 100 changed files, and the part beyond 1 000

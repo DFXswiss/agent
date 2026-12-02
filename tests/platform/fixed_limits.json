@@ -35,6 +35,7 @@
    "MAX_KEYS": "answer"
   },
   "src/agent_guest/config.py": {
+   "MAX_RECONCILE_SECONDS": "setting",
    "MAX_TOOLS_SECONDS": "time"
   },
   "src/agent_guest/contexts.py": {
