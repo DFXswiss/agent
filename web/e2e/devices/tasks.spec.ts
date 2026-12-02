@@ -30,7 +30,7 @@ test('lists the tasks newest first with title, state, owner and activity, filter
   const firstRow = rows.filter({ hasText: 'First question' });
   const secondRow = rows.filter({ hasText: 'Second question' });
   await expect(secondRow.getByTestId('tasks.row.state')).toHaveText('Starting');
-  await expect(firstRow.getByTestId('tasks.row.state')).toHaveText('Working');
+  await expect(firstRow.getByTestId('tasks.row.state')).toHaveText('Agent is working');
   await expect(rows.getByTestId('tasks.row.owner')).toHaveText(['Ada Lovelace', 'Ada Lovelace']);
   await expect(secondRow.getByTestId('tasks.row.activity')).toHaveText(/^\d{2}:\d{2}:\d{2}\.\d{3}$/);
   await page.getByTestId('tasks.filter').selectOption('working');

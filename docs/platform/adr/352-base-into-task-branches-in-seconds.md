@@ -1,6 +1,8 @@
 # ADR-352: Bringing the base into task branches in seconds, and keeping them current
 
-Status: Accepted (2026-12-01)
+Status: Accepted (2026-12-01); amended by [ADR-386](386-migration-numbers-of-parallel-pull-requests.md) section 3
+(2026-12-02): the keeper's merge commit may renumber the branch's own new migrations and update the references to them
+in the branch's own lines.
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-25](../KONZEPT.md#e-25)
 - Deviates from DESIGN.md: no
@@ -92,7 +94,8 @@ Findings of 2026-12-01 for #320 (task branch `ad5f2026-orchestrator-hosted`):
   notice and no new instruction), stored with the person of the last turn (cause `branch`, runner migration
   `0048_branch_keeper`) like the continuations; a suspended session is resumed for it.
 - Every base tip is one action and one notice per session and pull request (`runner.branch_keeper`).
-- The keeper's merge commit is not signed: it carries the base's commits and no change of the task.
+- The keeper's merge commit is not signed: it carries the base's commits and no change of the task (beyond the
+  renumbering of the branch's own migrations of ADR-386 section 3).
 
 ### 4. Derived files without conflicts
 

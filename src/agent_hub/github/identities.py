@@ -8,23 +8,34 @@ operation names.
   organization) of an organization in which the user is an active member (admin or member). Anything else is
   `404 not_found`, so the existence of another person's record does not leak. A member may read the ciphertext of a
   company record; only the organization's devices hold its key (KM-35).
-- **Usable** by a human for a task choice or an operation (the hub's lenient form of ADR-078 section 2): an own
-  record of the human or a company record of an organization in which the human is an active member. The runner
-  applies the strict rule (own, the task's organization or the operator's organization) from its verified logs.
+- **Usable** by a human for an operation of a task in organization O (the hub's lenient form of ADR-078 section 2
+  and ADR-113): an own record of the human, or - only while O is no private organization - a company record of an
+  organization in which the human is an active member. A **task choice** of a company record (`usable_by` with
+  `wg_id`) also needs the record to be of O and enabled for the task's workgroup (`github_enablement`). The runner
+  applies the strict rule (own; the task's organization, enabled for the workgroup; the operator's organization; never
+  a company record in a private organization) from its verified logs.
+- **Enablement** (`github_enablement`, ADR-113 section 2): the workgroups of its organization in which a company record
+  may be chosen, be the workgroup's default and act through the organization's default. Set as a whole list by an
+  active admin of the owning organization (`set_enablement`; `403 forbidden` otherwise, `404 not_found` for a record
+  the caller cannot see); a personal record or a record of a private organization is `403 identity_forbidden`, a
+  workgroup of another organization or an archived one `404 not_found`. A workgroup taken off the list loses its
+  default when that default names the record. Every change appends `github.enablement` (target the record).
 - **Defaults** (`github_default`): one per organization or workgroup, always a company record of that very
-  organization (`403 identity_forbidden` otherwise); set by an active admin of the organization or, for a workgroup,
-  by a writer of it (`403 forbidden` otherwise; `404 not_found` for an unknown scope). A default goes away with its
-  record (foreign key). Every change appends `github.default` (target the organization or workgroup).
+  organization (`403 identity_forbidden` otherwise), never in a private organization (`403 identity_forbidden`), and
+  for a workgroup enabled for it (`403 identity_forbidden`); set by an active admin of the organization or, for a
+  workgroup, by a writer of it (`403 forbidden` otherwise; `404 not_found` for an unknown scope). A default goes away
+  with its record (foreign key). Every change appends `github.default` (target the organization or workgroup).
 - **Feature gate** (ADR-078 section 3, "Old runners"): a non-null task choice, session choice or default is refused
   with `409 peer_outdated` (`detail.devices`) while an active device assigned to a workgroup of the organization has
-  not announced `github.identities` (`agent_hub.device.features`); clearing is always allowed.
+  not announced `github.identities` (`agent_hub.device.features`); a non-empty enablement likewise while one has not
+  announced `github.enablement` (ADR-113); clearing is always allowed.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable
 from datetime import datetime
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import psycopg
@@ -34,7 +45,7 @@ from agent_hub.audit.recorder import unchanged
 from agent_hub.credentials.eligibility import org_device_ids
 from agent_hub.credentials.records import IDENTITY_COLUMNS, ORG, USER, Identity, identity_of, load_identity
 from agent_hub.crypto.encoding import format_time
-from agent_hub.device.features import GITHUB_IDENTITIES, outdated_devices
+from agent_hub.device.features import GITHUB_ENABLEMENT, GITHUB_IDENTITIES, outdated_devices
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
 
@@ -42,6 +53,8 @@ Connection = psycopg.Connection[Any]
 SCOPES = frozenset({"org", "wg"})
 MEMBER_ROLES = frozenset({"admin", "member"})
 MAX_DETAIL_DEVICES = 64
+MAX_ENABLED = 1000
+"""Workgroups one enablement list names at most (`contracts/api/github-enablement-put.request.json`)."""
 _MEMBER_ORGS = (
     "SELECT org_id FROM hub.org_member WHERE principal_id = %s AND removed_seq IS NULL AND role IN ('admin', 'member')"
 )
@@ -67,8 +80,30 @@ def find_visible(connection: Connection, record_id: UUID, user: UUID) -> Identit
     return identity
 
 
-def usable_by(connection: Connection, identity_id: UUID | str, human: UUID | str) -> bool:
-    """The lenient hub rule of ADR-078 section 2 (module docstring)."""
+def is_private(connection: Connection, org_id: UUID | str) -> bool:
+    """The organization is a private one (an unknown organization counts as private: nothing is shared there)."""
+    row = connection.execute("SELECT private FROM hub.org WHERE id = %s", (org_id,)).fetchone()
+    return row is None or bool(row[0])
+
+
+def is_enabled(connection: Connection, identity_id: UUID | str, wg_id: UUID | str) -> bool:
+    """The company record is enabled for the workgroup (`github_enablement`)."""
+    row = connection.execute(
+        "SELECT 1 FROM hub.github_enablement WHERE identity_id = %s AND wg_id = %s", (identity_id, wg_id)
+    ).fetchone()
+    return row is not None
+
+
+def usable_by(
+    connection: Connection,
+    identity_id: UUID | str,
+    human: UUID | str,
+    *,
+    org_id: UUID | str,
+    wg_id: UUID | str | None = None,
+) -> bool:
+    """The lenient hub rule of ADR-078 section 2 and ADR-113 for a task of `org_id` (module docstring); with `wg_id`
+    the rule of a task choice."""
     row = connection.execute(
         "SELECT owner_id, owner_kind FROM hub.credential WHERE id = %s AND kind = 'github'", (identity_id,)
     ).fetchone()
@@ -76,19 +111,31 @@ def usable_by(connection: Connection, identity_id: UUID | str, human: UUID | str
         return False
     if row[1] == USER:
         return str(row[0]) == str(human)
-    return is_member(connection, row[0], human)
+    if is_private(connection, org_id) or not is_member(connection, row[0], human):
+        return False
+    return wg_id is None or (str(row[0]) == str(org_id) and is_enabled(connection, identity_id, wg_id))
 
 
-def require_usable(connection: Connection, identity_id: UUID, human: UUID) -> None:
-    """`403 identity_forbidden` unless the human may use the identity."""
-    if not usable_by(connection, identity_id, human):
+def require_usable(connection: Connection, identity_id: UUID, human: UUID, *, org_id: UUID, wg_id: UUID) -> None:
+    """`403 identity_forbidden` unless the human may choose the identity for a task of the workgroup."""
+    if not usable_by(connection, identity_id, human, org_id=org_id, wg_id=wg_id):
         raise HubError("identity_forbidden")
 
 
-def require_feature(connection: Connection, org_id: UUID | str, root_key: bytes) -> None:
+def require_choice(connection: Connection, identity_id: UUID, human: UUID, *, wg_id: UUID, root_key: bytes) -> None:
+    """A task choice of `POST /v1/tasks` in the workgroup: usable by the human (`require_usable`) and the feature
+    gate of the workgroup's organization."""
+    org = cast(UUID, rights.wg_org(connection, wg_id))
+    require_usable(connection, identity_id, human, org_id=org, wg_id=wg_id)
+    require_feature(connection, org, root_key)
+
+
+def require_feature(
+    connection: Connection, org_id: UUID | str, root_key: bytes, feature: str = GITHUB_IDENTITIES
+) -> None:
     """The feature gate (module docstring): `409 peer_outdated` with the outdated devices."""
     devices = [str(device) for device in org_device_ids(connection, org_id, root_key)]
-    outdated = outdated_devices(connection, devices, GITHUB_IDENTITIES)
+    outdated = outdated_devices(connection, devices, feature)
     if outdated:
         raise HubError("peer_outdated", detail={"devices": outdated[:MAX_DETAIL_DEVICES]})
 
@@ -107,8 +154,11 @@ def _default_json(row: Iterable[Any]) -> dict[str, Any]:
 def list_for(connection: Connection, user: UUID) -> dict[str, Any]:
     """`GET /v1/me/github-identities`: the own records and the company records of the user's organizations (newest
     change first, then ID descending), the defaults of those organizations and of their workgroups the user reads
-    (sorted by scope and scope ID)."""
+    (sorted by scope and scope ID; a default naming a company record in a private organization is left out, it never
+    acts there, ADR-113) and the enablement of those company records for the workgroups the user reads - every
+    workgroup of an organization the user administers (sorted by record and workgroup)."""
     orgs = [row[0] for row in connection.execute(_MEMBER_ORGS, (user,))]
+    admin_orgs = [org for org in orgs if rights.can(connection, user, rights.ORG_ADMIN, org_id=org)]
     rows = connection.execute(
         f"SELECT {IDENTITY_COLUMNS} FROM hub.credential WHERE kind = 'github'"
         " AND ((owner_kind = 'user' AND owner_id = %s) OR (owner_kind = 'org' AND owner_id = ANY(%s::uuid[])))"
@@ -117,15 +167,28 @@ def list_for(connection: Connection, user: UUID) -> dict[str, Any]:
     ).fetchall()
     defaults = connection.execute(
         "SELECT g.scope, g.scope_id, g.identity_id, g.set_by, g.set_at FROM hub.github_default g"
-        " WHERE (g.scope = 'org' AND g.scope_id = ANY(%(orgs)s::uuid[])) OR (g.scope = 'wg' AND g.scope_id IN ("
+        " WHERE ((g.scope = 'org' AND g.scope_id = ANY(%(orgs)s::uuid[])) OR (g.scope = 'wg' AND g.scope_id IN ("
         " SELECT a.wg_id FROM hub.wg_access a JOIN hub.wg w ON w.id = a.wg_id"
-        " WHERE a.user_id = %(user)s AND a.revoked_seq IS NULL AND w.org_id = ANY(%(orgs)s::uuid[])))"
+        " WHERE a.user_id = %(user)s AND a.revoked_seq IS NULL AND w.org_id = ANY(%(orgs)s::uuid[]))))"
+        " AND NOT EXISTS (SELECT 1 FROM hub.credential c JOIN hub.org o ON o.private"
+        " AND o.id = CASE WHEN g.scope = 'org' THEN g.scope_id"
+        " ELSE (SELECT w2.org_id FROM hub.wg w2 WHERE w2.id = g.scope_id) END"
+        " WHERE c.id = g.identity_id AND c.owner_kind = 'org')"
         " ORDER BY g.scope, g.scope_id",
         {"orgs": orgs, "user": user},
+    ).fetchall()
+    enabled = connection.execute(
+        "SELECT e.identity_id, e.wg_id FROM hub.github_enablement e JOIN hub.credential c ON c.id = e.identity_id"
+        " WHERE c.owner_kind = 'org' AND c.owner_id = ANY(%(orgs)s::uuid[])"
+        " AND (c.owner_id = ANY(%(admin)s::uuid[]) OR e.wg_id IN ("
+        " SELECT a.wg_id FROM hub.wg_access a WHERE a.user_id = %(user)s AND a.revoked_seq IS NULL))"
+        " ORDER BY e.identity_id, e.wg_id",
+        {"orgs": orgs, "admin": admin_orgs, "user": user},
     ).fetchall()
     return {
         "identities": [identity_of(row).meta() for row in rows],
         "defaults": [_default_json(row) for row in defaults],
+        "enablement": [{"identity_id": str(identity), "wg_id": str(wg)} for identity, wg in enabled],
     }
 
 
@@ -163,7 +226,12 @@ def set_default(
             "SELECT owner_id FROM hub.credential WHERE id = %s AND kind = 'github' AND owner_kind = 'org'",
             (identity_id,),
         ).fetchone()
-        if owner is None or owner[0] != org:
+        if (
+            owner is None
+            or owner[0] != org
+            or is_private(connection, org)
+            or (scope == "wg" and not is_enabled(connection, identity_id, scope_id))
+        ):
             raise HubError("identity_forbidden")
         require_feature(connection, org, root_key)
     current = connection.execute(
@@ -197,6 +265,87 @@ def set_default(
         ),
     )
     return org
+
+
+def set_enablement(
+    connection: Connection,
+    *,
+    identity_id: UUID,
+    wg_ids: list[UUID],
+    user: UUID,
+    now: datetime,
+    root_key: bytes,
+) -> UUID | None:
+    """`PUT /v1/github-identities/{id}/workgroups` (module docstring): the organization when something changed, None
+    for an unchanged list (an idempotent repeat)."""
+    identity = find_visible(connection, identity_id, user)
+    if identity.owner.kind != ORG:
+        raise HubError("identity_forbidden")
+    org = identity.owner.id
+    rights.require(connection, user, rights.ORG_ADMIN, org_id=org, write=True)
+    if is_private(connection, org):
+        raise HubError("identity_forbidden")
+    wanted = sorted(set(wg_ids), key=str)
+    if wanted:
+        known = {
+            row[0]
+            for row in connection.execute(
+                "SELECT id FROM hub.wg WHERE id = ANY(%s::uuid[]) AND org_id = %s AND archived_seq IS NULL",
+                (wanted, org),
+            )
+        }
+        if len(known) != len(wanted):
+            raise HubError("not_found")
+        require_feature(connection, org, root_key, GITHUB_ENABLEMENT)
+    current = {
+        row[0]
+        for row in connection.execute(
+            "SELECT wg_id FROM hub.github_enablement WHERE identity_id = %s FOR UPDATE", (identity_id,)
+        )
+    }
+    if current == set(wanted):
+        unchanged()
+        return None
+    removed, added = sorted(current - set(wanted), key=str), sorted(set(wanted) - current, key=str)
+    connection.execute(
+        "DELETE FROM hub.github_enablement WHERE identity_id = %s AND wg_id = ANY(%s::uuid[])", (identity_id, removed)
+    )
+    connection.execute(
+        "DELETE FROM hub.github_default WHERE scope = 'wg' AND identity_id = %s AND scope_id = ANY(%s::uuid[])",
+        (identity_id, removed),
+    )
+    for wg in added:
+        connection.execute(
+            "INSERT INTO hub.github_enablement (identity_id, wg_id, set_by, set_at) VALUES (%s, %s, %s, %s)",
+            (identity_id, wg, user, now),
+        )
+    append_audit(
+        connection,
+        AuditRow(
+            at=now,
+            actor_kind="user",
+            actor_id=user,
+            action="github.enablement",
+            result="ok",
+            org_id=org,
+            target_kind="credential",
+            target_id=str(identity_id),
+            detail={"workgroups": len(wanted), "added": len(added), "removed": len(removed)},
+        ),
+    )
+    return org
+
+
+def device_enablement(connection: Connection, assigned: Iterable[tuple[str, str]]) -> list[dict[str, str]]:
+    """The enablement of company records for the workgroups of the `(org, wg)` assignments, sorted by record and
+    workgroup."""
+    wgs = sorted({wg for _org, wg in assigned})
+    rows = connection.execute(
+        "SELECT identity_id, wg_id FROM hub.github_enablement WHERE wg_id = ANY(%s::uuid[])"
+        " ORDER BY identity_id, wg_id",
+        (wgs,),
+    ).fetchall()
+    return [{"identity_id": str(identity), "wg_id": str(wg)} for identity, wg in rows]
 
 
 def has_default(connection: Connection, org_id: UUID, wg_id: UUID) -> bool:

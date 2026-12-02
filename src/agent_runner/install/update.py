@@ -88,14 +88,20 @@ def _backup(system: System) -> Path:
     return system.layout.downloads / "plists"
 
 
+def stop_store_argv(ctx: runnerctl.Context, version_dir: Path) -> list[str]:
+    """`pg_ctl … stop` of the runner's store, as the owner, with the PostgreSQL of `version_dir` (a stopped store makes
+    it fail, which the callers ignore)."""
+    pg_ctl = version_dir / "postgresql/bin/pg_ctl"
+    return ctx.as_owner([str(pg_ctl), "-D", str(store_dir(ctx) / "data"), "-m", "fast", "-w", "stop"])
+
+
 def snapshot(ctx: runnerctl.Context) -> None:
     """Stop the runner and its store; clone the store (APFS, as the owner) and copy both plists."""
     system = ctx.system
     layout = system.layout
     daemons.bootout(system, RUNNER_LABEL)
     store = store_dir(ctx)
-    pg_ctl = layout.current / "postgresql/bin/pg_ctl"
-    system.run(ctx.as_owner([str(pg_ctl), "-D", str(store / "data"), "-m", "fast", "-w", "stop"]))
+    system.run(stop_store_argv(ctx, layout.current))
     clone = store.with_name("pg.before-update")
     system.must(ctx.as_owner(["/bin/rm", "-rf", str(clone)]), "update_snapshot_failed", "stale_clone")
     if store.is_dir():
@@ -129,8 +135,7 @@ def rollback(ctx: runnerctl.Context, previous: str) -> None:
     daemons.bootout(system, RUNNER_LABEL)
     store = store_dir(ctx)
     clone = store.with_name("pg.before-update")
-    pg_ctl = layout.version_dir(previous) / "postgresql/bin/pg_ctl"
-    system.run(ctx.as_owner([str(pg_ctl), "-D", str(store / "data"), "-m", "fast", "-w", "stop"]))
+    system.run(stop_store_argv(ctx, layout.version_dir(previous)))
     if clone.is_dir():
         system.must(ctx.as_owner(["/bin/rm", "-rf", str(store)]), "update_rollback_failed", "store")
         system.must(ctx.as_owner(["/bin/mv", str(clone), str(store)]), "update_rollback_failed", "store")

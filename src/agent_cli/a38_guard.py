@@ -42,6 +42,7 @@ from .pr_guard_config import (
     _LOGIN_RE,
     CONFIG_PATH as PR_GUARD_CONFIG_PATH,
     PrGuardConfigError,
+    company_accounts,
     evaluate_a38_scope,
     load_pr_guard_config,
     one_review_for,
@@ -1604,6 +1605,58 @@ def _commit_attribution_reasons(
                     )
                 )
     return reasons
+
+
+def _human_coauthor(text: str, patterns: AttributionPatterns, company: frozenset[str]) -> bool:
+    """True when ``text`` has a ``Co-Authored-By`` trailer of a human.
+
+    A human trailer names no configured tool or noreply address and is no
+    company account: neither its display name nor the local part of its
+    GitHub noreply address (``<id>+<login>@users.noreply.github.com``) is a
+    listed login.
+    """
+    for match in _COAUTHOR_LINE_RE.finditer(text):
+        line = match.group(0)
+        if _coauthor_line_is_ai(line, patterns):
+            continue
+        rest = match.group(1)
+        email_m = _TRAILER_EMAIL_RE.search(rest)
+        name = (rest[: email_m.start()] if email_m else rest).strip().casefold()
+        local = email_m.group(1).split("@", 1)[0].casefold() if email_m else ""
+        login = local.split("+", 1)[1] if "+" in local else local
+        if name and name not in company and login not in company:
+            return True
+    return False
+
+
+def company_commit_reasons(
+    commit: Mapping[str, Any], patterns: AttributionPatterns, company: frozenset[str]
+) -> list[str]:
+    """A commit of a company account without a human co-author (ADR-113).
+
+    ``company`` holds the case-folded logins of ``company_accounts`` in the
+    trusted ``.github/pr-guard.json``. A commit whose GitHub author or
+    committer login is listed must name the person who gave the instruction
+    as ``Co-Authored-By``. Pure: no I/O. Empty when nothing is listed, the
+    commit is no company commit, or it names a human co-author.
+    """
+    if not company:
+        return []
+    logins = []
+    for role in ("author", "committer"):
+        person = commit.get(role)
+        login = person.get("login") if isinstance(person, dict) else None
+        if isinstance(login, str):
+            logins.append(login.casefold())
+    if not any(login in company for login in logins):
+        return []
+    inner = commit.get("commit")
+    message = inner.get("message") if isinstance(inner, dict) else None
+    if isinstance(message, str) and _human_coauthor(message, patterns, company):
+        return []
+    sha_raw = commit.get("sha")
+    sha7 = sha_raw[:7] if isinstance(sha_raw, str) and sha_raw else "unknown"
+    return [f"commit {sha7}: company account commit without a human co-author"]
 
 
 def _parse_default_branch(raw: Any, *, required: bool) -> str:
@@ -3453,8 +3506,10 @@ def assess_pull(
         attribution.extend(
             find_tool_attribution(snap.body, source="PR body", patterns=patterns)
         )
+        company = company_accounts(trusted.config)
         for commit in commits:
             attribution.extend(_commit_attribution_reasons(commit, patterns))
+            attribution.extend(company_commit_reasons(commit, patterns, company))
     if attribution:
         assessment.ok = False
         assessment.status = "fail"

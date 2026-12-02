@@ -386,12 +386,51 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   every minute.
 - **The list of a tile**: "Needs a decision" longest waiting first, the others newest first. It is a windowed list
   paged by the hub (50 per page; at most 50 entries in the DOM, moved by 25, the window of the chat bundling, §5.2);
-  an empty list shows one short line. It carries no number of its own: the tile does.
+  an empty list shows one short line. It carries no number of its own: the tile does. The tile counts every
+  organization, the list only the shown one; where the two differ, the line right below the list's heading names the
+  split (`tileSplit`: "55 here, 2 in other organizations – 57 together, as in the tile" / "55 hier, 2 in anderen
+  Organizations – zusammen 57 wie in der Kachel"); where they are equal there is no such line (2026-12-01: tile 57,
+  list 55, two tasks in the private organization).
 - **Entry** (the row building block `TaskItem` of the task lists, §5.1/§5.1a, extended by an attention line):
-  title (opened in the browser), workgroup, responsible person (the signed owner), main agent with its state, the
-  reason in plain words (ADR-076 §1 table), last activity and running time; "Running" also shows the phase and the
-  number of active subagents. Expanding an entry loads its session tree (`GET /v1/tasks/{task}`): main agent,
-  subagents indented below the agent they report to, each with its state (at most 100 shown, the rest counted).
+  title (opened in the browser), workgroup, responsible person (the signed owner), the card's one state (below), last
+  activity and running time; "Running" also shows the number of active subagents. Expanding an entry loads its session
+  tree (`GET /v1/tasks/{task}`): main agent, subagents indented below the agent they report to, each with its state (at
+  most 100 shown, the rest counted).
+- **One state per card** (2026-12-01: „es steht "niemand arbeitet daran" und gleichzeitig "in Arbeit" ???“): an
+  entry, and a main agent of "By person" (§4.0a), shows exactly one state of its agent, in one vocabulary derived from
+  the real data (`core/attention/agent-state.ts`): the task's attention record, the state of its main session and the
+  task row – never the ticket status of ADR-107. The entry shows neither the ticket status, nor the task's state
+  badge, nor "Main agent: …".
+
+  | State | English | Deutsch | When |
+  |---|---|---|---|
+  | `working` | Agent is working | Agent arbeitet | only while a session works: `working/working` while the main session is unknown or `working`; `working/operation`, `working/subagents` |
+  | `result` | Result ready – waiting for you | Ergebnis liegt vor – wartet auf dich | `done/idle`; a `working` record whose main session is already `idle`, `stopping` or `stopped` |
+  | `question` | Question for you | Frage an dich | every `needs_decision` record except `assigned` |
+  | `assigned` | Waiting for the assigned person | Wartet auf die zugewiesene Person | `needs_decision/assigned` |
+  | `starting` | Starting | Startet | `working/queued`, `working/starting`, a main session in a start state |
+  | `failed` | Failed | Fehlgeschlagen | every `blocked` record except `quota_wait`, a failed main session |
+  | `paused` | Paused | Pausiert | `blocked/quota_wait` (waiting for model quota, continues by itself), a suspended main session |
+  | `closed` | Closed | Abgeschlossen | a closed task; `done/closed` while the row is not open again (a reopened row overtakes it) |
+  | `none` | No agent started | Kein Agent gestartet | a task without a main session (E-41), also under the hub's `done/idle` |
+
+  Without a record (or with a category the release does not know) the main session's state decides, then the task
+  row's. Beside the word, after " · ", the reason in plain words (ADR-076 §1 table, `quota_wait` / `quota_choice` with
+  their time; the words of the states themselves are this table's) only where it says more than the word ("Failed ·
+  The computer is not reachable", "Question for you · The agent asks for your approval"); `question`, `assigned`,
+  `idle`, `closed`, `working`, `starting` and an unknown reason add nothing. The line after it follows the state word,
+  never the tile the card stands in: "Running for 5 min" (`working`), "Starting for …", "Waiting for …" (`question`,
+  `assigned`), "Failed for …" (`failed`), "Paused for …", "Finished 14:05" (`result`, `closed`), "Captured 14:05"
+  (`none`); the subagents only while the agent works. The tile "No agent" reads "No agent is working: failed, paused,
+  not started, or the result is ready and waits for you" with the note "of which 2 failed or paused" (the `blocked`
+  records), "Running" reads "An agent is starting or working".
+- **The same word everywhere**: the rows of the task lists (§5.1, §5.1a) show this word as their state badge ("Result
+  ready – waiting for you", never "Ready"): from the task's attention record and main session where the browser holds
+  them, else from what the list's overview filter says of the row (`overviewHint`: a row listed under "Needs a
+  decision" reads "Question for you" or, captured for a person, "Waiting for the assigned person"; under "Running" a row
+  still waiting for a computer or starting reads "Starting"; under "No agent" never "Starting"), else from the row; the
+  head of a task and its tab "Details" (§5.2b) show the same line as the card. The ticket status of ADR-107 is a
+  person's bookkeeping and always carries its name: "Ticket: Begun" in a row, "Ticket status" in the fields of a task.
 - **Act without opening the task** (the next step, never only an explanation, E-05): `question` shows the agent's
   question (the sealed `operation.params` opened in the browser) with an answer field (sends a follow-up prompt);
   `approval` shows the question with "Approve" / "Decline" and an optional comment (a prompt starting with
@@ -432,7 +471,7 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   paged by 50, windowed): the person's name (the signed directory; unknown → "Unknown person"), main agents, waiting
   for a decision, stuck, running, active subagents – the user's own row first ("You"), the others of the loaded pages
   sorted by name. Opening a row lists the person's open main agents (`GET /v1/orgs/{org}/main-agents?owner=`, paged by
-  50, at most 50 in the DOM): name and handle, title, workgroup, state, the attention reason, the GitHub identity
+  50, at most 50 in the DOM): name and handle, title, workgroup, the card's one state (§4.0), the GitHub identity
   (`IdentityName`: the account, a company account, "another person's account" or "Automatic"), the role (the task's
   rights profile, KOR-51), active/total subagents, "Rename" for writers, "Open task" and the agent tree on demand. Works on a phone (single column,
   controls ≥ 44 px).
@@ -526,9 +565,10 @@ workgroup uploads nothing again and re-sends the identical prompt.
 
 ### 5.1 Task list (`/o/:org/w/:wg`)
 
-Newest activity first (`GET /v1/workgroups/{wg}/tasks?order=activity`, KOR-32), with decrypted title, state badge,
-owner display name, last activity; filter by state. Composer at the top (same as §4.1) for users with `wg:write`. Task
-creation is possible in any workgroup with write access.
+Newest activity first (`GET /v1/workgroups/{wg}/tasks?order=activity`, KOR-32), with decrypted title, state badge
+(the one state of §4.0; the ticket status beside it reads "Ticket: …"), owner display name, last activity; filter by
+state. Composer at the top (same as §4.1) for users with `wg:write`. Task creation is possible in any workgroup with
+write access.
 
 **Volume (ADR-086 §1).** The rows are a windowed list (`tasks.list`; the home screen's recent tasks use the same list
 with 5 rows and no paging): newest first, 100 rows at first, 50 more per "older" move, at most 200 rows rendered;
@@ -575,7 +615,10 @@ further" button that starts the next request of at most 10 pages. While a search
 "Capture task" opens a form: title (required), description, person (members of the organization, agent accounts
 included), topic (choose, or create a sealed `topic.profile`), GitHub organisation and repository (suggestions, free
 input allowed), urgency (preset normal); it sends `POST /v1/tasks` with the sealed `task.meta` alone, so no agent
-starts. Rows show status, urgency, person and topic. Both lists filter by person, topic, urgency and status at the hub
+starts. Rows show status, urgency, person and topic. The status is the person's bookkeeping, not the agent's state,
+and never reads like a working agent: `todo` "To do" / "Zu erledigen", `inProgress` "Begun" / "Angefangen" (not "In
+progress" / "In Arbeit": a begun task may have no agent working on it), `completed` "Completed" / "Erledigt"; the cards
+of the start page do not show it (§4.0). Both lists filter by person, topic, urgency and status at the hub
 (`assignee`, `topic`, `urgency`, `status`) and by GitHub organisation and repository in the browser with the bounded
 search above. The task page shows the fields with "Edit" (`PUT /v1/tasks/{task}/fields`; title, description,
 organisation and repository as a new sealed `task.meta`), the status as a choice (completed closes the task), and for a
@@ -585,7 +628,8 @@ task without a main session "Start agent" (its first prompt: title, blank line, 
 user reads: every organization of `GET /v1/me` with a verified log and every readable workgroup there, captured tasks
 and agent tasks in one list; with several organizations each row names "organization · workgroup", and the filters
 offer the organization and the workgroups of all of them. On top the counters of the start page's three groups of
-the open tasks ("In progress", "Waiting for a question", "No agent"; the hub's `overview`, a captured task that was
+the open tasks ("Running", "Needs a decision", "No agent" – the words of the start page's tiles, §4.0; the hub's
+`overview`, a captured task that was
 never started has no agent), then per status and per urgency
 (`GET /v1/orgs/{org}/tasks/counts` per organization shown, summed; under the hub filters of the list); a click on a
 counter sets that filter, a second click clears it (the three groups are also a filter of both task lists). They load
@@ -679,11 +723,12 @@ Code" stays the default tab of the page and Chat the second (E-43, ADR-105), Det
 the task keeps working.
 
 - **About this task** (`task.details.summary`): number (`#<number>`, "–" from a hub before KOR-52), title, workgroup
-  ("Workgroup without a name" until its name is known), the state of the task's agent – "In progress", "Waiting for a
-  question", "No agent" (the start page's three groups and words, from the task's attention record: `attention` of
-  `GET /v1/tasks/{task}`, then the `attention` frames), "Task closed", or "Not known yet" for a started task whose
-  record has not arrived (a task never started has no agent) –, created by (the signed author, KOR-04) and when, the
-  last change (the later of the last activity and the last state change), and the total of the task's charges as a link
+  ("Workgroup without a name" until its name is known), the one state of the task's agent – the line of the start
+  page's card (§4.0 "One state per card": "Result ready – waiting for you", "Agent is working", "Failed · …", "No agent
+  started", …, from the task's attention record: `attention` of `GET /v1/tasks/{task}`, then the `attention` frames;
+  before it arrives the main session and the row decide), the same line as in the head of the task –, created by (the
+  signed author, KOR-04) and when, the last change (the later of the last activity and the last state change), and the
+  total of the task's charges as a link
   to the tab Costs (`GET /v1/tasks/{task}/charges`, read again when the task changes its state and after a reconnect;
   left out when the hub refuses it with `forbidden` or `not_found`; any other failure is the Costs tab's alert with
   "Reload").
@@ -1139,6 +1184,19 @@ settings offer the workgroup's default (company accounts of its organization; ad
 shows "as <login>, triggered by <member>" (or "a company account of <org>", "another account"). `409 peer_outdated`
 reads "some devices of this organization must be updated first". A job re-seals own non-primary records under the
 newest `CK` after a rotation.
+
+**Which account writes (ADR-113).** On the screen **GitHub** of an organization each company account shows the
+workgroups it is enabled for ("Enabled for", "Every workgroup (set by an older hub)" while the hub sends no
+enablement); admins choose them ("Choose workgroups", checkboxes of the organization's active workgroups,
+`PUT /v1/github-identities/{id}/workgroups`). A private organization shows instead that every GitHub action uses the
+own account of the person who gives the instruction, and offers no company account. The workgroup's default and the
+composer's "GitHub account" offer only company accounts enabled for the workgroup, none in a private organization,
+where a line says that commits, pushes, pull requests and comments always use the person's own account. The task
+header names the account that acts – the chosen one or, for "Automatic", the enabled workgroup or organization default,
+else "the own GitHub account of the person who gives the instruction" – and, for a company account, that it commits,
+signs and opens the pull requests and names that person as co-author. Each row of the pull-request list says which
+GitHub account opened it ("Opened by the GitHub account <login>", `opened_by` of `github.pull_status`). German and
+English.
 
 ### 8.2 Model access
 

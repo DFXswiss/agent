@@ -82,8 +82,11 @@ describe('displayOf', () => {
       title: 'Fix it',
       headRef: 'feature',
       url: 'https://github.com/Org/Repo/pull/4',
+      openedBy: null,
       migrations: null,
     });
+    expect(displayOf(REF, ready({ opened_by: 'acme-bot' }))).toMatchObject({ openedBy: 'acme-bot' });
+    expect(displayOf(REF, ready({ opened_by: null }))).toMatchObject({ openedBy: null });
   });
 
   it('passes the migration check of an open pull request on (HOT-54), never of a closed one', () => {

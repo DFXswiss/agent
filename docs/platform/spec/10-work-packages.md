@@ -277,10 +277,10 @@ least one E2E test or gate; ACC-FINAL re-checks the matrix with `e2e/platform/te
 | R-6.6 | WEB-13, WEB-05 | E2E-29 | SCN-08 |
 | R-6.7 | HUB-01, HUB-16, HUB-10 | E2E-15  (asserts `audit.event_id` links to the encrypted change event) | SCN-07 |
 | R-6.8 | RUN-02, HUB-06, HUB-10, WEB-02 | E2E-14, E2E-33 | SCN-02, DR-01 |
-| R-6.9 | HUB-07, WEB-02 | PERF-03, PERF-04, E2E-14 | SCN-08/PFM-01, SCN-02 |
+| R-6.9 | HUB-07, WEB-02 | PERF-03, E2E-14 (PERF-04 retired, KONZEPT E-46) | SCN-08/PFM-01, SCN-02 |
 | R-6.10 | WEB-05 | E2E-13 | SCN-02 |
-| R-6.11 | GST-05, WEB-05 | E2E-12 | SCN-02 |
-| R-6.12 | WEB-05, GST-03, GST-06 | E2E-12, E2E-35 | SCN-02 |
+| R-6.11 | GST-05, WEB-05 | U-WEB-claude-code, U-HUB-text-only (E2E-12 retired, KONZEPT E-46) | SCN-02 |
+| R-6.12 | WEB-05, GST-03, GST-06 | E2E-35 | SCN-02 |
 | R-7.1 | RUN-15, HUB-16, WEB-12 | E2E-17 | SCN-07 |
 | R-7.2 | RUN-15, HUB-16, WEB-12 | E2E-17 | SCN-07 |
 | R-7.3 | HUB-16, MON-01 | E2E-17 | SCN-07 |

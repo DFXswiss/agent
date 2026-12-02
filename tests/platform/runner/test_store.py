@@ -28,11 +28,14 @@ from agent_runner.store import migrate as migrate_module
 from agent_runner.store.cluster import (
     DARWIN_WAL_SYNC_METHOD,
     DATABASE,
+    FILES_PER_BACKEND,
     ClusterTools,
     device_tools,
     durable_wal_sync_method,
     ensure_connections,
     ensure_durable,
+    ensure_files,
+    restart_inherited,
     start_store,
     stop_store,
     store_exists,
@@ -410,6 +413,9 @@ TABLES = {
     "github_identity_cache": ["id", "owner_id", "owner_kind", "is_primary", "version", "record"],
     "github_selection": ["session_id", "task_id", "github_identity", "task_github_identity"],
     "github_default": ["scope", "scope_id", "identity_id"],
+    # 0055 (ADR-113): the workgroups each company GitHub record is enabled for, and whether a hub sent them
+    "github_enablement": ["identity_id", "wg_id"],
+    "github_enablement_known": ["id"],
     # 0026 (KOR-46, ADR-083): withdrawals this device carried out and reported
     "prompt_withdrawal": ["event_id", "withdrawn_at"],
     # 0029 (KOR-35, ADR-086): usage deltas of a session merged over 10 s
@@ -945,6 +951,49 @@ def test_the_daemons_cluster_gets_the_connections_its_pools_need(tmp_path: Path)
         stop_store(pg_dir)
     assert device_tools().own_server is True
     assert ClusterTools().own_server is False
+
+
+def test_the_daemons_cluster_bounds_the_files_of_each_backend(tmp_path: Path) -> None:
+    """HOT-61: the cluster inherits the daemon's raised open-file limit; `max_files_per_process` bounds each backend
+    (one restart at the first start, later starts only check it; tools of a shared server leave it alone)."""
+    pg_dir = tmp_path / "pg"
+    tools = ClusterTools(own_server=True)
+    try:
+        dsn = start_store(pg_dir, tools, connections=110)
+        with psycopg.connect(dsn) as conn:
+            row = conn.execute("SHOW max_files_per_process").fetchone()
+        assert row == (str(FILES_PER_BACKEND),)
+        admin = pg.ensure_cluster(pg_dir)
+        assert ensure_files(admin, pg_dir, tools) == "ok"
+        assert ensure_files(admin, pg_dir, ClusterTools()) == "default"
+    finally:
+        stop_store(pg_dir)
+
+
+def test_a_cluster_an_older_daemon_left_running_is_restarted_once(tmp_path: Path) -> None:
+    """HOT-61: PostgreSQL outlives the daemon that started it and keeps its limits; the next daemon stops it before
+    `start_store` starts it as its own child. A stopped cluster, a missing one and a shared server stay as they are."""
+    pg_dir = tmp_path / "pg"
+    tools = ClusterTools(own_server=True)
+    assert restart_inherited(pg_dir, tools) is False  # no cluster yet
+    try:
+        start_store(pg_dir, tools)
+        assert restart_inherited(pg_dir, ClusterTools()) is False  # a shared server is never stopped
+        assert pg.cluster_running(pg_dir) is True
+        assert restart_inherited(pg_dir, tools) is True
+        assert pg.cluster_running(pg_dir) is False
+        assert restart_inherited(pg_dir, tools) is False  # stopped already
+    finally:
+        stop_store(pg_dir)
+
+
+def test_a_cluster_that_cannot_be_probed_is_store_unavailable(tmp_path: Path) -> None:
+    def broken(_pg_dir: Path) -> bool:
+        raise pg.PgError("pg_ctl is not installed")
+
+    with pytest.raises(RunnerError) as caught:
+        restart_inherited(tmp_path / "pg", ClusterTools(own_server=True, running=broken))
+    assert caught.value.code == "store_unavailable"
 
 
 def test_a_value_that_does_not_hold_is_store_not_durable(tmp_path: Path) -> None:

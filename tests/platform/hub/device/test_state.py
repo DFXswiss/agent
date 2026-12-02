@@ -28,6 +28,7 @@ EMPTY_SECTIONS: dict[str, Any] = {
     "platform_budget": None,
     "billing": {"api": 1, "active": False, "orgs": {}},
     "github_defaults": [],
+    "github_enablement": [],
     "model_fallback": {"api": 2},  # KOR-50; dfx_keys only for the issuer, dfx_key_held only for org devices
     "prompt_queue": {"via_agent": [], "withdrawn": []},
     "failover_seconds": 300,  # ADR-087

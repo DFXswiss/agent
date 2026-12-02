@@ -22,8 +22,9 @@
 // Live `attention` frames update the entries and the counters (batched in the store, counters at most once a second).
 import { useId, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
-import { FIRST_TILE, isTile, type Tile, tileList } from '../../../core/attention/tiles';
+import { FIRST_TILE, isTile, type Tile, tileList, tileSplit } from '../../../core/attention/tiles';
 import { selectNoTask } from '../../../core/attention/view';
+import { formatNumber } from '../../../core/i18n';
 import { ownerRequests } from '../../../core/subscriptions/subscriptions';
 import { writableWorkgroups } from '../../../core/tasks/send';
 import { useNow } from '../../countdown/useNow';
@@ -35,7 +36,7 @@ import { useAppEnv } from '../../shell/context';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import '../../../core/i18n/lazy/mainagent';
 import { AttentionGroup } from './AttentionGroup';
-import { type GroupBy, Overview } from './Overview';
+import { type GroupBy, Overview, useOrgs } from './Overview';
 import { PeopleView } from './people/PeopleView';
 import { SubscriptionsCard } from '../../subscriptions/SubscriptionsCard';
 import { SubscriptionRequests } from '../../subscriptions/SubscriptionRequests';
@@ -46,11 +47,13 @@ export const shownTile = (value: string | null): Tile => (isTile(value) ? value 
 
 export function HomeScreen() {
   const { org } = useParams() as { readonly org: string };
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const selectId = useId();
   const { state, userId } = useOrgView(org);
   const directory = useDirectory(org, state !== null);
   const { app } = useAppEnv();
+  const orgs = useOrgs(org);
+  const summaries = useStore((store) => store.attention.summaries, app.store);
   const empty = useStore(
     useMemo(() => selectNoTask(org), [org]),
     app.store,
@@ -92,6 +95,17 @@ export function HomeScreen() {
   const list = tileList(show, userId, now);
   // the subscriptions that need their owner: first in the list of "Needs a decision" and counted in its tile
   const requests = subscriptions.rows === null ? 0 : ownerRequests(subscriptions.rows).length;
+  // the tile counts every org, the list only this one: where they differ the list names the split right at its head
+  // (the subscriptions stand in both, so they count on both sides)
+  const split = tileSplit(show, org, orgs, summaries, show === 'waiting' ? requests : 0);
+  const scope =
+    split !== null && split.total > split.here
+      ? t('attention.overview.list.scope', {
+          here: formatNumber(split.here, locale),
+          other: formatNumber(split.total - split.here, locale),
+          total: formatNumber(split.total, locale),
+        })
+      : undefined;
   const allTasks = (
     <Link
       className="flex min-h-11 items-center text-sm underline"
@@ -118,6 +132,7 @@ export function HomeScreen() {
           userId={userId}
           directory={directory}
           now={now}
+          scope={scope}
           {...(show === 'done' && { extra: allTasks })}
           {...(show === 'waiting' && {
             lead: <SubscriptionRequests rows={subscriptions.rows} now={now} />,

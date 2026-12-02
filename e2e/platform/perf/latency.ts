@@ -1,12 +1,10 @@
-// Shared steps of PERF-03 and PERF-04 (07-testing.md section 2.2; 03-api.md section 5; 05-runner.md section 7): one
-// user with one session whose terminal view is open (the browser watches the session's terminal, so every recorder
-// flush becomes a `terminal` frame), terminal output written by the orchestrator into the session's pane
-// (`POST /latency/marks`, one line every `MARK_INTERVAL_MS`, more than the recorder's 100 ms flush, so nearly every line
-// is an event of its own), and the browser-side probes: the arrival time of every live-stream frame (a tap on the
-// page's `fetch` of `/v1/stream`, added before the app loads; the app reads its own branch of the stream unchanged) and
-// the render time of every terminal chunk (the view's `data-chunks` count, two animation frames later: xterm renders
-// in the next frame after the write). The orchestrator matches the samples with the device-side times and writes the
-// CSV rows (`orchestrator/routes/latency.py`).
+// Shared steps of PERF-03 (07-testing.md section 2.2; 03-api.md section 5; 05-runner.md section 7): one user with one
+// open session, output written by the orchestrator into the session's pane (`POST /latency/marks`, one line every
+// `MARK_INTERVAL_MS`), and the browser-side probe: the arrival time of every live-stream frame (a tap on the page's
+// `fetch` of `/v1/stream`, added before the app loads; the app reads its own branch of the stream unchanged). The
+// orchestrator matches the samples with the device-side times and writes the CSV rows
+// (`orchestrator/routes/latency.py`). PERF-04 (terminal latency) went with the terminal view (KONZEPT E-46); PERF-03
+// still waits for its rebuild on the text log of the session.
 import type { Page } from '@playwright/test';
 import { expect, test } from '../fixtures/test.ts';
 import type { Orchestrator } from '../fixtures/orchestrator.ts';
@@ -21,8 +19,6 @@ import {
 
 /** Measured events of PERF-03 (07-testing.md: 1000); `E2E_PERF_EVENTS` overrides it. */
 export const EVENTS = Number(process.env.E2E_PERF_EVENTS ?? '1000');
-/** Measured terminal chunks of PERF-04; `E2E_PERF_TERMINAL_EVENTS` overrides it. */
-export const TERMINAL_EVENTS = Number(process.env.E2E_PERF_TERMINAL_EVENTS ?? '300');
 /** Spacing of the marker lines (above the recorder's 100 ms flush interval). */
 export const MARK_INTERVAL_MS = Number(process.env.E2E_PERF_MARK_INTERVAL_MS ?? '150');
 /** Lines written per measured event: a few flushes may carry two lines or be swallowed by a busy device. */
@@ -33,8 +29,7 @@ export const ANSWER = 'Latency probe ready kzperf-answer.';
 
 export const scenario = {
   name: 'perf-latency',
-  description:
-    'PERF-03/PERF-04: one short answer; the measured load is terminal output the orchestrator writes into the pane.',
+  description: 'PERF-03: one short answer; the measured load is terminal output the orchestrator writes into the pane.',
   steps: [
     {
       id: 'ready',
@@ -46,7 +41,6 @@ export const scenario = {
 };
 
 export type Frame = [scopeId: string, scopeSeq: number, atMs: number];
-export type Render = [chunks: number, atMs: number];
 
 export interface Summary {
   readonly samples: number;
@@ -67,7 +61,6 @@ export interface Evaluation {
 
 interface Probes {
   e2eFrames: Frame[];
-  e2eRenders: Render[];
 }
 
 /**
@@ -148,42 +141,11 @@ export async function openTerminal(page: Page, orchestrator: Orchestrator, name:
   return session!.id;
 }
 
-/**
- * Starts recording `[data-chunks, render time]` of the terminal view: on every change of the applied chunk count, the
- * time two animation frames later (the first sample is the state now). Returns the start time.
- */
-export async function watchRenders(page: Page): Promise<number> {
-  return page.evaluate(() => {
-    const element = document.querySelector('[data-testid="terminal"]')!;
-    const probes = window as unknown as Probes;
-    const count = () => Number(element.getAttribute('data-chunks'));
-    const opened = Date.now();
-    probes.e2eRenders = [[count(), opened]];
-    new MutationObserver(() => {
-      const chunks = count();
-      requestAnimationFrame(() => requestAnimationFrame(() => probes.e2eRenders.push([chunks, Date.now()])));
-    }).observe(element, { attributes: true, attributeFilter: ['data-chunks'] });
-    return opened;
-  });
-}
-
-export async function renders(page: Page): Promise<Render[]> {
-  return page.evaluate(() => (window as unknown as Probes).e2eRenders);
-}
-
 /** Starts the marker lines in the session's pane; resolves with the time the writer needs. */
 export async function startMarks(orchestrator: Orchestrator, session: string, events: number): Promise<number> {
   const count = Math.ceil(events * MARK_FACTOR);
   await orchestrator.call('POST', '/latency/marks', { session, count, interval_ms: MARK_INTERVAL_MS });
   return count * MARK_INTERVAL_MS;
-}
-
-/** The hub's number of `session.terminal` events of `session`. */
-export async function terminalEvents(orchestrator: Orchestrator, session: string): Promise<number> {
-  const [row] = await orchestrator.hubQuery<{ n: number }>(
-    `SELECT count(*)::int AS n FROM hub.event WHERE session_id = '${session}' AND kind = 'session.terminal'`,
-  );
-  return row!.n;
 }
 
 /** Logs the evaluation and attaches it to the test's annotations (the report quotes it). */
