@@ -5,10 +5,10 @@
 1. **Checks** (the operation fails, nothing ran): credit on a platform device (`credit_exhausted`), size cap of the
    one VM, a ready work image and boundary (`workvm_unavailable`); no number of VMs per organization or owner - the
    run VM waits in the queue until the free resources admit it (ADR-075 addendum 2).
-2. **Workspace**: the guest exports the session workspace; its digest (SHA-256 over the export manifest) together with
-   `kind`, `command`, `cwd`, `size` and `timeout_seconds` is the **duplicate key**: a request of the same session with
-   the same key while a run is queued, starting or running joins that run (same `run_id`, same result). A finished
-   run is never joined.
+2. **Workspace**: the guest exports the session workspace; its digest (SHA-256 over the export manifest: each file's
+   content and, HOT-62, execute bit) together with `kind`, `command`, `cwd`, `size` and `timeout_seconds` is the
+   **duplicate key**: a request of the same session with the same key while a run is queued, starting or running joins
+   that run (same `run_id`, same result). A finished run is never joined.
 3. **VM**: a fresh VM of scope `run` (`WorkVms.obtain`: warm pool, else the FIFO queue and a cold clone); a failed
    start fails the operation (retryable: nothing ran). `ready_ms` is measured from here. Its size is the requested
    `size` (default `standard`), enlarged to what the resource declaration of the command's script in the exported
@@ -271,8 +271,11 @@ class TestRuns:
                 except CallFailed as failed:
                     raise OperationFailed("upstream_error", retryable=True, message=failed.message) from None
                 manifest = sync.read_export(exported).manifest
+                # each file's content and execute bit (HOT-62: a `chmod` alone is another state)
                 digest = hashlib.sha256(
-                    json.dumps({path: entry.sha256 for path, entry in manifest.items()}, sort_keys=True).encode()
+                    json.dumps(
+                        {path: sync.mirror_value(entry) for path, entry in manifest.items()}, sort_keys=True
+                    ).encode()
                 ).hexdigest()
                 choice = await self._choice(exported, params, size)
                 key = (

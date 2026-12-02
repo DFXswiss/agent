@@ -21,8 +21,9 @@ Import (``import_tar``), body ``application/x-tar`` of at most ``MAX_IMPORT_BYTE
   that appears twice or a malformed archive; more than ``MAX_ENTRIES`` members, ``MAX_IMPORT_BYTES`` of content or
   an extended header over ``MAX_HEADER`` is ``size_exceeded``
 * the archive is extracted completely into the staging directory first (files ``0600``, directories ``0700``, owner
-  the session user and its primary group, i.e. the session's own group); a refused archive leaves the workspace as it
-  was
+  the session user and its primary group, i.e. the session's own group); a file member whose owner execute bit is set
+  becomes ``0700`` (``EXEC_MODE``: git's ``100755``, HOT-62), every other permission bit of a member is ignored; a
+  refused archive leaves the workspace as it was
 * then the result is moved into place with one ``rename``: the parents of ``dir`` are created where missing (``0700``,
   session user) - an existing parent that is a link or not a directory is ``path_invalid``; with ``replace=true`` an
   existing ``dir`` (whatever it is, a link included) is first moved into the staging directory and removed there;
@@ -46,8 +47,10 @@ Export (``export_tar``), ``{dir, paths?}`` with ``paths`` relative to ``dir``:
   while the session writes; at most ``MAX_ENTRIES`` entries of any kind (files, directories, skipped entries - so a
   session cannot make the root process build a huge manifest) and ``MAX_EXPORT_BYTES`` bytes (``size_exceeded``)
 * the answer is ``application/x-tar`` whose first member is ``.agent-export-manifest.json`` = canonical JSON
-  ``{files:[{path,size,sha256}], skipped:[{path,reason}]}`` (sorted by path), followed by the files (``0600``,
-  owner 0, time 0); the header ``X-Manifest-Sha256`` is the manifest's SHA-256 (decisions CTR-02 no. 8)
+  ``{files:[{path,size,sha256,mode}], skipped:[{path,reason}]}`` (sorted by path), followed by the files (``0600``,
+  owner 0, time 0); the header ``X-Manifest-Sha256`` is the manifest's SHA-256 (decisions CTR-02 no. 8). ``mode`` is
+  git's mode of the file (HOT-62): ``100755`` when its owner execute bit is set (read with the same ``fstat`` as its
+  content), else ``100644``
 * ``known`` (optional; the work VM mirror, FIX-02): keys ``known_key(path, sha256)`` of files the caller already
   has. A file whose key is listed stays in ``files`` with its size and SHA-256, but its content is left out of the
   archive; the manifest then has a third list ``omitted`` (sorted paths) - always present when ``known`` was given,
@@ -81,7 +84,10 @@ MAX_ENTRIES = 100_000
 MAX_DEPTH = 128
 MAX_PATH = 4096
 FILE_MODE = 0o600
+EXEC_MODE = 0o700
 DIR_MODE = 0o700
+MODE_FILE = "100644"
+MODE_EXEC = "100755"
 MANIFEST = ".agent-export-manifest.json"
 CHUNK = 1024 * 1024
 SPOOL_MEMORY = 1024 * 1024
@@ -252,7 +258,20 @@ def _copy(reader: IO[bytes], size: int, fd: int) -> None:
 
 
 Modes = Callable[[str, tarfile.TarInfo], int]
-"""The file mode an extracted regular member gets (default ``FILE_MODE``)."""
+"""The file mode an extracted regular member gets (default ``imported_mode``)."""
+
+
+def imported_mode(_path: str, member: tarfile.TarInfo) -> int:
+    """The mode of an imported file: ``EXEC_MODE`` when the member's owner execute bit is set, else ``FILE_MODE``
+    (module docstring, HOT-62)."""
+    return EXEC_MODE if member.mode & stat.S_IXUSR else FILE_MODE
+
+
+def git_mode(st_mode: int) -> str:
+    """Git's mode of a regular file with ``st_mode``: ``100755`` when its owner may execute it, else ``100644``."""
+    return MODE_EXEC if st_mode & stat.S_IXUSR else MODE_FILE
+
+
 LinkCheck = Callable[[str, str], bool]
 """Whether a symbolic link member ``(path, target)`` may be created (default: none may)."""
 
@@ -283,7 +302,7 @@ def _extract_member(
             os.symlink(member.linkname, parts[-1], dir_fd=parent)
             os.chown(parts[-1], owner.uid, owner.gid, dir_fd=parent, follow_symlinks=False)
             return
-        mode = FILE_MODE if modes is None else modes(path, member)
+        mode = imported_mode(path, member) if modes is None else modes(path, member)
         fd = os.open(parts[-1], CREATE_FLAGS, mode, dir_fd=parent)
         try:
             _own(fd, owner, mode)
@@ -499,7 +518,7 @@ class _Export:
                 self.archive.addfile(member_info(self.prefix + path, size, self.mode), spool)
         self.bytes += size
         self.added.add(path)
-        self.files.append({"path": path, "size": size, "sha256": sha256})
+        self.files.append({"path": path, "size": size, "sha256": sha256, "mode": git_mode(info.st_mode)})
 
     def entry(self, parent: int, name: str, path: str, depth: int) -> None:
         """One directory entry ``name`` of ``parent`` (``path`` relative to the exported directory)."""

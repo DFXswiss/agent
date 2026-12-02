@@ -270,11 +270,20 @@ class FakeHelper:
         return ShellResult(0, b"", False)
 
 
-def export_tar(files: Mapping[str, bytes], known: Sequence[str] | None = None, also_omit: Sequence[str] = ()) -> bytes:
+def export_tar(
+    files: Mapping[str, bytes],
+    known: Sequence[str] | None = None,
+    also_omit: Sequence[str] = (),
+    executable: set[str] | None = None,
+) -> bytes:
     """A guest export (`files/export`): the manifest first, then the files; with `known` (FIX-02) the files whose key
-    is listed - and those of `also_omit`, a guest that leaves out a file the caller needs - are only in the manifest."""
+    is listed - and those of `also_omit`, a guest that leaves out a file the caller needs - are only in the manifest.
+    With `executable` (a guest from HOT-62) every file names its `mode`."""
     digests = {path: hashlib.sha256(data).hexdigest() for path, data in files.items()}
-    entries = [{"path": p, "size": len(files[p]), "sha256": digests[p]} for p in sorted(files)]
+    entries: list[dict[str, Any]] = [{"path": p, "size": len(files[p]), "sha256": digests[p]} for p in sorted(files)]
+    if executable is not None:
+        for entry in entries:
+            entry["mode"] = "100755" if entry["path"] in executable else "100644"
     keys = set(known or ())
     omitted = sorted(path for path, digest in digests.items() if sync.known_key(path, digest) in keys)
     if known is not None:
@@ -357,7 +366,10 @@ class FakeGuest:
                 if path.startswith(directory + "/")
             }
         )
-        transferred = export_tar(files, known, self.world.also_omit)
+        modes = self.world.executable
+        if modes is not None and directory != ".":
+            modes = {path[len(directory) + 1 :] for path in modes if path.startswith(directory + "/")}
+        transferred = export_tar(files, known, self.world.also_omit, modes)
         self.world.transferred.append(len(transferred))
         await write(transferred)
         return "sha"
@@ -400,6 +412,8 @@ class World:
     """The refusal of an export that names `known` (a guest without FIX-02)."""
     also_omit: list[str] = field(default_factory=list)
     """Paths an export with `known` leaves out although the caller needs them."""
+    executable: set[str] | None = None
+    """The workspace files whose owner may execute them; None: the guest names no modes (before HOT-62)."""
     imports: list[tuple[str, bytes, bool]] = field(default_factory=list)
     reads: list[tuple[str, list[str]]] = field(default_factory=list)
     """Exports of listed paths (`files/export {dir, paths}`): the resource declarations of a command (ADR-390)."""
