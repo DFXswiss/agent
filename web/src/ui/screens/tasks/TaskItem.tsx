@@ -25,7 +25,7 @@ import { type AgentState, agentState, overviewHint } from '../../../core/attenti
 import { rowFigures } from '../../../core/consumption/figures';
 import { parseTime } from '../../../core/encoding/time';
 import { formatEventTime, localTimeZone } from '../../../core/i18n';
-import type { AttentionRow } from '../../../core/store/slices/attention';
+import { overviewOf, type AttentionRow } from '../../../core/store/slices/attention';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import type { Directory, Title } from '../../../core/tasks/directory';
 import { AgentName, type AgentNameIds } from '../../agents/AgentName';
@@ -170,7 +170,12 @@ export function TaskState({
     (store) => (main === null ? null : (store.tasks.sessions[main]?.row.state ?? null)),
     app.store,
   );
-  const state = agentState({ attention: attention ?? overviewHint(overview, row), task: row, session });
+  const syntheticHint = overview !== null && (attention === null || overviewOf(attention) !== overview);
+  const state = agentState({
+    attention: syntheticHint ? overviewHint(overview, row) : attention,
+    task: row,
+    session: syntheticHint ? null : session,
+  });
   return (
     <span
       className={`self-start rounded px-2 text-xs ${BADGE[state] ?? 'bg-gray-100 text-gray-800'}`}

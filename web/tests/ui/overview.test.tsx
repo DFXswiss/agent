@@ -12,7 +12,7 @@ import { flushAttention, queueAttention } from '../../src/core/store/slices/atte
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
 import { putOperations } from '../../src/core/store/slices/operations';
 import { setActiveOrg } from '../../src/core/store/slices/session';
-import type { TaskRow } from '../../src/core/store/slices/tasks';
+import { putSession, type TaskRow } from '../../src/core/store/slices/tasks';
 import { ensureOrg, setLog } from '../../src/core/store/slices/orgs';
 import { I18nProvider } from '../../src/ui/i18n';
 import { OverviewScreen } from '../../src/ui/screens/tasks/OverviewScreen';
@@ -21,7 +21,7 @@ import { OTHER_ORGS_MS } from '../../src/ui/screens/home/Overview';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { record as attention } from '../core/attention/rows';
 import { idOf, World } from '../core/log/world';
-import { taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
+import { sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 
 function mount(t: TaskWorld, locale: 'en' | 'de' = 'en', query = '') {
   const router = createMemoryRouter(
@@ -348,6 +348,71 @@ describe('task overview', () => {
       expect(visibleTaskCards()).toHaveLength(1);
     },
   );
+
+  it('drops an older-page Closed card after an authoritative reopen over reconnect', async () => {
+    const t = await taskWorld();
+    const task = 'reopened-past-first-closed-page';
+    const cursor = 'eyJzdGF0ZSI6ImNsb3NlZCIsInBhZ2UiOjJ9';
+    const firstPage = Array.from({ length: 50 }, (_, index) =>
+      taskRow(t, {
+        task_id: `closed-${String(index).padStart(2, '0')}`,
+        state: 'closed',
+        last_activity_at: at(9),
+      }),
+    );
+    const closed = taskRow(t, { task_id: task, state: 'closed', last_activity_at: at(1) });
+    const reopened = taskRow(t, { task_id: task, state: 'working', last_activity_at: at(10) });
+    let isReopened = false;
+    const route = `GET /v1/workgroups/${t.wg}/tasks`;
+    t.client.on(route, (_body, target) => {
+      const params = new URL(target, 'https://hub.example').searchParams;
+      const stage = params.get('state') === 'closed' ? 'closed' : params.get('overview');
+      const before = params.get('before');
+      if (stage === 'closed' && before === null) return { tasks: firstPage, next_before: cursor };
+      if (stage === 'closed' && before === cursor) return { tasks: isReopened ? [] : [closed], next_before: null };
+      if (stage === 'working') return { tasks: isReopened ? [reopened] : [], next_before: null };
+      if (stage === 'waiting' || stage === 'no_agent') return { tasks: [], next_before: null };
+      throw new Error(`unexpected board request: ${target}`);
+    });
+    for (const scope of [t.org, t.wg])
+      t.client.on(`GET /v1/scopes/${scope}/events`, () => ({ events: [], next_before: null }));
+
+    const calls = (stage: 'closed' | 'working', before: string | null) =>
+      t.client.of(route).filter((call) => {
+        const params = new URL(call.target, 'https://hub.example').searchParams;
+        const requested = params.get('state') === 'closed' ? 'closed' : params.get('overview');
+        return requested === stage && params.get('before') === before;
+      }).length;
+    const taskCards = (stage: 'closed' | 'working') =>
+      within(screen.getByTestId(`tasks.board.stage.${stage}`))
+        .queryAllByTestId('tasks.board.card')
+        .filter((card) => card.getAttribute('data-task') === task);
+    const visibleTaskCards = () =>
+      screen.getAllByTestId('tasks.board.card').filter((card) => card.getAttribute('data-task') === task);
+
+    mount(t, 'en', '?view=board');
+    await waitFor(() =>
+      expect(within(screen.getByTestId('tasks.board.stage.closed')).queryAllByTestId('tasks.board.card')).toHaveLength(
+        50,
+      ),
+    );
+    fireEvent.click(screen.getByTestId('tasks.board.closed.load-more'));
+    await waitFor(() => expect(calls('closed', cursor)).toBe(1));
+    await waitFor(() => expect(taskCards('closed')).toHaveLength(1));
+
+    const closedReloads = calls('closed', null);
+    const workingReloads = calls('working', null);
+    isReopened = true;
+    act(() => {
+      applyFrame(t.store, 'hello', { heads: {}, hub_time: '2026-11-22T12:00:00Z' }, 0, frameHandlers());
+    });
+
+    await waitFor(() => expect(calls('closed', null)).toBe(closedReloads + 1));
+    await waitFor(() => expect(calls('working', null)).toBe(workingReloads + 1));
+    await waitFor(() => expect(taskCards('working')).toHaveLength(1));
+    expect(taskCards('closed')).toHaveLength(0);
+    expect(visibleTaskCards()).toHaveLength(1);
+  });
 
   it('refreshes stale Board stages for non-live organizations without polling the active organization', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
@@ -927,10 +992,13 @@ describe('board question adornment', () => {
     const t = await taskWorld();
     const waitingTask = 'waiting-question';
     const workingTask = 'working-with-stale-question';
+    const noAgentTask = 'no-agent-with-stale-question';
     const waitingOperation = '0190f000-0000-7000-8000-0000000000b1';
     const workingOperation = '0190f000-0000-7000-8000-0000000000b2';
     const device = '0190f000-0000-7000-8000-0000000000d1';
-    const row = (task: string) => taskRow(t, { task_id: task, state: 'working' });
+    const session = (task: string) => `session-${task}`;
+    const row = (task: string, state = 'working') =>
+      taskRow(t, { task_id: task, state, main_session_id: session(task) });
     const operation = (task: string, operationId: string) => ({
       operation_id: operationId,
       org_id: t.org,
@@ -970,13 +1038,21 @@ describe('board question adornment', () => {
       setActiveOrg(t.store, t.org);
       queueAttention(t.store, attention(waitingTask, { ref_id: waitingOperation }));
       queueAttention(t.store, attention(workingTask, { ref_id: workingOperation }));
+      queueAttention(t.store, attention(noAgentTask));
       flushAttention(t.store);
+      putSession(
+        t.store,
+        sessionRow(t, { session_id: session(workingTask), task_id: workingTask, state: 'idle' }) as never,
+        [],
+        0,
+      );
     });
     t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, (_body, target) => {
       const params = new URL(target, 'https://hub.example').searchParams;
       const stage = params.get('state') === 'closed' ? 'closed' : params.get('overview');
       if (stage === 'waiting') return { tasks: [row(waitingTask)], next_before: null };
       if (stage === 'working') return { tasks: [row(workingTask)], next_before: null };
+      if (stage === 'no_agent') return { tasks: [row(noAgentTask, 'failed')], next_before: null };
       return { tasks: [], next_before: null };
     });
 
@@ -984,9 +1060,28 @@ describe('board question adornment', () => {
 
     const waitingStage = await screen.findByTestId('tasks.board.stage.waiting');
     const workingStage = await screen.findByTestId('tasks.board.stage.working');
+    const noAgentStage = await screen.findByTestId('tasks.board.stage.no-agent');
     await waitFor(() => expect(within(waitingStage).getAllByTestId('tasks.board.card')).toHaveLength(1));
     await waitFor(() => expect(within(workingStage).getAllByTestId('tasks.board.card')).toHaveLength(1));
+    await waitFor(() => expect(within(noAgentStage).getAllByTestId('tasks.board.card')).toHaveLength(1));
     expect(within(waitingStage).getByTestId('tasks.board.question')).toHaveTextContent(`Question for ${waitingTask}?`);
     expect(within(workingStage).queryByTestId('tasks.board.question')).toBeNull();
+
+    fireEvent.click(within(waitingStage).getByTestId('tasks.board.card.title'));
+    expect(within(screen.getByTestId('tasks.preview.modal')).getByTestId('tasks.preview.state')).toHaveTextContent(
+      'Question for you',
+    );
+    fireEvent.click(screen.getByTestId('tasks.preview.close'));
+
+    fireEvent.click(within(workingStage).getByTestId('tasks.board.card.title'));
+    expect(within(screen.getByTestId('tasks.preview.modal')).getByTestId('tasks.preview.state')).toHaveTextContent(
+      'Agent is working',
+    );
+    fireEvent.click(screen.getByTestId('tasks.preview.close'));
+
+    fireEvent.click(within(noAgentStage).getByTestId('tasks.board.card.title'));
+    expect(within(screen.getByTestId('tasks.preview.modal')).getByTestId('tasks.preview.state')).toHaveTextContent(
+      'Failed',
+    );
   });
 });

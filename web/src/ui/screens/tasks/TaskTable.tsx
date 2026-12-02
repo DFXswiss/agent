@@ -107,7 +107,7 @@ interface LoadedOverview {
 }
 
 /** One ordinary merged task query, shared by the list and each authoritative board stage. */
-function useLoadedOverview(query: OverviewQuery, enabled: boolean): LoadedOverview {
+function useLoadedOverview(query: OverviewQuery, enabled: boolean, invalidateOnReconnect = false): LoadedOverview {
   const { app } = useAppEnv();
   const { wgs, state } = query;
   const select = useMemo(() => selectOverview(query), [query]);
@@ -137,7 +137,7 @@ function useLoadedOverview(query: OverviewQuery, enabled: boolean): LoadedOvervi
     void invalidateOverview(app.tasks, wgs, state);
   }, [app, scope, wgs, state, signature]);
   useLiveReload(app.store, () => {
-    if (authoritative) void invalidateOverview(app.tasks, wgs, state);
+    if (authoritative || (enabled && invalidateOnReconnect)) void invalidateOverview(app.tasks, wgs, state);
     else if (enabled) void loadOverview(app.tasks, wgs, state, true);
   });
   return { enabled, query, view };
@@ -195,7 +195,7 @@ export function TaskTable({
   const waitingData = useLoadedOverview(stageQueries.waiting, board && stageKeys.waiting !== undefined);
   const workingData = useLoadedOverview(stageQueries.working, board && stageKeys.working !== undefined);
   const noAgentData = useLoadedOverview(stageQueries['no-agent'], board && stageKeys['no-agent'] !== undefined);
-  const closedData = useLoadedOverview(stageQueries.closed, board && stageKeys.closed !== undefined);
+  const closedData = useLoadedOverview(stageQueries.closed, board && stageKeys.closed !== undefined, true);
   const fallbackStates = useMemo(
     () =>
       BOARD_STAGES.flatMap((stage) => {
