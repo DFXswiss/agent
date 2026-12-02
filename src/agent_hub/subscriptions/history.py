@@ -193,12 +193,26 @@ def _own(connection: Connection, user: UUID, query: Query) -> list[dict[str, Any
     return [{"id": record, "samples": found[record]} for record in sorted(found)]
 
 
+def fable_floor(entry: dict[str, Any]) -> dict[str, Any]:
+    """A stored token-file entry with its Fable value by today's rule (2026-12-02): the fullest of the 5 hours, the week
+    and the week of Fable. A sample stored before counted the 5 hours and the week of Fable only, and the general value
+    is the fuller of the 5 hours and the week, so today's Fable value is the fuller of the stored Fable value and the
+    general one - exactly what `operator_entry` gives now. An entry without a Fable part (an older hub) stays."""
+    fable, used = entry.get("fable"), entry.get("used_percent")
+    if not isinstance(fable, dict) or used is None:
+        return entry
+    if fable.get("used_percent") is not None and fable["used_percent"] >= used:
+        return entry
+    return {**entry, "fable": {**fable, "used_percent": used, "resets_at": entry.get("resets_at")}}
+
+
 def _operator(connection: Connection, org: UUID, query: Query) -> list[dict[str, Any]]:
     found: dict[str, list[dict[str, Any]]] = {}
     params = _params(query, org=org)
     for statement in (OPERATOR_BEFORE, OPERATOR_SAMPLES):
         for label, at, entry in connection.execute(statement, params):
-            found.setdefault(str(label), []).append({"at": format_time(at), "entry": entry})
+            # samples stored before 2026-12-02 carry the Fable value of the old rule
+            found.setdefault(str(label), []).append({"at": format_time(at), "entry": fable_floor(entry)})
     return [{"label": label, "samples": found[label]} for label in sorted(found)]
 
 

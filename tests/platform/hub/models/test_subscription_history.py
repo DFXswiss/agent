@@ -258,6 +258,30 @@ def test_the_longest_range_of_the_web_is_allowed() -> None:
     assert history.checked("2026-11-21T11:00:00.000Z", None, "300", now).until == now
 
 
+def test_a_stored_token_file_sample_reads_with_the_fable_value_of_todays_rule() -> None:
+    """2026-12-02: a sample stored by the old rule (5 hours and week of Fable only) reads with the fuller of its Fable
+    value and its general value - what `operator_entry` gives now - so Fable is never freer than the general view."""
+    week, fable_reset = "2026-11-26T12:00:00.000Z", "2026-11-26T14:00:00.000Z"
+
+    def entry(used: float | None, fable: object) -> Json:
+        return {"label": "max-01", "used_percent": used, "resets_at": week, "fable": fable}
+
+    def stored(used: float | None) -> Json:
+        return {"used_percent": used, "resets_at": fable_reset, "release": None}
+
+    # the week fuller than the week of Fable: the week's value and reset
+    floored = history.fable_floor(entry(90, stored(10)))["fable"]
+    assert floored == {"used_percent": 90, "resets_at": week, "release": None}
+    # a file without a week of Fable stored no Fable value: the general one
+    assert history.fable_floor(entry(60, stored(None)))["fable"]["used_percent"] == 60
+    # the week of Fable fuller or equal: unchanged
+    for fable in (stored(95), stored(90)):
+        assert history.fable_floor(entry(90, fable)) == entry(90, fable)
+    # nothing measured, or an older hub without a Fable part: unchanged
+    assert history.fable_floor(entry(None, stored(10))) == entry(None, stored(10))
+    assert history.fable_floor(entry(90, None)) == entry(90, None)
+
+
 def test_the_history_lists_the_own_records_and_the_granted_token_files(keys: Keys) -> None:
     meter = keys.bill.meter
     writer, reader = meter.scene.writer, meter.scene.reader
