@@ -40,7 +40,7 @@ def job(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     monkeypatch.setattr(module.time, "sleep", lambda seconds: None)
     killed: list[tuple[int, int]] = []
     monkeypatch.setattr(module.os, "killpg", lambda pgid, signum: killed.append((pgid, signum)))  # never a real group
-    module.killed = killed
+    setattr(module, "killed", killed)  # noqa: B010 - the recorded process-group signals, read by the tests
     return module
 
 
