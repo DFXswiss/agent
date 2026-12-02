@@ -23,7 +23,7 @@ from agent_runner.workvm import jobs, records, testrun
 from agent_runner.workvm.jobs import ShellResult
 from agent_runner.workvm.manager import WorkVms
 from agent_runner.workvm.records import WorkVm
-from agent_runner.workvm.testrun import Store, read_output, summarize
+from agent_runner.workvm.testrun import Spool, Store, read_output, summarize
 from agent_runner.workvm.testrun import TestRuns as Runs
 
 from .kit import ORG, SESSION, TASK, WG, World, session
@@ -65,11 +65,17 @@ def ctx(params: dict[str, Any], operation: str = OP, local: Any = None) -> Opera
     )
 
 
+SPOOLED: list[bytes] = []
+"""What the host-mirror capture of the last runs stored (HOT-45)."""
+
+
 def runs_for(
     vms: WorkVms,
     *,
     capture: Callable[..., Awaitable[dict[str, Any] | None]] | None = None,
+    capture_spool: Callable[..., Awaitable[dict[str, Any] | None]] | None = None,
     clock: Clock | None = None,
+    poll_seconds: float = 0.0,
 ) -> Runs:
     async def captured(vm: WorkVm, identity: Any, job_id: str, output_bytes: int, ref: str) -> dict[str, Any] | None:
         return {
@@ -79,11 +85,17 @@ def runs_for(
             "truncated": False,
         }
 
+    async def spooled(identity: Any, spool: Spool, output_bytes: int, ref: str) -> dict[str, Any] | None:
+        SPOOLED.append(b"".join([piece async for piece in spool.pieces()]))
+        return {"object_id": "0193000a-0000-7000-8000-0000000000c2", "bytes": output_bytes, "stored_bytes": 1}
+
+    SPOOLED.clear()
     return Runs(
         workvms=vms,
         store=Store(db=vms.deps.db, emit=vms.deps.emit, now=vms.deps.now, log=vms.deps.log),
         capture=capture or captured,
-        poll_seconds=0.0,
+        capture_spool=capture_spool or spooled,
+        poll_seconds=poll_seconds,
         clock=clock or Clock(),
     )
 
@@ -127,6 +139,7 @@ def test_a_failing_run_gets_a_fresh_vm_keeps_its_log_and_the_vm_goes(world: Worl
     assert result["summary"] == {"passed": 12, "failed": 3, "skipped": 1, "errors": None}
     assert result["tail"].endswith("in 1.20s ====\n")
     assert result["log"]["bytes"] == len(PYTEST_FAIL)
+    assert SPOOLED == [PYTEST_FAIL]  # HOT-45: the log came from the host mirror, not from the VM
     assert result["reason"] is None
     assert result["run_id"].startswith("tr-")
     (vm,) = vm_rows(world)
@@ -253,7 +266,7 @@ def test_an_unreadable_workspace_fails_the_operation_retryable(world: World) -> 
 
 def test_a_failed_transfer_start_or_lost_vm_ends_the_run_error_and_the_vm_goes(world: World) -> None:
     async def body(vms: WorkVms) -> list[tuple[str, str | None]]:
-        runs = runs_for(vms)
+        runs = runs_for(vms, clock=Clock(step=100.0))
         found = []
         world.helper_fail["apply"] = ShellResult(1, b"", False)
         found.append(await runs.execute(ctx({"kind": "unit", "command": "a"}, OP)))
@@ -261,13 +274,204 @@ def test_a_failed_transfer_start_or_lost_vm_ends_the_run_error_and_the_vm_goes(w
         world.helper_fail["start"] = ShellResult(1, b"", False)
         found.append(await runs.execute(ctx({"kind": "unit", "command": "b"}, OP_B)))
         del world.helper_fail["start"]
-        world.helper_fail["wait"] = ShellResult(255, b"", False)
+        world.helper_fail["wait"] = ShellResult(0, b'{"error": "not_found"}\n', False)  # the VM forgot the job
         found.append(await runs.execute(ctx({"kind": "unit", "command": "c"}, "0193000a-0000-7000-8000-0000000000f3")))
+        world.helper_fail["wait"] = ShellResult(255, b"", False)  # the VM answers nothing any more
+        found.append(await runs.execute(ctx({"kind": "unit", "command": "d"}, "0193000a-0000-7000-8000-0000000000f4")))
         return [(result["state"], result["reason"]) for result in found]
 
-    assert world.run(body) == [("error", "transfer_failed"), ("error", "start_failed"), ("error", "vm_lost")]
+    assert world.run(body) == [
+        ("error", "transfer_failed"),
+        ("error", "start_failed"),
+        ("error", "vm_lost"),
+        ("error", "vm_lost"),  # only after LOST_SECONDS without any answer
+    ]
     assert all(row["state"] == "deleted" for row in vm_rows(world))
     assert world.instances == {}
+    assert any(line.startswith("runner.testrun unresponsive run_id=") for line in world.logs)
+
+
+def test_a_vm_that_answers_late_does_not_lose_the_run(world: World) -> None:
+    """HOT-45: under full load the job helper did not answer one poll in time; before, the run ended `vm_lost` at once
+    and the VM went with the output. Now the runner asks again, raises the alarm after two minutes of silence, and the
+    run ends with its result once the VM answers."""
+    world.scripts["pytest"] = (PYTEST_FAIL, "running", None)
+    silent = {"polls": 0}
+
+    async def body(vms: WorkVms) -> tuple[dict[str, Any], list[Any]]:
+        runs = runs_for(vms, clock=Clock(step=10.0))
+        original = vms.deps.shell_for
+        alerts: list[Any] = []
+
+        async def alert(vm: WorkVm, seconds: int) -> None:
+            alerts.append((vm.scope, seconds))
+
+        vms.deps.alert = alert
+
+        def shell_for(vm: WorkVm) -> Any:
+            call = original(vm)
+
+            async def wrapped(argv: Any, **kwargs: Any) -> ShellResult:
+                if argv[3] == "wait" and argv[5] != "-1":
+                    silent["polls"] += 1
+                    if silent["polls"] == 2:
+                        world.helper.jobs[argv[4]].state, world.helper.jobs[argv[4]].exit_code = "exited", 1
+                    if 2 <= silent["polls"] <= 6:
+                        await vms.deps.sleep(30)  # the call took its time and then failed
+                        return ShellResult(124, b"", False)
+                return await call(argv, **kwargs)
+
+            return wrapped
+
+        vms.deps.shell_for = shell_for
+        return await runs.execute(ctx({"kind": "unit", "command": "pytest"})), alerts
+
+    result, alerts = world.run(body)
+    assert (result["state"], result["exit_code"], result["reason"]) == ("failed", 1, None)
+    assert result["summary"] == {"passed": 12, "failed": 3, "skipped": 1, "errors": None}
+    assert SPOOLED == [PYTEST_FAIL]
+    assert alerts == [("run", 120)]  # once, at two minutes of silence
+    assert any(line.startswith("runner.workvm answers_again workvm_id=") for line in world.logs)
+
+
+def test_the_output_of_a_vm_that_stops_answering_is_kept(world: World) -> None:
+    """HOT-45: what the run printed before its VM went silent is the run's tail and log."""
+    world.scripts["pytest"] = (b"collected 15 items\n...F..", "running", None)
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        runs = runs_for(vms, clock=Clock(step=100.0))
+        original = vms.deps.shell_for
+
+        def shell_for(vm: WorkVm) -> Any:
+            call = original(vm)
+
+            async def wrapped(argv: Any, **kwargs: Any) -> ShellResult:
+                if argv[3] == "wait" and argv[5] != "0":
+                    return ShellResult(124, b"", False)  # after the first poll: silence
+                return await call(argv, **kwargs)
+
+            return wrapped
+
+        vms.deps.shell_for = shell_for
+        return await runs.execute(ctx({"kind": "unit", "command": "pytest"}))
+
+    result = world.run(body)
+    assert (result["state"], result["reason"]) == ("error", "vm_lost")
+    assert result["tail"] == "collected 15 items\n...F.."
+    assert result["log"]["object_id"].endswith("c2")
+    assert SPOOLED == [b"collected 15 items\n...F.."]
+
+
+def test_a_vm_that_cannot_deliver_the_rest_leaves_the_mirrored_part_as_log(world: World) -> None:
+    """The VM capture of an incomplete mirror fails: the mirror is the log."""
+    world.scripts["pytest"] = (PYTEST_FAIL, "exited", 1)
+
+    async def broken(*_args: Any) -> dict[str, Any] | None:
+        raise OSError("vm gone")
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        runs = runs_for(vms, capture=broken)
+        original = vms.deps.shell_for
+
+        def shell_for(vm: WorkVm) -> Any:
+            call = original(vm)
+
+            async def wrapped(argv: Any, **kwargs: Any) -> ShellResult:
+                answer = await call(argv, **kwargs)
+                if argv[3] == "wait" and argv[5] == "0":  # the first poll brings only the first ten bytes
+                    header, body = answer.stdout.split(b"\n", 1)
+                    head = json.loads(header) | {"body_bytes": 10, "state": "exited"}
+                    return ShellResult(0, json.dumps(head).encode() + b"\n" + body[:10], False)
+                if argv[3] == "wait" and argv[5] != "-1":
+                    return ShellResult(124, b"", False)
+                return answer
+
+            return wrapped
+
+        vms.deps.shell_for = shell_for
+        return await runs.execute(ctx({"kind": "unit", "command": "pytest"}))
+
+    result = world.run(body)
+    assert result["state"] == "failed"
+    assert [PYTEST_FAIL[:10]] == SPOOLED
+    assert result["log"]["bytes"] == 10
+    assert any("capture_failed" in line and "OSError" in line for line in world.logs)
+
+
+def test_a_time_limit_that_passes_while_the_vm_is_silent_ends_the_run_timed_out(world: World) -> None:
+    world.helper_fail["wait"] = ShellResult(124, b"", False)
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        return await runs_for(vms, clock=Clock(step=100.0)).execute(
+            ctx({"kind": "unit", "command": "x", "timeout_seconds": 250})
+        )
+
+    result = world.run(body)
+    assert (result["state"], result["reason"], result["log"]) == ("timed_out", None, None)
+
+
+def test_polls_mirror_in_pieces_and_wait_between_them(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A poll brings at most `MIRROR_BYTES`; a full piece is followed at once, a short one waits the rest of the poll
+    interval (new output ends the helper's own wait early)."""
+    monkeypatch.setattr(testrun, "MIRROR_BYTES", 4)
+    world.scripts["noisy"] = (b"0123456789", "running", None)
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        runs = runs_for(vms, poll_seconds=5.0)
+        original = vms.deps.shell_for
+        polls = {"n": 0}
+
+        def shell_for(vm: WorkVm) -> Any:
+            call = original(vm)
+
+            async def wrapped(argv: Any, **kwargs: Any) -> ShellResult:
+                answer = await call(argv, **kwargs)
+                if argv[3] == "wait" and argv[5] != "-1":
+                    polls["n"] += 1
+                    if polls["n"] == 3:
+                        world.helper.jobs[argv[4]].state, world.helper.jobs[argv[4]].exit_code = "exited", 0
+                return answer
+
+            return wrapped
+
+        vms.deps.shell_for = shell_for
+        return await runs.execute(ctx({"kind": "unit", "command": "noisy"}))
+
+    result = world.run(body)
+    assert result["state"] == "passed"
+    assert SPOOLED == [b"0123456789"]
+    assert world.sleeps == [5.0]  # only after the short third piece
+
+
+def test_the_rest_of_an_ended_job_is_mirrored_before_its_result(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(testrun, "MIRROR_BYTES", 4)
+    world.scripts["noisy"] = (b"0123456789", "exited", 3)
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        return await runs_for(vms, poll_seconds=5.0).execute(ctx({"kind": "unit", "command": "noisy"}))
+
+    result = world.run(body)
+    assert (result["state"], result["exit_code"]) == ("failed", 3)
+    assert SPOOLED == [b"0123456789"]
+    assert world.sleeps == []
+
+
+def test_the_host_mirror_keeps_the_last_part(tmp_path: Path) -> None:
+    spool = Spool(tmp_path / "output", keep=4)
+    assert (spool.last(10), asyncio.run(_pieces(spool))) == (b"", [])
+    spool.add(0, b"0123")
+    spool.add(9, b"x")  # does not continue the mirror: not taken
+    spool.add(4, b"")
+    spool.add(4, b"4567")
+    assert (spool.start, spool.end, spool.last(2)) == (0, 8, b"67")
+    spool.add(8, b"8")  # more than twice `keep`: the front goes
+    assert (spool.start, spool.end, (tmp_path / "output").read_bytes()) == (5, 9, b"5678")
+    assert asyncio.run(_pieces(spool)) == [b"5678"]
+    assert spool.last(100) == b"5678"
+
+
+async def _pieces(spool: Spool) -> list[bytes]:
+    return [piece async for piece in spool.pieces()]
 
 
 def test_a_failing_capture_keeps_the_tail_and_a_failing_event_keeps_the_result(world: World) -> None:
@@ -278,7 +482,9 @@ def test_a_failing_capture_keeps_the_tail_and_a_failing_event_keeps_the_result(w
         raise OSError("disk full")
 
     async def body(vms: WorkVms) -> dict[str, Any]:
-        return await runs_for(vms, capture=broken).execute(ctx({"kind": "unit", "command": "pytest"}))
+        return await runs_for(vms, capture=broken, capture_spool=broken).execute(
+            ctx({"kind": "unit", "command": "pytest"})
+        )
 
     result = world.run(body)
     assert (result["state"], result["log"]) == ("failed", None)
@@ -299,7 +505,7 @@ def test_a_cancelled_executor_still_tears_the_vm_down(world: World) -> None:
             call = original(vm)
 
             async def wrapped(argv: Any, **kwargs: Any) -> ShellResult:
-                if argv[3] == "wait" and argv[6] == "0":
+                if argv[3] == "wait" and argv[5] != "-1":  # a poll (the tail read asks from the end)
                     started.set()
                     await asyncio.sleep(0.01)
                 return await call(argv, **kwargs)
@@ -605,7 +811,7 @@ def test_a_run_whose_vm_a_closed_task_took_ends_cancelled(world: World) -> None:
             call = original(vm)
 
             async def wrapped(argv: Any, **kwargs: Any) -> ShellResult:
-                if argv[3] == "wait" and argv[6] == "0":
+                if argv[3] == "wait" and argv[5] != "-1":  # a poll (the tail read asks from the end)
                     runs.cancel(reason="task_closed", task_id=TASK)
                     return ShellResult(255, b"", False)  # the VM is gone already
                 return await call(argv, **kwargs)

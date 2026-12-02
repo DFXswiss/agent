@@ -201,11 +201,15 @@ def run10(
     allowed: Sequence[str] | None = (REPO,),
     guest: FilesGuest | None = None,
     token: str = TOKEN,
+    private: bool = False,
+    extra: Mapping[str, Any] | None = None,
 ) -> None:
+    """The org of the rig is a team organization unless `private` (ADR-113: company accounts act only there).
+    `extra`: more fields of the acting user's GitHub record (for example its `signing_key`)."""
     guest = guest or FilesGuest(root=root / "guest")
 
     async def main() -> None:
-        async with Rig(dsn).env(standard_world()) as env:
+        async with Rig(dsn).env(standard_world(private=private)) as env:
             config = env.context.config
             config.github_client_id = CLIENT_ID
             config.github_api_url = github.url
@@ -217,7 +221,7 @@ def run10(
             if allowed is not None:  # None: no settings event at all (the defaults)
                 await found.settings(list(allowed))
             async with session(env.pool) as conn:
-                await _store(conn, ALICE, "github", 1, make_record(github_body(token=token)))
+                await _store(conn, ALICE, "github", 1, make_record({**github_body(token=token), **(extra or {})}))
                 await store_scope_key(conn, env.sync.storage_key, ("cred", ALICE, 1), ck(), source="wrap")
             await body(R10(found, guest, github, root / "tmp"))
 

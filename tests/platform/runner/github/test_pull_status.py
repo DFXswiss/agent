@@ -52,8 +52,9 @@ Body = Callable[[Env, IdentityHub], Awaitable[None]]
 
 def world() -> World:
     """`world_with_users` (alice founds org `a`, bob reads workgroup one, the device serves the default workgroup)
-    plus workgroup two (nobody but the admin alice reads it) and the device assigned to workgroups one and two."""
-    found = world_with_users()
+    plus workgroup two (nobody but the admin alice reads it) and the device assigned to workgroups one and two; org `a`
+    is a team organization, so its company accounts may act (ADR-113)."""
+    found = world_with_users(private=False)
     log = found.orgs[ORG_A].log
     log.add("wg_create", "alice", wg=WG_TWO, epoch=1)
     log.add("device_assign", "alice", device=pid(DEVICE), wg=WG_ONE, platform_seq=CERT_SEQ)
@@ -229,6 +230,7 @@ def test_a_writer_reads_with_the_resolved_identity_a_reader_with_the_own_primary
             "base_ref": "main",
             "url": "https://github.example/octo-org/hello/pull/1",
             "updated_at": pull["updated_at"],
+            "opened_by": "octo-user",  # the account that opened it (ADR-113)
         }
         assert env.clock.sleeps[-1:] == [1.0]  # the first read was null: read again after 1 s
         # bob only reads workgroup one: his own primary record (which does not reach the repository), never the
@@ -377,6 +379,81 @@ def test_the_repository_list_and_a_refusing_organization(store_dsn: str, gh: Git
     run(store_dsn, gh, body)
 
 
+MIGRATE = "octo-org/migrate"
+
+
+def migration_world() -> dict[str, Any]:
+    """`github_world` plus `octo-org/migrate` (HOT-54): `main` declares the series `db`; #1 (`one`) and #2 (`two`) both
+    add `db/0002_*.sql`, #3 (`docs`) adds no migration, #4 (`edit`) changes `db/0001_a.sql`; `octo-org/second` declares
+    nothing."""
+    found = github_world()
+    declaration = '{"series": [{"name": "db", "dir": "db"}]}'
+    found["repositories"].append(
+        {
+            "full_name": MIGRATE,
+            "private": True,
+            "branches": [
+                {"name": "main", "commits": [{"files": {".agent/migrations.json": declaration, "db/0001_a.sql": "x"}}]},
+                {"name": "one", "from": "main", "commits": [{"files": {"db/0002_one.sql": "y"}}]},
+                {"name": "two", "from": "main", "commits": [{"files": {"db/0002_two.sql": "z"}}]},
+                {"name": "docs", "from": "main", "commits": [{"files": {"README.md": "r"}}]},
+                {"name": "edit", "from": "main", "commits": [{"files": {"db/0001_a.sql": "changed"}}]},
+            ],
+            "pulls": [
+                {"title": "One", "head": "one", "base": "main", "user": "octo-user"},
+                {"title": "Two", "head": "two", "base": "main", "user": "octo-user", "draft": True},
+                {"title": "Docs", "head": "docs", "base": "main", "user": "octo-user"},
+                {"title": "Edit", "head": "edit", "base": "main", "user": "octo-user"},
+            ],
+        }
+    )
+    found["installations"][0]["repositories"].append(MIGRATE)
+    return found
+
+
+def test_open_pull_requests_carry_their_migration_check(store_dsn: str, start_github: Callable[..., GitHub]) -> None:
+    gh = start_github(world=migration_world())
+
+    async def body(env: Env, _hub: IdentityHub) -> None:
+        await legacy(env, token=TOKEN)
+        answer = await ask(env, request((MIGRATE, 1), (MIGRATE, 2), (MIGRATE, 3), (MIGRATE, 4), (REPO, 1)))
+        checks = [item.get("migrations") for item in answer["pulls"]]
+        assert checks[0] == {
+            "blocked": False,
+            "findings": [],
+            "added": [{"series": "db", "version": 2}],
+            "overlaps": [{"number": 2, "series": "db", "version": 2}],
+        }
+        assert checks[1] is not None
+        assert checks[1]["overlaps"] == [{"number": 1, "series": "db", "version": 2}]
+        assert checks[2] == {"blocked": False, "findings": [], "added": [], "overlaps": []}
+        assert checks[3] == {
+            "blocked": True,
+            "findings": [{"series": "db", "code": "changed", "file": "0001_a.sql", "free": None}],
+            "added": [],
+            "overlaps": [],
+        }
+        assert checks[4] is None  # octo-org/hello declares no series
+        reads = gh.paths()
+        assert reads.count(f"GET /repos/{MIGRATE}/contents/.agent/migrations.json") == 1
+        assert reads.count(f"GET /repos/{MIGRATE}/contents/db") == 1
+        # #1 is merged: #2 is blocked and names the number it has to take
+        commit = {"repo": MIGRATE, "branch": "main", "commit": {"files": {"db/0002_one.sql": "y"}}}
+        merged = gh.control.request("POST", "/_double/commits", commit)
+        assert merged.status == 200
+        again = await ask(env, request((MIGRATE, 2)))
+        assert again["pulls"][0]["migrations"]["findings"] == [
+            {"series": "db", "code": "taken", "file": "0002_two.sql", "free": 3}
+        ]
+        # a read that fails leaves the check out, never the pull request
+        gh.faults({"route": "GET /repos/{owner}/{repo}/pulls/{number}/files", "kind": "error", "status": 502})
+        failed = await ask(env, request((MIGRATE, 2)))
+        assert failed["pulls"][0]["found"] is True
+        assert "migrations" not in failed["pulls"][0]
+
+    run(store_dsn, gh, body)
+
+
 PULL = {
     "title": "t" * 2000,
     "state": "closed",
@@ -394,6 +471,16 @@ PULL = {
 def test_the_fields_of_an_answer() -> None:
     state = pull_status._state(dict(PULL))
     assert (len(state["title"]), state["head_repo"], state["merged"], state["mergeable"]) == (1024, None, True, None)
+    assert state["opened_by"] is None  # GitHub named no user
+    # who opened it (ADR-113): a login of the contract, else none
+    for user, opener in (
+        ({"login": "acme-bot"}, "acme-bot"),
+        ({"login": "dependabot[bot]"}, "dependabot[bot]"),
+        ({"login": "not a login"}, None),
+        ({"login": 7}, None),
+        ("acme-bot", None),
+    ):
+        assert pull_status._state({**PULL, "user": user})["opened_by"] == opener, user
     for broken in (
         {"state": "merged"},
         {"base": {"ref": "-bad", "sha": "b" * 40}},

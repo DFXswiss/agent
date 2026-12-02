@@ -3,7 +3,8 @@ live VMs are taken first; the test runs still `running` end `error`, with the lo
 goes after its capture; then every VM taken goes, ADR-087 section 5), then every `INTERVAL` seconds (and at once after a
 pool entry was assigned) the boundary guard (every live VM and pool entry goes when the host filter check fails), the
 idle pass of the platform browser sessions (`browser_idle`) and of the work VMs (an idle VM is stopped and gives its
-slot back), the slot pass (the slots against the instances Lima lists and the sessions, ADR-059 addendum 4), the sweep
+slot back), the pressure pass (idle work VMs give way while the host's really free memory is below the reserve,
+ADR-364), the slot pass (the slots against the instances Lima lists and the sessions, ADR-059 addendum 4), the sweep
 of failed deletions and orphan instances, and the warm pool refill. A volume of the slot homes that does not hang at
 its mount point is logged at the start (`volume_missing`, HOT-25); no work VM is offered until it does. The task ends
 at once on a device without work VMs."""
@@ -12,8 +13,10 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+from collections.abc import Awaitable
 from typing import Any
 
+from agent_runner.failplace import guarded
 from agent_runner.registry import TaskSpec
 from agent_runner.workvm.service import browsers_of, runs_of, workvms_for
 
@@ -29,24 +32,63 @@ async def _either(first: asyncio.Event, second: asyncio.Event) -> None:
             wait.cancel()
 
 
+async def _round(workvms: Any, name: str, work: Awaitable[Any]) -> None:
+    """One pass of a round (HOT-59, `failplace.guarded`: `runner.workvm pass_failed`); the passes catch their failures
+    per VM and instance themselves, this is the net below them. Either raises the pass's alarm once
+    (`runner.alert pass_failing`, `WorkVms.alarm`), also a failure of the whole device such as `EMFILE`."""
+    await guarded(workvms.deps.log, "workvm", name, work, alarm=workvms.alarm)
+
+
+def _reconciled(workvms: Any) -> bool:
+    """Whether the start reconciliation is done - read anew after the pass that may have finished it."""
+    return bool(workvms.reconciled)
+
+
 async def run_workvm(context: Any) -> None:
+    """The start reconciliation runs once per daemon (`WorkVms.left_over`, `reconciled`, `runs_reconciled`): a restart
+    of this task after a failure never takes the VMs and test runs sessions started since for leftovers of the old
+    daemon (HOT-59)."""
     workvms = workvms_for(context)
     if workvms is None:
         return
     await workvms.check_volume()
     left = await workvms.left_over()
-    await runs_of(context, workvms).reconcile()
-    await workvms.reconcile(left)
+    if not workvms.runs_reconciled:
+        await runs_of(context, workvms).reconcile()
+        workvms.runs_reconciled = True
+    if not workvms.reconciled:
+        await workvms.reconcile(left)
     browsers = browsers_of(context, workvms)
     while not context.stopping.is_set():
-        await workvms.guard_pass()
-        await browsers.idle_pass()
-        await workvms.idle_pass()
-        await workvms.slot_pass()
-        await workvms.sweep()
-        await workvms.pool_pass()
+        if not workvms.reconciled:  # a leftover whose step failed is tried again (`WorkVms.reconcile`)
+            await _round(workvms, "reconcile", workvms.reconcile(await workvms.left_over()))
+            if _reconciled(workvms):  # the pass runs no more: its alarm, if any, ends with it
+                workvms.alarm.clear("reconcile")
+        await _round(workvms, "guard_pass", workvms.guard_pass())
+        await _round(workvms, "browser_idle_pass", browsers.idle_pass())
+        await _round(workvms, "idle_pass", workvms.idle_pass())
+        await _round(workvms, "pressure_pass", workvms.pressure_pass())
+        await _round(workvms, "slot_pass", workvms.slot_pass())
+        await _round(workvms, "sweep", workvms.sweep())
+        await _round(workvms, "pool_pass", workvms.pool_pass())
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(_either(context.stopping, workvms.pool_wanted), INTERVAL)
 
 
-TASKS = [TaskSpec("workvm", run_workvm)]
+HEALTH_INTERVAL = 30.0
+
+
+async def run_workvm_health(context: Any) -> None:
+    """Daemon task `workvm_health` (HOT-45): every `HEALTH_INTERVAL` seconds every running work VM is asked once
+    (`WorkVms.health_pass`); one silent for `UNRESPONSIVE_SECONDS` raises the alarm. A task of its own, so a slow pass
+    of the other task never delays the alarm."""
+    workvms = workvms_for(context)
+    if workvms is None:
+        return
+    while not context.stopping.is_set():
+        await _round(workvms, "health_pass", workvms.health_pass())
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(context.stopping.wait(), HEALTH_INTERVAL)
+
+
+TASKS = [TaskSpec("workvm", run_workvm), TaskSpec("workvm_health", run_workvm_health)]

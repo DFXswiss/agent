@@ -105,6 +105,8 @@ class FakeGuest:
     poll_wait: float = 0.01
     on_credential: Callable[[str], None] | None = None
     closed: int = 0
+    cpu_usec: dict[str, int] | None = None
+    """The CPU time per session `GET /v1/metrics` reports (HOT-42); None: the guest does not answer it."""
 
     async def __aenter__(self) -> FakeGuest:
         return self
@@ -151,6 +153,20 @@ class FakeGuest:
     async def control(self, sid: str, action: str) -> None:
         self._call("control", (sid, action))
 
+    async def metrics(self) -> dict[str, Any]:
+        """`GET /v1/metrics` with the sessions of `cpu_usec`."""
+        if self.cpu_usec is None:
+            raise guest_unreachable()
+        vm: dict[str, Any] = dict.fromkeys(("cpu_usage_usec", "disk_used_bytes", "uptime_seconds"), 1)
+        vm |= {"mem_used_bytes": 2 * 1024**3, "mem_total_bytes": 8 * 1024**3, "disk_total_bytes": 2, "load1": 0.4}
+        vm |= {"net_rx_bytes": 0, "net_tx_bytes": 0}
+        sessions = []
+        for sid, used in self.cpu_usec.items():
+            counts = dict.fromkeys(("tasks_current", "io_read_bytes", "io_write_bytes", "workspace_bytes"), 1)
+            counts["cpu_usage_usec"] = used
+            sessions.append({"session_id": sid, "state": "agent_starting", "mem_current_bytes": 1, **counts})
+        return {"vm": vm, "sessions": sessions}
+
     def emit(self, sid: str | None, kind: str, body: Mapping[str, Any], ts: str = "2026-11-21T12:00:01.000Z") -> int:
         seq = (self.records[-1].seq if self.records else 0) + 1
         self.records.append(JournalRecord(seq=seq, ts=ts, session_id=sid, kind=kind, body=dict(body)))
@@ -193,6 +209,7 @@ class FakeVms:
         prefer: Sequence[str] = (),
         dedicated: str | None = None,
         bond: Bond | None = None,
+        avoid: Sequence[str] = (),
     ) -> VmRow:
         self.bonds.append(bond)
         if bond is not None and bond.depth == 0:
@@ -200,18 +217,20 @@ class FakeVms:
         call: dict[str, Any] = {"session_id": session_id, "prefer": list(prefer)}
         if dedicated is not None:
             call["dedicated"] = dedicated  # a session of a test workgroup (ADR-112)
+        if avoid:
+            call["avoid"] = list(avoid)  # the VM a start just failed on (HOT-42)
         self.calls.append(call)
         if self.on_ensure is not None:
             self.on_ensure()
         if self.error is not None:
             raise self.error
-        row = await self._choose(org_id, wg_id, prefer)
+        row = await self._choose(org_id, wg_id, prefer, avoid)
         if session_id is not None:
             await vm_records.assign_session(self.db, session_id, row.id)
         return row
 
-    async def _choose(self, org_id: str, wg_id: str, prefer: Sequence[str]) -> VmRow:
-        aside = {item.vm_id for item in await vm_records.broken(self.db)}
+    async def _choose(self, org_id: str, wg_id: str, prefer: Sequence[str], avoid: Sequence[str] = ()) -> VmRow:
+        aside = {item.vm_id for item in await vm_records.broken(self.db)} | set(avoid)
         rows = [row for row in await vm_records.of_workgroup(self.db, wg_id) if row.id not in aside]
         preferred = [row for vm_id in prefer for row in rows if row.id == vm_id]
         rows = [row for row in rows if row.id not in self.full]

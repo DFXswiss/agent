@@ -29,7 +29,6 @@ import { AttentionBadge } from '../../src/ui/screens/home/Badge';
 import { HomeScreen, shownTile } from '../../src/ui/screens/home/HomeScreen';
 import { nav } from '../../src/ui/screens/home/nav';
 import { OTHER_ORGS_MS } from '../../src/ui/screens/home/Overview';
-import { REFRESH_MS as QUOTA_REFRESH_MS } from '../../src/ui/screens/home/QuotaCounter';
 import { NotificationText } from '../../src/ui/screens/notifications/text';
 import { durationLabel } from '../../src/ui/screens/tasks/TaskItem';
 import { AppEnvProvider } from '../../src/ui/shell/context';
@@ -160,9 +159,17 @@ describe('situation view', () => {
           { main_session_id: 'mw' },
         ),
         item(w, 'w2', { category: 'working', reason: 'later_phase' }),
+        // the record still says "working", the main session already ended its turn
+        item(
+          w,
+          'w3',
+          { category: 'working', reason: 'working', subagents_total: 1, subagents_active: 0 },
+          { main_session_id: 'm3' },
+        ),
       ],
     }));
     putSession(t.store, sessionRow(t, { session_id: 'mw', task_id: 'w', state: 'idle' }) as SessionRow, [], 0);
+    putSession(t.store, sessionRow(t, { session_id: 'm3', task_id: 'w3', state: 'idle' }) as SessionRow, [], 0);
     putEvents(t.store, t.wg, [verified(t, 1, { kind: 'task.meta', task: 'q', author: t.me.id }, { title: 'Ask me' })]);
     const profile = { kind: 'member.profile', ref: t.me.id, author: t.me.id };
     putEvents(t.store, t.org, [{ ...verified(t, 1, profile, { display_name: 'Bob' }), scopeId: t.org }]);
@@ -175,24 +182,41 @@ describe('situation view', () => {
     expect(within(entry('q')).getByTestId('tasks.row.title')).toHaveTextContent('Ask me');
     // the signed author of the title is a member: named; a task without a known author shows the neutral word
     expect(within(entry('q')).getByTestId('tasks.row.owner')).toHaveTextContent(/^Bob$/);
-    expect(within(entry('q')).getByTestId('attention.item.reason')).toHaveTextContent('The agent has a question');
+    // one state per card: the state word alone (the question says no more), no ticket status, no task or agent state
+    expect(within(entry('q')).getByTestId('attention.item.state')).toHaveTextContent(/^Question for you$/);
+    expect(within(entry('q')).getByTestId('attention.item.state')).toHaveAttribute('data-state', 'question');
+    expect(within(entry('q')).queryByTestId('attention.item.reason')).toBeNull();
+    expect(within(entry('q')).queryByTestId('tasks.row.status')).toBeNull();
+    expect(within(entry('q')).queryByTestId('tasks.row.state')).toBeNull();
     expect(within(entry('q')).getByTestId('attention.item.since')).toHaveTextContent(/^Waiting for /);
     fireEvent.click(screen.getByTestId('overview.count.no_agent'));
     expect(router.state.location.search).toBe('?show=no_agent');
     await waitFor(() => expect(screen.getAllByTestId('attention.item')).toHaveLength(1));
     expect(lists()).toEqual(['attention.group.no_agent']);
     expect(within(entry('r')).getByTestId('tasks.row.owner')).toHaveTextContent(/^Member$/);
+    expect(within(entry('r')).getByTestId('attention.item.state')).toHaveTextContent('Failed · An action was refused');
     expect(within(entry('r')).getByTestId('attention.item.reason')).toHaveTextContent('An action was refused');
     // a refused action offers no further step than opening the task
     expect(within(entry('r')).queryByTestId('attention.actions')).toBeNull();
     expect(within(entry('r')).getByTestId('attention.open')).toHaveAttribute('href', `/o/${t.org}/t/r`);
     fireEvent.click(screen.getByTestId('overview.count.working'));
-    await waitFor(() => expect(screen.getAllByTestId('attention.item')).toHaveLength(2));
+    await waitFor(() => expect(screen.getAllByTestId('attention.item')).toHaveLength(3));
     expect(within(entry('w')).getByTestId('attention.item.subagents')).toHaveTextContent('2 of 3 helpers active');
-    expect(within(entry('w')).getByTestId('attention.item.agent')).toHaveTextContent('Main agent: Idle');
+    // under "Running" a card whose agent ended its turn says so twice alike: never "Running for …" beside "Result ready"
+    expect(within(entry('w3')).getByTestId('attention.item.state')).toHaveTextContent(
+      /^Result ready – waiting for you$/,
+    );
+    expect(within(entry('w3')).getByTestId('attention.item.since')).toHaveTextContent(/^Finished /);
+    expect(within(entry('w3')).queryByTestId('attention.item.subagents')).toBeNull();
+    // helpers work while the main agent waits for them: a session works, and the card says so once
+    expect(within(entry('w')).getByTestId('attention.item.state')).toHaveTextContent(
+      /^Agent is working · Helpers are working$/,
+    );
+    expect(within(entry('w')).queryByTestId('attention.item.agent')).toBeNull();
     expect(within(entry('w')).getByTestId('attention.item.since')).toHaveTextContent(/^Running for /);
-    // an unknown phase is shown with the category's generic text
-    expect(within(entry('w2')).getByTestId('attention.item.reason')).toHaveTextContent('Running');
+    // an unknown phase reads as the category's state word alone
+    expect(within(entry('w2')).getByTestId('attention.item.state')).toHaveTextContent(/^Agent is working$/);
+    expect(within(entry('w2')).queryByTestId('attention.item.reason')).toBeNull();
     expect(within(entry('w2')).queryByTestId('attention.item.subagents')).toBeNull();
     // the suggestions are behind a toggle once the organization has tasks
     expect(screen.queryByTestId('composer.chips')).toBeNull();
@@ -596,8 +620,8 @@ describe('model quota (ADR-081)', () => {
         item(w, Q, { reason: 'quota_choice', ref_id: null, ref_kind: null, wait_until: UNTIL }),
         item(w, A, { reason: 'quota_choice', ref_id: null, ref_kind: null }, { owner_id: other }),
       ],
-      working: [
-        item(w, E, { category: 'working', reason: 'quota_wait', ref_id: null, ref_kind: null, wait_until: UNTIL }),
+      'overview:no_agent': [
+        item(w, E, { category: 'blocked', reason: 'quota_wait', ref_kind: 'session', wait_until: UNTIL }),
       ],
     }));
     t.client.on(`POST /v1/tasks/${Q}/model-consent`, () => ({ task_id: Q, model_consent: true }));
@@ -632,8 +656,9 @@ describe('model quota (ADR-081)', () => {
     expect(t.client.of('PUT /v1/me/settings')[0]!.body).toMatchObject({
       fallback: { own_to_dfx: true, operator_to_platform: true },
     });
-    // a task waiting for model quota goes on by itself: it is running and offers nothing to do
-    fireEvent.click(screen.getByTestId('overview.count.working'));
+    // a task waiting for model quota goes on by itself: no agent works on it, so it is never "Running" - it says
+    // why and until when, and offers nothing to do (2026-12-01)
+    fireEvent.click(screen.getByTestId('overview.count.no_agent'));
     await waitFor(() => expect(within(entry(E)).getByTestId('attention.item.reason')).toBeInTheDocument());
     expect(within(entry(E)).getByTestId('attention.item.reason')).toHaveTextContent(
       `Waiting for model quota – continues at ${clock(UNTIL)}`,
@@ -641,40 +666,15 @@ describe('model quota (ADR-081)', () => {
     expect(within(entry(E)).queryByTestId('attention.actions')).toBeNull();
   });
 
-  it('counts the subscriptions in the head of the view and hides the counter without any', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    const t = await world();
-    let answer: () => unknown = () => QUOTAS;
-    t.client.on(`GET /v1/orgs/${t.org}/quotas`, () => answer());
+  it('shows no second count of the subscriptions above "My subscriptions" (ADR-091 section 3b)', async () => {
+    const t = await world((w) => ({ needs_decision: [item(w, Q)] }));
+    // a hub of an older release still answers with its count of the own subscription and the token files
+    t.client.on(`GET /v1/orgs/${t.org}/quotas`, () => QUOTAS);
     mount(t);
-    const counter = await screen.findByTestId('attention.quotas');
-    expect(counter).toHaveTextContent(`Subscriptions: 2 available · 1 used up – next release ${clock(UNTIL)}`);
-    expect(counter).toHaveAttribute('href', '/settings#model-quotas');
-    answer = () => ({ ...QUOTAS, summary: { usable: 0, exhausted: 3, next_release: null } });
-    await act(async () => {
-      vi.advanceTimersByTime(QUOTA_REFRESH_MS);
-    });
-    await waitFor(() =>
-      expect(screen.getByTestId('attention.quotas')).toHaveTextContent('Subscriptions: 0 available · 3 used up'),
-    );
-    expect(screen.getByTestId('attention.quotas').className).toContain('text-red-800');
-    answer = () => ({ ...QUOTAS, summary: { usable: 0, exhausted: 0, next_release: null } });
-    await act(async () => {
-      vi.advanceTimersByTime(QUOTA_REFRESH_MS);
-    });
-    await waitFor(() => expect(screen.queryByTestId('attention.quotas')).toBeNull());
-    answer = () => QUOTAS;
-    await act(async () => {
-      vi.advanceTimersByTime(QUOTA_REFRESH_MS);
-    });
-    await screen.findByTestId('attention.quotas');
-    answer = () => {
-      throw new HubError('not_found', 404);
-    };
-    await act(async () => {
-      vi.advanceTimersByTime(QUOTA_REFRESH_MS);
-    });
-    await waitFor(() => expect(screen.queryByTestId('attention.quotas')).toBeNull());
+    await waitFor(() => expect(screen.getAllByTestId('attention.item')).toHaveLength(1));
+    expect(screen.queryByTestId('attention.quotas')).toBeNull();
+    expect(screen.queryByText(/available · \d+ used up/)).toBeNull();
+    expect(t.client.of(`GET /v1/orgs/${t.org}/quotas`)).toHaveLength(0);
   });
 });
 
@@ -736,7 +736,9 @@ describe('agent tree', () => {
     t.client.on('GET /v1/tasks/d', () => ({ task: taskRow(t, { task_id: 'd', main_session_id: null }), sessions: [] }));
     mount(t, `/o/${t.org}?show=done`);
     await waitFor(() => expect(screen.getAllByTestId('attention.item.toggle')).toHaveLength(2));
-    expect(within(entry('d')).getByTestId('attention.item.since')).toHaveTextContent(/^Finished /);
+    // never started: the hub's done/idle reads "No agent started" and when it was captured, never "Finished"
+    expect(within(entry('d')).getByTestId('attention.item.state')).toHaveTextContent(/^No agent started$/);
+    expect(within(entry('d')).getByTestId('attention.item.since')).toHaveTextContent(/^Captured /);
     fireEvent.click(within(entry('d')).getByTestId('attention.item.toggle'));
     await waitFor(() =>
       expect(within(entry('d')).getByTestId('attention.tree')).toHaveTextContent('No agent has started yet.'),
@@ -836,7 +838,13 @@ describe('the one overview of all tasks', () => {
       working: [item(w, 'w', { category: 'working', reason: 'working' })],
       'overview:no_agent': [
         item(w, 'r', { category: 'blocked', reason: 'session_failed', since: at(3) }),
-        item(w, 'i', { category: 'done', reason: 'idle', since: at(2) }),
+        // the owner's case: ticket status "inProgress", the task idle, its main agent idle
+        item(
+          w,
+          'i',
+          { category: 'done', reason: 'idle', since: at(2) },
+          { state: 'idle', status: 'inProgress', main_session_id: 'mi' },
+        ),
       ],
     }));
     const router = mount(t);
@@ -852,8 +860,10 @@ describe('the one overview of all tasks', () => {
       'overview.count.done',
     ]);
     expect(count('waiting')).toHaveTextContent('2Needs a decisionA question, an approval or a decision');
-    expect(count('no_agent')).toHaveTextContent('5No agentStuck, or finished and not closedof which 3 stuck');
-    expect(count('working')).toHaveTextContent('1RunningAn agent works on them');
+    expect(count('no_agent')).toHaveTextContent(
+      '5No agentNo agent is working: failed, paused, not started, or the result is ready and waits for youof which 3 failed or paused',
+    );
+    expect(count('working')).toHaveTextContent('1RunningAn agent is starting or working');
     expect(count('done')).toHaveTextContent('4Finished todaySince midnight – not among the open ones');
     // the sum of the open tiles is every open task; "Finished today" is not part of it
     expect(screen.getByTestId('overview.total')).toHaveAttribute('data-count', '8');
@@ -879,8 +889,17 @@ describe('the one overview of all tasks', () => {
         .getAllByTestId('attention.item')
         .map((node) => node.dataset.task),
     ).toEqual(['r', 'i']);
-    expect(within(entry('i')).getByTestId('attention.item.reason')).toHaveTextContent('Finished – waiting for you');
-    expect(within(entry('r')).getByTestId('attention.item.since')).toHaveTextContent(/^Stuck for /);
+    // the owner's case (2026-12-01): idle after a turn under "No agent" reads one state, never "In progress"
+    expect(within(entry('i')).getByTestId('attention.item.state')).toHaveTextContent(
+      /^Result ready – waiting for you$/,
+    );
+    expect(within(entry('i')).queryByTestId('tasks.row.status')).toBeNull();
+    expect(within(entry('i')).queryByTestId('tasks.row.state')).toBeNull();
+    expect(within(entry('i')).queryByTestId('attention.item.agent')).toBeNull();
+    expect(within(list).queryByText('In progress')).toBeNull();
+    // the line after the word follows the word: "Finished …" for the result, "Failed for …" for the failure
+    expect(within(entry('i')).getByTestId('attention.item.since')).toHaveTextContent(/^Finished /);
+    expect(within(entry('r')).getByTestId('attention.item.since')).toHaveTextContent(/^Failed for /);
     expect(screen.queryByTestId('attention.group.needs_decision')).toBeNull();
     expect(t.client.calls.map((call) => call.target)).toContain(
       `/v1/orgs/${t.org}/attention?overview=no_agent&limit=50`,
@@ -929,10 +948,15 @@ describe('the one overview of all tasks', () => {
     // the sum over both organizations: 5 + 2 + 7, and "Finished today" and "of which stuck" summed alike
     expect(screen.getByTestId('overview.total')).toHaveAttribute('data-count', '14');
     expect(count('done')).toHaveAttribute('data-count', '8');
-    expect(screen.getByTestId('overview.count.no_agent.note')).toHaveTextContent('of which 6 stuck');
-    // waiting: no other org has one
+    expect(screen.getByTestId('overview.count.no_agent.note')).toHaveTextContent('of which 6 failed or paused');
+    // the tile counts 7, the list below shows this organization's 5: the split stands right at the list
+    expect(screen.getByTestId('attention.group.scope')).toHaveTextContent(
+      '5 here, 2 in other organizations – 7 together, as in the tile',
+    );
+    // waiting: no other org has one – tile and list count the same, nothing to explain
     fireEvent.click(count('waiting'));
     expect(screen.queryByTestId('overview.elsewhere')).toBeNull();
+    expect(screen.queryByTestId('attention.group.scope')).toBeNull();
     // by person the other organization is named with its open tasks
     fireEvent.click(screen.getByTestId('agents.switch.person'));
     expect(screen.getByTestId('overview.elsewhere.org')).toHaveAttribute('href', `/o/${other}`);
@@ -985,6 +1009,7 @@ describe('the one overview of all tasks', () => {
     expect(screen.queryByTestId('overview.count.no_agent.note')).toBeNull();
     // an organization without known counters is not named
     expect(screen.queryByTestId('overview.elsewhere')).toBeNull();
+    expect(screen.queryByTestId('attention.group.scope')).toBeNull();
     // an unknown tile: the first one
     expect(screen.getByTestId('attention.group.needs_decision')).toBeInTheDocument();
     expect(shownTile('no_agent')).toBe('no_agent');

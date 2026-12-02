@@ -205,6 +205,15 @@
             }
           ],
           "description": "the topic, the ref of a topic.profile event (ADR-107 section 3), null without one; absent from an older hub"
+        },
+        "completed_by": {
+          "type": "string",
+          "enum": [
+            "user",
+            "system",
+            "agent"
+          ],
+          "description": "who booked a closed task as completed (HOT-53): a person, the system after its pull requests ended, or its own agent; absent while the task is open and for a task closed before the hub recorded it"
         }
       },
       "required": [
@@ -572,6 +581,40 @@
             }
           ],
           "description": "the lost session this one continues after a device failure (ADR-087 section 3). Absent from older hubs."
+        },
+        "recovery_of": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the failed session this one continues as the hub's automatic next attempt after a failure the platform is responsible for (ADR-371). Absent from older hubs."
+        },
+        "recovery_cause": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/session_failure_reason"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the failure reason of recovery_of (ADR-371). Absent from older hubs."
+        },
+        "recovery_attempt": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the number of this automatic attempt in its row (ADR-371). Absent from older hubs."
         },
         "agent_profile": {
           "anyOf": [
@@ -1979,6 +2022,23 @@
       ],
       "additionalProperties": false,
       "description": "the default GitHub identity of an organization or workgroup (ADR-078 section 3)"
+    },
+    "github_enablement": {
+      "type": "object",
+      "properties": {
+        "identity_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "wg_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        }
+      },
+      "required": [
+        "identity_id",
+        "wg_id"
+      ],
+      "additionalProperties": false,
+      "description": "a company GitHub account enabled for one workgroup of its organization (ADR-113)"
     },
     "fallback_settings": {
       "type": "object",

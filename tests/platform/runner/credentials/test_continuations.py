@@ -1,0 +1,31 @@
+"""U-RUN-credentials (HOT-51 point 7): every prompt the runner writes itself keeps the person of the turn it continues.
+
+On 2026-12-01 a task's turn was continued by the platform after its model access was refused ("OAuth token
+revoked"); that continuation was the only one handed to the guest without `acting.continuation`, so the continued
+turn had no acting user and every GitHub action of the person's instruction was refused (`github_not_connected`).
+This structural check keeps the class closed: a prompt reaches a guest only through `prompts.speaker.register`, and a
+module that hands over a prompt with the platform's sender line records its person first."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import agent_runner
+
+SOURCE = Path(agent_runner.__file__).resolve().parent
+
+
+def _modules() -> dict[str, str]:
+    return {path.relative_to(SOURCE).as_posix(): path.read_text(encoding="utf-8") for path in SOURCE.rglob("*.py")}
+
+
+def test_a_prompt_reaches_a_guest_only_through_the_speaker() -> None:
+    callers = sorted(name for name, text in _modules().items() if ".register_prompt(" in text)
+    assert callers == ["prompts/speaker.py"]
+
+
+def test_every_platform_prompt_records_the_person_of_its_turn() -> None:
+    writers = {name: text for name, text in _modules().items() if "speaker.PLATFORM_" in text}
+    assert sorted(writers) == ["billing/pause.py", "github/keeper.py", "model/fallback.py", "model/retry.py"]
+    for name, text in writers.items():
+        assert "acting.continuation(" in text, name

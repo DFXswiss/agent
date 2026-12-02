@@ -7,8 +7,10 @@
 2a. the main session is live (not `stopped`/`failed`) and waits for model quota - a wait time set (a `suspended`
    transition with `model_quota_exhausted` or the item `session_wait`, any live state including the start chain) or
    `suspended` with that reason → `needs_decision/quota_choice` (ref: the session) when DFX access would be available
-   (`dfx_choice`), the task has no consent yet and the org's credit is not exhausted, else `working/quota_wait`; both
-   carry the session's `wait_until`. A cleared wait gives the other rules back;
+   (`dfx_choice`), the task has no consent yet and the org's credit is not exhausted, else `blocked/quota_wait` (ref:
+   the session; before 2026-12-01 `working/quota_wait`, so a task waiting two hours for quota counted as "In
+   progress"); both carry the session's `wait_until`. A cleared wait gives the other rules back. The runner waits only
+   while no access the session may use is usable (`agent_runner.model.operator`);
 3. the main session is not `working` and the newest operation of its last turn that matters (`Inputs.last_turn`) is
    a. a `human.question` / `human.approval` that `succeeded` (`QUESTION_TYPES`) → `needs_decision/question` /
       `needs_decision/approval`, or
@@ -69,9 +71,10 @@ CATEGORIES: Mapping[str, tuple[str, tuple[str, ...]]] = MappingProxyType(
                 "device_failed",
                 "limit_reached",
                 "vm_set_aside",
+                "quota_wait",
             ),
         ),
-        WORKING: (DESCENDING, ("queued", "starting", "working", "operation", "subagents", "quota_wait")),
+        WORKING: (DESCENDING, ("queued", "starting", "working", "operation", "subagents")),
         DONE: (DESCENDING, ("idle", "closed")),
     }
 )
@@ -133,6 +136,8 @@ SCHEDULING_REASONS: Mapping[str, Outcome] = MappingProxyType(
         "credit_exhausted": (NEEDS_DECISION, "credit_empty"),
         # the main session's device failed (ADR-087): it continues there or on another device by itself
         "device_failed": (BLOCKED, "device_failed"),
+        # the platform starts the failed session again by itself (ADR-371): nobody must act yet
+        "recovering": (WORKING, "starting"),
         # waiting for capacity or for the key of an organization device: quiet, it goes on by itself
         "capacity_exhausted": (WORKING, "queued"),
         "wg_vm_limit": (WORKING, "queued"),
@@ -151,7 +156,8 @@ MODEL_QUOTA = "model_quota_exhausted"
 SUSPENDED = "suspended"
 ENDED = frozenset({"stopped", "failed"})
 QUOTA_CHOICE: Outcome = (NEEDS_DECISION, "quota_choice")
-QUOTA_WAIT: Outcome = (WORKING, "quota_wait")
+QUOTA_WAIT: Outcome = (BLOCKED, "quota_wait")
+"""No agent works while the main session waits for model quota: never "In progress" (2026-12-01)."""
 RUNNING_OPERATION_STATES = ("accepted", "executing")
 WG_WIDE = frozenset({"device_missing", "device_unreachable", "no_capacity", "device_failed"})
 """Reasons that concern a whole workgroup (one notification per owner, workgroup and reason, ADR-076 section 5)."""
@@ -159,11 +165,12 @@ CLOSED = "closed"
 OVERVIEW_WORKING, OVERVIEW_WAITING, OVERVIEW_NO_AGENT = "working", "waiting", "no_agent"
 OVERVIEW: Mapping[str, tuple[str, ...]] = MappingProxyType(
     {
-        # an agent works: a session runs, starts, waits in the queue or for model quota and goes on by itself
+        # an agent works: a session runs, starts or waits in the queue and goes on by itself
         OVERVIEW_WORKING: (WORKING,),
         # a person must answer, approve or decide (a question, an approval, a connection, credit, a device, quota)
         OVERVIEW_WAITING: (NEEDS_DECISION,),
-        # no agent works and nobody is asked: the session failed or ended, the task lies idle and is not closed
+        # no agent works and nobody is asked: the session failed, ended or waits for model quota (with the time it
+        # continues), the task lies idle and is not closed
         OVERVIEW_NO_AGENT: (BLOCKED, DONE),
     }
 )
@@ -284,7 +291,7 @@ def _quota(inputs: Inputs) -> Attention:
     """Rule 2a (module docstring)."""
     if inputs.main_dfx_choice and not inputs.model_consent and not inputs.credit_exhausted:
         return Attention(*QUOTA_CHOICE, "session", inputs.main_id, inputs.main_wait_until)
-    return Attention(*QUOTA_WAIT, wait_until=inputs.main_wait_until)
+    return Attention(*QUOTA_WAIT, "session", inputs.main_id, inputs.main_wait_until)
 
 
 def _idle(inputs: Inputs) -> Attention:

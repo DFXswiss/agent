@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-11-30; §3 by the owner's decision of 2026-12-01)
 
-- KONZEPT: [Idee 34](../KONZEPT.md#k-idee-34), [E-04](../KONZEPT.md#e-04), [E-11](../KONZEPT.md#e-11)
+- [KONZEPT](../KONZEPT.md): [Idee 34](../KONZEPT.md#k-idee-34), [E-04](../KONZEPT.md#e-04), [E-11](../KONZEPT.md#e-11)
 - Deviates from DESIGN.md: no
 - Summary: The hosted orchestrator: the menu entry "Orchestrator" opens the user's one hosted orchestrator (a task with `orchestrator: true` in the private organization, `hub.hosted_orchestrator`), created and approved in the background without a dialog or a further passkey gesture (the owner's decision: the unlocked identity of the signed-in browser is the approval); the built-in profile `orchestrator` lets it only capture tasks and manage other sessions (no operation type, no file tools, no web search, only the orchestration routes at hub and runner, never changed); kept across a pause (no revocation at a suspend) and moved with a VM switch (its state sealed under the user's `CK`, kept only on the device)
 
@@ -75,7 +75,7 @@ of the orchestrator. So:
   stated: a script running in the signed-in, unlocked browser tab could now make the user's hosted session the main
   orchestrator without a gesture. Such a script can already sign anything as the user (the identity is unlocked in
   that tab), so the gesture protected nothing the unlocked tab does not already hold; it was a second confirmation of
-  intent, which the owner gives up for this one session kind. KONZEPT stays unchanged.
+  intent, which the owner gives up for this one session kind. [KONZEPT.md](../KONZEPT.md) stays unchanged.
 
 ### 3. It does nothing itself: it captures tasks and manages other sessions (decision of the owner, 2026-12-01)
 Owner's decision of 2026-12-01, verbatim: „der Orchestrator darf nichts selbst erledigen. er darf ausschliesslich
@@ -83,7 +83,7 @@ tasks erfassen und andere sessions managen. jegliche andere arbeit ist ihm verbo
 
 It replaces the broader profile of the first draft (GitHub writes, merges and releases through operations) and takes
 over the orchestrator mode of task 01a22cb8 (#324: the profile also after a resume, the hook refusing every withheld
-tool, no web search). KONZEPT stays unchanged.
+tool, no web search). [KONZEPT.md](../KONZEPT.md) stays unchanged.
 
 **Allowed, and only this** (as built):
 
@@ -95,10 +95,27 @@ tool, no web search). KONZEPT stays unchanged.
 | read state and messages | `task show`, `task follow`, `task wait`, `task overview`, `task list`, `task queue`, `session show`; the platform tools `get_context`, `list_tasks`, `get_task`, `get_task_messages`, `get_notifications` | `GET` |
 | stop or interrupt a session | `session stop`, `session interrupt` | `POST /v1/sessions/{session}/control` |
 | close a task | `task close` | `POST /v1/tasks/{task}/close` |
+| the working modes of a task (KOR-75; a field of the tasks it captures, rule [E-49](../KONZEPT.md#e-49): its person switches them in the web) | `modes list`, `task mode on\|off`, the connector tool `set_task_mode` | `GET /v1/modes`, `PUT` and `DELETE /v1/tasks/{task}/modes/{mode}` |
 | ask the user | in its own chat (no operation) | – |
 
 Plus `guide`, `search` and `status` (its own connection, a read) of the agent tool and the agent's own routes
 (`/v1/agent/...`).
+
+The mode routes judge the orchestrator's agent as every agent inside a platform session
+([ADR-098](098-working-modes.md) §3): switching off is open, switching on only for a mode its own task passes on
+(`way: inherited`); any other switch-on is `403 mode_needs_instruction`, whose way for a session is the operation
+`task.mode` with the quote of the person's instruction – an operation the profile `orchestrator` does not allow (below).
+
+**Written exception to rule [E-49](../KONZEPT.md#e-49) (provisional, until the owner decides):**
+- *Case:* the hosted orchestrator cannot switch a working mode on at its person's instruction (other than the modes its
+  own task passes on), while its person can in the web.
+- *Reason:* a session switches a mode on only through the operation `task.mode` with the quote of the person's
+  instruction (ADR-098 §3), and the owner fixed verbatim that the hosted orchestrator "darf ausschliesslich tasks
+  erfassen und andere sessions managen" – the profile `orchestrator` allows no operation. Granting it one is the
+  owner's decision.
+- *Way for the person:* the orchestrator says so and points the person to the web (the task page, "Arbeitsweisen"),
+  where the person switches the mode on (session rules, section "Hosted orchestrator").
+- [KONZEPT.md part D](../KONZEPT.md#d-offen) lists the open decision with both variants.
 
 **Forbidden, enforced by the platform** (not only by the prompt):
 - **No operation type at all**: the built-in profile `orchestrator` allows the empty set. Hub (H2b), runner and guest
@@ -132,7 +149,7 @@ Plus `guide`, `search` and `status` (its own connection, a read) of the agent to
 
 ### 3a. How it handles directives and decisions (directives of the owner, 2026-12-01)
 Two directives of the owner, part of the fixed instructions (the section "Hosted orchestrator" of the session rules and
-the harness brief), not of KONZEPT:
+the harness brief), not of [KONZEPT.md](../KONZEPT.md):
 
 1. A new directive of the owner becomes a task at once, captured on agent.dfx.swiss and instructed with the owner's
    words verbatim; a note alone is not enough, and a directive goes into a concept file only on the owner's explicit

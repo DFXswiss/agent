@@ -46,7 +46,10 @@ provider refused (`401` after a renewal revoked the former token, `model.revocat
 record on. Once its turn has ended (`idle`) and the credit allows it, the run renews its provisioning
 (`model.gateways.refresh`: the renewed record or file of the same subscription, else another usable file of the
 operator's pool by the rules of ADR-052) and, as soon as a valid access is there (`revocation.renewed`), hands it the
-renewal sentence (`RENEWED`) - no person needs to write anything; the held prompts follow it in their order. Towards a
+renewal sentence (`RENEWED`) - no person needs to write anything; the held prompts follow it in their order. The
+sentence has the platform's sender line (`LINE`) and is recorded first with the person of the interrupted turn
+(`acting.turn_actor`, `acting.continuation`, audit `session.continued`; HOT-51 point 7): the continued turn acts for
+that person, so a GitHub operation of that person's instruction is not refused for want of an acting user. Towards a
 hub with `model_fallback.api >= 2` the audit `session.model_switched` with the cause `renewed` (metadata only) gives
 the task its quiet line. After `revocation.MAX_TRIES` continuations without a successful answer, without a valid access
 within `revocation.WAIT_S`, or when the session ended, the refusal is given up: the error stays visible as before and
@@ -450,8 +453,10 @@ async def _audit(
 
 async def _renewed(deliverer: Any, session_id: str, refused: revocation.Refusal, tries: int) -> bool:
     """Continue the refused session on its valid access: the renewal sentence (or, for a model the former access did
-    not cover, the model sentence; its prompt ID stable per refusal and try), then the audit line; True while it must
-    be tried again (it is no longer idle, its VM or guest cannot be reached now)."""
+    not cover, the model sentence; its prompt ID stable per refusal and try) with the platform's sender line, recorded
+    first with the person of the interrupted turn (`acting.turn_actor`, HOT-51 point 7: the continued turn keeps that
+    person's GitHub connection), then the audit lines; True while it must be tried again (it is no longer idle, its VM
+    or guest cannot be reached now)."""
     env: SessionEnv = deliverer.env
     async with deliverer.lock(session_id):
         async with env.transaction() as conn:
@@ -461,17 +466,31 @@ async def _renewed(deliverer: Any, session_id: str, refused: revocation.Refusal,
         if row is None:
             return True
         target, _key = await label_of(env, current)
+        prompt = prompt_id(f"{session_id}:renewed:{tries}", refused.paused_at)
+        async with env.transaction() as conn:
+            actor = await acting.turn_actor(conn, session_id)
+            await acting.continuation(conn, session_id=session_id, prompt_id=prompt, actor_id=actor, cause=CAUSE)
         try:
             async with await env.client(row) as guest:
-                prompt = prompt_id(f"{session_id}:renewed:{tries}", refused.paused_at)
                 text = RENEWED if refused.model is None else MODEL_SERVED.format(model=refused.model)
-                await guest.register_prompt(session_id, prompt, text)
+                await speaker.register(
+                    env, guest, vm_id=row.id, session_id=session_id, prompt_id=prompt, text=text, line=LINE
+                )
         except (GuestError, RunnerError) as exc:
             _line(env, f"model_continue_failed session_id={session_id} code={exc.code}")
             return True
     revocation.settle(env.context, session_id, continued=True)
-    _line(env, f"model_continued session_id={session_id} from={refused.label} to={target} cause={RENEWED_CAUSE}")
+    _line(
+        env,
+        f"model_continued session_id={session_id} from={refused.label} to={target} cause={RENEWED_CAUSE}"
+        f" acting={actor or '-'}",
+    )
     await _audit(env, current, refused.label, target, RENEWED_CAUSE, model=refused.model)
+    continued = acting.continued(
+        task_id=current.task_id, session_id=session_id, prompt_id=prompt, actor_id=actor, cause=CAUSE
+    )
+    async with env.transaction() as conn:
+        await env.outbox.enqueue(conn, "audit", continued)
     return False
 
 

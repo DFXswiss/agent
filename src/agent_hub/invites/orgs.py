@@ -267,14 +267,16 @@ def listing(
     clauses = ["org_id = %(org)s"]
     params: dict[str, Any] = {"org": org_id, "limit": window.limit + 1}
     if window.before is not None:
-        clauses.append("(created_at, id) < (%(at)s, %(id)s)")
+        # the invitation ID is text: it ties in byte order, whatever the database's collation
+        clauses.append('(created_at, id COLLATE "C") < (%(at)s, %(id)s)')
         params["at"], params["id"] = window.before
     rows, more = paging.cut(
         connection.execute(
             "SELECT id, kind, log_seq, created_by, created_at, expires_at, registered_user, used_at, used_by,"
             " revoked_at, EXISTS (SELECT 1 FROM hub.org_member m WHERE m.org_id = i.org_id"
             " AND m.principal_id = i.registered_user AND m.removed_seq IS NULL)"
-            f" FROM hub.invite i WHERE {' AND '.join(clauses)} ORDER BY created_at DESC, id DESC LIMIT %(limit)s",
+            f' FROM hub.invite i WHERE {" AND ".join(clauses)} ORDER BY created_at DESC, id COLLATE "C" DESC'
+            " LIMIT %(limit)s",
             params,
         ).fetchall(),
         window.limit,

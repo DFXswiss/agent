@@ -1,9 +1,10 @@
-// U-WEB-core-tasks: what the tab "Details" derives (06-web.md section 5.2b) – the state of the agent from the row and
-// the attention record, the last change – and the record that `loadTask` takes from `GET /v1/tasks/{task}`.
+// U-WEB-core-tasks: what the tab "Details" derives (06-web.md section 5.2b) – the last change; the state of the agent
+// is the start page's (`tests/core/attention/agent-state.test.ts`) – and the record that `loadTask` takes from
+// `GET /v1/tasks/{task}`.
 import { describe, expect, it } from 'vitest';
 import type { AttentionRow } from '../../../src/core/store/slices/attention';
 import type { TaskRow } from '../../../src/core/store/slices/tasks';
-import { agentState, lastChange } from '../../../src/core/tasks/details';
+import { lastChange } from '../../../src/core/tasks/details';
 import { loadTask } from '../../../src/core/tasks/send';
 import { taskRow, taskWorld } from './world';
 
@@ -28,34 +29,6 @@ const row = (overrides: Partial<TaskRow> = {}): TaskRow =>
     ...taskRow({ org: 'o', wg: 'w', me: { id: 'u' } as never }),
     ...overrides,
   }) as TaskRow;
-
-describe('agentState', () => {
-  it.each([
-    ['working', 'queued', 'working'],
-    ['working', 'quota_wait', 'working'],
-    ['needs_decision', 'question', 'waiting'],
-    ['needs_decision', 'credit_empty', 'waiting'],
-    ['blocked', 'session_failed', 'no_agent'],
-    ['done', 'idle', 'no_agent'],
-  ])('names a %s/%s record %s', (category, reason, state) => {
-    expect(agentState(row({ state: 'working' }), record(category, reason))).toBe(state);
-  });
-
-  it('lets an open row overtake a done/closed record (a reopened task before the next frame)', () => {
-    expect(agentState(row({ state: 'idle' }), record('done', 'closed'))).toBe('unknown');
-    expect(agentState(row({ state: 'idle', main_session_id: null }), record('done', 'closed'))).toBe('no_agent');
-  });
-
-  it('says closed for a closed task whatever its record says', () => {
-    expect(agentState(row({ state: 'closed' }), record('working', 'working'))).toBe('closed');
-    expect(agentState(row({ state: 'closed', main_session_id: null }), null)).toBe('closed');
-  });
-
-  it('knows "no agent" without a record only for a task never started', () => {
-    expect(agentState(row({ state: 'idle', main_session_id: null }), null)).toBe('no_agent');
-    expect(agentState(row({ state: 'working' }), null)).toBe('unknown');
-  });
-});
 
 describe('lastChange', () => {
   it('is the later of the last activity and the last state change', () => {

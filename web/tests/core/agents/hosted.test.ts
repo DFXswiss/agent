@@ -201,6 +201,17 @@ describe('startHosted', () => {
     expect(mocks.loadAgents).toHaveBeenCalledTimes(2);
   });
 
+  it('checks the pairing without a log state while the organization log is not read yet', async () => {
+    const s = await scene();
+    const unread = '01a22cdd-0000-7000-8000-000000000000';
+    ensureOrg(s.t.store, unread);
+    const answer = hosted(s.t, running('idle'));
+    s.answers.push({ orchestrator: { ...(answer.orchestrator as Answer), org_id: unread } });
+    agentsSay(s.t, 'active');
+    await startHosted(s.env);
+    expect(mocks.checkSessionPairing.mock.calls[0]![3]).toBeNull();
+  });
+
   it('prompts an ended session again and replaces a closed orchestrator', async () => {
     const s = await scene();
     s.answers.push(

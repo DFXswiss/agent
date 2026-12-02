@@ -1,6 +1,7 @@
 # ADR-091: Every subscription at a glance – home card and page "My subscriptions"
 
-Status: Accepted (2026-11-25); §3 corrected 2026-11-26 (what is left, all windows per subscription)
+Status: Accepted (2026-11-25); §3 corrected 2026-11-26 (what is left, all windows per subscription); §3b added
+2026-12-01 (one count of the subscriptions)
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
@@ -48,16 +49,17 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
      a token file brings its state and `until` from `GET /v1/orgs/{org}/quotas`. The binding window is the window of
      the whole subscription with the highest use (a window whose reset has passed counts 0; the week on a tie; a week
      per model binds only its model); a subscription is exhausted until the latest reset of its full windows (or by
-     its latest observed limit); an unreadable one counts as usable, as in that summary.
+     its latest observed limit); an unreadable one counts as usable.
    - **Provider line** (the first level, below). The total of all its subscriptions, never its fullest one: "net x%
      free", the mean of the one figure of each subscription (below; 2026-11-27: "wenn ein abo im 5h limit aufgebraucht
      ist, dann musst du es in der gesamtberechnung mit 0% frei kalkulieren"), every subscription weighted equally;
      unreadable ones are left out and named with their number. The line says how many subscriptions it stands for
      ("10 subscriptions", with one "1 subscription"), so it is not taken for a subscription of the same name, how many
      the hub counts as usable now ("usable now: 3 of 9") and, when one waits for a known one, the next release ("next
-     release 14:05 (in 1 h 30 min)", the time written as the counter writes it), counted over the hub's states of the
-     listed rows as the summary of ADR-081 §6 counts them – only the browser knows which rows are listed (names are
-     sealed; a token file named like a record is that record). There are no totals per window.
+     release 14:05 (in 1 h 30 min)", the time written as the section "Model access and quotas" writes it), counted
+     over the hub's states of the listed rows – only the browser knows which rows are listed (names are sealed; a
+     token file named like a record is that record). It is the one count of the subscriptions (§3b). There are no
+     totals per window.
      The rows only to look at are left out of all of these and named apart ("2 view only").
    - **Every subscription has ONE figure** (2026-11-30, binding: "Wenn die Woche 0% ist, dann muss du das Abo mit 0%
      anzeigen, und wenn das 5h Limit auf 0% ist, dann auch … Die Unterscheidung von 5h limit oder wochenlimit ist egal,
@@ -138,6 +140,31 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
      a subscription with the week of all models at 100 % and Fable still answering was not available to verify it on
      real data. The week of another model never limits Fable (ADR-081 §2).
    - Rule 2026-11-27 holds in both modes: a window used up counts 0 % free.
+3b. **One count of the subscriptions** (2026-12-01: "Abos: 1 verfügbar · 1 erschöpft – die information kann nicht
+   stimmen"). The home page showed two lines right below each other, both called subscriptions: the counter of the
+   situation view ("Subscriptions: 1 available · 1 used up – next release 21:50", the `summary` of
+   `GET /v1/orgs/{org}/quotas`, ADR-081 §6) and the provider line of this card ("Claude 14 subscriptions, usable now:
+   12 of 13, …, next release 20:50"). The summary counted the caller's own subscription and the operator's token files
+   of the platform devices only (`hub.operator_quota`: the snapshot lists the token files, never the shared
+   subscriptions `sub-<record ID>` the pool uses for new sessions, ADR-090 §3); the provider line counts every
+   subscription of the user and the token files once (a file named like a record is that record). So the two figures
+   counted different subscriptions, and their next releases were releases of different subscriptions – both times
+   pass as UTC instants from the hub and are written by the same `formatClock` in the user's zone, so the gap of one
+   hour was no zone error. Decision: the provider line of this card is the **one** count of the subscriptions on the
+   platform – one source (`GET /v1/me/subscriptions` and the token files of `GET /v1/orgs/{org}/quotas`, put together
+   in the browser, which alone can see the sealed names), one rule for usable and exhausted (the hub's states,
+   `agent_hub.models.quotas`). The summary is removed from the answer, the counter from the situation view; the
+   section "Model access and quotas" shows this card in its place; `agent-platform quotas --org` prints no count.
+   Nothing decided on the summary: the card `quota_choice` ("Your subscription is used up – continue with DFX
+   access?") comes from the runner's own limit of the task owner's subscription (`model.fallback`, `wait_until`,
+   `dfx_choice`), and the pool chooses among its entries – files and shared subscriptions – itself; only the colour
+   of the removed counter (red at 0 usable) followed the summary.
+   - Open (owner's decision): the token files of the platform devices (ADR-052, ADR-079/081 §6) and the shared
+     subscriptions of the pool (ADR-090 §3) may name the same Claude account; the hub cannot tell, because a token
+     file reports no `account_ref` (HOT-39) – only a name equal to a record's joins them. When every token file has
+     moved to a record, the files, their snapshot `operator_quota` and the operator part of `GET
+     /v1/orgs/{org}/quotas` can be removed.
+
 4. **Where.** A card on the home page (the situation view of the landing organization, which needs no choice since
    KOR-68 stage 0), the same three levels, with a link to the page `/subscriptions` (the switches, the
    table) and from the settings. The card and the page load lazily; the first load of the app does not grow. Without

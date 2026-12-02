@@ -37,6 +37,7 @@ the message, because it may repeat argument values.
 from __future__ import annotations
 
 import contextlib
+import errno
 import json
 import os
 import re
@@ -46,13 +47,15 @@ import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from types import MappingProxyType
 from typing import Any
 
 from agent_runner.errors import RunnerError
 
 LimactlRun = Callable[[Sequence[str], float], "subprocess.CompletedProcess[str]"]
+PartialRemover = Callable[["Instance", float], bool]
+"""Removes the directory of an interrupted clone (`Lima._remove_partial`): `(instance, timeout) -> removed`."""
 
 MIN_VERSION = (2, 3, 0)
 EXIT_NOT_FOUND = 127
@@ -93,8 +96,9 @@ _GUEST_PATH_RE = re.compile(r"^/[A-Za-z0-9._/-]{0,255}$")
 # Starts under load (HOT-42). Lima waits 5 s for the host agent of a starting instance to write its PID file and fails
 # the start otherwise ("hostagent ... did not start up in 5s"); a host agent that dies while `limactl start` waits ends
 # the start with "host agent process has exited: <signal>". Both happen when many VMs start at once on one device, so
-# the runner starts at most `STARTS_AT_ONCE` instances at the same time and tries such a start again.
-STARTS_AT_ONCE = 3
+# the runner tries such a start again, and starts at most one instance per CPU of the host at the same time
+# (`starts_at_once`): no fixed number - the 36 CPUs of the platform device start 36 at once (owner, 2026-12-01: a
+# wait for a place while the host has reserves is a bug).
 START_ATTEMPTS = 3
 START_PAUSE_S = 3.0
 """Pause before the next attempt, times the number of the attempt that failed."""
@@ -104,7 +108,15 @@ START_REASONS: tuple[tuple[str, str], ...] = (
 )
 """`(marker in Lima's stderr, reason)` of the start failures `Lima.start` tries again."""
 TRANSIENT_REASONS = frozenset(reason for _, reason in START_REASONS)
-_START_GATE = threading.BoundedSemaphore(STARTS_AT_ONCE)
+
+
+def starts_at_once(cpus: int | None = None) -> int:
+    """Instance starts the runner runs at the same time: one per CPU of the host (`os.cpu_count()`), at least 1."""
+    found = os.cpu_count() if cpus is None else cpus
+    return max(1, found or 1)
+
+
+_START_GATE = threading.BoundedSemaphore(starts_at_once())
 """The one gate of the runner process: `limactl start` of every Lima home (workgroup VMs, every work VM slot)."""
 
 
@@ -256,12 +268,14 @@ class Lima:
         timeouts: Mapping[str, float] | None = None,
         start_gate: threading.BoundedSemaphore | None = None,
         pause: Callable[[float], None] = time.sleep,
+        remove_partial: PartialRemover | None = None,
     ) -> None:
         self._run = run
         self.prefix = prefix
         self.timeouts = {**DEFAULT_TIMEOUTS, **(timeouts or {})}
         self.start_gate = _START_GATE if start_gate is None else start_gate
         self.pause = pause
+        self.remove_partial: PartialRemover = remove_own_partial if remove_partial is None else remove_partial
 
     # -- names -----------------------------------------------------------------------------------------------
 
@@ -336,13 +350,11 @@ class Lima:
     def start(self, name: str, *, params: Mapping[str, str] | None = None, timeout: float | None = None) -> None:
         """Start (and wait until ready); `params` become `--set '.param.KEY="VALUE"'` before boot (05 section 3.2).
 
-        At most `STARTS_AT_ONCE` starts of the whole runner run at once (`start_gate`, every `Lima` of the device
-        shares it); the others wait for their turn. A start that failed because Lima's host agent came up too late or
+        At most one start per CPU of the host runs at once (`starts_at_once`, `start_gate`, every `Lima` of the device
+        shares it). A start that failed because Lima's host agent came up too late or
         ended during the start (`start_reason`, the failures of a device under load) is stopped (`stop -f`) and tried
         again after a pause, `START_ATTEMPTS` times in all; the last failure keeps its reason (`LimaError.reason`) and
         the number of attempts (`LimaError.attempts`)."""
-        # `limactl start NAME` of a missing instance would create one from template:default: refuse it first.
-        self._require(name, "start")
         argv = ["start", "-y"]
         for key, value in sorted((params or {}).items()):
             if not _PARAM_RE.fullmatch(key) or not _PARAM_VALUE_RE.fullmatch(value):
@@ -351,6 +363,11 @@ class Lima:
         own = self._own(name, "start")
         for attempt in range(1, START_ATTEMPTS + 1):
             with self.start_gate:
+                # `limactl start NAME` of a missing instance would create one from template:default (it mounts the
+                # host's home): refuse it - checked right before every attempt, after the wait for the gate, since the
+                # instance may have been deleted meanwhile (a cancelled start whose thread still waited; review of
+                # HOT-42)
+                self._require(name, "start")
                 try:
                     self._call("start", [*argv, own], timeout=timeout)
                     return
@@ -429,25 +446,31 @@ class Lima:
 
     def _remove_partial(self, name: str) -> bool:
         """Remove the directory of an interrupted clone (`Broken`, no `lima.yaml`, directly below Lima's home);
-        False when the instance is gone meanwhile; anything else stays refused (`lima_failed`)."""
+        False when the instance is gone meanwhile; anything else stays refused (`lima_failed`).
+
+        The listing comes through `limactl` like every other call; the removal itself is the injected
+        `remove_partial` (default `remove_own_partial`: the directory belongs to this process's account). A work VM
+        slot belongs to another account whose home this process may not read: its remover goes through the same
+        wrapper as its `limactl` (HOT-59). A failure of the file system never escapes as `OSError`: it is the
+        `lima_failed` of the deletion, with the error's name as detail (never the path)."""
         instance = self.get(name)
         if instance is None:
             return False
-        directory = Path(instance.dir)
+        directory = PurePosixPath(instance.dir)
         home = instance.raw.get("LimaHome")
         if (
             instance.status != "Broken"
             or not isinstance(home, str)
             or not directory.is_absolute()
-            or directory.parent != Path(home)
+            or directory.parent != PurePosixPath(home)
             or directory.name != name
-            or (directory / "lima.yaml").exists()
         ):
-            raise LimaError("lima_failed", "delete", returncode=1)
-        shutil.rmtree(directory, ignore_errors=True)
-        if directory.exists():
-            raise LimaError("lima_failed", "delete", returncode=1)
-        return True
+            raise LimaError("lima_failed", "delete", returncode=1, detail="partial clone: not removable")
+        try:
+            return self.remove_partial(instance, self.timeouts["delete"])
+        except OSError as error:
+            detail = f"partial clone: {_os_error(error)}"
+            raise LimaError("lima_failed", "delete", returncode=1, detail=detail) from None
 
     def _require(self, name: str, operation: str) -> Instance:
         instance = self.get(self._own(name, operation))
@@ -473,6 +496,29 @@ class Lima:
         if not _GUEST_PATH_RE.fullmatch(guest_path):
             raise LimaError("lima_argv_invalid", "copy")
         self._call("copy", ["copy", source, f"{self._own(name, 'copy')}:{guest_path}"])
+
+
+def remove_own_partial(instance: Instance, _timeout: float) -> bool:
+    """Remove the leftover of an interrupted clone whose directory belongs to this process's account (the workgroup
+    VMs and the work VMs in self mode); True when removed. A directory that holds a `lima.yaml` stays
+    (`lima_failed`)."""
+    directory = Path(instance.dir)
+    if directory.is_symlink():
+        raise LimaError("lima_failed", "delete", returncode=1, detail="partial clone: not a directory")
+    if (directory / "lima.yaml").exists() or (directory / "lima.yaml").is_symlink():
+        raise LimaError("lima_failed", "delete", returncode=1, detail="partial clone: has lima.yaml")
+    if not directory.exists():
+        return False
+    shutil.rmtree(directory)  # a failure raises (`OSError`, turned into `lima_failed` by `_remove_partial`)
+    if directory.exists():
+        raise LimaError("lima_failed", "delete", returncode=1, detail="partial clone: still there")
+    return True
+
+
+def _os_error(error: OSError) -> str:
+    """The name of a file system error without its path (`PermissionError errno=EACCES`)."""
+    code = errno.errorcode.get(error.errno, str(error.errno)) if error.errno is not None else "-"
+    return f"{type(error).__name__} errno={code}"
 
 
 def _missing(stderr: str) -> bool:

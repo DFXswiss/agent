@@ -41,8 +41,10 @@ export const REASONS: Readonly<Record<Category, readonly string[]>> = {
     'device_failed',
     'limit_reached',
     'vm_set_aside',
+    // no agent works while a session waits for model quota: stuck with the time it continues, never "Running"
+    'quota_wait',
   ],
-  working: ['queued', 'starting', 'working', 'operation', 'subagents', 'quota_wait'],
+  working: ['queued', 'starting', 'working', 'operation', 'subagents'],
   done: ['idle', 'closed'],
 };
 

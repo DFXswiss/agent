@@ -626,6 +626,7 @@ agent-platform github remove --identity <identity_id>
 agent-platform github rewrap               # further own accounts under the newest credential key (also after rotate)
 agent-platform github connect --org <org_id> --wait 120                # a company account (admins of the org)
 agent-platform github default set --org <org_id> --identity <identity_id>   # or --wg <wg_id>; --none clears it
+agent-platform github enable --identity <identity_id> --wg <wg_id>      # the workgroups of a company account (admins); --none: none
 agent-platform task create --wg <wg_id> --text "…" --github-identity <identity_id>   # the task acts as that account
 agent-platform task github-identity --task <task_id> --identity <identity_id>        # or --none: automatic
 ```
@@ -827,8 +828,8 @@ are paused until credit is added, then paused tasks continue; own devices with o
 A used-up subscription is passed over: the next operator subscription, then DFX access over OpenRouter
 (`--fallback-platform`, on by default). From your user's own subscription the platform never moves to paid DFX access
 by itself (`--fallback`, off by default): the task waits until the subscription is released and continues by itself.
-`quotas --org` shows the subscriptions with their state, the next release (`summary.next_release`) and, where a quota
-cannot be read, the last time a limit was observed (`limited_at`). Change `--fallback` only on your user's word.
+`quotas --org` shows the subscriptions with their state, their release (`until`) and, where a quota cannot be read,
+the last time a limit was observed (`limited_at`); it gives no count (the one count is that of "My subscriptions"). Change `--fallback` only on your user's word.
 
 **Key changes the tool makes by itself.** A browser keeps the account's keys in order in the background; the tool
 does the same around its commands, so you never need to ask for it:
@@ -871,7 +872,8 @@ agent-platform task prompt --task <task_id> --approve [--text "Go ahead."]  # or
 agent-platform task model-consent --task <task_id>                       # quota_choice: continue on DFX access
 ```
 
-`working/quota_wait` waits for model quota and continues by itself at `wait_until`. `needs_decision/quota_choice`: the
+`blocked/quota_wait` waits for model quota and continues by itself at `wait_until` (no agent works on it meanwhile; a
+session waits only while no subscription it may use is usable). `needs_decision/quota_choice`: the
 owner's own subscription is used up until `wait_until`; `task model-consent` lets this task continue on DFX access
 (charged) at once, `settings set --fallback on` does so for every task of your user ("always").
 

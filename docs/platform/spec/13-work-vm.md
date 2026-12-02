@@ -238,8 +238,24 @@ transcript (input and result) and in the read-only terminal (Claude Code's own r
   python3-pip pipx docker.io docker-compose-v2 sqlite3 ripgrep fd-find tmux htop`, Node LTS from the pinned tarball,
   Playwright with Chromium and its system dependencies (stage c), the helper `/usr/local/sbin/workvm-job` (§5),
   `/workspace` (root 0755). Nothing is restricted for root.
-- Build: `agent-runner workvm image build` (work account) → `limactl create` + `start` → provision → smoke (`docker
-  run --rm hello-world` skipped offline, `python3 --version`, `node --version`, `workvm-job selftest`) → stop →
+- Disks without flush requests (HOT-61, ADR-059 addendum 6): the udev rule
+  `/etc/udev/rules.d/60-workvm-write-through.rules` sets `queue/write_cache` of every virtio disk (`vd*`, at boot and
+  for every disk attached later) to `write through`, so the guest sends no flush requests. With `vmType: vz` every
+  guest flush is an `fsync` of the disk image on the host (Lima 2.3.0 attaches every disk with
+  `DiskImageSynchronizationModeFsync`, fixed in its driver, no template setting). Measured on a runner host (36 cores,
+  31 work VMs, 7 session VMs): the work VMs sent 2 299 flushes per second (nine with test runs, 65 to 449 each), the
+  host ran about 3 250 `fsync` per second, a 200-byte append of any host process took 7.14 ms on average and up to
+  3.1 s, and the runner's event loop stalled while writing a log line (sessions ended when a hook decision took more
+  than 10 s). With write through: `fsync` 2 392/s → 44/s, the append 0.42 ms on average, at most 187 ms; the VM's
+  writes rose from 985/s to 1 290/s. **Given up:** after a crash of the host (power, kernel) the last writes of a work
+  VM may be missing or its file system may need a repair; work VMs are throwaway machines (§7), whatever must survive
+  goes back into the workspace. A guest crash alone loses nothing (the data is on the host already).
+  **Session VMs keep `write back`** and their flushes: together 37 per second in the same measurement, and their
+  state (journals, checkpoints) must survive a power cut. Do not carry the rule over to the golden "for uniformity".
+- Build: `agent-runner workvm image build` (work account) → `limactl create` + `start` → provision → reboot (stop +
+  start, so the smoke test sees what a clone's boot leaves) → smoke (`docker run --rm hello-world` skipped offline,
+  `python3 --version`, `node --version`, every virtio disk in `write through` (`image.WRITE_THROUGH_CHECK`),
+  `workvm-job selftest`) → stop →
   rename `<prefix>wimg-<yyyymmdd>-<6 hex>`; record `runner.workvm_image` `ready`. Clones are APFS clones.
 
 ## 5. Jobs inside the VM (`workvm-job`)
@@ -252,6 +268,13 @@ The runner runs every command over Lima's SSH (vsock) as `sudo /usr/local/sbin/w
 - `kill ID SIGNAL`, `list`.
 The VM is untrusted: the runner caps every answer it reads (header line ≤ 4 KiB, body ≤ `LIMIT`), validates the header
 against a closed schema and treats any other answer as `unavailable`.
+
+Priority (HOT-45): the control channel - `sshd-vsock@.service`, through which every call of the runner and the helper
+itself run, and Lima's guest agent - lives in `workvm-control.slice` (CPU and I/O weight 1000, nice -5, OOM score
+-900). Every job runs in `workvm-jobs.slice` (weight 10) with nice 10, best-effort I/O priority 7 and OOM score 500,
+and the slice is capped at vCPU − 1 (`CPUQuota`, at least one vCPU, set as a runtime property at the first job start).
+A job gets `PYTEST_XDIST_AUTO_NUM_WORKERS` = vCPU − 1 unless its session sets it (`pytest -n auto`). `wait` reads the
+state file while it waits and asks systemd once, for its answer.
 
 ## 6. The outside boundary (threat model `docs/platform/security/work-vm-threat-model.md`)
 ### 6.1 Slot accounts
@@ -276,7 +299,11 @@ against a closed schema and treats any other answer as `unavailable`.
   fails on it in a loop; a slot whose `limactl list` fails is logged (`list_failed slot=<n>`) and skipped by the
   reconciliation and the sweep.
 - The runner runs `limactl` for a slot only as `sudo -n -u <account> /usr/local/libexec/agent-runner-workvm-limactl
-  …`: the root-owned wrapper refuses every other account and sets `HOME`, `LIMA_HOME` and `PATH` itself;
+  …`: the root-owned wrapper refuses every other account and sets `HOME`, `LIMA_HOME` and `PATH` itself. Its one
+  verb of its own, `--agent-remove-partial NAME`, removes the leftover of an interrupted clone (an instance directory
+  without `lima.yaml`, which `limactl delete -f` refuses) in the account's own Lima home - only a name of Lima's rule,
+  only a real directory directly below `$LIMA_HOME`, never one with a `lima.yaml`, never through a symbolic link - and
+  answers `removed` or `absent`; the runner never touches a slot home itself (HOT-59);
   `/etc/sudoers.d/agent-runner-workvm` allows exactly that wrapper as the slot accounts and, as root, the five
   read-only `pfctl` commands of the boundary check.
 - Each slot has a pinned Lima SSH port `WORKVM_SSH_PORT_BASE + slot` (default base 47200, `ssh.localPort` in the
@@ -418,8 +445,8 @@ machine-id at first boot (cloud-init new instance-id).
   new one obtained - unless Lima's start failed for a reason of a busy device (its host agent came up too late or
   ended during the start, already tried three times by `Lima.start`): then the VM stays stopped with its disk and the
   call or request is answered `upstream_error` (retryable) with that reason, up to three times in a row (HOT-42). It
-  is deleted after `WORKVM_KEEP_STOPPED_SECONDS` stopped. Every start of the runner (workgroup and work VMs) waits
-  for its turn: at most three `limactl start` run at once; a failed start counts in
+  is deleted after `WORKVM_KEEP_STOPPED_SECONDS` stopped. The runner runs at most one `limactl start` per CPU of
+  the host at once (workgroup and work VMs; the platform device: 36), no fixed number; a failed start counts in
   `agent_runner_workvm_start_failures_total` (alert `agent-runner-vm-start-failed`).
 - Implicit request: `workvm_exec` and `workvm_browse` of a session without a VM create a standard task VM first
   (same limits, queue and boundary checks as `workvm.request`; announced by the `workvm.state` `starting` event, so
@@ -475,6 +502,17 @@ machine-id at first boot (cloud-init new instance-id).
   as before and is not counted.
 - Scale: one device holds `floor((RAM − reserve − workgroup VMs) / 8 GiB)` standard work VMs (512 GiB, 32 GiB reserve:
   60); more parallel agents need more execution devices (ADR-059 decision 11).
+- Installed slots (HOT-45): the daemon offers the slot accounts that exist, from `wvm00` on, up to what the RAM could
+  hold. A device installed with fewer accounts than its RAM holds (an older installation) works with those and logs
+  `runner.workvm slots_short installed= possible=` at the start - before, it counted the RAM's number and its
+  boundary check failed for the missing accounts. `agent-runner workvm install` adds the missing accounts.
+- Health and alarm (HOT-45): the daemon task `workvm_health` asks every running work VM's job helper (`list`, 20 s)
+  every 30 s; test runs report their polls too. A VM that has not answered for 2 minutes raises the alarm once: log
+  line `runner.alert workvm_unresponsive workvm_id= slot= scope= silent_s=`, audit `runner.alert` `{alert:
+  "workvm_unresponsive", value: <seconds>}` with target the work VM, and the device gauge
+  `agent_runner_workvm_unresponsive` (08-monitoring.md section 3). The next answer ends it (`runner.workvm
+  answers_again workvm_id= silent_s=`). The teardown of such a VM does not ask it for its open runs (they are recorded
+  `lost`), so a release no longer waits for calls that time out.
 
 ## 8. Data and events
 - Runner migration 0012: `runner.workvm (id PK, lima_name UNIQUE, slot, scope, task_id, session_id NULL, org_id,
@@ -578,8 +616,15 @@ and exit code are kept outside the VM. The work VM stays unrestricted (E-08).
 - The runner polls the job every 5 s. The time limit is enforced on the runner's clock (the job is killed with `KILL`,
   `timed_out`), additionally by `RuntimeMaxSec` in the VM. A session that ends (`session_ended`), a task that closes
   (`task_closed`) and credit that runs out (`credit_exhausted`) end the run `cancelled` within one poll.
+- Every poll mirrors the new output to the host (at most 1 MiB per poll, the last `LOG_MAX_MIB` kept), so the log
+  never needs the VM again (HOT-45). A poll without an answer (30 s) does not end the run: the runner asks again, the
+  alarm of §7 rises after 2 minutes of silence, and only after 15 minutes without any answer the run ends `error`
+  (`vm_lost`, log line `runner.testrun unresponsive run_id= silent_s=`), with what was mirrored as its tail and log. A
+  job whose end was reported keeps its result when only the rest of its output does not come over. A job the VM no
+  longer knows ends the run at once (`vm_lost`).
 - Always, in a `finally` shielded from cancellation: the tail is read, the complete output stored as a log (§12.3,
-  at most 300 s), the VM deleted (`run_ended`, or the cancel reason), then the row and the final event written.
+  at most 300 s; from the host mirror when it holds all of it, else from the VM and, when the VM cannot deliver, from
+  the mirror), the VM deleted (`run_ended`, or the cancel reason), then the row and the final event written.
 - `runner.test_run` (migration 0022) keeps every run (`running` until it ended, then its result). After a restart every
   run still `running` ends `error` (`restart`) with its final event, and the pipeline fails the operation found
   `executing` (`timeout`): a run is never executed twice. The log stays (ADR-087 §5): the daemon task `workvm` first
@@ -654,8 +699,9 @@ use. The work VM and its free browser (`workvm_browse`) stay as they are and unw
   cancellation; a failed deletion stays `deleting` for the sweep.
 - **Failure and restart** (idea 44): a call that runs into its time limit answers `ok:false` with `error` "timeout"
   and keeps the VM (a slow page is not a failure). Only when the helper then does not answer a probe (`selftest`, 10 s)
-  or the VM is gone, the VM is deleted (`vm_lost`). A runner restart deletes every VM (`restart`, §7) but keeps the
-  browser sessions open. The next call of an open browser session without a live VM obtains a fresh VM, writes
+  or the VM is gone, the VM is deleted (`vm_lost`). A runner restart deletes the browser VMs (with the run and login
+  VMs: their owner went with the old process; `restart`, §7 - task and session work VMs are adopted, ADR-059
+  addendum 5) but keeps the browser sessions open. The next call of an open browser session without a live VM obtains a fresh VM, writes
   `browser.state` `restarted` (reason `vm_lost` or `restart`) and answers with the `notice` "The browser VM failed and
   was started again; open pages, cookies and sign-ins are gone." – `browser_navigate {url}` runs on the fresh VM, any
   other tool answers `ok:false` with that notice and the blank page. `seq` continues; idle still closes such a

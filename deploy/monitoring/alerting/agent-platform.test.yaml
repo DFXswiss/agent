@@ -181,26 +181,6 @@ tests:
         exp_alerts:
           - exp_labels: { severity: critical, component: agent-platform, server: test-device }
 
-  # Platform calls of sessions late (HOT-46): no `for`, fires as soon as the counter rose and clears once the increase
-  # has left the 5-minute window; a device whose counter stays (also a high one after a restart) never fires.
-  - interval: 15s
-    input_series:
-      - series: 'agent_runner_device_reads_slow_total{server="test-device"}'
-        values: '0x8 2x60'
-      - series: 'agent_runner_device_reads_slow_total{server="ok-device"}'
-        values: '4x68'
-    alert_rule_test:
-      - eval_time: 1m
-        alertname: agent-runner-reads-slow
-        exp_alerts: []
-      - eval_time: 3m
-        alertname: agent-runner-reads-slow
-        exp_alerts:
-          - exp_labels: { severity: critical, component: agent-platform, server: test-device }
-      - eval_time: 12m
-        alertname: agent-runner-reads-slow
-        exp_alerts: []
-
   # Store pool timeouts (HOT-42): no `for`, fires as soon as the counter rose and clears once the increase has left the
   # 10-minute window; a device whose counter stays (also a high one after a restart) never fires.
   - interval: 15s
@@ -254,6 +234,65 @@ tests:
           - exp_labels: { severity: warning, component: agent-platform, server: vm-device }
       - eval_time: 38m
         alertname: agent-runner-vm-start-failed
+        exp_alerts: []
+
+  # Agent start timeout (HOT-42): fires as soon as the counter rose, clears once the increase left the 15-minute window.
+  - interval: 15s
+    input_series:
+      - series: 'agent_runner_device_start_timeouts_total{server="test-device"}'
+        values: '0x8 1x100'
+      - series: 'agent_runner_device_start_timeouts_total{server="ok-device"}'
+        values: '2x108'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: agent-runner-agent-start-timeout
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: agent-runner-agent-start-timeout
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: test-device }
+      - eval_time: 25m
+        alertname: agent-runner-agent-start-timeout
+        exp_alerts: []
+
+  # Platform calls of sessions late (HOT-46): no `for`, fires as soon as the counter rose and clears once the increase
+  # has left the 5-minute window; a device whose counter stays (also a high one after a restart) never fires.
+  - interval: 15s
+    input_series:
+      - series: 'agent_runner_device_reads_slow_total{server="test-device"}'
+        values: '0x8 2x60'
+      - series: 'agent_runner_device_reads_slow_total{server="ok-device"}'
+        values: '4x68'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: agent-runner-reads-slow
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: agent-runner-reads-slow
+        exp_alerts:
+          - exp_labels: { severity: critical, component: agent-platform, server: test-device }
+      - eval_time: 12m
+        alertname: agent-runner-reads-slow
+        exp_alerts: []
+
+  # Work VM silent (HOT-45): the runner sets the gauge after two minutes of silence; the rule fires at once and clears
+  # with the next answer. A device without a silent VM never fires.
+  - interval: 15s
+    input_series:
+      - series: 'agent_runner_workvm_unresponsive{server="test-device"}'
+        values: '0x8 1x20 0x40'
+      - series: 'agent_runner_workvm_unresponsive{server="ok-device"}'
+        values: '0x68'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: agent-runner-workvm-unresponsive
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: agent-runner-workvm-unresponsive
+        exp_alerts:
+          - exp_labels: { severity: critical, component: agent-platform, server: test-device }
+      - eval_time: 12m
+        alertname: agent-runner-workvm-unresponsive
         exp_alerts: []
 
   # Outbox items rejected (HOT-44): the counter rises after minute 5; the alert fires at once and clears once the

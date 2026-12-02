@@ -402,6 +402,10 @@
       "group": "pr"
     },
     {
+      "action": "pr.outcome",
+      "group": "pr"
+    },
+    {
       "action": "attachment.stored",
       "group": "attachment"
     },
@@ -942,6 +946,10 @@
       "group": "credential"
     },
     {
+      "action": "github.enablement",
+      "group": "credential"
+    },
+    {
       "action": "github.primary",
       "group": "credential"
     },
@@ -987,6 +995,14 @@
     },
     {
       "action": "session.interruption_ended",
+      "group": "session"
+    },
+    {
+      "action": "session.recovered",
+      "group": "session"
+    },
+    {
+      "action": "session.recovery_exhausted",
       "group": "session"
     },
     {

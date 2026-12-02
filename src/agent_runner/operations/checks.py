@@ -206,6 +206,8 @@ class TypeRules:
 TYPES: Mapping[str, TypeRules] = {
     "github.list_repositories": TypeRules({"github_identity": UUID}, ()),
     "github.checkout": TypeRules({"repo": REPO, "ref": REF, "github_identity": UUID}, ("repo",)),
+    # HOT-58: head and base commit as a Git bundle for the work VM
+    "github.bundle": TypeRules({"repo": REPO, "ref": REF, "base": REF, "github_identity": UUID}, ("repo",)),
     "github.get_pull_request": TypeRules(
         {"repo": REPO, "number": _number, "github_identity": UUID}, ("repo", "number")
     ),

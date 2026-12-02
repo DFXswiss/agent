@@ -26,6 +26,7 @@ from agent_runner.metrics.snapshot import DeviceEntry, Snapshot, VmEntry
 from agent_runner.model.operator import Summary
 from agent_runner.orgs import audit
 from agent_runner.sessions import readwatch
+from agent_runner.startguard import counts as start_counts
 from agent_runner.store.pool import open_pool
 from agent_runner.sync import outbox as sync_outbox
 from agent_runner.sync.runtime import ATTRIBUTE as SYNC_RUNTIME
@@ -68,7 +69,15 @@ def snapshot(**overrides: Any) -> Snapshot:
     values = DeviceValues(1.5, 10 * 1024**3, 32 * 1024**3, 100, 1000, 5, 6, 3600, True)
     device = DeviceEntry(
         values=values,
-        capacity=Capacity(budget_mib=65536, used_mib=16384, slots_total=8, slots_free=6, pool_ready=1),
+        capacity=Capacity(
+            budget_mib=65536,
+            used_mib=16384,
+            slots_total=8,
+            slots_free=6,
+            pool_ready=1,
+            room_mib=49152,
+            room_now_mib=49152,
+        ),
         hub_connected=True,
         sync_fatal=False,
         backlog=3,
@@ -78,6 +87,7 @@ def snapshot(**overrides: Any) -> Snapshot:
                   "agent_runner_operator_github_connect_failures_total": 0,
                   "agent_runner_device_reads_slow_total": 0,
                   "agent_runner_workvm_starts_total": 3, "agent_runner_workvm_cold_starts_total": 1,
+                  "agent_runner_device_start_timeouts_total": 0,
                   "agent_runner_workvm_start_failures_total": 0,
                   "agent_runner_workvm_start_queue_seconds_total": 0.5,
                   "agent_runner_workvm_start_clone_seconds_total": 12.25,
@@ -151,7 +161,7 @@ def test_every_metric_has_help_and_type_and_labels_are_ids() -> None:
         "agent_runner_operator_github_connects_total", "agent_runner_operator_github_connect_failures_total",
         "agent_runner_device_reads_slow_total",
         "agent_runner_workvm_starts_total", "agent_runner_workvm_cold_starts_total",
-        "agent_runner_workvm_start_failures_total",
+        "agent_runner_workvm_start_failures_total", "agent_runner_device_start_timeouts_total",
         "agent_runner_workvm_start_queue_seconds_total", "agent_runner_workvm_start_clone_seconds_total",
         "agent_runner_workvm_start_boot_seconds_total", "agent_runner_workvm_start_ready_seconds_total",
         "agent_runner_device_model_spend_usd", "agent_runner_vm_probe_ok", "agent_runner_vm_state",
@@ -375,6 +385,7 @@ NO_STARTS = {
     "agent_runner_workvm_cold_starts_total": 0,
     "agent_runner_workvm_start_failures_total": 0,
     "agent_runner_workvm_start_queue_seconds_total": 0.0,
+    "agent_runner_device_start_timeouts_total": 0,
     "agent_runner_workvm_start_clone_seconds_total": 0.0,
     "agent_runner_workvm_start_boot_seconds_total": 0.0,
     "agent_runner_workvm_start_ready_seconds_total": 0.0,
@@ -419,6 +430,8 @@ def test_device_counters_read_their_sources() -> None:
         starts=3, cold=1, seconds={"queue": 0.25, "clone": 12.3456, "boot": 30.0, "ready": 4.0004}, failures=2
     )
     workvm_service.install(context, workvms)
+    for _ in range(3):
+        start_counts.count(context)
     # HOT-44: the items the hub rejected, as the pusher of the sync runtime counts them
     vars(context)[SYNC_RUNTIME] = SimpleNamespace(pusher=SimpleNamespace(rejected=17))
     assert counters.device_values(context, 0) == {
@@ -433,6 +446,7 @@ def test_device_counters_read_their_sources() -> None:
         "agent_runner_workvm_starts_total": 3,
         "agent_runner_workvm_cold_starts_total": 1,
         "agent_runner_workvm_start_failures_total": 2,
+        "agent_runner_device_start_timeouts_total": 3,
         "agent_runner_workvm_start_queue_seconds_total": 0.25,
         "agent_runner_workvm_start_clone_seconds_total": 12.346,
         "agent_runner_workvm_start_boot_seconds_total": 30.0,

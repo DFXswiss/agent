@@ -1,7 +1,8 @@
 """LaunchDaemon of the runner (docs/platform/spec/05-runner.md section 1.1, 00-overview.md section 7).
 
 `/Library/LaunchDaemons/swiss.dfx.agent-runner.plist` with `UserName=<runner user>`, `RunAtLoad`, `KeepAlive`,
-`EnvironmentVariables` (`AGENT_RUNNER_HOME`, `PATH` and the other non-default runner settings, see
+`ProcessType=Interactive` (no launchd throttling, HOT-61), `SoftResourceLimits.NumberOfFiles` (`files.plist_limit`,
+HOT-61), `EnvironmentVariables` (`AGENT_RUNNER_HOME`, `PATH` and the other non-default runner settings, see
 decisions/RUN-01.md) and logs in `$AGENT_RUNNER_HOME/log/runner.{out,err}.log`. Install and uninstall run
 `launchctl bootout` / `bootstrap system` (root required). Under pytest the plist is written into the runner home
 and launchctl is never called (pattern of `agent_cli.daemon.install_and_start_service`).
@@ -17,10 +18,12 @@ import secrets
 from pathlib import Path
 from typing import Any
 
+from agent_runner import files
 from agent_runner.config import DEFAULT_HOME_RELATIVE, PREFIX, Config, check_home, environment
 from agent_runner.errors import RunnerError
 from agent_runner.host import Account, Host
 from agent_runner.identity import ensure_private_dir
+from agent_runner.install.layout import RUNNER_PROCESS_TYPE
 
 LABEL = "swiss.dfx.agent-runner"
 PLIST_NAME = f"{LABEL}.plist"
@@ -54,6 +57,8 @@ def plist_data(config: Config, host: Host, user: str) -> dict[str, Any]:
         "UserName": user,
         "RunAtLoad": True,
         "KeepAlive": True,
+        "ProcessType": RUNNER_PROCESS_TYPE,
+        "SoftResourceLimits": {"NumberOfFiles": files.plist_limit()},
         "EnvironmentVariables": env,
         "StandardOutPath": str(config.log_dir / "runner.out.log"),
         "StandardErrorPath": str(config.log_dir / "runner.err.log"),

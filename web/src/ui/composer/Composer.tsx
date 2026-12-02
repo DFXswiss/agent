@@ -12,7 +12,8 @@
 // "Automatic" while the workgroup has a default is applied to the created task afterwards (`PUT
 // /v1/tasks/{task}/placement`, best effort), since a request without `placement` takes the default.
 // When the user may choose a GitHub identity (ADR-078 section 3: own accounts, company accounts of the
-// organization), a choice "GitHub account" goes with the task (`github_identity`; default automatic).
+// organization enabled for the workgroup, ADR-113), a choice "GitHub account" goes with the task (`github_identity`;
+// default automatic).
 // The field "Working modes" (`ModeChoice`, ADR-098 section 3) starts empty with every composer; the chosen modes go with
 // the task as `modes` (left out when none is chosen).
 // Files and images (ADR-109, `Attachments.tsx`): attached by the button, by dropping them onto the composer or by
@@ -210,6 +211,7 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
         )}
         <IdentityChoice
           org={org}
+          wg={wg}
           orgName={directory.orgName}
           value={identity}
           onChange={setIdentity}

@@ -35,6 +35,7 @@ from agent_runner.errors import RunnerError
 
 DATABASE = "agent_runner"
 WAL_SYNC_METHOD = "wal_sync_method"
+CONNECTIONS_SETTING = "max_connections"
 DURABLE_WAIT_S = 5.0
 DURABLE_POLL_S = 0.05
 DARWIN_WAL_SYNC_METHOD = "fsync_writethrough"
@@ -63,11 +64,15 @@ class ClusterTools:
     out a shared server). The daemon's tools are `device_tools()`."""
     reload: Callable[[str], None] = reload_config
     durable_wait_s: float = DURABLE_WAIT_S
+    own_server: bool = False
+    """True: the cluster is the device's own and may be restarted for its `max_connections` (`ensure_connections`);
+    tools of a test that hand out a shared server leave it alone."""
+    running: Callable[[Path], bool] = pg.cluster_running
 
 
 def device_tools() -> ClusterTools:
     """The tools of the device's own cluster: the legacy helpers with the durable `wal_sync_method`."""
-    return ClusterTools(wal_sync_method=durable_wal_sync_method())
+    return ClusterTools(wal_sync_method=durable_wal_sync_method(), own_server=True)
 
 
 def _setting(admin: str, name: str) -> str:
@@ -97,9 +102,60 @@ def ensure_durable(admin: str, tools: ClusterTools) -> str:
     return "set"
 
 
-def start_store(pg_dir: Path, tools: ClusterTools | None = None) -> str:
-    """Start (and on first use create) the cluster with a durable `wal_sync_method` (module docstring); return the DSN
-    of database `agent_runner`.
+def ensure_connections(admin: str, pg_dir: Path, wanted: int, tools: ClusterTools) -> str:
+    """Give the device's own cluster at least `wanted` connections (`max_connections`, HOT-42): PostgreSQL's 100 of
+    `initdb` capped the daemon's pool below what the host carries. The setting takes a restart of the cluster, done here
+    once, before the daemon opens its pools; `ok` (enough), `set` (raised and restarted), `default` (tools of a shared
+    server: left alone). The admin DSN of the restarted cluster is the same (its port file stays)."""
+    if not tools.own_server:
+        return "default"
+    if int(_setting(admin, CONNECTIONS_SETTING)) >= wanted:
+        return "ok"
+    with psycopg.connect(admin, autocommit=True) as conn:
+        conn.execute(sql.SQL("ALTER SYSTEM SET max_connections = {}").format(sql.Literal(str(wanted))))
+    tools.stop(pg_dir)
+    tools.ensure(pg_dir)
+    return "set"
+
+
+FILES_SETTING = "max_files_per_process"
+FILES_PER_BACKEND = 256
+"""HOT-61: the files one backend of the device's cluster may keep open. The cluster inherits the daemon's raised limit
+(`agent_runner.files`, tens of thousands) where launchd's 256 bounded it before; PostgreSQL's default of 1000 per
+backend would let 500+ backends approach the system's file table (`kern.maxfiles`) and take Lima's files with it."""
+
+
+def restart_inherited(pg_dir: Path, tools: ClusterTools) -> bool:
+    """At daemon start (HOT-61): stop the device's own cluster when it already runs, so `start_store` starts it again
+    as a child of this daemon - with its launchd limits (`ProcessType`) and its open-file limit. PostgreSQL detaches
+    from the process that started it and outlives it: a cluster started by an older daemon (before an update, a
+    `service install`, a crash) would keep that one's limits. Whether it restarted; tools of a shared server: never."""
+    try:
+        if not tools.own_server or not tools.running(pg_dir):
+            return False
+        tools.stop(pg_dir)
+    except (pg.PgError, OSError):
+        raise RunnerError("store_unavailable") from None
+    return True
+
+
+def ensure_files(admin: str, pg_dir: Path, tools: ClusterTools) -> str:
+    """Give the device's own cluster `max_files_per_process` = `FILES_PER_BACKEND` (a restart, once); `ok`, `set` or
+    `default` (tools of a shared server)."""
+    if not tools.own_server:
+        return "default"
+    if _setting(admin, FILES_SETTING) == str(FILES_PER_BACKEND):
+        return "ok"
+    with psycopg.connect(admin, autocommit=True) as conn:
+        conn.execute(sql.SQL("ALTER SYSTEM SET max_files_per_process = {}").format(sql.Literal(FILES_PER_BACKEND)))
+    tools.stop(pg_dir)
+    tools.ensure(pg_dir)
+    return "set"
+
+
+def start_store(pg_dir: Path, tools: ClusterTools | None = None, *, connections: int | None = None) -> str:
+    """Start (and on first use create) the cluster with a durable `wal_sync_method` (module docstring) and, for the
+    daemon, at least `connections` connections (`ensure_connections`); return the DSN of database `agent_runner`.
 
     Failures of the legacy helpers (`PgError`, whose text may contain server output) become
     `RunnerError("store_unavailable")`, so do database errors (their text may name server details).
@@ -108,6 +164,9 @@ def start_store(pg_dir: Path, tools: ClusterTools | None = None) -> str:
     try:
         admin = used.ensure(pg_dir)
         ensure_durable(admin, used)
+        if connections is not None:
+            ensure_files(admin, pg_dir, used)
+            ensure_connections(admin, pg_dir, connections, used)
         return used.create_database(admin, DATABASE)
     except (pg.PgError, OSError, psycopg.Error):
         raise RunnerError("store_unavailable") from None

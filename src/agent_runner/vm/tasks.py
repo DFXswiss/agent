@@ -25,15 +25,17 @@ from __future__ import annotations
 import functools
 import json
 import os
+from collections.abc import Awaitable, Callable
 from typing import Any, cast
 
 from agent_runner import admission, registry
 from agent_runner.errors import RunnerError
+from agent_runner.failplace import PassAlarm, guarded
 from agent_runner.metrics.device import lima_home
 from agent_runner.registry import TaskSpec
 from agent_runner.sync.runtime import runtime
 from agent_runner.vm import lima, records, room
-from agent_runner.vm.capacity import NO_USAGE, Usage, disk_free_mib, physical_memory_mib
+from agent_runner.vm.capacity import NO_USAGE, Usage, disk_free_mib, measured_used_mib, physical_memory_mib
 from agent_runner.vm.extensions import Retire, retire_hooks
 from agent_runner.vm.lifecycle import VmManager
 from agent_runner.vm.pool import VmEnv, VmSettings
@@ -111,6 +113,7 @@ def build_manager(context: Any) -> VmManager:
         admission=admission.of(context),
         cpus=os.cpu_count,
         disk_free_mib=functools.partial(disk_free_mib, home),
+        measured_used_mib=measured_used_mib,
         golden_records=config.home / "golden",
     )
     env.session_room = room.checker(
@@ -129,19 +132,39 @@ def manager_for(context: Any) -> VmManager:
     return cast(VmManager, manager)
 
 
+ALARM_KEY = "_vm_pass_alarm"
+
+
+def _pass(context: Any) -> Callable[[str, Awaitable[object]], Awaitable[bool]]:
+    """Runs one pass guarded (`failplace.guarded`, HOT-59): a failure is logged with its place, the round goes on and
+    the pass's alarm is raised once (`runner.alert pass_failing area=vm`, one `PassAlarm` per daemon context)."""
+
+    def line(text: str) -> None:
+        context.log.write(text + "\n")
+        context.log.flush()
+
+    alarm = cast(PassAlarm, vars(context).setdefault(ALARM_KEY, PassAlarm(line, "vm")))
+
+    def run(name: str, work: Awaitable[object]) -> Awaitable[bool]:
+        return guarded(line, "vm", name, work, alarm=alarm)
+
+    return run
+
+
 async def run_pool(context: Any) -> None:
     manager = manager_for(context)
     # Once per daemon: after a restart of this task other VM work may be in flight, which a second
     # reconciliation would mistake for crash leftovers.
     if not manager.reconciled:
         await manager.reconcile()
+    guard = _pass(context)
     while not context.stopping.is_set():
-        await manager.refill()
-        await manager.golden_switch.run_pass()
-        await manager.golden_cleanup.run_pass()
-        await manager.dedicated_pass()
-        await manager.replace_pass()
-        await manager.rebuild_pass()
+        await guard("refill", manager.refill())
+        await guard("golden_switch", manager.golden_switch.run_pass())
+        await guard("golden_cleanup", manager.golden_cleanup.run_pass())
+        await guard("dedicated_pass", manager.dedicated_pass())
+        await guard("replace_pass", manager.replace_pass())
+        await guard("rebuild_pass", manager.rebuild_pass())
         await manager.wait_refill(POOL_INTERVAL_S)
 
 
@@ -150,11 +173,12 @@ async def run_idle(context: Any) -> None:
     await manager.wait_reconciled()
     sleep, clock = context.host.sleep, context.host.clock
     last_idle = clock()
+    guard = _pass(context)
     while not context.stopping.is_set():
-        await manager.health_pass()
+        await guard("health_pass", manager.health_pass())
         if clock() - last_idle >= IDLE_INTERVAL_S:
             last_idle = clock()
-            await manager.idle_pass()
+            await guard("idle_pass", manager.idle_pass())
         await sleep(HEALTH_INTERVAL_S)
 
 
