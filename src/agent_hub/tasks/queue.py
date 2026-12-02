@@ -11,12 +11,16 @@ confirmed, else `waiting_for_device` when the session has no device or its devic
 `WITHDRAWALS_MAX`): `withdrawn` (confirmed), `withdrawing` (still pending in the routing) or `too_late` (no longer
 pending and not withdrawn: it was delivered meanwhile).
 
-**Undelivered.** An entry that is not being withdrawn and is still in the queue `UNDELIVERED_AFTER` (10 minutes) after
-the hub received it carries `undelivered {since, reason}`: the person sees on the task - in the web and with the tool
-(`agent task queue`) - that the instruction has not reached the AI and why. `since` is the end of the period, `reason`
-one of `device_offline` (the session's device is offline or there is none), `session_working` (another turn of the
-session still runs), `session_paused` (the session is paused or being resumed), `session_starting` (the session is
-still starting) and `not_taken` (the session waits for input and its device has not delivered the prompt).
+**Undelivered.** An entry that is not being withdrawn and is still in the queue `UNDELIVERED_AFTER` after the hub
+received it carries `undelivered {since, reason}`: the person sees on the task - in the web and with the tool
+(`agent task queue`) - that the instruction has not reached the AI and why. The period is the watchdog's
+`PROMPT_SECONDS` (5 minutes, `agent_hub.failover.watchdog`), after which the watchdog moves an idle or suspended
+session's undelivered prompt to a next attempt; the mark tells the person about it, it changes nothing. `since` is the
+end of the period, `reason` - in this order - `device_offline` (the session's device is offline or there is none),
+`session_held` (the session holds its prompts on purpose: a model-quota wait, a credit or budget stop - the watchdog's
+`HOLDING_REASONS`), `session_working` (another turn of the session still runs), `session_paused` (the session is paused
+or being resumed), `session_starting` (the session is still starting), `not_taken` (the session waits for input and its
+device has not delivered the prompt) or `session_ending` (the session is stopping; the next one takes the prompt).
 
 **Withdraw** (`POST /v1/tasks/{task}/prompts/{event}/withdraw`, `task:write`): only the prompt's author (a user's
 agent acts as its user) may take back a prompt of the queue. One transaction, serialised with the follow-ups of the
@@ -56,7 +60,8 @@ from agent_hub.errors import HubError
 from agent_hub.http.context import HubContext
 from agent_hub.orgs import rights
 from agent_hub.sessions import prompts, rows
-from agent_hub.sessions.derive import RESUMING, STARTUP, STOPPED, SUSPENDED, WORKING
+from agent_hub.failover import watchdog
+from agent_hub.sessions.derive import IDLE, RESUMING, STARTUP, STOPPED, SUSPENDED, WORKING
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import Actor, TaskRow, audit, lock_task
 from agent_hub.sessions.transitions import SessionRow, hub_transition, lock_session
@@ -66,8 +71,10 @@ from agent_hub.tasks.service import PROMPT_LOCK, Outcome
 Connection = psycopg.Connection[Any]
 WITHDRAWALS_MAX = 100
 QUEUE_MAX = 10_000
-UNDELIVERED_AFTER = timedelta(minutes=10)
-"""A prompt still in the queue this long after the hub received it is shown as not delivered, with its reason."""
+UNDELIVERED_AFTER = timedelta(seconds=watchdog.PROMPT_SECONDS)
+"""A prompt still in the queue this long after the hub received it is shown as not delivered, with its reason: the
+period after which the watchdog takes an idle or suspended session's undelivered prompt to a next attempt (reused, so
+the person learns of a stuck instruction when the platform acts on it)."""
 RECONCILE_HINT = "reconcile"
 CONFLICT = "version_conflict"
 
@@ -94,25 +101,33 @@ def queued(
     return held, sorted(queue, key=lambda entry: entry[0].scope_seq)
 
 
-def session_states(connection: Connection, session_ids: list[str]) -> dict[str, str]:
-    """The state of each of the sessions, by ID."""
+def session_states(connection: Connection, session_ids: list[str]) -> dict[str, tuple[str, bool]]:
+    """`(state, holds)` of each of the sessions, by ID; `holds`: it holds its prompts on purpose (a model-quota wait,
+    a credit or budget stop - the rule of `agent_hub.failover.watchdog`)."""
     found = connection.execute(
-        "SELECT id, state FROM hub.session WHERE id = ANY(%s::uuid[])", (sorted(set(session_ids)),)
+        "SELECT id, state, wait_until IS NOT NULL OR COALESCE(state_reason, '') = ANY(%s) FROM hub.session"
+        " WHERE id = ANY(%s::uuid[])",
+        (list(watchdog.HOLDING_REASONS), sorted(set(session_ids))),
     ).fetchall()
-    return {str(row[0]): str(row[1]) for row in found}
+    return {str(row[0]): (str(row[1]), bool(row[2])) for row in found}
 
 
-def undelivered_reason(state: str, session_state: str | None) -> str:
+def undelivered_reason(state: str, session: tuple[str, bool] | None) -> str:
     """Why a prompt past `UNDELIVERED_AFTER` has still not reached its session (module docstring, "Undelivered")."""
+    session_state, holds = session or (None, False)
     if state == "waiting_for_device":
         return "device_offline"
+    if holds:
+        return "session_held"
     if session_state == WORKING:
         return "session_working"
     if session_state in (SUSPENDED, RESUMING):
         return "session_paused"
     if session_state in STARTUP:
         return "session_starting"
-    return "not_taken"
+    if session_state == IDLE:
+        return "not_taken"
+    return "session_ending"
 
 
 def queue_json(connection: Connection, task_id: UUID, now: datetime, window: int) -> dict[str, Any]:

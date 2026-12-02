@@ -369,9 +369,10 @@ follow-up's, without a new prompt; after a user's "Stop" or on a closed task the
 - **Queue.** `GET /v1/tasks/{task}/queue`: `waiting_for_device` when the session holding the prompt has no device
   or its device is offline (the author of a follow-up gets the notification `prompt.waiting_for_device` once, also when
   the device goes offline later; a new task's first prompt shows its reason in the countdown instead); `withdrawing` while a requested withdrawal is open.
-  A prompt that is not being withdrawn and still waits 10 minutes after the hub received it carries
-  `undelivered {since, reason}` (`device_offline`, `session_working`, `session_paused`, `session_starting`,
-  `not_taken`), shown on the task in the web and by `agent task queue`.
+  A prompt that is not being withdrawn and still waits 5 minutes after the hub received it (the watchdog's
+  `PROMPT_SECONDS`, `agent_hub.failover.watchdog`, HOT-51) carries `undelivered {since, reason}` (`device_offline`, `session_held`,
+  `session_working`, `session_paused`, `session_starting`, `not_taken`, `session_ending`), shown on the task in the
+  web and by `agent task queue`.
 - **Delivered.** A main session has delivered its first n prompts when it has n transitions into `working` plus
   refusals; a transition into `working` with the reason `platform_prompt` (the device reports it for a turn a prompt
   of the platform started: a branch keeper notice, a continuation) is not counted, so a notice never takes the place

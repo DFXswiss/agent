@@ -101,6 +101,26 @@ def test_the_keeper_gives_way_to_an_instruction_whose_routing_is_on_its_way(rig:
     run(rig, body)
 
 
+def test_a_notice_gives_way_to_a_delivery_that_holds_the_session(rig: Rig) -> None:
+    """Nothing waits when the keeper looks, but a delivery holds the session's lock when the notice would be handed
+    over: the switch gives way (`Skip`), nothing is sent, and the next round hands the notice over."""
+
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        sid = await pk.add_session(state="idle")
+        lock = pk.deliverer.lock(sid)
+        await lock.acquire()
+        try:
+            assert not await keeper.notify(pk.deliverer, sid, NOTICE, CONFLICT)
+        finally:
+            lock.release()
+        assert pk.guest.sent() == []
+        assert await keeper.notify(pk.deliverer, sid, NOTICE, CONFLICT)
+        assert pk.guest.sent() == [NOTICE]
+
+    run(rig, body)
+
+
 def test_only_the_platforms_own_prompts_mark_a_turn(rig: Rig) -> None:
     async def body(env: Any) -> None:
         pk = await setup(env)

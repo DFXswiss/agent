@@ -47,10 +47,12 @@ export const WITHDRAWAL_STATES: ReadonlySet<string> = new Set<WithdrawalState>([
 
 export const UNDELIVERED_REASONS: ReadonlySet<string> = new Set<UndeliveredReason>([
   'device_offline',
+  'session_held',
   'session_working',
   'session_paused',
   'session_starting',
   'not_taken',
+  'session_ending',
 ]);
 
 const text = (value: unknown): value is string => typeof value === 'string';

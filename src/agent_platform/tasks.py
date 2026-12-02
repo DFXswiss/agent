@@ -391,10 +391,12 @@ WITHDRAW_STATES = ("withdrawn", "withdrawing")
 
 UNDELIVERED_TEXT = {
     "device_offline": "the session's device is offline",
+    "session_held": "the session holds its instructions on purpose (a model-quota wait or a credit or budget stop)",
     "session_working": "another turn of the session is still running",
     "session_paused": "the session is paused and has not been resumed",
     "session_starting": "the session is still starting",
     "not_taken": "the session waits for input, but its device has not delivered the instruction",
+    "session_ending": "the session is stopping; the next session of the task takes the instruction",
 }
 
 

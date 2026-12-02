@@ -8,7 +8,13 @@ import type { Slice, Store, StoreState } from '../store';
 export type QueueState = 'waiting' | 'waiting_for_device' | 'withdrawing';
 export type WithdrawalState = 'withdrawn' | 'withdrawing' | 'too_late';
 export type UndeliveredReason =
-  'device_offline' | 'session_working' | 'session_paused' | 'session_starting' | 'not_taken';
+  | 'device_offline'
+  | 'session_held'
+  | 'session_working'
+  | 'session_paused'
+  | 'session_starting'
+  | 'not_taken'
+  | 'session_ending';
 
 /** A prompt still not delivered after the hub's fixed period: since when, and why. */
 export interface Undelivered {

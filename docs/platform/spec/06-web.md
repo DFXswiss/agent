@@ -838,9 +838,10 @@ the task keeps working.
   the task's prompts, sessions or the task change. "N instructions waiting" (none: nothing shown), the waiting prompts
   in event order with the sender's name ("you", "<name> (through their agent)") and their state: waiting, "waiting
   for the device" (the session's device is offline) or "being withdrawn". A prompt the hub marks `undelivered` (still
-  waiting 10 minutes after it was received) gets a line "Not delivered to the AI for over 10 minutes: <reason>" -
-  the device is offline, another turn of the session is still running, the session is paused and has not been
-  resumed, the session is still starting, or its device has not delivered it. Writers see **Withdraw** on their own
+  waiting 5 minutes after it was received) gets a line "Not delivered to the AI for over 5 minutes: <reason>" - the
+  device is offline, the session holds its instructions on purpose (a model-quota wait, a credit or budget stop),
+  another turn of the session is still running, the session is paused and has not been resumed, the session is still
+  starting, its device has not delivered it, or the session is stopping. Writers see **Withdraw** on their own
   waiting prompts (`POST /v1/tasks/{task}/prompts/{event}/withdraw`; `peer_outdated` reads "the device has to be
   updated first"). The prompt bubble shows the outcome of a withdrawal: "Withdrawn", "Being withdrawn" or "Could
   not be withdrawn: it had already reached the AI".
