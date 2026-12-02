@@ -1,6 +1,7 @@
 // The memory health of a VM and a work VM on its row (06-web.md section 9.1, 08-monitoring.md sections 1 and 4.1): the
-// badge of the hub's `memory_alerts` with its reasons, and the values MemAvailable of MemTotal and the memory pressure
-// (PSI some / full over 10 s) measured inside the guest. An older hub sends neither: no badge and no values. The same
+// badge of the hub's `memory_alerts` with its reasons, and the memory pressure (PSI some / full over 10 s) measured
+// inside the guest - the memory itself is the row's "Memory" cell, MemTotal - MemAvailable inside the guest, so it
+// stands once. An older hub sends neither: no badge and no values. The same
 // for the CPU health (CPU-HEALTH): busy share, CPU pressure, load of the vCPUs, and for a work VM the busy share of
 // the vCPUs its jobs may use, which its CPU status was judged on. The badge and that share are judgements of now: the
 // row leaves them out while its sample is stale (like the device load, `core/monitoring/load.ts`); the values stay,
@@ -28,7 +29,11 @@ export function MemoryAlerts(props: { readonly alerts: readonly MemoryAlert[]; r
   );
 }
 
-/** MemAvailable of MemTotal and the memory pressure of the newest sample (nothing without memory health). */
+/**
+ * The memory pressure of the newest sample (nothing without memory health). The memory itself stands once on the row:
+ * the "Memory" cell (`mem_used_bytes`, MemTotal - MemAvailable inside the guest, of the VM's size); a probe that did
+ * not answer reads "Not measurable in the VM" here instead.
+ */
 export function MemoryValues(props: { readonly item: Sampled; readonly prefix: string }) {
   const { t } = useI18n();
   const units = useUnits();
@@ -36,26 +41,17 @@ export function MemoryValues(props: { readonly item: Sampled; readonly prefix: s
   if (health === null) return null;
   if (health.probe === 'unavailable')
     return (
-      <Metric label={t('monitoring.memory-available')} testId={`${props.prefix}.memory-health`}>
+      <Metric label={t('monitoring.memory-pressure')} testId={`${props.prefix}.memory-health`}>
         {t('monitoring.memory-probe.unavailable')}
       </Metric>
     );
-  const available = t('monitoring.memory-available.value', {
-    available: orNone(health.available, units.bytes),
-    total: orNone(health.total, units.bytes),
-  });
   return (
-    <>
-      <Metric label={t('monitoring.memory-available')} testId={`${props.prefix}.memory-health`}>
-        {health.availableShare === null ? available : `${available} (${units.percent(health.availableShare)})`}
-      </Metric>
-      <Metric label={t('monitoring.memory-pressure')} testId={`${props.prefix}.memory-pressure`}>
-        {t('monitoring.memory-pressure.value', {
-          some: orNone(health.psiSome, units.percent),
-          full: orNone(health.psiFull, units.percent),
-        })}
-      </Metric>
-    </>
+    <Metric label={t('monitoring.memory-pressure')} testId={`${props.prefix}.memory-pressure`}>
+      {t('monitoring.memory-pressure.value', {
+        some: orNone(health.psiSome, units.percent),
+        full: orNone(health.psiFull, units.percent),
+      })}
+    </Metric>
   );
 }
 

@@ -571,7 +571,8 @@ describe('memory health of VMs and work VMs', () => {
     const badge = first.getByTestId('monitoring.vm.memory-alerts');
     expect(badge).toHaveAttribute('data-alerts', 'available_low pressure');
     expect(badge).toHaveTextContent('Memory alert: less than 10 % of the memory available, memory pressure');
-    expect(first.getByTestId('monitoring.vm.memory-health')).toHaveTextContent('512 MiB of 8.0 GiB (6.3%)');
+    // the memory stands once: the "Memory" cell; beside it only the pressure
+    expect(first.queryByTestId('monitoring.vm.memory-health')).toBeNull();
     expect(first.getByTestId('monitoring.vm.memory-pressure')).toHaveTextContent('some 2.5% / full –');
     // no alerts, no sample (and an older hub): neither badge nor values
     const pool = within(vm('vm-00000002'));
@@ -601,7 +602,7 @@ describe('memory health of VMs and work VMs', () => {
     expect(killed!.getByTestId('monitoring.workvm.memory-health')).toHaveTextContent('Not measurable in the VM');
     expect(killed!.queryByTestId('monitoring.workvm.memory-pressure')).toBeNull();
     expect(other!.queryByTestId('monitoring.workvm.memory-alerts')).toBeNull();
-    expect(other!.getByTestId('monitoring.workvm.memory-health')).toHaveTextContent(/^Available memory0 B of 0 B$/);
+    expect(other!.queryByTestId('monitoring.workvm.memory-health')).toBeNull();
     expect(other!.getByTestId('monitoring.workvm.memory-pressure')).toHaveTextContent('some – / full –');
   });
 });

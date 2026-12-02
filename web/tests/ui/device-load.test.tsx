@@ -238,7 +238,7 @@ describe('device load', () => {
     expect(within(device).getByTestId('load.device.name')).toHaveTextContent('Made-up Mac mini');
     expect(within(device).getByTestId('load.device.total')).toHaveTextContent('64 GiB RAM');
     expect(within(device).getByTestId('load.device.measured')).toHaveTextContent(/^Measured \d{2}:\d{2}:\d{2}\.\d{3}$/);
-    expect(within(device).getByTestId('load.device.age')).toHaveTextContent(/Updated \d s ago/);
+    expect(within(device).queryByTestId('load.device.age')).toBeNull(); // the measurement time stands once
     const bar = within(device).getByTestId('load.bar');
     expect(bar.getAttribute('aria-label')).toMatch(/^Split of the RAM: Kernel \(wired\) 4\.0 GiB, Work VMs 24 GiB/);
     expect(within(bar).getByTestId('load.bar.workvm').style.width).toBe('37.5%');
@@ -306,7 +306,7 @@ describe('device load', () => {
     expect(group.getByTestId('load.vm.tasks')).toHaveTextContent('Build the made-up docs, Task without');
     expect(group.queryByTestId('load.vm.job')).toBeNull();
     const empty = within(vmRow('vm-0e0e0e0e'));
-    expect(empty.getByTestId('load.vm.tasks')).toHaveTextContent('TasksNo sessions');
+    expect(empty.getByTestId('load.vm.tasks')).toHaveTextContent('TasksNo sessions in this VM.');
     expect(empty.getByTestId('load.vm.host')).toHaveTextContent('unavailable');
     expect(vmRow('vm-0e0e0e0e')).toHaveClass('text-gray-600');
     fireEvent.click(within(part('workvm')).getByTestId('load.part.toggle'));
@@ -354,7 +354,7 @@ describe('device load', () => {
 
   it('says when there are no devices', async () => {
     await setup({ body: () => ({ devices: [], vms: [], sessions: [] }) });
-    expect(await screen.findByTestId('load.empty')).toHaveTextContent('No devices to show yet.');
+    expect(await screen.findByTestId('load.empty')).toHaveTextContent('No execution devices to show yet.');
   });
 
   it('says when the overview could not be read', async () => {

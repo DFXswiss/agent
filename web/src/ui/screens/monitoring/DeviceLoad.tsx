@@ -123,7 +123,6 @@ function DeviceView({ row }: { readonly row: LoadDeviceRow }) {
             {t('deviceload.measured', { time: units.time(Date.parse(item.latest.ts)) })}
           </span>
         )}
-        <Age item={item} testId="load.device.age" />
       </div>
       {load === null ? (
         <p className="text-sm text-gray-600" data-testid="load.device.unavailable">
@@ -174,7 +173,7 @@ function Tasks({ row }: { readonly row: LoadVmRow }) {
   return (
     <Metric label={label} testId="load.vm.tasks">
       {row.tasks.length === 0
-        ? t('deviceload.vm.tasks.none')
+        ? t('monitoring.sessions.none')
         : row.tasks.map((task, index) => (
             <span key={task.task_id}>
               {index > 0 && ', '}
@@ -415,7 +414,7 @@ function DeviceLoadView() {
             rowHeight="md"
             empty={
               <p className="text-gray-600" data-testid="load.empty">
-                {t('deviceload.empty')}
+                {t('monitoring.empty')}
               </p>
             }
           />
