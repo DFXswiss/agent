@@ -322,6 +322,46 @@ describe('row variants', () => {
     expect(within(item(refs[4]!)).queryByTestId('pulls.recheck')).toBeNull();
   });
 
+  it('shows the migration check: not mergeable with what to rename, the numbers, the overlaps (HOT-54)', async () => {
+    const refs = [1, 2, 3].map((number) => ({ repo: 'o/r', number }));
+    const blocked = {
+      blocked: true,
+      findings: [
+        { series: 'runner', code: 'taken', file: '0049_quota.sql', free: 50 },
+        { series: 'hub', code: 'changed', file: '0001_hub.sql', free: null },
+      ],
+      added: [{ series: 'runner', version: 49 }],
+      overlaps: [],
+    };
+    const fine = {
+      blocked: false,
+      findings: [],
+      added: [{ series: 'runner', version: 50 }],
+      overlaps: [{ number: 3, series: 'runner', version: 50 }],
+    };
+    const none = { blocked: false, findings: [], added: [], overlaps: [] };
+    await rows([
+      [refs[0]!, ready(refs[0]!, { migrations: blocked })],
+      [refs[1]!, ready(refs[1]!, { migrations: fine })],
+      [refs[2]!, ready(refs[2]!, { migrations: none })],
+    ]);
+    const first = within(item(refs[0]!)).getByTestId('pulls.migrations');
+    expect(first).toHaveAttribute('data-blocked', 'yes');
+    expect(first).toHaveTextContent('Not mergeable: migration numbers');
+    const findings = within(first).getAllByTestId('pulls.migrations.finding');
+    expect(findings[0]).toHaveTextContent(
+      'runner: the number of 0049_quota.sql is taken on the base branch; use 0050.',
+    );
+    expect(findings[1]).toHaveTextContent('hub: 0001_hub.sql is on the base branch already and must not change.');
+    const second = within(item(refs[1]!)).getByTestId('pulls.migrations');
+    expect(second).toHaveAttribute('data-blocked', 'no');
+    expect(second).toHaveTextContent('Migrations: runner 0050');
+    expect(within(second).getByTestId('pulls.migrations.overlap')).toHaveTextContent(
+      '#3 takes runner 0050 as well – whichever is merged second takes the next number.',
+    );
+    expect(within(item(refs[2]!)).queryByTestId('pulls.migrations')).toBeNull();
+  });
+
   it('offers "Connect GitHub" when the device has no usable GitHub account', async () => {
     await rows([[A, { status: 'failed', code: 'github_not_connected' }]]);
     const row = item(A);

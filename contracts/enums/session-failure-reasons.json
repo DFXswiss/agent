@@ -20,6 +20,7 @@
     "hook_unavailable",
     "model_quota_exhausted",
     "device_failed",
-    "vm_set_aside"
+    "vm_set_aside",
+    "stalled"
   ]
 }

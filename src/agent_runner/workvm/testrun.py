@@ -16,11 +16,19 @@
    `POLL_SECONDS` until the job ended, the time limit passed on the **host clock** (`timed_out`: the job is killed and
    the VM goes - a VM root cannot extend it), the credit of the organization was used up (`cancelled`,
    `credit_exhausted`) or the run was cancelled (`cancelled`: its session ended or its task was closed). A transfer
-   failure or a VM that stops answering ends the run `error` (`transfer_failed`, `vm_lost`).
-5. **Always**: the complete output is stored as an encrypted log (`capture`, at most `log_max_bytes`, its last part)
-   within `CAPTURE_TIMEOUT`, and the VM is deleted (`run_ended`, or the cancel reason) - in a `finally`, shielded from
-   cancellation. Then the row and the final `test.run` event get the result, and the operation succeeds with it (also
-   when the tests failed).
+   failure ends the run `error` (`transfer_failed`), a job the VM no longer knows `error` (`vm_lost`).
+   **A poll that gets no answer does not end the run** (HOT-45): a VM under full load may answer late. The runner asks
+   again; once the VM has not answered for `UNRESPONSIVE_SECONDS` the work VMs raise their alarm
+   (`WorkVms.unheard`), and only after `LOST_SECONDS` without any answer the run ends `error` (`vm_lost`, log line
+   `runner.testrun unresponsive`). A job whose end was already reported keeps that result when only the rest of its
+   output does not come over.
+   Every poll also **mirrors the new output to the host** (`Spool`, at most `MIRROR_BYTES` per poll, the last
+   `spool_keep` bytes kept), so the output survives the VM.
+5. **Always**: the complete output is stored as an encrypted log (at most `log_max_bytes`, its last part) within
+   `CAPTURE_TIMEOUT` - from the host mirror when it holds all of it (`capture_spool`), else from the VM (`capture`),
+   and from the mirror when the VM cannot deliver - and the VM is deleted (`run_ended`, or the cancel reason) - in a
+   `finally`, shielded from cancellation. Then the row and the final `test.run` event get the result with its reason,
+   and the operation succeeds with it (also when the tests failed).
 
 After a restart (`reconcile`, before the work VM reconciliation deletes the VMs left over, `tasks.py`) every row
 still `running` ends `error` (`restart`) with its final event, and the pipeline fails the operation found `executing`
@@ -72,13 +80,22 @@ from agent_runner.workvm.records import WorkVm
 
 DEFAULT_TIMEOUT = 3600
 POLL_SECONDS = 5.0
+ANSWER_MARGIN = 25.0
+"""How long a poll may take beyond its own wait before the runner counts it as unanswered and asks again."""
+LOST_SECONDS = 900.0
+"""A run ends `error` (`vm_lost`) only when its VM gave no answer at all for this long (HOT-45)."""
 TAIL_CHARS = 8192
 PIECE_BYTES = 1024 * 1024
+MIRROR_BYTES = 1024 * 1024
+"""Output bytes one poll brings to the host mirror at most."""
+SPOOL_KEEP = 256 * 1024 * 1024
 CAPTURE_TIMEOUT = 300.0
 FINAL_STATES = frozenset({"passed", "failed", "error", "timed_out", "cancelled"})
 
 Capture = Callable[[WorkVm, Identity, str, int, str], Awaitable[dict[str, Any] | None]]
 """Stores the output of a job as a log (`vm, identity, job_id, output_bytes, ref`); returns its `log_ref`."""
+SpoolCapture = Callable[[Identity, "Spool", int, str], Awaitable[dict[str, Any] | None]]
+"""Stores the host mirror of a run's output as a log (`identity, spool, output_bytes, ref`); returns its `log_ref`."""
 
 
 def new_run_id() -> str:
@@ -153,6 +170,51 @@ def summarize(tail: str) -> dict[str, int | None] | None:  # noqa: PLR0911 - one
     return None
 
 
+# -- the host mirror of the output ------------------------------------------------------------------------------------
+
+
+@dataclass
+class Spool:
+    """The run's output mirrored on the host while it runs (HOT-45): the bytes from output offset `start` to `end` in
+    the file `path`, at most about `keep` of the last ones (the front goes once twice as much is there). Bytes that do
+    not continue at `end` are not taken (the answers come from the VM, which the session controls)."""
+
+    path: Path
+    keep: int
+    start: int = 0
+    end: int = 0
+
+    def add(self, start: int, body: bytes) -> None:
+        if start != self.end or not body:
+            return
+        with open(self.path, "ab") as sink:
+            sink.write(body)
+        self.end += len(body)
+        if self.end - self.start > 2 * self.keep:
+            with open(self.path, "rb") as source:
+                source.seek(-self.keep, 2)
+                kept = source.read()
+            self.path.write_bytes(kept)
+            self.start = self.end - len(kept)
+
+    def last(self, size: int) -> bytes:
+        """The last `size` bytes of the mirror (fewer when it holds fewer)."""
+        if self.end == self.start:
+            return b""
+        with open(self.path, "rb") as source:
+            source.seek(-min(size, self.end - self.start), 2)
+            return source.read()
+
+    async def pieces(self) -> AsyncIterator[bytes]:
+        """The kept bytes in pieces of at most `PIECE_BYTES` (the last `keep` of them)."""
+        if self.end == self.start:
+            return
+        with open(self.path, "rb") as source:
+            source.seek(-min(self.keep, self.end - self.start), 2)
+            while piece := source.read(PIECE_BYTES):
+                yield piece
+
+
 # -- runs ------------------------------------------------------------------------------------------------------------
 
 
@@ -184,6 +246,8 @@ class TestRuns:
     workvms: WorkVms
     store: Store
     capture: Capture
+    capture_spool: SpoolCapture | None = None
+    spool_keep: int = SPOOL_KEEP
     poll_seconds: float = POLL_SECONDS
     clock: Callable[[], float] = time.monotonic
     active: dict[str, Active] = field(default_factory=dict)
@@ -259,7 +323,7 @@ class TestRuns:
             started_at=self.store.now(),
             ready_ms=ready_ms,
         )
-        outcome = Outcome()
+        outcome = Outcome(spool=Spool(exported.parent / "output", self.spool_keep))
         try:  # from here on the VM goes on every path
             self.store.log(f"runner.testrun ready run_id={active.run_id} ready_ms={ready_ms} workvm_id={vm.id}")
             await self._insert(run, vm, digest)
@@ -285,40 +349,98 @@ class TestRuns:
             outcome.end("error", reason="start_failed")
             return
         outcome.job_id = job_id
+        await self._follow(vm, shell, job_id, run=run, active=active, outcome=outcome)
+
+    async def _follow(
+        self, vm: WorkVm, shell: jobs.Shell, job_id: str, *, run: Run, active: Active, outcome: Outcome
+    ) -> None:
+        """Poll the job until it ends, mirroring its output to the host (module docstring step 4, HOT-45)."""
+        spool = outcome.spool
+        assert spool is not None
         deadline = self.clock() + run.timeout
+        heard = self.clock()
+        ended: jobs.Piece | None = None
         while True:
+            asked = self.clock()
             try:
-                piece = jobs.parse_piece(
-                    await shell(
-                        jobs.wait_argv(job_id, None, 0, self.poll_seconds),
-                        stdin=None,
-                        timeout=self.poll_seconds + 10.0,
-                        limit=jobs.HEADER_LIMIT + 1,
-                    ),
-                    limit=0,
-                )
-            except WorkVmError:
-                stop = self._stop_reason(active)  # a closed task may have taken the VM before this poll saw it
-                outcome.end("error" if stop is None else "cancelled", reason=stop or "vm_lost")
-                return
+                piece = await self._poll(shell, job_id, spool.end)
+            except WorkVmError as error:
+                if ended is not None:  # the job's end is known; only the rest of its output did not come over
+                    _final(outcome, ended)
+                    return
+                silent = self.clock() - heard
+                late = self.clock() >= deadline
+                if await self._unanswered(vm, run, active, outcome, error=error, silent=silent, late=late):
+                    return
+                await self.workvms.deps.sleep(self.poll_seconds)
+                continue
+            heard = self.clock()
+            self.workvms.heard(vm)
+            spool.add(piece.start, piece.body)
             outcome.output_bytes, outcome.duration_ms = piece.output_bytes, piece.duration_ms
             if piece.state != "running":
-                if piece.state == "timed_out":
-                    outcome.end("timed_out")
-                elif piece.state == "exited" and piece.exit_code is not None:
-                    outcome.end("passed" if piece.exit_code == 0 else "failed", exit_code=piece.exit_code)
-                else:
-                    outcome.end("cancelled", reason="cancelled", exit_code=piece.exit_code)
+                if piece.body and spool.end < piece.output_bytes:
+                    ended = piece  # the job ended: mirror the rest of its output first
+                    continue
+                _final(outcome, piece)
                 return
-            stop = self._stop_reason(active)
-            if stop is not None or self.clock() >= deadline:
-                with contextlib.suppress(WorkVmError):
-                    await shell(jobs.kill_argv(job_id, "KILL"), stdin=None, timeout=10.0, limit=4096)
-                if stop is None:
-                    outcome.end("timed_out")
-                else:
-                    outcome.end("cancelled", reason=stop)
+            if await self._stopped(shell, job_id, active, outcome, self.clock() >= deadline):
                 return
+            await self._pace(asked, piece)
+
+    async def _poll(self, shell: jobs.Shell, job_id: str, offset: int) -> jobs.Piece:
+        """One `wait` of the job from `offset` (at most `MIRROR_BYTES` of new output)."""
+        return jobs.parse_piece(
+            await shell(
+                jobs.wait_argv(job_id, offset, MIRROR_BYTES, self.poll_seconds),
+                stdin=None,
+                timeout=self.poll_seconds + ANSWER_MARGIN,
+                limit=jobs.HEADER_LIMIT + MIRROR_BYTES + 1,
+            ),
+            limit=MIRROR_BYTES,
+        )
+
+    async def _unanswered(
+        self, vm: WorkVm, run: Run, active: Active, outcome: Outcome, *, error: WorkVmError, silent: float, late: bool
+    ) -> bool:
+        """A poll without a usable answer; True when the run ends. A cancel, credit or a job the VM no longer knows
+        end it at once; silence only after `LOST_SECONDS` (HOT-45: the VM may be busy, ask again and raise the alarm),
+        or the time limit."""
+        stop = self._stop_reason(active)  # a closed task may have taken the VM before this poll saw it
+        if stop is not None or error.code == "workvm_job_unknown":
+            outcome.end("error" if stop is None else "cancelled", reason=stop or "vm_lost")
+            return True
+        await self.workvms.unheard(vm)
+        if silent >= LOST_SECONDS:
+            self.store.log(f"runner.testrun unresponsive run_id={run.run_id} silent_s={int(silent)}")
+            outcome.end("error", reason="vm_lost", silent=True)
+            return True
+        if late:
+            outcome.end("timed_out")
+            return True
+        return False
+
+    async def _stopped(self, shell: jobs.Shell, job_id: str, active: Active, outcome: Outcome, late: bool) -> bool:
+        """A running job that must end now (cancelled, credit, time limit) is killed; True when the run ends."""
+        stop = self._stop_reason(active)
+        if stop is None and not late:
+            return False
+        with contextlib.suppress(WorkVmError):
+            await shell(jobs.kill_argv(job_id, "KILL"), stdin=None, timeout=10.0, limit=4096)
+        if stop is None:
+            outcome.end("timed_out")
+        else:
+            outcome.end("cancelled", reason=stop)
+        return True
+
+    async def _pace(self, asked: float, piece: jobs.Piece) -> None:
+        """New output ends the helper's wait early: poll at most every `poll_seconds`; a full piece follows at once,
+        but never without letting the other tasks run."""
+        rest = self.poll_seconds - (self.clock() - asked)
+        if len(piece.body) < MIRROR_BYTES and rest > 0:
+            await self.workvms.deps.sleep(rest)
+        else:
+            await asyncio.sleep(0)
 
     def _stop_reason(self, active: Active) -> str | None:
         if active.cancel is not None:
@@ -326,30 +448,34 @@ class TestRuns:
         return "credit_exhausted" if self.workvms.deps.exhausted(active.org_id) else None
 
     async def _keep(self, vm: WorkVm, run: Run, outcome: Outcome, job_id: str) -> tuple[str, dict[str, Any] | None]:
-        """The tail and the stored log of the run's job (no log without output or when the capture fails)."""
+        """The tail and the stored log of the run's job (no log without output or when every capture fails): from the
+        host mirror when it holds the whole output, else from the VM, and from the mirror when the VM cannot."""
+        spool = outcome.spool
         tail = ""
-        log: dict[str, Any] | None = None
-        shell = self.workvms.deps.shell_for(vm)
-        with contextlib.suppress(WorkVmError):
-            piece = jobs.parse_piece(
-                await shell(
-                    jobs.wait_argv(job_id, None, TAIL_CHARS * 4, 0),
-                    stdin=None,
-                    timeout=30.0,
-                    limit=jobs.HEADER_LIMIT + TAIL_CHARS * 4 + 1,
-                ),
-                limit=TAIL_CHARS * 4,
-            )
-            tail = jobs.text(piece.body)[-TAIL_CHARS:]
-            outcome.output_bytes = max(outcome.output_bytes, piece.output_bytes)
-            outcome.duration_ms = max(outcome.duration_ms, piece.duration_ms)
-        if outcome.output_bytes > 0:
-            try:
-                log = await asyncio.wait_for(
-                    self.capture(vm, run.identity, job_id, outcome.output_bytes, run.run_id), CAPTURE_TIMEOUT
+        if spool is None or spool.end < outcome.output_bytes or outcome.silent:
+            with contextlib.suppress(WorkVmError):
+                piece = jobs.parse_piece(
+                    await self.workvms.deps.shell_for(vm)(
+                        jobs.wait_argv(job_id, None, TAIL_CHARS * 4, 0),
+                        stdin=None,
+                        timeout=30.0,
+                        limit=jobs.HEADER_LIMIT + TAIL_CHARS * 4 + 1,
+                    ),
+                    limit=TAIL_CHARS * 4,
                 )
-            except Exception as error:  # the run keeps its tail; the log line keeps the fact
-                self.store.log(f"runner.testrun capture_failed run_id={run.run_id} error={type(error).__name__}")
+                tail = jobs.text(piece.body)[-TAIL_CHARS:]
+                outcome.output_bytes = max(outcome.output_bytes, piece.output_bytes)
+                outcome.duration_ms = max(outcome.duration_ms, piece.duration_ms)
+        if not tail and spool is not None:
+            tail = jobs.text(spool.last(TAIL_CHARS * 4))[-TAIL_CHARS:]
+        mirror = spool if spool is not None and spool.end > spool.start and self.capture_spool is not None else None
+        if outcome.output_bytes == 0 and mirror is None:
+            return tail, None
+        if mirror is not None and mirror.end >= outcome.output_bytes:
+            return tail, await self._capture(run, self._from_spool(run, mirror))
+        log = await self._capture(run, lambda: self.capture(vm, run.identity, job_id, outcome.output_bytes, run.run_id))
+        if log is None and mirror is not None:
+            log = await self._capture(run, self._from_spool(run, mirror))  # the VM could not deliver: what came over
         return tail, log
 
     async def _remember(self, vm: WorkVm, run: Run, job_id: str) -> None:
@@ -365,6 +491,23 @@ class TestRuns:
             started_at=run.started_at,
             ended_at=self.store.now(),
         )
+
+    def _from_spool(self, run: Run, spool: Spool) -> Callable[[], Awaitable[dict[str, Any] | None]]:
+        capture = self.capture_spool
+        assert capture is not None
+
+        def store() -> Awaitable[dict[str, Any] | None]:
+            return capture(run.identity, spool, spool.end, run.run_id)
+
+        return store
+
+    async def _capture(self, run: Run, store: Callable[[], Awaitable[dict[str, Any] | None]]) -> dict[str, Any] | None:
+        """One capture within `CAPTURE_TIMEOUT`; a failure is logged and gives no log (the run keeps its tail)."""
+        try:
+            return await asyncio.wait_for(store(), CAPTURE_TIMEOUT)
+        except Exception as error:
+            self.store.log(f"runner.testrun capture_failed run_id={run.run_id} error={type(error).__name__}")
+            return None
 
     async def _finish(self, vm: WorkVm, run: Run, outcome: Outcome, active: Active) -> None:
         """Keep the log, delete the VM, record the result (runs on every path, module docstring step 5)."""
@@ -568,9 +711,22 @@ class Outcome:
     job_id: str | None = None
     output_bytes: int = 0
     duration_ms: int = 0
+    spool: Spool | None = None
+    silent: bool = False
+    """The run ended because its VM gave no answer for `LOST_SECONDS` (reason `vm_lost`)."""
 
-    def end(self, state: str, *, reason: str | None = None, exit_code: int | None = None) -> None:
-        self.state, self.reason, self.exit_code = state, reason, exit_code
+    def end(self, state: str, *, reason: str | None = None, exit_code: int | None = None, silent: bool = False) -> None:
+        self.state, self.reason, self.exit_code, self.silent = state, reason, exit_code, silent
+
+
+def _final(outcome: Outcome, piece: jobs.Piece) -> None:
+    """The outcome of a job the helper reports as ended."""
+    if piece.state == "timed_out":
+        outcome.end("timed_out")
+    elif piece.state == "exited" and piece.exit_code is not None:
+        outcome.end("passed" if piece.exit_code == 0 else "failed", exit_code=piece.exit_code)
+    else:
+        outcome.end("cancelled", reason="cancelled", exit_code=piece.exit_code)
 
 
 def _result_reason(reason: str | None) -> str | None:

@@ -143,7 +143,7 @@ def test_the_overview_counts_every_open_task_once_and_lists_it(situation: Situat
     minutes = [now - timedelta(minutes=value) for value in (4, 1, 6)]
     running = _records(situation, wg, scene.writer.id, ("working", "working"), minutes[:1])
     running += _records(situation, wg, scene.writer.id, ("working", "queued"), minutes[1:2])
-    running += _records(situation, wg, scene.writer.id, ("working", "quota_wait"), minutes[2:])
+    running += _records(situation, wg, scene.writer.id, ("working", "starting"), minutes[2:])
     waiting = _records(situation, wg, scene.writer.id, ("needs_decision", "question"), minutes[:1])
     waiting += _records(situation, wg, scene.writer.id, ("needs_decision", "approval"), minutes[2:])
     waiting += _records(situation, wg, scene.writer.id, ("needs_decision", "device_missing"), minutes[1:2])

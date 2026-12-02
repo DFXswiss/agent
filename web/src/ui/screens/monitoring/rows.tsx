@@ -282,8 +282,6 @@ function DeviceView({ row }: { readonly row: DeviceRow }) {
         </Metric>
         <Metric label={t('monitoring.capacity')} testId="monitoring.device.capacity">
           {t('monitoring.capacity.value', {
-            free: latest?.free_vm_slots ?? capacity.vm_slots_free,
-            total: capacity.vm_slots_total,
             memory: orNone(latest?.free_mem_bytes ?? null, units.bytes),
             pool: capacity.pool_ready,
           })}

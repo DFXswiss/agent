@@ -128,8 +128,8 @@ resources, not by a fixed number (points 7-9):
 4. **Queue.** Waiting requests take a slot that becomes free at once (the release wakes them, the 2 s poll stays as a
    fallback) and in the order they came in; a stopped VM whose own slot another VM holds cannot start anyway and does
    not hold up the requests behind it. The waiting requests are mirrored in `runner.workvm_wait` for the status.
-5. **Reconciliation.** At start (unchanged: every VM left over is deleted, [KONZEPT idea 44](../KONZEPT.md#k-idee-44); now also the mirror of the
-   waiting requests is cleared) and every minute (`slot_pass`): each row is compared with the instances Lima lists for
+5. **Reconciliation.** At start (every VM left over was deleted, [KONZEPT idea 44](../KONZEPT.md#k-idee-44) - superseded for task and
+   session VMs by addendum 5; the mirror of the waiting requests is cleared) and every minute (`slot_pass`): each row is compared with the instances Lima lists for
    its slot - an instance that is gone, a start nobody finishes, a VM that no longer runs, a stop that was interrupted
    - and with the sessions of the device (a task or session VM whose sessions all ended goes, `session_ended`). A slot
    can therefore never stay held.
@@ -170,6 +170,11 @@ resources, not by a fixed number (points 7-9):
    the device reports its work VMs (`work_vms_running`), the hub keeps placing new sessions on the devices with room.
    Placing a work VM on another device than its session stays outside this ADR.
 
+Completed by ADR-364 (HOT-50, 2026-12-01): until then only the warm pool was reported as yielding, so idle task and
+session VMs held the room of a busy host (18 of 20 work VMs idle for more than ten minutes while sessions of another
+organization were refused). Now the idle ones yield as point 8 says, and they give way before a work VM request waits
+for RAM and while the host's really free memory is below its reserve.
+
 Specification: 05-runner.md §3.7 and §3.8, 13-work-vm.md §2, §6.1 and §7, 16-ci-runners.md §6.2 and §6.6. Not changed:
 the guest and the harness text (it still says "after 30 minutes without use"; the rule it gives - keep what must
 survive in the workspace - stays true).
@@ -179,6 +184,21 @@ next command wait for a fresh clone. Moving a stopped VM's disk to another slot'
 accounts, slower than waiting for the own slot. Idle by CPU: a session that thinks for a while before its next
 command would lose its VM; a busy service would hold a slot nobody uses. A second watchdog beside the slot
 assignment: two mechanisms that can disagree (excluded by the task).
+
+### Addendum 5 (2026-12-01, HOT-42): a runner restart keeps the work VMs of tasks and sessions
+**Finding in operation (2026-12-01).** A runner restart deleted every work VM (`runner.workvm deleted … reason=restart`,
+point 5 of addendum 4 and [KONZEPT idea 44](../KONZEPT.md#k-idee-44)). The tasks lost their running builds and test
+runs, and after the restart every task waited for a cold start of a new VM.
+
+**Decision (owner's instruction for HOT-42: "Ein Neustart des Runners lässt Arbeits-VMs und Sitzungen weiterlaufen
+und hängt sich wieder an").** At start the runner compares every live row with what Lima lists and **adopts** the
+VMs of task and session scope (`WorkVms.reconcile`, `_adopt`, log `runner.workvm adopted workvm_id= state=`): a
+running VM stays running with its files and jobs; a stopped VM keeps its disk; a VM whose instance no longer runs is
+taken over as stopped with its disk; the VMs of a slot Lima cannot list now stay as they are until the slot pass
+settles them. Deleted with reason `restart` are only: the VMs whose owner went with the old process (run, browser and
+login VMs, `OWNED_SCOPES`), starts and deletions the restart cut off (`starting`, `deleting`), and rows without an
+instance. Idea 44 ("Fehler/Neustart → Aufräumen") stays for those; for task and session VMs it is superseded
+(`spec-deviations.md`).
 
 ### Addendum 2 (complete concept, 2026-11-23 19:30)
 The complete [KONZEPT](../KONZEPT.md#k-titel) (47 ideas) describes temporary test VMs (idea 27: "Lint, Prettier, Unit- und
@@ -321,4 +341,5 @@ package; the work VM stays free beside it.
 [KONZEPT ideas 27](../KONZEPT.md#k-idee-27)/28 against the original package text ("lifetime = task"): the concept is binding (addendum 2,
 AUD-04 W2). A work VM is torn down after use (release, idle) and at the latest when the task is closed – closing a
 task stops its sessions, and the VM of a task goes when no session of the task is active (`session_ended`) – also
-after errors (start failure, failed boundary check, restart). It is never kept for a later task.
+after errors (start failure, failed boundary check; a runner restart keeps it since addendum 5). It is never kept for
+a later task.

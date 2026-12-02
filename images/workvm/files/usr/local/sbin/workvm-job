@@ -18,6 +18,13 @@ A job runs `/bin/bash -lc COMMAND` as root in its own process group inside the t
 and stderr go into one output file. Nothing here restricts what the command does: the VM belongs to the session.
 The runner treats every answer of this helper as untrusted (it is a file in a VM whose root is the session).
 
+Priority (HOT-45): the runner reaches the VM only through this helper over sshd (`workvm-control.slice`, CPU weight
+1000). A job runs in `workvm-jobs.slice` (CPU weight 10) with nice `JOB_NICE` and best-effort I/O of the lowest
+priority, and the slice is capped at vCPU - 1 (`CPUQuota`, at least one vCPU), so a test run that starts a worker per
+vCPU never takes the CPU the runner's calls need. Parallel test tools that size themselves by the vCPUs get vCPU - 1
+as their default (`PYTEST_XDIST_AUTO_NUM_WORKERS` for `pytest -n auto`); the session may set its own values. `wait`
+reads the state file while it waits and asks systemd only once, for the answer.
+
 Mirror (`workvm_sync`, section 3; formats in `agent_runner.workvm.sync`). ROOT is `.` or a relative path below
 `/workspace` (no empty, `.` or `..` segment, no `.git` segment). Nothing here follows a link: every directory is opened
 relative to its parent with `O_NOFOLLOW | O_DIRECTORY`, files with `O_NOFOLLOW`.
@@ -81,6 +88,8 @@ BASE_ENV = {
     "DEBIAN_FRONTEND": "noninteractive",
 }
 KILL_GRACE = 10.0
+JOB_SLICE = "workvm-jobs.slice"
+JOB_NICE = 10
 WORKSPACE = "/workspace"
 DELETIONS = ".workvm-deletions.json"
 PACK_MANIFEST = ".workvm-pack.json"
@@ -163,6 +172,27 @@ def unit_active(job_id: str) -> bool:
     return result.returncode == 0
 
 
+def job_workers() -> int:
+    """The vCPUs a job may use: all but one, at least one (HOT-45)."""
+    return max(1, (os.cpu_count() or 1) - 1)
+
+
+def job_env() -> dict:
+    """Defaults of every job: the base environment and the worker count of tools that size themselves by the vCPUs."""
+    return {**BASE_ENV, "PYTEST_XDIST_AUTO_NUM_WORKERS": str(job_workers())}
+
+
+def cap_jobs() -> None:
+    """Cap the jobs' slice at vCPU - 1 (runtime property; the vCPU count is known only in the running VM). A failure
+    leaves the jobs uncapped but still behind the control channel by weight and nice."""
+    subprocess.run(
+        ["systemctl", "set-property", "--runtime", JOB_SLICE, f"CPUQuota={job_workers() * 100}%"],
+        check=False,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+
 def cmd_start(job_id: str, cwd: str, timeout: str) -> None:
     directory = job_dir(job_id)
     spec = json.load(sys.stdin)
@@ -190,8 +220,13 @@ def cmd_start(job_id: str, cwd: str, timeout: str) -> None:
             "--quiet",
             "--collect",
             f"--unit=workvm-job-{job_id}",
+            f"--slice={JOB_SLICE}",
             "--property=KillMode=process",
             "--property=Type=exec",
+            f"--property=Nice={JOB_NICE}",
+            "--property=IOSchedulingClass=best-effort",
+            "--property=IOSchedulingPriority=7",
+            "--property=OOMScoreAdjust=500",
             "/usr/bin/python3",
             "-I",
             os.path.abspath(__file__),
@@ -200,6 +235,7 @@ def cmd_start(job_id: str, cwd: str, timeout: str) -> None:
         ],
         check=True,
     )
+    cap_jobs()
     print(json.dumps({"job_id": job_id, "state": "running"}))
 
 
@@ -215,7 +251,7 @@ def cmd_run(job_id: str) -> None:
     directory = job_dir(job_id)
     spec = read_json(os.path.join(directory, "spec.json"))
     started = now_ms()
-    env = {**BASE_ENV, **spec.get("env", {})}
+    env = {**job_env(), **spec.get("env", {})}
     cwd = spec.get("cwd") or "/workspace"
     with open(os.path.join(directory, "output"), "ab", buffering=0) as output:
         try:
@@ -289,11 +325,14 @@ def cmd_wait(job_id: str, offset: str, limit: str, wait: str) -> None:
     start, size_limit, deadline = int(offset), max(0, int(limit)), time.monotonic() + max(0.0, float(wait))
     path = os.path.join(directory, "output")
     while True:
-        state = state_of(directory)
+        # the state file alone while waiting: no `systemctl` process every 100 ms (HOT-45)
+        recorded = read_json(os.path.join(directory, "state.json")).get("state")
         size = os.path.getsize(path)
-        if state["state"] in FINAL or (start >= 0 and size > start) or time.monotonic() >= deadline:
+        if recorded in FINAL or (start >= 0 and size > start) or time.monotonic() >= deadline:
             break
         time.sleep(0.1)
+    state = state_of(directory)
+    size = os.path.getsize(path)
     if start < 0 or start > size:
         start = max(0, size - size_limit)
     with open(path, "rb") as handle:

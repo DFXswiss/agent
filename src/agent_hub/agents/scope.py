@@ -50,13 +50,18 @@ ORCHESTRATION_WRITES: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/v1/tasks/{task}/prompts/{event}/withdraw"),
         ("POST", "/v1/tasks/{task}/close"),
         ("POST", "/v1/sessions/{session}/control"),
+        ("PUT", "/v1/tasks/{task}/modes/{mode}"),
+        ("DELETE", "/v1/tasks/{task}/modes/{mode}"),
     }
 )
 """The only writes of the hosted orchestrator's agent (ADR-320 section 3, the owner's decision of 2026-12-01: it
 captures tasks and manages other sessions, nothing else): create a task with its title and fields, prompt a task (an
 instruction, an answer, an approval, the resume or the new start of its session), withdraw its own waiting prompt,
-close a task, stop or interrupt a session. Its reads (`GET`) stay open: reading a task's state and messages needs the
-logs, keys and rows of its user. The agent's own routes (class `agent`) stay open as for every agent."""
+close a task, stop or interrupt a session, and the working modes of a task (a field of the task it captures, E-49: what
+its person does in the web). The mode routes then judge as for every session agent (ADR-098 section 3): off is open,
+on only for a mode the agent's own task passes on (`way: inherited`), anything else is `403 mode_needs_instruction`.
+Its reads (`GET`) stay open: reading a task's state and messages needs the logs, keys and rows of its user. The
+agent's own routes (class `agent`) stay open as for every agent."""
 
 
 def orchestration_allowed(method: str, path: str, auth: str) -> bool:

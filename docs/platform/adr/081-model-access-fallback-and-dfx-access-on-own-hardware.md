@@ -180,8 +180,9 @@ Reconcile step `model_fallback` (after `billing`, on every desired state and eve
   request was refused because the former subscription does not cover <model>. Continue the interrupted work."`.
 - **Human**: every switch writes the audit row `session.model_switched` (from/to access and model, cause, until;
   metadata only) and an in-app notification to the task's owner ("Modell gewechselt: … → …"); the task view shows the
-  line. A wait is the attention record of the task (ADR-076): `working/quota_wait` "Wartet auf Modellkontingent –
-  weiter um 14:05" when no person is needed, `needs_decision/quota_choice` "Dein Abo ist bis 14:05 erschöpft – mit
+  line. A wait is the attention record of the task (ADR-076): `blocked/quota_wait` "Wartet auf Modellkontingent –
+  weiter um 14:05" when no person is needed (counted under "No agent", never "Running": no agent works while it
+  waits; `working/quota_wait` before 2026-12-01), `needs_decision/quota_choice` "Dein Abo ist bis 14:05 erschöpft – mit
   DFX-Zugang weiterarbeiten?" when `dfx_choice` is set. The card offers "Mit DFX-Zugang weiterarbeiten" (`POST
   /v1/tasks/{task_id}/model-consent`, task writers; sets the task's consent, delivered as `model_consent` with the
   task's sessions; audited `task.model_consent`; CLI `agent-platform task model-consent --task ID`) and, to the
@@ -197,10 +198,14 @@ Reconcile step `model_fallback` (after `billing`, on every desired state and eve
   `ignored`), windows (or `readable: false`), `limited_at`, `until` – never a token. The hub keeps the newest snapshot
   per device (`hub.operator_quota`).
 - `GET /v1/orgs/{org_id}/quotas` (members of the org): the caller's own subscription, the operator's subscriptions when
-  the organization may use them (verified platform log, ADR-079), whether DFX access over OpenRouter is available, and
-  a summary (`usable`, `exhausted`, `next_release`). "Not readable" is shown honestly with the last observed limit
-  time. The web shows it in the organization settings ("Modellzugang und Kontingente") and as a counter in the
-  situation view; the CLI has `agent-platform quotas --org ORG` (E-04, `agent-parity.md`).
+  the organization may use them (verified platform log, ADR-079) and whether DFX access over OpenRouter is available.
+  "Not readable" is shown honestly with the last observed limit time. The web shows it in the organization settings
+  ("Modellzugang und Kontingente"); the CLI has `agent-platform quotas --org ORG` (E-04, `agent-parity.md`).
+  Corrected 2026-12-01 ([ADR-091](091-subscriptions-at-a-glance.md) §3b): the answer carried a summary (`usable`,
+  `exhausted`, `next_release`) over the own subscription and the token files, shown as the counter "Subscriptions: n
+  available · m used up" of the situation view; it never counted the further subscriptions the pool uses and
+  contradicted the provider line of "My subscriptions" right below it. Summary and counter are removed; the one count
+  is that provider line.
 - One rule per subscription (`agent_hub.models.quotas`, corrected 2026-11-26 with ADR-091 §3): its **binding window** is
   the window of the whole subscription with the highest use – a window whose reset has passed counts 0, the week on a
   tie (an operator subscription's `used_percent`/`resets_at` are those of it); it is **exhausted** by the rule of §2

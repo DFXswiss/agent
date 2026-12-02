@@ -20,7 +20,8 @@ had a fork of each repository, and earlier pull requests came from those forks.
 3. **Finding the fork.** First `GET /repos/{login}/{name}` (one request in the common case) when it is a fork whose
    `parent` is the repository; else the repository's fork list for one owned by the identity, so a fork with another
    name is found. Forks in organisations of the identity are not searched (the identity's own account is GitHub's
-   default target of a fork).
+   default target of a fork). HOT-56: the first request is only a shortcut; every answer of it other than that fork
+   (also the redirect of a renamed fork's old name) leads to the fork list.
 4. **Creating the fork at execution.** A fork is a write; it is created by the executor (after the hub registered the
    operation), never in the pre-check. GitHub creates forks asynchronously: the executor waits for the fork's default
    branch (1, 2, 4, 8 s) and otherwise fails retryable; a repeated `POST …/forks` answers the existing fork.

@@ -125,7 +125,7 @@ and send reminders and frames twice (HUB-15, HUB-16; AUD-01 D-03). The hub is op
 | `GET /v1/wraps` | user | `?scope=&scope_id=&epoch=` → wraps where recipient = me (an own-identity agent: recipient = the agent, ADR-082) |
 | `POST /v1/wraps` | user | `{wraps:[{scope,scope_id,epoch,recipient_id,wrap,sig}]}` → `{stored,ignored}`; `wrapped_by` = the caller (an own-identity agent: the agent); a wrap to an agent is announced on its user's channel |
 | `GET /v1/orgs/{org}/catch-up` | org:member | → list of `{scope,scope_id,epoch,recipient_id}` without wrap that this caller may create (W2); for an own-identity agent the slots it may fill as its user's agent, with its user's `cred` scope (ADR-082 §9.4) |
-| `GET /v1/orgs/{org}/quotas` | org:member | → `{own:{windows:[as GET /v1/me/quotas],unreadable:{since}\|null,limited:{at,until,readable}\|null},operator:{granted,subscriptions:[{label,state:usable\|exhausted\|blocked\|deferred\|ignored,readable,used_percent\|null,resets_at,limited_at,until,fetched_at,fable?:{used_percent\|null,resets_at\|null,release\|null}}]},platform:{available},summary:{usable,exhausted,next_release}}`: the caller's own subscription with its latest observed limit, the operator's subscriptions of the platform devices serving the organization when it may use them (verified platform log, ADR-079; file names only; optional `fable` for using Fable only, ADR-091 §3a: `used_percent`/`resets_at` of the fullest of the 5 hours and the week of Fable – never the week of all models – and `release`, the reset of the last of the 5 hours, the week and the week of Fable at 100 % or more, a used-up one without a known reset counting as the time of the answer; `null` while none is used up), whether DFX access over OpenRouter is available, and the counts over the listed subscriptions; read log `read.org.quotas` (KOR-50, ADR-081 §6) |
+| `GET /v1/orgs/{org}/quotas` | org:member | → `{own:{windows:[as GET /v1/me/quotas],unreadable:{since}\|null,limited:{at,until,readable}\|null},operator:{granted,subscriptions:[{label,state:usable\|exhausted\|blocked\|deferred\|ignored,readable,used_percent\|null,resets_at,limited_at,until,fetched_at,fable?:{used_percent\|null,resets_at\|null,release\|null}}]},platform:{available}}`: the caller's own subscription with its latest observed limit, the operator's subscriptions of the platform devices serving the organization when it may use them (verified platform log, ADR-079; file names only; optional `fable` for using Fable only, ADR-091 §3a: `used_percent`/`resets_at` of the fullest of the 5 hours and the week of Fable – never the week of all models – and `release`, the reset of the last of the 5 hours, the week and the week of Fable at 100 % or more, a used-up one without a known reset counting as the time of the answer; `null` while none is used up), and whether DFX access over OpenRouter is available. No count (ADR-091 §3b): the one count of the subscriptions is the provider line of "My subscriptions" over `GET /v1/me/subscriptions` and the token files of this answer; the `summary {usable, exhausted, next_release}` of earlier releases counted only the own subscription and the token files and is gone; read log `read.org.quotas` (KOR-50, ADR-081 §6) |
 | `GET /v1/platform/log` | user | `?after=` → platform log entries |
 | `POST /v1/platform/log` | entry signed by the platform root (operator CLI `agent-hub platform …`; no session needed) | `{expected_seq,entries[]}` → `{head}`; types of `04-crypto.md` §4.8 incl. `device_decertify` (hub then refuses the device, sets `decertified`, marks affected scopes `rotation_pending`, sends `decertified` hint) |
 | `GET /v1/platform/enrollments` | root-signed request (§1) | `?after=&limit=` (optional) → pending platform device enrollments with verified `inv_sig` (for `certify-pending`) and the platform log: without paging the whole log from its start when it has at most 10 000 entries, else `400 request_invalid` `{paging_required:true}` (an old CLI must not extend a cut log); with paging the entries after `after` and `next_after` (the operator CLI reads page by page) |
@@ -234,7 +234,7 @@ the same endpoints (`11-agent-access.md`, KOR-24 parity); continuing is `POST /v
 Every task has one attention record (`hub.task_attention`, 02-data-model.md §2.4), derived by the hub from metadata
 it already holds and refreshed at the end of every transaction that changes an input (task and session transitions,
 prompts, operation states). `attention_row` = `{task_id,category,reason,ref_kind,ref_id,since,seq,subagents_total,
-subagents_active,updated_at,wait_until?}`; `wait_until` (time or null) only on the records `working/quota_wait` and
+subagents_active,updated_at,wait_until?}`; `wait_until` (time or null) only on the records `blocked/quota_wait` (until 2026-12-01 `working/quota_wait`) and
 `needs_decision/quota_choice` (a session suspended with `model_quota_exhausted`: the time the task continues by
 itself, ADR-081 §5); categories and reasons: `contracts/enums/attention.json`; derivation: ADR-076 §2
 (normative). Every change is sent to the org's browsers as the stream frame `attention` (the `attention_row`) for
@@ -303,7 +303,11 @@ stopped the session. Refusals in a row for the same prompts (sessions refused be
 – the task never fails for want of capacity (ADR-075 §7). The attempt resumes from the last session that
 ran, on whichever device (§4.6.3; a refused session never ran an agent).
 Capacity warning: when `vm_slots_free / vm_slots_total < 0.1` the device carries `capacity_low:true` in all
-device lists (UI badge) and in metrics (alert rule, `08-monitoring.md`).
+device lists (UI badge) and in metrics (alert rule, `08-monitoring.md`). A current runner (ADR-364) derives both
+counters from the bytes of the real host - `vm_slots_total` the VMs of its default size the RAM above the reserve
+holds, `vm_slots_free` those that fit into what is really free now, and 0 while its CPU is over its bound - so the
+warning says that the host is really short, not that a count of slots is used up; `vm_memory_used_mib` is the
+memory the host really uses.
 
 #### 4.6.3 Follow-up prompts
 
@@ -378,6 +382,26 @@ follow-up's, without a new prompt; after a user's "Stop" or on a closed task the
   (`device_shutdown`, `guest_unreachable`) gets the successor on any device, itself included.
 - **Lost device.** Its later transitions for the session are refused, its registrations denied (H1), its events
   stamped after the move refused (E7); it gets `reconcile` and finds the session no longer listed.
+
+#### 4.6.6 Failures of the platform and stalled transitional states (HOT-51, ADR-371)
+
+- **Automatic next attempt.** A main session that fails with a reason the platform is responsible for
+  (`vm_start_failed`, `guest_unreachable`, `sandbox_failed`, `agent_start_failed`, `agent_exited`, `delivery_failed`,
+  `device_offline`, `device_shutdown`, `hook_unavailable`, `vm_set_aside`, `stalled`, and `model_access_unavailable`
+  while the owner holds a model credential) gets the hub's next attempt, unless a user stopped it, it was `stopping`,
+  the task is closed, it is a local session or nothing is to be continued: first transition `requested` with
+  `platform_recovery`, `session_row.recovery_of`/`recovery_cause`/`recovery_attempt`, audit `session.recovered`. It
+  takes the undelivered prompts and, for a running turn, first the last accepted prompt again (`failover_of` the failed
+  session, as §4.6.5). Attempt n waits 30 s, 2 min, 10 min (task `scheduling`, reason `recovering`); a prompt of a
+  person ends the wait. After three attempts in a row since the last session a person caused: audit
+  `session.recovery_exhausted`, the task stays `failed`.
+- **Watchdog.** The job `failover.watchdog` (30 s) ends a session of an online device that stays longer than its
+  maximum in `requested` (placed: 20 min since the placement), `vm_assigning` (20 min), `vm_ready` (10 min),
+  `sandbox_ready` (10 min), `agent_starting` (15 min), `prompt_delivering` (20 min), `resuming` (20 min): `failed` with
+  `stalled` by the hub, `reconcile` to the device, then the automatic next attempt; `stopping` beyond 10 min ends
+  `stopped` with `stalled`. A main session `idle` or `suspended` that holds a prompt undelivered for 5 min (prompt and
+  state both that old; not a model-quota wait or a credit or budget stop) is ended the same way, and the attempt takes
+  the prompt at once, without the wait.
 
 ### 4.7 Operations (read-only for browsers)
 
@@ -597,6 +621,7 @@ receive → browser frame: p95 < 300 ms on LAN.
 | `PUT /v1/device/tasks/{task}/modes/{mode}` **(KOR-75)** | device:wg | `{on, operation_id}` → `{mode: task_mode \| null}`: the outcome of an `accepted`/`executing` `task.mode` of this task that the calling device registered (else `404`); on needs the operation's `triggered_by` with `wg:write` (`403`), who becomes `chosen_by` (way `sentence`); `409 mode_needs`; audit `task.mode_on`/`task.mode_off` with the device as actor (18-working-modes.md §3) |
 | `PUT /v1/device/tasks/{task}/modes/{mode}/driver` **(KOR-75)** | device:wg | `{driver: {step, counters, next_at, at}}` → `{on}`: the driver state as metadata while the mode is on (an older report changes nothing; a new step name is audited `task.mode_driver`); the device state section `task_modes {api, tasks}` carries the modes and the last reported state of the tasks of the device's live sessions |
 | `POST /v1/device/pr-links` | device:session | `{session_id,epoch,tag,sealed?}` → `{replayed}`: the opaque tag of a pull request the main session created (ADR-072 §8) and its sealed body (`04-crypto.md` §4.11a, KOR-48; absent or null from an older runner), rights as for a chunk; the epoch must be one of the workgroup (`400` at `/epoch`); the same tag for the same task again `replayed`, for another task `409 id_conflict` (the first task keeps it); a tag a person linked is replaced by the device's link (audit `pr.linked {epoch, replaced:true}`, ADR-084 §1). An older hub refuses `sealed` (`request_invalid` at `/sealed`); the runner then registers once more without it |
+| `POST /v1/device/pr-outcomes` **(HOT-53)** | device:session | `{items:[{session_id,epoch,tag,outcome,at}]}` (1–50; `outcome` `merged`, `closed` or `open` again, `at` GitHub's time) → `{items:[{epoch,tag,found,task?}]}` in the order asked: what became of pull requests the device's sessions opened, named by the tags of their links (repository and number stay on the device). An item whose session is unknown, did not run on the device or lies outside its workgroups, or whose link is unknown, a person's or another session's, is `found:false` and changes nothing; a changed outcome is stored with the link and audited `pr.outcome {epoch, outcome}`. Then, per task, the system's completion (`agent_hub.tasks.completion`, ADR-387): an open task whose pull requests all ended, on which no agent works and nobody is asked (attention `done` or `blocked`, no session running or starting) and which nobody reopened since its last outcome arrived is closed like `POST /v1/tasks/{task}/close` with `completed_by` `system` and audit `task.close {by:"system", reason:"pulls_done", pulls, epoch, tag, outcome, at}` (the number of its pull requests and the link of the last that ended). `task` = `{task_id, state}`: `completed` (booked by this request), `closed` (already closed) or `open` with `waiting` `pulls_open`, `agent` or `reopened`. A prompt afterwards reopens the task as before |
 
 Outbox item kinds and their effect at the hub (closed list `contracts/enums/outbox-item-kinds.json`; credentials, operation registrations and device responses use their own endpoints, never the outbox):
 
@@ -1035,7 +1060,7 @@ Operation codes (in operation results): `unknown_type`, `params_invalid`, `repo_
 `model_access_unavailable`, `vm_start_failed`, `vm_set_aside` (the workgroup's VM was set aside after a failed restart
 and no replacement could be made, HOT-34), `guest_unreachable`, `sandbox_failed`, `agent_start_failed`,
 `agent_exited`, `prompt_refused`, `delivery_failed`, `device_offline`, `device_shutdown`, `capacity_exhausted`,
-`runtime_exceeded`, `budget_exceeded`, `credit_exhausted` (also a task's `scheduling` reason, `12-billing.md` §7), `oom`, `unassigned`. Additional operation codes: `tree_mismatch`, `no_changes`; `identity_forbidden` and `identity_unavailable` (KOR-47,
+`runtime_exceeded`, `budget_exceeded`, `credit_exhausted` (also a task's `scheduling` reason, `12-billing.md` §7), `oom`, `unassigned`, `stalled` (written by the hub's watchdog, §4.6.6). Additional operation codes: `tree_mismatch`, `no_changes`; `identity_forbidden` and `identity_unavailable` (KOR-47,
 ADR-078); `conflict_markers`, `conflicts_unresolved`, `merge_outdated`, `merge_pending`, `merge_unsupported`,
 `workspace_dirty` (KOR-48, ADR-084 §4); `mode_not_instructed`, `mode_needs` (KOR-75, ADR-098 §3). Additional: `identity_forbidden` (403, a GitHub identity the caller may not choose there; KOR-47); working modes (KOR-75, ADR-098 §3): `mode_needs` (409, `detail.modes`), `mode_needs_instruction` (403, an agent paired in a session).
 

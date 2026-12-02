@@ -1,0 +1,375 @@
+"""U-RUN-contexts HOT-53: the device reads what became of the pull requests its tasks opened and reports it to the hub
+(`agent_runner.contexts.outcomes`), against the GitHub double, the runner store and a hub that answers like
+`POST /v1/device/pr-outcomes` (its answers are checked against the contract).
+
+Red on the old state: nothing ever looked at a pull request after it was opened - 31 of 72 tasks without an agent were
+long done on 2026-12-01 and stayed open until a person closed each one.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from agent_runner.contexts import outcomes
+from agent_runner.contexts.cache import Cache
+from agent_runner.contexts.env import ContextEnv
+from agent_runner.crypto import context as crypto
+from agent_runner.crypto.ids import uuid7
+from agent_runner.github.client import GitHubError
+from agent_runner.orgs.keys import load_scope_key
+from agent_runner.sync.http import HubRefusal, HubTransportError
+
+from ..operations.kit import TASK, WG
+from ..sync.fakehub import SCHEMAS
+from .conftest import REPO
+from .run10_kit import R10, run10
+from .test_merge_base import repo, world
+
+MERGED_AT = 1_800_000_100
+
+
+def contract_check(schema: str, instance: object) -> None:
+    assert SCHEMAS.errors(schema, instance) == []
+
+
+TAG = "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqo"
+
+
+@dataclass
+class Hub:
+    """`POST /v1/device/pr-outcomes` of the hub: the bodies sent and, per request, the answer or the error to raise;
+    without one it answers every item with `state` (found, the task of the session)."""
+
+    sent: list[dict[str, Any]] = field(default_factory=list)
+    queued: list[Any] = field(default_factory=list)
+    state: str = "completed"
+
+    async def request(self, method: str, target: str, body: Any = None) -> dict[str, object]:
+        assert (method, target) == ("POST", outcomes.TARGET)
+        contract_check("api/device-pr-outcomes-post.request.json", body)
+        self.sent.append(body)
+        if self.queued:
+            found = self.queued.pop(0)
+            if isinstance(found, BaseException):
+                raise found
+            return dict(found)
+        answer: dict[str, object] = {
+            "items": [
+                {
+                    "epoch": item["epoch"],
+                    "tag": item["tag"],
+                    "found": True,
+                    "task": {"task_id": TASK, "state": self.state},
+                }
+                for item in body["items"]
+            ]
+        }
+        contract_check("api/device-pr-outcomes-post.response.json", answer)
+        return answer
+
+
+def contexts(r: R10, hub: Hub, tmp: Path) -> ContextEnv:
+    return ContextEnv(
+        sessions=r.ok.kit.session_env,
+        hub=hub,
+        signing_key=Ed25519PrivateKey.generate(),
+        cache=Cache(tmp / "contexts"),
+        scratch=tmp,
+    )
+
+
+async def opened(
+    r: R10, sid: str, number: int = 1, *, link: tuple[int, str] | None = (1, TAG), state: str = "done"
+) -> str:
+    """A succeeded `github.create_pull_request` of the task whose link the hub accepted (`state`), with its epoch and
+    tag (None: registered before the runner kept them)."""
+    op_id = uuid7()
+    epoch, tag = link or (None, None)
+    async with r.ok.env.pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO runner.operation (id, session_id, task_id, wg_id, org_id, type, state, params, result)"
+            " SELECT %s, %s, %s, %s, org_id, 'github.create_pull_request', 'succeeded', %s, %s FROM runner.session"
+            " WHERE id = %s",
+            (
+                op_id,
+                sid,
+                TASK,
+                WG,
+                json.dumps({"repo": REPO, "head": "feature", "base": "main", "title": "Feature"}),
+                json.dumps({"number": number, "url": "https://github.test/pull/1"}),
+                sid,
+            ),
+        )
+        await conn.execute(
+            "INSERT INTO runner.context_pr_link (operation_id, state, epoch, tag) VALUES (%s, %s, %s, %s)",
+            (op_id, state, epoch, tag),
+        )
+    return op_id
+
+
+def merge(github: Any, number: int = 1, *, merged: bool = True) -> None:
+    pull = repo(github).item(number)
+    pull.state, pull.closed = "closed", MERGED_AT
+    if merged:
+        pull.merged_sha, pull.merged_at = "a" * 40, MERGED_AT
+
+
+async def rows(r: R10) -> list[tuple[Any, ...]]:
+    async with r.ok.env.pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT outcome, epoch, tag, task_state, waiting, checked_at IS NOT NULL FROM runner.pr_outcome"
+            " ORDER BY operation_id"
+        )
+        return list(await cur.fetchall())
+
+
+async def session_state(r: R10, sid: str, value: str) -> None:
+    async with r.ok.env.pool.connection() as conn:
+        await conn.execute("UPDATE runner.session SET state = %s WHERE id = %s", (value, sid))
+
+
+def reads(github: Any) -> int:
+    return sum(1 for path in github.paths() if path.endswith("/pulls/1"))
+
+
+def test_a_merged_pull_request_is_reported_once_and_never_read_again(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    github = start_github(world=world())
+    merge(github)
+    hub = Hub()
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        await session_state(r, sid, "idle")
+        await opened(r, sid)
+        env = contexts(r, hub, tmp_path)
+        assert await outcomes.round(env) == 1
+        [sent] = hub.sent
+        assert sent == {
+            "items": [
+                {"session_id": sid, "epoch": 1, "tag": TAG, "outcome": "merged", "at": "2027-01-15T08:01:40.000Z"}
+            ]
+        }
+        assert await rows(r) == [("merged", 1, TAG, "completed", None, True)]
+        before = reads(github)
+        assert await outcomes.round(env) == 0  # the task is completed: nothing to read or report
+        assert (reads(github), len(hub.sent)) == (before, 1)
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_an_open_pull_request_is_read_sparingly(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
+    github = start_github(world=world())
+    hub = Hub()
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        await session_state(r, sid, "working")
+        await opened(r, sid)
+        env = contexts(r, hub, tmp_path)
+        assert await outcomes.round(env) == 0
+        assert reads(github) == 0  # never while a session of its task works
+        await session_state(r, sid, "idle")
+        assert await outcomes.round(env) == 0
+        assert reads(github) == 1
+        assert await rows(r) == [("open", None, None, None, None, True)]
+        assert await outcomes.round(env) == 0  # read again only after RECHECK
+        assert reads(github) == 1
+        async with r.ok.env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.pr_outcome SET checked_at = checked_at - interval '16 minutes'")
+        merge(github, merged=False)
+        hub.state = "open"
+        hub.queued.append(
+            {
+                "items": [
+                    {
+                        "epoch": 1,
+                        "tag": TAG,
+                        "found": True,
+                        "task": {"task_id": TASK, "state": "open", "waiting": "agent"},
+                    }
+                ]
+            }
+        )
+        assert await outcomes.round(env) == 1
+        assert hub.sent[-1]["items"][0]["outcome"] == "closed"
+        assert await rows(r) == [("closed", 1, TAG, "open", "agent", True)]
+        # the task stays open: reported again next round, without reading GitHub
+        before = reads(github)
+        assert await outcomes.round(env) == 1
+        assert reads(github) == before
+        assert hub.sent[-1]["items"][0]["outcome"] == "closed"
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_a_link_without_its_tag_is_named_under_every_epoch(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
+    github = start_github(world=world())
+    merge(github)
+    hub = Hub()
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        await session_state(r, sid, "idle")
+        op_id = await opened(r, sid, link=None)
+        async with r.ok.env.pool.connection() as conn:
+            key = await load_scope_key(conn, r.ok.kit.session_env.storage_key, "wg", WG, 1)
+        assert key is not None
+        tag = crypto.pr_link_tag(crypto.pr_link_key(key), REPO, 1)
+        hub.queued.append(
+            {"items": [{"epoch": 1, "tag": tag, "found": True, "task": {"task_id": TASK, "state": "closed"}}]}
+        )
+        env = contexts(r, hub, tmp_path)
+        assert await outcomes.round(env) == 1
+        assert [(item["epoch"], item["tag"]) for item in hub.sent[0]["items"]] == [(1, tag)]
+        assert await rows(r) == [("merged", 1, tag, "closed", None, True)]
+        # a link the hub does not know is not reported again
+        second = await opened(r, sid, 2, link=(1, TAG))
+        async with r.ok.env.pool.connection() as conn:
+            await conn.execute(
+                "INSERT INTO runner.pr_outcome (operation_id, outcome, outcome_at, checked_at)"
+                " VALUES (%s, 'merged', now(), now())",
+                (second,),
+            )
+        hub.queued.append({"items": [{"epoch": 1, "tag": TAG, "found": False}]})
+        assert await outcomes.round(env) == 1
+        async with r.ok.env.pool.connection() as conn:
+            cur = await conn.execute("SELECT task_state FROM runner.pr_outcome WHERE operation_id = %s", (second,))
+            assert await cur.fetchone() == ("unknown",)
+        assert await outcomes.round(env) == 0
+        assert op_id
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_what_cannot_be_read_is_logged_and_tried_again(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
+    github = start_github(world=world())
+    hub = Hub()
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        await session_state(r, sid, "idle")
+        env = contexts(r, hub, tmp_path)
+        missing = await opened(r, sid, 99, link=(1, TAG))  # GitHub does not know it
+        assert await outcomes.round(env) == 0
+        assert any(f"pr_outcome_unread operation_id={missing} reason=github_not_found" in line for line in r.ok.lines)
+        async with r.ok.env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.pr_outcome SET checked_at = NULL")
+            await conn.execute("UPDATE runner.session SET turn_actor = NULL WHERE id = %s", (sid,))
+        assert await outcomes.round(env) == 0  # nobody to read it for
+        assert any("reason=identity_github_not_connected" in line for line in r.ok.lines)
+        await r.ok.settings(["octo-org/second"])
+        async with r.ok.env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.pr_outcome SET checked_at = NULL")
+        assert await outcomes.round(env) == 0
+        assert any("reason=repo_not_allowed" in line for line in r.ok.lines)
+        async with r.ok.env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.pr_outcome SET checked_at = NULL")
+            await conn.execute("UPDATE runner.operation SET session_id = %s WHERE id = %s", (uuid7(), missing))
+        assert await outcomes.round(env) == 0
+        assert any("reason=session" in line for line in r.ok.lines)
+        assert hub.sent == []
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_a_refused_token_is_logged(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
+    github = start_github(world=world())
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        await session_state(r, sid, "idle")
+        await opened(r, sid)
+        assert await outcomes.round(contexts(r, Hub(), tmp_path)) == 0
+        assert any("pr_outcome_unread" in line and "reason=identity" in line for line in r.ok.lines)
+
+    run10(store_dsn, github, tmp_path, body, token="not a token")
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        HubTransportError("hub_unreachable"),
+        HubRefusal(403, "forbidden"),
+        {"items": []},
+        {"items": [{"epoch": 1, "tag": TAG, "found": True, "task": {"task_id": TASK, "state": "gone"}}]},
+        [],
+    ],
+)
+def test_a_hub_that_does_not_answer_is_asked_again(
+    store_dsn: str, start_github: Any, tmp_path: Path, failure: Any
+) -> None:
+    github = start_github(world=world())
+    merge(github)
+    hub = Hub(queued=[failure])
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        await session_state(r, sid, "idle")
+        await opened(r, sid)
+        env = contexts(r, hub, tmp_path)
+        assert await outcomes.round(env) == 0
+        assert any("pr_outcome_report_" in line for line in r.ok.lines)
+        assert await rows(r) == [("merged", None, None, None, None, True)]
+        assert await outcomes.round(env) == 1  # next round: reported, without reading GitHub again
+        assert await rows(r) == [("merged", 1, TAG, "completed", None, True)]
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_reports_go_in_pages(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    github = start_github(world=world())
+    merge(github)
+    hub = Hub()
+    monkeypatch.setattr(outcomes, "PAGE", 1)
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        await session_state(r, sid, "idle")
+        await opened(r, sid)
+        await opened(r, sid, link=(1, "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrk"))
+        assert await outcomes.round(contexts(r, hub, tmp_path)) == 2
+        assert [len(sent["items"]) for sent in hub.sent] == [1, 1]
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_due_takes_the_oldest_checks_first_and_bounds_a_round() -> None:
+    now = datetime(2026, 12, 1, 12, tzinfo=UTC)
+
+    def pull(n: int, *, checked: datetime | None = None, outcome: str | None = None, busy: bool = False) -> Any:
+        return outcomes.Pull(f"op{n}", "s", "t", "w", REPO, n, None, outcome, None, checked, None, None, busy)
+
+    items = [
+        pull(1, checked=now - timedelta(minutes=20)),
+        pull(2),
+        pull(3, checked=now - timedelta(minutes=40)),
+        pull(4, checked=now - timedelta(minutes=5)),  # checked recently
+        pull(5, outcome="merged"),  # ended: never again
+        pull(6, busy=True),
+    ]
+    assert [item.number for item in outcomes.due(items, now)] == [2, 3, 1]
+    many = [pull(n) for n in range(100)]
+    assert len(outcomes.due(many, now)) == outcomes.READS_PER_ROUND
+
+
+def test_the_state_of_an_answer() -> None:
+    assert outcomes.state_of({"state": "open"}) == ("open", None)
+    merged = {"state": "closed", "merged": True, "merged_at": "2026-12-01T10:00:00Z"}
+    assert outcomes.state_of(merged) == ("merged", datetime(2026, 12, 1, 10, tzinfo=UTC))
+    closed = {"state": "closed", "merged": False, "closed_at": "2026-12-01T10:00:00.5Z"}
+    assert outcomes.state_of(closed)[0] == "closed"
+    for invalid in ({"state": "weird"}, {"state": "closed"}, {"state": "closed", "merged": True}):
+        with pytest.raises(GitHubError):
+            outcomes.state_of(invalid)
+    assert outcomes.utc_time(datetime(2026, 12, 1, 11, 2, 3, 456789, tzinfo=UTC)) == "2026-12-01T11:02:03.456Z"
