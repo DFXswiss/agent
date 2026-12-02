@@ -137,6 +137,16 @@ What existed (and is reused, not duplicated):
   deliverer's lock and a fresh read of its state, its guest session is stopped in the background, and §1 starts it
   again; the runner places that start only in a VM with room (`session_room`), so the full VM gets none. A VM that
   does not answer the read is not judged.
+- **A guest's report is never discarded** (second incident, 2026-12-01 20:46–20:53 UTC: the guest's control process
+  answered too slowly, the notice addon's decision hook failed 21 times, the guest ended six working sessions with
+  `failed`/`hook_unavailable` and stopped their units – and the runner logged six `record_skipped kind=session.state
+  error=ValueError`, so hub and runner kept them `working`; the owner's requirement, in short: the runner never
+  discards a state report of the guest, an unreadable one makes the session failed, never working). The cause: the runner's own list of
+  failure reasons (`agent_runner.sessions.records.FAILURE_REASONS`) lacked `hook_unavailable` (and `device_failed`,
+  `stalled`), so `advance` refused the guest's report. The list now equals `contracts/enums/session-failure-reasons.json`
+  (a test compares them), and a `session.state` report of a session on the VM that cannot be read or applied ends the
+  session `failed`/`guest_unreachable` (fact line `runner.journal state_unreadable`) instead of being skipped; §1 starts
+  it again.
 - "Not counted as running": a task whose session hangs in a transitional state no longer stays `starting` – after the
   maximum it is `scheduling/recovering` and then either runs or, after the last attempt, is `failed` and counts as
   stuck. The overview groups themselves change in stage 2 (the situation "Steckt fest" here, the other situations in

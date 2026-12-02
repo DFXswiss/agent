@@ -66,8 +66,14 @@ FAILURE_REASONS = frozenset(
         "model_quota_exhausted",
         "oom",
         "unassigned",
+        "hook_unavailable",
+        "device_failed",
+        "stalled",
     }
 )
+"""Exactly `contracts/enums/session-failure-reasons.json` (`tests/platform/runner/sessions/test_journal.py`):
+a reason missing here made `advance` refuse a guest's `failed` report, and the session stayed `working` (HOT-51,
+incident of 2026-12-01: `hook_unavailable`)."""
 _REASON_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 _VERSION_RE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$")
 COLUMNS = (
