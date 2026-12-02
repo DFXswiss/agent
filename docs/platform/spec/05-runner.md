@@ -1053,6 +1053,41 @@ blank line); it is part of the decision, not an addon. A row without it gets no 
   notice (joined by a blank line). Claude Code 2.1.330 sends no `SessionStart` hook (ADR-029), so the first decorated
   answer is the earliest point.
 
+### 5.6 Operator profiles (py-spy, ADR-465)
+
+A platform operator takes a profile of a platform process without a shell in the VM or on the device:
+`agent-platform device profile` sends the device request `process.profile` (E2E sealed like every device request).
+
+- **Who.** The runner serves only a request the user signed itself (not one of the user's agents, so no session and
+  no hosted orchestrator) of a user with the platform role `operator` in the verified platform log; anyone else gets
+  `failed` `forbidden`. The guest serves the capture only on the control socket (root:`agent-ctl` 0660, control
+  token, `POST /v1/profile`); `api.sock` and the API port have no such route or op, nftables and the peer checks
+  are unchanged.
+- **Targets.** `control` (`agent_guest.control`) or `server` (`agent_guest.server`, the main PID of
+  `agent-guest-api.service`) of a running VM of the device, named by VM ID or Lima instance name; or `runner` (the
+  device's `agent_runner run` with its children). Work VMs (`wvm-…`) run neither guest process; they have no target.
+- **Modes.** `record` samples for `seconds` (1-300, default 30) at `rate` per second (1-1000, default 100) with the
+  flags `threads`, `gil`, `idle`, `native`, `subprocesses` and gives speedscope JSON; `dump` takes all thread stacks
+  once (`native`, `subprocesses`). The command line also writes an SVG flame graph and lists the 15 frames of most
+  self time.
+- **Never local variables.** No option reaches py-spy's `--locals`: `agent_guest.profiler` builds every command
+  line and refuses one that names it before anything runs; the wrapper on the device has no way to pass it either.
+  A profile holds function names, file names and line numbers only.
+- **The target runs on.** py-spy runs `--nonblocking` (it reads the target's memory without stopping it); at most
+  one capture per process at a time (`busy`, guest `409 state_conflict`); py-spy is killed after the duration plus
+  30 s; the output is bounded (64 MiB before compression, at most 98 chunks of 160 KiB gzip in the answer).
+- **Pinned binaries.** The guest image installs the binary of the pinned py-spy wheel (`images/versions.json`
+  `py_spy*`, sha256) to `/opt/agent-guest/bin/py-spy` (root, 0700). On a platform device `agent-runner service install
+  --profile platform` (root) installs the pinned macOS wheel's binary, the root-owned wrapper
+  `/usr/local/libexec/agent-runner-profile/profile-runner` and the sudoers rule `/etc/sudoers.d/agent-runner-profile`
+  (the runner account may run only that wrapper as root; the wrapper finds the runner's PID from launchd itself);
+  `service uninstall` removes them. Nothing is downloaded when a profile is taken.
+- **Journal.** The runner logs every request: `runner.profile capture request_id=… user=… target=… vm=… mode=…
+  seconds=… rate=… flags=… result=ok|<reason> bytes=…`; the guest's control unit logs `agent-guest-control: profile
+  process=… mode=… … result=…`; the hub audits the device request (who, kind, state).
+- **Answer.** The gzip of the profile in `chunk` responses, then `done` with size, SHA-256 and the number of chunks;
+  the command line checks both before it writes the files (runbook `runbooks/profiling.md`).
+
 ## 6. Session lifecycle
 
 ### 6.1 Start (main session) – steps, states, budget

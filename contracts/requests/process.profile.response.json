@@ -1,0 +1,118 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/requests/process.profile.response.json",
+  "title": "device response body process.profile",
+  "description": "Plaintext body of a device response to process.profile (05-runner.md section 5.6): the profile as gzip, split into chunk responses (index 0..n-1, each at most 160 KiB before base64), then one final done that names the number of chunks and the size and SHA-256 of the uncompressed output (speedscope JSON of a record, the text of a dump); or one final failed. Never contains local variables, arguments or a secret.",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "step": {
+          "type": "string",
+          "const": "chunk"
+        },
+        "index": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 97
+        },
+        "data": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 218456,
+          "pattern": "^[A-Za-z0-9+/]+={0,2}$"
+        }
+      },
+      "required": [
+        "step",
+        "index",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "step": {
+          "type": "string",
+          "const": "done"
+        },
+        "target": {
+          "type": "string",
+          "enum": [
+            "control",
+            "server",
+            "runner"
+          ]
+        },
+        "vm": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,62}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "record",
+            "dump"
+          ]
+        },
+        "format": {
+          "type": "string",
+          "enum": [
+            "speedscope",
+            "text"
+          ]
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 67108864
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "chunks": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 98
+        }
+      },
+      "required": [
+        "step",
+        "target",
+        "vm",
+        "mode",
+        "format",
+        "bytes",
+        "sha256",
+        "chunks"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "step": {
+          "type": "string",
+          "const": "failed"
+        },
+        "code": {
+          "$ref": "objects.json#/$defs/failure_code"
+        }
+      },
+      "required": [
+        "step",
+        "code"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

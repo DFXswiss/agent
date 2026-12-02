@@ -1279,6 +1279,17 @@
    "MAX_ENTRIES": "answer",
    "MAX_MANIFEST_BYTES": "size",
    "MAX_PATH": "size"
+  },
+  "src/agent_guest/profiler.py": {
+   "MAX_OUTPUT_BYTES": "size",
+   "MAX_RATE": "rate",
+   "MAX_SECONDS": "time"
+  },
+  "src/agent_runner/profiling/install.py": {
+   "MAX_WHEEL": "size"
+  },
+  "src/agent_runner/profiling/requests.py": {
+   "MAX_CHUNKS": "answer"
   }
  },
  "slices": {
@@ -2208,6 +2219,22 @@
   },
   "contracts/ws/sse/query.json": {
    "/properties/browser/maxItems": "open"
+  },
+  "contracts/guest/profile.request.json": {
+   "/properties/rate/maximum": "rate",
+   "/properties/seconds/maximum": "time"
+  },
+  "contracts/guest/profile.response.json": {
+   "/properties/bytes/maximum": "size"
+  },
+  "contracts/requests/process.profile.request.json": {
+   "/properties/rate/maximum": "rate",
+   "/properties/seconds/maximum": "time"
+  },
+  "contracts/requests/process.profile.response.json": {
+   "/oneOf/0/properties/index/maximum": "answer",
+   "/oneOf/1/properties/bytes/maximum": "size",
+   "/oneOf/1/properties/chunks/maximum": "answer"
   }
  }
 }

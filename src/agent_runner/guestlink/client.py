@@ -26,6 +26,7 @@ Transport: the Unix socket `<lima instance dir>/sock/agent-guest.sock` that Lima
 | `orchestrator_import(session_id, state)` | `POST /v1/sessions/{id}/orchestrator/import` |
 | `answer_relay(pending_id, answer)` | `POST /v1/relay/{id}/answer` (the hub's answer to a `hub.relay` record) |
 | `metrics()` | `GET /v1/metrics` |
+| `profile(request)` | `POST /v1/profile` (a py-spy profile of the control or API process, 05-runner.md section 5.6) |
 
 The tar answers go chunk by chunk to an awaitable `write`: the caller writes them outside the event loop's thread
 (`bulkio.FileSink`, HOT-49), never with a blocking call in it.
@@ -66,6 +67,10 @@ workspace of many files."""
 ORCHESTRATOR_TIMEOUT_S = 60.0
 """Limit of the orchestrator keys call (the guest runs the agent tool, which draws the keys) and of a relay answer
 (up to 8 MiB of the hub's answer, b64u)."""
+PROFILE_DEFAULT_S = 30
+"""The duration of a profile `record` without `seconds` (the guest's default, `agent_guest.profiler`)."""
+PROFILE_MARGIN_S = 60.0
+"""Read limit of a profile beyond its duration: py-spy's grace (30 s) and the transfer of up to 64 MiB compressed."""
 BASE_URL = "http://agent-guest"
 HEALTH_STATES = frozenset({"unassigned", "assigned", "broken"})
 CONTROL_ACTIONS = frozenset({"interrupt", "stop", "suspend"})
@@ -376,6 +381,13 @@ class GuestClient:
 
     async def metrics(self) -> dict[str, Any]:
         return await self._json("metrics", "GET", "/v1/metrics")
+
+    async def profile(self, request: Mapping[str, Any]) -> dict[str, Any]:
+        """A py-spy profile of the guest's control or API process (`guest/profile.request.json`); the read limit is
+        the capture's duration plus `PROFILE_MARGIN_S`."""
+        seconds = request.get("seconds", PROFILE_DEFAULT_S) if request.get("mode") == "record" else 0
+        timeout = float(seconds) + PROFILE_MARGIN_S
+        return await self._json("profile", "POST", "/v1/profile", json=dict(request), timeout=timeout)
 
     async def orchestrator_keys(self, session_id: str, request: Mapping[str, Any]) -> dict[str, Any]:
         path = f"/v1/sessions/{_segment(session_id, 'orchestrator')}/orchestrator/keys"
