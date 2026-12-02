@@ -178,6 +178,8 @@ SPEC_JOURNAL = {
     "session.hook": "event tool decision reason path",
     "session.file": "path op sha256 size patch",
     "session.tools_ready": "tools at",
+    # contracts/changes/DRAFT-PR.md: a task changed a repository for ten minutes without a pull request
+    "session.pr_missing": "since at",
     "usage": "request_id model provider input_tokens output_tokens cache_read_tokens cache_write_tokens"
     " thinking_tokens cost_usd context_window_tokens request_bytes response_bytes status",
     "operation.request": "pending_id operation_id type params idempotency_key requested_at",
@@ -705,7 +707,7 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     ),
     "github.create_branch": ("repo branch from github_identity", "branch sha fork", "repo branch", 86400),
     "github.commit": (
-        "repo branch message paths github_identity author committer co_authors signing merge decisions",
+        "repo branch message paths github_identity author committer co_authors signing merge decisions allow_empty",
         "commit_sha parent_sha tree_sha files_changed merge_parent fork",
         "repo branch parent_sha tree_sha",
         86400,

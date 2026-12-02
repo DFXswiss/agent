@@ -47,6 +47,9 @@
   "src/agent_guest/control_routes/capture.py": {
    "MAX_PATH": "size"
   },
+  "src/agent_guest/control_routes/draft_pr.py": {
+   "MAX_TEXT": "size"
+  },
   "src/agent_guest/control_routes/hooks.py": {
    "MAX_HINTS": "answer",
    "MAX_JOURNAL_PATH": "size"
@@ -92,6 +95,9 @@
    "memory_max": "resource",
    "runtime_max_sec": "time",
    "tasks_max": "resource"
+  },
+  "src/agent_guest/hook_addons/draft_pr.py": {
+   "MAX_TEXT": "size"
   },
   "src/agent_guest/hook_addons/file_changes.py": {
    "MAX_PATH": "size"
