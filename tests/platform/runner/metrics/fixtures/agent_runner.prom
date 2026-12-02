@@ -66,6 +66,7 @@ agent_runner_vm_room_checks_total{result="room"} 7
 agent_runner_vm_room_checks_total{result="full"} 1
 agent_runner_vm_room_checks_total{result="unmeasured"} 0
 agent_runner_vm_room_checks_total{result="size"} 0
+agent_runner_vm_room_checks_total{result="golden"} 0
 # HELP agent_runner_operator_github_connects_total GitHub connections made with the operator's GitHub token (approved users).
 # TYPE agent_runner_operator_github_connects_total counter
 agent_runner_operator_github_connects_total 0
