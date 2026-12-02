@@ -138,7 +138,7 @@ def test_install_reads_every_pin_from_versions_json() -> None:
 
 def test_every_download_is_verified_before_use() -> None:
     text = INSTALL.read_text(encoding="utf-8")
-    assert text.count("$(fetch ") == 4  # Claude Code (2), Node, every wheel of the agent tool
+    assert text.count("$(fetch ") == 5  # Claude Code (2), Node, every wheel of the agent tool, py-spy
     assert 'sha256sum -c --status || die "sha256 mismatch for $url"' in text
     assert len(re.findall(r"^\s*curl ", text, re.MULTILINE)) == 1  # only inside fetch()
 
