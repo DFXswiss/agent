@@ -223,18 +223,19 @@ test('"Fable": on all three levels only what is left for Fable, off no Fable inf
   await expect(account).toHaveAttribute('data-usable', 'no');
   await expect(account.getByTestId('subscriptions.account.free')).toHaveText('net 0% free');
   await expect(account.getByTestId('subscriptions.account.when')).toContainText('usable again');
-  // level 3: the 5 hours and the week of Fable instead of the week
-  await expect(windows).toHaveCount(2);
+  // level 3: every window Fable use counts in – the 5 hours, the week and the week of Fable
+  await expect(windows).toHaveCount(3);
   await expect(windows.nth(0)).toHaveAttribute('data-window', 'five_hour');
-  await expect(windows.nth(1)).toHaveAttribute('data-window', 'weekly:Fable');
-  await expect(windows.nth(1).getByTestId('subscriptions.account.window.free')).toHaveText('0% free');
+  await expect(windows.nth(1)).toHaveAttribute('data-window', 'seven_day');
+  await expect(windows.nth(2)).toHaveAttribute('data-window', 'weekly:Fable');
+  await expect(windows.nth(2).getByTestId('subscriptions.account.window.free')).toHaveText('0% free');
   await page.screenshot({ path: info.outputPath('page-fable.png'), fullPage: true });
   expect(await layoutProblems(page)).toEqual([]);
   // off again: the figures without Fable
   await fable.uncheck();
   await expect(page.getByTestId('subscriptions.section.free')).toHaveText('net 48% free');
   await expect(providers).not.toContainText('Fable');
-  // half of the week of Fable left: on, 5 hours 90 % × week of Fable 50 % = 45 % – the week (70 %) is no factor
+  // half of the week of Fable left, the week 70 % free: on, 5 hours 90 % × the fuller week (Fable, 50 %) = 45 %
   await reportQuotas(user.device, api.userId, [
     { window: 'five_hour', used_percent: 10, resets_in_s: 3 * 3600 },
     { window: 'seven_day', used_percent: 30, resets_in_s: 6 * 86400 },
@@ -246,6 +247,23 @@ test('"Fable": on all three levels only what is left for Fable, off no Fable inf
   await fable.check();
   await expect(page.getByTestId('subscriptions.section.free')).toHaveText('net 45% free');
   await expect(page.getByTestId('subscriptions.section.usable')).toHaveText('usable now: 1 of 1');
+  // the general week fuller than the week of Fable (90 % against 20 % used): before the fix the switch showed 5 hours
+  // 90 % × week of Fable 80 % = 72 % beside the general 9 %; now the week binds Fable too – 90 % × 10 % = 9 % both ways
+  await reportQuotas(user.device, api.userId, [
+    { window: 'five_hour', used_percent: 10, resets_in_s: 3 * 3600 },
+    { window: 'seven_day', used_percent: 90, resets_in_s: 6 * 86400 },
+    { window: 'weekly:Fable', used_percent: 20, resets_in_s: 6 * 86400 },
+  ]);
+  await page.goto('/subscriptions');
+  await page.getByTestId('login.submit').click();
+  await expect(page.getByTestId('subscriptions.section.free')).toHaveText('net 9% free');
+  await fable.check();
+  await expect(page.getByTestId('subscriptions.section.free')).toHaveText('net 9% free');
+  await page.getByTestId('subscriptions.section.why').click();
+  await expect(page.getByTestId('subscriptions.why.mode')).toContainText(
+    'the fuller of the week and the week of Fable',
+  );
+  await page.keyboard.press('Escape');
 });
 
 test('the readings show once, in their category on three levels, sorted, with an (i) at every figure', async ({

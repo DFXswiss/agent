@@ -1,8 +1,8 @@
 """`subscriptions history` against the hub double (SUB-HISTORY, ADR-091 section 3c): per step the mean of the one
 figure of the listed subscriptions as the chart of "My subscriptions" computes it - the 5 hours and the week (with
-`--fable` the 5 hours and the week of Fable), 0 % while not usable, nothing for one only to look at, an unreadable
-one or a step without a measurement (a gap) -, with the token files of the granted organizations for the holder of
-the role `operator`."""
+`--fable` the 5 hours and the fuller of the week and the week of Fable), 0 % while not usable, nothing for one only to
+look at, an unreadable one or a step without a measurement (a gap) -, with the token files of the granted organizations
+for the holder of the role `operator`."""
 
 from __future__ import annotations
 
@@ -136,6 +136,25 @@ def test_the_course_is_the_mean_of_the_figures_per_step(tool: Tool, hub: HubFake
     assert tool.run("subscriptions", "history", "--range", "1y")[1]["error"] == "invalid_argument"
     week = tool.run("subscriptions", "history", "--range", "7d")[1]
     assert (week["step"], len(week["lines"][0]["points"])) == (1800, 336)
+
+
+def test_with_fable_the_fuller_week_counts_never_freer_than_without(tool: Tool, hub: HubFake, account: User) -> None:
+    """2026-12-02: Fable use counts in the 5 hours, the week and the week of Fable; of the two weeks the fuller one is
+    the factor, so the figure with `--fable` is never above the one without it."""
+    primary, _team, _look = seed(hub, account)
+    later = at(300)
+    # the general week fuller than the week of Fable: 5 hours 90 % times week 10 % = 9 % both ways (72 % before the fix)
+    fuller = sample(at(1), win("five_hour", 10, later), win("seven_day", 90, later), win("weekly:Fable", 20, later))
+    state_of(hub).history = answer([{"id": primary, "samples": [fuller]}])
+    assert points(tool.run("subscriptions", "history")[1])["12:00"] == pytest.approx(9.0)
+    assert points(tool.run("subscriptions", "history", "--fable")[1])["12:00"] == pytest.approx(9.0)
+    # a tie of the two weeks: one of them is the factor, 5 hours 100 % times 60 %
+    now = int(NOW.timestamp() * 1000)
+    tie = subhistory.record_sample(
+        sample(at(1), win("five_hour", 0, later), win("seven_day", 40, later), win("weekly:Fable", 40, later))
+    )
+    assert subhistory.figure(tie, True, now) == pytest.approx(60.0)
+    assert subhistory.figure(tie, False, now) == pytest.approx(60.0)
 
 
 def test_old_and_unreadable_measurements_and_passed_resets(tool: Tool, hub: HubFake, account: User) -> None:

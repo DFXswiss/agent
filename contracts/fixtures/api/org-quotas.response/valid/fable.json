@@ -17,7 +17,7 @@
         "until": null,
         "fetched_at": "2026-11-21T12:00:00.000Z",
         "fable": {
-          "used_percent": 10,
+          "used_percent": 95,
           "resets_at": "2026-11-26T14:00:00.000Z",
           "release": null
         }
@@ -32,8 +32,8 @@
         "until": null,
         "fetched_at": "2026-11-21T12:00:00.000Z",
         "fable": {
-          "used_percent": 30,
-          "resets_at": "2026-11-21T14:05:00.000Z",
+          "used_percent": 100,
+          "resets_at": "2026-11-26T12:00:00.000Z",
           "release": "2026-11-26T12:00:00.000Z"
         }
       },

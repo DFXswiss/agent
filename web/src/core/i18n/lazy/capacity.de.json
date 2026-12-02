@@ -1,0 +1,17 @@
+{
+  "cpu": "CPU-Last {load} von {cores} Kernen · Grenze {bound}",
+  "low.cpu": "Kapazität knapp: CPU",
+  "low.memory": "Kapazität knapp: Arbeitsspeicher",
+  "low.both": "Kapazität knapp: CPU und Arbeitsspeicher",
+  "why.open": "Warum „{badge}“",
+  "why.title": "Warum die Kapazität knapp ist",
+  "why.close": "Schließen",
+  "why.rule": "Die Kapazität eines Geräts ist knapp, wenn seine CPU-Last über der Grenze liegt, bis zu der es neue VMs startet, oder wenn weniger als 10 % seines Arbeitsspeichers für VMs frei sind.",
+  "why.cpu.short": "CPU: Last {load} von {cores} Kernen, über der Grenze {bound} – knapp.",
+  "why.cpu.ok": "CPU: Last {load} von {cores} Kernen, innerhalb der Grenze {bound} – nicht knapp.",
+  "why.cpu.short.percent": "CPU: Last {load} % je Kern, über der Grenze {bound} % – knapp.",
+  "why.cpu.ok.percent": "CPU: Last {load} % je Kern, innerhalb der Grenze {bound} % – nicht knapp.",
+  "why.memory.short": "Arbeitsspeicher: {free} von {total} GiB für neue VMs frei, weniger als 10 % ({threshold} GiB) – knapp.",
+  "why.memory.ok": "Arbeitsspeicher: {free} von {total} GiB für neue VMs frei, mindestens 10 % ({threshold} GiB) – nicht knapp.",
+  "why.unknown": "Das Gerät meldet seine CPU-Last und seinen freien Arbeitsspeicher noch nicht (ältere Runner-Version). Der Hub sieht weniger als 10 % seines Platzes für neue VMs frei."
+}

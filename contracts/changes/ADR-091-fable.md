@@ -15,3 +15,9 @@ the fullest of its 5 hours and week of Fable (never the week of all models – c
 `release`, the reset of the last of its 5 hours, week and week of Fable at 100 % or more (one without a known reset as
 the time of the answer; null while none is). `fable_state` likewise counts a used-up window without a known reset as
 blocking (release null). The form is unchanged; `contracts/fixtures/api/*/valid/fable*.json` show both.
+
+## Correction of 2026-12-02 (the owner's report: the Fable total freer than the general one)
+`fable.used_percent` / `resets_at` of an operator subscription are the fullest of its 5 hours, its week **and** its
+week of Fable: Fable use counts in all three, and the week of Fable (`limits[kind=weekly_scoped]`) is a cap inside the
+week, so the Fable value is never freer than the general `used_percent`. The form is unchanged; the fixture
+`org-quotas.response/valid/fable.json` shows values the hub produces (`fable.used_percent` at least `used_percent`).
