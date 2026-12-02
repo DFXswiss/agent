@@ -37,7 +37,9 @@ kinds (`kind_not_allowed`) and the link routes (`404`), and the clients then say
     `fields` (field ID → `view_field_filter {min?, max?, from?, to?, options?, bool?: yes|no|empty, text?}`, at
     least one key), `mine`, `search` (1-200 characters). Optional grouping (ADR-455 section 5a): `group_by`
     (`view_group_by`: `topic`, `labels`, `status`, `urgency`, `assignee` or `field:<field ID>`) and `collapsed` (at
-    most 200 `view_group_key`s: a status or urgency code, a UUID or `none`).
+    most 200 `view_group_key`s: a status or urgency code, a UUID or `none`). `view_filters` also takes `title` (the
+    title column's filter, 1-200 characters) and `not_unique` (`true` only: tasks whose unique value is held twice);
+    `titles` maps a column key to the name the table shows (1-60 characters, at most 100 entries).
 
 ## Links between tasks
 
@@ -45,7 +47,9 @@ kinds (`kind_not_allowed`) and the link routes (`404`), and the clients then say
 - `api/objects.json` `task_link {link_id, from_task_id, to_task_id, kind, created_by, created_at, direction}`.
 - `api/INDEX.json` (owner `TICKETS`, section 4.6):
   - `POST /v1/tasks/{task}/links` (`task:write`): `api/task-links-post.{request,response}.json`, request
-    `{link_id, to_task_id, kind}`, answer `{link}`. `409 conflict` also for the reverse pair of `relates`; a task
+    `{link_id, to_task_id, kind, direction?}` (`direction` `in`: stored from `to_task_id` to the route's task),
+    answer `{link}`; rights `task:read` on both tasks and `task:write` on either. `409 conflict` also for the reverse
+    pair of every kind (`relates` reads the same both ways, mutual `blocks`/`duplicates` contradict); a task
     holds at most 1000 links (`413 quota_exceeded`, `detail.quota.scope` gains `task` in `common.json`).
   - `GET /v1/tasks/{task}/links` (`task:read`, read resource `task.links`): `api/task-links.{request,response}.json`,
     answer `{links}` (oldest first, only links whose other task the caller reads, at most 1000).

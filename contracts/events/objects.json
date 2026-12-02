@@ -975,6 +975,16 @@
           "type": "string",
           "description": "the title search, 1-200 characters on one line",
           "pattern": "^[^\r\n]{1,200}$"
+        },
+        "title": {
+          "type": "string",
+          "description": "the filter of the title column (contained, case-insensitive), 1-200 characters on one line (ADR-455 section 5)",
+          "pattern": "^[^\r\n]{1,200}$"
+        },
+        "not_unique": {
+          "type": "boolean",
+          "const": true,
+          "description": "only the tasks whose value of a unique text field another task of the topic holds as well (ADR-455 section 2)"
         }
       },
       "additionalProperties": false
@@ -1050,6 +1060,18 @@
         "deleted": {
           "type": "boolean",
           "description": "true: the view is removed from the lists"
+        },
+        "titles": {
+          "type": "object",
+          "description": "column -> the name the table shows for it (e.g. Name for title, Zuständig for assignee), 1-60 characters on one line (ADR-455 section 6)",
+          "propertyNames": {
+            "$ref": "#/$defs/view_column"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "pattern": "^[^\r\n]{1,60}$"
+          },
+          "maxProperties": 100
         },
         "group_by": {
           "$ref": "#/$defs/view_group_by"

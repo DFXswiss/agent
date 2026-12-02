@@ -223,7 +223,7 @@ async def put_fields(context: Context, principal: CurrentPrincipal, task: str, b
     return answer
 
 
-@router.post("/v1/tasks/{task}/links", auth="browser", right="task:write")
+@router.post("/v1/tasks/{task}/links", auth="browser", right=("task:read", "task:write"))
 async def post_link(context: Context, principal: CurrentPrincipal, task: str, body: LinkRequest) -> dict[str, Any]:
     user = cast(UUID, principal.principal_id)
     task_id = path_id(task)

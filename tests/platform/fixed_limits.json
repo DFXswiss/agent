@@ -1939,6 +1939,7 @@
    "/$defs/body_topic_fields/properties/fields/maxItems": "open",
    "/$defs/body_view_profile/properties/collapsed/maxItems": "answer",
    "/$defs/body_view_profile/properties/columns/maxItems": "answer",
+   "/$defs/body_view_profile/properties/titles/maxProperties": "answer",
    "/$defs/body_view_profile/properties/widths/additionalProperties/maximum": "size",
    "/$defs/body_view_profile/properties/widths/maxProperties": "answer",
    "/$defs/ticket_field_choice/properties/options/maxItems": "open",

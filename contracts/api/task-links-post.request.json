@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/task-links-post.request.json",
   "title": "POST /v1/tasks/{task}/links request",
-  "description": "Link the task of the route to another task of the same organization (ADR-455 section 4; task:write on the task, the other task readable by the caller, else 404 not_found). The same task or an unknown kind is 400 request_invalid; a repetition with the same link_id and fields answers the stored link, other fields 409 id_conflict; the same pair and kind under another link_id is 409 conflict, for relates also the reverse pair; a new link to or from a task that holds 1000 links already is 413 quota_exceeded (detail.quota scope task).",
+  "description": "Link the task of the route to another task of the same organization (ADR-455 section 4). Rights (INDEX: task:read, task:write): both tasks readable by the caller (else 404 not_found) and write access to either of them (else 403 forbidden). The same task or an unknown kind or direction is 400 request_invalid; a repetition with the same link_id and fields answers the stored link, other fields 409 id_conflict; the same pair and kind under another link_id is 409 conflict, also the reverse pair (relates reads the same from both tasks, and blocks or duplicates both ways would contradict each other); a new link to or from a task that holds 1000 links already is 413 quota_exceeded (detail.quota scope task).",
   "type": "object",
   "properties": {
     "link_id": {
@@ -15,6 +15,10 @@
     },
     "kind": {
       "$ref": "../common.json#/$defs/task_link_kind"
+    },
+    "direction": {
+      "$ref": "../common.json#/$defs/task_link_direction",
+      "description": "out (default): the link is stored from the route's task to to_task_id; in: from to_task_id to the route's task (for example \"this task is blocked by to_task_id\", written from this task's side)"
     }
   },
   "required": [
