@@ -1045,16 +1045,18 @@ blank line); it is part of the decision, not an addon. A row without it gets no 
   answer is the earliest point.
 - Draft pull request before the code (contracts/changes/DRAFT-PR.md, addon `hook_addons/draft_pr.py`,
   `agent_guest.draftpr`): a `PostToolUse` of `Write`, `Edit`, `MultiEdit` or `NotebookEdit` below
-  `repos/<owner>/<name>/` of the workspace, or a `github.commit` / `github.push` the tool `request_operation` saw
-  answered `succeeded`, `duplicate` or `pending`, is a change of that repository (a refused, denied or failed one is
-  not). The first change of a repository for which no pull request of the session's task is known to the guest (a
-  `github.create_pull_request` of the task that `succeeded` or was a `duplicate`, recorded per task in `guest_meta`;
-  the branch does not matter) gets the instruction to open the draft now - in the same hook answer, for a commit or
-  push in the answer of that `request_operation` call - as a session notice (`agent.dfx.swiss session notice: `)
-  before the other notices, and the journal record `session.pr_missing {since, at}` once per task and repository.
-  Later changes, reads and files outside a checkout say nothing. The runner turns the record into the outbox audit
-  `session.pr_missing {since}`; the hub names `task_row.no_pr_at` (that time plus ten minutes) while the task has no
-  linked pull request that is open or merged, and the task list shows "No PR" from then on.
+  `repos/<owner>/<name>/` of the workspace, or a `github.commit` with a change the tool `request_operation` saw
+  accepted (`succeeded`/`duplicate` with `files_changed` above 0, `pending` without `allow_empty`), is a change of that
+  repository; the empty initial commit, a refused, denied or failed commit and a push are not. The first change of a
+  repository for which no pull request of the session's task is known to the guest (a `github.create_pull_request` of
+  the task that `succeeded` or was a `duplicate`, recorded per task in `guest_meta`; the branch does not matter) gets
+  the instruction to open the draft now - in the same hook answer, for a commit in the answer of that
+  `request_operation` call - as a session notice (`agent.dfx.swiss session notice: `) before the other notices, and
+  the journal record `session.pr_missing {since, at}` once per task and repository. Later changes, reads and files
+  outside a checkout say nothing and cost no database write (a path outside a checkout and a repository already
+  settled are decided in memory; other `request_operation` calls ask nothing). The runner turns the record into the
+  outbox audit `session.pr_missing {since}`; the hub names `task_row.no_pr_at` (that time plus ten minutes) while the
+  task is open and has no linked pull request that is open or merged, and the task list shows "No PR" from then on.
 
 ## 6. Session lifecycle
 

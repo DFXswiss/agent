@@ -73,6 +73,9 @@ def test_a_report_marks_the_task_ten_minutes_after_the_first_change(
     assert desk.task(task)["no_pr_at"] == LATER_DUE
     assert outbox.statuses(missing(checkpoints, 3, subagent(checkpoints, session), FIRST)) == [(3, "ok", None)]
     assert desk.task(task)["no_pr_at"] == FIRST_DUE
+    # a closed task is no longer marked (its only pull request may have been closed without a merge for good)
+    desk.execute("UPDATE hub.task SET state = 'closed', closed_at = now() WHERE id = %s", task)
+    assert "no_pr_at" not in desk.task(task)
 
 
 def test_every_change_of_the_links_sends_the_frame_with_the_mark_or_without(

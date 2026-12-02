@@ -715,8 +715,8 @@ class CiJob(Strict):
 
 
 class PrMissing(Strict):
-    """`session.pr_missing` (contracts/changes/DRAFT-PR.md): the task changed a repository for ten minutes without a
-    pull request; when its first such change was - never a repository, branch or path."""
+    """`session.pr_missing` (contracts/changes/DRAFT-PR.md): the session's task made its first change of a repository
+    without a pull request its guest knew; `since` is that change - never a repository, branch or path."""
 
     since: Time
 

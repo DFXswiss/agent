@@ -16,10 +16,10 @@ local_error?}`` (pending call of kind
   (the runner pings ``operation.finished`` later; ``get_operation`` reads the result). ``mail.find`` waits for a mail
   on the device (ADR-099 section 5), so the tool waits ``WAIT_SECONDS`` plus its ``wait_seconds`` (at most
   ``MAIL_WAIT_SECONDS``, in steps of at most ``STEP_SECONDS`` of the control socket) - the session does not poll
-* the draft pull request before the code (``agent_guest.draftpr``): a ``github.commit`` or ``github.push`` answered
-  ``succeeded``, ``duplicate`` or ``pending`` tells the control process that the session changed that repository, and
-  a ``github.create_pull_request`` answered ``succeeded`` or ``duplicate`` that the task's pull request for it exists
-  (``draft_event``, api.sock op ``draft_pr.event``); refused, denied and failed answers tell nothing
+* the draft pull request before the code (``agent_guest.draftpr``): a ``github.commit`` with a change the platform
+  accepted tells the control process that the session changed that repository, and a ``github.create_pull_request``
+  answered ``succeeded`` or ``duplicate`` that the task's pull request for it exists (``draft_kind``, ``draft_event``,
+  api.sock op ``draft_pr.event``); the empty initial commit, refused, denied and failed answers tell nothing
 
 Tool arguments that do not match ``mcp/tools/request_operation.input.json`` are refused by the MCP server
 (``params_invalid``) before this handler runs: without a valid ``type`` and ``params`` object there is no
@@ -120,25 +120,37 @@ def request_operation(call: ToolCall) -> Any:
     return result
 
 
-DRAFT_EVENTS: dict[str, tuple[str, frozenset[str]]] = {
-    "github.commit": ("commit", frozenset({"succeeded", "duplicate", "pending"})),
-    "github.push": ("commit", frozenset({"succeeded", "duplicate", "pending"})),
-    PULL_TYPE: ("opened", frozenset({"succeeded", "duplicate"})),
-}
-"""Operation type -> (``draft_pr.event`` kind, the answer statuses that count): a commit or push the platform accepted
-changes the repository, a pull request that succeeded (or was a duplicate of one) is known (``agent_guest.draftpr``)."""
+COMMIT_TYPE = "github.commit"
+DONE_STATUSES = frozenset({"succeeded", "duplicate"})
+
+
+def draft_kind(body: dict[str, Any], result: dict[str, Any]) -> str | None:
+    """The ``draft_pr.event`` kind of an answer (``agent_guest.draftpr``), None when it tells nothing: ``opened`` for a
+    ``github.create_pull_request`` that succeeded (or was a duplicate of one); ``commit`` for a ``github.commit`` with a
+    change the platform accepted - done with ``files_changed`` above 0, or ``pending`` without ``allow_empty`` (the
+    signed empty initial commit of the draft is no change); refused, denied and failed answers tell nothing."""
+    status = result.get("status")
+    if body["type"] == PULL_TYPE:
+        return "opened" if status in DONE_STATUSES else None
+    if body["type"] != COMMIT_TYPE:
+        return None
+    if status == "pending":
+        return None if body["params"].get("allow_empty") is True else "commit"
+    done = result.get("result")
+    changed = isinstance(done, dict) and done.get("files_changed", 0) > 0
+    return "commit" if status in DONE_STATUSES and changed else None
 
 
 def draft_event(call: ToolCall, body: dict[str, Any], result: dict[str, Any]) -> None:
     """Tell the control process about a change or an opened pull request of the session (api.sock op
     ``draft_pr.event``, module docstring). A failure of that op is only written to stderr: the answer of the operation
     matters more than the guest's note of it."""
-    found = DRAFT_EVENTS.get(body["type"])
-    if found is None or result.get("status") not in found[1]:
+    kind = draft_kind(body, result)
+    if kind is None:
         return
     try:
         call.control.call(
-            "draft_pr.event", {"session_id": call.session_id, "kind": found[0], "repo": body["params"]["repo"]}
+            "draft_pr.event", {"session_id": call.session_id, "kind": kind, "repo": body["params"]["repo"]}
         )
     except Exception as exc:
         sys.stderr.write(f"agent-guest-api: draft_pr.event failed: {type(exc).__name__}\n")

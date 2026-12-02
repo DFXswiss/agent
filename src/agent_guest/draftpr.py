@@ -10,21 +10,23 @@ A **change** of a repository is
 * a file written below ``repos/<owner>/<name>/`` of the session's workspace (the checkout directory of
   ``github.checkout``): the PostToolUse addon ``hook_addons/draft_pr.py`` hands its path to ``observe`` (api.sock op
   ``draft_pr.observe``), or
-* a ``github.commit`` or ``github.push`` the platform accepted (answered ``succeeded``, ``duplicate`` or ``pending`` -
-  a refused, denied or failed one changes nothing): the tool ``request_operation`` reports it to ``event`` (api.sock op
-  ``draft_pr.event``, ``kind`` ``commit``).
+* a ``github.commit`` with a change the platform accepted - answered ``succeeded`` or ``duplicate`` with
+  ``files_changed`` above 0, or ``pending`` without ``allow_empty``: the tool ``request_operation`` reports it to
+  ``event`` (api.sock op ``draft_pr.event``, ``kind`` ``commit``). The signed empty initial commit the rule asks for
+  first is no change, and neither is a refused, denied or failed commit; a ``github.push`` only moves a branch to a
+  commit that was already one.
 
 Files elsewhere in the workspace and every read are no change: a task that only reads or researches is never told
 anything and never reported.
 
 The **first** change of a repository for which this guest knows no pull request of the session's task gets
 ``INSTRUCTION`` (open the draft pull request now) as the hook's ``additionalContext`` - for a write in the same hook
-answer, for a commit or push in the answer of that ``request_operation`` call (``observe`` hands out a notice ``event``
-left for the session) - and the guest journals ``session.pr_missing {since, at}`` once per task and repository: the
-runner turns it into the audit ``session.pr_missing {since}``, and the hub shows the task as "no PR" in the task list
-from ``since`` + ``agent_hub.sessions.rows.NO_PR_AFTER`` (ten minutes, ``FLAG_MINUTES`` here) on, while the task has no
-linked pull request that is open or merged. Later changes of that repository say nothing, so a session is not told the
-same thing on every edit, and nothing here claims what the hub shows.
+answer, for a commit in the answer of that ``request_operation`` call (``observe`` with ``path`` null hands out the
+notice ``event`` left for the session) - and the guest journals ``session.pr_missing {since, at}`` once per task and
+repository: the runner turns it into the audit ``session.pr_missing {since}``, and the hub shows the task as "no PR" in
+the task list from ``since`` + ``agent_hub.sessions.rows.NO_PR_AFTER`` (ten minutes, ``FLAG_MINUTES`` here) on, while
+the task is open and has no linked pull request that is open or merged. Later changes of that repository say nothing,
+so a session is not told the same thing on every edit, and nothing here claims what the hub shows.
 
 A pull request is **known** for a repository after a ``github.create_pull_request`` of the task that ``succeeded`` or
 was a ``duplicate`` (``event`` ``kind`` ``opened``, from ``request_operation``); repository names compare
@@ -32,11 +34,14 @@ case-insensitively and the branch does not matter (a commit to another branch of
 first change). This local record is no copy of the hub's pull-request links (``agent_runner.contexts.prlinks``,
 ``hub.pr_link``): those are opaque tags the runner registers later and the guest cannot read inside a hook. The hub's
 links stay the only source of the "no PR" mark, so a pull request this guest does not know - opened on another VM,
-finished after a ``pending`` answer, linked by a person - never flags a task; ``INSTRUCTION`` says how the session
+finished after a ``pending`` answer, linked by a person - never marks a task; ``INSTRUCTION`` says how the session
 teaches the guest such a pull request (``github.create_pull_request`` again answers ``duplicate``, ``github.pulls``).
 
 The state is kept per task in ``guest_meta`` (key ``draft_pr:<task_id>``: ``{repos: [...], prs: [...], notices:
 {session: text}}``), so every session of the task on this VM shares it and a restart of the control process keeps it.
+The hook path stays cheap: a path outside a checkout is decided without the database, a repository already told or
+known is remembered in the control process (``settled``, a cache of what ``guest_meta`` holds), and the state is
+written only when it changes.
 """
 
 from __future__ import annotations
@@ -44,7 +49,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
-from collections.abc import Mapping
+import threading
 from typing import Any
 
 from agent_guest import harness, sessions
@@ -72,6 +77,8 @@ INSTRUCTION = (
     + ' minutes after this first change the task is marked "no PR" in the task list while it has no linked open'
     " pull request. A task that only reads opens no pull request."
 )
+_SETTLED = "_draft_pr_settled"
+_settled_lock = threading.Lock()
 
 
 def checkout_repo(workspace: str, path: str) -> str | None:
@@ -84,6 +91,17 @@ def checkout_repo(workspace: str, path: str) -> str | None:
     return None if found is None else f"{found.group(1)}/{found.group(2)}".lower()
 
 
+def settled(context: ControlContext) -> set[tuple[str, str]]:
+    """``(task_id, repo)`` pairs already told or with a known pull request in this control process (module
+    docstring): a later write of such a repository needs no transaction."""
+    with _settled_lock:
+        found = vars(context).get(_SETTLED)
+        if not isinstance(found, set):
+            found = set()
+            vars(context)[_SETTLED] = found
+        return found
+
+
 def _load(db: sqlite3.Connection, task_id: str) -> dict[str, Any]:
     row = db.execute("SELECT value FROM guest_meta WHERE key = ?", (META_PREFIX + task_id,)).fetchone()
     state = json.loads(row[0]) if row is not None else {}
@@ -94,11 +112,18 @@ def _load(db: sqlite3.Connection, task_id: str) -> dict[str, Any]:
     }
 
 
-def _save(db: sqlite3.Connection, task_id: str, state: Mapping[str, Any]) -> None:
+def _save(db: sqlite3.Connection, task_id: str, state: dict[str, Any], before: dict[str, Any]) -> None:
+    """Write the task's state when it changed."""
+    if state == before:
+        return
     db.execute(
         "INSERT INTO guest_meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
         (META_PREFIX + task_id, json.dumps(state, sort_keys=True, separators=(",", ":"))),
     )
+
+
+def _copy(state: dict[str, Any]) -> dict[str, Any]:
+    return {"repos": list(state["repos"]), "prs": list(state["prs"]), "notices": dict(state["notices"])}
 
 
 def _task(context: ControlContext, session_id: str) -> tuple[str, str] | None:
@@ -111,10 +136,11 @@ def _task(context: ControlContext, session_id: str) -> tuple[str, str] | None:
 
 
 def _first(
-    db: sqlite3.Connection, context: ControlContext, session_id: str, state: dict[str, Any], repo: str
+    db: sqlite3.Connection, context: ControlContext, *, session_id: str, task_id: str, state: dict[str, Any], repo: str
 ) -> str | None:
     """The instruction of a change of ``repo`` when it is the first one without a known pull request (module
-    docstring), recorded and journaled; None otherwise."""
+    docstring), recorded and journaled; None otherwise. The pair is settled either way."""
+    settled(context).add((task_id, repo))
     if repo in state["prs"] or repo in state["repos"]:
         return None
     state["repos"].append(repo)
@@ -125,35 +151,42 @@ def _first(
 
 def observe(context: ControlContext, session_id: str, path: str | None) -> str | None:
     """The text for the session's next hook answer (module docstring): the instruction of a written ``path`` that is a
-    first change, then a notice ``event`` left for the session; None for nothing to say."""
+    first change, or (``path`` null, after a ``github.commit`` request) the notice ``event`` left for the session;
+    None for nothing to say."""
     found = _task(context, session_id)
     if found is None:
         return None
     task_id, workspace = found
     repo = None if path is None else checkout_repo(workspace, path)
+    if path is not None and (repo is None or (task_id, repo) in settled(context)):
+        return None
     with context.journal.transaction() as db:
         state = _load(db, task_id)
-        texts = [] if repo is None else [_first(db, context, session_id, state, repo)]
-        texts.append(state["notices"].pop(session_id, None))
-        _save(db, task_id, state)
-    shown = [text for text in texts if text is not None]
-    return "\n\n".join(shown) if shown else None
+        before = _copy(state)
+        if repo is None:
+            text = state["notices"].pop(session_id, None)
+        else:
+            text = _first(db, context, session_id=session_id, task_id=task_id, state=state, repo=repo)
+        _save(db, task_id, state, before)
+    return text if isinstance(text, str) else None
 
 
 def event(context: ControlContext, session_id: str, kind: str, repo: str) -> None:
-    """An accepted ``github.commit`` / ``github.push`` (``commit``) or an opened pull request (``opened``) of the
-    session (module docstring)."""
+    """An accepted ``github.commit`` with a change (``commit``) or an opened pull request (``opened``) of the session
+    (module docstring)."""
     found = _task(context, session_id)
     if found is None:
         return
     task_id, key = found[0], repo.lower()
     with context.journal.transaction() as db:
         state = _load(db, task_id)
+        before = _copy(state)
         if kind == OPENED:
+            settled(context).add((task_id, key))
             if key not in state["prs"]:
                 state["prs"].append(key)
         else:
-            text = _first(db, context, session_id, state, key)
+            text = _first(db, context, session_id=session_id, task_id=task_id, state=state, repo=key)
             if text is not None:
                 state["notices"][session_id] = text
-        _save(db, task_id, state)
+        _save(db, task_id, state, before)

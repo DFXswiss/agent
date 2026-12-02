@@ -117,12 +117,10 @@ def test_an_accepted_commit_is_told_in_the_next_hook_answer_once(
     assert len(bodies(context, draftpr.JOURNAL_KIND)) == 1
     assert observe(api_client, None) == TOLD
     assert observe(api_client, None) is None
-    # a commit, then a first write of another repository before the hook asks: both texts in one answer
+    # a write answers only its own instruction; the commit's notice waits for the hook of a github.commit request
     event(api_client, draftpr.COMMIT, repo="o/first")
-    other = f"{WORK}/repos/o/second/a.py"
-    assert observe(api_client, other) == (
-        f"{draftpr.INSTRUCTION.format(repo='o/second')}\n\n{draftpr.INSTRUCTION.format(repo='o/first')}"
-    )
+    assert observe(api_client, f"{WORK}/repos/o/second/a.py") == draftpr.INSTRUCTION.format(repo="o/second")
+    assert observe(api_client, None) == draftpr.INSTRUCTION.format(repo="o/first")
 
 
 def test_reading_and_research_files_say_nothing(
@@ -132,6 +130,22 @@ def test_reading_and_research_files_say_nothing(
     assert observe(api_client, "/tmp/scratch.py") is None
     assert observe(api_client, None) is None
     assert bodies(context, draftpr.JOURNAL_KIND) == []
+    with context.journal.transaction() as db:  # nothing was written for the task
+        assert db.execute("SELECT count(*) FROM guest_meta WHERE key LIKE 'draft_pr:%'").fetchone() == (0,)
+
+
+def test_a_settled_repository_and_a_path_outside_a_checkout_need_no_transaction(
+    api_client: ApiClient, watched: Session, context: ControlContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert observe(api_client, CODE) == TOLD
+    assert (TASK, REPO) in draftpr.settled(context)
+
+    def refused() -> Any:
+        raise AssertionError("no transaction on the hook path")
+
+    monkeypatch.setattr(context.journal, "transaction", refused)
+    assert observe(api_client, CODE) is None
+    assert observe(api_client, f"{WORK}/notes.md") is None
 
 
 def test_a_known_pull_request_of_the_task_silences_its_repository_on_every_branch(
@@ -199,13 +213,16 @@ def body(tool: str, tool_input: Any) -> dict[str, Any]:
     return tool_body("PostToolUse", tool, tool_input)
 
 
-def test_the_addon_reads_file_tools_and_asks_after_requests_only() -> None:
+def test_the_addon_reads_file_tools_and_asks_after_commit_requests_only() -> None:
     assert addon.ADDON.events == frozenset({"PostToolUse"})
     for tool in ("Write", "Edit", "MultiEdit"):
         assert addon.written(body(tool, {"file_path": CODE})) == CODE
     assert addon.written(body("NotebookEdit", {"notebook_path": "a.ipynb"})) == "a.ipynb"
-    assert addon.written(body(addon.REQUEST_TOOL, {"type": "github.push", "params": {}})) is None
+    assert addon.written(body(addon.REQUEST_TOOL, {"type": "github.commit", "params": {}})) is None
     for tool, tool_input in (
+        (addon.REQUEST_TOOL, {"type": "github.push", "params": {}}),
+        (addon.REQUEST_TOOL, {"type": "github.checkout", "params": {}}),
+        (addon.REQUEST_TOOL, "not an object"),
         ("Read", {"file_path": CODE}),
         ("Grep", {"pattern": "x"}),
         ("Write", "not an object"),

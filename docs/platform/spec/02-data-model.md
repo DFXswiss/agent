@@ -130,7 +130,7 @@ device's report) record what became of a pull request a task opened (check `pr_l
 The "no PR" mark (contracts/changes/DRAFT-PR.md, migration `0061_pr_missing`): `session.draft_missing_since` timestamptz
 NULL is the first change of a repository the session's task made without a pull request its guest knew, as the device
 reported it (outbox audit `session.pr_missing {since}`; the first report of a session stays). The task row names
-`no_pr_at` = the earliest of its sessions plus ten minutes (`NO_PR_AFTER`) while the task has no `pr_link` whose
+`no_pr_at` = the earliest of its sessions plus ten minutes (`NO_PR_AFTER`) while the task is open and has no `pr_link` whose
 `outcome` is not `closed`; the task list shows "No PR" from that time on.
 
 Agreements with people ([ADR-351](../adr/351-agreements-with-people-on-the-platform.md), migration

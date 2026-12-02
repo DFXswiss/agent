@@ -2129,7 +2129,7 @@
     },
     "body_session_pr_missing": {
       "type": "object",
-      "description": "the session's task made its first change of a repository (a file in its checkout directory, an accepted github.commit or github.push) for which the guest knows no pull request of the task (agent_guest.draftpr; contracts/changes/DRAFT-PR.md): since = at = the time of that change; at most one per task and repository on a VM",
+      "description": "the session's task made its first change of a repository (a file in its checkout directory, an accepted github.commit with a change) for which the guest knows no pull request of the task (agent_guest.draftpr; contracts/changes/DRAFT-PR.md): since = at = the time of that change; at most one per task and repository on a VM",
       "properties": {
         "since": {
           "$ref": "../../common.json#/$defs/time"

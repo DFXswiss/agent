@@ -16,9 +16,9 @@ pull request because the old rule waited for their first commit.
 - Kind `session.pr_missing {since, at}` (`guest/journal/session.pr_missing.json`,
   `guest/journal/record.json#/$defs/body_session_pr_missing` and its `record` alternative, `guest/journal/INDEX.json`):
   the session's task made its first change of a repository - a file written below `repos/<owner>/<name>/` of the
-  workspace, or a `github.commit` / `github.push` the platform accepted (`succeeded`, `duplicate`, `pending`) - for
-  which the guest knows no pull request of the task; `since` = `at` = that change. At most one per task and repository
-  on a VM.
+  workspace, or a `github.commit` with a change the platform accepted (`succeeded`/`duplicate` with `files_changed` above
+  0, or `pending` without `allow_empty`; the signed empty initial commit is no change) - for which the guest knows no
+  pull request of the task; `since` = `at` = that change. At most one per task and repository on a VM.
 
 ## Hook answers (guest → session)
 
@@ -36,7 +36,7 @@ pull request because the old rule waited for their first commit.
 ## API
 
 - `api/objects.json#/$defs/task_row` gains the optional `no_pr_at` (time): the earliest `session.pr_missing` of the
-  task's sessions plus ten minutes (`agent_hub.sessions.rows.NO_PR_AFTER`), while the task has no linked pull request
+  task's sessions plus ten minutes (`agent_hub.sessions.rows.NO_PR_AFTER`), while the task is open and has no linked pull request
   (`hub.pr_link`) that is open or merged (a link whose `outcome` is `closed` does not count); absent otherwise. The task
   list shows the badge "No PR" / "kein PR" from that time on. A change of a task's links (a device's link, a person's
   link or unlink, an outcome) sends the task's `task` frame when it carries a reported first change.
