@@ -21,7 +21,15 @@ def queue(*entries: dict[str, Any], work: int | None = None, session: int = 0) -
 
 
 def entry(since: str, **values: Any) -> dict[str, Any]:
-    found = {"kind": "work", "task_id": TASK, "memory_mib": 8192, "cpus": 4, "since": since, "reason": "memory"}
+    found = {
+        "kind": "work",
+        "task_id": TASK,
+        "memory_mib": 8192,
+        "cpus": 4,
+        "since": since,
+        "reason": "memory",
+        "hold": False,
+    }
     found.update(values)
     return found
 
@@ -86,6 +94,7 @@ def test_only_a_device_sample_carries_a_queue_and_its_shape_is_closed(outbox: Ou
         sample("device", device, ts, vm_queue=queue(entry(ts, kind="pool"))),
         sample("device", device, ts, vm_queue=queue(entry(ts, cpus=0))),
         sample("device", device, ts, vm_queue=queue(entry(ts, extra=1))),
+        sample("device", device, ts, vm_queue=queue(entry(ts, hold=None))),  # whether it is a hold is always said
         sample("device", device, ts, vm_queue=queue(*[entry(ts)] * 101)),  # more than 100 entries
     ]
     for seq, bad in enumerate(cases, 1):

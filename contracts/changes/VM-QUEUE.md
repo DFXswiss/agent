@@ -9,8 +9,9 @@ Additive changes (ADR-027 section 3). `docs/platform/spec/08-monitoring.md` sect
   `#/$defs/vm_queue_entry`: `kind` (`session`, `work`, `ci`), `task_id` (UUID or null: none or not known, a login VM),
   `memory_mib`, `cpus` (1-1024 or null), `since` and `reason` - the reason of its last refusal, one of the admission's
   reasons `cpu`, `memory`, `disk`, `macos`, `turn` (`agent_runner.admission.REASONS`, the same list #396 names with
-  their numbers), or null before the first look and while nothing the admission judges holds it back. No name, no
-  title, no text.
+  their numbers), or null before the first look and while nothing the admission judges holds it back, and `hold`
+  (true for a session the device refused: the hub places its next attempt, here or on another device; one hold per
+  task). No name, no title, no text.
 - Fixtures: `fixtures/outbox/metrics/valid/vm-queue.json`, `invalid/vm-queue-reason-unknown.json`,
   `invalid/vm-queue-counts-missing.json`.
 - Hub storage: migration `0064_device_vm_queue` (`hub.device_vm_queue`, the newest queue per device; runtime state,

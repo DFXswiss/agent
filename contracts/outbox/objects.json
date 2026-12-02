@@ -820,6 +820,10 @@
               "type": "null"
             }
           ]
+        },
+        "hold": {
+          "type": "boolean",
+          "description": "true for a session the device refused for lack of capacity: the hub places its next attempt, here or on another device, and the hold ends with the next start of its task here or after 120 s; false for a request that waits in the device's queue"
         }
       },
       "required": [
@@ -828,7 +832,8 @@
         "memory_mib",
         "cpus",
         "since",
-        "reason"
+        "reason",
+        "hold"
       ],
       "additionalProperties": false
     },

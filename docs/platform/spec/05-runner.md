@@ -796,7 +796,11 @@ use it up to 100 %.
   list; `disk` also when the work VM disk quota holds it back, `turn` also while an earlier request goes first in the
   work VM queue). A request that waits only for a slot account names no reason: never "no slot" while RAM and CPU are
   free. `Admission.report` gives the counts per kind and the oldest 100 tickets with every device sample
-  (`vm_queue`). A session hold is one per kind and names the task of its first refusal.
+  (`vm_queue`). A session hold is one per kind and task (formerly one per kind, which named only the first refused
+  task and counted one session however many were refused): each refused session keeps its own age and newest reason,
+  `started` ends only its own hold, and the report marks it as a hold (`hold`: the hub places the session's next
+  attempt, here or on another device). The RAM of every held session counts for the requests of other kinds that it
+  goes before (`ahead_mib`), as one hold did before.
 
 ### 3.9 Minimum guest stand, clean-up, figures (HOT-38, ADR-093 addendum HOT-38)
 

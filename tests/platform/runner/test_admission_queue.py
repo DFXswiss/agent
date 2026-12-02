@@ -74,6 +74,7 @@ def test_a_waiting_request_carries_task_size_since_and_the_reason_of_its_last_re
         "cpus": 4,
         "since": "2026-12-02T12:00:00.000Z",
         "reason": None,
+        "hold": False,
     }
     assert refused["reason"] == "memory"
     assert refused["since"] == "2026-12-02T11:59:30.000Z"  # waits 30 s: entered half a minute before the wall time
@@ -97,30 +98,50 @@ def test_a_judgement_without_an_own_ticket_names_no_reason_anywhere() -> None:
     assert gate.report(WALL)["entries"] == []
 
 
-def test_a_refused_session_holds_its_task_size_and_reason_and_keeps_the_first_task() -> None:
+def test_every_refused_session_holds_its_own_task_size_age_and_newest_reason() -> None:
+    """One hold per kind and task: a second refused task is listed with its own reason, the next attempt of a task
+    keeps the age of its first refusal and takes the newest reason, and a start ends only the own hold."""
     now = [10.0]
     gate = Admission(cpu_load=idle, clock=lambda: now[0])
 
-    async def body() -> None:
-        with admission.requesting(TASK):
-            await gate.refused(SESSION, VM, cpus=4, reason="memory")
-        now[0] += 20
-        with admission.requesting(OTHER):  # the next attempt keeps the age and the task of the first
-            await gate.refused(SESSION, VM, cpus=4, reason="vm_start_failed")
+    async def refuse(task: str, reason: str) -> None:
+        with admission.requesting(task):
+            await gate.refused(SESSION, VM, cpus=4, reason=reason)
 
-    asyncio.run(body())
+    asyncio.run(refuse(TASK, "memory"))
+    now[0] += 20
+    asyncio.run(refuse(OTHER, "cpu"))
+    now[0] += 10
+    asyncio.run(refuse(TASK, "vm_start_failed"))  # its next attempt: not a reason of the verdict, not reported
     report = gate.report(WALL)
-    assert report["counts"] == {"session": 1, "work": 0, "ci": 0}
+    assert report["counts"] == {"session": 2, "work": 0, "ci": 0}
     assert report["entries"] == [
         {
             "kind": "session",
             "task_id": TASK,
             "memory_mib": VM,
             "cpus": 4,
-            "since": "2026-12-02T11:59:40.000Z",
-            "reason": None,  # not a reason of the verdict: not reported as one
-        }
+            "since": "2026-12-02T11:59:30.000Z",
+            "reason": None,
+            "hold": True,
+        },
+        {
+            "kind": "session",
+            "task_id": OTHER,
+            "memory_mib": VM,
+            "cpus": 4,
+            "since": "2026-12-02T11:59:50.000Z",
+            "reason": "cpu",
+            "hold": True,
+        },
     ]
+
+    async def start(task: str) -> None:
+        with admission.requesting(task):
+            await gate.started(SESSION)
+
+    asyncio.run(start(OTHER))  # ends only its own hold
+    assert [entry["task_id"] for entry in gate.report(WALL)["entries"]] == [TASK]
     now[0] += REFUSAL_HOLD_S + 1  # the hold ran out
     assert gate.report(WALL)["counts"]["session"] == 0
 

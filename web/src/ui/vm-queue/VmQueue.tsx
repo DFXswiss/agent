@@ -186,6 +186,7 @@ function Entry(props: {
           : t('vmqueue.entry.size', { memory, cpus: entry.cpus })}
       </span>
       <span data-reason={entry.reason ?? 'none'}>{t(`vmqueue.reason.${entry.reason ?? 'none'}`)}</span>
+      {entry.hold && <span data-testid={`${props.testId}-hold`}>{t('vmqueue.entry.hold')}</span>}
       <span className="text-gray-600">
         {t('vmqueue.entry.since', {
           time: clock(since),

@@ -548,6 +548,8 @@ class VmQueueEntry(Strict):
     cpus: Annotated[int, Field(ge=1, le=1024)] | None
     since: Time
     reason: Literal["cpu", "memory", "disk", "macos", "turn"] | None
+    hold: bool
+    """A session the device refused: the hub places its next attempt, here or on another device."""
 
 
 class VmQueue(Strict):

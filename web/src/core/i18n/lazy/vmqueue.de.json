@@ -16,6 +16,7 @@
   "entry.size": "{memory} RAM · {cpus} vCPU",
   "entry.size-memory": "{memory} RAM",
   "entry.since": "wartet seit {time} ({age})",
+  "entry.hold": "abgewiesen – der Hub versucht es erneut, hier oder auf einem anderen Gerät",
   "reason.cpu": "CPU ausgelastet",
   "reason.memory": "RAM reicht nicht",
   "reason.disk": "Speicher (Disk-Kontingent) reicht nicht",

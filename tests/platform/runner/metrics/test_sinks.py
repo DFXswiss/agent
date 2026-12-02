@@ -300,6 +300,7 @@ def test_the_device_sample_carries_the_vm_start_queue() -> None:
                 "cpus": 4,
                 "since": "2026-11-21T11:59:00.000Z",
                 "reason": "turn",
+                "hold": False,
             }
         ],
     }

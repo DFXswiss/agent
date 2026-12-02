@@ -29,7 +29,8 @@
             "memory_mib": 16384,
             "cpus": 8,
             "since": "2026-11-21T11:58:30.000Z",
-            "reason": "slot"
+            "reason": "slot",
+            "hold": false
           }
         ]
       }

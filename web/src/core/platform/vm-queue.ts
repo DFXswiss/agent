@@ -19,6 +19,8 @@ export interface QueueEntry {
   readonly since: string;
   /** The reason of its last refusal; null before the first look and while nothing the admission judges holds it. */
   readonly reason: QueueReason | null;
+  /** A session the device refused: the hub places its next attempt, here or on another device. */
+  readonly hold: boolean;
 }
 
 export interface DeviceQueue {
@@ -48,8 +50,8 @@ const isTime = (value: unknown): value is string => typeof value === 'string' &&
 
 function parseEntry(value: unknown): QueueEntry | null {
   if (!isRecord(value)) return null;
-  const { kind, task_id: task, memory_mib: memory, cpus, since, reason } = value;
-  if (!(QUEUE_KINDS as readonly unknown[]).includes(kind)) return null;
+  const { kind, task_id: task, memory_mib: memory, cpus, since, reason, hold } = value;
+  if (!(QUEUE_KINDS as readonly unknown[]).includes(kind) || typeof hold !== 'boolean') return null;
   if (task !== null && typeof task !== 'string') return null;
   if (!isCount(memory) || !isTime(since)) return null;
   if (cpus !== null && !(isCount(cpus) && cpus > 0)) return null;
@@ -61,6 +63,7 @@ function parseEntry(value: unknown): QueueEntry | null {
     cpus,
     since,
     reason: reason as QueueReason | null,
+    hold,
   };
 }
 

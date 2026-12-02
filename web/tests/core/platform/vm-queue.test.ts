@@ -38,6 +38,7 @@ describe('parseQueue', () => {
     ['no time', { since: 'soon' }],
     ['zero vCPUs', { cpus: 0 }],
     ['a reason of its own', { reason: 'slot' }],
+    ['no hold flag', { hold: 'yes' }],
   ])('refuses an entry with %s', (_name, change) => {
     const base = queueFixture();
     const [first, ...rest] = base.entries as Record<string, unknown>[];

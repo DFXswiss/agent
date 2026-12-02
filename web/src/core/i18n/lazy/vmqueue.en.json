@@ -16,6 +16,7 @@
   "entry.size": "{memory} RAM · {cpus} vCPU",
   "entry.size-memory": "{memory} RAM",
   "entry.since": "waiting since {time} ({age})",
+  "entry.hold": "refused – the hub tries again, here or on another device",
   "reason.cpu": "CPU busy",
   "reason.memory": "Not enough RAM",
   "reason.disk": "Not enough disk (disk quota)",

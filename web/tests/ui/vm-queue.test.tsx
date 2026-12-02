@@ -63,6 +63,8 @@ describe('VmQueue', () => {
     const session = within(screen.getByTestId('queue-session-entries')).getByTestId('queue-session-entry').textContent;
     expect(session).toContain(TASK_B); // no title known: the ID
     expect(session).toContain('CPU busy');
+    expect(session).toContain('refused – the hub tries again, here or on another device'); // a refused session's hold
+    expect(screen.queryByTestId('queue-work-entry-hold')).toBeNull();
     fireEvent.click(toggle);
     expect(screen.queryByTestId('queue-work-entries')).toBeNull();
   });

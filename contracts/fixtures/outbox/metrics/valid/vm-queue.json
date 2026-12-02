@@ -29,7 +29,8 @@
             "memory_mib": 16384,
             "cpus": 8,
             "since": "2026-11-21T11:58:30.000Z",
-            "reason": "memory"
+            "reason": "memory",
+            "hold": false
           },
           {
             "kind": "session",
@@ -37,7 +38,8 @@
             "memory_mib": 8192,
             "cpus": 4,
             "since": "2026-11-21T11:59:10.000Z",
-            "reason": "cpu"
+            "reason": "cpu",
+            "hold": true
           },
           {
             "kind": "work",
@@ -45,7 +47,8 @@
             "memory_mib": 8192,
             "cpus": null,
             "since": "2026-11-21T11:59:50.000Z",
-            "reason": null
+            "reason": null,
+            "hold": false
           }
         ]
       }

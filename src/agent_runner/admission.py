@@ -28,8 +28,9 @@ carries the task it starts for (`Ticket.task_id`: the work VM's task, or the tas
 `requesting` names it for the session area), the size it asked for (`memory_mib`, `cpus`) and the reason of its last
 refusal (`Ticket.reason`, one of `REASONS` - the reasons of the verdict, never a reason of its own; None before the
 first look and while nothing the admission judges holds it back). `report` gives them, oldest first, with the device
-sample.
-A session hold is one per kind (`hold`): it names the task of its first refusal, whose age it keeps.
+sample. A session hold is one per kind and task (`hold`): it keeps the age of the task's first refusal and its newest
+reason, and the report marks it as a hold - the hub places that session's next attempt, here or on another device, so
+the hold ends with the next start of the task here or after `REFUSAL_HOLD_S`.
 """
 
 from __future__ import annotations
@@ -193,12 +194,21 @@ class Admission:
             self.tickets.remove(ticket)
 
     def hold(self, kind: str) -> Ticket | None:
-        """The hold of a refused request of `kind`, if it still runs."""
-        return next((ticket for ticket in self.live() if ticket.kind == kind and ticket.until is not None), None)
+        """The hold of a refused request of `kind` for the task the current start names (`requesting`; None: a start
+        that names none), if it still runs - one hold per kind and task (VM-QUEUE)."""
+        task = _TASK.get()
+        return next(
+            (
+                ticket
+                for ticket in self.live()
+                if ticket.kind == kind and ticket.until is not None and ticket.task_id == task
+            ),
+            None,
+        )
 
     async def refused(self, kind: str, memory_mib: int, *, cpus: int | None = None, reason: str | None = None) -> None:
-        """A request of `kind` was refused for lack of capacity (`reason`, kept when one of `REASONS`); its next
-        attempt keeps the age and the task (`requesting`) of the first."""
+        """A request of `kind` was refused for lack of capacity (`reason`, kept when one of `REASONS`); the next attempt
+        of the same task (`requesting`) keeps the age of its first refusal."""
         found = self.hold(kind)
         if found is None:
             found = Ticket(kind, memory_mib, self.clock(), task_id=_TASK.get(), cpus=cpus)
@@ -322,6 +332,7 @@ class Admission:
                     "cpus": ticket.cpus,
                     "since": format_time(wall - timedelta(seconds=max(now - ticket.since, 0.0))),
                     "reason": ticket.reason,
+                    "hold": ticket.until is not None,
                 }
                 for ticket in waiting[:REPORT_MAX]
             ],
