@@ -19,6 +19,11 @@ class FakeWorkVms:
         self.passes = passes
         self.calls: list[str] = []
         self.pool_wanted = asyncio.Event()
+        self.lines: list[str] = []
+        self.deps = SimpleNamespace(log=self.lines.append)
+        self.runs_reconciled = False
+        self.reconciled = False
+        self.fail: set[str] = set()
 
     async def check_volume(self) -> bool:
         self.calls.append("check_volume")
@@ -31,9 +36,12 @@ class FakeWorkVms:
     async def reconcile(self, left: list[str]) -> None:
         assert left == ["wvm-left"]  # only what was live before the test runs were reconciled
         self.calls.append("reconcile")
+        self.reconciled = True
 
     async def guard_pass(self) -> list[str]:
         self.calls.append("guard_pass")
+        if "guard_pass" in self.fail:
+            raise PermissionError(13, "Permission denied", "/secret/path")
         return []
 
     async def idle_pass(self) -> list[str]:
@@ -106,10 +114,14 @@ def test_the_health_task_asks_every_interval_until_stopping(monkeypatch: pytest.
         passes: list[int] = []
 
         class Health:
+            deps = SimpleNamespace(log=print)
+
             async def health_pass(self) -> None:
                 passes.append(1)
                 if len(passes) == 3:
                     stopping.set()
+                if len(passes) == 1:
+                    raise OSError("the first pass fails; the task goes on")  # HOT-59
 
         monkeypatch.setattr(tasks, "workvms_for", lambda context: Health())
         await asyncio.wait_for(tasks.run_workvm_health(SimpleNamespace(stopping=stopping)), 5)
@@ -136,6 +148,42 @@ def test_reconcile_then_idle_passes_until_stopping(monkeypatch: pytest.MonkeyPat
         "reconcile",
         *["guard_pass", "browser_idle_pass", "idle_pass", "pressure_pass", "slot_pass", "sweep", "pool_pass"] * 3,
     ]
+
+
+def test_a_failing_pass_is_logged_with_its_place_and_the_round_goes_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    """HOT-59: a `PermissionError` of one pass ended the task, and with it every other pass of the round."""
+    monkeypatch.setattr(tasks, "INTERVAL", 0.01)
+
+    async def run() -> FakeWorkVms:
+        stopping = asyncio.Event()
+        workvms = FakeWorkVms(stopping, passes=2)
+        workvms.fail.add("guard_pass")
+        monkeypatch.setattr(tasks, "workvms_for", lambda context: workvms)
+        await asyncio.wait_for(tasks.run_workvm(SimpleNamespace(stopping=stopping)), 5)
+        return workvms
+
+    workvms = asyncio.run(run())
+    assert workvms.calls.count("pool_pass") == 2
+    assert len(workvms.lines) == 2
+    line = workvms.lines[0]
+    assert line.startswith("runner.workvm pass_failed pass=guard_pass error=PermissionError errno=EACCES at=")
+    assert "test_tasks.py" in line
+    assert "secret" not in line
+
+
+def test_a_restart_of_the_task_does_not_reconcile_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    """HOT-59: the restarted task took the starts in flight for leftovers of the old daemon and deleted them."""
+
+    async def run() -> list[str]:
+        stopping = asyncio.Event()
+        stopping.set()
+        workvms = FakeWorkVms(stopping, passes=0)
+        monkeypatch.setattr(tasks, "workvms_for", lambda context: workvms)
+        await tasks.run_workvm(SimpleNamespace(stopping=stopping))
+        await tasks.run_workvm(SimpleNamespace(stopping=stopping))
+        return workvms.calls
+
+    assert asyncio.run(run()) == ["check_volume", "left_over", "runs", "reconcile", "check_volume", "left_over"]
 
 
 def test_a_stop_during_the_wait_ends_the_task_without_another_pass(monkeypatch: pytest.MonkeyPatch) -> None:

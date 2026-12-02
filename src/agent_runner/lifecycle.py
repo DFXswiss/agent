@@ -3,8 +3,10 @@
 `run_daemon`: report each retired setting that is still set (`runner.config_ignored name=POOL_SIZE pool_size=1`, once
 per start), prepare the home (0700; `log/`; `tmp/` wiped), start the own PostgreSQL cluster, apply the store
 migrations, open the pools (`store.pool.open_store`, sized by `STORE_CONNECTIONS` or the number of daemon tasks), run
-the supervisor with the discovered tasks and shutdown hooks, then close the pool and
-stop the cluster. Every line the daemon logs carries its time as first field (`ts=`, `logstamp.Stamped`, HOT-42).
+the supervisor with the discovered tasks and shutdown hooks, then cancel the asyncio tasks that outlived the supervisor,
+close the pool and stop the cluster. Once the supervisor returned the process ends within `EXIT_GRACE_S` whatever still
+runs (`exit_watchdog`, HOT-59). Every line the daemon logs carries its time as first field (`ts=`,
+`logstamp.Stamped`, HOT-42).
 
 `uninstall_runner`: unload the service, call the registered cleaners (`<area>/uninstall.py:CLEANERS`, for example
 the VM deletion) while the store still exists, stop the cluster and delete the store and runner data; the
@@ -15,7 +17,11 @@ is deleted, so it can be repeated.
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import functools
+import os
 import shutil
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -38,6 +44,11 @@ DATA_ENTRIES = ("pg", "golden", "log", "tmp", "vm", service.PLIST_NAME)
 # the fast cluster stop use the rest.
 SUPERVISOR_STOP_S = 8.0
 POOL_CLOSE_S = 1.0
+STRAY_TASKS_S = 1.0
+"""How long the daemon waits for tasks outside the supervisor it cancelled, before it closes the pool."""
+EXIT_GRACE_S = 30.0
+"""After the supervisor returned, the process ends at the latest after this many seconds (`exit_watchdog`, HOT-59)."""
+EXIT_FAILURE = 1
 
 
 @dataclass
@@ -108,9 +119,72 @@ def run_daemon(
         for name in config.retired:  # a fixed capacity limit of an older runner.env: once per start, then ignored
             announce("config.ignored", {"name": name, "reason": "fixed_limit_removed"})
         announce("run", {"tasks": len(specs), "enrolled": "yes" if identity is not None else "no"})
-        return asyncio.run(_serve(config, identity=identity, host=host, dsn=dsn, specs=specs, hooks=hooks))
+
+        timers: list[threading.Timer] = []
+
+        def arm(code: int) -> None:
+            stop = functools.partial(stop_store, config.pg_dir, host.cluster)
+            timers.append(exit_watchdog(EXIT_GRACE_S, code, stop, host.stderr))
+
+        try:
+            return asyncio.run(
+                _serve(config, identity=identity, host=host, dsn=dsn, specs=specs, hooks=hooks, arm_exit=arm)
+            )
+        finally:
+            for timer in timers:  # the event loop ended in time: the process ends on its own way
+                timer.cancel()
     finally:
         stop_store(config.pg_dir, host.cluster)
+
+
+def exit_watchdog(
+    seconds: float,
+    code: int,
+    before: Callable[[], None],
+    log: TextIO,
+    hard_exit: Callable[[int], None] = os._exit,
+) -> threading.Timer:
+    """Make sure the daemon process ends once it decided to (HOT-59): after `seconds` a daemon thread stops the store
+    (`before`, best effort) and ends the process with `code`, whatever still runs - a task that ignores its
+    cancellation, a thread of `asyncio.to_thread` in a long `limactl` call, a pool that waits. On 2026-12-01 the daemon
+    closed its pool after the restart limit but its process lived on (`PoolClosed`), so the service manager never
+    restarted it. A process that ends in time never sees the timer fire (it is a daemon thread)."""
+
+    def fire() -> None:
+        with contextlib.suppress(Exception):
+            log.write(f"runner.exit_forced code={code} after_s={seconds:g}\n")
+            log.flush()
+        with contextlib.suppress(Exception):
+            before()
+        hard_exit(code)
+
+    timer = threading.Timer(seconds, fire)
+    timer.daemon = True
+    timer.start()
+    return timer
+
+
+def _pool_task(task: asyncio.Task[Any]) -> bool:
+    """A worker of the store's pool (psycopg_pool): it ends with `pool.close`, never by a cancel from outside."""
+    code = getattr(task.get_coro(), "cr_code", None)
+    return code is not None and "psycopg_pool" in code.co_filename
+
+
+async def _finish_stray_tasks(timeout: float, before: set[asyncio.Task[Any]]) -> int:
+    """Cancel every asyncio task that outlived the supervisor (implicit starts, captures, log shippers) - not the
+    current one, not those that ran before the daemon's tasks (`before`: the pool's own) and no worker of the pool - and
+    wait at most `timeout` for them, so none uses the pool after it is closed; returns how many there were."""
+    current = asyncio.current_task()
+    stray = [
+        task
+        for task in asyncio.all_tasks()
+        if task is not current and task not in before and not task.done() and not _pool_task(task)
+    ]
+    for task in stray:
+        task.cancel()
+    if stray:
+        await asyncio.wait(stray, timeout=timeout)
+    return len(stray)
 
 
 async def _serve(
@@ -121,9 +195,12 @@ async def _serve(
     dsn: str,
     specs: list[registry.TaskSpec],
     hooks: list[registry.ShutdownHook],
+    arm_exit: Callable[[int], None] = lambda _code: None,
 ) -> int:
     log = cast(TextIO, Stamped(host.stderr))  # every line of the daemon log with its time (HOT-42)
     pool = await open_store(dsn, store_size(config.store_connections, len(specs)), log=log)
+    before = asyncio.all_tasks()  # the pool's workers: they end with `pool.close`
+    code = EXIT_FAILURE
     try:
         context = DaemonContext(config=config, identity=identity, host=host, dsn=dsn, pool=pool, log=log)
         supervisor = Supervisor(
@@ -135,8 +212,13 @@ async def _serve(
             log=log,
             install_signals=host.install_signals,
         )
-        return await supervisor.run(context)
+        code = await supervisor.run(context)
+        return code
     finally:
+        arm_exit(code)  # from here on the process ends within EXIT_GRACE_S, whatever still runs (HOT-59)
+        if stray := await _finish_stray_tasks(STRAY_TASKS_S, before):
+            log.write(f"runner.stray_tasks cancelled={stray}\n")
+            log.flush()
         await pool.close(timeout=POOL_CLOSE_S)
 
 

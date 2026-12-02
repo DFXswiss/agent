@@ -13,8 +13,10 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+from collections.abc import Awaitable, Callable
 from typing import Any
 
+from agent_runner.failplace import describe
 from agent_runner.registry import TaskSpec
 from agent_runner.workvm.service import browsers_of, runs_of, workvms_for
 
@@ -30,23 +32,40 @@ async def _either(first: asyncio.Event, second: asyncio.Event) -> None:
             wait.cancel()
 
 
+async def _round(log: Callable[[str], None], name: str, work: Awaitable[Any]) -> None:
+    """One pass of a round (HOT-59): a failure the pass did not handle itself is logged with its place
+    (`runner.workvm pass_failed pass=<name> error= at=`) and the round goes on with the next pass; the next round tries
+    again. The passes catch their failures per VM and instance themselves; this is the net below them."""
+    try:
+        await work
+    except Exception as error:
+        log(f"runner.workvm pass_failed pass={name} {describe(error)}")
+
+
 async def run_workvm(context: Any) -> None:
+    """The start reconciliation runs once per daemon (`WorkVms.left_over`, `reconciled`, `runs_reconciled`): a restart
+    of this task after a failure never takes the VMs and test runs sessions started since for leftovers of the old
+    daemon (HOT-59)."""
     workvms = workvms_for(context)
     if workvms is None:
         return
     await workvms.check_volume()
     left = await workvms.left_over()
-    await runs_of(context, workvms).reconcile()
-    await workvms.reconcile(left)
+    if not workvms.runs_reconciled:
+        await runs_of(context, workvms).reconcile()
+        workvms.runs_reconciled = True
+    if not workvms.reconciled:
+        await workvms.reconcile(left)
     browsers = browsers_of(context, workvms)
+    log = workvms.deps.log
     while not context.stopping.is_set():
-        await workvms.guard_pass()
-        await browsers.idle_pass()
-        await workvms.idle_pass()
-        await workvms.pressure_pass()
-        await workvms.slot_pass()
-        await workvms.sweep()
-        await workvms.pool_pass()
+        await _round(log, "guard_pass", workvms.guard_pass())
+        await _round(log, "browser_idle_pass", browsers.idle_pass())
+        await _round(log, "idle_pass", workvms.idle_pass())
+        await _round(log, "pressure_pass", workvms.pressure_pass())
+        await _round(log, "slot_pass", workvms.slot_pass())
+        await _round(log, "sweep", workvms.sweep())
+        await _round(log, "pool_pass", workvms.pool_pass())
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(_either(context.stopping, workvms.pool_wanted), INTERVAL)
 
@@ -62,7 +81,7 @@ async def run_workvm_health(context: Any) -> None:
     if workvms is None:
         return
     while not context.stopping.is_set():
-        await workvms.health_pass()
+        await _round(workvms.deps.log, "health_pass", workvms.health_pass())
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(context.stopping.wait(), HEALTH_INTERVAL)
 

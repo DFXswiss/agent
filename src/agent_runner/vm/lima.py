@@ -37,6 +37,7 @@ the message, because it may repeat argument values.
 from __future__ import annotations
 
 import contextlib
+import errno
 import json
 import os
 import re
@@ -46,13 +47,15 @@ import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from types import MappingProxyType
 from typing import Any
 
 from agent_runner.errors import RunnerError
 
 LimactlRun = Callable[[Sequence[str], float], "subprocess.CompletedProcess[str]"]
+PartialRemover = Callable[["Instance", float], bool]
+"""Removes the directory of an interrupted clone (`Lima._remove_partial`): `(instance, timeout) -> removed`."""
 
 MIN_VERSION = (2, 3, 0)
 EXIT_NOT_FOUND = 127
@@ -265,12 +268,14 @@ class Lima:
         timeouts: Mapping[str, float] | None = None,
         start_gate: threading.BoundedSemaphore | None = None,
         pause: Callable[[float], None] = time.sleep,
+        remove_partial: PartialRemover | None = None,
     ) -> None:
         self._run = run
         self.prefix = prefix
         self.timeouts = {**DEFAULT_TIMEOUTS, **(timeouts or {})}
         self.start_gate = _START_GATE if start_gate is None else start_gate
         self.pause = pause
+        self.remove_partial: PartialRemover = remove_own_partial if remove_partial is None else remove_partial
 
     # -- names -----------------------------------------------------------------------------------------------
 
@@ -441,25 +446,31 @@ class Lima:
 
     def _remove_partial(self, name: str) -> bool:
         """Remove the directory of an interrupted clone (`Broken`, no `lima.yaml`, directly below Lima's home);
-        False when the instance is gone meanwhile; anything else stays refused (`lima_failed`)."""
+        False when the instance is gone meanwhile; anything else stays refused (`lima_failed`).
+
+        The listing comes through `limactl` like every other call; the removal itself is the injected
+        `remove_partial` (default `remove_own_partial`: the directory belongs to this process's account). A work VM
+        slot belongs to another account whose home this process may not read: its remover goes through the same
+        wrapper as its `limactl` (HOT-59). A failure of the file system never escapes as `OSError`: it is the
+        `lima_failed` of the deletion, with the error's name as detail (never the path)."""
         instance = self.get(name)
         if instance is None:
             return False
-        directory = Path(instance.dir)
+        directory = PurePosixPath(instance.dir)
         home = instance.raw.get("LimaHome")
         if (
             instance.status != "Broken"
             or not isinstance(home, str)
             or not directory.is_absolute()
-            or directory.parent != Path(home)
+            or directory.parent != PurePosixPath(home)
             or directory.name != name
-            or (directory / "lima.yaml").exists()
         ):
-            raise LimaError("lima_failed", "delete", returncode=1)
-        shutil.rmtree(directory, ignore_errors=True)
-        if directory.exists():
-            raise LimaError("lima_failed", "delete", returncode=1)
-        return True
+            raise LimaError("lima_failed", "delete", returncode=1, detail="partial clone: not removable")
+        try:
+            return self.remove_partial(instance, self.timeouts["delete"])
+        except OSError as error:
+            detail = f"partial clone: {_os_error(error)}"
+            raise LimaError("lima_failed", "delete", returncode=1, detail=detail) from None
 
     def _require(self, name: str, operation: str) -> Instance:
         instance = self.get(self._own(name, operation))
@@ -485,6 +496,27 @@ class Lima:
         if not _GUEST_PATH_RE.fullmatch(guest_path):
             raise LimaError("lima_argv_invalid", "copy")
         self._call("copy", ["copy", source, f"{self._own(name, 'copy')}:{guest_path}"])
+
+
+def remove_own_partial(instance: Instance, _timeout: float) -> bool:
+    """Remove the leftover of an interrupted clone whose directory belongs to this process's account (the workgroup
+    VMs and the work VMs in self mode); True when removed. A directory that holds a `lima.yaml` stays
+    (`lima_failed`)."""
+    directory = Path(instance.dir)
+    if directory.is_symlink() or (directory / "lima.yaml").exists() or (directory / "lima.yaml").is_symlink():
+        raise LimaError("lima_failed", "delete", returncode=1, detail="partial clone: has lima.yaml")
+    if not directory.exists():
+        return False
+    shutil.rmtree(directory)
+    if directory.exists():
+        raise LimaError("lima_failed", "delete", returncode=1, detail="partial clone: still there")
+    return True
+
+
+def _os_error(error: OSError) -> str:
+    """The name of a file system error without its path (`PermissionError errno=EACCES`)."""
+    code = errno.errorcode.get(error.errno, str(error.errno)) if error.errno is not None else "-"
+    return f"{type(error).__name__} errno={code}"
 
 
 def _missing(stderr: str) -> bool:

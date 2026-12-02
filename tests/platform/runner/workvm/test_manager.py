@@ -1489,6 +1489,99 @@ def test_an_orphan_lima_cannot_delete_does_not_stop_the_reconciliation(world: Wo
     assert any(line.startswith("runner.workvm orphan_delete_failed slot=0 ") for line in world.logs)
 
 
+def test_a_file_system_error_of_one_instance_stops_neither_the_reconciliation_nor_the_sweep(world: World) -> None:
+    """HOT-59: a `PermissionError` while deleting one leftover ended the work VM task and, through the restart limit,
+    the daemon. Now it is logged with its place, without the path, and the next instance follows."""
+
+    async def body(vms: WorkVms) -> int:
+        for name, slot in (("wp-t-wvm-a", 0), ("wp-t-wvm-b", 1)):
+            world.instances[name] = "Stopped"
+            world.slot_of[name] = slot
+        plain = vms.deps.lima_for
+
+        def lima_for(slot: int) -> Any:
+            lima = plain(slot)
+            if slot == 0:
+
+                def denied(name: str, *, missing_ok: bool = True) -> bool:
+                    raise PermissionError(13, "Permission denied", "/volume/wvm00/lima/wp-t-wvm-a/lima.yaml")
+
+                lima.delete = denied  # type: ignore[method-assign]
+            return lima
+
+        vms.deps.lima_for = lima_for
+        await WorkVms(vms.deps).reconcile()
+        world.instances["wp-t-wvm-c"] = "Stopped"
+        world.slot_of["wp-t-wvm-c"] = 1
+        return await vms.sweep()
+
+    assert world.run(body) == 1
+    assert world.instances == {"wp-t-wvm-a": "Stopped"}
+    failed = [line for line in world.logs if "step_failed" in line]
+    assert len(failed) == 2
+    for line in failed:
+        assert line.startswith("runner.workvm step_failed step=")
+        assert "error=PermissionError errno=EACCES at=" in line
+        assert "/volume/" not in line
+
+
+def test_a_vm_that_cannot_be_deleted_for_an_unexpected_reason_stays_deleting(world: World) -> None:
+    """The deletion of a VM fails outside Lima: the row stays `deleting` for the sweep, the caller goes on."""
+
+    async def body(vms: WorkVms) -> None:
+        await request(vms)
+        vm = (await records.live(vms.deps.db))[0]
+        plain = vms.deps.lima_for
+
+        def lima_for(slot: int) -> Any:
+            lima = plain(slot)
+
+            def broken(name: str, *, missing_ok: bool = True) -> bool:
+                raise OSError(39, "Directory not empty")
+
+            lima.delete = broken  # type: ignore[method-assign]
+            return lima
+
+        vms.deps.lima_for = lima_for
+        await vms.delete(vm, reason="released")
+        vms.deps.lima_for = plain
+        assert await vms.sweep() == 1
+
+    world.run(body)
+    assert [row["state"] for row in rows(world)] == ["deleted"]
+    assert any("delete_failed" in line and "errno=ENOTEMPTY" in line for line in world.logs)
+
+
+def test_the_leftovers_are_taken_once_per_daemon(world: World) -> None:
+    """HOT-59: a restart of the work VM task took the VMs sessions had started since for leftovers of the old daemon."""
+
+    async def body(vms: WorkVms) -> tuple[list[Any], list[Any]]:
+        fresh = WorkVms(vms.deps)
+        first = await fresh.left_over()
+        await request(vms)
+        return first, await fresh.left_over()
+
+    assert world.run(body) == ([], [])
+
+
+def test_reconcile_leaves_a_vm_alone_whose_start_runs_in_this_daemon(world: World) -> None:
+    """HOT-59: the reconciliation of a restarted task deleted starts in flight (`starting`), about 10 s after they
+    began; the deletion raced with the clone and start and left `Broken` instances."""
+
+    async def body(vms: WorkVms) -> None:
+        await request(vms)
+        vm = (await records.live(vms.deps.db))[0]
+        async with vms._lock(vm.id):
+            await vms.reconcile([replace(vm, state="starting")])
+        vms.queue.append(Waiter("t", workvm_id=vm.id))
+        await vms.reconcile([replace(vm, state="starting")])
+        vms.queue.clear()
+
+    world.run(body)
+    assert [row["state"] for row in rows(world)] == ["running"]
+    assert not any("deleted" in line and "reason=restart" in line for line in world.logs)
+
+
 def test_a_work_vm_whose_slot_home_is_gone_counts_as_deleted(world: World) -> None:
     """The volume hung elsewhere after the restart: the real slot command finds no home and no instance, so the
     reconciliation deletes the VMs left over without an error and the sweep has nothing to do again."""

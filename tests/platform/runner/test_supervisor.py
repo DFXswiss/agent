@@ -95,39 +95,103 @@ def test_duplicate_specs_refused() -> None:
     assert (caught.value.code, caught.value.name) == ("registry_duplicate", "a")
 
 
-def test_failing_task_hits_restart_limit_with_backoff() -> None:
-    """Default policy, a task failing immediately: backoff 1, 2, 4, 8, 16, 30 ...; the 11th restart within 60 s of
-    task run time ends the daemon with exit 1 (backoff waits do not count towards the window)."""
+def failing_until(clock: Clock, failures: int, stop: list[Callable[[], None]], ran: float = 0.0) -> TaskSpec:
+    """A task that fails `failures` times (after `ran` seconds of work each), then stops the supervisor."""
+    calls = {"n": 0}
+
+    async def task(_ctx: object) -> None:
+        calls["n"] += 1
+        if calls["n"] <= failures:
+            clock.now += ran
+            raise Boom("secret detail")
+        stop[0]()
+        await asyncio.Event().wait()
+
+    return TaskSpec("sync", task)
+
+
+def test_a_task_that_keeps_failing_raises_the_alarm_and_stays_in_its_restart() -> None:
+    """HOT-59. Default policy, a task failing immediately: backoff 1, 2, 4, 8, 16, 30 ...; the 11th failure within
+    60 s of task run time raises the alarm once (`runner.alert task_failing`); the task is restarted further with the
+    30 s backoff and the daemon goes on (before, it ended the daemon with exit 1)."""
     clock = Clock()
-    calls: list[float] = []
-
-    async def failing(_ctx: object) -> None:
-        calls.append(clock.now)
-        raise Boom("secret detail")
-
-    sup, log = make([TaskSpec("sync", failing)], clock)
-    assert asyncio.run(sup.run(Ctx())) == 1
-    assert sup.fatal_task == "sync"
-    assert clock.sleeps == [1.0, 2.0, 4.0, 8.0, 16.0, 30.0, 30.0, 30.0, 30.0, 30.0]
-    assert len(calls) == 11
+    stop: list[Callable[[], None]] = []
+    sup, log = make([TaskSpec("sync", failing_until(clock, 14, stop).run)], clock)
+    stop.append(sup.request_stop)
+    seen: list[list[str]] = []
+    clock.on_sleep = lambda: seen.append(sup.failing)
+    assert asyncio.run(sup.run(Ctx())) == 0
+    assert clock.sleeps == [1.0, 2.0, 4.0, 8.0, 16.0] + [30.0] * 9
     text = log.getvalue()
-    assert "task_failed name=sync error=Boom restarts=11" in text
-    assert "restart_limit name=sync" in text
+    assert "task_failed name=sync error=Boom at=" in text
+    assert "test_supervisor.py:" in text  # the place of the failure (HOT-59)
+    assert text.count("runner.alert task_failing name=sync restarts=11") == 1
+    assert seen[9] == []
+    assert seen[10] == ["sync"]
+    assert "restart_limit" not in text
     assert "secret detail" not in text
 
 
-def test_more_than_ten_restarts_in_sixty_seconds_is_fatal() -> None:
-    """Default policy: a task that fails after 5 s of work eleven times (55 s of run time) is fatal."""
+def test_the_alarm_ends_when_the_task_runs_a_window_without_failing() -> None:
     clock = Clock()
+    state = {"n": 0}
+    stop: list[Callable[[], None]] = []
 
-    async def flapping(_ctx: object) -> None:
-        clock.now += 5.0
-        raise Boom
+    async def task(_ctx: object) -> None:
+        state["n"] += 1
+        if state["n"] <= 11:
+            raise Boom
+        if state["n"] == 12:
+            clock.now += 60.0  # one window of work, then a failure again: a new series
+            raise Boom
+        stop[0]()
+        await asyncio.Event().wait()
 
-    sup, log = make([TaskSpec("ws", flapping)], clock)
-    assert asyncio.run(sup.run(Ctx())) == 1
-    assert len(clock.sleeps) == 10
-    assert "restarts=11" in log.getvalue()
+    sup, log = make([TaskSpec("t", task)], clock)
+    stop.append(sup.request_stop)
+    assert asyncio.run(sup.run(Ctx())) == 0
+    text = log.getvalue()
+    assert "runner.alert task_failing name=t restarts=11" in text
+    assert "runner.alert task_recovered name=t" in text
+    assert sup.failing == []
+
+
+def test_the_alarm_ends_while_a_recovered_task_keeps_running() -> None:
+    """A task in alarm that now runs without failing: after one window on the loop's clock the alarm ends."""
+
+    async def scenario() -> tuple[list[str], str]:
+        state = {"n": 0}
+        log = io.StringIO()
+
+        async def task(_ctx: object) -> None:
+            state["n"] += 1
+            if state["n"] <= 2:
+                raise Boom
+            await asyncio.Event().wait()
+
+        async def no_wait(_s: float) -> None:
+            await asyncio.sleep(0)
+
+        sup = Supervisor(
+            [TaskSpec("t", task)],
+            policy=SupervisorPolicy(restart_limit=1, restart_window=0.05),
+            clock=lambda: 0.0,
+            sleep=no_wait,
+            log=log,
+            install_signals=False,
+        )
+        run = asyncio.ensure_future(sup.run(Ctx()))
+        for _ in range(20):
+            await asyncio.sleep(0)
+        during = sup.failing
+        await asyncio.sleep(0.2)
+        sup.request_stop()
+        assert await run == 0
+        return during + sup.failing, log.getvalue()
+
+    failing, text = asyncio.run(scenario())
+    assert failing == ["t"]
+    assert "runner.alert task_recovered name=t" in text
 
 
 def test_ten_restarts_in_sixty_seconds_are_tolerated() -> None:
@@ -150,8 +214,8 @@ def test_ten_restarts_in_sixty_seconds_are_tolerated() -> None:
     text = log.getvalue()
     counts = [int(line.rsplit("=", 1)[1]) for line in text.splitlines() if "task_failed" in line]
     assert counts == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 10, 10, 10, 10, 10]
-    assert "restart_limit" not in text
-    assert sup.fatal_task is None
+    assert "task_failing" not in text
+    assert sup.failing == []
 
 
 def test_backoff_resets_after_a_stable_run() -> None:
@@ -387,25 +451,25 @@ def test_spawn_after_finish_reuses_the_name() -> None:
     assert ctx.events == ["once", "once"]
 
 
-def test_fatal_stops_other_tasks() -> None:
+def test_a_failing_task_leaves_the_other_tasks_running() -> None:
+    """HOT-59: on 2026-12-01 the work VM task ended sessions, GitHub operations and the hub link with the daemon."""
     clock = Clock()
-    cancelled: list[str] = []
+    progress: list[int] = []
 
     async def failing(_c: Ctx) -> None:
         raise Boom
 
     async def other(_c: Ctx) -> None:
-        try:
-            await asyncio.Event().wait()
-        except asyncio.CancelledError:
-            cancelled.append("other")
-            raise
+        while True:
+            progress.append(1)
+            await asyncio.sleep(0)
 
     sup, _ = make([TaskSpec("failing", failing), TaskSpec("other", other)], clock, restart_limit=0)
+    clock.on_sleep = lambda: sup.request_stop() if len(clock.sleeps) == 5 else None
     ctx = Ctx()
-    assert asyncio.run(sup.run(ctx)) == 1
-    assert cancelled == ["other"]
-    assert ctx.stopping.is_set()
+    assert asyncio.run(sup.run(ctx)) == 0
+    assert sup.failing == ["failing"]
+    assert len(progress) >= 5  # the other task ran beside every restart of the failing one
 
 
 def test_sigterm_stops_with_exit_zero() -> None:

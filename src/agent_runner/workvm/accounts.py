@@ -222,10 +222,23 @@ def delete_volume_command(mountpoint: str = HOME_ROOT) -> list[str]:
     return [DISKUTIL, "apfs", "deleteVolume", _path(mountpoint, "mountpoint")]
 
 
+PARTIAL_VERB = "--agent-remove-partial"
+"""First argument of the wrapper that removes the leftover of an interrupted clone in the slot's own Lima home
+(`wrapper_script`): `limactl delete -f` refuses an instance directory without `lima.yaml` and Lima has no command for
+it (Lima 2.3.0, `cmd/limactl/delete.go`: "remove it manually"). It answers `removed` or `absent` on stdout (exit 0);
+a directory that holds a `lima.yaml`, a symbolic link or a name outside Lima's rule is refused (exit 1). A wrapper of
+an older installation passes the word to `limactl`, which refuses it: the deletion fails and is tried again after the
+next `workvm install`."""
+PARTIAL_REMOVED = "removed"
+PARTIAL_ABSENT = "absent"
+
+
 def wrapper_script(
     accounts: Sequence[str], home_root: str = HOME_ROOT, limactl: str = "/opt/homebrew/bin/limactl"
 ) -> str:
-    """The root-owned (0755) POSIX sh wrapper at `WRAPPER_PATH` that runs `limactl` for a slot account."""
+    """The root-owned (0755) POSIX sh wrapper at `WRAPPER_PATH` that runs `limactl` for a slot account, and removes
+    the leftover of an interrupted clone in the account's own Lima home (`PARTIAL_VERB`, as the slot account: it can
+    remove nothing the account could not remove itself)."""
     if not accounts:
         raise _invalid("accounts")
     names = "|".join(_account(a) for a in accounts)
@@ -243,6 +256,25 @@ case "$user" in
 esac
 home='{home_root}'/"$user"
 cd "$home"
+if [ "${{1-}}" = '{PARTIAL_VERB}' ]; then
+  refuse() {{ echo "agent-runner-workvm-limactl: partial clone NOT removed: $1" >&2; exit 1; }}
+  [ "$#" -eq 2 ] || refuse usage
+  name=$2
+  case "$name" in
+    [a-z0-9]*) ;;
+    *) refuse name ;;
+  esac
+  case "$name" in
+    *[!a-z0-9._-]*|*[._-]|*[._-][._-]*) refuse name ;;
+  esac
+  dir="$home/lima/$name"
+  if [ ! -e "$dir" ] && [ ! -L "$dir" ]; then echo {PARTIAL_ABSENT}; exit 0; fi
+  if [ -L "$dir" ] || [ ! -d "$dir" ]; then refuse not_a_directory; fi
+  if [ -e "$dir/lima.yaml" ] || [ -L "$dir/lima.yaml" ]; then refuse has_lima_yaml; fi
+  /bin/rm -rf -- "$dir"
+  echo {PARTIAL_REMOVED}
+  exit 0
+fi
 exec /usr/bin/env -i HOME="$home" LIMA_HOME="$home/lima" PATH='{bindir}:/usr/bin:/bin' '{limactl}' "$@"
 """
 
