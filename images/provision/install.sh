@@ -143,7 +143,7 @@ install -m 0644 -o root -g root "$IMAGES/mcp.json" /opt/agent-guest/mcp.json
 install -m 0644 -o root -g root "$IMAGES/harness/RULES.md" /opt/agent-guest/harness/RULES.md
 install -m 0644 -o root -g root "$IMAGES/mcp-orchestrator.json" /opt/agent-guest/mcp-orchestrator.json
 
-# The sampling profiler of the operator's capture (agent_guest/profiler.py, 05-runner.md section 5.7): the binary of
+# The sampling profiler of the operator's capture (agent_guest/profiler.py, 05-runner.md section 5.6): the binary of
 # the pinned wheel, nothing fetched at capture time; only root (the control process) may run it.
 py_spy_version=$(version py_spy)
 log "py-spy $py_spy_version"

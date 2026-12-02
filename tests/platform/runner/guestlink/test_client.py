@@ -14,6 +14,7 @@ from typing import Any
 import httpx
 import pytest
 
+from agent_guest import profiler
 from agent_runner import httpshare
 from agent_runner.guestlink import client as client_module
 from agent_runner.guestlink.client import GuestClient, Health, JournalPage
@@ -255,7 +256,8 @@ def test_a_profile_waits_for_its_duration() -> None:
     assert json.loads(seen[2].content) == {"process": "server", "mode": "dump"}
     margin = client_module.PROFILE_MARGIN_S
     reads = [r.extensions["timeout"]["read"] for r in seen]
-    assert reads == [200 + margin, client_module.PROFILE_DEFAULT_S + margin, margin]
+    assert reads == [200 + margin, profiler.DEFAULT_SECONDS + margin, margin]
+    assert margin == profiler.GRACE_SECONDS + 30
 
 
 def test_orchestrator_endpoints_send_the_documented_requests() -> None:

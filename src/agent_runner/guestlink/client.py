@@ -49,6 +49,7 @@ from typing import Any
 
 import httpx
 
+from agent_guest import profiler
 from agent_runner.guestlink.errors import GuestProtocolError, GuestRefused, GuestUnauthorized, GuestUnreachable
 from agent_runner.httpshare import guest_transport
 
@@ -67,10 +68,9 @@ workspace of many files."""
 ORCHESTRATOR_TIMEOUT_S = 60.0
 """Limit of the orchestrator keys call (the guest runs the agent tool, which draws the keys) and of a relay answer
 (up to 8 MiB of the hub's answer, b64u)."""
-PROFILE_DEFAULT_S = 30
-"""The duration of a profile `record` without `seconds` (the guest's default, `agent_guest.profiler`)."""
-PROFILE_MARGIN_S = 60.0
-"""Read limit of a profile beyond its duration: py-spy's grace (30 s) and the transfer of up to 64 MiB compressed."""
+PROFILE_MARGIN_S = profiler.GRACE_SECONDS + 30.0
+"""Read limit of a profile beyond its duration: py-spy's grace (`profiler.GRACE_SECONDS`) and 30 s for packing and
+sending up to 64 MiB compressed."""
 BASE_URL = "http://agent-guest"
 HEALTH_STATES = frozenset({"unassigned", "assigned", "broken"})
 CONTROL_ACTIONS = frozenset({"interrupt", "stop", "suspend"})
@@ -385,7 +385,7 @@ class GuestClient:
     async def profile(self, request: Mapping[str, Any]) -> dict[str, Any]:
         """A py-spy profile of the guest's control or API process (`guest/profile.request.json`); the read limit is
         the capture's duration plus `PROFILE_MARGIN_S`."""
-        seconds = request.get("seconds", PROFILE_DEFAULT_S) if request.get("mode") == "record" else 0
+        seconds = request.get("seconds", profiler.DEFAULT_SECONDS) if request.get("mode") == "record" else 0
         timeout = float(seconds) + PROFILE_MARGIN_S
         return await self._json("profile", "POST", "/v1/profile", json=dict(request), timeout=timeout)
 

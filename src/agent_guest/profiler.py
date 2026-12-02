@@ -1,6 +1,6 @@
 """Operator profiles of a Python process with the pinned py-spy (05-runner.md section 5.6, ADR-465).
 
-A platform operator asks for a profile with the device request `process.profile` (`agent-platform profile capture`);
+A platform operator asks for a profile with the device request `process.profile` (`agent-platform device profile`);
 the guest's control process captures it for ``POST /v1/profile`` (``control_routes/profile.py``), the runner for its
 own process through its root helper (``agent_runner/profiling``). This module holds what both share and is the only
 place that builds a py-spy command line:
@@ -58,7 +58,7 @@ _SHORT_RE = re.compile(r"-[A-Za-z]+")
 
 class ProfileError(Exception):
     """A capture that did not happen: ``request_invalid``, ``locals``, ``busy``, ``binary_missing``, ``failed``,
-    ``timeout`` or ``too_large``."""
+    ``timeout``, ``too_large`` or, from the guest's route, ``not_running`` (no API process)."""
 
     def __init__(self, code: str) -> None:
         super().__init__(code)
