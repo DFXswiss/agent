@@ -16,6 +16,11 @@ Scope: taking a CPU profile of a guest VM's `agent_guest.control` or `agent_gues
   `/usr/local/libexec/agent-runner-profile/profile-runner` and the sudoers rule `/etc/sudoers.d/agent-runner-profile`.
   Check: `sudo -l -U <runner account>` lists exactly that wrapper.
 
+On the device itself the operator also has root in every guest VM (ADR-465 section 6): `limactl shell <vm> sudo
+/opt/agent-guest/bin/py-spy dump --pid <pid> --nonblocking` works by hand. Prefer the command below: it is journaled
+(who, target, mode, duration, result), bounded, one capture per process, never with local variables (never add
+`--locals` by hand either: it copies values such as tokens into the output), and it needs no shell on the device.
+
 ## 2. Take a profile
 
 Name the VM by its Lima instance name (`arp-…`, as `limactl list` on the device shows it) or its VM ID (`vm-…`, in

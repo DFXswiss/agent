@@ -357,8 +357,10 @@ point 9).
   `/etc/nftables.d/agent-sessions.nft` (§4.3); users and groups (§5.1); `/srv/sessions` own bind mount
   `noexec,nosuid,nodev` (fstab); systemd units `agent-guest-control.service` and `agent-guest-api.service`
   (enabled); a boot-time unit `agent-guest-harden.service` (runs **every boot**, after cloud-init, because Lima
-  re-runs cloud-init on every clone and restores the default user's sudo) restricts the Lima default user's sudo
-  to `systemctl restart agent-guest-*` and consumes the control token (below).
+  re-runs cloud-init on every clone and writes the default user's sudo rule) replaces that rule by the image's own
+  (`/etc/sudoers.d/90-agent-guest`: the Lima default user - the runner account on the host, the only member of
+  `agent-ctl` - has root, in production goldens too; ADR-465 section 6) and consumes the control token (below).
+  Session users have no sudo rule; nftables, the peer/UID checks, the turn check and TEST_MODE are unchanged.
 - Build: `agent-runner image build` → `limactl create --name=golden-build-<hex>` + `start` → provisioning →
   `exec_libs` computation (`ldd` of `/opt/claude/claude` and of the Python interpreter + `_ctypes`; realpaths,
   sorted, unique) stored in `/opt/agent-guest/exec-paths.json` → Landlock ABI probe stored in

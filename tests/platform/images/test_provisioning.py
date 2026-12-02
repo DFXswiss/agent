@@ -195,9 +195,9 @@ def test_test_mode_port_is_validated() -> None:
     assert "getent ahostsv4 host.lima.internal" in text
 
 
-def test_harden_restricts_sudo_and_installs_the_token() -> None:
+def test_harden_replaces_cloud_inits_sudo_with_the_images_rule_and_installs_the_token() -> None:
     text = HARDEN.read_text(encoding="utf-8")
-    # cloud-init's unrestricted grant is removed before anything else can fail.
+    # cloud-init's grant is removed before anything else can fail; the image's rule (sudoers.in) takes its place.
     assert text.index('rm -f "$CLOUD_INIT_SUDOERS"') < text.index("lima_user=")
     for fragment in (
         'gpasswd -M "$lima_user" agent-ctl',
@@ -213,9 +213,10 @@ def test_harden_restricts_sudo_and_installs_the_token() -> None:
         assert fragment in text, fragment
 
 
-def test_harden_keeps_sudo_only_in_a_test_mode_golden() -> None:
+def test_harden_writes_the_test_mode_grant_only_in_a_test_mode_golden() -> None:
     text = HARDEN.read_text(encoding="utf-8")
-    # The test grant is removed on every boot before any exit path, and written only for a TEST_MODE install record.
+    # TEST_MODE is unchanged (ADR-036): its own grant is removed on every boot before any exit path and written only
+    # for a TEST_MODE install record; the operator's root of sudoers.in does not depend on it (ADR-465 section 6).
     removed = text.index('rm -f "$TEST_SUDOERS_FILE"')
     assert removed < text.index("lima_user=")
     assert text.index('mv -f "$rendered" "$SUDOERS_FILE"') < text.index('python3 -I -c "$TEST_MODE_CHECK"')
