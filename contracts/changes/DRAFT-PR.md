@@ -18,7 +18,9 @@ pull request because the old rule waited for their first commit.
   the session's task made its first change of a repository - a file written below `repos/<owner>/<name>/` of the
   workspace (with a file tool, or brought back with `workvm_sync` `from_vm`), or a `github.commit` with a change the platform accepted (`succeeded`/`duplicate` with `files_changed` above
   0, or `pending` without `allow_empty`; the signed empty initial commit is no change) - for which the guest knows no
-  pull request of the task; `since` = `at` = that change. At most one per task and repository on a VM.
+  pull request of the task; `since` = `at` = that change. At most one per task and repository on a VM. The guest reads
+  only the arguments of `workvm_sync`, not its result: a sync `from_vm` into a checkout counts even when it brought
+  nothing back, so a reading-only task keeps its build output and reports outside `repos/` (RULES.md says so).
 
 ## Hook answers (guest → session)
 

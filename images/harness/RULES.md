@@ -330,7 +330,9 @@ the first file is written in `repos/<owner>/<name>`, are:
 4. `github.create_pull_request` with `draft: true`.
 
 Only then write the code, and commit and push it to that branch as you go; the draft stays open until the
-repository's own rules make it ready. A task that only reads or researches opens no pull request. When you first
+repository's own rules make it ready. A task that only reads or researches opens no pull request; bring build
+output, logs or reports of such a task back outside `repos/`, because every `workvm_sync` from the work VM into a
+checkout counts as a change, also one that brought nothing back. When you first
 write a file in a checkout (also with `workvm_sync` from the work VM), or request a `github.commit` that changes files
 and is not refused (also one still pending), and no pull request of this task is known to your session for that
 repository, the platform tells you at once with a session notice to open the draft now (the empty initial commit of
