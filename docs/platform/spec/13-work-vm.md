@@ -211,7 +211,7 @@ transcript (input and result) and in the read-only terminal (Claude Code's own r
   when it changed (a guest before 0.12.0 sends every file). The mirrors of one VM and session run one after the other,
   so a call the session stopped waiting for and its repetition never export the workspace twice at once; the archive
   checks and every file step - writing the export, reading the archive fed to the VM, removing the scratch files -
-  run outside the runner's event loop, in the bounded thread pool `agent_runner.bulkio` (HOT-49). Each mirror logs `runner.workvm push` with the files, bytes, the bytes
+  run outside the runner's event loop, in the thread pool `agent_runner.bulkio`, which grows with the load (HOT-49, review of HOT-43). Each mirror logs `runner.workvm push` with the files, bytes, the bytes
   that crossed the link (`transferred`) and `export_ms`, `apply_ms`, `total_ms`. `from_vm` needs `path` (a directory of the workspace): the files of
   `/workspace/<path>` in the VM – without `.git` directories, git-ignored files (`.gitignore` rules, also without a
   repository), links, special files and the protected names of 05 §5.3 – are merged into the workspace's `path`:
@@ -357,7 +357,29 @@ refused address-independently; private ranges are in the table.
 - `agent-runner workvm install --plan` prints every step (files with mode and hash, commands) and whether the hook is
   present, changes nothing. `install` refuses a device whose running main ruleset has no `anchor "com.apple/*"` in
   front of the client's anchor and every `pass quick` (`workvm_firewall_unhooked`).
-- `agent-runner workvm uninstall [--keep-volume]` stops the watcher, flushes the anchor, removes every file of
+- HOT-57: `install` reloads the watcher only through a checked sequence - `launchctl bootout`, wait until launchd no
+  longer knows the job (a booted-out job stays known until its process ended; a `bootstrap` in that moment does not
+  stick; only launchd's "could not find service" counts as gone), remove the state file, `bootstrap`, wait until the
+  job runs (up to three attempts; an attempt whose `bootstrap` fails or whose job does not run is unloaded and waited
+  for again) - and then waits until the new watcher writes `ok …` and the live anchor matches the rendered one,
+  including the block rules of retired accounts. Only then it prints `result=ok`; otherwise it ends with
+  `workvm_firewall_install` and the reason (`watcher_not_unloaded`, `watcher_not_running`, `watcher_down`,
+  `watcher_unhooked`, `anchor_mismatch`, …). While it reloads and verifies the watcher it holds the lock
+  `/var/run/agent.workvm.lock` (so does `uninstall`); the maintenance daemon leaves the watcher alone meanwhile.
+- HOT-57: when the slot number shrinks (it follows the RAM), the slot accounts beyond it (`<prefix>wvm<NN>` up to 99)
+  stay, but `install` first writes the wrapper and sudoers without them (the runner can no longer act as them), then
+  kills every process of them before the new anchor loads (while the old anchor still names them); the new anchor ends
+  with `# retired slot account` and one `block return out quick user U` per such account. `check` accepts such
+  block-all rules of accounts that are not slots. At its start the daemon reads these UIDs from
+  `/etc/pf.anchors/agent.workvm`: a VM of such a slot is marked deleted without asking Lima (`runner.workvm
+  slot_retired`). A VM of a slot beyond the daemon's count that the anchor does not name as retired (an account lookup
+  that failed at the start, a larger reserve without a new install) may still run: it stays `deleting` with its RAM
+  and slot counted (`runner.workvm slot_unavailable`, logged once) until a daemon that has the slot again deletes it.
+  The running daemon keeps its slot number until it restarts: its check then finds `anchor_mismatch` and tears its
+  work VMs down (fail-closed), so the runner is restarted right after such an install. `uninstall` removes the
+  retired accounts too.
+- `agent-runner workvm uninstall [--keep-volume]` stops the watcher (and waits until launchd forgot it), flushes the
+  anchor, removes every file of
   `install` (and the lines an earlier installer put into `/etc/pf.conf`, file only), stops the slot accounts'
   processes, deletes the accounts, the group, the wrapper, the sudoers rule and (unless kept) the volume, and then
   checks that nothing is left (`result=ok`, exit 0).
@@ -378,9 +400,12 @@ refused address-independently; private ranges are in the table.
   otherwise, handled like a missing hook). Without an effective hook (a component replaced the main ruleset) it kills
   every process of the slot accounts at once - their VMs with them - writes `unhooked` to
   `/var/run/agent.workvm.state` and repeats that every round until the hook is back; it never loads the main ruleset
-  itself. With the hook: `/usr/local/bin/warp-cli --accept-tos status` contains `Status update: Connected` and
+  itself. With the hook: `/usr/local/bin/warp-cli --accept-tos status` (killed after 10 s; no answer counts as
+  disconnected) contains `Status update: Connected` and
   `route -n get <resolver>` names a `utunN` → load the anchor with the pass rule on that interface; otherwise load the
-  fail-closed anchor; on every change, when the anchor is empty, and every minute; state `ok <utunN or ->`. When the
+  fail-closed anchor; on every change, when the anchor is empty, and every minute; state `ok <utunN or ->`. The state
+  is written atomically every round and removed when the watcher ends; a state file older than 30 s belongs to a
+  watcher that no longer runs and counts as none (`watcher_down`, HOT-57). When the
   client disconnects or updates itself, the routes return to the physical interface and the pass rule stops matching
   at once (fail-closed does not depend on the watcher); after the reconnection the watcher opens again by itself.
 - Rehearsal: `images/workvm/host-rehearsal.sh` (root, a test device with the client) runs plan, install of one slot,
@@ -401,6 +426,20 @@ refused address-independently; private ranges are in the table.
   Without the client the check still passes (fail-closed anchor) and the VM runs without internet. A failing check
   while work VMs run stops them (teardown, reason `failed`) – the host filter is the boundary to the device and the other
   VMs, not only to the internet.
+- HOT-57: the runner's check includes the watcher: without a fresh `ok` state no new work VM starts (`watcher_down`)
+  even when the anchor loaded once still looks right. Running work VMs are torn down at once on every other problem;
+  a watcher that is only missing (the filter itself matches; the pf anchor stays loaded without the watcher) is borne
+  for 3 minutes - the reload of every `workvm install` leaves a gap of seconds without a fresh state, and an update
+  must not end the running work VMs - and the check is repeated every 10 s meanwhile. When the boundary does not hold
+  (any other problem, or the watcher missing longer) the alarm goes up once: log line `runner.alert workvm_boundary
+  problems=<codes>`, audit `runner.alert` (`{alert: workvm_boundary, value: <number of problems>}`, target kind
+  `workvm_boundary`, target the first problem), metric `agent_runner_workvm_boundary_ok` 0 (alert rule
+  `agent-runner-workvm-boundary`); `runner.workvm boundary_restored` when it holds again. `doctor` fails
+  `workvm_boundary`. The refusal tells the session the real reason (the boundary does not hold right now, it is back
+  within minutes during an update, otherwise the operator is alerted; ask again in a few minutes at the earliest). The
+  maintenance daemon (root, every 15 minutes) loads an installed but not running watcher again
+  (`workvm_watcher=repaired|repair_failed|busy` in its result; `busy`: `workvm install|uninstall` holds the watcher's
+  lock).
 - `TEST_MODE` (hermetic tests and the build device): slots may be the runner's own account (`WORKVM_SLOTS_SELF=1`),
   no pf, internet through Lima's user network directly – refused by the runner outside `TEST_MODE`.
 
