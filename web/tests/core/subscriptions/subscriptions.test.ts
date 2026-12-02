@@ -353,9 +353,12 @@ describe('loadSubscriptions', () => {
     const codes = Object.fromEntries(
       rows.filter((row) => row.status === 'unverifiable').map((row) => [row.key, row.code]),
     );
+    // a record the hub refused or did not serve now is no verdict on it: it keeps the hub's view, with the code
+    expect([byKey[id(7)], byKey[id(8)]].map((row) => [row?.status, row?.code, row?.reading])).toEqual([
+      ['measured', 'forbidden', byKey[id(7)]!.reading],
+      ['measured', 'unavailable', byKey[id(8)]!.reading],
+    ]);
     expect(codes).toEqual({
-      [id(7)]: 'forbidden',
-      [id(8)]: 'unavailable',
       [id(9)]: 'header_invalid',
       [id(10)]: 'header_invalid',
       [id(11)]: 'header_invalid',
@@ -373,8 +376,9 @@ describe('loadSubscriptions', () => {
     t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [item(1)] }));
     await serveRecord(t, 1, SUBSCRIPTION);
     setIdentity(t.store, null);
+    // nothing is opened, nothing judged: the hub's view stays
     expect((await loadSubscriptions(t.context)).map((row) => [row.status, row.code])).toEqual([
-      ['unverifiable', 'unauthorized'],
+      ['measured', 'unauthorized'],
     ]);
     const context = { ...t.context, store: createStore() };
     expect((await loadSubscriptions(context)).map((row) => row.code)).toEqual(['unauthorized']);
@@ -497,19 +501,25 @@ describe('loadSubscriptions (review KOR-68)', () => {
     expect(rows[0]!.reading?.windows).toEqual([{ window: 'seven_day', usedPercent: 130, resetsAt: ms(LATER) }]);
   });
 
-  it('shows the readings when the own keys cannot be read', async () => {
+  it('shows the readings and keeps the need when the own keys cannot be read', async () => {
+    // a key list that does not load is no verdict on a record (ADR-082 section 9.14): not "not verifiable", the hub's
+    // state and need stay - so a login it needs is still asked for
     const t = await credWorld();
+    const need = { cause: 'token_refused', blocker: 'manual', since: AT };
     t.client.on('GET /v1/me/subscriptions', () => ({
-      subscriptions: [item(1, { reading: measured([win('seven_day', 40)]) })],
+      subscriptions: [item(1, { reading: measured([win('seven_day', 40)]) }), item(2, { need })],
     }));
     await serveRecord(t, 1, SUBSCRIPTION);
+    await serveRecord(t, 2, SUBSCRIPTION);
     t.client.on('GET /v1/wraps', () => {
       throw new HubError('unavailable', 503);
     });
     const rows = await loadSubscriptions(t.context);
-    expect(rows.map((row) => [row.status, row.code, row.reading?.windows.length])).toEqual([
-      ['unverifiable', 'epoch_stale', 1],
+    expect(rows.map((row) => [row.status, row.code, row.reading?.windows.length ?? 0])).toEqual([
+      ['measured', 'epoch_stale', 1],
+      ['login_needed', 'epoch_stale', 0],
     ]);
+    expect(rows[1]!.need).not.toBeNull();
   });
 
   it('leaves out an organization whose quotas cannot be read, never the others', async () => {

@@ -257,6 +257,37 @@ def test_a_state_is_replaced_only_with_a_reason_and_journaled_before_its_keys_go
     ]
 
 
+def test_a_revoked_state_is_journaled_when_a_remote_pairing_replaced_it(tmp_path: Path) -> None:
+    """`Home.revoked_state` (ADR-082 section 9.14): the hub revokes the stored agent once the person confirms a remote
+    pairing, and a command may meet `key_revoked` before `pair --wait` stores the new agent - the replacement is then
+    journaled with the reason of `pending.json` before the state goes, so it is never lost; no pending pairing (or an
+    unsound one): the state just goes, without a line."""
+    home = Home(tmp_path / "state", "security", False)
+    home.save({"agent_id": "a1", "key_store": "file"})
+    home.revoked_state({"agent_id": "a1", "key_store": "file"})  # no pending pairing
+    assert not home.state_file.exists()
+    assert not home.replacements_file.exists()
+    home.save({"agent_id": "a1", "key_store": "file"})
+    home.save_pending({"pairing_id": "a2", "kind": "pair", "reason": "new key"})
+    home.revoked_state({"agent_id": "a1", "key_store": "file"})
+    assert not home.state_file.exists()
+    home.save({"agent_id": "a2", "key_store": "file"})
+    home.save_pending({"pairing_id": "a3", "kind": "pair", "reason": None})  # started before a2 was stored here
+    home.revoked_state({"agent_id": "a2", "key_store": "file"})
+    home.save({"agent_id": "a3", "key_store": "file"})
+    home.pending_file.write_text("{damaged")
+    home.revoked_state({"agent_id": "a3", "key_store": "file"})
+    assert not home.state_file.exists()
+    lines = [json.loads(line) for line in home.replacements_file.read_text().splitlines()]
+    assert [(line["replaced"], line["agent_id"], line["reason"]) for line in lines] == [
+        ("a1", "a2", "new key"),
+        ("a2", "a3", PARALLEL_REASON),
+    ]
+    assert home.replaced_here() == frozenset({"a1", "a2"})
+    home.replace_state("a2", "new key")  # `pair --wait` stores it later: nothing left to replace, no second line
+    assert len(home.replacements_file.read_text().splitlines()) == 2
+
+
 def test_a_log_held_back_leaves_nobody_replaced() -> None:
     """A log the hub refuses could hold the revocation of the agent (ADR-082 section 9.14): no verdict then."""
     account: Any = SimpleNamespace(user_id=ALICE, all_user_logs=lambda: None, call=hub_rows(REPLACED))

@@ -205,8 +205,9 @@ describe('GitHub section', () => {
     connected(t, await sealCredential(t.credKey, header, bodyJson(body), replaced.identity.sig.privateKey));
     page(t);
     const shown = await screen.findByTestId('github.unverifiable');
-    expect(shown).toHaveTextContent('(author_not_writer)');
+    expect(shown).toHaveTextContent('Not verifiable (author_not_writer):');
     expect(shown).toHaveTextContent('credentials rotate --force');
+    expect(shown).not.toHaveTextContent('Disconnect it and connect again');
   });
 
   it('reports a failed load and loads again', async () => {

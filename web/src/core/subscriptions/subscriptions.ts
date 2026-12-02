@@ -359,6 +359,32 @@ function recordRow(item: Listed, opened: Opened | null, code: string | null): Su
   };
 }
 
+/** A record the browser could not load now - the hub refused or did not answer, or the own keys could not be read: no
+ *  verdict on the record, so the hub's view of it stays (its state, its need and its reading), as for any record before
+ *  it is opened; only a record that does not verify is "not verifiable" (ADR-082 section 9.14). */
+function unloadedRow(item: Listed, code: string): SubscriptionRow {
+  return {
+    key: item.id,
+    provider: 'claude',
+    source: 'record',
+    primary: item.primary,
+    name: null,
+    note: null,
+    email: null,
+    status: item.need !== null ? needStatus(item.need) : 'measured',
+    code,
+    use: item.primary ? 'own' : null,
+    state: null,
+    reading: item.reading,
+    usage: item.usage,
+    fableUsage: item.fableUsage,
+    fableWindows: null,
+    changedAt: item.updatedAt,
+    need: item.need,
+    mailbox: false,
+  };
+}
+
 /** A record that does not verify (ADR-082 section 9.14): shown as "not verifiable" with its reason, never usable, in
  *  no count of the provider and never offered to a session (the runner refuses it before it caches it). */
 export const unverifiable = (row: SubscriptionRow): boolean => row.status === 'unverifiable';
@@ -470,21 +496,34 @@ export async function loadSubscriptions(context: LoadContext): Promise<Subscript
     // the devices that log a subscription in write its record: their keys come from the verified logs
     for (const org of meOrgs(profile).map((item) => item.org_id))
       if (context.store.getState().orgs.byId[org]?.log == null) await context.refreshLog(org).catch(() => false);
-    // without the own keys every record shows its reading as "cannot be opened" (epoch_stale), never nothing
+    // without the own keys (or a session) no record can be opened now: each keeps the hub's view, never nothing
+    let keysLoaded = true;
     const keys =
       userId === null || identity === null
         ? []
         : await listOwnKeys(context, userId, identity).then(
             (found) => found.opening,
-            () => [],
+            () => {
+              keysLoaded = false;
+              return [];
+            },
           );
     for (const item of listed) {
+      let answer: unknown;
       try {
-        const answer = await context.client.request('GET', `/v1/subscriptions/${encodeURIComponent(item.id)}`);
-        rows.push(recordRow(item, await openSubscription(context, item.id, answer, keys), null));
+        answer = await context.client.request('GET', `/v1/subscriptions/${encodeURIComponent(item.id)}`);
       } catch (error) {
         if (error instanceof HubError && error.code === 'not_found') continue;
-        rows.push(recordRow(item, null, requestErrorCode(error)));
+        rows.push(unloadedRow(item, requestErrorCode(error)));
+        continue;
+      }
+      try {
+        rows.push(recordRow(item, await openSubscription(context, item.id, answer, keys), null));
+      } catch (error) {
+        const code = requestErrorCode(error);
+        // the record itself does not verify - unless only the session or the own keys were missing
+        const missing = code === 'unauthorized' || (code === 'epoch_stale' && !keysLoaded);
+        rows.push(missing ? unloadedRow(item, code) : recordRow(item, null, code));
       }
     }
   }

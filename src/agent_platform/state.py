@@ -274,6 +274,22 @@ class Home:
         if previous:
             self.delete(str(previous.get("agent_id")), previous.get("key_store"))
 
+    def revoked_state(self, previous: Mapping[str, Any]) -> None:
+        """After `key_revoked` (ADR-082 section 9.14): a remote pairing pending on this computer is confirmed by then -
+        the hub revokes the stored agent when the person confirms it, before `pair --wait` stores the new one - so the
+        replacement is journaled with the reason `pending.json` keeps (`PARALLEL_REASON` without one) before the state
+        and its keys go, and `replace_state` finds nothing left to replace later. Without a pending pairing (or with an
+        unsound one) the state just goes."""
+        try:
+            pending = self.load_pending()
+        except PlatformError:
+            pending = None
+        if pending is not None:
+            reason = pending.get("reason")
+            text = reason if isinstance(reason, str) else PARALLEL_REASON
+            self.note_replacement(previous, str(pending.get("pairing_id")), text)
+        self.delete(str(previous.get("agent_id")), previous.get("key_store"))
+
     def note_replacement(self, previous: Mapping[str, Any], agent_id: str, reason: str) -> None:
         """One line in `replacements.jsonl` (`0600`; `delete` never removes it): the replaced agent (null for a damaged
         state), the new one and the reason."""

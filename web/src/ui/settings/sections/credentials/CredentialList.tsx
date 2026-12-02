@@ -88,11 +88,12 @@ export function CredentialList({
   const { t, locale, error } = useI18n();
   const reason = useReason();
   const detail = useDetail();
-  // a record whose author is no writer any more: the error catalog's text, which names the repair (ADR-082 §9.14) -
-  // deleting it would lose what `credentials rotate --force` re-signs; any other code keeps the plain instruction
+  // "nicht prüfbar" with the code; for a record whose author is no writer any more the error catalog's text, which
+  // names the repair (ADR-082 §9.14) - deleting it would lose what `credentials rotate --force` re-signs; any other
+  // code keeps the plain instruction
   const unverifiable = (code: string): string =>
     code === 'author_not_writer'
-      ? `${reason(code)} (${code}): ${error(code).body} ${error(code).action}`
+      ? t('credentials.list.unverifiable.why', { code, why: `${error(code).body} ${error(code).action}` })
       : t('credentials.list.unverifiable', { code });
   const [deleting, setDeleting] = useState<CredentialKind | null>(null);
   const [busy, setBusy] = useState(false);

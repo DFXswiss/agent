@@ -23,11 +23,12 @@ export function GithubSection() {
   const { app } = useAppEnv();
   const { t, error } = useI18n();
   const reason = useReason();
-  // a record whose author is no writer any more: the error catalog's text, which names the repair (ADR-082 §9.14) -
-  // disconnecting would lose what `credentials rotate --force` re-signs; any other code keeps the plain instruction
+  // "nicht prüfbar" with the code; for a record whose author is no writer any more the error catalog's text, which
+  // names the repair (ADR-082 §9.14) - disconnecting would lose what `credentials rotate --force` re-signs; any other
+  // code keeps the plain instruction
   const unverifiable = (code: string): string =>
     code === 'author_not_writer'
-      ? `${reason(code)} (${code}): ${error(code).body} ${error(code).action}`
+      ? t('github.unverifiable.why', { code, why: `${error(code).body} ${error(code).action}` })
       : t('github.unverifiable', { code });
   const connection = useStore((state) => state.github, app.store);
   const [loadError, setLoadError] = useState<string | null>(null);

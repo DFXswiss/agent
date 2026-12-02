@@ -348,7 +348,10 @@ ADR-071 §3; the recovering agent then holds the identity again.
       pairing started without `--replace` can still find a pairing stored here then - another one completed while it
       waited for its confirmation (a parallel `pair` or `register`, or `pair --remote` before `--wait`). By then the
       person has confirmed it and the hub has replaced the stored agent, so refusing would leave only a revoked agent
-      here: it is stored, and the line names that it replaced one stored meanwhile (`state.PARALLEL_REASON`).
+      here: it is stored, and the line names that it replaced one stored meanwhile (`state.PARALLEL_REASON`). A
+      command that meets `key_revoked` while a remote pairing is pending here (the person confirmed it, `pair --wait`
+      has not stored it yet) journals that replacement with the reason `pending.json` keeps before it deletes the
+      revoked state (`Home.revoked_state`), so the line and the automatic re-sign it allows are never lost.
       `agents confirm` (an account of an agent alone hands itself to a remote pairing with link and code: the
       replacement on purpose) and a session pairing (`pair --session`, confirmed on the session's page) journal their
       replacement with a fixed reason.

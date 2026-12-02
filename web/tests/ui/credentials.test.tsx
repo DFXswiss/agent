@@ -235,8 +235,9 @@ describe('credentials list', () => {
     await seed(t, 'mailbox', MAILBOX, { author: await actor('replaced agent') });
     credentialsPage(t);
     const code = await screen.findByTestId('credentials.item.mailbox.code');
-    expect(code).toHaveTextContent('(author_not_writer)');
+    expect(code).toHaveTextContent('Not verifiable (author_not_writer):');
     expect(code).toHaveTextContent('credentials rotate --force');
+    expect(code).not.toHaveTextContent('Delete it and store it again');
   });
 
   it('deletes after confirmation and reports a failure in the dialog', async () => {
