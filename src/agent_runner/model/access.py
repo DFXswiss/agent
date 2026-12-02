@@ -617,7 +617,8 @@ async def _previous(env: Any, session_id: str) -> tuple[str, str | None, str | N
     if label == OPERATOR:
         # the entry of the pool it was bound to, when the binding is still there (else no key: its limit is unknown)
         return label, None if name is None else limits.operator_key(name), session.model_id
-    return label, exhaustion.access_key(env, session, None), session.model_id
+    # the key of the stored label, not of `model_access`: a resume that failed after its resolution leaves the two apart
+    return label, exhaustion.access_key(env, replace(session, model_access=label), None), session.model_id
 
 
 async def _audit(

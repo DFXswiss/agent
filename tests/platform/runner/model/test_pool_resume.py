@@ -11,12 +11,13 @@ Real session starts and resumes against the fake guest over the credential hub a
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from agent_runner.model import access, gateways, operator, pauses
+from agent_runner.model import access, exhaustion, gateways, limits, operator, pauses
 from agent_runner.prompts.deliver import Deliverer, install
 
 from ..credentials.kit import make_record
@@ -47,10 +48,13 @@ def restart(found: FKit) -> Deliverer:
     return install(found.context, Deliverer(found.kit.session_env, idle_seconds=3600.0))
 
 
-@pytest.mark.parametrize("own_to_dfx", [False, True])
+@pytest.mark.parametrize(("own_to_dfx", "renewed"), [(False, True), (True, True), (False, False)])
 def test_a_session_on_the_pool_paused_and_resumed_after_a_restart_reports_no_switch(
-    store_dsn: str, tmp_path: Path, own_to_dfx: bool
+    store_dsn: str, tmp_path: Path, own_to_dfx: bool, renewed: bool
 ) -> None:
+    """`renewed`: a renewal ran while the session was paused and dropped its binding; without it the binding is still
+    in the store when the daemon restarts (the restart alone)."""
+
     async def body(found: FKit) -> None:
         senv = found.kit.session_env
         # the owner's own record is a further subscription that is only measured
@@ -59,10 +63,11 @@ def test_a_session_on_the_pool_paused_and_resumed_after_a_restart_reports_no_swi
         assert found.pool.bindings == {sid: "a"}
         assert await label(found, sid) == access.OPERATOR
 
-        # paused: suspended, so the renewal drops its binding (the session is no longer live)
+        # paused: suspended; a renewal drops its binding (the session is no longer live)
         await found.state(sid, "suspended")
-        await gateways.refresh_all(senv, set())
-        assert await found.env.rows(BINDINGS) == []
+        if renewed:
+            await gateways.refresh_all(senv, set())
+        assert [tuple(row) for row in await found.env.rows(BINDINGS)] == ([] if renewed else [(sid, "a")])
 
         # the daemon restarts, then the session is resumed
         deliverer = restart(found)
@@ -70,8 +75,10 @@ def test_a_session_on_the_pool_paused_and_resumed_after_a_restart_reports_no_swi
         assert await deliverer.resumer.resume(await found.stored(sid)) == "resumed"
 
         assert "create_session" in found.guest.names()
-        assert [credential["auth_value"] for _sid, credential in found.credentials()] == [f"Bearer {token(1)}"]
-        assert [tuple(row) for row in await found.env.rows(BINDINGS)] == [(sid, "a")]  # on the pool again
+        # on the pool again; with its old binding still counted the choice takes the other file (no switch either)
+        file, n = ("a", 1) if renewed else ("b", 2)
+        assert [credential["auth_value"] for _sid, credential in found.credentials()] == [f"Bearer {token(n)}"]
+        assert [tuple(row) for row in await found.env.rows(BINDINGS)] == [(sid, file)]
         assert await label(found, sid) == access.OPERATOR
         assert (await found.stored(sid)).model_access == "subscription"
         assert "access_switched" not in found.log()
@@ -81,6 +88,44 @@ def test_a_session_on_the_pool_paused_and_resumed_after_a_restart_reports_no_swi
 
     # without the owner's setting the pool is no crossing either: the measured record is no own subscription
     run(store_dsn, tmp_path, body, own=False, desired_state=state(entry(1, own_to_dfx=own_to_dfx)))
+
+
+def test_the_former_access_comes_from_the_stored_label_then_the_binding(store_dsn: str, tmp_path: Path) -> None:
+    """`access._previous`: the stored label first (its key, not that of `model_access`), without one the binding to
+    the pool, and a `subscription` without either is unknown."""
+
+    async def body(found: FKit) -> None:
+        senv = found.kit.session_env
+        sid = await running(found)
+        model = (await found.stored(sid)).model_id
+
+        async def stored_as(label_: str | None, model_access: str | None, bound: str | None) -> Any:
+            async with found.env.pool.connection() as conn:
+                await conn.execute(
+                    "UPDATE runner.session SET model_label = %s, model_access = %s WHERE id = %s",
+                    (label_, model_access, sid),
+                )
+            if bound is None:
+                await operator.unbind(found.context, sid)
+            else:
+                await operator.bind(found.context, found.pool, sid, bound)
+            return await access._previous(senv, sid)
+
+        pool_key = limits.operator_key("a")
+        assert await stored_as("operator", "subscription", "a") == ("operator", pool_key, model)
+        assert await stored_as("operator", "subscription", None) == ("operator", None, model)  # binding dropped
+        assert await stored_as(None, "subscription", "a") == ("operator", pool_key, model)  # from before the label
+        assert await stored_as(None, "subscription", None) is None  # unknown: own subscription or pool
+        assert await stored_as("subscription", "subscription", None) == ("subscription", limits.own_key(ALICE), model)
+        # a resume that failed after its resolution: the label's key, not that of `model_access`
+        assert await stored_as("api_key", "subscription", None) == ("api_key", None, model)
+        platform = exhaustion.access_key(senv, replace(await found.stored(sid), model_access="platform"), None)
+        assert await stored_as(None, "platform", None) == ("platform", platform, model)
+        assert await stored_as("platform", "platform", None) == ("platform", platform, model)
+        assert await stored_as(None, None, None) is None  # never resolved
+        assert await access._previous(senv, session_id(9)) is None  # no such session
+
+    run(store_dsn, tmp_path, body, own=False)
 
 
 def test_a_session_whose_former_access_is_not_known_reports_no_switch(store_dsn: str, tmp_path: Path) -> None:
