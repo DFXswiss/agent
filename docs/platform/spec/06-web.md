@@ -392,10 +392,10 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   (oneself "you", an agent as "Agent of …"), input, output, cache read, cache write, tokens in total, sessions, share
   of the tokens and "share of the quota (estimated)" (`≈ 30%`, "—" without a measurement), with a total line for an
   own subscription used by several people. A note says that the share is an estimate (the provider measures per
-  subscription only); for a chosen span that the provider measures no quota for it. Another person's subscription shows the user's own row only. Below,
-  the usage through DFX access per person of the active organization (the `people` of `GET /v1/orgs/{org}/billing`,
-  ADR-083 §2) and a link to the settings section "Credit and usage". Data: `GET /v1/me/subscriptions/usage`, refreshed
-  every minute.
+  subscription only); for a chosen span that the provider measures no quota for it. Another person's subscription
+  shows the user's own row only. Below, the usage through DFX access per person of the active organization (the
+  `people` of `GET /v1/orgs/{org}/billing`, ADR-083 §2) and a link to the settings section "Credit and usage". Data:
+  `GET /v1/me/subscriptions/usage`, refreshed every minute.
 - **The list of a tile**: "Needs a decision" longest waiting first, the others newest first. It is a windowed list
   paged by the hub (50 per page; at most 50 entries in the DOM, moved by 25, the window of the chat bundling, §5.2);
   an empty list shows one short line. It carries no number of its own: the tile does. The tile counts every
