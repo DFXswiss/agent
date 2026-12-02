@@ -79,10 +79,12 @@ password manager again.
 2. **One place for the list, now `PrfPlaces`** (`ui/prf-missing/PrfPlaces.tsx`) with the lazily added area
    `prf-places` (texts load with the screens that show them, not with the first load). It replaces
    `passkeys.prf-required.works` and `.bitwarden`. What works is named only with a vendor source: Safari from iOS 18 /
-   macOS 15 with iCloud Keychain (WebKit, Apple release notes), an up-to-date Chrome with Google Password Manager
-   (Chromium). Statements without a vendor statement are worded cautiously: iOS 18.4 as a recommendation (reports of
-   cross-device PRF bugs in early iOS 18), Windows Hello as "not reliable, depending on the Windows version" (no
-   Microsoft documentation), password manager extensions such as Bitwarden as "not reliable".
+   macOS 15 with iCloud Keychain (WebKit, Apple release notes), Chrome with Google Password Manager (Chromium), a
+   FIDO2 security key over USB in Chrome or Edge, not in Safari (Chromium; Yubico's PRF guide and its platform table).
+   Statements without a vendor statement are worded cautiously: iOS 18.4 as a recommendation (reports of cross-device
+   PRF bugs in early iOS 18), iCloud Keychain in Chrome on a Mac (macOS 15, by reports), Windows Hello as "reportedly
+   only on Windows 11 with the update of February 2026" (no Microsoft documentation), password manager extensions such
+   as Bitwarden or Dashlane as "not reliable"; the local Chrome profile gives no PRF (Chromium).
 3. **Warning before the passkey** (`PrfWarning`, both invitation pages): `PublicKeyCredential.getClientCapabilities()`
    with `extension:prf === false` shows a note (`role="note"`) with the same list; the user may still try. `true` or
    no answer shows a one-line hint instead (`prf-places.hint`): save the passkey in Google Password Manager or iCloud

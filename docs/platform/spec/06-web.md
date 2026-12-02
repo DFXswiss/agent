@@ -239,8 +239,10 @@ line says only where the passkey was saved and what to do next, the conditions s
 manager's unverified claim and only selects a text), one line about what happened
 (registration: no account was created, the invitation is still valid; adding: the passkey was not added; recovery:
 the passkey was not added, the recovery code still works), what works (Safari from iOS 18 / macOS 15 with the passkey
-in iCloud Keychain, iOS 18.4 recommended; an up-to-date Chrome with the passkey in Google Password Manager), what does
-not work reliably (password manager extensions such as Bitwarden; Windows Hello depending on the Windows version), how
+in iCloud Keychain, iOS 18.4 recommended; Chrome with the passkey in Google Password Manager, on a Mac also in iCloud
+Keychain (macOS 15, by reports); a FIDO2 security key over USB in Chrome or Edge, not in Safari), what does not work
+or not reliably (password manager extensions such as Bitwarden or Dashlane; Windows Hello, by reports only on Windows
+11 with the update of February 2026; the local Chrome profile on a Mac), how
 to keep an extension from taking the passkey, the hint to delete the unusable passkey in the password manager, and
 "Try again with a different passkey". The browser and provider list lives in one place, `PrfPlaces` with the
 lazily added area `prf-places` (`prf-places.*`, also the texts of the warning below).
