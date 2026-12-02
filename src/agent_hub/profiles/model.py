@@ -64,6 +64,7 @@ CLASSES: Mapping[str, str] = MappingProxyType(
         "subagent.instruct": DELEGATE,
         "subagent.request": DELEGATE,
         "subagent.stop": DELEGATE,
+        "task.complete": ASK,
         "task.mode": WRITE,
         "task.set_title": WRITE,
         "test.run": RUN,

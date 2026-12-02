@@ -160,6 +160,10 @@
         "github_identity": {
           "$ref": "../common.json#/$defs/uuid",
           "description": "the GitHub identity to act with (ADR-078 section 3); must be usable by the human the session works for"
+        },
+        "brief": {
+          "type": "boolean",
+          "description": "true: only state, draft, head, base, url, mergeable and the state of the head's checks - no body, files or comments (HOT-52: the full answer of a large pull request is too long to read)"
         }
       },
       "required": [
@@ -275,6 +279,11 @@
             ],
             "additionalProperties": false
           }
+        },
+        "allow_empty": {
+          "type": "boolean",
+          "const": true,
+          "description": "a commit without a change keeps the parent's tree instead of failing with no_changes: the signed initial commit a task opens its draft pull request with before it writes code (docs/pull-request-lifecycle.md)"
         }
       },
       "required": [
@@ -483,6 +492,20 @@
       },
       "required": [
         "title"
+      ],
+      "additionalProperties": false
+    },
+    "params_task_complete": {
+      "type": "object",
+      "properties": {
+        "result": {
+          "type": "string",
+          "description": "the result in one sentence, 1-280 characters, single line (no control characters, no line or paragraph separator); stays sealed in operation.params",
+          "pattern": "^[^\u0000-\u001f  ]{1,280}$"
+        }
+      },
+      "required": [
+        "result"
       ],
       "additionalProperties": false
     },
@@ -742,6 +765,29 @@
         },
         "truncated": {
           "type": "boolean"
+        },
+        "brief": {
+          "const": true,
+          "description": "the answer of brief: true - body null, files and comments empty, truncated only for a cut title; checks set unless GitHub refused reading them"
+        },
+        "checks": {
+          "type": "object",
+          "description": "brief only: the state of the head's check runs and statuses as github.get_checks gives it; missing when GitHub refused reading them (the state is unknown)",
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "success",
+                "failure",
+                "pending",
+                "none"
+              ]
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -1087,6 +1133,9 @@
       "additionalProperties": false
     },
     "result_task_set_title": {
+      "$ref": "../common.json#/$defs/empty"
+    },
+    "result_task_complete": {
       "$ref": "../common.json#/$defs/empty"
     },
     "workvm_id": {
@@ -1828,6 +1877,9 @@
         },
         {
           "$ref": "#/$defs/result_task_set_title"
+        },
+        {
+          "$ref": "#/$defs/result_task_complete"
         },
         {
           "$ref": "#/$defs/result_task_mode"

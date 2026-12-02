@@ -161,8 +161,10 @@ Operation types and parameter examples:
   back with `workvm_sync` direction `from_vm`). Where you need real Git - a clean
   checkout of a pull request's head with its base commit, as `agent a38 run` does for the local CI report - use
   `github.bundle` (below) instead.
-- `github.get_pull_request` – read a pull request with its files and comments:
-  `{"type": "github.get_pull_request", "params": {"repo": "example-org/example-repo", "number": 42}}`
+- `github.get_pull_request` – read a pull request with its files and comments; with `"brief": true` (as below) only its
+  state, draft, head, base, `mergeable` and the state of the head's checks (use it to read the head or whether it
+  merges; the full answer of a large pull request is too long to read; leave `brief` out for files and comments):
+  `{"type": "github.get_pull_request", "params": {"repo": "example-org/example-repo", "number": 42, "brief": true}}`
 - `github.create_branch` – create a branch from a branch, tag or commit:
   `{"type": "github.create_branch", "params": {"repo": "example-org/example-repo", "branch": "fix-typo", "from": "main"}}`
   When the GitHub account may only read the repository (the roles read or triage), `github.create_branch`,
@@ -172,21 +174,27 @@ Operation types and parameter examples:
   result names the fork it used (`fork`). When no fork can be used, the answer is `repo_read_only` at once with the
   missing right and what a person can do; ask the person with `human.question` instead of trying another way.
 - `github.commit` – commit the files of `repos/<owner>/<name>` in your workspace to a branch (`paths` optional, the
-  commit does not move the branch; protected branches are refused). Every commit must be signed and verified by
-  GitHub: a commit that cannot be signed is refused (`identity_unavailable`) with the `github_identity` to use instead
-  - commit again with it, never with `"signing": "none"` (refused unless the workgroup allows unsigned commits):
+  commit does not move the branch; protected branches are refused; `allow_empty: true` makes a commit without a
+  change instead of the refusal `no_changes` - the signed initial commit of section "A task that changes a
+  repository"). Every commit must be signed and verified by GitHub: a commit that cannot be signed is refused
+  (`identity_unavailable`) with the `github_identity` to use instead - commit again with it, never with
+  `"signing": "none"` (refused unless the workgroup allows unsigned commits):
   `{"type": "github.commit", "params": {"repo": "example-org/example-repo", "branch": "fix-typo", "message": "Fix a typo in the README.", "paths": ["README.md"]}}`
 - `github.push` – move the branch to a commit created by `github.commit` of this task (fast-forward only). The result
   names GitHub's `verification` (`verified`, `reason`) of every commit the push brought (`commits`): check it after
   each push; a commit with `verified` false is a defect - tell the person and do not ask for a review of it:
   `{"type": "github.push", "params": {"repo": "example-org/example-repo", "branch": "fix-typo", "commit_sha": "0123456789abcdef0123456789abcdef01234567"}}`
-- `github.create_pull_request` – open a pull request (`body` and `draft` optional):
+- `github.create_pull_request` – open a pull request (`draft` optional; `body` is the summary the comment rules ask
+  for, a pull request without one is refused):
   `{"type": "github.create_pull_request", "params": {"repo": "example-org/example-repo", "head": "fix-typo", "base": "main", "title": "Fix a typo in the README", "body": "One word.", "draft": true}}`
 - `github.comment` – comment on an issue or a pull request. For an A38 review comment add `"a38_review": true`: the
   platform checks the text with the A38 guard's own parser and posts it only if the guard would count it, otherwise
-  the operation fails with the guard's reasons and nothing is posted - one call, no format check of your own. Put the
-  finished text into `body` directly, not into a file of the work VM. A comment carries content of the pull request or
-  issue only, never a message to a person (`person.request`):
+  the operation fails with the guard's reasons and nothing is posted - one call, no format check of your own. Every
+  comment and pull request text keeps the comment rules: one short English summary sentence visible (or the
+  `EN:`/`DE:` summary a repository's CONTRIBUTING.md allows for a pull request text), everything else inside
+  `<details>`; a text that breaks them is refused with `params_invalid` and a message `comment_rules=<codes>: ...`
+  naming each rule and its fix - correct the text and send it again. Put the finished text into `body` directly, not into a file of the work VM. A
+  comment carries content of the pull request or issue only, never a message to a person (`person.request`):
   `{"type": "github.comment", "params": {"repo": "example-org/example-repo", "number": 42, "body": "Looks good to me."}}`
 - `github.list_issues` – list one page of the issues of a repository, newest first (`state` `open` by default, or
   `closed`, `all`; `labels`, `sort` `created`/`updated`/`comments`, `direction` `desc`/`asc`, `per_page` up to 100 and
@@ -225,6 +233,9 @@ Operation types and parameter examples:
   `{"type": "subagent.stop", "params": {"session_id": "0193002d-0000-7000-8000-000000000042"}}`
 - `task.set_title` – set the short title of this task (one line):
   `{"type": "task.set_title", "params": {"title": "Fix the README typo"}}`
+- `task.complete` – book this task as done with its result in one sentence (main session only; section "When your
+  task is done"); the platform closes it when your turn ends:
+  `{"type": "task.complete", "params": {"result": "Review delivered: pull request 42 has two defects, listed in the review."}}`
 - `task.mode` – switch a working mode of this task on or off (section "Working modes"); `on: true` needs `quote`,
   the words of the person's instruction of this turn that ask for the mode:
   `{"type": "task.mode", "params": {"mode": "test", "on": true, "quote": "nutze den Testmodus"}}`
@@ -339,6 +350,30 @@ pushes, one with `profile` `review` reads the pull request and gives `review.ver
 requests `github.merge`. A session works with the rights of its profile; when the platform refuses an operation for
 the profile, ask the session that started you or the person – never look for another way.
 
+## A task that changes a repository
+
+A task that will change a repository opens its draft pull request before it writes any code. Its first steps, before
+the first file is written in `repos/<owner>/<name>`, are:
+
+1. `github.checkout` of the base and `github.create_branch` of the feature branch from it;
+2. one signed initial commit: `github.commit` with `allow_empty: true` (empty is allowed);
+3. `github.push` of that commit;
+4. `github.create_pull_request` with `draft: true`.
+
+Only then write the code, and commit and push it to that branch as you go; the draft stays open until the
+repository's own rules make it ready. A task that only reads or researches opens no pull request; bring build
+output, logs or reports of such a task back outside `repos/`, because every `workvm_sync` from the work VM into a
+checkout counts as a change, also one that brought nothing back. When you first
+write a file in a checkout (also with `workvm_sync` from the work VM), or request a `github.commit` that changes files
+and is not refused (also one still pending), and no pull request of this task is known to your session for that
+repository, the platform tells you at once with a session notice to open the draft now (the empty initial commit of
+step 2 is no change). Ten minutes after that first change the open task is marked "no PR" in the task list for the
+people of the workgroup, while it has no linked pull request of its own that is open or merged (a pull request linked
+to another task does not count). If the task already has a pull request your
+session does not know (opened on another VM, or by a person), request `github.create_pull_request` with its head and
+base once more: it answers `duplicate` with that pull request. The repository's own rules on pull requests
+(`CONTRIBUTING.md` and the documents it names) apply in addition.
+
 ## Migrations and references in parallel branches
 
 Many tasks change the same repository at once, and whichever pull request is merged first keeps a number. In a
@@ -395,6 +430,18 @@ its completion reach you as a notice `whiteboard.entry` (its `ref` is the entry,
 completed): read them with `mcp__platform__get_whiteboard` (level `task`, the `task_id` of the result) and
 `mcp__platform__get_task`, and do not wait in your turn. GitHub carries only the content of a pull request: review
 findings and decisions about its content.
+
+## When your task is done
+
+If you are the main session and the goal of your task is reached and nothing is open any more, book the task as done
+with `mcp__platform__request_operation` of type `task.complete` and the result in one sentence (for example a review
+that delivered its verdict, or a research whose answer you gave), then end your turn with your answer as usual. The
+platform closes the task when your turn ends; a person who writes into it afterwards opens it again.
+
+Do not book it while something is still open: a pull request that waits for its merge (the platform books such a task
+by itself once its pull requests are merged or closed), a question or approval you asked, a task you opened for a person
+with `person.request` that is not closed yet (the platform keeps your task open until that one is closed), or work
+you announced. A subagent never books a task; it reports its result to its main agent.
 
 ## Notices
 

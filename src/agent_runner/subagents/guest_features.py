@@ -51,7 +51,7 @@ FILE_MODES = (0, 24, 0)
 RESOURCES = (0, 25, 0)
 """The first guest version that knows `resources` in the results of `workvm_exec`, `workvm.request` and `test.run`,
 `command`/`cwd` in the parameters of `workvm.request` and `head` of `files/export` (ADR-390)."""
-VERIFICATION = (0, 27, 0)
+VERIFICATION = (0, 32, 0)
 """The first guest version that knows GitHub's verification in the results of `github.push` (`commits`) and
 `github.rebase` (`written`), and `github.list_commits` (FIX-03)."""
 

@@ -29,7 +29,7 @@ a hub cannot change them. `usable_in` reads the enablement for one record and ca
    `cred` epoch has not reached this device), **holds** the operation (`github_not_connected`): it never falls through
    to H's personal account or the operator's;
 6. **signing first** (FIX-03, `_preferred`): for a write of a task's branch (`PREFERRING`: commit, push, rebase,
-   branch, pull request, merge base; the branch keeper's round resolves as a push) that names a `repo`, when H's
+   branch, pull request, merge base; not the keeper's round, which names no `repo`) that names a `repo`, when H's
    primary record does not sign (`own_signs`: neither it nor a record of the same GitHub account H may use holds a
    signing key whose token is that account's), the first
    record H may act with (`own`, or `task_org` enabled for the workgroup) that holds a signing key and whose token may
@@ -414,17 +414,16 @@ PREFERRING = frozenset(
         "github.merge_base",
     }
 )
-"""The types that write a task's branch or open its pull request (and the branch keeper's stand-in, a push): they act
-with the identity that signs the task's commits (`_preferred`). Reads and comments keep the order of ADR-078."""
+"""The types that write a task's branch or open its pull request: they act with the identity that signs the task's
+commits (`_preferred`). Reads and comments keep the order of ADR-078."""
 
 
 async def _preferred(request: PrecheckRequest, book: OrgBook, own: Resolved | None) -> Resolved | None:
     """FIX-03: without an explicit choice or default, a write of a task's branch (`PREFERRING`) prefers an identity
     whose commits are signed and that may write the repository - the primary record when it signs, else such a record
     of the user or of the task's organization (enabled for the workgroup). Only a record that writes the repository
-    itself is taken, never one that writes through its fork: the task's branch and pull request stay where they are,
-    and the branch keeper, which resolves the same way, writes the repository itself. None: none applies (the order
-    goes on as before)."""
+    itself is taken, never one that writes through its fork: the task's branch and pull request stay where they are.
+    None: none applies (the order goes on as before)."""
     repo = request.params.get("repo")
     if request.operation.type not in PREFERRING or not isinstance(repo, str):
         return None

@@ -22,7 +22,7 @@ RULES = REPO_ROOT / "images" / "harness" / "RULES.md"
 SPEC_OPERATIONS: dict[str, tuple[set[str], set[str]]] = {
     "github.list_repositories": (set(), set()),
     "github.checkout": ({"repo"}, {"ref"}),
-    "github.get_pull_request": ({"repo", "number"}, set()),
+    "github.get_pull_request": ({"repo", "number"}, {"brief"}),
     "github.create_branch": ({"repo", "branch", "from"}, set()),
     "github.commit": ({"repo", "branch", "message"}, {"paths"}),
     "github.push": ({"repo", "branch", "commit_sha"}, set()),
@@ -41,6 +41,7 @@ SPEC_OPERATIONS: dict[str, tuple[set[str], set[str]]] = {
     "subagent.instruct": ({"session_id", "prompt"}, set()),
     "subagent.stop": ({"session_id"}, set()),
     "task.set_title": ({"title"}, set()),
+    "task.complete": ({"result"}, set()),
     # ADR-098 (KOR-75)
     "task.mode": ({"mode", "on"}, {"quote"}),
     "workvm.request": (set(), {"size", "scope", "command", "cwd"}),

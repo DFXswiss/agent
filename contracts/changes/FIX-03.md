@@ -28,7 +28,7 @@ New type `github.list_commits` (class `read`, no dedupe): parameters `repo`, `nu
 `events/objects.json` `body_operation_params` gains its alternative.
 
 ## Guest
-Version 0.27.0: the bundled `ops/objects.json` gains `github.list_commits` (an older guest refuses the type locally,
+Version 0.32.0: the bundled `ops/objects.json` gains `github.list_commits` (an older guest refuses the type locally,
 as with `github.rebase` in 0.18.0) and the new result fields. A guest validates its answers against its bundled
 contracts, so the runner leaves `commits` (the list of `github.push`) and `written` out of the answers to a guest before
-0.27.0 (`guest_features.VERIFICATION`, `without_verification`).
+0.32.0 (`guest_features.VERIFICATION`, `without_verification`).

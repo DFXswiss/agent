@@ -19,7 +19,6 @@ from agent_runner.credentials import acting
 from agent_runner.github import (
     checkout,
     gitobj,
-    heavy,
     identity,
     keeper,
     keeper_migrations,
@@ -40,6 +39,7 @@ from agent_runner.sessions import records
 REPO = "octo-org/hello"
 A, B, C = "a" * 40, "b" * 40, "c" * 40
 PULL = keeper.Pull("feature", A, "main", B, C)
+SIGNER = keeper.Signer("agent", "1+agent@users.noreply.github.com", bytes(32))
 ITEM = keeper.Candidate("01930005-0000-7000-8000-000000000001", REPO, 1)
 
 
@@ -91,11 +91,6 @@ class Client:
             if f"{method} {path}".startswith(key):
                 return Answer(value)
         raise AssertionError(f"{method} {path}")
-
-
-@asynccontextmanager
-async def no_slot(*_args: Any) -> AsyncIterator[None]:
-    yield
 
 
 def run(coroutine: Any) -> Any:
@@ -159,7 +154,6 @@ def test_the_workspace_is_trusted_only_when_nothing_is_prepared_and_it_exports_c
     monkeypatch.setattr(merge_prep, "latest", latest)
     monkeypatch.setattr(snapshot, "guest_for", guest_for)
     monkeypatch.setattr(snapshot, "take", take)
-    monkeypatch.setattr(heavy, "slot", no_slot)
     env: Any = Env()
     session: Any = Session()
     assert run(keeper.workspace_is_head(env, session, REPO, {}, tmp_path)) is False  # a merge is prepared
@@ -179,42 +173,15 @@ def computed(tmp_path: Path, result: dict[str, tuple[str, str]]) -> keeper.Compu
     return keeper.Computed(head, dict(head), result, {}, store, dict(head))
 
 
-class Signed:
-    """A signer with the data of the signing identity and an attribution (FIX-03); never reached where the merge
-    commit is refused before it is made."""
-
-    request: Any = type("Request", (), {"operation": None})()
-
-    async def attribution(self) -> tuple[dict[str, Any], dict[str, Any]]:
-        return {"github_identity": "signing"}, {"signing": "key"}
-
-
-NEVER: Any = (Signed(), {})
-
-
-def test_a_merge_without_a_usable_identity_is_not_signed_and_not_made(monkeypatch: pytest.MonkeyPatch) -> None:
-    """FIX-03: the identity of the merge commit is resolved only when the keeper merges; when none can be used, there
-    is no attribution (the keeper does not merge) and the log says so."""
-
-    async def resolve(_request: Any) -> Any:
-        raise CheckFailed("github_not_connected")
-
-    monkeypatch.setattr(identity, "resolve", resolve)
-    env: Any = Env()
-    request: Any = type("Request", (), {"session": Session()})()
-    assert run(keeper.Signer(request, env).attribution()) is None
-    assert any("unsigned_refused" in line and "code=identity" in line for line in env.lines)
-
-
 def test_a_merge_commit_github_answers_differently_is_not_made(tmp_path: Path) -> None:
     new = {"README.md": ("100644", gitobj.blob_sha(b"new\n"))}
     blobs: Any = Client({"POST /repos/": {"sha": C}})
     with pytest.raises(keeper.Skip, match="blob_mismatch"):
-        run(keeper.merge_commit(blobs, REPO, PULL, computed(tmp_path / "1", new), signed=NEVER))
+        run(keeper.merge_commit(blobs, REPO, PULL, computed(tmp_path / "1", new), SIGNER))
     same = computed(tmp_path / "2", {})  # only a deletion: no blob to upload
     trees: Any = Client({"GET /repos/": {"tree": {"sha": A}}, "POST /repos/": {"sha": C}})
     with pytest.raises(keeper.Skip, match="tree_mismatch"):
-        run(keeper.merge_commit(trees, REPO, PULL, same, signed=NEVER))
+        run(keeper.merge_commit(trees, REPO, PULL, same, SIGNER))
 
 
 def test_an_import_that_fails_leaves_the_workspace_stale(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -253,7 +220,13 @@ def test_a_notice_waits_for_a_session_and_a_vm_and_survives_a_refusing_guest(mon
     monkeypatch.setattr(acting, "turn_actor", turn_actor)
     monkeypatch.setattr(acting, "continuation", continuation)
     monkeypatch.setattr(speaker, "register", register)
-    deliverer: Any = type("Deliverer", (), {"env": Env()})()
+
+    async def free(*_args: Any) -> bool:
+        return False
+
+    monkeypatch.setattr(keeper, "_interrupted", free)
+    lock = asyncio.Lock()
+    deliverer: Any = type("Deliverer", (), {"env": Env(), "wanted": set(), "lock": lambda _self, _sid: lock})()
     assert run(keeper.notify(deliverer, ITEM.session_id, "n", "text")) is False  # the session is gone
     sessions.extend([Session(), Session()])
     assert run(keeper.notify(deliverer, ITEM.session_id, "n", "text")) is False  # its VM does not run
@@ -280,7 +253,7 @@ def test_an_identity_that_cannot_be_used_or_connected_skips_the_round(monkeypatc
     session: Any = Session()
     for _ in range(2):
         with pytest.raises(keeper.Skip, match="identity"):
-            run(keeper._client_data(env, session, "actor", REPO))
+            run(keeper._client_data(env, session, "actor"))
 
     async def get(_conn: Any, _sid: str) -> Any:
         return Session()
@@ -289,7 +262,7 @@ def test_an_identity_that_cannot_be_used_or_connected_skips_the_round(monkeypatc
         return "actor"
 
     async def client_data(*_args: Any) -> Any:
-        return None, {}, await load(), Signed()
+        return None, {}, await load()
 
     class Refused:
         async def __aenter__(self) -> Any:
@@ -355,52 +328,32 @@ class Stage:
         return "local"
 
     async def merge_commit(
-        self, _client: Any, _repo: str, _pull: Any, _found: Any, migrations: str = "", *, signed: Any
+        self, _client: Any, _repo: str, _pull: Any, _found: Any, _signer: Any, *, migrations: str = ""
     ) -> str:
-        assert signed is not None
         self.messages.append(migrations)
         return C
 
-    def act(self, env: Any = None) -> tuple[str, str | None, list[str], str]:
+    def act(self) -> tuple[str, str | None, list[str], str]:
+        env: Any = Env()
         session: Any = Session()
         client: Any = None
-        stub: Any = Signed()
-        used: Any = env or Env()
         found: tuple[str, str | None, list[str], str] = run(
-            keeper.act(used, session, ITEM, client=client, pull=PULL, scratch=self.tmp_path, signer=stub)
+            keeper.act(
+                type("Deliverer", (), {"env": env})(),
+                session,
+                ITEM,
+                client=client,
+                pull=PULL,
+                scratch=self.tmp_path,
+                signer=SIGNER,
+            )
         )
         return found
-
-
-class Writer:
-    """The client of the signing identity (FIX-03); `refused`: the identity does not open; `low`: its account's
-    quota is below the reserve (HOT-52)."""
-
-    def __init__(self, refused: bool = False, low: bool = False) -> None:
-        self.refused = refused
-        self.budget_low = low
-        self.opened: list[Any] = []
-
-    def __call__(self, _context: Any, _operation: Any, data: Any) -> Writer:
-        self.opened.append(data)
-        return self
-
-    def low(self) -> bool:
-        return self.budget_low
-
-    async def __aenter__(self) -> Any:
-        if self.refused:
-            raise ops.NotConnected()
-        return self
-
-    async def __aexit__(self, *exc: object) -> None:
-        return None
 
 
 @pytest.fixture
 def stage(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Stage:
     found = Stage(tmp_path)
-    monkeypatch.setattr(ops, "identity_client", Writer())
 
     async def yes(*_args: Any) -> bool:
         return True
@@ -414,28 +367,18 @@ def stage(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Stage:
     monkeypatch.setattr(keeper_migrations, "declared", declared)
     monkeypatch.setattr(merge_base, "fill", found.fill)
     monkeypatch.setattr(keeper, "merge_commit", found.merge_commit)
+
+    async def marker(*_args: Any) -> int:
+        return 0
+
+    async def merged(*_args: Any, **_kwargs: Any) -> str:
+        return keeper.MERGED
+
+    monkeypatch.setattr(keeper, "_marker", marker)
+    monkeypatch.setattr(keeper, "_merged", merged)  # the switch itself is tested against the GitHub double
     monkeypatch.setattr(keeper, "refresh", yes)
     monkeypatch.setattr(checkout, "modes_kept", yes)  # the directory holds git's modes (HOT-62)
     return found
-
-
-def test_the_merge_is_written_with_the_identity_that_signs_it(stage: Stage, monkeypatch: pytest.MonkeyPatch) -> None:
-    """FIX-03: the blobs, tree, commit and ref update of the keeper's merge go out with the client of the identity its
-    signature belongs to; when that identity does not open, nothing is merged and the session merges itself."""
-    writer = Writer()
-    monkeypatch.setattr(ops, "identity_client", writer)
-    assert stage.act()[:2] == (keeper.MERGED, C)
-    assert writer.opened == [{"github_identity": "signing"}]
-    monkeypatch.setattr(ops, "identity_client", Writer(refused=True))
-    env: Any = Env()
-    assert stage.act(env)[:2] == (keeper.BEHIND, None)
-    assert any("unsigned_refused" in line and "code=not_connected" in line for line in env.lines)
-    # the writing account's quota below its reserve: no merge in this round, a later round merges (HOT-52)
-    monkeypatch.setattr(ops, "identity_client", Writer(low=True))
-    merged = len(stage.messages)
-    with pytest.raises(keeper.Skip, match="quota_low"):
-        stage.act()
-    assert len(stage.messages) == merged
 
 
 def test_too_many_base_versions_cost_only_the_references(stage: Stage) -> None:

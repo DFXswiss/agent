@@ -701,6 +701,10 @@
               "type": "null"
             }
           ]
+        },
+        "vm_queue": {
+          "$ref": "#/$defs/vm_queue",
+          "description": "entity_kind device only (the hub refuses it on any other sample): the device's VM start queue at the time of the sample (VM-QUEUE, 08-monitoring.md section 4.2); absent from a runner before VM-QUEUE"
         }
       },
       "required": [
@@ -719,6 +723,117 @@
         "state",
         "free_vm_slots",
         "free_mem_bytes"
+      ],
+      "additionalProperties": false
+    },
+    "vm_queue": {
+      "type": "object",
+      "description": "the VM start queue of a device (VM-QUEUE): counts of every waiting request and hold per kind, and the oldest of them (at most 100), oldest first",
+      "properties": {
+        "counts": {
+          "type": "object",
+          "properties": {
+            "session": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "work": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "ci": {
+              "$ref": "../common.json#/$defs/count"
+            }
+          },
+          "required": [
+            "session",
+            "work",
+            "ci"
+          ],
+          "additionalProperties": false
+        },
+        "entries": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/vm_queue_entry"
+          }
+        }
+      },
+      "required": [
+        "counts",
+        "entries"
+      ],
+      "additionalProperties": false
+    },
+    "vm_queue_entry": {
+      "type": "object",
+      "description": "one waiting VM start: its kind (session: a workgroup VM for a session, work: a work, browser or test VM, ci: a CI VM), the task it is for (null when none or not known), the size it asked for, since when it waits and the reason of its last refusal by the device's admission (null before the first look and while nothing the admission judges holds it back)",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "session",
+            "work",
+            "ci"
+          ]
+        },
+        "task_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "memory_mib": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "cpus": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1024
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "since": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "cpu",
+                "memory",
+                "disk",
+                "macos",
+                "turn"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "hold": {
+          "type": "boolean",
+          "description": "true for a session the device refused for lack of capacity: the hub places its next attempt, here or on another device, and the hold ends with the next start of its task here or after 120 s; false for a request that waits in the device's queue"
+        }
+      },
+      "required": [
+        "kind",
+        "task_id",
+        "memory_mib",
+        "cpus",
+        "since",
+        "reason",
+        "hold"
       ],
       "additionalProperties": false
     },
@@ -3219,6 +3334,61 @@
                 "size",
                 "duration_ms",
                 "workvm_id"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "action",
+            "result",
+            "target_kind",
+            "target_id",
+            "detail"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "const": "session.pr_missing"
+            },
+            "result": {
+              "type": "string",
+              "enum": [
+                "ok",
+                "denied",
+                "rejected",
+                "duplicate",
+                "failed"
+              ]
+            },
+            "task_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "session_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "target_kind": {
+              "type": "string",
+              "pattern": "^[a-z_]{1,32}$"
+            },
+            "target_id": {
+              "type": "string",
+              "description": "an ID (UUID, vm-..., key or code), never content",
+              "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+            },
+            "detail": {
+              "description": "detail of audit rows with action session.pr_missing: the session's task made its first change of a repository without a pull request its guest knew (contracts/changes/DRAFT-PR.md); since = the time of that change. The hub shows the task as \"no PR\" from since plus ten minutes on (task_row.no_pr_at) while it has no linked pull request that is open or merged. Metadata only (02-data-model.md section 2.9): no repository, branch or path; every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+              "type": "object",
+              "properties": {
+                "since": {
+                  "$ref": "../common.json#/$defs/time"
+                }
+              },
+              "required": [
+                "since"
               ],
               "additionalProperties": false
             }

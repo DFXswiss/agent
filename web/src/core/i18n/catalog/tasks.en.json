@@ -9,6 +9,8 @@
   "title.loading": "Loading title …",
   "title.unverifiable": "Unverifiable title ({code})",
   "owner.unknown": "Member",
+  "no-pr": "No PR",
+  "no-pr.title": "Changes a repository without a pull request (marked since {time})",
   "state.scheduling": "Waiting",
   "state.starting": "Starting",
   "state.working": "Working",

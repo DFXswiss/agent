@@ -558,7 +558,7 @@ def test_without_an_allow_list_every_repository_of_the_account_works(
         sha = made.result["commit_sha"]
         pushed = await r.run(sid, "github.push", {"repo": tools, "branch": "work", "commit_sha": sha})
         assert pushed.state == "succeeded", pushed.answer
-        params = {"repo": tools, "head": "work", "base": "main", "title": "Notes", "body": ""}
+        params = {"repo": tools, "head": "work", "base": "main", "title": "Notes", "body": "Adds the notes."}
         created = await r.run(sid, "github.create_pull_request", params)
         assert created.result is not None, created.answer
         number = created.result["number"]

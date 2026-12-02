@@ -16,7 +16,8 @@ in ascending `scope_seq` after a cursor, with the optional filters `kinds`, `tas
   long record such as a browser's is read page by page from its end);
 - `min_epoch` (the device pull, `agent_hub.device.pull`): only events sealed with that epoch or a later one.
   `first_seq` finds the first of them after a cursor through `event_scope_epoch (scope_id, epoch, scope_seq)`
-  (migration 0061, one probe per epoch), so a pull that starts there never walks the events of older epochs.
+  (migration 0063_device_pull_epochs, one probe per epoch), so a pull that starts there never walks the events of
+  older epochs.
 
 Both directions are served by an index that yields the order (no sort; ADR-086 section 2): the primary key
 `(scope_id, scope_seq)`, `event_task (task_id, scope_seq)`, `event_session_seq (session_id, scope_seq)` (migration
@@ -148,8 +149,9 @@ def read_events(
 
 def first_seq(connection: Connection, scope_id: UUID, *, after: int, min_epoch: int) -> int | None:
     """The smallest `scope_seq` above `after` of an event of the scope sealed with an epoch of at least `min_epoch`,
-    None when there is none: one probe of `event_scope_epoch (scope_id, epoch, scope_seq)` (migration 0061) per epoch
-    from `min_epoch` up to the scope's highest stored epoch, so the events of older epochs are never walked."""
+    None when there is none: one probe of `event_scope_epoch (scope_id, epoch, scope_seq)` (migration
+    0063_device_pull_epochs) per epoch from `min_epoch` up to the scope's highest stored epoch, so the events of older
+    epochs are never walked."""
     row = connection.execute(
         "SELECT min(f.scope_seq) FROM generate_series(%s::integer,"
         " (SELECT max(epoch) FROM hub.event WHERE scope_id = %s)) AS e(epoch) CROSS JOIN LATERAL"

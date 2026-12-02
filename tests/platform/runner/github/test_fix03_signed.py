@@ -19,7 +19,7 @@ import pytest
 
 from agent_runner.credentials import identities
 from agent_runner.credentials.identities import Identity
-from agent_runner.github import commit, heavy, identity, merge_base, push
+from agent_runner.github import commit, identity, merge_base, push
 from agent_runner.github.client import GitHubOptions
 from agent_runner.orgs.db import session as store_session
 from agent_runner.orgs.keys import store_scope_key
@@ -322,7 +322,7 @@ def test_an_odd_parent_ends_the_walk_of_the_push_without_failing_it() -> None:
     assert found == [{"sha": first, "verification": {"verified": True, "reason": "valid"}}]
 
 
-def test_a_guest_before_0_27_receives_no_verification_fields(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_guest_before_0_32_receives_no_verification_fields(monkeypatch: pytest.MonkeyPatch) -> None:
     """`guest_features.without_verification` and `answer_for`: a guest before `VERIFICATION` validates answers
     against its older contracts - the push's list `commits` and the rebase's `written` are left out, the rebase's
     count `commits` stays; a current guest gets them."""
@@ -333,7 +333,7 @@ def test_a_guest_before_0_27_receives_no_verification_fields(monkeypatch: pytest
     assert guest_features.without_verification(rebased) == {"status": "succeeded", "result": {"commits": 2}}
     failed = {"status": "failed", "error": {"code": "not_found"}}
     assert guest_features.without_verification(failed) == failed
-    versions = {"vm-old": "0.26.0", "vm-new": "0.27.0"}
+    versions = {"vm-old": "0.31.0", "vm-new": "0.32.0"}
 
     async def current_guest(_db: Any, vm_id: str | None, version: tuple[int, int, int] = (0, 3, 0)) -> bool:
         return vm_id is None or guest_features.knows(versions[vm_id], version)
@@ -403,13 +403,13 @@ def test_the_commit_pre_check_logs_its_phases_as_a_merge_base_does() -> None:
 
 
 def test_the_line_writer_writes_into_the_daemon_log() -> None:
-    """`heavy.line_writer`: the pre-checks log an export slot wait into the daemon's log stream (FIX-03)."""
-    assert heavy.line_writer(SimpleNamespace()) is None
+    """`merge_base.line_writer`: a pre-check logs its phases into the daemon's log stream (FIX-03)."""
+    assert merge_base.line_writer(SimpleNamespace()) is None
     stream = io.StringIO()
-    write = heavy.line_writer(SimpleNamespace(log=stream))
+    write = merge_base.line_writer(SimpleNamespace(log=stream))
     assert write is not None
-    write("runner.github heavy_wait what=commit_export waited_ms=1200")
-    assert stream.getvalue() == "runner.github heavy_wait what=commit_export waited_ms=1200\n"
+    write("runner.github commit_phase operation_id=op-1 phase=end elapsed_ms=3")
+    assert stream.getvalue() == "runner.github commit_phase operation_id=op-1 phase=end elapsed_ms=3\n"
 
 
 def test_a_long_commit_list_is_flagged_truncated(store_dsn: str, tmp_path: Path) -> None:
@@ -462,7 +462,7 @@ def test_a_signing_identity_that_writes_through_its_fork_may_write(
         step = commit.USE_SIGNER.format(identity=bot, login="octo-bot", repo=REPO) if forks else commit.NO_SIGNER
         assert op.answer["error"]["message"] == commit.NO_KEY + step
         # without a choice the resolution never takes it (`identity._preferred` takes only a record that writes the
-        # repository itself, as the branch keeper does): the primary record without a key commits, refused the same way
+        # repository itself): the primary record without a key commits, refused the same way
         op = await r.run(sid, "github.commit", COMMIT)
         assert refused(op) == "identity_unavailable"
         assert op.answer is not None

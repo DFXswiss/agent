@@ -219,7 +219,7 @@ being left unsigned. `none` is honoured only while the workgroup setting `unsign
 false), else `identity_forbidden`; both refusals name the identity to use (or, for a committer whose commits are
 signed, to commit without `none`). Section 3 gains one resolution step after the defaults, only for the writes of a
 task's branch (`github.commit`, `github.push`, `github.rebase`, `github.create_branch`, `github.create_pull_request`,
-`github.merge_base` and the branch keeper's merge commit): when the human's primary record does not sign, an identity
+`github.merge_base`; not the branch keeper's round): when the human's primary record does not sign, an identity
 the human may act with that holds a key and may write the repository itself is taken (one that writes only through
 its fork, HOT-33, is named by the refusals but never taken by itself). Every other type keeps the order of section 3. The push names GitHub's verification of each new commit, and
 `github.list_commits` lists it per commit of a pull request. Decisions:
