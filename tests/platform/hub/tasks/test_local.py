@@ -282,6 +282,35 @@ def test_a_silent_local_session_fails_unreachable(desk: Desk) -> None:
     assert localinput.unreachable_pass(context) == 0
 
 
+def test_a_stop_kept_through_the_silence_reaches_the_agent_of_the_failed_session(desk: Desk) -> None:
+    """Follow-up to #399: the person stopped the session, then the computer slept for 10 minutes; the session failed
+    with `local_unreachable` while the stop was kept. The agent's next call gets it, and the agent's report of the
+    final state - without a reason, which the agent does not know - is the heartbeat that clears it."""
+    _, session = _started(desk)
+    writer = desk.scene.writer
+    assert _report(writer, session, "working").status_code == 200
+    assert writer.browser.post(f"/v1/sessions/{session}/control", json={"action": "stop"}).status_code == 200
+    context = SimpleNamespace(pool=desk.hub.pool, clock=desk.hub.clock)
+    desk.hub.clock.advance(localinput.UNREACHABLE_SECONDS + 60)
+    assert localinput.unreachable_pass(context) == 1
+    assert (desk.session(session)["state"], desk.session(session)["state_reason"]) == ("failed", "local_unreachable")
+    answer = _report(writer, session, "working")
+    assert (answer.status_code, answer.json()) == (200, {"state": "failed", "control": "stop"})
+    ended = _report(writer, session, "failed")
+    assert (ended.status_code, ended.json()) == (200, {"state": "failed", "control": None})
+    assert desk.rows("SELECT local_control FROM hub.session WHERE id = %s", session) == [(None,)]
+    row = desk.session(session)
+    assert (row["state"], row["state_reason"]) == ("failed", "local_unreachable")  # unchanged
+    response = _report(writer, session, "working")
+    assert (response.status_code, response.json()["error"]) == (400, "request_invalid")
+    # a transition to `failed` still needs a reason of the closed list
+    _, other = _started(desk)
+    refused = writer.browser.post(
+        f"/v1/sessions/{other}/local", json={"state": "failed"}, extensions={"contract": False}
+    )
+    assert refused.status_code == 400
+
+
 def test_the_starter_writes_text_messages_into_a_live_local_session(desk: Desk) -> None:
     task, session = _started(desk)
     event = _input(desk, desk.scene.writer, task, session)

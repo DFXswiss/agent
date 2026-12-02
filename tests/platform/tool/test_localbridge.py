@@ -342,25 +342,47 @@ def test_a_session_closed_before_the_bridge_took_it_ends_on_the_computer(tmp_pat
 
 
 def test_the_end_is_reported_only_once_the_tmux_session_is_gone(tmp_path: Path, hub: Hub) -> None:
-    """Follow-up to #399: a kill that fails reports nothing, so the hub keeps its stop and the next tick tries again."""
+    """Follow-up to #399: a kill that fails reports nothing, so the hub keeps its stop; the bridge tries again with the
+    heartbeat's pace, not every tick, and says so once."""
     fake = FakeTmux()
     fake.add()
     fake.unkillable.add(NAME)
     hub.add(state="stopped")
-    found = bridge(tmp_path, hub, fake)
+    clock = Clock()
+    found = bridge(tmp_path, hub, fake, clock)
     hub.control = "stop"
     found.tick()
     assert NAME in fake.sessions
     assert hub.reports == [(SESSION, {"state": "working"})]  # no end reported
     assert found.refused == set()
     assert found.followed == {}
-    assert lines(found) == [f"stop_failed session_id={SESSION}"]
+    clock.now = localbridge.HEARTBEAT_S - 1
+    found.tick()
+    assert len(hub.reports) == 1  # not asked again within the heartbeat's pace
+    clock.now = localbridge.HEARTBEAT_S
+    found.tick()
+    assert hub.reports == [(SESSION, {"state": "working"})] * 2
+    assert lines(found) == [f"stop_failed session_id={SESSION}"]  # said once
     fake.unkillable.clear()
-    hub.control = "stop"  # the hub still keeps it
+    clock.now = 2 * localbridge.HEARTBEAT_S
     found.tick()
     assert NAME not in fake.sessions
     assert hub.reports[-1] == (SESSION, {"state": "stopped"})
     assert lines(found)[-1] == f"stopped_before_adoption session_id={SESSION}"
+    assert found.stop_failed == {}
+
+
+def test_a_failed_session_with_a_kept_stop_reports_failed(tmp_path: Path, hub: Hub) -> None:
+    """Follow-up to #399: a stop kept before the hub failed the session (`local_unreachable`) ends Claude Code too,
+    and the report names the state the hub answered."""
+    fake = FakeTmux()
+    fake.add()
+    hub.add(state="failed")
+    hub.control = "stop"
+    found = bridge(tmp_path, hub, fake)
+    found.tick()
+    assert NAME not in fake.sessions
+    assert hub.reports == [(SESSION, {"state": "working"}), (SESSION, {"state": "failed"})]
 
 
 def test_an_ended_session_is_asked_again_while_the_hub_is_away(tmp_path: Path, hub: Hub) -> None:

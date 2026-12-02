@@ -105,17 +105,19 @@ def report(
     """`POST /v1/sessions/{session}/local` (module docstring); the effects are sent after the commit by the caller."""
     if state not in REPORTED:
         raise HubError("request_invalid", detail={"pointers": ["/state"]})
-    checked = check_reason(state, reason)
     now = context.clock()
     with context.pool.connection() as connection, connection.transaction():
         task_id, _wg = _starter_session(connection, user, session_id, author)
         task = cast(TaskRow, lock_task(connection, task_id))
         session = cast(SessionRow, lock_session(connection, session_id))
+        # the final state of an ended session again is its heartbeat (the agent's end after a kept stop): the agent
+        # knows the state from the hub's answer, not its reason, so no reason is checked (follow-up to #399)
+        checked = None if state == session.state and state in FINAL else check_reason(state, reason)
         kept = connection.execute("SELECT local_control FROM hub.session WHERE id = %s", (session_id,)).fetchone()
         if session.state in FINAL and session.state != state and kept is not None and kept[0] == "stop":
-            # the hub ended it while Claude Code still runs (the task was closed): the stop goes to the agent with
-            # every such call until the agent reports the end, so a lost answer loses no stop (its `stopped` report
-            # is the heartbeat of the ended session below and clears it)
+            # the hub ended it while Claude Code still runs (the task was closed, or a kept stop outlived the silence
+            # of `local_unreachable`): the stop goes to the agent with every such call until the agent reports the
+            # end, so a lost answer loses no stop (its report of the final state is the heartbeat below, clearing it)
             connection.execute("UPDATE hub.session SET local_seen_at = %s WHERE id = %s", (now, session_id))
             unchanged()
             return {"state": session.state, "control": "stop"}
