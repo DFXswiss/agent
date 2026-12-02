@@ -229,6 +229,9 @@ class VmEnv:
     # Host facts of the capacity report (None: unknown, the counter is left out).
     cpus: Callable[[], int | None] = _unknown
     disk_free_mib: Callable[[], int | None] = _unknown
+    measured_used_mib: Callable[[], int | None] = _unknown
+    """The memory the host really uses now (`capacity.measured_used_mib`, `vm_stat`); None: unknown, the promise counts
+    (ADR-364)."""
     # The build records of the goldens (`$AGENT_RUNNER_HOME/golden`), removed with an unused golden (HOT-38).
     golden_records: Path | None = None
 
@@ -334,7 +337,8 @@ class VmEnv:
         self.log("vm.deleted", {"vm_id": row.id, "lima_name": row.lima_name})
         return deleted
 
-    async def capacity(self, in_flight: int = 0) -> Capacity:
+    async def capacity(self, in_flight: int = 0, *, cpu_short: bool = False) -> Capacity:
+        """The device's capacity now: the VM rows, the other areas and the memory the host really uses (ADR-364)."""
         return compute(
             physical_mib=self.physical_mib(),
             reserve_mib=self.settings.memory_reserve_mib,
@@ -342,6 +346,8 @@ class VmEnv:
             vms=await records.slot_rows(self.db),
             in_flight=in_flight,
             other=await self.other_usage(),
+            measured_used_mib=await self.blocking(self.measured_used_mib),
+            cpu_short=cpu_short,
         )
 
     def new_ids(self) -> tuple[str, str]:

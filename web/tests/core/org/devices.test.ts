@@ -145,10 +145,14 @@ describe('labels, the command and capacity', () => {
     );
   });
 
-  it('computes the used share of the VM slots', () => {
-    expect(capacityUse(CAPACITY)).toEqual({ used: 2, total: 8, share: 0.25 });
-    expect(capacityUse({ ...CAPACITY, vm_slots_total: 0, vm_slots_free: 0 })).toEqual({ used: 0, total: 0, share: 0 });
-    expect(capacityUse({ ...CAPACITY, vm_slots_free: 12 })).toEqual({ used: 0, total: 8, share: 0 });
+  it('computes the used share of the memory, not of VM slots (ADR-364)', () => {
+    expect(capacityUse(CAPACITY)).toEqual({ used: 0, total: 8, share: 0 });
+    expect(capacityUse({ ...CAPACITY, vm_memory_used_mib: 2048 })).toEqual({ used: 2, total: 8, share: 0.25 });
+    // the slot counters do not matter any more: 54 of 59 "slots" taken at 26 % real use is 26 %
+    const host = { ...CAPACITY, vm_memory_budget_mib: 520_192, vm_slots_total: 59, vm_slots_free: 5 };
+    expect(capacityUse({ ...host, vm_memory_used_mib: 137_216 }).used).toBe(134);
+    expect(capacityUse({ ...CAPACITY, vm_memory_budget_mib: 0 })).toEqual({ used: 0, total: 0, share: 0 });
+    expect(capacityUse({ ...CAPACITY, vm_memory_used_mib: 12_288 })).toEqual({ used: 8, total: 8, share: 1 });
   });
 
   it('lists the reported capacity details in order and reads the session limit per VM (ADR-075)', () => {

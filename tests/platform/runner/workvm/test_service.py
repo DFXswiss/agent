@@ -615,7 +615,7 @@ def test_free_memory_counts_held_workgroup_vms_and_work_vms(
 ) -> None:
     monkeypatch.setattr(service, "physical_memory_mib", lambda: 65536)
 
-    async def run() -> tuple[int, int]:
+    async def run() -> tuple[int, int, int]:
         db = await open_pool(store_dsn)
         try:
             fake_service(monkeypatch, db)
@@ -623,6 +623,9 @@ def test_free_memory_counts_held_workgroup_vms_and_work_vms(
             workvms = service.workvms_for(ctx)
             assert workvms is not None
             admission.of(ctx).pending = lambda: 1000  # a workgroup VM admitted and still being cloned
+            with monkeypatch.context() as measuring:
+                measuring.setattr(service, "measured_used_mib", lambda: 20000)  # the host really uses 20000 MiB
+                measured = await workvms.deps.free_memory_mib()
             empty = await workvms.deps.free_memory_mib()
             vms = [("pool", 8192), ("assigning", 512), ("running", 4096), ("stopping", 1024), ("stopped", 2048)]
             vms.append(("deleted", 999))
@@ -641,12 +644,13 @@ def test_free_memory_counts_held_workgroup_vms_and_work_vms(
             work = [("running", 8192), ("stopped", 16384), ("deleting", 4096), ("deleted", 32768)]
             for n, (state, memory) in enumerate(work):
                 await insert_workvm(db, workvm_row(f"wvm-0000000{n}", slot=n, state=state, memory_mib=memory))
-            return empty, await workvms.deps.free_memory_mib()
+            return measured, empty, await workvms.deps.free_memory_mib()
         finally:
             await db.close()
 
-    empty, used = asyncio.run(run())
-    assert empty == 65536 - 4096 - 1000
+    measured, empty, used = asyncio.run(run())
+    assert measured == 65536 - 20000 - 4096 - 1000  # what is really free beyond the reserve (ADR-364)
+    assert empty == 65536 - 4096 - 1000  # unmeasured: the promise counts
     # every VM with its host share (ADR-075 addendum 4): four workgroup VMs hold a slot, two work VMs their RAM
     assert used == 65536 - 4096 - 1000 - (8192 + 512 + 4096 + 1024 + 4 * 208) - (8192 + 4096 + 2 * 208)
 

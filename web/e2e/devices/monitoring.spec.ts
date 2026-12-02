@@ -83,7 +83,7 @@ test('shows device, VM and session with units, live values, charts and the capac
   await expect(item.getByTestId('monitoring.device.memory')).toContainText('24 GiB / 64 GiB (37.5%)');
   await expect(item.getByTestId('monitoring.device.disk')).toContainText('200 GiB / 1,000 GiB (20%)');
   await expect(item.getByTestId('monitoring.device.uptime')).toContainText('3 d 4 h');
-  await expect(item.getByTestId('monitoring.device.capacity')).toContainText('6 of 8 VM slots, 40 GiB memory');
+  await expect(item.getByTestId('monitoring.device.capacity')).toContainText('40 GiB memory free');
   await expect(item.getByTestId('monitoring.device.reachable')).toHaveAttribute('data-reachable', 'true');
   await expect(item.getByTestId('monitoring.device.state')).toHaveText('ready');
   await expect(item).toHaveAttribute('data-stale', 'false');

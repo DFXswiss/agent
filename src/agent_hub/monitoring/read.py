@@ -17,8 +17,8 @@ minutes after its last sample), under the device that sampled them, with the ses
 
 **Overview.** Every entity carries its newest raw sample (`latest`, null without one within the raw retention) and
 `stale`: true when there is no sample or the newest one is more than `STALE_SECONDS` (60 s) older than the hub clock
-(06-web.md greys such values with their age). Devices carry presence, capacity and `capacity_low` (< 10 % free VM
-slots) and, once their runner proposed one, `name_hint` (`agent_hub.device.name_hint`), sessions their
+(06-web.md greys such values with their age). Devices carry presence, capacity and `capacity_low` (the host is really
+short, ADR-364) and, once their runner proposed one, `name_hint` (`agent_hub.device.name_hint`), sessions their
 `usage_counter` row (null before the first `usage` item).
 
 **Series.** `entity_kind`, `entity_id`, `metric`, `from`, `to`, `step` (seconds). The range `[from, to)` is split into
