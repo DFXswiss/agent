@@ -427,9 +427,10 @@ overview with the list of its chosen tile, the composer, the subscriptions.
 - **The same word everywhere**: the rows of the task lists (§5.1, §5.1a) show this word as their state badge ("Result
   ready – waiting for you", never "Ready"): from the task's attention record and main session where the browser holds
   them, else from what the list's overview filter says of the row (`overviewHint`: a row listed under "Needs a
-  decision" reads "Question for you", under "No agent" never "Starting"), else from the row; the head of a task and its
-  tab "Details" (§5.2b) show the same line as the card. The ticket status of ADR-107 is a person's bookkeeping and always carries its name: "Ticket:
-  Begun" in a row, "Ticket status" in the fields of a task.
+  decision" reads "Question for you" or, captured for a person, "Waiting for the assigned person"; under "Running" a row
+  still waiting for a computer or starting reads "Starting"; under "No agent" never "Starting"), else from the row; the
+  head of a task and its tab "Details" (§5.2b) show the same line as the card. The ticket status of ADR-107 is a
+  person's bookkeeping and always carries its name: "Ticket: Begun" in a row, "Ticket status" in the fields of a task.
 - **Act without opening the task** (the next step, never only an explanation, E-05): `question` shows the agent's
   question (the sealed `operation.params` opened in the browser) with an answer field (sends a follow-up prompt);
   `approval` shows the question with "Approve" / "Decline" and an optional comment (a prompt starting with
@@ -721,7 +722,8 @@ the task keeps working.
   page's card (§4.0 "One state per card": "Result ready – waiting for you", "Agent is working", "Failed · …", "No agent
   started", …, from the task's attention record: `attention` of `GET /v1/tasks/{task}`, then the `attention` frames;
   before it arrives the main session and the row decide), the same line as in the head of the task –, created by (the
-  signed author, KOR-04) and when, the last change (the later of the last activity and the last state change), and the total of the task's charges as a link
+  signed author, KOR-04) and when, the last change (the later of the last activity and the last state change), and the
+  total of the task's charges as a link
   to the tab Costs (`GET /v1/tasks/{task}/charges`, read again when the task changes its state and after a reconnect;
   left out when the hub refuses it with `forbidden` or `not_found`; any other failure is the Costs tab's alert with
   "Reload").

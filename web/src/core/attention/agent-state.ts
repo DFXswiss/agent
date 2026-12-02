@@ -88,18 +88,27 @@ const TASK: Readonly<Record<string, AgentState>> = {
 /**
  * What a list filtered by an overview of the open tasks (`?overview=`, ADR-108) knows of a row's record without
  * having it: its category (the hub listed the row there), so the row's word never contradicts the counter it was
- * chosen by ("Needs a decision" never lists "Result ready"); null for any other list. The reason stays unknown ("").
+ * chosen by ("Needs a decision" never lists "Result ready"); null for any other list. The reason is taken from the row
+ * where it tells one ("" otherwise): a row still waiting for a computer or starting is never "Agent is working", a
+ * captured task of a person never "Question for you".
  */
 export function overviewHint(
   overview: string | null | undefined,
-  state: string,
+  row: Pick<TaskRow, 'state' | 'main_session_id' | 'assignee_id'>,
 ): Pick<AttentionRow, 'category' | 'reason'> | null {
-  if (overview === 'waiting') return { category: 'needs_decision', reason: '' };
-  if (overview === 'working') return { category: 'working', reason: '' };
+  if (overview === 'waiting')
+    return {
+      category: 'needs_decision',
+      reason: row.main_session_id === null && (row.assignee_id ?? null) !== null ? 'assigned' : '',
+    };
+  if (overview === 'working') return { category: 'working', reason: WORKING_PHASE[row.state] ?? '' };
   // "No agent": stuck (a failed or waiting row) or finished (an idle row)
-  if (overview === 'no_agent') return { category: state === 'idle' ? 'done' : 'blocked', reason: '' };
+  if (overview === 'no_agent') return { category: row.state === 'idle' ? 'done' : 'blocked', reason: '' };
   return null;
 }
+
+/** The phase of `working` a task row tells by itself (the start before the agent works). */
+const WORKING_PHASE: Readonly<Record<string, string>> = { scheduling: 'queued', starting: 'starting' };
 
 /** Without a usable record: the main session's state, else the task row's, else nothing started. */
 function fromRows(task: AgentStateInput['task'], session: string | null): AgentState {

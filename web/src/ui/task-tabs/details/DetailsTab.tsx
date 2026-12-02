@@ -2,8 +2,8 @@
 // the task as an object, not its terminal, chat or sessions. On top its number, title, workgroup, who created it and
 // when, its last change, the one state of its agent (`AgentStateLine`, the same words as the card of the start page
 // and the head of the task: "Result ready – waiting for you", "Agent is working", …) and the total of its charges
-// (`GET /v1/tasks/{task}/charges`, shown only when the hub lets the user read them, the failure in the words of the tab "Costs"); below them the ticket
-// fields with "Edit" and the status choice for writers (`TaskFields`: the same form and requests as before, no write
+// (`GET /v1/tasks/{task}/charges`, shown only when the hub lets the user read them, the failure in the words of the
+// tab "Costs"); below them the ticket fields with "Edit" and the status choice for writers (`TaskFields`: the same form and requests as before, no write
 // path of its own) and the linked pull requests with their state (`LinkList`, as in the tab "Pull requests"). Readers
 // see everything read-only. The task list links here (`?tab=details`); "Claude Code" stays the default tab and "Chat"
 // the second (KONZEPT E-43, ADR-105). The fields stack in one column on a phone and wrap long values, so the tab never

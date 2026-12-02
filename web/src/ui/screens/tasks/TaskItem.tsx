@@ -3,8 +3,8 @@
 // several workgroups (KOR-32), the state badge in the words of the start page (`core/attention/agent-state.ts`:
 // "Result ready – waiting for you", never "Ready"), the owner's display name (the signed author of the task's first
 // user-written `task.meta`; the hub's `owner_id` is ignored, KOR-04) and the last activity as absolute local time with
-// a relative label as secondary text. An analysis task carries the badge "Analysis" (ADR-097 section 6). The working modes of a task follow the agent label as small chips, only when it has
-// any (`ModeChips`, ADR-098 section 3) – in the task lists and the situation view alike. Below the title the ticket
+// a relative label as secondary text. An analysis task carries the badge "Analysis" (ADR-097 section 6). The working
+// modes of a task follow the agent label as small chips, only when it has any (`ModeChips`, ADR-098 section 3) – in the task lists and the situation view alike. Below the title the ticket
 // fields of ADR-107, each with its name: "Ticket: Begun" (the status, a person's bookkeeping, never a state of the
 // agent), urgency, the person and the topic when set (their names come in the item).
 //
@@ -150,7 +150,7 @@ function Columns({
     (store) => (main === null ? null : (store.tasks.sessions[main]?.row.state ?? null)),
     app.store,
   );
-  const agent = agentState({ attention: record ?? overviewHint(overview, row.state), task: row, session });
+  const agent = agentState({ attention: record ?? overviewHint(overview, row), task: row, session });
   return (
     <>
       <span className="flex flex-1 flex-col">

@@ -85,13 +85,23 @@ describe('the one state of a card', () => {
   });
 
   it('keeps a list row filtered by an overview in that counter’s words without its record', () => {
-    const row = (state: string, main: string | null = 'm') =>
-      agentState({ attention: overviewHint(OVERVIEW, state), task: task(state, main), session: null });
+    const row = (state: string, main: string | null = 'm', assignee: string | null = null) =>
+      agentState({
+        attention: overviewHint(OVERVIEW, { ...task(state, main), assignee_id: assignee }),
+        task: task(state, main),
+        session: null,
+      });
     let OVERVIEW: string | null = 'waiting';
     // the row alone says "idle"; the hub listed it under "Needs a decision": a question, never "Result ready"
     expect(row('idle')).toBe('question');
+    // a captured task of a person waits for that person
+    expect(row('idle', null, 'p')).toBe('assigned');
+    expect(row('idle', 'm', 'p')).toBe('question');
     OVERVIEW = 'working';
     expect(row('working')).toBe('working');
+    // still waiting for a computer or starting: "Starting", never "Agent is working"
+    expect(row('scheduling')).toBe('starting');
+    expect(row('starting')).toBe('starting');
     OVERVIEW = 'no_agent';
     expect(row('idle')).toBe('result');
     expect(row('idle', null)).toBe('none');
@@ -99,9 +109,9 @@ describe('the one state of a card', () => {
     expect(row('scheduling')).toBe('failed');
     expect(row('failed')).toBe('failed');
     OVERVIEW = null;
-    expect(overviewHint(OVERVIEW, 'idle')).toBeNull();
-    expect(overviewHint('other', 'idle')).toBeNull();
-    expect(agentDetail(overviewHint('no_agent', 'failed'), 'failed')).toBe(false);
+    expect(overviewHint(OVERVIEW, task('idle'))).toBeNull();
+    expect(overviewHint('other', task('idle'))).toBeNull();
+    expect(agentDetail(overviewHint('no_agent', task('failed')), 'failed')).toBe(false);
   });
 
   it('lets an open row overtake a done/closed record (a reopened task before the next frame)', () => {
