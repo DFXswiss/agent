@@ -258,6 +258,92 @@ def test_a_repository_outside_the_list_and_protected_branches_are_left_alone(
     run10(store_dsn, github, tmp_path, body, guest=files)
 
 
+DECLARATION = json.dumps({"series": [{"name": "db", "dir": "db"}]})
+MINE = "db/0002_mine.sql"
+THEIRS = {".agent/migrations.json": DECLARATION, "db/0001_a.sql": "a\n", "db/0002_theirs.sql": "theirs\n"}
+
+
+def test_a_migration_number_the_base_took_is_renamed_in_the_merge_commit(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """HOT-54: #370 took runner 0049 after #320 had taken it; the keeper now renames the branch's own migration."""
+    notes = "Uses 0002_mine; 0002_mine_v2 is another name.\n"
+    github = start_github(world=world(**{MINE: "CREATE TABLE mine ();\n", "docs/notes.md": notes}))
+    advance(github, "main", THEIRS)
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await ready(r)
+        assert await keeper.keep(deliverer, item(sid)) == keeper.MERGED
+        merged = repo(github).refs["refs/heads/feature"]
+        tree = files_of(github, merged)
+        assert MINE not in tree
+        assert tree["db/0003_mine.sql"][1] == b"CREATE TABLE mine ();\n"  # the same bytes: the same checksum
+        assert tree["db/0002_theirs.sql"][1] == b"theirs\n"  # the base's migration is never touched
+        assert tree["docs/notes.md"][1] == b"Uses 0003_mine; 0002_mine_v2 is another name.\n"
+        message = repo(github).objects.commit(merged).message
+        assert "db/0002_mine.sql -> db/0003_mine.sql" in message
+        root = root_of(r, sid)
+        assert (root / "db" / "0003_mine.sql").exists()
+        assert not (root / "db" / "0002_mine.sql").exists()
+        [(_to, _id, text, _line)] = files.prompts
+        assert "nothing is needed from you" in text
+        assert "renamed them in the merge commit: db/0002_mine.sql -> db/0003_mine.sql" in text
+        assert "updated in the branch's own files: docs/notes.md" in text
+        assert any("migrations=yes" in line for line in r.ok.lines)
+
+    run10(store_dsn, github, tmp_path, body, guest=files)
+
+
+def test_a_collision_the_keeper_cannot_merge_names_the_free_number(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    github = start_github(world=world(**{MINE: "mine\n"}))
+    head = repo(github).refs["refs/heads/feature"]
+    advance(github, "main", {**THEIRS, APP: "x = 3\n"})
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await ready(r)
+        assert await keeper.keep(deliverer, item(sid)) == keeper.CONFLICT
+        assert repo(github).refs["refs/heads/feature"] == head  # nothing merged, nothing renamed
+        [(_to, _id, text, _line)] = files.prompts
+        assert "Conflicting files (1): src/app.py" in text
+        assert "db 0002_mine.sql: 0002 is taken on main; rename it to 0003_mine.sql" in text
+
+    run10(store_dsn, github, tmp_path, body, guest=files)
+
+
+def test_a_notice_handed_over_later_names_the_collision_again(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    github = start_github(world=world(**{MINE: "mine\n"}))
+    advance(github, "main", THEIRS)
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await ready(r)
+        await state(r, sid, "suspended")
+        deliverer.answer = "not_resumed"
+        assert await keeper.keep(deliverer, item(sid)) == keeper.BEHIND  # never renamed over a suspended session
+        assert files.prompts == []
+        deliverer.answer = RESUMED
+        assert await keeper.keep(deliverer, item(sid)) is None
+        [(_to, _id, text, _line)] = files.prompts
+        assert "did not merge" in text
+        assert "rename it to 0003_mine.sql" in text
+
+    run10(store_dsn, github, tmp_path, body, guest=files)
+
+
+def test_a_merged_row_needs_no_tree_for_its_note() -> None:
+    found = keeper.Candidate("01930005-0000-7000-8000-000000000001", "o/r", 7)
+    pull = keeper.Pull("feature", "a" * 40, "develop", "b" * 40, "c" * 40)
+    row = keeper.Row(keeper.MERGED, "d" * 40, [], datetime(2026, 12, 2, tzinfo=UTC), False)
+    client: Any = None
+    assert asyncio.run(keeper.recall(client, found, pull, row)) == ""
+
+
 def test_the_notice_texts_and_ids() -> None:
     found = keeper.Candidate("01930005-0000-7000-8000-000000000001", "Octo-Org/Hello", 7)
     pull = keeper.Pull("feature", "a" * 40, "develop", "b" * 40, "c" * 40)
@@ -270,6 +356,10 @@ def test_the_notice_texts_and_ids() -> None:
     stale = keeper.notice_text(keeper.Row(keeper.STALE, "d" * 40, [], stamp, False), found, pull)
     assert "github.checkout with ref feature" in stale
     assert "dddddddddddd" in stale
+    behind = keeper.Row(keeper.BEHIND, None, [], stamp, False)
+    assert keeper.notice_text(behind, found, pull, "Migration numbers: x.").endswith(
+        "github.push.\n\nMigration numbers: x."
+    )
     first = keeper.prompt_id(found, "b" * 40, stamp)
     assert first == keeper.prompt_id(keeper.Candidate(found.session_id, "octo-org/hello", 7), "b" * 40, stamp)
     assert first != keeper.prompt_id(found, "e" * 40, stamp)

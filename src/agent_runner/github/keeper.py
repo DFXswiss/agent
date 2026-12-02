@@ -36,6 +36,15 @@ handed over in between) acts only while that session is `idle` or `suspended` - 
 6. **clean**, but the workspace holds work that is not on the branch, or the session is suspended: row and notice
    `behind` - the session merges with `github.merge_base` once its work is pushed.
 
+**Migration numbers** (HOT-54, ADR-386 sections 1 and 3, `keeper_migrations`): every round that acts also checks the
+branch's own migrations against the new base tip of a base that declares `.agent/migrations.json`. When the keeper
+merges itself (step 5), a new migration of the branch whose number the base took (or that is doubled or leaves a gap)
+is renamed to the free number in the merge commit, and the references to its old name in the branch's own files are
+updated; the merge commit message and the notice say what was renamed. In every other case the notice names each
+collision with the number to take. A change of a migration that is on the base, or a name that is not
+`NNNN_<name>.sql`, is only named. A notice handed over in a later round (step 2) names the collisions again from the
+trees.
+
 **The notice** (`notify`) is a platform prompt with the sender line `speaker.PLATFORM_BRANCH`, stored with the person of
 the session's last turn (`credentials.acting.continuation`, cause `branch`), so a turn that resolves conflicts acts for
 that person. A suspended session is resumed for it, as for the continuations of `model.retry`; while a credit or model
@@ -78,6 +87,7 @@ from agent_runner.github import (
     gitobj,
     heavy,
     identity,
+    keeper_migrations,
     merge3,
     merge_base,
     merge_prep,
@@ -172,6 +182,8 @@ class Computed:
     result: Files
     conflicts: dict[str, str]
     store: merge_base.Store
+    o: Files
+    """The merge base's files."""
 
 
 @dataclass(frozen=True)
@@ -220,7 +232,13 @@ def prompt_id(item: Candidate, base_sha: str, created_at: datetime) -> str:
     return uuid7(int(created_at.timestamp() * 1000), seed[:10])
 
 
-def notice_text(row: Row, item: Candidate, pull: Pull) -> str:
+def notice_text(row: Row, item: Candidate, pull: Pull, migrations: str = "") -> str:
+    """The notice of a row, with the paragraph on migration numbers when there is one (module docstring)."""
+    text = _outcome_text(row, item, pull)
+    return f"{text}\n\n{migrations}" if migrations else text
+
+
+def _outcome_text(row: Row, item: Candidate, pull: Pull) -> str:
     paths = row.conflicts
     more = f" and {len(paths) - NAMED_MAX} more" if len(paths) > NAMED_MAX else ""
     fields: Mapping[str, object] = {
@@ -277,7 +295,7 @@ async def compute(context: Any, client: GitHubClient, repo: str, pull: Pull, hea
         raise Skip("too_many_blobs") from None
     labels = merge3.Labels(pull.branch, pull.base_ref)
     outcome = await asyncio.to_thread(lambda: merge_base.resolve(plan, o, head, b, store=store, labels=labels))
-    return Computed(head, b, outcome.result, outcome.conflicts, store)
+    return Computed(head, b, outcome.result, outcome.conflicts, store, o)
 
 
 # -- the session's workspace -----------------------------------------------------------------------------------------
@@ -323,8 +341,9 @@ def tree_entries(found: Computed) -> list[dict[str, Any]]:
     return deleted + changed
 
 
-async def merge_commit(client: GitHubClient, repo: str, pull: Pull, found: Computed) -> str:
-    """The merge commit at GitHub and the fast-forward of the branch (module docstring, step 5); its SHA."""
+async def merge_commit(client: GitHubClient, repo: str, pull: Pull, found: Computed, migrations: str = "") -> str:
+    """The merge commit at GitHub and the fast-forward of the branch (module docstring, step 5); its SHA. A renumbering
+    of migrations (`migrations`, the note of `keeper_migrations`) is added to the message."""
     entries = tree_entries(found)
     known = {sha for _, sha in found.a.values()} | {sha for _, sha in found.b.values()}
     for sha in sorted({entry["sha"] for entry in entries if entry["sha"] is not None} - known):
@@ -338,7 +357,7 @@ async def merge_commit(client: GitHubClient, repo: str, pull: Pull, found: Compu
     answer = await client.request("POST", f"/repos/{repo}/git/trees", body={"base_tree": tree, "tree": entries})
     if ops.obj(answer.data).get("sha") != expected:
         raise Skip("tree_mismatch")
-    message = MESSAGE.format(base=pull.base_ref, branch=pull.branch)
+    message = MESSAGE.format(base=pull.base_ref, branch=pull.branch) + (f"\n\n{migrations}" if migrations else "")
     created = {"message": message, "tree": expected, "parents": [pull.head_sha, pull.base_sha]}
     answer = await client.request("POST", f"/repos/{repo}/git/commits", body=created)
     sha = ops.text(ops.obj(answer.data).get("sha"), ops.SHA_RE)
@@ -372,24 +391,44 @@ async def refresh(env: SessionEnv, session: LocalSession, repo: str, found: Comp
 
 async def act(
     env: SessionEnv, session: LocalSession, item: Candidate, *, client: GitHubClient, pull: Pull, scratch: Path
-) -> tuple[str, str | None, list[str]]:
-    """Steps 3 to 6 of the module docstring: `(outcome, merge sha, conflicting paths)`."""
+) -> tuple[str, str | None, list[str], str]:
+    """Steps 3 to 6 of the module docstring: `(outcome, merge sha, conflicting paths, migration note)`."""
     head = await merge_base.tree_files(client, item.repo, pull.head_sha)
     clean = await workspace_is_head(env, session, item.repo, head, scratch)
     found = await compute(env.context, client, item.repo, pull, head, scratch=scratch)
+    series = await keeper_migrations.declared(client, item.repo, found.b)
+    plan = keeper_migrations.check(series, found.o, head, found.b)
+    told = keeper_migrations.note(plan, pull.base_ref, merged=False)
     if found.conflicts:
-        return CONFLICT, None, sorted(found.conflicts)
+        return CONFLICT, None, sorted(found.conflicts), told
     if not clean:
-        return BEHIND, None, []
+        return BEHIND, None, [], told
     wanted = set(merge_base.workspace_view(found.result).values())
     try:
         await merge_base.fill(env.context, client, item.repo, (pull.base_sha,), wanted=wanted, store=found.store)
     except merge_base.TooManyBlobs:
-        return BEHIND, None, []
-    sha = await merge_commit(client, item.repo, pull, found)
+        return BEHIND, None, [], told
+    if plan.renames:
+        found.result, edited = await asyncio.to_thread(
+            keeper_migrations.apply, plan, found.result, found.b, found.store
+        )
+        told = keeper_migrations.note(plan, pull.base_ref, merged=True, edited=edited)
+    sha = await merge_commit(client, item.repo, pull, found, told if plan.renames else "")
     files = merge_base.workspace_view(found.result)
     known = merge_prep.Known(merge_prep.digest(files.items()), sha, pull.branch)
-    return (MERGED if await refresh(env, session, item.repo, found, known) else STALE), sha, []
+    return (MERGED if await refresh(env, session, item.repo, found, known) else STALE), sha, [], told
+
+
+async def recall(client: GitHubClient, item: Candidate, pull: Pull, row: Row) -> str:
+    """The migration note of a notice handed over in a later round, from the trees (module docstring); "" for a row
+    the keeper merged (its branch contains the base then, and its merge commit message carries the note)."""
+    if row.merge_sha is not None:
+        return ""
+    o = await merge_base.tree_files(client, item.repo, pull.merge_base_sha)
+    head = await merge_base.tree_files(client, item.repo, pull.head_sha)
+    base = await merge_base.tree_files(client, item.repo, pull.base_sha)
+    series = await keeper_migrations.declared(client, item.repo, base)
+    return keeper_migrations.note(keeper_migrations.check(series, o, head, base), pull.base_ref, merged=False)
 
 
 # -- notice ----------------------------------------------------------------------------------------------------------
@@ -449,10 +488,10 @@ async def record(
     )
 
 
-async def _hand_over(deliverer: Any, item: Candidate, pull: Pull, row: Row) -> None:
+async def _hand_over(deliverer: Any, item: Candidate, pull: Pull, row: Row, migrations: str) -> None:
     env: SessionEnv = deliverer.env
     notice = prompt_id(item, pull.base_sha, row.created_at)
-    if await notify(deliverer, item.session_id, notice, notice_text(row, item, pull)):
+    if await notify(deliverer, item.session_id, notice, notice_text(row, item, pull, migrations)):
         async with env.transaction() as conn:
             query = f"UPDATE runner.branch_keeper SET notified_at = now() WHERE {ROW_WHERE}"
             await conn.execute(query, (*item.key(), pull.base_sha))
@@ -528,7 +567,7 @@ async def _keep(
         row = await stored(conn, item, pull.base_sha)
     if row is not None:
         if not row.notified:
-            await _hand_over(deliverer, item, pull, row)
+            await _hand_over(deliverer, item, pull, row, await recall(client, item, pull, row))
         else:
             # acted on and told: nothing to do until the base moves again - one ref read per round (HOT-52)
             memory[item.key()] = (pull.base_ref, pull.base_sha)
@@ -536,15 +575,16 @@ async def _keep(
     name = f"keeper-{item.session_id}-{item.number}"
     scratch = await bulkio.run(snapshot.fresh, env.context, name)
     try:
-        outcome, sha, paths = await act(env, session, item, client=client, pull=pull, scratch=scratch)
+        outcome, sha, paths, migrations = await act(env, session, item, client=client, pull=pull, scratch=scratch)
     finally:
         await bulkio.run(snapshot.remove, env.context, name)
     async with env.transaction() as conn:
         await record(conn, item, pull, outcome=outcome, merge_sha=sha, paths=paths)
         row = await stored(conn, item, pull.base_sha)
     assert row is not None
-    await _hand_over(deliverer, item, pull, row)
-    _line(env, f"acted session_id={item.session_id} outcome={outcome} conflicts={len(paths)}")
+    await _hand_over(deliverer, item, pull, row, migrations)
+    flag = "yes" if migrations else "no"
+    _line(env, f"acted session_id={item.session_id} outcome={outcome} conflicts={len(paths)} migrations={flag}")
     return outcome
 
 
