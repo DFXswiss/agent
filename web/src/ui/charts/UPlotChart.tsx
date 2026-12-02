@@ -108,8 +108,10 @@ export default function UPlotChart(props: ChartProps) {
   });
   const { data, yMax } = props;
   const labels = props.labels.join('\n');
-  // the preview's texts are read from the newest props; the chart is built again when its start moves
+  // the chart is built again when the preview's start or one of its texts changes (a new language): the legend names
+  // the foreseen part when it is built, the canvas draws the caption and "now"
   const from = props.preview?.from ?? null;
+  const texts = [props.preview?.mark, props.preview?.caption, props.preview?.short, props.preview?.now].join('\n');
   useEffect(() => {
     const element = host.current!;
     const names = labels.split('\n');
@@ -179,7 +181,7 @@ export default function UPlotChart(props: ChartProps) {
       observer.disconnect();
       plot.destroy();
     };
-  }, [data, labels, yMax, from]);
+  }, [data, labels, yMax, from, texts]);
   return (
     <div data-testid="monitoring.chart.canvas">
       <div ref={host} aria-hidden="true" />

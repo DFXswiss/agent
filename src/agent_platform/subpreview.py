@@ -13,10 +13,10 @@ them now, with the releases (`release` of a record's state; a token file's `unti
 history`: the mean of the product of the counted windows of each subscription): a window whose reset has passed is free
 again, the fuller of the week and the week of Fable binds at that time (with `--fable`), a subscription the hub counts
 as exhausted is 0 % until its known release and counts with its windows from then on, one without a known release - or
-with one that has passed - stays 0 %; one without a figure now is left out. The value changes only at the resets of the
-counted windows and the releases in `(now, now + 7 days]`: `points` are now, every such moment at which the total
-changes, and the end; `milestones` name for 50, 75 and 100 % free the first point that reaches it (`from` when it holds
-already now, null when not within the 7 days; none for a category without a figure).
+with one that has passed - or without a counted window stays 0 %; one without a figure now is left out. The value
+changes only at the resets of the counted windows and the releases in `(now, now + 7 days]`: `points` are now, every
+such moment at which the total changes, and the end; `milestones` name for 50, 75 and 100 % free the first point that
+reaches it (`from` when it holds already now, null when not within the 7 days; none for a category without a figure).
 """
 
 from __future__ import annotations
@@ -58,12 +58,20 @@ def _file(value: Any) -> dict[str, Any] | None:
     return {**found, "release": until, "fable_release": max(releases) if exhausted else None}
 
 
+def _counted(sample: dict[str, Any], fable: bool) -> list[tuple[str, float, int | None]]:
+    """The windows of a sample that make its figure (as `figure` counts them): the 5 hours and the week (a token file
+    its one window), with `fable` also the week of Fable (a token file its Fable window)."""
+    windows = sample["windows"] if not fable or sample["fable_windows"] is None else sample["fable_windows"]
+    return [found for found in windows if found[0] in subhistory.WHOLE or (fable and subhistory.is_fable(found[0]))]
+
+
 def released(sample: dict[str, Any], fable: bool, now: int, at: int) -> dict[str, Any]:
     """The sample as it counts at `at` if nothing more is used after `now` (`releasedAt` of the web): exhausted with a
-    known release in `(now, at]`, it is usable from its release on; else as it is."""
+    known release in `(now, at]` and a counted window, it is usable from its release on; else as it is (one without a
+    counted window has no product to count with and stays at its 0 %)."""
     key = "fable_usage" if fable else "usage"
     release = sample["fable_release" if fable else "release"]
-    if sample[key] != "exhausted" or release is None or not now < release <= at:
+    if sample[key] != "exhausted" or release is None or not now < release <= at or not _counted(sample, fable):
         return sample
     return {**sample, key: "usable"}
 
@@ -71,16 +79,11 @@ def released(sample: dict[str, Any], fable: bool, now: int, at: int) -> dict[str
 def changes(samples: list[dict[str, Any]], fable: bool, now: int) -> list[int]:
     """The moments in `(now, now + PREVIEW_MS]` at which a figure can change (`changes` of the web): the resets of the
     counted windows and the releases of the exhausted subscriptions, ascending, each once."""
-
-    def counts(name: str) -> bool:
-        return name in subhistory.WHOLE or (fable and subhistory.is_fable(name))
-
     found: set[int | None] = set()
     for sample in samples:
         if sample["fable_usage" if fable else "usage"] == "exhausted":
             found.add(sample["fable_release" if fable else "release"])
-        windows = sample["windows"] if not fable or sample["fable_windows"] is None else sample["fable_windows"]
-        found.update(resets for name, _used, resets in windows if counts(name))
+        found.update(resets for _name, _used, resets in _counted(sample, fable))
     return sorted(at for at in found if at is not None and now < at <= now + PREVIEW_MS)
 
 

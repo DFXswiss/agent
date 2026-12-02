@@ -152,6 +152,25 @@ def test_the_binding_week_changes_over_time_and_a_passed_release_stays_unknown()
     assert [point["free_percent"] for point in subpreview.line([passed], False, now)["points"]] == [0.0, 0.0]
 
 
+def test_an_exhausted_subscription_without_a_counted_window_stays_at_zero() -> None:
+    """A token file exhausted until 13:00 that names no window: no product to count with after its release, so it stays
+    in the mean with its 0 % instead of dropping out of it."""
+    now = ms(NOW)
+    bare = subpreview._file(
+        {"at": text(at(1)), "entry": entry("bare", state="exhausted", used=None, until=text(at(60)), fable=None)}
+    )
+    assert bare is not None
+    assert (bare["windows"], bare["release"]) == ([], ms(at(60)))
+    assert subpreview.released(bare, False, now, ms(END)) is bare
+    own = subpreview._record(sample(at(1), win("five_hour", 50, at(120)), win("seven_day", 0, None)))
+    found = subpreview.line([own, bare], False, now)
+    assert [(point["at"], point["free_percent"]) for point in found["points"]] == [
+        (text(NOW), pytest.approx(25.0)),
+        (text(at(120)), pytest.approx(50.0)),
+        (text(END), pytest.approx(50.0)),
+    ]
+
+
 def test_a_category_without_a_figure_has_points_but_no_milestones(tool: Tool, hub: HubFake, account: User) -> None:
     primary, team, _look = seed(hub, account)
     # unreadable: counted in no total, now or later; a record without a sample and a malformed item count nowhere

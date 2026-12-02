@@ -11,7 +11,8 @@
 //   Fable (`factors`: only the fuller one binds) applies at `t` as it does now;
 // - a subscription the hub counts as exhausted (`usage`, with the switch "Fable" `fableUsage`, `forFable`) is 0 % until
 //   its release; from the release on it counts as usable with the product of its windows at `t`. One exhausted without
-//   a known release (or with a release that has passed: the page knows no time for it) stays 0 % for the whole preview;
+//   a known release (or with a release that has passed: the page knows no time for it), and one without a counted
+//   window (no product to count with), stays 0 % for the whole preview;
 // - a subscription without a figure now (no reading, unreadable, no state) is left out, as on the page.
 //
 // So the value is constant between the moments it can change: the resets of the counted windows and the releases that
@@ -31,11 +32,14 @@ export const MARKS: readonly number[] = [50, 75, 100];
 const REACHED = 1e-9;
 
 /** The rows as they count at `t` when nothing more is used after `now`: an exhausted subscription whose known
- *  release lies in `(now, t]` is usable from its release on (its windows then count at `t`, `accountFree`). */
+ *  release lies in `(now, t]` is usable from its release on – its counted windows then make its figure at `t`
+ *  (`accountFree`). One without a counted window has no product to count with: it stays at its 0 %, as one without a
+ *  known release, so it never drops out of the mean while nothing resets. */
 export function releasedAt(rows: readonly SubscriptionRow[], now: number, t: number): SubscriptionRow[] {
   return rows.map((row) => {
     const usage = row.usage;
     if (usage?.state !== 'exhausted' || usage.release === null || usage.release <= now || usage.release > t) return row;
+    if (countedWindows(row.reading?.windows ?? []).length === 0) return row;
     return { ...row, usage: { state: 'usable', binding: usage.binding, release: null } };
   });
 }

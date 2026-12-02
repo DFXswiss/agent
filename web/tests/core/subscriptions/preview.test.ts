@@ -120,6 +120,23 @@ describe('the preview of the lines', () => {
     expect(found.lines.get(WORK)![0]).toBe(lineTotals(rows, T).get(WORK));
   });
 
+  it('keeps an exhausted subscription without a counted window at 0 %, also after its release', () => {
+    // no product to count with after its release: it stays in the mean with its 0 %, never drops out of it
+    const bare = row('bare', [win('weekly:Opus', 100, T + H)], exhausted(T + H));
+    expect(releasedAt([bare, row('unmeasured', null, exhausted(T + H))], T, T + D)).toEqual([
+      bare,
+      row('unmeasured', null, exhausted(T + H)),
+    ]);
+    const found = preview([A, bare], [WORK], T);
+    expect(found.x).toEqual([T, T + 2 * H, T + 3 * D, T + PREVIEW_MS]);
+    expect(found.lines.get(WORK)).toEqual([10, 25, 50, 50]);
+    expect(milestones(found, WORK)).toEqual([
+      { mark: 50, at: T + 3 * D },
+      { mark: 75, at: null },
+      { mark: 100, at: null },
+    ]);
+  });
+
   it('keeps an exhausted subscription at 0 % whose release lies beyond the 7 days', () => {
     const late = row('late', [win('five_hour', 100, T + 8 * D), win('seven_day', 0, T + 8 * D)], exhausted(T + 8 * D));
     const found = preview([late], [WORK], T);

@@ -226,7 +226,9 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
      rule of the week and the week of Fable (`factors`: the fuller one binds) applies at `t` as it does now. A
      subscription the hub counts as exhausted is 0 % until its release (`release` of `state`, with "Fable" of
      `fable_state`) and counts with the product of its windows at `t` from then on; one exhausted without a known
-     release – or with a release already passed, which the page shows as unknown – stays 0 % for the whole preview. A
+     release – or with a release already passed, which the page shows as unknown –, and one without a counted window (no
+     product to count with after its release), stays 0 % for the whole preview, so it never drops out of the mean while
+     nothing resets. A
      subscription without a figure now (no reading, unreadable, no state) is left out, as on the page. So the value is
      constant between the resets of the counted windows and the releases that lie in `(now, now + 7 days]`: those are
      the steps, never a grid, and a moment at which no line changes is no point. The preview starts at the time the
