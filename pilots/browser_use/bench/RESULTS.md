@@ -4,6 +4,11 @@ The first part below is the measurement recorded with the pull request (#425, he
 section [Repetition on the merged state `9dbe455`](#repetition-on-the-merged-state-9dbe455) repeats it with the
 helpers and prompts as merged; the first measurement stays as it was recorded.
 
+Both measurements name the helper versions they ran (`<name>@<sha8>`) and the commit of their prompts. The helpers
+changed again after them (review findings: no `wait_for`, robust URLs, limits and pager), so `dist/` and
+`bench/prompts/` now carry newer versions; the prompts of a measurement are those of its commit
+(`git show 7cdf730:pilots/browser_use/bench/prompts/…`, `git show 9dbe455:…`).
+
 Generated with `python3 pilots/browser_use/bench.py report pilots/browser_use/bench/runs-2026-12-02.json`; the runs
 file holds the session IDs, the `get_usage` rows and each run's answer and trace. One run per scenario and arm, so the
 figures show a direction, not a statistic.
