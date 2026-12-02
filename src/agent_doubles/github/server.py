@@ -16,6 +16,9 @@ Routes (`ROUTES`, the REST subset the runner uses, 05-runner.md §11.4 and §12.
   the number is a pull request).
 - Forks (HOT-33): ``GET``/``POST …/forks`` and ``POST …/merge-upstream`` as `agent_doubles.github.repos` describes
   them; a pull request's ``head`` may name a branch of another account's fork (``<owner>:<branch>``).
+- Git fetch (HOT-58): ``POST /{owner}/{repo}.git/git-upload-pack`` on the web host, Git's smart HTTP protocol
+  version 2 (``command=fetch`` with ``done``; `agent_doubles.github.gitpack` builds the pack from the object store),
+  HTTP Basic with the token as password for a private repository.
 - Renamed repositories (HOT-56): every repository route answers a former name with ``301``/``307`` and ``Location``
   (`agent_doubles.github.repos`, ``former_names``).
 - Git Data commits (KOR-47, ADR-078 "Pre-study"): ``POST …/git/commits`` takes ``author`` and ``committer``
@@ -100,7 +103,7 @@ from urllib.parse import parse_qsl, unquote, urlencode, urlsplit
 from agent_doubles.common.journal import Entry, Journal, decode_body, redact_fields, redact_headers
 from agent_doubles.common.server import BodyError, DoubleHandler, DoubleServer
 from agent_doubles.common.state import state_document
-from agent_doubles.github import render
+from agent_doubles.github import gitpack, render
 from agent_doubles.github.deviceflow import DeviceFlow, DeviceFlowError
 from agent_doubles.github.faults import CONTINUING, Fault, FaultError, Plan, parse_expectation, parse_fault
 from agent_doubles.github.objects import (
@@ -263,6 +266,7 @@ ROUTES = (
     Route("POST", "/repos/{owner}/{repo}/issues/{number}/comments", "api", "create_comment"),
     Route("POST", "/credentials/revoke", "revoke", "revoke_credentials"),
     Route("POST", "/graphql", "api", "graphql"),
+    Route("POST", "/{owner}/{repo}.git/git-upload-pack", "git", "upload_pack"),
 )
 ROUTE_KEYS = frozenset(route.key for route in ROUTES)
 # What an API route handler returns: status, JSON payload (bytes for an empty redirect body) and extra headers.
@@ -1190,6 +1194,56 @@ class _Handler(DoubleHandler):
             data = tarball(repo, sha)
         disposition = f"attachment; filename={repo.owner}-{repo.name}-{sha[:7]}.tar.gz"
         self._send(call.entry, 200, (data, "application/x-gzip"), [("content-disposition", disposition)], raw=True)
+
+    def _r_upload_pack(self, call: Call) -> None:
+        """Git's smart HTTP fetch, protocol version 2 (HOT-58, `gitpack`): HTTP Basic with the token as password;
+        a private repository needs a token that reaches it (``401`` without a usable credential, ``404`` when the
+        token does not reach it). Every commit reachable from a ref or a pull request head of the repository is
+        served; another ``want`` is an ``ERR not our ref`` line."""
+        double = self.double
+        if call.headers.get("git-protocol") != "version=2":
+            double.fail("git-upload-pack without Git-Protocol: version=2")
+        with double.world.lock:
+            repo = double.world.repo(call.params["owner"], call.params["repo"])
+            if repo is None:
+                raise not_found()
+            if repo.private:
+                self._git_access(call, repo)
+            try:
+                wants = gitpack.parse_fetch(call.raw)
+            except gitpack.FetchError as error:
+                double.fail(f"git-upload-pack: {error}")
+                raise Reply(400, render.error_body(400, str(error))) from None
+            served: set[str] = set()
+            heads = [*repo.refs.values(), *(repo.head_of(pull) for pull in repo.pulls.values())]
+            for head in heads:
+                if head is not None and head not in served:
+                    served |= repo.ancestors(head)
+            missing = [want for want in wants if want not in served]
+            if missing:
+                data = gitpack.error(f"upload-pack: not our ref {missing[0]}")
+            else:
+                data = gitpack.answer(gitpack.pack(repo.objects, wants))
+        self._send(call.entry, 200, (data, "application/x-git-upload-pack-result"), [], raw=True)
+
+    def _git_access(self, call: Call, repo: Repo) -> None:
+        """The token of a Git request (HTTP Basic, the password) must reach the private `repo`."""
+        world = self.double.world
+        scheme, _, value = call.headers.get("authorization", "").partition(" ")
+        token: str | None = None
+        if scheme.lower() == "basic":
+            try:
+                token = base64.b64decode(value, validate=True).decode().partition(":")[2]
+            except (binascii.Error, UnicodeDecodeError):
+                token = None
+        user = None if not token else world.user_for_token(token)
+        found = None if user is None or token is None else world.tokens.get(token)
+        if user is None or found is None:
+            challenge = (("www-authenticate", 'Basic realm="GitHub"'),)
+            raise Reply(401, render.error_body(401, "Authentication failed"), challenge)
+        reached = found.reaches(repo) if found.kind != "app" else world.installation_for(user, repo) is not None
+        if not reached:
+            raise Reply(404, render.error_body(404, "Repository not found."))
 
     # --- refs -----------------------------------------------------------------------------------------
 

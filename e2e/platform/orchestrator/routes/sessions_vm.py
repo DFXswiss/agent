@@ -5,13 +5,10 @@
   command line (after the launcher's `execv` the Claude Code arguments, e.g. `--resume`) (E2E-10, E2E-11, E2E-13).
 - `GET /sessions/{session}/clock` → `{vm, offset_ms, rtt_ms}`: the VM clock minus this device's clock (the hub device,
   whose clock the browser shares), from the sample with the shortest round trip, read at its end (`date` runs after
-  the connection and the process start); its error is the way back, below `rtt_ms`
-  (E2E-12 corrects the event times of the guest with it).
-- `GET /sessions/{session}/cast` → `{vm, cast}`: the recorder's asciicast copy `/srv/sessions/<id>/terminal.cast`
-  (E2E-12 compares the history with it).
+  the connection and the process start); its error is the way back, below `rtt_ms` (SCN-08).
 - `POST /sessions/{session}/type` (`{"text": "…", "enter": true}`): types `text` straight into the session's tmux pane
-  (`send-keys -l`), then `Enter`: the "typed into the pane" input that the prompt-origin hook must refuse (E2E-12,
-  E2E-35). Answers `{vm}`.
+  (`send-keys -l`), then `Enter`: the "typed into the pane" input that the prompt-origin hook must refuse (E2E-35).
+  Answers `{vm}`.
 - `POST /sessions/{session}/os-read` (`{"path": "…"}`): reads `path` with the session user's identity, once inside
   the mount namespace of the session's unit (what the sandbox sees) and once in the VM's root namespace (UID and
   directory modes alone). Answers `{vm, in_sandbox: {ok, error, data}, as_user: {ok, error, data}}` (`error` the
@@ -126,13 +123,6 @@ def get_clock(ctx: Context, params: dict[str, str], _body: Any) -> tuple[int, An
     return 200, {"vm": vm, "offset_ms": round(best[1] * 1000, 1), "rtt_ms": round(best[0] * 1000, 1)}
 
 
-def get_cast(ctx: Context, params: dict[str, str], _body: Any) -> tuple[int, Any]:
-    session = params["session"]
-    vm = _vm(ctx, session)
-    cast = _checked(ctx, vm, ["cat", f"{guestvm.SESSIONS_ROOT}/{session}/terminal.cast"])
-    return 200, {"vm": vm, "cast": cast}
-
-
 def post_type(ctx: Context, params: dict[str, str], body: Any) -> tuple[int, Any]:
     text = body.get("text") if isinstance(body, dict) else None
     enter = body.get("enter", True) if isinstance(body, dict) else None
@@ -186,7 +176,6 @@ def post_files(ctx: Context, _params: dict[str, str], body: Any) -> tuple[int, A
 
 ROUTES = [
     Route("GET", "/sessions/{session}/vm", get_vm),
-    Route("GET", "/sessions/{session}/cast", get_cast),
     Route("GET", "/sessions/{session}/clock", get_clock),
     Route("POST", "/sessions/{session}/type", post_type),
     Route("POST", "/sessions/{session}/os-read", post_os_read),

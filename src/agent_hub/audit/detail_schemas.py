@@ -566,6 +566,14 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["scope", "identity_id"],
     },
+    "github.enablement": {
+        "properties": {
+            "workgroups": [{"type": "integer", "minimum": 0, "maximum": 1000}],
+            "added": [{"type": "integer", "minimum": 0, "maximum": 1000}],
+            "removed": [{"type": "integer", "minimum": 0, "maximum": 1000}],
+        },
+        "required": ["workgroups", "added", "removed"],
+    },
     "github.primary": {
         "properties": {
             "identity_id": [

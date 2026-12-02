@@ -626,6 +626,7 @@ agent-platform github remove --identity <identity_id>
 agent-platform github rewrap               # further own accounts under the newest credential key (also after rotate)
 agent-platform github connect --org <org_id> --wait 120                # a company account (admins of the org)
 agent-platform github default set --org <org_id> --identity <identity_id>   # or --wg <wg_id>; --none clears it
+agent-platform github enable --identity <identity_id> --wg <wg_id>      # the workgroups of a company account (admins); --none: none
 agent-platform task create --wg <wg_id> --text "…" --github-identity <identity_id>   # the task acts as that account
 agent-platform task github-identity --task <task_id> --identity <identity_id>        # or --none: automatic
 ```

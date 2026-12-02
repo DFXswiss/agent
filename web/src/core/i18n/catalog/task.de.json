@@ -10,8 +10,6 @@
   "details.title": "Titel",
   "details.workgroup": "Workgroup",
   "details.agent": "Agent",
-  "details.agent.closed": "Task geschlossen",
-  "details.agent.unknown": "Noch nicht bekannt",
   "details.created-by": "Erstellt von",
   "details.created": "Erstellt",
   "details.changed": "Letzte Änderung",

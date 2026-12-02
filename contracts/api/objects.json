@@ -2110,6 +2110,23 @@
       "additionalProperties": false,
       "description": "the default GitHub identity of an organization or workgroup (ADR-078 section 3)"
     },
+    "github_enablement": {
+      "type": "object",
+      "properties": {
+        "identity_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "wg_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        }
+      },
+      "required": [
+        "identity_id",
+        "wg_id"
+      ],
+      "additionalProperties": false,
+      "description": "a company GitHub account enabled for one workgroup of its organization (ADR-113)"
+    },
     "fallback_settings": {
       "type": "object",
       "description": "the user's fallback settings (ADR-081 section 1, KOR-50): own_to_dfx - use DFX access when the own access is used up or cannot be used (default false); operator_to_platform - move from the operator's subscriptions to DFX access over OpenRouter (default true)",

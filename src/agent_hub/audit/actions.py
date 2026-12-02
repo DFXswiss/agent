@@ -50,6 +50,7 @@ AUDIT_ACTIONS = frozenset(
         "read.org.quotas",
         "github.primary",
         "github.default",
+        "github.enablement",
         "agent.confirm",
         "agent.handover",
         "session.orchestrator",
