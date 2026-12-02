@@ -1990,7 +1990,8 @@ Pipeline for every `request_operation`:
    record stays usable); the operator's account stays the last fallback there. A `github.commit` whose author or
    committer is a company record has that record as both, is signed with its key (`signing:"none"` is
    `identity_forbidden`, a record without key `identity_unavailable`) and names the acting human first as
-   `Co-authored-by` with the login of that human's own primary identity (`identity_unavailable` without one). The
+   `Co-authored-by` with the login of that human's own primary identity; a human without one (none, a copy of the
+   operator's account, or the committing account itself) gets no trailer and the commit goes on (ADR-113 section 3). The
    runner announces the feature `github.enablement`.
 4. Dedupe tag (`04-crypto.md` §4.10) with the current WK epoch.
 5. Encrypted `operation.params` event; `POST /v1/device/operations` (with `triggered_by` = the acting human and, for

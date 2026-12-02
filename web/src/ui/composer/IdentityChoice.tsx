@@ -3,7 +3,8 @@
 // identities the task may choose – the user's own accounts and the company accounts of the organization enabled for
 // the workgroup. Shown only when there is a choice. In a private organization only the own accounts are offered and a
 // line says that GitHub actions always use the person's own account. With a company account chosen a line says what
-// that means: the company account commits and opens the pull request, the person is named as co-author.
+// that means: the company account commits and opens the pull request, the person is named as co-author (when the
+// person has an own GitHub account).
 import { useId } from 'react';
 import { usableIdentities } from '../../core/github/identities';
 import { useStore } from '../hooks/useStore';
