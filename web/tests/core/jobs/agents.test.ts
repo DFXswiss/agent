@@ -362,6 +362,9 @@ describe('agentsPlanner and agentAddOf', () => {
     );
     const cut = fake('o3', [principal('old', { gen: 1, removedSeq: 2, removedByOwner: true })], null);
     expect(agentsPlanner(hub({ id: 'b', gen: 2 }, ['old']), [withOld, elsewhere, cut])(withOld, 'me')).toEqual(remove);
+    // disconnected in this browser: removed although the hub says it was replaced
+    const mine = new Set(['old']);
+    expect(agentsPlanner(hub({ id: 'b', gen: 2 }, ['old']), [withOld, elsewhere], mine)(withOld, 'me')).toEqual(remove);
     // superseded, but no agent to add: removed
     expect(agentsPlanner(hub(null, ['old']), [withOld, elsewhere])(withOld, 'me')).toEqual(remove);
   });

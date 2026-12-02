@@ -60,11 +60,19 @@ def replaceable(account: Account, logs: list[VerifiedLog]) -> frozenset[str]:
     return frozenset(found - _ended(account)) if found else frozenset()
 
 
+def can_add(account: Account, log: VerifiedLog) -> bool:
+    """This agent may be added to the log: unknown there, or removed only together with its user (ADR-082 section
+    9.2; the web's `addable`)."""
+    known = log.state.principals.get(account.agent_id)
+    return known is None or known.removed_with_user
+
+
 def missing(account: Account, log: VerifiedLog, replace: frozenset[str] = frozenset()) -> bool:
-    """The user is an active member and has no active agent in the log, or only one this agent replaces."""
+    """The user is an active member and has no active agent in the log, or only one this agent replaces there."""
     state = log.state
     active = state.agent_of(account.user_id)
-    return state.member(account.user_id) is not None and (active is None or active.id in replace)
+    replaced = active is not None and active.id in replace and can_add(account, log)
+    return state.member(account.user_id) is not None and (active is None or replaced)
 
 
 def add(account: Account, org: str, replace: frozenset[str] = frozenset()) -> dict[str, Any] | None:

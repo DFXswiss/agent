@@ -14,8 +14,9 @@ clean-up).
   one that is still active in a verified log but revoked - superseded or removed in any verified log
   (`revoked_agents`), or revoked at the hub (`GET /v1/me/agents`, read only when such an agent exists) - is removed
   from that log with its R, as the browser's background job does; except an agent this one replaces instead
-  (`selfadd.replaceable`: only superseded, the next upkeep step adds this agent there), since a removal counts as a
-  revocation (ADR-082 section 9.1 as amended). `agents revoke` removes its agents in any case.
+  (`selfadd.replaceable`: only superseded, in a log where this agent may be added, `selfadd.can_add`; the next upkeep
+  step adds this agent there), since a removal counts as a revocation (ADR-082 section 9.1 as amended). The agents
+  `agents revoke` names are removed in any case, and only they.
 
 An account that holds the user's identity (mode "user") is no principal of the logs: revoking itself only revokes it
 at the hub.
@@ -90,13 +91,13 @@ def cleanup(account: Account, only: set[str] | None = None) -> list[dict[str, An
     revoked = set(revoked_agents(log.state for log in logs)) | (only or set())
     if any(agent not in revoked for agents in others.values() for agent in agents):
         revoked |= _hub_revoked(account)
-    if only is None:
-        revoked -= selfadd.replaceable(account, logs)
+    replace = selfadd.replaceable(account, logs) - (only or set())
+    by_org = {log.state.org: log for log in logs}
     return [
         {**remove(account, org, agent), "agent_id": agent}
         for org, agents in sorted(others.items())
         for agent in agents
-        if agent in revoked
+        if agent in revoked and not (agent in replace and selfadd.can_add(account, by_org[org]))
     ]
 
 

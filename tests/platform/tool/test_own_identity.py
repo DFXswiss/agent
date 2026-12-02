@@ -224,6 +224,27 @@ def test_a_superseded_agent_is_replaced_not_removed_and_a_revoked_one_is_removed
     assert asked[0] == frozenset()
 
 
+def test_cleanup_leaves_superseded_agents_to_the_self_add_only_where_it_can_add_and_not_named_by_revoke(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    removals(monkeypatch)
+    org, bot = v.ORG, v.pid("bot")
+    replaced = [{"agent_id": bot, "state": "revoked", "revoked_reason": "replaced"}]
+    stub = Stub({org: two_agents(), v.ORG_B: superseding()}, v.pid("bot6"), listed=replaced, state={"gen": 2})
+    # revoking another agent leaves the superseded one to the self-add
+    assert revoke.cleanup(stub, {v.pid("bot9")}) == []  # type: ignore[arg-type]
+    # this agent cannot be added where it is a former principal not removed with its user
+    principal = SimpleNamespace(removed_with_user=False)
+    former = SimpleNamespace(state=SimpleNamespace(principals={v.pid("bot6"): principal}))
+    assert not selfadd.can_add(stub, former)  # type: ignore[arg-type]
+    back = SimpleNamespace(state=SimpleNamespace(principals={v.pid("bot6"): SimpleNamespace(removed_with_user=True)}))
+    assert selfadd.can_add(stub, back)  # type: ignore[arg-type]
+    # there the superseded agent is removed, and the self-add does not plan a replacement
+    monkeypatch.setattr(selfadd, "can_add", lambda account, log: log.state.org != org)
+    assert [item["agent_id"] for item in revoke.cleanup(stub)] == [bot]  # type: ignore[arg-type]
+    assert not selfadd.missing(stub, two_agents(), frozenset({bot}))  # type: ignore[arg-type]
+
+
 def test_a_self_add_replaces_a_superseded_agent_with_the_owed_rotations() -> None:
     log = two_agents()
     account = SimpleNamespace(

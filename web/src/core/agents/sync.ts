@@ -4,6 +4,7 @@ import type { LogFields } from '../log/entries';
 import type { OrgState } from '../log/state';
 import type { VerifiedLog } from '../log/verify';
 import { removedByOwner, revokedAgents } from '../log/wraps';
+import { disconnectedAgents } from './disconnected';
 import { verifyCert } from '../crypto/agent';
 import { fetchAgentRows, type Row } from './list';
 import { type OrgContext, type Planner, submitBatch } from '../org/batch';
@@ -108,11 +109,16 @@ function wantedAdd(hub: HubAgents, revoked: Set<string>, logs: readonly Verified
 /**
  * The batch of this org (module comment), or null; `logs` are the verified logs of all the user's orgs. A revoked
  * active agent is removed - unless it is only superseded (never removed by its owner in a verified log, not revoked at
- * the hub for another reason than a replacement) and the hub's active agent can be added: that `agent_add` replaces
- * it, since a removal counts as a revocation and ends the consent of an org the agent joined (ADR-082 section 9.1 as
- * amended).
+ * the hub for another reason than a replacement, not disconnected in this browser: `disconnected`) and the hub's
+ * active agent can be added: that `agent_add` replaces it, since a removal counts as a revocation and ends the consent
+ * of an org the agent joined (ADR-082 section 9.1 as amended). The hub's reason can only keep a removal from being
+ * replaced; an agent this browser disconnected is removed whatever the hub says.
  */
-export function agentsPlanner(hub: HubAgents, logs: readonly VerifiedLog[]): Planner {
+export function agentsPlanner(
+  hub: HubAgents,
+  logs: readonly VerifiedLog[],
+  disconnected: ReadonlySet<string> = new Set(),
+): Planner {
   return (log, me) => {
     const state = log.state;
     const others = logs.filter((other) => other.state.org !== state.org);
@@ -121,7 +127,8 @@ export function agentsPlanner(hub: HubAgents, logs: readonly VerifiedLog[]): Pla
     const active = state.activeAgent(me);
     const add = wantedAdd(hub, revoked, [...others, log], state, me);
     if (active !== null && revoked.has(active.id)) {
-      const superseded = !hub.ended.has(active.id) && !removedByOwner(states).has(active.id);
+      const ended = hub.ended.has(active.id) || disconnected.has(active.id);
+      const superseded = !ended && !removedByOwner(states).has(active.id);
       return superseded && add !== null ? { entries: [add] } : { entries: [{ type: 'remove', subject: active.id }] };
     }
     return add === null ? null : { entries: [add] };
@@ -141,7 +148,7 @@ export async function syncAgents(context: JobContext, run: JobRun): Promise<bool
     now: context.now,
     refreshLog: (org) => verifyOrgLog(context, org, run.generation),
   };
-  const planner = agentsPlanner(hub, verifiedLogs(store));
+  const planner = agentsPlanner(hub, verifiedLogs(store), disconnectedAgents());
   const { built } = await submitBatch(orgContext, run.org, (log, me) =>
     current(context, run) ? planner(log, me) : null,
   );

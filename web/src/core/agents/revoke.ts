@@ -4,6 +4,7 @@
 // it). Loaded only when somebody disconnects (initial JavaScript guard, 06-web.md section 10).
 import { isRecord } from '../registry';
 import type { TasksContext } from '../tasks/pull';
+import { noteDisconnected } from './disconnected';
 import { loadAgents } from './list';
 
 type RevokeContext = Pick<TasksContext, 'store' | 'client' | 'refreshLog'>;
@@ -13,9 +14,13 @@ export async function cleanUp(context: RevokeContext): Promise<void> {
   for (const org of Object.keys(context.store.getState().orgs.byId).sort()) await context.refreshLog(org);
 }
 
-/** Disconnects one agent at once, reloads the list, then removes it from the logs. */
+/**
+ * Disconnects one agent at once, reloads the list, then removes it from the logs (as disconnected here, whatever the
+ * hub's list says about it: `disconnected.ts`).
+ */
 export async function revokeAgent(context: RevokeContext, agentId: string): Promise<void> {
   await context.client.request('DELETE', `/v1/me/agents/${encodeURIComponent(agentId)}`);
+  noteDisconnected(agentId);
   await loadAgents(context);
   await cleanUp(context);
 }
