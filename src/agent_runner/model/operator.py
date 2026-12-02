@@ -598,8 +598,10 @@ async def keep_blocks(context: Any, pool: Pool, conn: Any = None) -> None:
 
 
 async def bound(context: Any, session_id: str, conn: Any = None) -> str | None:
-    """The file `session_id` is bound to; None when the pool is off or the session is not bound."""
-    pool = pool_for(context)
+    """The file `session_id` is bound to; None when the pool is off or the session is not bound. The pool is that of
+    `ensure`: after a restart one made of shared subscriptions only exists before its first choice as well, so the
+    binding of a session still running on it is seen."""
+    pool = ensure(context)
     if pool is None:
         return None
     await load(context, pool, conn)

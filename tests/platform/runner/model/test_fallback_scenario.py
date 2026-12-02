@@ -93,7 +93,8 @@ async def scenario(found: FKit) -> None:  # noqa: PLR0915 - one story, step by s
     await fallback.run_once(found.deliverer)
     assert found.credentials()[-1][1]["auth_value"] == KEY
     assert found.guest.texts()[-1].startswith(
-        "The platform switched this session's model access from the operator's Claude subscription to DFX model access"
+        "The platform switched this session's model access from the organization's Claude subscription to DFX model"
+        " access"
     )
     await found.state(sid, "working")
     found.emit(200)

@@ -107,7 +107,7 @@ SWITCH_REASON = "model_switched"
 NAMES = {
     "subscription": "the own Claude subscription",
     "api_key": "the own Anthropic API key",
-    "operator": "the operator's Claude subscription",
+    "operator": "the organization's Claude subscription",
     "platform": "DFX model access",
 }
 SWITCHED = (
@@ -158,10 +158,11 @@ def _line(env: SessionEnv, text: str) -> None:
 
 
 async def label_of(env: SessionEnv, session: LocalSession) -> tuple[str, str | None]:
-    """The access label (`model.access.Resolved.label`) and access key of the session's current access."""
-    name = await operator.bound(env.context, session.id) if session.model_access == "subscription" else None
-    label = "operator" if name is not None else str(session.model_access)
-    return label, exhaustion.access_key(env, session, name)
+    """The access label (`model.access.Resolved.label`) and access key of the session's current access: what its last
+    resolution stored, the pool's entry from its binding (`model.access.stored_access`). A running session resolved
+    before the label was stored and bound to no entry of the pool runs on its `model_access`."""
+    found = await access.stored_access(env, session)
+    return found if found is not None else (str(session.model_access), exhaustion.access_key(env, session, None))
 
 
 async def suspend(env: SessionEnv, session_id: str, reason: str, extra: dict[str, Any]) -> None:
@@ -211,9 +212,9 @@ async def _used_up(env: SessionEnv, session: LocalSession) -> tuple[str, limits.
     if key is None or limit is None:
         return None
     if key.startswith(limits.OPERATOR):
-        pool = operator.pool_for(env.context)
-        assert pool is not None  # the session is bound to one of its files
-        other = pool.choose(exclude=(key[len(limits.OPERATOR) :],), org_id=session.org_id, model=session.model_id)
+        # the pool with its shared subscriptions read (after a restart it may not have been built yet)
+        pool = await operator.refreshed(env.context)
+        other = None if pool is None else pool.choose(exclude=(key[len(limits.OPERATOR) :],), org_id=session.org_id, model=session.model_id)
         if other is not None:
             return None  # step 1: the renewal moves it to another file
     return label, limit

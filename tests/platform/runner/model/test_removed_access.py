@@ -38,8 +38,8 @@ from .test_operator import token
 OWN = limits.own_key(ALICE)
 SUB = "subscription"
 REMOVED = (
-    "The platform switched this session's model access from the own Claude subscription to the operator's Claude"
-    " subscription because the own Claude subscription was removed. Continue the interrupted work."
+    "The platform switched this session's model access from the own Claude subscription to the organization's"
+    " Claude subscription because the own Claude subscription was removed. Continue the interrupted work."
 )
 LIMITED = Answer(429, b'{"type":"error","error":{"type":"rate_limit_error","message":"Rate limited."}}')
 
@@ -215,7 +215,7 @@ def test_an_unanswered_read_is_repeated_after_the_endpoints_wait_and_the_session
         assert controls(found, sid) == ["interrupt", "suspend"]
         assert found.pool.bindings == {sid: "a"}
         assert found.guest.texts()[-1].startswith(
-            "The platform switched this session's model access from the own Claude subscription to the operator's"
+            "The platform switched this session's model access from the own Claude subscription to the organization's"
         )
 
     run(store_dsn, tmp_path, body, desired_state=state(entry(1, own_to_dfx=True, model_access_pref=SUB)))

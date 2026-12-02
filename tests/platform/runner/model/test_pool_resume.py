@@ -19,7 +19,7 @@ from typing import Any
 
 import pytest
 
-from agent_runner.model import access, exhaustion, gateways, limits, operator, pauses
+from agent_runner.model import access, exhaustion, fallback, gateways, limits, operator, pauses
 from agent_runner.model.limits import EXHAUSTED, Limit
 from agent_runner.prompts.deliver import Deliverer, install
 from agent_runner.sessions.records import time_text
@@ -28,7 +28,7 @@ from ..credentials.kit import make_record
 from ..sessions.kit import desired, session_id
 from .fallback_kit import AT, HOUR, T0, FKit, entry, state
 from .kit import ALICE, TOKEN, store_record
-from .test_fallback import run, running
+from .test_fallback import controls, run, running
 from .test_operator import token
 
 MEASURE = {"pool": False, "orgs": []}
@@ -124,6 +124,42 @@ def test_a_session_on_a_used_up_pool_that_moves_after_a_pause_and_a_restart_repo
         await found.env.sync.pusher.drain()  # the contract-checking hub takes the audit
 
     run(store_dsn, tmp_path, body, own=False)
+
+
+def test_a_running_session_on_the_pool_is_not_taken_for_one_on_the_own_subscription(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The reconcile step `model_fallback` (`fallback.label_of`): the owner's own subscription is used up and the
+    session runs on the pool; after a restart its binding is not seen (a pool of shared subscriptions only is built
+    later). Its access is what its resolution stored, so it is not paused as a session on the used-up own
+    subscription (no false switch). With its own entry of the pool used up and no pool to move within, that entry's
+    limit counts."""
+
+    async def body(found: FKit) -> None:
+        senv = found.kit.session_env
+        await limits.mark(found.context, Limit(limits.own_key(ALICE), EXHAUSTED, AT + HOUR, True, T0))
+        sid = await running(found)
+        assert found.pool.bindings == {sid: "a"}
+        async with found.env.pool.connection() as conn:
+            await conn.execute("DELETE FROM runner.operator_binding")
+        deliverer = restart(found)
+        await fallback.run_once(deliverer)
+        assert controls(found, sid) == []
+        assert await found.pause_row(sid) is None
+        assert "model_paused" not in found.log()
+
+        entry_key = limits.operator_key("a")
+        await limits.mark(found.context, Limit(entry_key, EXHAUSTED, AT + HOUR, True, T0))
+
+        async def no_pool(_context: Any) -> None:
+            return None
+
+        monkeypatch.setattr(operator, "refreshed", no_pool)
+        used = await fallback._used_up(senv, await found.stored(sid))
+        assert used is not None
+        assert (used[0], used[1].key) == (access.OPERATOR, entry_key)
+
+    run(store_dsn, tmp_path, body, desired_state=state(entry(1, own_to_dfx=True)))
 
 
 def test_the_former_access_comes_from_the_stored_label_then_the_binding(store_dsn: str, tmp_path: Path) -> None:

@@ -191,8 +191,9 @@ async def owner_secret(env: Any, owner: str, credential_kind: str) -> tuple[str,
 
 async def owner_status(env: Any, owner: str, credential_kind: str) -> tuple[str, int] | str:
     """`(secret, record version)` of the owner's credential when it opens on this device, `MISSING` when the owner has
-    no such record (or there is no daemon context to ask), else `UNUSABLE` (no `CK`, a malformed body, the hub or
-    the transport failed while fetching). The version is the cached one before and after opening; when they differ
+    no such record, when the record carries the body of a further subscription (measured only, or shared: never the
+    owner's own access) or when there is no daemon context to ask, else `UNUSABLE` (no `CK`, another malformed body,
+    the hub or the transport failed while fetching). The version is the cached one before and after opening; when they differ
     (a new version arrived meanwhile) it is `UNKNOWN_VERSION`, so the stamp never claims a version the gateway does
     not hold."""
     if env.context is None:
@@ -596,28 +597,36 @@ async def _remember(env: Any, session_id: str, label: str, key: str | None) -> N
         )
 
 
-async def _previous(env: Any, session_id: str) -> tuple[str, str | None, str | None] | None:
-    """`(label, access key, model)` the session ran on before this resolution, None for a new session and for one
-    whose former access is not known.
+async def stored_access(env: Any, session: records.LocalSession) -> tuple[str, str | None] | None:
+    """`(label, access key)` of the access a resolved session runs on (`model_access` set), None when it is not known.
 
-    Label and key are those the last resolution stored (`_remember`). `model_access` alone does not tell the owner's
-    own subscription from the operator's pool (both are `subscription`): for a session resolved before the label was
-    stored a binding to the pool still names the pool, and a `subscription` without either is unknown - no switch is
-    reported for it."""
+    Label and key are those the last resolution stored (`_remember`); a binding to the pool names the entry the
+    session is on now (its renewal may have moved it to another one in place). `model_access` alone does not tell the
+    owner's own subscription from the operator's pool (both are `subscription`): for a session resolved before the
+    label was stored a binding still names the pool, and a `subscription` without either is unknown."""
     async with store_session(env.context.pool) as conn:
-        session = await records.get(conn, session_id)
-        if session is None or session.model_access is None:
-            return None
-        row = await (await conn.execute(LABEL_SQL, (session_id,))).fetchone()
+        row = await (await conn.execute(LABEL_SQL, (session.id,))).fetchone()
     assert row is not None  # the session's own row
-    if row[0] is not None:
-        return row[0], row[1], session.model_id
-    name = await operator.bound(env.context, session_id) if session.model_access == "subscription" else None
-    if name is not None:
-        return OPERATOR, limits.operator_key(name), session.model_id
+    label, key = row
+    name = await operator.bound(env.context, session.id) if session.model_access == "subscription" else None
+    if name is not None and label in (None, OPERATOR):
+        return OPERATOR, limits.operator_key(name)
+    if label is not None:
+        return label, key
     if session.model_access == "subscription":
         return None
-    return session.model_access, exhaustion.access_key(env, session, None), session.model_id
+    return str(session.model_access), exhaustion.access_key(env, session, None)
+
+
+async def _previous(env: Any, session_id: str) -> tuple[str, str | None, str | None] | None:
+    """`(label, access key, model)` the session ran on before this resolution (`stored_access`), None for a new
+    session and for one whose former access is not known - no switch is reported for it."""
+    async with store_session(env.context.pool) as conn:
+        session = await records.get(conn, session_id)
+    if session is None or session.model_access is None:
+        return None
+    found = await stored_access(env, session)
+    return None if found is None else (*found, session.model_id)
 
 
 async def _audit(

@@ -100,7 +100,7 @@ def test_another_kind_of_access_pauses_and_resumes_at_once(store_dsn: str, tmp_p
         assert controls(found, sid) == ["interrupt", "suspend"]
         assert [c["auth_value"] for _s, c in found.credentials()] == [f"Bearer {token(1)}"]
         assert found.guest.texts() == [
-            "The platform switched this session's model access from the own Claude subscription to the operator's"
+            "The platform switched this session's model access from the own Claude subscription to the organization's"
             f" Claude subscription because the own Claude subscription is used up until {UNTIL}."
             " Continue the interrupted work."
         ]
@@ -393,7 +393,9 @@ def test_the_sentences() -> None:
     at = datetime.fromtimestamp(AT + HOUR, UTC)
     assert fallback.sentence("platform", "platform", at) == fallback.AVAILABLE
     removed = fallback.sentence("operator", "platform", None)  # ADR-081 section 4 point 9
-    assert removed.endswith("because the operator's Claude subscription was removed. Continue the interrupted work.")
+    assert removed.endswith(
+        "because the organization's Claude subscription was removed. Continue the interrupted work."
+    )
     assert UNTIL in fallback.sentence("api_key", "platform", at)
     assert fallback.prompt_id("s", at) == fallback.prompt_id("s", at) != fallback.prompt_id("t", at)
 
@@ -534,7 +536,7 @@ def test_an_operator_file_without_another_one_pauses_its_session(store_dsn: str,
         await fallback.run_once(found.deliverer)
         assert controls(found, sid) == ["interrupt", "suspend"]
         assert found.guest.texts()[-1].startswith(
-            "The platform switched this session's model access from the operator's Claude subscription to DFX"
+            "The platform switched this session's model access from the organization's Claude subscription to DFX"
         )
 
     run(store_dsn, tmp_path, body, own=False, desired_state=state(entry(1)))
