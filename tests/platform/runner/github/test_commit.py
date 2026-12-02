@@ -290,16 +290,18 @@ def test_an_allowed_empty_commit_keeps_the_parent_tree(store_dsn: str, start_git
         assert files_of(github, done.result["commit_sha"]) == files_of(github, main)
         assert "refs/heads/work" not in repo(github).refs  # no ref update
         assert r.scratch() == []
-        # the message is no dedupe field: the same empty commit on the same branch and parent is the first one
+        # the message is no dedupe field: an empty commit on the same branch and parent takes the first one's slot (the
+        # hub answers it as a duplicate of the first); another branch is another slot
+        first_tag = r.ok.hub.requests[-1]["dedupe"]["tag"]
         again = await r.run(sid, "github.commit", {**params, "allow_empty": True, "message": "Again."})
         assert again.result is not None, again.answer
-        assert again.result["commit_sha"] == done.result["commit_sha"]
-        # another branch is another slot: the empty commit with `paths` below which nothing changed is made
+        assert r.ok.hub.requests[-1]["dedupe"]["tag"] == first_tag
+        # the empty commit with `paths` below which nothing changed, on its own branch
         other = {**params, "branch": "start", "allow_empty": True, "paths": [README], "message": "P."}
         below = await r.run(sid, "github.commit", other)
         assert below.state == "succeeded", below.answer
         assert below.result is not None
-        assert below.result["commit_sha"] != done.result["commit_sha"]
+        assert r.ok.hub.requests[-1]["dedupe"]["tag"] != first_tag
         assert (below.result["tree_sha"], below.result["files_changed"]) == (parent_tree, 0)
         assert repo(github).objects.commit(below.result["commit_sha"]).message == "P."
         (root / "notes.txt").write_text("new\n")
