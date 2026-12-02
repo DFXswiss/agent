@@ -21,8 +21,8 @@ the target repository itself. The answer is written to the scratch directory (th
 `refs/heads/base` when the base is another commit) and `HEAD`. A plain tar with that one file is imported into
 `bundles/<owner>/<name>` with `replace=true` (lower case as `github.checkout`; the guest checks it again). Nothing of
 the repository runs on the runner and the runner parses no object: `git clone` in the work VM indexes the pack and
-checks every object id. The protected names a checkout leaves out (`tarsafe.PROTECTED_SEGMENTS`) stay inside the packed bundle: the session's
-workspace never holds them as files, and `workvm_sync` from the VM leaves them out.
+checks every object id. The protected names a checkout leaves out (`tarsafe.PROTECTED_SEGMENTS`) stay inside the
+packed bundle: the session's workspace never holds them as files, and `workvm_sync` from the VM leaves them out.
 
 Result `{repo, head_sha, base_sha?, path, objects, bytes}`: `path` is the bundle file in the workspace.
 """
