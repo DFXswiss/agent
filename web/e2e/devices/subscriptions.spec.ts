@@ -167,10 +167,12 @@ test('"net free" over time stands at the top: a line per provider, its exact val
     );
   const phone = info.project.name.startsWith('mobile');
   if (phone) {
-    // a sparkline of every line, labelled with its newest measured value (never a foreseen one), with its preview
+    // a sparkline of every line, labelled with its newest measured value as now (never a foreseen one) and the
+    // preview's caption, with its dashed preview and the dot where the line reaches 100 %
     const spark = history.getByTestId('monitoring.chart.sparkline');
-    await expect(spark).toHaveText('DFX Workspace · Claude: 10.6%');
+    await expect(spark).toHaveText('DFX Workspace · Claude: 10.6% (now) · Preview · without further use');
     await expect(spark.locator('path[data-part="preview"]')).toHaveCount(1);
+    await expect(spark.locator('circle')).toHaveCount(1);
   } else {
     // the uPlot chart: legend and the tooltip with the exact value and time under the cursor; at the right end the
     // preview, marked as such

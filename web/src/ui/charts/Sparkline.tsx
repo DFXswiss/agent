@@ -1,10 +1,10 @@
 // A sparkline for small screens (06-web.md section 12.1, 08-monitoring.md section 6): every series as an SVG line in
 // its colour on one scale (no chart library, nothing loaded), labelled with the newest value of each; gaps break the
 // line. With a preview (`ChartPreview`, ADR-091 section 3d) the points lie on one time axis: the measured part solid up
-// to the line "now", the foreseen part dashed as steps on the preview's background; the label stays the newest measured
-// value (the milestones below the chart and the data table name the preview).
+// to the line "now", the foreseen part dashed as steps on the preview's background, a dot where a line reaches the top;
+// the label is the newest measured value, named as now, and the caption of the preview.
 import { type ChartData, lastValue } from '../../core/monitoring/series';
-import { measuredData } from './preview';
+import { measuredData, topPoints } from './preview';
 import { colorOf, type ChartPreview, type ChartProps, NOW_STROKE, PREVIEW_FILL } from './types';
 
 const WIDTH = 120;
@@ -36,13 +36,19 @@ export function sparkPath(values: readonly (number | null)[], max = sparkMax([va
 /**
  * The paths of a sparkline with a preview (`ChartPreview`, ADR-091 section 3d) on one time axis from the first to the
  * last point: per series the measured part up to now (a null value starts a new segment) and the foreseen part from now
- * on as steps (a value holds until the next point), and the x of now.
+ * on as steps (a value holds until the next point), the x of now, and a dot where a series first reaches the top
+ * (`topPoints`).
  */
 export function sparkAhead(
   data: ChartData,
   preview: ChartPreview,
   max: number,
-): { readonly now: number; readonly measured: string[]; readonly foreseen: string[] } {
+): {
+  readonly now: number;
+  readonly measured: string[];
+  readonly foreseen: string[];
+  readonly dots: { readonly x: number; readonly y: number; readonly position: number }[];
+} {
   const first = data.x[0]!;
   const span = data.x.at(-1)! - first;
   const px = (seconds: number) => (((seconds - first) / span) * WIDTH).toFixed(1);
@@ -70,19 +76,26 @@ export function sparkAhead(
     now: Number(px(preview.from)),
     measured: data.series.map((item) => part(item.values, (seconds) => seconds <= preview.from, false)),
     foreseen: data.series.map((item) => part(item.values, (seconds) => seconds >= preview.from, true)),
+    dots: topPoints(data, preview).map((dot) => ({
+      x: Number(px(dot.x)),
+      y: Number(py(preview.top)),
+      position: dot.position,
+    })),
   };
 }
 
 export function Sparkline(props: ChartProps & { readonly emptyLabel: string }) {
   const { series } = props.data;
   const max = props.yMax ?? sparkMax(series.map((item) => item.values));
-  // labelled with the newest measured value of each line, never a foreseen one
-  const label = measuredData(props.data, props.preview)
+  // labelled with the newest measured value of each line, never a foreseen one; with a preview that value is named as
+  // now and the preview by its caption, so the dashes are not its only sign
+  const values = measuredData(props.data, props.preview)
     .series.map((item, index) => {
       const newest = lastValue(item.values);
       return `${props.labels[index]}: ${newest === null ? props.emptyLabel : props.format(newest)}`;
     })
     .join(' · ');
+  const label = props.preview === undefined ? values : `${values} (${props.preview.now}) · ${props.preview.caption}`;
   const ahead = props.preview === undefined ? null : sparkAhead(props.data, props.preview, max);
   return (
     <div className="flex items-center gap-2" data-testid="monitoring.chart.sparkline">
@@ -118,6 +131,9 @@ export function Sparkline(props: ChartProps & { readonly emptyLabel: string }) {
                 />,
               ]),
               <line key="now" x1={ahead.now} x2={ahead.now} y1={0} y2={HEIGHT} stroke={NOW_STROKE} />,
+              ...ahead.dots.map((dot) => (
+                <circle key={`dot:${dot.position}`} cx={dot.x} cy={dot.y} r={2.5} fill={colorOf(dot.position)} />
+              )),
             ]}
       </svg>
       <span className="text-sm tabular-nums">{label}</span>

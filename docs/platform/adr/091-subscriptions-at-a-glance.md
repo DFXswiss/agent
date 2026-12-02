@@ -216,8 +216,8 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
      the time of day, with the date when it is not today – "from 12/06/2026 13:00 (in 3 d 18 h)"), "already now" for a mark it holds now, "not within 7 days" for one it does not reach; a line
      without a figure has none. The tooltip, the legend ("… · preview") and the data table (the time "… · preview", now
      "… · now") mark the foreseen values, so the dashes are never the only sign of the preview. A phone's sparkline
-     draws the same on one time axis (solid up to the line "now", dashed steps on the light background after it) and
-     stays labelled with the newest measured value; the milestones and the table name the preview there.
+     draws the same on one time axis (solid up to the line "now", dashed steps on the light background after it, the
+     dot at 100 %), labelled with the newest measured value as "now" and the caption of the preview.
    - **The page's own figure, no second rule.** Computed in the browser from the rows the page has (their readings and
      the hub's states), with the switch "Fable" as the list and the chart (`forFable`): the value of a line at a time
      `t` is its total of §3 (`sections`: the mean of `accountFree` of its counted subscriptions) evaluated at `t`

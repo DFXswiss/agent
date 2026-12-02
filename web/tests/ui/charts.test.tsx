@@ -170,15 +170,20 @@ describe('a chart with a preview', () => {
     const list = { matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() };
     window.matchMedia = vi.fn(() => list) as never;
     const view = render(wrap(<Chart id="free" {...props} data={data} labels={['A', 'B']} preview={preview} />));
-    // labelled with the newest measured value of each line, never a foreseen one
+    // labelled with the newest measured value of each line (never a foreseen one) as now, and the preview's caption
     const spark = screen.getByTestId('monitoring.chart.sparkline');
-    expect(spark).toHaveTextContent('A: 50 c · B: 20 c');
-    // one time axis from 1 to 9 s: now (2 s) at 15 of 120; measured solid up to now, foreseen dashed as steps
+    expect(spark).toHaveTextContent('A: 50 c · B: 20 c (now) · Preview · long');
+    expect(spark.querySelector('svg')).toHaveAttribute('aria-label', 'A: 50 c · B: 20 c (now) · Preview · long');
+    // one time axis from 1 to 9 s: now (2 s) at 15 of 120; measured solid up to now, foreseen dashed as steps, a dot
+    // where A reaches the top (5 s)
     expect(sparkAhead(data, preview, 100)).toEqual({
       now: 15,
       measured: ['M0.0 19.2 L15.0 16.0', 'M15.0 25.6'],
       foreseen: ['M15.0 16.0 H60.0 V0.0 H120.0 V0.0', 'M15.0 25.6 H60.0 V12.8 H120.0 V6.4'],
+      dots: [{ x: 60, y: 0, position: 0 }],
     });
+    const dot = view.container.querySelector('svg circle')!;
+    expect([dot.getAttribute('cx'), dot.getAttribute('cy'), dot.getAttribute('fill')]).toEqual(['60', '0', colorOf(0)]);
     const paths = [...view.container.querySelectorAll('svg path')];
     expect(paths.map((path) => [path.getAttribute('d'), path.getAttribute('data-part')])).toEqual([
       ['M0.0 19.2 L15.0 16.0', null],

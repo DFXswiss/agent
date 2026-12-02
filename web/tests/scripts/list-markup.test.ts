@@ -205,8 +205,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'the fixed ranges of a time-series chart (a closed list of at most seven)',
   },
   'src/ui/charts/Sparkline.tsx': {
-    count: 1,
-    reason: 'the series of one chart (a closed list: the metrics of a chart or the providers of the platform)',
+    count: 2,
+    reason:
+      'the series of one chart (a closed list: the metrics of a chart or the providers of the platform) and the dots ' +
+      'of its preview (at most one per series, ADR-091 section 3d)',
   },
   'src/ui/task-tabs/terminal/ClaudeInput.tsx': {
     count: 1,

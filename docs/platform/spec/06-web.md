@@ -410,7 +410,7 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   figure the list shows. One sentence above the chart explains it; below the chart, per line, when it reaches 50 %,
   75 % and 100 % free ("from 14:05 (in 1 h 30 min)" as a release is written, "already now", "not within 7 days"). The
   tooltip, the legend and the data table mark the foreseen values ("· preview", now "· now"); a phone's sparkline draws
-  the preview the same way and stays labelled with the newest measured value. Off, the chart is the course alone. Computed in the browser (`core/subscriptions/preview.ts`), no
+  the preview the same way, labelled with the newest measured value as "now" and the caption. Off, the chart is the course alone. Computed in the browser (`core/subscriptions/preview.ts`), no
   route of its own; the agent tool's `subscriptions history --preview` gives the same.
 - **Who used how much** (KOR-75, [ADR-103](../adr/103-subscription-usage-per-person.md)): the sub-page
   `/subscriptions/usage` of the page `/subscriptions` (2026-12-02: the section below the categories made the page too

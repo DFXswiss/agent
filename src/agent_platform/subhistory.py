@@ -189,8 +189,11 @@ def _view_only(entry: dict[str, Any]) -> bool:
     return isinstance(use, dict) and use.get("pool") is False and not use.get("orgs")
 
 
-def _files(account: Account, answer: dict[str, Any], step: int, since: int) -> dict[str, list[dict[str, Any]]]:
-    """The token files of the granted organizations for the holder of the role, per label the newest per step."""
+def _files(
+    account: Account, answer: dict[str, Any], step: int, since: int, parse: Any = file_sample
+) -> dict[str, list[dict[str, Any]]]:
+    """The token files of the granted organizations for the holder of the role, per label the newest per step (each
+    sample read by `parse`: `file_sample`, or the preview's reader that keeps the releases)."""
     operator = answer.get("operator")
     if not isinstance(operator, list) or not all(isinstance(org, dict) for org in operator):
         raise unverified("response_invalid")
@@ -209,7 +212,7 @@ def _files(account: Account, answer: dict[str, Any], step: int, since: int) -> d
         for item in items:
             steps = newest.setdefault(str(item.get("label")), {})
             for value in item.get("samples") or []:
-                sample = file_sample(value)
+                sample = parse(value)
                 if sample is None:
                     continue
                 index = (sample["at"] - since) // (step * 1000)
@@ -218,7 +221,46 @@ def _files(account: Account, answer: dict[str, Any], step: int, since: int) -> d
     return {label: sorted(steps.values(), key=lambda item: item["at"]) for label, steps in newest.items()}
 
 
-def history(account: Account, range_id: str, fable: bool) -> dict[str, Any]:
+def parsed(
+    account: Account,
+    answer: dict[str, Any],
+    step: int,
+    since: int,
+    *,
+    record: Any = record_sample,
+    file: Any = file_sample,
+) -> tuple[dict[str, list[dict[str, Any]]], dict[str, list[dict[str, Any]]]]:
+    """The samples of the answer, oldest first: per record (read by `record`) and per token file (`_files`, read by
+    `file`)."""
+    records = {
+        str(item.get("id")): sorted(map(record, item.get("samples") or []), key=lambda found: found["at"])
+        for item in answer["subscriptions"]
+        if isinstance(item, dict)
+    }
+    return records, _files(account, answer, step, since, file)
+
+
+def rows_of(
+    entries: list[dict[str, Any]], records: dict[str, list[dict[str, Any]]], files: dict[str, list[dict[str, Any]]]
+) -> list[tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]]:
+    """Every subscription of `subscriptions list` with its own samples and those of the token file named like it, then
+    every other token file as a subscription the pool uses (as on the page)."""
+    by_name = {label.lower(): samples for label, samples in files.items()}
+    names = {name.lower() for entry in entries if (name := _record_name(entry)) is not None}
+    rows = []
+    for entry in entries:
+        name = _record_name(entry)
+        rows.append((entry, records.get(entry["id"], []), [] if name is None else by_name.get(name.lower(), [])))
+    pool: dict[str, Any] = {"use": {"pool": True, "orgs": []}}
+    return rows + [(pool, samples, []) for label, samples in files.items() if label.lower() not in names]
+
+
+def members(rows: list[tuple[Any, ...]], category: str) -> list[tuple[Any, ...]]:
+    """The rows of one category of the page: `view` the ones only to look at, `workspace` every other one."""
+    return [row for row in rows if (VIEW if _view_only(row[0]) else WORKSPACE) == category]
+
+
+def history(account: Account, range_id: str, fable: bool, ahead: bool) -> dict[str, Any]:
     """`subscriptions history` (module docstring)."""
     if range_id not in RANGES:
         raise PlatformError("invalid_argument", reason="range")
@@ -230,31 +272,22 @@ def history(account: Account, range_id: str, fable: bool) -> dict[str, Any]:
     answer = account.call("GET", f"/v1/me/subscriptions/history?{query}")
     if not isinstance(answer.get("subscriptions"), list):
         raise unverified("response_invalid")
-    records = {
-        str(item.get("id")): sorted(map(record_sample, item.get("samples") or []), key=lambda found: found["at"])
-        for item in answer["subscriptions"]
-        if isinstance(item, dict)
-    }
-    files = _files(account, answer, step, since)
+    records, files = parsed(account, answer, step, since)
     entries = overview(account)["subscriptions"] if records or files else []
-    by_name = {label.lower(): samples for label, samples in files.items()}
-    names = {name.lower() for entry in entries if (name := _record_name(entry)) is not None}
-    rows = []
-    for entry in entries:
-        name = _record_name(entry)
-        rows.append((entry, records.get(entry["id"], []), [] if name is None else by_name.get(name.lower(), [])))
-    pool: dict[str, Any] = {"use": {"pool": True, "orgs": []}}
-    rows += [(pool, samples, []) for label, samples in files.items() if label.lower() not in names]
+    rows = rows_of(entries, records, files)
     lines = []
     for category in CATEGORIES:
-        members = [row for row in rows if (VIEW if _view_only(row[0]) else WORKSPACE) == category]
-        if members:
+        if found := members(rows, category):
             points = [
-                _point(members, start, start + step * 1000, fable, now) for start in range(since, until, step * 1000)
+                _point(found, start, start + step * 1000, fable, now) for start in range(since, until, step * 1000)
             ]
             lines.append({"category": category, "provider": PROVIDER[0], "name": PROVIDER[1], "points": points})
     span = {"since": _text(since), "until": _text(until), "step": step}
-    return {"range": range_id, **span, "fable": fable, "lines": lines}
+    result: dict[str, Any] = {"range": range_id, **span, "fable": fable, "lines": lines}
+    if ahead:
+        # the preview of the next 7 days from the same answer and list (ADR-091 section 3d, `subpreview`)
+        result["preview"] = subpreview.preview(account, answer, entries, window=(step, since), fable=fable, now=now)
+    return result
 
 
 def _point(rows: list[tuple[Any, ...]], start: int, end: int, fable: bool, now: int) -> dict[str, Any]:
@@ -271,9 +304,7 @@ def _point(rows: list[tuple[Any, ...]], start: int, end: int, fable: bool, now: 
 
 
 def _history(account: Account, args: Any, _context: Context) -> dict[str, Any]:
-    found = history(account, args.range, args.fable)
-    # the preview of the next 7 days (ADR-091 section 3d, `agent_platform.subpreview`)
-    return {**found, "preview": subpreview.preview(account, args.fable)} if args.preview else found
+    return history(account, args.range, args.fable, args.preview)
 
 
 def register(tree: Tree) -> None:

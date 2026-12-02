@@ -12,7 +12,6 @@ from typing import Any
 import pytest
 
 from agent_platform import subhistory, subpreview
-from agent_platform.errors import PlatformError
 
 from .conftest import Tool
 from .fakes.account_views import grant_inviter, platform_entry
@@ -26,8 +25,7 @@ END = NOW + timedelta(days=7)
 
 @pytest.fixture(autouse=True)
 def fixed_clock(monkeypatch: pytest.MonkeyPatch, hub: HubFake) -> None:
-    for module in (subhistory, subpreview):
-        monkeypatch.setattr(module, "now_ms", lambda: int(NOW.timestamp() * 1000))
+    monkeypatch.setattr(subhistory, "now_ms", lambda: int(NOW.timestamp() * 1000))
     state_of(hub).announce = True
 
 
@@ -78,12 +76,15 @@ def test_the_preview_recovers_step_by_step_and_names_the_milestones(tool: Tool, 
     )
     # without the option the answer is the course alone
     assert "preview" not in tool.run("subscriptions", "history")[1]
+    reads = len(state_of(hub).history_queries)
     code, found = tool.run("subscriptions", "history", "--preview")
     assert code == 0, found
     ahead = found["preview"]
-    # read for the range 24 h, as the course
-    assert state_of(hub).history_queries[-1]["step"] == "300"
+    # computed from the read of the course: one read, no second one
+    assert len(state_of(hub).history_queries) == reads + 1
     assert (ahead["from"], ahead["until"]) == (text(NOW), text(END))
+    # whatever the range of the course: the newest measurements are the same
+    assert foreseen(tool, "--range", "90d") == ahead
     shown, marks = lines(ahead)
     assert shown == {
         text(NOW): pytest.approx(27.0),
@@ -185,8 +186,8 @@ def test_token_files_count_for_the_operator_with_their_releases(tool: Tool, hub:
     elsewhere = [file("seat-z", (1, entry("seat-z", used=0)))]
     operator = [{"org_id": ORG, "subscriptions": files}, {"org_id": OTHER, "subscriptions": elsewhere}]
     state_of(hub).history = answer([{"id": team, "samples": []}], operator)
-    # without the role the token files count nowhere: nothing is measured
-    assert foreseen(tool)["lines"] == []
+    # without the role the token files count nowhere: nothing is measured (the lines of the course, without a figure)
+    assert lines(foreseen(tool)) == ({text(NOW): None, text(END): None}, {})
     grant_inviter(hub, account.id, "operator")
     platform_entry(hub, type="org_operator_subscriptions", org=ORG, granted=True)
     shown, marks = lines(foreseen(tool))
@@ -239,37 +240,3 @@ def test_malformed_answers(tool: Tool, hub: HubFake, account: User) -> None:
     for items in (None, ["noise"]):
         state_of(hub).history = answer([], [{"org_id": ORG, "subscriptions": items}])
         assert tool.run("subscriptions", "history", "--preview")[1]["reason"] == "response_invalid", items
-
-
-def test_a_malformed_answer_is_refused_by_the_preview_itself() -> None:
-    """The course refuses such an answer first; the preview, which reads it again, refuses it too."""
-
-    class Platform:
-        def __init__(self) -> None:
-            self.operator_subscriptions = {ORG: True}
-
-        def has_role(self, user: str, role: str) -> bool:
-            return (user, role) == ("user", "operator")
-
-    class Hub:
-        user_id = "user"
-
-        def __init__(self, found: Json) -> None:
-            self.found = found
-
-        def call(self, method: str, path: str) -> Json:
-            assert method == "GET"
-            assert path.startswith("/v1/me/subscriptions/history?")
-            return self.found
-
-        def platform(self) -> Platform:
-            return Platform()
-
-    for broken in (
-        {"operator": []},
-        {"subscriptions": [], "operator": None},
-        {"subscriptions": [], "operator": [{"org_id": ORG, "subscriptions": None}]},
-    ):
-        with pytest.raises(PlatformError) as refused:
-            subpreview.preview(Hub(broken), False)  # type: ignore[arg-type]
-        assert refused.value.fields.get("reason") == "response_invalid", broken
