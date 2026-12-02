@@ -111,22 +111,26 @@ for availability; whether they stay is that task's decision.
 ### 4. Placement: the device with the most free room
 
 The order of the candidates (ADR-075 §3, `agent_hub.scheduler.core.ranked`) puts the free room of the device first:
-a device without the capacity warning (`capacity_low`) before one with it, then the most free RAM of the real host
-beyond its reserve (`memory_free_mib`, ADR-364), in steps of one session VM (8 GiB; a runner of an older release that
-does not report it ranks as if it had none free, so its order stays the one of ADR-075 §3), then the existing order
-(level, free slots, free VM memory, device ID). Within one
-step the level still decides, so a workgroup's running VM is used before a new VM is started elsewhere for a
-difference that would not hold one more VM. Work, browser and test VMs of a session run on the session's device
+a device without the capacity warning (`capacity_low`) before one with it, then the free RAM of the real host beyond
+its reserve (`memory_free_mib`, ADR-364) measured from the device with the most of it, in whole session VMs (8 GiB; a
+runner of an older release that does not report it counts as having none free, so among such runners the order stays
+the one of ADR-075 §3), then the existing order (level, free slots, free VM memory, device ID). Every device within
+one VM of the best one ranks like it, so there the level decides: a workgroup's running VM is used before a new VM is
+started elsewhere for a difference that would not hold one more VM, and no fixed step boundary makes two close devices
+flip. A platform device that joined an organization by itself is no candidate there while the organization has no
+platform access (section 1). Work, browser and test VMs of a session run on the session's device
 (13-work-vm.md), so they follow the same choice. The waiting reasons, refusals (level 4) and the device a person
 chose are unchanged.
 
 ### 5. Visible
 
-`GET /v1/orgs/{org}/devices` adds to every platform device `serves {orgs, joined_by_itself, sessions, vms}`: how
-many organizations it serves, whether it joined this organization by itself, and its occupying sessions and live VMs
-over every organization - counts only, nothing about other organizations. The device list of the web client shows
-it ("Serves N organizations with platform access · S sessions running in V VMs", and "Joined by itself, without an
-assignment by an admin").
+`GET /v1/orgs/{org}/devices` adds to every platform device `serves {orgs, joined_by_itself, sessions, vms}`: in how
+many organizations it has an active assignment, whether it joined this organization by itself, and its occupying
+sessions and live VMs over every organization - counts only, nothing about other organizations. The device list of
+the web client shows it ("Organizations served: N · sessions: S · VMs: V", and "Joined by itself, without an
+assignment by an admin"). A device of an older release that stays a member of an organization (also a decertified
+one an admin has not removed yet) keeps that organization from being offered for joins (`peer_outdated`) until it is
+updated or removed.
 
 ### 6. Rollout and the way back
 

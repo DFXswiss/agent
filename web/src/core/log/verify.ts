@@ -391,7 +391,8 @@ function platformDevice(state: OrgState, body: Body, seq: number, ctx: Context):
   const found = state.member(device);
   if (found !== null) {
     rights(found.platformSeq === cert.seq);
-    return found;
+    // an admin's assignment: the device no longer serves the org only by its own join (ADR-471)
+    return found.selfJoined === true ? { ...found, selfJoined: false } : found;
   }
   return {
     id: device,

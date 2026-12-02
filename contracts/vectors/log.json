@@ -3683,6 +3683,18 @@
         "name": "platform",
         "root": "flreDWHapOqP0qAdJnkgS3gVEPg6X5d2wvpTGXopERI"
       }
+    },
+    {
+      "excluded": [],
+      "log": {
+        "count": 10,
+        "name": "platform_join"
+      },
+      "platform": {
+        "count": 29,
+        "name": "platform",
+        "root": "flreDWHapOqP0qAdJnkgS3gVEPg6X5d2wvpTGXopERI"
+      }
     }
   ],
   "extends": [
@@ -7310,18 +7322,18 @@
               "device": "01a1ee56-5e00-73ca-a67e-25beb91e6d26",
               "org": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc",
               "platform_seq": 2,
-              "prev": "o-as3t4jPJsX_Mbc1SBx2O8rsyTGxEyrnNGu-wZ3aHY",
-              "seq": 9,
-              "ts": "2026-11-21T12:09:00.000Z",
+              "prev": "F9P32T3utFarWHtP-zeQkCOJuYJ4Cme0TtR7mbPI68M",
+              "seq": 10,
+              "ts": "2026-11-21T12:10:00.000Z",
               "type": "device_assign_org",
               "v": 1
             },
-            "sig": "vt-QR6ThVOTQFfa0j4ur51uyP5QtHIY-pcxXKaqS1Xbzt3r_w4xZTX7P96fijZh4OjNxbCwaNokmgYTifilbAw"
+            "sig": "YAp-bTh4FFixuk3LGp1vYPj58ouXBqXPFzV2ZBncy7WiV099zLfrxLKpAoJ8JrxfS6c3P8_aAvyVkgBYLMzzBg"
           }
         ],
         "founder": "kXFuuhKH_nn8LR95VybiWX0P_cQGsOZ60__pYMTiIPs",
         "log": {
-          "count": 9,
+          "count": 10,
           "name": "platform_join"
         },
         "platform": {
@@ -11104,6 +11116,20 @@
           "v": 1
         },
         "sig": "skgrKVtZByfgvHiFMW2mGgiCtYfh7GGp8c3e8N1nED86LN8xWKnHYwY7G3whtSvM6FFZxdKlRFg2yb1tFlj0AA"
+      },
+      {
+        "body": {
+          "by": "01a1ee56-5e00-73dd-ae4f-2dc5614b7565",
+          "device": "01a1ee56-5e00-73ca-a67e-25beb91e6d26",
+          "org": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc",
+          "platform_seq": 2,
+          "prev": "o-as3t4jPJsX_Mbc1SBx2O8rsyTGxEyrnNGu-wZ3aHY",
+          "seq": 9,
+          "ts": "2026-11-21T12:09:00.000Z",
+          "type": "device_assign_org",
+          "v": 1
+        },
+        "sig": "JcQXJgNLCeJd-CWekETM3L8gGjv5EULrTTxVV5Q4OcENsw55t6rzmS2WozJZ5MdiidiTzD3P1Ke_m-RWYQATDw"
       }
     ],
     "platform_recertified": [
@@ -12955,6 +12981,13 @@
       },
       {
         "01a1ee56-5e00-73ca-a67e-25beb91e6d26": []
+      },
+      {
+        "01a1ee56-5e00-73ca-a67e-25beb91e6d26": [
+          "01a1ee56-5e00-7214-a94a-124ee5122386",
+          "01a1ee56-5e00-7342-8ef3-e59bb5fa9e61",
+          "01a1ee56-5e00-7d96-980f-2a0a24ec96b1"
+        ]
       }
     ],
     "heads": [
@@ -12993,10 +13026,14 @@
       {
         "hash": "o-as3t4jPJsX_Mbc1SBx2O8rsyTGxEyrnNGu-wZ3aHY",
         "seq": 8
+      },
+      {
+        "hash": "F9P32T3utFarWHtP-zeQkCOJuYJ4Cme0TtR7mbPI68M",
+        "seq": 9
       }
     ],
     "log": {
-      "count": 9,
+      "count": 10,
       "name": "platform_join"
     },
     "platform": {
@@ -13574,6 +13611,83 @@
             "archived_seq": null,
             "created_seq": 0,
             "devices": [],
+            "epoch": 2,
+            "inherited": [],
+            "is_default": true,
+            "wg_id": "01a1ee56-5e00-7d96-980f-2a0a24ec96b1"
+          }
+        ]
+      },
+      {
+        "default_wg": "01a1ee56-5e00-7d96-980f-2a0a24ec96b1",
+        "head": {
+          "hash": "F9P32T3utFarWHtP-zeQkCOJuYJ4Cme0TtR7mbPI68M",
+          "seq": 9
+        },
+        "invites": [],
+        "members": [
+          {
+            "consented": true,
+            "joined_seq": 2,
+            "kind": "device",
+            "org_assigned_seq": 9,
+            "platform_seq": 2,
+            "principal_id": "01a1ee56-5e00-73ca-a67e-25beb91e6d26",
+            "removed_seq": null,
+            "role": "device"
+          },
+          {
+            "consented": true,
+            "joined_seq": 0,
+            "kind": "user",
+            "platform_seq": null,
+            "principal_id": "01a1ee56-5e00-73dd-ae4f-2dc5614b7565",
+            "removed_seq": null,
+            "role": "admin"
+          }
+        ],
+        "org": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc",
+        "org_epoch": 2,
+        "pending_rotation": [],
+        "private": false,
+        "workgroups": [
+          {
+            "access": {
+              "01a1ee56-5e00-73dd-ae4f-2dc5614b7565": "write"
+            },
+            "archived_seq": null,
+            "created_seq": 3,
+            "devices": [
+              "01a1ee56-5e00-73ca-a67e-25beb91e6d26"
+            ],
+            "epoch": 2,
+            "inherited": [],
+            "is_default": false,
+            "wg_id": "01a1ee56-5e00-7214-a94a-124ee5122386"
+          },
+          {
+            "access": {
+              "01a1ee56-5e00-73dd-ae4f-2dc5614b7565": "write"
+            },
+            "archived_seq": null,
+            "created_seq": 1,
+            "devices": [
+              "01a1ee56-5e00-73ca-a67e-25beb91e6d26"
+            ],
+            "epoch": 2,
+            "inherited": [],
+            "is_default": false,
+            "wg_id": "01a1ee56-5e00-7342-8ef3-e59bb5fa9e61"
+          },
+          {
+            "access": {
+              "01a1ee56-5e00-73dd-ae4f-2dc5614b7565": "write"
+            },
+            "archived_seq": null,
+            "created_seq": 0,
+            "devices": [
+              "01a1ee56-5e00-73ca-a67e-25beb91e6d26"
+            ],
             "epoch": 2,
             "inherited": [],
             "is_default": true,

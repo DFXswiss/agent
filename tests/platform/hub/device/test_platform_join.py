@@ -15,6 +15,7 @@ from agent_hub.device.features import LOG_ORG_ASSIGN, LOG_PLATFORM_JOIN
 from agent_hub.errors import HubError
 from agent_hub.log.entries import sign_log_entry
 from agent_hub.platformjoin import store
+from agent_hub.scheduler import load
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.orgs.support import Actor, World
 
@@ -33,6 +34,12 @@ def ready(world: World, fleet: Fleet) -> tuple[Actor, int]:
     device, seq = fleet.platform_device()
     announce(world, device, LOG_ORG_ASSIGN, LOG_PLATFORM_JOIN)
     return device, seq
+
+
+def scheduled(world: World, wg: str) -> list[Any]:
+    """The scheduler's candidates of a workgroup (`agent_hub.scheduler.load.candidates`)."""
+    with world.hub.pool.connection() as connection:
+        return load.candidates(connection, wg, world.hub.clock(), 60)
 
 
 def offered(fleet: Fleet, device: Actor) -> list[Json]:
@@ -168,7 +175,10 @@ def test_an_org_that_loses_platform_access_owes_the_rotation_of_the_joined_devic
     entry = join_entry(world, device, offered(fleet, device)[0])
     assert post(fleet, device, draft.id, entry).status_code == 200
     assert world.rows("SELECT rotation_pending FROM hub.org WHERE id = %s", draft.id)[0][0] == []
+    assert [item.device_id for item in scheduled(world, draft.default_wg)] == [device.id]
     fleet.platform.post({"type": "platform_policy", "name": "open_platform_access", "on": False})
+    # no scheduling candidate any more (every verifier excludes it as well)
+    assert scheduled(world, draft.default_wg) == []
     owed = world.rows("SELECT rotation_pending FROM hub.org WHERE id = %s", draft.id)[0][0]
     assert sorted((item["scope"], item["scope_id"]) for item in owed) == [
         ("org", draft.id),

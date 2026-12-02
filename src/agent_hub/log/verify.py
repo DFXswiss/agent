@@ -360,7 +360,8 @@ def _platform_device(state: OrgState, body: Body, seq: int, ctx: _Context) -> Pr
     found = state.member(device)
     if found is not None:
         _rights(found.platform_seq == cert.seq)
-        return found
+        # an admin's assignment: the device no longer serves the org only by its own join (ADR-471)
+        return replace(found, self_joined=False)
     return Principal(device, DEVICE, DEVICE, cert.kem, cert.sig, seq, platform_seq=cert.seq)
 
 

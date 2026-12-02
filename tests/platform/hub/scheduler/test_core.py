@@ -91,7 +91,14 @@ TABLE: list[tuple[str, list[Candidate], str, int | None]] = [
     ("no free slot but a stopped VM: the free device first", [dev(A, free=0, vm="stopped"), dev(B, free=8)], B, 8000),
     ("no free slot but a running VM: kept when alone", [dev(A, free=0, vm="running")], A, 2500),
     ("no free slot but a stopped VM: kept when alone", [dev(A, free=0, vm="stopped")], A, 6500),
-    # ADR-471: the most free RAM of the real host comes before the level, in steps of one session VM (8 GiB)
+    # ADR-471: the free RAM of the real host comes before the level, measured from the best device in whole session
+    # VMs (8 GiB)
+    (
+        "a few MiB across an 8 GiB boundary: the running VM wins",
+        [dev(A, vm="running", host_free=40959), dev(B, host_free=40961)],
+        A,
+        2500,
+    ),
     (
         "more free host RAM beats a running VM",
         [dev(A, vm="running", host_free=20000), dev(B, host_free=40000)],

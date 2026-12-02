@@ -189,13 +189,13 @@
         }
       ],
       "copy": "src/agent_runner/crypto/log/vectors.py",
-      "sha256": "090cdc8eef5e97eb3e600750fa03e8282d0d6da759937359b6dc63c5b259b2fa",
+      "sha256": "f3d94a3f20e444e7f3e29657076d7c712314edf727bed531fbc3e297d56b5232",
       "source": "src/agent_hub/log/vectors.py"
     },
     {
       "adaptations": [],
       "copy": "src/agent_runner/crypto/log/verify.py",
-      "sha256": "64752c8c4765206509070b9a723824313d57516565a94b0175c5a9693fde8cde",
+      "sha256": "9435fb30f141c005d8b0b9caa6d555f0fd31ad4a7788e6851d2909a87cd9f49a",
       "source": "src/agent_hub/log/verify.py"
     },
     {

@@ -1094,8 +1094,8 @@ Without a switch by hand the VM stays on its version; a switch continues the ses
   (the load per core in percent when the runner does not report its cores; an (i) still open when a poll ends the
   warning stays and says that the warning has ended), and the details CPUs (only while there is no CPU bar, which names the cores; §12.3b), memory, free disk, running
   VMs, active sessions, the limits "sessions per VM" and "VMs" and, per VM, its workgroup and sessions ("vm-… ·
-  Research · 3 of 16 sessions") (ADR-075); for a platform device the line "Serves 12 organizations with platform
-  access · 5 sessions running in 3 VMs" and, when it joined this organization by itself, "Joined by itself, without an
+  Research · 3 of 16 sessions") (ADR-075); for a platform device the line "Organizations served: 12 · sessions: 5 ·
+  VMs: 3" and, when it joined this organization by itself, "Joined by itself, without an
   assignment by an admin" (`serves` of the hub's list, ADR-471). The rows come from the verified log, the presence from the hub's list (pages of
   200, newest enrolment first, §7.1): while older pages exist the list ends with the last device the loaded pages
   name, and "Load more" reads the next page; once the hub's list is complete every device of the log is shown (one

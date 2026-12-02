@@ -105,7 +105,12 @@ def test_the_device_signs_its_own_join_for_every_offered_org() -> None:
 
 def test_nothing_is_signed_outside_its_own_certification() -> None:
     key = Ed25519PrivateKey.generate()
-    offered = {"platform_join": [item(ORG_A, seq=8), item(ORG_B), "junk", {"org_id": 5}, item(ORG_C)]}
+    malformed = [
+        {**item(ORG_A), "log_head": {"seq": True, "hash": HASH}},
+        {**item(ORG_A), "log_head": {"seq": "3", "hash": HASH}},
+        {**item(ORG_A), "log_head": {"seq": 3, "hash": None}},
+    ]
+    offered = {"platform_join": [item(ORG_A, seq=8), item(ORG_B), "junk", {"org_id": 5}, *malformed, item(ORG_C)]}
     client = Client()
     run, log = make_run(offered, Book(acting_orgs=(ORG_B,)), client, key)
     asyncio.run(reconcile.step(run))

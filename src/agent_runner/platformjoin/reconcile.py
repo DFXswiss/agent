@@ -76,6 +76,9 @@ def items(run: Run) -> list[dict[str, Any]]:
         org, head = item.get("org_id"), item.get("log_head")
         if not isinstance(org, str) or not isinstance(head, dict) or item.get("platform_seq") != cert.seq:
             continue
+        seq = head.get("seq")
+        if isinstance(seq, bool) or not isinstance(seq, int) or not isinstance(head.get("hash"), str):
+            continue  # a malformed item never stops the joins of the others
         if book.acting(org):
             continue
         chosen.append(item)

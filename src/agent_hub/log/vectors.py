@@ -475,7 +475,7 @@ ORGWIDE_COUNT = 15
 def platform_join_builder() -> LogBuilder:
     """A platform device joins the organization by itself (ADR-471, E-50): `device_assign_org` signed by the device
     with the key of its certification; it reads every workgroup, also a later one, until an admin takes it out again
-    (it stays a principal and cannot join by itself a second time)."""
+    (it stays a principal and cannot join by itself a second time); an admin then assigns it again by an own entry."""
     log = LogBuilder()
     log.genesis()  # 0
     log.add("wg_create", "alice", wg=W1, epoch=1)  # 1
@@ -486,10 +486,13 @@ def platform_join_builder() -> LogBuilder:
     log.add("rotate", "alice", scope="wg", scope_id=W0, epoch=2)  # 6
     log.add("rotate", "alice", scope="wg", scope_id=W1, epoch=2)  # 7
     log.add("rotate", "alice", scope="wg", scope_id=W2, epoch=2)  # 8
+    log.add("device_assign_org", "alice", device=pid("pdev"), platform_seq=PDEV_SEQ)  # 9 (an admin assigns it again)
     return log
 
 
-PLATFORM_JOIN_COUNT = 9
+PLATFORM_JOIN_COUNT = 10
+SELF_JOINED_COUNT = 9
+"""The platform-join log before the admin's own assignment: the device still serves the org only by its own join."""
 
 
 def agents_builder() -> LogBuilder:
@@ -1201,12 +1204,18 @@ def build_log() -> Json:
                 ),
             },
             # ADR-471: a device that joined by itself counts while the org has platform access (granted at platform
-            # seq 5) and is excluded once the platform state gives it none (`granted: false` at seq 10)
-            {"platform": _platform_ref(10), "log": _ref("platform_join", PLATFORM_JOIN_COUNT), "excluded": []},
+            # seq 5) and is excluded once the platform state gives it none (`granted: false` at seq 10); an admin's own
+            # assignment afterwards makes it count again
+            {"platform": _platform_ref(10), "log": _ref("platform_join", SELF_JOINED_COUNT), "excluded": []},
+            {
+                "platform": _platform_ref(PLATFORM_COUNT),
+                "log": _ref("platform_join", SELF_JOINED_COUNT),
+                "excluded": [pid("pdev")],
+            },
             {
                 "platform": _platform_ref(PLATFORM_COUNT),
                 "log": _ref("platform_join", PLATFORM_JOIN_COUNT),
-                "excluded": [pid("pdev")],
+                "excluded": [],
             },
         ],
         "valid": {

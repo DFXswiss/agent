@@ -17,7 +17,7 @@
   "no-workgroups": "Keiner Workgroup zugewiesen",
   "capacity": "{used} von {total} GiB Arbeitsspeicher belegt",
   "capacity-low": "Kapazität knapp",
-  "serves": "Dient {orgs} Organisationen mit Plattformzugang · darauf laufen {sessions} Sitzungen in {vms} VMs",
+  "serves": "Dient Organisationen: {orgs} · Sitzungen: {sessions} · VMs: {vms}",
   "serves.joined": "Von selbst beigetreten, ohne Zuweisung durch einen Admin",
   "decertified": "Nicht mehr zertifiziert",
   "cancel": "Abbrechen",
