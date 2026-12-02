@@ -266,16 +266,24 @@ export interface Principal {
   readonly removedByOwner: boolean;
   /** Users: the agent that signed the user's `genesis`/`accept` (its revocation withdraws the consent). */
   readonly joinAgent: string | null;
+  /**
+   * Users whose join an agent signed: the signer of the latest `agent_add` of the user since (the user itself, or the
+   * added agent); it carries the consent once `joinAgent` is superseded, never once its owner revoked `joinAgent`
+   * (ADR-082 section 9.1 as amended).
+   */
+  readonly anchor: string | null;
 }
 
 /** The fields of a new principal that only agents and agent-signed joins set. */
-export const PLAIN: Pick<Principal, 'parent' | 'gen' | 'removedWithUser' | 'removedByOwner' | 'joinAgent'> = {
-  parent: null,
-  gen: null,
-  removedWithUser: false,
-  removedByOwner: false,
-  joinAgent: null,
-};
+export const PLAIN: Pick<Principal, 'parent' | 'gen' | 'removedWithUser' | 'removedByOwner' | 'joinAgent' | 'anchor'> =
+  {
+    parent: null,
+    gen: null,
+    removedWithUser: false,
+    removedByOwner: false,
+    joinAgent: null,
+    anchor: null,
+  };
 
 /** An `invite` entry and what happened to it. */
 export interface Invite {
@@ -596,6 +604,7 @@ export class OrgState implements OrgStateFields {
         platform_seq: p.platformSeq,
         consented: p.consented,
         ...(p.joinAgent === null ? {} : { join_agent: p.joinAgent }),
+        ...(p.anchor === null ? {} : { anchor: p.anchor }),
         ...(p.parent === null
           ? {}
           : {

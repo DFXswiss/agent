@@ -1936,7 +1936,9 @@ Pipeline for every `request_operation`:
    operation uses; the model access is the session's, chosen at its start, its consumption carried by the
    organisation (KONZEPT A15); `mailbox` and the login kinds serve only that user's own device requests.
    **Held instead of rejected (KOR-25, ADR-066).** If the check of a `github.*` type fails with `github_not_connected` (no
-   usable connection of the acting user), the operation is not rejected but held locally before registration: state stays `received`,
+   usable connection of the acting user, on a device that may hold that user's credential key: `credentials.cache.eligible`,
+   judged again after bringing the logs up to the hub's heads, `github.identity.waiting_helps`; on any other device the connection can never arrive and the check fails at once with `identity_unavailable`, not
+   held, naming the cause and the repair, ADR-082 section 9.1), the operation is not rejected but held locally before registration: state stays `received`,
    marked held with the reason and `until` = receipt + 15 min. The runner writes one `session.status`
    `{state:"waiting", waiting_for:"github_connection", operation_id, operation_type, repo?, for_user, until}`
    (`03-api.md` §10; `for_user` = the acting user), which the web shows to that person as a card in the task's chat

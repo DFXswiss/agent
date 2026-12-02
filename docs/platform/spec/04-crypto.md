@@ -255,9 +255,11 @@ agent's key and adds the agent with the `agent_add` rule. An agent principal has
 (`acting(by)` for every right of an author; never for `subject`), is a reader of every scope its user reads and of the
 user's `cred` scope, and never has a role, access or assignment of its own. `revoked_agents(states)` – superseded by a
 higher generation in any log, or removed other than with its user – are no credential readers, and an org whose user
-entry was signed by such an agent gives no consent – unless a later `agent_add` of the user in that log anchored the
-membership anew: `join_agent` becomes that entry's signer (none when the user signed it, else the added agent), and
-the consent is judged by it (ADR-082 §9.1, amendment).
+entry was signed by such an agent gives no consent – unless that agent was only superseded (never removed by its
+owner in any log) and a later `agent_add` of the user in that log anchored the membership anew: `anchor` is that
+entry's signer (the user, or the added agent; an anchor of the user's own key stays), and the consent is judged by it,
+the user or an agent that is not revoked (ADR-082 §9.1, amendment). A join agent removed by its owner never lets its
+org consent again.
 
 **Support (ADR-096):** a person of the **support roster** of the verifier's platform state (§4.8) reads every epoch
 of a workgroup with an active release (W2 recipient, §6.3; wrapped by a holder of the org, never by support) and, under
