@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import pwd
 import subprocess
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -65,6 +66,13 @@ RUNS_ATTRIBUTE = "_testruns"
 BROWSERS_ATTRIBUTE = "_browsers"
 MIB = 1024 * 1024
 BOUNDARY_TTL = 60.0
+WATCHER_RECHECK = 10.0
+"""While only the watcher is missing (`watcher_down`) the check is repeated this soon, so a device whose watcher is
+back (the reload of `workvm install`) offers work VMs again within seconds."""
+WATCHER_GRACE = 180.0
+"""How long a missing watcher alone (`watcher_down`, the filter itself matches) is borne before the boundary counts as
+not holding (HOT-57): the reload of every `workvm install` leaves a gap of seconds without a fresh state, and the pf
+anchor stays loaded without the watcher. New work VMs wait for it; running ones go only after this time."""
 VOLUME_TTL = 60.0
 IMAGES_DIR = Path("/var/agent-workvm/images")
 BANDWIDTH_MBIT = 500
@@ -288,9 +296,13 @@ def boundary_status(
 
 class Boundary:
     """The cached boundary check of the device (host filter and its watcher; egress through the device's Cloudflare
-    client). When it stops holding the alarm goes up once (HOT-57): log line `runner.alert workvm_boundary
-    problems=<codes>` and `alert` (`BoundaryAlarm`: audit row); `runner.workvm boundary_restored` when it holds again.
-    `problems` keeps the codes of the last check (`unreadable`: no status could be read)."""
+    client). Calling it answers whether a new work VM may start: everything holds (`ok`). `holds` answers whether the
+    running ones may stay: `ok`, or only the watcher is missing (`watcher_down`) and for less than `WATCHER_GRACE`
+    (HOT-57: the reload of `workvm install` must not tear down the work VMs of a device being updated; the anchor stays
+    loaded without the watcher). While only the watcher is missing the check is repeated after `WATCHER_RECHECK`.
+    When it stops holding the alarm goes up once: log line `runner.alert workvm_boundary problems=<codes>` and `alert`
+    (`BoundaryAlarm`: audit row); `runner.workvm boundary_restored` when it is `ok` again. `problems` keeps the codes of
+    the last check (`unreadable`: no status could be read)."""
 
     def __init__(
         self,
@@ -313,22 +325,38 @@ class Boundary:
         self.internet = False
         self.problems: tuple[str, ...] = ()
         self.alerted = False
+        self.held = False
+        self.down_since: float | None = None
 
     async def __call__(self) -> bool:
+        await self._refresh()
+        return self.ok
+
+    async def holds(self) -> bool:
+        """The running work VMs may stay (see the class)."""
+        await self._refresh()
+        return self.held
+
+    async def _refresh(self) -> None:
         if self.config.workvm_slots_self:
-            self.internet = bool(self.config.test_mode)
-            return self.internet
-        if time.monotonic() - self.checked_at < BOUNDARY_TTL:
-            return self.ok
+            self.internet = self.ok = self.held = bool(self.config.test_mode)
+            return
+        ttl = WATCHER_RECHECK if self.down_since is not None else BOUNDARY_TTL
+        if time.monotonic() - self.checked_at < ttl:
+            return
         status = await asyncio.to_thread(boundary_status, self.slots, self.run, self.watcher_state)
         self.problems = ("unreadable",) if status is None else status.problems
         self.ok, self.internet = not self.problems, status is not None and status.internet
-        self.checked_at = time.monotonic()
+        self.checked_at = now = time.monotonic()
+        if self.problems == ("watcher_down",):
+            self.down_since = now if self.down_since is None else self.down_since
+        else:
+            self.down_since = None
+        self.held = self.ok or (self.down_since is not None and now - self.down_since < WATCHER_GRACE)
         await self._alarm()
-        return self.ok
 
     async def _alarm(self) -> None:
-        if not self.ok and not self.alerted:
+        if not self.held and not self.alerted:
             self.alerted = True
             self.log(f"runner.alert {BOUNDARY_ALERT} problems={','.join(self.problems)}")
             try:
@@ -415,6 +443,38 @@ def installed_slots(slots: Sequence[tuple[int, str, int]]) -> list[tuple[int, st
             break
         found.append(slot)
     return found
+
+
+def _anchor_text(path: str = firewall.ANCHOR_PATH) -> str:
+    try:
+        return Path(path).read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return ""
+
+
+def _account_of(uid: int) -> str | None:
+    try:
+        return pwd.getpwuid(uid).pw_name
+    except KeyError:
+        return None
+
+
+def retired_slots(
+    prefix: str,
+    count: int,
+    port_base: int,
+    anchor_text: Callable[[], str] = _anchor_text,
+    account_of: Callable[[int], str | None] = _account_of,
+) -> frozenset[int]:
+    """The slots beyond `count` that `workvm install` retired (HOT-57): their account's UID is blocked entirely by the
+    anchor file it wrote (`firewall.retired_uids`). Unknown (no file, an unknown UID): not retired."""
+    index_of = {account: index for index, account, _ in accounts.slot_accounts(prefix, firewall.MAX_SLOTS, port_base)}
+    found = set()
+    for uid in firewall.retired_uids(anchor_text()):
+        index = index_of.get(account_of(uid) or "")
+        if index is not None and index >= count:
+            found.add(index)
+    return frozenset(found)
 
 
 def _logger(context: Any) -> Any:
@@ -504,6 +564,9 @@ def workvms_for(context: Any) -> WorkVms | None:
         pool_size=config.workvm_pool_size,
         disk_quota_gib=config.workvm_disk_quota_gib,
         keep_stopped_seconds=config.workvm_keep_stopped_seconds,
+        retired=frozenset()
+        if config.workvm_slots_self
+        else retired_slots(config.vm_prefix, count, config.workvm_ssh_port_base),
     )
 
     async def emit(identity: Identity, kind: str, body: Mapping[str, Any]) -> None:
@@ -527,6 +590,7 @@ def workvms_for(context: Any) -> WorkVms | None:
         async with service.env.transaction() as conn:
             await session_event(conn, service.env.outbox, local, kind=kind, body=body, ts=service.env.at())
 
+    boundary = Boundary(config, slots, log=_logger(context), alert=BoundaryAlarm(context))
     deps = Deps(
         db=db,
         settings=settings,
@@ -540,7 +604,8 @@ def workvms_for(context: Any) -> WorkVms | None:
             None if config.workvm_slots_self else IMAGES_DIR,
             _logger(context),
         ),
-        boundary_ok=Boundary(config, slots, log=_logger(context), alert=BoundaryAlarm(context)),
+        boundary_ok=boundary,
+        boundary_holds=boundary.holds,
         free_memory_mib=free_memory_mib,
         admission=device_admission,
         log=_logger(context),

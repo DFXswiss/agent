@@ -64,11 +64,38 @@ repaired it.
    (`check` accepts block-all rules of accounts that are not slots), the daemon marks a VM or pool entry of such a slot
    deleted without asking Lima (`runner.workvm slot_retired`, `pool_slot_retired`) and never lists such a slot, and
    `uninstall` removes these accounts too.
-7. **Tests.** The macOS part runs against a double of `launchctl` (`test_firewall.Launchd`): a `bootout` that answers
+7. **Review: the update of a running device.** The reload itself leaves a gap of seconds without a fresh state (the
+   old watcher's trap and `install` remove it; the new watcher writes it in its first round). With points 2-4 as first
+   written, a runner check falling into that gap counted the boundary as failed and `guard_pass` tore down every
+   running work VM on every update, and the alarm fired. Now:
+   - **Grace for a missing watcher.** `service.Boundary` answers two questions: may a new work VM start (everything
+     holds) and may the running ones stay (`holds`): yes as well while the only problem is `watcher_down` and for less
+     than `WATCHER_GRACE` (3 minutes; the pf anchor stays loaded without the watcher, so the boundary is closed
+     throughout). Meanwhile the check is repeated every `WATCHER_RECHECK` (10 s). `guard_pass`, the metric and the
+     alarm follow `holds`; every other problem tears down at once as before.
+   - **One lock for the watcher.** `workvm install|uninstall` hold `/var/run/agent.workvm.lock` while they change the
+     watcher; the maintenance daemon answers `busy` instead of booting it out or bootstrapping it in between.
+   - **launchd is read strictly.** Only `print`'s exit 113 ("could not find service") counts as gone (a timeout is
+     not); a failed `bootstrap` or a job that does not run is unloaded and waited for before the next attempt;
+     `uninstall` waits too before it flushes the anchor.
+   - **The client cannot stall the watcher.** `warp-cli status` is killed after 10 s (no answer: disconnected).
+   - **Retired slots are only those `install` retired.** The anchor file marks them (`# retired slot account`); the
+     daemon reads their UIDs at its start (`Settings.retired`). A slot beyond the daemon's count for another reason (an
+     account lookup that failed at the start) is not marked deleted: its VM stays `deleting`, counted, until a daemon
+     that has the slot deletes it (`slot_unavailable`). `install` writes the wrapper and sudoers before it ends the
+     retired accounts' processes, and `verify` requires their block rules.
+   - **The refusal no longer says that waiting does not help.** It says the boundary does not hold right now, is back
+     within minutes during an update and is reported to the operator otherwise.
+   The runbook lists for every reason `install` may end with what happens to running work VMs and who recovers it.
+8. **Tests.** The macOS part runs against a double of `launchctl` (`test_firewall.Launchd`): a `bootout` that answers
    while the old watcher still ends, a `bootstrap` refused in that moment (`5: Input/output error`) or answering 0
    without sticking, a job that never runs; the old plan against the same double ends without a loaded job, the new
    reload recovers or fails with its reason. The CLI's fake machine reproduces the incident (`watcher_sticks=False`:
    `install` fails `watcher_not_running`, never `result=ok`). The watcher script runs under `/bin/sh` with stub
    commands and must leave no state file when it ends. Further: the boundary with and without a running watcher and
    its alarm, the doctor check, the maintenance repair, the metric and the promtool case of the rule, the refusal
-   sentence, retired slots in `install`, `uninstall`, the anchor and the daemon.
+   sentence, retired slots in `install`, `uninstall`, the anchor and the daemon. After the review: running work VMs
+   stay through a missing watcher within the grace and go after it, a filter problem gets no grace, concurrent
+   refusals keep their own reason, a slot beyond the count that was not retired stays counted, a failed bootstrap and
+   a failing `print` during the reload, `uninstall` waiting for the watcher, the lock against the maintenance daemon,
+   and a hanging client in the watcher script.

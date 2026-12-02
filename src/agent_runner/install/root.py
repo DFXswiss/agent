@@ -16,6 +16,7 @@ Values are codes, versions, IDs and paths of the installation; the enrollment co
 from __future__ import annotations
 
 import argparse
+import fcntl
 import json
 import os
 import shutil
@@ -472,14 +473,32 @@ def detach_bootout(label: str) -> None:
 
 def ensure_watcher(system: System, sleep: Callable[[float], None] = time.sleep) -> str:
     """HOT-57: the watcher of the work VMs' network boundary runs whenever `agent-runner workvm install` installed its
-    LaunchDaemon. `absent` without that plist, `running` when launchd runs it; otherwise it is booted out, launchd is
-    given up to `WATCHER_POLLS` polls to forget it, it is bootstrapped and given as long to run: `repaired`, or
-    `repair_failed` (the runner's `doctor`, metric and alarm keep reporting it). Never raises."""
+    LaunchDaemon. `absent` without that plist, `running` when launchd runs it, `busy` while `workvm install|uninstall`
+    holds the watcher's lock (`Layout.watcher_lock`: it changes the watcher right now); otherwise - holding that lock
+    itself - it is booted out, launchd is given up to `WATCHER_POLLS` polls to forget it, it is bootstrapped and given
+    as long to run: `repaired`, or `repair_failed` (the runner's `doctor`, metric and alarm keep reporting it). Never
+    raises."""
     plist = system.layout.watcher_plist
     if not plist.is_file():
         return "absent"
     if daemons.state(system, WATCHER_LABEL) == "running":
         return "running"
+    try:
+        system.layout.watcher_lock.parent.mkdir(parents=True, exist_ok=True)
+        lock = os.open(system.layout.watcher_lock, os.O_RDWR | os.O_CREAT, 0o600)
+    except OSError:
+        return "repair_failed"
+    try:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return "busy"
+        return _repair_watcher(system, plist, sleep)
+    finally:
+        os.close(lock)
+
+
+def _repair_watcher(system: System, plist: Path, sleep: Callable[[float], None]) -> str:
     system.run([daemons.LAUNCHCTL, "bootout", f"{daemons.DOMAIN}/{WATCHER_LABEL}"])
     for _ in range(WATCHER_POLLS):
         if not daemons.loaded(system, WATCHER_LABEL):

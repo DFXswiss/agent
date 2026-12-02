@@ -86,6 +86,12 @@ class Layout:
     def watcher_plist(self) -> Path:
         return self.launch_daemons / f"{WATCHER_LABEL}.plist"
 
+    @property
+    def watcher_lock(self) -> Path:
+        """The lock `agent-runner workvm install|uninstall` holds while it changes the watcher
+        (`agent_runner.workvm.firewall.LOCK_PATH`); the maintenance daemon leaves the watcher alone meanwhile."""
+        return self.root / "var/run/agent.workvm.lock"
+
     @staticmethod
     def runner_home(owner_home: Path) -> Path:
         """The runner's home below the owner's home (0700, created and removed by the owner, never by root)."""

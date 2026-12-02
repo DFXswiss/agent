@@ -144,6 +144,8 @@ class Machine:
     sleep: Callable[[float], None] = time.sleep
     watcher_state: Callable[[], str | None] = firewall.read_state
     """The watcher's fresh state line (`firewall.read_state`; None: no watcher runs)."""
+    watcher_lock: Callable[[], contextlib.AbstractContextManager[object]] = contextlib.nullcontext
+    """Held while the watcher is changed (`firewall.watcher_lock` on the host)."""
 
 
 def default_machine() -> Machine:
@@ -158,6 +160,7 @@ def default_machine() -> Machine:
         exists=os.path.lexists,
         remove_dir=remove_empty_dir,
         give_lima_config=accounts.give_lima_config,
+        watcher_lock=firewall.watcher_lock,
     )
 
 
@@ -495,26 +498,35 @@ def cmd_install(args: argparse.Namespace, ctx: Any) -> int:
     slots, created = _install_accounts(machine, planned, group, gid, used)
     out.fact("workvm.install", {"step": "accounts", "count": len(slots), "created": created})
 
+    if not accounts.sudoers_check(machine.run_input, sudoers_text):
+        raise RunnerError("workvm_sudoers_invalid")
     # HOT-57: accounts an earlier install made slots and this one no longer names (fewer slots, e.g. after the slot
-    # number followed the RAM): their processes - their VMs - end now, while the old anchor still names them; the new
-    # anchor blocks them entirely, and the wrapper and sudoers below no longer let the runner act as them.
+    # number followed the RAM). The wrapper and sudoers first stop letting the runner act as them (no new VM can
+    # start there), then their processes - their VMs - end, while the old anchor still names them; the new anchor
+    # blocks them entirely. The running daemon keeps its slot number until it restarts: starts there fail meanwhile.
     retired = _retired(config, run, len(planned))
+    machine.write_file(accounts.WRAPPER_PATH, accounts.wrapper_script(names), 0o755)
+    out.fact("workvm.install", {"step": "wrapper", "path": accounts.WRAPPER_PATH})
+    machine.write_file(accounts.SUDOERS_PATH, sudoers_text, 0o440)
+    out.fact("workvm.install", {"step": "sudoers", "path": accounts.SUDOERS_PATH})
     _stop_slots(run, [account for account, _ in retired])
     out.fact("workvm.install", {"step": "retired", "count": len(retired)})
 
-    machine.write_file(accounts.WRAPPER_PATH, accounts.wrapper_script(names), 0o755)
-    out.fact("workvm.install", {"step": "wrapper", "path": accounts.WRAPPER_PATH})
-
-    if not accounts.sudoers_check(machine.run_input, sudoers_text):
-        raise RunnerError("workvm_sudoers_invalid")
-    machine.write_file(accounts.SUDOERS_PATH, sudoers_text, 0o440)
-    out.fact("workvm.install", {"step": "sudoers", "path": accounts.SUDOERS_PATH})
-
     plan = firewall.install_plan(slots, args.bandwidth_mbit, retired=[uid for _, uid in retired])
-    firewall.apply(plan, run, machine.write_file, machine.read_file, machine.remove_file, sleep=machine.sleep)
-    out.fact("workvm.install", {"step": "firewall", "steps": len(plan), "anchor": firewall.ANCHOR})
-    # success only with a running watcher whose anchor is the rendered one (HOT-57); otherwise the error names why
-    status = firewall.verify(run, machine.watcher_state, slots, args.bandwidth_mbit, machine.sleep)
+    # the maintenance daemon leaves the watcher alone while it is reloaded and verified (`firewall.watcher_lock`)
+    with machine.watcher_lock():
+        firewall.apply(plan, run, machine.write_file, machine.read_file, machine.remove_file, sleep=machine.sleep)
+        out.fact("workvm.install", {"step": "firewall", "steps": len(plan), "anchor": firewall.ANCHOR})
+        # success only with a running watcher whose anchor is the rendered one (HOT-57); otherwise the error names
+        # why; the retired accounts' block rules must be loaded too
+        status = firewall.verify(
+            run,
+            machine.watcher_state,
+            slots,
+            args.bandwidth_mbit,
+            machine.sleep,
+            retired=[uid for _, uid in retired],
+        )
     out.fact("workvm.install", {"step": "watcher", "state": "ok", "egress": status.egress or "-"})
     out.fact("workvm.install", {"result": "ok", "slots": len(slots)})
     return EXIT_OK
@@ -545,7 +557,8 @@ def cmd_uninstall(args: argparse.Namespace, ctx: Any) -> int:
     names = [account for _, account, _ in current] + [name for name, _ in _retired(config, run, len(current))]
     _stop_slots(run, names)  # while the filter still holds: no VM runs unfiltered after the flush
     plan = firewall.uninstall_plan()
-    firewall.apply(plan, run, machine.write_file, machine.read_file, machine.remove_file)
+    with machine.watcher_lock():  # the maintenance daemon must not load the watcher again in between
+        firewall.apply(plan, run, machine.write_file, machine.read_file, machine.remove_file, sleep=machine.sleep)
     out.fact("workvm.uninstall", {"step": "firewall", "steps": len(plan), "anchor": firewall.ANCHOR})
     _stop_slots(run, names)  # whatever started in between
     removed = 0

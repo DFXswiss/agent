@@ -242,9 +242,9 @@ def test_install_creates_everything(fake: FakeMachine, cli: Callable[..., tuple[
         "runner.workvm.install step=images path=/var/agent-workvm/images",
         "runner.workvm.install step=group action=created name=workvm gid=601",
         "runner.workvm.install step=accounts count=2 created=2",
-        "runner.workvm.install step=retired count=0",
         f"runner.workvm.install step=wrapper path={accounts.WRAPPER_PATH}",
         f"runner.workvm.install step=sudoers path={accounts.SUDOERS_PATH}",
+        "runner.workvm.install step=retired count=0",
         "runner.workvm.install step=firewall steps=9 anchor=com.apple/000.agent.workvm",
         "runner.workvm.install step=watcher state=ok egress=utun3",
         "runner.workvm.install result=ok slots=2",
@@ -388,7 +388,10 @@ def test_install_refused_sudoers(fake: FakeMachine, cli: Callable[..., tuple[int
     code, out, err = cli(*INSTALL)
     assert (code, err) == (1, "runner.error code=workvm_sudoers_invalid\n")
     assert accounts.SUDOERS_PATH not in fake.files
-    assert "step=wrapper" in out
+    # checked before anything of the slots changes: no wrapper, no retired accounts ended
+    assert accounts.WRAPPER_PATH not in fake.files
+    assert "step=wrapper" not in out
+    assert "step=retired" not in out
 
 
 def test_install_failing_firewall(fake: FakeMachine, cli: Callable[..., tuple[int, str, str]]) -> None:

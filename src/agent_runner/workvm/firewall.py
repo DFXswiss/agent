@@ -60,13 +60,16 @@ form.
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import ipaddress
+import itertools
 import os
 import plistlib
 import re
 import subprocess
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
@@ -90,6 +93,9 @@ ANCHOR_SAMPLE_PATH = "/etc/pf.anchors/agent.workvm.sample"
 WATCH_PATH = "/etc/pf.anchors/agent.workvm.watch"
 PF_CONF = "/etc/pf.conf"
 STATE_PATH = "/var/run/agent.workvm.state"
+LOCK_PATH = "/var/run/agent.workvm.lock"
+"""Held by `workvm install|uninstall` while they change the watcher (`watcher_lock`); the maintenance daemon
+(`agent_runner.install.root.ensure_watcher`, `Layout.watcher_lock`) leaves the watcher alone meanwhile."""
 DAEMON_LABEL = "swiss.dfx.agent-runner.pf"
 DAEMON_PATH = f"/Library/LaunchDaemons/{DAEMON_LABEL}.plist"
 PFCTL = "/sbin/pfctl"
@@ -104,6 +110,8 @@ EGRESS_TOKEN = "@EGRESS@"
 SAMPLE_INTERFACE = "utun0"
 WATCH_SECONDS = 2
 WATCH_REFRESH = 12
+CLIENT_SECONDS = 10
+"""How long the watcher waits for `warp-cli status` per round (well below `STATE_FRESH_SECONDS`)."""
 HOOK_LINE = f'anchor "{HOOK}"'
 CLIENT_LINE = f'anchor "{CLIENT_ANCHOR}"'
 # The lines an earlier installer (KOR-29 stage a, never run on a device) added to /etc/pf.conf; `uninstall` removes
@@ -213,10 +221,11 @@ class Slot:
 
 @dataclass(frozen=True)
 class InstallStep:
-    """One step: write or remove a file, remove the legacy lines from `/etc/pf.conf` (file only), run a command, or
-    reload the watcher's LaunchDaemon of `path` and wait until it runs (`reload_watcher`)."""
+    """One step: write or remove a file, remove the legacy lines from `/etc/pf.conf` (file only), run a command,
+    reload the watcher's LaunchDaemon of `path` and wait until it runs (`reload_watcher`), or unload it and wait until
+    launchd forgot it (`unload_watcher`)."""
 
-    action: Literal["write", "remove", "unpatch", "run", "reload"]
+    action: Literal["write", "remove", "unpatch", "run", "reload", "unload"]
     path: str = ""
     content: str = ""
     mode: int = 0o644
@@ -295,7 +304,7 @@ def _render(slots: Sequence[Slot], egress: str | None, bandwidth_mbit: int, reti
         lines.append(f"block return out quick user {u}")
     for uid in sorted(retired):
         # HOT-57: an account an earlier, larger installation made a slot; no VM of it may reach anything
-        lines += ["# retired slot account", f"block return out quick user {uid}"]
+        lines += [RETIRED_COMMENT, f"block return out quick user {uid}"]
     return "\n".join(lines) + "\n"
 
 
@@ -307,6 +316,21 @@ def render(
     if egress_interface is not None and not _EGRESS_RE.fullmatch(egress_interface):
         raise _invalid("egress_interface")
     return _render(slots, egress_interface, bandwidth_mbit, retired)
+
+
+RETIRED_COMMENT = "# retired slot account"
+_RETIRED_RULE_RE = re.compile(r"^block return out quick user ([0-9]{1,10})$")
+
+
+def retired_uids(anchor_text: str) -> frozenset[int]:
+    """The UIDs `render(retired=...)` blocks entirely in an anchor file (`ANCHOR_PATH`, written by `workvm install`):
+    the rule after each `RETIRED_COMMENT` line."""
+    found = set()
+    for comment, rule in itertools.pairwise(anchor_text.splitlines()):
+        match = _RETIRED_RULE_RE.match(rule.strip())
+        if comment.strip() == RETIRED_COMMENT and match is not None:
+            found.add(int(match.group(1)))
+    return frozenset(found)
 
 
 def render_up_template(slots: Sequence[Slot], bandwidth_mbit: int, retired: Sequence[int] = ()) -> str:
@@ -325,6 +349,7 @@ def watch_script(
     anchor_up_path: str = ANCHOR_UP_PATH,
     state_path: str = STATE_PATH,
     seconds: int = WATCH_SECONDS,
+    client_seconds: int = CLIENT_SECONDS,
 ) -> str:
     """The root-owned egress watcher (spec 13 section 6.3), run by the LaunchDaemon with `KeepAlive`.
 
@@ -340,7 +365,10 @@ def watch_script(
     pass rule stops matching (its states are bound to the tunnel interface) and the final block rule of each slot
     holds. The state is written atomically (a reader never sees an empty file) and removed when the watcher ends
     (HOT-57: no `ok` stays behind a watcher that no longer runs; one killed without a chance to remove it leaves a
-    file that `read_state` finds stale after `STATE_FRESH_SECONDS`). The keyword arguments exist for the tests.
+    file that `read_state` finds stale after `STATE_FRESH_SECONDS`). The client is given `CLIENT_SECONDS` to answer
+    (macOS has no `timeout`: a background sleep kills it, and is told to give up as soon as the client answered); a
+    client that does not answer in time counts as disconnected, so a hanging client never stops the watcher's rounds.
+    The keyword arguments exist for the tests.
     """
     _validate_slots(slots)
     names = " ".join(slot.account for slot in sorted(slots, key=lambda s: s.index))
@@ -352,7 +380,16 @@ export PATH
 accounts='{names}'
 state_file='{state_path}'
 state() {{ printf '%s\\n' "$1" > "$state_file.new" && mv -f "$state_file.new" "$state_file"; }}
-trap 'rm -f "$state_file" "$state_file.new"; exit 143' HUP INT TERM
+connected() {{
+  '{warp_cli}' --accept-tos status > "$state_file.client" 2>/dev/null &
+  client=$!
+  (trap 'exit 0' TERM; sleep {client_seconds} & wait $!; kill -KILL "$client") >/dev/null 2>&1 &
+  guard=$!
+  wait "$client" 2>/dev/null
+  kill -TERM "$guard" 2>/dev/null
+  grep -q '{WARP_CONNECTED}' "$state_file.client"
+}}
+trap 'rm -f "$state_file" "$state_file.new" "$state_file.client"; exit 143' HUP INT TERM
 last=-
 rounds=0
 while :; do
@@ -376,7 +413,7 @@ while :; do
     last=-
   else
     egress=
-    if '{warp_cli}' --accept-tos status 2>/dev/null | grep -q '{WARP_CONNECTED}'; then
+    if connected; then
       egress=$('{route}' -n get {probe} 2>/dev/null | awk '$1 == "interface:" {{ print $2 }}')
       case "$egress" in
         utun[0-9] | utun[0-9][0-9] | utun[0-9][0-9][0-9]) ;;
@@ -559,8 +596,10 @@ def _without_retired(live: list[Signature], slots: Sequence[Slot]) -> list[Signa
     ]
 
 
-def check(run: Run, slots: Sequence[Slot], bandwidth_mbit: int) -> Status:
-    """The live filter against the rendered anchor for the live egress interface (or none), fail-closed."""
+def check(run: Run, slots: Sequence[Slot], bandwidth_mbit: int, retired: Sequence[int] | None = None) -> Status:
+    """The live filter against the rendered anchor for the live egress interface (or none), fail-closed. Without
+    `retired` the block-all rules of other accounts are left out of the comparison (`_without_retired`); with it (the
+    install's own check, `verify`) they must be exactly the rendered ones."""
     info = run(READ_COMMANDS[0], PFCTL_TIMEOUT)
     if info.returncode != 0:
         return Status(("pfctl_failed",), None)
@@ -569,8 +608,9 @@ def check(run: Run, slots: Sequence[Slot], bandwidth_mbit: int) -> Status:
         problems.append("pf_disabled")
     anchor = run(READ_COMMANDS[1], PFCTL_TIMEOUT)
     egress = egress_of(anchor.stdout) if anchor.returncode == 0 else None
-    rendered = render(slots, egress, bandwidth_mbit)
-    live = _without_retired(_rule_signatures(anchor.stdout), slots)
+    rendered = render(slots, egress, bandwidth_mbit, () if retired is None else retired)
+    live = _rule_signatures(anchor.stdout)
+    live = _without_retired(live, slots) if retired is None else live
     expected_rules = _rule_signatures(rendered)
     if anchor.returncode != 0 or (expected_rules and not live):
         problems.append("anchor_missing")
@@ -639,12 +679,17 @@ def install_plan(
 _LAUNCHD_STATE_RE = re.compile(r"^\s*state = (\S+)\s*$", re.MULTILINE)
 
 
+LAUNCHD_NOT_FOUND = 113
+"""The exit code of `launchctl print` for a service launchd does not know."""
+
+
 def watcher_daemon(run: Run) -> str:
-    """The watcher's LaunchDaemon as launchd reports it: `running`, `waiting`, ...; `absent` when it is not loaded."""
+    """The watcher's LaunchDaemon as launchd reports it: `running`, `waiting`, ...; `absent` only when launchd does not
+    know it (`LAUNCHD_NOT_FOUND`), `unknown` when `print` fails otherwise (a timeout) or names no state."""
     done = run((LAUNCHCTL, "print", f"system/{DAEMON_LABEL}"), LAUNCHCTL_TIMEOUT)
-    if done.returncode != 0:
+    if done.returncode == LAUNCHD_NOT_FOUND:
         return "absent"
-    match = _LAUNCHD_STATE_RE.search(done.stdout)
+    match = _LAUNCHD_STATE_RE.search(done.stdout) if done.returncode == 0 else None
     return match.group(1) if match is not None else "unknown"
 
 
@@ -658,20 +703,40 @@ def _until(predicate: Callable[[], bool], polls: int, sleep: Sleep) -> bool:
     return False
 
 
+@contextlib.contextmanager
+def watcher_lock(path: str = LOCK_PATH) -> Iterator[None]:
+    """Hold the watcher's lock (`LOCK_PATH`, root only), waiting for a repair of the maintenance daemon to end."""
+    descriptor = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(descriptor)
+
+
+def unload_watcher(run: Run, sleep: Sleep) -> bool:
+    """Boot the watcher out (an answer "not loaded" is fine) and wait until launchd no longer knows the job: a booted
+    out watcher still ends its round. Whether it is gone."""
+    run((LAUNCHCTL, "bootout", f"system/{DAEMON_LABEL}"), LAUNCHCTL_TIMEOUT)
+    return _until(lambda: watcher_daemon(run) == "absent", UNLOAD_POLLS, sleep)
+
+
 def reload_watcher(run: Run, remove_file: Callable[[str], None], sleep: Sleep) -> None:
     """Replace the running watcher by the one of the plist (HOT-57). `launchctl bootout` of a running job may return
-    while the old watcher still ends its round, and a `bootstrap` in that moment does not stick; so: boot out (an
-    answer "not loaded" is fine), wait until launchd no longer knows the job, remove the state file of the old one,
-    bootstrap, and wait until the job runs - with a few attempts. Raises `workvm_firewall_install` with
-    `watcher_not_unloaded` or `watcher_not_running`; never reports success for a watcher that does not run."""
-    run((LAUNCHCTL, "bootout", f"system/{DAEMON_LABEL}"), LAUNCHCTL_TIMEOUT)
-    if not _until(lambda: watcher_daemon(run) == "absent", UNLOAD_POLLS, sleep):
+    while the old watcher still ends its round, and a `bootstrap` in that moment does not stick; so: unload it
+    (`unload_watcher`), remove the state file of the old one, bootstrap, and wait until the job runs - with a few
+    attempts; an attempt whose bootstrap fails or whose job does not run is unloaded again before the next one.
+    Raises `workvm_firewall_install` with `watcher_not_unloaded` or `watcher_not_running`; never reports success for
+    a watcher that does not run."""
+    if not unload_watcher(run, sleep):
         raise RunnerError("workvm_firewall_install", "watcher_not_unloaded")
     remove_file(STATE_PATH)
     for _attempt in range(BOOTSTRAP_ATTEMPTS):
-        run((LAUNCHCTL, "bootstrap", "system", DAEMON_PATH), LAUNCHCTL_TIMEOUT)
-        if _until(lambda: watcher_daemon(run) == "running", START_POLLS, sleep):
+        done = run((LAUNCHCTL, "bootstrap", "system", DAEMON_PATH), LAUNCHCTL_TIMEOUT)
+        if done.returncode == 0 and _until(lambda: watcher_daemon(run) == "running", START_POLLS, sleep):
             return
+        if not unload_watcher(run, sleep):
+            raise RunnerError("workvm_firewall_install", "watcher_not_unloaded")
     raise RunnerError("workvm_firewall_install", "watcher_not_running")
 
 
@@ -698,16 +763,24 @@ def read_state(path: str = STATE_PATH, now: Callable[[], float] = time.time) -> 
 
 
 def verify(
-    run: Run, watcher_state: Callable[[], str | None], slots: Sequence[Slot], bandwidth_mbit: int, sleep: Sleep
+    run: Run,
+    watcher_state: Callable[[], str | None],
+    slots: Sequence[Slot],
+    bandwidth_mbit: int,
+    sleep: Sleep,
+    *,
+    retired: Sequence[int] = (),
 ) -> Status:
-    """Wait until the new watcher reports `ok` and the live filter matches the rendered anchor (`check`); raises
-    `workvm_firewall_install` with the remaining problem (`watcher_down`, `anchor_mismatch`, ...) otherwise."""
+    """Wait until the new watcher reports `ok` and the live filter matches the rendered anchor with the block rules
+    of the `retired` accounts (`check`); raises `workvm_firewall_install` with the remaining problem (`watcher_down`,
+    `anchor_mismatch`, ...) otherwise. The egress the watcher reports is not compared with the anchor's: the anchor
+    it loaded is the one `check` reads."""
     problems: tuple[str, ...] = ()
     status = Status((), None)
 
     def holds() -> bool:
         nonlocal problems, status
-        status = check(run, slots, bandwidth_mbit)
+        status = check(run, slots, bandwidth_mbit, retired)
         problem = state_problem(watcher_state())
         problems = (*((problem,) if problem else ()), *status.problems)
         return not problems
@@ -718,11 +791,11 @@ def verify(
 
 
 def uninstall_plan() -> list[InstallStep]:
-    """The steps removing the filter part of an installation: the watcher first (it would load the anchor again),
-    then the anchor's rules and tables, the files, and the lines of an earlier installer in `/etc/pf.conf` (the file
-    only; the main ruleset is never loaded)."""
+    """The steps removing the filter part of an installation: the watcher first (it would load the anchor again; it is
+    unloaded and waited for, `unload_watcher`), then the anchor's rules and tables, the files, and the lines of an
+    earlier installer in `/etc/pf.conf` (the file only; the main ruleset is never loaded)."""
     return [
-        InstallStep("run", argv=(LAUNCHCTL, "bootout", f"system/{DAEMON_LABEL}"), may_fail=True),
+        InstallStep("unload", DAEMON_PATH),
         InstallStep("remove", DAEMON_PATH),
         InstallStep("remove", WATCH_PATH),
         InstallStep("run", argv=(PFCTL, "-a", ANCHOR, "-F", "all"), may_fail=True),
@@ -748,6 +821,9 @@ def apply(
     for step in plan:
         if step.action == "reload":
             reload_watcher(run, remove_file, sleep)
+        elif step.action == "unload":
+            if not unload_watcher(run, sleep):
+                raise RunnerError("workvm_firewall_install", "watcher_not_unloaded")
         elif step.action == "write":
             write_file(step.path, step.content, step.mode)
         elif step.action == "remove":

@@ -8,6 +8,7 @@ update, and the command line with its JSON output."""
 from __future__ import annotations
 
 import dataclasses
+import fcntl
 import json
 import os
 import plistlib
@@ -1237,6 +1238,34 @@ def test_maintenance_loads_an_installed_watcher_that_is_not_loaded(kit: Kit) -> 
     assert kit.run.called(LAUNCHCTL, "bootout") == [WATCHER_BOOTOUT]
     assert kit.run.called(LAUNCHCTL, "bootstrap") == [[LAUNCHCTL, "bootstrap", "system", str(plist)]]
     assert recorder.sleeps == [root.WATCHER_POLL_S] * 2
+
+
+def test_maintenance_leaves_the_watcher_alone_while_workvm_install_holds_its_lock(kit: Kit) -> None:
+    """HOT-57: `workvm install|uninstall` holds the watcher's lock while it reloads it; the maintenance daemon then
+    neither boots it out nor bootstraps it (it would break the reload), and repairs it on its next run."""
+    watcher_installed(kit)
+    kit.run.answer(WATCHER_PRINT, rc=113)
+    kit.layout.watcher_lock.parent.mkdir(parents=True, exist_ok=True)
+    held = os.open(kit.layout.watcher_lock, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        assert root.ensure_watcher(kit.system, Recorder().sleep) == "busy"
+    finally:
+        os.close(held)
+    assert kit.run.called(LAUNCHCTL, "bootout") == []
+    assert kit.run.called(LAUNCHCTL, "bootstrap") == []
+    assert Layout().watcher_lock == Path("/var/run/agent.workvm.lock")
+    from agent_runner.workvm import firewall  # noqa: PLC0415
+
+    assert Layout().watcher_lock == Path(firewall.LOCK_PATH)
+
+
+def test_maintenance_cannot_repair_without_its_lock_file(kit: Kit) -> None:
+    watcher_installed(kit)
+    kit.run.answer(WATCHER_PRINT, rc=113)
+    kit.layout.watcher_lock.mkdir(parents=True)  # a directory where the lock file belongs
+    assert root.ensure_watcher(kit.system, Recorder().sleep) == "repair_failed"
+    assert kit.run.called(LAUNCHCTL, "bootstrap") == []
 
 
 def test_maintenance_reports_a_watcher_it_cannot_repair(kit: Kit, keys: Keys) -> None:
