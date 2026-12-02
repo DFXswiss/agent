@@ -180,7 +180,7 @@ function DeviceRowView({ item }: { readonly item: DeviceEntry }) {
         <span className="text-sm" data-testid="devices.item.online" data-online={String(hub?.online ?? false)}>
           {hub === null ? t('devices.presence.unknown') : hub.online ? t('devices.online') : t('devices.offline')}
         </span>
-        {hub?.capacity_low === true && <CapacityLow hub={hub} />}
+        {hub !== null && <CapacityLow hub={hub} />}
         {row.decertified && (
           <span className="rounded bg-red-100 px-2 text-sm text-red-900" data-testid="devices.item.decertified">
             {t('devices.decertified')}

@@ -3,6 +3,7 @@
 // bound up to which the device starts new VMs – each red while that input is short by the runner's rule (`lowReasons`),
 // and the capacity-low badge with its reason and its (i): the rule, with the device's numbers. The texts of the CPU,
 // the reasons and the (i) are the lazily added area `capacity`.
+import { useEffect, useRef, useState } from 'react';
 import '../../../core/i18n/lazy/capacity';
 import { useI18n } from '../../i18n';
 import {
@@ -95,8 +96,17 @@ const BADGE: Readonly<Record<string, string>> = {
   'cpu memory': 'capacity.low.both',
 };
 
-/** The capacity-low badge (`capacity_low`) with its reason and its (i). */
+/**
+ * The capacity-low badge (`capacity_low`) with its reason and its (i). The (i) stays while its sheet is open, also when
+ * a poll ends the warning meanwhile (the sheet then says that nothing is short any more, the badge is gone); closed, it
+ * goes with the badge.
+ */
 export function CapacityLow({ hub }: { readonly hub: HubDevice }) {
+  const [open, setOpen] = useState(false);
+  return hub.capacity_low || open ? <LowBadge hub={hub} onOpenChange={setOpen} /> : null;
+}
+
+function LowBadge({ hub, onOpenChange }: { readonly hub: HubDevice; readonly onOpenChange: (open: boolean) => void }) {
   const { t, locale } = useI18n();
   const cores = useCores();
   const gib = (mib: number) => new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(mib / 1024);
@@ -106,20 +116,39 @@ export function CapacityLow({ hub }: { readonly hub: HubDevice }) {
   const cpu = cpuUse(hub.capacity);
   const short = memoryShort(hub.capacity);
   const budget = hub.capacity.vm_memory_budget_mib;
+  const box = useRef<HTMLSpanElement>(null);
+  // the focus is in the badge's (i) or its sheet (React passes the sheet's focus events on through the portal)
+  const focused = useRef(false);
+  useEffect(() => {
+    const row = box.current!.closest('li')!;
+    // the badge goes while it holds the focus (the warning ended, its sheet was closed): the focus moves to its device
+    // row instead of falling to the page, which the sheet's own return to the (i) could not prevent
+    return () => {
+      if (focused.current && document.activeElement === document.body) row.focus();
+    };
+  }, []);
   return (
-    <span className="inline-flex items-center gap-1">
-      <span
-        className="rounded bg-red-100 px-2 text-sm text-red-900"
-        data-testid="devices.item.capacity-low"
-        data-reasons={reasons.join(' ')}
-      >
-        {badge}
-      </span>
+    <span
+      ref={box}
+      className="inline-flex items-center gap-1"
+      onFocus={() => (focused.current = true)}
+      onBlur={() => (focused.current = false)}
+    >
+      {hub.capacity_low && (
+        <span
+          className="rounded bg-red-100 px-2 text-sm text-red-900"
+          data-testid="devices.item.capacity-low"
+          data-reasons={reasons.join(' ')}
+        >
+          {badge}
+        </span>
+      )}
       <Explain
         label={t('capacity.why.open', { badge })}
         closeLabel={t('capacity.why.close')}
         title={t('capacity.why.title')}
         testId="devices.item.capacity-low.why"
+        onOpenChange={onOpenChange}
       >
         <p>{t('capacity.why.rule')}</p>
         {load !== null && (

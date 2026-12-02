@@ -16,6 +16,7 @@ export function Explain({
   closeLabel,
   title,
   testId,
+  onOpenChange,
   children,
 }: {
   /** The name of the button ("How “net 40% free” is computed"). */
@@ -24,9 +25,15 @@ export function Explain({
   readonly closeLabel: string;
   readonly title: string;
   readonly testId: string;
+  /** Told when the sheet opens and closes (the caller may keep the button while its sheet is open). */
+  readonly onOpenChange?: (open: boolean) => void;
   readonly children: ReactNode;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setShown] = useState(false);
+  const setOpen = (next: boolean) => {
+    setShown(next);
+    onOpenChange?.(next);
+  };
   return (
     <>
       <button

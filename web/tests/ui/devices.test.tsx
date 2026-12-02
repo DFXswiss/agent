@@ -823,6 +823,50 @@ describe('the memory and CPU bars and the reason of the warning (DEVICE-CPU)', (
     );
   });
 
+  it('keeps the open (i) when a poll ends the warning, then gives the focus to the device row', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { w, devices } = await deviceWorld({ as: 'bob' });
+    devices[0] = hubRow(w.others.dev1.id, { capacity: BUSY, capacity_low: true });
+    mount(w, at, `/o/${w.org}/devices`);
+    await waitFor(() => expect(within(item(w.others.dev1.id)).getByTestId('devices.item.capacity-low')).toBeVisible());
+    fireEvent.click(within(item(w.others.dev1.id)).getByTestId('devices.item.capacity-low.why'));
+    expect(screen.getByTestId('devices.item.capacity-low.why.close')).toHaveFocus();
+    // the load falls under the bound: the warning ends while the sheet is read
+    devices[0] = hubRow(w.others.dev1.id, { capacity: { ...BUSY, cpu_load_pct: 50 }, capacity_low: false });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(POLL_MS);
+    });
+    await waitFor(() => expect(within(item(w.others.dev1.id)).queryByTestId('devices.item.capacity-low')).toBeNull());
+    expect(screen.getByTestId('devices.item.capacity-low.why.sheet')).toBeVisible();
+    expect(screen.getByTestId('devices.capacity-low.why.cpu')).toHaveTextContent(
+      'CPU: load 18 of 36 cores, within the limit 34 – not low.',
+    );
+    fireEvent.click(screen.getByTestId('devices.item.capacity-low.why.close'));
+    await waitFor(() => expect(screen.queryByTestId('devices.item.capacity-low.why')).toBeNull());
+    expect(screen.queryByTestId('devices.item.capacity-low.why.sheet')).toBeNull();
+    expect(item(w.others.dev1.id)).toHaveFocus();
+  });
+
+  it('gives the focus of a closed (i) to the row when the warning ends, and takes no focus from elsewhere', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { w, devices } = await deviceWorld({ as: 'bob' });
+    const { dev1, dev2 } = w.others;
+    devices[0] = hubRow(dev1.id, { capacity: BUSY, capacity_low: true });
+    devices[1] = hubRow(dev2.id, { capacity: BUSY, capacity_low: true });
+    mount(w, at, `/o/${w.org}/devices`);
+    await waitFor(() => expect(within(item(dev2.id)).getByTestId('devices.item.capacity-low')).toBeVisible());
+    within(item(dev1.id)).getByTestId('devices.item.capacity-low.why').focus();
+    devices[0] = hubRow(dev1.id, { capacity: { ...BUSY, cpu_load_pct: 50 }, capacity_low: false });
+    devices[1] = hubRow(dev2.id, { capacity: { ...BUSY, cpu_load_pct: 50 }, capacity_low: false });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(POLL_MS);
+    });
+    await waitFor(() => expect(within(item(dev1.id)).queryByTestId('devices.item.capacity-low.why')).toBeNull());
+    await waitFor(() => expect(within(item(dev2.id)).queryByTestId('devices.item.capacity-low.why')).toBeNull());
+    // the row whose (i) had the focus has it now; the other row took none
+    expect(item(dev1.id)).toHaveFocus();
+  });
+
   it('names both when both are short', async () => {
     const row = await shown({ ...BUSY, memory_free_mib: 0 });
     const badge = within(row).getByTestId('devices.item.capacity-low');
