@@ -144,6 +144,17 @@ Operation types and parameter examples:
   `{"type": "github.list_repositories", "params": {}}`
 - `github.checkout` – download a repository into `repos/<owner>/<name>` of your workspace (`ref` optional):
   `{"type": "github.checkout", "params": {"repo": "example-org/example-repo", "ref": "main"}}`
+  The checkout is a file tree without `.git` and without executable bits. Where you need real Git - a clean checkout
+  of a pull request's head with its base commit, as `agent a38 run` does for the local CI report, or the file modes
+  of the commit - use `github.bundle` instead.
+- `github.bundle` – the commit `ref` (the default branch when absent) and an optional `base` with their history as
+  one Git bundle at `bundles/<owner>/<name>/git.bundle` of your workspace; this works for private repositories and
+  for a pull request from a fork (name the target repository and the head SHA), and no credential reaches your work
+  VM. In the work VM `git clone /workspace/bundles/<owner>/<name>/git.bundle <dir>` makes a clean working tree of
+  `ref` with its file modes, and the base commit is there. The local CI report of a pull request is always the
+  output of `agent a38 run` on such a clone (`--repository` the target repository, `--base-sha` the base); never
+  write or edit one yourself:
+  `{"type": "github.bundle", "params": {"repo": "example-org/example-repo", "ref": "0123456789abcdef0123456789abcdef01234567", "base": "develop"}}`
 - `github.get_pull_request` – read a pull request with its files and comments:
   `{"type": "github.get_pull_request", "params": {"repo": "example-org/example-repo", "number": 42}}`
 - `github.create_branch` – create a branch from a branch, tag or commit:
