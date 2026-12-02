@@ -154,7 +154,7 @@ async def end(conn: AsyncConnection[Any], session_id: str, repo: str) -> None:
 @dataclass(frozen=True)
 class Known:
     """A remembered state of a repository directory: an import (`commit` None) or a committed snapshot; `artefacts`
-    are the build artefacts its tree tracks (runner migration `0055_keeper_merging`; a row of before has none)."""
+    are the build artefacts its tree tracks (runner migration `0056_keeper_merging`; a row of before has none)."""
 
     digest: str
     commit: str | None = None
