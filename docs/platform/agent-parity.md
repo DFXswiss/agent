@@ -281,6 +281,7 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | `PUT /v1/me/settings` | settings-language, settings-model, attention-model-always |
 | `GET /v1/monitoring/overview` | monitoring |
 | `GET /v1/monitoring/series` | monitoring |
+| `GET /v1/monitoring/job` | test-runs |
 | `GET /v1/community` | community-read |
 | `POST /v1/community/join` | community-read |
 | `GET /v1/community/messages` | community-read |
