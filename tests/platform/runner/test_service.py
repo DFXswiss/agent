@@ -15,9 +15,8 @@ from typing import Any
 import pytest
 
 from agent_cli import pg
-from agent_runner import files
+from agent_runner import files, service
 from agent_runner import host as host_module
-from agent_runner import service
 from agent_runner.config import load_config
 from agent_runner.errors import RunnerError
 from agent_runner.host import Host, daemon_program, run_command, tool

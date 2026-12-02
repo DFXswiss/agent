@@ -12,7 +12,7 @@ VMs alike). Measured: 38 VMs held about 100 descriptors beside the store, under 
 **Limit** (`limit_for`): `RESERVE_FACTOR` times the need, at least `FLOOR`, rounded up to `STEP`.
 
 The limit is set three times: both writers of the LaunchDaemon put it into `SoftResourceLimits` (`plist_limit`, from
-the host's memory with the default pool size and `TASK_ALLOWANCE` daemon tasks; the hard limit stays launchd's
+the host's memory with an upper bound of the default pool, `plist_connections`; the hard limit stays launchd's
 unlimited one), and the daemon raises its own soft limit at start (`raise_limit`, so a runner started by hand gets the
 same; a soft limit above the system's per-process maximum falls back to `OPEN_MAX`). The start logs
 `runner.files limit=<soft> need=<need> wanted=<limit_for(need)>` and stores `<soft> <need>` under `STATE_KEY` in
@@ -36,7 +36,6 @@ import os
 import resource
 from typing import Any
 
-from agent_runner.store.pool import host_mib, store_size
 from agent_runner.vm.capacity import MEMORY_OVERCOMMIT, vm_footprint_mib
 
 BASE_FILES = 256
@@ -74,10 +73,25 @@ def limit_for(needed: int) -> int:
     return -(-wanted // STEP) * STEP
 
 
+def host_mib() -> int:
+    """The host's memory in MiB (0 when the system does not say); the same as `store.pool.host_mib`, which this
+    module does not import: the agent tool in the work image reaches it through `install` and carries no psycopg."""
+    try:
+        return int(os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") // (1024 * 1024))
+    except (OSError, ValueError):
+        return 0
+
+
+def plist_connections(memory_mib: int) -> int:
+    """An upper bound of the daemon's default pool (`store.pool.store_size` without a setting: one connection per
+    task and one per GiB, at least 32): `TASK_ALLOWANCE` tasks, one per GiB and 32."""
+    return TASK_ALLOWANCE + memory_mib // 1024 + 32
+
+
 def plist_limit(memory_mib: int | None = None) -> int:
-    """`SoftResourceLimits.NumberOfFiles` of the runner's LaunchDaemon: the limit for this host with the default pool."""
+    """`SoftResourceLimits.NumberOfFiles` of the runner's LaunchDaemon: this host's limit with the default pool."""
     memory = host_mib() if memory_mib is None else memory_mib
-    return limit_for(need(store_size(None, TASK_ALLOWANCE, memory), memory))
+    return limit_for(need(plist_connections(memory), memory))
 
 
 def soft_limit() -> int:

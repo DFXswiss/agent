@@ -564,7 +564,9 @@ def test_run_failed_migration(
     captured = make_host(env_for(runner_home), cluster=tools)
     assert run_cli(["run"], captured.host) == 1
     assert captured.stdout.getvalue() == 'runner.migrate result="failed 0001_runner"\n'
-    assert captured.stderr.getvalue() == "runner.error code=migration_failed name=0001_runner\n"
+    first, last = captured.stderr.getvalue().splitlines()
+    assert re.fullmatch(r"ts=\S+ runner\.files limit=\d+ need=\d+ wanted=\d+", first)  # HOT-61, before the store
+    assert last == "runner.error code=migration_failed name=0001_runner"
     assert calls[-1] == "stop pg"
 
 

@@ -40,8 +40,8 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
   every task that started a subprocess failed with `EMFILE`. Need = 256 + the daemon's store connections
   (`store_size`) + 16 per VM the host's memory could ever carry (`MEMORY_OVERCOMMIT` × memory in VMs of 2 GiB with
   their host share); limit = 4 × need, at least 10 240, in steps of 1 024. Both plist writers set
-  `SoftResourceLimits.NumberOfFiles` (`files.plist_limit`: this host's memory, the default pool, 64 tasks; the hard
-  limit stays unlimited), and the daemon raises its soft limit itself at start, before PostgreSQL starts
+  `SoftResourceLimits.NumberOfFiles` (`files.plist_limit`: this host's memory and an upper bound of the default pool,
+  64 tasks + one connection per GiB + 32; the hard limit stays unlimited), and the daemon raises its soft limit itself at start, before PostgreSQL starts
   (`files.start`; a refused value falls back to `OPEN_MAX` 10 240). Start line `runner.files limit= need= wanted=`,
   stored as `open_files` in `runner.sync_state` for `doctor` (check `open_files`); below the need also `runner.alert
   open_files_limit_low`. Task `files-watch`: every 30 s the count of `/dev/fd`, `runner.alert open_files_high open=

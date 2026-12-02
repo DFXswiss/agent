@@ -15,7 +15,7 @@ import pytest
 
 from agent_runner import files
 from agent_runner.metrics import tasks
-from agent_runner.store.pool import store_size
+from agent_runner.store.pool import host_mib, store_size
 from agent_runner.vm.capacity import MEMORY_OVERCOMMIT, vm_footprint_mib
 
 
@@ -34,8 +34,23 @@ def test_the_limit_is_four_times_the_need_at_least_10240_in_steps_of_1024(needed
 
 def test_the_plist_limit_follows_the_hosts_memory() -> None:
     memory = 512 * 1024
-    assert files.plist_limit(memory) == files.limit_for(files.need(store_size(None, 64, memory), memory))
+    assert files.plist_limit(memory) == files.limit_for(files.need(files.plist_connections(memory), memory))
     assert files.plist_limit() >= files.FLOOR
+    assert files.host_mib() == host_mib()
+
+
+@pytest.mark.parametrize("memory", [0, 8 * 1024, 31 * 1024, 32 * 1024, 64 * 1024, 512 * 1024])
+def test_the_plist_bound_is_never_below_the_default_pool(memory: int) -> None:
+    """`files` does not import `store.pool` (psycopg stays out of the agent tool): its bound must keep up with it."""
+    assert files.plist_connections(memory) >= store_size(None, files.TASK_ALLOWANCE, memory)
+
+
+def test_the_memory_query_reports_0_when_the_system_does_not_say(monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(_name: str) -> int:
+        raise ValueError("unknown")
+
+    monkeypatch.setattr(os, "sysconf", refuse)
+    assert files.host_mib() == 0
 
 
 class Limits:
@@ -59,8 +74,8 @@ class Limits:
 def limits(monkeypatch: pytest.MonkeyPatch) -> Any:
     def make(soft: int, hard: int, refuse: tuple[int, ...] = ()) -> Limits:
         found = Limits(soft, hard, refuse)
-        monkeypatch.setattr(files.resource, "getrlimit", found.get)
-        monkeypatch.setattr(files.resource, "setrlimit", found.set)
+        monkeypatch.setattr(resource, "getrlimit", found.get)
+        monkeypatch.setattr(resource, "setrlimit", found.set)
         return found
 
     return make
