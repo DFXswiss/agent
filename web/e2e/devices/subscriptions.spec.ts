@@ -541,6 +541,16 @@ test('the readings and owner actions show once, in their category on three level
     await expect(need).toHaveAttribute('data-status', status);
     await expect(need.getByTestId('subscriptions.need.status')).toHaveText(statusText);
     await expect(need.getByTestId('subscriptions.need.why')).toHaveText(why);
+    if (status === 'check_needed') {
+      const account = card.getByTestId('subscriptions.account');
+      const toggle = account.getByTestId('subscriptions.account.toggle');
+      await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      await toggle.click();
+      await expect(account.getByTestId('subscriptions.account.windows')).toBeVisible();
+      await expect(account.locator('[data-window="five_hour"]')).toBeVisible();
+      await toggle.click();
+      await expect(account.getByTestId('subscriptions.account.windows')).toHaveCount(0);
+    }
     const action = need.getByRole('link', { name, exact: true });
     await expect(action).toHaveAttribute('href', '/settings#credentials');
     await action.click();

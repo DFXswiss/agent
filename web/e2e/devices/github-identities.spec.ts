@@ -118,6 +118,7 @@ test('connects a company account for the devices of the organization only', asyn
   expect(log.state.member(user.device)!.platformSeq).not.toBeNull();
   const missing = await api.request('GET', `/v1/orgs/${org}/catch-up`);
   expect(JSON.stringify(missing)).not.toContain(user.device);
+  const sameNamedWg = await api.createWorkgroup(org, 'Acme AG');
   await navigateInApp(page, `/o/${org}/github`);
   await expect(page.getByTestId('company-github.empty')).toBeVisible();
   await page.getByTestId('company-github.add').click();
@@ -148,6 +149,11 @@ test('connects a company account for the devices of the organization only', asyn
   expect(JSON.stringify(listed)).not.toContain('acme-bot');
   await expect(item.getByTestId('company-github.workgroups')).toContainText('Not enabled');
   await item.getByTestId('company-github.workgroups.edit').click();
+  const workgroupForm = item.getByTestId('company-github.workgroups.form');
+  const workgroupOptions = item.getByTestId('company-github.workgroups.option');
+  await expect(workgroupOptions).toHaveCount(2);
+  await expect(workgroupForm.getByText('Acme AG', { exact: true })).toHaveCount(2);
+  await expect(workgroupOptions.first()).toHaveAttribute('data-wg', [sameNamedWg, wg].sort()[0]!);
   await item.locator(`[data-testid="company-github.workgroups.option"][data-wg="${wg}"]`).check();
   await item.getByTestId('company-github.workgroups.save').click();
   await expect(item.getByTestId('company-github.workgroups.form')).toHaveCount(0);
