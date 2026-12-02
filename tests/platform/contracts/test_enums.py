@@ -191,6 +191,7 @@ KOR47_AUDIT = "github.default github.primary task.github_identity runner.operato
 KOR50_AUDIT = "session.model_switched task.model_consent"
 # ADR-084 section 1 (contracts/changes/KOR-48.md): a person's pull-request link and its removal.
 KOR48_AUDIT = "pr.linked pr.unlinked"
+HOT53_AUDIT = "pr.outcome"
 # ADR-087 section 2 (contracts/changes/KOR-58.md): the hub marks and clears the interruption of a session.
 KOR58_AUDIT = "session.interrupted session.interruption_ended"
 KOR51_AUDIT = "agent_profile.set agent_profile.delete task.agent_profile"
@@ -230,9 +231,10 @@ SPEC_ATTENTION = {
         "session_failed guest_error device_unreachable model_access_missing no_capacity operation_refused"
         " device_failed"  # ADR-087
         " limit_reached"  # ADR-088
-        " vm_set_aside",  # HOT-34
+        " vm_set_aside"  # HOT-34
+        " quota_wait",  # 2026-12-01: no agent works while it waits (before: working)
     ),
-    "working": ("since_desc", "queued starting working operation subagents quota_wait"),  # quota_*: ADR-081
+    "working": ("since_desc", "queued starting working operation subagents"),
     "done": ("since_desc", "idle closed"),
 }
 # 04-crypto.md section 4.3: (kind, scope, author kind, right).

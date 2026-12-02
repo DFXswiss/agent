@@ -1493,6 +1493,13 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["epoch", "replaced"],
     },
+    "pr.outcome": {
+        "properties": {
+            "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "outcome": [{"type": "string", "enum": ["merged", "closed", "open"]}],
+        },
+        "required": ["epoch", "outcome"],
+    },
     "pr.unlinked": {
         "properties": {"epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}]},
         "required": ["epoch"],
@@ -2184,7 +2191,26 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["profile", "reads"],
     },
-    "task.close": {"properties": {"by": [{"type": "string", "enum": ["user", "hub"]}]}, "required": ["by"]},
+    "task.close": {
+        "properties": {
+            "by": [{"type": "string", "enum": ["user", "hub", "system"]}],
+            "reason": [{"type": "string", "enum": ["pulls_done"]}],
+            "pulls": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],
+            "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "tag": [{"type": "string", "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"}],
+            "outcome": [{"type": "string", "enum": ["merged", "closed"]}],
+            "at": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])"
+                        "T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
+                }
+            ],
+        },
+        "required": ["by"],
+    },
     "task.create": {
         "properties": {
             "origin": [{"type": "string", "enum": ["browser", "device"]}],

@@ -120,6 +120,13 @@ transition `idle`. Indexes `task (wg_id, status, last_activity_at DESC, id DESC)
 assignee_id, …) WHERE assignee_id IS NOT NULL`, `(wg_id, topic_id, …) WHERE topic_id IS NOT NULL` bound the filtered
 lists.
 
+Tasks the system books as completed (HOT-53, migration `0058_task_completion`): `task.completed_by` text NULL (`user`,
+`system`, `agent`) names who closed a task as completed - a person, the system after the pull requests the task opened
+all ended, or its own agent; NULL while it is open and for a task closed before the migration (check
+`task_completed_by`: set only while `closed`; every path that leaves `closed` clears it). `pr_link.outcome` text NULL
+(`merged`, `closed`), `pr_link.outcome_at` (GitHub's time of it) and `pr_link.outcome_seen_at` (the hub's time of the
+device's report) record what became of a pull request a task opened (check `pr_link_outcome`: all three or none).
+
 Agreements with people ([ADR-351](../adr/351-agreements-with-people-on-the-platform.md), migration
 `0054_person_requests`): `task.request_operation_id` uuid NULL (the `person.request` that captured the task, unique
 where set; its session is pinged with the answers), `task_attention.ref_kind` also `user` (`needs_decision/assigned`:

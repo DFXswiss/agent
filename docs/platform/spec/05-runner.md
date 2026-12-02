@@ -118,8 +118,9 @@ without the VMs together about 7.2 GB:
 So the host reserve is no share of the RAM but a small base need plus a share per VM:
 
     budget_mib     = physical RAM − base need               base need = HOST_BASE_MIB = 4096 (MEMORY_RESERVE_MIB replaces it)
-    cost of a VM   = its memory + VM_HOST_MIB               VM_HOST_MIB = 208 (1.96 GB / 9 VMs)
-    vm_slots_total = floor(budget_mib / (VM_MEMORY_MIB + VM_HOST_MIB))
+    promise of a VM = its memory + VM_HOST_MIB              VM_HOST_MIB = 208 (1.96 GB / 9 VMs)
+
+There is no count of VM slots (ADR-364): admission follows the memory the host really has free (§3.4).
 
 - The base need covers macOS (about 1 GB), the store (1.73 GB) and the runner (0.23 GB) - about 3 GB measured, 4 GiB
   with a margin - and is the same on every device, platform and own; a Mac mini of 32 GB keeps 28 GiB for 3 VMs of
@@ -504,15 +505,23 @@ This follows the golden switch (ADR-093, §3.6): the old VM keeps what runs on i
 
 ### 3.4 Capacity
 
-`budget_mib = physical RAM − base need` (4 GiB, or `MEMORY_RESERVE_MIB` when set, §1.3.1); every VM costs its memory
-plus its host share of 208 MiB; `vm_slots_total = floor(budget_mib / (VM_MEMORY_MIB + 208))` - the memory
-budget alone, no fixed number of VMs (ADR-075 addendum 2);
-`vm_slots_free = vm_slots_total − (VMs in pool, assigning, running, stopping) − the slots other areas hold`. Stopped
-VMs do not consume slots (RAM is returned on stop; Spike A high-water-mark finding). Reported in every heartbeat
-(`capacity`, `02-data-model.md` §2.1). A session needing a new VM goes through the device admission (§3.8): CPU load
-and disk first, then a free slot - when only idle work VMs hold it, they give way (`RECLAIM`, §3.7); else a pool VM is
-given up, idle work VMs are stopped, or the least recently used idle VM of another workgroup (no running or suspended
-session younger than `VM_IDLE_SECONDS`) is stopped; else the request fails with `capacity_exhausted` (the hub then
+The real host is the only limit; there is no count of VM slots (ADR-364, `agent_runner/vm/capacity.py`).
+`budget_mib = physical RAM − base need` (4 GiB, or `MEMORY_RESERVE_MIB` when set, §1.3.1); every VM is promised its
+memory plus its host share of 208 MiB; the host's real use is read with `vm_stat` (active + wired + compressor):
+
+    real room    = physical RAM − real use − base need − VMs admitted but not yet measured   (hard floor)
+    promise room = MEMORY_OVERCOMMIT (2) × budget_mib − memory promised to every VM not stopped
+    room         = min(real room, promise room)          (without a reading the promise is the real use)
+
+A new VM fits when its memory plus host share fits into the room; what idle work VMs yield (§3.7) counts for a
+workgroup VM, not for the warm pool's refill. Stopped VMs hold nothing (RAM is returned on stop; Spike A
+high-water-mark finding). Reported in every heartbeat (`capacity`, `02-data-model.md` §2.1) with true values:
+`vm_memory_used_mib` the real use, `vm_slots_total`/`vm_slots_free` the VMs of the default size the budget holds and
+the room takes now (derived from the bytes; `vm_slots_free = 0` while the CPU is over its bound). A session needing a
+new VM goes through the device admission (§3.8): CPU load and disk first, then the room - when only idle work VMs hold
+it, they give way (`RECLAIM`, §3.7); else a pool VM is given up, idle work VMs are stopped, or the least recently used
+idle VM of another workgroup (no running or suspended session younger than `VM_IDLE_SECONDS`) is stopped; else the
+request fails with `capacity_exhausted` and the reason `memory` (the hub then
 re-schedules: a new main session of the task, `03-api.md` §4.6.2, ADR-049; the refused session ID is never started
 again). A device without a ready golden and without a VM (a new one that
 still builds its first golden, ADR-074 amendment KOR-67) reports `vm_slots_free = 0` and `pool_ready = 0`, so the hub
@@ -719,13 +728,14 @@ use it up to 100 %.
   workgroup VMs being started or filled into the pool counts while they start (`Admission.pending`); the warm pool of
   workgroup VMs fills only room no waiting request needs.
 - **Checks** (`Admission.judge`, reasons `cpu`, `memory`, `disk`, `macos`, `turn`): the host's 1-minute load per core
-  leaves about 1–2 cores free (or `CPU_LOAD_MAX_PERCENT`, §1.3); the VM's RAM plus its host share fits into the RAM
-  above the host's base need (§1.3.1) that the
-  running VMs of every kind leave; the disk it needs is free; at most **2 macOS VMs per Mac** (`MACOS_VMS_MAX`, Apple's
+  leaves about 1–2 cores free (or `CPU_LOAD_MAX_PERCENT`, §1.3); the VM's RAM plus its host share fits into the room
+  of §3.4 - the memory the host really has free beyond its base need, and the bounded promise of the VMs of every kind
+  (ADR-364); the disk it needs is free; at most **2 macOS VMs per Mac** (`MACOS_VMS_MAX`, Apple's
   licence, 16 §8.4) - the only fixed number; then the turn (above).
 - **Running work is never ended** to make room. What gives way: warm pool entries, then idle work VMs (§3.7: no job
   or call in progress, and unused for `WORKVM_IDLE_SECONDS` or without a working session; stopped with their disk,
-  started again on demand).
+  started again on demand) - for a workgroup VM, for a work VM request whose RAM is short before it waits, and every
+  minute while the host's really free memory is below its reserve (`WorkVms.pressure_pass`, ADR-364).
 - A workgroup VM refused here fails its session with `capacity_exhausted` (`cpu`, `disk`, `turn` or no slot), the hub
   places the next attempt - here or on another device where it fits; a work VM request waits in its queue (§3.7).
 - **Visible**: `agent-runner status` prints `runner.status.admission kind= active= waiting=` per kind (from the store:
@@ -998,6 +1008,11 @@ blank line); it is part of the decision, not an addon. A row without it gets no 
 
 ### 6.1 Start (main session) – steps, states, budget
 
+Every start and every resume (§6.3) is counted in the daemon's queue of starts and resumes (`sessions.gate`, HOT-42:
+gauges `agent_runner_device_session_starts{state}` and `agent_runner_device_session_start_wait_seconds_max`). It has
+no bound: a start never waits for a turn while the host has reserves. A bound is only possible as a brake for the time
+until a cause is fixed; while it holds, a waiting start is logged (`start_queued`, `start_admitted waited_ms=`).
+
 | Step | State pushed (`session_transition`) | Action | Budget |
 |---|---|---|---|
 | 1 | `vm_assigning` | ensure VM (same order as `03-api.md` §4.6.2 / ADR-009): running VM of the wg → none; stopped VM of the wg → restart (unless the golden replacement of §3.5 applies: delete it, then continue); pool → assign; else clone | pool 0.1 s / restart ≤ 6 s / clone ≤ 6 s |
@@ -1179,7 +1194,13 @@ the pool whose binding ended, and for any other access. Deltas of different subs
   logged and torn down, and a failure no call saw is answered once to the next call; a restart forgets it. Each start
   of a work VM logs its phases (`runner.workvm start_phases`) and adds them to the counters of 08-monitoring.md §3.
 - Pull requests: every succeeded `github.create_pull_request` of the device is registered once as an opaque tag
-  (`POST /v1/device/pr-links`, ADR-072 §8).
+  (`POST /v1/device/pr-links`, ADR-072 §8); the accepted epoch and tag are kept (`runner.context_pr_link`, HOT-53).
+- What became of them (`contexts.outcomes`, HOT-53, runner migration `0054_pull_outcomes`): every 300 s the device
+  reads the state of the pull requests whose task is not completed - a merged or closed one never again, an open one at
+  most every 15 minutes and 20 per round, never while a session of its task works - with the identity the task's
+  operations would use (ADR-078), and reports the ended ones to `POST /v1/device/pr-outcomes`; the hub's answer per
+  task (`runner.pr_outcome.task_state`) ends the reports of a completed or closed task. The first rounds after the
+  update reach every pull request the device ever registered (the one-time catch-up).
 
 ## 7. Terminal recording (ADR-016)
 
@@ -1263,7 +1284,14 @@ platform devices with `OPENROUTER_KEY_FILE`). **Operator subscription** (ADR-052
 with `OPERATOR_SUBSCRIPTION_DIR`, a session of an organization granted in the verified platform log
 (`org_operator_subscriptions`, ADR-079; without such an entry: listed in `OPERATOR_SUBSCRIPTION_ORGS`) takes a usable
 token file of the operator's pool (the file with the fewest bound sessions, then the one unused the longest); the
-explicit preference `claude_subscription` takes it too when the owner has no own subscription on this device. It is
+explicit preference `claude_subscription` takes it too when the owner has no own subscription on this device. The
+shared subscriptions of the pool (`sub-<record ID>`, ADR-090 §3) whose sealed use is `pool` serve exactly the
+organizations the token files serve (the same rule, log or list; before 2026-12-01 only the log, so an organization of
+the list was left with the token files). **No wait while something is usable** (owner, 2026-12-01): a session starts
+on a used-up entry and waits (`model_wait`) only while no entry it may use is usable for its model; then the runner
+logs every entry with the reason it is no choice (`operator_pool_empty problem=… skipped=<name>:<reason>,…`, reasons
+`not_allowed`, `exhausted`, `blocked`, `deferred`, `ignored`, `refuses_model`), and the task shows the wait as
+`blocked/quota_wait` with its time, never as running. It is
 reported as `claude_subscription` (`session_transition`, web); only the runner log and the textfile metrics show the
 pool. Token files: regular files of the runner account, mode 0600, one access token in the format of §11.2, opened
 with `O_NOFOLLOW` and checked before reading (anything else is ignored, logged once by name and never read).
@@ -1539,8 +1567,10 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
 - Accepted: the file names (labels) of the operator's subscriptions are shown to the members of every organization
   granted the operator's subscriptions; the operator names the files accordingly (no personal data in a file name).
 - The hub keeps the newest snapshot per device and serves `GET /v1/orgs/{org}/quotas` (03-api.md §4.3): the web shows
-  it in the settings section "Model access and quotas" and as the counter of the situation view, the agent tool as
-  `agent-platform quotas --org`.
+  it in the settings section "Model access and quotas" and, for the holder of the role `operator`, as the token-file
+  rows of "My subscriptions"; the agent tool as `agent-platform quotas --org`. The snapshot, `doctor`
+  `operator_subscriptions` and the metric `agent_runner_operator_subscription_files` list the token files only, never
+  the shared subscriptions of the pool (`sub-<record ID>`); no count is made of them (ADR-091 §3b).
 
 ### 10.9 DFX key on organization devices (ADR-081 section 7, idea 46 case 3)
 
@@ -1766,6 +1796,15 @@ head_sha, head_repo, base_ref, url, updated_at}`; `404` → `not_found`, another
 else → `upstream_error` for that pull request. One final response `{step:"done", pulls}`. Log lines never name a
 repository or a number. The GitHub double computes `mergeable` asynchronously like GitHub (first read after head or
 base moved `null`) and offers `POST /_double/commits` to move a base in tests.
+
+**Migration numbers** (HOT-54, [ADR-386](../adr/386-migration-numbers-of-parallel-pull-requests.md) §2): an open pull
+request whose base declares `.agent/migrations.json` gets `migrations: {blocked, findings, added, overlaps}`
+(`github.migration_numbers`): `blocked` when merging would leave a series with a number twice, a gap or a changed
+migration; each finding `{series, code, file, free}` (`changed`, `name`, `taken`, `duplicate`, `gap`; `free` the number
+to take); `added` the pull request's new migrations; `overlaps` the other pull requests of the request on the same base
+that take one of its numbers. Reads: the declaration and each directory once per repository and base
+(`GET …/contents/<path>?ref=<base>`), the files of each pull request (`GET …/pulls/{n}/files`), all through the
+response cache. A read that fails leaves `migrations` out for that pull request.
 
 ### 11.6 `claude.login` of a further subscription – full login (KOR-71, ADR-092 §1)
 

@@ -56,7 +56,7 @@ const TRIANGLE = 'w-3 shrink-0 text-xs text-gray-600';
 /** Texts of the area with the time to a reset, the age of a read and the name of a window. */
 export function useTexts() {
   const { t, locale } = useI18n();
-  // the release time as the counter and the section "Model access and quotas" write it (ADR-081 section 6)
+  // the release time as the section "Model access and quotas" writes it (ADR-081 section 6)
   const clock = useClock();
   const until = (at: number, now: number): string => {
     const parts = untilParts(at, now);

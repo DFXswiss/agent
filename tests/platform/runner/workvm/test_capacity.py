@@ -47,6 +47,25 @@ def test_live_work_vms_and_pool_entries_count_against_the_budget(dsn: str) -> No
     ]
 
 
+def test_idle_task_and_session_vms_yield(dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """HOT-50 (ADR-364): an idle work VM holds no room another VM needs. 18 of 20 work VMs had not run a command for
+    more than ten minutes and still held the host; now the idle ones count as yielding (asked without a guest call)."""
+    asked: list[bool] = []
+
+    class Fake:
+        async def idle(self, *, jobs: bool = True) -> list[Any]:
+            asked.append(jobs)
+            return [ROW]
+
+    async def body(db: Any) -> Usage:
+        await records.insert(db, ROW)
+        return await capacity.usage(SimpleNamespace(pool=db))
+
+    monkeypatch.setattr(capacity, "existing", lambda context: Fake())
+    assert run(dsn, body) == Usage(vms=1, memory_mib=8192, yielding_vms=1, yielding_mib=8192)
+    assert asked == [False]
+
+
 def test_reclaim_asks_the_work_vms_to_give_way(monkeypatch: pytest.MonkeyPatch) -> None:
     class Fake:
         async def give_way(self, need_mib: int) -> int:

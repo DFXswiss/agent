@@ -14,6 +14,9 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    not fit gets the status `error` on the context `agent/ci` with the JSON pointer of the problem.
 4. **Archive**: the head's tarball into the spool (`<spool>/<random>.tar.gz`, `AppGitHub.archive`), deleted when every
    check of the head has ended. Each check gets the status `pending` ("queued") and the head is audited `accepted`.
+5. **Migration numbers** (HOT-54, `migrations.MigrationGate`): every open pull request of a base that declares
+   `.agent/migrations.json` gets the status `agent/migrations` - also one refused in step 2, since this reads names
+   and runs nothing.
 
 Every `TICK_S` seconds (`advance`), for every check:
 
@@ -27,8 +30,8 @@ Every `TICK_S` seconds (`advance`), for every check:
   The output stays in the encrypted log of the task; GitHub gets no line of it. A check the runner no longer knows
   (`not_found`: the runner restarted) ends `error` (`runner_restarted`) and is never repeated silently.
 
-A status that GitHub did not take is posted again on the next tick. Statuses are only ever written by the app on the
-commit of the head: the app has no other write right.
+A status that GitHub did not take is posted again on the next tick (the migration status on the next poll). Statuses
+are only ever written by the app on the commit of the head: the app has no other write right.
 
 Metrics: `<textfile dir>/agent_ci.prom` every tick (`Metrics.render`), labels are closed codes only - no repository,
 branch or person names: `agent_ci_heads_accepted_total`, `agent_ci_heads_refused_total{reason}`,
@@ -60,6 +63,7 @@ from agent_runner.ci.attribution import Attribution, Pulls, Refusal, attribute
 from agent_runner.ci.definition import PATH, Check, DefinitionError, parse
 from agent_runner.ci.github import GitHubUnavailable, Pull
 from agent_runner.ci.link import LinkDown, LinkRefused
+from agent_runner.ci.migrations import MigrationGate
 from agent_runner.ci.repos import CiConfig, Repository
 from agent_runner.metrics.textfile import Metric, render
 
@@ -244,6 +248,8 @@ class Controller:
     refused: dict[tuple[str, int], str] = field(default_factory=dict)
     """Heads not checked: `(repository key, number)` -> head SHA (audited once per head)."""
     metrics: Metrics = field(default_factory=Metrics)
+    migrations: MigrationGate | None = None
+    """Step 5 of the module docstring (None: not checked)."""
 
     @property
     def pulls(self) -> Pulls:
@@ -297,6 +303,8 @@ class Controller:
             await self._close_gone(repository, {pull.number for pull in pulls})
             for pull in pulls:
                 await self._pull(repository, pull)
+            if self.migrations is not None:
+                await self.migrations.poll(repository, pulls)
         if complete:
             self.metrics.polled_at = self.clock()
         self.sweep_spool()
@@ -638,7 +646,9 @@ def main(argv: Sequence[str] | None = None, *, run: Callable[[Coroutine[Any, Any
         line("agent-ci: the GitHub App is not set up; run `agent-ci --config <file> setup` first")
         return 2
 
-    controller = Controller(config, RunnerLink(config.socket), AppGitHub(config, config.key_file.read_bytes), line)
+    github = AppGitHub(config, config.key_file.read_bytes)
+    controller = Controller(config, RunnerLink(config.socket), github, line)
+    controller.migrations = MigrationGate(github, line, failed=lambda call: controller.metrics.github.update([call]))
 
     async def service() -> None:
         stopping = asyncio.Event()

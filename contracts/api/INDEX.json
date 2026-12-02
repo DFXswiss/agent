@@ -1914,6 +1914,23 @@
     },
     {
       "method": "POST",
+      "path": "/v1/device/pr-outcomes",
+      "name": "device-pr-outcomes-post",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:session"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-pr-outcomes-post.request.json",
+      "response": "api/device-pr-outcomes-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "HOT-53"
+    },
+    {
+      "method": "POST",
       "path": "/v1/device/sessions/{session}/browser/live",
       "name": "device-browser-live",
       "section": "6.1",

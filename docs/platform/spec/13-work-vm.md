@@ -571,8 +571,9 @@ use. The work VM and its free browser (`workvm_browse`) stay as they are and unw
   cancellation; a failed deletion stays `deleting` for the sweep.
 - **Failure and restart** (idea 44): a call that runs into its time limit answers `ok:false` with `error` "timeout"
   and keeps the VM (a slow page is not a failure). Only when the helper then does not answer a probe (`selftest`, 10 s)
-  or the VM is gone, the VM is deleted (`vm_lost`). A runner restart deletes every VM (`restart`, §7) but keeps the
-  browser sessions open. The next call of an open browser session without a live VM obtains a fresh VM, writes
+  or the VM is gone, the VM is deleted (`vm_lost`). A runner restart deletes the browser VMs (with the run and login
+  VMs: their owner went with the old process; `restart`, §7 - task and session work VMs are adopted, ADR-059
+  addendum 5) but keeps the browser sessions open. The next call of an open browser session without a live VM obtains a fresh VM, writes
   `browser.state` `restarted` (reason `vm_lost` or `restart`) and answers with the `notice` "The browser VM failed and
   was started again; open pages, cookies and sign-ins are gone." – `browser_navigate {url}` runs on the fresh VM, any
   other tool answers `ok:false` with that notice and the blank page. `seq` continues; idle still closes such a

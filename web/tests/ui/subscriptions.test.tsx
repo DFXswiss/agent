@@ -106,7 +106,6 @@ async function operator(t: CredWorld, subscriptions: unknown[]) {
     own: { windows: [], unreadable: null, limited: null },
     operator: { granted: true, subscriptions },
     platform: { available: true },
-    summary: { usable: 0, exhausted: 0, next_release: null },
   }));
 }
 

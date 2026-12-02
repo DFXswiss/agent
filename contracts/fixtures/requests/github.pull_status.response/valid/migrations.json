@@ -1,0 +1,31 @@
+{
+  "step": "done",
+  "pulls": [
+    {
+      "repo": "Example-Org/example-repo",
+      "number": 17,
+      "found": true,
+      "title": "Add the quota table",
+      "state": "open",
+      "draft": true,
+      "merged": false,
+      "mergeable": true,
+      "mergeable_state": "draft",
+      "head_ref": "feature/quota",
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "head_repo": "Example-Org/example-repo",
+      "base_ref": "develop",
+      "url": "https://github.com/Example-Org/example-repo/pull/17",
+      "updated_at": "2026-12-01T21:07:00Z",
+      "migrations": {
+        "blocked": true,
+        "findings": [
+          {"series": "runner", "code": "taken", "file": "0049_operation_quota.sql", "free": 50},
+          {"series": "hub", "code": "changed", "file": "0001_hub.sql", "free": null}
+        ],
+        "added": [{"series": "runner", "version": 49}],
+        "overlaps": [{"number": 18, "series": "runner", "version": 49}]
+      }
+    }
+  ]
+}

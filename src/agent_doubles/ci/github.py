@@ -10,8 +10,10 @@
 - The repository routes need an installation token of an installation that holds the repository (`404` otherwise)
   and the permission (`403 Resource not accessible by integration` otherwise):
   - `GET /repos/{owner}/{repo}/pulls` (`pull_requests: read`): the open pull requests (`pulls`), as given;
-  - `GET /repos/{owner}/{repo}/contents/{path}?ref=<sha>` (`contents: read`): a file of `files` base64-encoded, else
-    `404`;
+  - `GET /repos/{owner}/{repo}/pulls/{number}/files` (`pull_requests: read`): the files of `pull_files`, as given (one
+    page; HOT-54);
+  - `GET /repos/{owner}/{repo}/contents/{path}?ref=<sha or branch>` (`contents: read`): a file of `files`
+    base64-encoded, else the listing of a directory of `directories` (`[{name, path, type: "file"}]`), else `404`;
   - `GET /repos/{owner}/{repo}/tarball/{sha}` (`contents: read`): `302` to `<origin>/codeload/{owner}/{repo}/
     legacy.tar.gz/{sha}`, which answers the archive of `archives` without any credential (a request that carries
     one is `400`);
@@ -35,6 +37,7 @@ Answer = tuple[int, dict[str, str], bytes]
 TOKEN = re.compile(r"/app/installations/(\d+)/access_tokens")
 REPO = r"/repos/([^/]+/[^/]+)"
 PULLS = re.compile(REPO + r"/pulls")
+PULL_FILES = re.compile(REPO + r"/pulls/(\d+)/files")
 CONTENTS = re.compile(REPO + r"/contents/(.+)")
 TARBALL = re.compile(REPO + r"/tarball/([0-9a-f]{40})")
 STATUSES = re.compile(REPO + r"/statuses/([0-9a-f]{40})")
@@ -72,6 +75,10 @@ class CiGitHub:
     """`repo (lower case) -> [pull request objects]` (the open ones)."""
     files: dict[tuple[str, str, str], bytes] = field(default_factory=dict)
     """`(repo, sha, path) -> content`."""
+    directories: dict[tuple[str, str, str], list[str]] = field(default_factory=dict)
+    """`(repo, ref, path) -> file names` of a directory."""
+    pull_files: dict[tuple[str, int], list[Any]] = field(default_factory=dict)
+    """`(repo, number) -> [file objects]` of `GET .../pulls/{number}/files`."""
     archives: dict[tuple[str, str], bytes] = field(default_factory=dict)
     """`(repo, sha) -> tar.gz`."""
     statuses: list[tuple[str, str, dict[str, Any]]] = field(default_factory=list)
@@ -189,6 +196,7 @@ class CiGitHub:
     ) -> Answer | None:
         routes: list[tuple[str, re.Pattern[str], str, str, str]] = [
             ("GET", PULLS, "pulls", "pull_requests", "read"),
+            ("GET", PULL_FILES, "files", "pull_requests", "read"),
             ("GET", CONTENTS, "contents", "contents", "read"),
             ("GET", TARBALL, "tarball", "contents", "read"),
             ("POST", STATUSES, "statuses", "statuses", "write"),
@@ -206,11 +214,17 @@ class CiGitHub:
                 return fault
             if key == "pulls":
                 return self._json(200, self.pulls.get(repo, []))
+            if key == "files":
+                return self._json(200, self.pull_files.get((repo, int(match.group(2))), []))
             if key == "contents":
                 ref = parse_qs(query).get("ref", [""])[0]
                 content = self.files.get((repo, ref, match.group(2)))
                 if content is None:
-                    return self._json(404, NOT_FOUND)
+                    names = self.directories.get((repo, ref, match.group(2)))
+                    if names is None:
+                        return self._json(404, NOT_FOUND)
+                    listing = [{"name": name, "path": f"{match.group(2)}/{name}", "type": "file"} for name in names]
+                    return self._json(200, listing)
                 encoded = base64.b64encode(content).decode()
                 return self._json(200, {"type": "file", "encoding": "base64", "content": encoded})
             if key == "tarball":

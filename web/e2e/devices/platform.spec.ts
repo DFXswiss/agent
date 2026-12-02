@@ -30,7 +30,7 @@ test('a platform device is assigned from the verified candidates; access follows
   page,
   baseURL,
 }) => {
-  // a device with one free slot of eight: capacity low (03-api.md section 4.6.2)
+  // a device without room: capacity low (03-api.md section 4.6.2)
   const ada = await freshUser(page, baseURL!, { free: 0, poolReady: 0 });
   const user = await PageUser.open(page, ada.recoveryCode);
   const defaultWg = (await user.log(ada.org)).state.defaultWg;
@@ -41,7 +41,7 @@ test('a platform device is assigned from the verified candidates; access follows
   await expect(item.getByTestId('devices.item.kind')).toHaveText('Platform device');
   await expect(item.getByTestId('devices.item.online')).toHaveText('Online');
   await expect(item.getByTestId('devices.item.capacity-low')).toBeVisible();
-  await expect(item.getByTestId('devices.item.capacity')).toContainText('8 of 8 VM slots in use');
+  await expect(item.getByTestId('devices.item.capacity')).toContainText(/GiB memory in use/);
   let log = await user.log(ada.org);
   expect(log.state.assigned(ada.device, defaultWg)).toBe(true);
   expect(log.state.member(ada.device)!.platformSeq).not.toBeNull();
@@ -79,7 +79,7 @@ test('a platform device is assigned from the verified candidates; access follows
   const second = await newDevice({ free: 6, poolReady: 1 });
   const acmeWg = (await user.log(acme)).state.defaultWg;
   await assign(page, acmeWg, second);
-  await expect(device(page, second).getByTestId('devices.item.capacity')).toContainText('2 of 8 VM slots in use');
+  await expect(device(page, second).getByTestId('devices.item.capacity')).toContainText(/GiB memory in use/);
   await expect(device(page, second).getByTestId('devices.item.capacity-low')).toHaveCount(0);
   log = await user.log(acme);
   expect(log.state.assigned(second, acmeWg)).toBe(true);

@@ -540,6 +540,44 @@ def test_an_operator_file_without_another_one_pauses_its_session(store_dsn: str,
     run(store_dsn, tmp_path, body, own=False, desired_state=state(entry(1)))
 
 
+@pytest.mark.parametrize("used_up", ["a", "b"])
+def test_a_start_takes_the_usable_subscription_and_never_waits_on_the_used_up_one(
+    store_dsn: str, tmp_path: Path, used_up: str
+) -> None:
+    """2026-12-01 (owner: "es gibt keine knappheit"): two subscriptions, one used up, one usable - the session starts
+    at once on the usable one: no wait, no pause, its first prompt is not held."""
+
+    async def body(found: FKit) -> None:
+        await mark(found, limits.operator_key(used_up), until=AT + 2 * HOUR)
+        usable, n = ("b", 2) if used_up == "a" else ("a", 1)
+        assert (await found.start()).started, found.log()
+        sid = session_id()
+        assert found.pool.bindings == {sid: usable}
+        assert [c["auth_value"] for _s, c in found.credentials()] == [f"Bearer {token(n)}"]
+        assert await found.pause_row(sid) is None
+        assert sid not in pauses.holding(found.context)
+        assert "model_wait" not in found.log()
+        assert f"runner.model operator_subscription session_id={sid} file={usable}" in found.log()
+
+    run(store_dsn, tmp_path, body, own=False)
+
+
+def test_a_start_waits_only_when_no_subscription_is_usable_and_says_why(store_dsn: str, tmp_path: Path) -> None:
+    """Both used up: the session waits for the earlier release, and the log names every entry with its reason."""
+
+    async def body(found: FKit) -> None:
+        await mark(found, limits.operator_key("a"), until=AT + 2 * HOUR)
+        await mark(found, limits.operator_key("b"), until=AT + HOUR)
+        # the preference `subscription`: own subscription, then the pool - no DFX access after it
+        assert (await found.start(model_access_pref="subscription")).started, found.log()
+        sid = session_id()
+        assert found.pool.bindings == {sid: "b"}  # the earliest release
+        assert f"model_wait session_id={sid}" in found.log()
+        assert "runner.model operator_pool_empty problem=none skipped=a:exhausted,b:exhausted" in found.lines
+
+    run(store_dsn, tmp_path, body, own=False)
+
+
 def test_an_exhausted_org_holds_the_session_for_credit(store_dsn: str) -> None:
     async def body(found: FKit) -> None:
         sid = await running(found)
