@@ -75,7 +75,9 @@ session created after the end of its previous turn and decided after the last hu
    `needs_decision/device_missing`; `device_offline`, `placement_offline` → `blocked/device_unreachable`;
    `credit_exhausted` → `needs_decision/credit_empty`; `capacity_exhausted`, `wg_vm_limit`, `placement_full`,
    `keys_pending` (a key of an organization device is still on its way) → `working/queued`; without a known reason:
-   no active device assigned to the workgroup → `needs_decision/device_missing`, otherwise `working/queued`.
+   no active device assigned to the workgroup → `needs_decision/device_missing`, otherwise `working/queued`. Before
+   all of these: a local main session (ADR-308 second revision; it runs on its starter's own computer, which is no
+   device) → `working/starting`.
 5. Task `starting` → `working/starting`. Task `working` → an operation of the task `accepted` or `executing` →
    `working/operation`; no session of depth 0 `working` but a subagent `working` → `working/subagents`; else
    `working/working`.
