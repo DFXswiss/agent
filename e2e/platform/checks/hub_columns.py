@@ -79,6 +79,8 @@ CONTENT: dict[str, frozenset[str]] = {
     "bytes": frozenset({"bytea"}),  # public keys, signatures, hashes, challenges, ciphertext
     "code": frozenset({"text"}),  # one token: an ID, a kind, a state, a code, a hash, a version
     "codes": frozenset({"ARRAY"}),
+    # a list of UUIDs (`uuid[]`): no text to check, like `uuid` (`codes` would compare a uuid with the token pattern)
+    "uuids": frozenset({"ARRAY"}),
     "json": frozenset({"jsonb", "text"}),  # a JSON document whose strings are tokens (signed entries, headers)
     "lines": frozenset({"text"}),  # lines of tokens (a signed statement)
     # written by the operator on the hub device, never by a user: a price list, the reason of a credit (ADR-062)
@@ -130,6 +132,7 @@ device: logs | id:uuid@ids kind:code kem_pub:bytes sig_pub:bytes owner_org:uuid 
   updated_at:time features:codes@metrics offline_since:time@metrics name_hint:hardware@metrics
 device_enrollment: logs | invite_id:code device_id:uuid request:json created_at:time certified_at:time
 device_presence: metrics | device_id:uuid hub_instance:code connected_at:time last_heartbeat_at:time
+  inbox_drained:uuids
 device_request: operations | id:uuid user_id:uuid device_id:uuid kind:code state:code envelope:json@ciphertext
   created_at:time expires_at:time org_id:uuid slot:uuid
 device_response: operations | request_id:uuid seq:number envelope:json@ciphertext created_at:time
@@ -232,7 +235,7 @@ session: tasks | id:uuid task_id:uuid org_id:uuid wg_id:uuid owner_id:uuid devic
   agent_path:code@mainagents
   local_session:flag
   recovery_of:uuid recovery_cause:code recovery_attempt:number placed_at:time
-  local_seen_at:time local_control:code
+  local_seen_at:time local_control:code draft_missing_since:time@contexts
 session_ping: notifications | id:uuid session_id:uuid kind:code level:code ref:code created_at:time
   delivered_at:time
 session_transition: tasks | session_id:uuid seq:number state:code reason:code at:time received_at:time

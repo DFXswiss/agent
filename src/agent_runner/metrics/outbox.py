@@ -7,7 +7,8 @@
 - device: CPU from `top`, memory from `vm_stat`/`hw.memsize`, disk from `df`, network from `netstat -ib`, uptime
   from the boot time; `reachable` true, `state` `active` (`sync_fatal` while pushing is stopped); free VM slots and
   free VM memory budget from the capacity; `device_load` the split of the RAM and cores (DEVICE-LOAD,
-  `agent_runner.metrics.load`), null without its probes.
+  `agent_runner.metrics.load`), null without its probes; `vm_queue`, the VM start queue of the device's admission
+  (VM-QUEUE), when the snapshot has it.
 - vm: CPU (guest delta or VZ `%cpu`), memory measured inside the guest / configured memory (MEMORY-HEALTH:
   `mem_used_bytes` = MemTotal - MemAvailable, with `mem_total_bytes`, `mem_available_bytes`, the PSI fields,
   `oom_kills_total` and `mem_probe`; `agent_runner.metrics.memory`), disk file blocks / disk size, hostagent bytes, VZ
@@ -143,6 +144,7 @@ def samples_of(snapshot: Snapshot, device_id: str, sessions: Iterable[SessionEnt
             free_vm_slots=capacity.slots_free,
             free_mem_bytes=max(capacity.budget_mib - capacity.used_mib, 0) * MIB,
             device_load=None if device.load is None else device.load.document(),
+            **({} if snapshot.vm_queue is None else {"vm_queue": snapshot.vm_queue}),
         )
     ]
     for vm in snapshot.vms:

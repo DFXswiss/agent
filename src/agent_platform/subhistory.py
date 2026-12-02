@@ -1,4 +1,4 @@
-"""`subscriptions history`: the course of "net x% free" of every provider (SUB-HISTORY, ADR-091 section 3c; twin of
+"""`subscriptions history`: the course of "net x% free" per category and provider (SUB-HISTORY, ADR-091 §3c; twin of
 `web/src/core/subscriptions/history.ts` and the chart at the top of "My subscriptions").
 
 `subscriptions history [--range 1h|5h|24h|7d|30d|90d] [--fable]` reads `GET /v1/me/subscriptions/history` for the
@@ -10,17 +10,17 @@ while the hub's state counts it as not usable; one without a measurement and an 
 categories are those of the page: `workspace` ("DFX Workspace", every subscription sessions may use) and `view` ("View
 only", use "measure only"), each with its own total and its own gaps. A subscription counts in a step with its newest
 measurement up to the step's end, whatever its age, as on the page (the hub also gives the newest one before the range);
-a step in which no subscription was measured - none in the step and none at most `STALE_MS` before its end - is `null`
-(a gap). The token files of the organizations the verified platform log grants the operator's subscriptions count for
-the holder of the platform role `operator` (a file named like an own subscription - its record's own name, the primary
-one's sealed name - is that subscription, as on the page). The answer: the range, its span and step, and per category
-that holds a subscription and provider (`lines`) its points `{at, free_percent}` (the start of the step). A malformed
-answer of the hub is `response_invalid`.
+a step in which no subscription was measured - none in the step and none at most `STALE_MS` before its end, now for the
+step that holds now - is `null` (a gap); a record used up until a release that has passed by then counts as usable
+again, as the page's list computes it. The token files of the organizations the verified platform log grants the
+operator's subscriptions count for the holder of the platform role `operator` (a file named like an own subscription -
+its record's own name, the primary one's sealed name - is that subscription, as on the page). The answer: the range,
+its span and step, and per category that holds a subscription and provider (`lines`) its points `{at, free_percent}`
+(the start of the step). A malformed answer of the hub is `response_invalid`.
 """
 
 from __future__ import annotations
 
-import time
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlencode
@@ -28,6 +28,7 @@ from urllib.parse import urlencode
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
+from agent_platform.inbox import now_ms
 from agent_platform.modelaccess import parsed_time
 from agent_platform.subscriptions import overview
 from agent_runner.crypto.encoding import format_time
@@ -41,7 +42,9 @@ RANGES = {
     "90d": (7_776_000, 21_600),
 }
 """Per range its length and step in seconds: those of the web (`HISTORY_RANGES` of
-`web/src/core/subscriptions/history.ts`)."""
+`web/src/core/subscriptions/history.ts`). Not those of `monitoring --range` (`agent_platform.inbox.RANGES`): its 1 h
+reads the raw samples in 15-second steps and it has no 5 h, while every range here is read in the hub's 5-minute
+buckets at least."""
 DEFAULT_RANGE = "24h"
 STALE_MS = 30 * 60 * 1000
 """How old the newest measurement may be at the end of a step for the step to have a point (two rounds of 15 min)."""
@@ -52,10 +55,6 @@ PROVIDER = ("claude", "Claude")
 WORKSPACE, VIEW = "workspace", "view"
 CATEGORIES = (WORKSPACE, VIEW)
 """The categories of the page (`CATEGORIES` of the web): what sessions may use, what is only to look at."""
-
-
-def now_ms() -> int:
-    return int(time.time() * 1000)
 
 
 def _ms(value: object) -> int | None:
@@ -85,14 +84,22 @@ def _windows(value: object) -> list[tuple[str, float, int | None]]:
     return found
 
 
-def _state(value: object) -> str:
+def _state(value: object) -> tuple[str, int | None]:
+    """The hub's state of a record and the release of a used-up one (None when unknown)."""
     if not isinstance(value, dict) or not isinstance(value.get("usable"), bool):
         raise unverified("response_invalid")
-    return "usable" if value["usable"] else "exhausted"
+    return ("usable", None) if value["usable"] else ("exhausted", _ms(value.get("release")))
 
 
 def _measured(
-    at: int, unreadable: bool, windows: list[Any], *, usage: str | None, fable: str | None, fable_windows: Any
+    at: int,
+    unreadable: bool,
+    windows: list[Any],
+    *,
+    usage: str | None,
+    fable: str | None,
+    fable_windows: Any,
+    releases: tuple[int | None, int | None] = (None, None),
 ) -> dict[str, Any]:
     return {
         "at": at,
@@ -101,6 +108,8 @@ def _measured(
         "usage": usage,
         "fable_usage": fable,
         "fable_windows": fable_windows,
+        "release": releases[0],
+        "fable_release": releases[1],
     }
 
 
@@ -112,18 +121,53 @@ def record_sample(value: object) -> dict[str, Any]:
     if at is None or not isinstance(reading.get("unreadable"), bool):
         raise unverified("response_invalid")
     windows = _windows(reading.get("windows"))
-    usage, fable = _state(value.get("state")), _state(value.get("fable_state"))
-    return _measured(at, reading["unreadable"], windows, usage=usage, fable=fable, fable_windows=None)
+    (usage, release), (fable, fable_release) = _state(value.get("state")), _state(value.get("fable_state"))
+    return _measured(
+        at,
+        reading["unreadable"],
+        windows,
+        usage=usage,
+        fable=fable,
+        fable_windows=None,
+        releases=(release, fable_release),
+    )
 
 
 def file_sample(value: object) -> dict[str, Any] | None:
-    """One sample of a token file as the web's row of it (`operatorRow`, `fileFable`); None for a file never read."""
+    """One sample of a token file as the web's row of it (`operatorRow`, `fileFable`), with its entry from each later
+    reset of its windows on (`later`: the hub computes the entry at the time of the request); None for a file never
+    read."""
     entry = value.get("entry") if isinstance(value, dict) else None
     at = _ms(value.get("at")) if isinstance(value, dict) else None
     if at is None or not isinstance(entry, dict) or not isinstance(entry.get("readable"), bool):
         raise unverified("response_invalid")
     if entry.get("fetched_at") is None:
         return None
+    later = value.get("later") or [] if isinstance(value, dict) else []
+    if not isinstance(later, list) or not all(isinstance(item, dict) for item in later):
+        raise unverified("response_invalid")
+    found = _file_entry(at, entry)
+    found["later"] = sorted((_later(at, item) for item in later), key=lambda item: item[0])
+    return found
+
+
+def _later(at: int, item: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    start, entry = _ms(item.get("from")), item.get("entry")
+    if start is None or not isinstance(entry, dict) or not isinstance(entry.get("readable"), bool):
+        raise unverified("response_invalid")
+    return start, _file_entry(at, entry)
+
+
+def at_time(sample: dict[str, Any] | None, at: int) -> dict[str, Any] | None:
+    """A sample as it counts at `at`: a token file with the newest of its later entries from before `at` (`entryAt` of
+    the web), anything else as it is."""
+    if sample is None:
+        return None
+    later = [found for start, found in sample.get("later", []) if start <= at]
+    return later[-1] if later else sample
+
+
+def _file_entry(at: int, entry: dict[str, Any]) -> dict[str, Any]:
     state = entry.get("state")
     counted = state in ("usable", "exhausted")
     usage = state if counted else "other"
@@ -145,6 +189,11 @@ def figure(sample: dict[str, Any] | None, fable: bool, now: int) -> float | None
     if sample is None or sample["unreadable"]:
         return None
     usage = sample["fable_usage"] if fable else sample["usage"]
+    release = sample["fable_release"] if fable else sample["release"]
+    # a record used up until a release that has passed by `now` is usable again (`stateAt` of the web: the hub's list
+    # computes the state at the time it is read); a token file keeps its snapshot's state, as the page shows it
+    if usage == "exhausted" and release is not None and release <= now:
+        usage = "usable"
     if usage == "exhausted":
         return 0.0
     if usage is None:
@@ -231,6 +280,7 @@ def history(account: Account, range_id: str, fable: bool) -> dict[str, Any]:
         raise PlatformError("invalid_argument", reason="range")
     seconds, step = RANGES[range_id]
     now = now_ms()
+    # the window ends with the step that holds now, as the web's `seriesWindow`
     until = (now // (step * 1000) + 1) * step * 1000
     since = until - seconds * 1000
     query = urlencode({"since": _text(since), "until": _text(until), "step": str(step)})
@@ -268,10 +318,12 @@ def _point(rows: list[tuple[Any, ...]], start: int, end: int, fable: bool, now: 
     """The total of one category in the step `[start, end)`: the mean of the figures of its subscriptions with their
     newest measurement, null when none of them was measured recently."""
     counted, measuring = [], False
+    # the step that holds now ends in the future: it is computed, and its age measured, at now
+    at = min(end, now)
     for _entry, own, named in rows:
-        sample = sample_at(own, end) or sample_at(named, end)
-        measuring = measuring or fresh(sample, start, end)
-        found = figure(sample, fable, min(end, now))
+        sample = sample_at(own, at) or sample_at(named, at)
+        measuring = measuring or fresh(sample, start, at)
+        found = figure(at_time(sample, at), fable, at)
         if found is not None:
             counted.append(found)
     return {"at": _text(start), "free_percent": sum(counted) / len(counted) if counted and measuring else None}
@@ -287,7 +339,8 @@ def register(tree: Tree) -> None:
         group,
         "history",
         _history,
-        'the course of "net free" per provider over 1, 5, 24 hours, 7, 30 or 90 days (the chart of "My subscriptions")',
+        'the course of "net free" per category and provider over 1, 5, 24 hours, 7, 30 or 90 days (the chart of'
+        ' "My subscriptions")',
         example="agent-platform subscriptions history --range 7d",
         words="verlauf netto frei kurve diagramm zeitraum abos history course net free chart range subscriptions",
     )

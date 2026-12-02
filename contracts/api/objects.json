@@ -214,6 +214,10 @@
             "agent"
           ],
           "description": "who booked a closed task as completed (HOT-53): a person, the system after its pull requests ended, or its own agent; absent while the task is open and for a task closed before the hub recorded it"
+        },
+        "no_pr_at": {
+          "$ref": "../common.json#/$defs/time",
+          "description": "the \"no PR\" mark (contracts/changes/DRAFT-PR.md): the earliest first change of a repository the task's sessions reported without a known pull request, plus ten minutes; the task list shows \"No PR\" from this time on; absent while none is reported, for a closed task and while the task has a linked pull request that is open or merged"
         }
       },
       "required": [
