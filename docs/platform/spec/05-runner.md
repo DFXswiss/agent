@@ -368,8 +368,10 @@ point 9).
   `/etc/nftables.d/agent-sessions.nft` (§4.3); users and groups (§5.1); `/srv/sessions` own bind mount
   `noexec,nosuid,nodev` (fstab); systemd units `agent-guest-control.service` and `agent-guest-api.service`
   (enabled); a boot-time unit `agent-guest-harden.service` (runs **every boot**, after cloud-init, because Lima
-  re-runs cloud-init on every clone and restores the default user's sudo) restricts the Lima default user's sudo
-  to `systemctl restart agent-guest-*` and consumes the control token (below).
+  re-runs cloud-init on every clone and writes the default user's sudo rule) replaces that rule by the image's own
+  (`/etc/sudoers.d/90-agent-guest`: the Lima default user - the runner account on the host, the only member of
+  `agent-ctl` - has root, in production goldens too; ADR-465 section 6) and consumes the control token (below).
+  Session users have no sudo rule; nftables, the peer/UID checks, the turn check and TEST_MODE are unchanged.
 - Build: `agent-runner image build` → `limactl create --name=golden-build-<hex>` + `start` → provisioning →
   `exec_libs` computation (`ldd` of `/opt/claude/claude` and of the Python interpreter + `_ctypes`; realpaths,
   sorted, unique) stored in `/opt/agent-guest/exec-paths.json` → Landlock ABI probe stored in
@@ -1062,7 +1064,8 @@ blank line); it is part of the decision, not an addon. A row without it gets no 
 ### 5.5 Other hook handling
 
 - `PostToolUse` for `Write`/`Edit`: journal `session.file` (path, sha256 of the new content read by control,
-  size, patch ≤ 64 KiB) and `session.tool`.
+  size, patch ≤ 64 KiB) at once and `session.tool`; the file hint of the same call is checked by control within 5 s
+  without waiting for a walk of the workspace (§6.4).
 - `Stop`: main session → state `idle`; subagent session → completion (§13). `StopFailure` → `session.status`
   with error.
 - `PermissionRequest`, `PermissionDenied`: journal only (mode `dontAsk` never asks).
@@ -1080,6 +1083,64 @@ blank line); it is part of the decision, not an addon. A row without it gets no 
   notice of §8 once as `additionalContext` (`contracts/mcp/objects.json#/$defs/session_notice`), before a ping
   notice (joined by a blank line). Claude Code 2.1.330 sends no `SessionStart` hook (ADR-029), so the first decorated
   answer is the earliest point.
+- Draft pull request before the code (contracts/changes/DRAFT-PR.md, addon `hook_addons/draft_pr.py`,
+  `agent_guest.draftpr`): a `PostToolUse` of `Write`, `Edit`, `MultiEdit` or `NotebookEdit` below
+  `repos/<owner>/<name>/` of the workspace or of `workvm_sync` `from_vm` of a directory at or below it, or a
+  `github.commit` with a change the tool `request_operation` saw
+  accepted (`succeeded`/`duplicate` with `files_changed` above 0, `pending` without `allow_empty`), is a change of that
+  repository; the empty initial commit, a refused, denied or failed commit and a push are not. The first change of a
+  repository for which no pull request of the session's task is known to the guest (a `github.create_pull_request` of
+  the task that `succeeded` or was a `duplicate`, recorded per task in `guest_meta`; the branch does not matter) gets
+  the instruction to open the draft now - in the same hook answer, for a commit in the answer of that
+  `request_operation` call - as a session notice (`agent.dfx.swiss session notice: `) before the other notices, and
+  the journal record `session.pr_missing {since, at}` once per task and repository. Later changes, reads and files
+  outside a checkout say nothing and cost no database write (a path outside a checkout and a repository already
+  settled are decided in memory; other `request_operation` calls ask nothing). The runner turns the record into the
+  outbox audit `session.pr_missing {since}`; the hub names `task_row.no_pr_at` (that time plus ten minutes) while the
+  task is open and has no linked pull request that is open or merged, and the task list shows "No PR" from then on.
+
+### 5.6 Operator profiles (py-spy, ADR-465)
+
+A platform operator takes a profile of a platform process without a shell in the VM or on the device:
+`agent-platform device profile` sends the device request `process.profile` (E2E sealed like every device request).
+
+- **Who.** The runner serves only a request the user signed itself (not one of the user's agents, so no session and
+  no hosted orchestrator) of a user with the platform role `operator` in the verified platform log; anyone else gets
+  `failed` `forbidden`. The guest serves the capture only on the control socket (root:`agent-ctl` 0660, control
+  token, `POST /v1/profile`); `api.sock` and the API port have no such route or op, nftables and the peer checks
+  are unchanged.
+- **Targets.** `control` (`agent_guest.control`) or `server` (`agent_guest.server`, the main PID of
+  `agent-guest-api.service`) of a running VM of the device, named by VM ID or Lima instance name; or `runner` (the
+  device's `agent_runner run` with its children). Work VMs (`wvm-…`) run neither guest process; they have no target.
+- **Modes.** `record` samples for `seconds` (1-300, default 30) at `rate` per second (1-1000, default 100) with the
+  flags `threads`, `gil`, `idle`, `native`, `subprocesses` and gives speedscope JSON; `dump` takes all thread stacks
+  once (`native`, `subprocesses`). The command line also writes an SVG flame graph and lists the 15 frames of most
+  self time.
+- **Never local variables.** No option reaches py-spy's `--locals`: `agent_guest.profiler` builds every command
+  line and refuses one that names it before anything runs; the wrapper on the device has no way to pass it either.
+  A profile holds function names, file names and line numbers only.
+- **The target runs on.** py-spy runs `--nonblocking` (it reads the target's memory without stopping it). The one
+  exception is `native`: py-spy unwinds native stacks only by pausing each sampled thread for the moment of its
+  sample and refuses `--native` with `--nonblocking`, so a native capture pauses the target that briefly per sample;
+  where py-spy has no native unwinding (macOS, some architectures) it is `failed`. At most one capture per process
+  at a time: the slot of a request is its `vm` and `target` (§11.1), so captures of different processes run side by
+  side, a newer request for the same process replaces the older request, and a capture already running in the
+  guest refuses the newer one (`busy`, guest `409 state_conflict`) until it ends. py-spy is killed after the
+  duration plus 30 s. The output is bounded: 64 MiB before compression, and at most 3.75 MiB of gzip (24 chunks of
+  160 KiB) in the answer, because the command line reads every response in one hub answer of at most 8 MiB and a
+  sealed full chunk is about 291 000 characters; a larger profile is `too_large` before it is sent. Checking and
+  compressing run in a worker thread of the runner, never on its event loop.
+- **Pinned binaries.** The guest image installs the binary of the pinned py-spy wheel (`images/versions.json`
+  `py_spy*`, sha256) to `/opt/agent-guest/bin/py-spy` (root, 0700). On a platform device `agent-runner service install
+  --profile platform` (root) installs the pinned macOS wheel's binary, the root-owned wrapper
+  `/usr/local/libexec/agent-runner-profile/profile-runner` and the sudoers rule `/etc/sudoers.d/agent-runner-profile`
+  (the runner account may run only that wrapper as root; the wrapper finds the runner's PID from launchd itself);
+  `service uninstall` removes them. Nothing is downloaded when a profile is taken.
+- **Journal.** The runner logs every request: `runner.profile capture request_id=… user=… target=… vm=… mode=…
+  seconds=… rate=… flags=… result=ok|<reason> bytes=…`; the guest's control unit logs `agent-guest-control: profile
+  process=… mode=… … result=…`; the hub audits the device request (who, kind, state).
+- **Answer.** The gzip of the profile in `chunk` responses, then `done` with size, SHA-256 and the number of chunks;
+  the command line checks both before it writes the files (runbook `runbooks/profiling.md`).
 
 ## 6. Session lifecycle
 
@@ -1185,14 +1246,26 @@ the pool whose binding ended, and for any other access. Deltas of different subs
   text blocks → `session.output` (one record per message), `tool_use`/`tool_result` pairs → `session.tool`.
   The transcript is display content only; usage comes from the gateway (§10.4).
 - Threads (HOT-55): the transcripts of all sessions are followed by one thread, woken by inotify on the project
-  directory (a line written is read at once, at most every 0.2 s); the workspaces of all sessions are scanned by one
-  further thread, and the agents of all sessions are watched by a third (woken when a status file appears; one
-  `tmux list-sessions` for all panes, at most once a second). Without inotify the jobs poll as before.
-- Files: `PostToolUse` + a workspace scan every 5 s while the agent works (mtime/size, sha256 for changed files
-  ≤ 10 MiB) → `session.file` for changes not already reported. A session that waits for a prompt (`idle`) is scanned
-  once after its turn and again only when its transcript grows, it works again or it ends (HOT-55); a file a
-  background job of the agent writes meanwhile is reported then. A walk of t seconds makes the next pass wait at
-  least 10 t. A tree the platform imports (`files/import`: `github.checkout`, results of a
+  directory (a line written is read at once, at most every 0.2 s); the workspaces of all sessions are walked by one
+  scan worker, their file hints are checked by one further thread, and the agents of all sessions are watched by
+  another (woken when a status file appears; one `tmux list-sessions` for all panes, at most once a second). Without
+  inotify the jobs poll as before.
+- Files (ADR-468): a file the agent writes with `Write`/`Edit` is reported at once by `PostToolUse` (and its file
+  hint is checked within 5 s, never behind the walk of another session; while its own workspace is walked or imported,
+  at the next 5 s tick after that); a tree the platform imports is the baseline (below). The full walk
+  of the workspace (mtime/size, sha256 for changed files ≤ 10 MiB) → `session.file` for changes not already reported
+  is the control process's own reconciliation: at the start from the index file (a restart of `agent-guest-control`
+  or a resume: 5 s after it), every `AGENT_GUEST_RECONCILE_SECONDS` (guest configuration, default 300, 5–86400) and
+  once more when the agent ends. So a change that bypasses `Write`/`Edit` and imports (a background job of the agent,
+  a tool of a later Claude Code) is reported within the reconciliation interval or at the session's end, no longer
+  within 5 s. One walk runs at a time in the guest (the pre-scan of an import excepted, ADR-057); the reconciliations
+  of the sessions take turns in the order they are due, and the last pass of an ending session goes before every
+  waiting reconciliation: it waits at most for the walk running at that moment (with an import into that walk's
+  session) and for the last passes and baselines of sessions that end or start at the same time. A session that
+  waits for
+  a prompt (`idle`) is reconciled once after its turn and again only when its transcript grows, it works again or it
+  ends (HOT-55); a file a background job of the agent writes meanwhile is reported then. A walk of t seconds makes the
+  next reconciliation wait at least 10 t. A tree the platform imports (`files/import`: `github.checkout`, results of a
   work VM) becomes the scanner's baseline and is never reported file by file (pending changes are reported before
   the move, under the scanner lock). Dependency, virtual-environment, build and cache directories (`node_modules`,
   `.venv`, `dist`, `target`, …) are not scanned. A pass with more than 100 changed files, and the part beyond 1 000
@@ -1252,7 +1325,7 @@ the pool whose binding ended, and for any other access. Deltas of different subs
   it (`restore_failed`, with the line to check out the task's branch and the web's sentence at the task), and after two
   such failures it is never used again (a start refused before it got a VM does not count as the previous start). The
   hub keeps the same rule for every device of the workgroup (`agent_hub.contexts.start_failures`, migration
-  `0066_context_start_failures`): the `failed` transition of such a start names the checkpoint it had restored
+  `0067_context_start_failures`): the `failed` transition of such a start names the checkpoint it had restored
   (`restored_object`, only to a hub whose device state sends `restore_reports`), and the hub then does not offer it as
   `context` but names it in `context_refused {object_id}`; the runner takes the emergency path at once, without
   waiting for a final checkpoint and without an older one. Every `restore_failed` adds the line to take the workspace
@@ -1705,7 +1778,8 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
 `request` hint → fetch, verify (§2.4), decrypt, process by kind; respond with encrypted, signed responses
 (`seq` 1..n). Expiry 15 min; at most one active request of each kind and slot per user per device (KOR-73, ADR-100
 §2: the slot of `claude.login` is the `subscription_id` of the decrypted body, so logins of different subscriptions run
-side by side; at most 40 slots per user and kind, a further root is `busy`).
+side by side; the slot of `process.profile` is its `vm` and `target`, ADR-465; at most 40 slots per user and kind, a
+further root is `busy`).
 
 ### 11.2 `claude.login` – setup-token relay (default)
 

@@ -14,7 +14,9 @@ from typing import Any
 import httpx
 import pytest
 
+from agent_guest import profiler
 from agent_runner import httpshare
+from agent_runner.guestlink import client as client_module
 from agent_runner.guestlink.client import GuestClient, Health, JournalPage
 from agent_runner.guestlink.errors import (
     GuestError,
@@ -237,6 +239,25 @@ def test_session_endpoints_send_the_documented_requests() -> None:
     # the sender line goes with the registration only when there is one (ADR-083 section 1)
     speaker = "agent.dfx.swiss instruction from: x"
     assert json.loads(seen[4].content) == {"prompt_id": "p2", "text": "more", "speaker": speaker}
+
+
+def test_a_profile_waits_for_its_duration() -> None:
+    """05-runner.md section 5.6: `POST /v1/profile`, read limit = duration (default 30 s) + margin; a dump none."""
+    seen, client = recorder()
+
+    async def body() -> None:
+        async with client:
+            await client.profile({"process": "control", "mode": "record", "seconds": 200})
+            await client.profile({"process": "control", "mode": "record"})
+            await client.profile({"process": "server", "mode": "dump"})
+
+    run(body())
+    assert [(r.method, r.url.path) for r in seen] == [("POST", "/v1/profile")] * 3
+    assert json.loads(seen[2].content) == {"process": "server", "mode": "dump"}
+    margin = client_module.PROFILE_MARGIN_S
+    reads = [r.extensions["timeout"]["read"] for r in seen]
+    assert reads == [200 + margin, profiler.DEFAULT_SECONDS + margin, margin]
+    assert margin == profiler.GRACE_SECONDS + 30
 
 
 def test_orchestrator_endpoints_send_the_documented_requests() -> None:

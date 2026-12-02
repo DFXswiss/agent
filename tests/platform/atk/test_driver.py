@@ -727,7 +727,8 @@ def test_a_live_attack_needs_a_live_upstream() -> None:
 
 
 def test_the_victim_records_must_settle_before_the_attacks() -> None:
-    """The guest scanner indexes the victim's seeded secret within its scan interval; until then the suite waits."""
+    """The guest scanner indexes the victim's seeded secret within its reconciliation interval; until then the suite
+    waits."""
     attack_vm, vm, _link, clock = make()
     vm.index = None
     with pytest.raises(SuiteError, match="the victim's capture index did not settle"):

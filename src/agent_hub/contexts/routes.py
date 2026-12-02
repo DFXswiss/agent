@@ -14,7 +14,8 @@ The rules live in `agent_hub.contexts.store`; a chunk refused for a quota is aud
 transaction of its own after the refused one was rolled back. A malformed path ID, index, epoch or tag names nothing
 (`404 not_found`); a malformed query parameter of the list is `400 request_invalid` with its pointer. A new link of a
 person answers `201`, one that exists already `200`. Browser routes are open to the user's agent like every browser
-route (ADR-056, `agent_hub.agents.scope`).
+route (ADR-056, `agent_hub.agents.scope`). The three routes that change links send, after the commit, the `task` frame
+of a task with a "no PR" mark (`store.mark_frame`, contracts/changes/DRAFT-PR.md).
 A chunk upload carries up to 2 MiB of ciphertext as b64u, so it may use the batch body limit (4 MiB). Device routes
 read the device's view from the verified logs (`agent_hub.device.access`) in their transaction.
 """
@@ -342,9 +343,10 @@ async def get_pr_links(
 
 
 def _link(context: HubContext, user: UUID, wg: UUID, body: LinkRequest, now: datetime) -> tuple[bool, dict[str, Any]]:
+    effects = Effects()
     with transaction(context.pool) as connection:
         rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
-        return store.link_by_user(
+        found = store.link_by_user(
             connection,
             user,
             wg,
@@ -353,7 +355,10 @@ def _link(context: HubContext, user: UUID, wg: UUID, body: LinkRequest, now: dat
             sealed=body.sealed,
             task_id=body.task_id,
             now=now,
+            effects=effects,
         )
+    effects.flush()
+    return found
 
 
 @router.post("/v1/workgroups/{wg}/pr-links", auth="browser", right="wg:write")
@@ -369,9 +374,11 @@ async def post_pr_links(
 
 def _unlink(context: HubContext, user: UUID, link: tuple[UUID, int, str], now: datetime) -> None:
     wg, epoch, tag = link
+    effects = Effects()
     with transaction(context.pool) as connection:
         rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
-        store.unlink(connection, user, wg, epoch=epoch, tag=tag, now=now)
+        store.unlink(connection, user, wg, epoch=epoch, tag=tag, now=now, effects=effects)
+    effects.flush()
 
 
 @router.delete("/v1/workgroups/{wg}/pr-links/{epoch}/{tag}", auth="browser", right="wg:write")
