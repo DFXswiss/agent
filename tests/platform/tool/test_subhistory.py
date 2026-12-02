@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from agent_platform import subhistory
+from agent_platform import inbox, subhistory
 
 from .conftest import Tool
 from .fakes.account_views import grant_inviter, platform_entry
@@ -24,7 +24,7 @@ NOW = datetime(2026, 12, 2, 12, 7, tzinfo=UTC)
 SINCE = datetime(2026, 12, 1, 12, 10, tzinfo=UTC)
 ORG = "01930001-0000-7000-8000-0000000000aa"
 OTHER = "01930001-0000-7000-8000-0000000000bb"
-REAL_NOW = subhistory.now_ms
+REAL_NOW = inbox.now_ms
 
 
 def test_the_clock_is_the_system_clock_in_milliseconds() -> None:
