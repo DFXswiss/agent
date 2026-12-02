@@ -280,6 +280,51 @@ describe('the dashboard of ADR-455', () => {
     expect(screen.getByTestId('tasks.overview')).toHaveAttribute('data-mode', 'table');
   });
 
+  it('applies a list view with a workgroup, an order and a topic no longer known, then "only mine" in the table', async () => {
+    const { t } = await world();
+    const PLAIN = '0190f000-0000-7000-8000-0000000000d2';
+    putEvents(t.store, t.org, [
+      event(
+        t,
+        t.org,
+        { kind: 'view.profile', ref: PLAIN, author: OTHER },
+        {
+          name: 'Plain list',
+          shared: true,
+          mode: 'list',
+          filters: { orgs: [t.org], workgroups: [t.wg], topic: '0190f000-0000-7000-8000-0000000000c9' },
+          columns: [],
+          sort: { column: 'created', direction: 'desc' },
+        },
+      ),
+    ]);
+    mount(t);
+    await waitFor(() => expect(titles()).toHaveLength(2));
+    fireEvent.change(screen.getByTestId('views.select'), { target: { value: PLAIN } });
+    expect(screen.getByTestId('tasks.overview')).toHaveAttribute('data-mode', 'list');
+    expect(screen.getByTestId('tasks.order')).toHaveValue('created');
+    expect(screen.getByTestId('tasks.filter.wg')).toHaveValue(t.wg);
+    await waitFor(() =>
+      expect(
+        t.client.of(`GET /v1/workgroups/${t.wg}/tasks`).some((call) => call.target.includes('order=created')),
+      ).toBe(true),
+    );
+    // the table of a view without columns shows the default columns
+    fireEvent.click(screen.getByTestId('tasks.mode.table'));
+    await waitFor(() =>
+      expect(screen.getAllByTestId('table.header').map((item) => item.dataset.column)).toEqual([
+        'number',
+        'title',
+        'status',
+        'urgency',
+        'assignee',
+        'activity',
+      ]),
+    );
+    fireEvent.click(screen.getByTestId('tasks.filter.mine'));
+    await waitFor(() => expect(screen.getByTestId('tasks.filter.mine')).toBeChecked());
+  });
+
   it('says why a view could not be saved', async () => {
     const { t } = await world();
     // the organization's events cannot be pulled: the views (and topics, labels) stay as the store has them
