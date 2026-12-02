@@ -101,8 +101,8 @@ PLACEMENT_REASONS = ("preferred", "room", "restart", "replaced", "new_vm", "refu
 restarted or replaced stopped VM, a new VM (pool or clone), or refused (`capacity_exhausted` and other refusals)."""
 ROOM_RESULTS = ("room", "full", "unmeasured", "size", "golden")
 """Results of the room check of a VM before a placement: room, full (measured), not measured (its guest did not
-answer, no room), an older size (takes no new session), an older golden while a newer one is ready (takes no new task
-unless no VM of the newest golden can be made)."""
+answer, no room), an older size (takes no new session), an older golden while a newer one is ready (takes no new task;
+a running one still does when no VM of the newest golden can be made)."""
 
 
 def _start_timeouts(context: Any, _dropped: int) -> int:
