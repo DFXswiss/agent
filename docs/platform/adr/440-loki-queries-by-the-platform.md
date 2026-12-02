@@ -7,7 +7,7 @@ Status: Proposed (2026-12-02)
 - Summary: Sessions query the production logs (Loki) the way they query the DFX debug endpoint (ADR-110): the owner's Loki login as the credential `loki` (the password only on stdin, sealed under the owner's `CK`), released to workgroups, used by the device itself with the read-only operation `loki.query` only for the owner's own instructions; one path of the log store (`query_range`), bounded queries and answers; the log store's refusals in plain words; audit `loki.read` with the time range, limit, number of entries and result, never the query, a label value or a log line
 
 ## Context
-- The owner (2026-12-02, DFXswiss/intern#599): platform sessions get read-only access to the production logs the
+- The owner decision of 2026-12-02: platform sessions get read-only access to the production logs the
   same way they already get the DFX debug endpoint (ADR-110): the platform holds the credential, the session never
   sees it, every query is audited and bounded.
 - Rules: [§10 point 3](../KONZEPT.md#k-10-b3) (a session executes nothing itself, everything is a platform
@@ -38,7 +38,7 @@ line or an audit row. No MCP tool: sessions use `request_operation {type: "loki.
   --wg <wg>... | --none` changes only the release. `credentials list` shows the URL, the user and the released
   workgroups, never the password; `credentials delete --kind loki` removes it. These are the commands of ADR-110 §2,
   generalised: one implementation stores and releases both kinds. The hub's change notices learn the kind (hub
-  migration 0062); a `CK` rotation carries up to six records now.
+  migration 0062); a `CK` rotation carries up to eight records now.
 
 ### 3. Who may use it (E-31, A15)
 Exactly ADR-110 §3, with the same shared check (`agent_runner.credentials.owner_access`): the session belongs to a
@@ -48,8 +48,8 @@ counts), the record opens on the device, its sealed release names the session's 
 the task's events under the workgroup key: the release per workgroup is the owner's decision about that audience.
 Logs can contain personal data; nothing is released by default.
 
-**Anthropic only.** The personal-data exception under which the log store admits the platform's queries
-(DFXswiss/server#3789) covers Anthropic's models only. The access check therefore first refuses, with `rights_denied`
+**Anthropic only.** The log store's personal-data exception, under which it admits the platform's queries, covers
+Anthropic's models only. The access check therefore first refuses, with `rights_denied`
 ("Production logs may only be read by sessions that run on an Anthropic model (personal-data exception of the log
 store)."), every session whose recorded model access (`runner.session.model_access`, set at the start and on every
 switch) is not one of the owner's Anthropic accesses (`api_key`, `subscription`, whose upstream is the Anthropic API;
