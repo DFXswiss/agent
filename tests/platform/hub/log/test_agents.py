@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from typing import cast
+
 import pytest
 
 from agent_hub.crypto.encoding import parse_time
@@ -168,27 +170,57 @@ def test_genesis_and_accept_record_the_agent_that_signed_them() -> None:
 
 def test_a_later_agent_add_of_the_user_anchors_its_membership_anew() -> None:
     """ADR-082 section 9.1 as amended: a re-pairing (the successor added by the user or by itself) never ends the
-    consent of an org the former agent joined; a membership the user joined by its own key stays anchored by it."""
+    consent of an org the former agent joined; a membership the user joined by its own key needs no anchor; an org
+    joined by an agent its owner revoked never consents again."""
     log = _verify(agents_builder().entries)
-    bob, carol = pid("bob"), pid("carol")
-    assert log.state_at(12).principals[bob].join_agent == pid("bot2")
-    assert log.state_at(13).principals[bob].join_agent is None  # bob added bot5 with his own key
-    assert log.state_at(6).principals[carol].join_agent is None  # carol joined and added bot3 herself
-    assert log.state_at(12).principals[carol].join_agent is None  # bot4 adding itself changes no own join
-    assert log.state.principals[bob].join_agent == pid("bot5")  # the rejoin through bot5 is its own proof
+    alice, bob, carol, device = pid("alice"), pid("bob"), pid("carol"), pid("device")
+    joined = log.state_at(12).principals[bob]
+    assert (joined.join_agent, joined.anchor) == (pid("bot2"), None)
+    anchored = log.state_at(13).principals[bob]  # bob added bot5 with his own key
+    assert (anchored.join_agent, anchored.anchor) == (pid("bot2"), bob)
+    projected = [
+        next(
+            m
+            for m in cast(list[dict[str, object]], log.state_at(s).projection()["members"])
+            if m["principal_id"] == bob
+        )
+        for s in (12, 13)
+    ]
+    assert "anchor" not in projected[0]
+    assert projected[1]["anchor"] == bob
+    own = log.state_at(12).principals[carol]  # carol joined herself; bot4 adding itself anchors nothing
+    assert (own.join_agent, own.anchor) == (None, None)
+    rejoined = log.state.principals[bob]  # the rejoin through bot5 is its own proof
+    assert (rejoined.join_agent, rejoined.anchor) == (pid("bot5"), None)
     # alice's successor adds itself to the org `bot` joined for her: the org's devices read her `CK` again
     other = _verify(other_org_builder().entries).state
-    superseded = log.state
-    assert pid("device") not in wraps.cred_readers([superseded, other], pid("alice"))
-    reanchored = agents_builder()
-    reanchored.agent_add("bot6", "bot6", "alice", 2)  # 20, by the agent itself
-    state = _verify(reanchored.entries).state
-    assert state.principals[pid("alice")].join_agent == pid("bot6")
-    assert wraps.cred_readers([state, other], pid("alice")) == {pid("alice"), pid("bot6"), pid("device")}
-    # ...and once that agent is revoked too (superseded by generation 3 elsewhere), the consent waits for the next
+    assert device not in wraps.cred_readers([log.state, other], alice)
+    by_itself = agents_builder()
+    by_itself.agent_add("bot6", "bot6", "alice", 2)  # 20
+    state = _verify(by_itself.entries).state
+    assert (state.principals[alice].join_agent, state.principals[alice].anchor) == (pid("bot"), pid("bot6"))
+    assert wraps.cred_readers([state, other], alice) == {alice, pid("bot6"), device}
+    # ...and once that agent is superseded too (generation 3 elsewhere), the consent waits for the next anchor
     newer = other_org_builder()
     newer.agent_add("alice", "bot7", "alice", 3)
-    assert pid("device") not in wraps.cred_readers([state, _verify(newer.entries).state], pid("alice"))
+    newest = _verify(newer.entries).state
+    assert device not in wraps.cred_readers([state, newest], alice)
+    # alice adds her successor with her own key: that anchor stays, also against a later agent adding itself
+    by_user = agents_builder()
+    by_user.agent_add("alice", "bot6", "alice", 2)  # 20
+    by_user.agent_add("bot7", "bot7", "alice", 3)  # 21
+    kept = _verify(by_user.entries).state
+    assert kept.principals[alice].anchor == alice
+    assert wraps.cred_readers([kept, newest], alice) == {alice, pid("bot7"), device}
+    # the agent that joined for alice was revoked by her: no later `agent_add`, hers or an agent's, brings it back
+    for adder in ("alice", "bot6"):
+        revoked = agents_builder()
+        revoked.add("remove", "alice", subject=pid("bot"))  # 20
+        revoked.agent_add(adder, "bot6", "alice", 2)  # 21
+        cut = _verify(revoked.entries).state
+        assert cut.principals[pid("bot")].removed_by_owner
+        assert cut.principals[alice].anchor == pid(adder)
+        assert wraps.cred_readers([cut], alice) == wraps.cred_readers([cut, other], alice) == {alice, pid("bot6")}
 
 
 def test_the_agents_log_is_appended_at_the_hub() -> None:

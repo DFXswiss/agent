@@ -226,17 +226,40 @@ def test_without_an_own_connection_only_a_credential_reader_waits_any_other_devi
     """A device the verified logs do not make a `cred` reader of the acting user never receives that user's
     connection: no 15-minute wait for a connection that cannot arrive (ADR-060, ADR-082 section 9.1)."""
 
+    held = ("github_not_connected", ops.NOT_CONNECTED)
+    unavailable = ("identity_unavailable", identity.NOT_READER)
+
     async def body(env: Env, _hub: IdentityHub) -> None:
+        connection = precheck.verified_connection
+
+        async def failure(actor: str, check: Callable[[PrecheckRequest], Awaitable[object]]) -> tuple[str, str]:
+            with pytest.raises(CheckFailed) as failed:
+                await check(request_of(env, actor))
+            return failed.value.code, str(failed.value.message)
+
         # alice is a member whose org the device serves: her connection can arrive, so the operation waits for it
-        with pytest.raises(CheckFailed) as held:
-            await resolve(env)
-        assert (held.value.code, held.value.message) == ("github_not_connected", ops.NOT_CONNECTED)
         assert cache.eligible(env.context, ALICE) is True
-        # zed's credential key is never this device's
+        assert await failure(ALICE, identity.resolve) == held
+        assert await failure(ALICE, connection) == held
+        # zed's credential key is never this device's, also after the logs were brought up to the hub's heads
         assert cache.eligible(env.context, ZED) is False
-        with pytest.raises(CheckFailed) as unavailable:
-            await resolve(env, actor=ZED)
-        assert (unavailable.value.code, unavailable.value.message) == ("identity_unavailable", identity.NOT_READER)
+        assert await failure(ZED, identity.resolve) == unavailable
+        assert await failure(ZED, connection) == unavailable
+        # carol joined at the hub after this device's copy: the refreshed logs make the device her reader, she waits
+        carol = pid("carol")
+        spec = env.world.orgs[ORG_A]
+        spec.log.invite_user(spec.founder, "carol", wgs={})
+        spec.log.accept("carol")
+        assert cache.eligible(env.context, carol) is False
+        assert await failure(carol, identity.resolve) == held
+        assert cache.eligible(env.context, carol) is True
+        # logs that cannot be brought up to the hub's heads judge nothing: the operation waits as before
+        serve = env.hub.state_answer
+        env.hub.state_answer = lambda: (503, {"error": "unavailable"})  # type: ignore[method-assign]
+        assert await failure(ZED, identity.resolve) == held
+        env.hub.state_answer = serve  # type: ignore[method-assign]
+        env.world.state = "pending_certification"  # a halted refresh neither
+        assert await failure(ZED, connection) == held
 
     run(store_dsn, body)
 

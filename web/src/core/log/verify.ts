@@ -172,19 +172,19 @@ async function agentAdd(state: OrgState, body: Body, seq: number): Promise<OrgSt
     cert: body.cert as string,
   };
   const after = await addAgent(state, agent, seq);
-  return reanchor(after, agent.user, body.by === agent.user ? null : agent.id);
+  return reanchor(after, agent.user, body.by as string);
 }
 
 /**
  * A user's membership whose join an agent signed (`joinAgent`) is anchored anew by every later `agent_add` of the user
- * (ADR-082 section 9.1 as amended): signed by the user (null) or by the new agent itself, which carries the user's
- * certificate. A re-pairing thus never ends the consent of an org the former agent joined; a membership the user joined
- * by its own key stays anchored by it.
+ * (ADR-082 section 9.1 as amended): `anchor` becomes the entry's signer, the user or the new agent itself, which carries
+ * the user's certificate; an anchor of the user's own key stays. `joinAgent` stays as it is: the readers never count an
+ * org whose join agent its owner revoked (`credReaders`). A membership the user joined by its own key needs no anchor.
  */
-function reanchor(state: OrgState, user: string, signer: string | null): OrgState {
+function reanchor(state: OrgState, user: string, signer: string): OrgState {
   const member = state.principals.get(user)!;
-  if (member.joinAgent === null) return state;
-  return state.with({ principals: withEntry(state.principals, user, { ...member, joinAgent: signer }) });
+  if (member.joinAgent === null || member.anchor === user) return state;
+  return state.with({ principals: withEntry(state.principals, user, { ...member, anchor: signer }) });
 }
 
 /** The agent of the `agent` member of a user's `genesis`/`accept`. */

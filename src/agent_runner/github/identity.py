@@ -33,11 +33,14 @@ a hub cannot change them. `usable_in` reads the enablement for one record and ca
    operator's organization whose body has `source:"operator"`, among the cached records of that organization (listed
    at the hub first when none is cached, `identities.known`).
 
-Nothing usable is `github_not_connected` (held) - on a device that may hold H's credential key (`cache.eligible`:
-the verified logs make it a `cred` reader of H). On any other device H's connection never arrives, whatever H
-connects: that is `identity_unavailable` at once (`NOT_READER`, not held), naming why (ADR-060 admission without own
-join, or a join by an agent that was replaced since, ADR-082 section 9.1) and the repair. A hub that cannot be
-reached while a record is needed is `upstream_error` (a pre-check is not retried; the session may ask again).
+Nothing usable is `github_not_connected` (held) - on a device that may hold H's credential key (`waiting_helps`:
+`cache.eligible`, the verified logs make it a `cred` reader of H, judged again on logs brought up to the hub's heads
+when the local copy says no; a refresh that fails or halts leaves the old answer, held). On any other device H's
+connection never arrives, whatever H connects: that is `identity_unavailable` at once (`NOT_READER`, not held), naming
+the causes and their repairs (no member here, no own workgroup access, ADR-060 admission without own join, a join by
+an agent that was disconnected or replaced since, ADR-082 section 9.1). `github.request_connection` answers the same
+way (`precheck.verified_connection`). A hub that cannot be reached while a record is needed is `upstream_error` (a
+pre-check is not retried; the session may ask again).
 
 **Account check** (`resolved`, ADR-078 section 4): before the type's own pre-check, `GET /user` with the resolved
 identity's token must name the GitHub account the record says (`user_id`); another account, or a record without
@@ -60,7 +63,7 @@ import functools
 from collections.abc import Awaitable, Callable, Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
 from psycopg import AsyncConnection
 
@@ -72,7 +75,10 @@ from agent_runner.github.client import TOKEN_RE, GitHubError
 from agent_runner.operations.extensions import CheckFailed, PrecheckRequest, PrecheckResult
 from agent_runner.orgs.book import OrgBook, book_for
 from agent_runner.orgs.db import session as store_session
+from agent_runner.reconcile import logs, state, wire
+from agent_runner.reconcile.engine import Run
 from agent_runner.sync.http import HubRefusal, HubTransportError
+from agent_runner.sync.runtime import SyncRuntime, runtime
 
 FORBIDDEN = (
     "The GitHub identity may not be used for the person who gave this instruction (another person's account, or a"
@@ -84,11 +90,13 @@ HUB_FAILED = "The GitHub identity could not be read from the hub."
 OTHER_ACCOUNT = "The GitHub identity's token belongs to another GitHub account than the identity; connect it again."
 ACCOUNT_FAILED = "The GitHub account of the identity could not be checked."
 NOT_READER = (
-    "Your own GitHub connection cannot reach this device: the verified membership log does not let the devices of this"
-    " organization hold your credentials. Either an admin admitted you without your own join (join again with your own"
-    " invitation), or the agent that joined for you was replaced and no agent of yours has been added to this"
-    " organization since. Then run `agent-platform credentials rotate --force` so this device receives your key."
-    " Until then a company account enabled for this workgroup can act (`github.list_identities`)."
+    "Your own GitHub connection can never reach this device: the verified membership logs do not make it a reader of"
+    " your credentials, so waiting does not help. The causes and their repair: you are no member of an organization"
+    " this device serves; you have no own access to a workgroup it serves (an admin's inherited read does not count;"
+    " ask an admin for access); an admin admitted you without your own join, or you disconnected the agent that joined"
+    " for you (join again with your own invitation); the agent that joined for you was replaced and no agent of yours"
+    " was added to that organization since (use the agent tool once, then run `agent-platform credentials rotate"
+    " --force`). Until then a company account enabled for this workgroup can act (`github.list_identities`)."
 )
 OWN, TASK_ORG, OPERATOR = "own", "task_org", "operator"
 CHECKED = "github_identity_checked"
@@ -138,6 +146,25 @@ def forbidden() -> CheckFailed:
 
 def not_reader() -> CheckFailed:
     return CheckFailed("identity_unavailable", message=NOT_READER)
+
+
+async def waiting_helps(context: Any, user: str) -> bool:
+    """H's connection may still reach this device: it is a `cred` reader of H in the verified logs, judged again on
+    logs brought up to the hub's heads when the local copy says no (H's join or agent may not have arrived here yet);
+    a refresh that fails or halts keeps the operation waiting as before (module docstring)."""
+    return cache.eligible(context, user) or not await _refreshed(context) or cache.eligible(context, user)
+
+
+async def _refreshed(context: Any) -> bool:
+    """The desired state and the logs up to the hub's heads (the steps of `quota.subscription`'s refresh)."""
+    run = Run(context=context, sync=cast(SyncRuntime, runtime(context)), book=book_for(context))
+    try:
+        await state.fetch_state(run)
+        if run.halted is None:
+            await logs.sync_logs(run)
+    except (HubRefusal, HubTransportError, wire.ResponseInvalid):
+        return False
+    return run.halted is None
 
 
 def operator_org(context: Any) -> str | None:
@@ -296,7 +323,7 @@ async def resolve(request: PrecheckRequest) -> Resolved:
     found = await primary(context, operation) or await _operator(context, book, request, user)
     if found is None:
         # waiting helps only a device that may hold H's credential key; any other never receives H's connection
-        raise not_connected() if cache.eligible(context, user) else not_reader()
+        raise not_connected() if await waiting_helps(context, user) else not_reader()
     return found
 
 

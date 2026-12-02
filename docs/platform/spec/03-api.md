@@ -919,7 +919,9 @@ primary identity of the acting human, the operator's account – among the ident
 company records of the task's organization, the operator's account for members of its organization). An explicit
 choice (parameter, session, task) the human may not use is `identity_forbidden` (not held); one whose record is gone or
 does not open is `github_not_connected` and held below; without any usable identity the operation is held for the
-connection. The acting human is the acting user of ADR-070 (stamped at receipt; without one the operation is rejected
+connection - on a device that may hold the acting human's credential key (a `cred` reader of that human in the
+verified logs); on any other device that connection can never arrive, and the operation is rejected at once with
+`identity_unavailable` naming the cause and the repair (ADR-082 section 9.1). The acting human is the acting user of ADR-070 (stamped at receipt; without one the operation is rejected
 with `github_not_connected`); a default whose record does not open holds the operation.
 Idempotency key (KOR-28): the dedupe fields of a type apply whether or not the session passes a key, so a new key
 never repeats an operation. The key only marks a repetition as the same request: the same key with the same content

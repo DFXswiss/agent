@@ -215,16 +215,25 @@ ADR-071 §3; the recovering agent then holds the identity again.
    in any log; such an agent is no credential reader (`cred_readers`), the user's clients remove it from every log
    where it is still active, and a log whose only proof of the user (`genesis`/`accept`) was signed by such an agent
    is not trusted by the user's clients and gives no consent (no device of that org becomes a credential reader).
-   *Amendment (2026-12-02):* every later `agent_add` of the user in that log anchors the membership anew - signed by
-   the user, or by the new agent itself under the certificate the user signed. Readers then judge the consent by that
-   signer (none for the user's own key), not by the agent of the join. A re-pairing (the successor is added to each
-   of the user's logs by the user's clients) therefore keeps the devices of every org the former agent joined as
-   credential readers; before, it silently dropped them, and the user's own GitHub connection stopped reaching every
-   task device of such an org that is in no other org of the user (E-50). Nothing else changes: an agent the user
-   removed (or any superseded agent) still anchors nothing, a superseded agent cannot add itself again (generation
-   rule), an `agent_add` needs the user's certificate, and a membership the user joined by its own key stays anchored
-   by it. Until the successor is in the log the old rule holds; a credential rotation (`credentials rotate`) then
-   wraps the user's `CK` for the devices that are readers again.
+   *Amendment (2026-12-02):* a **replacement** is not a **revocation**. Every later `agent_add` of the user in that
+   log anchors the membership anew (`anchor`: the entry's signer, the user or the new agent itself under the
+   certificate the user signed; an anchor of the user's own key stays). When the agent of the join is only superseded
+   (a higher generation of the user, never removed by its owner in any log), readers judge the consent by that anchor
+   instead: the user, or an agent that is not revoked. A re-pairing (the successor is added to each of the user's logs
+   by the user's clients) therefore keeps the devices of every org the former agent joined as credential readers;
+   before, it silently dropped them, and the user's own GitHub connection stopped reaching every task device of such an
+   org that is in no other org of the user (E-50). An org whose join agent was **removed by its owner** (the user, an
+   agent of the user or itself: "Disconnect", `agents revoke`, the clean-up of §4) never consents again, whoever adds
+   an agent there later - also the mandatory `agent_add` batch of a re-pairing or the agent tool's own `agent_add`,
+   which are automatic and no decision of the user about that org: a revocation is how a user answers an agent that
+   may have joined an org the user never wanted. The user restores the consent of such an org only by a deliberate
+   act, a rejoin with an own invitation. Nothing else changes: a superseded agent cannot add itself again (generation
+   rule), an `agent_add` needs the user's certificate and is signed by the user or the added agent only (no other
+   member can move the anchor), and a membership the user joined by its own key needs no anchor. Remaining risk: an
+   agent that is superseded by a re-pairing without being revoked keeps the orgs it joined consenting through the
+   successor; a user who suspects an agent revokes it (or disconnects it) rather than only pairing again. Until the
+   successor is in the log the old rule holds; a credential rotation (`credentials rotate`) then wraps the user's `CK`
+   for the devices that are readers again.
 2. **No dormancy.** `remove` of a user removes its active agent at the same `seq` ("with its user"). The same agent
    may come back when the user rejoins (`agent` member of `accept`, or `agent_add` with its own generation), never an
    agent that was removed otherwise.

@@ -2621,6 +2621,8 @@ def build_wraps() -> Json:
             "agents_other_org": other.entries,
             "edge_agent": agent_section.pop("edge_agent"),
             "agents_reanchored": agent_section.pop("agents_reanchored"),
+            "agents_join_revoked": agent_section.pop("agents_join_revoked"),
+            "agents_other_org_gen3": agent_section.pop("agents_other_org_gen3"),
             **{name: log.entries for name, log in revocation_logs.items()},
             "support": support_builder().entries,
         },
@@ -2660,6 +2662,17 @@ def _agent_wraps_part(ctx: Context, agents: LogBuilder, edge: LogBuilder) -> tup
     reanchored.agent_add("bot6", "bot6", "alice", 2)  # 20
     ctx.logs["agents_reanchored"] = reanchored.entries
     reanchored_ref = {"log": _ref("agents_reanchored", AGENTS_COUNT + 1), "founder": founder}
+    # ...until `bot6` is superseded as well (`bot7` of generation 3 in the other org): the anchor waits for the next
+    third = other_org_builder()
+    third.agent_add("alice", "bot7", "alice", 3)  # 2
+    ctx.logs["agents_other_org_gen3"] = third.entries
+    third_ref = {"log": _ref("agents_other_org_gen3", 3), "founder": founder}
+    # ...but alice revoked `bot` (removed it herself) before her own entry added `bot6`: that org never consents again
+    revoked_join = agents.copy()
+    revoked_join.add("remove", "alice", subject=pid("bot"))  # 20
+    revoked_join.agent_add("alice", "bot6", "alice", 2)  # 21
+    ctx.logs["agents_join_revoked"] = revoked_join.entries
+    revoked_join_ref = {"log": _ref("agents_join_revoked", AGENTS_COUNT + 2), "founder": founder}
 
     def args(wrapper: str, scope: str, scope_id: str, epoch: int, recipient: str, **extra: object) -> Json:
         wrapped = make_wrap(wrapper, scope, scope_id, epoch, recipient)
@@ -2717,6 +2730,12 @@ def _agent_wraps_part(ctx: Context, agents: LogBuilder, edge: LogBuilder) -> tup
             "wrap_unauthorized",
         ),
         neg(
+            "cred_no_consent_of_org_joined_through_agent_its_owner_revoked_though_added_anew",
+            "check_cred_wrap",
+            cred("alice", "device", [revoked_join_ref, other_ref]),
+            "wrap_unauthorized",
+        ),
+        neg(
             "cred_left_agent_is_no_reader",
             "check_cred_wrap",
             {**cred("carol", "bot4", [agents_ref]), "wrap": make_wrap("carol", "cred", pid("carol"), 1, "bot4")},
@@ -2729,6 +2748,8 @@ def _agent_wraps_part(ctx: Context, agents: LogBuilder, edge: LogBuilder) -> tup
             ([agents_ref], "alice"),
             ([agents_ref, other_ref], "alice"),
             ([reanchored_ref, other_ref], "alice"),
+            ([reanchored_ref, third_ref], "alice"),
+            ([revoked_join_ref, other_ref], "alice"),
             ([agents_ref], "bob"),
             ([agents_ref], "carol"),
         )
@@ -2797,6 +2818,8 @@ def _agent_wraps_part(ctx: Context, agents: LogBuilder, edge: LogBuilder) -> tup
         },
         "edge_agent": edge_agent.entries,
         "agents_reanchored": reanchored.entries,
+        "agents_join_revoked": revoked_join.entries,
+        "agents_other_org_gen3": third.entries,
     }
     return section, invalid
 

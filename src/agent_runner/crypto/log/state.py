@@ -98,6 +98,10 @@ class Principal:
     by an admin, which only ends its membership in this org)."""
     join_agent: str | None = None
     """Users: the agent that signed the user's `genesis`/`accept` (its revocation withdraws the consent)."""
+    anchor: str | None = None
+    """Users whose join an agent signed: the signer of the latest `agent_add` of the user since (the user itself, or
+    the added agent); it carries the consent once `join_agent` is superseded, never once its owner revoked
+    `join_agent` (ADR-082 section 9.1 as amended)."""
 
     @property
     def active(self) -> bool:
@@ -308,6 +312,7 @@ class OrgState:
                     "platform_seq": p.platform_seq,
                     "consented": p.consented,
                     **({"join_agent": p.join_agent} if p.join_agent is not None else {}),
+                    **({"anchor": p.anchor} if p.anchor is not None else {}),
                     **(
                         {
                             "parent": p.parent,

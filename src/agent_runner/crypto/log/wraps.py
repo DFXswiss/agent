@@ -9,12 +9,14 @@ any org in which the owner joined by its own entry, not by `admit` (section 2, A
 inherited read of an admin does not spread credentials; ADR-060: an admission without consent does not either).
 Decertified platform devices are passed as `excluded`. The owner's active agents (ADR-082) are credential readers in
 every org in which the owner is an active member (consent concerns devices only), unless they are revoked
-(`revoked_agents`: superseded by a higher generation of the same user, or removed by the user, an agent of the user
-or itself, in any of the verified logs); an org whose user entry (`genesis`/`accept`) was signed by a revoked agent
-gives no consent. The `cred` scope of an **organization** (the org credential key of its company credentials, KM-35,
-ADR-078) has devices as its only readers: every active device assigned to a workgroup of that org (no user, no agent,
-not even an admin). An active admin of the org may additionally wrap it (the admin creates each epoch with the
-company record it seals and wraps it to the reader devices, but never receives it).
+(`revoked_agents`: superseded by a higher generation of the same user, or removed by the user, an agent of the user or
+itself, in any of the verified logs); an org whose user entry (`genesis`/`accept`) was signed by a revoked agent gives
+no consent - unless that agent was only superseded and a later `agent_add` of the user there anchored the membership
+anew, signed by the user or by an agent that is not revoked (section 9.1 as amended). The `cred` scope of an
+**organization** (the org credential key of its company credentials, KM-35, ADR-078) has devices as its only readers:
+every active device assigned to a workgroup of that org (no user, no agent, not even an admin). An active admin of the
+org may additionally wrap it (the admin creates each epoch with the company record it seals and wraps it to the reader
+devices, but never receives it).
 
 Support (ADR-096): a person of the verifier's support roster is entitled to every epoch `1 <= e <= current` of a
 workgroup released to support (`OrgState.support_reads`); the wrapper is a holder of that epoch from the org (support
@@ -42,7 +44,7 @@ from typing import cast
 from agent_runner.crypto import wrap as wrap_format
 from agent_runner.crypto.encoding import b64u_decode, require_keys
 from agent_runner.crypto.errors import fail
-from agent_runner.crypto.log.state import DEVICE, ORG, WG, OrgState, Roster
+from agent_runner.crypto.log.state import DEVICE, ORG, WG, OrgState, Principal, Roster
 from agent_runner.crypto.log.verify import VerifiedLog
 
 CRED = "cred"
@@ -79,12 +81,31 @@ def revoked_agents(states: Iterable[OrgState]) -> frozenset[str]:
     return frozenset(p.id for p in agents if cast(int, p.gen) < newest[cast(str, p.parent)] or p.removed_by_owner)
 
 
+def removed_by_owner(states: Iterable[OrgState]) -> frozenset[str]:
+    """The agents removed by their user, an agent of their user or themselves in any of `states` (a revocation)."""
+    return frozenset(p.id for state in states for p in state.principals.values() if p.removed_by_owner)
+
+
+def anchored(member: Principal, revoked: frozenset[str], by_owner: frozenset[str]) -> bool:
+    """The user's membership gives consent by its signer (ADR-082 section 9.1 as amended): its own key; else an agent
+    that is not revoked, first the one that joined, then the latest anchor (`agent_add` of the user since). An org that
+    an agent joined which its owner revoked never consents again, whoever adds an agent there later: that join may be
+    one the user never wanted."""
+    joined = member.join_agent
+    if joined is None or joined not in revoked:
+        return True
+    anchor = member.anchor
+    return joined not in by_owner and anchor is not None and anchor not in revoked
+
+
 def cred_readers(states: Iterable[OrgState], owner: str, excluded: Iterable[str] = ()) -> frozenset[str]:
     """For a user: the owner, its active agents that are not revoked, and every active device assigned to a workgroup
     in which the owner has explicit access, over all orgs in which the owner joined by its own entry (an org that
     admitted the owner without its consent gets no credential key, ADR-060), signed by itself or by an agent that is
-    not revoked (ADR-082). For an organization among `states`: every active device assigned to a workgroup of it
-    (devices only, KM-35)."""
+    not revoked (ADR-082), or by a superseded agent when a later `agent_add` of the owner anchored the membership anew
+    and that anchor is the owner or an agent that is not revoked; never when the agent that joined was removed by its
+    owner (a revocation, ADR-082 section 9.1 as amended). For an organization among `states`: every active device
+    assigned to a workgroup of it (devices only, KM-35)."""
     skip, known = set(excluded), list(states)
     org = _org_state(known, owner)
     if org is not None:
@@ -94,6 +115,7 @@ def cred_readers(states: Iterable[OrgState], owner: str, excluded: Iterable[str]
             if device.kind == DEVICE and device.id not in skip and org.device_wgs(device.id)
         )
     revoked = revoked_agents(known)
+    by_owner = removed_by_owner(known)
     found = {owner}
     for state in known:
         member = state.member(owner)
@@ -102,7 +124,7 @@ def cred_readers(states: Iterable[OrgState], owner: str, excluded: Iterable[str]
         agent = state.agent_of(owner)
         if agent is not None and agent.id not in revoked:
             found.add(agent.id)
-        if not member.consented or member.join_agent in revoked:
+        if not member.consented or not anchored(member, revoked, by_owner):
             continue
         for device in state.principals.values():
             eligible = any(state.explicit_access(owner, wg) is not None for wg in state.device_wgs(device.id))
