@@ -1,0 +1,218 @@
+// A platform operation in the tab "Claude Code" (06-web.md sections 5.2 and 5.4): the operation is the platform's own,
+// so it takes the form Claude Code gives a tool call – `● Type(subject)`, the bullet green once it succeeded, red when
+// it failed, was rejected or denied, dim while it runs; the head links the operation's details – and below it `⎿` lines
+// in Claude Code's secondary colour: the state and who triggered it, the result facts with their links, a test run's
+// summary with its log, listed issues or pull requests, a read issue, the original of a duplicate, the error in red.
+// The data is the operation card's (`chat-items/operation/Card.tsx`, `useOperationView`).
+import { Link } from 'react-router-dom';
+import type { IssueContent, Listing, ListEntry } from '../../../core/operations/view';
+import { LINK_REL } from '../../../core/chat/links';
+import { useI18n } from '../../i18n';
+import { TriggeredBy } from '../../task-tabs/people';
+import { HTTPS_ONLY, LinkedText } from '../../task-tabs/chat/LinkedText';
+import { FactItem, operationLink, TestRunLine, useOperationView, useTypeLabel } from '../../chat-items/operation/Card';
+import { Branch, Bullet } from '../../task-tabs/terminal/look';
+import { CLAUDE } from '../../task-tabs/terminal/theme';
+import { FoldedLines } from './common';
+
+const STATE_COLOR: Readonly<Record<string, string>> = {
+  succeeded: CLAUDE.success,
+  failed: CLAUDE.error,
+  rejected: CLAUDE.error,
+  denied: CLAUDE.error,
+};
+
+/** The bullet colour of an operation in `state`. */
+export const operationColor = (state: string): string => STATE_COLOR[state] ?? CLAUDE.inactive;
+
+/** "#12 Title (closed) (draft) label …" of a listed or read issue or pull request. */
+function Entry({ entry }: { readonly entry: ListEntry }) {
+  const { t } = useI18n();
+  return (
+    <>
+      {entry.href === undefined ? (
+        `#${entry.number}`
+      ) : (
+        <a
+          className="hover:underline"
+          style={{ color: CLAUDE.permission }}
+          href={entry.href}
+          target="_blank"
+          rel={LINK_REL}
+        >
+          {`#${entry.number}`}
+        </a>
+      )}{' '}
+      <span data-testid="operation.entry.title">{entry.title}</span>
+      {entry.state === 'closed' && (
+        <span
+          style={{ color: CLAUDE.inactive }}
+          data-testid="operation.entry.state"
+        >{` (${t('operations.value.closed')})`}</span>
+      )}
+      {entry.draft && (
+        <span
+          style={{ color: CLAUDE.inactive }}
+          data-testid="operation.entry.draft"
+        >{` (${t('operations.draft')})`}</span>
+      )}
+      {entry.labels.map((label) => (
+        <span key={label} style={{ color: CLAUDE.inactive }} data-testid="operation.entry.label">{` ${label}`}</span>
+      ))}
+    </>
+  );
+}
+
+function ListingLines({ listing }: { readonly listing: Listing }) {
+  const { t } = useI18n();
+  return (
+    <div data-testid="operation.listing" data-kind={listing.kind}>
+      {listing.entries.length === 0 && (
+        <Branch first={false} color={CLAUDE.inactive} testId="operation.listing.empty">
+          {t(`operations.listing.empty.${listing.kind}`)}
+        </Branch>
+      )}
+      {listing.entries.map((entry) => (
+        <Branch key={entry.number} first={false} testId="operation.entry">
+          <Entry entry={entry} />
+          {entry.author !== null && <span style={{ color: CLAUDE.inactive }}>{` ${entry.author}`}</span>}
+        </Branch>
+      ))}
+      {listing.nextPage !== null && (
+        <Branch first={false} color={CLAUDE.inactive} testId="operation.listing.next">
+          {t('operations.listing.next', { page: listing.nextPage })}
+        </Branch>
+      )}
+      {listing.truncated && (
+        <Branch first={false} color={CLAUDE.inactive} testId="operation.truncated">
+          {t('operations.truncated')}
+        </Branch>
+      )}
+    </div>
+  );
+}
+
+function IssueLines({ issue }: { readonly issue: IssueContent }) {
+  const { t } = useI18n();
+  const about = [
+    issue.author,
+    issue.stateReason === null ? null : t(`operations.value.${issue.stateReason}`),
+    issue.pullRequest ? t('operations.issue.pull-request') : null,
+  ].filter((part): part is string => part !== null);
+  const comments = issue.comments.flatMap((comment) => [
+    `${comment.author ?? '?'}${comment.createdAt === null ? '' : ` ${comment.createdAt.slice(0, 10)}`}`,
+    ...comment.body.split('\n'),
+  ]);
+  return (
+    <div data-testid="operation.issue" data-number={issue.number}>
+      <Branch first={false}>
+        <Entry entry={issue} />
+      </Branch>
+      {about.length > 0 && (
+        <Branch first={false} color={CLAUDE.inactive}>
+          {about.join(' · ')}
+        </Branch>
+      )}
+      {issue.body !== null && issue.body !== '' && (
+        <Branch first={false} testId="operation.issue.body">
+          <LinkedText text={issue.body} schemes={HTTPS_ONLY} />
+        </Branch>
+      )}
+      <Branch first={false} color={CLAUDE.inactive} testId="operation.issue.comments-count">
+        {t('operations.issue.comments', { shown: issue.comments.length, total: issue.commentsTotal ?? '?' })}
+      </Branch>
+      {comments.length > 0 && <FoldedLines lines={comments} testId="operation.issue.comments" first={false} />}
+      {issue.commentsNextPage !== null && (
+        <Branch first={false} color={CLAUDE.inactive} testId="operation.issue.next">
+          {t('operations.issue.next', { page: issue.commentsNextPage })}
+        </Branch>
+      )}
+      {issue.truncated && (
+        <Branch first={false} color={CLAUDE.inactive} testId="operation.truncated">
+          {t('operations.truncated')}
+        </Branch>
+      )}
+    </div>
+  );
+}
+
+export function ClaudeOperation({
+  org,
+  wg,
+  task,
+  operation,
+}: {
+  readonly org: string;
+  readonly wg: string;
+  readonly task: string;
+  readonly operation: string;
+}) {
+  const { t, error } = useI18n();
+  const typeLabel = useTypeLabel();
+  const view = useOperationView(wg, task, operation);
+  return (
+    <div data-testid="operation.card" data-operation={view.id} data-type={view.type} data-state={view.state}>
+      <Bullet color={operationColor(view.state)}>
+        <Link className="hover:underline" to={operationLink(org, task, operation)} data-testid="operation.open">
+          <b data-testid="operation.type">{typeLabel(view.type)}</b>
+          {view.subject !== null && <span data-testid="operation.subject">{`(${view.subject})`}</span>}
+        </Link>
+      </Bullet>
+      <Branch color={CLAUDE.inactive}>
+        <span data-testid="operation.state" data-state={view.state}>
+          {t(`operations.state.${view.state}`)}
+        </span>
+        {view.type === 'task.set_title' && (
+          <span data-testid="operation.renamed">{` · ${t('operations.renamed')}`}</span>
+        )}
+        {typeof view.row?.triggered_by === 'string' && ' · '}
+        <TriggeredBy org={org} user={view.row?.triggered_by} testId="operation.triggered-by" />
+      </Branch>
+      {view.facts.length > 0 && (
+        <ul className="pl-[5ch]" data-testid="operation.facts">
+          {view.facts.map((fact) => (
+            <FactItem key={`${fact.label} ${fact.text}`} fact={fact} org={org} />
+          ))}
+        </ul>
+      )}
+      {view.testRun !== null && (
+        <div className="pl-[5ch]">
+          <TestRunLine run={view.testRun} wg={wg} task={task} />
+        </div>
+      )}
+      {view.listing !== null && <ListingLines listing={view.listing} />}
+      {view.issue !== null && <IssueLines issue={view.issue} />}
+      {view.duplicateOf !== null && (
+        <Branch first={false}>
+          <Link
+            className="hover:underline"
+            to={operationLink(org, task, view.duplicateOf)}
+            data-testid="operation.duplicate-of"
+          >
+            {t('operations.duplicate-of', { id: view.duplicateOf.slice(0, 8) })}
+          </Link>
+        </Branch>
+      )}
+      {view.errorCode !== null && (
+        <Branch first={false} color={CLAUDE.error} testId="operation.error">
+          <span data-code={view.errorCode}>{t('operations.error', { reason: error(view.errorCode).title })}</span>
+        </Branch>
+      )}
+      {view.errorCode !== null && view.errorMessage !== null && (
+        <Branch first={false} color={CLAUDE.error} testId="operation.error.message">
+          {view.errorMessage}
+        </Branch>
+      )}
+      {view.params.status === 'unverifiable' && (
+        <Branch first={false} color={CLAUDE.inactive} testId="operation.params.unverifiable">
+          {t('operations.params.unverifiable', { code: view.params.code })}
+        </Branch>
+      )}
+      {view.result.status === 'unverifiable' && (
+        <Branch first={false} color={CLAUDE.inactive} testId="operation.result.unverifiable">
+          {t('operations.result.unverifiable', { code: view.result.code })}
+        </Branch>
+      )}
+    </div>
+  );
+}

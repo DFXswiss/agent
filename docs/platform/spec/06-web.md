@@ -718,21 +718,50 @@ tab renders the task's text log, the same timeline as the chat (§5.2, `core/cha
 the look of Claude Code started locally.
 
 - **Whole window:** the page is fixed over the window (`data-layout="terminal"`): one slim dark bar ("← Tasks", the
-  title, the tabs), below it the text protocol (`task.terminal.protocol`, class `claude-protocol`): dark, terminal font,
-  Claude Code's colours and markers (`ui/task-tabs/terminal/theme.ts`), real selectable and searchable text, newest at
-  the bottom, earlier pages on demand. It follows a new main session after a resume or failover and grows live with the
-  events of the stream.
-- **Full view:** prompts, the assistant's messages, every tool call (folded; expanded: its input and result, long text
-  `CLIP_CHARS` at a time with "Show more" and "Download" of the whole text the event holds), file changes with their
-  patch, status and error lines, the start, and - unlike the chat, which shows only `deny` - every hook decision and the
-  summaries of the routine hook calls (`selectTimeline(..., full = true)`, `chat.hook` with `data-decision`).
+  title, the tabs), below it the text protocol (`task.terminal.protocol`, class `claude-protocol`), real selectable and
+  searchable text, newest at the bottom, earlier pages on demand. It follows a new main session after a resume or
+  failover and grows live with the events of the stream.
+- **Drawn as Claude Code draws a conversation** (ADR-105 addendum of 2026-12-02; reference: Claude Code 2.1.330, the
+  version of `images/versions.json`): the colours of its dark theme, its symbols and a terminal font
+  (`ui/task-tabs/terminal/theme.ts`), columns in `ch`, one blank line between items; no bubbles, boxes, badges or panels.
+  The timeline's items have renderers of their own (`ui/claude-items/<kind>.tsx`, registry `claudeItems`,
+  `Timeline look="claude"`):
+  - each main session's start: Claude Code's header – its logo, "Claude Code v<agent_version>", the model and its access,
+    the working directory (`countdown`);
+  - a prompt: `❯ text` on the prompt bar (`prompt`, `session.input`); a waiting prompt is drawn below the conversation
+    as Claude Code's queued message (`❯ text` dimmed, `⎿ Queued · <sender> · <state>` with "Withdraw"), and in the
+    conversation once it was delivered;
+  - an answer: `●` and its Markdown in Claude Code's manner;
+  - a run of tool calls and hook decisions of one session: one dim line "Read 1 file, searched for 2 patterns, called
+    platform 2 times · 1 failed" (`tool-group`, `core/chat/claude.ts` `groupTools`), the denials below it (`⎿ 1 action
+    not run · permission denied`, `│ Reason: PreToolUse:Grep hook error: …`) and "Interrupted · What should Claude do
+    instead?" for a call without result; a click opens the calls, each `● Name(args)` (green, red when it failed) with
+    `⎿` and its result ("Read 2 lines", "Found 1 file", the output folded after three lines into "… +N lines (ctrl+o to
+    expand)", "Error: …" in red);
+  - a file change: `● Update(path)`, `⎿ Added 1 line, removed 1 line` and the numbered diff on Claude Code's red and
+    green; a new file `● Write(path)` with `⎿ Wrote 3 lines to path`; runs of file changes `● Update(N files)`;
+  - the end of a turn: `✻ Worked for 12s · done 21:22` (`turn`, `core/chat/claude.ts` `turns`);
+  - a subagent's items indented by two columns per level of the session tree;
+  - the platform's own items in the forms Claude Code gives its own: an operation, a work VM job, a test run, a browser
+    session, a dedicated Mac as a tool call (`● Type(subject)` and `⎿` lines, the bullet coloured by the outcome), the
+    end of an operation as `● … finished: Done`, a session failure and a guest error as `●` and the text in Claude Code's
+    red or warning colour, work VM states and session transitions as dim `✻` lines, the waiting card and the model access
+    card as a `●` notice in the warning colour with their controls.
+- **Detailed transcript:** Ctrl+O switches it on and off, as in Claude Code: every tool call and hook decision expanded
+  (`chat.hook` with `data-decision`; the chat shows only `deny`), and above each prompt, answer and platform item a
+  right-aligned dim line with its time (with milliseconds) and who wrote it – the author of a prompt, the model of an
+  answer, the subagent. The status line says so ("Showing detailed transcript · ctrl+o to toggle") and switches back on
+  a click. The tab Chat keeps the times and authors on every item.
 - **One input:** `ClaudeInput` docked at the bottom (`terminal.input`). Enter sends the same signed `prompt` as the
   chat; Shift+Enter and Alt+Enter start a line; Enter while an IME composes is the IME's; Esc anywhere interrupts the
   turn (`interrupt`). A refused send or control and "offline" are lines above the input (`⎿ …`, failures as alert).
-- **Start:** until the main session works, and after its start failed, the start as lines above the protocol
-  (`terminal.start`: ✻ countdown or current step with elapsed time, the waiting reason with its action, the steps; the
-  catalog error and "Retry" for writers).
-- Model access card and queue as in §5.2; readers see the protocol, no input, and a quiet "You have read access".
+  Below it the status line (`claude.status`): the permission mode the platform runs Claude Code in ("⏵⏵ don't ask on",
+  not for a local session) and "esc to interrupt" while the session works.
+- **Start and work:** above the input, where Claude Code has its spinner: until the main session works, and after its
+  start failed, the start as lines (`terminal.start`: ✻ countdown or current step with elapsed time, the waiting reason
+  with its action, the steps; the catalog error and "Retry" for writers); while it works `✻ Working… (12s)`
+  (`claude.spinner`).
+- Readers see the protocol, no input, and a quiet "You have read access".
 
 **Local sessions ([E-47](../KONZEPT.md#e-47), [ADR-308](../adr/308-local-agent-desktop-launcher.md) §8).** When the
 main session row says `local_session: true`, the session runs on its starter's own computer, which is no device (ADR-308

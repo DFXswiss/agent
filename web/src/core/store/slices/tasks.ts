@@ -74,6 +74,10 @@ export interface SessionRow {
   readonly github_identity?: string | null;
   /** A local session on its starter's own Mac (ADR-308): the starter types text into it; absent: false. */
   readonly local_session?: boolean;
+  /** The model, its access and the version of Claude Code (the header of the tab "Claude Code"); absent from an older hub. */
+  readonly model_id?: string | null;
+  readonly model_access?: string | null;
+  readonly agent_version?: string | null;
 }
 
 /** `session_transition`: `at` is the device clock, `received_at` the hub clock. */

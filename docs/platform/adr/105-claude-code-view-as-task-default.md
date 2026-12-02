@@ -123,6 +123,48 @@ context checkpoints carry it (`agent_guest.contexts`, ADR-072).
 
 ## Addendum 2026-12-02: drawn the way Claude Code draws a conversation (owner's finding)
 
-The owner, looking at the tab of a running task: "diese ansicht entspricht nicht dem claude code design". Prompts
-were grey bubbles, tool calls bordered boxes with raw JSON, waiting instructions a bordered panel with badges. The
-decision follows in this section.
+The owner, looking at the tab of a running task: "diese ansicht entspricht nicht dem claude code design". The tab
+rendered the chat's cards in dark colours: prompts were grey bubbles with an author line, tool calls bordered boxes with
+the raw tool name and JSON, hook decisions and platform events plain or centred lines, waiting instructions a bordered
+panel with badges, every item with a time in milliseconds, and no line below the input.
+
+Decision (E-46 stays: text only, nothing of a screen is recorded or transferred):
+
+- **The reference is the real program.** Claude Code 2.1.330 (the version of `images/versions.json`) was run against the
+  repository's model double (`agent_doubles.model`) with a scenario of every kind of item, its screens read in a work VM
+  and its dark theme read from the program. The pull request of this addendum compares every item (Claude Code, the
+  tab before, the tab after); `web/tests/ui/claude-code-look.txt` is the reference as text, written by hand from those
+  screens, and `web/tests/ui/claude-look.test.tsx` renders every kind of item and compares its lines, markers, indents,
+  colours and bold with it.
+- **Drawn the way Claude Code draws it** (06-web.md section 5.2a): renderers of their own for the tab
+  (`ui/claude-items/<kind>.tsx`, `Timeline look="claude"`), the colours of Claude Code's dark theme, `●`, `⎿`, `❯`, `✻`,
+  columns in `ch`, one blank line between items. Claude Code's normal view folds runs of tool calls into one line
+  ("Read 1 file, called platform 2 times · 1 failed", `core/chat/claude.ts` `groupTools`); a click opens a run, Ctrl+O
+  switches the detailed transcript as in Claude Code. Each finished turn ends with "✻ Worked for 12s · done 21:22"; while
+  the session works the spinner line stands above the input; below the input the status line names the permission mode
+  the platform runs Claude Code in ("⏵⏵ don't ask on", `agent_guest/driver.py`) and "esc to interrupt".
+- **Where the platform's own information went** (none is lost):
+
+  | Information | Where now |
+  | --- | --- |
+  | who wrote a prompt | the right-aligned dim line above it in the detailed transcript (Claude Code's own place for time and model there); the tab Chat |
+  | exact times (milliseconds) | the same dim line above prompts, answers and platform items in the detailed transcript, and after each hook decision there; "done 21:22" of each turn; the tab Chat |
+  | the model of an answer, a subagent's place | the same dim line ("Opus 5.5", "Subagent 1.2"); a subagent's items are indented by two columns per level |
+  | hook decisions other than a denial, routine summaries | dim `⎿` lines of the detailed transcript (a denial: Claude Code's own "1 action not run · permission denied" below its run) |
+  | platform events (operations, checkout finished, work VM jobs and states, test runs, browser, Mac) | the forms Claude Code gives its own: a tool call `● Type(subject)` with `⎿` lines, "● … finished: Done" as Claude Code reports a finished background task, dim `✻` status lines |
+  | instructions of other people waiting | Claude Code's queued messages above the input: `❯ text` dimmed, `⎿ Queued · <sender> · <state>` with "Withdraw" |
+  | waiting for a person (GitHub), missing model access | `●` notices in Claude Code's warning colour with their controls below `⎿` |
+  | session failed, guest errors | `●` and the text in Claude Code's red or warning colour, as it shows an API error |
+
+- **Forms only the platform has** (Claude Code offers nothing to copy) take the simplest form a user of Claude Code
+  reads without explanation: a tool call for an action with a result, a notification line for the end of one, a `✻`
+  status line for a state, its queued message for a waiting instruction, its warning notice for something a person must
+  do.
+- **Still different, and why:** thinking is not in the event stream (the table above; Claude Code shows "Thought for
+  1s" and in the detailed transcript `∴ …`); a running tool call is journaled only with its result (Claude Code shows it
+  while it runs); code in a diff or an answer is not syntax-coloured; the spinner's verb is "Working" and its tokens are
+  not known; the status line leaves out "(shift+tab to cycle)", which does nothing in the browser; the secondary colour
+  on the prompt bar is a little lighter (`#a6a6a6` for `#999999`) to reach WCAG AA; Claude Code's header line "◐ medium ·
+  /effort" and its tips are left out.
+- **Operation stays as it was:** one input, Enter sends a signed prompt, Esc interrupts, the same permissions; Ctrl+O
+  only switches what is shown.

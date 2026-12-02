@@ -57,7 +57,7 @@ export function TerminalStart({ task, onRetry }: { readonly task: TaskRow; reado
   else head = <span>{t('task.terminal.start.counting', { seconds: seconds(view.remainingMs!) })}</span>;
   return (
     <div
-      className="whitespace-pre-wrap px-2 py-1 font-mono text-sm leading-5"
+      className="whitespace-pre-wrap"
       style={{ background: THEME.background, color: THEME.foreground }}
       data-testid="terminal.start"
       data-phase={view.phase}

@@ -2,11 +2,14 @@
 // formatter or `npm install` reports one `session.file` per file – thousands in a row. Consecutive `session.file`
 // items of one session become one `file-group` item ("483 files changed"); its body lists the file items in order.
 // A single file change stays a `session.file` item. The group's key is derived from its first file, so it stays
-// stable while the run grows and the row is not mounted anew for every file.
+// stable while the run grows and the row is not mounted anew for every file. The comparison treats the tool groups of
+// the tab "Claude Code" (`claude.ts`) the same way.
 import type { TimelineItem } from './timeline';
 
 /** The client-side kind of a run of file changes (no event kind: it has no dot, like `countdown`). */
 export const FILE_GROUP = 'file-group';
+/** The client-side kind of a run of tool calls of the tab "Claude Code" (`claude.ts` `groupTools`). */
+export const TOOL_GROUP = 'tool-group';
 const FILE = 'session.file';
 
 export interface FileGroupBody {
@@ -40,12 +43,19 @@ export function groupFiles(items: readonly TimelineItem[]): TimelineItem[] {
 
 const label = (item: TimelineItem): string => (item.subagent === null ? '' : item.subagent.path.join('.'));
 
+/** The items a file group or a tool group holds, else null. */
+function members(item: TimelineItem): readonly TimelineItem[] | null {
+  if (item.kind === FILE_GROUP) return (item.body as FileGroupBody).files;
+  if (item.kind === TOOL_GROUP) return (item.body as { readonly items: readonly TimelineItem[] }).items;
+  return null;
+}
+
 function sameBody(a: TimelineItem, b: TimelineItem): boolean {
   if (a.body === b.body) return true;
-  if (a.kind === FILE_GROUP) {
-    const left = (a.body as FileGroupBody).files;
-    const right = (b.body as FileGroupBody).files;
-    return left.length === right.length && left.every((file, index) => sameItem(file, right[index]!));
+  const left = members(a);
+  if (left !== null) {
+    const right = members(b)!;
+    return left.length === right.length && left.every((member, index) => sameItem(member, right[index]!));
   }
   // system rows and countdowns get a new small body object on every build; events keep the decrypted body object
   return a.source !== 'event' && JSON.stringify(a.body) === JSON.stringify(b.body);

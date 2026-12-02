@@ -36,31 +36,39 @@ export function Invalid() {
  * The size a job (or a test run) got and why (ADR-390): the declaration of its script and the VM, or – amber – that the
  * script declares nothing and the job ran on the standard size.
  */
-export function ResourcesLine({ resources }: { readonly resources: WorkvmResources }) {
+/** The text of the size a job got and why, and whether its script declared what it needs. */
+export function useResourcesText(): (resources: WorkvmResources) => {
+  readonly text: string;
+  readonly declared: boolean;
+} {
   const { t, locale } = useI18n();
-  const shown = resourcesText(resources);
-  // GiB as the work VM's own line shows them (`workvm.state.tsx`)
-  const gib = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
-  const need =
-    shown.need === null
-      ? ''
-      : t(shown.need.disk === null ? 'workvm.resources.need' : 'workvm.resources.need.disk', {
-          cpus: shown.need.cpus,
-          memory: gib.format(shown.need.memory_mib / 1024),
-          disk: shown.need.disk ?? 0,
-        });
+  return (resources) => {
+    const shown = resourcesText(resources);
+    // GiB as the work VM's own line shows them (`workvm.state.tsx`)
+    const gib = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
+    const need =
+      shown.need === null
+        ? ''
+        : t(shown.need.disk === null ? 'workvm.resources.need' : 'workvm.resources.need.disk', {
+            cpus: shown.need.cpus,
+            memory: gib.format(shown.need.memory_mib / 1024),
+            disk: shown.need.disk ?? 0,
+          });
+    const text = t(shown.key, { size: t(`workvm.state.size.${shown.size}`), sources: shown.need?.sources ?? '', need });
+    return { text, declared: shown.need !== null };
+  };
+}
+
+export function ResourcesLine({ resources }: { readonly resources: WorkvmResources }) {
+  const { text, declared } = useResourcesText()(resources);
   return (
     <p
-      className={`text-xs ${shown.need === null ? 'text-amber-800' : 'text-gray-600'}`}
+      className={`text-xs ${declared ? 'text-gray-600' : 'text-amber-800'}`}
       data-testid="chat.workvm.resources"
       data-reason={resources.reason}
       data-size={resources.size}
     >
-      {t(shown.key, {
-        size: t(`workvm.state.size.${shown.size}`),
-        sources: shown.need?.sources ?? '',
-        need,
-      })}
+      {text}
     </p>
   );
 }

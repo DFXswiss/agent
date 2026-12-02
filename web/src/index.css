@@ -81,40 +81,89 @@
 }
 
 /*
- * The task tab "Claude Code" (KONZEPT E-43, E-46): the rows of the chat timeline in Claude Code's look – a terminal
- * font and the light text of the dark page (`ui/task-tabs/terminal/theme.ts`); the light cards of the chat items
- * become dark ones. Two classes outrank the single utility class they replace.
+ * The task tab "Claude Code" (KONZEPT E-43, E-46, ADR-105 addendum of 2026-12-02): its items are drawn the way Claude
+ * Code draws them (`ui/claude-items/`); what they embed from the rest of the app – links of facts, attachments, the
+ * GitHub connection, logs – takes the terminal font, one size and the colours of the dark page
+ * (`ui/task-tabs/terminal/theme.ts`). Two classes outrank the single utility class they replace.
  */
 .claude-protocol .font-sans,
 .claude-protocol pre,
 .claude-protocol code {
   font-family: inherit;
 }
+.claude-protocol .text-xs,
+.claude-protocol .text-sm,
+.claude-protocol .text-base,
+.claude-protocol .text-lg {
+  font-size: inherit;
+  line-height: inherit;
+}
+
+/* Markdown of an answer as Claude Code draws it: bold headings of the text's size, `-` and numbered lists without
+   indentation of their own, inline code in its accent, code blocks without a box, a blank line between blocks. */
+.claude-protocol [data-testid='markdown'] {
+  gap: 1.25rem;
+}
+.claude-protocol [data-testid='markdown'] :is(h1, h2, h3, h4, h5, h6) {
+  font-size: inherit;
+  font-weight: 700;
+}
+.claude-protocol [data-testid='markdown'] ul {
+  list-style: none;
+  padding-left: 0;
+}
+.claude-protocol [data-testid='markdown'] ul > li::before {
+  content: '- ';
+}
+.claude-protocol [data-testid='markdown'] ol {
+  list-style-position: inside;
+  padding-left: 0;
+}
+.claude-protocol [data-testid='markdown'] code {
+  color: #b1b9f9;
+  font-size: inherit;
+}
+.claude-protocol [data-testid='markdown'] pre {
+  background: none;
+  border-radius: 0;
+  padding: 0;
+  font-size: inherit;
+}
+.claude-protocol [data-testid='markdown'] pre code {
+  color: inherit;
+}
+.claude-protocol [data-testid='markdown'] a {
+  color: #b1b9f9;
+}
+.claude-protocol [data-testid='markdown'] blockquote {
+  border-left-color: #999999;
+  color: #999999;
+}
 .claude-protocol .text-gray-500,
 .claude-protocol .text-gray-600,
 .claude-protocol .text-gray-700 {
-  color: #949494;
+  color: #999999;
 }
 .claude-protocol .text-gray-800,
 .claude-protocol .text-gray-900,
 .claude-protocol .text-black {
-  color: #cccccc;
+  color: #ffffff;
 }
 .claude-protocol .text-blue-700,
 .claude-protocol .text-blue-800 {
-  color: #3b8eea;
+  color: #b1b9f9;
 }
 .claude-protocol .text-red-700,
 .claude-protocol .text-red-800 {
-  color: #f14c4c;
+  color: #ff6b80;
 }
 .claude-protocol .text-green-700,
 .claude-protocol .text-green-800 {
-  color: #23d18b;
+  color: #4eba65;
 }
 .claude-protocol .text-amber-800,
 .claude-protocol .text-yellow-800 {
-  color: #f5f543;
+  color: #ffc107;
 }
 .claude-protocol .bg-white,
 .claude-protocol .bg-gray-50,

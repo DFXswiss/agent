@@ -63,7 +63,8 @@ export const HIDDEN_KINDS: ReadonlySet<string> = new Set(['task.meta', 'task.age
 /** Rank of items at the same time: events by `scope_seq` first, then system rows. */
 const SYSTEM_SEQ = Number.MAX_SAFE_INTEGER;
 
-export type ItemSource = 'event' | 'unverifiable' | 'transition' | 'task' | 'countdown';
+/** `turn`: the end of a turn the tab "Claude Code" adds (`claude.ts` `turns`). */
+export type ItemSource = 'event' | 'unverifiable' | 'transition' | 'task' | 'countdown' | 'turn';
 
 export interface TimelineItem {
   readonly key: string;

@@ -99,7 +99,7 @@ export function StateBadge({ state }: { readonly state: string }) {
 export const operationLink = (org: string, task: string, operation: string): string =>
   `/o/${encodeURIComponent(org)}/t/${encodeURIComponent(task)}?tab=operations&op=${encodeURIComponent(operation)}`;
 
-function FactItem({ fact, org }: { readonly fact: Fact; readonly org: string }) {
+export function FactItem({ fact, org }: { readonly fact: Fact; readonly org: string }) {
   const { t } = useI18n();
   const label = t(`operations.fact.${fact.label}`);
   const short = fact.label === 'commit' ? fact.text.slice(0, 12) : fact.text;
@@ -267,7 +267,15 @@ function IssueView({ issue }: { readonly issue: IssueContent }) {
 }
 
 /** "Tests: 3 failed" (or the state without a summary) and the button of the run's log. */
-function TestRunLine({ run, wg, task }: { readonly run: TestRunResult; readonly wg: string; readonly task: string }) {
+export function TestRunLine({
+  run,
+  wg,
+  task,
+}: {
+  readonly run: TestRunResult;
+  readonly wg: string;
+  readonly task: string;
+}) {
   const { t } = useI18n();
   const summary = useSummaryText()(run.summary);
   return (
@@ -365,6 +373,23 @@ export function CardBody({
   );
 }
 
+/** The live view of `operation` in workgroup `wg`: the task's list once per live round, the operation by ID if needed. */
+export function useOperationView(wg: string, task: string, operation: string): OperationView {
+  const { app } = useAppEnv();
+  const view = useStore(
+    useMemo(() => selectOperation(wg, operation), [wg, operation]),
+    app.store,
+  );
+  const round = useStore((state) => state.operations.round, app.store);
+  // the task's list once per live round (lost frames); an operation beyond its first page by ID
+  useEffect(() => {
+    ensureOperations(app.tasks, task)
+      .then(() => app.store.getState().operations.rows[operation] ?? loadOperation(app.tasks, operation))
+      .catch(() => undefined);
+  }, [app, task, operation, round]);
+  return view;
+}
+
 /** The card of `operation` in workgroup `wg` with its live row (module comment). */
 export function OperationCard({
   org,
@@ -377,19 +402,8 @@ export function OperationCard({
   readonly task: string;
   readonly operation: string;
 }) {
-  const { app } = useAppEnv();
   const { t } = useI18n();
-  const view = useStore(
-    useMemo(() => selectOperation(wg, operation), [wg, operation]),
-    app.store,
-  );
-  const round = useStore((state) => state.operations.round, app.store);
-  // the task's list once per live round (lost frames); an operation beyond its first page by ID
-  useEffect(() => {
-    ensureOperations(app.tasks, task)
-      .then(() => app.store.getState().operations.rows[operation] ?? loadOperation(app.tasks, operation))
-      .catch(() => undefined);
-  }, [app, task, operation, round]);
+  const view = useOperationView(wg, task, operation);
   return (
     <div className="flex flex-col gap-1 rounded border border-gray-200 p-3">
       <CardBody view={view} org={org} wg={wg} task={task} />

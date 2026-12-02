@@ -1,0 +1,148 @@
+// The parts Claude Code draws a conversation with (ADR-105 addendum of 2026-12-02, reference Claude Code 2.1.330), for
+// the renderers of the tab "Claude Code" (`ui/claude-items/<kind>.tsx`): a line; `●` and its content with a hanging
+// indent of two columns; `  ⎿  ` and its content with a hanging indent of five; the right-aligned dim line of time and
+// author or model that Claude Code's detailed transcript (Ctrl+O) shows above an item; and a button that looks like
+// the line it is (no frame; a touch target on a touch screen, 06-web.md section 12.1). Columns are `ch` of the
+// terminal font, so the indents stay aligned on every width and long lines wrap below their marker as in Claude Code.
+import { createContext, memo, type ReactNode, useContext } from 'react';
+import { formatEventTime, localTimeZone } from '../../../core/i18n';
+import { useNow } from '../../countdown/useNow';
+import { useI18n } from '../../i18n';
+import { BAR_INACTIVE, BULLET, CLAUDE, PROMPT_MARK, RESULT_MARK } from './theme';
+
+/** Whether the detailed transcript is shown (Ctrl+O, as in Claude Code; ADR-105 addendum of 2026-12-02). */
+export const DetailedContext = createContext(false);
+export const useDetailed = (): boolean => useContext(DetailedContext);
+
+const WRAP = 'whitespace-pre-wrap break-words [overflow-wrap:anywhere]';
+
+/** A button in the look of its line: no frame, the text's colour, underlined on hover and focus. */
+export const LINE_BUTTON =
+  'text-left hover:underline focus-visible:underline [@media(pointer:coarse)]:min-h-11 disabled:opacity-50';
+
+export function ClaudeLine({
+  children,
+  dim = false,
+  color,
+  testId,
+  role,
+}: {
+  readonly children: ReactNode;
+  /** Claude Code's secondary text colour (`inactive`). */
+  readonly dim?: boolean;
+  readonly color?: string | undefined;
+  readonly testId?: string | undefined;
+  readonly role?: 'alert' | 'status';
+}) {
+  return (
+    <div
+      className={WRAP}
+      style={{ color: color ?? (dim ? CLAUDE.inactive : undefined) }}
+      data-testid={testId}
+      role={role}
+    >
+      {children}
+    </div>
+  );
+}
+
+/** `●` in `color` and the content beside it (module comment). */
+export function Bullet({
+  color,
+  children,
+  testId,
+}: {
+  readonly color: string;
+  readonly children: ReactNode;
+  readonly testId?: string | undefined;
+}) {
+  return (
+    <div className="flex" data-testid={testId}>
+      <span aria-hidden="true" className="w-[2ch] shrink-0" style={{ color }} data-testid="claude.bullet">
+        {BULLET}
+      </span>
+      <div className={`min-w-0 flex-1 ${WRAP}`}>{children}</div>
+    </div>
+  );
+}
+
+/** `  ⎿  ` (or, `first` false, the five columns of its indent) and the content beside it. */
+export function Branch({
+  children,
+  color,
+  testId,
+  first = true,
+  role,
+}: {
+  readonly children: ReactNode;
+  readonly color?: string | undefined;
+  readonly testId?: string | undefined;
+  readonly first?: boolean;
+  readonly role?: 'alert' | 'status';
+}) {
+  return (
+    <div className="flex" style={{ color }} data-testid={testId} role={role}>
+      <span aria-hidden="true" className="w-[5ch] shrink-0 whitespace-pre" style={{ color: CLAUDE.inactive }}>
+        {first ? `  ${RESULT_MARK}  ` : '     '}
+      </span>
+      <div className={`min-w-0 flex-1 ${WRAP}`}>{children}</div>
+    </div>
+  );
+}
+
+/**
+ * A prompt as Claude Code draws it in the conversation: `❯` in the secondary colour and the text, on the prompt bar
+ * across the width; `dim` (a queued prompt) draws the text in the secondary colour too.
+ */
+export function PromptBar({
+  children,
+  dim = false,
+  testId,
+}: {
+  readonly children: ReactNode;
+  readonly dim?: boolean;
+  readonly testId?: string;
+}) {
+  return (
+    <div className="flex" style={{ background: CLAUDE.userMessageBackground }} data-testid={testId}>
+      <span aria-hidden="true" className="w-[2ch] shrink-0 whitespace-pre" style={{ color: BAR_INACTIVE }}>
+        {`${PROMPT_MARK} `}
+      </span>
+      <div className={`min-w-0 flex-1 ${WRAP}`} style={{ color: dim ? BAR_INACTIVE : CLAUDE.text }}>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+/** A text with `{count}`, the count in bold (Claude Code's "Read **2** files"). */
+export function Counted({ text, count }: { readonly text: string; readonly count: string }) {
+  const at = text.indexOf('{count}');
+  if (at === -1) return <>{text}</>;
+  return (
+    <>
+      {text.slice(0, at)}
+      <b>{count}</b>
+      {text.slice(at + '{count}'.length)}
+    </>
+  );
+}
+
+/**
+ * The right-aligned dim line above an item in the detailed transcript: its time (with milliseconds) and who wrote it
+ * (the author of a prompt, the model of an answer). Nothing in the normal view, as in Claude Code.
+ */
+export const Meta = memo(function Meta({ at, who }: { readonly at: number; readonly who: string | null }) {
+  const detailed = useDetailed();
+  const { locale } = useI18n();
+  const now = useNow(false);
+  if (!detailed || at === 0) return null;
+  return (
+    <div className={`text-right ${WRAP}`} style={{ color: CLAUDE.inactive }} data-testid="claude.meta">
+      <time dateTime={new Date(at).toISOString()} data-testid="chat.item.time">
+        {formatEventTime(at, { locale, timeZone: localTimeZone(), now })}
+      </time>
+      {who === null ? null : ` ${who}`}
+    </div>
+  );
+});
