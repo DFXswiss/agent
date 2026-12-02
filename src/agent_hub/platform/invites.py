@@ -137,12 +137,14 @@ def listing(connection: psycopg.Connection[Any], user: UUID, now: datetime, wind
     clauses = ["scope = 'platform'", "kind = 'user'", "(%(every)s OR created_by = %(user)s)"]
     params: dict[str, Any] = {"limit": window.limit + 1, "every": every, "user": user}
     if window.before is not None:
-        clauses.append("(created_at, id) < (%(at)s, %(id)s)")
+        # the ID ties in byte order, whatever the database's collation (as `contexts.store` orders its tags)
+        clauses.append('(created_at, id COLLATE "C") < (%(at)s, %(id)s)')
         params["at"], params["id"] = window.before
     rows, more = paging.cut(
         connection.execute(
             "SELECT id, created_by, created_at, expires_at, registered_user, used_at, revoked_at FROM hub.invite"
-            f" WHERE {' AND '.join(clauses)} ORDER BY created_at DESC, id DESC LIMIT %(limit)s",
+            f' WHERE {" AND ".join(clauses)} ORDER BY created_at DESC, id COLLATE "C" DESC'
+            " LIMIT %(limit)s",
             params,
         ).fetchall(),
         window.limit,

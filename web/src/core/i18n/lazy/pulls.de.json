@@ -43,6 +43,7 @@
   "migrations.finding.gap": "{series}: {file} lässt eine Lücke; nimm {free}.",
   "migrations.overlap": "#{number} nimmt ebenfalls {series} {version} – wer als Zweiter gemergt wird, nimmt die nächste Nummer.",
   "github": "Auf GitHub öffnen",
+  "opened-by": "Eröffnet vom GitHub-Konto {login}",
   "fixed": "Konflikte behoben, Branch aktualisiert (Merge-Commit {commit}).",
   "verdict.passed": "Review bestanden auf {head}.",
   "verdict.rejected": "Review abgelehnt auf {head}.",

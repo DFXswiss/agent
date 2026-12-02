@@ -12,14 +12,7 @@
 // and T2.
 import { readFileSync } from 'node:fs';
 import { expect, test } from '../fixtures/test.ts';
-import {
-  auditRows,
-  expectNoPlaintext,
-  runnerStore,
-  sessionCast,
-  sessionState,
-  typeIntoPane,
-} from '../fixtures/guest.ts';
+import { auditRows, expectNoPlaintext, runnerStore, sessionState, typeIntoPane } from '../fixtures/guest.ts';
 import {
   expectAnswerInChat,
   home,
@@ -178,12 +171,11 @@ test('@E2E-26 @R-12.8 @R-12.9 @R-12.10 @R-P.5 @needs-vm a notified entry reaches
       .poll(async () => (await orchestrator.doubleState('model')).consumed, { timeout: 120_000 })
       .toEqual(['quiet', 'write', 'hold']);
   } catch (error) {
-    // evidence for a report: the device's prompt deliveries and the session's terminal
+    // evidence for a report: the device's prompt deliveries (no terminal recording exists, KONZEPT E-46)
     const rows = await runnerStore(orchestrator, 'SELECT to_jsonb(p) AS row FROM runner.prompt_delivery p').catch(
       (e: unknown) => String(e),
     );
-    const cast = await sessionCast(orchestrator, session!.id).catch((e: unknown) => String(e));
-    console.log(`E2E-26 deliveries ${JSON.stringify(rows)}\nE2E-26 cast ${cast.slice(-6000)}`);
+    console.log(`E2E-26 deliveries ${JSON.stringify(rows)}`);
     throw error;
   }
   await expect.poll(() => sessionState(orchestrator, session!.id), { timeout: 30_000 }).toBe('working');

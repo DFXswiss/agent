@@ -126,7 +126,7 @@ so GitHub verifies the commit as the committer's. A key of another account is ne
 signing off; only when no record of the account holds a key does the commit stay unsigned, as before. A hub that does
 not answer leaves a commit without `signing` unsigned rather than refused. `github.rebase` signs every commit it writes the same way.
 
-Guest version 0.17.0: the bundled `ops/objects.json` gains `github.rebase` (an older guest refuses the type locally).
+Guest version 0.18.0: the bundled `ops/objects.json` gains `github.rebase` (an older guest refuses the type locally).
 
 ## 8. A task could not rebase its pull-request branch
 

@@ -1,13 +1,13 @@
 // Tab "Details" of a task (06-web.md section 5.2b): the task itself as a ticket – everything the platform knows about
 // the task as an object, not its terminal, chat or sessions. On top its number, title, workgroup, who created it and
-// when, its last change, the state of its agent (the hub's attention record, `core/tasks/details.ts`: in progress,
-// waiting for a question, no agent – the start page's words) and the total of its charges (`GET /v1/tasks/{task}/charges`,
-// shown only when the hub lets the user read them, the failure in the words of the tab "Costs"); below them the ticket
-// fields with "Edit" and the status choice for writers (`TaskFields`: the same form and requests as before, no write
-// path of its own) and the linked pull requests with their state (`LinkList`, as in the tab "Pull requests"). Readers
-// see everything read-only. The task list links here (`?tab=details`); "Claude Code" stays the default tab and "Chat"
-// the second (KONZEPT E-43, ADR-105). The fields stack in one column on a phone and wrap long values, so the tab never
-// scrolls sideways.
+// when, its last change, the one state of its agent (`AgentStateLine`, the same words as the card of the start page
+// and the head of the task: "Result ready – waiting for you", "Agent is working", …) and the total of its charges
+// (`GET /v1/tasks/{task}/charges`, shown only when the hub lets the user read them, the failure in the words of the
+// tab "Costs"); below them the ticket fields with "Edit" and the status choice for writers (`TaskFields`: the same
+// form and requests as before, no write path of its own) and the linked pull requests with their state (`LinkList`,
+// as in the tab "Pull requests"). Readers see everything read-only. The task list links here (`?tab=details`); "Claude
+// Code" stays the default tab and "Chat" the second (KONZEPT E-43, ADR-105). The fields stack in one column on a phone
+// and wrap long values, so the tab never scrolls sideways.
 import { type ReactNode, useEffect, useId, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { formatUsd, loadTaskChargesPage } from '../../../core/billing/billing';
@@ -15,7 +15,7 @@ import { parseTime } from '../../../core/encoding/time';
 import { formatEventTime, localTimeZone } from '../../../core/i18n';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import type { Directory } from '../../../core/tasks/directory';
-import { agentState, lastChange } from '../../../core/tasks/details';
+import { lastChange } from '../../../core/tasks/details';
 import { sendErrorCode } from '../../../core/tasks/send';
 import { useNow } from '../../countdown/useNow';
 import { useLiveReload } from '../../hooks/useLiveReload';
@@ -24,6 +24,7 @@ import { useI18n } from '../../i18n';
 import { knownPersonName } from '../../names/names';
 import { LinkList } from '../../pulls/LinkList';
 import type { TaskTabProps } from '../../registries/task-tabs';
+import { AgentStateLine, useAgentState } from '../../screens/home/AgentStateLine';
 import { TaskFields } from '../../screens/task/TaskFields';
 import { useDirectory, useOrgView, useOwner, useTitle } from '../../screens/tasks/hooks';
 import { useReason } from '../../settings/sections/github/reason';
@@ -147,7 +148,7 @@ function Summary({ row, directory }: { readonly row: TaskRow; readonly directory
   const owner = useOwner(row);
   const now = useNow(false);
   const record = useStore((state) => state.attention.rows[row.task_id] ?? null, app.store);
-  const agent = agentState(row, record);
+  const agent = useAgentState(record, row);
   const changed = lastChange(row);
   const time = (value: string) => formatEventTime(parseTime(value), { locale, timeZone: localTimeZone(), now });
   return (
@@ -172,10 +173,8 @@ function Summary({ row, directory }: { readonly row: TaskRow; readonly directory
           {directory.workgroups.get(row.wg_id) ?? t('names.workgroup.unknown')}
         </Item>
         <Item label={t('task.details.agent')} testId="task.details.agent" state={agent}>
-          {/* the three groups in the words of the start page; closed and not known yet are this tab's own */}
-          {agent === 'closed' || agent === 'unknown'
-            ? t(`task.details.agent.${agent}`)
-            : t(`attention.overview.${agent}`)}
+          {/* the one state in the words of the start page's card (06-web.md section 4.0) */}
+          <AgentStateLine attention={record} task={row} now={now} testId="task.details.agent" />
         </Item>
         <Item label={t('task.details.created-by')} testId="task.details.created-by">
           {knownPersonName(t, directory, owner) ?? t('tasks.owner.unknown')}

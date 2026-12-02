@@ -34,6 +34,7 @@ import { RUNTIME_TICK_MS } from '../../task-tabs/sessions/SessionsTab';
 import { THEME } from '../../task-tabs/terminal/theme';
 import { LoadError } from '../errors/pages';
 import { useDirectory, useOrgView, useTitle } from '../tasks/hooks';
+import { AgentStateLine } from '../home/AgentStateLine';
 import { ContextNotice } from './ContextNotice';
 import { DeviceFailureNotice } from './DeviceFailureNotice';
 import { ModelSwitchLine } from './ModelSwitchLine';
@@ -153,6 +154,9 @@ function TaskView({ row }: { readonly row: TaskRow }) {
   const { state, userId } = useOrgView(row.org_id);
   const directory = useDirectory(row.org_id, state !== null);
   const writer = state !== null && userId !== null && state.canWriteWg(userId, row.wg_id);
+  // the task's attention record for its one state in the head (absent: the main session and the row decide)
+  const record = useStore((store) => store.attention.rows[row.task_id] ?? null, app.store);
+  const now = useNow(false);
   const tabs = TABS.map((tab) => ({ id: tab.id, label: t(tab.labelKey) }));
   const active = TABS.find((tab) => tab.id === activeTab(location.search, tabs))!;
   const heading = (
@@ -207,8 +211,9 @@ function TaskView({ row }: { readonly row: TaskRow }) {
           )}
           <TaskAgent row={row} writer={writer && row.state !== 'closed'} />
           <span className="flex flex-wrap items-center gap-2">
+            {/* the one state of the task in the words of the start page (06-web.md section 4.0) */}
             <span className="text-sm text-gray-600" data-testid="task.state" data-state={row.state}>
-              {t(`tasks.state.${row.state}`)}
+              <AgentStateLine attention={record} task={row} now={now} testId="task.agent" />
             </span>
             <AnalysisBadge row={row} testId="task.analysis" />
           </span>

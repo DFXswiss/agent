@@ -188,7 +188,11 @@ state file while it waits and asks systemd once, for its answer.
   fails on it in a loop; a slot whose `limactl list` fails is logged (`list_failed slot=<n>`) and skipped by the
   reconciliation and the sweep.
 - The runner runs `limactl` for a slot only as `sudo -n -u <account> /usr/local/libexec/agent-runner-workvm-limactl
-  …`: the root-owned wrapper refuses every other account and sets `HOME`, `LIMA_HOME` and `PATH` itself;
+  …`: the root-owned wrapper refuses every other account and sets `HOME`, `LIMA_HOME` and `PATH` itself. Its one
+  verb of its own, `--agent-remove-partial NAME`, removes the leftover of an interrupted clone (an instance directory
+  without `lima.yaml`, which `limactl delete -f` refuses) in the account's own Lima home - only a name of Lima's rule,
+  only a real directory directly below `$LIMA_HOME`, never one with a `lima.yaml`, never through a symbolic link - and
+  answers `removed` or `absent`; the runner never touches a slot home itself (HOT-59);
   `/etc/sudoers.d/agent-runner-workvm` allows exactly that wrapper as the slot accounts and, as root, the five
   read-only `pfctl` commands of the boundary check.
 - Each slot has a pinned Lima SSH port `WORKVM_SSH_PORT_BASE + slot` (default base 47200, `ssh.localPort` in the

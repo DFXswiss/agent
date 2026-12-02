@@ -320,10 +320,11 @@ class Env:
         )
 
 
-def world_with_users() -> World:
-    """Org `a` (founder alice; bob reads workgroup one; the device on the default workgroup) and org `z` without the
-    device, founded by `zed` (a user the device does not know: the hub does not list org `z` to it)."""
-    world = standard_world("a")
+def world_with_users(private: bool = True) -> World:
+    """Org `a` (founder alice; bob reads workgroup one; the device on the default workgroup; a private organization
+    unless `private=False`) and org `z` without the device, founded by `zed` (a user the device does not know: the hub
+    does not list org `z` to it)."""
+    world = standard_world("a", private=private)
     spec = world.add_org(org_log("z", founder="zed", device=None, extra_wg=False))
     world.listed = [org for org in world.orgs if org != spec.org]  # the hub lists only the device's orgs
     return world

@@ -29,8 +29,19 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
   §2.3; `loop-watch` – HOT-40: a stalled event loop is logged once per stall with the frames that block it,
   `runner.loop stalled seconds=<s> at=<frames>`, then `runner.loop resumed`; HOT-49: a stall above one second also
   writes `runner.alert loop_stalled seconds=<s> at=<frames>` once per stall, 08-monitoring.md §5). A task that raises is restarted with backoff
-  1 s → 30 s; more than 10 restarts in 60 s of the same task terminates the daemon with exit 1 (launchd restarts
-  it). SIGTERM: stop accepting work, mark running sessions as they are (VMs keep running), flush outbox, exit 0
+  1 s → 30 s; the log line `runner.supervisor task_failed` names the place of the failure (type, closed code, errno
+  name, innermost frames; never the message, `agent_runner.failplace`). More than 10 restarts in 60 s of the same task
+  raise the alarm `runner.alert task_failing name=<task>` once and the task stays in its restart (30 s backoff) while
+  the daemon and its other tasks go on; more than 20 failures within one hour of wall clock raise it as well (a task
+  that runs longer than 60 s before each failure); `runner.alert task_recovered` ends it after the window of that
+  rule without failure (HOT-59, decisions/HOT-59.md). Once the supervisor returned (7 s), the daemon gives running teardowns 1 s, cancels
+  the asyncio tasks outside it, closes its pool and ends 10 s later at the latest whatever still runs
+  (`exit_watchdog`), so the service manager can always restart it: normally within the 10 s below, at the latest
+  about 17 s after SIGTERM (a `limactl` call still running in a thread), before launchd's own kill at 20 s. The passes of the tasks `workvm`, `workvm_health`,
+  `vm-pool` and `vm-idle` catch a failure per VM, pool entry and instance (`runner.workvm step_failed`) and per pass
+  (`pass_failed`); the first failure of a pass raises `runner.alert pass_failing` once, also one of the whole device
+  such as `errno=EMFILE`. The start reconciliation runs once per daemon, not again after a restart of the task; a
+  leftover whose step failed is tried again in the next round. SIGTERM: stop accepting work, mark running sessions as they are (VMs keep running), flush outbox, exit 0
   within 10 s. The start after it ends no VM and no session, also when `VM_CPUS` / `VM_MEMORY_MIB` changed in between
   (§3.3.2; test `tests/platform/runner/vm/test_placement.py::test_a_restart_of_the_runner_ends_no_session`).
 
@@ -1924,6 +1935,16 @@ Pipeline for every `request_operation`:
    `identity_forbidden`; one whose record is missing or does not open is held like a missing connection. The
    executors open exactly the resolved record. The runner announces the feature `github.identities` on its live
    channel.
+   **Private organization and company accounts (ADR-113).** In a private organization (the `private` flag of its
+   verified genesis; an organization whose log is not loaded counts as private) only the acting human's own record is
+   usable: no company record, no default, no operator's account; without the person's connection the operation is held
+   for it. In a team organization a company record of the task's organization is usable only in the workgroups it is
+   enabled for (`github_enablement` of the desired state, kept in the store; while a hub never sent it, every company
+   record stays usable); the operator's account stays the last fallback there. A `github.commit` whose author or
+   committer is a company record has that record as both, is signed with its key (`signing:"none"` is
+   `identity_forbidden`, a record without key `identity_unavailable`) and names the acting human first as
+   `Co-authored-by` with the login of that human's own primary identity (`identity_unavailable` without one). The
+   runner announces the feature `github.enablement`.
 4. Dedupe tag (`04-crypto.md` §4.10) with the current WK epoch.
 5. Encrypted `operation.params` event; `POST /v1/device/operations` (with `triggered_by` = the acting human and, for
    `github.*` types, `github_identity` = the resolved identity; KOR-47) (retry with backoff while the hub is

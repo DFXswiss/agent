@@ -1,22 +1,27 @@
-// E2E-60 (07-testing.md section 2.1; ADR-078; KOR-47): GitHub identities. One organization of an owner and a member
-// on the platform device, the GitHub double with five accounts (classic tokens):
+// E2E-60 (07-testing.md section 2.1; ADR-078, ADR-113; KOR-47): GitHub identities. A team organization of an owner and
+// a member on the platform device, the GitHub double with five accounts (classic tokens):
 // - Migration of an existing connection and a further account: the owner's first account is stored through the
 //   endpoints of before (settings "Use an existing token", `PUT /v1/device/credentials/{user}/github`) and is the
 //   primary identity - also for `GET /v1/me/credentials/github`; a second own account is added as a further identity.
-// - A company account of the organization, connected by the admin (`github.connect` with `org_id`; the admin's
-//   client seals the body for the organization's devices), later the workgroup's default.
+// - The owner's private organization offers no company account (ADR-113 section 1: every GitHub write there uses the
+//   own account of the person who gave the instruction); the owner creates a team organization (org switcher), the
+//   operator grants it platform access and the owner assigns the platform device to its workgroup.
+// - A company account of the team organization, connected by the admin with a signing key (`github.connect` with
+//   `org_id`; the admin's client seals the body for the organization's devices) and enabled for the workgroup
+//   (ADR-113 section 2), later the workgroup's default.
 // - The owner's task lists its identities (`github.list_identities`), checks out and branches with the primary
 //   account, and two forged commits - a free-text author object and a `Co-authored-by` line in the message - are
 //   refused `params_invalid` before any call to GitHub.
 // - The member's prompt in the owner's task (another human instructs): no default, no own account of the member, so
 //   the operation is held and the connection card appears in the chat (E-05) - the owner's personal accounts are
 //   never used; once the workgroup's default names the company account the held operation goes on with it.
-// - The owner's next prompt: a commit with author (second account) != committer (primary account) and both humans as
-//   co-authors (their own accounts' `Co-authored-by` trailers; the double's stored commit has exactly these lines and
-//   its ID is the git ID of that object), a draft pull request as the explicitly chosen second account (operation
-//   parameter `github_identity`: the double has it authored by that account's token), a comment with the workgroup
-//   default and a subagent with another identity (`subagent.request` `github_identity`) whose comment is made as that
-//   identity.
+// - The owner's next prompt, with the workgroup's company account (ADR-113 section 3): the commit has the company
+//   account as author and committer, is signed with its key, and names the owner - the person who gave the
+//   instruction - first and the member as `Co-authored-by` (their own accounts; the double's stored commit has exactly
+//   these lines, its ID is the git ID of that signed object and GitHub verifies the signature); the company account
+//   pushes and opens the draft pull request, the task's pull-request list says it opened it; a comment with the
+//   workgroup default and a subagent with another identity (`subagent.request` `github_identity`) whose comment is
+//   made as that identity.
 // - The operator's account (ADR-078 section 7): the runner restarted with `OPERATOR_GITHUB_TOKEN_FILE` and
 //   `OPERATOR_GITHUB_ORG` = this organization; the admin's company connect answers with the operator's token; a
 //   member without an own account and without a default acts with it (step 7), without being listed anywhere.
@@ -39,18 +44,23 @@ import {
   repository,
   seedGitHub,
 } from '../fixtures/github.ts';
-import { closingChecks, inviteMember, joinAsNewUser, navigate, personOf } from '../fixtures/identity.ts';
+import { closingChecks, inviteMember, joinAsNewUser, navigate, personOf, refusal } from '../fixtures/identity.ts';
 import type { Orchestrator } from '../fixtures/orchestrator.ts';
 import {
   expectAnswerInChat,
   home,
   mainSessions,
+  operator,
   platformDevice,
   poolReady,
   sendPrompt,
   taskBodies,
   uuid,
 } from '../fixtures/platform.ts';
+import type { PageUser } from '../../../web/e2e/helpers/user.ts';
+import { formatTime } from '../../../web/src/core/encoding/time';
+import { buildBatch } from '../../../web/src/core/log/rotation';
+import { epochKey } from '../../../web/src/core/log/state';
 
 const scenario = JSON.parse(
   readFileSync(new URL('../scenarios/e2e-60-github-identities.json', import.meta.url), 'utf8'),
@@ -108,7 +118,8 @@ const CHECKOUT_AND_BRANCH = [
 ];
 const CREATE_COMMIT = 'POST /repos/{owner}/{repo}/git/commits';
 
-/** Every account with its classic token, and the repository (no App installation: personal tokens reach it). */
+/** Every account with its classic token, and the repository (no App installation: personal tokens reach it); the
+ *  company account's token may register a signing key (ADR-078 section 5). */
 function world() {
   return {
     users: (Object.keys(ACCOUNTS) as Account[]).map((account) => ({
@@ -116,10 +127,31 @@ function world() {
       id: ACCOUNTS[account].id,
       name: null,
       email: null,
-      tokens: [{ token: tokenOf(account), kind: 'classic', scopes: ['repo', 'read:org'] }],
+      tokens: [
+        {
+          token: tokenOf(account),
+          kind: 'classic',
+          scopes: account === 'company' ? ['repo', 'read:org', 'write:ssh_signing_key'] : ['repo', 'read:org'],
+        },
+      ],
     })),
     repositories: [repository(REPO)],
   };
+}
+
+/** A `device_assign` batch of the platform device for the org's default workgroup, as the composer builds it. */
+async function assignBatch(user: PageUser, org: string, device: string, platformSeq: number): Promise<unknown> {
+  const log = await user.log(org);
+  const keys = await user.keys(org, log);
+  const built = await buildBatch({
+    log,
+    author: { id: user.userId, identity: user.identity },
+    entries: [{ type: 'device_assign', device, wg: log.state.defaultWg, platform_seq: platformSeq }],
+    keys: (scope, scopeId, epoch) => keys.get(epochKey(scope, scopeId, epoch)) ?? null,
+    platform: await user.platform(),
+    ts: formatTime(Date.now()),
+  });
+  return built.body;
 }
 
 interface IdentityMeta {
@@ -179,11 +211,13 @@ async function setWorkgroupDefault(page: Page, org: string, wg: string, identity
   await expect(select).toHaveValue(identity ?? '');
 }
 
-/** The git object ID of the commit the double stored from a `POST …/git/commits` body (`objects.Commit.payload`). */
+/** The git object ID of the commit the double stored from a `POST …/git/commits` body (`objects.Commit.payload`); a
+ *  signature goes into the `gpgsig` header, each further line indented by one space (`signing.with_signature`). */
 function commitId(body: CommitBody): string {
   const person = (who: Person) => `${who.name} <${who.email}> ${Date.parse(who.date) / 1000} +0000`;
   const lines = [`tree ${body.tree}`, ...body.parents.map((parent) => `parent ${parent}`)];
   lines.push(`author ${person(body.author)}`, `committer ${person(body.committer)}`);
+  if (body.signature !== undefined) lines.push(`gpgsig ${body.signature.replace(/\n+$/, '').split('\n').join('\n ')}`);
   const payload = Buffer.from(`${lines.join('\n')}\n\n${body.message}`, 'utf8');
   return createHash('sha1')
     .update(Buffer.concat([Buffer.from(`commit ${payload.length}\0`), payload]))
@@ -260,11 +294,7 @@ test('@E2E-60 @R-9.1 @R-9.4 @needs-vm several GitHub identities, company and ope
   const device = await platformDevice(orchestrator);
   await poolReady(orchestrator);
   const ada = await personOf(page, await authenticator('platform'), orchestrator, ADA);
-  const org = ada.onboarded.org;
-  const [orgRow] = await orchestrator.hubQuery<{ default_wg: string }>(
-    `SELECT default_wg FROM hub.org WHERE id = '${uuid(org)}'`,
-  );
-  const wg = orgRow!.default_wg;
+  const privateOrg = ada.onboarded.org;
 
   // -- Migration of an existing connection, then a further own account ----------------------------------------------
   const ids =
@@ -309,27 +339,72 @@ test('@E2E-60 @R-9.1 @R-9.4 @needs-vm several GitHub identities, company and ope
       return { main, second: secondId };
     });
 
+  // -- The private organization uses the own account only; a team organization for the company account ---------------
+  const { org, wg } =
+    await test.step('no company account in the private organization; a team organization', async () => {
+      await navigate(page, `/o/${privateOrg}/github`);
+      await expect(page.getByTestId('company-github.private')).toBeVisible({ timeout: 30_000 });
+      await expect(page.getByTestId('company-github.add')).toHaveCount(0);
+      await page.getByTestId('org-switcher.current').click();
+      await page.getByTestId('org-switcher.create.open').click();
+      await page.getByTestId('org-switcher.create.name').fill('Team kz53-org-team-z4m8');
+      await page.getByTestId('org-switcher.create.confirm').click();
+      await expect(page.getByTestId('org-switcher.current')).toHaveText('Team kz53-org-team-z4m8');
+      const team = /\/o\/([0-9a-f-]{36})$/.exec(page.url())![1]!;
+      expect(await operator(orchestrator, ['grant-org-access', '--org', team])).toContain(
+        'appended org_platform_access',
+      );
+      const [cert] = await orchestrator.hubQuery<{ seq: number }>(
+        `SELECT certified_seq AS seq FROM hub.device WHERE id = '${uuid(device)}'`,
+      );
+      expect(
+        await refusal(ada.user, 'POST', `/v1/orgs/${team}/log`, await assignBatch(ada.user, team, device, cert!.seq)),
+      ).toBe('ok');
+      const [row] = await orchestrator.hubQuery<{ default_wg: string; private: boolean }>(
+        `SELECT default_wg::text, private FROM hub.org WHERE id = '${uuid(team)}'`,
+      );
+      expect(row!.private).toBe(false);
+      return { org: team, wg: row!.default_wg };
+    });
+
   // -- The member and the company account ---------------------------------------------------------------------------
   const bob = await joinAsNewUser(browser, e2e, await inviteMember(page, org), BOB);
-  const company = await test.step('the admin connects a company account of the organization', async () => {
-    await navigate(page, `/o/${org}/github`);
-    await expect(page.getByTestId('company-github.empty')).toBeVisible({ timeout: 30_000 });
-    await page.getByTestId('company-github.add').click();
-    await connectInPanel(page, 'company-github.add-panel', tokenOf('company'));
-    const item = page.getByTestId('company-github.item');
-    await expect(item).toHaveCount(1, { timeout: 60_000 });
-    await expect(item.getByTestId('company-github.label')).toContainText(ACCOUNTS.company.login);
-    const id = (await item.getAttribute('data-identity'))!;
-    const [row] = await orchestrator.hubQuery<{ owner_id: string; owner_kind: string; is_primary: boolean }>(
-      `SELECT owner_id::text, owner_kind, is_primary FROM hub.credential WHERE id = '${uuid(id)}'`,
-    );
-    expect(row).toEqual({ owner_id: org, owner_kind: 'org', is_primary: false });
-    // the member sees the company account by metadata, without controls (the screen loads the identities anew)
-    await navigate(bob.page, `/o/${org}/github`);
-    await expect(bob.page.getByTestId('company-github.item')).toHaveCount(1, { timeout: 30_000 });
-    await expect(bob.page.getByTestId('company-github.add')).toHaveCount(0);
-    return id;
-  });
+  const company =
+    await test.step('the admin connects a company account with a signing key and enables it', async () => {
+      await navigate(page, `/o/${org}/github`);
+      await expect(page.getByTestId('company-github.empty')).toBeVisible({ timeout: 30_000 });
+      await page.getByTestId('company-github.add').click();
+      await page.getByTestId('company-github.add-panel.signing').check();
+      await connectInPanel(page, 'company-github.add-panel', tokenOf('company'));
+      const item = page.getByTestId('company-github.item');
+      await expect(item).toHaveCount(1, { timeout: 60_000 });
+      await expect(item.getByTestId('company-github.label')).toContainText(ACCOUNTS.company.login);
+      const id = (await item.getAttribute('data-identity'))!;
+      const [row] = await orchestrator.hubQuery<{ owner_id: string; owner_kind: string; is_primary: boolean }>(
+        `SELECT owner_id::text, owner_kind, is_primary FROM hub.credential WHERE id = '${uuid(id)}'`,
+      );
+      expect(row).toEqual({ owner_id: org, owner_kind: 'org', is_primary: false });
+      // the signing key is registered at GitHub for the company account
+      const keys = (await githubJournal(orchestrator)).filter((call) => call.route === 'POST /user/ssh_signing_keys');
+      expect(keys.map((call) => call.status)).toEqual([201]);
+      // enabled for the workgroup (ADR-113 section 2): only there may tasks use it
+      await expect(item.getByTestId('company-github.workgroups')).toContainText('Not enabled');
+      await item.getByTestId('company-github.workgroups.edit').click();
+      await item.locator(`[data-testid="company-github.workgroups.option"][data-wg="${wg}"]`).check();
+      await item.getByTestId('company-github.workgroups.save').click();
+      await expect(item.getByTestId('company-github.workgroups.form')).toHaveCount(0, { timeout: 30_000 });
+      expect(
+        await orchestrator.hubQuery<{ wg_id: string }>(
+          `SELECT wg_id::text FROM hub.github_enablement WHERE identity_id = '${uuid(id)}'`,
+        ),
+      ).toEqual([{ wg_id: wg }]);
+      // the member sees the company account by metadata, without controls (the screen loads the identities anew)
+      await navigate(bob.page, `/o/${org}/github`);
+      await expect(bob.page.getByTestId('company-github.item')).toHaveCount(1, { timeout: 30_000 });
+      await expect(bob.page.getByTestId('company-github.add')).toHaveCount(0);
+      await expect(bob.page.getByTestId('company-github.workgroups.edit')).toHaveCount(0);
+      return id;
+    });
 
   await orchestrator.loadScenario('model', {
     ...scenario,
@@ -338,7 +413,7 @@ test('@E2E-60 @R-9.1 @R-9.4 @needs-vm several GitHub identities, company and ope
   const connectCalls = (await githubRoutes(orchestrator)).length;
 
   // -- The owner's task: identities, checkout and branch with the primary account, forged commits refused ----------
-  await home(page);
+  await navigate(page, `/o/${org}`);
   const task = await sendPrompt(page, ADA_PROMPT);
   const taskPath = `/o/${org}/t/${task}`;
   await expectAnswerInChat(page, 'The notes are prepared kz53-answer-ada-p3w7.');
@@ -446,30 +521,34 @@ test('@E2E-60 @R-9.1 @R-9.4 @needs-vm several GitHub identities, company and ope
       .filter({ hasText: `Pull request #2 is open: ${GITHUB_SITE}/${REPO}/pull/2 kz53-answer-commit-c9f6.` }),
   ).toBeVisible({ timeout: 420_000 });
 
-  await test.step('author != committer, two human co-authors: exactly these in the commit GitHub stored', async () => {
+  await test.step('the company account commits and signs, the person who gave the instruction is the first co-author', async () => {
     const commits = (await githubJournal(orchestrator))
       .slice(commitFrom)
       .filter((call) => call.route === CREATE_COMMIT);
     expect(commits.map((call) => call.status)).toEqual([201]);
     const body = commits[0]!.body as CommitBody;
-    expect([body.author.name, body.author.email]).toEqual([ACCOUNTS.adaSecond.login, noreply('adaSecond')]);
-    expect([body.committer.name, body.committer.email]).toEqual([ACCOUNTS.adaMain.login, noreply('adaMain')]);
+    expect([body.author.name, body.author.email]).toEqual([ACCOUNTS.company.login, noreply('company')]);
+    expect([body.committer.name, body.committer.email]).toEqual([ACCOUNTS.company.login, noreply('company')]);
     expect(body.message).toBe(
       'Add the notes.\n\n' +
         `Co-authored-by: ${ACCOUNTS.adaMain.login} <${noreply('adaMain')}>\n` +
         `Co-authored-by: ${ACCOUNTS.bob.login} <${noreply('bob')}>\n`,
     );
-    expect(body.signature).toBeUndefined();
+    expect(body.signature).toMatch(/^-----BEGIN SSH SIGNATURE-----\n/);
     const repo = await githubRepo(orchestrator, REPO);
     const head = repo.refs['heads/e2e53/notes'] ?? repo.refs['refs/heads/e2e53/notes'];
     expect(head).toBe(commitId(body));
   });
 
-  await test.step('the pull request as the chosen account, the comments as the default and as the subagent identity', async () => {
+  await test.step('the company account opens the pull request; the list says so; comments as default and subagent', async () => {
     const repo = await githubRepo(orchestrator, REPO);
     expect(repo.pulls.map((pull) => [pull.number, pull.draft, pull.head, pull.user])).toEqual([
-      [2, true, BRANCH, ACCOUNTS.adaSecond.login],
+      [2, true, BRANCH, ACCOUNTS.company.login],
     ]);
+    await navigate(page, taskPath);
+    await page.getByTestId('task.tabs.pulls').click();
+    await expect(page.getByTestId('task.identity')).toHaveAttribute('data-company', 'true', { timeout: 60_000 });
+    await expect(page.getByTestId('pulls.opened-by')).toContainText(ACCOUNTS.company.login, { timeout: 90_000 });
     expect(repo.comments.map((comment) => [comment.number, comment.body, comment.user])).toEqual([
       [2, 'Ready for review kz53-comment-main-w2q9', ACCOUNTS.company.login],
       [2, 'Reviewed kz53-comment-child-j7k3', ACCOUNTS.adaMain.login],
@@ -494,7 +573,7 @@ test('@E2E-60 @R-9.1 @R-9.4 @needs-vm several GitHub identities, company and ope
     ).toEqual([
       ['github.commit', 'succeeded', 'main', company, ada.user.userId],
       ['github.push', 'succeeded', 'main', company, ada.user.userId],
-      ['github.create_pull_request', 'succeeded', 'main', ids.second, ada.user.userId],
+      ['github.create_pull_request', 'succeeded', 'main', company, ada.user.userId],
       ['github.comment', 'succeeded', 'main', company, ada.user.userId],
       // the request names the child's identity (`subagent.request` `github_identity`)
       ['subagent.request', 'succeeded', 'main', ids.main, ada.user.userId],
@@ -504,12 +583,12 @@ test('@E2E-60 @R-9.1 @R-9.4 @needs-vm several GitHub identities, company and ope
     const [audit] = await orchestrator.hubQuery<{ detail: Record<string, unknown> }>(
       `SELECT detail FROM hub.audit WHERE action = 'operation.succeeded' AND target_id = '${uuid(rows[2]!.id)}'`,
     );
-    expect(audit!.detail).toMatchObject({ github_identity: ids.second, triggered_by: ada.user.userId });
+    expect(audit!.detail).toMatchObject({ github_identity: company, triggered_by: ada.user.userId });
 
-    // The Operations tab: "as <login>, triggered by <name>".
+    // The Operations tab: "as <login>, triggered by <name>" (the admin's browser stored the company account's login).
     await page.getByTestId('task.tabs.operations').click();
     const pr = page.locator(`[data-testid="operations.item"][data-operation="${rows[2]!.id}"]`);
-    await expect(pr.getByTestId('operations.attribution')).toContainText(ACCOUNTS.adaSecond.login, { timeout: 60_000 });
+    await expect(pr.getByTestId('operations.attribution')).toContainText(ACCOUNTS.company.login, { timeout: 60_000 });
     await expect(pr.getByTestId('operations.triggered-by')).toHaveText(`triggered by ${ADA}`);
     const issue = page.locator(
       `[data-testid="operations.item"][data-operation="${(await operations(orchestrator, task))[5]!.id}"]`,

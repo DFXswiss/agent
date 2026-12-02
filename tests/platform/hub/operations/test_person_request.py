@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from typing import Any
+from uuid import UUID
 
 import pytest
 
@@ -39,7 +40,8 @@ def bound(hub: HubHarness) -> Iterator[None]:
 
 
 def _meta(ops: Ops, task: str, **header: Any) -> Json:
-    return ops.scene.wg_event(ops.device, "task.meta", task=task, **header)
+    event: Json = ops.scene.wg_event(ops.device, "task.meta", task=task, **header)
+    return event
 
 
 def _body(ops: Ops, session: str, person: str | None, **request: Any) -> tuple[Json, str]:
@@ -111,7 +113,7 @@ def test_a_session_reaches_a_person_there_and_back(ops: Ops, bound: None, publis
         (ops.device.id, asking_task, ref)
     ]
     with ops.hub.pool.connection() as connection:
-        listed = pings.undelivered(connection, ops.device.id)
+        listed = pings.undelivered(connection, UUID(ops.device.id))
     assert [(item["session_id"], item["ref"]) for item in listed] == [(session, ref)]
     # the person completes the task: the asking session hears of that too, once
     done = person.browser.put(f"/v1/tasks/{task}/fields", json={"status": "completed"})
