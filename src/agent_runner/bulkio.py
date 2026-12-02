@@ -17,13 +17,24 @@ The file work runs in a thread pool of its own instead:
 - `run` runs any other blocking file step (sealing, archive checks, removing a scratch directory) there.
 
 The pool grows with the load (review of HOT-43, the owner's rule "Warten auf Platz ist immer ein Fehler"): a step
-that finds no idle thread gets a new one, so no step waits for a free place, and idle threads are reused. `GROWTH` is
-the interpreter's ceiling of the executor, not a number of places anybody waits for (under review: the daemon's
-threads grew without bound on 2026-12-02). The steps never occupy the
-default executor that short blocking calls of session requests use (`asyncio.to_thread`). They are system calls,
-`zlib` and `hashlib` (which release the interpreter lock), the archive walks of the work VM push and the whole-
-repository walks of the GitHub operations (tarball rewrite, merge, import tar). The archive walks of a checkpoint run
-in worker processes (`contexts.offload`, HOT-40).
+that finds no idle thread gets a new one, so no step waits for a free place, idle threads are reused, and a thread
+that had no step for `IDLE_S` ends (`GrowingPool`). The steps never occupy the default executor that short blocking
+calls of session requests use (`asyncio.to_thread`). They are system calls, `zlib` and `hashlib` (which release the
+interpreter lock), the archive walks of the work VM push and the whole-repository walks of the GitHub operations
+(tarball rewrite, merge, import tar). The archive walks of a checkpoint run in worker processes (`contexts.offload`,
+HOT-40).
+
+Why the pool is not a `ThreadPoolExecutor` (2026-12-02): from the review of HOT-43 on the pool was one with a ceiling
+of 2^20 threads. CPython's executor decides whether a thread is idle with a semaphore that a thread raises when it
+finds the queue empty and a submit lowers. A busy thread that takes the next step straight from the queue never
+raised it, so the submit of that step used the credit of another, still idle thread: the credit is lost for good and
+the next submit starts a new thread although idle ones wait. With 8 threads that cost nothing; with a ceiling of 2^20
+eight streams of small steps started 6000 threads in under three seconds (reproduced on Python 3.12), and the daemon
+held 16 364 idle `bulk-io` threads two hours after its start until macOS refused every new thread of the process
+(`kern.num_taskthreads`, 16 384): no `limactl` call, no subprocess, no work VM any more. `GrowingPool` counts its idle
+threads exactly instead: a submit and the end of a thread's wait change the count under one lock, and a step is put
+into the queue only for a thread that waits for it. The threads of the process are measured and alarmed
+(`agent_runner.threads`).
 """
 
 from __future__ import annotations
@@ -31,26 +42,125 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import functools
+import itertools
+import queue
 import shutil
 import tempfile
+import threading
 from collections.abc import AsyncGenerator, AsyncIterator, Callable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Executor, Future
 from pathlib import Path
 from types import TracebackType
 from typing import Any, BinaryIO
 
-GROWTH = 1 << 20
-"""The executor's ceiling: far above any number of steps at once, so a new step always gets a thread."""
 PIECE_BYTES = 1024 * 1024
 """Size of one write of a `FileSink` and of one read of `read_chunks`."""
+IDLE_S = 30.0
+"""A thread of the pool that had no step for this long ends; the next step that finds no idle thread starts one."""
+PREFIX = "bulk-io"
 
-_pool: ThreadPoolExecutor | None = None
+_Item = tuple[Future[Any], Callable[..., Any], tuple[Any, ...], dict[str, Any]]
 
 
-def pool() -> ThreadPoolExecutor:
+class GrowingPool(Executor):
+    """A thread pool without a ceiling that never lets a step wait for a thread and never keeps more threads than
+    the steps of the last `idle_s` seconds needed at once (module docstring).
+
+    `idle` is the number of threads that wait for a step less the steps queued for them; it changes only under
+    `lock`. A submit hands the step to a waiting thread (`idle` > 0: the step goes into the queue, `idle` drops) or
+    starts a new thread with the step. A thread that ended a step raises `idle` and waits; when its wait times out it
+    takes the lock again and ends unless a step was queued for it meanwhile. A failure to start a thread
+    (`RuntimeError: can't start new thread`) is raised to the caller of `submit`, never swallowed."""
+
+    def __init__(self, prefix: str = PREFIX, idle_s: float = IDLE_S) -> None:
+        self.prefix = prefix
+        self.idle_s = idle_s
+        self.lock = threading.Lock()
+        self.queue: queue.SimpleQueue[_Item | None] = queue.SimpleQueue()
+        self.idle = 0
+        self.threads: set[threading.Thread] = set()
+        self.closed = False
+        self.numbers = itertools.count()
+
+    def submit[T](self, fn: Callable[..., T], /, *args: Any, **kwargs: Any) -> Future[T]:
+        future: Future[T] = Future()
+        item: _Item = (future, fn, args, kwargs)
+        with self.lock:
+            if self.closed:
+                raise RuntimeError("cannot schedule new futures after shutdown")
+            if self.idle > 0:
+                self.idle -= 1
+                self.queue.put(item)
+                return future
+            thread = threading.Thread(
+                target=self._work, args=(item,), name=f"{self.prefix}_{next(self.numbers)}", daemon=True
+            )
+            thread.start()
+            self.threads.add(thread)
+        return future
+
+    def _work(self, item: _Item | None) -> None:
+        while item is not None:
+            _run(item)
+            del item  # no reference to the finished step while waiting (its result, its arguments)
+            item = self._next()
+        with self.lock:
+            self.threads.discard(threading.current_thread())
+
+    def _next(self) -> _Item | None:
+        """The next step of this thread, or None when it ends (idle too long, or the pool was shut down)."""
+        with self.lock:
+            if self.closed:
+                return None
+            self.idle += 1
+        try:
+            return self.queue.get(timeout=self.idle_s)
+        except queue.Empty:
+            with self.lock:
+                try:  # a step handed to this thread after its wait timed out
+                    return self.queue.get_nowait()
+                except queue.Empty:
+                    self.idle -= 1
+                    return None
+
+    def shutdown(self, wait: bool = True, *, cancel_futures: bool = False) -> None:
+        with self.lock:
+            self.closed = True
+            if cancel_futures:
+                while True:
+                    try:
+                        found = self.queue.get_nowait()
+                    except queue.Empty:
+                        break
+                    if found is not None:
+                        found[0].cancel()
+            threads = list(self.threads)
+            for _ in threads:  # wakes every waiting thread; a busy one sees `closed` after its step
+                self.queue.put(None)
+        if wait:
+            for thread in threads:
+                thread.join()
+
+
+def _run(item: _Item) -> None:
+    future, fn, args, kwargs = item
+    if not future.set_running_or_notify_cancel():
+        return
+    try:
+        result = fn(*args, **kwargs)
+    except BaseException as exc:
+        future.set_exception(exc)
+    else:
+        future.set_result(result)
+
+
+_pool: GrowingPool | None = None
+
+
+def pool() -> GrowingPool:
     global _pool  # noqa: PLW0603 - one pool per daemon process
     if _pool is None:
-        _pool = ThreadPoolExecutor(max_workers=GROWTH, thread_name_prefix="bulk-io")
+        _pool = GrowingPool(PREFIX, IDLE_S)
     return _pool
 
 
