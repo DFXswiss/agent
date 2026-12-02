@@ -105,7 +105,11 @@ describe('ranges and the read', () => {
     expect(historyRange('1h').step).toBe(300);
     expect(RANGES.find((range) => range.id === '1h')!.step).toBe(15);
     expect(historyRange('5h').seconds).toBe(18_000);
-    expect(seriesWindow(historyRange('5h'), T + 1000)).toEqual({ from: T + 300_000 - 18_000_000, to: T + 300_000, step: 300 });
+    expect(seriesWindow(historyRange('5h'), T + 1000)).toEqual({
+      from: T + 300_000 - 18_000_000,
+      to: T + 300_000,
+      step: 300,
+    });
     expect(historyRange('7d').step).toBe(1800);
     expect(historyRange('1y').id).toBe(DEFAULT_HISTORY_RANGE);
     expect(historyTarget(WINDOW)).toBe(
