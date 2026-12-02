@@ -231,17 +231,17 @@ is still open (one setting turns it, point 3).
    state and status, the assignee, and the time of the last push. It needs one hub request per organization and no
    GitHub request:
    - **What the platform records.** The link row (`hub.pr_link`, 04-crypto.md section 4.11a) gains `facts`, a body
-     sealed under the same workgroup key and bound to the link like `sealed`: `{title, draft, head, head_sha, merged,
-     closed}`. It also gains `pushed_at` (time of the last push to the head branch, in clear like every time at the
+     sealed under the same workgroup key and bound to the link like `sealed`: `{title, draft, head, head_sha}`; merged or
+     closed is the existing `outcome`/`outcome_at` (`0058_task_completion`). It also gains `pushed_at` (time of the last push to the head branch, in clear like every time at the
      hub) and `facts_at`. The runner writes them with `POST /v1/device/pr-links/facts {session_id, epoch, tag, facts,
      pushed_at?}` after each succeeded operation of the platform that changes them: `github.create_pull_request`
      (title, draft, head), `github.update_pull_request` (title, draft), `github.push`, `github.rebase` and a merge
-     commit pushed to the head branch (head SHA, `pushed_at` = the operation's end), `github.merge` (merged). The
+     commit pushed to the head branch (head SHA, `pushed_at` = the operation's end). The
      runner works through its own operation journal exactly as for the links (`contexts/prlinks.py`): once, also after
      a restart. A newer `facts_at` wins, an older one is ignored.
    - **Reading.** `GET /v1/orgs/{org}/pr-links` (new, `org:member`) lists the links of every workgroup of the
      organization the caller reads, joined with `hub.task` (`task_id`, number, state, status, `assignee_id`). It takes
-     the filters `assignee` (point 3), `wg`, `state` (`open`: not merged and not closed) and `order`
+     the filters `assignee` (point 3), `wg`, `state` (`open`: `outcome` null) and `order`
      (`pushed`, the default: last push first; `created`). Pages hold up to 200 rows. The client opens `sealed` and
      `facts` locally with the keys it holds; the assignee is a user, so no client has to know which agent account
      belongs to which person.
