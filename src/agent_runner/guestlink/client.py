@@ -301,15 +301,19 @@ class GuestClient:
         *,
         paths: Sequence[str] | None = None,
         known: Sequence[str] | None = None,
+        head: int | None = None,
     ) -> str:
         """Stream the tar answer chunk by chunk to `await write`; returns the `X-Manifest-Sha256` header. `known` are
-        the keys of files the caller already has (their content is left out, FIX-02)."""
+        the keys of files the caller already has (their content is left out, FIX-02); `head` sends only the first bytes
+        of each file (ADR-390)."""
         path = f"/v1/sessions/{_segment(session_id, 'files_export')}/files/export"
         body: dict[str, Any] = {"dir": directory}
         if paths is not None:
             body["paths"] = list(paths)
         if known is not None:
             body["known"] = list(known)
+        if head is not None:
+            body["head"] = head
         try:
             async with self._client.stream("POST", path, json=body, timeout=FILES_TIMEOUT_S) as response:
                 await self._check("files_export", response)

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/guest/session-files-export.request.json",
   "title": "guest POST /v1/sessions/{id}/files/export request",
-  "description": "Request of POST /v1/sessions/{id}/files/export (03-api.md section 7.1). known (FIX-02): keys of files the caller already has (first 32 hex digits of SHA-256 over path, NUL and the file's sha256_hex); their content is left out and the manifest lists them in omitted.",
+  "description": "Request of POST /v1/sessions/{id}/files/export (03-api.md section 7.1). known (FIX-02): keys of files the caller already has (first 32 hex digits of SHA-256 over path, NUL and the file's sha256_hex); their content is left out and the manifest lists them in omitted. head (ADR-390): only the first head bytes of each file are sent; the manifest's size and sha256 are those of the bytes sent.",
   "type": "object",
   "properties": {
     "dir": {
@@ -24,6 +24,11 @@
       },
       "minItems": 0,
       "maxItems": 100000
+    },
+    "head": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1048576
     }
   },
   "required": [
