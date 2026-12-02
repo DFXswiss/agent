@@ -401,7 +401,7 @@ def placement_values(placed: dict[str, int], checks: dict[str, int]) -> dict[str
 
 
 PLACEMENTS = ("preferred", "room", "restart", "replaced", "new_vm", "refused")
-ROOM_RESULTS = ("room", "full", "unmeasured", "size")
+ROOM_RESULTS = ("room", "full", "unmeasured", "size", "golden")
 
 
 def test_device_counters_read_their_sources() -> None:
