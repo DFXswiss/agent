@@ -1,6 +1,8 @@
 {
   "title": "My subscriptions",
   "intro": "Every model subscription of yours, measured centrally by the platform: how much of each window is still free (5 hours, week, week per model), when it resets and how old each measurement is.",
+  "usage.link": "Who used how much",
+  "usage.back": "Back to My subscriptions",
   "all": "All subscriptions",
   "loading": "Loading the subscriptions…",
   "load-failed": "The subscriptions could not be loaded: {reason}",
