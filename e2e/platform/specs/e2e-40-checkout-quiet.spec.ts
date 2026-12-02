@@ -44,8 +44,8 @@ const CANARIES = [LOGIN, 'kz40-prompt-d2k6p8s4', 'kz40-answer-h8c3v6n1', 'kz40-f
 const DIRS = 30;
 const PER_DIR = 100;
 const FILES = DIRS * PER_DIR;
-const SCAN_SECONDS = 5; // agent_guest.scanner.SCAN_SECONDS
-const QUIET_PASSES = 4;
+/** agent_guest.scanner.RECONCILE_SECONDS: the guest's full walk of a running session's workspace (ADR-468). */
+const RECONCILE_SECONDS = 300;
 
 function tree(): Record<string, string> {
   const files: Record<string, string> = {};
@@ -106,13 +106,12 @@ test('@E2E-40 @R-6.3 @R-P.5 @needs-vm a checkout of 3000 files adds no file chan
   const [result] = await taskBodies(page, orchestrator, onboarded, task, 'operation.result');
   expect(result).toMatchObject({ status: 'succeeded', result: { repo: REPO, dir: DIR, files: FILES } });
 
-  // The session's write reached the hub; then several scan passes of the guest go by and add nothing: the imported
-  // tree is the scanner's baseline, not a change of the session (a regression reports it within one pass).
+  // The session's write reached the hub; then a reconciliation walk of the guest goes by (RECONCILE_SECONDS after
+  // the session started, so at the latest that long from now) and adds nothing: the imported tree is the scanner's
+  // baseline, not a change of the session (a regression reports it in that walk).
   await expect.poll(() => sessionFiles(orchestrator, session!.id), { timeout: 60_000 }).toBeGreaterThanOrEqual(1);
-  for (let pass = 0; pass < QUIET_PASSES; pass += 1) {
-    await page.waitForTimeout(SCAN_SECONDS * 1000);
-    expect(await sessionFiles(orchestrator, session!.id)).toBe(1);
-  }
+  await page.waitForTimeout((RECONCILE_SECONDS + 10) * 1000);
+  expect(await sessionFiles(orchestrator, session!.id)).toBe(1);
 
   // The decrypted timeline holds exactly the session's own write, with its patch.
   const changes = await taskBodies(page, orchestrator, onboarded, task, 'session.file');

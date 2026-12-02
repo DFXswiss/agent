@@ -1170,8 +1170,10 @@ the pool whose binding ended, and for any other access. Deltas of different subs
   or a resume: 5 s after it), every `AGENT_GUEST_RECONCILE_SECONDS` (guest configuration, default 300, 5–86400) and
   once more when the agent ends. So a change that bypasses `Write`/`Edit` and imports (a background job of the agent,
   a tool of a later Claude Code) is reported within the reconciliation interval or at the session's end, no longer
-  within 5 s. One walk runs at a time in the guest; the reconciliations of the sessions take turns in the order they
-  are due, and the last pass of an ending session goes before every waiting reconciliation. A session that waits for
+  within 5 s. One walk runs at a time in the guest (the pre-scan of an import excepted, ADR-057); the reconciliations
+  of the sessions take turns in the order they are due, and the last pass of an ending session goes before every
+  waiting reconciliation: it waits at most for the walk running at that moment and for the last passes and baselines
+  of sessions that end or start at the same time. A session that waits for
   a prompt (`idle`) is reconciled once after its turn and again only when its transcript grows, it works again or it
   ends (HOT-55); a file a background job of the agent writes meanwhile is reported then. A walk of t seconds makes the
   next reconciliation wait at least 10 t. A tree the platform imports (`files/import`: `github.checkout`, results of a

@@ -21,10 +21,10 @@ from agent_guest import scanner as scanner_module
 from agent_guest import tmux
 from agent_guest.apisock import token_sha256
 from agent_guest.control import ControlContext
-from agent_guest.control_routes.capture import Capture, WalkTurn
+from agent_guest.control_routes.capture import Capture, SessionCapture, WalkTurn
 from agent_guest.control_routes.hooks import FILE_HINTS
-from agent_guest.scanner import WorkspaceScanner
-from agent_guest.state import Session
+from agent_guest.scanner import Survey, WorkspaceScanner
+from agent_guest.state import Session, StateError
 from agent_guest.ticker import Ticker
 from tests.platform.guest.conftest import SESSION_TOKEN
 
@@ -277,22 +277,30 @@ def test_the_hints_of_a_busy_scanner_wait_for_the_next_tick(
     assert created._hint_pass() == 3600.0  # nothing queued: nothing to do
 
 
-def test_a_failed_hint_check_keeps_the_hints(
-    context: ControlContext, make: Callable[..., Capture], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_a_failed_hint_check_keeps_its_hints_and_the_others_are_served(
+    context: ControlContext,
+    make: Callable[..., Capture],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     created = make(scan_seconds=3600.0, reconcile_seconds=3600.0)
-    base = workspace(tmp_path, A)
-    save(context, base, A)
-    held = created.ensure_scanner(A)
+    bases = {session_id: workspace(tmp_path, session_id) for session_id in (A, B)}
+    for session_id, base in bases.items():
+        save(context, base, session_id)
+        created.ensure_scanner(session_id)
 
     def failing(rels: list[str]) -> bool:
-        raise OSError("journal unavailable")
+        raise OSError("index not writable")
 
-    monkeypatch.setattr(held.scanner, "check_hints", failing)
-    FILE_HINTS.add(A, f"{base}/work/hinted.txt")
-    with pytest.raises(OSError, match="journal unavailable"):
-        created._hint_pass()
-    assert FILE_HINTS.take(A) == [f"{base}/work/hinted.txt"]
+    monkeypatch.setattr(created.sessions[A].scanner, "check_hints", failing)
+    for session_id, base in bases.items():  # A first: its failure must not stop B
+        (base / "work" / "hinted.txt").write_text("h\n")
+        FILE_HINTS.add(session_id, f"{base}/work/hinted.txt")
+    assert created._hint_pass() == 3600.0
+    assert files(context, B) == [("hinted.txt", "write")]
+    assert FILE_HINTS.take(A) == [f"{bases[A]}/work/hinted.txt"]  # kept for the next tick
+    assert "agent-guest-control: file hints failed" in capsys.readouterr().err
 
 
 def test_the_hint_job_leaves_the_hints_of_an_ending_session_to_its_last_pass(
@@ -371,6 +379,181 @@ def test_a_last_pass_goes_before_every_waiting_reconciliation(
     until(lambda: A in walks)
     assert walks[:2] == [B, A], walks
     assert B not in created.sessions
+
+
+def test_a_reconciliation_of_an_ending_session_gives_up_instead_of_walking(
+    context: ControlContext, make: Callable[..., Capture], tmp_path: Path
+) -> None:
+    created = make(scan_seconds=3600.0, reconcile_seconds=0.01)
+    walks: list[str] = []
+    created.scan = lambda session, scanner: walks.append(session.id)  # type: ignore[method-assign]
+    save(context, workspace(tmp_path, A), A)
+    created.ensure_scanner(A)
+    ender = threading.Thread(target=created.agent_ended, args=(A,))
+    with created.walks.turn():
+        walks.clear()
+        time.sleep(0.05)  # A's reconciliation waits for the turn
+        ender.start()
+        until(lambda: created.walks._urgent == 1)  # the last pass waits; the waiting reconciliation gave up
+        time.sleep(0.05)
+    ender.join(5)
+    assert walks == [A]  # only the last pass walked
+
+
+def test_the_events_of_other_sessions_never_wait_for_a_walk(
+    context: ControlContext, make: Callable[..., Capture], tmp_path: Path
+) -> None:
+    """A walk runs and C's baseline waits for its turn: B's PostToolUse report and the capture lock are free."""
+    created = make(scan_seconds=3600.0, reconcile_seconds=3600.0)
+    base = workspace(tmp_path, B)
+    save(context, base, B)
+    created.ensure_scanner(B)
+    save(context, workspace(tmp_path, C), C)
+    starter = threading.Thread(target=created.ensure_scanner, args=(C,))
+    with created.walks.turn():  # a walk runs
+        starter.start()
+        until(lambda: created.walks._urgent == 1)  # C's baseline waits
+        (base / "work" / "written.txt").write_text("w\n")
+        started = time.monotonic()
+        assert created.file_written(B, "written.txt", "write") is True
+        with created._lock:
+            pass
+        assert time.monotonic() - started < 0.5
+        assert C not in created.sessions
+    starter.join(5)
+    assert C in created.sessions
+
+
+def test_concurrent_starts_of_one_session_share_one_scanner(
+    context: ControlContext, make: Callable[..., Capture], tmp_path: Path
+) -> None:
+    created = make(scan_seconds=3600.0, reconcile_seconds=3600.0)
+    save(context, workspace(tmp_path, A), A)
+    got: list[object] = []
+    starters = [threading.Thread(target=lambda: got.append(created.ensure_scanner(A))) for _ in range(3)]
+    with created.walks.turn():
+        for starter in starters:
+            starter.start()
+        until(lambda: created.walks._urgent == 1)  # one start walks the baseline, the others wait for it
+        time.sleep(0.05)
+        assert got == []
+    for starter in starters:
+        starter.join(5)
+    assert len(got) == 3
+    assert got[0] is got[1] is got[2] is created.sessions[A]
+
+
+def test_a_failed_start_lets_the_next_caller_start_again(
+    context: ControlContext, make: Callable[..., Capture], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    created = make(scan_seconds=3600.0, reconcile_seconds=3600.0)
+    save(context, workspace(tmp_path, A), A)
+    original = WorkspaceScanner.start
+    calls: list[int] = []
+
+    def start(self: WorkspaceScanner, walking: Callable[[], Any]) -> bool:
+        calls.append(1)
+        if len(calls) == 1:
+            raise OSError("index not writable")
+        return original(self, walking)
+
+    monkeypatch.setattr(WorkspaceScanner, "start", start)
+    with pytest.raises(OSError, match="index not writable"):
+        created.ensure_scanner(A)
+    assert created._starting == {}
+    assert created.ensure_scanner(A) is created.sessions[A]
+
+
+def test_a_start_that_ends_after_the_process_stopped_attaches_nothing(
+    context: ControlContext, make: Callable[..., Capture], tmp_path: Path
+) -> None:
+    created = make(scan_seconds=3600.0, reconcile_seconds=3600.0)
+    save(context, workspace(tmp_path, A), A)
+    failed: list[BaseException] = []
+
+    def start() -> None:
+        try:
+            created.ensure_scanner(A)
+        except StateError as error:
+            failed.append(error)
+
+    starter = threading.Thread(target=start)
+    with created.walks.turn():
+        starter.start()
+        until(lambda: created.walks._urgent == 1)
+        created.close()
+    starter.join(5)
+    assert [str(error) for error in failed] == ["not_found"]
+    assert created.sessions == {}
+    assert created._starting == {}
+
+
+def test_a_capture_that_ended_while_it_started_gets_no_follower(
+    context: ControlContext, make: Callable[..., Capture], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    created = make(scan_seconds=3600.0, reconcile_seconds=3600.0)
+    save(context, workspace(tmp_path, A), A, state="agent_starting")
+    original = created.ensure_scanner
+
+    def ended_meanwhile(session_id: str) -> SessionCapture:
+        capture = original(session_id)
+        created.agent_ended(session_id)
+        return capture
+
+    monkeypatch.setattr(created, "ensure_scanner", ended_meanwhile)
+    created.agent_starting(A)
+    assert created.sessions == {}
+    assert created.follows._jobs == {}
+
+
+def test_an_import_without_capture_waits_for_a_start_in_progress(
+    context: ControlContext, make: Callable[..., Capture], tmp_path: Path
+) -> None:
+    created = make(scan_seconds=3600.0, reconcile_seconds=3600.0)
+    base = workspace(tmp_path, A)
+    save(context, base, A)
+    imported: list[bool] = []
+    starter = threading.Thread(target=created.ensure_scanner, args=(A,))
+
+    def importing() -> None:
+        transient = WorkspaceScanner(context.journal, A, str(base), os.getuid())
+        with created._transient(transient, "repos/o/r", Survey({})):
+            imported.append(A in created.sessions)
+
+    importer = threading.Thread(target=importing)
+    with created.walks.turn():
+        starter.start()
+        until(lambda: A in created._starting)
+        importer.start()
+        time.sleep(0.05)
+        assert imported == []  # the import waits for the start
+    starter.join(5)
+    importer.join(5)
+    assert imported == [True]  # and then the running capture adopts it
+    assert created._starting == {}
+
+
+def test_a_waiting_turn_gives_up_when_it_is_aborted() -> None:
+    turn = WalkTurn()
+    stop = threading.Event()
+    granted: list[bool] = []
+
+    def wait() -> None:
+        with turn.turn(abort=stop.is_set) as got:
+            granted.append(got)
+
+    with turn.turn() as holding:
+        assert holding is True
+        waiter = threading.Thread(target=wait)
+        waiter.start()
+        time.sleep(0.05)
+        assert granted == []
+        stop.set()
+        turn.wake()
+        waiter.join(5)
+        assert granted == [False]
+        assert turn._walking  # the holder keeps its turn
+    assert not turn._walking
 
 
 def test_an_urgent_turn_goes_before_a_waiting_one() -> None:

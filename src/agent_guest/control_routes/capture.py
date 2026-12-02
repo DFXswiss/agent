@@ -7,7 +7,7 @@ Attached through ``SESSION_EVENTS`` of GST-02 (``sessions.py``), no change to th
 
 * ``sandbox_ready`` - the workspace scanner starts (index file or baseline, ``scanner.py``) with its reconciliation
   job on the one scan worker of the process (``Capture.scans``, ``ticker.py``); a baseline waits for its turn like
-  every full walk (``WalkTurn``)
+  every full walk (``WalkTurn``), outside ``Capture._lock``, so no event or op of another session waits for a walk
 
 The workspace of a session changes through the session's own reports (PostToolUse ``capture.file_written`` at once,
 the file hints of ``control_routes/hooks.py:FILE_HINTS``) and through platform imports (``import_guard``); the full
@@ -22,9 +22,11 @@ walk is the control process's own check that misses nothing beyond them, so it i
   ``agent_ended``. The reconciliations of all sessions are jobs of the one scan worker (``scans``), due in the order
   of their due times, so none is starved; a session that waits for a prompt (``QUIET_STATES``) is reconciled once
   and then only after its transcript grew or it works again, and a long walk stretches the wait (``SCAN_SHARE``).
-  A last pass or a baseline goes before every reconciliation that waits for its turn: it waits at most for the one
-  walk running at that moment and for the last passes and baselines of sessions that end or start at the same time.
-  The pre-scan of an import (``WorkspaceScanner.materializing``) belongs to the import and does not take a turn.
+  A last pass or a baseline goes before every reconciliation that waits for its turn, and a reconciliation of the
+  ending session that waits gives up: a last pass waits at most for the one walk running at that moment and for the
+  last passes and baselines of sessions that end or start at the same time. The pre-scan of an import
+  (``WorkspaceScanner.materializing``, ADR-057) belongs to the import, which the platform requests, and does not take
+  a turn; the baseline of an import into a session without capture does.
 * ``agent_starting`` - the tmux session exists: the transcript follower (``transcript.py``) of this run starts on the
   one followers' thread (``Capture.follows``); the transcript file names the Claude session (``transcript.tui_up``);
   the move to ``prompt_delivering`` is the delivery watcher's alone (``delivery.py``: TUI up and platform tools
@@ -40,7 +42,8 @@ arguments ``request_invalid``.
 ``import_guard(session)`` is the ``guard`` of ``files.import_tar`` (``files/import``: ``github.checkout`` and every
 other platform import): the imported tree becomes the baseline of the session's scanner (``scanner.py``
 ``materializing``) - the running one, or for a session without capture (suspended, stopping) one that loads and
-writes the index file under the capture lock, so a later start does not report the import either.
+writes the index file while it holds the session's start (``Capture._starting``: a start of the capture waits for
+it), so a later start does not report the import either.
 
 A restart of ``agent-guest-control`` loses the threads; the capture of a session that is still running is attached
 again at once by the start-up hook ``STARTUP`` of the restarted process (KOR-02), and by every later event or op
@@ -111,7 +114,8 @@ class SessionCapture:
 class WalkTurn:
     """One full walk of a workspace at a time in the control process (module docstring). ``turn(urgent=True)`` - a
     session's last pass or a baseline - goes before every reconciliation that waits; urgent turns among themselves
-    come in the order the lock gives them."""
+    come in the order the lock gives them. ``turn(abort=...)`` gives up waiting once ``abort()`` is true (checked
+    whenever the turn changes hands and at ``wake``) and yields ``False`` without the turn."""
 
     def __init__(self) -> None:
         self._ready = threading.Condition()
@@ -119,20 +123,27 @@ class WalkTurn:
         self._urgent = 0
 
     @contextmanager
-    def turn(self, urgent: bool = False) -> Iterator[None]:
+    def turn(self, urgent: bool = False, abort: Callable[[], bool] = lambda: False) -> Iterator[bool]:
         with self._ready:
             self._urgent += urgent
             try:
-                self._ready.wait_for(lambda: not self._walking and (urgent or not self._urgent))
+                self._ready.wait_for(lambda: abort() or (not self._walking and (urgent or not self._urgent)))
             finally:
                 self._urgent -= urgent
-            self._walking = True
+            granted = not abort()
+            self._walking = self._walking or granted
         try:
-            yield
+            yield granted
         finally:
-            with self._ready:
-                self._walking = False
-                self._ready.notify_all()
+            if granted:
+                with self._ready:
+                    self._walking = False
+                    self._ready.notify_all()
+
+    def wake(self) -> None:
+        """Let every waiting turn look at its ``abort`` again."""
+        with self._ready:
+            self._ready.notify_all()
 
 
 def purge_recordings(sessions_root: str, directories: tuple[str, ...] = RECORDING_DIRS) -> int:
@@ -198,6 +209,8 @@ class Capture:
         self.reconcile_seconds = reconcile_seconds
         self.poll = poll
         self.sessions: dict[str, SessionCapture] = {}
+        self._starting: dict[str, threading.Event] = {}
+        """Sessions whose capture ``ensure_scanner`` starts now; set when the start ended (``_settled``)."""
         self.closed = False
         self._lock = threading.RLock()
         self.walks = WalkTurn()
@@ -222,26 +235,51 @@ class Capture:
     # -- lifecycle ----------------------------------------------------------------------------------------------
 
     def ensure_scanner(self, session_id: str) -> SessionCapture:
-        with self._lock:
-            existing = self.sessions.get(session_id)
-            if existing is not None:
-                return existing
-            if self.closed:
-                raise StateError("not_found")  # the control process stops: nothing is attached any more
-            session = self._session(session_id)
+        """The session's capture; a new one starts its scanner outside ``_lock`` (a baseline waits for its turn among
+        the walks, ``WalkTurn``), so the events and ops of other sessions never wait for a walk. Other callers for the
+        same session wait for that start (``_starting``)."""
+        while True:
+            with self._lock:
+                existing = self.sessions.get(session_id)
+                if existing is not None:
+                    return existing
+                if self.closed:
+                    raise StateError("not_found")  # the control process stops: nothing is attached any more
+                pending = self._starting.get(session_id)
+                if pending is None:
+                    session = self._session(session_id)
+                    self._starting[session_id] = threading.Event()
+                    break
+            pending.wait()
+        try:
             scanner = WorkspaceScanner(self.context.journal, session_id, self.base(session), session.uid)
-            with self.walks.turn(urgent=True):
-                indexed = scanner.start()
-            capture = SessionCapture(session, scanner, wait=self.reconcile_seconds)
-            self.sessions[session_id] = capture
-            # From an index the tree may have changed meanwhile (a restart, a resume): a first pass soon reports it. A
-            # new baseline is the tree itself: its first reconciliation is due after the interval.
-            first = self.scan_seconds if indexed else self.reconcile_seconds
-            self.scans.schedule(capture, partial(self._scan_pass, capture), delay=first)
-            if not self._hinting:
-                self._hinting = True
-                self.hints.schedule(HINTS, self._hint_pass, delay=self.scan_seconds)
-            return capture
+            indexed = scanner.start(walking=partial(self.walks.turn, urgent=True))
+            with self._lock:
+                if self.closed:
+                    scanner.release()
+                    raise StateError("not_found")
+                capture = SessionCapture(session, scanner, wait=self.reconcile_seconds)
+                self.sessions[session_id] = capture
+                # From an index the tree may have changed meanwhile (a restart, a resume): a first pass soon reports
+                # it. A new baseline is the tree itself: its first reconciliation is due after the interval.
+                first = self.scan_seconds if indexed else self.reconcile_seconds
+                self.scans.schedule(capture, partial(self._scan_pass, capture), delay=first)
+                if not self._hinting:
+                    self._hinting = True
+                    self.hints.schedule(HINTS, self._hint_pass, delay=self.scan_seconds)
+                return capture
+        finally:
+            with self._lock:
+                self._starting.pop(session_id).set()
+
+    def _settled(self, session_id: str) -> None:
+        """Wait until no start of the session's capture is in progress (``ensure_scanner``)."""
+        while True:
+            with self._lock:
+                pending = self._starting.get(session_id)
+            if pending is None:
+                return
+            pending.wait()
 
     def import_guard(self, session: Session) -> files.Guard:
         """The ``guard`` of ``files.import_tar`` for ``session`` (module docstring); it surveys the staged tree at
@@ -259,15 +297,30 @@ class Capture:
 
     @contextmanager
     def _transient(self, scanner: WorkspaceScanner, directory: str, survey: Survey) -> Iterator[None]:
-        with self._lock:
-            # A capture attached meanwhile (the session started) owns the index: its scanner adopts the import.
-            running = self.sessions.get(scanner.session_id)
-            if running is None:
-                scanner.start()
-            else:
-                scanner = running.scanner
+        """The import into a session without capture owns the session's index like a start (``_starting``): a start
+        of the capture waits for it, and it waits for a start in progress."""
+        session_id = scanner.session_id
+        while True:
+            with self._lock:
+                # A capture attached meanwhile (the session started) owns the index: its scanner adopts the import.
+                running = self.sessions.get(session_id)
+                pending = self._starting.get(session_id)
+                if running is None and pending is None:
+                    self._starting[session_id] = threading.Event()
+                if running is not None or pending is None:
+                    break
+            pending.wait()
+        if running is not None:
+            with running.scanner.materializing(directory, survey):
+                yield
+            return
+        try:
+            scanner.start(walking=partial(self.walks.turn, urgent=True))
             with scanner.materializing(directory, survey):
                 yield
+        finally:
+            with self._lock:
+                self._starting.pop(session_id).set()
 
     def sandbox_ready(self, session_id: str) -> None:
         self.ensure_scanner(session_id)
@@ -289,7 +342,9 @@ class Capture:
         if current.state in QUIET_STATES and capture.quiet and read == capture.seen:
             return capture.wait
         started = self.cpu_time()
-        with self.walks.turn():
+        with self.walks.turn(abort=lambda: self.sessions.get(session.id) is not capture) as granted:
+            if not granted:
+                return None  # the session ended while the pass waited: its last pass walks (``agent_ended``)
             if capture.scanner.busy():
                 # an import holds this scanner (``materializing``) for seconds: the worker walks the other sessions
                 # meanwhile and comes back for this one
@@ -306,9 +361,10 @@ class Capture:
 
     def _hint_pass(self) -> float:
         """One tick of the hint job (``hints``): the file hints of every session are checked now. A scanner that a walk
-        or an import holds is not waited for: its hints stay queued for the next tick."""
+        or an import holds is not waited for, and a check that fails is logged: that session's hints stay queued for
+        the next tick, and the other sessions are served all the same."""
         # ``dict.copy`` is one operation under the interpreter lock (like the lookup of ``running_capture``): no wait
-        # for ``_lock``, which a baseline holds for seconds.
+        # for ``_lock``.
         for capture in self.sessions.copy().values():
             session = capture.session
             if self.sessions.get(session.id) is not capture:
@@ -319,10 +375,12 @@ class Capture:
             checked = False
             try:
                 checked = capture.scanner.check_hints(_relative(session, paths))
-            finally:
-                if not checked and self.sessions.get(session.id) is capture:
-                    for path in paths:
-                        FILE_HINTS.add(session.id, path)
+            except Exception:
+                sys.stderr.write("agent-guest-control: file hints failed\n")
+                traceback.print_exc(file=sys.stderr)
+            if not checked and self.sessions.get(session.id) is capture:
+                for path in paths:
+                    FILE_HINTS.add(session.id, path)
         return self.scan_seconds
 
     def scan(self, session: Session, scanner: WorkspaceScanner) -> None:
@@ -331,8 +389,10 @@ class Capture:
         scanner.scan()
 
     def agent_starting(self, session_id: str) -> None:
+        capture = self.ensure_scanner(session_id)  # outside ``_lock``: a baseline may wait for a walk
         with self._lock:
-            capture = self.ensure_scanner(session_id)
+            if self.sessions.get(session_id) is not capture:
+                return  # ended meanwhile (``agent_ended``)
             self._stop_run(capture)
             session = self._session(session_id)
             journal, state = self.context.journal, self.context.state
@@ -354,13 +414,17 @@ class Capture:
             _logged("transcript capture", follower.stop)
 
     def agent_ended(self, session_id: str) -> None:
+        self._settled(session_id)
         with self._lock:
             capture = self.sessions.pop(session_id, None)
         if capture is None:
             return
-        self.scans.cancel(capture)  # waits for a running pass (not when the pass itself ends the session)
+        self.walks.wake()  # a reconciliation of the session that waits for its turn gives up (``_scan_pass``)
         self._stop_run(capture)
-        with self.walks.turn(urgent=True):  # before every waiting reconciliation (module docstring)
+        # The last pass takes its turn before every waiting reconciliation (module docstring), then ends the
+        # session's job: a pass of it that runs now ends without walking, as it cannot get the turn.
+        with self.walks.turn(urgent=True):
+            self.scans.cancel(capture)  # waits for that pass (not when the pass itself ends the session)
             _logged("workspace scan", lambda: self.scan(capture.session, capture.scanner))
         capture.scanner.release()
 
@@ -371,6 +435,7 @@ class Capture:
             self.closed = True
             captures = list(self.sessions.values())
             self.sessions.clear()
+        self.walks.wake()  # passes that wait for their turn give up
         for capture in captures:
             self.scans.cancel(capture)
             self._stop_run(capture)
@@ -430,8 +495,7 @@ def capture(context: ControlContext) -> Capture:
 
 def running_capture(context: ControlContext, session_id: str) -> SessionCapture | None:
     """The capture of ``session_id`` if this control process has one (never creates the capture). It does not wait for
-    ``Capture._lock``, which a first walk or an import holds for seconds (``GET /v1/metrics`` has 2 s): one lookup in
-    the dict is atomic."""
+    ``Capture._lock`` (``GET /v1/metrics`` has 2 s): one lookup in the dict is atomic."""
     existing = vars(context).get(_CAPTURE)
     if not isinstance(existing, Capture):
         return None

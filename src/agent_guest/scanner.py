@@ -65,7 +65,7 @@ import threading
 import time
 import weakref
 from collections.abc import Callable, Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass
 from typing import Any
 
@@ -413,9 +413,10 @@ class WorkspaceScanner:
 
     # -- public -------------------------------------------------------------------------------------------------
 
-    def start(self) -> bool:
+    def start(self, walking: Callable[[], AbstractContextManager[object]] = nullcontext) -> bool:
         """Index file or baseline (nothing reported); ``True`` when the index file was loaded (a restart of the control
-        process or a resumed session: the tree may have changed since it was written)."""
+        process or a resumed session: the tree may have changed since it was written). A baseline walks inside
+        ``walking()`` (the capture's turn among the walks of the process); loading the index walks nothing."""
         with self._lock:
             if self._load_index():
                 return True
@@ -429,7 +430,8 @@ class WorkspaceScanner:
                     found[rel] = Known(hashed[1].st_mtime_ns, hashed[1].st_size, hashed[0])
                     self._remember(rel, hashed[2])
 
-            self._walk(visit)
+            with walking():
+                self._walk(visit)
             # the size of the baseline is the workspace's until the first reconciliation (``walked_bytes``)
             self.walked_bytes = walked[0]
             self.known = found

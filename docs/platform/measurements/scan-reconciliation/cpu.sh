@@ -1,6 +1,6 @@
 #!/bin/bash
 # CPU of the real control process with many sessions over real checkouts (scan-reconciliation.md).
-# Usage (as root in a Linux work VM): cpu.sh <label> <src dir> <checkout dir>
+# Usage (as root in a Linux work VM): bash cpu.sh <label> <src dir> <checkout dir>
 # The harness is ../hot-55/control_proc.py: the real ControlService and capture, REPRO_ACTIVE sessions, each a copy of
 # <checkout dir> as its workspace, all working (transcript, edits) for the whole run. After all sessions started and
 # WARM seconds passed, utime and stime of the process are read from /proc/<pid>/stat over MEASURE seconds, together

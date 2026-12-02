@@ -38,5 +38,5 @@ The process uses about 90 % less CPU (0.316 → 0.030 cores including the reconc
 profiles of this change no sample is inside `_walk_dir` (the 30 s profile follows the window, between
 reconciliations). The one thread more is the hint thread (`agent-guest-hints`).
 
-Reproduce: `cpu.sh <label> <src dir> <checkout dir>` as root; `REPRO_ACTIVE`, `WARM`, `MEASURE` and `PROFILE` set the
+Reproduce: `bash cpu.sh <label> <src dir> <checkout dir>` as root; `REPRO_ACTIVE`, `WARM`, `MEASURE` and `PROFILE` set the
 number of sessions and the seconds.
