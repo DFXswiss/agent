@@ -107,6 +107,22 @@ existing node_exporter + `macos-memory-free.sh` series under the same `server` l
 - Usage, cost, context and quota values are not resource metrics; they arrive as `usage`/`quota` items
   (`usage_counter`, `quota_snapshot`).
 
+### 4.2 The VM start queue of a device (VM-QUEUE)
+
+- Every device sample carries the device's VM start queue (`vm_queue`, `05-runner.md` §3.8): the waiting starts per
+  kind (`session`, `work`, `ci`) and the oldest 100 with kind, task ID, requested RAM and vCPUs, since when and the
+  reason of the last refusal by the admission (`cpu`, `memory`, `disk`, `macos`, `turn`, or none while nothing the
+  admission judges holds it back), and whether it is a refused session's hold (the hub places its next attempt, here
+  or on another device). No name, no title, no text.
+- The hub keeps the newest queue of each device (`device_vm_queue`, `02-data-model.md` §2.8; an older sample never
+  replaces it) and reads it with its time and `stale` like every sample (`agent_hub.monitoring.vm_queue`). A device that
+  never reported one has no queue: the display says "not available", never "nobody waiting".
+- The display: the table "Queue" per device for platform admins (one row per kind: number waiting, enqueued from - to,
+  longest wait; the entries on a click: task, size, reason, since), part of the platform overview of devices and VMs;
+  the web component is `web/src/ui/vm-queue/VmQueue.tsx`.
+- Rollout: hub first (migration 0064, then the code): an older hub refuses a `metrics` item whose device sample carries
+  `vm_queue` (`request_invalid`).
+
 ## 5. Grafana assets (`agent`: `deploy/monitoring/`)
 
 Delivered as a **prepared patch** for the infrastructure repository (created under `deploy/monitoring/patch/`,
