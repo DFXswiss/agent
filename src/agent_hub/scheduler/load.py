@@ -27,6 +27,12 @@ A chosen device (`Pin`, ADR-075 section 6) restricts the candidates to it while 
 longer a live VM there counts as not chosen. Without any candidate the decision is `no_device`, or
 `platform_access_required` when the org has no access to the operator's devices and no device of its own.
 
+Inbox (05-runner.md section 2.3): a device whose last pull in the runner's form did not drain the workgroup's scope
+(`device_presence.inbox_drained`, written by `agent_hub.device.pull.record_drained`; NULL after a connect until the
+next pull) counts with `Candidate.catching_up`. The choice uses what the device already sends: the cursors of its
+pull, with the hub's answer telling whether events were left behind. A comparison of the cursor with the scope head
+would not do, because the pull leaves out watched kinds and the epochs the device never held.
+
 Credit (KOR-31, ADR-062): while the org of the workgroup is exhausted (`agent_hub.billing.credit.exhausted`), its
 platform devices are `Candidate.unpaid`.
 """
@@ -132,7 +138,7 @@ def _rows(connection: Connection, wg_id: UUID | str, now: datetime, online_secon
         " AND e.scope_id = a.wg_id))"
         " AND EXISTS (SELECT 1 FROM hub.key_wrap k WHERE k.scope = 'org' AND k.scope_id = w.org_id"
         " AND k.recipient_id = d.id AND k.epoch = (SELECT max(e.epoch) FROM hub.scope_epoch e WHERE e.scope = 'org'"
-        " AND e.scope_id = w.org_id)), d.kind, w.org_id"
+        " AND e.scope_id = w.org_id)), d.kind, w.org_id, COALESCE(a.wg_id = ANY(p.inbox_drained), false)"
         " FROM hub.wg_device a JOIN hub.wg w ON w.id = a.wg_id"
         " JOIN hub.org_member m ON m.org_id = w.org_id AND m.principal_id = a.device_id AND m.removed_seq IS NULL"
         " JOIN hub.device d ON d.id = a.device_id AND d.state = 'active'"
@@ -158,6 +164,7 @@ def candidates(connection: Connection, wg_id: UUID | str, now: datetime, online_
             keys=not row[6] or bool(row[7]),
             org_only=bool(row[6]),
             unpaid=unpaid and row[8] == "platform",
+            catching_up=not row[10],
         )
         for row in found
     ]
