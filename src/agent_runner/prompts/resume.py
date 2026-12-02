@@ -62,7 +62,7 @@ from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError, GuestRefused, GuestUnreachable
 from agent_runner.model import policy
 from agent_runner.prompts import queue
-from agent_runner.sessions import harness, records
+from agent_runner.sessions import failure, harness, records
 from agent_runner.sessions.desired import Desired, desired_sessions, vm_choice
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.events import fail
@@ -180,7 +180,7 @@ class Resumer:
                 env.line(f"resume_retry session_id={sid} attempt={attempts}")
                 return RETRY
             self.attempts.pop(sid, None)
-            return await self._fail(sid, exc.reason)
+            return await self._fail(sid, exc.reason, exc.details)
         except PoolTimeout:
             raise  # a busy store fails nothing (`resume`)
         except Exception as exc:
@@ -268,17 +268,19 @@ class Resumer:
         except GuestRefused as exc:
             if exc.error == "id_conflict" and session.state == "resuming":
                 return
-            raise StartFailed("sandbox_failed") from None
-        except GuestError:
-            raise StartFailed("sandbox_failed") from None
+            details = failure.guest_details("create_session", exc, restore=failure.restored_object(request))
+            raise StartFailed("sandbox_failed", details) from None
+        except GuestError as exc:
+            details = failure.guest_details("create_session", exc, restore=failure.restored_object(request))
+            raise StartFailed("sandbox_failed", details) from None
         if answer.get("state") != "sandbox_ready":
             raise StartFailed("sandbox_failed")
 
-    async def _fail(self, session_id: str, reason: str) -> str:
+    async def _fail(self, session_id: str, reason: str, details: Mapping[str, object] | None = None) -> str:
         env = self.env
-        env.line(f"resume_failed session_id={session_id} reason={reason}")
+        env.line(f"resume_failed session_id={session_id} reason={reason}{failure.log_text(details)}")
         async with env.transaction() as conn:
-            await fail(conn, env.outbox, session_id, reason, at=env.at())
+            await fail(conn, env.outbox, session_id, reason, at=env.at(), details=details)
         with contextlib.suppress(Exception):
             await stop_guest(env, session_id)
         return reason

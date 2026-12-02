@@ -1064,7 +1064,7 @@ describe('task page', () => {
     );
     mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${row.task_id}?tab=chat`, 'de');
     expect(screen.getByTestId('task.context.fallback')).toHaveTextContent(
-      'Diese Aufgabe wurde mit einer neuen KI fortgesetzt, weil die Wiederherstellung auf der VM fehlschlug.',
+      'Diese Aufgabe wurde mit einer neuen KI fortgesetzt, weil der Start aus dem gespeicherten Stand scheiterte; sie arbeitet ohne ihn weiter, mit dem Branch der Aufgabe und ihrem Verlauf.',
     );
     for (const [reason, text] of [
       [

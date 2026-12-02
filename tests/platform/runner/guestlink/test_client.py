@@ -372,6 +372,29 @@ def test_error_bodies_and_bad_answers() -> None:
         assert getattr(caught, "error", None) == error
 
 
+def test_a_schema_refusal_keeps_the_fields_it_names() -> None:
+    """A `400 request_invalid` names the failing fields of the request (`detail.pointers`); the refusal keeps them."""
+    cases: list[tuple[httpx.Response, tuple[str, ...]]] = [
+        (
+            httpx.Response(400, json={"error": "request_invalid", "detail": {"pointers": ["/restore/note", 7]}}),
+            ("/restore/note",),
+        ),
+        (httpx.Response(400, json={"error": "request_invalid", "detail": "x"}), ()),
+        (httpx.Response(400, json={"error": "request_invalid"}), ()),
+        (httpx.Response(500, content=b"not json"), ()),
+    ]
+    for response, pointers in cases:
+        _, client = recorder(response)
+
+        async def body(client: GuestClient = client) -> GuestRefused:
+            async with client:
+                with pytest.raises(GuestRefused) as caught:
+                    await client.create_session({"session_id": SESSION})
+                return caught.value
+
+        assert run(body()).pointers == pointers
+
+
 def test_timeout_is_unreachable() -> None:
     def handler(_request: httpx.Request) -> httpx.Response:
         raise httpx.ReadTimeout("slow")

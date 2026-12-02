@@ -29,7 +29,11 @@ device time. Failures end the session `failed` with the reason of `session-failu
 - no model access for the owner's preference on this device (no usable credential of the owner, no platform key or
   an org device for the platform access): `model_access_unavailable`;
 - platform access while the organization's daily platform budget is spent: `budget_exceeded`;
-- guest refused the sandbox or the credential: `sandbox_failed`;
+- guest refused the sandbox or the credential: `sandbox_failed`, with the `details` of `sessions.failure` (the call,
+  the guest's code and status, the fields a `400 request_invalid` names, the checkpoint the request restored) in the
+  log line and the chat's `session.status` event; a start that restored a checkpoint marks it (`sessions.events`), so
+  the next start of the task goes without it (`contexts.restore`). The request is sent once more without the sender
+  line only when the refusal names no field or one of the initial prompt (`without_speaker`);
 - guest reports that the agent did not start: `agent_start_failed` (from the journal).
 
 Any other error of a step (store, extension provider) fails the session with `agent_start_failed` - except a store that
@@ -62,7 +66,7 @@ from agent_runner.guestlink.client import GuestClient
 from agent_runner.guestlink.errors import GuestError, GuestRefused, GuestUnreachable
 from agent_runner.model import access, selection
 from agent_runner.prompts import speaker
-from agent_runner.sessions import harness, profiles, records
+from agent_runner.sessions import failure, harness, profiles, records
 from agent_runner.sessions.desired import Desired, vm_choice
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.events import fail
@@ -89,13 +93,23 @@ MEASURED = ("vm", "vm_ready", "model", "sandbox", "agent_starting", "tools_ready
 JOURNAL_MEASURED = frozenset({"tools_ready", "prompt_delivering", "working"})
 
 
+SPEAKER_POINTER = "/initial_prompt"
+
+
 def without_speaker(request: Mapping[str, Any], refused: GuestRefused) -> dict[str, Any] | None:
     """The request again without the sender line of its initial prompt when an older guest refused the field
-    (`400 request_invalid`, ADR-083 section 1: the runner sends only a line that passed the contract); else None."""
+    (`400 request_invalid`, ADR-083 section 1: the runner sends only a line that passed the contract); else None. A
+    refusal that names the failing fields (`GuestRefused.pointers`) and none of them in the initial prompt is no older
+    guest: the request failed for another field (a restored checkpoint's note, for example), and sending it once more
+    without the line would only repeat that failure behind a misleading `speaker_unsupported`."""
     prompt = request.get("initial_prompt")
     if not isinstance(prompt, Mapping) or "speaker" not in prompt:
         return None
     if not speaker.refused_by_older_guest(refused):
+        return None
+    if refused.pointers and not any(
+        pointer == SPEAKER_POINTER or pointer.startswith(SPEAKER_POINTER + "/") for pointer in refused.pointers
+    ):
         return None
     return {**request, "initial_prompt": {key: value for key, value in prompt.items() if key != "speaker"}}
 
@@ -105,9 +119,12 @@ class Ended(Exception):
 
 
 class StartFailed(Exception):
-    def __init__(self, reason: str) -> None:
+    """A start step failed with `reason` (a session failure reason); `details` say why (`sessions.failure`)."""
+
+    def __init__(self, reason: str, details: Mapping[str, object] | None = None) -> None:
         super().__init__(reason)
         self.reason = reason
+        self.details = details
 
 
 @dataclass
@@ -207,12 +224,12 @@ class Starter:
         if current is None or current.state in records.FINAL or current.state == "stopping":
             raise Ended
 
-    async def _fail(self, session_id: str, reason: str) -> None:
+    async def _fail(self, session_id: str, reason: str, details: Mapping[str, object] | None = None) -> None:
         self.timers.pop(session_id, None)
-        self.env.line(f"start_failed session_id={session_id} reason={reason}")
+        self.env.line(f"start_failed session_id={session_id} reason={reason}{failure.log_text(details)}")
         try:
             async with self.env.transaction() as conn:
-                await fail(conn, self.env.outbox, session_id, reason, at=self.env.at())
+                await fail(conn, self.env.outbox, session_id, reason, at=self.env.at(), details=details)
         except Exception as exc:
             # store unavailable: the session stays in its start state; the next daemon run ends it (device_shutdown)
             self.env.line(f"start_fail_unrecorded session_id={session_id} error={type(exc).__name__}")
@@ -322,11 +339,12 @@ class Starter:
 
     async def _failed(self, sid: str, exc: Exception, timer: StartTimer, guest_made: bool) -> StartReport:
         reason = exc.reason if isinstance(exc, StartFailed) else UNEXPECTED
+        details = exc.details if isinstance(exc, StartFailed) else None
         if not isinstance(exc, StartFailed):
             self.env.line(f"start_error session_id={sid} error={type(exc).__name__}")
         if guest_made:
             await self._stop_guest(sid)
-        await self._fail(sid, reason)
+        await self._fail(sid, reason, details)
         return StartReport(session_id=sid, started=False, reason=reason, path=timer.path, timer=timer)
 
     async def _set(self, session_id: str, **fields: object) -> None:
@@ -461,8 +479,9 @@ class Starter:
                 answer = await guest.create_session(older)
         except GuestUnreachable:
             raise StartFailed("guest_unreachable") from None
-        except GuestError:
-            raise StartFailed("sandbox_failed") from None
+        except GuestError as error:
+            details = failure.guest_details("create_session", error, restore=failure.restored_object(request))
+            raise StartFailed("sandbox_failed", details) from None
         if answer.get("state") != "sandbox_ready":
             raise StartFailed("sandbox_failed")
 
@@ -471,8 +490,8 @@ class Starter:
             await guest.put_credential(session_id, credential)
         except GuestUnreachable:
             raise StartFailed("guest_unreachable") from None
-        except GuestError:
-            raise StartFailed("sandbox_failed") from None
+        except GuestError as error:
+            raise StartFailed("sandbox_failed", failure.guest_details("credential", error)) from None
 
     async def _stop_guest(self, session_id: str) -> None:
         with contextlib.suppress(Exception):

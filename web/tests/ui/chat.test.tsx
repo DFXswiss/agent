@@ -156,7 +156,12 @@ describe('chat timeline and items', () => {
       verified(t, 'session.file', { op: 'chmod' }, { session: MAIN }),
       verified(t, 'session.file', null, { session: MAIN }),
       verified(t, 'session.hook', { decision: 'deny' }, { session: MAIN }),
-      verified(t, 'session.status', { state: 'failed' }, { session: MAIN }),
+      verified(
+        t,
+        'session.status',
+        { state: 'failed', details: { cause: 'The VM refused the session request (HTTP 400 request_invalid).' } },
+        { session: MAIN },
+      ),
       verified(t, 'session.status', { state: 'working', reason: 'x' }, { session: MAIN }),
       verified(t, 'session.status', null, { session: MAIN }),
       verified(t, 'operation.params', {}, { session: MAIN }),
@@ -193,6 +198,10 @@ describe('chat timeline and items', () => {
     expect(screen.getByTestId('chat.hook')).toHaveTextContent('Blocked: action');
     const statuses = screen.getAllByTestId('chat.status');
     expect(statuses[0]).toHaveTextContent(`Session failed: ${createI18n('en').error('unavailable').title}`);
+    expect(within(statuses[0]!).getByTestId('chat.status.cause')).toHaveTextContent(
+      'The VM refused the session request (HTTP 400 request_invalid).',
+    );
+    expect(within(statuses[1]!).queryByTestId('chat.status.cause')).toBeNull();
     expect(statuses[1]).toHaveTextContent('Session state: working');
     expect(statuses[2]).toHaveTextContent('Session state:');
     const row = screen.getAllByTestId('chat.item').find((item) => item.getAttribute('data-kind') === 'unverifiable')!;

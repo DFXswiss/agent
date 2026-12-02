@@ -1,0 +1,209 @@
+"""U-RUN-contexts: a checkpoint whose restored start fails is not repeated (the platform's restart after a failed
+start, ADR-371, must not run into the same failure again and again).
+
+The incident: a task's start restored a checkpoint, the VM refused the session request with `400 request_invalid`,
+the runner took that for an older guest without the sender line (`speaker_unsupported`), sent the request once more,
+failed `sandbox_failed` - and every automatic restart restored the same checkpoint and failed the same way, because a
+refusal before the guest made a session writes no journal record and so never marked the checkpoint."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+from agent_guest.schema import SchemaSet
+from agent_runner.contexts import archive as archive_format
+from agent_runner.contexts import gitpart, store
+from agent_runner.contexts.restore import NOTE_MAX, RESTORE_FAILED_LINE, Restored, fit_note
+from agent_runner.guestlink.errors import GuestError, GuestRefused, checked_pointers
+from agent_runner.sessions import failure
+from agent_runner.sessions.extensions import InitialPrompt
+from agent_runner.sessions.start import Starter, without_speaker
+
+from ..prompts.kit import run
+from ..reconcile.rig import Rig
+from ..sessions.kit import TASK, desired, session_id
+from .kit import CKit, ckit, context_json
+from .test_checkpoint import observe
+from .test_restore import TS, fallback_reasons, forge, name_context, start
+
+SCHEMAS = SchemaSet(Path(__file__).resolve().parents[4] / "contracts")
+LINE = "agent.dfx.swiss instruction from: an unnamed member (member x)."
+
+
+def refuse_restores_of(ck: CKit, object_id: str) -> None:
+    """The VM refuses every session request that restores `object_id`, like a guest whose schema the request fails at
+    `/restore/note` (`agent_guest.routing`: `400 request_invalid` with `detail.pointers`)."""
+    original = ck.guest.create_session
+
+    async def create(request: Any) -> Any:
+        restore = request.get("restore")
+        if isinstance(restore, dict) and restore.get("object_id") == object_id:
+            ck.guest._call("create_session", dict(request))
+            raise GuestRefused("sessions", 400, "request_invalid", ["/restore/note"])
+        return await original(request)
+
+    ck.guest.create_session = create  # type: ignore[method-assign]
+
+
+def creates(ck: CKit, n: int) -> list[dict[str, Any]]:
+    return [
+        value for name, value in ck.guest.calls if name == "create_session" and value["session_id"] == session_id(n)
+    ]
+
+
+async def failed_start(ck: CKit, n: int) -> None:
+    report = await Starter(ck.pk.kit.session_env).start(desired(n))
+    assert (report.started, report.reason) == (False, "sandbox_failed")
+
+
+async def status_events(ck: CKit, n: int) -> list[dict[str, Any]]:
+    return [
+        body
+        for header, body in await ck.pk.kit.pushed_events()
+        if header["kind"] == "session.status" and header["session"] == session_id(n)
+    ]
+
+
+def test_a_failed_restored_start_is_left_out_next_time_and_the_task_works_on(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        object_id = forge(ck)
+        refuse_restores_of(ck, object_id)
+        # 1. the start restores the checkpoint and the VM refuses it: no second request without a sender line
+        name_context(ck, 2, object_id)
+        await failed_start(ck, 2)
+        [refused] = creates(ck, 2)
+        assert refused["restore"]["object_id"] == object_id
+        assert not any("speaker_unsupported" in line for line in ck.lines)
+        # the cause is in the log line and in the chat of the task, not only `sandbox_failed`
+        expected = (
+            f"start_failed session_id={session_id(2)} reason=sandbox_failed step=create_session"
+            f" guest_error=request_invalid guest_status=400 fields=/restore/note restored_from={object_id}"
+        )
+        assert any(expected in line for line in ck.lines), ck.lines
+        [status] = await status_events(ck, 2)
+        assert SCHEMAS.errors("events/session.status.json", status) == []
+        assert status["reason"] == "sandbox_failed"
+        assert status["details"]["fields"] == "/restore/note"
+        assert status["details"]["cause"] == (
+            "The VM refused the session request (HTTP 400 request_invalid) at /restore/note; the start restored the"
+            f" saved state {object_id}."
+        )
+        async with env.pool.connection() as conn:
+            assert await store.restore_failures(conn, TASK, object_id) == 1
+        # 2. the platform's next attempt goes without that checkpoint, says so, and the task works on
+        name_context(ck, 3, object_id)
+        request = await start(ck, 3)
+        assert "restore" not in request
+        assert request["harness"]["context_markdown"].endswith(RESTORE_FAILED_LINE)
+        assert await fallback_reasons(ck) == ["restore_failed"]
+        assert any(f"restore_skipped session_id={session_id(3)} object_id={object_id}" in line for line in ck.lines)
+        await observe(ck, session_id(3), state="agent_starting", at=TS)
+        await observe(ck, session_id(3), state="working", at=TS)
+        assert (await ck.pk.session(session_id(3))).state == "working"
+
+    run(rig, body)
+
+
+def test_a_checkpoint_that_failed_twice_is_never_used_again(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        object_id = forge(ck)
+        refuse_restores_of(ck, object_id)
+        name_context(ck, 2, object_id)
+        await failed_start(ck, 2)
+        name_context(ck, 3, object_id)
+        assert "restore" not in await start(ck, 3)  # the next start goes without it
+        # the start without it worked, so the checkpoint may have been innocent: one more try - which fails again
+        name_context(ck, 4, object_id)
+        await failed_start(ck, 4)
+        assert creates(ck, 4)[0]["restore"]["object_id"] == object_id
+        async with env.pool.connection() as conn:
+            assert await store.restore_failures(conn, TASK, object_id) == 2
+        # from now on never again, whatever ran in between
+        for n in (5, 6):
+            name_context(ck, n, object_id)
+            assert "restore" not in await start(ck, n)
+        assert await fallback_reasons(ck) == ["restore_failed", "restore_failed", "restore_failed"]
+
+    run(rig, body)
+
+
+def test_a_restored_start_whose_credential_is_refused_marks_the_checkpoint_as_well(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        object_id = forge(ck)
+        ck.guest.fail["put_credential"] = GuestRefused("credential", 500, "sandbox_failed")
+        name_context(ck, 2, object_id)
+        await failed_start(ck, 2)
+        assert any("step=credential guest_error=sandbox_failed guest_status=500" in line for line in ck.lines)
+        del ck.guest.fail["put_credential"]
+        name_context(ck, 3, object_id)
+        assert "restore" not in await start(ck, 3)
+
+    run(rig, body)
+
+
+def test_a_refusal_at_another_field_is_no_older_guest() -> None:
+    prompt = {"prompt_id": "p", "text": "t", "speaker": LINE}
+    request = {"session_id": "s", "initial_prompt": prompt}
+    elsewhere = GuestRefused("sessions", 400, "request_invalid", ["/restore/note"])
+    assert without_speaker(request, elsewhere) is None
+    for pointers in (None, [], ["/initial_prompt"], ["/initial_prompt/speaker", "/restore/note"]):
+        older = GuestRefused("sessions", 400, "request_invalid", pointers)
+        assert without_speaker(request, older) == {"session_id": "s", "initial_prompt": {"prompt_id": "p", "text": "t"}}
+    assert InitialPrompt("p", "t", speaker=LINE).body()["speaker"] == LINE
+
+
+def test_only_field_pointers_of_a_refusal_are_kept() -> None:
+    assert checked_pointers(["/restore/note", "/restore/note", "/model/env/ANTHROPIC_MODEL", "/a b", 5, "x"]) == (
+        "/restore/note",
+        "/model/env/ANTHROPIC_MODEL",
+    )
+    assert checked_pointers({"pointers": ["/x"]}) == ()
+    assert checked_pointers([f"/f{i}" for i in range(20)]) == tuple(f"/f{i}" for i in range(8))
+    assert checked_pointers([""]) == ("",)  # the request itself (a missing required field)
+
+
+def test_the_details_of_a_failure_fit_the_contract() -> None:
+    long = GuestRefused("sessions", 400, "request_invalid", [f"/{'x' * 60}/{'y' * 60}" for _ in range(8)])
+    details = failure.guest_details("create_session", long, restore=session_id(9))
+    body = {"state": "failed", "reason": "sandbox_failed", "details": details}
+    assert SCHEMAS.errors("events/session.status.json", body) == []
+    assert all(len(str(value)) <= failure.TEXT_MAX for value in details.values())
+    without = failure.guest_details("create_session", GuestError("guest_protocol", "sessions"))
+    assert without == {
+        "step": "create_session",
+        "guest_error": "guest_protocol",
+        "guest_status": None,
+        "cause": "The VM refused the session request (guest_protocol).",
+    }
+    assert failure.log_text(None) == ""
+    assert failure.log_text({"cause": "only a sentence"}) == ""
+    assert failure.log_text({"step": "x", "fields": "/a /b"}) == " step=x fields=/a,/b"
+    assert failure.restored_object({"restore": {"object_id": "o"}}) == "o"
+    assert failure.restored_object({"restore": None}) is None
+
+
+def test_the_note_of_a_large_workspace_stays_within_the_contract() -> None:
+    """A checkpoint with many rebuildable directories or repositories that are not on the device made a note longer
+    than the guest accepts; every start from it failed. The note is bounded now."""
+    context = archive_format.parse_context(json.dumps(context_json()).encode())
+    manifest = {"ts": TS, "author": "a", "session": session_id(1)}
+    line = "This is your own earlier conversation of this task."
+    dropped = tuple(f"repos/example/app/packages/package-{i:03d}/node_modules" for i in range(300))
+    restored = Restored("o", context, manifest, dropped=dropped)
+    note = fit_note(line, restored)
+    assert len(note) <= NOTE_MAX
+    assert note == line + " 300 dependency and cache directories were not kept and must be installed or built again."
+    pending = tuple(gitpart.Pending(f"repos/example/r{i}", f"example/r{i}", "a" * 40, "main") for i in range(100))
+    note = fit_note(line, Restored("o", context, manifest, pending=pending, dropped=dropped))
+    assert len(note) <= NOTE_MAX
+    assert note.endswith(f"(cut; see {gitpart.PENDING}/ for every repository that was not restored).")
+    note = fit_note(line, Restored("o", context, manifest, pending=pending))
+    assert len(note) <= NOTE_MAX
+    assert "dependency and cache directories" not in note
+    small = Restored("o", context, manifest, dropped=dropped[:2])
+    assert fit_note(line, small).endswith(dropped[1] + ".")  # a short note stays as it was
