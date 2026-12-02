@@ -3,7 +3,8 @@ session workspace, without the `git` binary and without running anything of the 
 
 Pre-check (before the dedupe tag): `GET /repos/{r}` (access, and the default branch when `ref` is absent), then the
 ref - branch, tag or (short) SHA - is resolved with `GET /repos/{r}/commits/{ref}` (`404`/`422` -> `not_found`). The
-resolved SHA is the dedupe field `ref` and the executor's commit.
+resolved SHA is the dedupe field `ref` and the executor's commit. The data also notes whether the session's guest keeps
+file modes (`modes`, `guest_features.FILE_MODES`, HOT-62): only then does the imported directory hold git's modes.
 
 Executor: the plain tar of the commit from `archives.plain` (HOT-52: downloaded once per token, repository and commit
 and kept on the runner's disk; a checkout of a commit read before costs no request): `GET /repos/{r}/tarball/{sha}`
@@ -15,11 +16,13 @@ without the top directory; `files/import?dir=repos/<owner>/<name>&replace=true` 
 checks everything again, ATK-40). The plain tar is streamed from its scratch file in `CHUNK` pieces, so a checkout
 never holds the archive in the runner's memory (decisions KOR-03, AUD-01 A-27). The directory uses the repository
 name in lower case, as the allow-list does, so `github.commit` finds it whatever case the session writes. The scratch
-directory is made and removed outside the event loop's thread (HOT-52, `bulkio`).
+directory is made and removed outside the event loop's thread (HOT-52, `bulkio`). A file whose owner may execute it
+(git's `100755`) is `0700` in the plain tar, so the guest's import keeps that bit (HOT-62).
 
 Result `{repo, commit_sha, dir, files, bytes}` (the guest's counts). The base SHA per (session, repository) that
 `github.commit` needs when its branch does not exist yet is this stored result (`base_sha`), so it survives restarts
-without a table of its own.
+without a table of its own; so is whether the directory holds git's modes (`modes_kept`, HOT-62): the `modes` of the
+latest succeeded `github.checkout` or `github.merge_base` (with an import) of the repository in the session.
 """
 
 from __future__ import annotations
@@ -45,6 +48,7 @@ from agent_runner.operations.extensions import (
 )
 from agent_runner.operations.rules import branch_valid
 from agent_runner.orgs.db import session as store_session
+from agent_runner.subagents import guest_features
 
 ARCHIVE_LIMIT = archives.ARCHIVE_LIMIT
 CONTENT_LIMITS = archives.CONTENT_LIMITS
@@ -75,7 +79,30 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
                 raise CheckFailed("not_found", message="The ref does not exist in the repository.") from None
             raise
         sha = ops.text(ops.obj(answer.data).get("sha"), ops.SHA_RE)
-    return PrecheckResult(dedupe={"ref": sha}, data={"commit_sha": sha})
+    modes = await keeps_modes(request)
+    return PrecheckResult(dedupe={"ref": sha}, data={"commit_sha": sha, "modes": modes})
+
+
+async def keeps_modes(request: PrecheckRequest) -> bool:
+    """Whether the guest of the session's VM keeps the execute bit of an import (`guest_features.FILE_MODES`)."""
+    async with store_session(request.context.pool) as conn:
+        return await guest_features.current_guest(conn, request.session.vm_id, guest_features.FILE_MODES)
+
+
+async def modes_kept(conn: Any, session_id: str, repo: str) -> bool:
+    """Whether the repository directory holds git's modes (module docstring, HOT-62): the latest succeeded import of it
+    by the platform in the session - `github.checkout`, or `github.merge_base` that was not up to date - noted `modes`.
+    A directory the platform never imported, or one imported before HOT-62, does not."""
+    cur = await conn.execute(
+        "SELECT checked->'data'->>'modes' FROM runner.operation WHERE session_id = %s"
+        " AND type IN ('github.checkout', 'github.merge_base') AND state = 'succeeded'"
+        " AND lower(params->>'repo') = lower(%s)"
+        " AND coalesce(checked->'data'->>'up_to_date', 'false') <> 'true'"
+        " ORDER BY created_at DESC, id DESC LIMIT 1",
+        (session_id, repo),
+    )
+    row = await cur.fetchone()
+    return row is not None and row[0] == "true"
 
 
 async def base_sha(conn: Any, session_id: str, repo: str) -> str | None:

@@ -112,6 +112,14 @@ transcript (input and result) and in the read-only terminal (Claude Code's own r
   pushed and the VM removed, keeps every workspace file that was excluded on the VM side, re-packs one canonical tar
   on the host and imports it (`replace=true`). The answer counts added/changed (`files`), `deleted` and `skipped`.
   Limits of the guest import (512 MiB, 100 000 entries) apply.
+- **File modes** (HOT-62, both directions and `test.run`): git's mode of a file survives the mirror. The guest's export
+  names each file's `mode` (`100755` when its owner execute bit is set, else `100644`); `to_vm` writes a file `0755`
+  or `0644` accordingly, and a change of the execute bit alone is a change that is pushed (the mirror manifest marks
+  an executable file with `+x` after its SHA-256). `from_vm`: the helper's `pack` names the files whose owner execute
+  bit is set (`executable`, §5); the runner writes them `0700`, every other file `0600`, and the guest's import keeps
+  that bit. A work image from before HOT-62 names no modes: then a VM file with the workspace file's content keeps
+  the workspace file's mode and any other VM file is not executable. A guest before `guest_features.FILE_MODES` names
+  no modes and writes every imported file `0600`, as before.
 - Errors (`tool_error`): no VM → `not_found` ("No work VM: request one with workvm.request."); VM starting or
   stopped → the call starts it and waits (counts against `wait_seconds`; still starting → `unavailable`, but
   `workvm_exec` and `workvm_browse` during an implicit start answer `starting`, above); a VM being removed, and
@@ -143,6 +151,9 @@ The runner runs every command over Lima's SSH (vsock) as `sudo /usr/local/sbin/w
 - `wait ID OFFSET LIMIT WAIT` → one JSON line `{state, exit_code, output_bytes, output_start, duration_ms}` followed by
   the raw output bytes (blocks until new output, the end of the job or `WAIT`).
 - `kill ID SIGNAL`, `list`.
+- `apply ROOT` (a push tar on stdin; files get the member's mode) and `pack ROOT` (a pack tar of `/workspace/ROOT`
+  on stdout, its listing `{files, excluded, executable}`, files `0755` when their owner execute bit is set, else
+  `0644`; HOT-62): the mirror of `workvm_sync` (§3, formats in `agent_runner.workvm.sync`).
 The VM is untrusted: the runner caps every answer it reads (header line ≤ 4 KiB, body ≤ `LIMIT`), validates the header
 against a closed schema and treats any other answer as `unavailable`.
 
