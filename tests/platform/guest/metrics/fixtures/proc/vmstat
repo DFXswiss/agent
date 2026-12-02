@@ -1,0 +1,5 @@
+nr_free_pages 1710530
+nr_inactive_anon 2
+pgfault 9876543
+oom_kill 1
+compact_stall 0

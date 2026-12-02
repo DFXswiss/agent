@@ -413,7 +413,8 @@ now still fits - **both** hold:
 
 | Resource | Rule | Threshold and why |
 |---|---|---|
-| RAM | `MemAvailable` of the VM − what the largest task uses ≥ 10 % of the VM's RAM | What a task needs is measured, no fixed number: the sum of `memory.current` of the sessions of the largest task that have not ended (DFX workgroup VM 2026-11-26: 350-510 MB per session). The 10 % stay for the guest itself (guest API, journald, page cache) and short peaks; below it the guest's OOM killer would end a running session, which must never happen. |
+| RAM | `MemAvailable` of the VM − what the largest task uses ≥ the **reserve**: the larger of 25 % of the VM's RAM and 2 GiB (`RESERVE_FRACTION`, `RESERVE_MIB`; ADR-364 addendum 1) | What a task needs is measured, no fixed number: the sum of `memory.current` of the sessions of the largest task that have not ended (DFX workgroup VM 2026-11-26: 350-510 MB per session). The reserve stays for the tasks already there to grow (subagents, a build) and for the guest itself. Owner, 2026-12-01: "vm dürfen nicht am anschlag laufen sondern müssen immer reserve frei haben". Measured that day: the VM that ran into memory pressure (`some avg60` 0.13 %) at 1.0 of 7.7 GiB available had taken its last six sessions at 1.8-2.9 GiB available with a largest task of 1 GiB, leaving 0.9-2.0 GiB - the former 10 % (0.8 GiB) let all of them in; 2 GiB refuses all of them. |
+| Pressure | PSI of the VM (`/proc/pressure/memory`): `some avg60` ≤ 0.1 % and `full avg60` = 0 | A VM whose tasks already wait for memory takes no new one, whatever the numbers say (a VM with room shows 0.00). A guest without PSI (older golden) is judged by RAM alone. |
 | CPU | (1-minute load of the VM + the largest task's share) / its **own** vCPUs (`runner.vm.cpus`) ≤ `VM_LOAD_MAX_PERCENT` (default 85 %) | The guest reports no CPU rate per session, so the load is shared evenly over the open sessions and the largest task's share is that per-session load times its sessions. At a load per vCPU of 1.0 processes wait for a CPU and every tool call gets slower; 85 % after one more such task keeps about one vCPU in seven free for bursts (a build, a test run). The finding of 2026-11-27 - 11 sessions, load 4.3 on 4 vCPUs = 108 % already before, tool calls timing out - is full by this rule; the 1-minute load smooths single spikes. |
 
 **Sessions placed but not started yet.** The placement names the VM of a session (`records.assign_session`) under
@@ -425,16 +426,18 @@ a burst of new tasks of one workgroup does not land in one VM before any of them
 their measured use counts instead.
 
 **Reserve for subagents, and why this way.** A subagent is never refused because the VM of its task is full
-(`subagents.limits`, §13): it belongs to running work, and its files are in that VM, so it cannot go elsewhere;
-refusing it would take a running task its subagents. Instead the room is kept where nothing runs yet - at the
-placement of a new task. Requiring room for one more task *as large as the largest one there* (subagents included)
+(`subagents.limits`, §13): it belongs to running work; refusing it would take a running task its subagents. A **new**
+subagent has its own empty workspace and nothing on its parent's VM, so when that VM has no room it starts on another
+VM of the workgroup like a main session (ADR-364 addendum 1: a VM below its reserve is filled no further, also not by
+subagents). A **resumed** subagent has its conversation only on its VM and no checkpoint; it stays
+(`stay=subagent_resume`). The room is kept where nothing runs yet - at the placement of a new task. Requiring room for one more task *as large as the largest one there* (subagents included)
 leaves every task already on the VM about the room of a whole task for further subagents, and gives the new task room
 of the same size; it is measured, so it grows with tasks that use many subagents and needs nothing extra on a VM of
 single sessions. Not chosen: a fixed number of reserved subagents per task (a number, and wrong for most tasks), a
 separate lower threshold for new tasks (a second number without a measured reason), and refusing subagents above a
-hard bound (refuses running work). A task whose subagents outgrow its VM slows down instead of being refused; the
-placement log (`reason=preferred fits=no stay=subagent`), the alert line `runner.alert vm_placed_full` and
-`agent_runner_vm_placements_total` show it.
+hard bound (refuses running work). A task whose new subagents outgrow its VM gets them on another VM
+(`reason=moved`); a resumed one that finds its VM full is logged (`reason=preferred fits=no stay=subagent_resume`),
+alerted (`runner.alert vm_placed_full`) and counted (`agent_runner_vm_placements_total`).
 
 **Preferred VMs** (the user's choice `vm_id_pref`, the parent's VM of a subagent, the VM of the `resume_from`
 session, the own VM of a resumed session) get the same room check as a new task (HOT-48, ADR-075 addendum 6). Owner,
@@ -447,7 +450,8 @@ in the order of §3.3, when nothing live ties it there:
 |---|---|---|
 | main session, new (`vm_id_pref`, `resume_from`) | yes, unless another session of its task works there | Its sandbox is new on any VM; its context comes from the checkpoint of the session it continues (`contexts.restore`, §6.1), which waits for that session's final checkpoint the same way on any VM of the device. |
 | main session, resumed (§6.3) | yes, when its newest checkpoint is complete (the rule of the golden switch, §3.6: `Retire.checkpoints`) and no other session of its task works there | It continues from that checkpoint on the new VM, the path a session takes after its VM was set aside (§3.3, HOT-34). A checkpoint still due, missing, with an incomplete workspace or impossible keeps it (`stay=checkpoint_due` …): moving would lose work. |
-| subagent | no (`stay=subagent`) | It lives in its parent's VM (§13); a resumed child never moves. |
+| subagent, new | yes (ADR-364 addendum 1) | Its workspace is new and empty on any VM; it reaches its parent only through the runner (instructions, results, pings). Formerly `stay=subagent`, which filled the VM of 2026-12-01 beyond its room. |
+| subagent, resumed | no (`stay=subagent_resume`) | Its conversation exists only on its VM and a child has no checkpoint (§6.6); a resumed child never moves. |
 | any session of a task with another session there that is neither suspended nor ended | no (`stay=task_active`) | That session works on the VM; the task stays together. |
 
 "Works" means any state but `suspended`, `stopped` and `failed`. A session that may leave but whose move finds no VM

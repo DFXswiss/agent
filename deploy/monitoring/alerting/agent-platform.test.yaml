@@ -255,6 +255,41 @@ tests:
         alertname: agent-runner-agent-start-timeout
         exp_alerts: []
 
+  # VM memory short (ADR-364 addendum 1): fires after 5 minutes of a state other than `ok`, per VM; a VM that stays `ok`
+  # never fires.
+  - interval: 15s
+    input_series:
+      - series: 'agent_runner_vm_memory_state{server="test-device",vm="vm-0000000a",state="low"}'
+        values: '0x8 1x40'
+      - series: 'agent_runner_vm_memory_state{server="test-device",vm="vm-0000000b",state="low"}'
+        values: '0x48'
+      - series: 'agent_runner_vm_memory_state{server="test-device",vm="vm-0000000b",state="ok"}'
+        values: '1x48'
+    alert_rule_test:
+      - eval_time: 7m
+        alertname: agent-runner-vm-memory-short
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: agent-runner-vm-memory-short
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: test-device, vm: vm-0000000a }
+
+  # OOM kill inside a VM: no `for`, fires as soon as the counter rose; a VM whose counter stays never fires.
+  - interval: 15s
+    input_series:
+      - series: 'agent_runner_vm_oom_kills_total{server="test-device",vm="vm-0000000a"}'
+        values: '0x8 1x40'
+      - series: 'agent_runner_vm_oom_kills_total{server="test-device",vm="vm-0000000b"}'
+        values: '3x48'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: agent-runner-vm-oom-kill
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: agent-runner-vm-oom-kill
+        exp_alerts:
+          - exp_labels: { severity: critical, component: agent-platform, server: test-device, vm: vm-0000000a }
+
   # Platform calls of sessions late (HOT-46): no `for`, fires as soon as the counter rose and clears once the increase
   # has left the 5-minute window; a device whose counter stays (also a high one after a restart) never fires.
   - interval: 15s

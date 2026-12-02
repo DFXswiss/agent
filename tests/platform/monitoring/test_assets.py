@@ -165,6 +165,8 @@ SPEC_RULES = {
     "agent-runner-store-pool-timeouts": "0m",  # HOT-42
     "agent-runner-vm-start-failed": "0m",  # HOT-42
     "agent-runner-agent-start-timeout": "0m",  # HOT-42
+    "agent-runner-vm-memory-short": "5m",  # ADR-364 addendum 1
+    "agent-runner-vm-oom-kill": "0m",  # ADR-364 addendum 1
     "agent-hub-database-per-task": "30m",  # HOT-37
     "agent-runner-reads-slow": "0m",  # HOT-46
     "agent-runner-outbox-rejected": "0m",  # HOT-44
@@ -326,6 +328,10 @@ def test_rule_expressions_follow_the_sketches_of_section_5() -> None:
         "max by (server, subscription, cause, blocker) (agent_runner_subscription_unmeasurable_seconds)"
     )
     assert evaluator("agent-runner-subscription-unmeasurable") == {"type": "gt", "params": [1800]}
+    # ADR-364 addendum 1: the memory inside a VM, with the state of the placement's thresholds
+    assert expr("agent-runner-vm-memory-short") == 'max by (server, vm) (agent_runner_vm_memory_state{state!="ok"})'
+    assert evaluator("agent-runner-vm-memory-short") == {"type": "gt", "params": [0]}
+    assert "increase(agent_runner_vm_oom_kills_total[10m])" in expr("agent-runner-vm-oom-kill")
 
 
 def test_absence_rule_has_its_own_zero_fallback_per_device() -> None:
@@ -385,6 +391,7 @@ def test_promtool_cases_check_the_end_of_every_for_window() -> None:
         "agent-runner-store-pool-timeouts",
         "agent-runner-vm-start-failed",
         "agent-runner-agent-start-timeout",
+        "agent-runner-vm-oom-kill",
         "agent-runner-reads-slow",
         "agent-runner-outbox-rejected",
         "agent-runner-workvm-unresponsive",

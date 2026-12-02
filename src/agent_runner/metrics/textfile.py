@@ -37,6 +37,12 @@ The work VM slots (ADR-059 addendum 4; only on a device with work VMs, `Snapshot
 section 3.8): `agent_runner_admission_active{kind}` and `agent_runner_admission_waiting{kind}` (`session`, `work`,
 `ci`); the alarm of running work VMs that have not answered for 2 minutes, `agent_runner_workvm_unresponsive` (HOT-45).
 
+The memory inside each VM (ADR-364 addendum 1; from the guest's answer, left out when it did not answer):
+`agent_runner_vm_memory_available_bytes` (`MemAvailable`), `agent_runner_vm_memory_reserve_bytes` (what a placement
+leaves available at least), `agent_runner_vm_memory_state{state}` (`ok`, `low`, `critical`, the thresholds of
+`vm.room.memory_state`), `agent_runner_vm_memory_pressure_ratio{kind,window}` (PSI `some`/`full`, `10s`/`60s`),
+`agent_runner_vm_oom_kills_total` and `agent_runner_vm_swap_bytes{state}` (`total`, `used`).
+
 The daemon's store connections (HOT-40, `store.pool.stats`; `pool` = `agent-runner`, `agent-runner-read`):
 `agent_runner_store_connections{pool,state}` (`in_use`, `idle`), `agent_runner_store_connections_max{pool}`,
 `agent_runner_store_connection_requests_waiting{pool}` and `agent_runner_store_connection_timeouts_total{pool}`; the
@@ -62,7 +68,7 @@ from pathlib import Path
 from typing import Literal
 
 from agent_runner.metrics.counters import DEVICE_COUNTERS, SESSION_COUNTERS
-from agent_runner.metrics.snapshot import SESSION_STATES, VM_STATES, Snapshot
+from agent_runner.metrics.snapshot import SESSION_STATES, VM_STATES, Snapshot, VmMemory
 from agent_runner.model.operator import STATES as OPERATOR_STATES
 from agent_runner.model.operator import Summary
 from agent_runner.quota.need import Need
@@ -312,6 +318,18 @@ def _vms(snapshot: Snapshot) -> list[Metric]:
         "rx": Metric("agent_runner_vm_network_receive_bytes_total", "counter", "Bytes received by the VM."),
         "tx": Metric("agent_runner_vm_network_transmit_bytes_total", "counter", "Bytes sent by the VM."),
         "sessions": _gauge("agent_runner_vm_sessions", "Sessions of the VM by state."),
+        "available": _gauge("agent_runner_vm_memory_available_bytes", "Memory available inside the VM (MemAvailable)."),
+        "reserve": _gauge(
+            "agent_runner_vm_memory_reserve_bytes", "Memory a placement leaves available in the VM at least."
+        ),
+        "mem_state": _gauge("agent_runner_vm_memory_state", "1 for the state of the memory inside the VM."),
+        "pressure": _gauge(
+            "agent_runner_vm_memory_pressure_ratio", "Share of time tasks of the VM stalled on memory (PSI)."
+        ),
+        "oom": Metric(
+            "agent_runner_vm_oom_kills_total", "counter", "Processes the kernel of the VM ended for lack of memory."
+        ),
+        "swap": _gauge("agent_runner_vm_swap_bytes", "Swap of the VM (total, used)."),
     }
     for vm in snapshot.vms:
         labels: Labels = (("vm", vm.vm_id), ("wg", vm.wg_id or ""))
@@ -329,7 +347,29 @@ def _vms(snapshot: Snapshot) -> list[Metric]:
         gauges["tx"].add(labels, vm.net_tx_bytes)
         for state in SESSION_STATES:
             gauges["sessions"].add((*labels, ("state", state)), vm.sessions.get(state, 0))
+        if vm.memory is not None:
+            _vm_memory(gauges, labels, vm.memory)
     return list(gauges.values())
+
+
+MEMORY_STATES = ("ok", "low", "critical")
+PRESSURE_SERIES = tuple(
+    (f"mem_pressure_{kind}_avg{window}", kind, f"{window}s") for kind in ("some", "full") for window in (10, 60)
+)
+
+
+def _vm_memory(gauges: Mapping[str, Metric], labels: Labels, memory: VmMemory) -> None:
+    """The memory inside the VM (ADR-364 addendum 1); a value the guest did not send is left out."""
+    gauges["available"].add(labels, memory.available_bytes)
+    gauges["reserve"].add(labels, memory.reserve_bytes)
+    for state in MEMORY_STATES:
+        gauges["mem_state"].add((*labels, ("state", state)), state == memory.state)
+    for name, kind, window in PRESSURE_SERIES:
+        value = memory.pressure.get(name)
+        gauges["pressure"].add((*labels, ("kind", kind), ("window", window)), None if value is None else value / 100)
+    gauges["oom"].add(labels, memory.oom_kills)
+    gauges["swap"].add((*labels, ("state", "total")), memory.swap_total_bytes)
+    gauges["swap"].add((*labels, ("state", "used")), memory.swap_used_bytes)
 
 
 def _sessions(snapshot: Snapshot) -> list[Metric]:

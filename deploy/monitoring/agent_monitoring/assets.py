@@ -34,6 +34,8 @@ RULE_UIDS = (
     "agent-runner-store-pool-timeouts",
     "agent-runner-vm-start-failed",
     "agent-runner-agent-start-timeout",
+    "agent-runner-vm-memory-short",
+    "agent-runner-vm-oom-kill",
     "agent-runner-reads-slow",
     "agent-runner-outbox-rejected",
     "agent-runner-subscription-unmeasurable",

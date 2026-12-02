@@ -11,9 +11,11 @@
 3. writes sink A (textfile, only with `AGENT_RUNNER_TEXTFILE_DIR`) and sink B (outbox, only when enrolled).
 
 VM CPU: the guest's `cpu_usage_usec` delta (exact, 1.0 = one core) when two answers exist, else the VZ process'
-`%cpu` from `ps`. Uptime: the VZ process' elapsed time, else the guest's uptime. A sink that fails is logged
-(`runner.metrics textfile_failed|outbox_failed error=<type>`) and the round still counts; nothing here depends on the
-hub being reachable.
+`%cpu` from `ps`. VM memory inside the guest (`VmMemory`, ADR-364 addendum 1): `MemAvailable`, PSI, OOM kills and swap
+of the guest's answer and the state of `vm.room.memory_state` - the host's value (`memory_bytes`) only says what the VZ
+process holds, which is the whole VM after a while. Uptime: the VZ process' elapsed time, else the guest's uptime. A
+sink that fails is logged (`runner.metrics textfile_failed|outbox_failed error=<type>`) and the round still counts;
+nothing here depends on the hub being reachable.
 """
 
 from __future__ import annotations
@@ -31,7 +33,7 @@ from agent_runner.metrics import counters, device, outbox, textfile, vm, workvm
 from agent_runner.metrics.parsers import GuestMetrics
 from agent_runner.metrics.probes import Tools
 from agent_runner.metrics.session import SessionEntry, SessionTracker, session_rows
-from agent_runner.metrics.snapshot import PROBED_STATES, DeviceEntry, Snapshot, VmEntry
+from agent_runner.metrics.snapshot import PROBED_STATES, DeviceEntry, Snapshot, VmEntry, VmMemory
 from agent_runner.model.operator import Summary, pool_for
 from agent_runner.quota import need
 from agent_runner.quota.openrouter import spend_metrics
@@ -41,6 +43,7 @@ from agent_runner.store.pool import stats as pool_stats
 from agent_runner.sync import outbox as sync_outbox
 from agent_runner.sync.runtime import runtime
 from agent_runner.vm import records as vm_records
+from agent_runner.vm import room
 from agent_runner.vm.lima import Instance, LimaError
 from agent_runner.vm.records import VmRow
 from agent_runner.vm.tasks import manager_for
@@ -53,6 +56,24 @@ def github_sample(context: Any) -> Sample | None:
     """GitHub's quota of the daemon (HOT-52); None before its first GitHub request made the settings."""
     found = getattr(context, github_client.ATTRIBUTE, None)
     return found.sample() if isinstance(found, github_client.GitHubSettings) else None
+
+
+def guest_memory(guest: GuestMetrics | None) -> VmMemory | None:
+    """The memory inside a VM from its guest's answer, with the placement's state (module docstring); None without an
+    answer or without its memory values."""
+    total = None if guest is None else guest.vm.get("mem_total_bytes")
+    used = None if guest is None else guest.vm.get("mem_used_bytes")
+    if guest is None or not total or used is None:
+        return None
+    return VmMemory(
+        available_bytes=max(total - used, 0),
+        reserve_bytes=room.reserve_bytes(total),
+        state=room.memory_state(guest),
+        pressure=dict(guest.pressure),
+        oom_kills=guest.health.get("oom_kills"),
+        swap_total_bytes=guest.health.get("swap_total_bytes"),
+        swap_used_bytes=guest.health.get("swap_used_bytes"),
+    )
 
 
 class Sampler:
@@ -118,6 +139,7 @@ class Sampler:
             net_rx_bytes=host.net_rx_bytes if host is not None else None,
             net_tx_bytes=host.net_tx_bytes if host is not None else None,
             sessions=dict(states),
+            memory=guest_memory(guest),
         )
 
     async def snapshot(self) -> Snapshot:

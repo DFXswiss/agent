@@ -25,7 +25,7 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 MAX_COUNT = 2**53 - 1
@@ -66,6 +66,15 @@ VM_FIELDS = (
     "net_tx_bytes",
     "uptime_seconds",
 )
+VM_PRESSURE = (
+    "mem_pressure_some_avg10",
+    "mem_pressure_some_avg60",
+    "mem_pressure_full_avg10",
+    "mem_pressure_full_avg60",
+)
+"""Optional PSI values of the VM's memory in percent (ADR-364 addendum 1); absent: a guest or kernel without them."""
+VM_OPTIONAL = ("oom_kills", "swap_total_bytes", "swap_used_bytes")
+"""Optional counts of the VM's memory health (ADR-364 addendum 1)."""
 SESSION_COUNTS = (
     "cpu_usage_usec",
     "mem_current_bytes",
@@ -244,12 +253,22 @@ class GuestMetrics:
     vm: Mapping[str, int]
     load1: float
     sessions: tuple[GuestSession, ...]
+    pressure: Mapping[str, float] = field(default_factory=dict)
+    """The VM's memory pressure (`VM_PRESSURE`, percent); empty when the guest sent none."""
+    health: Mapping[str, int] = field(default_factory=dict)
+    """The VM's OOM kills and swap (`VM_OPTIONAL`), each only when the guest sent it."""
 
 
 def _count(value: object) -> int:
     if type(value) is not int or not 0 <= value <= MAX_COUNT:
         raise ProbeError("guest")
     return value
+
+
+def _percent(value: object) -> float:
+    if not isinstance(value, int | float) or isinstance(value, bool) or not 0 <= value <= 100:
+        raise ProbeError("guest")
+    return float(value)
 
 
 def _session(item: object) -> GuestSession:
@@ -277,7 +296,15 @@ def parse_guest_metrics(data: Mapping[str, Any]) -> GuestMetrics:
     parsed = tuple(_session(item) for item in sessions)
     if len({item.session_id for item in parsed}) != len(parsed):
         raise ProbeError("guest")
-    return GuestMetrics({name: _count(vm.get(name)) for name in VM_FIELDS}, float(load), parsed)
+    pressure = {name: _percent(vm[name]) for name in VM_PRESSURE if vm.get(name) is not None}
+    health = {name: _count(vm[name]) for name in VM_OPTIONAL if vm.get(name) is not None}
+    return GuestMetrics(
+        {name: _count(vm.get(name)) for name in VM_FIELDS},
+        float(load),
+        parsed,
+        pressure if len(pressure) == len(VM_PRESSURE) else {},
+        health,
+    )
 
 
 def pids_text(pids: Sequence[int]) -> str:

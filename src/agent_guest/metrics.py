@@ -8,6 +8,12 @@ The control process (root) reads everything itself; nothing here runs inside a s
   ``statvfs("/")``, the byte counters of every interface except ``lo`` from ``/proc/net/dev``, ``/proc/uptime`` and the
   1-minute load of ``/proc/loadavg``. A missing or malformed source fails the call (``503 unavailable``): the runner
   then reports the VM's probe as failed instead of a made-up value.
+* VM memory health (HOT-50 follow-up, ADR-364 addendum 1), each optional: the memory pressure of
+  ``/proc/pressure/memory`` (PSI, ``mem_pressure_some_avg10``/``_avg60`` and ``mem_pressure_full_avg10``/``_avg60``,
+  percent of the time tasks stalled on memory), ``oom_kills`` (``oom_kill`` of ``/proc/vmstat``, since boot) and the
+  swap of ``/proc/meminfo`` (``swap_total_bytes``, ``swap_used_bytes``). A source that is missing (a kernel without
+  PSI) or malformed leaves its fields out; it never fails the call, so the runner's room check falls back to the
+  memory alone.
 * Session: the cgroup v2 directory of its unit ``system.slice/agent-session-<id>.service`` (``sandbox/unit.py``):
   ``cpu.stat usage_usec``, ``memory.current``, ``memory.max`` (``max`` -> null), ``memory.events oom_kill``,
   ``pids.current`` and the summed ``rbytes``/``wbytes`` of ``io.stat``. Without the unit (not started yet, suspended,
@@ -156,6 +162,60 @@ def parse_meminfo(text: str) -> tuple[int, int]:
     return _count(max(total - values["MemAvailable"], 0)), _count(total)
 
 
+def parse_swap(text: str | None) -> dict[str, int]:
+    """``swap_total_bytes`` and ``swap_used_bytes`` of ``/proc/meminfo``; empty when not both are readable."""
+    values: dict[str, int] = {}
+    for line in (text or "").splitlines():
+        name, _, rest = line.partition(":")
+        parts = rest.split()
+        if name in ("SwapTotal", "SwapFree") and len(parts) == 2 and parts[0].isdigit() and parts[1] == "kB":
+            values[name] = int(parts[0]) * 1024
+    if len(values) != 2:
+        return {}
+    total = values["SwapTotal"]
+    return {"swap_total_bytes": _count(total), "swap_used_bytes": _count(max(total - values["SwapFree"], 0))}
+
+
+def parse_pressure(text: str | None) -> dict[str, float]:
+    """``avg10`` and ``avg60`` of the ``some`` and ``full`` lines of ``/proc/pressure/memory`` (percent); empty when
+    the file is missing or not complete."""
+    found: dict[str, float] = {}
+    for line in (text or "").splitlines():
+        kind, *fields = line.split() or [""]
+        if kind not in ("some", "full"):
+            continue
+        for item in fields:
+            name, _, value = item.partition("=")
+            if name not in ("avg10", "avg60"):
+                continue
+            try:
+                number = float(value)
+            except ValueError:
+                return {}
+            if not 0 <= number <= 100:
+                return {}
+            found[f"mem_pressure_{kind}_{name}"] = number
+    return found if len(found) == 4 else {}
+
+
+def parse_vmstat_oom(text: str | None) -> dict[str, int]:
+    """``oom_kills`` from the ``oom_kill`` line of ``/proc/vmstat``; empty without it."""
+    for line in (text or "").splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[0] == "oom_kill" and parts[1].isdigit():
+            return {"oom_kills": _count(int(parts[1]))}
+    return {}
+
+
+def memory_health(proc: str, meminfo: str) -> dict[str, Any]:
+    """The optional memory health values of the VM (module docstring); a missing source leaves its fields out."""
+    return {
+        **parse_pressure(read_text(f"{proc}/pressure/memory")),
+        **parse_vmstat_oom(read_text(f"{proc}/vmstat")),
+        **parse_swap(meminfo),
+    }
+
+
 def parse_net_dev(text: str) -> tuple[int, int]:
     """Received and transmitted bytes of every interface except ``lo``."""
     received = transmitted = 0
@@ -207,7 +267,8 @@ class Sources:
 
 def vm_values(sources: Sources) -> dict[str, Any]:
     proc = sources.proc_root
-    used, total = parse_meminfo(_required(f"{proc}/meminfo"))
+    meminfo = _required(f"{proc}/meminfo")
+    used, total = parse_meminfo(meminfo)
     received, transmitted = parse_net_dev(_required(f"{proc}/net/dev"))
     try:
         fs = sources.statvfs(sources.root_fs)
@@ -223,6 +284,7 @@ def vm_values(sources: Sources) -> dict[str, Any]:
         "net_tx_bytes": transmitted,
         "uptime_seconds": parse_uptime(_required(f"{proc}/uptime")),
         "load1": parse_loadavg(_required(f"{proc}/loadavg")),
+        **memory_health(proc, meminfo),
     }
 
 

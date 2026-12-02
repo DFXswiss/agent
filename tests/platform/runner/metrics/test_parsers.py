@@ -155,6 +155,24 @@ def test_guest_metrics_with_and_without_the_optional_counters() -> None:
     assert (parsed.sessions[0].values["mem_max_bytes"], parsed.load1) == (4096, 2.0)
 
 
+def test_guest_metrics_with_and_without_the_memory_health() -> None:
+    """ADR-364 addendum 1: PSI, OOM kills and swap of the VM are optional; an older guest sends none of them, and a
+    guest that sends only part of the PSI values gives no pressure (the room check then judges by the memory)."""
+    health = parsers.parse_guest_metrics(guest_answer("memory-health.json"))
+    assert health.pressure == {
+        "mem_pressure_some_avg10": 0.4,
+        "mem_pressure_some_avg60": 0.13,
+        "mem_pressure_full_avg10": 0.0,
+        "mem_pressure_full_avg60": 0.0,
+    }
+    assert health.health == {"oom_kills": 1, "swap_total_bytes": 2 * 1024**3, "swap_used_bytes": 0}
+    older = parsers.parse_guest_metrics(guest_answer("basic.json"))
+    assert (older.pressure, older.health) == ({}, {})
+    partial = guest_answer("memory-health.json")
+    del partial["vm"]["mem_pressure_full_avg60"]
+    assert parsers.parse_guest_metrics(partial).pressure == {}
+
+
 def test_guest_metrics_of_200_sessions_are_read_whole() -> None:
     data = guest_answer()
     (item,) = data["sessions"]
@@ -193,6 +211,10 @@ CHANGES: dict[str, Callable[[dict[str, Any]], None]] = {
     "float": _set("sessions.0.tasks_current", 1.5),
     "optional": _set("sessions.0.oom_kills", "1"),
     "limit-too-big": _set("sessions.0.mem_max_bytes", 2**60),
+    "pressure-range": _set("vm.mem_pressure_some_avg60", 100.5),
+    "pressure-bool": _set("vm.mem_pressure_full_avg10", True),
+    "pressure-text": _set("vm.mem_pressure_some_avg10", "0.1"),
+    "oom-negative": _set("vm.oom_kills", -1),
 }
 
 

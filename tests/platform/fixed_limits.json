@@ -1874,6 +1874,12 @@
    "/$defs/body_session_hook_summary/properties/tools/maxProperties": "answer",
    "/$defs/body_usage/properties/status/maximum": "integer"
   },
+  "contracts/guest/objects.json": {
+   "/$defs/vm_metrics/properties/mem_pressure_full_avg10/maximum": "integer",
+   "/$defs/vm_metrics/properties/mem_pressure_full_avg60/maximum": "integer",
+   "/$defs/vm_metrics/properties/mem_pressure_some_avg10/maximum": "integer",
+   "/$defs/vm_metrics/properties/mem_pressure_some_avg60/maximum": "integer"
+  },
   "contracts/guest/relay-answer.request.json": {
    "/oneOf/0/properties/status/maximum": "external"
   },

@@ -19,10 +19,11 @@ import pytest
 from agent_guest.schema import SchemaSet
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.github import operator as operator_github
-from agent_runner.metrics import counters, outbox, textfile
+from agent_runner.metrics import counters, outbox, sampler, textfile
 from agent_runner.metrics.device import DeviceValues
+from agent_runner.metrics.parsers import GuestMetrics
 from agent_runner.metrics.session import SessionEntry
-from agent_runner.metrics.snapshot import DeviceEntry, Snapshot, VmEntry
+from agent_runner.metrics.snapshot import DeviceEntry, Snapshot, VmEntry, VmMemory
 from agent_runner.model.operator import Summary
 from agent_runner.orgs import audit
 from agent_runner.sessions import readwatch
@@ -196,6 +197,54 @@ def test_without_spend_the_metric_is_left_out_and_unmeasured_values_too() -> Non
     assert 'agent_runner_vm_probe_ok{vm="vm-0000beef",wg=""} 0' in text
     assert f'agent_runner_session_egress_denied_total{{vm="vm-0a1b2c3d",session="{S2}"}}' not in text
     assert f'agent_runner_session_cpu_ratio{{vm="vm-0a1b2c3d",session="{S2}"}}' not in text
+
+
+PSI = {
+    "mem_pressure_some_avg10": 0.4,
+    "mem_pressure_some_avg60": 0.13,
+    "mem_pressure_full_avg10": 0.0,
+    "mem_pressure_full_avg60": 0.0,
+}
+
+
+def test_the_memory_inside_a_vm_is_exported_with_the_state_of_the_placement() -> None:
+    """ADR-364 addendum 1: the owner's question "wie kann ich wissen ob es innerhalb der vm speicherdruck gibt" - the
+    guest's `MemAvailable`, the reserve, one state (`vm.room.memory_state`), PSI, OOM kills and swap per VM. The VM of
+    2026-12-01 21:22: 1.0 of 7.7 GiB available, `some avg60` 0.13, one OOM kill, no swap."""
+    guest = GuestMetrics(
+        {"mem_total_bytes": 8267706368, "mem_used_bytes": 8267706368 - 1073741824},
+        3.0,
+        (),
+        PSI,
+        {"oom_kills": 1, "swap_total_bytes": 0, "swap_used_bytes": 0},
+    )
+    memory = sampler.guest_memory(guest)
+    assert memory == VmMemory(1073741824, 2147483648, "low", PSI, 1, 0, 0)
+    # no answer, or an answer without its memory values: no memory series
+    assert sampler.guest_memory(None) is None
+    assert sampler.guest_memory(GuestMetrics({"mem_total_bytes": 0, "mem_used_bytes": 0}, 0.0, ())) is None
+    found = snapshot()
+    text = textfile.render(textfile.metrics_of(replace(found, vms=(replace(found.vms[0], memory=memory),))))
+    labels = f'vm="vm-0a1b2c3d",wg="{WG}"'
+    for line in (
+        f"agent_runner_vm_memory_available_bytes{{{labels}}} 1073741824",
+        f"agent_runner_vm_memory_reserve_bytes{{{labels}}} 2147483648",
+        f'agent_runner_vm_memory_state{{{labels},state="ok"}} 0',
+        f'agent_runner_vm_memory_state{{{labels},state="low"}} 1',
+        f'agent_runner_vm_memory_state{{{labels},state="critical"}} 0',
+        f'agent_runner_vm_memory_pressure_ratio{{{labels},kind="some",window="60s"}} 0.0013',
+        f'agent_runner_vm_memory_pressure_ratio{{{labels},kind="full",window="10s"}} 0.0',
+        f"agent_runner_vm_oom_kills_total{{{labels}}} 1",
+        f'agent_runner_vm_swap_bytes{{{labels},state="total"}} 0',
+        "# TYPE agent_runner_vm_oom_kills_total counter",
+    ):
+        assert line in text.splitlines()
+    # an older guest sends no PSI, OOM kills or swap: those series are left out, never reported as 0
+    older = VmMemory(4 * 1024**3, 2 * 1024**3, "ok")
+    text = textfile.render(textfile.metrics_of(replace(found, vms=(replace(found.vms[0], memory=older),))))
+    assert "agent_runner_vm_memory_state{" in text
+    for name in ("pressure_ratio", "oom_kills_total", "swap_bytes"):
+        assert f"agent_runner_vm_{name}" not in text
 
 
 def test_cardinality_only_listed_sessions_have_series() -> None:
