@@ -12,6 +12,9 @@ from pathlib import Path
 PACKAGE_ID = "swiss.dfx.agent-runner"
 RUNNER_LABEL = "swiss.dfx.agent-runner"
 MAINTENANCE_LABEL = "swiss.dfx.agent-runner.maintenance"
+# The watcher of the work VMs' network boundary (`agent_runner.workvm.firewall.DAEMON_LABEL`, installed by
+# `agent-runner workvm install`); the maintenance daemon loads it again when it is installed but not running (HOT-57).
+WATCHER_LABEL = "swiss.dfx.agent-runner.pf"
 PACKAGE_PREFIX = "DFX-Agent-Runner-"
 SYSTEM_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 RUNNER_HOME_RELATIVE = Path(".local/share/dfx-agent-runner")
@@ -78,6 +81,10 @@ class Layout:
     @property
     def maintenance_plist(self) -> Path:
         return self.launch_daemons / f"{MAINTENANCE_LABEL}.plist"
+
+    @property
+    def watcher_plist(self) -> Path:
+        return self.launch_daemons / f"{WATCHER_LABEL}.plist"
 
     @staticmethod
     def runner_home(owner_home: Path) -> Path:

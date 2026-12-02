@@ -123,6 +123,95 @@ def test_requests_that_cannot_be_served(world: World, change: dict[str, Any], co
     assert caught.value.retryable is False
 
 
+def test_a_failing_boundary_tells_the_session_the_real_reason(world: World) -> None:
+    """HOT-57 point 3: without the boundary the sentence names it, says that waiting does not help and that the
+    operator has it; a missing image or volume keeps the general sentence."""
+    world.image = None
+    with pytest.raises(OperationFailed) as caught:
+        world.run(request)
+    assert (caught.value.code, caught.value.message) == ("workvm_unavailable", manager_module.NOT_READY)
+    world.image = "wp-t-wimg-1"
+    world.boundary = False
+    with pytest.raises(OperationFailed) as caught:
+        world.run(request)
+    assert (caught.value.code, caught.value.message) == ("workvm_unavailable", manager_module.NO_BOUNDARY)
+    message = manager_module.NO_BOUNDARY
+    assert "network boundary of the work VMs is not loaded" in message
+    assert "Waiting does not help" in message
+    assert "reported it to the operator" in message
+    with pytest.raises(OperationFailed) as caught:
+        world.run(lambda vms: vms.obtain_login("0193000a-0000-7000-8000-0000000000f1"))
+    assert caught.value.message == manager_module.NO_BOUNDARY
+    with pytest.raises(CallFailed) as failed:
+        world.run(lambda vms: vms.call(None, session(), "workvm_exec", {"command": "true"}))
+    assert failed.value.message == f"No work VM could be obtained: {manager_module.NO_BOUNDARY}"
+
+    async def volume_missing(vms: WorkVms) -> str | None:
+        async def no() -> bool:
+            return False
+
+        vms.deps.volume_ok = no
+        found = await vms.available()
+        return None if found is not None else vms.unready
+
+    world.boundary = True
+    assert world.run(volume_missing) == "volume"
+
+
+def test_a_vm_of_a_retired_slot_is_never_taken_up_again(world: World) -> None:
+    """HOT-57 point 5: an install with fewer slot accounts left a VM in a slot the device no longer has. The runner can
+    no longer act as that account (`workvm install` ended its processes and blocks it in the anchor): the restart marks
+    the VM deleted without asking Lima, and no pass touches that slot."""
+
+    async def body(vms: WorkVms) -> list[tuple[str, int]]:
+        await request(vms)
+        await request(vms, {}, session(CHILD, task_id=TASK_B))  # slot 1
+        world.calls.clear()
+        fewer = WorkVms(replace(vms.deps, settings=replace(vms.deps.settings, slots=1)))
+        await fewer.reconcile()
+        await fewer.sweep()
+        return list(world.calls)
+
+    calls = world.run(body)
+    assert all(slot == 0 for _, slot in calls)
+    assert ended(world) == [("running", None), ("deleted", "restart")]
+    assert any("runner.workvm slot_retired workvm_id=" in line and line.endswith("slot=1") for line in world.logs)
+    assert len(world.instances) == 2  # Lima of the retired account was not asked
+    deleted = [body for _, kind, body in world.events if kind == "workvm.state" and body["state"] == "deleted"]
+    assert [body["reason"] for body in deleted] == ["restart"]
+
+
+def test_the_slot_pass_never_lists_a_retired_slot(world: World) -> None:
+    async def body(vms: WorkVms) -> list[tuple[str, int]]:
+        await request(vms)
+        await request(vms, {}, session(CHILD, task_id=TASK_B))  # slot 1
+        world.calls.clear()
+        world.fail_list = {0, 1}  # a listing of either slot is logged as failed
+        await WorkVms(replace(vms.deps, settings=replace(vms.deps.settings, slots=1))).slot_pass()
+        return list(world.calls)
+
+    world.run(body)
+    assert any("slot_check_failed slot=0" in line for line in world.logs)
+    assert not any("slot_check_failed slot=1" in line for line in world.logs)
+
+
+def test_a_pool_entry_of_a_retired_slot_is_dropped_without_lima(world: World) -> None:
+    pooled(world, size=2)
+
+    async def body(vms: WorkVms) -> int:
+        await vms.pool_pass()
+        await vms.pool_pass()
+        assert sorted(entry.slot for entry in await records.pool(vms.deps.db)) == [0, 1]
+        world.calls.clear()
+        await WorkVms(replace(vms.deps, settings=replace(vms.deps.settings, slots=1))).reconcile()
+        return len(await records.pool(vms.deps.db))
+
+    assert world.run(body) == 0
+    assert ("delete", 1) not in world.calls
+    assert ("delete", 0) in world.calls
+    assert "runner.workvm pool_slot_retired slot=1" in world.logs
+
+
 def test_no_fixed_number_per_task_organization_or_owner(world: World) -> None:
     """ADR-075 addendum 2: one owner and organization get as many VMs as the free resources admit."""
     world.settings = manager_module.Settings(**{**world.settings.__dict__, "slots": 6})

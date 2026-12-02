@@ -131,6 +131,13 @@ NOT_READY = (
     "The work VMs of this execution device are not ready right now (work image or network boundary). This is a"
     " state of the platform: tell the user, then request it again in a few minutes."
 )
+NO_BOUNDARY = (
+    "The network boundary of the work VMs is not loaded on this execution device, so no work VM may start here."
+    " Waiting does not help: an operator has to repair the device, and the platform has already reported it to the"
+    " operator. Tell the user that work VMs are unavailable on this device until an operator repaired it; do not"
+    " request one again in a loop."
+)
+"""The message when the boundary check fails (HOT-57): the real reason instead of `NOT_READY`."""
 NO_VM = "No work VM: request one with request_operation type workvm.request."
 IMPLICIT_TOOLS = frozenset({"workvm_exec", "workvm_browse"})
 START_JOIN_SECONDS = 15.0
@@ -273,6 +280,8 @@ class SlotState:
     """The device's admission: `{kind: (active instances, waiting requests)}` (05-runner.md section 3.8)."""
     unresponsive: int = 0
     """Running work VMs that have not answered for `UNRESPONSIVE_SECONDS` (the alarm, HOT-45)."""
+    boundary_ok: bool = True
+    """The boundary check holds (filter and watcher, HOT-57; `agent_runner_workvm_boundary_ok`)."""
 
 
 class _Gone(Exception):
@@ -449,6 +458,8 @@ class WorkVms:
         """The VMs whose alarm is raised (once per silence)."""
         self.resume_failures: dict[str, int] = {}
         """Failed starts in a row of a stopped VM that was kept with its disk (`_keep_stopped`, HOT-42)."""
+        self.unready: str | None = None
+        """Why the last `available` offered no work VM (`slots`, `image`, `volume`, `boundary`); None: it did."""
         deps.admission.counters[WORK] = self.active
         """The active work, browser and test VMs count for the order of the kinds in the device's admission."""
         deps.admission.counters[CI] = self.active_ci
@@ -468,13 +479,24 @@ class WorkVms:
     # -- availability ------------------------------------------------------------------------------------------
 
     async def available(self) -> str | None:
-        """The ready image, or None when this device offers no work VMs now."""
+        """The ready image, or None when this device offers no work VMs now (`unready` names why: `slots`, `image`,
+        `volume` or `boundary`)."""
+        self.unready = None
         if self.deps.settings.slots == 0:
+            self.unready = "slots"
             return None
         image = await records.ready_image(self.deps.db)
-        if image is None or not await self.deps.volume_ok() or not await self.deps.boundary_ok():
-            return None
-        return image
+        if image is None:
+            self.unready = "image"
+        elif not await self.deps.volume_ok():
+            self.unready = "volume"
+        elif not await self.deps.boundary_ok():
+            self.unready = "boundary"
+        return None if self.unready else image
+
+    def _not_ready(self) -> OperationFailed:
+        """`workvm_unavailable` with the sentence of the reason: the boundary's own (HOT-57), else `NOT_READY`."""
+        return OperationFailed("workvm_unavailable", message=NO_BOUNDARY if self.unready == "boundary" else NOT_READY)
 
     async def check_volume(self) -> bool:
         """Log once at the start of the task when the volume of the slot homes does not hang at its mount point
@@ -524,7 +546,7 @@ class WorkVms:
             raise OperationFailed("limit_exceeded", message="This work VM size is above the limit of the device.")
         image = await self.available()
         if image is None:
-            raise OperationFailed("workvm_unavailable", message=NOT_READY)
+            raise self._not_ready()
         return image
 
     async def obtain_login(self, request_id: str) -> WorkVm:
@@ -532,7 +554,7 @@ class WorkVms:
         (`workvm_unavailable`), then the warm pool or the capacity queue."""
         image = await self.available()
         if image is None:
-            raise OperationFailed("workvm_unavailable", message=NOT_READY)
+            raise self._not_ready()
         holder = LocalSession(
             id=request_id,
             task_id=NO_ID,
@@ -806,6 +828,7 @@ class WorkVms:
             disk_used_gib=await records.disk_in_use(self.deps.db, SIZES[POOL_SIZE][2]),
             kinds=await self.deps.admission.summary(),
             unresponsive=self.unresponsive(),
+            boundary_ok=total == 0 or await self.deps.boundary_ok(),
         )
 
     def _row(
@@ -1023,6 +1046,9 @@ class WorkVms:
             self._wake()
 
     async def _delete_instance(self, entry: Pooled) -> None:
+        if self._retired(entry):
+            self.deps.log(f"runner.workvm pool_slot_retired slot={entry.slot}")
+            return
         try:
             await asyncio.to_thread(self.deps.lima_for(entry.slot).delete, entry.lima_name)
         except LimaError as error:
@@ -1089,7 +1115,7 @@ class WorkVms:
             if current is None or current.state == "deleted":
                 return
             await records.update(self.deps.db, vm.id, state="deleting")
-            if current.state == "running":
+            if current.state == "running" and not self._retired(current):
                 await self._settle_runs(current, at_teardown=True)
             await self.wait_captures(vm.id)
             if not await self._remove(current, reason=reason):
@@ -1104,16 +1130,25 @@ class WorkVms:
         if pending:
             await asyncio.wait(set(pending), timeout=CAPTURE_TIMEOUT)
 
+    def _retired(self, vm: WorkVm | Pooled) -> bool:
+        """The VM's slot is no longer one of this device's slots (HOT-57: an install with fewer slot accounts since it
+        started). The runner can no longer act as its account; `workvm install` ended every process of that account
+        before the anchor without it was loaded, and that anchor blocks the account entirely."""
+        return vm.slot >= self.deps.settings.slots
+
     async def _remove(self, vm: WorkVm, *, reason: str) -> bool:
         """Delete the instance and mark the row `deleted`; when Lima fails the row stays `deleting` (no slot is given
-        back for a VM that may still run) and `sweep` tries again."""
-        lima = self.deps.lima_for(vm.slot)
-        try:
-            await asyncio.to_thread(lima.delete, vm.lima_name)
-        except LimaError as error:
-            self.deps.log(f"runner.workvm delete_failed workvm_id={vm.id} {failure(error)}")
-            await records.update(self.deps.db, vm.id, state="deleting", delete_reason=reason)
-            return False
+        back for a VM that may still run) and `sweep` tries again. A VM of a retired slot (`_retired`) is only marked:
+        Lima can no longer be asked as its account."""
+        if self._retired(vm):
+            self.deps.log(f"runner.workvm slot_retired workvm_id={vm.id} slot={vm.slot}")
+        else:
+            try:
+                await asyncio.to_thread(self.deps.lima_for(vm.slot).delete, vm.lima_name)
+            except LimaError as error:
+                self.deps.log(f"runner.workvm delete_failed workvm_id={vm.id} {failure(error)}")
+                await records.update(self.deps.db, vm.id, state="deleting", delete_reason=reason)
+                return False
         await records.update(self.deps.db, vm.id, state="deleted", deleted_at=self.deps.now(), delete_reason=reason)
         self._wake()
         self.last_call.pop(vm.id, None)
@@ -1534,7 +1569,7 @@ class WorkVms:
         changed: list[str] = []
         rows = [vm for vm in await records.live(self.deps.db) if vm.state != "deleting"]  # the sweep's
         listed: dict[int, dict[str, str]] = {}
-        for slot in sorted({vm.slot for vm in rows}):
+        for slot in sorted({vm.slot for vm in rows if not self._retired(vm)}):  # a retired slot has no Lima (HOT-57)
             try:
                 instances = await asyncio.to_thread(self.deps.lima_for(slot).list)
             except LimaError as error:
@@ -1690,7 +1725,8 @@ class WorkVms:
         the restart (default: every live VM) is taken up again as Lima finds its instance (`_adopt`): a running one
         stays running with its jobs and files, a stopped one stays stopped with its disk. Deleted (`restart`) are only
         the VMs whose owner went with the old daemon (run, browser, login and CI VMs), a start or deletion the restart
-        cut off, and a VM whose instance is gone. A VM a session obtained while the test-run reconciliation kept the
+        cut off, a VM whose instance is gone, and a VM of a slot this device no longer has (`_retired`, HOT-57: marked
+        deleted without Lima). A VM a session obtained while the test-run reconciliation kept the
         logs of the runs is not in `left` and stays; own `wvm-` instances without a live row are deleted. Requests that
         waited for a slot before the restart are gone with their operations' turns: their mirror rows are removed."""
         if cleared := await records.wait_clear(self.deps.db, keep=[waiter.ticket for waiter in self.queue]):
@@ -1699,6 +1735,9 @@ class WorkVms:
             await self._drop(entry)
         listed: dict[int, dict[str, str] | None] = {}
         for vm in await records.live(self.deps.db) if left is None else left:
+            if self._retired(vm):  # HOT-57: its slot account is no longer a slot; never taken up again
+                await self.delete(vm, reason="restart")
+                continue
             if vm.slot not in listed:
                 listed[vm.slot] = await self._statuses(vm.slot)
             if not await self._adopt(vm, listed[vm.slot]):

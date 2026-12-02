@@ -229,16 +229,90 @@ def run_command(argv: Sequence[str], timeout: float) -> subprocess.CompletedProc
         return subprocess.CompletedProcess(list(argv), 1, "", "")
 
 
-class Boundary:
-    """The cached boundary check of the device (host filter; egress through the device's Cloudflare client)."""
+BOUNDARY_ALERT = "workvm_boundary"
 
-    def __init__(self, config: Any, slots: Sequence[tuple[int, str, int]], run: Any = run_command) -> None:
+
+class BoundaryAlarm:
+    """The alarm of a boundary that does not hold (HOT-57): an audit row `runner.alert` `{alert: "workvm_boundary",
+    value: <number of problems>}` with target kind `workvm_boundary` and as target the first problem code (for
+    example `watcher_down`, `anchor_mismatch`), through the outbox to the hub; an operator sees it in the audit."""
+
+    def __init__(self, context: Any) -> None:
+        self.context = context
+
+    async def __call__(self, problems: Sequence[str]) -> None:
+        from agent_runner.sessions.service import service_for  # noqa: PLC0415 - the service imports the extensions
+
+        service = service_for(self.context)
+        if service is None:
+            return
+        env = service.env
+        alert = {
+            "action": "runner.alert",
+            "result": "failed",
+            "target_kind": BOUNDARY_ALERT,
+            "target_id": problems[0] if problems else "unknown",
+            "detail": {"alert": BOUNDARY_ALERT, "value": len(problems)},
+        }
+        async with env.transaction() as conn:
+            await env.outbox.enqueue(conn, "audit", alert)
+
+
+async def _no_boundary_alarm(_problems: Sequence[str]) -> None:
+    return None
+
+
+def boundary_status(
+    slots: Sequence[tuple[int, str, int]],
+    run: Any = run_command,
+    watcher_state: Callable[[], str | None] = firewall.read_state,
+) -> firewall.Status | None:
+    """The device's boundary as the runner account sees it: the watcher's fresh state (`firewall.state_problem`, first
+    problem) and the live filter against the rendered anchor (`firewall.check` through `sudo -n`); None when a slot's
+    UID cannot be read or the anchor refuses it (fail-closed)."""
+    found: list[firewall.Slot] = []
+    for index, account, port in slots:
+        uid = run(["/usr/bin/id", "-u", account], 10.0)
+        if uid.returncode != 0 or not uid.stdout.strip().isdigit():
+            return None
+        found.append(firewall.Slot(index=index, account=account, uid=int(uid.stdout.strip()), ssh_port=port))
+    try:
+        status = firewall.check(firewall.sudo_run(run), found, BANDWIDTH_MBIT)
+    except RunnerError:  # a slot UID or port the anchor refuses: fail closed, never raise
+        return None
+    problem = firewall.state_problem(watcher_state())
+    if problem is None:
+        return status
+    return firewall.Status((problem, *status.problems), status.egress, status.table_missing)
+
+
+class Boundary:
+    """The cached boundary check of the device (host filter and its watcher; egress through the device's Cloudflare
+    client). When it stops holding the alarm goes up once (HOT-57): log line `runner.alert workvm_boundary
+    problems=<codes>` and `alert` (`BoundaryAlarm`: audit row); `runner.workvm boundary_restored` when it holds again.
+    `problems` keeps the codes of the last check (`unreadable`: no status could be read)."""
+
+    def __init__(
+        self,
+        config: Any,
+        slots: Sequence[tuple[int, str, int]],
+        run: Any = run_command,
+        *,
+        watcher_state: Callable[[], str | None] = firewall.read_state,
+        log: Callable[[str], None] = lambda _text: None,
+        alert: Callable[[Sequence[str]], Any] = _no_boundary_alarm,
+    ) -> None:
         self.config = config
         self.slots = slots
         self.run = run
+        self.watcher_state = watcher_state
+        self.log = log
+        self.alert = alert
         self.checked_at = -BOUNDARY_TTL
         self.ok = False
         self.internet = False
+        self.problems: tuple[str, ...] = ()
+        self.alerted = False
 
     async def __call__(self) -> bool:
         if self.config.workvm_slots_self:
@@ -246,22 +320,24 @@ class Boundary:
             return self.internet
         if time.monotonic() - self.checked_at < BOUNDARY_TTL:
             return self.ok
-        status = await asyncio.to_thread(self._check)
-        self.ok, self.internet = status is not None and not status.problems, status is not None and status.internet
+        status = await asyncio.to_thread(boundary_status, self.slots, self.run, self.watcher_state)
+        self.problems = ("unreadable",) if status is None else status.problems
+        self.ok, self.internet = not self.problems, status is not None and status.internet
         self.checked_at = time.monotonic()
+        await self._alarm()
         return self.ok
 
-    def _check(self) -> firewall.Status | None:
-        slots: list[firewall.Slot] = []
-        for index, account, port in self.slots:
-            uid = self.run(["/usr/bin/id", "-u", account], 10.0)
-            if uid.returncode != 0 or not uid.stdout.strip().isdigit():
-                return None
-            slots.append(firewall.Slot(index=index, account=account, uid=int(uid.stdout.strip()), ssh_port=port))
-        try:
-            return firewall.check(firewall.sudo_run(self.run), slots, BANDWIDTH_MBIT)
-        except RunnerError:  # a slot UID or port the anchor refuses: fail closed, never raise
-            return None
+    async def _alarm(self) -> None:
+        if not self.ok and not self.alerted:
+            self.alerted = True
+            self.log(f"runner.alert {BOUNDARY_ALERT} problems={','.join(self.problems)}")
+            try:
+                await self.alert(self.problems)
+            except Exception as error:  # the alarm is best effort; the log line above keeps it
+                self.log(f"runner.workvm boundary_alert_failed error={type(error).__name__}")
+        elif self.ok and self.alerted:
+            self.alerted = False
+            self.log("runner.workvm boundary_restored")
 
 
 def image_disk(image: str, images: Path | None = None) -> Path:
@@ -464,7 +540,7 @@ def workvms_for(context: Any) -> WorkVms | None:
             None if config.workvm_slots_self else IMAGES_DIR,
             _logger(context),
         ),
-        boundary_ok=Boundary(config, slots),
+        boundary_ok=Boundary(config, slots, log=_logger(context), alert=BoundaryAlarm(context)),
         free_memory_mib=free_memory_mib,
         admission=device_admission,
         log=_logger(context),

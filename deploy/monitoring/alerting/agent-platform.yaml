@@ -116,6 +116,13 @@
 # their output on the host and end only after 15 minutes of silence. The runner
 # log line runner.alert workvm_unresponsive and the audit runner.alert name the
 # work VM.
+#
+# agent-runner-workvm-boundary (critical, 0m). The network boundary of the work
+# VMs does not hold (HOT-57): agent_runner_workvm_boundary_ok is 0 - the watcher
+# does not run (no fresh state) or the loaded anchor does not match. The runner
+# checks it every minute itself, so the rule has no `for`. The runner log line
+# runner.alert workvm_boundary and the audit runner.alert (target kind
+# workvm_boundary, target the first problem) name the problems.
 
 apiVersion: 1
 
@@ -967,6 +974,61 @@ groups:
               datasource: { type: prometheus, uid: prometheus }
               expr: >-
                 max by (server) (agent_runner_workvm_unresponsive)
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: agent-runner-workvm-boundary
+        title: Agent work VM boundary not loaded
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 0m
+        labels:
+          severity: critical
+          component: agent-platform
+        annotations:
+          summary: The network boundary of the work VMs of a runner device does not hold
+          description: >-
+            agent_runner_workvm_boundary_ok is 0: the watcher of the work VMs'
+            network boundary does not run, or the loaded pf anchor does not match
+            the rendered one (HOT-57). The device starts no work VM until it holds
+            again; waiting does not help. The runner log line runner.alert
+            workvm_boundary names the problems; agent-runner doctor fails
+            workvm_boundary. Remedy: agent-runner workvm install as root.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                max by (server) (1 - agent_runner_workvm_boundary_ok)
               instant: true
               range: false
               intervalMs: 1000

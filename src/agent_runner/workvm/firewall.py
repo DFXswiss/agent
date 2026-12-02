@@ -25,7 +25,11 @@ missing or comes too late (something replaced the main ruleset) it kills every p
 reads the same facts (through `sudo -n` with the exact read commands of `READ_COMMANDS`); a failed check makes the
 runner tear down every work VM and answer requests "not ready". `preflight` refuses an installation on a device whose
 main ruleset has no hook. `install_plan` / `uninstall_plan` / `apply` install and remove everything (run by
-`agent-runner workvm install|uninstall` as root). Every command goes through an injected `run(argv, timeout) ->
+`agent-runner workvm install|uninstall` as root); the watcher is reloaded only through `reload_watcher` (boot out,
+wait until launchd forgot it, bootstrap, wait until it runs) and `verify` waits for its `ok` and the matching anchor,
+so `install` never reports success while no watcher runs (HOT-57). `read_state` / `state_problem` read the watcher's
+state file as the runner, `doctor` and `workvm status` see it (missing or stale = `watcher_down`). Every command goes
+through an injected `run(argv, timeout) ->
 CompletedProcess` (legacy injection style, 07-testing.md section 1); nothing here touches the machine by itself.
 
 macOS facts this module relies on (verified = read in the man pages / system files of macOS 27 on the build device
@@ -57,9 +61,11 @@ form.
 from __future__ import annotations
 
 import ipaddress
+import os
 import plistlib
 import re
 import subprocess
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Literal
@@ -69,6 +75,7 @@ from agent_runner.errors import RunnerError
 Run = Callable[[Sequence[str], float], "subprocess.CompletedProcess[str]"]
 WriteFile = Callable[[str, str, int], None]
 ReadFile = Callable[[str], str]
+Sleep = Callable[[float], None]
 
 HOOK = "com.apple/*"
 # `000.` sorts before every child Apple ships (`100.InternetSharing`, `200.AirDrop`, `250.ApplicationFirewall`):
@@ -104,6 +111,17 @@ CLIENT_LINE = f'anchor "{CLIENT_ANCHOR}"'
 LEGACY_LINES = ('anchor "agent.workvm"', 'load anchor "agent.workvm" from "/etc/pf.anchors/agent.workvm"')
 LEGACY_FILES = ("/etc/pf.anchors/agent.workvm.dnctl",)
 PFCTL_TIMEOUT = 15.0
+LAUNCHCTL_TIMEOUT = 30.0
+STATE_FRESH_SECONDS = 30.0
+"""The watcher rewrites its state every round; an older state file is left by a watcher that no longer runs."""
+POLL_SECONDS = 1.0
+UNLOAD_POLLS = 30
+"""Polls of `launchctl print` until the old watcher is gone after `bootout` (it ends its round first)."""
+START_POLLS = 10
+"""Polls until a bootstrapped watcher runs, per attempt."""
+BOOTSTRAP_ATTEMPTS = 3
+VERIFY_POLLS = 30
+"""Polls until the new watcher reports `ok` and the live anchor matches the rendered one."""
 MAX_SLOTS = 100
 # The read-only pfctl commands of `check`; the sudoers rule of `accounts.sudoers` allows exactly these to the runner.
 READ_COMMANDS: tuple[tuple[str, ...], ...] = (
@@ -195,9 +213,10 @@ class Slot:
 
 @dataclass(frozen=True)
 class InstallStep:
-    """One step: write or remove a file, remove the legacy lines from `/etc/pf.conf` (file only), or run a command."""
+    """One step: write or remove a file, remove the legacy lines from `/etc/pf.conf` (file only), run a command, or
+    reload the watcher's LaunchDaemon of `path` and wait until it runs (`reload_watcher`)."""
 
-    action: Literal["write", "remove", "unpatch", "run"]
+    action: Literal["write", "remove", "unpatch", "run", "reload"]
     path: str = ""
     content: str = ""
     mode: int = 0o644
@@ -234,8 +253,18 @@ def _bandwidth(bandwidth_mbit: int) -> None:
         raise _invalid("bandwidth_mbit")
 
 
-def _render(slots: Sequence[Slot], egress: str | None, bandwidth_mbit: int) -> str:
+def _validate_retired(slots: Sequence[Slot], retired: Sequence[int]) -> None:
+    taken = {slot.uid for slot in slots}
+    if len(retired) > MAX_SLOTS or len(set(retired)) != len(retired):
+        raise _invalid("retired")
+    for uid in retired:
+        if not _MIN_UID <= uid <= _MAX_UID or uid in taken:
+            raise _invalid("retired")
+
+
+def _render(slots: Sequence[Slot], egress: str | None, bandwidth_mbit: int, retired: Sequence[int] = ()) -> str:
     _validate_slots(slots)
+    _validate_retired(slots, retired)
     _bandwidth(bandwidth_mbit)
     state = f"internet only on {egress}" if egress else "fail-closed, no internet"
     lines = [
@@ -264,19 +293,25 @@ def _render(slots: Sequence[Slot], egress: str | None, bandwidth_mbit: int) -> s
                 " (if-bound, max 4096, max-src-conn 2048, max-src-conn-rate 2000/10)"
             )
         lines.append(f"block return out quick user {u}")
+    for uid in sorted(retired):
+        # HOT-57: an account an earlier, larger installation made a slot; no VM of it may reach anything
+        lines += ["# retired slot account", f"block return out quick user {uid}"]
     return "\n".join(lines) + "\n"
 
 
-def render(slots: Sequence[Slot], egress_interface: str | None, bandwidth_mbit: int) -> str:
-    """The anchor text of `agent.workvm` (deterministic for equal input); `None` = fail-closed, no internet."""
+def render(
+    slots: Sequence[Slot], egress_interface: str | None, bandwidth_mbit: int, retired: Sequence[int] = ()
+) -> str:
+    """The anchor text of `agent.workvm` (deterministic for equal input); `None` = fail-closed, no internet.
+    `retired`: the UIDs of slot accounts that are no longer slots (HOT-57); each gets one rule that blocks all."""
     if egress_interface is not None and not _EGRESS_RE.fullmatch(egress_interface):
         raise _invalid("egress_interface")
-    return _render(slots, egress_interface, bandwidth_mbit)
+    return _render(slots, egress_interface, bandwidth_mbit, retired)
 
 
-def render_up_template(slots: Sequence[Slot], bandwidth_mbit: int) -> str:
+def render_up_template(slots: Sequence[Slot], bandwidth_mbit: int, retired: Sequence[int] = ()) -> str:
     """The anchor text with the placeholder `@EGRESS@` the watcher replaces by the tunnel interface."""
-    return _render(slots, EGRESS_TOKEN, bandwidth_mbit)
+    return _render(slots, EGRESS_TOKEN, bandwidth_mbit, retired)
 
 
 def watch_script(
@@ -303,7 +338,9 @@ def watch_script(
     has no rules (flushed by someone) and every `WATCH_REFRESH` rounds - and writes `ok <egress or ->`. A failed
     load is retried in the next round. Disconnecting does not wait for the watcher: the routes leave the tunnel, the
     pass rule stops matching (its states are bound to the tunnel interface) and the final block rule of each slot
-    holds. The keyword arguments exist for the tests.
+    holds. The state is written atomically (a reader never sees an empty file) and removed when the watcher ends
+    (HOT-57: no `ok` stays behind a watcher that no longer runs; one killed without a chance to remove it leaves a
+    file that `read_state` finds stale after `STATE_FRESH_SECONDS`). The keyword arguments exist for the tests.
     """
     _validate_slots(slots)
     names = " ".join(slot.account for slot in sorted(slots, key=lambda s: s.index))
@@ -313,6 +350,9 @@ def watch_script(
 PATH=/usr/bin:/bin:/usr/sbin:/sbin
 export PATH
 accounts='{names}'
+state_file='{state_path}'
+state() {{ printf '%s\\n' "$1" > "$state_file.new" && mv -f "$state_file.new" "$state_file"; }}
+trap 'rm -f "$state_file" "$state_file.new"; exit 143' HUP INT TERM
 last=-
 rounds=0
 while :; do
@@ -332,7 +372,7 @@ while :; do
   '{pfctl}' -s info 2>/dev/null | grep -q 'Status: Enabled' || hooked=
   if [ -z "$hooked" ]; then
     for account in $accounts; do '{pkill}' -KILL -u "$account" >/dev/null 2>&1; done
-    echo unhooked > '{state_path}'
+    state unhooked
     last=-
   else
     egress=
@@ -354,10 +394,10 @@ while :; do
     fi
     child=$('{pfctl}' -a {PARENT} -sA 2>/dev/null | sed -n '/./{{s/^ *//;p;q;}}')
     if [ "$child" = '{ANCHOR}' ]; then
-      echo "ok ${{egress:--}}" > '{state_path}'
+      state "ok ${{egress:--}}"
     else
       for account in $accounts; do '{pkill}' -KILL -u "$account" >/dev/null 2>&1; done
-      echo unordered > '{state_path}'
+      state unordered
     fi
   fi
   rounds=$((rounds + 1))
@@ -508,6 +548,17 @@ def sudo_run(run: Run) -> Run:
     return wrapped
 
 
+def _without_retired(live: list[Signature], slots: Sequence[Slot]) -> list[Signature]:
+    """The live signatures without the block-all rules of accounts that are not slots (`render(retired=...)`): such a
+    rule only takes traffic away, so the check needs no list of the retired accounts."""
+    uids = {str(slot.uid) for slot in slots}
+    return [
+        sig
+        for sig in live
+        if not (sig[:5] == ("block", "return", "", "", "") and sig[6] == "" and sig[5] and sig[5] not in uids)
+    ]
+
+
 def check(run: Run, slots: Sequence[Slot], bandwidth_mbit: int) -> Status:
     """The live filter against the rendered anchor for the live egress interface (or none), fail-closed."""
     info = run(READ_COMMANDS[0], PFCTL_TIMEOUT)
@@ -519,7 +570,7 @@ def check(run: Run, slots: Sequence[Slot], bandwidth_mbit: int) -> Status:
     anchor = run(READ_COMMANDS[1], PFCTL_TIMEOUT)
     egress = egress_of(anchor.stdout) if anchor.returncode == 0 else None
     rendered = render(slots, egress, bandwidth_mbit)
-    live = _rule_signatures(anchor.stdout)
+    live = _without_retired(_rule_signatures(anchor.stdout), slots)
     expected_rules = _rule_signatures(rendered)
     if anchor.returncode != 0 or (expected_rules and not live):
         problems.append("anchor_missing")
@@ -565,21 +616,105 @@ def daemon_plist() -> str:
     return plistlib.dumps(data).decode()
 
 
-def install_plan(slots: Sequence[Slot], bandwidth_mbit: int, warp_cli: str = WARP_CLI) -> list[InstallStep]:
+def install_plan(
+    slots: Sequence[Slot], bandwidth_mbit: int, warp_cli: str = WARP_CLI, retired: Sequence[int] = ()
+) -> list[InstallStep]:
     """The installation steps; each check runs before the step that would make a broken file live. Only the anchor
-    `com.apple/000.agent.workvm` is loaded (fail-closed first); the main ruleset and `/etc/pf.conf` are not touched."""
+    `com.apple/000.agent.workvm` is loaded (fail-closed first); the main ruleset and `/etc/pf.conf` are not touched.
+    The last step reloads the watcher and waits until it runs (`reload_watcher`, HOT-57); `verify` then waits for its
+    `ok` and the matching anchor. `retired`: UIDs of former slot accounts, blocked entirely (`render`)."""
     return [
-        InstallStep("write", ANCHOR_PATH, render(slots, None, bandwidth_mbit)),
+        InstallStep("write", ANCHOR_PATH, render(slots, None, bandwidth_mbit, retired)),
         InstallStep("run", argv=(PFCTL, "-a", ANCHOR, "-n", "-f", ANCHOR_PATH)),
-        InstallStep("write", ANCHOR_SAMPLE_PATH, render(slots, SAMPLE_INTERFACE, bandwidth_mbit)),
+        InstallStep("write", ANCHOR_SAMPLE_PATH, render(slots, SAMPLE_INTERFACE, bandwidth_mbit, retired)),
         InstallStep("run", argv=(PFCTL, "-a", ANCHOR, "-n", "-f", ANCHOR_SAMPLE_PATH)),
-        InstallStep("write", ANCHOR_UP_PATH, render_up_template(slots, bandwidth_mbit)),
+        InstallStep("write", ANCHOR_UP_PATH, render_up_template(slots, bandwidth_mbit, retired)),
         InstallStep("write", WATCH_PATH, watch_script(slots, warp_cli), mode=0o755),
         InstallStep("write", DAEMON_PATH, daemon_plist()),
         InstallStep("run", argv=(PFCTL, "-a", ANCHOR, "-f", ANCHOR_PATH)),
-        InstallStep("run", argv=(LAUNCHCTL, "bootout", f"system/{DAEMON_LABEL}"), may_fail=True),
-        InstallStep("run", argv=(LAUNCHCTL, "bootstrap", "system", DAEMON_PATH)),
+        InstallStep("reload", DAEMON_PATH),
     ]
+
+
+_LAUNCHD_STATE_RE = re.compile(r"^\s*state = (\S+)\s*$", re.MULTILINE)
+
+
+def watcher_daemon(run: Run) -> str:
+    """The watcher's LaunchDaemon as launchd reports it: `running`, `waiting`, ...; `absent` when it is not loaded."""
+    done = run((LAUNCHCTL, "print", f"system/{DAEMON_LABEL}"), LAUNCHCTL_TIMEOUT)
+    if done.returncode != 0:
+        return "absent"
+    match = _LAUNCHD_STATE_RE.search(done.stdout)
+    return match.group(1) if match is not None else "unknown"
+
+
+def _until(predicate: Callable[[], bool], polls: int, sleep: Sleep) -> bool:
+    """Whether `predicate` holds within `polls` polls `POLL_SECONDS` apart."""
+    for poll in range(polls):
+        if predicate():
+            return True
+        if poll + 1 < polls:
+            sleep(POLL_SECONDS)
+    return False
+
+
+def reload_watcher(run: Run, remove_file: Callable[[str], None], sleep: Sleep) -> None:
+    """Replace the running watcher by the one of the plist (HOT-57). `launchctl bootout` of a running job may return
+    while the old watcher still ends its round, and a `bootstrap` in that moment does not stick; so: boot out (an
+    answer "not loaded" is fine), wait until launchd no longer knows the job, remove the state file of the old one,
+    bootstrap, and wait until the job runs - with a few attempts. Raises `workvm_firewall_install` with
+    `watcher_not_unloaded` or `watcher_not_running`; never reports success for a watcher that does not run."""
+    run((LAUNCHCTL, "bootout", f"system/{DAEMON_LABEL}"), LAUNCHCTL_TIMEOUT)
+    if not _until(lambda: watcher_daemon(run) == "absent", UNLOAD_POLLS, sleep):
+        raise RunnerError("workvm_firewall_install", "watcher_not_unloaded")
+    remove_file(STATE_PATH)
+    for _attempt in range(BOOTSTRAP_ATTEMPTS):
+        run((LAUNCHCTL, "bootstrap", "system", DAEMON_PATH), LAUNCHCTL_TIMEOUT)
+        if _until(lambda: watcher_daemon(run) == "running", START_POLLS, sleep):
+            return
+    raise RunnerError("workvm_firewall_install", "watcher_not_running")
+
+
+def state_problem(state: str | None) -> str | None:
+    """The problem of the watcher's state line (`read_state`): None for `ok …`; `watcher_down` without a fresh state
+    (no watcher runs), `watcher_unhooked` / `watcher_unordered` for the watcher's own findings."""
+    if state is None:
+        return "watcher_down"
+    word = state.split()[0] if state.split() else ""
+    if word == "ok":
+        return None
+    return f"watcher_{word}" if word in ("unhooked", "unordered") else "watcher_state"
+
+
+def read_state(path: str = STATE_PATH, now: Callable[[], float] = time.time) -> str | None:
+    """The watcher's state line; None when the file is missing, unreadable or older than `STATE_FRESH_SECONDS`."""
+    try:
+        with open(path, encoding="utf-8") as handle:
+            modified = os.fstat(handle.fileno()).st_mtime
+            text = handle.read(256)
+    except (OSError, UnicodeError):
+        return None
+    return text.strip() if now() - modified <= STATE_FRESH_SECONDS else None
+
+
+def verify(
+    run: Run, watcher_state: Callable[[], str | None], slots: Sequence[Slot], bandwidth_mbit: int, sleep: Sleep
+) -> Status:
+    """Wait until the new watcher reports `ok` and the live filter matches the rendered anchor (`check`); raises
+    `workvm_firewall_install` with the remaining problem (`watcher_down`, `anchor_mismatch`, ...) otherwise."""
+    problems: tuple[str, ...] = ()
+    status = Status((), None)
+
+    def holds() -> bool:
+        nonlocal problems, status
+        status = check(run, slots, bandwidth_mbit)
+        problem = state_problem(watcher_state())
+        problems = (*((problem,) if problem else ()), *status.problems)
+        return not problems
+
+    if _until(holds, VERIFY_POLLS, sleep):
+        return status
+    raise RunnerError("workvm_firewall_install", problems[0])
 
 
 def uninstall_plan() -> list[InstallStep]:
@@ -601,11 +736,19 @@ RemoveFile = Callable[[str], None]
 
 
 def apply(
-    plan: Sequence[InstallStep], run: Run, write_file: WriteFile, read_file: ReadFile, remove_file: RemoveFile
+    plan: Sequence[InstallStep],
+    run: Run,
+    write_file: WriteFile,
+    read_file: ReadFile,
+    remove_file: RemoveFile,
+    *,
+    sleep: Sleep = time.sleep,
 ) -> None:
     """Execute `plan` through the injected callables; a failing command raises `workvm_firewall_install`."""
     for step in plan:
-        if step.action == "write":
+        if step.action == "reload":
+            reload_watcher(run, remove_file, sleep)
+        elif step.action == "write":
             write_file(step.path, step.content, step.mode)
         elif step.action == "remove":
             remove_file(step.path)

@@ -53,6 +53,12 @@ and an optional value (versions, counts, seconds; never a secret). The order is 
   under `/Volumes`) or `unreadable` (diskutil's answer); warn `fstab_missing` (an installation before HOT-25: the
   next restart would move it) or `fstab_unreadable`. Remedy: run `workvm install` again as root; it mounts the volume
   back and writes the entry.
+- `workvm_boundary` (HOT-57): ok `off` / `self` as `workvm_volume`; fail `watcher_down` when the watcher of the
+  boundary does not run (its state file is missing or older than `firewall.STATE_FRESH_SECONDS`), `watcher_unhooked` /
+  `watcher_unordered` / `watcher_state` for its own findings, `unreadable`, or the first problem of the boundary check
+  (`anchor_mismatch`, `not_hooked`, ...; value: every problem); warn `no_internet` while the boundary holds without
+  the Cloudflare client; ok `internet` (value: the tunnel interface). Remedy: `workvm install` again as root; the
+  maintenance daemon also loads an installed but unloaded watcher again within 15 minutes.
 - `sync`: ok when nothing waits for an operator; one fail per marker: `device_revoked`, `sync_fatal`
   (`origin_seq_conflict`, ...), `platform_stopped`, `org_stopped`. An `origin_seq_conflict` a power cut left behind
   repairs itself (`sync.push`); a `sync_fatal` is therefore a real conflict.
@@ -98,7 +104,7 @@ from agent_runner.sync.outbox import LOCK_ID as OUTBOX_LOCK_ID
 from agent_runner.vm import golden as golden_module
 from agent_runner.vm import guest_stand
 from agent_runner.vm import lima as lima_module
-from agent_runner.workvm import volume
+from agent_runner.workvm import firewall, volume
 from agent_runner.workvm.accounts import HOME_ROOT, VOLUME_NAME
 
 OK = "ok"
@@ -141,6 +147,9 @@ class DoctorOptions:
     login_timeout: float = LOGIN_VERSION_TIMEOUT_S
     volume: Callable[[], volume.Volume | None] = field(default_factory=lambda: find_volume)
     fstab: Callable[[], str | None] = field(default_factory=lambda: read_fstab)
+    watcher_state: Callable[[], str | None] = field(default_factory=lambda: firewall.read_state)
+    boundary: Callable[[Config], firewall.Status | None] | None = None
+    """The boundary check of the installed slots (None: `doctor.cli.read_boundary`)."""
 
 
 def find_volume() -> volume.Volume | None:
@@ -486,6 +495,31 @@ def _volume_in_place(found: volume.Volume, fstab: Callable[[], str | None]) -> C
     if volume.with_entry(text, found.uuid) is not None:
         return Check("workvm_volume", WARN, "fstab_missing", HOME_ROOT)
     return Check("workvm_volume", OK, "mounted", HOME_ROOT)
+
+
+def check_workvm_boundary(
+    config: Config,
+    slots: int,
+    watcher_state: Callable[[], str | None],
+    boundary: Callable[[], firewall.Status | None],
+) -> Check:
+    """The network boundary of the work VMs (HOT-57): `off` without slots, `self` in self mode; fail when no watcher
+    runs (no fresh state: `watcher_down`) or it reports a problem (`watcher_unhooked`, ...), or when the live filter
+    does not match the rendered anchor (the first problem of `firewall.check`, value: all of them); ok `internet`
+    (value: the tunnel interface) or warn `no_internet` (the boundary holds, the device's Cloudflare client is not
+    connected)."""
+    if slots == 0 or config.workvm_slots_self:
+        return Check("workvm_boundary", OK, "off" if slots == 0 else "self")
+    problem = firewall.state_problem(watcher_state())
+    if problem is not None:
+        return Check("workvm_boundary", FAIL, problem)
+    status = boundary()
+    if status is None or status.problems:
+        found = ("unreadable",) if status is None else status.problems
+        return Check("workvm_boundary", FAIL, found[0], ",".join(found) if status is not None else None)
+    if status.egress is None:
+        return Check("workvm_boundary", WARN, "no_internet")
+    return Check("workvm_boundary", OK, "internet", status.egress)
 
 
 def check_sync(facts: StoreFacts) -> list[Check]:

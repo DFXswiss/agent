@@ -35,7 +35,8 @@ The work VM slots (ADR-059 addendum 4; only on a device with work VMs, `Snapshot
 `agent_runner_workvm_stopped` and the capacity that admits new work VMs: `agent_runner_workvm_memory_free_bytes`,
 `agent_runner_workvm_cpu_load_ratio`, `agent_runner_workvm_disk_used_bytes`; the device's admission (05-runner.md
 section 3.8): `agent_runner_admission_active{kind}` and `agent_runner_admission_waiting{kind}` (`session`, `work`,
-`ci`); the alarm of running work VMs that have not answered for 2 minutes, `agent_runner_workvm_unresponsive` (HOT-45).
+`ci`); the alarm of running work VMs that have not answered for 2 minutes, `agent_runner_workvm_unresponsive` (HOT-45);
+whether the network boundary of the work VMs holds, `agent_runner_workvm_boundary_ok` (1/0, HOT-57).
 
 The daemon's store connections (HOT-40, `store.pool.stats`; `pool` = `agent-runner`, `agent-runner-read`):
 `agent_runner_store_connections{pool,state}` (`in_use`, `idle`), `agent_runner_store_connections_max{pool}`,
@@ -234,7 +235,12 @@ def _workvm_slots(snapshot: Snapshot) -> list[Metric]:
         "agent_runner_workvm_unresponsive", "Running work VMs that have not answered for more than 2 minutes."
     )
     unresponsive.add((), slots.unresponsive)
-    return [held, waiting, stopped, memory, cpu, disk, active, queued, unresponsive]
+    boundary = _gauge(
+        "agent_runner_workvm_boundary_ok",
+        "1 while the network boundary of the work VMs holds (filter and its watcher), 0 otherwise.",
+    )
+    boundary.add((), 1 if slots.boundary_ok else 0)
+    return [held, waiting, stopped, memory, cpu, disk, active, queued, unresponsive, boundary]
 
 
 def _store(snapshot: Snapshot) -> list[Metric]:
