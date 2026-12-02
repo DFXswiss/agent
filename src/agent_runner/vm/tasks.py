@@ -25,10 +25,12 @@ from __future__ import annotations
 import functools
 import json
 import os
+from collections.abc import Callable
 from typing import Any, cast
 
 from agent_runner import admission, registry
 from agent_runner.errors import RunnerError
+from agent_runner.failplace import guarded
 from agent_runner.metrics.device import lima_home
 from agent_runner.registry import TaskSpec
 from agent_runner.sync.runtime import runtime
@@ -130,19 +132,29 @@ def manager_for(context: Any) -> VmManager:
     return cast(VmManager, manager)
 
 
+def _pass_log(context: Any) -> Callable[[str], None]:
+    def line(text: str) -> None:
+        context.log.write(text + "\n")
+        context.log.flush()
+
+    return line
+
+
 async def run_pool(context: Any) -> None:
+    """One failing pass is logged with its place and the round goes on (`failplace.guarded`, HOT-59)."""
     manager = manager_for(context)
     # Once per daemon: after a restart of this task other VM work may be in flight, which a second
     # reconciliation would mistake for crash leftovers.
     if not manager.reconciled:
         await manager.reconcile()
+    log = _pass_log(context)
     while not context.stopping.is_set():
-        await manager.refill()
-        await manager.golden_switch.run_pass()
-        await manager.golden_cleanup.run_pass()
-        await manager.dedicated_pass()
-        await manager.replace_pass()
-        await manager.rebuild_pass()
+        await guarded(log, "vm", "refill", manager.refill())
+        await guarded(log, "vm", "golden_switch", manager.golden_switch.run_pass())
+        await guarded(log, "vm", "golden_cleanup", manager.golden_cleanup.run_pass())
+        await guarded(log, "vm", "dedicated_pass", manager.dedicated_pass())
+        await guarded(log, "vm", "replace_pass", manager.replace_pass())
+        await guarded(log, "vm", "rebuild_pass", manager.rebuild_pass())
         await manager.wait_refill(POOL_INTERVAL_S)
 
 
@@ -151,11 +163,12 @@ async def run_idle(context: Any) -> None:
     await manager.wait_reconciled()
     sleep, clock = context.host.sleep, context.host.clock
     last_idle = clock()
+    log = _pass_log(context)
     while not context.stopping.is_set():
-        await manager.health_pass()
+        await guarded(log, "vm", "health_pass", manager.health_pass())
         if clock() - last_idle >= IDLE_INTERVAL_S:
             last_idle = clock()
-            await manager.idle_pass()
+            await guarded(log, "vm", "idle_pass", manager.idle_pass())
         await sleep(HEALTH_INTERVAL_S)
 
 

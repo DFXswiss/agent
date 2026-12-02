@@ -28,6 +28,7 @@ from agent_runner.workvm import firewall, records
 from agent_runner.workvm import manager as manager_module
 from agent_runner.workvm.jobs import ShellResult, WorkVmError
 from agent_runner.workvm.manager import NO_LEASE, NO_VM, CallFailed, Waiter, WorkVms, sizes_fit
+from agent_runner.workvm.records import Pooled
 
 from .kit import CHILD, SESSION, START, TASK, TASK_B, VM_ID, Job, World, pack_tar, session
 
@@ -1550,6 +1551,62 @@ def test_a_vm_that_cannot_be_deleted_for_an_unexpected_reason_stays_deleting(wor
     world.run(body)
     assert [row["state"] for row in rows(world)] == ["deleted"]
     assert any("delete_failed" in line and "errno=ENOTEMPTY" in line for line in world.logs)
+
+
+def test_an_unexpected_failure_of_a_listing_or_a_step_is_logged_and_the_pass_goes_on(world: World) -> None:
+    """HOT-59: a listing that raises outside Lima (an unreadable slot) leaves the slot alone in every pass; a step that
+    raises is logged with its place and the next VM follows."""
+
+    async def body(vms: WorkVms) -> list[str]:
+        await request(vms)
+        vm = (await records.live(vms.deps.db))[0]
+        plain = vms.deps.lima_for
+
+        def lima_for(slot: int) -> Any:
+            lima = plain(slot)
+
+            def unreadable() -> list[Any]:
+                raise PermissionError(13, "Permission denied", "/volume/wvm00/lima")
+
+            lima.list = unreadable  # type: ignore[method-assign]
+            return lima
+
+        vms.deps.lima_for = lima_for
+        await WorkVms(vms.deps).reconcile([vm, vm])  # the second sees the slot listed already
+        changed = await vms.slot_pass()
+        vms.deps.lima_for = plain
+
+        async def broken(_vm: Any, _statuses: Any) -> bool:
+            raise RuntimeError("never logged")
+
+        fresh = WorkVms(vms.deps)
+        fresh._adopt = broken  # type: ignore[method-assign,assignment]
+        await fresh.reconcile([vm])
+        assert fresh.reconciled
+
+        def delete_fails(slot: int) -> Any:
+            lima = plain(slot)
+
+            def denied(name: str, *, missing_ok: bool = True) -> bool:
+                raise OSError(39, "Directory not empty")
+
+            lima.delete = denied  # type: ignore[method-assign]
+            return lima
+
+        vms.deps.lima_for = delete_fails
+        await vms._delete_instance(Pooled("wp-t-wvm-pool", 1, "img", 8192, "ready", START))
+        return changed
+
+    assert world.run(body) == []
+    assert [row["state"] for row in rows(world)] == ["running"]
+    text = "\n".join(world.logs)
+    assert text.count("runner.workvm list_failed slot=0 error=PermissionError errno=EACCES at=") == 2
+    assert "runner.workvm slot_check_failed slot=0 error=PermissionError errno=EACCES at=" in text
+    assert "runner.workvm step_failed step=reconcile workvm_id=" in text
+    assert "error=RuntimeError at=" in text
+    assert "runner.workvm pool_delete_failed slot=1 error=OSError errno=ENOTEMPTY at=" in text
+    assert "/volume/" not in text
+    assert "never logged" not in text
 
 
 def test_the_leftovers_are_taken_once_per_daemon(world: World) -> None:

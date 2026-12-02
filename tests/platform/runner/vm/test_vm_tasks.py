@@ -120,6 +120,37 @@ def test_pool_task_reconciles_then_refills(fake_clock: Any) -> None:
     ]  # fmt: skip
 
 
+def test_a_failing_pass_is_logged_and_the_round_goes_on(fake_clock: Any) -> None:
+    """HOT-59: one failing pass of a round ended the task (and, through the restart limit, the daemon)."""
+
+    class Failing(Stopper):
+        async def replace_pass(self) -> list[str]:
+            self.calls.append("replace")
+            raise PermissionError(13, "Permission denied", "/secret/path")
+
+        async def health_pass(self) -> None:
+            self.turn("health")
+            raise OSError("probe")
+
+    async def body() -> tuple[list[str], list[str], str]:
+        ctx = context(fake_clock)
+        fake = Failing(ctx.stopping, rounds=2)
+        vars(ctx)[tasks.MANAGER_KEY] = fake
+        await tasks.run_pool(ctx)
+        pool = fake.calls
+        ctx.stopping.clear()
+        fake.calls = []
+        await tasks.run_idle(ctx)
+        return pool, fake.calls, ctx.log.getvalue()
+
+    pool, idle, text = asyncio.run(body())
+    assert pool.count("rebuild") == 2
+    assert idle.count("health") == 2
+    assert text.count("runner.vm pass_failed pass=replace_pass error=PermissionError errno=EACCES at=") == 2
+    assert "runner.vm pass_failed pass=health_pass error=OSError at=" in text
+    assert "/secret" not in text
+
+
 def test_idle_task_probes_every_5_s_and_stops_idle_vms_every_60_s(fake_clock: Any) -> None:
     async def body() -> list[str]:
         ctx = context(fake_clock)

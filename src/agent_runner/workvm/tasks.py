@@ -16,7 +16,7 @@ import contextlib
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from agent_runner.failplace import describe
+from agent_runner.failplace import guarded
 from agent_runner.registry import TaskSpec
 from agent_runner.workvm.service import browsers_of, runs_of, workvms_for
 
@@ -33,13 +33,9 @@ async def _either(first: asyncio.Event, second: asyncio.Event) -> None:
 
 
 async def _round(log: Callable[[str], None], name: str, work: Awaitable[Any]) -> None:
-    """One pass of a round (HOT-59): a failure the pass did not handle itself is logged with its place
-    (`runner.workvm pass_failed pass=<name> error= at=`) and the round goes on with the next pass; the next round tries
-    again. The passes catch their failures per VM and instance themselves; this is the net below them."""
-    try:
-        await work
-    except Exception as error:
-        log(f"runner.workvm pass_failed pass={name} {describe(error)}")
+    """One pass of a round (HOT-59, `failplace.guarded`: `runner.workvm pass_failed`); the passes catch their failures
+    per VM and instance themselves, this is the net below them."""
+    await guarded(log, "workvm", name, work)
 
 
 async def run_workvm(context: Any) -> None:

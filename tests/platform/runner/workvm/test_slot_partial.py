@@ -215,6 +215,18 @@ def test_a_slot_without_its_home_has_no_leftover(tmp_path: Path) -> None:
 def test_self_mode_removes_its_own_leftover_directly(tmp_path: Path) -> None:
     assert SlotCommand(()).partial_remover(0) is None
     assert SlotCommand(()).lima(0, PREFIX).remove_partial is lima_module.remove_own_partial
+    gone = Instance(NAME, "Broken", str(tmp_path / NAME), 0, 0, 0, {})
+    assert lima_module.remove_own_partial(gone, 1.0) is False  # removed meanwhile
+
+
+def test_a_wrapper_that_hangs_is_a_time_out(slots: Slots, tmp_path: Path) -> None:
+    hanging = _executable(tmp_path / "hanging-wrapper", "#!/bin/sh\nexec sleep 30\n")
+    command = SlotCommand((slots.account,), wrapper=str(hanging), home_root=str(slots.root))
+    remover = command.partial_remover(0)
+    assert remover is not None
+    instance = Instance(NAME, "Broken", str(slots.lima_home / NAME), 0, 0, 0, {})
+    with pytest.raises(lima_module.LimaTimeout):
+        remover(instance, 0.3)
 
 
 def test_a_file_system_error_of_the_removal_is_a_lima_failure_without_the_path(tmp_path: Path) -> None:
