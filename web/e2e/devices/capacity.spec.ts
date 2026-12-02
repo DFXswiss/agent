@@ -40,8 +40,8 @@ test('a device card shows a memory and a CPU bar and the warning names the CPU, 
   const cpuBox = (await cpu.getByRole('meter').boundingBox())!;
   expect([cpuBox.width, cpuBox.height, cpuBox.x]).toEqual([memoryBox.width, memoryBox.height, memoryBox.x]);
   expect(cpuBox.y).toBeGreaterThan(memoryBox.y + memoryBox.height);
-  // the cores stand once on the card
-  await expect(item.getByTestId('devices.item.details')).not.toContainText('CPUs');
+  // the cores stand once on the card: in the CPU bar, not in the details as well
+  await expect(item).not.toContainText('CPUs');
   await expect(item.getByTestId('devices.item.capacity-low')).toHaveText('Capacity low: CPU');
   expect(await layoutProblems(page)).toEqual([]);
 

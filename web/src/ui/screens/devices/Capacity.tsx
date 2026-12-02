@@ -1,7 +1,9 @@
 // The capacity of a device card (06-web.md section 7.3, contracts/changes/DEVICE-CPU.md): two bars of one style, one
 // under the other – the memory the host really uses of the RAM above its reserve, and the CPU load of its cores with the
 // bound up to which the device starts new VMs – each red while that input is short by the runner's rule (`lowReasons`),
-// and the capacity-low badge with its reason and its (i): the rule, with the device's numbers.
+// and the capacity-low badge with its reason and its (i): the rule, with the device's numbers. The texts of the CPU,
+// the reasons and the (i) are the lazily added area `capacity`.
+import '../../../core/i18n/lazy/capacity';
 import { useI18n } from '../../i18n';
 import {
   capacityUse,
@@ -59,12 +61,11 @@ export function CapacityBars({ hub }: { readonly hub: HubDevice }) {
   const cores = useCores();
   const use = capacityUse(hub.capacity);
   const cpu = cpuUse(hub.capacity);
-  const memory = t('devices.capacity', { used: use.used, total: use.total });
   return (
     <div className="flex flex-col gap-2" data-testid="devices.item.capacity">
       <Bar
         testId="devices.item.memory"
-        text={memory}
+        text={t('devices.capacity', { used: use.used, total: use.total })}
         share={use.share}
         short={memoryShort(hub.capacity) ?? hub.capacity_low}
         now={use.used}
@@ -73,7 +74,7 @@ export function CapacityBars({ hub }: { readonly hub: HubDevice }) {
       {cpu !== null && (
         <Bar
           testId="devices.item.cpu"
-          text={t('devices.cpu', { load: cores(cpu.load), cores: cpu.cores, bound: cores(cpu.bound) })}
+          text={t('capacity.cpu', { load: cores(cpu.load), cores: cpu.cores, bound: cores(cpu.bound) })}
           share={cpu.share}
           short={cpu.short}
           now={Math.min(cpu.load, cpu.cores)}
@@ -84,23 +85,23 @@ export function CapacityBars({ hub }: { readonly hub: HubDevice }) {
   );
 }
 
-const BADGE: Record<string, string> = {
-  cpu: 'devices.capacity-low.cpu',
-  memory: 'devices.capacity-low.memory',
-  'cpu memory': 'devices.capacity-low.both',
+/** The badge's text per reason (`lowReasons` joined); without a reason the plain "Capacity low". */
+const BADGE: Readonly<Record<string, string>> = {
+  cpu: 'capacity.low.cpu',
+  memory: 'capacity.low.memory',
+  'cpu memory': 'capacity.low.both',
 };
 
 /** The capacity-low badge (`capacity_low`) with its reason and its (i). */
 export function CapacityLow({ hub }: { readonly hub: HubDevice }) {
   const { t, locale } = useI18n();
   const cores = useCores();
-  const gib = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
+  const gib = (mib: number) => new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(mib / 1024);
   const reasons: readonly LowReason[] = lowReasons(hub.capacity);
   const badge = t(BADGE[reasons.join(' ')] ?? 'devices.capacity-low');
   const cpu = cpuUse(hub.capacity);
   const short = memoryShort(hub.capacity);
   const budget = hub.capacity.vm_memory_budget_mib;
-  const free = hub.capacity.memory_free_mib ?? 0;
   return (
     <span className="inline-flex items-center gap-1">
       <span
@@ -111,15 +112,15 @@ export function CapacityLow({ hub }: { readonly hub: HubDevice }) {
         {badge}
       </span>
       <Explain
-        label={t('devices.capacity-low.why.open', { badge })}
-        closeLabel={t('devices.capacity-low.why.close')}
-        title={t('devices.capacity-low.why.title')}
+        label={t('capacity.why.open', { badge })}
+        closeLabel={t('capacity.why.close')}
+        title={t('capacity.why.title')}
         testId="devices.item.capacity-low.why"
       >
-        <p>{t('devices.capacity-low.why.rule')}</p>
+        <p>{t('capacity.why.rule')}</p>
         {cpu !== null && (
           <p className="tabular-nums" data-testid="devices.capacity-low.why.cpu">
-            {t(cpu.short ? 'devices.capacity-low.why.cpu.short' : 'devices.capacity-low.why.cpu.ok', {
+            {t(cpu.short ? 'capacity.why.cpu.short' : 'capacity.why.cpu.ok', {
               load: cores(cpu.load),
               cores: cpu.cores,
               bound: cores(cpu.bound),
@@ -128,15 +129,16 @@ export function CapacityLow({ hub }: { readonly hub: HubDevice }) {
         )}
         {short !== null && (
           <p className="tabular-nums" data-testid="devices.capacity-low.why.memory">
-            {t(short ? 'devices.capacity-low.why.memory.short' : 'devices.capacity-low.why.memory.ok', {
-              free: gib.format(free / 1024),
-              total: gib.format(budget / 1024),
-              threshold: gib.format(budget / LOW_DIVISOR / 1024),
+            {t(short ? 'capacity.why.memory.short' : 'capacity.why.memory.ok', {
+              // `memoryShort` is not null only for a reported `memory_free_mib`
+              free: gib(hub.capacity.memory_free_mib!),
+              total: gib(budget),
+              threshold: gib(budget / LOW_DIVISOR),
             })}
           </p>
         )}
         {cpu === null && short === null && (
-          <p data-testid="devices.capacity-low.why.unknown">{t('devices.capacity-low.why.unknown')}</p>
+          <p data-testid="devices.capacity-low.why.unknown">{t('capacity.why.unknown')}</p>
         )}
       </Explain>
     </span>
