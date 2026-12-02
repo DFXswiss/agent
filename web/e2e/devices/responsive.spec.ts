@@ -38,11 +38,16 @@ async function expectTitleInset(page: Page, testId: string, top: number, inline:
   const frame = page.getByTestId(testId);
   const title = frame.getByRole('heading', { level: 1 });
   await expect(title).toBeVisible();
-  const [frameBox, titleBox] = await Promise.all([frame.boundingBox(), title.boundingBox()]);
-  expect(frameBox).not.toBeNull();
-  expect(titleBox).not.toBeNull();
-  expect(titleBox!.y - frameBox!.y).toBe(top);
-  expect(titleBox!.x - frameBox!.x).toBe(inline);
+  const inset = await title.evaluate((heading, id) => {
+    const pageFrame = heading.closest(`[data-testid="${id}"]`);
+    if (pageFrame === null) return null;
+    const frameBox = pageFrame.getBoundingClientRect();
+    const titleBox = heading.getBoundingClientRect();
+    return { top: titleBox.y - frameBox.y, inline: titleBox.x - frameBox.x };
+  }, testId);
+  expect(inset).not.toBeNull();
+  expect(inset!.top).toBe(top);
+  expect(inset!.inline).toBe(inline);
 }
 
 test('page titles keep their responsive inset and align with the desktop Start content', async ({ page, baseURL }) => {
@@ -80,6 +85,98 @@ test('page titles keep their responsive inset and align with the desktop Start c
   for (const [path, testId, top, inline] of pages) {
     await navigateInApp(page, path);
     await expectTitleInset(page, testId, top, inline);
+  }
+});
+
+test('the signed-in shell owns one 64 px white desktop band at the exact lg boundary', async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 1024, height: 800 });
+  await freshUser(page, baseURL!);
+  const sidebar = page.getByTestId('shell.sidebar');
+  const brand = sidebar.locator('.dw-brand');
+  const band = page.getByTestId('shell.desktop-band');
+  const [sidebarBox, brandBox, bandBox] = await Promise.all([
+    sidebar.boundingBox(),
+    brand.boundingBox(),
+    band.boundingBox(),
+  ]);
+  expect(sidebarBox).not.toBeNull();
+  expect(brandBox).toMatchObject({ y: 0, height: 64 });
+  expect(bandBox).toMatchObject({ x: sidebarBox!.width, y: 0, height: 64 });
+  expect(bandBox!.x + bandBox!.width).toBe(1024);
+  await expect(brand).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+  await expect(band).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+  await expect(brand).toHaveCSS('border-right-width', '0px');
+  await expect(band).toHaveCSS('border-right-width', '0px');
+  const homeBox = (await page.getByTestId('home.screen').boundingBox())!;
+  const initialScroll = await page.evaluate(() => window.scrollY);
+  expect(homeBox.y + initialScroll).toBeGreaterThanOrEqual(64);
+  await expect(page.getByTestId('shell.header')).toHaveCount(0);
+
+  const maxScroll = await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight);
+  expect(maxScroll).toBeGreaterThan(0);
+  await page.evaluate(() => window.scrollTo(0, Math.min(256, document.documentElement.scrollHeight - innerHeight)));
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+  const [scrolledBrandBox, scrolledBandBox] = await Promise.all([brand.boundingBox(), band.boundingBox()]);
+  expect(scrolledBrandBox).toMatchObject({ y: 0, height: 64 });
+  expect(scrolledBandBox).toMatchObject({ x: sidebarBox!.width, y: 0, height: 64 });
+  expect(scrolledBandBox!.x + scrolledBandBox!.width).toBe(1024);
+
+  await page.setViewportSize({ width: 1023, height: 800 });
+  await expect(page.getByTestId('shell.desktop-band')).toHaveCount(0);
+  await expect(page.getByTestId('shell.sidebar')).toHaveCount(0);
+  await expect(page.getByTestId('shell.header')).toBeVisible();
+});
+
+test('approved task rows fit the narrow desktop split list without overlap', async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 1024, height: 800 });
+  const user = await freshUser(page, baseURL!);
+  const title = 'Check the German release notes';
+  const task = await sendPrompt(page, title);
+  await navigateInApp(page, `/o/${user.org}/tasks`);
+
+  const row = page.getByTestId('tasks.row').filter({ hasText: title }).first();
+  const layout = row.locator('.dw-task-row');
+  const details = row.getByTestId('tasks.row.open');
+  await expect(row.getByTestId('tasks.row.title')).toHaveText(title);
+  await expect(details).toHaveAttribute('href', `/o/${user.org}/t/${task}?tab=details`);
+
+  for (const width of [1024, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect(layout).toBeVisible();
+    await expect(details).toBeVisible();
+    const measured = await layout.evaluate((element) => {
+      const bounds = element.getBoundingClientRect();
+      const children = [...element.children].map((child, index) => {
+        const box = child.getBoundingClientRect();
+        return { index, left: box.left, right: box.right, top: box.top, bottom: box.bottom };
+      });
+      const overlaps: [number, number][] = [];
+      for (let left = 0; left < children.length; left += 1) {
+        for (let right = left + 1; right < children.length; right += 1) {
+          const a = children[left]!;
+          const b = children[right]!;
+          if (
+            Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5 &&
+            Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5
+          ) {
+            overlaps.push([a.index, b.index]);
+          }
+        }
+      }
+      return {
+        clientWidth: element.clientWidth,
+        scrollWidth: element.scrollWidth,
+        outside: children.filter((child) => child.left < bounds.left - 0.5 || child.right > bounds.right + 0.5),
+        overlaps,
+      };
+    });
+    expect(measured.scrollWidth, `${width}px task row scroll width`).toBeLessThanOrEqual(measured.clientWidth);
+    expect(measured.outside, `${width}px task row children outside the row`).toEqual([]);
+    expect(measured.overlaps, `${width}px task row child overlaps`).toEqual([]);
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+      `${width}px document scroll width`,
+    ).toBeLessThanOrEqual(width);
   }
 });
 

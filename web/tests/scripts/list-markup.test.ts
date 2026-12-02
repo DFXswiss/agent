@@ -338,6 +338,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'the readable workgroups and the three orders',
   },
   'src/ui/screens/tasks/TaskTable.tsx': { count: 1, reason: 'the task states (closed list)' },
+  'src/ui/screens/tasks/OverviewPresentation.tsx': {
+    count: 3,
+    reason:
+      'the four board stages and the phone stage options are closed lists; each stage renders a bounded window of ' +
+      'at most 50 already loaded cards',
+  },
   'src/ui/screens/audit/AuditView.tsx': {
     count: 4,
     reason:

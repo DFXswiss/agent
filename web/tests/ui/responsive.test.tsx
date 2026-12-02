@@ -231,6 +231,7 @@ describe('bottom navigation', () => {
       expect(meOrgs(harness.app.store.getState().me.profile)).toEqual([]);
       expect(harness.app.store.getState().session.activeOrg).toBeNull();
       const sidebar = await screen.findByTestId('shell.sidebar');
+      expect(screen.getByTestId('shell.desktop-band')).toBeInTheDocument();
       expect(within(sidebar).getByTestId('shell.settings')).toBeVisible();
       expect(within(sidebar).getByTestId('org-switcher.current')).toBeVisible();
       expect(within(sidebar).queryByTestId(/^shell\.sidebar\.connection\./)).toBeNull();

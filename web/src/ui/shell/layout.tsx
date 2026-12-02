@@ -165,6 +165,9 @@ export function Layout() {
         )}
         <div className="flex min-w-0 flex-1 flex-col">
           {(!unlocked || !viewport.desktop) && <Header footer={viewport.medium} />}
+          {unlocked && viewport.desktop && (
+            <div className="dw-desktop-band" aria-hidden="true" data-testid="shell.desktop-band" />
+          )}
           {unlocked && <ConnectionBanner />}
           {unlocked && <RemoteAgentBanner />}
           <RenewalNotice />

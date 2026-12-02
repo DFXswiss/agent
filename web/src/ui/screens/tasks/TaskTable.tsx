@@ -7,14 +7,22 @@
 // loads the next page on request only (no automatic infinite scroll). Titles and owners come from one selector for the
 // list (`useRowInfo`); the rows are memoized on their content. The title search and "only mine" load at most
 // `SCAN_PAGES` further pages per request and then say how many tasks were searched (`scan.ts`).
-import { type ReactNode, useEffect, useId, useMemo, useRef } from 'react';
+import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef } from 'react';
 import { formatNumber } from '../../../core/i18n';
 import type { ListId } from '../../../core/lists/ids';
+import type { TaskRow } from '../../../core/store/slices/tasks';
 import { TASK_STATES } from '../../../core/tasks/countdown';
 import { selectCountsSignature } from '../../../core/tasks/counts';
-import { byOverview, FIGURE_ORDERS, parseFilter } from '../../../core/tasks/filters';
+import { byOverview, filterKey, parseFilter } from '../../../core/tasks/filters';
 import { PAGE_SIZE } from '../../../core/tasks/list';
-import { clientFiltered, loadOverview, loadOverviewMore, selectOverview } from '../../../core/tasks/overview';
+import {
+  clientFiltered,
+  loadOverview,
+  loadOverviewMore,
+  type Overview,
+  type OverviewQuery,
+  selectOverview,
+} from '../../../core/tasks/overview';
 import { taskAssignee, taskTopic } from '../../../core/tasks/tickets';
 import { useLiveReload } from '../../hooks/useLiveReload';
 import { useStore } from '../../hooks/useStore';
@@ -27,9 +35,16 @@ import { useNow } from '../../countdown/useNow';
 import { useDirectories, useRowInfo, useTitles } from './hooks';
 import { type SearchScan, useSearchScan } from './scan';
 import { sameTaskItem, TaskItem, type TaskItemData, taskKey, taskRowAttributes } from './TaskItem';
+import {
+  type BoardStage,
+  type BoardStageData,
+  OverviewPresentationView,
+  type OverviewPresentation,
+} from './OverviewPresentation';
 
 /** The most rows rendered at once. */
 export const MAX_ROWS = 200;
+const BOARD_STAGES: readonly BoardStage[] = ['waiting', 'working', 'no-agent', 'closed'];
 
 export interface TaskTableProps {
   readonly org: string;
@@ -52,6 +67,70 @@ export interface TaskTableProps {
   readonly showWorkgroup?: boolean;
   /** What an empty list says. */
   readonly empty: ReactNode;
+  /** The organization overview's approved list or board presentation; absent keeps the ordinary linked rows. */
+  readonly presentation?: OverviewPresentation;
+}
+
+/**
+ * The authoritative list key of one board stage. Every compatible common hub filter is preserved. `undefined` means
+ * that the explicit state/overview selection cannot intersect this stage, so no request is made for it.
+ */
+export function boardFilterKey(filter: string | null, stage: BoardStage): string | null | undefined {
+  const { state: currentState = null, overview: currentOverview = null, ...common } = parseFilter(filter);
+  if (stage === 'closed') {
+    if (currentOverview !== null || (currentState !== null && currentState !== 'closed')) return undefined;
+    return filterKey({ ...common, state: 'closed' });
+  }
+  const overview = stage === 'no-agent' ? 'no_agent' : stage;
+  if (currentState === 'closed' || (currentOverview !== null && currentOverview !== overview)) return undefined;
+  return filterKey({ ...common, state: currentState, overview });
+}
+
+const EMPTY_OVERVIEW: Overview = {
+  status: 'ready',
+  merged: [],
+  rows: [],
+  binding: null,
+  busy: false,
+  failed: [],
+  code: null,
+};
+
+interface LoadedOverview {
+  readonly enabled: boolean;
+  readonly query: OverviewQuery;
+  readonly view: Overview;
+  readonly scan: SearchScan;
+}
+
+/** One ordinary merged task query, shared by the list and each authoritative board stage. */
+function useLoadedOverview(query: OverviewQuery, enabled: boolean): LoadedOverview {
+  const { app } = useAppEnv();
+  const { wgs, state } = query;
+  const select = useMemo(() => selectOverview(query), [query]);
+  const stored = useStore(select, app.store);
+  const view = enabled ? stored : EMPTY_OVERVIEW;
+  useEffect(() => {
+    if (enabled) void loadOverview(app.tasks, wgs, state);
+  }, [app, enabled, wgs, state]);
+  const selectSignature = useMemo(
+    () => selectCountsSignature(enabled && byOverview(state) ? wgs.join(',') : ''),
+    [enabled, wgs, state],
+  );
+  const taskSignature = useStore(selectSignature, app.store);
+  const attentionChanges = useStore((store) => (enabled && byOverview(state) ? store.attention.changes : 0), app.store);
+  const signature = `${taskSignature}:${attentionChanges}`;
+  const seen = useRef(signature);
+  useEffect(() => {
+    if (!enabled || signature === seen.current) return;
+    seen.current = signature;
+    void loadOverview(app.tasks, wgs, state, true);
+  }, [app, enabled, wgs, state, signature]);
+  useLiveReload(app.store, () => {
+    if (enabled) void loadOverview(app.tasks, wgs, state, true);
+  });
+  const scan = useSearchScan(app.tasks, query, view, enabled && clientFiltered(query));
+  return { enabled, query, view, scan };
 }
 
 export function TaskTable({
@@ -66,56 +145,106 @@ export function TaskTable({
   githubRepo = '',
   showWorkgroup = false,
   empty,
+  presentation,
 }: TaskTableProps) {
   const { app } = useAppEnv();
   const { t, error } = useI18n();
   const orgList = useMemo(() => orgs ?? [org], [orgs, org]);
   const directories = useDirectories(orgList);
   const topicsBy = useTopicsOf(orgList);
+  const attention = useStore((store) => store.attention.rows, app.store);
   const several = orgList.length > 1;
   // the same array while the workgroups are the same (the lists load again only when they or the state change)
   const wgsKey = JSON.stringify(wgs);
   const lists = useMemo(() => JSON.parse(wgsKey) as string[], [wgsKey]);
-  const query = useMemo(
+  const query: OverviewQuery = useMemo(
     () => ({ org, wgs: lists, state, mine, search, githubOrg, githubRepo }),
     [org, lists, state, mine, search, githubOrg, githubRepo],
   );
-  const select = useMemo(() => selectOverview(query), [query]);
-  const view = useStore(select, app.store);
-  const rows = view.rows;
+  const board = presentation === 'board';
+  const stageKeys = useMemo(
+    () =>
+      Object.fromEntries(BOARD_STAGES.map((stage) => [stage, boardFilterKey(state, stage)])) as Record<
+        BoardStage,
+        string | null | undefined
+      >,
+    [state],
+  );
+  const stageQueries = useMemo(
+    () =>
+      Object.fromEntries(BOARD_STAGES.map((stage) => [stage, { ...query, state: stageKeys[stage] ?? null }])) as Record<
+        BoardStage,
+        OverviewQuery
+      >,
+    [query, stageKeys],
+  );
+  const listData = useLoadedOverview(query, !board);
+  const waitingData = useLoadedOverview(stageQueries.waiting, board && stageKeys.waiting !== undefined);
+  const workingData = useLoadedOverview(stageQueries.working, board && stageKeys.working !== undefined);
+  const noAgentData = useLoadedOverview(stageQueries['no-agent'], board && stageKeys['no-agent'] !== undefined);
+  const closedData = useLoadedOverview(stageQueries.closed, board && stageKeys.closed !== undefined);
+  const stageData: Readonly<Record<BoardStage, LoadedOverview>> = useMemo(
+    () => ({ waiting: waitingData, working: workingData, 'no-agent': noAgentData, closed: closedData }),
+    [waitingData, workingData, noAgentData, closedData],
+  );
+  const active = useMemo(
+    () => (board ? BOARD_STAGES.map((stage) => stageData[stage]).filter((item) => item.enabled) : [listData]),
+    [board, stageData, listData],
+  );
+  const rows = useMemo(
+    () =>
+      board
+        ? [...waitingData.view.rows, ...workingData.view.rows, ...noAgentData.view.rows, ...closedData.view.rows]
+        : listData.view.rows,
+    [
+      board,
+      listData.view.rows,
+      waitingData.view.rows,
+      workingData.view.rows,
+      noAgentData.view.rows,
+      closedData.view.rows,
+    ],
+  );
+  const merged = useMemo(
+    () =>
+      board
+        ? [
+            ...waitingData.view.merged,
+            ...workingData.view.merged,
+            ...noAgentData.view.merged,
+            ...closedData.view.merged,
+          ]
+        : listData.view.merged,
+    [
+      board,
+      listData.view.merged,
+      waitingData.view.merged,
+      workingData.view.merged,
+      noAgentData.view.merged,
+      closedData.view.merged,
+    ],
+  );
   const info = useRowInfo(rows);
   const now = useNow(true, 30_000);
   // the search and "only mine" need the titles and owners of every merged row, not only of the shown ones
-  useTitles(view.merged);
-  useEffect(() => {
-    void loadOverview(app.tasks, lists, state);
-  }, [app, lists, state]);
-  // a list by overview of the open tasks loads again when a row of its workgroups appears or changes its state (a row
-  // does not carry its attention record, so the store cannot move it between such lists itself; ADR-108)
-  const selectSignature = useMemo(
-    () => selectCountsSignature(byOverview(state) ? lists.join(',') : ''),
-    [state, lists],
-  );
-  const signature = useStore(selectSignature, app.store);
-  const seen = useRef(signature);
-  useEffect(() => {
-    if (signature === seen.current) return;
-    seen.current = signature;
-    void loadOverview(app.tasks, lists, state, true);
-  }, [app, lists, state, signature]);
-  useLiveReload(app.store, () => void loadOverview(app.tasks, query.wgs, query.state, true));
+  useTitles(merged);
   const filtering = clientFiltered(query);
-  const scan = useSearchScan(app.tasks, query, view, filtering);
+  const scan: SearchScan = useMemo(
+    () => ({
+      scanned: active.reduce((total, item) => total + item.scan.scanned, 0),
+      total: null,
+      hasMore: active.some((item) => item.scan.hasMore),
+      loading: active.some((item) => item.scan.loading),
+      searchFurther: () => active.filter((item) => item.scan.hasMore).forEach((item) => item.scan.searchFurther()),
+    }),
+    [active],
+  );
   const unnamed = t('tasks.wg.unnamed');
   const unnamedOrg = t('home.org.unnamed');
-  // the overview the list is filtered by: each row's state word stays in that counter's words (06-web.md section 4.0)
-  const filter = parseFilter(state);
-  const overview = filter.overview ?? null;
-  // the consumption figures show only in a list ordered by one of them (ADR-477 section 4; the store keeps them)
-  const figures = (FIGURE_ORDERS as readonly string[]).includes(filter.order ?? '');
-  const items = useMemo(
-    () =>
-      rows.map((row): TaskItemData => {
+  const overview = parseFilter(state).overview ?? null;
+  const buildItems = useCallback(
+    (source: readonly TaskRow[], hint: string | null): TaskItemData[] =>
+      source.map((row): TaskItemData => {
         const { title, owner } = info.get(row.task_id)!;
         const assignee = taskAssignee(row);
         const topic = taskTopic(row);
@@ -130,55 +259,99 @@ export function TaskTable({
           owner: knownPersonName(t, directory, owner) ?? null,
           workgroup: showWorkgroup ? (several ? `${orgName} · ${wgName}` : wgName) : null,
           now,
+          attention: attention[row.task_id] ?? null,
           assignee: assignee === null ? null : personName(t, directory, assignee),
           topic: topic === null ? null : topicLabel(t, topicsBy.get(row.org_id)!, topic),
-          overview,
-          figures,
+          overview: hint,
         };
       }),
-    [rows, info, directories, showWorkgroup, several, unnamed, unnamedOrg, now, t, topicsBy, overview, figures],
+    [attention, directories, info, now, several, showWorkgroup, t, topicsBy, unnamed, unnamedOrg],
+  );
+  const items = useMemo(() => buildItems(listData.view.rows, overview), [buildItems, listData.view.rows, overview]);
+  const boardItems = useMemo(
+    () => ({
+      waiting: buildItems(waitingData.view.rows, 'waiting'),
+      working: buildItems(workingData.view.rows, 'working'),
+      'no-agent': buildItems(noAgentData.view.rows, 'no_agent'),
+      closed: buildItems(closedData.view.rows, null),
+    }),
+    [waitingData.view.rows, workingData.view.rows, noAgentData.view.rows, closedData.view.rows, buildItems],
   );
   // "Load more" of the plain list; while filtering, "Search further" loads the next pages instead
   const paging = !filtering;
+  const boardPresentation: Readonly<Record<BoardStage, BoardStageData>> = useMemo(() => {
+    const stagePresentation = (stage: BoardStage): BoardStageData => {
+      const loaded = stageData[stage];
+      return {
+        items: boardItems[stage],
+        hasMore: paging && loaded.view.binding !== null,
+        moreAvailable: loaded.view.binding !== null,
+        loading: loaded.view.busy,
+        onLoadMore: () => void loadOverviewMore(app.tasks, loaded.query),
+      };
+    };
+    return {
+      waiting: stagePresentation('waiting'),
+      working: stagePresentation('working'),
+      'no-agent': stagePresentation('no-agent'),
+      closed: stagePresentation('closed'),
+    };
+  }, [app, boardItems, paging, stageData]);
+  const code = active.find((item) => item.view.code !== null)?.view.code ?? null;
+  const loading = active.some((item) => item.view.status === 'loading') || (scan.loading && rows.length === 0);
+  const busy = active.some((item) => item.view.busy) || scan.loading;
+  const ready = active.every((item) => item.view.status === 'ready');
+  const selectionKey = JSON.stringify(query);
+  const retry = () =>
+    active.forEach((item) => {
+      if (item.view.code !== null) void loadOverview(app.tasks, item.view.failed, item.query.state);
+    });
   return (
-    <div className="flex flex-col gap-2" data-testid="tasks.table" aria-busy={view.busy || scan.loading}>
-      {view.code !== null && (
+    <div className="flex flex-col gap-2" data-testid="tasks.table" aria-busy={busy}>
+      {code !== null && (
         <div role="alert" className="flex items-center gap-2 text-red-800" data-testid="tasks.error">
-          <span>{error(view.code).title}</span>
-          <button
-            type="button"
-            className="min-h-11 underline"
-            onClick={() => void loadOverview(app.tasks, view.failed, query.state)}
-          >
+          <span>{error(code).title}</span>
+          <button type="button" className="min-h-11 underline" onClick={retry}>
             {t('tasks.reload')}
           </button>
         </div>
       )}
-      {(view.status === 'loading' || (scan.loading && rows.length === 0)) && (
+      {loading && (
         <p className="text-gray-600" data-testid="tasks.list-loading">
           {t('tasks.loading')}
         </p>
       )}
-      {view.status === 'ready' && view.code === null && rows.length === 0 && !scan.loading && (
-        <div data-testid="tasks.empty">{empty}</div>
-      )}
-      <WindowedList
-        listId={listId}
-        items={items}
-        getKey={taskKey}
-        Row={TaskItem}
-        same={sameTaskItem}
-        newest="start"
-        page={PAGE_SIZE}
-        maxRows={MAX_ROWS}
-        testId="tasks.list"
-        testIds={{ loadMore: 'tasks.more' }}
-        rowAttributes={taskRowAttributes}
-        hasMore={paging && view.binding !== null}
-        loading={view.busy}
-        onLoadMore={() => void loadOverviewMore(app.tasks, query)}
-      />
-      {filtering && view.status === 'ready' && view.code === null && <ScanStatus scan={scan} />}
+      {ready && code === null && rows.length === 0 && !scan.loading && <div data-testid="tasks.empty">{empty}</div>}
+      {presentation === undefined ? (
+        <WindowedList
+          listId={listId}
+          items={items}
+          getKey={taskKey}
+          Row={TaskItem}
+          same={sameTaskItem}
+          newest="start"
+          page={PAGE_SIZE}
+          maxRows={MAX_ROWS}
+          testId="tasks.list"
+          testIds={{ loadMore: 'tasks.more' }}
+          rowAttributes={taskRowAttributes}
+          hasMore={paging && listData.view.binding !== null}
+          loading={listData.view.busy}
+          onLoadMore={() => void loadOverviewMore(app.tasks, query)}
+        />
+      ) : board || rows.length > 0 ? (
+        <OverviewPresentationView
+          presentation={presentation}
+          selectionKey={selectionKey}
+          listId={listId}
+          items={board ? BOARD_STAGES.flatMap((stage) => boardItems[stage]) : items}
+          stages={boardPresentation}
+          hasMore={paging && listData.view.binding !== null}
+          loading={listData.view.busy}
+          onLoadMore={() => void loadOverviewMore(app.tasks, query)}
+        />
+      ) : null}
+      {filtering && ready && code === null && <ScanStatus scan={scan} />}
     </div>
   );
 }

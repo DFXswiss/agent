@@ -74,6 +74,7 @@ test('the dashboard lists, counts, filters and sorts the tasks of every organiza
   const rows = page.getByTestId('tasks.row');
   await expect(rows.getByTestId('tasks.row.title')).toHaveText(['Write the docs', 'Weekly report', 'Fix the payments']);
   await expect(rows.first().getByTestId('tasks.row.wg')).toContainText('Acme AG · ');
+  await page.getByTestId('tasks.filters.more').locator('summary').click();
   // the counters of both organizations
   await expect(count(page, 'status.todo')).toHaveAttribute('data-count', '3');
   await expect(count(page, 'status.inProgress')).toHaveAttribute('data-count', '0');
@@ -135,7 +136,7 @@ test('the dashboard lists, counts, filters and sorts the tasks of every organiza
 
   // a changed status moves the counters (the row frame reaches the dashboard)
   await page.getByTestId('tickets.filter.status').selectOption('');
-  await rows.filter({ hasText: 'Weekly report' }).click();
+  await rows.filter({ hasText: 'Weekly report' }).getByTestId('tasks.row.open').click();
   // the task's fields are in the header of every tab but "Claude Code", the first one (KONZEPT E-43)
   await page.getByTestId('task.tabs.chat').click();
   await page.getByTestId('task.fields.status').selectOption('inProgress');

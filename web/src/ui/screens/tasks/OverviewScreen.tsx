@@ -9,7 +9,8 @@
 // per group, status and urgency (`TaskCounters.tsx`); a click on one filters. "Capture task"
 // records a task without an agent in a writable workgroup of the route's organization (E-41).
 // Filters live in the screen's state, not in the URL: a search text in the address would reach the hub on a reload.
-// The one exception is the situation (`?situation=mine|blocked|working|done`, `core/attention/situation.ts`): chosen,
+// The harmless presentation (`?view=board`; list is the default) and the situation are the exceptions. With a
+// situation (`?situation=mine|blocked|working|done`, `core/attention/situation.ts`) chosen,
 // the list shows exactly the tasks of that situation, as the hub's
 // attention list of the route's organization (across the readable workgroups, paged by the hub), and the other filters
 // give way to it.
@@ -21,6 +22,7 @@ import { ORDERS, type Order } from '../../../core/tasks/filters';
 import { readableWorkgroups } from '../../../core/tasks/overview';
 import { writableWorkgroups } from '../../../core/tasks/send';
 import { useNow } from '../../countdown/useNow';
+import { Seg } from '../../design/Seg';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
@@ -31,6 +33,7 @@ import { TaskCounters, useTaskCounts } from './TaskCounters';
 import { StateFilter, TaskTable } from './TaskTable';
 import { hubKey, NO_FILTERS, type TicketFilterValues, TicketFilters, ticketFiltered } from './TicketFilters';
 import { selectLogs } from './tickets';
+import type { OverviewPresentation } from './OverviewPresentation';
 
 const FIELD = 'flex w-full min-w-0 items-center gap-2 sm:w-auto';
 const SELECT = 'min-h-11 min-w-0 max-w-full flex-1 rounded border border-gray-300 px-2 sm:flex-none';
@@ -95,6 +98,7 @@ export function OverviewScreen() {
   const [params, setParams] = useSearchParams();
   const asked = params.get('situation');
   const situation = isSituation(asked) ? asked : null;
+  const presentation: OverviewPresentation = params.get('view') === 'board' ? 'board' : 'list';
   const [filter, setFilter] = useState<string | null>(null);
   const [chosen, setChosen] = useState('');
   const [mine, setMine] = useState(false);
@@ -121,6 +125,12 @@ export function OverviewScreen() {
     if (next === null) changed.delete('situation');
     else changed.set('situation', next);
     setParams(changed, { replace: true });
+  };
+  const choosePresentation = (next: OverviewPresentation) => {
+    const changed = new URLSearchParams(params);
+    if (next === 'list') changed.delete('view');
+    else changed.set('view', next);
+    setParams(changed);
   };
   const loading = (
     <p className="p-4" data-testid="tasks.loading">
@@ -150,22 +160,23 @@ export function OverviewScreen() {
     setMine(false);
     setSearch('');
     setTickets(NO_FILTERS);
+    setOrder('activity');
   };
   const writable = writableWorkgroups(state, userId);
   const home = `/o/${encodeURIComponent(org)}`;
-  const heading = (
-    <div className="flex flex-col gap-1">
-      <h1 className="text-xl font-semibold" data-testid="tasks.overview.title">
-        {t('tasks.overview.title')}
-      </h1>
-      <p className="text-sm text-gray-700">{t('tasks.overview.intro')}</p>
-    </div>
+  const title = (
+    <h1 className="self-start text-xl font-semibold" data-testid="tasks.overview.title">
+      {t('tasks.overview.title')}
+    </h1>
   );
   if (situation !== null) {
     const list = situationList(situation, userId, now);
     return (
       <main className="dw-simple-page mx-auto flex w-full max-w-3xl flex-col gap-4" data-testid="tasks.overview">
-        {heading}
+        <div className="flex flex-col gap-1">
+          {title}
+          <p className="text-sm text-gray-700">{t('tasks.overview.intro')}</p>
+        </div>
         <div className="flex flex-wrap items-end gap-x-4 gap-y-2" data-testid="tasks.filters">
           <SituationFilter value={situation} onChange={choose} />
         </div>
@@ -183,29 +194,38 @@ export function OverviewScreen() {
       </main>
     );
   }
+  const advancedCount =
+    (shown.length === verified.length ? 0 : 1) +
+    (order === 'activity' ? 0 : 1) +
+    Object.values(tickets).filter((value) => value.trim() !== '').length;
   return (
-    <main className="dw-simple-page mx-auto flex w-full max-w-3xl flex-col gap-4" data-testid="tasks.overview">
-      {heading}
-      <TaskCounters
-        loaded={loaded}
-        overview={tickets.overview}
-        status={tickets.status}
-        urgency={tickets.urgency}
-        onOverview={(overview) => setTickets({ ...tickets, overview })}
-        onStatus={(status) => setTickets({ ...tickets, status })}
-        onUrgency={(urgency) => setTickets({ ...tickets, urgency })}
-      />
-      <CaptureForm org={org} wgs={writable} name={(wg) => wgName(org, wg)} />
-      <div className="flex flex-wrap items-end gap-x-4 gap-y-2" data-testid="tasks.filters">
-        <SituationFilter value={null} onChange={choose} />
-        <div className="flex w-full flex-col gap-1 sm:w-auto">
+    <main className="dw-simple-page mx-auto flex w-full max-w-7xl flex-col gap-4" data-testid="tasks.overview">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        {title}
+        <div className="flex flex-wrap items-center gap-2">
+          <CaptureForm org={org} wgs={writable} name={(wg) => wgName(org, wg)} />
+          <div className="w-44">
+            <Seg
+              label={t('tasks.view.label')}
+              value={presentation}
+              onChange={choosePresentation}
+              options={[
+                { key: 'list', label: t('tasks.view.list'), testId: 'tasks.view.list' },
+                { key: 'board', label: t('tasks.view.board'), testId: 'tasks.view.board' },
+              ]}
+            />
+          </div>
+        </div>
+      </div>
+      <div className="dw-card dw-task-filters flex flex-wrap items-end gap-x-4 gap-y-2 p-3" data-testid="tasks.filters">
+        <div className="dw-task-search flex min-w-0 flex-col gap-1">
           <label htmlFor={searchId} className="text-sm">
             {t('tasks.search.label')}
           </label>
           <input
             id={searchId}
             type="search"
-            className="min-h-11 rounded border border-gray-300 px-2"
+            className="min-h-11 w-full rounded border border-gray-300 px-2"
             value={search}
             placeholder={t('tasks.search.placeholder')}
             onChange={(event) => setSearch(event.target.value)}
@@ -213,27 +233,6 @@ export function OverviewScreen() {
           />
         </div>
         <StateFilter value={filter} onChange={setFilter} />
-        {several && (
-          <div className={FIELD}>
-            <label htmlFor={orgId} className="text-sm">
-              {t('tasks.filter.org')}
-            </label>
-            <select
-              id={orgId}
-              className={SELECT}
-              value={shown.length === 1 ? shown[0] : ''}
-              onChange={(event) => setChosenOrg(event.target.value)}
-              data-testid="tasks.filter.org"
-            >
-              <option value="">{t('tasks.filter.org.all')}</option>
-              {verified.map((id) => (
-                <option key={id} value={id}>
-                  {orgName(id)}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
         <div className={FIELD}>
           <label htmlFor={wgId} className="text-sm">
             {t('tasks.filter.wg')}
@@ -263,26 +262,66 @@ export function OverviewScreen() {
           />
           {t('tasks.filter.mine')}
         </label>
-        <div className={FIELD}>
-          <label htmlFor={orderId} className="text-sm">
-            {t('tasks.order.label')}
-          </label>
-          <select
-            id={orderId}
-            className={SELECT}
-            value={order}
-            onChange={(event) => setOrder(event.target.value as Order)}
-            data-testid="tasks.order"
-          >
-            {ORDERS.map((value) => (
-              <option key={value} value={value}>
-                {t(`tasks.order.${value}`)}
-              </option>
-            ))}
-          </select>
-        </div>
       </div>
-      <TicketFilters org={org} orgs={listOrgs} values={tickets} onChange={setTickets} />
+      <details className="dw-card" data-testid="tasks.filters.more" data-active={advancedCount}>
+        <summary className="flex min-h-11 cursor-pointer items-center px-4 font-medium">
+          {advancedCount === 0 ? t('tasks.filters.more') : t('tasks.filters.more-active', { count: advancedCount })}
+        </summary>
+        <div className="flex flex-col gap-4 border-t border-gray-200 p-4">
+          <TaskCounters
+            loaded={loaded}
+            overview={tickets.overview}
+            status={tickets.status}
+            urgency={tickets.urgency}
+            onOverview={(overview) => setTickets({ ...tickets, overview })}
+            onStatus={(status) => setTickets({ ...tickets, status })}
+            onUrgency={(urgency) => setTickets({ ...tickets, urgency })}
+          />
+          <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
+            <SituationFilter value={null} onChange={choose} />
+            {several && (
+              <div className={FIELD}>
+                <label htmlFor={orgId} className="text-sm">
+                  {t('tasks.filter.org')}
+                </label>
+                <select
+                  id={orgId}
+                  className={SELECT}
+                  value={shown.length === 1 ? shown[0] : ''}
+                  onChange={(event) => setChosenOrg(event.target.value)}
+                  data-testid="tasks.filter.org"
+                >
+                  <option value="">{t('tasks.filter.org.all')}</option>
+                  {verified.map((id) => (
+                    <option key={id} value={id}>
+                      {orgName(id)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+            <div className={FIELD}>
+              <label htmlFor={orderId} className="text-sm">
+                {t('tasks.order.label')}
+              </label>
+              <select
+                id={orderId}
+                className={SELECT}
+                value={order}
+                onChange={(event) => setOrder(event.target.value as Order)}
+                data-testid="tasks.order"
+              >
+                {ORDERS.map((value) => (
+                  <option key={value} value={value}>
+                    {t(`tasks.order.${value}`)}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+          <TicketFilters org={org} orgs={listOrgs} values={tickets} onChange={setTickets} />
+        </div>
+      </details>
       <TaskTable
         org={org}
         orgs={listOrgs}
@@ -294,6 +333,7 @@ export function OverviewScreen() {
         githubOrg={tickets.githubOrg}
         githubRepo={tickets.githubRepo}
         showWorkgroup
+        presentation={presentation}
         empty={
           filtered ? (
             <div className="flex flex-wrap items-center gap-2 text-gray-700">
