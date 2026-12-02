@@ -36,8 +36,10 @@ Status: Accepted (2026-12-02)
    are due (no session is starved: a job that ran is due again only after the interval). Baselines and last passes
    run on the thread of their event and take the same turn (`WalkTurn`); they go before every reconciliation that
    waits, and a reconciliation of the ending session that waits gives up. So a session's last pass waits at most for
-   the one walk running at that moment and for the last passes and baselines of sessions that end or start at the
-   same time. A start waits for its turn outside the capture lock: the events and ops of other sessions never wait
+   the one walk running at that moment (with an import into that walk's session, which holds the session's scanner
+   for its pre-scan and move) and for the last passes and baselines of sessions that end or start at the same time.
+   Until its last pass is done, an ending session's index belongs to that pass: a start or an import of the session
+   meanwhile waits for it. A start waits for its turn outside the capture lock: the events and ops of other sessions never wait
    for a walk. The pre-scan of an import (ADR-057) belongs to the import the platform requested and takes no turn;
    the baseline of an import into a session without capture does.
 4. **The records do not change.** `session.file`, deletions only after a complete walk, bulk and window rules of

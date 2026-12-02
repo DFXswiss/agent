@@ -23,8 +23,11 @@ walk is the control process's own check that misses nothing beyond them, so it i
   of their due times, so none is starved; a session that waits for a prompt (``QUIET_STATES``) is reconciled once
   and then only after its transcript grew or it works again, and a long walk stretches the wait (``SCAN_SHARE``).
   A last pass or a baseline goes before every reconciliation that waits for its turn, and a reconciliation of the
-  ending session that waits gives up: a last pass waits at most for the one walk running at that moment and for the
-  last passes and baselines of sessions that end or start at the same time. The pre-scan of an import
+  ending session that waits gives up: a last pass waits at most for the one walk running at that moment (with an
+  import into that walk's session, which holds the session's scanner for its pre-scan and move) and for the last
+  passes and baselines of sessions that end or start at the same time. A last pass holds the session's start
+  (``_starting``) until it is done, so a start or an import of the session meanwhile waits for the index it writes.
+  The pre-scan of an import
   (``WorkspaceScanner.materializing``, ADR-057) belongs to the import, which the platform requests, and does not take
   a turn; the baseline of an import into a session without capture does.
 * ``agent_starting`` - the tmux session exists: the transcript follower (``transcript.py``) of this run starts on the
@@ -128,13 +131,17 @@ class WalkTurn:
 
     @contextmanager
     def turn(self, urgent: bool = False, abort: Callable[[], bool] = lambda: False) -> Iterator[bool]:
+        def free() -> bool:
+            return not self._walking and (urgent or not self._urgent)
+
         with self._ready:
             self._urgent += urgent
             try:
-                self._ready.wait_for(lambda: abort() or (not self._walking and (urgent or not self._urgent)))
+                self._ready.wait_for(lambda: abort() or free())
+                # granted only on a free turn, decided once: an abort that turned false again never adds a walk
+                granted = free() and not abort()
             finally:
                 self._urgent -= urgent
-            granted = not abort()
             self._walking = self._walking or granted
         try:
             yield granted
@@ -386,8 +393,7 @@ class Capture:
                 sys.stderr.write("agent-guest-control: file hints failed\n")
                 traceback.print_exc(file=sys.stderr)
             if not checked and self.sessions.get(session.id) is capture:
-                for path in paths:
-                    FILE_HINTS.add(session.id, path)
+                FILE_HINTS.put_back(session.id, paths)
         return self.scan_seconds
 
     def scan(self, session: Session, scanner: WorkspaceScanner) -> None:
@@ -424,16 +430,24 @@ class Capture:
         self._settled(session_id)
         with self._lock:
             capture = self.sessions.pop(session_id, None)
-        if capture is None:
-            return
-        self.walks.wake()  # a reconciliation of the session that waits for its turn gives up (``_scan_pass``)
-        self._stop_run(capture)
-        # The last pass takes its turn before every waiting reconciliation (module docstring), then ends the
-        # session's job: a pass of it that runs now ends without walking, as it cannot get the turn.
-        with self.walks.turn(urgent=True):
-            self.scans.cancel(capture)  # waits for that pass (not when the pass itself ends the session)
-            _logged("workspace scan", lambda: self.scan(capture.session, capture.scanner))
-        capture.scanner.release()
+            if capture is None:
+                return
+            # The last pass owns the session's index like a start (``_starting``): a start or an import of the
+            # session meanwhile waits for it and then loads the index it wrote.
+            self._starting[session_id] = ending = threading.Event()
+        try:
+            self.walks.wake()  # a reconciliation of the session that waits for its turn gives up (``_scan_pass``)
+            self._stop_run(capture)
+            # The last pass takes its turn before every waiting reconciliation (module docstring), then ends the
+            # session's job: a pass of it that runs now ends without walking, as it cannot get the turn.
+            with self.walks.turn(urgent=True):
+                self.scans.cancel(capture)  # waits for that pass (not when the pass itself ends the session)
+                _logged("workspace scan", lambda: self.scan(capture.session, capture.scanner))
+            capture.scanner.release()
+        finally:
+            with self._lock:
+                self._starting.pop(session_id)
+            ending.set()
 
     def close(self) -> None:
         """Stop every capture of this process and wait for its passes (the control process stops); the follower

@@ -23,7 +23,7 @@ from agent_guest.apisock import token_sha256
 from agent_guest.control import ControlContext
 from agent_guest.control_routes import capture as capture_routes
 from agent_guest.control_routes.capture import Capture, SessionCapture, WalkTurn
-from agent_guest.control_routes.hooks import FILE_HINTS
+from agent_guest.control_routes.hooks import FILE_HINTS, FileHints
 from agent_guest.scanner import Survey, WorkspaceScanner
 from agent_guest.state import Session, StateError
 from agent_guest.ticker import Ticker
@@ -602,6 +602,59 @@ def test_a_waiting_turn_gives_up_when_it_is_aborted() -> None:
         assert granted == [False]
         assert turn._walking  # the holder keeps its turn
     assert not turn._walking
+
+
+def test_a_start_during_a_pending_last_pass_waits_for_the_index_it_writes(
+    context: ControlContext, make: Callable[..., Capture], tmp_path: Path
+) -> None:
+    """A rerun ends the agent while the session stays running: a start of the session (an op, an import) while the
+    last pass waits for its turn must not load the old index and report the same change a second time."""
+    created = make(scan_seconds=0.02, reconcile_seconds=3600.0)
+    base = workspace(tmp_path, A)
+    save(context, base, A)
+    created.ensure_scanner(A)
+    (base / "work" / "background.txt").write_text("b\n")
+    ender = threading.Thread(target=created.agent_ended, args=(A,))
+    starter = threading.Thread(target=created.ensure_scanner, args=(A,))
+    with created.walks.turn():  # another walk runs
+        ender.start()
+        until(lambda: created.walks._urgent == 1)  # the last pass waits for its turn
+        starter.start()
+        time.sleep(0.05)
+        assert A not in created.sessions  # the start waits for the last pass
+    ender.join(5)
+    starter.join(5)
+    assert A in created.sessions
+    time.sleep(0.2)  # the new capture's first pass (from the index the last pass wrote)
+    assert files(context, A) == [("background.txt", "write")]  # once
+
+
+def test_a_turn_is_granted_only_when_it_is_free() -> None:
+    """An abort that turns false again after it ended the wait never adds a second walk."""
+    turn = WalkTurn()
+    answers = iter([True])
+
+    def flip() -> bool:
+        return next(answers, False)
+
+    with turn.turn():
+        with turn.turn(abort=flip) as granted:
+            assert granted is False
+        assert turn._walking
+
+
+def test_hints_put_back_go_first_and_beyond_the_limit() -> None:
+    hints = FileHints(limit=2)
+    hints.add(A, "/w/a")
+    hints.add(A, "/w/b")
+    taken = hints.take(A)
+    hints.add(A, "/w/c")
+    hints.add(A, "/w/d")
+    hints.add(A, "/w/b")
+    hints.put_back(A, taken)
+    assert hints.take(A) == ["/w/a", "/w/b", "/w/c", "/w/d"]
+    hints.put_back(B, ["/w/e"])
+    assert hints.take(B) == ["/w/e"]
 
 
 def test_an_urgent_turn_goes_before_a_waiting_one() -> None:

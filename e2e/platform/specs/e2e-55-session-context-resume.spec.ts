@@ -55,7 +55,10 @@ const CANARIES = [
   'kz40r-answer-g6t2m9x4',
   'E2E40-WORK',
 ];
-/** agent_guest.scanner.RECONCILE_SECONDS: the guest's full walk of a running session's workspace (ADR-468). */
+/**
+ * agent_guest.scanner.RECONCILE_SECONDS: the guest's full walk of a running session's workspace (ADR-468). The tests
+ * wait one interval of it, hence their timeouts of 1 200 s.
+ */
 const RECONCILE_SECONDS = 300;
 const START_WINDOW_MS = 12_000;
 const CHECKPOINT_TIMEOUT = 240_000;
@@ -251,7 +254,7 @@ test('@E2E-55 @R-6.3 @needs-vm after "Close task" and the deletion of its VM a f
   orchestrator,
   authenticator,
 }) => {
-  test.setTimeout(900_000);
+  test.setTimeout(1_200_000);
   const first = await firstTurn(page, orchestrator, RESUME, () => authenticator('platform'));
 
   await page.getByTestId('task.close').click();
@@ -276,7 +279,7 @@ test('@E2E-55 @R-6.3 @needs-vm after "End session" a follow-up continues the ori
   orchestrator,
   authenticator,
 }) => {
-  test.setTimeout(900_000);
+  test.setTimeout(1_200_000);
   const first = await firstTurn(page, orchestrator, RESUME, () => authenticator('platform'));
   await endSession(page);
   await waitState(orchestrator, first.session, 'stopped');
@@ -293,7 +296,7 @@ test('@E2E-55 @R-6.3 @needs-vm after the agent failed a follow-up continues the 
   orchestrator,
   authenticator,
 }) => {
-  test.setTimeout(900_000);
+  test.setTimeout(1_200_000);
   const first = await firstTurn(page, orchestrator, RESUME, () => authenticator('platform'));
   await waitState(orchestrator, first.session, 'idle');
   // Claude Code dies (SIGKILL) after the guest's start window (agent_guest.sessions.START_WINDOW_SECONDS, 10 s): the
@@ -317,7 +320,7 @@ test('@E2E-55 @R-6.3 @needs-vm after "8 days" (guest retention removed the sessi
   orchestrator,
   authenticator,
 }) => {
-  test.setTimeout(900_000);
+  test.setTimeout(1_200_000);
   const first = await firstTurn(page, orchestrator, RESUME, () => authenticator('platform'));
   await endSession(page);
   await waitState(orchestrator, first.session, 'stopped');
@@ -353,7 +356,7 @@ for (const [action, reason, text] of [
     orchestrator,
     authenticator,
   }) => {
-    test.setTimeout(900_000);
+    test.setTimeout(1_200_000);
     const first = await firstTurn(page, orchestrator, FALLBACK, () => authenticator('platform'));
     await endSession(page);
     await waitState(orchestrator, first.session, 'stopped');
@@ -403,7 +406,7 @@ test('@E2E-55 @R-6.3 @needs-vm an upload interrupted before its commit is never 
   orchestrator,
   authenticator,
 }) => {
-  test.setTimeout(900_000);
+  test.setTimeout(1_200_000);
   // Session 1: the first turn, then "End session": its final checkpoint is complete at the hub.
   const first = await firstTurn(page, orchestrator, INTERRUPTED, () => authenticator('platform'));
   await endSession(page);
