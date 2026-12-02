@@ -1,0 +1,480 @@
+"""Saved views, the import file, links and the history join of the agent tool without a hub (ADR-455 sections 1, 4,
+6 and 7): the forms a view is stored and applied in, the parsing of an import file and its columns, a link as seen from
+either task, the refusals of an older hub and the entries of the history."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agent_platform import customfields, taskhistory, taskimport, tasklinks, taskviews
+from agent_platform.errors import PlatformError
+from agent_runner.crypto.ids import uuid7
+
+A, B, C, F1, F2, O1, L1 = (uuid7() for _ in range(7))
+UNKNOWN = "01930000-0000-7000-8000-000000000001"
+
+
+def _reason(error: pytest.ExceptionInfo[PlatformError]) -> object:
+    return error.value.fields.get("reason")
+
+
+def _refused(reason: str, call: Any, *args: Any) -> None:
+    with pytest.raises(PlatformError) as error:
+        call(*args)
+    assert _reason(error) == reason, (reason, args)
+
+
+# --- saved views ---
+
+VIEW: dict[str, Any] = {
+    "name": "Security",
+    "shared": True,
+    "mode": "table",
+    "filters": {"topic": A},
+    "columns": ["number", f"field:{F1}"],
+    "sort": {"column": "number", "direction": "asc"},
+}
+
+
+def test_stored_view() -> None:
+    assert taskviews.stored_view(VIEW) == {**VIEW, "widths": {}, "deleted": False}
+    widths = taskviews.stored_view({**VIEW, "widths": {"number": 80}, "deleted": True, "shared": "yes"})
+    assert widths is not None
+    assert (widths["widths"], widths["deleted"], widths["shared"]) == ({"number": 80}, True, False)
+    assert taskviews.stored_view({**VIEW, "widths": []})["widths"] == {}  # type: ignore[index]
+    for broken in (
+        {**VIEW, "name": ""},
+        {**VIEW, "mode": "board"},
+        {**VIEW, "filters": []},
+        {**VIEW, "columns": "number"},
+        {**VIEW, "sort": []},
+        {**VIEW, "columns": ["nope"]},
+        {**VIEW, "sort": {"column": "field:x", "direction": "asc"}},
+        {**VIEW, "sort": {"column": "number", "direction": "up"}},
+    ):
+        assert taskviews.stored_view(broken) is None, broken
+
+
+def test_newest_views_keep_the_owner() -> None:
+    def same(author: str, owner: str) -> bool:
+        return author == owner
+
+    events = [
+        {"ref": A, "author": "ada", "body": VIEW},
+        None,
+        {"ref": A, "author": "bob", "body": {**VIEW, "name": "Taken over"}},
+        {"ref": A, "author": "ada", "locked": True},
+        {"ref": A, "author": "ada", "body": {**VIEW, "name": "Renamed"}},
+        {"ref": B, "author": "bob", "body": {"name": "broken"}},
+    ]
+    found = taskviews.newest_views(events, same)
+    assert list(found) == [A]
+    assert (found[A]["name"], found[A]["owner_id"]) == ("Renamed", "ada")
+
+
+def test_listing_and_finding_views() -> None:
+    views = {
+        A: {"name": "Mine", "shared": False, "mine": True, "deleted": False},
+        B: {"name": "Theirs", "shared": False, "mine": False, "deleted": False},
+        C: {"name": "mine", "shared": True, "mine": False, "deleted": False},
+        F1: {"name": "Gone", "shared": True, "mine": True, "deleted": True},
+    }
+    listed = taskviews.listed(views)
+    assert set(listed) == {A, C}
+    assert taskviews.find_view(listed, C) == C
+    _refused("view_ambiguous", taskviews.find_view, listed, "MINE")
+    _refused("view_unknown", taskviews.find_view, listed, "Theirs")
+    assert taskviews.find_view({A: views[A]}, " mine ") == A
+
+
+def test_view_arguments() -> None:
+    assert taskviews.parse_sort(None) == taskviews.DEFAULT_SORT
+    assert taskviews.parse_sort(f"field:{F1}:desc") == {"column": f"field:{F1}", "direction": "desc"}
+    _refused("sort_invalid", taskviews.parse_sort, "number")
+    _refused("column_invalid", taskviews.parse_sort, "nope:asc")
+    assert taskviews.parse_columns(None) == list(taskviews.DEFAULT_COLUMNS)
+    assert taskviews.parse_columns(" title, number ,") == ["title", "number"]
+    for wrong in ("", "title,title", "title,x"):
+        _refused("column_invalid", taskviews.parse_columns, wrong)
+    assert taskviews.parse_widths(["title=300", "number=40"]) == {"title": 300, "number": 40}
+    for width in ("title=39", "title=2001", "title=x", "title", "nope=100"):
+        with pytest.raises(PlatformError):
+            taskviews.parse_widths([width])
+
+
+def test_the_dashboard_of_a_view() -> None:
+    view = {
+        **VIEW,
+        "filters": {"status": "todo", "repo": "o/r", "labels": [L1, 3], "mine": True, "search": "x", "fields": {}},
+        "sort": {"column": "urgency", "direction": "desc"},
+    }
+    query, wanted, ignored = taskviews.dashboard("org", view)
+    assert (query.org, query.wg, query.mine, query.search, query.order, query.details) == (
+        "org",
+        None,
+        True,
+        "x",
+        "urgency",
+        True,
+    )
+    assert query.filters is not None
+    assert (query.filters.status, query.filters.github_repo) == ("todo", "o/r")
+    assert (wanted, ignored) == ([L1], ["fields"])
+    plain, wanted, ignored = taskviews.dashboard("org", {**VIEW, "filters": {"wg": A}, "sort": VIEW["sort"]})
+    assert (plain.org, plain.wg, plain.filters, plain.order, wanted, ignored) == (None, A, None, "activity", [], [])
+
+
+def test_cells_and_their_order() -> None:
+    names: dict[str, Any] = {
+        "people": {"u1": "Ada"},
+        "labels": {L1: {"name": "security", "color": None, "archived": False}},
+        "fields": {F1: {"id": F1, "name": "Phase", "type": "single", "options": [{"id": O1, "label": "Fix"}]}},
+    }
+    row: dict[str, Any] = {
+        "task_id": A,
+        "number": 7,
+        "title": "T",
+        "github_repo": "o/r",
+        "assignee_id": "u1",
+        "labels": [L1, "gone"],
+        "values": {F1: O1},
+    }
+    assert taskviews.cell(row, "repository", names) == "o/r"
+    assert taskviews.cell(row, "person", names) == "Ada"
+    assert taskviews.cell({**row, "assignee_id": "u2"}, "person", names) == "u2"
+    assert taskviews.cell({**row, "assignee_id": None}, "person", names) is None
+    assert taskviews.cell(row, "labels", names) == ["security", "gone"]
+    assert taskviews.cell(row, f"field:{F1}", names) == "Fix"
+    assert taskviews.cell(row, f"field:{F2}", names) is None
+    assert taskviews.cell({**row, "fields_locked": True}, f"field:{F1}", names) == "locked"
+    assert taskviews.sort_key(True) == (0, 1)
+    assert taskviews.sort_key(2.5) == (0, 2.5)
+    assert taskviews.sort_key(["B", "a"]) == (1, "b, a")
+    assert taskviews.sort_key("Abc") == (1, "abc")
+    rows = [
+        {**row, "task_id": A, "number": 2},
+        {**row, "task_id": B, "number": None},
+        {**row, "task_id": C, "number": 10},
+    ]
+    view = {**VIEW, "columns": ["number", "title"], "sort": {"column": "number", "direction": "desc"}}
+    assert [item["task_id"] for item in taskviews.projected(rows, view, names)] == [C, A, B]
+    view["sort"] = {"column": "labels", "direction": "asc"}
+    empty = [{**row, "task_id": A, "labels": []}, {**row, "task_id": B}]
+    assert [item["task_id"] for item in taskviews.projected(empty, view, names)] == [B, A]
+    assert taskviews.projected(rows[:1], view, names) == [{"task_id": A, "number": 2, "title": "T"}]
+
+
+# --- the import file ---
+
+
+def test_parse_file() -> None:
+    csv_text = "title,Severity,labels\nFirst,3,a;b\nSecond,,\n"
+    assert taskimport.parse_file("x.CSV", csv_text) == [
+        {"title": "First", "Severity": "3", "labels": "a;b"},
+        {"title": "Second", "Severity": "", "labels": ""},
+    ]
+    assert taskimport.parse_file("x.csv", "title,b\nshort\n") == [{"title": "short", "b": ""}]
+    json_text = '[{"title": "T", "n": 3, "f": 1.5, "ok": true, "no": false, "none": null, "tags": ["a", "b"]}]'
+    assert taskimport.parse_file("x.json", json_text) == [
+        {"title": "T", "n": "3", "f": "1.5", "ok": "yes", "no": "no", "none": "", "tags": "a;b"}
+    ]
+    for name, text in (
+        ("x.csv", "title\nA,B\n"),
+        ("x.json", "{"),
+        ("x.json", "{}"),
+        ("x.json", "[1]"),
+        ("x.json", '[{"a": {"b": 1}}]'),
+        ("x.json", '[{"a": [1]}]'),
+    ):
+        _refused("file_invalid", taskimport.parse_file, name, text)
+    _refused("file_too_large", taskimport.parse_file, "x.json", "[" + ",".join(["{}"] * 5001) + "]")
+    assert taskimport.columns_of([{"a": "1", "b": ""}, {"b": "", "c": ""}]) == ["a", "b", "c"]
+
+
+def test_read_file(tmp_path: Path) -> None:
+    path = tmp_path / "tasks.csv"
+    path.write_bytes(b"\xef\xbb\xbf" + "title\nÄ\n".encode())
+    assert taskimport.read_file(str(path)) == [{"title": "Ä"}]
+    _refused("file_unreadable", taskimport.read_file, str(tmp_path / "missing.csv"))
+    (tmp_path / "bad.csv").write_bytes(b"\xff\xfe\x00")
+    _refused("file_unreadable", taskimport.read_file, str(tmp_path / "bad.csv"))
+
+
+FIELDS: list[dict[str, Any]] = [
+    {"id": F1, "name": "ID", "type": "text", "unique": True},
+    {"id": F2, "name": "Severity", "type": "integer"},
+]
+
+
+def test_columns_and_key() -> None:
+    mapped = taskimport.mapped_columns(["Title", "id", "Severity", "Notes"], FIELDS, ["notes"])
+    assert mapped == {"Title": "title", "id": f"field:{F1}", "Severity": f"field:{F2}"}
+    with pytest.raises(PlatformError) as error:
+        taskimport.mapped_columns(["title", "Other"], FIELDS, [])
+    assert error.value.fields == {"reason": "column_unknown", "column": 2}
+    with pytest.raises(PlatformError) as error:
+        taskimport.mapped_columns(["title", "TITLE"], FIELDS, [])
+    assert error.value.fields == {"reason": "column_duplicate", "column": 2}
+    assert taskimport.key_field(FIELDS, None, mapped) == F1
+    assert taskimport.key_field(FIELDS, "id", mapped) == F1
+    assert taskimport.key_field(FIELDS, None, {"Title": "title"}) is None
+    assert taskimport.key_field([*FIELDS, {**FIELDS[0], "id": C, "name": "Other"}], None, mapped) is None
+    _refused("key_invalid", taskimport.key_field, FIELDS, "Severity", mapped)
+    _refused("key_invalid", taskimport.key_field, [{**FIELDS[0], "archived": True}], "ID", mapped)
+    _refused("key_missing", taskimport.key_field, FIELDS, "ID", {"Title": "title"})
+    assert taskimport.repository(" app ", "example-org") == "example-org/app"
+    assert taskimport.repository("o/app", "example-org") == "o/app"
+    assert taskimport.repository("app", None) == "app"
+    assert taskimport.repository("", "example-org") == ""
+
+
+# --- links ---
+
+
+def test_a_link_seen_from_either_task() -> None:
+    row = {"link_id": C, "from_task_id": A, "to_task_id": B, "kind": "blocks", "created_by": "u", "created_at": "t"}
+    out = tasklinks.link_row({**row, "direction": "out"}, A)
+    assert out is not None
+    assert (out["other_task_id"], out["relation"]) == (B, "blocks")
+    seen_in = tasklinks.link_row({**row, "direction": "in"}, B)
+    assert seen_in is not None
+    assert (seen_in["other_task_id"], seen_in["relation"]) == (A, "blocked-by")
+    for broken in (
+        {**row, "direction": "out", "kind": "parent"},
+        {**row, "direction": "sideways"},
+        {**row, "direction": "out", "to_task_id": "x"},
+        {**row, "direction": "out", "link_id": "x"},
+    ):
+        assert tasklinks.link_row(broken, A) is None
+    assert tasklinks.link_row({**row, "direction": "out"}, B) is None
+
+
+class Hub:
+    """An account whose hub answers from a table (`(method, path)` -> answer or error)."""
+
+    def __init__(self, answers: dict[tuple[str, str], Any]) -> None:
+        self.answers = answers
+        self.calls: list[tuple[str, str, object]] = []
+
+    def call(self, method: str, path: str, body: object | None = None) -> dict[str, Any]:
+        self.calls.append((method, path, body))
+        found = self.answers[(method, path.split("?", maxsplit=1)[0])]
+        if isinstance(found, PlatformError):
+            raise found
+        answer: dict[str, Any] = found(body) if callable(found) else found
+        return answer
+
+
+def _missing() -> PlatformError:
+    return PlatformError("hub_refused", hub_error="not_found", status=404)
+
+
+def _tasks(*tasks: str) -> dict[tuple[str, str], Any]:
+    return {("GET", f"/v1/tasks/{task}"): {"task": {"task_id": task, "wg_id": F1}} for task in tasks}
+
+
+def test_links_on_an_older_hub_and_their_answers() -> None:
+    old = Hub(
+        {**_tasks(A, B), ("GET", f"/v1/tasks/{A}/links"): _missing(), ("POST", f"/v1/tasks/{A}/links"): _missing()}
+    )
+    old.answers[("DELETE", f"/v1/tasks/{A}/links/{C}")] = _missing()
+    outdated: list[tuple[Any, tuple[str, ...]]] = [
+        (tasklinks.task_links, (A,)),
+        (tasklinks.task_link, (A, B, "relates")),
+        (tasklinks.task_unlink, (A, C)),
+    ]
+    for call, args in outdated:
+        _refused("hub_outdated", call, old, *args)
+    _refused("link_kind_invalid", tasklinks.task_link, old, A, B, "parent")
+    _refused("link_self", tasklinks.task_link, old, A, A, "relates")
+
+    def stored(body: Any) -> dict[str, Any]:
+        return {"link": {"link_id": body["link_id"], "from_task_id": B, "to_task_id": A, "kind": body["kind"]}}
+
+    new = Hub({**_tasks(A, B), ("POST", f"/v1/tasks/{B}/links"): stored})
+    made = tasklinks.task_link(new, A, B, "blocked-by")  # type: ignore[arg-type]
+    assert (made["link"]["direction"], made["link"]["relation"], made["link"]["other_task_id"]) == (
+        "in",
+        "blocked-by",
+        B,
+    )
+    assert new.calls[-1][2] == {"link_id": made["link"]["link_id"], "to_task_id": A, "kind": "blocks"}
+    wrong = Hub({**_tasks(A, B), ("POST", f"/v1/tasks/{A}/links"): {"link": {"link_id": C}}})
+    _refused("response_invalid", tasklinks.task_link, wrong, A, B, "relates")
+    refused = Hub(
+        {**_tasks(A, B), ("POST", f"/v1/tasks/{A}/links"): PlatformError("hub_refused", hub_error="id_conflict")}
+    )
+    with pytest.raises(PlatformError) as error:
+        tasklinks.task_link(refused, A, B, "relates")  # type: ignore[arg-type]
+    assert error.value.fields["hub_error"] == "id_conflict"
+    gone = Hub(
+        {
+            **_tasks(A),
+            ("DELETE", f"/v1/tasks/{A}/links/{C}"): _missing(),
+            ("GET", f"/v1/tasks/{A}/links"): {"links": []},
+        }
+    )
+    with pytest.raises(PlatformError) as error:
+        tasklinks.task_unlink(gone, A, C)  # type: ignore[arg-type]
+    assert (error.value.code, _reason(error)) == ("not_found", "link_unknown")
+    other = Hub(
+        {**_tasks(A), ("DELETE", f"/v1/tasks/{A}/links/{C}"): PlatformError("hub_refused", hub_error="forbidden")}
+    )
+    other.answers[("GET", f"/v1/tasks/{A}/links")] = PlatformError("hub_refused", hub_error="forbidden")
+    calls: list[tuple[Any, tuple[str, ...]]] = [(tasklinks.task_unlink, (A, C)), (tasklinks.task_links, (A,))]
+    for call, args in calls:
+        with pytest.raises(PlatformError) as error:
+            call(other, *args)
+        assert error.value.fields["hub_error"] == "forbidden"
+    odd = Hub({**_tasks(A), ("DELETE", f"/v1/tasks/{A}/links/{C}"): {"link_id": B}})
+    _refused("response_invalid", tasklinks.task_unlink, odd, A, C)
+
+
+# --- the history join ---
+
+
+class State:
+    def __init__(self, principals: dict[str, Any]) -> None:
+        self.principals = principals
+
+    def acting(self, principal: str) -> str:
+        return "u1" if principal in ("u1", "agent1") else principal
+
+
+class Principal:
+    def __init__(self, kind: str) -> None:
+        self.kind = kind
+
+
+def _join() -> taskhistory.Join:
+    join = object.__new__(taskhistory.Join)
+    join.state = State({"u1": Principal("user"), "agent1": Principal("agent")})  # type: ignore[assignment]
+    join.people = {"u1": "Ada"}
+    join.topics = {A: "Security"}
+    join.fields = {
+        F1: {"id": F1, "name": "Phase", "type": "single", "options": [{"id": O1, "label": "Fix"}]},
+        F2: {"id": F2, "name": "Severity", "type": "integer"},
+    }
+    join.defined = {}
+    join.labels = {L1: {"name": "security", "color": None, "archived": False}}
+    join.entries = []
+    return join
+
+
+def _row(at: str, action: str, detail: dict[str, Any], **extra: Any) -> dict[str, Any]:
+    return {"at": at, "action": action, "detail": detail, "actor_kind": "user", "actor_id": "u1", **extra}
+
+
+def test_history_from_the_audit_rows() -> None:
+    join = _join()
+    join.audit(
+        [
+            _row(
+                "2026-12-01T10:00:00.000Z",
+                "task.create",
+                {"origin": "browser", "imported": True, "urgency": "high", "assignee_id": "u1", "topic_id": A},
+            ),
+            _row("2026-12-01T11:00:00.000Z", "task.fields", {"status": "completed", "assignee_id": None}, agent_id="x"),
+            _row("2026-12-01T11:00:00.000Z", "task.close", {"by": "user"}),
+            _row(
+                "2026-12-01T12:00:00.000Z",
+                "task.link",
+                {"link_id": C, "kind": "blocks", "other_task_id": B, "direction": "in"},
+            ),
+            _row(
+                "2026-12-01T13:00:00.000Z",
+                "task.unlink",
+                {"link_id": C, "kind": "relates", "other_task_id": B, "direction": "out"},
+                actor_kind="main_agent",
+                on_behalf_of="u1",
+            ),
+            _row("2026-12-01T13:30:00.000Z", "event.append", {"kind": "task.meta"}),
+        ]
+    )
+    entries = join.sorted()
+    assert [(e["field"], e["old"], e["new"]) for e in entries] == [
+        ("task", None, "imported"),
+        ("status", None, "todo"),
+        ("urgency", None, "high"),
+        ("person", None, "Ada"),
+        ("topic", None, "Security"),
+        ("status", "todo", "completed"),
+        ("person", "Ada", None),
+        ("state", "open", "closed"),
+        ("link", None, {"link_id": C, "relation": "blocked-by", "task_id": B}),
+        ("link", {"link_id": C, "relation": "relates", "task_id": B}, None),
+    ]
+    assert [e["by_agent"] for e in entries][5:] == [True, True, False, False, True]
+    assert entries[-1]["actor"] == "Ada"
+    older = _join()
+    older.audit(
+        [
+            _row("2026-12-01T10:00:00.000Z", "task.create", {"origin": "browser"}),
+            _row("2026-12-01T11:00:00.000Z", "task.fields", {"urgency": "low", "topic_id": B}),
+        ]
+    )
+    assert [(e["field"], e["old"], e["new"]) for e in older.sorted()] == [
+        ("task", None, "created"),
+        ("status", None, "inProgress"),
+        ("urgency", "not recorded", "low"),
+        ("topic", "not recorded", B),
+    ]
+    captured = _join()
+    captured.audit([_row("2026-12-01T10:00:00.000Z", "task.create", {"origin": "browser", "captured": True})])
+    assert [e["new"] for e in captured.sorted()] == ["captured", "todo"]
+
+
+def _event(seq: int, kind: str, body: dict[str, Any] | None, author: str = "u1") -> dict[str, Any]:
+    found: dict[str, Any] = {"seq": seq, "kind": kind, "author": author, "ts": f"2026-12-02T10:00:0{seq}.000Z"}
+    return {**found, "locked": True} if body is None else {**found, "body": body}
+
+
+def test_history_from_the_signed_events() -> None:
+    join = _join()
+    join.events(
+        [
+            _event(1, "task.meta", {"title": "First"}),
+            _event(2, "task.fields", {"values": {F1: O1, F2: 3}, "labels": [L1]}, author="agent1"),
+            _event(3, "task.meta", {"title": "First", "github_repo": "o/r"}),
+            _event(4, "task.meta", None),
+            _event(5, "task.meta", {"title": "Second"}),
+            _event(6, "task.fields", {"values": {F2: 4, F1: O1}, "labels": [L1]}),
+            _event(7, "task.fields", None),
+            _event(8, "task.fields", {"values": {F2: 4, UNKNOWN: 1}, "labels": []}),
+            _event(9, "task.fields", {"values": {"x": 1}}),
+            _event(8, "task.fields", {"values": {F2: 4}, "labels": [L1]}, author="device"),
+        ]
+    )
+    shown = [(e["field"], e["old"], e["new"], e["by_agent"]) for e in join.sorted()]
+    assert shown == [
+        ("title", None, "First", False),
+        ("Phase", None, "Fix", True),
+        ("Severity", None, 3, True),
+        ("labels", [], ["security"], True),
+        ("github_repo", None, "o/r", False),
+        ("task.meta", None, "locked", False),
+        ("title", "locked", "Second", False),
+        ("Severity", 3, 4, False),
+        ("task.fields", None, "locked", False),
+        # after a locked event: every value it carries, the old one locked (a field it no longer carries is left out)
+        ("Severity", "locked", 4, False),
+        (UNKNOWN, "locked", 1, False),
+        ("labels", "locked", [], False),
+        (UNKNOWN, 1, None, False),
+        ("labels", [], ["security"], False),
+    ]
+    assert join.sorted()[7]["field_id"] == F2
+
+
+def test_history_of_a_device_author() -> None:
+    join = _join()
+    join.events([_event(1, "task.meta", {"title": "T"}, author="device")])
+    entry = join.sorted()[0]
+    assert (entry["actor_kind"], entry["actor"], entry["by_agent"]) == (None, None, False)
+
+
+def test_unique_values_of_the_import_stay_values() -> None:
+    assert customfields.unique_values(FIELDS, {F1: "A", F2: 3}) == {F1: "a"}
