@@ -81,11 +81,11 @@ def answer(subscriptions: list[Json], operator: list[Json] | None = None) -> Jso
     return {"subscriptions": subscriptions, "operator": operator or []}
 
 
-def points(found: Json) -> dict[str, Any]:
-    """The points of the one provider by the time of day of their step (only the last hour)."""
-    [provider] = found["providers"]
-    assert (provider["provider"], provider["name"]) == ("claude", "Claude")
-    return {item["at"][11:16]: item["free_percent"] for item in provider["points"][-12:]}
+def points(found: Json, category: str = "workspace") -> dict[str, Any]:
+    """The points of the line of `category` by the time of day of their step (only the last hour)."""
+    [line] = [line for line in found["lines"] if line["category"] == category]
+    assert (line["provider"], line["name"]) == ("claude", "Claude")
+    return {item["at"][11:16]: item["free_percent"] for item in line["points"][-12:]}
 
 
 def seed(hub: HubFake, account: User) -> tuple[str, str, str]:
@@ -102,7 +102,7 @@ def test_the_course_is_the_mean_of_the_figures_per_step(tool: Tool, hub: HubFake
     later = at(300)
     # 5 hours 40 % and week 10 % used: 54 % left; for Fable 5 hours and week of Fable 50 %: 30 %
     own = sample(at(1), win("five_hour", 40, later), win("seven_day", 10, later), win("weekly:Fable", 50, later))
-    # not usable: 0 %; only to look at: in no total
+    # not usable: 0 %; the one only to look at: in the total of "View only" alone
     used_up = sample(at(2), win("five_hour", 100, later), usable=False, fable=False)
     looked = sample(at(3), win("five_hour", 0, later))
     state_of(hub).history = answer(
@@ -122,16 +122,20 @@ def test_the_course_is_the_mean_of_the_figures_per_step(tool: Tool, hub: HubFake
         300,
         False,
     )
-    assert len(found["providers"][0]["points"]) == 288
+    # "DFX Workspace" first, then "View only", as the page's categories
+    assert [line["category"] for line in found["lines"]] == ["workspace", "view"]
+    assert len(found["lines"][0]["points"]) == 288
     shown = points(found)
     # a gap before the first measurement; the measurements count in their step and for half an hour after
     assert (shown["11:55"], shown["12:00"], shown["12:05"]) == (None, pytest.approx(27.0), pytest.approx(27.0))
+    viewed = points(found, "view")
+    assert (viewed["11:55"], viewed["12:00"]) == (None, pytest.approx(100.0))
     fable = tool.run("subscriptions", "history", "--fable")[1]
     assert fable["fable"] is True
     assert points(fable)["12:00"] == pytest.approx(15.0)
     assert tool.run("subscriptions", "history", "--range", "1y")[1]["error"] == "invalid_argument"
     week = tool.run("subscriptions", "history", "--range", "7d")[1]
-    assert (week["step"], len(week["providers"][0]["points"])) == (1800, 336)
+    assert (week["step"], len(week["lines"][0]["points"])) == (1800, 336)
 
 
 def test_old_and_unreadable_measurements_and_passed_resets(tool: Tool, hub: HubFake, account: User) -> None:
@@ -193,7 +197,7 @@ def test_token_files_count_for_the_operator_of_a_granted_organization(tool: Tool
 
 def test_nothing_measured_and_malformed_answers(tool: Tool, hub: HubFake, account: User) -> None:
     seed(hub, account)
-    assert tool.run("subscriptions", "history")[1]["providers"] == []
+    assert tool.run("subscriptions", "history")[1]["lines"] == []
     good = sample(at(1), win("five_hour", 1))
     reading: Json = good["reading"]
     broken_samples: list[Json] = [

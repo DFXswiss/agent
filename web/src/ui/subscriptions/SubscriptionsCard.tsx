@@ -7,7 +7,8 @@
 import { Link } from 'react-router-dom';
 import { forFable, providerGroups } from '../../core/subscriptions/subscriptions';
 import { useNow } from '../countdown/useNow';
-import { ProviderList, TICK_MS, useTexts } from './ProviderList';
+import { ProviderList } from './ProviderList';
+import { TICK_MS, useTexts } from './texts';
 import { type SubscriptionsState, useSubscriptions } from './useSubscriptions';
 
 /** `state`: the subscriptions the home page loads once for the card and for "Needs your decision"; without it the

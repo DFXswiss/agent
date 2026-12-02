@@ -1,6 +1,6 @@
-// The course of "net x% free" of every provider at the top of "My subscriptions" (ADR-091 section 3c, 2026-12-02;
-// `core/subscriptions/history.ts`): a line per provider the page lists (y the share left in percent, 0 to 100 %; x the
-// time), the range switch of the monitoring charts (24 h, 7, 30, 90 days), the legend and the tooltip with the exact
+// The course of "net x% free" at the top of "My subscriptions", above the categories (ADR-091 section 3c, 2026-12-02;
+// `core/subscriptions/history.ts`): a line per category and provider the page lists – "DFX Workspace · Claude", "View
+// only · Claude" – (y the share left in percent, 0 to 100 %; x the time), the range switch of the monitoring charts (24 h, 7, 30, 90 days), the legend and the tooltip with the exact
 // value and time (uPlot, wide screens), a sparkline of every line on a phone, and the accessible data table; a step
 // without a measurement is a gap. It follows the switch "Fable" of the page. Read when shown, when the range changes and
 // every `REFRESH_MS`; the figures are computed again with every new list of the page.
@@ -12,6 +12,7 @@ import {
   HISTORY_RANGES,
   historyChart,
   historyRange,
+  lineParts,
   loadHistory,
 } from '../../core/subscriptions/history';
 import { providerName, type SubscriptionRow } from '../../core/subscriptions/subscriptions';
@@ -19,7 +20,7 @@ import { Chart } from '../charts/Chart';
 import { RangeSwitch } from '../charts/RangeSwitch';
 import { useAppEnv } from '../shell/context';
 import { useUnits } from '../screens/monitoring/units';
-import { percent, useTexts } from './ProviderList';
+import { percent, useTexts } from './texts';
 import { REFRESH_MS } from './useSubscriptions';
 
 /** The course of a range with the time it was read (the end of its newest step's figures). */
@@ -101,7 +102,11 @@ export function FreeChart({ rows, fable }: { readonly rows: readonly Subscriptio
           id="subscriptions-free"
           title={title}
           data={data}
-          labels={data.series.map((series) => providerName(series.metric))}
+          labels={data.series.map((series) => {
+            // the category's name as its section shows it, then the provider
+            const { category, provider } = lineParts(series.metric);
+            return `${t(`subscriptions.section.${category}`)} · ${providerName(provider)}`;
+          })}
           format={percent}
           formatTime={(seconds) => units.time(seconds * 1000)}
           formatTick={units.tick}

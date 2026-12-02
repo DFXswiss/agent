@@ -103,10 +103,11 @@ describe('the course of "net free"', () => {
     t.client.on(HISTORY, () => course());
     page(t);
     const section = await screen.findByTestId('subscriptions.history');
-    expect(await within(section).findByTestId('uplot')).toHaveTextContent('Net free over time: Claude');
-    // above the list of the subscriptions, which follows unchanged
-    const providers = await screen.findByTestId('subscriptions.providers');
-    expect(section.compareDocumentPosition(providers) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // one line per category and provider: the subscription the pool uses is in "DFX Workspace"
+    expect(await within(section).findByTestId('uplot')).toHaveTextContent('Net free over time: DFX Workspace · Claude');
+    // above the categories, which follow unchanged
+    const categories = await screen.findByTestId('subscriptions.sections');
+    expect(section.compareDocumentPosition(categories) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(t.client.of(HISTORY)[0]!.target).toBe(
       `/v1/me/subscriptions/history?since=${encodeURIComponent(iso(DAY.from))}` +
         `&until=${encodeURIComponent(iso(DAY.to))}&step=300`,
@@ -124,7 +125,9 @@ describe('the course of "net free"', () => {
     expect(within(section).getByTestId('subscriptions.history.range.7d')).toHaveAttribute('aria-checked', 'true');
     // the switch "Fable" of the page: the course of what is left for Fable
     fireEvent.click(screen.getByTestId('subscriptions.fable'));
-    expect(await within(section).findByTestId('uplot')).toHaveTextContent('Net free for Fable over time: Claude');
+    expect(await within(section).findByTestId('uplot')).toHaveTextContent(
+      'Net free for Fable over time: DFX Workspace · Claude',
+    );
   });
 
   it('shows loading and failure, reloads, refreshes and drops answers after the page was left', async () => {

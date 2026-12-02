@@ -340,10 +340,17 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'subagents of one session: at most 10 per task and depth 2 (hub operations/limits.py)',
   },
   'src/ui/subscriptions/ProviderList.tsx': {
+    count: 5,
+    reason:
+      "the user's own subscriptions (at most 40, subscriptions-list.response.json) by provider (a closed set) on the " +
+      'card and within a category of the page, the two categories of the page (DFX Workspace, View only), and the ' +
+      'counted windows of one subscription (5 hours and week, or the week of Fable: at most 3)',
+  },
+  'src/ui/subscriptions/Why.tsx': {
     count: 3,
     reason:
-      "the user's own subscriptions (at most 40, subscriptions-list.response.json) by provider (a closed set), and " +
-      'the counted windows of one subscription (5 hours and week, or the week of Fable: at most 3)',
+      'the counted windows of one subscription (at most 3), and the subscriptions of one total – counted or left ' +
+      "out (the user's own, at most 40, subscriptions-list.response.json)",
   },
   'src/ui/subscriptions/SubscriptionRequests.tsx': {
     count: 1,
@@ -355,10 +362,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason:
       'the three periods and the fixed columns, the subscriptions of one answer (the own ones, at most 40, and those ' +
       'of others the user used) and the people who used one subscription in the span (ADR-103)',
-  },
-  'src/ui/screens/subscriptions/SubscriptionsScreen.tsx': {
-    count: 2,
-    reason: "the fixed columns and the user's own subscriptions (at most 40, subscriptions-list.response.json)",
   },
 };
 

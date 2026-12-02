@@ -13,8 +13,10 @@ import {
   historyChart,
   historyRange,
   historyTarget,
+  lineOf,
+  lineParts,
   loadHistory,
-  measuredProviders,
+  measuredLines,
   parseHistory,
   rowsAt,
   sampleAt,
@@ -263,8 +265,8 @@ describe('rowsAt and historyChart', () => {
     expect(byKey.get('other')).toMatchObject({ reading: null, usage: null, fableUsage: null, fableWindows: null });
     // before every measurement: nothing
     expect(rowsAt(history, rows, T - 25 * MIN).every((item) => item.reading === null)).toBe(true);
-    expect(measuredProviders(history, rows, T - 5 * MIN, T)).toEqual(new Set(['claude']));
-    expect(measuredProviders(history, rows, T - 30 * MIN, T - 25 * MIN)).toEqual(new Set());
+    expect(measuredLines(history, rows, T - 5 * MIN, T)).toEqual(new Set(['workspace:claude', 'view:claude']));
+    expect(measuredLines(history, rows, T - 30 * MIN, T - 25 * MIN)).toEqual(new Set());
   });
 
   it('counts an old reading as the page does while another subscription of the provider is measured', () => {
@@ -286,20 +288,28 @@ describe('rowsAt and historyChart', () => {
     expect(historyChart(old, both, false, T).series[0]!.values).toEqual([null, null, null, null, null, 50]);
   });
 
-  it('draws one line per provider with the totals of the page and gaps without a measurement', () => {
+  it('draws one line per category and provider with the totals of the page and gaps without a measurement', () => {
     const data = historyChart(history, rows, false, T);
     expect(data.x).toEqual([30, 25, 20, 15, 10, 5].map((minutes) => (T - minutes * MIN) / 1000));
-    expect(data.series.map((series) => series.metric)).toEqual(['claude', 'openai']);
-    const [claude, openai] = data.series;
+    // "DFX Workspace" first, then "View only", as the page's categories
+    expect(data.series.map((series) => series.metric)).toEqual(['workspace:claude', 'workspace:openai', 'view:claude']);
+    const [claude, openai, view] = data.series;
     // 11:30–11:45 nothing; 11:45–11:55: own 54 %, used 0 %, Team 40 %; 11:55–12:00 also seat-a 80 %
     expect(claude!.values.slice(0, 3)).toEqual([null, null, null]);
     expect(claude!.values[3]).toBeCloseTo((54 + 0 + 40) / 3);
     expect(claude!.values[4]).toBeCloseTo((54 + 0 + 40) / 3);
     expect(claude!.values[5]).toBeCloseTo((54 + 0 + 40 + 80) / 4);
     expect(openai!.values).toEqual([null, null, null, null, null, null]);
+    // "View only": the one only to look at, 100 % left, in its own total
+    expect(view!.values).toEqual([null, null, null, 100, 100, 100]);
     // the switch "Fable": own 30 %, Team and seat-a by their fullest factor
     const fable = historyChart(history, rows, true, T).series[0]!;
     expect(fable.values[5]).toBeCloseTo((30 + 0 + 40 + 80) / 4);
+  });
+
+  it('names a line by its category and provider', () => {
+    expect(lineOf('view', 'claude')).toBe('view:claude');
+    expect(lineParts('workspace:my:provider')).toEqual({ category: 'workspace', provider: 'my:provider' });
   });
 
   it('counts a reset that passed by the end of the step (or now), as the page does', () => {

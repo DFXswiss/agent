@@ -1228,11 +1228,12 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
             ],
         ),
         ("device_request", "state", ["pending", "delivered", "answered", "failed", "expired"]),
-        # the change notices know every credential kind, the personal rules too (ADR-344, migration 0055)
+        # the change notices know every credential kind, the personal rules (ADR-344, migration 0055) and the KAS
+        # login (migration 0061) too
         (
             "credential_notice",
             "kind",
-            ["github", "anthropic_api_key", "claude_subscription", "mailbox", "dfx_debug", "personal_rules"],
+            ["github", "anthropic_api_key", "claude_subscription", "mailbox", "dfx_debug", "personal_rules", "kas"],
         ),
         ("github_default", "scope", ["org", "wg"]),
         ("metric_sample", "entity_kind", ["device", "vm", "session", "workvm"]),

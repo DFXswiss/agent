@@ -1,7 +1,7 @@
-// The course of "net x% free" of every provider on "My subscriptions" (ADR-091 section 3c; 2026-12-02: the figure of
-// each provider group as a chart over time, at the top of the page).
+// The course of "net x% free" on "My subscriptions" (ADR-091 section 3c; 2026-12-02: the figure of each provider group
+// as a chart over time, at the top of the page, above the categories "DFX Workspace" and "View only").
 //
-// The figure of a provider is the browser's (`providerGroups`: the mean of the one figure of its subscriptions,
+// The figure is the browser's (`sections`: per category and provider the mean of the one figure of its subscriptions,
 // `accountFree`; ADR-091 section 3b – only the browser knows which rows are listed and which are only to look at). So
 // the hub keeps no figure of its own but, per subscription and measurement, what it is computed from: the reading and
 // the hub's states at that time (`GET /v1/me/subscriptions/history`, kept 90 days like the monitoring's rollups). Every
@@ -10,19 +10,20 @@
 // - the ranges and steps are those of the monitoring charts read from the rollups (`RANGES` of
 //   `core/monitoring/series.ts`: 24 h in 5-minute steps, 7 days in 30 minutes, 30 days in 2 hours, 90 days in 6 hours),
 //   the window aligned to the step (`seriesWindow`);
-// - per step, every row of the page as it was then: the row as listed now (provider, name, use – so "view only" and the
+// - per step, every row of the page as it was then: the row as listed now (provider, name, use – so the category and the
 //   provider follow the page) with its newest measurement up to the step's end (`sampleAt`, whatever its age, as the
 //   page counts the newest reading of every subscription; the hub also gives the newest one before the range); a
 //   subscription without one counts in no total, as on the page;
 // - a token file (only for the holder of the platform role `operator`, `operatorOrgs`) is a row of its own unless an own
 //   record carries its name: then it is that record (its reading when the record has none of its own), as on the page;
-// - the switch "Fable" (`forFable`) and the providers' totals (`providerGroups`) are the page's, at the step's end (now
-//   for the current step) – so the chart follows the switch exactly as the list does, and the hub stores no second
-//   series;
-// - a step in which no subscription of a provider was measured – none in the step and none at most `STALE_MS` before its
-//   end (`measuredProviders`) – is null: a gap, never a line over a time in which nothing was measured.
+// - the switch "Fable" (`forFable`) and the totals per category and provider (`sections`) are the page's, at the step's
+//   end (now for the current step) – so the chart follows the switch exactly as the list does, and the hub stores no
+//   second series;
+// - a step in which no subscription of a line (its category and provider) was measured – none in the step and none at
+//   most `STALE_MS` before its end (`measuredLines`) – is null: a gap, never a line over a time in which nothing was
+//   measured.
 //
-// One line per provider the page lists, in the page's order of providers.
+// One line per category and provider the page lists (`lineOf`: `<category>:<provider>`), in the page's order.
 import { operatorSubscription, type OperatorSubscription } from '../credentials/orgQuotas';
 import { formatTime } from '../encoding/time';
 import { type ChartData, type Range, RANGES, seriesWindow, type SeriesWindow } from '../monitoring/series';
@@ -30,16 +31,27 @@ import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
 import {
+  type Category,
+  categoryOf,
   forFable,
   operatorOrgs,
   operatorRow,
-  providerGroups,
   type Reading,
   reading,
+  sections,
   type SubscriptionRow,
   type Usage,
   usage,
 } from './subscriptions';
+
+/** The key of a line of the chart: its category and provider. */
+export const lineOf = (category: Category, provider: string): string => `${category}:${provider}`;
+
+/** The category and the provider of a line's key. */
+export function lineParts(key: string): { readonly category: Category; readonly provider: string } {
+  const at = key.indexOf(':');
+  return { category: key.slice(0, at) as Category, provider: key.slice(at + 1) };
+}
 
 /** The ranges of the chart: those of the monitoring read from the rollups (24 h, 7, 30 and 90 days). */
 export const HISTORY_RANGES: readonly Range[] = RANGES.filter((range) => range.rollup);
@@ -212,41 +224,49 @@ export function rowsAt(history: History, rows: readonly SubscriptionRow[], end: 
   return rows.map((row) => measured(row, sampleOf(history, row, end)));
 }
 
-/** The providers with a subscription measured in the step `[start, end)` or at most `STALE_MS` before its end: the
- *  others have a gap there. */
-export function measuredProviders(
+/** The lines (`lineOf`) with a subscription measured in the step `[start, end)` or at most `STALE_MS` before its end:
+ *  the others have a gap there. */
+export function measuredLines(
   history: History,
   rows: readonly SubscriptionRow[],
   start: number,
   end: number,
 ): Set<string> {
-  return new Set(rows.filter((row) => fresh(sampleOf(history, row, end), start, end)).map((row) => row.provider));
+  return new Set(
+    rows
+      .filter((row) => fresh(sampleOf(history, row, end), start, end))
+      .map((row) => lineOf(categoryOf(row), row.provider)),
+  );
 }
 
-/** The chart data: per step (x: its start in Unix seconds) the total of every provider the page lists (`series`: one
- *  per provider, `metric` its ID), null for a step without a measurement (module comment). */
+/** The totals of the page per line (`sections`: per category and provider) at `now`. */
+function lineTotals(rows: readonly SubscriptionRow[], now: number): Map<string, number | null> {
+  return new Map(
+    sections(rows, now).flatMap((section) =>
+      section.groups.map((group) => [lineOf(section.category, group.provider), group.headline?.freePercent ?? null]),
+    ),
+  );
+}
+
+/** The chart data: per step (x: its start in Unix seconds) the total of every category and provider the page lists
+ *  (`series`: one per line, `metric` its key `lineOf`), null for a step without a measurement (module comment). */
 export function historyChart(
   history: History,
   rows: readonly SubscriptionRow[],
   fable: boolean,
   now: number,
 ): ChartData {
-  const providers = providerGroups(rows, now).map((group) => group.provider);
+  const lines = [...lineTotals(rows, now).keys()];
   const { from, to, step } = history.window;
   const x: number[] = [];
-  const values = providers.map((): (number | null)[] => []);
+  const values = lines.map((): (number | null)[] => []);
   for (let start = from; start < to; start += step * 1000) {
     const end = start + step * 1000;
-    const totals = new Map(
-      providerGroups(forFable(rowsAt(history, rows, end), fable), Math.min(end, now)).map((group) => [
-        group.provider,
-        group.headline?.freePercent ?? null,
-      ]),
-    );
-    const measuring = measuredProviders(history, rows, start, end);
+    const totals = lineTotals(forFable(rowsAt(history, rows, end), fable), Math.min(end, now));
+    const measuring = measuredLines(history, rows, start, end);
     x.push(start / 1000);
-    // the totals name every provider of the rows (`providerGroups` over the same rows)
-    providers.forEach((provider, index) => values[index]!.push(measuring.has(provider) ? totals.get(provider)! : null));
+    // the totals name every line of the rows (`sections` over the same rows)
+    lines.forEach((line, index) => values[index]!.push(measuring.has(line) ? totals.get(line)! : null));
   }
-  return { x, series: providers.map((provider, index) => ({ metric: provider, values: values[index]! })) };
+  return { x, series: lines.map((line, index) => ({ metric: line, values: values[index]! })) };
 }

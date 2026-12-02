@@ -29,6 +29,12 @@
 //   hub gives no count of its own and no view shows another one. One only to look at (`viewOnly`,
 //   "measure only") counts in none of these totals; it is listed and marked "view only". The second level is every
 //   subscription with its figure, the third its counted windows (`countedWindows`).
+// - The page splits the subscriptions into two categories by their use (`sections`, 2026-12-02): "DFX Workspace" (the
+//   ones sessions may use) and "View only" (`viewOnly`); each has its own totals, so one only to look at never counts in
+//   the headline or "usable now" of the workspace, and the headline of "View only" is the mean of its own figures.
+// - The (i) of every figure shows its computation from the same functions: `factors` (the counted windows of a
+//   subscription, each `freePercent`, multiplied by `windowProduct`) and `headlineParts` (the figures in the mean of a
+//   headline, and why a subscription is left out).
 //
 // The readings carry the used share; the view shows what is left (`freePercent` of `credentials/quotas.ts`, shared
 // with the settings sections: 100 % less the used share, at least 0 %, a window whose reset has passed free again)
@@ -500,7 +506,7 @@ const WHOLE = new Set(['five_hour', 'seven_day', FULLEST]);
  * all models stays only while it blocks Fable – the hub names it as the binding window of an exhausted `fable_state`,
  * or it is used up itself (also when the 5 hours are fuller and the release is the week's) –, so the third level shows
  * why; a week of another model goes. A token file: the hub's fullest of its 5 hours and week of Fable.
- * Everything after (`providerGroups`, the subscriptions, the table) counts the rows it is given, so free, usable now,
+ * Everything after (`providerGroups`, `sections`, the subscriptions) counts the rows it is given, so free, usable now,
  * next release, the totals and the order follow the switch.
  */
 export function forFable(rows: readonly SubscriptionRow[], fable: boolean): SubscriptionRow[] {
@@ -557,29 +563,48 @@ export function countedWindows(windows: readonly QuotaWindow[]): QuotaWindow[] {
   );
 }
 
+/** A counted window as a factor of the figure of its subscription: what was measured and what is left of it. */
+export interface Factor extends QuotaWindow {
+  /** What is left in percent (`freePercent`: 100 % less the used share, at least 0 %; 100 % once the reset passed). */
+  readonly free: number;
+  /** Its reset has passed since the reading: free again. */
+  readonly reset: boolean;
+}
+
+/** The counted windows of a reading as factors (`countedWindows`, each `freePercent`): what the figure multiplies, and
+ *  what the (i) of the figure and of each window shows. */
+export function factors(windows: readonly QuotaWindow[], now: number): Factor[] {
+  return countedWindows(windows).map((window) => ({
+    ...window,
+    free: freePercent(window.usedPercent, window.resetsAt, now),
+    reset: window.resetsAt !== null && window.resetsAt <= now,
+  }));
+}
+
+/** The windows of a reading that are no factor of its figure (a week per model that limits only its model, ADR-081
+ *  section 2): the (i) of the figure names them as not counted. */
+export const uncountedWindows = (windows: readonly QuotaWindow[]): QuotaWindow[] =>
+  orderedWindows(windows.filter((window) => !counts(window.window)));
+
 /** The product of the shares left of the counted windows in percent (each `freePercent`), null when the reading has
  *  none of them. */
 export function windowProduct(windows: readonly QuotaWindow[], now: number): number | null {
-  const counted = countedWindows(windows);
+  const counted = factors(windows, now);
   if (counted.length === 0) return null;
-  return (
-    counted.reduce((product, window) => product * (freePercent(window.usedPercent, window.resetsAt, now) / 100), 1) *
-    100
-  );
+  return counted.reduce((product, factor) => product * (factor.free / 100), 1) * 100;
 }
 
 /** Unix ms of the reset of the counted window with the least left (on a tie the later reset: the one that binds
  *  longer), null when it names none. */
 export function tightestReset(windows: readonly QuotaWindow[], now: number): number | null {
-  let found: { readonly free: number; readonly resetsAt: number | null } | null = null;
-  for (const window of countedWindows(windows)) {
-    const free = freePercent(window.usedPercent, window.resetsAt, now);
+  let found: Factor | null = null;
+  for (const factor of factors(windows, now)) {
     if (
       found === null ||
-      free < found.free ||
-      (free === found.free && (window.resetsAt ?? -1) > (found.resetsAt ?? -1))
+      factor.free < found.free ||
+      (factor.free === found.free && (factor.resetsAt ?? -1) > (found.resetsAt ?? -1))
     )
-      found = { free, resetsAt: window.resetsAt };
+      found = factor;
   }
   return found?.resetsAt ?? null;
 }
@@ -615,10 +640,17 @@ export function accountFree(row: SubscriptionRow, now: number): AccountFree | nu
 export const viewOnly = (row: SubscriptionRow): boolean =>
   row.use !== null && row.use !== 'own' && !row.use.pool && row.use.orgs.length === 0;
 
+/** The two categories of the page (2026-12-02), by the use alone (`viewOnly`), never by a flag of their own:
+ *  `workspace` – the subscriptions sessions may use (own sessions, the pool or organizations) – and `view` – the ones
+ *  only to look at ("measure only"). */
+export type Category = 'workspace' | 'view';
+export const CATEGORIES: readonly Category[] = ['workspace', 'view'];
+export const categoryOf = (row: SubscriptionRow): Category => (viewOnly(row) ? 'view' : 'workspace');
+
 /** The headline of a provider: the mean of the one figure of its subscriptions (`accountFree`). */
 export interface Headline {
   /** The mean share left over the usable and the not usable subscriptions, every one weighted equally (one not usable
-   *  counts 0 %); one only to look at (`viewOnly`) does not count. */
+   *  counts 0 %); one of the other category (on the card and in `workspace`: one only to look at) does not count. */
   readonly freePercent: number;
   /** How many subscriptions it counts (at least 1). */
   readonly accounts: number;
@@ -626,25 +658,44 @@ export interface Headline {
   readonly measuredAt: number;
 }
 
-function headlineOf(rows: readonly SubscriptionRow[], now: number): Headline | null {
-  const counted = rows.flatMap((row) => {
-    // unreadable ones are left out and counted apart; a subscription without a reading has nothing to show; one only
-    // to look at is shown but not counted
-    if (row.reading === null || row.reading.unreadable || viewOnly(row)) return [];
+/** Why a subscription is not counted in a headline: it belongs to the other category, it has no reading yet, its
+ *  reading cannot be read, or it has no figure (no counted window, no state of the hub). */
+export type LeftOut = 'category' | 'unmeasured' | 'unreadable' | 'no-figure';
+
+/** One subscription in the mean of a headline: its figure, or why it is left out. */
+export type HeadlinePart =
+  | { readonly row: SubscriptionRow; readonly free: number; readonly fetchedAt: number; readonly left: null }
+  | { readonly row: SubscriptionRow; readonly left: LeftOut };
+
+/**
+ * Every subscription of a headline with its part in the mean (the computation of `headlineOf` and of its (i)): the
+ * figure (`accountFree`) of each subscription of the category (`view`: the ones only to look at; else every other one),
+ * or why it is left out – unreadable ones are left out and counted apart, one without a reading has nothing to show.
+ */
+export function headlineParts(rows: readonly SubscriptionRow[], now: number, view = false): HeadlinePart[] {
+  return rows.map((row): HeadlinePart => {
+    if (viewOnly(row) !== view) return { row, left: 'category' };
+    if (row.reading === null) return { row, left: 'unmeasured' };
+    if (row.reading.unreadable) return { row, left: 'unreadable' };
     const found = accountFree(row, now);
-    return found === null ? [] : [{ freePercent: found.freePercent, fetchedAt: row.reading.fetchedAt }];
+    return found === null
+      ? { row, left: 'no-figure' }
+      : { row, free: found.freePercent, fetchedAt: row.reading.fetchedAt, left: null };
   });
+}
+
+function headlineOf(rows: readonly SubscriptionRow[], now: number, view = false): Headline | null {
+  const counted = headlineParts(rows, now, view).flatMap((part) => (part.left === null ? [part] : []));
   if (counted.length === 0) return null;
   return {
-    freePercent: counted.reduce((sum, item) => sum + item.freePercent, 0) / counted.length,
+    freePercent: counted.reduce((sum, part) => sum + part.free, 0) / counted.length,
     accounts: counted.length,
-    measuredAt: Math.min(...counted.map((item) => item.fetchedAt)),
+    measuredAt: Math.min(...counted.map((part) => part.fetchedAt)),
   };
 }
 
-export interface ProviderGroup {
-  readonly provider: string;
-  readonly name: string;
+/** The totals of a set of subscriptions: of a provider (`ProviderGroup`) or of a category (`Section`). */
+export interface Totals {
   /** The mean of the one figure of its subscriptions (`accountFree`); null when none counts. */
   readonly headline: Headline | null;
   /** How many of its counted subscriptions cannot be measured (they are left out of the headline). */
@@ -653,7 +704,7 @@ export interface ProviderGroup {
   readonly asking: number;
   /** Unix ms of the oldest reading the headline counts, null without a headline. */
   readonly headlineAt: number | null;
-  /** Every subscription of the provider, the ones only to look at included. */
+  /** Every subscription it holds, the ones only to look at included, in the order shown. */
   readonly rows: readonly SubscriptionRow[];
   /** How many of its subscriptions count – every one but those only to look at (`viewOnly`). */
   readonly counted: number;
@@ -666,38 +717,86 @@ export interface ProviderGroup {
   readonly nextRelease: number | null;
 }
 
+export interface ProviderGroup extends Totals {
+  readonly provider: string;
+  readonly name: string;
+}
+
+/** The totals of `members`; `view`: the headline is the mean of the ones only to look at (the category "View only"),
+ *  else of every other one. "Usable now", the unreadable ones and the next release never count one only to look at. */
+function totals(members: readonly SubscriptionRow[], now: number, view: boolean): Totals {
+  const counted = members.filter((row) => !viewOnly(row));
+  const headline = headlineOf(members, now, view);
+  const releases = counted.flatMap((row) =>
+    row.usage?.state === 'exhausted' && row.usage.release !== null && row.usage.release > now
+      ? [row.usage.release]
+      : [],
+  );
+  return {
+    headline,
+    headlineAt: headline?.measuredAt ?? null,
+    unreadable: counted.filter((row) => row.reading?.unreadable === true).length,
+    asking: members.filter((row) => asksOwner(row.status)).length,
+    rows: members,
+    counted: counted.length,
+    viewOnly: members.length - counted.length,
+    usable: counted.filter((row) => row.usage?.state === 'usable').length,
+    nextRelease: releases.length === 0 ? null : Math.min(...releases),
+  };
+}
+
+/** What is left of a subscription for "least free first": its figure, unknown last. */
+const leftOf = (row: SubscriptionRow, now: number): number => accountFree(row, now)?.freePercent ?? Infinity;
+
 /** The rows grouped by provider with their totals; providers by ID, or with `sortByUsed` by the share left of the
- *  headline total (least left first, unknown last). */
-export function providerGroups(rows: readonly SubscriptionRow[], now: number, sortByUsed = false): ProviderGroup[] {
+ *  headline total (least left first, unknown last) and the subscriptions of each by their figure the same way (on a
+ *  tie in the order given). `view`: the totals of the category "View only" (`totals`). */
+export function providerGroups(
+  rows: readonly SubscriptionRow[],
+  now: number,
+  sortByUsed = false,
+  view = false,
+): ProviderGroup[] {
   const groups = new Map<string, SubscriptionRow[]>();
   for (const row of rows) groups.set(row.provider, [...(groups.get(row.provider) ?? []), row]);
-  const made = [...groups.entries()].map(([provider, members]): ProviderGroup => {
-    // the totals count every subscription but the ones only to look at; those are listed with the others
-    const counted = members.filter((row) => !viewOnly(row));
-    const headline = headlineOf(members, now);
-    const releases = counted.flatMap((row) =>
-      row.usage?.state === 'exhausted' && row.usage.release !== null && row.usage.release > now
-        ? [row.usage.release]
-        : [],
-    );
-    return {
-      provider,
-      name: providerName(provider),
-      headline,
-      headlineAt: headline?.measuredAt ?? null,
-      unreadable: counted.filter((row) => row.reading?.unreadable === true).length,
-      asking: members.filter((row) => asksOwner(row.status)).length,
-      rows: members,
-      counted: counted.length,
-      viewOnly: members.length - counted.length,
-      usable: counted.filter((row) => row.usage?.state === 'usable').length,
-      nextRelease: releases.length === 0 ? null : Math.min(...releases),
-    };
-  });
+  const made = [...groups.entries()].map(([provider, members]): ProviderGroup => ({
+    provider,
+    name: providerName(provider),
+    ...totals(sortByUsed ? [...members].sort((a, b) => leftOf(a, now) - leftOf(b, now) || 0) : members, now, view),
+  }));
   const byId = (a: ProviderGroup, b: ProviderGroup) =>
     Number(a.provider > b.provider) - Number(a.provider < b.provider);
   const free = (group: ProviderGroup) => group.headline?.freePercent ?? Infinity;
   return made.sort(sortByUsed ? (a, b) => free(a) - free(b) || byId(a, b) : byId);
+}
+
+/** A category of the page (`Category`) with its own totals – its headline counts only its own subscriptions – and its
+ *  providers. */
+export interface Section extends Totals {
+  readonly category: Category;
+  readonly groups: readonly ProviderGroup[];
+}
+
+/** The categories that hold a subscription, `workspace` first, each with its providers (`providerGroups`, sorted as
+ *  they are) and its totals over the subscriptions in that order. */
+export function sections(rows: readonly SubscriptionRow[], now: number, sortByUsed = false): Section[] {
+  return CATEGORIES.flatMap((category): Section[] => {
+    const members = rows.filter((row) => categoryOf(row) === category);
+    if (members.length === 0) return [];
+    const view = category === 'view';
+    const groups = providerGroups(members, now, sortByUsed, view);
+    return [
+      {
+        category,
+        groups,
+        ...totals(
+          groups.flatMap((group) => group.rows),
+          now,
+          view,
+        ),
+      },
+    ];
+  });
 }
 
 /** The subscriptions that ask their owner to act ("Needs your decision" of the home page), the longest waiting

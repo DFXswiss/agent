@@ -15,7 +15,12 @@ import { setPlatform } from '../../../src/core/store/slices/orgs';
 import {
   accountFree,
   ageParts,
+  categoryOf,
   countedWindows,
+  factors,
+  headlineParts,
+  sections,
+  uncountedWindows,
   tightestReset,
   fileFable,
   forFable,
@@ -1239,5 +1244,108 @@ describe('the switch "Fable" (ADR-091 section 3a)', () => {
       fableWindows: [],
     });
     expect(sub('usable', null)).toEqual({ fableUsage: null, fableWindows: [] });
+  });
+});
+
+describe('the categories of the page and the computation behind every figure (2026-12-02)', () => {
+  const usable: Usage = { state: 'usable', binding: null, release: null };
+  const use = (row: SubscriptionRow, value: SubscriptionRow['use']): SubscriptionRow => ({ ...row, use: value });
+  const POOL = { pool: true, orgs: [] };
+  const MEASURE = { pool: false, orgs: [] };
+
+  it('gives the factors of a figure with what is left, the reset ones free again, and the windows that do not count', () => {
+    const windows = [
+      { window: 'weekly:opus', usedPercent: 30, resetsAt: null },
+      { window: 'seven_day', usedPercent: 50, resetsAt: ms(LATER) },
+      { window: 'five_hour', usedPercent: 72, resetsAt: ms(EARLIER) },
+      { window: 'five_hour', usedPercent: 10, resetsAt: null },
+    ];
+    expect(factors(windows, NOW)).toEqual([
+      { window: 'five_hour', usedPercent: 72, resetsAt: ms(EARLIER), free: 100, reset: true },
+      { window: 'seven_day', usedPercent: 50, resetsAt: ms(LATER), free: 50, reset: false },
+    ]);
+    expect(uncountedWindows(windows)).toEqual([{ window: 'weekly:opus', usedPercent: 30, resetsAt: null }]);
+    // the figure is their product
+    expect(windowProduct(windows, NOW)).toBe(50);
+    expect(factors([], NOW)).toEqual([]);
+  });
+
+  it('names every subscription of a headline with its figure or why it is left out', () => {
+    const counted = use(rowOf('a', 'claude', [w('seven_day', 40)], NOW, usable), POOL);
+    const look = use(rowOf('b', 'claude', [w('seven_day', 0)], NOW, usable), MEASURE);
+    const none = rowOf('c', 'claude', null);
+    const unreadable: SubscriptionRow = {
+      ...counted,
+      key: 'd',
+      reading: { ...counted.reading!, unreadable: true },
+    };
+    // a reading without a state of the hub: no figure
+    const nostate = rowOf('e', 'claude', [w('seven_day', 10)]);
+    const rows = [counted, look, none, unreadable, nostate];
+    expect(headlineParts(rows, NOW).map((part) => [part.row.key, part.left])).toEqual([
+      ['a', null],
+      ['b', 'category'],
+      ['c', 'unmeasured'],
+      ['d', 'unreadable'],
+      ['e', 'no-figure'],
+    ]);
+    expect(headlineParts(rows, NOW)[0]).toMatchObject({ free: 60, fetchedAt: NOW });
+    // the category "View only" counts only the ones only to look at
+    expect(headlineParts(rows, NOW, true).map((part) => [part.row.key, part.left])).toEqual([
+      ['a', 'category'],
+      ['b', null],
+      ['c', 'category'],
+      ['d', 'category'],
+      ['e', 'category'],
+    ]);
+  });
+
+  it('splits the subscriptions by their use into DFX Workspace and View only, each with its own totals', () => {
+    expect(categoryOf(use(rowOf('a', 'claude', null), 'own'))).toBe('workspace');
+    expect(categoryOf(use(rowOf('a', 'claude', null), { pool: false, orgs: ['o'] }))).toBe('workspace');
+    expect(categoryOf(rowOf('a', 'claude', null))).toBe('workspace');
+    expect(categoryOf(use(rowOf('a', 'claude', null), MEASURE))).toBe('view');
+    const exhausted: Usage = { state: 'exhausted', binding: 'seven_day', release: ms(LATER) };
+    const rows = [
+      use(rowOf('w1', 'claude', [w('seven_day', 40)], NOW, usable), POOL),
+      use(rowOf('v1', 'claude', [w('seven_day', 0)], NOW, usable), MEASURE),
+      use(rowOf('w2', 'claude', [w('seven_day', 100)], NOW, exhausted), 'own'),
+      use(rowOf('v2', 'claude', [w('seven_day', 80)], NOW, usable), MEASURE),
+    ];
+    const [workspace, view] = sections(rows, NOW);
+    expect(workspace).toMatchObject({ category: 'workspace', counted: 2, usable: 1, viewOnly: 0 });
+    expect(workspace!.rows.map((row) => row.key)).toEqual(['w1', 'w2']);
+    // the mean of its own: 60 and 0 – the ones only to look at (100, 20) never count here
+    expect(workspace!.headline!.freePercent).toBe(30);
+    expect(workspace!.nextRelease).toBe(ms(LATER));
+    expect(workspace!.groups.map((group) => group.provider)).toEqual(['claude']);
+    // View only: the mean of its own figures, never usable, no release
+    expect(view).toMatchObject({ category: 'view', counted: 0, usable: 0, viewOnly: 2, nextRelease: null });
+    expect(view!.headline!.freePercent).toBe(60);
+    expect(view!.groups[0]!.headline!.freePercent).toBe(60);
+    // a category without a subscription is left out
+    expect(sections([rows[0]!], NOW).map((section) => section.category)).toEqual(['workspace']);
+    expect(sections([rows[1]!], NOW).map((section) => section.category)).toEqual(['view']);
+    expect(sections([], NOW)).toEqual([]);
+  });
+
+  it('"least free first" orders the subscriptions of each provider by their figure, the unknown ones last in order', () => {
+    const rows = [
+      use(rowOf('none1', 'claude', null), POOL),
+      use(rowOf('high', 'claude', [w('seven_day', 10)], NOW, usable), POOL),
+      use(rowOf('none2', 'claude', null), POOL),
+      use(rowOf('low', 'claude', [w('seven_day', 90)], NOW, usable), POOL),
+      use(rowOf('same', 'claude', [w('seven_day', 90)], NOW, usable), POOL),
+    ];
+    expect(providerGroups(rows, NOW, true)[0]!.rows.map((row) => row.key)).toEqual([
+      'low',
+      'same',
+      'high',
+      'none1',
+      'none2',
+    ]);
+    expect(sections(rows, NOW, true)[0]!.rows.map((row) => row.key)).toEqual(['low', 'same', 'high', 'none1', 'none2']);
+    // without it: as given
+    expect(sections(rows, NOW)[0]!.rows.map((row) => row.key)).toEqual(['none1', 'high', 'none2', 'low', 'same']);
   });
 });

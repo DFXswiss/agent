@@ -1,33 +1,26 @@
-// The page "My subscriptions" (`/subscriptions`, rule E-30, KOR-68): at the very top the course of "net x% free" of
-// every provider over time (`FreeChart`, ADR-091 section 3c, 2026-12-02; it follows the switch "Fable"); then the
-// subscriptions in three levels (`ProviderList`:
-// the total per provider, a click its subscriptions, a click on one its windows; the clicks replace the former switch "detailed"), "Fable" at the top (off by default; on,
-// every figure on all three levels is computed only on what is left for Fable – 5 hours and week of Fable –, off no
-// Fable information anywhere: `forFable`, ADR-091 section 3a), "least free first" puts the provider with the least left
-// in its total (the mean of the one figure of its subscriptions) first – and below the table of every subscription:
-// provider, account, name, status, note, use, listed, plan, free (the one figure: share left and usable or not), reset
-// (when usable again, or the next reset of the tightest window), device, checked, changed. Only the user reads it (the
-// data are the user's own, `loadSubscriptions`).
+// The page "My subscriptions" (`/subscriptions`, rule E-30, KOR-68): every subscription once (06-web.md section 12.3b,
+// 2026-12-02), in two categories by its use (`sections`: "DFX Workspace" – the ones sessions may use – and "View only"
+// – "measure only"), each with its own total, in three levels (`SectionList`: the total of the category, a click its
+// subscriptions, a click on one its windows, its facts – status, note, use, listed, plan, changed – and the way to the
+// settings; the clicks replace the former switch "detailed"). Every figure has its (i): how it is computed, with the
+// numbers of its line (`Why`). "Fable" at the top (off by default; on, every figure on all three levels is computed only
+// on what is left for Fable – 5 hours and week of Fable –, off no Fable information anywhere: `forFable`, ADR-091
+// section 3a); "least free first" puts the provider and the subscription with the least left first. The table that
+// showed the same subscriptions a second time is gone: what only it showed is on the third level. At the very top,
+// above the categories, the course of "net x% free" over time (`FreeChart`, ADR-091 section 3c, 2026-12-02): one line
+// per category and provider, each the total the categories below show, following the switch "Fable". Only the user
+// reads it (the data are the user's own, `loadSubscriptions`).
 // "Add subscription" and "Log in now" open the login dialogs of KOR-69 (ADR-090 section 2: the login runs on a
 // platform device, the user opens the link and pastes the code). A subscription is never "not readable" (2026-12-01):
 // one that needs something says what (`NeedLine`: "Login needed – log in now · for 13 h", why below); the button opens
 // its login on this page – automatic for one with its own mailbox, so the provider's check for humans is shown here –,
 // `?login=<id>` (the home page's "Needs your decision", a notification) opens it at once, and the own subscription's
-// login is in the settings. Name, note, use, log out and remove are in the
-// settings section "Claude subscriptions". Below, "Who used how much" (ADR-103, `UsageOverview`): the people who used
-// the user's subscriptions, and the user's own use of other people's.
+// login is in the settings. Name, note, use, log out and remove are in the settings section "Claude subscriptions",
+// linked from the third level of each subscription. Below, "Who used how much" (ADR-103, `UsageOverview`): the people
+// who used the user's subscriptions, and the user's own use of other people's.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import {
-  accountFree,
-  forFable,
-  LOGIN_PARAM,
-  loginPath,
-  providerGroups,
-  providerName,
-  type SubscriptionRow,
-  viewOnly,
-} from '../../../core/subscriptions/subscriptions';
+import { forFable, LOGIN_PARAM, loginPath, sections } from '../../../core/subscriptions/subscriptions';
 import { useNow } from '../../countdown/useNow';
 import { useStore } from '../../hooks/useStore';
 import { useAppEnv } from '../../shell/context';
@@ -38,162 +31,11 @@ import { FreeChart } from '../../subscriptions/FreeChart';
 import { useParallel } from '../../subscriptions/fields';
 import { SubscriptionLogin } from '../../subscriptions/SubscriptionLogin';
 import { useReason } from '../../settings/sections/github/reason';
-import {
-  NeedLine,
-  type OnLogin,
-  ProviderList,
-  percent,
-  TICK_MS,
-  useTexts,
-  useWhen,
-  ViewOnlyMark,
-} from '../../subscriptions/ProviderList';
+import { type OnLogin, SectionList } from '../../subscriptions/ProviderList';
+import { TICK_MS, useTexts } from '../../subscriptions/texts';
 import { UsageOverview } from '../../subscriptions/UsageOverview';
 import { useSubscriptions } from '../../subscriptions/useSubscriptions';
 import '../../../core/i18n/lazy/subscription-login';
-
-const COLUMNS = [
-  'provider',
-  'account',
-  'label',
-  'status',
-  'note',
-  'use',
-  'listed',
-  'plan',
-  'free',
-  'reset',
-  'device',
-  'checked',
-  'changed',
-] as const;
-
-function useText(row: SubscriptionRow): string {
-  const { t } = useTexts();
-  if (row.use === null) return '—';
-  if (row.use === 'own') return t('subscriptions.use.own');
-  const parts = [
-    ...(row.use.pool ? [t('subscriptions.use.pool')] : []),
-    ...(row.use.orgs.length > 0 ? [t('subscriptions.use.orgs', { n: row.use.orgs.length })] : []),
-  ];
-  return parts.length === 0 ? t('subscriptions.use.measure') : parts.join(', ');
-}
-
-function Row({
-  row,
-  now,
-  onLogin,
-}: {
-  readonly row: SubscriptionRow;
-  readonly now: number;
-  readonly onLogin: OnLogin;
-}) {
-  const { t, age, rowName } = useTexts();
-  const when = useWhen();
-  // the one figure; the windows one by one are the third level of the provider list (rule of 2026-11-30)
-  const figure = accountFree(row, now);
-  const only = viewOnly(row);
-  const cell = 'px-2 py-1';
-  return (
-    <tr className="border-t border-gray-200 align-top" data-testid="subscriptions.row" data-key={row.key}>
-      <td className={cell}>{providerName(row.provider)}</td>
-      <td className={cell}>{row.email ?? '—'}</td>
-      <td className={cell}>{rowName(row)}</td>
-      <td className={cell} data-testid="subscriptions.row.status">
-        {/* never "not readable": what is to be done, with its button and since when (2026-12-01) */}
-        {row.need !== null ? (
-          <NeedLine row={row} now={now} onLogin={onLogin} />
-        ) : (
-          t(`subscriptions.status.${row.status}`, { code: row.code ?? '' })
-        )}
-        {/* a further subscription without a token logs in again */}
-        {row.status === 'not_logged_in' && row.source === 'record' && !row.primary && (
-          <button
-            type="button"
-            className="ml-2 underline"
-            onClick={() => onLogin(row)}
-            data-testid="subscriptions.row.login"
-          >
-            {t('subscriptions.login')}
-          </button>
-        )}
-      </td>
-      <td className={cell}>{row.note ?? '—'}</td>
-      <td className={cell}>{useText(row)}</td>
-      <td className={cell}>{t(`subscriptions.source.${row.source}`)}</td>
-      <td className={cell}>{row.state ?? '—'}</td>
-      <td className={cell} data-testid="subscriptions.row.free">
-        {figure === null ? (
-          only ? (
-            <ViewOnlyMark testId="subscriptions.row.view-only" />
-          ) : (
-            '—'
-          )
-        ) : (
-          <span className="block font-semibold whitespace-nowrap" data-testid="subscriptions.row.figure">
-            {percent(figure.freePercent)} ·{' '}
-            {only ? (
-              <ViewOnlyMark testId="subscriptions.row.view-only" />
-            ) : (
-              t(figure.usable ? 'subscriptions.state.usable' : 'subscriptions.state.unusable')
-            )}
-          </span>
-        )}
-      </td>
-      <td className={cell} data-testid="subscriptions.row.reset">
-        {figure === null ? '—' : <span className="block whitespace-nowrap">{when(figure, now, only) || '—'}</span>}
-      </td>
-      <td className={cell}>
-        {row.source === 'operator'
-          ? t('subscriptions.by.file')
-          : row.reading === null
-            ? '—'
-            : t('subscriptions.by.device')}
-      </td>
-      <td className={cell}>{row.reading === null ? '—' : age(row.reading.fetchedAt, now)}</td>
-      <td className={cell}>{row.changedAt === null ? '—' : age(row.changedAt, now)}</td>
-    </tr>
-  );
-}
-
-function Table({
-  rows,
-  now,
-  onLogin,
-}: {
-  readonly rows: readonly SubscriptionRow[];
-  readonly now: number;
-  readonly onLogin: OnLogin;
-}) {
-  const { t } = useTexts();
-  return (
-    <div
-      className="overflow-x-auto rounded border border-gray-200 bg-white"
-      // the table scrolls sideways on a phone: keyboard users reach it, and it is named (axe scrollable-region-focusable)
-      tabIndex={0}
-      role="region"
-      aria-label={t('subscriptions.title')}
-      data-testid="subscriptions.table"
-    >
-      <table className="w-full min-w-[56rem] text-left text-sm">
-        <thead className="bg-gray-100">
-          <tr>
-            {COLUMNS.map((column) => (
-              <th key={column} scope="col" className="px-2 py-1 font-semibold whitespace-nowrap">
-                {t(`subscriptions.col.${column}`)}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((row) => (
-            <Row key={row.key} row={row} now={now} onLogin={onLogin} />
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
 
 export function SubscriptionsScreen() {
   const { app } = useAppEnv();
@@ -321,8 +163,7 @@ export function SubscriptionsScreen() {
               />
             </section>
           )}
-          <ProviderList groups={providerGroups(shown, now, sorted)} now={now} onLogin={onLogin} />
-          <Table rows={shown} now={now} onLogin={onLogin} />
+          <SectionList sections={sections(shown, now, sorted)} now={now} onLogin={onLogin} />
         </>
       )}
       {rows !== null && <UsageOverview rows={rows} now={now} />}
