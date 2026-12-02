@@ -83,8 +83,9 @@ record of a name is its result, and a name whose latest result is `fail` blocks
 `done`. A later `pass` under another name does not clear it; record the
 corrected result under the same name.
 
-Without a deviation, close `deviation_declared` and then `deviation_granted`
-as `n_a` with evidence (source `human`). `nein` or `pending` on either key
+Workflows `implement` and `review` carry the deviation keys. Without a
+deviation, close `deviation_declared` and then `deviation_granted` as `n_a`
+with evidence (source `human`). `nein` or `pending` on either key
 blocks `done`. A real grant is written only with `agent checklist set --key
 deviation_granted --status ja --source human --deviation-granted true
 --granted-by <login> --actor-session <human-session-id> --evidence "…"`;

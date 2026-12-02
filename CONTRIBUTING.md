@@ -100,7 +100,7 @@ Commit messages: a short English sentence ending with a period. No session-id pr
 
 ## Work of other sessions
 
-Many sessions work in this repository at the same time. Read another session's branch, pull request, or workspace only to diagnose. Do not commit to, push, rebase, or close it, and do not change its task state, even to unblock it; report the blocker to its owner instead.
+Many sessions work in this repository at the same time. Read another session's branch, pull request, or workspace only to diagnose. Do not commit to, push, rebase, or close it, and do not change its task state, even to unblock it; report the blocker to its owner instead. The only exception is work a person or a coordinator order explicitly assigns for that pull request, such as a [conflicts mandate](docs/conflict-mandate.md).
 
 ## Python versions
 
