@@ -11,7 +11,11 @@ one the command is `invalid_argument` with `reason: kas_missing`.
    `mailbox_present`).
 2. The mail accounts: `get_mailaccounts` of the KAS account. A candidate's address is matched exactly, ignoring case,
    against every address of every mail account; no match is `unchanged` (`no_match`), more than one mail account with
-   that address is `unchanged` (`ambiguous`). Nothing of an unmatched mail account is ever sent back to the provider.
+   that address is `unchanged` (`ambiguous`). A mail account that already carries the address of a stored own mailbox
+   (of another subscription, or a mailbox record of `mailbox list`) is `unchanged` (`in_use`): a new password would
+   lock that mailbox out. A mail account that two named subscriptions match is `unchanged` for both (`shared`): its
+   password would be replaced twice and the first subscription's mailbox would stop working within the same run.
+   Nothing of an unmatched mail account is ever sent back to the provider.
 3. `--dry-run` stops here: each match is `planned` with the mail account's login and the IMAP host, nothing changes.
 4. Otherwise a device that checks mailboxes is chosen first (none: `no_device` before anything changed), then one
    subscription at a time: a new password (`new_password`, `PASSWORD_LENGTH` characters of `secrets`) is set on that
@@ -37,9 +41,10 @@ from __future__ import annotations
 
 import secrets
 import string
+from collections import Counter
 from typing import Any
 
-from agent_platform import subscriptions, vnc
+from agent_platform import mailboxes, subscriptions, vnc
 from agent_platform.account import Account
 from agent_platform.commands import Context
 from agent_platform.credentials import read_record, valid_kas
@@ -79,15 +84,25 @@ def _credential(account: Account) -> Kas:
     return found
 
 
-def _selected(account: Account, args: Any) -> list[dict[str, Any]]:
+def _selected(account: Account, args: Any) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Every subscription of `subscriptions list` and the ones the command names (module docstring point 1)."""
     entries = subscriptions.overview(account)["subscriptions"]
     if args.id is None:
-        return [entry for entry in entries if not entry["primary"]]
+        return entries, [entry for entry in entries if not entry["primary"]]
     wanted = uuid_argument(args.id)
     chosen = [entry for entry in entries if entry["id"] == wanted]
     if not chosen:
         raise PlatformError("not_found")
-    return chosen
+    return entries, chosen
+
+
+def _in_use(account: Account, entries: list[dict[str, Any]]) -> set[str]:
+    """The addresses (lower case) of every own mailbox already stored: of a subscription (`subscriptions list`) or of
+    a mailbox record that opens (`mailboxes.overview`, the list of `mailbox list`) - module docstring point 2."""
+    found = {str(entry["mailbox"]).lower() for entry in entries if entry.get("mailbox") is not None}
+    boxes = mailboxes.overview(account)["mailboxes"]
+    found.update(str(box["email"]).lower() for box in boxes if box["status"] == "verified")
+    return found
 
 
 def _skip(entry: dict[str, Any]) -> str | None:
@@ -107,11 +122,13 @@ def _row(entry: dict[str, Any]) -> dict[str, Any]:
     return {"subscription_id": entry["id"], "name": entry.get("name"), "email": entry.get("email")}
 
 
-def _match(entry: dict[str, Any], accounts: list[MailAccount]) -> MailAccount | str:
+def _match(entry: dict[str, Any], accounts: list[MailAccount], used: set[str]) -> MailAccount | str:
     found = [item for item in accounts if str(entry["email"]).lower() in item.addresses]
     if not found:
         return "no_match"
-    return found[0] if len(found) == 1 else "ambiguous"
+    if len(found) > 1:
+        return "ambiguous"
+    return "in_use" if used.intersection(found[0].addresses) else found[0]
 
 
 def _check(account: Account, target: tuple[str, Any], record_id: str, seconds: int) -> dict[str, Any]:
@@ -177,23 +194,29 @@ def from_kas(account: Account, args: Any, _context: Context) -> dict[str, Any]:
 
 
 def _run(account: Account, args: Any, kas: Kas) -> dict[str, Any]:
-    entries = _selected(account, args)
+    entries, chosen = _selected(account, args)
     try:
         accounts = kas.mail_accounts()
     except KasError as error:
         raise PlatformError("kas_refused", reason=error.code) from None
+    used = _in_use(account, entries)
     rows: list[dict[str, Any]] = []
-    work: list[tuple[dict[str, Any], dict[str, Any], MailAccount]] = []
-    for entry in entries:
+    matched: list[tuple[dict[str, Any], dict[str, Any], MailAccount]] = []
+    for entry in chosen:
         row = _row(entry)
         rows.append(row)
         skipped = _skip(entry)
-        found = _match(entry, accounts) if skipped is None else skipped
+        found = _match(entry, accounts, used) if skipped is None else skipped
         if isinstance(found, str):
             row.update(result="unchanged", reason=found)
             continue
         row.update(mail_login=found.login, imap_host=imap_host(kas.login))
-        work.append((entry, row, found))
+        matched.append((entry, row, found))
+    shared = Counter(mail.login for _entry, _row, mail in matched)
+    work = [item for item in matched if shared[item[2].login] == 1]
+    for _entry, row, mail in matched:
+        if shared[mail.login] > 1:
+            row.update(result="unchanged", reason="shared")
     if args.dry_run:
         for _entry, row, _mail in work:
             row["result"] = "planned"

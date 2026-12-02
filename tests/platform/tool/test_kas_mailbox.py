@@ -20,6 +20,7 @@ from agent_platform.errors import PlatformError
 from agent_runner.crypto.ids import uuid7
 
 from .conftest import Tool
+from .fakes import mailboxes as mailbox_routes
 from .fakes.kas import LOGIN, PASSWORD, TOKEN, KasFake
 from .fakes.kas import account as mail_account
 from .fakes.relay import opened, relay
@@ -32,6 +33,12 @@ ORG = "01930001-0000-7000-8000-0000000000aa"
 TAKE = ("subscriptions", "mailbox", "--from-kas")
 DONE = {"step": "done", "valid": True}
 REFUSED = {"step": "done", "valid": False}
+
+
+@pytest.fixture(autouse=True)
+def mailboxes(hub: HubFake) -> None:
+    """The mailbox records of the hub double (`mailbox list`), which the takeover reads for mail accounts in use."""
+    mailbox_routes.install(hub)
 
 
 @pytest.fixture
@@ -302,6 +309,42 @@ def test_one_subscription_by_id_and_a_clean_run(tool: Tool, hub: HubFake, accoun
     hub.credentials[(account.id, KIND)] = {"record": primary, "version": 1}
     code, named = tool.run(*TAKE, "--id", primary["header"]["id"])
     assert (code, named["subscriptions"][0]["reason"]) == (0, "primary")
+
+
+def test_a_mail_account_in_use_or_matched_twice_is_never_changed(
+    tool: Tool, hub: HubFake, account: User, kas_api: KasFake
+) -> None:
+    device_for(tool, hub, account)
+    store_kas(tool)
+    kas_api.accounts = [
+        mail_account("m0000001", "ada@example.org", "alias@example.org"),
+        mail_account("m0000002", "ben@example.org", "bot@example.org"),
+    ]
+    ada = subscription(hub, account, "ada@example.org", 1.0, name="Ada")
+    alias = subscription(hub, account, "alias@example.org", 2.0, name="Alias")
+    ben = subscription(hub, account, "ben@example.org", 3.0, name="Ben")
+    box = ("--email", "Bot@Example.org", "--imap-host", "imap.example.org", "--imap-user", "bot")
+    code, added = tool.run("mailbox", "add", "--name", "signup", *box, stdin="KASCANARY-box\n")
+    assert code == 0, added
+    code, answer = tool.run(*TAKE, "--all-missing")
+    assert code == 0, answer
+    rows = {row["subscription_id"]: row for row in answer["subscriptions"]}
+    assert [(rows[item]["result"], rows[item]["reason"]) for item in (ada, alias, ben)] == [
+        ("unchanged", "shared"),
+        ("unchanged", "shared"),
+        ("unchanged", "in_use"),  # the mail account of the stored mailbox record
+    ]
+    assert (rows[ada]["mail_login"], rows[alias]["mail_login"]) == ("m0000001", "m0000001")
+    assert kas_api.passwords == {}
+    # one of the two, named on its own, takes the mail account over; the other one then finds it in use
+    relay(hub).script["mailbox.check"] = [[(DONE, True)]]
+    code, one = tool.run(*TAKE, "--id", ada, "--wait", "5")
+    assert (code, one["subscriptions"][0]["result"]) == (0, "set_checked"), one
+    code, again = tool.run(*TAKE, "--all-missing", "--dry-run")
+    assert code == 0, again
+    rows = {row["subscription_id"]: row for row in again["subscriptions"]}
+    assert (rows[ada]["reason"], rows[alias]["reason"], rows[ben]["reason"]) == ("mailbox_present", "in_use", "in_use")
+    assert set(kas_api.passwords) == {"m0000001"}
 
 
 def test_a_failure_of_one_subscription_never_stops_the_others(

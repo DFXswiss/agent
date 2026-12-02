@@ -43,6 +43,11 @@ Builds on [ADR-100](100-parallel-subscription-logins.md) §1 (an own mailbox per
   reason (`primary`, `unverifiable`, `no_email`, `mailbox_present`).
 - `get_mailaccounts` once; a candidate's address is compared with every address of every mail account, exactly and
   ignoring case. No match is `unchanged` `no_match`, two mail accounts with the address are `unchanged` `ambiguous`.
+- A mail account that already carries the address of a stored own mailbox (of another subscription, or a mailbox
+  record of `mailbox list`) is `unchanged` `in_use`: its new password would lock that mailbox out. A mail account that
+  two of the named subscriptions match is `unchanged` `shared` for both: setting its password twice would leave the
+  first subscription with a mailbox that no longer opens while its result said `set_checked`. One of them can be named
+  with `--id`; the others then see the mail account `in_use`.
 - `--dry-run` ends here: each match is `planned` with the mail account's login and the IMAP host. Nothing is written.
 - Otherwise a device that checks mailboxes (`subscriptions.parallel`) is chosen before anything changes (none:
   `no_device`, nothing changed). Then one subscription at a time: a new password of 32 random letters and digits
