@@ -2,5 +2,5 @@
 import type { NavEntry } from '../../nav';
 
 export const nav: NavEntry[] = [
-  { id: 'github', order: 63, group: 'org', to: '/o/:org/github', labelKey: 'identities.nav' },
+  { id: 'github', order: 63, group: 'org', to: '/o/:org/github', labelKey: 'githubnav.nav' },
 ];
