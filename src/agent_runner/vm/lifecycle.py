@@ -351,12 +351,15 @@ class VmManager:
         `dedicated` (a task of a test workgroup, ADR-112) a VM made for that task only. `bond` says what ties the
         session to a preferred VM without room (HOT-48). The VMs of `avoid` are left out (HOT-42: the VM a start just
         failed on - its session starts again elsewhere). Every placement, also a refused one, is logged
-        (`vm.placement`) and counted (`placements`)."""
+        (`vm.placement`) and counted (`placements`). A resume (`bond.vm_id`: the session has a VM already; it is not
+        booked here, `prompts.resume` moves its row once the guest took it) is held on the chosen VM instead
+        (`VmEnv.held`) until its guest runs it, so concurrent placements see its room taken (ADR-364 addendum 1)."""
         try:
             await asyncio.wait_for(self._reconciled.wait(), RECONCILE_WAIT_S)
         except TimeoutError:
             raise RunnerError("vm_start_failed", "reconcile") from None
         placement = Placement()
+        logged = session_id if session_id is not None or bond is None or bond.vm_id is None else bond.session_id
         async with self.lock(wg_id):
             try:
                 if dedicated is None:
@@ -364,11 +367,13 @@ class VmManager:
                 else:
                     row = await self._dedicated(org_id, wg_id, prefer, dedicated, placement)
             except RunnerError as exc:
-                self._placed(wg_id, session_id, None, placement, code=exc.code)
+                self._placed(wg_id, logged, None, placement, code=exc.code)
                 raise
             if session_id is not None:
                 await records.assign_session(self.env.db, session_id, row.id)
-            self._placed(wg_id, session_id, row, placement)
+            elif bond is not None and bond.vm_id is not None:
+                self.env.held.setdefault(row.id, {})[bond.session_id] = self.env.clock()
+            self._placed(wg_id, logged, row, placement)
             return row
 
     async def _dedicated(
@@ -568,17 +573,21 @@ class VmManager:
         session - a new task, a new main session of a task, a new subagent with its own empty workspace - has nothing
         on the VM and always leaves (ADR-364 addendum 1: a VM below its reserve is filled no further, also not for a
         task that works there). A resume of a session on its own VM is tied to it while its conversation exists only
-        there: a resumed subagent (no checkpoint, `subagent_resume`), a main session of which another session of its
-        task works there (`task_active`), or one without a complete checkpoint (the checkpoint's hold such as
-        `checkpoint_due`, the golden switch's rule, ADR-093). Such a resume starts there only with room for itself
+        there: a resumed subagent (no checkpoint, `subagent_resume`) or a main session without a complete checkpoint
+        (the golden switch's rule, ADR-093) - named `task_active` when another session of its task works there, else by
+        the checkpoint's hold such as `checkpoint_due`. A complete checkpoint moves along, also away from working
+        sessions of its task (they reach it through the runner). Such a resume starts there only with room for itself
         (`Room.takes_resume`), else it waits for room (`vm_full`, `_preferred`)."""
         if bond is None or bond.vm_id != row.id:
             return None
         if bond.depth > 0:
             return "subagent_resume"
+        hold = (await self.retire.checkpoints(row, [bond.session_id]))[bond.session_id]
+        if hold is None:
+            return None  # a complete checkpoint moves along; its task's other sessions reach it through the runner
         if await records.task_active_on(self.env.db, row.id, bond.task_id, bond.session_id):
             return "task_active"
-        return (await self.retire.checkpoints(row, [bond.session_id]))[bond.session_id]
+        return hold
 
     async def _unless_aside(self, exc: RunnerError, row: VmRow) -> None:
         """Raise `exc` again unless the failed restart set the VM aside (HOT-34) or its row went away meanwhile; a VM
@@ -648,9 +657,13 @@ class VmManager:
             # both places that refuse with `vm_full` name the VM and its room (`_preferred`, `_choose`)
             assert placement.tied is not None
             assert placement.room is not None
-            alert: dict[str, str | int] = {"vm_id": placement.tied, "wg_id": wg_id, "stay": str(placement.stay)}
-            if session_id is not None:
-                alert["session_id"] = session_id
+            # only a resume waits, and its placement names it (`ensure_vm`)
+            alert: dict[str, str | int] = {
+                "vm_id": placement.tied,
+                "wg_id": wg_id,
+                "stay": str(placement.stay),
+                "session_id": str(session_id),
+            }
             env.log("alert vm_full_wait", alert | placement.room.fields())
 
     async def _movable(self, row: VmRow) -> bool:

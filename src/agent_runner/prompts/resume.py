@@ -141,17 +141,30 @@ class Resumer:
         self.env = env
         self.starter = Starter(env)
         self.attempts: dict[str, int] = {}
+        self.waiting: set[str] = set()
+        """Sessions whose last resume waited for room (`vm_full`): their caller names that cause (`subagents.turns`)."""
 
     async def resume(self, session: LocalSession, amend: Amend | None = None) -> str:
         """`resumed`, `retry` (guest or VM not reachable now, or the store too busy) or the failure reason the session
         ended with; `amend` completes the request of a child session (module docstring). It runs in its turn of the
         daemon's queue of starts and resumes (`sessions.gate`, HOT-42)."""
         async with self.env.turn("resume", session.id):
+            if await self._gone(session.id):
+                return ENDED
             made: list[str] = []
             try:
                 return await self._resume_once(session, amend, made)
             except PoolTimeout:
                 return await self._store_busy(session.id, made)
+
+    async def _gone(self, sid: str) -> bool:
+        """The session ended or is stopping before its resume began: no VM is restarted or cloned for it."""
+        async with self.env.transaction() as conn:
+            found = await records.get(conn, sid)
+        if found is not None and found.state not in records.FINAL and found.state != "stopping":
+            return False
+        self.env.line(f"resume_ended session_id={sid}")
+        return True
 
     async def _store_busy(self, sid: str, made: list[str]) -> str:
         """The store gave no connection in time. A guest session the attempt already created (`made`: its VM) is
@@ -173,12 +186,14 @@ class Resumer:
     async def _resume_once(self, session: LocalSession, amend: Amend | None, made: list[str]) -> str:
         env = self.env
         sid = session.id
+        self.waiting.discard(sid)
         desired = await self._child_model(desired_of(env, session))
         placed: VmRow | Exception
         try:
             placed = await self._place(session, desired)
         except StartFailed as exc:
             if exc.reason == VM_FULL:
+                self.waiting.add(sid)
                 # ADR-364 addendum 1: no resume on a VM below its reserve. It waits for room before any transition:
                 # the session stays as it is (`suspended`, not counted as working on the VM), nothing is reported to
                 # the hub - whose watchdog of undelivered prompts keeps bounding the wait (second review) -, and the

@@ -576,6 +576,15 @@ def test_a_resume_that_must_be_retried_or_that_ended_the_child(rig: Rig) -> None
         outcomes[:] = [RETRY] * 4
         retried = await instruct(found, parent, child)
         assert (retried.state, retried.error_code, retried.retryable) == ("failed", "upstream_error", True)
+        assert retried.answer is not None
+        assert retried.answer["error"]["message"] == turns.UNREACHABLE
+        # its VM has no room for the resume (ADR-364 addendum 1): the message names that cause
+        turns_of.resumer.waiting.add(child)
+        outcomes[:] = [RETRY] * 4
+        waiting = await instruct(found, parent, child)
+        assert waiting.answer is not None
+        assert (waiting.retryable, waiting.answer["error"]["message"]) == (True, turns.NO_ROOM)
+        turns_of.resumer.waiting.discard(child)
         outcomes[:] = ["vm_start_failed"]
         ended = await instruct(found, parent, child)
         assert (ended.state, ended.error_code) == ("failed", "not_found")

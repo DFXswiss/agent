@@ -223,6 +223,10 @@ class VmEnv:
     """Placements of sessions by reason (`agent_runner_vm_placements_total{reason}`, HOT-32)."""
     room_checks: dict[str, int] = field(default_factory=dict)
     """Room checks of running VMs by result (`agent_runner_vm_room_checks_total{result}`, HOT-32)."""
+    held: dict[str, dict[str, float]] = field(default_factory=dict)
+    """Resumes placed on a VM whose guest does not run them yet, by VM and session, with the `clock` of the placement
+    (`VmManager.ensure_vm`, `vm.room.checker`): each holds room there until its guest reports it working, at most
+    `vm.room.HOLD_S` (review of ADR-364 addendum 1: concurrent resumes all saw the same room)."""
     admission: Admission = field(default_factory=_admission)
     """The device's one admission (`agent_runner.admission`, shared with the work VMs): its transaction (`lock`, the
     pool's slot lock), the order of the kinds (fewest active first), CPU; default: idle CPU."""

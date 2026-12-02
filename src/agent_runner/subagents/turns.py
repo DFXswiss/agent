@@ -66,6 +66,8 @@ SUSPENDED = frozenset({"suspended", "resuming"})
 NOT_CHILD = "The session is no running subagent of this session."
 ENDED = "The subagent ended before it received the instruction."
 UNREACHABLE = "The computer of the subagent cannot be reached now."
+NO_ROOM = "The computer of the subagent has no free memory right now; try again later."
+"""A suspended child whose VM has no room for its resume (`vm_full`, ADR-364 addendum 1): it waits there."""
 REFUSED = "The computer of the subagent refused the instruction."
 WAIT_S = 1.0
 TASK_LOCK = "task:"
@@ -191,7 +193,8 @@ class Turns:
                 # without room on its VM the resume waits (`retry`, ADR-364 addendum 1): the instruction is retryable
                 outcome = await self.resumer.resume(child, self.c.resume_request)
             if outcome == RETRY:
-                raise OperationFailed("upstream_error", retryable=True, message=UNREACHABLE)
+                message = NO_ROOM if child.id in self.resumer.waiting else UNREACHABLE
+                raise OperationFailed("upstream_error", retryable=True, message=message)
             if outcome != RESUMED:
                 raise OperationFailed("not_found", message=ENDED)
             async with store_session(self.env.db) as conn:

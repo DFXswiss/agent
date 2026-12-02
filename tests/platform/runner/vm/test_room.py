@@ -66,7 +66,7 @@ def test_one_more_session_fits_while_the_vms_ram_and_cpu_last() -> None:
 
 
 def test_a_new_task_keeps_the_reserve_for_the_subagents_of_the_tasks_there() -> None:
-    """HOT-32: subagents run in the VM of their task and are never refused, so the room is kept when a new task is
+    """HOT-32: new subagents prefer the VM of their task and are never refused, so the room is kept when a new task is
     placed - one more task as large as the largest one there, its subagents included, must still fit."""
     ids = [f"0193000a-0000-7000-8000-0000000000{index:02d}" for index in range(4)]
     # four sessions of 1 GiB at a load of 2.0 on 4 vCPUs (50 %)
@@ -192,7 +192,9 @@ def test_the_checker_logs_its_judgement_and_an_unmeasured_vm_has_no_room() -> No
     async def tasks_of(_row: Any) -> dict[str, str]:
         return {}
 
-    env = SimpleNamespace(client=client, settings=SimpleNamespace(cpus=16), log=lambda n, f: logs.append((n, f)))
+    env = SimpleNamespace(
+        client=client, settings=SimpleNamespace(cpus=16), log=lambda n, f: logs.append((n, f)), held={}, clock=lambda: 0
+    )
     check = room.checker(env, load_max=0.85, tasks_of=tasks_of)
     found = asyncio.run(check(ROW))
     assert (found.fits, found.measured) == (True, True)
@@ -204,6 +206,26 @@ def test_the_checker_logs_its_judgement_and_an_unmeasured_vm_has_no_room() -> No
                              "load_pct": 12, "reserve_mib": 2048, "after_pct": 12}),
         ("vm.session_room", {"vm_id": "vm-0000000a", "fits": "unknown"}),
     ]  # fmt: skip
+
+
+def test_a_placed_resume_holds_room_until_its_guest_runs_it() -> None:
+    """Review of ADR-364 addendum 1: concurrent resumes all saw the same room. A resume placed on a VM (`VmEnv.held`)
+    holds one more largest task there until its guest reports it in a state other than `suspended` (its memory is
+    measured then) or `HOLD_S` passed; the held room counts as `pending`."""
+    sid = "0193000a-0000-7000-8000-000000000000"
+    now = [1000.0]
+    env = SimpleNamespace(held={"vm-0000000a": {sid: 1000.0, "gone": 1000.0 - room.HOLD_S}}, clock=lambda: now[0])
+    suspended = measured(4, 1.0, {"suspended": 0})
+    assert room.held(env, "vm-0000000a", suspended) == 1  # the old one expired, the suspended one holds
+    with_hold = room.judge(suspended, cpus=4, load_max=0.85, held=1)
+    assert (with_hold.pending, with_hold.available_mib) == (1, 4 * 1024 - 512)
+    assert room.held(env, "vm-0000000b", suspended) == 0
+    running = measured(4, 1.0, {"working": GIB})
+    assert room.held(env, "vm-0000000a", running) == 0  # its guest runs it now
+    assert env.held == {}
+    env.held = {"vm-0000000a": {sid: 1000.0}}
+    now[0] += room.HOLD_S
+    assert room.held(env, "vm-0000000a", suspended) == 0
 
 
 def test_the_finding_of_2026_11_27_is_full() -> None:

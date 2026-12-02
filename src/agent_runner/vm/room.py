@@ -83,6 +83,9 @@ PENDING_MIB = 512
 workgroup VM used 350-510 MB, 2026-11-26)."""
 PENDING_LOAD = 0.5
 """Load reserved at least for such a session (a starting agent; 11 sessions made a load of 4.3, 2026-11-27)."""
+HOLD_S = 300.0
+"""The longest a placed resume holds room on its VM before its guest reports it (`held`): a resume takes seconds to
+a minute; by then it runs (its memory is measured) or it failed."""
 GUEST_TIMEOUT_S = 2.0
 ENDED = frozenset({"stopped", "failed"})
 
@@ -182,11 +185,14 @@ def memory_state(metrics: GuestMetrics) -> str:
     return "ok"
 
 
-def judge(metrics: GuestMetrics, cpus: int, load_max: float, tasks: Mapping[str, str] | None = None) -> Room:
+def judge(
+    metrics: GuestMetrics, cpus: int, load_max: float, tasks: Mapping[str, str] | None = None, held: int = 0
+) -> Room:
     """Whether one more task as large as the largest task on the VM fits (module docstring); a session without a known
     task counts as a task of its own. A session placed on the VM that its guest does not report yet (`tasks` names
     it, the guest does not: still starting) uses nothing measurable yet; it is reserved as one more largest task, at
-    least `PENDING_MIB` and `PENDING_LOAD` (`pending`)."""
+    least `PENDING_MIB` and `PENDING_LOAD` (`pending`) - and so is each of the `held` resumes placed there that the
+    guest does not run yet (`VmEnv.held`)."""
     total, used = metrics.vm["mem_total_bytes"], metrics.vm["mem_used_bytes"]
     known = tasks or {}
     memory: dict[str, int] = {}
@@ -198,7 +204,7 @@ def judge(metrics: GuestMetrics, cpus: int, load_max: float, tasks: Mapping[str,
         memory[task] = memory.get(task, 0) + (session.values.get("mem_current_bytes") or 0)
         count[task] = count.get(task, 0) + 1
     reported = {session.session_id for session in metrics.sessions}
-    pending = sum(1 for session_id in known if session_id not in reported)
+    pending = sum(1 for session_id in known if session_id not in reported) + held
     largest = max(memory, key=lambda task: (memory[task], count[task]), default=None)
     need = 0 if largest is None else memory[largest]
     share = 0.0 if largest is None else metrics.load1 / sum(count.values()) * count[largest]
@@ -233,8 +239,27 @@ def checker(env: Any, *, load_max: float, tasks_of: TasksOf) -> Callable[[VmRow]
 
     async def session_room(row: VmRow) -> Room:
         metrics = await measure(env.client, row)
-        room = UNMEASURED if metrics is None else judge(metrics, row.cpus, load_max, await tasks_of(row))
+        if metrics is None:
+            room = UNMEASURED
+        else:
+            room = judge(metrics, row.cpus, load_max, await tasks_of(row), held(env, row.id, metrics))
         env.log("vm.session_room", {"vm_id": row.id, **room.fields()})
         return room
 
     return session_room
+
+
+def held(env: Any, vm_id: str, metrics: GuestMetrics) -> int:
+    """The resumes placed on the VM that its guest does not run yet (`VmEnv.held`); a resume the guest reports in a
+    state other than `suspended` uses measured memory now and one older than `HOLD_S` has started or ended - both are
+    dropped."""
+    found = env.held.get(vm_id)
+    if not found:
+        return 0
+    running = {session.session_id for session in metrics.sessions if session.state != "suspended"}
+    now = env.clock()
+    for session_id in [sid for sid, since in found.items() if sid in running or now - since >= HOLD_S]:
+        del found[session_id]
+    if not found:
+        del env.held[vm_id]
+    return len(found)

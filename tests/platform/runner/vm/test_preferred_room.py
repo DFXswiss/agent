@@ -101,6 +101,7 @@ def test_a_resume_leaves_its_full_vm_for_a_vm_with_room_with_its_complete_checkp
         "wg_id": WG_A,
         "vm_id": other,
         "reason": "moved",
+        "session_id": session,
         "cpus": 4,
         "memory_mib": 8192,
         **ROOM.fields(),
@@ -291,6 +292,33 @@ def test_a_resume_with_a_complete_checkpoint_stays_where_it_has_room_for_itself(
     assert chosen == full
     line = placements(harness)[-1]
     assert (line["reason"], line["fits"], line["passed_over"], line.get("stay")) == ("preferred", "no", "none", None)
+
+
+def test_a_resume_with_a_complete_checkpoint_moves_away_from_its_working_task_and_holds_its_room(
+    harness: Harness,
+) -> None:
+    """Fourth review of ADR-364 addendum 1: a main session with a complete checkpoint whose subagents work on its full
+    VM moves (its children reach it through the runner) instead of waiting; the VM it is placed on holds room for it
+    (`VmEnv.held`) until its guest runs it, and the placement names the session."""
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+    rooms: dict[str, Room] = {}
+
+    async def body(manager: VmManager) -> Any:
+        full, other = await two_vms(harness, rooms)(manager)
+        StoreHook().install(manager)
+        session = paused(harness, full)
+        complete(harness, session)
+        child = harness.session(full, WG_A, "working")
+        harness.sql("UPDATE runner.session SET task_id = %s WHERE id = %s", (task_of(harness, session), child))
+        chosen = await manager.ensure_vm(ORG, WG_A, prefer=[full], bond=resume_bond(harness, session))
+        return other, session, chosen.id, {vm: set(found) for vm, found in manager.env.held.items()}
+
+    other, session, chosen, held = harness.run(body)
+    assert chosen == other
+    assert held == {other: {session}}
+    line = placements(harness)[-1]
+    assert (line["reason"], line["session_id"]) == ("moved", session)
 
 
 def test_only_a_lack_of_room_makes_a_resume_that_left_its_vm_wait(harness: Harness) -> None:

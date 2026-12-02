@@ -2055,9 +2055,12 @@ A new need of sessions is checked against this rule before a VM tool is offered 
 - Created only after hub acceptance of `subagent.request` (the limits depth and total are settings of the hub,
   ADR-088 §2, enforced in check H4; the runner pre-checks them with the values of the device state's `limits`). How
   many children run at once is no fixed number (ADR-075 addendum 2); an older hub's `subagent_max_running` is read
-  past. A child - and the resume of a suspended child - is never refused because the VM of its task is full: it
-  belongs to running work (HOT-32). The room for children is kept when a new task is placed (§3.3.1).
-- Same VM, new sandbox, `depth = parent.depth + 1`, `parent_session_id` set, same task. Model access as for the main
+  past. A child is never refused because the VM of its task is full: it belongs to running work (HOT-32). It never
+  starts on a VM without its reserve either (ADR-364 addendum 1): a new child prefers its parent's VM and starts on
+  another VM of the workgroup when that one has no room (`reason=moved`); a suspended child, whose conversation exists
+  only on its own VM, resumes there with room for itself and otherwise waits (`vm_full`, the instruction fails
+  retryable). The room for children is kept when a new task is placed (§3.3.1).
+- The parent's VM when it has room (else another VM of the workgroup, above), new sandbox, `depth = parent.depth + 1`, `parent_session_id` set, same task. Model access as for the main
   session (§10.7: the owner's preference, `fallback`, the task's `model_consent`, the freest allowed access first),
   model of the parent. A given `model_id` must be in the catalog of some access kind (`model_not_allowed`) and is then
   required: the child takes only an access whose catalog allows it (a DeepSeek model: `platform`), under the same
@@ -2074,7 +2077,8 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   like a main session (never while an instruction waits) and resumed with its conversation by the next instruction.
 - **Instructions.** `subagent.instruct {session_id, prompt}` gives a child of the requesting session its next
   instruction (runner pre-check: a child of this session in the same task that has not ended, else `not_found`; a
-  suspended child is resumed, so the VM's measured room is checked, `limit_exceeded`).
+  suspended child is resumed on its own VM when that VM has room for it, else the instruction fails retryable
+  `upstream_error` until there is room, §3.3.1).
   Instructions of one child (`runner.subagent_instruction`, the request first) are handed over one at a time in the
   order of their creation, one per turn: the next waits until the child accepted the previous one and that turn
   ended. The executor resumes a suspended child, registers the prompt at the guest with the child's sender line

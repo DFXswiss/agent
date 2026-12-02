@@ -288,8 +288,30 @@ def test_a_resume_tied_to_its_vm_without_room_waits(rig: Rig) -> None:
         assert sid not in resumer.attempts
         assert any(f"resume_deferred session_id={sid} reason=vm_full" in line for line in pk.lines)
         assert not [name for name, _ in pk.guest.calls if name == "create_session"]
+        assert sid in resumer.waiting  # the cause a child's instruction names (`subagents.turns`)
         pk.kit.vms.error = None  # room again: the next attempt resumes it
         assert await resumer.resume(await pk.session(sid)) == "resumed"
+        assert sid not in resumer.waiting
+        # stopped before its resume began: no VM is chosen (none restarted or cloned for it)
+        gone = await pk.add_session(2, state="suspended")
+        session = await pk.session(gone)
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET state = 'stopping' WHERE id = %s", (gone,))
+        calls = len(pk.kit.vms.calls)
+        assert await resumer.resume(session) == "ended"
+        assert len(pk.kit.vms.calls) == calls
+        # stopped while its VM was chosen: no guest session is started
+        late = await pk.add_session(3, state="suspended")
+        ensure = pk.kit.vms.ensure_vm
+
+        async def stopped_meanwhile(*args: Any, **kwargs: Any) -> Any:
+            async with env.pool.connection() as conn:
+                await conn.execute("UPDATE runner.session SET state = 'stopped' WHERE id = %s", (late,))
+            return await ensure(*args, **kwargs)
+
+        pk.kit.vms.ensure_vm = stopped_meanwhile  # type: ignore[method-assign]
+        assert await resumer.resume(await pk.session(late)) == "ended"
+        assert not [name for name, _ in pk.guest.calls if name == "create_session"][1:]
 
     run(rig, body)
 

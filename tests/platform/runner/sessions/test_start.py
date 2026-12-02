@@ -160,7 +160,8 @@ def test_the_vm_preferences_of_a_start(rig: Rig) -> None:
         child = desired(3, depth=1, parent_session_id=session_id(2))
         assert (await starter.start(child)).started
         assert found.vms.calls[-1]["prefer"] == [first.vm_id]
-        # HOT-48: what ties the session to a full preferred VM - a subagent stays in its parent's VM
+        # HOT-48: the bond of a new session names no VM of its own - a new subagent prefers its parent's VM but leaves
+        # it without room (ADR-364 addendum 1); only a resume is tied
         assert found.vms.bonds[-2:] == [Bond(session_id(2), pinned.task_id), Bond(session_id(3), child.task_id, 1)]
         unknown = desired(4, resume_from=session_id(99))
         assert (await starter.start(unknown)).started

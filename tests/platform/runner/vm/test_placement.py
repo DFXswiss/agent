@@ -246,7 +246,9 @@ def test_a_session_placed_but_not_started_yet_holds_its_room(harness: Harness) -
         vm = await manager.ensure_vm(ORG, WG_A, session_id=running)
         set_state(harness, running, "working")
         manager.env.session_room = room.checker(
-            SimpleNamespace(client=client, log=manager.env.log), load_max=0.85, tasks_of=tasks_of
+            SimpleNamespace(client=client, log=manager.env.log, held={}, clock=manager.env.clock),
+            load_max=0.85,
+            tasks_of=tasks_of,
         )
         # 2.75 GiB available, the largest task 512 MiB, the reserve of 2 GiB stays: room for one more task
         one = await manager.ensure_vm(ORG, WG_A, session_id=first)
