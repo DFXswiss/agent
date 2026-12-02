@@ -32,15 +32,17 @@ Use these when a task reads structured content from public pages with the platfo
    helper in the action record.
 3. **Pick the smallest helper:** `items` for repeated cards (quotes, products, results) with field selectors, `tables`
    for `<table>` data, `pager` for the next page, `downloads` for file links, `links` for link lists, `text` for prose,
-   `wait_for` for an element that renders late (`browser_wait` waits for a text, a URL or a time, not for a CSS
-   selector), `page_info` for size and scroll.
+   `page_info` for size and scroll. To wait until content has rendered, use the tool `browser_wait` with a text that
+   appears with it (for example `{"text": "Showing 1 to"}` for an Ajax table); there is no waiting helper.
 4. **Read what is visible.** The helpers read rendered, visible content only. Do not write your own `fetch()`, XHR,
    navigation or reads of a page's in-memory data into `browser_evaluate`: a page you use must be opened with
    `browser_navigate`, and data you use should be on screen (filter, page or scroll with the tools), so that the record
    shows it.
 5. **Downloads** go through `browser_download` (a `url` from `downloads`, or a `target`), then `Read` the file.
 6. **Answers are bounded.** Every answer stays within 20000 characters of JSON (`browser_evaluate` returns at most
-   24000); `truncated: true` says rows, items or text were left out: narrow `selector`, `match` or `limit`.
+   24000); `truncated: true` says rows, items or text were left out: narrow `selector`, `match` or `limit`. A limit
+   below 1 or not a number gives the default. Links whose URL does not parse are left out of `downloads` and
+   `same_origin` lists and give `null` in `items`.
 7. When a helper fails (`ok: false` with the page error, e.g. `no element matches`), take one `browser_snapshot` and
    choose a better selector.
 
@@ -49,7 +51,6 @@ Arguments (all optional unless stated) and answers:
 | Helper | Arguments | Answer |
 |---|---|---|
 | `page_info` | – | `{url, title, ready, w, h, sx, sy, pw, ph}` |
-| `wait_for` | `selector` (required), `visible`, `timeout_ms` (≤ 15000) | `{found, ms}` |
 | `text` | `selector`, `max_chars` (≤ 16000) | `{url, title, chars, truncated, text}` |
 | `links` | `selector`, `match`, `same_origin`, `limit` (≤ 500) | `{links: [{text, href}], truncated}` |
 | `tables` | `selector`, `index`, `max_rows` (≤ 1000) | `{tables: [{index, id, caption, headers, rows, total_rows}], truncated}` |
@@ -57,14 +58,16 @@ Arguments (all optional unless stated) and answers:
 | `pager` | – | `{next, prev, next_control, prev_control}` |
 | `downloads` | `selector`, `ext`, `match`, `limit` (≤ 500) | `{downloads: [{text, href, ext}], truncated}` |
 
-`selector` scopes the search (default `main`/`article`/`body`). Field specs of `items`: `"css"` (text), `"css@attr"`
-(attribute; `href`/`src` as absolute URLs), `"css*"` (texts of all matches), `""` (the item itself). `pager`: `next`
-is the URL of the next page; `next: null` with `next_control: true` is a script button (click it with
-`browser_click`); `next_control: false` means no usable control.
+`selector` scopes the search (default `main`/`article`/`body`); for `tables` it may also name the table itself
+(`#example`). Field specs of `items`: `"css"` (text), `"css@attr"` (attribute; `href`/`src` as absolute URLs),
+`"css*"` (texts of all matches), `""` (the item itself). `pager`: `next` is the URL of the next page; `next: null`
+with `next_control: true` is a control without a URL of another page (a script button or a `#` link: click it with
+`browser_click`); `next_control: false` means no usable control (none, or disabled on itself or a parent, as on the
+last page).
 </skill>
 
 <helpers>
-downloads: /*dfx-bu:downloads@70c21dc9*/(async()=>{
+downloads: /*dfx-bu:downloads@a5be1545*/(async()=>{
 const clip = (s, n) => {
 s = String(s).replace(/\s+/g, ' ').trim();
 return s.length > n ? s.slice(0, n - 1) + '…' : s;
@@ -82,6 +85,17 @@ return s.display !== 'none' && s.visibility !== 'hidden' && s.opacity !== '0';
 };
 const LIMIT = 20000;
 const ROOM = 64;
+const count = (v, dflt, max) => {
+const n = Math.trunc(Number(v));
+return n >= 1 ? Math.min(n, max) : dflt;
+};
+const url = (href) => {
+try {
+return new URL(href, location.href);
+} catch {
+return null;
+}
+};
 const fit = (list, room) => {
 let used = 0;
 let kept = 0;
@@ -97,12 +111,14 @@ return cut;
 return(async (a) => {
 const ext = (a.ext || ['csv', 'tsv', 'json', 'xml', 'txt', 'pdf', 'zip', 'gz', 'xlsx', 'xls']).map((x) => String(x).toLowerCase());
 const re = a.match ? new RegExp(a.match, 'i') : null;
-const limit = Math.min(Number(a.limit) || 100, 500);
+const limit = count(a.limit, 100, 500);
 const out = [];
 let more = false;
 for (const e of root(a.selector).querySelectorAll('a[href]:not(svg a)')) {
 if (!shown(e)) continue;
-const x = (new URL(e.href).pathname.split('/').pop().split('.').slice(1).pop() || '').toLowerCase();
+const u = url(e.href);
+if (!u) continue;
+const x = (u.pathname.split('/').pop().split('.').slice(1).pop() || '').toLowerCase();
 if (!ext.includes(x) && !e.hasAttribute('download')) continue;
 const text = clip(e.innerText || e.title, 120);
 if (re && !re.test(text) && !re.test(e.href)) continue;
@@ -114,7 +130,7 @@ out.push({ text, href: e.href, ext: x || null });
 }
 return { downloads: out, truncated: fit(out, LIMIT - ROOM) || more };
 })(__ARGS__)})()
-items: /*dfx-bu:items@38e3e969*/(async()=>{
+items: /*dfx-bu:items@b1837b15*/(async()=>{
 const clip = (s, n) => {
 s = String(s).replace(/\s+/g, ' ').trim();
 return s.length > n ? s.slice(0, n - 1) + '…' : s;
@@ -132,6 +148,17 @@ return s.display !== 'none' && s.visibility !== 'hidden' && s.opacity !== '0';
 };
 const LIMIT = 20000;
 const ROOM = 64;
+const count = (v, dflt, max) => {
+const n = Math.trunc(Number(v));
+return n >= 1 ? Math.min(n, max) : dflt;
+};
+const url = (href) => {
+try {
+return new URL(href, location.href);
+} catch {
+return null;
+}
+};
 const fit = (list, room) => {
 let used = 0;
 let kept = 0;
@@ -152,13 +179,13 @@ const [sel, attr] = spec.split('@');
 const read = (n) => {
 if (!attr) return clip(n.innerText, 500);
 const v = n.getAttribute(attr);
-return v !== null && (attr === 'href' || attr === 'src') ? new URL(v, location.href).href : v;
+return v !== null && (attr === 'href' || attr === 'src') ? url(v)?.href ?? null : v;
 };
 if (all) return [...(sel ? el.querySelectorAll(sel) : [el])].map(read);
 const n = sel ? el.querySelector(sel) : el;
 return n ? read(n) : null;
 };
-const limit = Math.min(Number(a.limit) || 200, 1000);
+const limit = count(a.limit, 200, 1000);
 const out = [];
 let more = false;
 for (const el of root(a.selector).querySelectorAll(a.item)) {
@@ -173,7 +200,7 @@ out.push(o);
 }
 return { items: out, truncated: fit(out, LIMIT - ROOM) || more };
 })(__ARGS__)})()
-links: /*dfx-bu:links@b6a59016*/(async()=>{
+links: /*dfx-bu:links@89861ec9*/(async()=>{
 const clip = (s, n) => {
 s = String(s).replace(/\s+/g, ' ').trim();
 return s.length > n ? s.slice(0, n - 1) + '…' : s;
@@ -191,6 +218,17 @@ return s.display !== 'none' && s.visibility !== 'hidden' && s.opacity !== '0';
 };
 const LIMIT = 20000;
 const ROOM = 64;
+const count = (v, dflt, max) => {
+const n = Math.trunc(Number(v));
+return n >= 1 ? Math.min(n, max) : dflt;
+};
+const url = (href) => {
+try {
+return new URL(href, location.href);
+} catch {
+return null;
+}
+};
 const fit = (list, room) => {
 let used = 0;
 let kept = 0;
@@ -205,7 +243,7 @@ return cut;
 };
 return(async (a) => {
 const re = a.match ? new RegExp(a.match, 'i') : null;
-const limit = Math.min(Number(a.limit) || 100, 500);
+const limit = count(a.limit, 100, 500);
 const seen = new Set();
 const out = [];
 let more = false;
@@ -214,7 +252,7 @@ if (!shown(e)) continue;
 const href = e.href;
 const text = clip(e.innerText || e.getAttribute('aria-label') || e.title, 120);
 if (re && !re.test(text) && !re.test(href)) continue;
-if (a.same_origin && new URL(href).origin !== location.origin) continue;
+if (a.same_origin && url(href)?.origin !== location.origin) continue;
 if (seen.has(href + text)) continue;
 if (out.length >= limit) {
 more = true;
@@ -237,7 +275,7 @@ url: clip(location.href, 2000), title: clip(document.title, 500), ready: documen
 w: innerWidth, h: innerHeight, sx: scrollX, sy: scrollY, pw: d.scrollWidth, ph: d.scrollHeight,
 };
 })(__ARGS__)})()
-pager: /*dfx-bu:pager@711e1efb*/(async()=>{
+pager: /*dfx-bu:pager@e0b211cc*/(async()=>{
 const clip = (s, n) => {
 s = String(s).replace(/\s+/g, ' ').trim();
 return s.length > n ? s.slice(0, n - 1) + '…' : s;
@@ -250,15 +288,18 @@ return s.display !== 'none' && s.visibility !== 'hidden' && s.opacity !== '0';
 };
 return(async (a) => {
 const cap = (u) => (u && u.length > 4000 ? null : u);
+const off = (e) => !!e.closest('[disabled],[aria-disabled=true],.disabled');
+const here = (u) => u && u.split('#')[0] === location.href.split('#')[0];
+const target = (u) => (here(u) ? null : u || null);
 const pick = (rel, words) => {
 const r = document.querySelector(`a[rel~=${rel}][href],link[rel~=${rel}][href]`);
-if (r) return [r.href, true];
+if (r && !off(r)) return [target(r.href), true];
 const re = new RegExp('^(' + words + ')$', 'i');
 for (const e of document.querySelectorAll('a[href]:not(svg a),button,[role=link],[role=button]')) {
 const s = clip(e.innerText || e.getAttribute('aria-label') || e.title, 40).replace(/[→←]/g, '').trim();
 if (!re.test(s) || !shown(e)) continue;
-if (e.disabled || e.getAttribute('aria-disabled') === 'true' || /\bdisabled\b/.test(e.className)) break;
-return [e.href || null, true];
+if (off(e)) break;
+return [target(e.href), true];
 }
 return [null, false];
 };
@@ -266,7 +307,7 @@ const [next, nextControl] = pick('next', 'next|next page|›|»|>|weiter|nächst
 const [prev, prevControl] = pick('prev', 'previous|prev|‹|«|<|zurück|vorherige|précédent');
 return { next: cap(next), prev: cap(prev), next_control: nextControl, prev_control: prevControl };
 })(__ARGS__)})()
-tables: /*dfx-bu:tables@d03529c3*/(async()=>{
+tables: /*dfx-bu:tables@3010b218*/(async()=>{
 const clip = (s, n) => {
 s = String(s).replace(/\s+/g, ' ').trim();
 return s.length > n ? s.slice(0, n - 1) + '…' : s;
@@ -284,6 +325,10 @@ return s.display !== 'none' && s.visibility !== 'hidden' && s.opacity !== '0';
 };
 const LIMIT = 20000;
 const ROOM = 64;
+const count = (v, dflt, max) => {
+const n = Math.trunc(Number(v));
+return n >= 1 ? Math.min(n, max) : dflt;
+};
 const fit = (list, room) => {
 let used = 0;
 let kept = 0;
@@ -297,8 +342,9 @@ list.length = kept;
 return cut;
 };
 return(async (a) => {
-const max = Math.min(Number(a.max_rows) || 200, 1000);
-const all = [...root(a.selector).querySelectorAll('table')].filter(shown);
+const max = count(a.max_rows, 200, 1000);
+const r = root(a.selector);
+const all = [...(r.matches('table') ? [r] : []), ...r.querySelectorAll('table')].filter(shown);
 const picked = Number.isInteger(a.index) ? [all[a.index]].filter(Boolean) : all;
 let truncated = false;
 const tables = picked.map((t) => {
@@ -335,7 +381,7 @@ kept.push(t);
 }
 return { tables: kept, truncated };
 })(__ARGS__)})()
-text: /*dfx-bu:text@8bca0add*/(async()=>{
+text: /*dfx-bu:text@fc30b150*/(async()=>{
 const clip = (s, n) => {
 s = String(s).replace(/\s+/g, ' ').trim();
 return s.length > n ? s.slice(0, n - 1) + '…' : s;
@@ -353,8 +399,12 @@ return s.display !== 'none' && s.visibility !== 'hidden' && s.opacity !== '0';
 };
 const LIMIT = 20000;
 const ROOM = 64;
+const count = (v, dflt, max) => {
+const n = Math.trunc(Number(v));
+return n >= 1 ? Math.min(n, max) : dflt;
+};
 return(async (a) => {
-const max = Math.min(Number(a.max_chars) || 6000, 16000);
+const max = count(a.max_chars, 6000, 16000);
 const out = [];
 const block = /^(P|DIV|SECTION|ARTICLE|LI|TR|H[1-6]|BLOCKQUOTE|PRE|DT|DD|FIGCAPTION|CAPTION|HEADER|FOOTER|NAV)$/;
 const inner = 'p,div,section,article,li,tr,h1,h2,h3,h4,h5,h6,blockquote,pre,dt,dd,figcaption,caption,header,footer,nav,table,ul,ol';
@@ -379,7 +429,7 @@ out.push((block.test(n.tagName) ? head : '') + s);
 walk(root(a.selector));
 const url = clip(location.href, 2000);
 const title = clip(document.title, 500);
-let text = out.filter((s, i) => s !== out[i - 1]).join('\n');
+let text = out.filter((s, i) => s !== out[i - 1] || /^(\| |- )/.test(s)).join('\n');
 let truncated = text.length > max;
 text = text.slice(0, max);
 const size = () => JSON.stringify({ url, title, chars: text.length, truncated: false, text }).length;
@@ -388,23 +438,6 @@ text = text.slice(0, Math.floor(text.length * 0.9));
 truncated = true;
 }
 return { url, title, chars: text.length, truncated, text };
-})(__ARGS__)})()
-wait_for: /*dfx-bu:wait_for@0daea481*/(async()=>{
-const shown = (e) => {
-if (getComputedStyle(e).display === 'contents') return shown(e.parentElement);
-if (typeof e.checkVisibility === 'function') return e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
-const s = getComputedStyle(e);
-return s.display !== 'none' && s.visibility !== 'hidden' && s.opacity !== '0';
-};
-return(async (a) => {
-const t0 = Date.now();
-const limit = Math.min(Math.max(a.timeout_ms == null ? 10000 : Number(a.timeout_ms) || 0, 0), 15000);
-for (;;) {
-const e = document.querySelector(a.selector);
-if (e && (!a.visible || shown(e))) return { found: true, ms: Date.now() - t0 };
-if (Date.now() - t0 >= limit) return { found: false, ms: Date.now() - t0 };
-await new Promise((r) => setTimeout(r, 200));
-}
 })(__ARGS__)})()
 </helpers>
 
