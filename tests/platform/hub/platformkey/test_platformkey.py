@@ -159,23 +159,37 @@ def test_a_device_is_refused(desk: Desk, two: tuple[Actor, Actor]) -> None:
     assert desk.audit("platform_key.wraps") == []
 
 
-def test_a_platform_device_reads_every_users_records(desk: Desk, two: tuple[Actor, Actor]) -> None:
-    first, _ = two
+def member(desk: Desk, device: Actor) -> None:
+    """The device as a member of the scene's org (the projection a `device_assign` writes)."""
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq) VALUES (%s, %s, 'device',"
+            " 'device', 0)",
+            (desk.scene.org, device.id),
+        )
+
+
+def test_a_platform_device_reads_the_records_of_the_users_it_serves(desk: Desk, two: tuple[Actor, Actor]) -> None:
+    first, second = two
     writer = desk.scene.writer
     assert desk.put(writer, desk.record(writer), 0).status_code == 200
     target = f"/v1/device/credentials/{writer.id}/github"
+    # a platform device that shares no organization with the user reads nothing
+    assert desk.client(first).get(target).status_code == 404
+    member(desk, first)
     assert desk.client(first).get(target).status_code == 200
     # an organization's records stay with its devices, another org's device reads nothing
     assert desk.client(first).get(f"/v1/device/github-identities?owner_id={desk.scene.org}").status_code == 404
     assert desk.client(desk.stranger_device()).get(target).status_code == 404
-    # notices reach the platform devices once the user's CK is sealed for the platform key
+    # notices reach the platform devices of the user's organizations once the user's CK is sealed for the platform key
     post_root(desk, {"certificate": certificate(desk, 1), "wraps": [key_wrap(first, 1)]})
     with desk.hub.pool.connection() as connection:
         assert store.platform_holders(connection, writer.id) == set()
     body = {"cred_wraps": [cred_wrap(desk, first, writer)]}
     assert desk.client(first).post("/v1/device/platform-key/wraps", json=body).status_code == 200
     with desk.hub.pool.connection() as connection:
-        assert {str(found) for found in store.platform_holders(connection, writer.id)} >= {first.id}
+        assert {str(found) for found in store.platform_holders(connection, writer.id)} == {first.id}
+        assert not store.readable_for_platform(connection, second.id, writer.id)
         assert not store.readable_for_platform(connection, desk.scene.device.id, writer.id)
 
 

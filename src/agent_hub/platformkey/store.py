@@ -31,8 +31,8 @@ without a wrap of the newest epoch (`missing`, which the device may wrap for) an
 the epochs the device holds, ordered by `(user_id, cred_epoch, platform_epoch)` after `after`.
 
 `readable_for_platform` and `platform_holders` serve the credential routes (`agent_hub.credentials.eligibility`): an
-active platform device reads every user's records, and gets their change notices once the user's `CK` is sealed for
-the platform key.
+active platform device reads the records of every user it shares an organization with (whether or not the user
+consented there), and gets their change notices once the user's `CK` is sealed for the platform key.
 """
 
 from __future__ import annotations
@@ -145,7 +145,8 @@ def put_root(
         _check_key_wrap(item, root, epochs, devices)
     stored = sum(_insert_key_wrap(connection, item, wrapped_by=None, now=now) for item in wraps)
     if created or stored:
-        detail = {"epoch": max(epochs), "wraps": stored}
+        made = [int(cast(dict[str, Any], certificate)["cert"]["epoch"])] if created else []
+        detail = {"epoch": max(made + [int(item["epoch"]) for item in wraps]), "wraps": stored}
         append_audit(
             connection, AuditRow(at=now, actor_kind="operator", action="platform_key.put", result="ok", detail=detail)
         )
@@ -312,16 +313,30 @@ def device_view(connection: Connection, device: UUID, after: str | None) -> dict
     }
 
 
+_SHARING = (
+    "SELECT DISTINCT d.principal_id FROM hub.org_member d"
+    " JOIN hub.org_member u ON u.org_id = d.org_id AND u.principal_id = %s AND u.kind = 'user'"
+    " AND u.removed_seq IS NULL WHERE d.kind = 'device' AND d.removed_seq IS NULL"
+)
+
+
+def sharing(connection: Connection, owner: UUID | str) -> set[UUID]:
+    """The active platform devices that are members of an organization in which the user is an active member: the
+    devices that run the user's tasks and therefore read the user's records (a runner verifies a record only for a
+    user of its own organizations)."""
+    members = {UUID(str(row[0])) for row in connection.execute(_SHARING, (str(owner),))}
+    return members & set(platform_devices(connection))
+
+
 def platform_holders(connection: Connection, owner: UUID | str) -> set[UUID]:
-    """The active platform devices, once the user's `CK` is sealed for the platform key at all (else none)."""
+    """The platform devices sharing an organization with the user, once the user's `CK` is sealed for the platform key
+    at all (else none): they get the user's change notices."""
     sealed = connection.execute("SELECT 1 FROM hub.platform_cred_wrap WHERE user_id = %s LIMIT 1", (str(owner),))
-    return set(platform_devices(connection)) if sealed.fetchone() is not None else set()
+    return sharing(connection, owner) if sealed.fetchone() is not None else set()
 
 
 def readable_for_platform(connection: Connection, device: UUID | str, owner: UUID | str) -> bool:
-    """ADR-470: an active platform device may read the credential records of every user (it opens them with `CK`
-    sealed for the platform key; the hub hands out ciphertext only). Never an organization's records."""
-    if UUID(str(device)) not in platform_devices(connection):
-        return False
-    found = connection.execute("SELECT 1 FROM hub.user_identity WHERE user_id = %s", (str(owner),)).fetchone()
-    return found is not None
+    """ADR-470: an active platform device may read the credential records of every user it shares an organization
+    with, whether or not the user consented there (it opens them with `CK` sealed for the platform key; the hub hands
+    out ciphertext only). Never an organization's records."""
+    return UUID(str(device)) in sharing(connection, owner)

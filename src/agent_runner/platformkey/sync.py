@@ -37,6 +37,7 @@ from agent_runner.crypto import platformkey as crypto
 from agent_runner.crypto.encoding import b64u_decode
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.log.platform import CERTIFIED, PlatformState
+from agent_runner.crypto.log.state import USER
 from agent_runner.crypto.log.wraps import CRED
 from agent_runner.orgs.book import OrgBook
 from agent_runner.orgs.db import session
@@ -190,6 +191,7 @@ async def _take_key_wraps(run: Any, conn: Any, items: Iterable[object], seen: Se
 async def _take_cred_wraps(run: Any, conn: Any, items: Iterable[object], seen: Seen, held: Held) -> int:
     """Step 2 of the module docstring; the number of credential keys stored."""
     stored = 0
+    opened: dict[int, bytes | None] = {}
     for item in items:
         if not isinstance(item, dict):
             continue
@@ -201,9 +203,10 @@ async def _take_cred_wraps(run: Any, conn: Any, items: Iterable[object], seen: S
             seen.sealed.add((user, cred_epoch, platform_epoch))
         if (CRED, user, cred_epoch) in held or (SCOPE, SCOPE_ID, platform_epoch) not in held:
             continue
-        platform_key = await load_scope_key(conn, run.sync.storage_key, SCOPE, SCOPE_ID, platform_epoch)
+        if platform_epoch not in opened:  # each epoch's key is opened once per page
+            opened[platform_epoch] = await load_scope_key(conn, run.sync.storage_key, SCOPE, SCOPE_ID, platform_epoch)
         try:
-            key = open_cred_wrap(run.book, cast(bytes, platform_key), item)
+            key = open_cred_wrap(run.book, cast(bytes, opened[platform_epoch]), item)
         except CryptoError as refused:
             _line(run.context, f"cred_wrap_refused user={user} epoch={cred_epoch} code={refused.code}")
             continue
@@ -260,11 +263,13 @@ async def plan(run: Any, conn: Any, seen: Seen, held: Held) -> list[Upload]:
         sig = crypto.sign_platform_wrap(signing, epoch=epoch, recipient=device, wrap=wrap)
         chosen.append((slot, {"epoch": epoch, "device_id": device, "wrap": wrap, "sig": sig}))
     public = b64u_decode(str(seen.certs[epoch]["kem"]), 32)
+    # users of a verified log only: an organization's own `cred` key (also of an org this device left) is never sealed
+    users = {p.id for log in book.logs.values() for p in log.state.principals.values() if p.kind == USER}
     for (scope, owner, cred_epoch), source in sorted(held.items()):
         slot = ("cred", owner, str(cred_epoch), str(epoch))
-        if scope != CRED or source == FORMER_AGENT or owner in book.logs or slot in skip:
+        if scope != CRED or source == FORMER_AGENT or owner not in users or slot in skip:
             continue
-        if (owner, cred_epoch, epoch) in seen.sealed:
+        if (owner, cred_epoch, epoch) in seen.sealed or len(chosen) >= MAX_UPLOAD:
             continue
         key = cast(bytes, await load_scope_key(conn, run.sync.storage_key, CRED, owner, cred_epoch))
         wrap = crypto.wrap_cred_key(public, user=owner, cred_epoch=cred_epoch, platform_epoch=epoch, cred_key=key)

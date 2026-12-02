@@ -161,9 +161,9 @@ def test_a_platform_device_takes_the_key_and_the_credential_keys(rig: Rig) -> No
             hub.missing = [pid(OTHER), pid(DEVICE)]
             hub.cred = [cred_wrap("alice", OTHER), cred_wrap("bob", OTHER)]
             async with session(env.pool) as conn:  # a CK this device holds by an org wrap: sealed for the platform
-                await store_scope_key(
-                    conn, env.sync.storage_key, ("cred", pid("carol"), 2), ck("carol", 2), source="wrap"
-                )
+                await store_scope_key(conn, env.sync.storage_key, ("cred", pid("bob"), 2), ck("bob", 2), source="wrap")
+                # a key of somebody who is no user of a verified log (e.g. an organization it left) is never sealed
+                await store_scope_key(conn, env.sync.storage_key, ("cred", pid("zed"), 1), ck("zed"), source="wrap")
             run = await once(env)
             assert run.halted is None, env.log()
             found = await held(env)
@@ -185,18 +185,18 @@ def test_a_platform_device_takes_the_key_and_the_credential_keys(rig: Rig) -> No
             )
             assert opened == secret(1)
             [sealed] = post["cred_wraps"]
-            assert (sealed["user_id"], sealed["cred_epoch"], sealed["platform_epoch"]) == (pid("carol"), 2, 1)
+            assert (sealed["user_id"], sealed["cred_epoch"], sealed["platform_epoch"]) == (pid("bob"), 2, 1)
             crypto.verify_cred_wrap(
                 b64u_decode(v.sig_pk(DEVICE), 32),
-                user=pid("carol"),
+                user=pid("bob"),
                 cred_epoch=2,
                 platform_epoch=1,
                 wrap=sealed["wrap"],
                 signature=sealed["sig"],
             )
             assert crypto.unwrap_cred_key(
-                secret(1), user=pid("carol"), cred_epoch=2, platform_epoch=1, wrap=sealed["wrap"]
-            ) == ck("carol", 2)
+                secret(1), user=pid("bob"), cred_epoch=2, platform_epoch=1, wrap=sealed["wrap"]
+            ) == ck("bob", 2)
             # a second run uploads nothing again (remembered per daemon) and changes no key
             await once(env)
             assert len(hub.posts) == 1
@@ -248,15 +248,16 @@ def test_pages_refusals_and_the_usable_rule(rig: Rig, monkeypatch: pytest.Monkey
             hub.wraps = [key_wrap(1)]
             hub.cred = [cred_wrap("alice", OTHER), cred_wrap("bob", OTHER)]
             async with session(env.pool) as conn:
-                for user in ("carol", "dave"):
-                    await store_scope_key(conn, env.sync.storage_key, ("cred", pid(user), 1), ck(user), source="wrap")
-            hub.refuse, hub.refuse_slot = "wrap_unauthorized", pid("dave")
+                for user in ("alice", "bob"):
+                    slot = ("cred", pid(user), 2)
+                    await store_scope_key(conn, env.sync.storage_key, slot, ck(user, 2), source="wrap")
+            hub.refuse, hub.refuse_slot = "wrap_unauthorized", pid("bob")
             await once(env)
             found = await held(env)
             assert {("cred", pid("alice"), 1, "platform"), ("cred", pid("bob"), 1, "platform")} <= found
-            assert f"refused code=wrap_unauthorized slot=cred:{pid('dave')}:1:1" in env.log()
+            assert f"refused code=wrap_unauthorized slot=cred:{pid('bob')}:2:1" in env.log()
             memory = platform_sync.memory_for(env.context)
-            assert ("cred", pid("carol"), "1", "1") in memory.done
+            assert ("cred", pid("alice"), "2", "1") in memory.done
             # the refused slot waits for the next platform head; another refusal is logged and never halts the run
             posts = len(hub.posts)
             await once(env)
@@ -331,9 +332,14 @@ def test_malformed_items_and_the_page_bound(rig: Rig, monkeypatch: pytest.Monkey
             hub.wraps = [key_wrap(1)]
             hub.cred = [cred_wrap("alice", OTHER), cred_wrap("bob", OTHER)]
             monkeypatch.setattr(platform_sync, "MAX_PAGES", 1)
+            # nothing beyond MAX_UPLOAD is even sealed
+            monkeypatch.setattr(platform_sync, "MAX_UPLOAD", 0)
+            async with session(env.pool) as conn:
+                await store_scope_key(conn, env.sync.storage_key, ("cred", pid("bob"), 2), ck("bob", 2), source="wrap")
             await once(env)
             found = await held(env)
-            assert len([row for row in found if row[0] == "cred"]) == 1
+            assert len([row for row in found if row[0] == "cred" and row[3] == "platform"]) == 1
+            assert hub.posts == []
 
     asyncio.run(body())
 

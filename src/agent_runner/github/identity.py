@@ -116,8 +116,7 @@ KEY_ABSENT: ContextVar[bool] = ContextVar("github_key_absent", default=False)
 """The acting user's own record exists but this device holds no `CK` to open it (the resolution that is running)."""
 KEY_MISSING = (
     "The GitHub connection of the person who gave this instruction exists, but this device has not received that"
-    " person's credential key yet. Platform devices receive it through the platform key as soon as a platform device"
-    " that holds it has run once; the operation waits for it and continues by itself."
+    " person's credential key yet; the operation waits for it and continues by itself once the key arrives."
 )
 
 
