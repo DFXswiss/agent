@@ -266,6 +266,9 @@ export interface Principal {
   readonly removedByOwner: boolean;
   /** Users: the agent that signed the user's `genesis`/`accept` (its revocation withdraws the consent). */
   readonly joinAgent: string | null;
+  /** Platform devices: joined the org by their own `device_assign_org` (ADR-471); excluded while the verifier's
+   *  platform log gives the org no platform access (`PlatformState.excluded`). */
+  readonly selfJoined?: boolean;
 }
 
 /** The fields of a new principal that only agents and agent-signed joins set. */

@@ -1,4 +1,4 @@
-"""Reconcile step of the platform key (`<area>/reconcile.py:STEPS`, 05-runner.md section 2.5a, ADR-470): order 35,
+"""Reconcile step of the platform key (`<area>/reconcile.py:STEPS`, 05-runner.md section 2.5b, ADR-470): order 35,
 after the device's own key wraps (30) and before anything opens a credential (`platformkey.sync`). A device of an
 organization and a device the verified platform log does not certify skip it."""
 

@@ -1950,6 +1950,23 @@
     },
     {
       "method": "POST",
+      "path": "/v1/device/platform-join",
+      "name": "device-platform-join-post",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-platform-join-post.request.json",
+      "response": "api/device-platform-join-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "E-50"
+    },
+    {
+      "method": "POST",
       "path": "/v1/device/sessions/{session}/browser/live",
       "name": "device-browser-live",
       "section": "6.1",

@@ -1,4 +1,4 @@
-"""The platform key on a platform device (ADR-470, rule E-50; 04-crypto.md section 4.15, 05-runner.md section 2.5a).
+"""The platform key on a platform device (ADR-470, rule E-50; 04-crypto.md section 4.15, 05-runner.md section 2.5b).
 
 One reconcile step (order 35: after the device's own wraps, before credentials are used) on a **certified platform
 device** only; a device of an organization never takes part. Everything it trusts comes from the platform log it
