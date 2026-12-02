@@ -755,6 +755,17 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["provider", "model"],
     },
+    "notification.push_subscribe": {
+        "properties": {
+            "service": [{"type": "string", "enum": ["apple", "google", "mozilla", "microsoft"]}],
+            "created": [{"type": "boolean"}],
+        },
+        "required": ["service", "created"],
+    },
+    "notification.push_unsubscribe": {
+        "properties": {"service": [{"type": "string", "enum": ["apple", "google", "mozilla", "microsoft"]}]},
+        "required": ["service"],
+    },
     "notification.read": {
         "properties": {
             "marked": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
@@ -1576,6 +1587,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.me.invitees": {"properties": {}, "required": []},
     "read.me": {"properties": {}, "required": []},
     "read.me.mailboxes": {"properties": {}, "required": []},
+    "read.me.push_subscriptions": {"properties": {}, "required": []},
+    "read.push.key": {"properties": {}, "required": []},
     "read.me.quotas": {"properties": {}, "required": []},
     "read.me.subscriptions": {"properties": {}, "required": []},
     "read.me.subscriptions.usage": {"properties": {}, "required": []},

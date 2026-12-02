@@ -100,6 +100,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row per session, VM, resource and price: the capacity it reserved (ADR-477 section 7)",
         ),
         "user_settings": ("latest", "one row per user"),
+        "push_key": ("latest", "one row: the hub's push key (ADR-456)"),
+        "push_subscription": (
+            "latest",
+            "one row per browser with push notifications, at most 20 per user; removed when its push service no longer"
+            " knows it (ADR-456)",
+        ),
         "platform_policy": ("latest", "one row per switch of the platform log"),
         "credit_account": ("latest", "one row per org: its balance"),
         "charge_pending": ("latest", "charges waiting for their booking, removed when booked"),

@@ -79,6 +79,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'native <option>s of the rights profiles usable in the workgroup (administrative set)',
   },
   'src/ui/settings/sections/passkeys/PasskeyList.tsx': { count: 1, reason: 'passkeys of one account (a handful)' },
+  'src/ui/settings/sections/push/PushView.tsx': {
+    count: 1,
+    reason: 'push devices of one account (a handful: one per browser that switched push on)',
+  },
   'src/ui/settings/sections/credentials/CredentialList.tsx': {
     count: 1,
     reason: 'one credential per supported kind (closed list)',
@@ -210,8 +214,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'the fixed ranges of a time-series chart (a closed list of at most seven)',
   },
   'src/ui/charts/Sparkline.tsx': {
-    count: 1,
-    reason: 'the series of one chart (a closed list: the metrics of a chart or the providers of the platform)',
+    count: 2,
+    reason:
+      'the series of one chart (a closed list: the metrics of a chart or the providers of the platform) and the dots ' +
+      'of its preview (at most one per series, ADR-091 section 3d)',
   },
   'src/ui/task-tabs/terminal/ClaudeInput.tsx': {
     count: 1,
@@ -365,6 +371,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason:
       "the user's own subscriptions that need a login or a check for humans (at most 40, subscriptions-list.response.json)",
+  },
+  'src/ui/subscriptions/FreePreview.tsx': {
+    count: 2,
+    reason:
+      'the milestones of the preview (ADR-091 section 3d): one table per line of the chart – the two categories by ' +
+      'provider (a closed set) – with its three marks (50, 75 and 100 % free)',
   },
   'src/ui/subscriptions/UsageOverview.tsx': {
     count: 4,

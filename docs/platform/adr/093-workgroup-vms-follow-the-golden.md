@@ -37,7 +37,7 @@ device builds its golden).
 | Background processes of the session | no - but they do not survive a pause either: the guest stops the session's unit when it suspends the session | `agent_guest.sessions` (suspend) |
 | The session's home outside the conversation's own files (caches, tools installed there, Claude Code's project memory or plans below `.claude`) | no - tool state; the new golden brings the tools. The same holds for every restore on another VM since KOR-33 | `agent_guest.contexts` (`TRANSCRIPT` members) |
 | Work VMs (test, browser) of the session | not needed: separate Lima instances, not tied to the workgroup VM; the mirror is synchronised again by its manifest | `workvm.manager`, 13-work-vm.md |
-| Child sessions (subagents) | no checkpoint; they live in their parent's VM and are never moved | `prompts.resume` (child sessions), ADR-088 |
+| Child sessions (subagents) | no checkpoint; a child is never moved from the VM it runs on (since ADR-075 addendum 9 that is not necessarily its parent's: a new child is placed by the rules of every session) | `prompts.resume` (child sessions), ADR-088 |
 | Whether a checkpoint was complete | the log line `checkpoint_taken … workspace=… omitted=…`, not stored; a request that ended without a checkpoint (`dropped`: transcript too large, export refused, eight failed attempts) left the older checkpoint in place as if it were current | `checkpoint.Checkpointer._checkpoint`, `store.drop_due` |
 | The main orchestrator session (ADR-082) | never checkpointed and never suspended while it is the orchestrator | `0031_orchestrator.sql`, `store._NOT_ORCHESTRATOR` |
 
@@ -67,7 +67,7 @@ Otherwise it is **held**, with one entry per cause (`holds`, at most 16, session
 | `reason` | Who holds | Ends when |
 |---|---|---|
 | `session_active` | a session that is not paused (`session_id`), also the orchestrator session | it is paused, stopped or failed |
-| `subagent` | a child session that is not stopped or failed (`session_id`): it has its own workspace and no checkpoint, and it never moves (ADR-088) | its parent stops it or ends |
+| `subagent` | a child session on the VM that is not stopped or failed (`session_id`): it has its own workspace and no checkpoint, and it never moves (ADR-088). Since ADR-075 addendum 9 no new child is placed on an outdated VM while another VM can be had, so this hold ends without new ones taking its place | its turn ends (an older guest), its parent stops it or ends, the task is closed or the runtime setting is reached |
 | `checkpoint_due` | a paused session whose checkpoint is still due (`session_id`) | it is taken |
 | `checkpoint_missing` | a paused session without checkpoint or without its local object (`session_id`) | a checkpoint is taken |
 | `workspace_incomplete` | a paused session whose newest checkpoint left (part of) the workspace out (`session_id`) | a later complete checkpoint |

@@ -136,10 +136,10 @@ def test_a_vm_with_room_the_new_session_lands_in_the_same_vm(harness: Harness) -
     assert (counted, checks) == ({"new_vm": 1, "room": 1}, {"room": 1})
 
 
-def test_a_full_preferred_vm_still_takes_the_subagent_and_the_log_shows_it(harness: Harness) -> None:
-    """The parent's VM of a subagent is taken even when full - the subagent lives in its parent's VM and refusing
-    would refuse running work (HOT-48: `stay=subagent`); it is measured, so the log shows the full VM. A new task goes
-    elsewhere."""
+def test_a_full_own_vm_still_takes_the_resumed_child_and_the_log_shows_it(harness: Harness) -> None:
+    """The own VM of a resumed child is taken even when full - its conversation is only there (a child has no context
+    checkpoint) and refusing would refuse running work (HOT-48: `stay=subagent`); it is measured, so the log shows the
+    full VM. A new task goes elsewhere (a new subagent as well, `test_subagent_placement.py`)."""
     harness.add_golden()
     harness.settings = settings(pool_size=0)
     parent, child, other = new_session(harness), new_session(harness), new_session(harness)
@@ -149,7 +149,7 @@ def test_a_full_preferred_vm_still_takes_the_subagent_and_the_log_shows_it(harne
         measured(manager, rooms)
         vm = await manager.ensure_vm(ORG, WG_A, session_id=parent)
         rooms[vm.id] = FULL
-        bond = Bond(child, str(uuid.uuid4()), 1)
+        bond = Bond(child, str(uuid.uuid4()), 1, vm.id)
         subagent = await manager.ensure_vm(ORG, WG_A, session_id=child, prefer=[vm.id], bond=bond)
         new_task = await manager.ensure_vm(ORG, WG_A, session_id=other)
         return vm, subagent, new_task
@@ -327,7 +327,7 @@ def test_after_a_size_change_new_sessions_land_in_a_new_vm_and_the_old_ones_go_o
 def test_after_a_newer_golden_new_tasks_land_in_a_new_vm_and_the_old_one_keeps_its_own(harness: Harness) -> None:
     """A running VM of an older golden takes no new task once a newer golden is ready (its guest lacks the newer
     operation types, e.g. `github.bundle`, and a VM that keeps taking tasks never drains to move); it keeps its own
-    sessions, a preferred session (subagent, resume) still goes there."""
+    sessions, a resume (here of a child) still goes there. A new subagent does not (`test_subagent_placement.py`)."""
     harness.add_golden()
     harness.settings = settings(pool_size=0)
     first = new_session(harness)
@@ -340,7 +340,7 @@ def test_after_a_newer_golden_new_tasks_land_in_a_new_vm_and_the_old_one_keeps_i
         seen = measured(manager, {})  # the old VM would still have room: its golden alone decides
         new = await manager.ensure_vm(ORG, WG_A, session_id=second)
         subagent = await manager.ensure_vm(
-            ORG, WG_A, session_id=child, prefer=[old.id], bond=Bond(child, str(uuid.uuid4()), 1)
+            ORG, WG_A, session_id=child, prefer=[old.id], bond=Bond(child, str(uuid.uuid4()), 1, old.id)
         )
         return new, subagent, seen, dict(manager.env.room_checks)
 
