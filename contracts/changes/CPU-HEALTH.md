@@ -2,7 +2,7 @@
 
 ADR-027 section 3 (additive), `docs/platform/spec/08-monitoring.md` sections 1, 4.1 and 6. Delivered in the same pull
 request as MEMORY-HEALTH (`MEMORY-HEALTH.md`), so the job timeline's point is changed before any release. Storage:
-hub migration `0065_cpu_health.sql` (the CPU, host and job columns of `metric_sample`, the CPU rollups and the
+hub migration `0067_cpu_health.sql` (the CPU, host and job columns of `metric_sample`, the CPU rollups and the
 `device_load` object; additive).
 
 ## Guest `GET /v1/metrics`: CPU health of the VM (additive)
@@ -12,7 +12,7 @@ hub migration `0065_cpu_health.sql` (the CPU, host and job columns of `metric_sa
 `cpu_usage_usec` it gives the busy share between two samples), `cpu_psi_some_avg10` (the `avg10` of the `some` line of
 `/proc/pressure/cpu` as a ratio 0..1) and `cpu_psi_some_total_usec` (its stall time). A kernel without PSI leaves the
 pressure out; an older guest sends none of them, and the runner then reports the VM's CPU health as `unavailable`.
-`agent_guest.__version__` 0.28.0 names the digest of these contracts (develop took 0.22.0 to 0.27.0).
+`agent_guest.__version__` 0.29.0 names the digest of these contracts (develop took 0.22.0 to 0.28.0).
 
 ## Metric samples: CPU health, host share, current job, device load (additive)
 
