@@ -1411,9 +1411,12 @@ stored credentials (§8.2) shows the record with its length.
 ### 10.1 Build output
 
 `npm run build` (Vite) writes to `src/agent_hub/static/`: `index.html`, `assets/<name>-<hash>.js|css`,
-fonts, icons, `build-manifest.json`. All asset names are content-hashed; `index.html` is the only unhashed file and is
-served with `Cache-Control: no-cache`; assets with `immutable, max-age=31536000`. The hub serves `index.html` for all
-SPA routes (§2.4) and `/assets/…` statically.
+fonts, icons, `build-manifest.json`, and `agents.md`, the exact bytes of the guide for AI agents read from its one
+source `src/agent_platform/guide.md` at build time (ADR-492; the build therefore needs `web/` together with that file,
+and fails without it; it is written after the copy of `public/`, which holds the files of §10.6). All asset names are
+content-hashed; `index.html`, `agents.md` and the files of §10.6 are unhashed; `index.html` and `agents.md` are served
+with `Cache-Control: no-cache`; assets with `immutable, max-age=31536000`. The hub serves `index.html` for all SPA
+routes (§2.4), `/assets/…` statically and `agents.md` as `/agents.md`.
 
 ### 10.2 CSP and SRI
 
