@@ -33,9 +33,11 @@ workgroup exists (the former `AGENT_HUB_VMS_PER_WG` is ignored): the free resour
   (`Candidate.pinned_vm`) only that VM's room counts.
 
 The same inputs always give the same device (no clock, no randomness, no dictionary order). `Capacity.low` is the
-capacity warning of every device list: `vm_slots_free` is under 10 % of `vm_slots_total` (a device without them is
-low); a current runner derives both from the bytes of the real host (ADR-364), so the warning says the host is really
-short.
+capacity warning of every device list, the runner's own rule on the inputs it reports (contracts/changes/DEVICE-CPU.md):
+the CPU load over the admission's bound (`cpu_load_pct > cpu_load_max_pct`) or less than 10 % of the RAM above the
+reserve free for a new VM (`memory_free_mib`). For a runner that does not report them yet: `vm_slots_free` is under
+10 % of `vm_slots_total` (a device without them is low); it derives both from the bytes of the real host (ADR-364),
+so that warning says the host is really short as well.
 """
 
 from __future__ import annotations
@@ -75,6 +77,9 @@ OPTIONAL_KEYS = (
     "work_vms_running",
     "sessions_per_vm",
     "vms_max",
+    "memory_free_mib",
+    "cpu_load_pct",
+    "cpu_load_max_pct",
 )
 MAX_COUNT = 9007199254740991
 """The largest `count` of the contracts (2^53 - 1)."""
@@ -138,9 +143,26 @@ class Capacity:
         return max(self.vm_memory_budget_mib - self.vm_memory_used_mib, 0)
 
     @property
+    def cpu_short(self) -> bool:
+        """The runner reports its CPU load over the admission's bound (`cpu_load_pct > cpu_load_max_pct`); False while
+        it reports neither."""
+        load, bound = self.optional.get("cpu_load_pct"), self.optional.get("cpu_load_max_pct")
+        return load is not None and bound is not None and load > bound
+
+    @property
+    def memory_short(self) -> bool:
+        """Less than 10 % of the RAM above the reserve is free for a new VM (`memory_free_mib`, exact integer form; a
+        device without that RAM is short). A runner that does not report `memory_free_mib` (before DEVICE-CPU): the
+        free VM slots under 10 % of the slots (a device without slots is short) - CPU included, it cuts the slots."""
+        free = self.optional.get("memory_free_mib")
+        if free is None:
+            return self.vm_slots_total == 0 or self.vm_slots_free * 10 < self.vm_slots_total
+        return self.vm_memory_budget_mib == 0 or free * 10 < self.vm_memory_budget_mib
+
+    @property
     def low(self) -> bool:
-        """`vm_slots_free / vm_slots_total < 0.1` (exact integer form); a device without slots is low."""
-        return self.vm_slots_total == 0 or self.vm_slots_free * 10 < self.vm_slots_total
+        """The capacity warning (module docstring): the CPU or the memory is short."""
+        return self.cpu_short or self.memory_short
 
     @property
     def disk_ok(self) -> bool:
