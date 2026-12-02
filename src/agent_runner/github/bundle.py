@@ -3,7 +3,8 @@ bundle in the session workspace, so a session gets a real Git repository in its 
 their history, a clean working tree, the file modes of the commit - also for a private repository, while the
 credential never leaves the runner.
 
-`github.checkout` gives a file tree without `.git` (the guest refuses `.git` paths, ATK-40) and with every file `0600`;
+`github.checkout` gives a file tree without `.git` (the guest refuses `.git` paths, ATK-40), with the commit's execute
+bits since HOT-62 but no Git repository;
 the work VM has no credential and must not get one; but `agent a38 run` needs a clean Git checkout of the head that
 contains the base commit (`docs/a38.md`). A bundle is one regular file: it crosses the guest import and the work VM
 mirror like any other file, and `git clone` in the work VM makes the repository from it.
