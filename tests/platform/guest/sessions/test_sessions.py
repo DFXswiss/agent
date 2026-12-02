@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import functools
 import hashlib
 import json
 import os
@@ -676,6 +677,34 @@ def test_a_status_file_wakes_its_watcher_at_once(
     os.replace(temporary, running.status_file)  # as tmux.py writes it
     wait_for(lambda: "failed" in states(context))
     assert time.monotonic() - started < 5
+
+
+def test_a_slow_end_does_not_hold_up_the_watchers_of_other_sessions(
+    manager: sessions.SessionManager, session_paths: sessions.Paths
+) -> None:
+    """The end of a run (stopping the unit, the capture's last read and scan) runs in a thread of its own: the one
+    watchers' thread goes on with the other sessions meanwhile (review of #424)."""
+    release = threading.Event()
+    ended: list[str] = []
+
+    def slow_end(session_id: str, running: sessions._Running, code: int, elapsed: float) -> None:
+        ended.append(session_id)
+        if session_id == "first":
+            release.wait(10)
+
+    manager._ended = slow_end  # type: ignore[method-assign]
+    launch = Path(session_paths.launch_dir)
+    launch.mkdir(parents=True, exist_ok=True)
+    try:
+        for name in ("first", "second"):
+            status = launch / f"{name}.status"
+            status.write_text("0\n")
+            manager._start_watch(name, sessions._Running(status_file=str(status), started=0.0))
+            wait_for(functools.partial(list.__contains__, ended, name))
+    finally:
+        release.set()
+    manager.close()  # waits for the threads of the ends
+    assert all(not thread.is_alive() for thread in manager._ending)
 
 
 def test_a_closed_manager_watches_nothing_more(manager: sessions.SessionManager, session_paths: sessions.Paths) -> None:

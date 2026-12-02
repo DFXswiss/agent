@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import ctypes
-import ctypes.util
 import os
 import sys
 import threading
@@ -164,6 +163,25 @@ def test_a_job_replaced_or_cancelled_while_it_runs_is_not_scheduled_again(made: 
     assert runs == ["old", "new"]
 
 
+def test_cancel_waits_for_the_pass_of_a_job_it_replaced(made: Callable[..., Ticker]) -> None:
+    jobs = made(inotify=False)
+    inside, release = threading.Event(), threading.Event()
+
+    def old() -> float:
+        inside.set()
+        release.wait(5)
+        return 0.0
+
+    jobs.schedule("a", old)
+    inside.wait(5)
+    jobs.schedule("a", Counter(), delay=30.0)  # replaced while its pass runs
+    assert not jobs.cancel("a", timeout=0.05)  # the old pass still runs
+    release.set()
+    jobs.schedule("b", Counter(), delay=30.0)
+    jobs.schedule("b", Counter(), delay=30.0)  # replaced while waiting: nothing to wait for
+    assert jobs.cancel("b", timeout=0.05)
+
+
 def test_cancel_from_the_job_itself_does_not_wait(made: Callable[..., Ticker]) -> None:
     jobs = made(inotify=False)
     answers: list[bool] = []
@@ -232,23 +250,20 @@ def test_the_thread_carries_its_name_in_proc(made: Callable[..., Ticker], monkey
     ticker.native_name("agent-guest-test")  # another C library: nothing happens
 
 
-def test_inotify_open_without_a_c_library_or_the_call(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(ctypes.util, "find_library", lambda name: None)
-    assert Inotify.open() is None
-
+def test_inotify_open_without_the_call(monkeypatch: pytest.MonkeyPatch) -> None:
     class NoInotify:
         def __init__(self, name: str, use_errno: bool = False) -> None:
             pass
 
     monkeypatch.setattr(ctypes, "CDLL", NoInotify)
-    assert Inotify.open("libc.so.6") is None
+    assert Inotify.open() is None  # another C library (macOS): no watches
 
     class Failing:
         def __init__(self, name: str, use_errno: bool = False) -> None:
             self.inotify_init1 = lambda flags: -1
 
     monkeypatch.setattr(ctypes, "CDLL", Failing)
-    assert Inotify.open("libc.so.6") is None
+    assert Inotify.open() is None  # the kernel refused (the instance limit)
 
 
 @LINUX
@@ -267,10 +282,12 @@ def test_a_change_in_a_watched_directory_wakes_the_job(made: Callable[..., Ticke
     assert not jobs.watch("a", str(tmp_path / "missing"))
     assert not jobs.watch("unknown", str(tmp_path))
     (tmp_path / "t.jsonl").write_text("line\n")
-    wait_for(lambda: len(job.runs) == 1)
+    wait_for(lambda: len(job.runs) >= 1)
+    time.sleep(0.1)
+    before = len(job.runs)
     with open(tmp_path / "t.jsonl", "a") as handle:
         handle.write("more\n")
-    wait_for(lambda: len(job.runs) == 2)
+    wait_for(lambda: len(job.runs) > before)
 
 
 @LINUX
@@ -281,12 +298,14 @@ def test_two_jobs_share_a_watch_until_the_last_one_ends(made: Callable[..., Tick
     jobs.schedule("b", second, delay=30.0)
     assert jobs.watch("a", str(tmp_path))
     assert jobs.watch("b", str(tmp_path))
-    (tmp_path / "x").write_text("x")
-    wait_for(lambda: len(first.runs) == 1 and len(second.runs) == 1)
+    (tmp_path / "x").write_text("x")  # create, modify, close: one to three wakes each
+    wait_for(lambda: len(first.runs) >= 1 and len(second.runs) >= 1)
     jobs.cancel("a")
     assert jobs.watching("b")
+    time.sleep(0.1)
+    before = len(second.runs)
     (tmp_path / "y").write_text("y")
-    wait_for(lambda: len(second.runs) == 2)
+    wait_for(lambda: len(second.runs) > before)
     jobs.schedule("b", Counter(), delay=30.0)  # a replaced job keeps the watch
     assert jobs.watching("b")
     jobs.cancel("b")
@@ -317,11 +336,31 @@ def test_a_job_done_ends_its_watch_and_an_overflow_wakes_every_watcher(
     assert jobs.watch("a", str(tmp_path))
     (tmp_path / "x").write_text("x")
     wait_for(lambda: jobs._watches == {})
-    other = Counter()
-    jobs.schedule("b", other, delay=30.0)
+    first, second = Counter(), Counter()
+    other = tmp_path / "other"
+    other.mkdir()
+    jobs.schedule("b", first, delay=30.0)
+    jobs.schedule("c", second, delay=30.0)
     assert jobs.watch("b", str(tmp_path))
+    assert jobs.watch("c", str(other))
     assert jobs.inotify is not None
-    real = jobs.inotify.read
-    jobs.inotify.read = lambda: [*real(), (-1, ticker.IN_Q_OVERFLOW), (12345, ticker.IN_IGNORED)]  # type: ignore[method-assign]
-    (tmp_path / "y").write_text("y")
-    wait_for(lambda: len(other.runs) >= 1)
+    # only the overflow (no event of a watch) and the end of a watch nobody knows: both watchers run
+    jobs.inotify.read = lambda: [(-1, ticker.IN_Q_OVERFLOW), (12345, ticker.IN_IGNORED)]  # type: ignore[method-assign]
+    jobs._events()
+    wait_for(lambda: len(first.runs) >= 1 and len(second.runs) >= 1)
+
+
+@LINUX
+def test_a_moved_directory_ends_the_watch(made: Callable[..., Ticker], tmp_path: Path) -> None:
+    """The watch would follow a moved directory to its new place: it ends, the job watches its path again."""
+    jobs = made()
+    watched = tmp_path / "project"
+    watched.mkdir()
+    job = Counter()
+    jobs.schedule("a", job, delay=30.0)
+    assert jobs.watch("a", str(watched))
+    watched.rename(tmp_path / "moved")
+    wait_for(lambda: not jobs.watching("a"))
+    assert jobs._watches == {}
+    watched.mkdir()
+    assert jobs.watch("a", str(watched))  # the path again

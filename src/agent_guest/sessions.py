@@ -380,6 +380,7 @@ class SessionManager:
     _closed: threading.Event = field(default_factory=threading.Event, init=False)
     _cleanup: threading.Thread | None = field(default=None, init=False)
     _watcher: Ticker | None = field(default=None, init=False)
+    _ending: list[threading.Thread] = field(default_factory=list, init=False)
     _listed: frozenset[str] | None = field(default=None, init=False)
     _listed_at: float = field(default=float("-inf"), init=False)
     _starts: dict[str, _Start] = field(default_factory=dict, init=False)
@@ -905,7 +906,18 @@ class SessionManager:
             assert self._watcher is not None
             watched = self._watcher.watching(running)
             return max(self.tmux_check, self.watch_interval) if watched else self.watch_interval
-        self._ended(session_id, running, code, self.monotonic() - running.started)
+        # The end in a thread of its own: stopping the unit, the capture's last read and scan take seconds, and the
+        # watchers of the other sessions must not wait for them.
+        ending = threading.Thread(
+            target=self._ended,
+            args=(session_id, running, code, self.monotonic() - running.started),
+            name="agent-guest-session-end",
+            daemon=True,
+        )
+        with self._lock:
+            self._ending = [thread for thread in self._ending if thread.is_alive()]
+            self._ending.append(ending)
+        ending.start()
         return None
 
     def _pane_alive(self, name: str) -> bool:
@@ -1164,8 +1176,12 @@ class SessionManager:
             watcher = self._watcher
         if watcher is not None:
             watcher.close()
+        with self._lock:
+            threads = list(self._ending)
         if self._cleanup is not None:
-            self._cleanup.join(5)
+            threads.append(self._cleanup)
+        for thread in threads:
+            thread.join(5)
 
     # -- helpers ----------------------------------------------------------------------------------------
 

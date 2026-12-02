@@ -9,22 +9,23 @@ is due, a job is woken (``wake``) or a directory a job watches changed (``watch`
 
 * ``Ticker(name)`` - ``schedule(key, job, delay=0.0, gap=0.0)`` (replaces a job of the same key; ``gap``: a wake
   runs the job at most every ``gap`` seconds, so a file written line by line wakes it once per ``gap``),
-  ``wake(key)``, ``cancel(key, timeout=5.0) -> bool`` (waits for a running pass of that job unless called from the
-  ticker thread itself; ``False`` when the pass did not end in time), ``watch(key, path) -> bool``,
+  ``wake(key)``, ``cancel(key, timeout=5.0) -> bool`` (waits for a running pass of that job - and of the one it
+  replaced - unless called from the ticker thread itself; ``False`` when the pass did not end in time),
+  ``watch(key, path) -> bool``,
   ``watching(key) -> bool``, ``close()``. The thread starts with the first job.
 * a job that raises is logged (``agent-guest-control: <name> job failed``) and runs again after ``RETRY_SECONDS``
 * ``watch(key, path)``: a file of directory ``path`` created, written, closed, moved or deleted wakes the job
   (inotify). A directory the caller opened safely (``scanner.open_dir``: no symlinks) is named as
   ``/proc/self/fd/<fd>``; the watch stays on that directory after the descriptor is closed. ``False`` where inotify
   is missing (another kernel, the watch limit reached) or the job is unknown: the job then relies on its own delay.
-  A watch ends with its job, or when the directory is deleted (``watching`` turns ``False``; the job is woken).
+  A watch ends with its job, or when the directory is deleted or moved away (``watching`` turns ``False``; the job
+  is woken and may watch the path again).
 """
 
 from __future__ import annotations
 
 import contextlib
 import ctypes
-import ctypes.util
 import heapq
 import os
 import selectors
@@ -79,11 +80,9 @@ class Inotify:
 
     @classmethod
     def open(cls, library: str | None = None) -> Inotify | None:
-        name = library or ctypes.util.find_library("c")
-        if name is None:
-            return None
+        """``library``: the C library to load (default: the symbols of the running process, no lookup of a file)."""
         try:
-            libc = ctypes.CDLL(name, use_errno=True)
+            libc = ctypes.CDLL(library, use_errno=True)
             init = libc.inotify_init1
         except (OSError, AttributeError):
             return None
@@ -129,6 +128,11 @@ class _Entry:
     woken: bool = False
     cancelled: bool = False
     wds: set[int] = field(default_factory=set)
+    previous: _Entry | None = None
+    """The entry this one replaced while it ran (``cancel`` waits for its pass too)."""
+
+    def busy(self) -> bool:
+        return self.running or (self.previous is not None and self.previous.running)
 
 
 class Ticker:
@@ -166,12 +170,13 @@ class Ticker:
             if old is not None:
                 old.cancelled = True
                 entry.wds = old.wds
+                entry.previous = old if old.running else None
             self._jobs[key] = entry
             self._push(key, entry)
             if self._thread is None:
                 self._thread = threading.Thread(target=self._run, name=self.name, daemon=True)
                 self._thread.start()
-        self._poke()
+            self._poke()
 
     def wake(self, key: Hashable) -> None:
         with self._lock:
@@ -179,7 +184,7 @@ class Ticker:
             if entry is None:
                 return
             self._wake(key, entry)
-        self._poke()
+            self._poke()
 
     def cancel(self, key: Hashable, timeout: float = 5.0) -> bool:
         with self._lock:
@@ -190,7 +195,7 @@ class Ticker:
             self._unwatch(key, entry)
             if threading.current_thread() is self._thread:
                 return True
-            return self._idle.wait_for(lambda: not entry.running, timeout)
+            return self._idle.wait_for(lambda: not entry.busy(), timeout)
 
     def watch(self, key: Hashable, path: str) -> bool:
         with self._lock:
@@ -219,13 +224,15 @@ class Ticker:
                 self._unwatch(key, entry)
             self._jobs.clear()
             thread = self._thread
-        self._poke()
+            with contextlib.suppress(OSError):
+                os.write(self._write, b"x")  # the last write to the pipe: every other one checks _closed first
         if thread is not None:
             thread.join(5)
-        os.close(self._read)
-        os.close(self._write)
-        if self.inotify is not None:
-            self.inotify.close()
+        with self._lock:
+            os.close(self._read)
+            os.close(self._write)
+            if self.inotify is not None:
+                self.inotify.close()
 
     # -- internals (under self._lock unless named otherwise) ---------------------------------------------------------
 
@@ -254,8 +261,9 @@ class Ticker:
         entry.wds = set()
 
     def _poke(self) -> None:
-        """Wake the thread (outside the lock); a full pipe wakes it anyway, a closed one belongs to a closed ticker."""
-        with contextlib.suppress(OSError):
+        """Wake the thread (under the lock of an open ticker, so the pipe is never closed meanwhile); a full pipe wakes
+        it anyway."""
+        with contextlib.suppress(BlockingIOError):
             os.write(self._write, b"x")
 
     def _next(self) -> tuple[Hashable, _Entry] | float | None:
@@ -335,7 +343,10 @@ class Ticker:
                 keys = set().union(*self._watches.values()) if wd == -1 else self._watches.get(wd, set())
                 for key in keys:
                     self._wake(key, self._jobs[key])
-                if mask & IN_IGNORED and wd in self._watches:
-                    # the directory is gone (deleted, or its file system unmounted): the jobs may watch again
+                if mask & (IN_IGNORED | IN_MOVE_SELF) and wd in self._watches:
+                    # the directory is gone (deleted, its file system unmounted) or moved away (the watch would follow
+                    # it to its new place): the jobs watch the path again on their next pass
                     for key in self._watches.pop(wd):
                         self._jobs[key].wds.discard(wd)
+                    if not mask & IN_IGNORED:
+                        self.inotify.remove(wd)

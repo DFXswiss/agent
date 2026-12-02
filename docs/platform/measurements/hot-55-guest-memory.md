@@ -192,11 +192,14 @@ each for scanner, follower and watcher, and the three servers' `serve_forever` l
   between turns it looks every 30 s only; without inotify it polls as before.
 - `sessions.py`, `tmux.py`: the watchers of all running agents are jobs of one thread, woken when a status file
   appears in the launch directory; one `tmux list-sessions` every 2 s answers for all panes (a name it does not list
-  is asked once more with `has-session`).
+  is asked once more with `has-session`). The end of a run (stopping its unit, the capture's last read and scan) runs
+  in a short thread of its own, so one slow end never holds up the watchers of the other sessions.
 - `delivery.py`: a prompt queued while its session works looks every 50 ms at first and then every second at most.
 - `control.py`: the servers look for a stop every 0.5 s instead of every 50 ms; the process runs with a switch
   interval of 1 ms. `apisock.py`: an `api.sock` line (a hook decision of up to 4 MiB) is parsed without the gate for
-  large bodies, so it never waits for other parses (Review 2 of #394).
+  large bodies, so it never waits for other parses (Review 2 of #394). Without the gate several lines can be parsed at
+  once, but only one per connection and each at most `MAX_LINE` (4 MiB): the API process holds 8 pooled connections
+  plus the calls in flight, which is the same bound the hook bodies of the API process have.
 
 One step of a transcript follower that finds nothing new (`step_cost.py`, 2000 steps): 12 µs at 0.5 MB, 10 µs at 5 MB,
 12 µs at 50 MB - it does not grow with the length of the transcript (only the first read does: 4, 18, 189 ms).
