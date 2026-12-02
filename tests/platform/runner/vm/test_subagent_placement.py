@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from agent_runner.admission import SESSION, requesting
 from agent_runner.vm.lifecycle import Bond, VmManager
 from agent_runner.vm.room import Room
 
@@ -43,8 +44,17 @@ def child_of(harness: Harness, session: str, parent: str, task: str) -> None:
 
 
 def start_child(manager: VmManager, child: str, task: str, parent_vm: str) -> Any:
-    """The placement `sessions.start` asks for a new subagent: its parent's VM preferred, the bond of a new child."""
-    return manager.ensure_vm(ORG, WG_A, session_id=child, prefer=[parent_vm], bond=Bond(child, task, 1))
+    """The placement `sessions.start` asks for a new subagent: its parent's VM preferred, the bond of a new child, its
+    task for the VM start queue."""
+    return manager.ensure_vm(
+        ORG, WG_A, session_id=child, prefer=[parent_vm], bond=Bond(child, task, 1), task_id=task
+    )
+
+
+def held(manager: VmManager, task: str) -> Any:
+    """The hold of the task in the device's VM start queue (VM-QUEUE), None without one."""
+    with requesting(task):
+        return manager.env.admission.hold(SESSION)
 
 
 def test_a_subagent_leaves_its_full_parent_vm_for_a_vm_with_room_while_the_parent_works_there(harness: Harness) -> None:
@@ -145,10 +155,12 @@ def test_with_no_other_vm_a_subagent_stays_on_its_full_parent_vm_and_the_stay_is
         set_state(harness, parent, "working")
         rooms[vm.id] = FULL
         harness.physical_mib = ONE_SLOT
-        return vm, await start_child(manager, child, task, vm.id), dict(manager.env.placements)
+        placed = await start_child(manager, child, task, vm.id)
+        return vm, placed, dict(manager.env.placements), held(manager, task)
 
-    vm, placed, counted = harness.run(body)
+    vm, placed, counted, hold = harness.run(body)
     assert placed.id == vm.id
+    assert hold is None  # refused a new VM, but placed: no next attempt comes, the start queue keeps no hold
     assert sessions(harness)[child] == (vm.id, "vm_assigning")
     line = placements(harness)[-1]
     assert (line["reason"], line["stay"], line["fits"], line["passed_over"]) == (
@@ -249,11 +261,12 @@ def test_without_a_new_vm_a_subagent_takes_its_outdated_parent_vm_before_another
 
     async def body(manager: VmManager) -> Any:
         seen = measured(manager, rooms)
-        return await start_child(manager, child, task, parent_vm), seen
+        return await start_child(manager, child, task, parent_vm), seen, held(manager, task)
 
-    placed, seen = harness.run(body)
+    placed, seen, hold = harness.run(body)
     assert placed.id == parent_vm
     assert seen == [parent_vm]  # the other VM is not even measured
+    assert hold is None
     line = placements(harness)[-1]
     assert (line["reason"], line["stay"], line["fits"], line["passed_over"]) == (
         "preferred", "capacity_exhausted", "yes", f"{parent_vm}:golden,{other_vm}:golden",

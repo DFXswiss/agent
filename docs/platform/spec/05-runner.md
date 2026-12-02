@@ -528,7 +528,9 @@ before HOT-48: a running session is never refused. Every stay on a VM without ro
 fits=no stay=`) and alerted (`runner.alert vm_placed_full`); a move is logged as `reason=moved from= via=`. New tasks
 and new subagents avoid a full VM by the rule above; a new subagent that stays on its parent's VM of an older golden
 or size for want of another VM is logged the same way (`passed_over=<vm>:golden|size stay=capacity_exhausted`, with
-the room measured then). A subagent whose start stalls is not set up again on another VM (slow starts, below): its
+the room measured then). A stay after a refused VM start leaves no hold in the device's VM start queue (§3.8,
+VM-QUEUE): a placement that ends with a VM ends the task's hold, as no next attempt of the hub follows. A subagent
+whose start stalls is not set up again on another VM (slow starts, below): its
 first instruction comes from the request that started it, which the runner keeps only for that start.
 
 **Slow starts** (reconcile step 56, HOT-42): a session `agent_starting` is looked at every 120 s; while the CPU time of

@@ -382,7 +382,8 @@ class VmManager:
         session to a preferred VM without room (HOT-48). The VMs of `avoid` are left out (HOT-42: the VM a start just
         failed on - its session starts again elsewhere). Every placement, also a refused one, is logged
         (`vm.placement`) and counted (`placements`). `task_id` is the session's task: a refusal for lack of capacity
-        names it in the device's VM start queue (`admission.requesting`, VM-QUEUE)."""
+        names it in the device's VM start queue (`admission.requesting`, VM-QUEUE), and a placement that ends with a VM
+        ends the task's hold there (`admission.started`)."""
         try:
             await asyncio.wait_for(self._reconciled.wait(), RECONCILE_WAIT_S)
         except TimeoutError:
@@ -400,6 +401,10 @@ class VmManager:
                     raise
                 if session_id is not None:
                     await records.assign_session(self.env.db, session_id, row.id)
+                # the task's session starts here: a hold a refused VM start left in the start queue ends - also when
+                # this placement was refused a new VM and stayed (HOT-48) or took a VM of an older golden (ADR-075
+                # addenda 8 and 9), as no next attempt of the hub follows
+                await self.env.admission.started(SESSION)
                 self._placed(wg_id, session_id, row, placement)
                 return row
 

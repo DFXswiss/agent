@@ -223,7 +223,10 @@ counts as "no limit" (the behaviour before this ADR).
 > - **Never refused (HOT-48).** When no other VM can be had (`capacity_exhausted`), the subagent stays on its parent's
 >   VM with that code (`stay=capacity_exhausted`; the room is measured then for the log), logged, counted as
 >   `preferred` and alerted (`vm_placed_full`) when the VM has no room. A parent's VM of an older golden that has room
->   is taken in that case before any other VM of an older golden (the fallback of addendum 8).
+>   is taken in that case before any other VM of an older golden (the fallback of addendum 8). The refused VM start
+>   leaves no hold in the device's VM start queue (VM-QUEUE): every placement that ends with a VM ends the task's hold,
+>   as no next attempt of the hub follows (also for a main session's stay of addendum 6 and the fallback of
+>   addendum 8).
 > - **Limit kept: a stalled start of a subagent is not set up again on another VM** (HOT-42, `Starter.restart`): its
 >   first instruction comes from the request that started it (`subagents.controller.amend`), which the runner keeps
 >   only for that start, so the child ends `agent_start_failed` as before and its parent may request a new one. The
