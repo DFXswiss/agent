@@ -10,7 +10,9 @@ directories, no top directory, the checks of an untrusted archive) at `into`, a 
 directory, as a hard link of the kept file (so trimming the cache never removes a file in use). It downloads and
 rewrites the tarball only when no kept file exists for the same token, repository and commit - the key is a digest of
 the token's digest, the repository in lower case and the SHA, so an archive is only ever given to the token GitHub
-gave it to. One download per key runs at a time; the others wait for it and then take the kept file.
+gave it to. The key also names the format of the plain tar (`FORMAT`), so a kept file written before executable bits
+were kept (HOT-62) is never taken again. One download per key runs at a time; the others wait for it and then take the
+kept file.
 
 The kept files live in `<runner home>/github-archives` (`root`), at most `CACHE_BYTES` together; the least recently
 used go first (`trim`). All file work runs outside the event loop's thread
@@ -57,8 +59,13 @@ def root(context: Any) -> Path:
     return Path(context.config.tmp_dir).parent / DIRECTORY
 
 
+FORMAT = "modes"
+"""The format of the kept plain tars, part of their key: `modes` since HOT-62 (executable files `0700`); a kept file
+of the former format (every file `0600`) is never taken again and leaves with the trim."""
+
+
 def name_of(github: GitHubClient, repo: str, sha: str) -> str:
-    seed = f"{github.cache_key}\0{repo.lower()}\0{sha}"
+    seed = f"{FORMAT}\0{github.cache_key}\0{repo.lower()}\0{sha}"
     return hashlib.sha256(seed.encode("utf-8")).hexdigest()
 
 

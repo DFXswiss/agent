@@ -15,7 +15,9 @@ Snapshot (`take`): **one** `files/export` of `repos/<owner>/<name>` (with the co
 section 3 B4) with `tarsafe.entries` (regular files only): the first member must be the manifest whose SHA-256 is the
 `X-Manifest-Sha256` header; every other member must be a file of the manifest with its size and SHA-256, each exactly
 once, and every manifest file must be present. Contents are stored by git blob SHA in `blobs/` - the only copy the
-commit uses later. Any deviation is `SnapshotInvalid`.
+commit uses later. Any deviation is `SnapshotInvalid`. A file's `mode` (git's `100644` or `100755`, HOT-62) is kept
+with it (`SnapFile.mode`); an older guest names none (`None`), and a manifest that names it for some files only is
+`SnapshotInvalid`. `Snapshot.modes` says whether the export named the modes.
 """
 
 from __future__ import annotations
@@ -64,12 +66,16 @@ class TooLarge(Exception):
 class SnapFile:
     size: int
     blob: str
+    mode: str | None = None
+    """Git's mode of the file in the workspace (`100644`/`100755`); None from a guest before HOT-62."""
 
 
 @dataclass(frozen=True)
 class Snapshot:
     files: dict[str, SnapFile]
     skipped: list[dict[str, str]]
+    modes: bool = False
+    """Whether the export named the mode of every file (a guest from HOT-62; an empty export counts as one)."""
 
 
 # -- scratch -------------------------------------------------------------------------------------------------------
@@ -191,7 +197,7 @@ def trim(scratch: Path, keep: set[str | None]) -> None:
             path.unlink()
 
 
-def _manifest(raw: bytes, digest: str) -> tuple[dict[str, tuple[int, str]], list[dict[str, str]]]:
+def _manifest(raw: bytes, digest: str) -> tuple[dict[str, tuple[int, str, str | None]], list[dict[str, str]]]:
     if hashlib.sha256(raw).hexdigest() != digest:
         raise SnapshotInvalid("manifest digest")
     try:
@@ -203,23 +209,33 @@ def _manifest(raw: bytes, digest: str) -> tuple[dict[str, tuple[int, str]], list
     files, skipped = data["files"], data["skipped"]
     if not isinstance(files, list) or not isinstance(skipped, list) or len(files) > MAX_FILES:
         raise SnapshotInvalid("manifest shape")
-    expected: dict[str, tuple[int, str]] = {}
+    expected: dict[str, tuple[int, str, str | None]] = {}
     for item in files:
-        if not isinstance(item, dict) or set(item) != {"path", "size", "sha256"}:
-            raise SnapshotInvalid("manifest file")
-        path, size, sha = item["path"], item["size"], item["sha256"]
-        valid_size = type(size) is int and 0 <= size <= MAX_FILE_BYTES
-        if not isinstance(path, str) or not valid_size or not isinstance(sha, str) or not _SHA256_RE.fullmatch(sha):
-            raise SnapshotInvalid("manifest file")
+        path, size, sha, mode = _file(item)
         if path in expected:
             raise SnapshotInvalid("manifest duplicate")
-        expected[path] = (size, sha)
+        expected[path] = (size, sha, mode)
+    if len({mode is None for _size, _sha, mode in expected.values()}) > 1:
+        raise SnapshotInvalid("manifest modes")
     for item in skipped:
         if not isinstance(item, dict) or set(item) != {"path", "reason"} or item["reason"] not in SKIP_REASONS:
             raise SnapshotInvalid("manifest skip")
         if not isinstance(item["path"], str):
             raise SnapshotInvalid("manifest skip")
     return expected, skipped
+
+
+def _file(item: object) -> tuple[str, int, str, str | None]:
+    """`(path, size, sha256, mode)` of one manifest file (`mode` None when the guest names none)."""
+    if not isinstance(item, dict) or set(item) - {"mode"} != {"path", "size", "sha256"}:
+        raise SnapshotInvalid("manifest file")
+    path, size, sha, mode = item["path"], item["size"], item["sha256"], item.get("mode")
+    valid_size = type(size) is int and 0 <= size <= MAX_FILE_BYTES
+    if not isinstance(path, str) or not valid_size or not isinstance(sha, str) or not _SHA256_RE.fullmatch(sha):
+        raise SnapshotInvalid("manifest file")
+    if "mode" in item and not (isinstance(mode, str) and mode in gitobj.REGULAR_MODES):
+        raise SnapshotInvalid("manifest file")
+    return path, size, sha, mode
 
 
 def _store(reader: IO[bytes], size: int, blobs: Path) -> tuple[str, str]:
@@ -245,7 +261,7 @@ def read_export(path: Path, digest: str, blobs: Path) -> Snapshot:
     """Check the export at `path` against its manifest and store the contents (see the module docstring)."""
     blobs.mkdir(mode=0o700, exist_ok=True)
     limits = tarsafe.Limits(max_bytes=MAX_EXPORT_BYTES, max_entries=MAX_FILES + 1)
-    expected: dict[str, tuple[int, str]] | None = None
+    expected: dict[str, tuple[int, str, str | None]] | None = None
     skipped: list[dict[str, str]] = []
     files: dict[str, SnapFile] = {}
     try:
@@ -264,12 +280,12 @@ def read_export(path: Path, digest: str, blobs: Path) -> Snapshot:
                 sha256, blob = _store(entry.reader, entry.size, blobs)
                 if sha256 != want[1]:
                     raise SnapshotInvalid("content")
-                files[entry.path] = SnapFile(entry.size, blob)
+                files[entry.path] = SnapFile(entry.size, blob, want[2])
     except tarsafe.UnsafeArchive:
         raise SnapshotInvalid("archive") from None
     if expected is None or set(files) != set(expected):
         raise SnapshotInvalid("incomplete")
-    return Snapshot(files, skipped)
+    return Snapshot(files, skipped, all(want[2] is not None for want in expected.values()))
 
 
 def blob_path(scratch: Path, blob: str) -> Path:
