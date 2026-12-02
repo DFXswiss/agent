@@ -324,6 +324,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mailbox",
                         "dfx_debug",
                         "personal_rules",
+                        "kas",
                     ],
                 }
             ],
@@ -344,6 +345,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mailbox",
                         "dfx_debug",
                         "personal_rules",
+                        "kas",
                     ],
                 }
             ],
@@ -1548,7 +1550,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.github_identity": {"properties": {}, "required": []},
     "read.mailbox": {"properties": {}, "required": []},
     "read.me.agents": {"properties": {}, "required": []},
-    "read.me.orchestrator": {"properties": {}, "required": []},
     "read.me.audit": {"properties": {}, "required": []},
     "read.me.bundles.recovery": {"properties": {}, "required": []},
     "read.me.credential": {"properties": {}, "required": []},
@@ -1558,9 +1559,11 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.me.invitees": {"properties": {}, "required": []},
     "read.me": {"properties": {}, "required": []},
     "read.me.mailboxes": {"properties": {}, "required": []},
+    "read.me.orchestrator": {"properties": {}, "required": []},
     "read.me.quotas": {"properties": {}, "required": []},
     "read.me.subscriptions": {"properties": {}, "required": []},
     "read.me.subscriptions.usage": {"properties": {}, "required": []},
+    "read.modes": {"properties": {}, "required": []},
     "read.monitoring.overview": {"properties": {}, "required": []},
     "read.monitoring.series": {"properties": {}, "required": []},
     "read.notifications": {"properties": {}, "required": []},
@@ -1804,7 +1807,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.stream.terminal": {"properties": {}, "required": []},
     "read.subscription": {"properties": {}, "required": []},
     "read.support.releases": {"properties": {}, "required": []},
-    "read.modes": {"properties": {}, "required": []},
     "read.task.charges": {"properties": {}, "required": []},
     "read.task.contexts": {"properties": {}, "required": []},
     "read.task": {"properties": {}, "required": []},
@@ -2003,10 +2005,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "offline_since": [
                 {
                     "type": "string",
-                    "pattern": (
-                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])"
-                        "T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$"
-                    ),
+                    "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$",
                 }
             ]
         },
@@ -2025,10 +2024,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "until": [
                 {
                     "type": "string",
-                    "pattern": (
-                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])"
-                        "T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$"
-                    ),
+                    "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$",
                 },
                 {"type": "null"},
             ],
@@ -2091,10 +2087,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "not_before": [
                 {
                     "type": "string",
-                    "pattern": (
-                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])"
-                        "T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$"
-                    ),
+                    "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$",
                 }
             ],
         },
@@ -2284,10 +2277,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "at": [
                 {
                     "type": "string",
-                    "pattern": (
-                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])"
-                        "T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$"
-                    ),
+                    "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$",
                 }
             ],
         },

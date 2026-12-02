@@ -144,6 +144,19 @@ NEXT: dict[str, str] = {
         "/tmp/dfx-agent-<uid> belongs to another account or is open to others - remove it and run the command again; "
         "`tmux_failed` means tmux did not start the session - the task exists and fails by itself within a minute."
     ),
+    "kas_refused": (
+        "The KAS API of the mail provider refused the stored KAS login or answered in a form this tool does not read "
+        "(see `reason`), so nothing was changed. Check the login with `agent-platform credentials list` and store it "
+        "again with `agent-platform credentials set-kas --login <login>` (password on stdin); `unreachable` means "
+        "the provider could not be reached: run the command again later."
+    ),
+    "kas_incomplete": (
+        "At least one subscription failed (see `subscriptions`: `result` `failed` with its `reason`); the others are "
+        "done. `kas_<code>`: the provider refused the new password, the mailbox is unchanged. `store_failed`: the "
+        "password was replaced at the provider but not stored, run the command again with `--id`. `check_failed` or "
+        "`check_unfinished`: the mailbox is stored but a device could not sign in to it yet; check it with "
+        "`agent-platform subscriptions mailbox --id <subscription_id> --check`."
+    ),
 }
 CODES = frozenset(NEXT)
 # A different next step for one reason of a code (the texts are fixed here as well).
@@ -198,6 +211,22 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         'A check for humans is done by a person: the user clicks into the picture in the web ("Meine Abos") or takes '
         "the screen over with `agent-platform vnc`, both with this tool signed in as the user; an agent may only give "
         "the automation up (`subscriptions check --relay`)."
+    ),
+    ("invalid_argument", "owner_only"): (
+        "This command replaces passwords at the mail provider, so only the account's own identity runs it: run it with "
+        "this tool in mode `user` (`agent-platform status`), not with an agent identity of its own."
+    ),
+    ("invalid_argument", "kas_missing"): (
+        "No KAS login is stored: store it once with `printf '%s' \"$KAS_PASSWORD\" | agent-platform credentials "
+        "set-kas --login <login>`, then run the command again."
+    ),
+    ("invalid_argument", "kas_target"): (
+        "Name exactly one target of `--from-kas`: `--id <subscription_id>` or `--all-missing`; no other mailbox "
+        "option, `--clear` or `--check` goes with it."
+    ),
+    ("invalid_argument", "kas"): (
+        "The KAS login is 1 to 32 lower case letters and digits (`--login`), the password 1 to 1024 characters on "
+        "stdin."
     ),
     ("invalid_argument", "vnc_target"): (
         "Name exactly one screen: `--login <request_id>` (a Claude login waiting for a check for humans), "
