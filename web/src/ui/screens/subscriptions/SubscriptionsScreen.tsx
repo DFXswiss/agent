@@ -16,10 +16,11 @@
 // its login on this page – automatic for one with its own mailbox, so the provider's check for humans is shown here –,
 // `?login=<id>` (the home page's "Needs your decision", a notification) opens it at once, and the own subscription's
 // login is in the settings. Name, note, use, log out and remove are in the settings section "Claude subscriptions",
-// linked from the third level of each subscription. Below, "Who used how much" (ADR-103, `UsageOverview`): the people
-// who used the user's subscriptions, and the user's own use of other people's.
+// linked from the third level of each subscription. "Who used how much" (ADR-103: the people who used the user's
+// subscriptions, and the user's own use of other people's) is the sub-page `/subscriptions/usage`
+// (`SubscriptionUsageScreen`), linked below the heading; this page does not read the usage.
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { forFable, LOGIN_PARAM, loginPath, sections } from '../../../core/subscriptions/subscriptions';
 import { useNow } from '../../countdown/useNow';
 import { useStore } from '../../hooks/useStore';
@@ -33,7 +34,6 @@ import { SubscriptionLogin } from '../../subscriptions/SubscriptionLogin';
 import { useReason } from '../../settings/sections/github/reason';
 import { type OnLogin, SectionList } from '../../subscriptions/ProviderList';
 import { TICK_MS, useTexts } from '../../subscriptions/texts';
-import { UsageOverview } from '../../subscriptions/UsageOverview';
 import { useSubscriptions } from '../../subscriptions/useSubscriptions';
 import '../../../core/i18n/lazy/subscription-login';
 
@@ -96,6 +96,13 @@ export function SubscriptionsScreen() {
       <header className="flex flex-col gap-1">
         <h1 className="text-2xl font-semibold">{t('subscriptions.title')}</h1>
         <p className="text-sm text-gray-700">{t('subscriptions.intro')}</p>
+        <Link
+          className="inline-flex min-h-11 items-center self-start underline"
+          to="/subscriptions/usage"
+          data-testid="subscriptions.usage.link"
+        >
+          {t('subscriptions.usage.link')}
+        </Link>
       </header>
       {error !== null && (
         <p role="alert" data-testid="subscriptions.load-failed" data-code={error}>
@@ -166,7 +173,6 @@ export function SubscriptionsScreen() {
           <SectionList sections={sections(shown, now, sorted)} now={now} onLogin={onLogin} />
         </>
       )}
-      {rows !== null && <UsageOverview rows={rows} now={now} />}
       {rows !== null && (
         <div className="flex flex-col gap-1">
           {adding === 'none' && (

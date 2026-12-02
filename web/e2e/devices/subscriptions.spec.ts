@@ -6,8 +6,9 @@
 // section 12.3b): in its category ("DFX Workspace" by its use), with what the former table showed on its third level and
 // an (i) at every figure. The pictures of the card and the page – light and with a dark colour scheme requested – are
 // kept in the test output. "Who used how much" (KOR-75, ADR-103): the
-// device reports a session's tokens on that subscription; the page shows the person, the tokens and the estimated share
-// of the measured 5-hour window, then the week and a chosen span. The course of "net free" (SUB-HISTORY, ADR-091 §3c):
+// device reports a session's tokens on that subscription; the sub-page `/subscriptions/usage`, linked from the page and
+// opened directly, shows the person, the tokens and the estimated share of the measured 5-hour window, then the week
+// and a chosen span. The course of "net free" (SUB-HISTORY, ADR-091 §3c):
 // the measurement the hub kept is the chart's newest point at the top of the page – tooltip, data table, ranges and
 // "Fable" – checked as text only (E-46).
 import { expect, test } from '../fixtures/test.ts';
@@ -64,6 +65,11 @@ test('who used how much: the person, the tokens and the estimated share per peri
   });
   await page.goto('/subscriptions');
   await page.getByTestId('login.submit').click();
+  // "My subscriptions" no longer shows the overview: its own sub-page, linked below the heading
+  await expect(page.getByTestId('subscriptions.add')).toBeVisible();
+  await expect(page.getByTestId('subusage.section')).toHaveCount(0);
+  await page.getByTestId('subscriptions.usage.link').click();
+  await expect(page).toHaveURL(/\/subscriptions\/usage$/);
   const section = page.getByTestId('subusage.section');
   await expect(section).toBeVisible();
   const block = section.getByTestId('subusage.subscription');
@@ -86,6 +92,16 @@ test('who used how much: the person, the tokens and the estimated share per peri
   await expect(block.getByTestId('subusage.estimated')).toHaveText('—');
   await expect(person.getByTestId('subusage.tokens')).toHaveText('17K');
   expect(await layoutProblems(page)).toEqual([]);
+  // a deep link opens the sub-page directly, and its link leads back to "My subscriptions"
+  await page.goto('/subscriptions/usage');
+  await page.getByTestId('login.submit').click();
+  await expect(page.getByTestId('subusage.section').getByTestId('subusage.subscription')).toHaveAttribute(
+    'data-key',
+    subscription,
+  );
+  await page.getByTestId('subscriptions.usage.back').click();
+  await expect(page).toHaveURL(/\/subscriptions$/);
+  await expect(page.getByTestId('subscriptions.page')).toBeVisible();
 });
 
 test('"net free" over time stands at the top: a line per provider, its exact values, ranges and "Fable"', async ({

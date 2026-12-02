@@ -69,6 +69,8 @@ The provider measures the quota per subscription only; nobody measures it per pe
   per subscription a table person × tokens × sessions × share × estimated share, the measured value and its age, the
   total for own subscriptions. Below it, the usage through DFX access per person from the organization's billing
   (ADR-083 §2, the last 30 days) with a link to the settings section "Credit and usage" – reused, not rebuilt.
+  2026-12-02: the section moved to the sub-page `/subscriptions/usage` of "My subscriptions" (linked both ways,
+  06-web.md §4.0), unchanged; with many subscriptions it made the page too long.
 - Agent tool (E-04): `agent-platform subscriptions usage [--period five_hour|week|range] [--since] [--until]`, also
   reachable through the MCP server (`search`/`run`, KOR-63); own subscriptions carry the name and address as `list`
   shows them; `dfx_access` names `agent-platform billing --org`.

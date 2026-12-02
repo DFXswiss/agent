@@ -140,6 +140,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 | `/orchestrator` | the hosted orchestrator: progress while it is found, created and approved in the background, then its task page (ADR-320, 11-agent-access.md §11a) | user |
 | `/settings` | account: passkeys, recovery code, language, model access, credentials, GitHub, quotas, connected agents (§3.6, §8, §8.3) | user |
 | `/subscriptions` | every subscription of the user with its readings (§4.0 "My subscriptions", ADR-091) | user |
+| `/subscriptions/usage` | who used how much of the user's subscriptions (§4.0 "Who used how much", ADR-103) | user |
 | `/platform/invites` | platform invitations (§7.4) | platform:inviter |
 | `/security` | security page (§10.5) | anon |
 | `*` | not found | – |
@@ -380,8 +381,11 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   home page (§4.0; the longest waiting first, counted in the number of that tile but not in the sum of the open tasks,
   they are no task) as long as the hub names the need; a `subscription.attention`
   notification arriving live (the stream is opened with `account=1`) loads them again at once.
-- **Who used how much** (KOR-75, [ADR-103](../adr/103-subscription-usage-per-person.md)): a section of the page
-  `/subscriptions` below the categories. The period is the running 5-hour window, the running week or a span of days the
+- **Who used how much** (KOR-75, [ADR-103](../adr/103-subscription-usage-per-person.md)): the sub-page
+  `/subscriptions/usage` of the page `/subscriptions` (2026-12-02: the section below the categories made the page too
+  long), linked below the page's heading ("Who used how much"); a link "Back to My subscriptions" leads back. The same
+  rule as the page: the unlocked user, the overview once the user's subscriptions are read. Only the sub-page reads the
+  usage, and only while it is open; it loads lazily. The period is the running 5-hour window, the running week or a span of days the
   user chooses (at most 92; an invalid span is refused before any request). Per subscription a heading (an own one by
   its name as in the list, another person's as "Subscription of <name>"), the span, the measured use of the window
   with its age or "no measurement", and a table (scrolling sideways on a phone): person (oneself "you", an agent as
