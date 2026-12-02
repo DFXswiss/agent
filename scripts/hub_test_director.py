@@ -3,7 +3,8 @@
 The runner (and its outbox, HUB-10) is not part of the web suite, so this process plays the device side next to the
 test hub (`scripts/hub_test_server.py` starts it on `--port` with the hub's writer database and origin):
 
-- `POST /devices {"online": bool, "pool_ready": int, "free": int}`: a new platform device with real keys -
+- `POST /devices {"online": bool, "pool_ready": int, "free": int, "cpu_load_pct"?: int}`: a new platform device
+  with real keys (with `cpu_load_pct` it reports its CPU load and free memory as a current runner does, DEVICE-CPU) -
   `device_invite` in the platform log (root-signed requests with the public test root key, decision WEB-01 12), the
   enrollment signed by the device (`POST /v1/device/enroll`), `device_certify` (with retries on `seq_conflict`) - so
   that the browser verifies its certification against the compiled root key. Every device created before is set
@@ -110,6 +111,9 @@ ONLINE_SECONDS = int(os.environ.get("AGENT_HUB_DEVICE_ONLINE_SECONDS") or 30)
 """The hub's online window (same variable and default as the hub configuration)."""
 SLOTS = 8
 VM_MIB = 8192
+CPUS = 8
+CPU_LOAD_MAX_PCT = 88
+"""The admission's bound of a runner with 8 cores: 7 of them (`agent_runner.vm.capacity.host_cpu_ratio`)."""
 Json = dict[str, Any]
 THROWAWAY_PREFIX = "t_web_"
 """Name prefix of the databases `scripts/hub_test_server.py` creates (and drops) for the suite."""
@@ -210,16 +214,36 @@ class Director:
 
     # --- devices ---
 
-    def capacity(self, free: int, pool_ready: int) -> Json:
-        return {
+    def capacity(self, free: int, pool_ready: int, cpu_load_pct: int | None = None) -> Json:
+        """The capacity of a device with `free` VMs of room; with `cpu_load_pct` as a current runner reports it
+        (contracts/changes/DEVICE-CPU.md): its cores, the free memory and the load with the bound of 7 of 8 cores - a
+        load over the bound leaves no VM slot free."""
+        found = {
             "vm_memory_budget_mib": SLOTS * VM_MIB,
             "vm_memory_used_mib": (SLOTS - free) * VM_MIB,
             "vm_slots_total": SLOTS,
             "vm_slots_free": free,
             "pool_ready": pool_ready,
         }
+        if cpu_load_pct is None:
+            return found
+        short = cpu_load_pct > CPU_LOAD_MAX_PCT
+        return found | {
+            "vm_slots_free": 0 if short else free,
+            "cpus": CPUS,
+            "memory_free_mib": free * VM_MIB,
+            "cpu_load_pct": cpu_load_pct,
+            "cpu_load_max_pct": CPU_LOAD_MAX_PCT,
+        }
 
-    def create_device(self, online: bool, pool_ready: int, free: int = SLOTS, exclusive: bool = True) -> str:
+    def create_device(
+        self,
+        online: bool,
+        pool_ready: int,
+        free: int = SLOTS,
+        exclusive: bool = True,
+        cpu_load_pct: int | None = None,
+    ) -> str:
         """A certified platform device; `exclusive` (the default) makes it the first candidate (module docstring)."""
         identity = Identity.generate()
         device_id = str(uuid7())
@@ -254,7 +278,7 @@ class Director:
         for other in earlier:
             self.set_online(other, False)
             self.set_capacity(other, self.capacity(0, 0))
-        self.set_capacity(device_id, self.capacity(free, pool_ready))
+        self.set_capacity(device_id, self.capacity(free, pool_ready, cpu_load_pct))
         # what a current runner announces on its live channel (`agent_runner.sync.ws.FEATURES`): the hub holds back
         # platform-log entries an older runner could not verify (ADR-060, ADR-079, ADR-096)
         with self.pool.connection() as connection, connection.transaction():
@@ -527,8 +551,12 @@ def handler(director: Director) -> type[BaseHTTPRequestHandler]:
             try:
                 body = self._body()
                 if self.path == "/devices":
+                    load = body.get("cpu_load_pct")
                     device = director.create_device(
-                        bool(body.get("online", True)), int(body.get("pool_ready", 0)), int(body.get("free", SLOTS))
+                        bool(body.get("online", True)),
+                        int(body.get("pool_ready", 0)),
+                        int(body.get("free", SLOTS)),
+                        cpu_load_pct=None if load is None else int(load),
                     )
                     return self._send(200, {"device_id": device})
                 if (match := ONLINE_RE.match(self.path)) is not None:
