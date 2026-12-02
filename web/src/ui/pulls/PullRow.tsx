@@ -2,7 +2,9 @@
 // request (`owner/name#n` and its title, or "details unavailable" for a link whose body is missing or does not open),
 // its state (open, draft, merged, closed) and for an open one the conflict state ("Conflict", "Being checked" – never
 // "No conflict" before GitHub computed it – or "No conflict"), the link to GitHub (https only), the task it is linked
-// to, "Conflicts fixed, branch updated" with the merge commit, and the controls:
+// to, "Conflicts fixed, branch updated" with the merge commit, the migration check (HOT-54: "Not mergeable" with what
+// to rename, the new migrations, other pull requests taking the same number), the task's newest review verdict with
+// its head (marked when the head has moved on since), and the controls:
 //
 // - "Fix conflicts" only for a conflict of a pull request in the same repository and only for users who may write
 //   prompts to the task; a fork's pull request says that the button is not available there;
@@ -18,7 +20,9 @@ import { pullLabel } from '../../core/pulls/address';
 import { fixConflicts } from '../../core/pulls/fix';
 import { linkErrorCode, unlinkPull } from '../../core/pulls/links';
 import { checkPulls } from '../../core/pulls/status';
-import { canFix } from '../../core/pulls/view';
+import { type Verdict, verdictApplies } from '../../core/pulls/verdict';
+import type { MigrationCheck } from '../../core/pulls/checks';
+import { canFix, migrationNumber } from '../../core/pulls/view';
 import type { PullLink } from '../../core/pulls/state';
 import { sendErrorCode } from '../../core/tasks/send';
 import { useI18n } from '../i18n';
@@ -66,6 +70,70 @@ function TaskLink({ org, task }: { readonly org: string; readonly task: string }
   );
 }
 
+/** The migration check of an open pull request (HOT-54): "not mergeable" with the findings, or its new migrations,
+ * and the other pull requests that take one of its numbers. */
+function MigrationLines({ check }: { readonly check: MigrationCheck }) {
+  const { t } = useI18n();
+  if (!check.blocked && check.added.length === 0) return null;
+  const numbers = check.added.map((item) => `${item.series} ${migrationNumber(item.version)}`).join(', ');
+  return (
+    <div
+      className="flex flex-col gap-1 text-sm"
+      data-testid="pulls.migrations"
+      data-blocked={check.blocked ? 'yes' : 'no'}
+    >
+      {check.blocked ? (
+        <span className="self-start rounded bg-red-100 px-2 text-red-900">{t('pulls.migrations.blocked')}</span>
+      ) : (
+        <span className="text-gray-700">{t('pulls.migrations.ok', { numbers })}</span>
+      )}
+      {check.findings.map((item) => (
+        <p
+          key={`${item.series}/${item.file}`}
+          className="break-words text-red-800"
+          data-testid="pulls.migrations.finding"
+        >
+          {t(`pulls.migrations.finding.${item.code}`, {
+            series: item.series,
+            file: item.file,
+            free: item.free === null ? '' : migrationNumber(item.free),
+          })}
+        </p>
+      ))}
+      {check.overlaps.map((item) => (
+        <p
+          key={`${item.number}/${item.series}/${item.version}`}
+          className="text-amber-900"
+          data-testid="pulls.migrations.overlap"
+        >
+          {t('pulls.migrations.overlap', {
+            number: String(item.number),
+            series: item.series,
+            version: migrationNumber(item.version),
+          })}
+        </p>
+      ))}
+    </div>
+  );
+}
+
+/** The review verdict of the task on the pull request, and whether it was given on the head GitHub reports now. */
+function VerdictLine({ verdict, applies }: { readonly verdict: Verdict; readonly applies: boolean | null }) {
+  const { t } = useI18n();
+  return (
+    <p
+      className={`text-sm ${verdict.outcome === 'passed' ? 'text-green-800' : 'text-red-800'}`}
+      data-testid="pulls.verdict"
+      data-outcome={verdict.outcome}
+      data-head={verdict.head}
+      data-applies={applies === null ? '' : applies ? 'yes' : 'no'}
+    >
+      {t(`pulls.verdict.${verdict.outcome}`, { head: verdict.head.slice(0, 7) })}
+      {applies === false && <span className="block text-gray-700">{t('pulls.verdict.outdated')}</span>}
+    </p>
+  );
+}
+
 export function PullRow({
   org,
   link,
@@ -83,7 +151,7 @@ export function PullRow({
   const { t, error } = useI18n();
   const reason = useReason();
   const { pull, wg, taskId: task } = link;
-  const { display, fixed } = usePull({ org, wg, task }, pull);
+  const { display, fixed, verdict, head } = usePull({ org, wg, task }, pull);
   const [action, setAction] = useState<Action>({ kind: 'idle' });
   const busy = action.kind === 'busy';
   // offered only for a link whose pull request is known ("Check again", Connect GitHub after a failed read)
@@ -172,6 +240,8 @@ export function PullRow({
           {t('pulls.fixed', { commit: fixed.commit.slice(0, 7) })}
         </p>
       )}
+      {display.kind === 'found' && display.migrations !== null && <MigrationLines check={display.migrations} />}
+      {verdict !== null && <VerdictLine verdict={verdict} applies={verdictApplies(verdict, head)} />}
       {display.kind === 'found' && display.conflict === 'conflict' && display.fork && (
         <p className="text-sm text-gray-700" data-testid="pulls.fork">
           {t('pulls.fork')}

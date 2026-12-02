@@ -44,7 +44,6 @@ export const QUOTAS = {
   },
   operator: { granted: true, subscriptions: [subscription(), subscription({ label: '' }), 'x'] },
   platform: { available: true },
-  summary: { usable: 1, exhausted: 1, next_release: LATER },
 };
 
 const codeOf = (run: () => unknown) => {
@@ -124,7 +123,7 @@ describe('operator subscriptions', () => {
 });
 
 describe('org quotas', () => {
-  it('reads the own subscription, the operator subscriptions, DFX access and the summary', () => {
+  it('reads the own subscription, the operator subscriptions and DFX access, and no count', () => {
     const found = parseOrgQuotas(QUOTAS);
     expect(found.own.bars.map((bar) => [bar.window, bar.usedPercent])).toEqual([['five_hour', 100]]);
     expect(found.own).toMatchObject({
@@ -134,7 +133,11 @@ describe('org quotas', () => {
     expect(found.operator.granted).toBe(true);
     expect(found.operator.subscriptions.map((row) => row.label)).toEqual(['team-a']);
     expect(found.platformAvailable).toBe(true);
-    expect(found.summary).toEqual({ usable: 1, exhausted: 1, nextRelease: ms(LATER) });
+    // the one count is that of "My subscriptions" (ADR-091 section 3b): a count of a hub of an older release, even a
+    // malformed one, is ignored
+    expect(Object.keys(found).sort()).toEqual(['operator', 'own', 'platformAvailable']);
+    for (const summary of [{ usable: 1, exhausted: 1, next_release: LATER }, null, { usable: -1 }])
+      expect(parseOrgQuotas({ ...QUOTAS, summary })).toEqual(found);
   });
 
   it('says "not readable" with the last observed limit and drops malformed limits', () => {
@@ -142,7 +145,6 @@ describe('org quotas', () => {
       ...QUOTAS,
       own: { windows: null, unreadable: { since: AT }, limited: { at: AT, until: null, readable: false } },
       operator: { granted: false, subscriptions: null },
-      summary: { usable: 0, exhausted: 0, next_release: null },
     };
     const found = parseOrgQuotas(unreadable);
     expect(found.own).toEqual({
@@ -151,7 +153,6 @@ describe('org quotas', () => {
       limited: { at: ms(AT), until: null, readable: false },
     });
     expect(found.operator).toEqual({ granted: false, subscriptions: [] });
-    expect(found.summary.nextRelease).toBeNull();
     for (const limited of [
       'x',
       { at: AT, until: null },
@@ -170,12 +171,8 @@ describe('org quotas', () => {
       { ...QUOTAS, own: null },
       { ...QUOTAS, operator: 'x' },
       { ...QUOTAS, platform: null },
-      { ...QUOTAS, summary: null },
       { ...QUOTAS, operator: { granted: 1, subscriptions: [] } },
       { ...QUOTAS, platform: { available: null } },
-      { ...QUOTAS, summary: { usable: -1, exhausted: 0, next_release: null } },
-      { ...QUOTAS, summary: { usable: 1, exhausted: 1.5, next_release: null } },
-      { ...QUOTAS, summary: { usable: 1, exhausted: 0, next_release: 'soon' } },
     ]) {
       expect(codeOf(() => parseOrgQuotas(broken))).toBe('unavailable');
     }
@@ -184,7 +181,7 @@ describe('org quotas', () => {
   it('loads the answer of the hub', async () => {
     const t = await credWorld();
     t.client.on(`GET /v1/orgs/${t.org}/quotas`, () => QUOTAS);
-    expect((await loadOrgQuotas(t.context, t.org)).summary.usable).toBe(1);
+    expect((await loadOrgQuotas(t.context, t.org)).operator.granted).toBe(true);
     await expect(loadOrgQuotas(t.context, 'other')).rejects.toMatchObject({ code: 'not_found' });
   });
 });

@@ -526,11 +526,21 @@ async def pr_link_work(conn: AsyncConnection[Any], at: datetime, limit: int = 16
 
 
 async def pr_link_state(
-    conn: AsyncConnection[Any], operation_id: str, state: str, *, next_at: datetime | None = None
+    conn: AsyncConnection[Any],
+    operation_id: str,
+    state: str,
+    *,
+    next_at: datetime | None = None,
+    link: tuple[int, str] | None = None,
 ) -> None:
+    """The registration's state; `link` the epoch and tag the hub accepted (HOT-53, kept once known)."""
+    epoch, tag = link or (None, None)
     await conn.execute(
-        "INSERT INTO runner.context_pr_link (operation_id, state, attempts, next_at) VALUES (%s, %s, %s, %s)"
+        "INSERT INTO runner.context_pr_link (operation_id, state, attempts, next_at, epoch, tag)"
+        " VALUES (%s, %s, %s, %s, %s, %s)"
         " ON CONFLICT (operation_id) DO UPDATE SET state = EXCLUDED.state, next_at = EXCLUDED.next_at,"
-        " attempts = runner.context_pr_link.attempts + EXCLUDED.attempts, updated_at = now()",
-        (operation_id, state, 1 if state == "pending" else 0, next_at),
+        " attempts = runner.context_pr_link.attempts + EXCLUDED.attempts, updated_at = now(),"
+        " epoch = COALESCE(EXCLUDED.epoch, runner.context_pr_link.epoch),"
+        " tag = COALESCE(EXCLUDED.tag, runner.context_pr_link.tag)",
+        (operation_id, state, 1 if state == "pending" else 0, next_at, epoch, tag),
     )

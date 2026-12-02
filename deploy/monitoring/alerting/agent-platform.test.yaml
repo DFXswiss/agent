@@ -181,26 +181,6 @@ tests:
         exp_alerts:
           - exp_labels: { severity: critical, component: agent-platform, server: test-device }
 
-  # Platform calls of sessions late (HOT-46): no `for`, fires as soon as the counter rose and clears once the increase
-  # has left the 5-minute window; a device whose counter stays (also a high one after a restart) never fires.
-  - interval: 15s
-    input_series:
-      - series: 'agent_runner_device_reads_slow_total{server="test-device"}'
-        values: '0x8 2x60'
-      - series: 'agent_runner_device_reads_slow_total{server="ok-device"}'
-        values: '4x68'
-    alert_rule_test:
-      - eval_time: 1m
-        alertname: agent-runner-reads-slow
-        exp_alerts: []
-      - eval_time: 3m
-        alertname: agent-runner-reads-slow
-        exp_alerts:
-          - exp_labels: { severity: critical, component: agent-platform, server: test-device }
-      - eval_time: 12m
-        alertname: agent-runner-reads-slow
-        exp_alerts: []
-
   # Store pool timeouts (HOT-42): no `for`, fires as soon as the counter rose and clears once the increase has left the
   # 10-minute window; a device whose counter stays (also a high one after a restart) never fires.
   - interval: 15s
@@ -256,6 +236,65 @@ tests:
         alertname: agent-runner-vm-start-failed
         exp_alerts: []
 
+  # Agent start timeout (HOT-42): fires as soon as the counter rose, clears once the increase left the 15-minute window.
+  - interval: 15s
+    input_series:
+      - series: 'agent_runner_device_start_timeouts_total{server="test-device"}'
+        values: '0x8 1x100'
+      - series: 'agent_runner_device_start_timeouts_total{server="ok-device"}'
+        values: '2x108'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: agent-runner-agent-start-timeout
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: agent-runner-agent-start-timeout
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: test-device }
+      - eval_time: 25m
+        alertname: agent-runner-agent-start-timeout
+        exp_alerts: []
+
+  # Platform calls of sessions late (HOT-46): no `for`, fires as soon as the counter rose and clears once the increase
+  # has left the 5-minute window; a device whose counter stays (also a high one after a restart) never fires.
+  - interval: 15s
+    input_series:
+      - series: 'agent_runner_device_reads_slow_total{server="test-device"}'
+        values: '0x8 2x60'
+      - series: 'agent_runner_device_reads_slow_total{server="ok-device"}'
+        values: '4x68'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: agent-runner-reads-slow
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: agent-runner-reads-slow
+        exp_alerts:
+          - exp_labels: { severity: critical, component: agent-platform, server: test-device }
+      - eval_time: 12m
+        alertname: agent-runner-reads-slow
+        exp_alerts: []
+
+  # Work VM silent (HOT-45): the runner sets the gauge after two minutes of silence; the rule fires at once and clears
+  # with the next answer. A device without a silent VM never fires.
+  - interval: 15s
+    input_series:
+      - series: 'agent_runner_workvm_unresponsive{server="test-device"}'
+        values: '0x8 1x20 0x40'
+      - series: 'agent_runner_workvm_unresponsive{server="ok-device"}'
+        values: '0x68'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: agent-runner-workvm-unresponsive
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: agent-runner-workvm-unresponsive
+        exp_alerts:
+          - exp_labels: { severity: critical, component: agent-platform, server: test-device }
+      - eval_time: 12m
+        alertname: agent-runner-workvm-unresponsive
+        exp_alerts: []
+
   # Outbox items rejected (HOT-44): the counter rises after minute 5; the alert fires at once and clears once the
   # increase has left the 15-minute window. A device whose counter stays never fires.
   - interval: 15s
@@ -300,6 +339,39 @@ tests:
         alertname: agent-runner-hub-disconnected
         exp_alerts:
           - exp_labels: { severity: critical, component: agent-platform, server: test-device }
+
+  # Subscription not measurable: the age grows by 15 s per sample from 0 and passes 1800 s after 30 minutes; a
+  # subscription that is measurable again after 10 minutes (its series ends) never fires, checked after the window.
+  - interval: 15s
+    input_series:
+      - series: 'agent_runner_subscription_unmeasurable_seconds{server="test-device", subscription="01930099-0000-7000-8000-0000000000c1", cause="token_expired", blocker="human_check"}'
+        values: '0+15x160'
+      - series: 'agent_runner_subscription_unmeasurable_seconds{server="test-device", subscription="01930099-0000-7000-8000-0000000000c2", cause="token_refused", blocker="none"}'
+        values: '0+15x40 _x120'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: agent-runner-subscription-unmeasurable
+        exp_alerts: []
+      - eval_time: 31m
+        alertname: agent-runner-subscription-unmeasurable
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: agent-platform
+              server: test-device
+              subscription: 01930099-0000-7000-8000-0000000000c1
+              cause: token_expired
+              blocker: human_check
+      - eval_time: 39m
+        alertname: agent-runner-subscription-unmeasurable
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: agent-platform
+              server: test-device
+              subscription: 01930099-0000-7000-8000-0000000000c1
+              cause: token_expired
+              blocker: human_check
 
   # Hub database per active task (HOT-37): 60 MB from the start fires at minute 30; a healthy hub (1 MB per task)
   # never fires.

@@ -32,14 +32,18 @@ const row = (overrides: Partial<TaskRow> = {}): TaskRow =>
 describe('agentState', () => {
   it.each([
     ['working', 'queued', 'working'],
-    ['working', 'quota_wait', 'working'],
+    ['blocked', 'quota_wait', 'no_agent'],
     ['needs_decision', 'question', 'waiting'],
     ['needs_decision', 'credit_empty', 'waiting'],
     ['blocked', 'session_failed', 'no_agent'],
     ['done', 'idle', 'no_agent'],
-    ['done', 'closed', 'closed'],
   ])('names a %s/%s record %s', (category, reason, state) => {
     expect(agentState(row({ state: 'working' }), record(category, reason))).toBe(state);
+  });
+
+  it('lets an open row overtake a done/closed record (a reopened task before the next frame)', () => {
+    expect(agentState(row({ state: 'idle' }), record('done', 'closed'))).toBe('unknown');
+    expect(agentState(row({ state: 'idle', main_session_id: null }), record('done', 'closed'))).toBe('no_agent');
   });
 
   it('says closed for a closed task whatever its record says', () => {

@@ -28,7 +28,9 @@ workgroup exists (the former `AGENT_HUB_VMS_PER_WG` is ignored): the free resour
   (`Candidate.pinned_vm`) only that VM's room counts.
 
 The same inputs always give the same device (no clock, no randomness, no dictionary order). `Capacity.low` is the
-capacity warning of every device list: fewer than 10 % of the VM slots are free (a device without slots is low).
+capacity warning of every device list: `vm_slots_free` is under 10 % of `vm_slots_total` (a device without them is
+low); a current runner derives both from the bytes of the real host (ADR-364), so the warning says the host is really
+short.
 """
 
 from __future__ import annotations

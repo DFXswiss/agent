@@ -127,7 +127,8 @@ describe('loadSubscriptions', () => {
     t.client.on('GET /v1/me/subscriptions', () => ({
       subscriptions: [{ id: gone, owner_id: t.me.id, primary: false, version: 1, epoch: 1, reading: listed.reading }],
     }));
-    expect((await loadSubscriptions(t.context))[0]!.status).toBe('not_readable');
+    // never "not readable" (2026-12-01): the provider no longer takes the token, so a login is needed
+    expect((await loadSubscriptions(t.context))[0]!.status).toBe('login_needed');
     hub.rows.delete(gone);
     expect(await loadSubscriptions(t.context)).toEqual([]);
   });

@@ -56,10 +56,5 @@
   },
   "platform": {
     "available": true
-  },
-  "summary": {
-    "usable": 2,
-    "exhausted": 0,
-    "next_release": null
   }
 }

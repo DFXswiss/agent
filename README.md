@@ -58,8 +58,9 @@ disabled until `usage_accounts` explicitly names one or more accounts whose
 driver has a spend usage adapter. Window-usage reads stay disabled until
 `usage_accounts` names an account whose driver has a windows usage adapter, and
 rpc-usage reads until it names one whose driver has an rpc usage adapter. The optional
-`ai-subscriptions.json` inventory lists every known subscription on the
-dashboard's Subscriptions page.
+`ai-subscriptions.json` inventory lists every known subscription of the device.
+The usage of every subscription is shown centrally on the page "My subscriptions"
+of the platform's web client.
 
 ## Install
 
@@ -70,7 +71,7 @@ pip install -e ".[test]"
 agent init
 ```
 
-`agent init` starts a local PostgreSQL cluster (needs `initdb`/`pg_ctl` on `PATH`, or `AGENT_PG_BIN`). `AGENT_PG_DSN` may point at an existing loopback server instead. Data lives in `$AGENT_HOME` or, if that is unset, `~/.local/share/agent`. Identity is `device.json` next to the cluster. It also installs and starts the user-service device daemon (`agent daemon`), which starts knock, the local dashboard, and cli-bridge immediately; daemon `sync --follow` starts only after `agent pair`, once `device.json` has token and hub URL (init-before-pair remains valid). Only `agent init` creates that cluster. Commands that open the store start it again if it is stopped and fail with `run agent init` when it does not exist; they never run `initdb`. `agent pg status` reports the cluster without starting it, `agent pg stop` stops it (refused while a device daemon installed for this `AGENT_HOME` exists, because that daemon would start it again), and `agent daemon --uninstall` stops it together with the user service. `agent daemon --uninstall` refuses to run under a different `AGENT_HOME` than the one the service was installed for. Both commands stop with an error when a service unit exists but cannot be read or records no `AGENT_HOME`. When `AGENT_PG_DSN` is set, `agent init` writes it into the user service so the daemon uses the same server.
+`agent init` starts a local PostgreSQL cluster (needs `initdb`/`pg_ctl` on `PATH`, or `AGENT_PG_BIN`). `AGENT_PG_DSN` may point at an existing loopback server instead. Data lives in `$AGENT_HOME` or, if that is unset, `~/.local/share/agent`. Identity is `device.json` next to the cluster. It also installs and starts the user-service device daemon (`agent daemon`), which starts knock and cli-bridge immediately; daemon `sync --follow` starts only after `agent pair`, once `device.json` has token and hub URL (init-before-pair remains valid). Only `agent init` creates that cluster. Commands that open the store start it again if it is stopped and fail with `run agent init` when it does not exist; they never run `initdb`. `agent pg status` reports the cluster without starting it, `agent pg stop` stops it (refused while a device daemon installed for this `AGENT_HOME` exists, because that daemon would start it again), and `agent daemon --uninstall` stops it together with the user service. `agent daemon --uninstall` refuses to run under a different `AGENT_HOME` than the one the service was installed for. Both commands stop with an error when a service unit exists but cannot be read or records no `AGENT_HOME`. When `AGENT_PG_DSN` is set, `agent init` writes it into the user service so the daemon uses the same server.
 
 On a headless host managed by an operator-provided system supervisor, use
 `agent init --no-service`. It creates the same store and device identity but
@@ -194,7 +195,6 @@ agent mail pending|ingest
 agent ping send --to some-login --kind review-request --task <uuid> --note "ready"
 agent supervise --session ID [--repo OWNER/REPO --number N] [--once|--follow]
 agent status
-agent dashboard  # local dashboard with the orders view; 127.0.0.1 only
 agent cli-bridge
 agent pg status
 agent pg stop
@@ -257,7 +257,7 @@ Workers may select explicit repositories, approved GitHub owners, or both;
 explicit entries win. They may require matching hub-issued assignments before
 acceptance.
 A worker with `"orders": true` also accepts orders submitted on the device with
-`agent order submit` or in the dashboard. A front end learns about questions
+`agent order submit`. A front end learns about questions
 and results through `agent order wait` or `agent order events`; the coordinator
 does not depend on any front end.
 An order shows `running` only while a lane or check job of that order is
@@ -265,7 +265,7 @@ running, or while the next step of its current phase is runnable because none
 of that step's checks is recorded as `nein`. It shows `waiting` when that next
 step is held by a check recorded as `nein`, including while the stored phase
 is still the resumed phase and the question has not been raised again.
-`agent order list`, `agent order show`, and the dashboard then name that
+`agent order list` and `agent order show` then name that
 check, for example `waiting implement (round_budget)`. Phases `ask` and
 `blocked` also show `waiting`.
 Idle workers on one device share GitHub requests for one login. Assigned-issue

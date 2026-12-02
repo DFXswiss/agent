@@ -96,7 +96,7 @@ What existed (and is reused, not duplicated):
   is stuck, with "Retry" as before.
 - **Visible note**: the attempt's first transition `requested` has the reason **`platform_recovery`** (added to
   `prompts.RETRY_REASONS`); the session row names `recovery_of`, `recovery_cause` and `recovery_attempt` (migration
-  `0052_session_recovery`); audit **`session.recovered {from_session, cause, attempt, attempts, not_before}`** by the
+  `0059_session_recovery`); audit **`session.recovered {from_session, cause, attempt, attempts, not_before}`** by the
   hub; the task screen shows one line: "The platform started this session again by itself after the previous one
   failed (<reason>) – automatic attempt n".
 - Both settings are constants (reasons `retry` and `time` of `fixed_limits.json`): they bound one action, no count of

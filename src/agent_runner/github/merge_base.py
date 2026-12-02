@@ -23,11 +23,12 @@ Executor (HOT-43: in a slot of `heavy`, at most `LIMIT_S` seconds, else `timeout
 /git/trees/{tree}?recursive=1`; a truncated listing is `size_exceeded`), merged by `merge3.merge_entries`. The contents
 the result needs - every regular file of the result outside protected names, and the three versions of every file
 changed on both sides - come first from the pre-check's export of the workspace (kept in the operation's scratch
-directory, already checked against the manifest), then, while more than `MAX_BLOB_READS` are missing, from the head's
-tarball and the base's (each archive at most 512 MiB, read as untrusted through `tarsafe`), **each member checked
-against its blob SHA**; the rest - usually just what the base changed - is read with `GET /git/blobs/{sha}`, up to
-`BLOB_PARALLEL` at once, and checked as well (at most `MAX_BLOB_READS`, else `size_exceeded`). Contents are stored once
-per blob SHA in the scratch directory. Files changed
+directory, already checked against the manifest), then, while more than `BLOB_READS_CHEAP` are missing, from the
+base's tarball and the head's (HOT-52: `archives.plain`, downloaded once per commit and kept, so every merge into the
+same base tip shares one download; each archive at most 512 MiB, read as untrusted through `tarsafe`), **each member
+checked against its blob SHA**; the rest is read with `GET /git/blobs/{sha}`, up to `BLOB_PARALLEL` at once, and
+checked as well (at most `MAX_BLOB_READS`, else `size_exceeded`). Contents are stored once per blob SHA in the scratch
+directory; a content GitHub sent once is never asked again (`quota.ResponseCache`). Files changed
 on both sides: `merge3.merge_text` for text (clean -> the merged version; conflict -> the version with markers,
 `content`, or for a protected name the head's version, `protected`), the head's version for anything else (`binary`,
 `protected` for a protected name). The merged regular files without protected names are written as one plain tar
@@ -50,7 +51,6 @@ import binascii
 import hashlib
 import io
 import os
-import sys
 import tarfile
 import time
 from collections.abc import Mapping
@@ -59,7 +59,20 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from agent_runner.github import access, artefacts, checkout, gitobj, heavy, merge3, merge_prep, ops, snapshot, tarsafe
+from agent_runner import bulkio
+from agent_runner.github import (
+    access,
+    archives,
+    artefacts,
+    checkout,
+    gitobj,
+    heavy,
+    merge3,
+    merge_prep,
+    ops,
+    snapshot,
+    tarsafe,
+)
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.operations.extensions import (
@@ -75,6 +88,8 @@ from agent_runner.orgs.db import session as store_session
 MAX_CONFLICTS_LISTED = 1000
 MAX_PATHS_NAMED = 20
 MAX_BLOB_READS = 1000
+BLOB_READS_CHEAP = 20
+"""Missing contents read one by one before an archive is cheaper (HOT-52: one request instead of many)."""
 BLOB_PARALLEL = 8
 LIMIT_S = 600.0
 """The time limit of the executor (HOT-43): a merge that takes longer fails with `timeout` instead of hanging."""
@@ -195,15 +210,15 @@ async def _exported(request: PrecheckRequest, repo: str) -> tuple[dict[str, str]
     contents stay in the operation's scratch directory (`blobs/`): the executor takes the head's files from there
     instead of downloading the repository again (HOT-43); `snapshot.sweep` removes them when it never runs."""
     context, op_id = request.context, request.operation.id
-    snapshot.sweep(context)
-    scratch = snapshot.fresh(context, op_id)
+    await bulkio.run(snapshot.sweep, context)
+    scratch = await bulkio.run(snapshot.fresh, context, op_id)
     try:
         snap = await _export(request, repo, scratch)
     except BaseException:
-        snapshot.remove(context, op_id)
+        await bulkio.run(snapshot.remove, context, op_id)
         raise
     if snap is None:
-        snapshot.remove(context, op_id)
+        await bulkio.run(snapshot.remove, context, op_id)
         return {}, []
     files = {path: found.blob for path, found in snap.files.items() if not tarsafe.protected(path)}
     skipped = [str(item["path"]) for item in snap.skipped] + sorted(set(snap.files) - set(files))
@@ -268,7 +283,7 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
             try:
                 await _protect(request, github, repo, pull)
             except BaseException:
-                snapshot.remove(request.context, request.operation.id)
+                await bulkio.run(snapshot.remove, request.context, request.operation.id)
                 raise
     data = {**pull, "base_sha": tip, "merge_base_sha": merge_base, "up_to_date": up_to_date}
     return PrecheckResult(data=data)
@@ -333,20 +348,9 @@ def _copy(reader: Any, size: int, out: Any) -> str:
     return digest.hexdigest()
 
 
-async def _archive(github: GitHubClient, repo: str, sha: str, scratch: Path) -> Path:
-    """The tarball of a commit as a plain tar in the scratch directory."""
-    packed, plain = scratch / "archive.tar.gz", scratch / f"{sha}.tar"
-    with packed.open("wb") as out:
-        bounded = snapshot.Bounded(out, checkout.ARCHIVE_LIMIT)
-        await github.download(f"/repos/{repo}/tarball/{sha}", bounded.write, max_bytes=sys.maxsize)
-
-    def repack() -> None:
-        with packed.open("rb") as source, plain.open("wb") as target:
-            tarsafe.repack(source, target, limits=checkout.CONTENT_LIMITS)
-        packed.unlink()
-
-    await asyncio.to_thread(repack)
-    return plain
+async def _archive(context: Any, github: GitHubClient, repo: str, sha: str, scratch: Path) -> Path:
+    """The plain tar of a commit in the scratch directory (`archives.plain`: downloaded once, HOT-52)."""
+    return (await archives.plain(context, github, repo, sha, scratch / f"{sha}.tar")).path
 
 
 async def blob(github: GitHubClient, repo: str, sha: str) -> bytes:
@@ -435,33 +439,51 @@ async def _read_blobs(github: GitHubClient, repo: str, shas: list[str], store: S
     async def one(sha: str) -> None:
         async with limit:
             content = await blob(github, repo, sha)
-        store.put(content)
+        await bulkio.run(store.put, content)  # off the event loop's thread (HOT-52)
 
     await asyncio.gather(*(one(sha) for sha in shas))
 
 
-async def _contents(github: GitHubClient, repo: str, data: Mapping[str, Any], *, wanted: set[str], store: Store) -> str:
-    """Fill `store` with every wanted content; the way it took (`source` of the log line, HOT-43).
+class TooManyBlobs(Exception):
+    """More than `MAX_BLOB_READS` contents are still missing after the archives."""
+
+
+async def fill(
+    context: Any, github: GitHubClient, repo: str, commits: tuple[str, ...], *, wanted: set[str], store: Store
+) -> str:
+    """Fill `store` with every wanted content; the way it took (`source` of the log line, HOT-43, HOT-52).
 
     The pre-check's export already holds the head's files (the workspace equals the head or a pushed state of it), so
-    usually only what the base changed is missing: up to `MAX_BLOB_READS` contents are read one by one, in parallel,
-    instead of downloading and rewriting the whole repository twice. Only more than that (an empty or discarded
-    workspace) takes the tarballs of the head and then the base, as before."""
+    usually only what the base changed is missing. Up to `BLOB_READS_CHEAP` missing contents are read one by one
+    (`GET /git/blobs`, each a request against the account's quota); more than that take the archives of `commits` in
+    order (`archives.plain`: one request, or none when the commit was read before - the tip of the base is shared by
+    every merge into it) until at most that many are missing, then the rest one by one (at most `MAX_BLOB_READS`,
+    else `TooManyBlobs`)."""
     source = "local"
-    for sha in (data["head_sha"], data["base_sha"]):
-        if len(wanted - store.known) <= MAX_BLOB_READS:
+    for sha in commits:
+        if len(wanted - store.known) <= BLOB_READS_CHEAP:
             break
         source = "archive"
-        plain = await _archive(github, repo, sha, store.root.parent)
-        await asyncio.to_thread(_take, store, plain, wanted)
-        plain.unlink()
+        plain = await _archive(context, github, repo, sha, store.root.parent)
+        await bulkio.run(_take, store, plain, wanted)
+        await bulkio.run(plain.unlink)
     missing = sorted(wanted - store.known)
     if len(missing) > MAX_BLOB_READS:
-        raise OperationFailed("size_exceeded", message=TOO_MANY_BLOBS)
+        raise TooManyBlobs
     if missing:
         await _read_blobs(github, repo, missing, store)
         source = "blobs" if source == "local" else source
     return source
+
+
+async def _contents(
+    context: Any, github: GitHubClient, repo: str, data: Mapping[str, Any], *, wanted: set[str], store: Store
+) -> str:
+    """`fill` with the base's archive first (what is missing is mostly what the base changed), then the head's."""
+    try:
+        return await fill(context, github, repo, (data["base_sha"], data["head_sha"]), wanted=wanted, store=store)
+    except TooManyBlobs:
+        raise OperationFailed("size_exceeded", message=TOO_MANY_BLOBS) from None
 
 
 class Progress:
@@ -538,14 +560,15 @@ async def _merge(ctx: OperationContext, github: GitHubClient, progress: Progress
     b = await tree_files(github, repo, data["base_sha"])
     plan = await asyncio.to_thread(merge3.merge_entries, o, a, b)
     progress.phase("trees", files=len(a), content=len(plan.content))
-    snapshot.sweep(ctx.context)
+    await bulkio.run(snapshot.sweep, ctx.context)
     scratch = snapshot.scratch_dir(ctx.context, ctx.operation.id)
-    scratch.mkdir(mode=0o700, parents=True, exist_ok=True)  # the pre-check's export, when there was one
+    # the pre-check's export, when there was one
+    await bulkio.run(scratch.mkdir, mode=0o700, parents=True, exist_ok=True)
     try:
-        store = Store(scratch / "blobs")
+        store = await bulkio.run(Store, scratch / "blobs")
         wanted = _needed(plan, o, a, b)
         local = len(wanted & store.known)
-        source = await _contents(github, repo, data, wanted=wanted, store=store)
+        source = await _contents(ctx.context, github, repo, data, wanted=wanted, store=store)
         progress.phase("contents", wanted=len(wanted), local=local, source=source)
         labels = merge3.Labels(data["head_ref"], data["base_ref"])
         outcome = await asyncio.to_thread(lambda: resolve(plan, o, a, b, store=store, labels=labels))
@@ -562,7 +585,7 @@ async def _merge(ctx: OperationContext, github: GitHubClient, progress: Progress
     except snapshot.TooLarge:
         raise OperationFailed("size_exceeded", message=checkout.TOO_LARGE) from None
     finally:
-        snapshot.remove(ctx.context, ctx.operation.id)
+        await bulkio.run(snapshot.remove, ctx.context, ctx.operation.id)
     return Merged(a, b, outcome, files, imported)
 
 
@@ -570,7 +593,7 @@ async def merge_base(ctx: OperationContext, github: GitHubClient) -> dict[str, A
     params, data = ctx.params, ctx.data
     repo = str(params["repo"])
     if data["up_to_date"]:
-        snapshot.remove(ctx.context, ctx.operation.id)
+        await bulkio.run(snapshot.remove, ctx.context, ctx.operation.id)
         return _result(params, data, {}, {"files": 0, "bytes": 0})
     progress = Progress(ctx)
     try:
@@ -579,7 +602,7 @@ async def merge_base(ctx: OperationContext, github: GitHubClient) -> dict[str, A
             async with asyncio.timeout(LIMIT_S):
                 merged = await _merge(ctx, github, progress)
     except TimeoutError:
-        snapshot.remove(ctx.context, ctx.operation.id)
+        await bulkio.run(snapshot.remove, ctx.context, ctx.operation.id)
         progress.phase("timed_out")
         raise OperationFailed("timeout", message=TIMED_OUT) from None
     a, outcome, files, imported = merged.a, merged.outcome, merged.files, merged.imported

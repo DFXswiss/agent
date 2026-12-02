@@ -221,7 +221,7 @@ def start(
         actor=HUB,
         effects=effects,
         reason=REASON,
-        triggered_by=prompts.first_author(takes),
+        triggered_by=prompts.first_author(connection, takes),
     )
     pinned = contexts.newest(connection, str(task.id)) if plan.again else None
     connection.execute(

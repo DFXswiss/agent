@@ -1,23 +1,33 @@
 // U-WEB-ui-monitoring (screen): the tree device → VM → session → work VM with names, units, freshness and the capacity warning,
-// live frames, the overview reload for unknown entities, load and error states, and the chart panel (range switch,
-// data table, failed and loading series) – in jsdom against the org world, phone layout (sparklines; the uPlot chart
-// itself is covered in the browser).
+// the entries not assigned to a listed device or VM on their own subpage (the link with their number, the subpage with
+// the same rows, charts and live values), live frames, the overview reload for unknown entities, load and error states,
+// and the chart panel (range switch, data table, failed and loading series) – in jsdom against the org world, phone
+// layout (sparklines; the uPlot chart itself is covered in the browser).
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { putEvents } from '../../src/core/store/slices/events';
 import { setActiveOrg } from '../../src/core/store/slices/session';
 import { frames, RELOAD_MS } from '../../src/core/store/slices/monitoring';
 import { HubError } from '../../src/core/net/signedFetch';
-import {
-  MonitoringScreen,
-  POLL_MS,
-  selectTitles,
-  TREE_MAX_ROWS,
-  TREE_SIZE,
-} from '../../src/ui/screens/monitoring/MonitoringScreen';
+import { MonitoringScreen } from '../../src/ui/screens/monitoring/MonitoringScreen';
+import { UnassignedScreen } from '../../src/ui/screens/monitoring/UnassignedScreen';
+import { POLL_MS, selectTitles, TREE_MAX_ROWS, TREE_SIZE } from '../../src/ui/screens/monitoring/view';
 import { SECOND_MS } from '../../src/ui/screens/monitoring/clock';
-import { nextStaleAt, sameRow, type TreeRow } from '../../src/ui/screens/monitoring/tree';
-import type { MonitoredSession, Sampled } from '../../src/core/monitoring/overview';
+import {
+  nextStaleAt,
+  sameRow,
+  type TreeInput,
+  type TreeRow,
+  treeRows,
+  unassignedCount,
+} from '../../src/ui/screens/monitoring/tree';
+import {
+  buildTree,
+  type MonitoredSession,
+  type Overview,
+  parseOverview,
+  type Sampled,
+} from '../../src/core/monitoring/overview';
 import { orgWorld, type OrgWorld } from '../core/org/world';
 import { CAPACITY, iso, sample, usage } from '../core/monitoring/fixtures';
 import { labelDevice } from './device-labels';
@@ -96,16 +106,20 @@ async function setup(options: { body?: (w: OrgWorld) => unknown; path?: (w: OrgW
   w.client.on(`GET /v1/sessions/${S2}`, () => ({ session: { session_id: S2, vm_id: null } }));
   const release = vi.fn();
   const watchMonitoring = vi.fn(() => release);
-  const at = [{ path: '/o/:org/monitoring', element: <MonitoringScreen /> }];
+  const at = [
+    { path: '/o/:org/monitoring', element: <MonitoringScreen /> },
+    { path: '/o/:org/monitoring/unassigned', element: <UnassignedScreen /> },
+  ];
   setActiveOrg(w.store, w.org);
   const mounted = mount(w, at, options.path?.(w) ?? `/o/${w.org}/monitoring`, { watchMonitoring });
   return { w, now, release, watchMonitoring, ...mounted };
 }
 
-const device = (id: string) => screen.getAllByTestId('monitoring.device').find((node) => node.dataset.device === id)!;
-const vm = (id: string) => screen.getAllByTestId('monitoring.vm').find((node) => node.dataset.vm === id)!;
+const unassignedPath = (w: OrgWorld) => `/o/${w.org}/monitoring/unassigned`;
+const device = (id: string) => screen.queryAllByTestId('monitoring.device').find((node) => node.dataset.device === id)!;
+const vm = (id: string) => screen.queryAllByTestId('monitoring.vm').find((node) => node.dataset.vm === id)!;
 const session = (id: string) =>
-  screen.getAllByTestId('monitoring.session').find((node) => node.dataset.session === id)!;
+  screen.queryAllByTestId('monitoring.session').find((node) => node.dataset.session === id)!;
 
 describe('monitoring screen', () => {
   it('names a device without a label by its hardware name', async () => {
@@ -131,7 +145,7 @@ describe('monitoring screen', () => {
     expect(first.getByTestId('monitoring.device.name')).toHaveTextContent('Device without a name');
     expect(first.getByTestId('monitoring.device.reachable')).toHaveTextContent('Unreachable');
     expect(first.getByTestId('monitoring.device.uptime')).toHaveTextContent('–');
-    expect(first.getByTestId('monitoring.device.capacity')).toHaveTextContent('0 of 8 VM slots, – memory, 1 warm VMs');
+    expect(first.getByTestId('monitoring.device.capacity')).toHaveTextContent('– memory free, 1 warm VMs');
     expect(first.getByTestId('monitoring.device.network')).toHaveTextContent('↓ 1,000 B ↑ 500 B total');
     expect(first.getByTestId('monitoring.device.age')).toHaveTextContent(/Updated \d s ago/);
     const second = within(device(DEV2));
@@ -173,17 +187,65 @@ describe('monitoring screen', () => {
     fireEvent.click(vm1.getByTestId('monitoring.vm.sessions-toggle'));
     expect(session(S1)).toBeUndefined();
 
-    // not linked, after the heading: the VM of an unlisted device, S2 (no VM), S3 (no VM of its workgroup)
-    const other = screen.getByTestId('monitoring.other');
-    expect(other).toHaveTextContent('Not linked to a listed device or VM');
-    const after = (node: Element) => other.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING;
-    expect(after(vm('vm-00000003'))).toBeTruthy();
-    expect(after(session(S2))).toBeTruthy();
-    expect(after(session(S3))).toBeTruthy();
+    // the unassigned entries are not on this page: the VM of an unlisted device, S2 (no VM), S3 (no VM of its
+    // workgroup) – only one quiet link with their number
+    expect(vm('vm-00000003')).toBeUndefined();
+    expect(session(S2)).toBeUndefined();
+    expect(session(S3)).toBeUndefined();
+    await waitFor(() => expect(screen.getByTestId('monitoring.unassigned.link')).toHaveTextContent('Not assigned (3)'));
+    const link = screen.getByTestId('monitoring.unassigned.link');
+    expect(screen.getAllByTestId('monitoring.unassigned.link')).toHaveLength(1);
+    expect(link).toHaveAttribute('data-count', '3');
+    expect(link).toHaveAttribute('href', `/o/${t.w.org}/monitoring/unassigned`);
+    expect(screen.getAllByTestId('monitoring.device')).toHaveLength(2);
+    // device 1, its two VMs, "no sessions" under the open vm-2, device 2
+    expect(screen.getByTestId('monitoring.devices')).toHaveAttribute('data-total', '5');
+  });
+
+  it('shows the unassigned entries on their subpage with the same rows, charts and live values', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: false, toFake: ['Date'] });
+    const t = await setup();
+    await screen.findAllByTestId('monitoring.device');
+    await waitFor(() =>
+      expect(t.w.store.getState().monitoring.links).toMatchObject({ [S1]: 'vm-00000001', [S2]: null }),
+    );
+    fireEvent.click(screen.getByTestId('monitoring.unassigned.link'));
+    expect(await screen.findByTestId('monitoring.unassigned.screen')).toBeInTheDocument();
+    expect(t.router.state.location.pathname).toBe(unassignedPath(t.w));
+    expect(screen.getByTestId('monitoring.unassigned.title')).toHaveTextContent(
+      'Sessions and VMs without a running VM or without a listed device',
+    );
+    expect(screen.getByTestId('monitoring.unassigned.hint')).toHaveTextContent('Mostly paused sessions');
+    // exactly the unassigned entries, no device and no assigned session; the live view is open here as well
+    await screen.findAllByTestId('monitoring.session');
+    expect(screen.queryByTestId('monitoring.device')).toBeNull();
+    expect(screen.queryByTestId('monitoring.unassigned.link')).toBeNull();
+    expect(screen.getAllByTestId('monitoring.vm').map((node) => node.dataset.vm)).toEqual(['vm-00000003']);
+    expect(screen.getAllByTestId('monitoring.session').map((node) => node.dataset.session)).toEqual([S2, S3]);
+    expect(screen.getByTestId('monitoring.unassigned.list')).toHaveAttribute('data-total', '3');
+    expect(t.watchMonitoring).toHaveBeenLastCalledWith(t.w.org);
     expect(within(vm('vm-00000003')).getByTestId('monitoring.vm.wg')).toHaveTextContent('Workgroup');
+    expect(within(vm('vm-00000003')).getByTestId('monitoring.vm.state')).toHaveTextContent('Stopped');
     expect(within(session(S2)).getByTestId('monitoring.session.tokens')).toHaveTextContent('–');
     expect(within(session(S2)).getByTestId('monitoring.session.cost')).toHaveTextContent('–');
+    expect(within(session(S2)).getByTestId('monitoring.session.age')).toHaveTextContent('No data');
+    expect(within(session(S2)).queryByTestId('monitoring.session.workvms')).toBeNull();
     expect(within(session(S3)).getByTestId('monitoring.session.context')).toHaveTextContent('25%');
+    // an unassigned VM opens like any other
+    fireEvent.click(within(vm('vm-00000003')).getByTestId('monitoring.vm.sessions-toggle'));
+    expect(screen.getByTestId('monitoring.vm.no-sessions')).toHaveAttribute('data-vm', 'vm-00000003');
+    // a live sample updates the row
+    act(() =>
+      frames.metrics(t.w.store, {
+        samples: [{ entity_kind: 'session', entity_id: S3, sample: sample(t.now, { cpu_ratio: 0.75 }) }],
+      }),
+    );
+    expect(within(session(S3)).getByTestId('monitoring.session.cpu')).toHaveTextContent('0.75 cores');
+    expect(within(session(S3)).getByTestId('monitoring.session.age')).toHaveTextContent(/Updated \d s ago/);
+    // back to the monitoring page
+    fireEvent.click(screen.getByTestId('monitoring.unassigned.back'));
+    expect(await screen.findByTestId('monitoring.screen')).toBeInTheDocument();
+    expect(t.router.state.location.pathname).toBe(`/o/${t.w.org}/monitoring`);
   });
 
   it('shows the verified task title and live rates', async () => {
@@ -267,16 +329,46 @@ describe('monitoring screen', () => {
       t.router.navigate(`/o/${t.w.org}/monitoring`);
     });
     expect(await screen.findByTestId('monitoring.empty')).toBeInTheDocument();
+    // nothing unassigned: no link, and the subpage says so
+    expect(screen.queryByTestId('monitoring.unassigned.link')).toBeNull();
+    await act(async () => {
+      t.router.navigate(unassignedPath(t.w));
+    });
+    expect(await screen.findByTestId('monitoring.unassigned.empty')).toHaveTextContent(
+      'No unassigned sessions or VMs right now.',
+    );
+  });
+
+  it('shows the load and error states on the subpage as well', async () => {
+    let answer: () => unknown = () => new Promise(() => undefined);
+    const t = await setup({ body: () => answer(), path: unassignedPath });
+    expect(screen.getByTestId('monitoring.loading')).toBeInTheDocument();
+    answer = () => {
+      throw new HubError('not_found', 404);
+    };
+    await act(async () => {
+      t.router.navigate('/elsewhere');
+    });
+    await act(async () => {
+      t.router.navigate(unassignedPath(t.w));
+    });
+    expect(await screen.findByTestId('monitoring.error')).toHaveTextContent('could not be loaded (not_found)');
+    expect(screen.getByTestId('monitoring.unassigned.title')).toBeInTheDocument();
   });
 
   it('lists a session without a VM even when every VM has its device', async () => {
-    await setup({
+    const t = await setup({
       body: (w) => {
         const body = overview(w, Date.now());
         return { ...body, vms: body.vms.slice(0, 1), sessions: body.sessions.slice(2) };
       },
     });
-    await screen.findByTestId('monitoring.other');
+    expect(await screen.findByTestId('monitoring.unassigned.link')).toHaveTextContent('Not assigned (1)');
+    expect(screen.queryByTestId('monitoring.session')).toBeNull();
+    await act(async () => {
+      t.router.navigate(unassignedPath(t.w));
+    });
+    await screen.findAllByTestId('monitoring.session');
     expect(screen.getAllByTestId('monitoring.session')).toHaveLength(1);
     expect(session(S3)).toBeDefined();
     expect(screen.queryByTestId('monitoring.vm')).toBeNull();
@@ -347,10 +439,10 @@ describe('chart panel', () => {
     expect(Object.keys(t.w.store.getState().monitoring.series).filter((key) => key.includes(' 15'))).toEqual([]);
   });
 
-  it('names the disk chart of a session "Workspace"', async () => {
-    const t = await setup();
+  it('names the disk chart of a session "Workspace" (on the subpage of the unassigned entries)', async () => {
+    const t = await setup({ path: unassignedPath });
     t.w.client.on('GET /v1/monitoring/series', () => ({ points: [[iso(t.now), 3 * GIB]] }));
-    await screen.findAllByTestId('monitoring.device');
+    await waitFor(() => expect(session(S3)).toBeDefined());
     const s3 = within(session(S3));
     fireEvent.click(s3.getByTestId('monitoring.session.charts-toggle'));
     const disk = await waitFor(() => s3.getAllByTestId('monitoring.chart').find((n) => n.dataset.chart === 'disk')!);
@@ -413,7 +505,8 @@ describe('work VMs (KOR-29)', () => {
     await waitFor(() => expect(kinds).toContain('workvm'));
     fireEvent.click(first.getByTestId('monitoring.workvm.charts-toggle'));
     expect(first.getByTestId('monitoring.workvm.charts-toggle')).toHaveAttribute('aria-expanded', 'false');
-    expect(within(session(S2)).queryByTestId('monitoring.session.workvms')).toBeNull();
+    // S2 has no VM: it is listed on the subpage of the unassigned entries, not here
+    expect(session(S2)).toBeUndefined();
     // closing the VM drops the session and its work VM rows
     fireEvent.click(within(vm('vm-00000001')).getByTestId('monitoring.vm.sessions-toggle'));
     expect(screen.queryByTestId('monitoring.workvm')).toBeNull();
@@ -434,16 +527,24 @@ describe('monitoring tree volume', () => {
     })),
   });
 
-  it('renders only the window of a large tree', async () => {
+  it('counts many unassigned entries on the monitoring page without rendering them', async () => {
     await setup({ body: () => many(600) });
-    const list = await screen.findByTestId('monitoring.devices');
-    expect(list).toHaveAttribute('data-total', '601');
+    expect(await screen.findByTestId('monitoring.unassigned.link')).toHaveTextContent('Not assigned (600)');
+    expect(screen.getByTestId('monitoring.empty')).toBeInTheDocument();
+    expect(screen.queryByTestId('monitoring.session')).toBeNull();
+  });
+
+  it('renders only the window of a large tree', async () => {
+    await setup({ body: () => many(600), path: unassignedPath });
+    const list = await screen.findByTestId('monitoring.unassigned.list');
+    const first = () => screen.queryAllByTestId('monitoring.session')[0]?.dataset.session;
+    expect(list).toHaveAttribute('data-total', '600');
     expect(list.children).toHaveLength(TREE_SIZE);
-    expect(screen.getByTestId('monitoring.other')).toBeInTheDocument();
-    expect(screen.getByTestId('monitoring.tree.more')).toHaveTextContent('501 more rows – show');
+    expect(first()).toBe('01930000-0000-7000-8000-000000000000');
+    expect(screen.getByTestId('monitoring.tree.more')).toHaveTextContent('500 more rows – show');
     for (let move = 0; move < 3; move += 1) fireEvent.click(screen.getByTestId('monitoring.tree.more'));
     expect(list.children).toHaveLength(TREE_MAX_ROWS);
-    expect(screen.queryByTestId('monitoring.other')).toBeNull();
+    expect(first()).toBe('01930000-0000-7000-8000-000000000050');
     expect(screen.getByTestId('monitoring.tree.above')).toHaveTextContent('50 rows above – show');
     const scroll = vi.fn();
     const original = Element.prototype.scrollIntoView;
@@ -454,8 +555,8 @@ describe('monitoring tree volume', () => {
       Element.prototype.scrollIntoView = original;
     }
     expect(scroll).toHaveBeenCalled();
-    expect(screen.getByTestId('monitoring.other')).toBeInTheDocument();
-    expect(screen.getByTestId('monitoring.tree.status')).toHaveTextContent('Showing entries 1–100 of 601');
+    expect(first()).toBe('01930000-0000-7000-8000-000000000000');
+    expect(screen.getByTestId('monitoring.tree.status')).toHaveTextContent('Showing entries 1–100 of 600');
   });
 
   it('says when the hub cut the sessions', async () => {
@@ -558,11 +659,77 @@ describe('monitoring tree volume', () => {
 
 describe('monitoring tree rows', () => {
   it('compares rows by their content', () => {
-    const other: TreeRow = { kind: 'other', key: 'other', level: 0 };
+    const vmNone: TreeRow = { kind: 'none', key: 'ns v', level: 0, of: 'vm', id: 'v' };
     const none: TreeRow = { kind: 'none', key: 'nv d', level: 1, of: 'device', id: 'd' };
-    expect(sameRow(other, { ...other })).toBe(true);
+    expect(sameRow(vmNone, { ...vmNone })).toBe(true);
     expect(sameRow(none, { ...none, id: 'e' })).toBe(false);
-    expect(sameRow(other, none)).toBe(false);
+    expect(sameRow(vmNone, none)).toBe(false);
+  });
+
+  describe('the parts of the tree', () => {
+    const now = Date.parse('2026-12-01T12:00:00.000Z');
+    const wg = 'wg-1';
+    const body: Overview = parseOverview({
+      devices: [{ device_id: DEV, online: true, capacity: CAPACITY, capacity_low: false, latest: sample(now) }],
+      vms: [
+        { vm_id: 'vm-0000000a', device_id: DEV, wg_id: wg, state: 'running', latest: sample(now) },
+        { vm_id: 'vm-0000000b', device_id: GONE, wg_id: 'wg-2', state: 'stopped', latest: null },
+      ],
+      sessions: [
+        { session_id: S1, task_id: TASK, wg_id: wg, state: 'working', latest: sample(now), usage: null },
+        { session_id: S2, task_id: TASK, wg_id: wg, state: 'paused', latest: null, usage: null },
+        { session_id: S3, task_id: TASK, wg_id: 'wg-2', state: 'idle', latest: null, usage: null },
+      ],
+      workvms: [
+        {
+          workvm_id: 'wvm-0000000a',
+          device_id: DEV,
+          session_id: S2,
+          task_id: TASK,
+          wg_id: wg,
+          state: 'running',
+          latest: null,
+        },
+      ],
+    });
+    // S1 runs in vm-a; S2 has no VM; S3 belongs to the VM of the unlisted device
+    const tree = buildTree(body, { [S1]: 'vm-0000000a', [S2]: null, [S3]: 'vm-0000000b' });
+    const input = (opened: string[] = []): TreeInput => ({
+      tree,
+      workvms: body.workvms,
+      opened: new Set(opened),
+      labels: new Map(),
+      workgroups: new Map(),
+      titles: new Map([[TASK, 'Build it']]),
+      now,
+    });
+    const keys = (rows: TreeRow[]) => rows.map((row) => `${row.level} ${row.key}`);
+
+    it('counts the unassigned entries: VMs of an unlisted device and sessions without a known VM', () => {
+      expect(unassignedCount(tree)).toBe(2);
+      expect(unassignedCount(buildTree({ ...body, vms: [], sessions: [] }, {}))).toBe(0);
+    });
+
+    it('shows only the devices with their VMs and sessions on the monitoring page', () => {
+      expect(keys(treeRows(input(), 'assigned'))).toEqual([`0 d ${DEV}`]);
+      expect(keys(treeRows(input([`vms ${DEV}`, 'sessions vm-0000000a']), 'assigned'))).toEqual([
+        `0 d ${DEV}`,
+        '1 v vm-0000000a',
+        `2 s ${S1}`,
+      ]);
+    });
+
+    it('shows only the unassigned entries on the subpage, a session with its work VMs', () => {
+      const rows = treeRows(input(), 'unassigned');
+      expect(keys(rows)).toEqual(['0 v vm-0000000b', `0 s ${S2}`, '1 w wvm-0000000a']);
+      expect(rows[1]).toMatchObject({ kind: 'session', title: 'Build it', workvms: 1, stale: true, charts: false });
+      // an unassigned VM opens to its sessions; a chart panel is a flag of its row
+      const opened = treeRows(input(['sessions vm-0000000b', `charts session ${S2}`]), 'unassigned');
+      expect(keys(opened)).toEqual(['0 v vm-0000000b', `1 s ${S3}`, `0 s ${S2}`, '1 w wvm-0000000a']);
+      expect(opened[2]).toMatchObject({ kind: 'session', charts: true });
+      // nothing of the devices' part
+      expect(opened.some((row) => row.kind === 'device')).toBe(false);
+    });
   });
 
   it('finds the next entity to turn stale', () => {

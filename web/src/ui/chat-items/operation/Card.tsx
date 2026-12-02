@@ -60,6 +60,8 @@ export const KNOWN_TYPES: ReadonlySet<string> = new Set([
   'test.run',
   'browser.open',
   'browser.close',
+  'mac.request',
+  'mac.release',
 ]);
 
 export const STATE_BADGE: Readonly<Record<string, string>> = {

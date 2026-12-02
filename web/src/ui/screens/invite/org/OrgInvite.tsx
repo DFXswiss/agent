@@ -65,7 +65,7 @@ export interface OrgInviteProps {
   readonly proposedName?: string | null;
 }
 
-const PRIMARY = 'min-h-11 rounded bg-gray-900 px-4 text-white disabled:opacity-60';
+const PRIMARY = 'min-h-11 rounded bg-blue-700 px-4 text-white disabled:opacity-60';
 const INPUT = 'min-h-11 rounded border border-gray-400 px-3';
 const LINK = 'min-h-11 self-start underline disabled:opacity-60';
 

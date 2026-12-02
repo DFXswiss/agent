@@ -236,6 +236,7 @@ class ApiClient:
         return str(result["pending_id"])
 
     def pending_wait(self, pending_id: str, session_id: str, timeout: float) -> dict[str, Any] | None:
+        """The runner's answer to a pending call, None after `timeout`."""
         result = self.call(
             "pending.wait",
             {"pending_id": pending_id, "session_id": session_id, "timeout": timeout},

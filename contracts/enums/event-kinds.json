@@ -221,7 +221,7 @@
         "session": "empty",
         "ref": "empty"
       },
-      "note": "only as result of the operation task.set_title"
+      "note": "only as result of the operation task.set_title or person.request"
     },
     {
       "kind": "task.agent_name",
@@ -433,6 +433,19 @@
     },
     {
       "kind": "browser.state",
+      "scope": "wg",
+      "authors": [
+        "device"
+      ],
+      "right": "device_assigned_wg_session",
+      "header": {
+        "wg": "scope_id",
+        "task": "set",
+        "session": "set"
+      }
+    },
+    {
+      "kind": "mac.state",
       "scope": "wg",
       "authors": [
         "device"

@@ -50,10 +50,12 @@ from uuid import UUID
 import psycopg
 from psycopg.types.json import Jsonb
 
+from agent_hub.agents import hosted
 from agent_hub.analysis import request as analysis_request
 from agent_hub.attention import store as attention_store
 from agent_hub.audit.chain import ACTING_AGENT
 from agent_hub.audit.recorder import unchanged
+from agent_hub.auth.keys import Principal
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
@@ -62,9 +64,11 @@ from agent_hub.events.store import StoredEvent, append_events, hub_error, stored
 from agent_hub.github import identities
 from agent_hub.http.context import HubContext
 from agent_hub.log.events import check_replay
+from agent_hub.modes.choice import choose
 from agent_hub.notifications import rules
 from agent_hub.orgs import rights
 from agent_hub.placement import service as placement
+from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
 from agent_hub.scheduler import load
 from agent_hub.scheduler.core import CATEGORIES, WAITING_FOR_DEVICE, Decision, NoPlacement, Placement
 from agent_hub.sessions import localinput as local_sessions
@@ -152,6 +156,8 @@ class Given:
     """The analysis fields the request named (scope, and `since`/`until` when given; ADR-097 section 1): a repetition
     names the same values (an omitted time is not compared, its default moves with the hub's time)."""
     ticket: Ticket = field(default_factory=Ticket)
+    orchestrator: bool = False
+    """The request named `orchestrator: true` (ADR-320): a repetition names it too."""
     local_session: bool = False
     """A local session on the caller's own Mac (ADR-308): a repetition names it as well."""
 
@@ -197,6 +203,8 @@ def _replayed_create(
             raise HubError("id_conflict")
     elif local_device is not None or (given.requested is not None and (found[3], found[4]) != given.requested):
         raise HubError("id_conflict")
+    if hosted.is_hosted_task(connection, task_id) != given.orchestrator:
+        raise HubError("id_conflict")
     results = []
     for event in events:
         stored = stored_event(connection, str(event["header"]["id"]))
@@ -216,12 +224,85 @@ def _replayed_create(
     }
 
 
-def _check_local(
-    local: bool, events: Sequence[Any], requested: tuple[UUID, str | None] | None, analysis: object
+def _choose_modes(
+    context: HubContext,
+    connection: Connection,
+    *,
+    principal: Principal | None,
+    user: UUID,
+    task: TaskRow,
+    modes: Sequence[str],
+    effects: Effects,
 ) -> None:
-    """A local task (ADR-308) names only its `task.meta` and a device without a VM, and is no analysis."""
+    """The working modes chosen with a new task: only what the person names, nothing by default (ADR-098 section 2);
+    a captured task keeps them for its first start (ADR-107)."""
+    if modes:
+        choose(
+            context,
+            connection,
+            principal=cast(Principal, principal),
+            user=user,
+            task=task,
+            names=modes,
+            effects=effects,
+        )
+
+
+@dataclass(frozen=True)
+class NewTask:
+    """What decides the profile snapshot of a new task (`_profile_snapshot`)."""
+
+    user: UUID
+    task_id: UUID
+    wg_id: UUID
+    now: datetime
+    captured: bool
+
+
+def _profile_snapshot(
+    connection: Connection, new: NewTask, checked: analysis_request.Analysis | None, *, orchestrator: bool
+) -> Jsonb | None:
+    """The task's profile snapshot at its creation: an analysis's (ADR-097); for the user's hosted orchestrator
+    (ADR-320) the built-in `orchestrator`, after its checks (never captured or an analysis, `400 request_invalid`; only
+    in the user's private organization and one per user, `hosted.check_new`) and with its row (`hosted.mark`, checked
+    against the task at the commit); else none."""
+    if orchestrator:
+        if new.captured or checked is not None:
+            raise HubError("request_invalid", detail={"pointers": ["/orchestrator"]})
+        hosted.check_new(connection, new.user, new.wg_id)
+        hosted.mark(connection, new.user, new.task_id, new.now)
+        return Jsonb(BUILTIN[ORCHESTRATOR].as_json())
+    return None if checked is None else Jsonb(checked.profile().as_json())
+
+
+def _check_local(
+    local: bool,
+    events: Sequence[Any],
+    requested: tuple[UUID, str | None] | None,
+    analysis: object,
+    *,
+    orchestrator: bool,
+) -> None:
+    """A local task (ADR-308) names only its `task.meta` and a device without a VM, and is no analysis and never the
+    user's hosted orchestrator (ADR-320), which runs on a VM."""
+    if local and orchestrator:
+        raise HubError("request_invalid", detail={"pointers": ["/orchestrator"]})
     if local and (len(events) != 1 or requested is None or requested[1] is not None or analysis is not None):
         raise HubError("request_invalid", detail={"pointers": ["/local"]})
+
+
+def _create_detail(
+    checked: analysis_request.Analysis | None, *, captured: bool, local: bool, orchestrator: bool
+) -> dict[str, Any]:
+    """The detail of the audit `task.create`: the origin, the user's hosted orchestrator (ADR-320), an analysis's
+    scope, a captured (ADR-107) or local task (ADR-308)."""
+    detail: dict[str, Any] = {"origin": "browser", **({"orchestrator": True} if orchestrator else {})}
+    if checked is not None:
+        detail["analysis"] = checked.scope
+    if captured:
+        detail["captured"] = True
+    detail.update({"local": True} if local else {})
+    return detail
 
 
 def _placed(
@@ -258,15 +339,21 @@ def create_task(
     github_identity: UUID | None = None,
     author: str | None = None,
     analysis: Mapping[str, Any] | None = None,
+    modes: Sequence[str] = (),
+    principal: Principal | None = None,
     ticket: Ticket | None = None,
+    orchestrator: bool = False,
     local: bool = False,
 ) -> Outcome:
     """`POST /v1/tasks` (module docstring); `requested` is the chosen device and VM of the request, `author` the
     author of the events (the user's own-identity agent, ADR-082; default the user), `analysis` the request's
-    analysis (ADR-097), `ticket` its ticket fields (ADR-107). `events` holds the `task.meta` and the `prompt`, or
-    only the `task.meta` of a captured task: no session, no scheduler decision, state `idle`, status `todo`.
-    `local` (ADR-308): only the `task.meta` and a device without a VM; the main session is local and placed on that
-    device, which the caller enrolled (`agent_hub.sessions.localinput.require_own_device`), without the scheduler."""
+    analysis (ADR-097), `modes` the working modes the creating person chooses and `principal` the request's principal
+    (ADR-098 section 3, `agent_hub.modes.choice`), `ticket` its ticket fields (ADR-107), `orchestrator` the user's
+    hosted orchestrator (ADR-320: only in the user's private organization, one per user, with the built-in profile
+    `orchestrator`; never captured, an analysis or local). `events` holds the `task.meta` and the `prompt`, or only the
+    `task.meta` of a captured task: no session, no scheduler decision, state `idle`, status `todo`. `local` (ADR-308):
+    only the `task.meta` and a device without a VM; the main session is local and placed on that device, which the
+    caller enrolled (`agent_hub.sessions.localinput.require_own_device`), without the scheduler."""
     now = context.clock()
     fields_given = ticket or Ticket()
     given = Given(
@@ -274,10 +361,11 @@ def create_task(
         requested=requested,
         analysis=None if analysis is None else dict(analysis),
         ticket=fields_given,
+        orchestrator=orchestrator,
         local_session=local,
     )
     actor = Actor("user", user)
-    _check_local(local, events, requested, analysis)
+    _check_local(local, events, requested, analysis, orchestrator=orchestrator)
     captured = len(events) == 1 and not local
     if captured and analysis is not None:
         raise HubError("request_invalid", detail={"pointers": ["/analysis"]})
@@ -329,7 +417,9 @@ def create_task(
                 now,
                 github_identity,
                 None if checked is None else Jsonb(checked.stored()),
-                None if checked is None else Jsonb(checked.profile().as_json()),
+                _profile_snapshot(
+                    connection, NewTask(user, task_id, wg_id, now, captured), checked, orchestrator=orchestrator
+                ),
                 fields.TODO if captured else fields.IN_PROGRESS,
                 *fields_given.stored(),
             ),
@@ -342,14 +432,12 @@ def create_task(
         )
         placement.store_for_new_task(connection, task_id, pin)
         task = TaskRow(task_id, org_id, wg_id, user, state, None)
-        detail: dict[str, Any] = {"origin": "browser"}
-        if checked is not None:
-            detail["analysis"] = checked.scope
-        if captured:
-            detail["captured"] = True
-        detail.update({"local": True} if local else {})
+        detail = _create_detail(checked, captured=captured, local=local, orchestrator=orchestrator)
         audit(connection, actor, "task.create", task, now, detail=detail)
         outcome = Outcome(body={}, stored=stored)
+        _choose_modes(
+            context, connection, principal=principal, user=user, task=task, modes=modes, effects=outcome.effects
+        )
         if decision is None:
             # a captured task's attention record: `done/idle`, no agent works on it (ADR-107 section 6, ADR-108)
             attention_store.refresh(connection, task_id, now, outcome.effects)

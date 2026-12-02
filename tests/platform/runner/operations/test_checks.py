@@ -63,6 +63,7 @@ VALID: dict[str, dict[str, Any]] = {
     "github.create_branch": {"repo": REPO, "branch": "feature/x", "from": "main"},
     "github.commit": {"repo": REPO, "branch": "feature/x", "message": "Fix it.", "paths": ["src/app.py"]},
     "github.push": {"repo": REPO, "branch": "feature/x", "commit_sha": SHA},
+    "github.rebase": {"repo": REPO, "branch": "feature/x", "onto": "develop", "upstream": REPO, "expected_sha": SHA},
     "github.create_pull_request": {"repo": REPO, "head": "feature/x", "base": "main", "title": "Fix", "body": ""},
     "github.comment": {"repo": REPO, "number": 7, "body": "Looks good."},
     "github.list_issues": {"repo": REPO, "state": "all", "labels": ["bug", "help wanted"], "per_page": 1},
@@ -389,6 +390,15 @@ def test_other_types_need_no_github_connection(op_type: str) -> None:
 def test_push_needs_a_commit_of_this_task() -> None:
     failed = refused("github.push", VALID["github.push"], task_commits=frozenset({"b" * 40}))
     assert failed.code == "not_found"
+
+
+def test_a_rebase_lease_names_a_head_of_this_task_and_never_a_protected_branch() -> None:
+    """FIX-02: `expected_sha` is a commit of this task's own commit or rebase operations; without it the executor
+    checks the branch head instead. A protected branch is never rebased."""
+    failed = refused("github.rebase", VALID["github.rebase"], task_commits=frozenset({"b" * 40}))
+    assert failed.code == "not_found"
+    checks.check(request("github.rebase", with_("github.rebase", expected_sha=None), task_commits=frozenset()))
+    assert refused("github.rebase", with_("github.rebase", branch="main")).code == "branch_protected"
 
 
 def test_subagent_models_come_from_the_catalog_of_any_access_kind() -> None:

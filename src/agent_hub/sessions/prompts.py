@@ -50,6 +50,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.agents.store import acting_user
 from agent_hub.crypto.ids import uuid7
 from agent_hub.scheduler import load
 from agent_hub.sessions.derive import DEVICE_FAILED, STOPPED, STOPPING
@@ -207,10 +208,11 @@ def withdrawing(connection: Connection, event_ids: Sequence[str]) -> set[str]:
     return {str(row[0]) for row in found}
 
 
-def first_author(pending: Sequence[Prompt]) -> UUID:
-    """The author of the first of the routed prompts (`task_prompts`) a new main session takes over: its
-    `triggered_by` (ADR-083 section 2)."""
-    return UUID(str(pending[0].author_id))
+def first_author(connection: Connection, pending: Sequence[Prompt]) -> UUID:
+    """The person of the first of the routed prompts (`task_prompts`) a new main session takes over: its
+    `triggered_by` (ADR-083 section 2) - the author, or the user of an agent author (ADR-082: an agent's prompt is its
+    user's; `triggered_by` always names a person)."""
+    return acting_user(connection, UUID(str(pending[0].author_id)))
 
 
 def device_pending(connection: Connection, device_id: UUID | str) -> list[str]:
@@ -298,5 +300,5 @@ def carry_over(connection: Connection, task: TaskRow, session_id: UUID | str, no
         created,
         actor=HUB,
         effects=effects,
-        triggered_by=first_author(ended.pending),
+        triggered_by=first_author(connection, ended.pending),
     )

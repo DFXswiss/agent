@@ -49,8 +49,6 @@
   "org.loading": "Modellzugang wird geladen…",
   "org.load-failed": "Der Modellzugang konnte nicht geladen werden: {reason}",
   "org.reload": "Neu laden",
-  "org.summary": "Abos: {usable} verfügbar · {exhausted} erschöpft",
-  "org.summary.release": "Abos: {usable} verfügbar · {exhausted} erschöpft – nächste Freigabe {time}",
   "org.own": "Dein Abo",
   "org.own.none": "Kein eigenes Abo verbunden oder es meldet keine Kontingente.",
   "org.own.unreadable": "Nicht lesbar: Der verbundene Zugang erlaubt das Auslesen der Kontingente nicht.",

@@ -126,7 +126,12 @@ KIND_RULES: tuple[KindRule, ...] = (
     ),
     KindRule("task.meta", "wg", (USER,), WG_WRITE, _WG_TASK),
     KindRule(
-        "task.meta", "wg", (DEVICE,), DEVICE_ASSIGNED_WG, _WG_TASK, "only as result of the operation task.set_title"
+        "task.meta",
+        "wg",
+        (DEVICE,),
+        DEVICE_ASSIGNED_WG,
+        _WG_TASK,
+        "only as result of the operation task.set_title or person.request",
     ),
     # the name of the task's main agent (ADR-095 section 2): written by people only, with the right of the title
     KindRule("task.agent_name", "wg", (USER,), WG_WRITE, _WG_TASK),
@@ -147,6 +152,8 @@ KIND_RULES: tuple[KindRule, ...] = (
     # Platform browser (ADR-085, 13-work-vm.md section 13.5): every action of a session's browser and its lifecycle
     KindRule("browser.action", "wg", (DEVICE,), DEVICE_ASSIGNED_WG_SESSION, _SESSION),
     KindRule("browser.state", "wg", (DEVICE,), DEVICE_ASSIGNED_WG_SESSION, _SESSION),
+    # Dedicated Macs (ADR-325, 17-dedicated-mac.md section 8): waiting, assigned, released
+    KindRule("mac.state", "wg", (DEVICE,), DEVICE_ASSIGNED_WG_SESSION, _SESSION),
 )
 _BY_KEY = {(rule.kind, rule.scope, author): rule for rule in KIND_RULES for author in rule.authors}
 

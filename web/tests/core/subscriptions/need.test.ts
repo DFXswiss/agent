@@ -1,0 +1,175 @@
+// U-WEB-core-subscriptions (SUB-NEED, 2026-12-01: ""nicht lesbar" darf es nicht geben"): the hub's `need` of a
+// subscription becomes what is to be done – a login, a check for humans, or the platform at work – never "not
+// readable"; the subscriptions that ask their owner are listed for "Needs your decision", the longest waiting first, and
+// one click leads to their login; the notification `subscription.attention` names what is to be done and leads there.
+import { describe, expect, it } from 'vitest';
+import {
+  asksOwner,
+  KIND,
+  listedItems,
+  loadSubscriptions,
+  loginPath,
+  need,
+  needStatus,
+  ownerRequests,
+  providerGroups,
+  type SubscriptionRow,
+} from '../../../src/core/subscriptions/subscriptions';
+import { notificationMessage, notificationTarget, subscriptionNeedOf } from '../../../src/core/notifications/text';
+import {
+  isNotificationRow,
+  receive,
+  selectSubscriptionSignal,
+  SUBSCRIPTION_KIND,
+} from '../../../src/core/store/slices/notifications';
+import { createStore } from '../../../src/core/store';
+import { credWorld, storedRecord, SUBSCRIPTION } from '../credentials/world';
+
+const AT = '2026-12-01T08:00:00.000Z';
+const ms = Date.parse;
+const id = (n: number) => `0190f000-0000-7000-8000-0000000006${String(n).padStart(2, '0')}`;
+const item = (n: number, overrides: Record<string, unknown> = {}) => ({
+  id: id(n),
+  owner_id: 'x',
+  primary: false,
+  version: 1,
+  epoch: 1,
+  created_at: AT,
+  updated_at: AT,
+  reading: null,
+  ...overrides,
+});
+
+describe('the need of a subscription', () => {
+  it('reads the hub need and says what is to be done', () => {
+    expect(need({ cause: 'token_expired', blocker: 'human_check', since: AT })).toEqual({
+      cause: 'token_expired',
+      blocker: 'human_check',
+      since: ms(AT),
+    });
+    expect(need({ cause: 'token_refused', blocker: null, since: AT })).toMatchObject({ blocker: null });
+    for (const bad of [
+      null,
+      'x',
+      { cause: 'unknown', blocker: null, since: AT },
+      { cause: 5, blocker: null, since: AT },
+      { cause: 'token_expired', blocker: 'nobody', since: AT },
+      { cause: 'token_expired', blocker: 3, since: AT },
+      { cause: 'token_expired', since: AT },
+      { cause: 'token_expired', blocker: null, since: 'soon' },
+    ])
+      expect(need(bad)).toBeNull();
+    const found = (blocker: string | null) => ({ cause: 'token_expired', blocker, since: 0 });
+    expect(needStatus(found('human_check'))).toBe('check_needed');
+    expect(needStatus(found('mailbox_missing'))).toBe('login_needed');
+    expect(needStatus(found('manual'))).toBe('login_needed');
+    expect(needStatus(found(null))).toBe('renewing');
+    expect(['login_needed', 'check_needed'].every((status) => asksOwner(status as never))).toBe(true);
+    expect(['renewing', 'logged_in', 'not_logged_in'].some((status) => asksOwner(status as never))).toBe(false);
+    expect(
+      listedItems({ subscriptions: [item(1, { need: { cause: 'token_expired', blocker: null, since: AT } })] }),
+    ).toMatchObject([{ need: { cause: 'token_expired', blocker: null, since: ms(AT) } }]);
+  });
+
+  it('never shows "not readable": a record shows its need, also one that does not open here', async () => {
+    const t = await credWorld();
+    t.client.on('GET /v1/me/subscriptions', () => ({
+      subscriptions: [
+        item(1, {
+          reading: { fetched_at: AT, device_id: null, unreadable: true, windows: [] },
+          need: { cause: 'token_expired', blocker: 'human_check', since: AT },
+        }),
+        item(2, { need: { cause: 'renewal_failed', blocker: 'mailbox_missing', since: AT } }),
+        item(3, { need: { cause: 'token_refused', blocker: null, since: AT } }),
+      ],
+    }));
+    const record = (n: number, body: unknown) =>
+      storedRecord(t, KIND, body, { id: id(n) }).then((found) =>
+        t.client.on(`GET /v1/subscriptions/${id(n)}`, () => ({ owner_id: t.me.id, primary: false, record: found })),
+      );
+    await record(1, { ...SUBSCRIPTION, name: 'Night', mailbox: { email: 'box@example.test' } });
+    await record(3, { ...SUBSCRIPTION, name: 'Spare' });
+    t.client.on(`GET /v1/subscriptions/${id(2)}`, () => ({ owner_id: t.me.id, primary: false, record: {} }));
+    const rows = await loadSubscriptions(t.context);
+    const byKey = Object.fromEntries(rows.map((row) => [row.key, row]));
+    expect(byKey[id(1)]).toMatchObject({ status: 'check_needed', mailbox: true, name: 'Night' });
+    expect(byKey[id(2)]).toMatchObject({ status: 'login_needed', code: 'header_invalid', mailbox: false });
+    expect(byKey[id(3)]).toMatchObject({ status: 'renewing', mailbox: false });
+    expect(rows.some((row) => (row.status as string) === 'not_readable')).toBe(false);
+    // the provider total counts who asks its owner
+    expect(providerGroups(rows, ms(AT))[0]!.asking).toBe(2);
+  });
+
+  it('lists who asks the owner, the longest waiting first, and where one click leads', () => {
+    const row = (key: string, status: SubscriptionRow['status'], since: number, extra: Partial<SubscriptionRow> = {}) =>
+      ({
+        key,
+        source: 'record',
+        primary: false,
+        status,
+        need: { cause: 'token_expired', blocker: 'manual', since },
+        ...extra,
+      }) as SubscriptionRow;
+    const rows = [
+      row('b', 'login_needed', 20),
+      row('a', 'check_needed', 10),
+      row('c', 'renewing', 5),
+      row('d', 'logged_in', 1, { need: null }),
+      row('e', 'login_needed', 20),
+      row('f', 'login_needed', 0, { need: null }),
+    ];
+    expect(ownerRequests(rows).map((found) => found.key)).toEqual(['f', 'a', 'b', 'e']);
+    expect(loginPath({ key: 'a b', source: 'record', primary: false })).toBe('/subscriptions?login=a%20b');
+    expect(loginPath({ key: 'own', source: 'record', primary: true })).toBe('/settings#credentials');
+    expect(loginPath({ key: 'operator:x', source: 'operator', primary: false })).toBe('/subscriptions');
+  });
+});
+
+describe('the notification of a subscription that needs its owner', () => {
+  const row = (ref: string | null, overrides: Record<string, unknown> = {}) => ({
+    notification_id: 'n1',
+    kind: SUBSCRIPTION_KIND,
+    org_id: null,
+    wg_id: null,
+    task_id: null,
+    ref,
+    created_at: AT,
+    read_at: null,
+    ...overrides,
+  });
+  const names = { org: null, wg: null, task: null, subject: null, agent: null };
+
+  it('says what is to be done and opens its login', () => {
+    const check = row(`human_check:${id(1)}:token_expired`);
+    expect(isNotificationRow(check)).toBe(true);
+    expect(isNotificationRow({ ...check, kind: 'task.idle' })).toBe(false); // only account kinds have no org
+    expect(subscriptionNeedOf(check)).toEqual({ blocker: 'human_check', subscription: id(1) });
+    expect(notificationMessage(check, names, names)).toEqual({
+      key: 'notifications.text.subscription.check',
+      params: {},
+    });
+    expect(notificationMessage(row(`manual:${id(1)}:token_expiring`), names, names).key).toBe(
+      'notifications.text.subscription.login',
+    );
+    expect(notificationTarget(check)).toBe(`/subscriptions?login=${id(1)}`);
+    expect(subscriptionNeedOf(row(null))).toEqual({ blocker: '', subscription: '' });
+    expect(notificationTarget(row(null))).toBe('/subscriptions');
+  });
+
+  it('a new one makes the subscriptions load again', () => {
+    const store = createStore();
+    expect(selectSubscriptionSignal(store.getState())).toBeNull();
+    receive(store, row('manual:a:token_expired', { notification_id: 'n1', created_at: '2026-12-01T08:00:00.000Z' }));
+    receive(store, {
+      ...row('x'),
+      kind: 'task.idle',
+      org_id: 'o',
+      notification_id: 'other',
+      created_at: '2026-12-02T00:00:00.000Z',
+    });
+    expect(selectSubscriptionSignal(store.getState())).toBe('n1');
+    receive(store, row('manual:a:token_expired', { notification_id: 'n2', created_at: '2026-12-01T09:00:00.000Z' }));
+    receive(store, row('manual:a:token_expired', { notification_id: 'n0', created_at: '2026-11-30T09:00:00.000Z' }));
+    expect(selectSubscriptionSignal(store.getState())).toBe('n2');
+  });
+});

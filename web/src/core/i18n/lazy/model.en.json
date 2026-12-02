@@ -49,8 +49,6 @@
   "org.loading": "Loading the model access…",
   "org.load-failed": "The model access could not be loaded: {reason}",
   "org.reload": "Reload",
-  "org.summary": "Subscriptions: {usable} available · {exhausted} used up",
-  "org.summary.release": "Subscriptions: {usable} available · {exhausted} used up – next release {time}",
   "org.own": "Your subscription",
   "org.own.none": "No own subscription connected, or it reports no quotas.",
   "org.own.unreadable": "Not readable: the connected access does not allow reading the quotas.",

@@ -202,6 +202,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "claim_invalid",
                         "identity_unproven",
                         "peer_outdated",
+                        "mode_needs",
+                        "mode_needs_instruction",
                         "account_code_invalid",
                         "handover_required",
                         "handover_unexpected",
@@ -259,6 +261,22 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["day", "chf_per_usd_e8", "source", "kind"],
     },
+    "ci.job": {
+        "properties": {
+            "stage": [{"type": "string", "enum": ["accepted", "refused", "ended"]}],
+            "event": [{"type": "string", "pattern": "^[a-z_]{1,64}$"}],
+            "basis": [
+                {"type": "string", "enum": ["pull_request", "commit_pull_request", "repository_task"]},
+                {"type": "null"},
+            ],
+            "reason": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"}, {"type": "null"}],
+            "result": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$"}, {"type": "null"}],
+            "size": [{"type": "string", "enum": ["standard", "large", "xlarge"]}, {"type": "null"}],
+            "duration_ms": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}, {"type": "null"}],
+            "workvm_id": [{"type": "string", "pattern": "^wvm-[0-9a-f]{8}$"}, {"type": "null"}],
+        },
+        "required": ["stage", "event", "basis", "reason", "result", "size", "duration_ms", "workvm_id"],
+    },
     "community.delete": {
         "properties": {
             "as": [{"type": "string", "enum": ["author", "moderator"]}],
@@ -299,7 +317,14 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "kind": [
                 {
                     "type": "string",
-                    "enum": ["github", "anthropic_api_key", "claude_subscription", "mailbox", "dfx_debug"],
+                    "enum": [
+                        "github",
+                        "anthropic_api_key",
+                        "claude_subscription",
+                        "mailbox",
+                        "dfx_debug",
+                        "personal_rules",
+                    ],
                 }
             ],
             "version": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],
@@ -312,7 +337,14 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "kind": [
                 {
                     "type": "string",
-                    "enum": ["github", "anthropic_api_key", "claude_subscription", "mailbox", "dfx_debug"],
+                    "enum": [
+                        "github",
+                        "anthropic_api_key",
+                        "claude_subscription",
+                        "mailbox",
+                        "dfx_debug",
+                        "personal_rules",
+                    ],
                 }
             ],
             "version": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],
@@ -361,6 +393,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mailbox.check",
                         "github.pull_status",
                         "vnc.open",
+                        "mac.restore",
                     ],
                 }
             ],
@@ -380,6 +413,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mailbox.check",
                         "github.pull_status",
                         "vnc.open",
+                        "mac.restore",
                     ],
                 }
             ],
@@ -399,6 +433,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mailbox.check",
                         "github.pull_status",
                         "vnc.open",
+                        "mac.restore",
                     ],
                 }
             ],
@@ -418,6 +453,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mailbox.check",
                         "github.pull_status",
                         "vnc.open",
+                        "mac.restore",
                     ],
                 }
             ],
@@ -437,6 +473,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mailbox.check",
                         "github.pull_status",
                         "vnc.open",
+                        "mac.restore",
                     ],
                 }
             ],
@@ -499,6 +536,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "test.run",
                         "browser.action",
                         "browser.state",
+                        "mac.state",
                     ],
                 }
             ],
@@ -738,6 +776,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "workspace_dirty",
                         "device_failed",
                         "repo_read_only",
+                        "mode_not_instructed",
+                        "mode_needs",
                     ],
                 },
                 {"type": "null"},
@@ -798,6 +838,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "workspace_dirty",
                         "device_failed",
                         "repo_read_only",
+                        "mode_not_instructed",
+                        "mode_needs",
                     ],
                 },
                 {"type": "null"},
@@ -858,6 +900,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "workspace_dirty",
                         "device_failed",
                         "repo_read_only",
+                        "mode_not_instructed",
+                        "mode_needs",
                     ],
                 },
                 {"type": "null"},
@@ -918,6 +962,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "workspace_dirty",
                         "device_failed",
                         "repo_read_only",
+                        "mode_not_instructed",
+                        "mode_needs",
                     ],
                 },
                 {"type": "null"},
@@ -978,6 +1024,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "workspace_dirty",
                         "device_failed",
                         "repo_read_only",
+                        "mode_not_instructed",
+                        "mode_needs",
                     ],
                 },
                 {"type": "null"},
@@ -1038,6 +1086,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "workspace_dirty",
                         "device_failed",
                         "repo_read_only",
+                        "mode_not_instructed",
+                        "mode_needs",
                     ],
                 },
                 {"type": "null"},
@@ -1098,6 +1148,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "workspace_dirty",
                         "device_failed",
                         "repo_read_only",
+                        "mode_not_instructed",
+                        "mode_needs",
                     ],
                 },
                 {"type": "null"},
@@ -1158,6 +1210,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "workspace_dirty",
                         "device_failed",
                         "repo_read_only",
+                        "mode_not_instructed",
+                        "mode_needs",
                     ],
                 },
                 {"type": "null"},
@@ -1218,6 +1272,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "workspace_dirty",
                         "device_failed",
                         "repo_read_only",
+                        "mode_not_instructed",
+                        "mode_needs",
                     ],
                 },
                 {"type": "null"},
@@ -1348,6 +1404,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "claim_invalid",
                         "identity_unproven",
                         "peer_outdated",
+                        "mode_needs",
+                        "mode_needs_instruction",
                         "account_code_invalid",
                         "handover_required",
                         "handover_unexpected",
@@ -1434,6 +1492,13 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["epoch", "replaced"],
     },
+    "pr.outcome": {
+        "properties": {
+            "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "outcome": [{"type": "string", "enum": ["merged", "closed", "open"]}],
+        },
+        "required": ["epoch", "outcome"],
+    },
     "pr.unlinked": {
         "properties": {"epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}]},
         "required": ["epoch"],
@@ -1475,6 +1540,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.github_identity": {"properties": {}, "required": []},
     "read.mailbox": {"properties": {}, "required": []},
     "read.me.agents": {"properties": {}, "required": []},
+    "read.me.orchestrator": {"properties": {}, "required": []},
     "read.me.audit": {"properties": {}, "required": []},
     "read.me.bundles.recovery": {"properties": {}, "required": []},
     "read.me.credential": {"properties": {}, "required": []},
@@ -1730,6 +1796,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.stream.terminal": {"properties": {}, "required": []},
     "read.subscription": {"properties": {}, "required": []},
     "read.support.releases": {"properties": {}, "required": []},
+    "read.modes": {"properties": {}, "required": []},
     "read.task.charges": {"properties": {}, "required": []},
     "read.task.contexts": {"properties": {}, "required": []},
     "read.task": {"properties": {}, "required": []},
@@ -2181,6 +2248,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "test.run",
                         "browser.action",
                         "browser.state",
+                        "mac.state",
                     ],
                 }
             ],
@@ -2197,12 +2265,32 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["profile", "reads"],
     },
-    "task.close": {"properties": {"by": [{"type": "string", "enum": ["user", "hub"]}]}, "required": ["by"]},
+    "task.close": {
+        "properties": {
+            "by": [{"type": "string", "enum": ["user", "hub", "system"]}],
+            "reason": [{"type": "string", "enum": ["pulls_done"]}],
+            "pulls": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],
+            "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "tag": [{"type": "string", "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"}],
+            "outcome": [{"type": "string", "enum": ["merged", "closed"]}],
+            "at": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])"
+                        "T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
+                }
+            ],
+        },
+        "required": ["by"],
+    },
     "task.create": {
         "properties": {
             "origin": [{"type": "string", "enum": ["browser", "device"]}],
             "analysis": [{"type": "string", "enum": ["org", "wg"]}],
             "captured": [{"type": "boolean", "enum": [True]}],
+            "orchestrator": [{"type": "boolean", "enum": [True]}],
             "local": [{"type": "boolean", "enum": [True]}],
         },
         "required": ["origin"],
@@ -2230,6 +2318,46 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             ]
         },
         "required": ["identity_id"],
+    },
+    "task.mode_driver": {
+        "properties": {
+            "mode": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$"}],
+            "step": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$"}],
+        },
+        "required": ["mode", "step"],
+    },
+    "task.mode_off": {
+        "properties": {
+            "mode": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$"}],
+            "reason": [{"type": "string", "enum": ["person", "session", "chooser_left"]}],
+            "chosen_by": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "operation_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+        },
+        "required": ["mode", "reason", "chosen_by", "operation_id"],
+    },
+    "task.mode_on": {
+        "properties": {
+            "mode": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$"}],
+            "version": [{"type": "integer", "minimum": 1, "maximum": 1000000}],
+            "way": [{"type": "string", "enum": ["web", "tool", "sentence", "inherited"]}],
+            "chosen_by": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "operation_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+            "origin_task": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+        },
+        "required": ["mode", "version", "way", "chosen_by", "operation_id", "origin_task"],
     },
     "task.model_consent": {"properties": {"changed": [{"type": "boolean"}]}, "required": ["changed"]},
     "task.placement": {

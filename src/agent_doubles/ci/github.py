@@ -1,0 +1,260 @@
+"""The REST surface of the GitHub App "agent CI" as GitHub answers it (standard library only).
+
+`CiGitHub.handle(method, path, headers, query="", body=b"")` answers `(status, headers, body)`:
+
+- `POST /app/installations/{id}/access_tokens`: needs `Authorization: Bearer <app JWT>` - three base64url parts, header
+  `{"alg": "RS256"}`, claims `iss` = the app's client ID, `exp - iat` at most 600 s (GitHub's limit). The signature
+  is not checked here (the controller's tests verify it with the public key); an unknown installation is `404`, a bad
+  JWT `401 A JSON web token could not be decoded`. Answers `201 {token, expires_at, permissions}` with the
+  installation's permissions.
+- The repository routes need an installation token of an installation that holds the repository (`404` otherwise)
+  and the permission (`403 Resource not accessible by integration` otherwise):
+  - `GET /repos/{owner}/{repo}/pulls` (`pull_requests: read`): the open pull requests (`pulls`), as given;
+  - `GET /repos/{owner}/{repo}/pulls/{number}/files` (`pull_requests: read`): the files of `pull_files`, as given (one
+    page; HOT-54);
+  - `GET /repos/{owner}/{repo}/contents/{path}?ref=<sha or branch>` (`contents: read`): a file of `files`
+    base64-encoded, else the listing of a directory of `directories` (`[{name, path, type: "file"}]`), else `404`;
+  - `GET /repos/{owner}/{repo}/tarball/{sha}` (`contents: read`): `302` to `<origin>/codeload/{owner}/{repo}/
+    legacy.tar.gz/{sha}`, which answers the archive of `archives` without any credential (a request that carries
+    one is `400`);
+  - `POST /repos/{owner}/{repo}/statuses/{sha}` (`statuses: write`): the status is kept in `statuses`, `201`.
+
+`faults` lists one-shot answers by route key (`token`, `pulls`, `contents`, `tarball`, `statuses`, or a path):
+`(status, body)` returned once instead of the normal answer (e.g. `(500, {...})`, `(200, "not json")`). Every request
+is journaled as `(method, path)`.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import re
+from dataclasses import dataclass, field
+from typing import Any
+from urllib.parse import parse_qs
+
+Answer = tuple[int, dict[str, str], bytes]
+TOKEN = re.compile(r"/app/installations/(\d+)/access_tokens")
+REPO = r"/repos/([^/]+/[^/]+)"
+PULLS = re.compile(REPO + r"/pulls")
+PULL_FILES = re.compile(REPO + r"/pulls/(\d+)/files")
+CONTENTS = re.compile(REPO + r"/contents/(.+)")
+TARBALL = re.compile(REPO + r"/tarball/([0-9a-f]{40})")
+STATUSES = re.compile(REPO + r"/statuses/([0-9a-f]{40})")
+CODELOAD = re.compile(r"/codeload/([^/]+/[^/]+)/legacy\.tar\.gz/([0-9a-f]{40})")
+NOT_ACCESSIBLE = {"message": "Resource not accessible by integration"}
+NOT_FOUND = {"message": "Not Found"}
+LEVELS = {"read": 1, "write": 2}
+
+
+CONVERSION = re.compile(r"/app-manifests/([A-Za-z0-9_-]+)/conversions")
+ORG = re.compile(r"/orgs/([A-Za-z0-9-]+)")
+
+
+@dataclass
+class Installation:
+    repos: set[str]
+    permissions: dict[str, str]
+    account: str = ""
+
+
+@dataclass
+class CiGitHub:
+    client_id: str
+    installations: dict[int, Installation] = field(default_factory=dict)
+    orgs: dict[str, int] = field(default_factory=dict)
+    """`organisation login (lower case) -> ID`."""
+    pem: str = ""
+    """The private key the manifest conversion hands out (a test key)."""
+    codes: dict[str, dict[str, Any]] = field(default_factory=dict)
+    """One-time codes of created apps -> the app (`create_app`)."""
+    app: dict[str, Any] | None = None
+    origin: str = "https://api.github.test"
+    """The double's own origin (API and codeload)."""
+    pulls: dict[str, list[Any]] = field(default_factory=dict)
+    """`repo (lower case) -> [pull request objects]` (the open ones)."""
+    files: dict[tuple[str, str, str], bytes] = field(default_factory=dict)
+    """`(repo, sha, path) -> content`."""
+    directories: dict[tuple[str, str, str], list[str]] = field(default_factory=dict)
+    """`(repo, ref, path) -> file names` of a directory."""
+    pull_files: dict[tuple[str, int], list[Any]] = field(default_factory=dict)
+    """`(repo, number) -> [file objects]` of `GET .../pulls/{number}/files`."""
+    archives: dict[tuple[str, str], bytes] = field(default_factory=dict)
+    """`(repo, sha) -> tar.gz`."""
+    statuses: list[tuple[str, str, dict[str, Any]]] = field(default_factory=list)
+    """`(repo, sha, body)` of every status posted, in order."""
+    expires_at: str = "2026-11-27T12:00:00Z"
+    faults: dict[str, list[tuple[int, Any]]] = field(default_factory=dict)
+    journal: list[tuple[str, str]] = field(default_factory=list)
+    tokens: dict[str, int] = field(default_factory=dict)
+
+    @staticmethod
+    def _json(status: int, body: Any) -> Answer:
+        data = body.encode() if isinstance(body, str) else json.dumps(body).encode()
+        return status, {"content-type": "application/json"}, data
+
+    def _fault(self, key: str) -> Answer | None:
+        queued = self.faults.get(key)
+        return self._json(*queued.pop(0)) if queued else None
+
+    def _claims(self, authorization: str) -> dict[str, Any] | None:
+        token = authorization.removeprefix("Bearer ")
+        parts = token.split(".")
+        if len(parts) != 3:
+            return None
+        try:
+            header, claims = (json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4))) for part in parts[:2])
+        except ValueError:
+            return None
+        if not isinstance(header, dict) or header.get("alg") != "RS256" or not isinstance(claims, dict):
+            return None
+        iat, exp = claims.get("iat"), claims.get("exp")
+        if not isinstance(iat, int) or not isinstance(exp, int) or not 0 < exp - iat <= 600:
+            return None
+        return claims
+
+    def _installation(self, headers: dict[str, str], repo: str, permission: str, level: str = "read") -> Answer | None:
+        """None when the token holds `permission` at `level` for `repo`, else GitHub's refusal."""
+        found = self.tokens.get(headers.get("authorization", "").removeprefix("Bearer "))
+        if found is None:
+            return self._json(401, {"message": "Bad credentials"})
+        installation = self.installations[found]
+        if repo.lower() not in installation.repos:
+            return self._json(404, NOT_FOUND)
+        if LEVELS.get(installation.permissions.get(permission, ""), 0) < LEVELS[level]:
+            return self._json(403, NOT_ACCESSIBLE)
+        return None
+
+    # -- the app-manifest flow (the web side is `agent_doubles.ci.web`) ----------------------------------------------
+
+    def create_app(self, owner: str, manifest: dict[str, Any]) -> str:
+        """GitHub creates the app of `manifest` in `owner` and hands out a one-time code."""
+        code = f"code{len(self.codes) + 1:04d}x"
+        slug = str(manifest["name"]).lower().replace(" ", "-")
+        self.app = {"id": 4242, "slug": slug, "client_id": "Iv23-created", "owner": owner, "manifest": manifest}
+        self.codes[code] = self.app
+        return code
+
+    def install(self, org_id: int) -> int:
+        """The app is installed in the organisation with this ID."""
+        assert self.app is not None
+        login = next(name for name, ident in self.orgs.items() if ident == org_id)
+        ident = 7000 + len(self.installations)
+        self.installations[ident] = Installation(set(), dict(self.app["manifest"]["default_permissions"]), login)
+        return ident
+
+    def _app_routes(  # noqa: PLR0911 - one return per answer
+        self, method: str, path: str, lowered: dict[str, str]
+    ) -> Answer | None:
+        if method == "POST" and (match := CONVERSION.fullmatch(path)):
+            if "authorization" in lowered:
+                return self._json(400, {"message": "the conversion takes no credential"})
+            app = self.codes.pop(match.group(1), None)
+            if app is None:
+                return self._json(404, NOT_FOUND)
+            self.client_id = app["client_id"]
+            return self._json(
+                201,
+                {
+                    "id": app["id"],
+                    "slug": app["slug"],
+                    "client_id": app["client_id"],
+                    "pem": self.pem,
+                    "client_secret": "not-kept",
+                    "webhook_secret": None,
+                    "owner": {"login": app["owner"]},
+                },
+            )
+        if method == "GET" and (match := ORG.fullmatch(path)):
+            ident = self.orgs.get(match.group(1).lower())
+            return self._json(404, NOT_FOUND) if ident is None else self._json(200, {"id": ident})
+        if method == "GET" and path == "/app/installations":
+            claims = self._claims(lowered.get("authorization", ""))
+            if claims is None or claims.get("iss") != self.client_id:
+                return self._json(401, {"message": "A JSON web token could not be decoded"})
+            return self._json(
+                200, [{"id": ident, "account": {"login": item.account}} for ident, item in self.installations.items()]
+            )
+        return None
+
+    def _token(self, number: int, lowered: dict[str, str]) -> Answer:
+        fault = self._fault("token")
+        if fault is not None:
+            return fault
+        installation = self.installations.get(number)
+        if installation is None:
+            return self._json(404, NOT_FOUND)
+        claims = self._claims(lowered.get("authorization", ""))
+        if claims is None or claims.get("iss") != self.client_id:
+            return self._json(401, {"message": "A JSON web token could not be decoded"})
+        token = f"ghs_double{len(self.tokens) + 1:04d}"
+        self.tokens[token] = number
+        return self._json(201, {"token": token, "expires_at": self.expires_at, "permissions": installation.permissions})
+
+    def _repo_route(  # noqa: PLR0911 - one return per route and answer
+        self, method: str, path: str, lowered: dict[str, str], query: str, body: bytes
+    ) -> Answer | None:
+        routes: list[tuple[str, re.Pattern[str], str, str, str]] = [
+            ("GET", PULLS, "pulls", "pull_requests", "read"),
+            ("GET", PULL_FILES, "files", "pull_requests", "read"),
+            ("GET", CONTENTS, "contents", "contents", "read"),
+            ("GET", TARBALL, "tarball", "contents", "read"),
+            ("POST", STATUSES, "statuses", "statuses", "write"),
+        ]
+        for verb, pattern, key, permission, level in routes:
+            match = pattern.fullmatch(path)
+            if method != verb or match is None:
+                continue
+            repo = match.group(1).lower()
+            refused = self._installation(lowered, repo, permission, level)
+            if refused is not None:
+                return refused
+            fault = self._fault(key)
+            if fault is not None:
+                return fault
+            if key == "pulls":
+                return self._json(200, self.pulls.get(repo, []))
+            if key == "files":
+                return self._json(200, self.pull_files.get((repo, int(match.group(2))), []))
+            if key == "contents":
+                ref = parse_qs(query).get("ref", [""])[0]
+                content = self.files.get((repo, ref, match.group(2)))
+                if content is None:
+                    names = self.directories.get((repo, ref, match.group(2)))
+                    if names is None:
+                        return self._json(404, NOT_FOUND)
+                    listing = [{"name": name, "path": f"{match.group(2)}/{name}", "type": "file"} for name in names]
+                    return self._json(200, listing)
+                encoded = base64.b64encode(content).decode()
+                return self._json(200, {"type": "file", "encoding": "base64", "content": encoded})
+            if key == "tarball":
+                if (repo, match.group(2)) not in self.archives:
+                    return self._json(404, NOT_FOUND)
+                location = f"{self.origin}/codeload/{repo}/legacy.tar.gz/{match.group(2)}"
+                return 302, {"location": location}, b""
+            self.statuses.append((repo, match.group(2), json.loads(body)))
+            return self._json(201, {"state": json.loads(body).get("state")})
+        return None
+
+    def handle(  # noqa: PLR0911 - one return per route and answer
+        self, method: str, path: str, headers: dict[str, str], query: str = "", body: bytes = b""
+    ) -> Answer:
+        self.journal.append((method, path))
+        lowered = {key.lower(): value for key, value in headers.items()}
+        fault = self._fault(path)
+        if fault is not None:
+            return fault
+        answer = self._app_routes(method, path, lowered)
+        if answer is not None:
+            return answer
+        if method == "POST" and (match := TOKEN.fullmatch(path)):
+            return self._token(int(match.group(1)), lowered)
+        if method == "GET" and (match := CODELOAD.fullmatch(path)):
+            if "authorization" in lowered:
+                return self._json(400, {"message": "codeload takes no credential"})
+            archive = self.archives.get((match.group(1).lower(), match.group(2)))
+            if archive is None:
+                return self._json(404, NOT_FOUND)
+            return 200, {"content-type": "application/x-gzip"}, archive
+        answer = self._repo_route(method, path, lowered, query, body)
+        return answer if answer is not None else self._json(404, NOT_FOUND)

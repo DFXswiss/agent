@@ -19,7 +19,7 @@
   "unnamed": "Abo",
   "status.logged_in": "Angemeldet",
   "status.not_logged_in": "Nicht angemeldet",
-  "status.not_readable": "Angemeldet – der Anbieter zeigt das Kontingent nicht",
+  "status.login_needed": "Anmeldung nötig – der Anbieter nimmt die Anmeldung nicht mehr an",
   "status.unverifiable": "Lässt sich nicht öffnen",
   "login-now": "Jetzt anmelden",
   "login-again": "Erneut anmelden",

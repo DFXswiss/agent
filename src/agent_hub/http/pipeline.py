@@ -109,7 +109,9 @@ def check_auth(
     An active agent (ADR-056) passes every route a browser session of its user passes, except the WebAuthn
     ceremonies (`agent_hub.agents.scope`)."""
     if principal.kind == "agent":
-        if not agent_allowed(method, path or "", spec.auth, principal.attributes.get("state")):
+        attributes = principal.attributes
+        orchestrator = attributes.get("orchestrator") is True
+        if not agent_allowed(method, path or "", spec.auth, attributes.get("state"), orchestrator=orchestrator):
             raise HubError("forbidden")
         return
     if spec.auth == "anon" or (spec.auth == "device_enroll" and signed):
