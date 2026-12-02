@@ -835,12 +835,27 @@ def test_diagnose_api_key_with_the_dfx_fallback(tool: Tool, hub: HubFake, accoun
     assert tool.run("diagnose")[1]["findings"] == []
 
 
-def _at(seconds_ago: float) -> str:
-    moment = datetime.now(UTC) - timedelta(seconds=seconds_ago)
-    return moment.strftime("%Y-%m-%dT%H:%M:%S.") + f"{moment.microsecond // 1000:03d}Z"
+class _Ago(float):
+    """A time `seconds` before the moment the test runs (the parameters are built at collection, long before)."""
 
 
-def _session(state: str, created: str, *transitions: tuple[str, str]) -> dict[str, Any]:
+def _at(seconds_ago: float) -> _Ago:
+    return _Ago(seconds_ago)
+
+
+def _resolved(value: Any) -> Any:
+    """The parameters with every `_Ago` written as the hub writes a time, measured from now."""
+    if isinstance(value, _Ago):
+        moment = datetime.now(UTC) - timedelta(seconds=float(value))
+        return moment.strftime("%Y-%m-%dT%H:%M:%S.") + f"{moment.microsecond // 1000:03d}Z"
+    if isinstance(value, dict):
+        return {key: _resolved(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_resolved(item) for item in value]
+    return value
+
+
+def _session(state: str, created: _Ago, *transitions: tuple[str, _Ago]) -> dict[str, Any]:
     return {
         "session": {"state": state, "created_at": created},
         "usage": None,
@@ -894,7 +909,7 @@ def test_diagnose_a_session_that_does_not_get_its_prompt(
     tool: Tool, hub: HubFake, account: User, sessions: Any, reason: str
 ) -> None:
     task_id = "01a1ee56-5e00-7242-9e24-f87629ad2977"
-    hub.tasks[task_id] = {"task": {"state": "working"}, "sessions": sessions, "transitions": []}
+    hub.tasks[task_id] = {"task": {"state": "working"}, "sessions": _resolved(sessions), "transitions": []}
     document = tool.run("diagnose", "--task", task_id)[1]
     found = document["findings"][-1]
     assert found["reason"] == reason
