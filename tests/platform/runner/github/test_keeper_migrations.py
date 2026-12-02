@@ -209,8 +209,8 @@ def test_apply_changes_only_the_branchs_own_lines(tmp_path: Path) -> None:
     # what still names the old name because it was left alone is named
     assert left == ["db/hub/0002_after.sql", "docs/binary.bin", "docs/both.md", "docs/eol.md", "docs/unknown.md"]
     told = km.note(plan, "main", merged=True, edited=edited, done=done, left=left)
-    assert "These files still name an old name, left alone because main has the line too" in told
-    assert "they are not text: db/hub/0002_after.sql, docs/binary.bin, docs/both.md" in told
+    assert "These files of the branch were left alone and may still name an old name (a line main has too" in told
+    assert "its version on main was not read): db/hub/0002_after.sql, docs/binary.bin, docs/both.md" in told
     assert km.base_versions(plan, result, base) == {
         gitobj.blob_sha(base_both),
         gitobj.blob_sha(base_eol),

@@ -9,7 +9,8 @@ succeeded, its own repository, not a fork) whose task still has a live main sess
 notice and whose workspace is kept.
 
 **One round** (`run_once`, every `TICK_S`; per candidate under the deliverer's lock of the session, so no prompt is
-handed over in between) acts only while that session is `idle` or `suspended` - never during a turn:
+handed over in between) acts only while that session is `idle` or `suspended` - never during a turn, and never while a
+credit or model pause holds it (the notice could not be handed over):
 
 1. the identity: the ADR-078 resolution of an operation of the task (`github.identity.resolve`) whose acting user is
    the person of the session's last turn (`credentials.acting.turn_actor`, as for the continuations of HOT-28);
@@ -19,7 +20,8 @@ handed over in between) acts only while that session is `idle` or `suspended` - 
    means nothing to do. Otherwise `GET /pulls/{n}`: open, not merged, head in the same repository; the base tip from
    its ref and the merge base (`merge_base._tip`, `merge_base._merge_base`); the merge base equal to the tip is up to
    date. A base tip the keeper already acted on for this session and pull request (`runner.branch_keeper`) is not acted
-   on again - only its notice is handed over if that failed before;
+   on again - only its notice is handed over if that failed before, also once the keeper's own merge made the branch
+   up to date with it;
 3. the merge as `github.merge_base` computes it (`merge3.merge_entries` on the three trees, the line merge of every
    file both sides changed), reading only the contents of those files (`GET /git/blobs`, at most
    `merge_base.MAX_BLOB_READS`);
@@ -44,8 +46,7 @@ commit, and the references to their old names are updated in the branch's own li
 notice say what was renamed. In every other case the notice names each collision with the number to take. A change of
 a migration that is on the base, a name that is not `NNNN_<name>.sql` and a name that also names another migration are
 only named. A notice handed over in a later round (step 2) names the collisions again from the trees, or the renames
-from the merge commit message of a merge the keeper made; while a credit or model pause holds the session, neither is
-read.
+from the merge commit message of a merge the keeper made (it carries the note whenever there is one).
 
 **The notice** (`notify`) is a platform prompt with the sender line `speaker.PLATFORM_BRANCH`, stored with the person of
 the session's last turn (`credentials.acting.continuation`, cause `branch`), so a turn that resolves conflicts acts for
@@ -344,8 +345,8 @@ def tree_entries(found: Computed) -> list[dict[str, Any]]:
 
 
 async def merge_commit(client: GitHubClient, repo: str, pull: Pull, found: Computed, migrations: str = "") -> str:
-    """The merge commit at GitHub and the fast-forward of the branch (module docstring, step 5); its SHA. A renumbering
-    of migrations (`migrations`, the note of `keeper_migrations`) is added to the message."""
+    """The merge commit at GitHub and the fast-forward of the branch (module docstring, step 5); its SHA. The note of
+    `keeper_migrations` (`migrations`: the renames, or what the branch still has to fix) is added to the message."""
     entries = tree_entries(found)
     known = {sha for _, sha in found.a.values()} | {sha for _, sha in found.b.values()}
     for sha in sorted({entry["sha"] for entry in entries if entry["sha"] is not None} - known):
@@ -424,7 +425,7 @@ async def act(
             keeper_migrations.apply, plan, found.result, found.b, found.store
         )
         told = keeper_migrations.note(plan, pull.base_ref, merged=True, edited=edited, done=done, left=left)
-    sha = await merge_commit(client, item.repo, pull, found, told if done else "")
+    sha = await merge_commit(client, item.repo, pull, found, told)
     files = merge_base.workspace_view(found.result)
     known = merge_prep.Known(merge_prep.digest(files.items()), sha, pull.branch)
     return (MERGED if await refresh(env, session, item.repo, found, known) else STALE), sha, [], told
@@ -574,20 +575,20 @@ async def _keep(
     if pull is None or protected(pull.branch, settings.protected_branches):
         memory.pop(item.key(), None)
         return None
-    if pull.merge_base_sha == pull.base_sha:
-        memory[item.key()] = (pull.base_ref, pull.base_sha)
-        return None
     async with env.transaction() as conn:
         row = await stored(conn, item, pull.base_sha)
-    if row is not None:
-        if not row.notified:
-            # a session a credit or model pause holds takes no notice: its note is not read for nothing (HOT-52)
-            if not credit.deferred(env, session):
-                await _hand_over(deliverer, item, pull, row, await recall(client, item, pull, row))
-        else:
-            # acted on and told: nothing to do until the base moves again - one ref read per round (HOT-52)
-            memory[item.key()] = (pull.base_ref, pull.base_sha)
+    if row is not None and not row.notified:
+        # also after the keeper's own merge, when the branch is up to date with this tip; a session a credit or model
+        # pause holds takes no notice, so its note is not read for nothing (HOT-52)
+        if not credit.deferred(env, session):
+            await _hand_over(deliverer, item, pull, row, await recall(client, item, pull, row))
         return None
+    if row is not None or pull.merge_base_sha == pull.base_sha:
+        # up to date, or acted on and told: nothing to do until the base moves again - one ref read per round (HOT-52)
+        memory[item.key()] = (pull.base_ref, pull.base_sha)
+        return None
+    if credit.deferred(env, session):
+        return None  # never merged over a session that cannot be told: the first round after the pause acts
     name = f"keeper-{item.session_id}-{item.number}"
     scratch = await bulkio.run(snapshot.fresh, env.context, name)
     try:

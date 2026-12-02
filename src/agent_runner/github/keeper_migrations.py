@@ -23,7 +23,7 @@ commit - nobody gives numbers by hand.
   `.sql` file of a series directory (a migration keeps its bytes); at most `TEXT_MAX` bytes, no NUL byte. In a file the
   base has too, only the lines the base's version does not have (compared without their line ending) are changed (a
   file whose base version is not at hand is left alone): a line of the base is never changed. A file left alone that
-  still names an old name is named in the note.
+  still names an old name, or that is larger than `TEXT_MAX` (it is not read), is named in the note.
 - **Note** (`note`): the paragraph the keeper adds to its notice and, after a renumbering, to its merge commit
   message: what was renamed, where references were updated and where they were left alone, or - when the keeper did
   not rename - which number each migration takes, and what only the session can fix. `migration_numbers.describe`
@@ -181,10 +181,13 @@ def apply(
             continue
         if sha not in store.known:
             continue
+        if store.size(sha) > TEXT_MAX:  # not read: named, it may name an old name
+            left.append(path)
+            continue
         data = store.read(sha)
         migration = path.endswith(".sql") and path.rpartition("/")[0] in plan.dirs
         unknown = path in base and base[path][1] not in store.known
-        if migration or unknown or b"\x00" in data or len(data) > TEXT_MAX:
+        if migration or unknown or b"\x00" in data:
             if words.search(data):
                 left.append(path)
             continue
@@ -280,9 +283,9 @@ def note(
         kept = sorted(left)
         if kept:
             parts.append(
-                f"These files still name an old name, left alone because {base_ref} has the line too, they are"
-                f" migrations or they are not text: {_named(kept)}; update a reference there by hand where it means"
-                " this branch's migration."
+                f"These files of the branch were left alone and may still name an old name (a line {base_ref} has too,"
+                f" a migration, not text, larger than 2 MiB, or its version on {base_ref} was not read):"
+                f" {_named(kept)}; update a reference there by hand where it means this branch's migration."
             )
         moved = {old.rpartition("/")[2] for old, _ in renamed}
         rest = [item for item in findings if item.file not in moved]

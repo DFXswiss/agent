@@ -369,8 +369,8 @@ def test_too_many_base_versions_cost_only_the_references(stage: Stage) -> None:
     assert stage.base["docs/n.md"][1] in stage.asked[0]
     assert stage.base["docs/n.md"][1] not in stage.asked[1]
     assert "db/0002_mine.sql -> db/0003_mine.sql" in told
-    assert "These files still name an old name" in told
-    assert ": docs/n.md;" in told
+    assert "These files of the branch were left alone and may still name an old name" in told
+    assert "was not read): docs/n.md;" in told
     assert stage.messages == [told]
     assert stage.computed[-1].result["docs/n.md"] == stage.head["docs/n.md"]  # its text is left alone
     stage.refusals[:] = [1, 1]
@@ -381,7 +381,7 @@ def test_renames_apply_refuses_leave_the_merge_commit_plain(stage: Stage) -> Non
     stage.result["db/0003_mine.sql"] = mig(b"other")  # the target path exists already
     outcome, _sha, _paths, told = stage.act()
     assert outcome == keeper.MERGED
-    assert stage.messages == [""]
+    assert stage.messages == [told]  # the merge commit carries the note, so a later notice can name it again
     assert "rename it to 0003_mine.sql" in told
     # without renames, too many contents leave the branch behind at once
     stage.head.pop("db/0002_mine.sql")

@@ -138,8 +138,9 @@ branch's own changes (merge base to head) against the new base tip with the func
 - **Otherwise** (conflicts, work in the workspace that is not on the branch, a suspended session): nothing is renamed;
   the notice names each collision and the number to take ("db 0002_mine.sql: 0002 is taken on main; rename it to
   0003_mine.sql"), with the rule to change only the branch's own files. A notice handed over in a later round names
-  them again from the trees, or for a merge the keeper made the renames from its merge commit message; neither is read
-  while a credit or model pause holds the session.
+  them again from the trees, or for a merge the keeper made the note from its merge commit message (which carries the
+  note whenever there is one), also once that merge made the branch up to date with the tip. While a credit or model
+  pause holds the session the keeper neither merges nor reads a note: the notice could not be handed over.
 - A change of a migration that is on the base, or a name that is not `NNNN_<name>.sql`, is only named: they need the
   session.
 

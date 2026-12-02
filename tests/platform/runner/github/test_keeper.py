@@ -369,6 +369,62 @@ def test_work_not_on_the_branch_with_a_collision_is_never_renamed_over(
     run10(store_dsn, github, tmp_path, body, guest=files)
 
 
+def test_a_merge_notice_that_failed_is_handed_over_with_its_renames(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The keeper's own merge makes the branch up to date with the tip; a notice that could not be handed over then is
+    still handed over later, with the renames from the merge commit message."""
+    github = start_github(world=world(**{MINE: "mine\n"}))
+    advance(github, "main", THEIRS)
+    files = guest(tmp_path)
+    notify = keeper.notify
+    calls: list[Any] = []
+
+    async def flaky(*args: Any) -> bool:
+        calls.append(args)
+        return False if len(calls) == 1 else await notify(*args)
+
+    monkeypatch.setattr(keeper, "notify", flaky)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await ready(r)
+        assert await keeper.keep(deliverer, item(sid)) == keeper.MERGED
+        assert files.prompts == []
+        assert await keeper.keep(deliverer, item(sid)) is None  # up to date now; the notice is handed over
+        [(_to, _id, text, _line)] = files.prompts
+        assert "nothing is needed from you" in text
+        assert "renumbered them in the merge commit, in their order: db/0002_mine.sql -> db/0003_mine.sql" in text
+        assert await keeper.keep(deliverer, item(sid)) is None
+        assert len(files.prompts) == 1
+
+    run10(store_dsn, github, tmp_path, body, guest=files)
+
+
+def test_a_session_a_credit_pause_holds_is_not_merged_over(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    github = start_github(world=world(**{MINE: "mine\n"}))
+    head = repo(github).refs["refs/heads/feature"]
+    advance(github, "main", THEIRS)
+    files = guest(tmp_path)
+    deferred = credit.deferred
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await ready(r)
+        monkeypatch.setattr(credit, "deferred", lambda _env, _session: True)
+        assert await keeper.keep(deliverer, item(sid)) is None
+        assert repo(github).refs["refs/heads/feature"] == head  # nothing merged, nothing renamed
+        async with r.ok.env.pool.connection() as conn:
+            cur = await conn.execute("SELECT count(*) FROM runner.branch_keeper")
+            assert await cur.fetchone() == (0,)
+        monkeypatch.setattr(credit, "deferred", deferred)
+        assert await keeper.keep(deliverer, item(sid)) == keeper.MERGED  # the first round after the pause acts
+        [(_to, _id, text, _line)] = files.prompts
+        assert "db/0002_mine.sql -> db/0003_mine.sql" in text
+
+    run10(store_dsn, github, tmp_path, body, guest=files)
+
+
 @dataclass
 class Commits:
     """`GET /git/commits/{sha}` of `keeper.recall`, answering with `message`."""
