@@ -130,7 +130,10 @@ check `from_task_id <> to_task_id`. "Is blocked by" is the other side of `blocks
 - Audit `task.link` and `task.unlink`, one row on **each** of the two tasks (detail `{link_id, kind, other_task_id,
   direction}`), so both histories show it. A deleted task row deletes its links (`ON DELETE CASCADE`).
 - `relates` reads the same from both sides, so the reverse pair of an existing `relates` link is the same link
-  (`409 conflict`). A task has at most 1000 links (the bound of the list, ADR-086); a further link is refused.
+  (`409 conflict`). A task holds at most 1000 links; a new link to or from a task that has them is
+  `413 quota_exceeded` (`detail.quota.scope` `task`), so `GET /v1/tasks/{task}/links` is never cut (ADR-086).
+- `DELETE` needs read on the path's task and write on either task of the link (`["task:read", "task:write"]` in the
+  index).
 - A link to a task the reader cannot read is not listed, and its history entry names "a task you cannot read".
 - A link note was considered; it would be a sealed text and is left out (E-25: not ordered).
 
