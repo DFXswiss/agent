@@ -229,7 +229,9 @@ def note(
     if not findings:
         return ""
     renamed = list(done) if merged else []
-    targets: dict[str, str] = {} if renamed else {old.rpartition("/")[2]: new.rpartition("/")[2] for old, new in plan.renames}
+    targets: dict[str, str] = (
+        {} if renamed else {old.rpartition("/")[2]: new.rpartition("/")[2] for old, new in plan.renames}
+    )
     parts = [HEADING]
     if renamed:
         pairs = [f"{old} -> {new}" for old, new in renamed]

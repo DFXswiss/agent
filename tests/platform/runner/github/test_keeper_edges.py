@@ -1,7 +1,7 @@
-"""The branch keeper's refusals and fallbacks (`agent_runner.github.keeper`, HOT-43 and HOT-54) with in-memory stand-ins:
-a pull request it leaves alone, a workspace it does not trust, a merge commit GitHub answers differently, an import
-or a notice that fails, an identity it cannot use and a base ref it cannot read. The rounds against the GitHub double
-are in `test_keeper.py`."""
+"""The branch keeper's refusals and fallbacks (`agent_runner.github.keeper`, HOT-43 and HOT-54) with in-memory
+stand-ins: a pull request it leaves alone, a workspace it does not trust, a merge commit GitHub answers differently, an
+import or a notice that fails, an identity it cannot use and a base ref it cannot read. The rounds against the GitHub
+double are in `test_keeper.py`."""
 
 from __future__ import annotations
 
