@@ -1078,7 +1078,7 @@ class WorkVms:
         (None: current, no image yet or no own tag). Runs at the daemon's start (`reconcile`) and with every look at the
         slots (`slot_state`)."""
         tag = self.deps.image_tag
-        ready = await records.ready_image(self.deps.db)
+        ready = None if tag is None else await records.ready_image(self.deps.db)
         if tag is None or image.freshness(tag, ready) != image.OUTDATED:
             self.outdated = None
             return None
