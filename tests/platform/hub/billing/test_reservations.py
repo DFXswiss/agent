@@ -135,6 +135,18 @@ def test_rounding_once_over_the_summed_quantity(bill: Bill) -> None:
     assert (vcpu["amount_micro_usd"], equivalent["unpriced"]) == (1, ["memory"])
 
 
+def test_a_part_of_no_time_is_not_recorded(bill: Bill) -> None:
+    """1 ms split over two prices: one part gets the millisecond, the other none and no row."""
+    now = bill.hub.clock()
+    _price(bill, "vcpu", "0.036", now - timedelta(hours=1))
+    later = _price(bill, "vcpu", "0.072", now - timedelta(milliseconds=600))
+    _task, session = bill.meter.session("platform")
+    interval = {"from": format_time(now - timedelta(seconds=1)), "to": format_time(now)}
+    assert bill.runtime(session, 1000, runtime_ms=1, cpus=1, memory_mib=512, extra=interval) == ("ok", None)
+    rows = bill.rows("SELECT resource, price_id, quantity FROM hub.reservation_counter WHERE resource = 'vcpu'")
+    assert rows == [("vcpu", later, 1)]  # the larger part (600 ms of 1000) gets the millisecond
+
+
 def test_macs_old_runners_and_org_devices(bill: Bill) -> None:
     task, session = bill.meter.session("platform")  # an org device: nothing is charged, the equivalent counts
     assert bill.runtime(session, 60_000, vm_id="mac-0a1b2c3d", vm_kind="mac", size="mac") == ("ok", None)

@@ -185,7 +185,17 @@ function MarketPriceList({ org }: { readonly org: string }) {
                 validFrom: new Date(price.validFrom).toLocaleString(locale),
                 current: inForce[price.resource] === price.priceId ? t('billing.market.current') : '',
               })}{' '}
-              <a className="text-blue-800 underline" href={price.url} target="_blank" rel="noreferrer noopener">
+              <a
+                className="text-blue-800 underline"
+                href={price.url}
+                target="_blank"
+                rel="noreferrer noopener"
+                aria-label={t('billing.market.source.label', {
+                  resource: t(`billing.market.resource.${price.resource}`),
+                  provider: price.provider,
+                  validFrom: new Date(price.validFrom).toLocaleString(locale),
+                })}
+              >
                 {t('billing.market.source')}
               </a>
             </li>

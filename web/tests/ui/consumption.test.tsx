@@ -217,6 +217,40 @@ describe('the tab Consumption', () => {
     expect(jobs[1]).toHaveTextContent('waited 2 min · ran 30 s · lost · standard (4 cores, 8.0 GiB)');
   });
 
+  it('reads no machine events while the task row is not known', async () => {
+    const t = await taskWorld();
+    t.client.on(`GET /v1/tasks/${TASK}/consumption`, () => consumptionBody(TASK));
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, NO_EVENTS);
+    mount(t, [{ path: '/', element: <ConsumptionTab orgId={t.org} taskId={TASK} /> }], '/');
+    expect(await screen.findAllByTestId('consumption.session')).toHaveLength(2);
+    expect(screen.queryByTestId('consumption.summary')).toBeNull();
+    expect(t.client.of(`GET /v1/scopes/${t.wg}/events`)).toHaveLength(0);
+  });
+
+  it('keeps the time running while only a job runs', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(Date.parse('2026-11-21T12:00:00.000Z'));
+    const t = await consumptionTab(() => consumptionBody(TASK));
+    const job = {
+      workvm_id: 'mac-0a1b2c3d',
+      job_id: 'j-000000000003',
+      kind: 'exec',
+      command: 'xcodebuild',
+      state: 'running',
+      exit_code: null,
+      started_at: '2026-11-21T11:59:00.000Z',
+      ended_at: null,
+      duration_ms: 60_000,
+      output: '',
+      output_bytes: 0,
+    };
+    act(() => putEvents(t.store, t.wg, [verified(t, 'workvm.run', job, { seq: 1 })]));
+    await waitFor(() =>
+      expect(screen.getByTestId('consumption.jobs')).toHaveTextContent('1 (1 running) · waited 0 s for a VM'),
+    );
+    expect(screen.getByTestId('consumption.job')).toHaveTextContent('running · dedicated Mac');
+  });
+
   it('says "loading" until the machine events are read and when they cannot be read, never 0', async () => {
     let release: () => void = () => undefined;
     await consumptionTab(

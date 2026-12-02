@@ -167,6 +167,25 @@ describe('work VM jobs', () => {
   });
 });
 
+it('orders the same whatever the order of the events', () => {
+  const runs = [
+    timed(5, run('tr-000000000003', { started_at: at(6) })),
+    timed(4, run('tr-000000000004', { started_at: at(6) })),
+  ];
+  const vm = 'wvm-0a1b2c3d';
+  const jobs = [timed(25, job('j-000000000002', vm, 25)), timed(25, job('j-000000000005', vm, 25))];
+  const states = [timed(30, state(vm, 'created', 31))];
+  const forward = machines(runs, jobs, states, NOW);
+  const backward = machines([...runs].reverse(), [...jobs].reverse(), states, NOW);
+  expect(backward.testRuns.map((row) => row.runId)).toEqual(forward.testRuns.map((row) => row.runId));
+  expect(backward.jobs).toEqual(forward.jobs);
+  // the first job of the VM by start, then ID, waited for it
+  expect(forward.jobs.map((row) => [row.jobId, row.waitingMs])).toEqual([
+    ['j-000000000005', 0],
+    ['j-000000000002', MIN],
+  ]);
+});
+
 it('takes the time of the event for an end the state does not name', () => {
   const vm = 'wvm-0000000e';
   const found = vmTimes([timed(4, state(vm, 'created', 5)), timed(1, state(vm, 'deleted', 5))], NOW).get(vm)!;

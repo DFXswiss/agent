@@ -1,5 +1,5 @@
 // U-WEB-billing (KOR-31): the section "Credit and usage", the credit badge in the header and the task tab "Costs".
-import { act, cleanup, fireEvent, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { marketPrices } from '../../src/core/consumption/prices';
 import { HubError } from '../../src/core/net/signedFetch';
@@ -93,7 +93,9 @@ describe('the market prices of the USD equivalent (ADR-477 section 7)', () => {
   it('shows every price with its source to an admin, nothing to others, and a failure', async () => {
     const t = await credWorld();
     t.client.on(`GET /v1/orgs/${t.org}/billing`, () => BILLING);
-    let answer: () => unknown = () => ({ currency: 'USD', prices: [entry], in_force: inForce });
+    // a later vCPU price that is not in force yet
+    const next = { ...entry, price_id: 6, price_usd: '0.03', valid_from: '2026-12-20T00:00:00.000Z' };
+    let answer: () => unknown = () => ({ currency: 'USD', prices: [next, entry], in_force: inForce });
     t.client.on(`GET /v1/orgs/${t.org}/market-prices`, () => answer());
     setActiveOrg(t.store, t.org);
     mount(t, [{ path: '/settings', element: <BillingSection /> }], '/settings');
@@ -103,10 +105,13 @@ describe('the market prices of the USD equivalent (ADR-477 section 7)', () => {
         ' (us-central1), read on 2026-12-02',
     );
     expect(list).toHaveTextContent('(in force) price list');
-    expect(screen.getByRole('link', { name: 'price list' })).toHaveAttribute(
-      'href',
-      'https://cloud.google.com/compute/vm-instance-pricing',
-    );
+    const rows = within(list).getAllByRole('listitem');
+    expect(rows.map((row) => row.dataset.price)).toEqual(['6', '1']);
+    expect(rows[0]).toHaveTextContent('vCPU: 0.03 USD per vCPU-hour');
+    expect(rows[0]).not.toHaveTextContent('(in force)');
+    const link = within(list).getAllByRole('link')[1]!;
+    expect(link).toHaveAttribute('href', 'https://cloud.google.com/compute/vm-instance-pricing');
+    expect(link).toHaveAccessibleName(/^vCPU price list of Google Cloud, valid from /);
     expect(screen.getByTestId('billing.market.missing')).toHaveTextContent(
       'Without a price (shown as "no price", not in the total): Memory, Disk, Network egress, Dedicated Mac',
     );

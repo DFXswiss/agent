@@ -14,6 +14,7 @@
   "market.row": "{resource}: {price} USD per {unit} – {provider}, {product}, {region}, read on {readOn}, valid from {validFrom}{current}",
   "market.current": " (in force)",
   "market.source": "price list",
+  "market.source.label": "{resource} price list of {provider}, valid from {validFrom}",
   "market.empty": "No market prices yet.",
   "market.missing": "Without a price (shown as \"no price\", not in the total): {resources}",
   "market.load-failed": "The market prices could not be loaded: {reason}",
