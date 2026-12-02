@@ -114,7 +114,7 @@ existing node_exporter + `macos-memory-free.sh` series under the same `server` l
   kind (`session`, `work`, `ci`) and the oldest 100 with kind, task ID, requested RAM and vCPUs, since when and the
   reason of the last refusal by the admission (`cpu`, `memory`, `disk`, `macos`, `turn`, or none while nothing the
   admission judges holds it back), and whether it is a refused session's hold (the hub places its next attempt, here
-  or on another device). No name, no title, no text.
+  or on another device, unless the session was placed here meanwhile). No name, no title, no text.
 - The hub keeps the newest queue of each device (`device_vm_queue`, `02-data-model.md` §2.8; an older sample never
   replaces it) and reads it with its time and `stale` like every sample (`agent_hub.monitoring.vm_queue`). A device that
   never reported one has no queue: the display says "not available", never "nobody waiting".

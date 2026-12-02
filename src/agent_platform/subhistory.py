@@ -1,22 +1,24 @@
 """`subscriptions history`: the course of "net x% free" per category and provider (SUB-HISTORY, ADR-091 §3c; twin of
 `web/src/core/subscriptions/history.ts` and the chart at the top of "My subscriptions").
 
-`subscriptions history [--range 1h|5h|24h|7d|30d|90d] [--fable]` reads `GET /v1/me/subscriptions/history` for the
-range (steps of the web: 1, 5, 24 h in 5 min, 7 days in 30 min, 30 days in 2 h, 90 days in 6 h; the window ends with
-the step that holds now) and computes, as the web does, per step, category and provider the mean of the one figure of
-the subscriptions listed by `subscriptions list` (`net` of the page: per subscription the product of the shares left of
-its counted windows - 5 hours and week, with `--fable` 5 hours and the fuller of the week and the week of Fable -, 0 %
-while the hub's state counts it as not usable; one without a measurement and an unreadable one count in no total). The
-categories are those of the page: `workspace` ("DFX Workspace", every subscription sessions may use) and `view` ("View
-only", use "measure only"), each with its own total and its own gaps. A subscription counts in a step with its newest
-measurement up to the step's end, whatever its age, as on the page (the hub also gives the newest one before the range);
-a step in which no subscription was measured - none in the step and none at most `STALE_MS` before its end, now for the
-step that holds now - is `null` (a gap); a record used up until a release that has passed by then counts as usable
-again, as the page's list computes it. The token files of the organizations the verified platform log grants the
-operator's subscriptions count for the holder of the platform role `operator` (a file named like an own subscription -
-its record's own name, the primary one's sealed name - is that subscription, as on the page). The answer: the range,
-its span and step, and per category that holds a subscription and provider (`lines`) its points `{at, free_percent}`
-(the start of the step). A malformed answer of the hub is `response_invalid`.
+`subscriptions history [--range 1h|5h|24h|7d|30d|90d] [--fable] [--preview]` reads `GET /v1/me/subscriptions/history`
+for the range (steps of the web: 1, 5, 24 h in 5 min, 7 days in 30 min, 30 days in 2 h, 90 days in 6 h; the window
+ends with the step that holds now) and computes, as the web does, per step, category and provider the mean of the one
+figure of the subscriptions listed by `subscriptions list` (`net` of the page: per subscription the product of the
+shares left of its counted windows - 5 hours and week, with `--fable` 5 hours and the fuller of the week and the week
+of Fable -, 0 % while the hub's state counts it as not usable; one without a measurement and an unreadable one count in
+no total). The categories are those of the page: `workspace` ("DFX Workspace", every subscription sessions may use)
+and `view` ("View only", use "measure only"), each with its own total and its own gaps. A subscription counts in a step
+with its newest measurement up to the step's end, whatever its age, as on the page (the hub also gives the newest one
+before the range); a step in which no subscription was measured - none in the step and none at most `STALE_MS` before
+its end, now for the step that holds now - is `null` (a gap); a record used up until a release that has passed by then
+counts as usable again, as the page's list computes it. The token files of the organizations the verified platform log
+grants the operator's subscriptions count for the holder of the platform role `operator` (a file named like an own
+subscription - its record's own name, the primary one's sealed name - is that subscription, as on the page). The
+answer: the range, its span and step, and per category that holds a subscription and provider (`lines`) its points
+`{at, free_percent}` (the start of the step); with `--preview` also `preview`, how each line recovers over the next 7
+days without further use (ADR-091 §3d, `agent_platform.subpreview`), from the same read. A malformed answer of the hub
+is `response_invalid`.
 """
 
 from __future__ import annotations
@@ -25,6 +27,7 @@ from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlencode
 
+from agent_platform import subpreview
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
@@ -246,7 +249,8 @@ def _view_only(entry: dict[str, Any]) -> bool:
 
 
 def _files(account: Account, answer: dict[str, Any], step: int, since: int) -> dict[str, list[dict[str, Any]]]:
-    """The token files of the granted organizations for the holder of the role, per label the newest per step."""
+    """The token files of the granted organizations for the holder of the role, per label the newest per step (each
+    sample also with the releases only the preview counts, `subpreview.file_sample`)."""
     operator = answer.get("operator")
     if not isinstance(operator, list) or not all(isinstance(org, dict) for org in operator):
         raise unverified("response_invalid")
@@ -265,7 +269,7 @@ def _files(account: Account, answer: dict[str, Any], step: int, since: int) -> d
         for item in items:
             steps = newest.setdefault(str(item.get("label")), {})
             for value in item.get("samples") or []:
-                sample = file_sample(value)
+                sample = subpreview.file_sample(value)
                 if sample is None:
                     continue
                 index = (sample["at"] - since) // (step * 1000)
@@ -274,7 +278,39 @@ def _files(account: Account, answer: dict[str, Any], step: int, since: int) -> d
     return {label: sorted(steps.values(), key=lambda item: item["at"]) for label, steps in newest.items()}
 
 
-def history(account: Account, range_id: str, fable: bool) -> dict[str, Any]:
+def parsed(
+    account: Account, answer: dict[str, Any], step: int, since: int
+) -> tuple[dict[str, list[dict[str, Any]]], dict[str, list[dict[str, Any]]]]:
+    """The samples of the answer, oldest first: per record (`record_sample`) and per token file (`_files`)."""
+    records = {
+        str(item.get("id")): sorted(map(record_sample, item.get("samples") or []), key=lambda found: found["at"])
+        for item in answer["subscriptions"]
+        if isinstance(item, dict)
+    }
+    return records, _files(account, answer, step, since)
+
+
+def rows_of(
+    entries: list[dict[str, Any]], records: dict[str, list[dict[str, Any]]], files: dict[str, list[dict[str, Any]]]
+) -> list[tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]]:
+    """Every subscription of `subscriptions list` with its own samples and those of the token file named like it, then
+    every other token file as a subscription the pool uses (as on the page)."""
+    by_name = {label.lower(): samples for label, samples in files.items()}
+    names = {name.lower() for entry in entries if (name := _record_name(entry)) is not None}
+    rows = []
+    for entry in entries:
+        name = _record_name(entry)
+        rows.append((entry, records.get(entry["id"], []), [] if name is None else by_name.get(name.lower(), [])))
+    pool: dict[str, Any] = {"use": {"pool": True, "orgs": []}}
+    return rows + [(pool, samples, []) for label, samples in files.items() if label.lower() not in names]
+
+
+def members(rows: list[tuple[Any, ...]], category: str) -> list[tuple[Any, ...]]:
+    """The rows of one category of the page: `view` the ones only to look at, `workspace` every other one."""
+    return [row for row in rows if (VIEW if _view_only(row[0]) else WORKSPACE) == category]
+
+
+def history(account: Account, range_id: str, fable: bool, ahead: bool) -> dict[str, Any]:
     """`subscriptions history` (module docstring)."""
     if range_id not in RANGES:
         raise PlatformError("invalid_argument", reason="range")
@@ -287,31 +323,22 @@ def history(account: Account, range_id: str, fable: bool) -> dict[str, Any]:
     answer = account.call("GET", f"/v1/me/subscriptions/history?{query}")
     if not isinstance(answer.get("subscriptions"), list):
         raise unverified("response_invalid")
-    records = {
-        str(item.get("id")): sorted(map(record_sample, item.get("samples") or []), key=lambda found: found["at"])
-        for item in answer["subscriptions"]
-        if isinstance(item, dict)
-    }
-    files = _files(account, answer, step, since)
+    records, files = parsed(account, answer, step, since)
     entries = overview(account)["subscriptions"] if records or files else []
-    by_name = {label.lower(): samples for label, samples in files.items()}
-    names = {name.lower() for entry in entries if (name := _record_name(entry)) is not None}
-    rows = []
-    for entry in entries:
-        name = _record_name(entry)
-        rows.append((entry, records.get(entry["id"], []), [] if name is None else by_name.get(name.lower(), [])))
-    pool: dict[str, Any] = {"use": {"pool": True, "orgs": []}}
-    rows += [(pool, samples, []) for label, samples in files.items() if label.lower() not in names]
+    rows = rows_of(entries, records, files)
     lines = []
     for category in CATEGORIES:
-        members = [row for row in rows if (VIEW if _view_only(row[0]) else WORKSPACE) == category]
-        if members:
+        if found := members(rows, category):
             points = [
-                _point(members, start, start + step * 1000, fable, now) for start in range(since, until, step * 1000)
+                _point(found, start, start + step * 1000, fable, now) for start in range(since, until, step * 1000)
             ]
             lines.append({"category": category, "provider": PROVIDER[0], "name": PROVIDER[1], "points": points})
     span = {"since": _text(since), "until": _text(until), "step": step}
-    return {"range": range_id, **span, "fable": fable, "lines": lines}
+    result: dict[str, Any] = {"range": range_id, **span, "fable": fable, "lines": lines}
+    if ahead:
+        # the preview of the next 7 days from the same rows (ADR-091 section 3d, `subpreview`)
+        result["preview"] = subpreview.preview(rows, fable=fable, now=now)
+    return result
 
 
 def _point(rows: list[tuple[Any, ...]], start: int, end: int, fable: bool, now: int) -> dict[str, Any]:
@@ -330,7 +357,7 @@ def _point(rows: list[tuple[Any, ...]], start: int, end: int, fable: bool, now: 
 
 
 def _history(account: Account, args: Any, _context: Context) -> dict[str, Any]:
-    return history(account, args.range, args.fable)
+    return history(account, args.range, args.fable, args.preview)
 
 
 def register(tree: Tree) -> None:
@@ -346,3 +373,8 @@ def register(tree: Tree) -> None:
     )
     sub.add_argument("--range", default=DEFAULT_RANGE, help="1h, 5h, 24h (default), 7d, 30d or 90d")
     sub.add_argument("--fable", action="store_true", help="only what is left for Fable (the switch of the page)")
+    sub.add_argument(
+        "--preview",
+        action="store_true",
+        help="also the next 7 days without further use: the steps of each line and when it is 50, 75 and 100 %% free",
+    )
