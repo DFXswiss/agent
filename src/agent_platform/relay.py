@@ -45,7 +45,8 @@ TIMEOUT_S = 60.0
 # captures tasks and manages other sessions (ADR-320 section 3, the owner's decision of 2026-12-01: "der Orchestrator
 # darf nichts selbst erledigen. er darf ausschliesslich tasks erfassen und andere sessions managen. jegliche andere
 # arbeit ist ihm verboten"): create a task with its title and fields, prompt a task (instructions, answers, approvals,
-# resuming or restarting its session), read a task's state and messages, stop or interrupt a session, close a task. No
+# resuming or restarting its session), read a task's state and messages, stop or interrupt a session, close a task,
+# read the mode catalogue and switch a task's working modes (a field of the task, E-49). No
 # organization, workgroup, member, device, whiteboard, credential, billing, GitHub, test or community command, no
 # generic `api` call; the hub and the runner admit only the routes of these commands
 # (`agent_hub.agents.scope.ORCHESTRATION_WRITES`). Every command whose option writes a path stays refused
@@ -68,6 +69,10 @@ SESSION_ALLOWED: tuple[tuple[str, ...], ...] = (
     ("session", "show"),
     ("session", "stop"),
     ("session", "interrupt"),
+    # the working modes of a task (KOR-75): a read of the catalogue and a field of the tasks it captures, as its person
+    # has them in the web (E-49); the hub judges a switch as for every session agent (ADR-098 section 3)
+    ("modes", "list"),
+    ("task", "mode"),
 )
 PATH_OPTIONS = ("--output", "--config")
 """Options that make the tool write a path of its own account (its key store among them): refused in session mode."""

@@ -562,24 +562,25 @@ def attach(context: Any, pool: Pool) -> None:
 # -- bindings (`runner.operator_binding`) ------------------------------------------------------------------------------
 
 
-async def load(context: Any, pool: Pool) -> None:
-    """The bindings and the persisted blocks of the store, once per daemon."""
+async def load(context: Any, pool: Pool, conn: Any = None) -> None:
+    """The bindings and the persisted blocks of the store, once per daemon; on `conn` when the caller holds one
+    (`limits.on`)."""
     if pool.loaded:
         return
-    async with store_session(context.pool) as conn:
-        cursor = await conn.execute("SELECT session_id::text, file_name FROM runner.operator_binding")
+    async with limits.on(context, conn) as db:
+        cursor = await db.execute("SELECT session_id::text, file_name FROM runner.operator_binding")
         rows = await cursor.fetchall()
     pool.bindings.update({row[0]: row[1] for row in rows})
-    found = await limits.load(context)
+    found = await limits.load(context, conn)
     for name, identity in found.blocks().items():
         pool.blocked.setdefault(name, parse_identity(identity))
     pool.loaded = True
 
 
-async def keep_blocks(context: Any, pool: Pool) -> None:
+async def keep_blocks(context: Any, pool: Pool, conn: Any = None) -> None:
     """Persist the pool's blocks (`runner.access_limit`): new ones are written, ended ones (a renewed or removed
     file, `scan`) are deleted."""
-    found = await limits.load(context)
+    found = await limits.load(context, conn)
     stored = found.blocks()
     for name, identity in pool.blocked.items():
         text = identity_text(identity)
@@ -592,16 +593,16 @@ async def keep_blocks(context: Any, pool: Pool) -> None:
                 limited_at=found.wall(),
                 identity=text,
             )
-            await limits.mark(context, limit)
-    await limits.release(context, [limits.operator_key(name) for name in stored if name not in pool.blocked])
+            await limits.mark(context, limit, conn)
+    await limits.release(context, [limits.operator_key(name) for name in stored if name not in pool.blocked], conn)
 
 
-async def bound(context: Any, session_id: str) -> str | None:
+async def bound(context: Any, session_id: str, conn: Any = None) -> str | None:
     """The file `session_id` is bound to; None when the pool is off or the session is not bound."""
     pool = pool_for(context)
     if pool is None:
         return None
-    await load(context, pool)
+    await load(context, pool, conn)
     return pool.bindings.get(session_id)
 
 
@@ -664,11 +665,12 @@ async def prune(context: Any, keep: set[str]) -> None:
 
 
 async def observed(
-    context: Any, session_id: str, status: object, provisioned: Identity | None
+    context: Any, session_id: str, status: object, provisioned: Identity | None, conn: Any = None
 ) -> tuple[str, bool] | None:
     """The gateway's `usage` record of a request of `session_id` (module docstring: refusals): the file the session
-    is bound to and whether a `429` counts towards its streak; None when the session is not bound."""
-    name = await bound(context, session_id)
+    is bound to and whether a `429` counts towards its streak; None when the session is not bound. `conn`: the journal
+    consumer's connection, so the bindings and blocks never need a second one (review of HOT-42)."""
+    name = await bound(context, session_id, conn)
     if name is None:
         return None
     pool = pool_for(context)
@@ -676,7 +678,7 @@ async def observed(
     blocked = dict(pool.blocked)
     counts = pool.observe(name, status, provisioned, session_id)
     if pool.blocked != blocked:
-        await keep_blocks(context, pool)
+        await keep_blocks(context, pool, conn)
     return name, counts
 
 
