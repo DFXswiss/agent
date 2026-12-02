@@ -112,7 +112,7 @@ export function SubscriptionsScreen() {
       )}
       {rows !== null && rows.length > 0 && (
         // at the very top, above the list: "net free" per category and provider over time (ADR-091 section 3c)
-        <FreeChart rows={rows} fable={fable} />
+        <FreeChart rows={rows} fable={fable} now={now} />
       )}
       {shown !== null && shown.length > 0 && (
         <>

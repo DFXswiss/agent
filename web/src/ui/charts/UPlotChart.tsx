@@ -75,6 +75,8 @@ function previewPlugin(current: { readonly current: ChartProps }): uPlot.Plugin 
         ctx.moveTo(x, top);
         ctx.lineTo(x, top + height);
         ctx.stroke();
+        // both texts start right of the line "now" (uPlot leaves the alignment of the last axis it drew)
+        ctx.textAlign = 'left';
         ctx.textBaseline = 'middle';
         ctx.font = font(true);
         ctx.fillStyle = NOW_STROKE;

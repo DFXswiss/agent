@@ -1,7 +1,7 @@
 // The parts of a chart with a preview (`ChartPreview`, ADR-091 section 3d) that every presentation of the chart shares:
-// which point is measured, now or foreseen, the label of a point's time, the data up to now (the sparkline of a phone
-// shows what was measured, the preview's milestones stand below the chart), the measured and the foreseen part of a
-// series, and the point the cursor stands on in the preview (a value holds until the next point).
+// which point is measured, now or foreseen, the label of a point's time, the values at now (the label of a phone's
+// sparkline), the measured and the foreseen part of a series, and the point the cursor stands on in the preview (a value
+// holds until the next point).
 import type { ChartData } from '../../core/monitoring/series';
 import type { ChartPreview } from './types';
 
@@ -17,14 +17,11 @@ export function pointTime(seconds: number, preview: ChartPreview | undefined, ti
   return kind === 'measured' ? time : `${time} · ${kind === 'now' ? preview!.now : preview!.mark}`;
 }
 
-/** The data up to now (now included): the chart without its preview. */
-export function measuredData(data: ChartData, preview: ChartPreview | undefined): ChartData {
-  if (preview === undefined) return data;
-  const count = data.x.filter((seconds) => seconds <= preview.from).length;
-  return {
-    x: data.x.slice(0, count),
-    series: data.series.map((series) => ({ metric: series.metric, values: series.values.slice(0, count) })),
-  };
+/** The value of every series at the point of now (null where it has none there, or the chart has no such point): what
+ *  the sparkline names as now – never an older value, never a foreseen one. */
+export function nowValues(data: ChartData, preview: ChartPreview): (number | null)[] {
+  const index = data.x.indexOf(preview.from);
+  return data.series.map((series) => series.values[index] ?? null);
 }
 
 /** A series in two parts on the same points: measured (up to now, solid) and foreseen (from now, dashed), each null

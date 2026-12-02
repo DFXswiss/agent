@@ -2,9 +2,10 @@
 // its colour on one scale (no chart library, nothing loaded), labelled with the newest value of each; gaps break the
 // line. With a preview (`ChartPreview`, ADR-091 section 3d) the points lie on one time axis: the measured part solid up
 // to the line "now", the foreseen part dashed as steps on the preview's background, a dot where a line reaches the top;
-// the label is the newest measured value, named as now, and the caption of the preview.
+// the label is each line's value at now (`nowValues`; none where it has no figure now), named as now, and the caption
+// of the preview.
 import { type ChartData, lastValue } from '../../core/monitoring/series';
-import { measuredData, topPoints } from './preview';
+import { nowValues, topPoints } from './preview';
 import { colorOf, type ChartPreview, type ChartProps, NOW_STROKE, PREVIEW_FILL } from './types';
 
 const WIDTH = 120;
@@ -87,13 +88,12 @@ export function sparkAhead(
 export function Sparkline(props: ChartProps & { readonly emptyLabel: string }) {
   const { series } = props.data;
   const max = props.yMax ?? sparkMax(series.map((item) => item.values));
-  // labelled with the newest measured value of each line, never a foreseen one; with a preview that value is named as
-  // now and the preview by its caption, so the dashes are not its only sign
-  const values = measuredData(props.data, props.preview)
-    .series.map((item, index) => {
-      const newest = lastValue(item.values);
-      return `${props.labels[index]}: ${newest === null ? props.emptyLabel : props.format(newest)}`;
-    })
+  // labelled with the newest value of each line; with a preview its value at now (never an older or a foreseen one),
+  // named as now, and the preview by its caption, so the dashes are not its only sign
+  const shown =
+    props.preview === undefined ? series.map((item) => lastValue(item.values)) : nowValues(props.data, props.preview);
+  const values = shown
+    .map((value, index) => `${props.labels[index]}: ${value === null ? props.emptyLabel : props.format(value)}`)
     .join(' · ');
   const label = props.preview === undefined ? values : `${values} (${props.preview.now}) · ${props.preview.caption}`;
   const ahead = props.preview === undefined ? null : sparkAhead(props.data, props.preview, max);

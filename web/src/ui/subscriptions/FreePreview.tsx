@@ -13,9 +13,8 @@ import type { ChartData } from '../../core/monitoring/series';
 import { milestones, type Preview } from '../../core/subscriptions/preview';
 import { Chart } from '../charts/Chart';
 import { colorOf } from '../charts/types';
-import { useNow } from '../countdown/useNow';
 import { useUnits } from '../screens/monitoring/units';
-import { percent, TICK_MS, useTexts } from './texts';
+import { percent, useTexts } from './texts';
 
 /** The top of the axis: a share in percent. */
 const TOP = 100;
@@ -25,6 +24,7 @@ export function ChartWithPreview({
   data,
   labels,
   ahead,
+  now,
 }: {
   readonly title: string;
   readonly data: ChartData;
@@ -32,6 +32,8 @@ export function ChartWithPreview({
   readonly labels: readonly string[];
   /** The preview `data` is continued by; null while the switch is off. */
   readonly ahead: Preview | null;
+  /** The page's clock (`PreviewMilestones`). */
+  readonly now: number;
 }) {
   const { t } = useTexts();
   const units = useUnits();
@@ -59,7 +61,7 @@ export function ChartWithPreview({
               }
         }
       />
-      {ahead !== null && <PreviewMilestones preview={ahead} labels={labels} />}
+      {ahead !== null && <PreviewMilestones preview={ahead} labels={labels} now={now} />}
     </>
   );
 }
@@ -67,14 +69,16 @@ export function ChartWithPreview({
 export function PreviewMilestones({
   preview,
   labels,
+  now,
 }: {
   readonly preview: Preview;
   /** The label of every line of the chart, in its order. */
   readonly labels: readonly string[];
+  /** The page's clock (`SubscriptionsScreen`): the time to a mark is counted from it, as the page writes a release;
+   *  it moves on between two reads. */
+  readonly now: number;
 }) {
   const { t, release, freeText } = useTexts();
-  // the time to a mark as the page writes a release: from the page's clock, which moves on between two reads
-  const now = useNow(true, TICK_MS);
   const shown = [...preview.lines.keys()].flatMap((line, index) => {
     const found = milestones(preview, line);
     return found === null ? [] : [{ line, index, found }];

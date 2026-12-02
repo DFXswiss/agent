@@ -7,7 +7,7 @@ import { Chart } from '../../src/ui/charts/Chart';
 import { DataTable, TABLE_ROWS } from '../../src/ui/charts/DataTable';
 import {
   fitting,
-  measuredData,
+  nowValues,
   pointKind,
   pointTime,
   splitAt,
@@ -135,15 +135,12 @@ describe('a chart with a preview', () => {
     expect(pointTime(3, undefined, 't3')).toBe('t3');
   });
 
-  it('keeps the data up to now for the sparkline and splits a series into its measured and foreseen part', () => {
-    expect(measuredData(data, undefined)).toBe(data);
-    expect(measuredData(data, preview)).toEqual({
-      x: [1, 2],
-      series: [
-        { metric: 'a', values: [40, 50] },
-        { metric: 'b', values: [null, 20] },
-      ],
-    });
+  it('reads the values at now for the sparkline and splits a series into its measured and foreseen part', () => {
+    expect(nowValues(data, preview)).toEqual([50, 20]);
+    // a line without a figure at now has none there, even with an older measured value
+    expect(nowValues({ x: [1, 2, 9], series: [{ metric: 'a', values: [40, null, 100] }] }, preview)).toEqual([null]);
+    // a chart without the point of now has no value at now
+    expect(nowValues({ x: [1, 9], series: [{ metric: 'a', values: [40, 100] }] }, preview)).toEqual([null]);
     expect(splitAt(data.x, data.series[1]!.values, 2)).toEqual({
       measured: [null, 20, null, null],
       foreseen: [null, 20, 60, 80],

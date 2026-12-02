@@ -218,7 +218,8 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
      does not fit). Each line continues there dashed and as steps (the value holds until the next reset, then jumps),
      with a dot where it first reaches 100 %. A switch "Preview next 7 days" next to the range switch, on by default;
      off, the chart is exactly the chart of §3c. While it is on, one sentence above the chart says that right of "now"
-     is the recovery without further use and that every step is the reset of a window; below the chart, per line, when
+     is the recovery without further use and that every step is the reset of a window or a release; below the chart,
+     per line, when
      it reaches 50 %, 75 % and 100 % free – the time and the time to it as the page writes a release (`formatClock`:
      the time of day, with the date when it is not today – "from 12/06/2026 13:00 (in 3 d 18 h)"), "already now" for a mark it holds now, "not within 7 days" for one it does not reach; a line
      without a figure has none. The tooltip, the legend ("… · preview") and the data table (the time "… · preview", now

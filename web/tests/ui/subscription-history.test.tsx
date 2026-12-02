@@ -154,7 +154,7 @@ describe('the course of "net free"', () => {
     expect(toggle).toBeChecked();
     expect(within(section).getByRole('checkbox', { name: 'Preview next 7 days' })).toBe(toggle);
     expect(within(section).getByTestId('subscriptions.preview.note')).toHaveTextContent(
-      'Right of “now”: how net free recovers if nothing more is used from now on – every step is the reset of a window.',
+      'Right of “now”: how net free recovers if nothing more is used from now on – every step is the reset of a window or a release.',
     );
     // the chart continues from the time of the read (the app's clock, T0) with the preview's texts
     expect(chart).toHaveAttribute('data-from', String(T0 / 1000));
@@ -223,7 +223,7 @@ describe('the course of "net free"', () => {
     };
     render(
       <I18nProvider value={createI18n('de')}>
-        <PreviewMilestones preview={ahead} labels={['Nur Ansicht · Claude']} />
+        <PreviewMilestones preview={ahead} labels={['Nur Ansicht · Claude']} now={NOW} />
       </I18nProvider>,
     );
     const marks = screen.getAllByTestId('subscriptions.preview.mark');

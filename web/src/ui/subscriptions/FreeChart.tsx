@@ -66,8 +66,17 @@ function useHistory(rangeId: string) {
 /** The chart with, next to the range switch, the switch "Preview next 7 days" (on by default, ADR-091 section 3d): on,
  *  the chart continues the course by how every line recovers if nothing more is used from now on, with one sentence of
  *  explanation above it and the milestones below (`FreePreview.tsx`, `core/subscriptions/preview.ts`); off, the chart
- *  is the course alone. */
-export function FreeChart({ rows, fable }: { readonly rows: readonly SubscriptionRow[]; readonly fable: boolean }) {
+ *  is the course alone. `now` is the page's clock: the milestones count the time to a mark from it, as the page writes
+ *  a release. */
+export function FreeChart({
+  rows,
+  fable,
+  now,
+}: {
+  readonly rows: readonly SubscriptionRow[];
+  readonly fable: boolean;
+  readonly now: number;
+}) {
   const { t } = useTexts();
   const [rangeId, setRangeId] = useState(DEFAULT_HISTORY_RANGE);
   const range = historyRange(rangeId);
@@ -133,6 +142,7 @@ export function FreeChart({ rows, fable }: { readonly rows: readonly Subscriptio
           title={title}
           data={shown.data}
           ahead={foresee ? shown.ahead : null}
+          now={now}
           labels={shown.chart.series.map((series) => {
             // the category's name as its section shows it, then the provider
             const { category, provider } = lineParts(series.metric);

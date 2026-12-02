@@ -157,7 +157,7 @@ test('"net free" over time stands at the top: a line per category and provider, 
   const toggle = history.getByTestId('subscriptions.preview.switch');
   await expect(toggle).toBeChecked();
   await expect(history.getByTestId('subscriptions.preview.note')).toContainText(
-    '– every step is the reset of a window.',
+    '– every step is the reset of a window or a release.',
   );
   const line = history.getByTestId('subscriptions.preview.line');
   await expect(line).toHaveAttribute('data-line', 'workspace:claude');
