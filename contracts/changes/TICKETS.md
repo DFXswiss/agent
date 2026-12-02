@@ -61,3 +61,8 @@ kinds (`kind_not_allowed`) and the link routes (`404`), and the clients then say
   `400 request_invalid` with the pointer `/imported`; a repetition names the same value, else `409 id_conflict`).
 - `audit/task.create.json`: optional `imported` (`true` only) and the initial `urgency`, `assignee_id`, `topic_id`
   (codes and IDs, null without a person or topic), written for every new task; older rows lack them.
+
+## UI health report
+
+- `enums/ui-views.json`: the view type `task.history` (the History tab of the task page, ADR-455 section 1) after
+  `task.whiteboard`, pattern `/o/:org/t/:task#history`; the hub's copy `agent_hub.telemetry.views.VIEWS` follows.
