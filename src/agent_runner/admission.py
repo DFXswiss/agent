@@ -22,6 +22,14 @@ Running work is never ended by the admission. The verdict names the first reason
 `disk`, `macos`, `turn`); the caller waits in its queue or answers `capacity_exhausted` (the hub places the session on
 another device where it fits). The waiting requests are mirrored in `runner.workvm_wait` with their kind for
 `agent-runner status` (`mirror`, display only).
+
+**The VM start queue for the hub** (VM-QUEUE, 08-monitoring.md section 4.2): every waiting request and every hold
+carries the task it starts for (`Ticket.task_id`: the work VM's task, or the task whose session start was refused -
+`requesting` names it for the session area), the size it asked for (`memory_mib`, `cpus`) and the reason of its last
+refusal (`Ticket.reason`, one of `REASONS` - the reasons of the verdict, never a reason of its own; None before the
+first look and while nothing the admission judges holds it back). `report` gives them, oldest first, with the device
+sample.
+A session hold is one per kind (`hold`): it names the task of its first refusal, whose age it keeps.
 """
 
 from __future__ import annotations
@@ -32,22 +40,51 @@ import os
 import secrets
 import time
 from collections import Counter
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from agent_runner.crypto.encoding import format_time
 from agent_runner.vm.capacity import cpu_load_per_core, host_cpu_ratio
 
 SESSION = "session"
 WORK = "work"
 CI = "ci"
 KINDS = (SESSION, WORK, CI)
+CPU = "cpu"
+MEMORY = "memory"
+DISK = "disk"
+MACOS = "macos"
+TURN = "turn"
+REASONS = (CPU, MEMORY, DISK, MACOS, TURN)
+"""The reasons a verdict names (module docstring); the one list the start queue reports (VM-QUEUE)."""
 MACOS_VMS_MAX = 2
 """Apple allows at most two macOS VMs per Mac (macOS licence, Virtualization.framework)."""
 REFUSAL_HOLD_S = 120.0
 """How long a session refused for lack of capacity keeps its place (the hub retries it)."""
+REPORT_MAX = 100
+"""The waiting requests `report` lists (the oldest); `counts` still counts every one."""
 ATTRIBUTE = "_admission"
+
+_TASK: ContextVar[str | None] = ContextVar("admission_task", default=None)
+"""The task whose VM start the current asyncio task requests (`requesting`), for the holds of `refused`."""
+
+
+@contextlib.contextmanager
+def requesting(task_id: str | None) -> Iterator[None]:
+    """Name the task whose VM start runs inside: a hold `refused` creates meanwhile carries it (VM-QUEUE)."""
+    token = _TASK.set(task_id)
+    try:
+        yield
+    finally:
+        _TASK.reset(token)
+
+
+def known_reason(reason: str | None) -> str | None:
+    """`reason` when it is one of `REASONS`, else None (a failure that is not a verdict of the admission)."""
+    return reason if reason in REASONS else None
 
 
 @dataclass(frozen=True)
@@ -89,6 +126,12 @@ class Ticket:
     ticket: str = field(default_factory=lambda: secrets.token_hex(8))
     until: float | None = None
     """A hold (a refused session): it ends then unless the next attempt comes back."""
+    task_id: str | None = None
+    """The task the VM is for (VM-QUEUE); None when unknown (a login VM, a warm pool entry)."""
+    cpus: int | None = None
+    """The vCPUs the VM asks for; None when unknown."""
+    reason: str | None = None
+    """The reason of its last refusal (`REASONS`); None before the first look and while it is not refused."""
 
 
 async def host_cpu_load() -> float:
@@ -131,9 +174,18 @@ class Admission:
         return list(self.tickets)
 
     @contextlib.asynccontextmanager
-    async def waits(self, kind: str, memory_mib: int, *, group: str | None = None) -> AsyncIterator[Ticket]:
-        """A request of `kind` waits while inside; the ticket says since when (module docstring)."""
-        ticket = Ticket(kind, memory_mib, self.clock(), group)
+    async def waits(
+        self,
+        kind: str,
+        memory_mib: int,
+        *,
+        group: str | None = None,
+        task_id: str | None = None,
+        cpus: int | None = None,
+    ) -> AsyncIterator[Ticket]:
+        """A request of `kind` waits while inside; the ticket says since when, for which task and of which size
+        (module docstring)."""
+        ticket = Ticket(kind, memory_mib, self.clock(), group, task_id=task_id, cpus=cpus)
         self.tickets.append(ticket)
         try:
             yield ticket
@@ -144,13 +196,15 @@ class Admission:
         """The hold of a refused request of `kind`, if it still runs."""
         return next((ticket for ticket in self.live() if ticket.kind == kind and ticket.until is not None), None)
 
-    async def refused(self, kind: str, memory_mib: int) -> None:
-        """A request of `kind` was refused for lack of capacity; its next attempt keeps the age of the first."""
+    async def refused(self, kind: str, memory_mib: int, *, cpus: int | None = None, reason: str | None = None) -> None:
+        """A request of `kind` was refused for lack of capacity (`reason`, kept when one of `REASONS`); its next
+        attempt keeps the age and the task (`requesting`) of the first."""
         found = self.hold(kind)
         if found is None:
-            found = Ticket(kind, memory_mib, self.clock())
+            found = Ticket(kind, memory_mib, self.clock(), task_id=_TASK.get(), cpus=cpus)
             self.tickets.append(found)
         found.until = self.clock() + REFUSAL_HOLD_S
+        found.reason = known_reason(reason)
         await self.mirror()
 
     async def started(self, kind: str) -> None:
@@ -218,25 +272,32 @@ class Admission:
         return self.cpu_within(await self.cpu_load())
 
     async def judge(self, demand: Demand, device: Device, own: Ticket | None = None) -> Verdict:
-        """Whether `demand` may start now on `device` (module docstring); call it under `lock`."""
+        """Whether `demand` may start now on `device` (module docstring); call it under `lock`. The request's own
+        ticket (`own`) keeps the reason (`Ticket.reason`, None once admitted)."""
+        verdict = await self._judge(demand, device, own)
+        if own is not None:
+            own.reason = verdict.reason
+        return verdict
+
+    async def _judge(self, demand: Demand, device: Device, own: Ticket | None) -> Verdict:
         if not await self.cpu_ok():
-            return Verdict(False, "cpu")
+            return Verdict(False, CPU)
         short = self.short(demand, device)
         if short is not None:
             return Verdict(False, short)
         if device.free_mib - await self.ahead_mib(demand, own) < demand.memory_mib:
-            return Verdict(False, "turn")
+            return Verdict(False, TURN)
         return Verdict(True)
 
     @staticmethod
     def short(demand: Demand, device: Device) -> str | None:
         """The first resource `demand` lacks on `device` (`memory`, `disk`, `macos`), None when it fits."""
         if device.free_mib < demand.memory_mib:
-            return "memory"
+            return MEMORY
         if device.disk_free_gib is not None and device.disk_free_gib < demand.disk_gib:
-            return "disk"
+            return DISK
         if demand.macos and device.macos_vms >= MACOS_VMS_MAX:
-            return "macos"
+            return MACOS
         return None
 
     async def summary(self) -> Mapping[str, tuple[int, int]]:
@@ -244,11 +305,39 @@ class Admission:
         active, waiting = await self.active(), await self.waiting()
         return {kind: (active[kind], waiting[kind]) for kind in KINDS}
 
+    def report(self, wall: datetime) -> dict[str, Any]:
+        """The VM start queue for the device sample (VM-QUEUE, `contracts/outbox/objects.json#/$defs/vm_queue`):
+        `counts` of every waiting request and hold per kind, and `entries`, the oldest `REPORT_MAX` of them, each with
+        its kind, task, size, since when it waits (wall time, `wall` being now) and the reason of its last refusal."""
+        now = self.clock()
+        waiting = sorted(self.live(), key=lambda ticket: ticket.since)
+        counts = Counter(ticket.kind for ticket in waiting)
+        return {
+            "counts": {kind: counts[kind] for kind in KINDS},
+            "entries": [
+                {
+                    "kind": ticket.kind,
+                    "task_id": ticket.task_id,
+                    "memory_mib": ticket.memory_mib,
+                    "cpus": ticket.cpus,
+                    "since": format_time(wall - timedelta(seconds=max(now - ticket.since, 0.0))),
+                    "reason": ticket.reason,
+                }
+                for ticket in waiting[:REPORT_MAX]
+            ],
+        }
+
 
 def cpu_load_max(percent: int | None, cores: Callable[[], int | None] = os.cpu_count) -> float:
     """The load per core up to which new VMs start: `CPU_LOAD_MAX_PERCENT` when set, else about 1-2 cores stay free
     for macOS, the runner and the VMs' input and output (`host_cpu_ratio`, no fixed reserve)."""
     return percent / 100 if percent is not None else host_cpu_ratio(cores())
+
+
+def existing(context: Any) -> Admission | None:
+    """The device's admission once an area created it (`of`); None before - the sample then reports no queue."""
+    found = vars(context).get(ATTRIBUTE)
+    return found if isinstance(found, Admission) else None
 
 
 def of(context: Any) -> Admission:

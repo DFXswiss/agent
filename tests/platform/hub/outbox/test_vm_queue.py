@@ -1,0 +1,101 @@
+"""U-HUB-outbox (VM-QUEUE): a device sample carries the device's VM start queue; the hub keeps the newest queue of
+each device (`hub.device_vm_queue`, an older sample never replaces it) and serves it with its age
+(`agent_hub.monitoring.vm_queue.queues`). A device that never reported a queue is absent - "not available", never an
+empty queue (08-monitoring.md section 4.2)."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+from typing import Any
+from uuid import UUID
+
+from agent_hub.monitoring import vm_queue
+from tests.platform.hub.outbox.support import NOT_CONTRACT, Outbox, item, sample
+
+TASK = "01930014-0000-7000-8000-0000000000a1"
+
+
+def queue(*entries: dict[str, Any], work: int | None = None, session: int = 0) -> dict[str, Any]:
+    counted = sum(1 for entry in entries if entry["kind"] == "work") if work is None else work
+    return {"counts": {"session": session, "work": counted, "ci": 0}, "entries": list(entries)}
+
+
+def entry(since: str, **values: Any) -> dict[str, Any]:
+    found = {"kind": "work", "task_id": TASK, "memory_mib": 8192, "cpus": 4, "since": since, "reason": "memory"}
+    found.update(values)
+    return found
+
+
+def stored(outbox: Outbox) -> list[tuple[Any, ...]]:
+    return outbox.desk.rows("SELECT device_id::text, ts, counts, entries FROM hub.device_vm_queue ORDER BY device_id")
+
+
+def read(outbox: Outbox, *devices: str, ahead: float = 0) -> dict[UUID, dict[str, Any]]:
+    now = outbox.hub.clock() + timedelta(seconds=ahead)
+    with outbox.hub.pool.connection() as connection:
+        return vm_queue.queues(connection, [UUID(device) for device in devices], now)
+
+
+def test_the_newest_queue_of_the_item_is_kept_and_read_with_its_age(outbox: Outbox) -> None:
+    device = outbox.device.id
+    older = sample("device", device, outbox.now(-10), vm_queue=queue(entry(outbox.now(-70))))
+    newer = sample(
+        "device",
+        device,
+        outbox.now(),
+        vm_queue=queue(entry(outbox.now(-80)), entry(outbox.now(-5), task_id=None, cpus=None, reason=None)),
+    )
+    plain = sample("device", device, outbox.now(-5))  # a sample without a queue changes nothing
+    assert outbox.statuses(item(1, "metrics", {"samples": [newer, older, plain]})) == [(1, "ok", None)]
+    [(device_id, _ts, counts, entries)] = stored(outbox)
+    assert (device_id, counts, entries) == (device, newer["vm_queue"]["counts"], newer["vm_queue"]["entries"])
+
+    found = read(outbox, device, outbox.scene.other_device.id)
+    assert list(found) == [UUID(device)]  # the other device reported none: absent, never an empty queue
+    assert found[UUID(device)] == {
+        "ts": newer["ts"],
+        "stale": False,
+        "counts": newer["vm_queue"]["counts"],
+        "entries": newer["vm_queue"]["entries"],
+    }
+    assert read(outbox, device, ahead=61)[UUID(device)]["stale"] is True
+    assert read(outbox) == {}
+
+
+def test_a_later_item_replaces_the_queue_and_an_older_one_does_not(outbox: Outbox) -> None:
+    device = outbox.device.id
+    first = sample("device", device, outbox.now(), vm_queue=queue(entry(outbox.now(-30))))
+    assert outbox.statuses(item(1, "metrics", {"samples": [first]})) == [(1, "ok", None)]
+    late = sample("device", device, outbox.now(-20), vm_queue=queue())  # sent late, measured earlier
+    assert outbox.statuses(item(2, "metrics", {"samples": [late]})) == [(2, "ok", None)]
+    assert stored(outbox)[0][3] == first["vm_queue"]["entries"]
+    empty = sample("device", device, outbox.now(15), vm_queue=queue())
+    assert outbox.statuses(item(3, "metrics", {"samples": [empty]})) == [(3, "ok", None)]
+    assert stored(outbox)[0][2:] == ({"session": 0, "work": 0, "ci": 0}, [])
+    assert read(outbox, device)[UUID(device)]["entries"] == []  # reported empty: "keine Wartenden"
+
+
+def test_only_a_device_sample_carries_a_queue_and_its_shape_is_closed(outbox: Outbox) -> None:
+    _task, session = outbox.session()
+    ts = outbox.now()
+    device = outbox.device.id
+    cases = [
+        sample("session", session, ts, vm_queue=queue()),  # not a device sample
+        sample("device", device, ts, vm_queue={"entries": []}),  # no counts
+        sample("device", device, ts, vm_queue=queue(entry(ts, reason="slot"))),  # not a reason of the admission
+        sample("device", device, ts, vm_queue=queue(entry(ts, kind="pool"))),
+        sample("device", device, ts, vm_queue=queue(entry(ts, cpus=0))),
+        sample("device", device, ts, vm_queue=queue(entry(ts, extra=1))),
+        sample("device", device, ts, vm_queue=queue(*[entry(ts)] * 101)),  # more than 100 entries
+    ]
+    for seq, bad in enumerate(cases, 1):
+        response = outbox.push(item(seq, "metrics", {"samples": [bad]}), extensions=NOT_CONTRACT)
+        assert response.json()["results"] == [{"origin_seq": seq, "status": "rejected", "error": "request_invalid"}]
+    assert stored(outbox) == []
+
+
+def test_a_queue_of_another_device_is_refused(outbox: Outbox) -> None:
+    other = outbox.scene.other_device.id
+    foreign = sample("device", other, outbox.now(), vm_queue=queue(entry(outbox.now())))
+    assert outbox.statuses(item(1, "metrics", {"samples": [foreign]})) == [(1, "rejected", "forbidden")]
+    assert stored(outbox) == []

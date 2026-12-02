@@ -328,8 +328,9 @@ def test_closed_lists_are_not_copied_with_drift(contracts: Contracts) -> None:
 def test_outbox_metric_samples_extend_the_row(contracts: Contracts) -> None:
     sample = defs(contracts, "outbox/objects.json")["metric_sample"]
     row = defs(contracts, "api/objects.json")["metric_sample"]
-    # `session_id`: work VM samples only (KOR-29), optional in the schema
-    assert set(sample["properties"]) == set(row["properties"]) | {"entity_kind", "entity_id", "session_id"}
+    # `session_id`: work VM samples only (KOR-29), optional in the schema; `vm_queue`: device samples only, not a column
+    # of the row - the hub keeps the newest queue per device apart (VM-QUEUE, `hub.device_vm_queue`)
+    assert set(sample["properties"]) == set(row["properties"]) | {"entity_kind", "entity_id", "session_id", "vm_queue"}
     assert sample["required"] == ["entity_kind", "entity_id", *row["required"]]
 
 

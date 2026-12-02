@@ -1,0 +1,54 @@
+{
+  "samples": [
+    {
+      "entity_kind": "device",
+      "entity_id": "01930014-0000-7000-8000-000000000014",
+      "ts": "2026-11-21T12:00:00.000Z",
+      "cpu_ratio": 0.5,
+      "mem_used_bytes": 1073741824,
+      "mem_limit_bytes": 8589934592,
+      "disk_used_bytes": null,
+      "disk_limit_bytes": null,
+      "net_rx_bytes": null,
+      "net_tx_bytes": null,
+      "uptime_seconds": 120,
+      "reachable": true,
+      "state": "active",
+      "free_vm_slots": 2,
+      "free_mem_bytes": 4294967296,
+      "vm_queue": {
+        "counts": {
+          "session": 1,
+          "work": 2,
+          "ci": 0
+        },
+        "entries": [
+          {
+            "kind": "work",
+            "task_id": "01930014-0000-7000-8000-0000000000a1",
+            "memory_mib": 16384,
+            "cpus": 8,
+            "since": "2026-11-21T11:58:30.000Z",
+            "reason": "memory"
+          },
+          {
+            "kind": "session",
+            "task_id": "01930014-0000-7000-8000-0000000000a2",
+            "memory_mib": 8192,
+            "cpus": 4,
+            "since": "2026-11-21T11:59:10.000Z",
+            "reason": "cpu"
+          },
+          {
+            "kind": "work",
+            "task_id": null,
+            "memory_mib": 8192,
+            "cpus": null,
+            "since": "2026-11-21T11:59:50.000Z",
+            "reason": null
+          }
+        ]
+      }
+    }
+  ]
+}

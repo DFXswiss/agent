@@ -790,6 +790,13 @@ use it up to 100 %.
 - **Visible**: `agent-runner status` prints `runner.status.admission kind= active= waiting=` per kind (from the store:
   the VM rows and the mirror `runner.workvm_wait`, which holds the work queue and the session holds with their kind),
   the metrics `agent_runner_admission_active{kind}` and `agent_runner_admission_waiting{kind}` (08 §3).
+- **The VM start queue for the hub** (VM-QUEUE, 08 §4.2): every ticket also names the task the VM is for (a work VM's
+  task; for a session the task `ensure_vm` names through `admission.requesting`; none for a login VM), the size it asked
+  for (RAM, vCPUs) and the reason of its last refusal - only a reason of `Admission.judge` above (`REASONS`, the one
+  list; `disk` also when the work VM disk quota holds it back, `turn` also while an earlier request goes first in the
+  work VM queue). A request that waits only for a slot account names no reason: never "no slot" while RAM and CPU are
+  free. `Admission.report` gives the counts per kind and the oldest 100 tickets with every device sample
+  (`vm_queue`). A session hold is one per kind and names the task of its first refusal.
 
 ### 3.9 Minimum guest stand, clean-up, figures (HOT-38, ADR-093 addendum HOT-38)
 
