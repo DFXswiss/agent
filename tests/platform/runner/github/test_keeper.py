@@ -288,7 +288,7 @@ def test_a_migration_number_the_base_took_is_renamed_in_the_merge_commit(
         assert not (root / "db" / "0002_mine.sql").exists()
         [(_to, _id, text, _line)] = files.prompts
         assert "nothing is needed from you" in text
-        assert "renamed them in the merge commit: db/0002_mine.sql -> db/0003_mine.sql" in text
+        assert "renumbered them in the merge commit, in their order: db/0002_mine.sql -> db/0003_mine.sql" in text
         assert "updated in the branch's own files: docs/notes.md" in text
         assert any("migrations=yes" in line for line in r.ok.lines)
 

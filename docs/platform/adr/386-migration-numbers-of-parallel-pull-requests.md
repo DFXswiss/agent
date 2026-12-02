@@ -55,11 +55,12 @@ first keeps the number, the other branch takes the next free one before it can b
   to date before merging" (a setting of the repository, made by the owner). Without "up to date" a status computed
   before the other merge would still be green - exactly the three minutes between #320 and #370; with it GitHub accepts
   the merge only of a head that contains the current base, and that head is checked again;
-- **renumbering by the branch** (section 3): when the branch keeper brings the base into a task branch and the merged
-  tree has only `taken`, `duplicate` or `gap` findings of the branch's own new migrations, it renames those files to the
-  free numbers in the same merge commit. The bytes stay the same, so the checksum does; no lasting database has applied
-  a migration that is not merged. References to the old stem `NNNN_<name>` are rewritten only in the files the branch
-  itself adds or changes, never in files of the base.
+- **renumbering by the branch** (section 3): when the branch keeper brings the base into a task branch and a new
+  migration of the branch is `taken`, `duplicate` or `gap`, it renumbers the branch's new migrations of that series from
+  the free number, in their order, in the same merge commit; other findings (`changed`, `name`) are only named. A
+  renamed migration keeps its bytes, so its checksum stays; no lasting database has applied a migration that is not
+  merged. References to the old names `NNNN_<name>` are rewritten only in lines the branch itself wrote, never in a line
+  of the base.
 
 Alternatives:
 
@@ -117,14 +118,19 @@ Alternatives:
 When the keeper (ADR-352 §3) acts on a moved base of a declaring repository, `github.keeper_migrations` checks the
 branch's own changes (merge base to head) against the new base tip with the function of section 2:
 
-- **The keeper merges itself** (clean, the workspace is the branch head): every new migration of the branch whose
-  number is `taken`, `duplicate` or `gap` is renamed to the number the check gives it, in the merge commit itself. The
-  bytes stay, so does the checksum. The old stem (`0049_operation_quota`) is replaced by the new one as a whole word in
-  the branch's own regular text files - every path whose merged entry differs from the base's, at most 2 MiB, no NUL
-  byte; a file of the base, a migration of the base and a reference that is on the base are never changed. The merge
-  commit message and the notice list the renames and the files whose references changed; the workspace gets the
-  renamed files with the merge. This deviates from ADR-352 §3 ("carries the base's commits and no change of the task")
-  only by these renames and reference updates, as section 1 decided.
+- **The keeper merges itself** (clean, the workspace is the branch head): in a series where a new migration of the
+  branch is `taken`, `duplicate` or `gap`, every new migration of the branch in that series is renumbered from the
+  base's free number in its own order (version, then name), so a migration that builds on another one still runs after
+  it; a number already right stays. All renames happen at once in the merge commit, and a renamed migration keeps its
+  bytes (also a header comment naming its old number), so its checksum stays. The old names (`0049_operation_quota`)
+  are replaced by the new ones as whole words in the branch's own regular text files - every path whose merged entry
+  differs from the base's except the renamed migrations, at most 2 MiB, no NUL byte - and in a file the base has too,
+  only in lines the base's version does not have (a file whose base version is not at hand is left alone). A line of
+  the base is never changed. Nothing is renamed while an old or new name also names another migration in any series
+  (hub `0002_quota` next to runner `0002_quota`): a reference could not be told apart, so the notice names the numbers
+  instead. The merge commit message and the notice list the renames and the files whose references changed; the
+  workspace gets the renamed files with the merge. This deviates from ADR-352 §3 ("carries the base's commits and no
+  change of the task") only by these renames and reference updates, as section 1 decided.
 - **Otherwise** (conflicts, work in the workspace that is not on the branch, a suspended session): nothing is renamed;
   the notice names each collision and the number to take ("db 0002_mine.sql: 0002 is taken on main; rename it to
   0003_mine.sql"), with the rule to change only the branch's own files. A notice handed over in a later round names

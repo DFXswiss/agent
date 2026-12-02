@@ -38,12 +38,12 @@ handed over in between) acts only while that session is `idle` or `suspended` - 
 
 **Migration numbers** (HOT-54, ADR-386 sections 1 and 3, `keeper_migrations`): every round that acts also checks the
 branch's own migrations against the new base tip of a base that declares `.agent/migrations.json`. When the keeper
-merges itself (step 5), a new migration of the branch whose number the base took (or that is doubled or leaves a gap)
-is renamed to the free number in the merge commit, and the references to its old name in the branch's own files are
-updated; the merge commit message and the notice say what was renamed. In every other case the notice names each
-collision with the number to take. A change of a migration that is on the base, or a name that is not
-`NNNN_<name>.sql`, is only named. A notice handed over in a later round (step 2) names the collisions again from the
-trees.
+merges itself (step 5) and a new migration of the branch has a number the base took (or that is doubled or leaves a
+gap), the branch's new migrations of that series are renumbered from the free number in their order in the merge
+commit, and the references to their old names are updated in the branch's own lines; the merge commit message and the
+notice say what was renamed. In every other case the notice names each collision with the number to take. A change of
+a migration that is on the base, a name that is not `NNNN_<name>.sql` and a name that also names another migration are
+only named. A notice handed over in a later round (step 2) names the collisions again from the trees.
 
 **The notice** (`notify`) is a platform prompt with the sender line `speaker.PLATFORM_BRANCH`, stored with the person of
 the session's last turn (`credentials.acting.continuation`, cause `branch`), so a turn that resolves conflicts acts for
@@ -404,16 +404,18 @@ async def act(
     if not clean:
         return BEHIND, None, [], told
     wanted = set(merge_base.workspace_view(found.result).values())
+    wanted |= keeper_migrations.base_versions(plan, found.result, found.b)
     try:
         await merge_base.fill(env.context, client, item.repo, (pull.base_sha,), wanted=wanted, store=found.store)
     except merge_base.TooManyBlobs:
         return BEHIND, None, [], told
+    done: list[tuple[str, str]] = []
     if plan.renames:
-        found.result, edited = await asyncio.to_thread(
+        found.result, edited, done = await asyncio.to_thread(
             keeper_migrations.apply, plan, found.result, found.b, found.store
         )
-        told = keeper_migrations.note(plan, pull.base_ref, merged=True, edited=edited)
-    sha = await merge_commit(client, item.repo, pull, found, told if plan.renames else "")
+        told = keeper_migrations.note(plan, pull.base_ref, merged=True, edited=edited, done=done)
+    sha = await merge_commit(client, item.repo, pull, found, told if done else "")
     files = merge_base.workspace_view(found.result)
     known = merge_prep.Known(merge_prep.digest(files.items()), sha, pull.branch)
     return (MERGED if await refresh(env, session, item.repo, found, known) else STALE), sha, [], told
