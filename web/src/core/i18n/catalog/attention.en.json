@@ -11,7 +11,7 @@
   "overview.working": "Running",
   "overview.done": "Finished today",
   "overview.hint.waiting": "A question, an approval or a decision",
-  "overview.hint.no_agent": "No agent is working: failed, or the result is ready and waits for you",
+  "overview.hint.no_agent": "No agent is working: failed, paused, or the result is ready and waits for you",
   "overview.hint.working": "An agent is starting or working",
   "overview.hint.done": "Since midnight – not among the open ones",
   "overview.stuck": "of which {count} stuck",

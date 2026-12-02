@@ -840,7 +840,7 @@ describe('the one overview of all tasks', () => {
     ]);
     expect(count('waiting')).toHaveTextContent('2Needs a decisionA question, an approval or a decision');
     expect(count('no_agent')).toHaveTextContent(
-      '5No agentNo agent is working: failed, or the result is ready and waits for youof which 3 stuck',
+      '5No agentNo agent is working: failed, paused, or the result is ready and waits for youof which 3 stuck',
     );
     expect(count('working')).toHaveTextContent('1RunningAn agent is starting or working');
     expect(count('done')).toHaveTextContent('4Finished todaySince midnight – not among the open ones');

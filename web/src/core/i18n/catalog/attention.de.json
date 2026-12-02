@@ -11,7 +11,7 @@
   "overview.working": "Läuft",
   "overview.done": "Heute fertig",
   "overview.hint.waiting": "Eine Frage, Freigabe oder Entscheidung",
-  "overview.hint.no_agent": "Kein Agent arbeitet: fehlgeschlagen, oder das Ergebnis liegt vor und wartet auf dich",
+  "overview.hint.no_agent": "Kein Agent arbeitet: fehlgeschlagen, pausiert, oder das Ergebnis liegt vor und wartet auf dich",
   "overview.hint.working": "Ein Agent startet oder arbeitet",
   "overview.hint.done": "Seit Mitternacht – nicht bei den offenen",
   "overview.stuck": "davon {count} stecken fest",

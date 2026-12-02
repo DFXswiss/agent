@@ -409,8 +409,8 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   | `question` | Question for you | Frage an dich | every `needs_decision` record except `assigned` |
   | `assigned` | Waiting for the assigned person | Wartet auf die zugewiesene Person | `needs_decision/assigned` |
   | `starting` | Starting | Startet | `working/queued`, `working/starting`, a main session in a start state |
-  | `failed` | Failed | Fehlgeschlagen | every `blocked` record, a failed main session |
-  | `paused` | Paused | Pausiert | `working/quota_wait`, a suspended main session |
+  | `failed` | Failed | Fehlgeschlagen | every `blocked` record except `quota_wait`, a failed main session |
+  | `paused` | Paused | Pausiert | `blocked/quota_wait` (waiting for model quota, continues by itself), a suspended main session |
   | `closed` | Closed | Abgeschlossen | a closed task, `done/closed` |
   | `none` | No agent started | Kein Agent gestartet | a task without a main session (E-41) |
 
@@ -418,7 +418,7 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   row's. Beside the word, after " · ", the reason in plain words (ADR-076 §1 table, `quota_wait` / `quota_choice` with
   their time) only where it says more than the word ("Failed · The computer is not reachable", "Question for you · The
   agent asks for your approval"); `question`, `idle`, `closed`, `working`, `starting` and an unknown reason add
-  nothing. The tile "No agent" reads "No agent is working: failed, or the result is ready and waits for you", "Running"
+  nothing. The tile "No agent" reads "No agent is working: failed, paused, or the result is ready and waits for you", "Running"
   reads "An agent is starting or working".
 - **Act without opening the task** (the next step, never only an explanation, E-05): `question` shows the agent's
   question (the sealed `operation.params` opened in the browser) with an answer field (sends a follow-up prompt);

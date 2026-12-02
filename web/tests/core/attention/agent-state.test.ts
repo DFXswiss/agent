@@ -41,12 +41,12 @@ const BY_RECORD: Readonly<Record<string, AgentState>> = {
   'blocked/device_failed': 'failed',
   'blocked/limit_reached': 'failed',
   'blocked/vm_set_aside': 'failed',
+  'blocked/quota_wait': 'paused',
   'working/queued': 'starting',
   'working/starting': 'starting',
   'working/working': 'working',
   'working/operation': 'working',
   'working/subagents': 'working',
-  'working/quota_wait': 'paused',
   'done/idle': 'result',
   'done/closed': 'closed',
 };
@@ -134,7 +134,7 @@ describe('the one state of a card', () => {
     expect(detail('working', 'starting')).toBe(false);
     expect(detail('working', 'working')).toBe(false);
     expect(detail('working', 'subagents')).toBe(true);
-    expect(detail('working', 'quota_wait')).toBe(true);
+    expect(detail('blocked', 'quota_wait')).toBe(true);
     expect(detail('done', 'idle')).toBe(false);
     expect(detail('done', 'closed')).toBe(false);
     // an unknown reason or category has no words of its own beyond the state word

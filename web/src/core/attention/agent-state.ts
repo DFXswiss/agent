@@ -12,8 +12,9 @@
 //   except `assigned`;
 // - `assigned` "Waiting for the assigned person": `needs_decision/assigned`, the task waits for its person;
 // - `starting` "Starting": waiting for a computer or starting (`queued`, `starting`, the start states of a session);
-// - `failed` "Failed": every record of `blocked`;
-// - `paused` "Paused": waiting for model quota (`quota_wait`) or a suspended session;
+// - `failed` "Failed": every record of `blocked` except `quota_wait`;
+// - `paused` "Paused": waiting for model quota (`blocked/quota_wait`, before ADR-081's move `working/quota_wait`) or a
+//   suspended session;
 // - `closed` "Closed": a closed task;
 // - `none` "No agent started": a captured task without a main session (E-41).
 //
@@ -93,7 +94,8 @@ export function agentState({ attention, task, session }: AgentStateInput): Agent
     case 'needs_decision':
       return attention!.reason === 'assigned' ? 'assigned' : 'question';
     case 'blocked':
-      return 'failed';
+      // waiting for model quota is no failure: the task continues by itself at the record's time (ADR-081 section 5)
+      return attention!.reason === 'quota_wait' ? 'paused' : 'failed';
     case 'done':
       return attention!.reason === 'closed' ? 'closed' : 'result';
     case 'working': {
