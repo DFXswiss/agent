@@ -1045,7 +1045,8 @@ blank line); it is part of the decision, not an addon. A row without it gets no 
   answer is the earliest point.
 - Draft pull request before the code (contracts/changes/DRAFT-PR.md, addon `hook_addons/draft_pr.py`,
   `agent_guest.draftpr`): a `PostToolUse` of `Write`, `Edit`, `MultiEdit` or `NotebookEdit` below
-  `repos/<owner>/<name>/` of the workspace, or a `github.commit` with a change the tool `request_operation` saw
+  `repos/<owner>/<name>/` of the workspace or of `workvm_sync` `from_vm` of a directory at or below it, or a
+  `github.commit` with a change the tool `request_operation` saw
   accepted (`succeeded`/`duplicate` with `files_changed` above 0, `pending` without `allow_empty`), is a change of that
   repository; the empty initial commit, a refused, denied or failed commit and a push are not. The first change of a
   repository for which no pull request of the session's task is known to the guest (a `github.create_pull_request` of

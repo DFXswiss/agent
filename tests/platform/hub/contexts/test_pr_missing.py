@@ -98,6 +98,22 @@ def test_every_change_of_the_links_sends_the_frame_with_the_mark_or_without(
     assert len(frames(published, "task")) == count
 
 
+def test_a_subagents_pull_request_clears_the_mark_of_its_task(
+    checkpoints: Checkpoints, published: MemoryPublisher
+) -> None:
+    """A subagent that writes first, is told and opens the draft: the runner registers the link with that subagent
+    session, and the hub takes it for the task (it was refused before DRAFT-PR)."""
+    outbox, desk = checkpoints.outbox, checkpoints.outbox.desk
+    task, session = outbox.session()
+    child = subagent(checkpoints, session)
+    assert outbox.statuses(missing(checkpoints, 1, child, FIRST)) == [(1, "ok", None)]
+    assert desk.task(task)["no_pr_at"] == FIRST_DUE
+    device_link(checkpoints, child)
+    assert "no_pr_at" not in desk.task(task)
+    assert "no_pr_at" not in last_task(published)
+    assert desk.rows("SELECT session_id::text FROM hub.pr_link") == [(child,)]
+
+
 def test_a_persons_link_and_its_removal_send_the_frame(checkpoints: Checkpoints, published: MemoryPublisher) -> None:
     outbox, scene = checkpoints.outbox, checkpoints.scene
     task, session = outbox.session()

@@ -219,7 +219,14 @@ def test_the_addon_reads_file_tools_and_asks_after_commit_requests_only() -> Non
         assert addon.written(body(tool, {"file_path": CODE})) == CODE
     assert addon.written(body("NotebookEdit", {"notebook_path": "a.ipynb"})) == "a.ipynb"
     assert addon.written(body(addon.REQUEST_TOOL, {"type": "github.commit", "params": {}})) is None
+    synced = {"direction": "from_vm", "path": "repos/o/n/"}
+    assert addon.written(body(addon.SYNC_TOOL, synced)) == f"repos/o/n/{addon.SYNCED}"
+    assert draftpr.checkout_repo(WORK, f"repos/o/n/{addon.SYNCED}") == "o/n"  # a whole checkout brought back
+    assert draftpr.checkout_repo(WORK, f"repos/{addon.SYNCED}") is None  # above a checkout: no repository
     for tool, tool_input in (
+        (addon.SYNC_TOOL, {"direction": "to_vm", "path": "repos/o/n"}),
+        (addon.SYNC_TOOL, {"direction": "from_vm"}),
+        (addon.SYNC_TOOL, {"direction": "from_vm", "path": "a" * 4095}),
         (addon.REQUEST_TOOL, {"type": "github.push", "params": {}}),
         (addon.REQUEST_TOOL, {"type": "github.checkout", "params": {}}),
         (addon.REQUEST_TOOL, "not an object"),
@@ -275,6 +282,9 @@ def test_the_hook_answers_carry_the_instruction(
     assert context_of(answer) == TOLD
     assert schemas.errors("mcp/hooks/PostToolUse.response.json", answer) == []
     assert context_of(hooks.post("PostToolUse", body("MultiEdit", {"file_path": CODE, "edits": []})).json()) is None
+    # code brought back from the work VM into another checkout is a first change of that repository
+    synced = hooks.post("PostToolUse", body(addon.SYNC_TOOL, {"direction": "from_vm", "path": "repos/o/w"})).json()
+    assert context_of(synced) == draftpr.INSTRUCTION.format(repo="o/w")
     # the notice a commit of another repository left comes with the answer of that request_operation call
     event(api_client, draftpr.COMMIT, repo="o/n")
     request = body(addon.REQUEST_TOOL, {"type": "github.commit", "params": {"repo": "o/n", "branch": "b"}})

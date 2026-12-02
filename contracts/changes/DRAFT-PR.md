@@ -16,7 +16,7 @@ pull request because the old rule waited for their first commit.
 - Kind `session.pr_missing {since, at}` (`guest/journal/session.pr_missing.json`,
   `guest/journal/record.json#/$defs/body_session_pr_missing` and its `record` alternative, `guest/journal/INDEX.json`):
   the session's task made its first change of a repository - a file written below `repos/<owner>/<name>/` of the
-  workspace, or a `github.commit` with a change the platform accepted (`succeeded`/`duplicate` with `files_changed` above
+  workspace (with a file tool, or brought back with `workvm_sync` `from_vm`), or a `github.commit` with a change the platform accepted (`succeeded`/`duplicate` with `files_changed` above
   0, or `pending` without `allow_empty`; the signed empty initial commit is no change) - for which the guest knows no
   pull request of the task; `since` = `at` = that change. At most one per task and repository on a VM.
 
@@ -39,7 +39,12 @@ pull request because the old rule waited for their first commit.
   task's sessions plus ten minutes (`agent_hub.sessions.rows.NO_PR_AFTER`), while the task is open and has no linked pull request
   (`hub.pr_link`) that is open or merged (a link whose `outcome` is `closed` does not count); absent otherwise. The task
   list shows the badge "No PR" / "kein PR" from that time on. A change of a task's links (a device's link, a person's
-  link or unlink, an outcome) sends the task's `task` frame when it carries a reported first change.
+  link or unlink, an outcome) sends the task's `task` frame when it carries a reported first change. A pull request
+  linked to another task (the device's link answers `409 id_conflict`, a person's `created: false`) does not clear
+  the mark of this task: the mark counts the task's own pull requests.
+- `POST /v1/device/pr-links` also accepts a subagent session (before: `400 request_invalid` at `/session_id`), so the
+  pull request a subagent opens clears its task's mark; the runner already registered every pull request with the
+  session that opened it. A runner that never sends a subagent's link sees no change.
 
 ## Data
 

@@ -8,8 +8,8 @@ first commit never triggered. The guest therefore watches the changes themselves
 A **change** of a repository is
 
 * a file written below ``repos/<owner>/<name>/`` of the session's workspace (the checkout directory of
-  ``github.checkout``): the PostToolUse addon ``hook_addons/draft_pr.py`` hands its path to ``observe`` (api.sock op
-  ``draft_pr.observe``), or
+  ``github.checkout``) - with a file tool or brought back from the work VM with ``workvm_sync``: the PostToolUse addon
+  ``hook_addons/draft_pr.py`` hands its path to ``observe`` (api.sock op ``draft_pr.observe``), or
 * a ``github.commit`` with a change the platform accepted - answered ``succeeded`` or ``duplicate`` with
   ``files_changed`` above 0, or ``pending`` without ``allow_empty``: the tool ``request_operation`` reports it to
   ``event`` (api.sock op ``draft_pr.event``, ``kind`` ``commit``). The signed empty initial commit the rule asks for
@@ -31,7 +31,8 @@ so a session is not told the same thing on every edit, and nothing here claims w
 A pull request is **known** for a repository after a ``github.create_pull_request`` of the task that ``succeeded`` or
 was a ``duplicate`` (``event`` ``kind`` ``opened``, from ``request_operation``); repository names compare
 case-insensitively and the branch does not matter (a commit to another branch of a repository with a pull request is no
-first change). This local record is no copy of the hub's pull-request links (``agent_runner.contexts.prlinks``,
+first change). A pull request linked to another task is not this task's and the hub keeps the mark. This local record
+is no copy of the hub's pull-request links (``agent_runner.contexts.prlinks``,
 ``hub.pr_link``): those are opaque tags the runner registers later and the guest cannot read inside a hook. The hub's
 links stay the only source of the "no PR" mark, so a pull request this guest does not know - opened on another VM,
 finished after a ``pending`` answer, linked by a person - never marks a task; ``INSTRUCTION`` says how the session

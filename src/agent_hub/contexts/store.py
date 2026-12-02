@@ -43,7 +43,9 @@ never chosen as the `context` of the device state, and pruned on its own: comple
 `409 id_conflict`. Members with `task:read` read a complete log of the task (`task_log`, `task_log_chunk`); the hub
 holds no key.
 
-**Pull-request links** (`POST /v1/device/pr-links` `{session_id, epoch, tag, sealed?}`, `device:session` as above):
+**Pull-request links** (`POST /v1/device/pr-links` `{session_id, epoch, tag, sealed?}`, `device:session` as above,
+but also from a subagent session - the runner registers every pull request with the session that opened it, and before
+DRAFT-PR a subagent's link was refused with `400 request_invalid` at `/session_id`, so its task never learned it):
 the tag is stored for the session's workgroup and an epoch of it (`400 request_invalid` at `/epoch`) with the sealed
 body when the runner sends one (04-crypto.md section 4.11a; NULL from an older runner); the same tag for the same task
 again is `replayed`, for another task `409 id_conflict` (the first task keeps the link). A tag a person linked before
@@ -584,8 +586,9 @@ def link_pr(
     now: datetime,
     effects: Effects | None = None,
 ) -> bool:
-    """Store the tag of a pull request the session created (module docstring); True for a replay."""
-    session = own_session(connection, view, device, session_id)
+    """Store the tag of a pull request the session created (module docstring); True for a replay. A subagent's pull
+    request is the task's as well: the runner registers each one with the session that opened it."""
+    session = own_session(connection, view, device, session_id, main=False)
     known = connection.execute(
         "SELECT 1 FROM hub.scope_epoch WHERE scope = 'wg' AND scope_id = %s AND epoch = %s", (session.wg_id, epoch)
     ).fetchone()
