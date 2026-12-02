@@ -1093,7 +1093,7 @@
     },
     "job_memory_point": {
       "type": "array",
-      "description": "one point of a job's memory timeline: [offset_ms since the job started, job_bytes (memory.current of the job's cgroup), available_bytes (MemAvailable of the VM), psi_some_avg10, psi_full_avg10 (ratios), job_cpu_usec (cpu.stat usage_usec of the job's cgroup so far, CPU-HEALTH)]; job_bytes null = a missed point (never filled in). The type of each position is a producer rule the hub checks (the whitelist has no prefixItems, CTR-02 item 14): offset_ms an integer, job_bytes, available_bytes and job_cpu_usec integers or null, the two pressures numbers 0..1 or null",
+      "description": "one point of a job's memory timeline: [offset_ms since the job started, job_bytes (memory.current of the job's cgroup), available_bytes (MemAvailable of the VM), psi_some_avg10, psi_full_avg10 (ratios), job_cpu_usec (cpu.stat usage_usec of the job's cgroup so far, CPU-HEALTH)]; every value but the offset null = a missed point (never filled in). The type of each position is a producer rule the hub checks (the whitelist has no prefixItems, CTR-02 item 14): offset_ms an integer, job_bytes, available_bytes and job_cpu_usec integers or null, the two pressures numbers 0..1 or null",
       "items": {
         "anyOf": [
           {

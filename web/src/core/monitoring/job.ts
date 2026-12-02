@@ -1,8 +1,9 @@
 // The memory timeline of one ended job of a work VM or test run (08-monitoring.md section 4.1, 03-api.md section 4.11):
 // `GET /v1/monitoring/job?id=<tr-… or j-…>` answers the job's own bytes and the VM's MemAvailable and memory pressure
 // per point since the job started, the peak and whether the OOM killer ended it; `404 not_found` means the job has no
-// timeline (a run of an older work image, a hub before this change). A point whose `job_bytes` is null was missed: the
-// chart draws a gap there, never a zero and never an interpolated value.
+// timeline (a run of an older work image, a hub before this change). A point whose values but the offset are all null
+// was missed; any null value (also `job_bytes` of a job outside a cgroup) is a gap in its chart, never a zero and never
+// an interpolated value.
 //
 // CPU-HEALTH: every point also carries the job's CPU time so far (`job_cpu_usec`, the cgroup's `usage_usec`), so two
 // neighbouring points give the cores the job used between them: the CPU time between them over the time between them.

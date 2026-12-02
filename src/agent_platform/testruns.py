@@ -403,12 +403,14 @@ def run_memory(account: Account, ident: str) -> dict[str, Any] | None:
 
 def _cores(points: list[list[Any]]) -> list[float]:
     """The cores the job used between two neighbouring points that both carry its CPU time (CPU-HEALTH): the
-    difference of the CPU time over the distance of the points; a pair with a missed point gives none."""
+    difference of the CPU time over the distance of the points; a pair with a missed point or a CPU time that fell
+    gives none (never 0, like the web's chart)."""
     found: list[float] = []
     for before, after in itertools.pairwise(points):
         times, offsets = (before[5], after[5]), (before[0], after[0])
-        if all(isinstance(value, int | float) for value in (*times, *offsets)) and offsets[1] > offsets[0]:
-            found.append(round(max(times[1] - times[0], 0) / ((offsets[1] - offsets[0]) * 1000), 3))
+        measured = all(isinstance(value, int | float) for value in (*times, *offsets))
+        if measured and offsets[1] > offsets[0] and times[1] >= times[0]:
+            found.append(round((times[1] - times[0]) / ((offsets[1] - offsets[0]) * 1000), 3))
     return found
 
 

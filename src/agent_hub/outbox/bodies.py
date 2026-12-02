@@ -638,9 +638,9 @@ class MetricsBody(Strict):
 
 JOB_MEMORY_POINTS = 4320
 JobMemoryPoint = Annotated[list[int | float | None], Field(min_length=6, max_length=6)]
-"""`[offset_ms, job_bytes, available_bytes, psi_some_avg10, psi_full_avg10, job_cpu_usec]`; `job_bytes` null: a missed
-point. The model checks each position (`_point_ok`): a count, two counts or null, two ratios or null, a count or null
-(the job's CPU time so far, CPU-HEALTH)."""
+"""`[offset_ms, job_bytes, available_bytes, psi_some_avg10, psi_full_avg10, job_cpu_usec]`; every value but the offset
+null: a missed point. The model checks each position (`_point_ok`): a count, two counts or null, two ratios or null, a
+count or null (the job's CPU time so far, CPU-HEALTH)."""
 
 
 def _point_ok(point: list[int | float | None]) -> bool:

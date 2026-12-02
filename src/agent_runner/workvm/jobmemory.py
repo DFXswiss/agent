@@ -41,6 +41,9 @@ FETCH_LIMIT = 1024 * 1024
 with two floats of full precision) stay below 512 KiB."""
 MAX_COUNT = 2**53 - 1
 MAX_INTERVAL_MS = 3_600_000
+MAX_STEP_MS = 2**31 - 1
+"""The largest step the hub stores (`step_ms integer`, `bodies.Int4Positive`): a larger one would get the whole item
+refused there, so the runner refuses it first."""
 CLOCK_SLACK = timedelta(seconds=60)
 """How far the VM's clock may lie from the runner's for the job's own start and end to count (a work VM takes the
 host's time at boot; a larger difference means a clock the session changed, and the runner's window is used)."""
@@ -117,7 +120,12 @@ def parse(result: ShellResult) -> Timeline | str:  # noqa: PLR0911 - one return 
         return "invalid"
     try:
         interval, step = _count(answer["interval_ms"]), _count(answer["step_ms"])
-        if interval is None or step is None or not 1 <= interval <= MAX_INTERVAL_MS or step < interval:
+        if (
+            interval is None
+            or step is None
+            or not 1 <= interval <= MAX_INTERVAL_MS
+            or not interval <= step <= MAX_STEP_MS
+        ):
             raise ValueError("interval")
         raw = answer["samples"]
         if not isinstance(raw, list) or len(raw) > MAX_POINTS:

@@ -98,6 +98,7 @@ def test_a_complete_answer() -> None:
         (result({**ANSWER, "interval_ms": 3_600_001, "step_ms": 3_600_001}), "invalid"),
         (result({**ANSWER, "step_ms": 4999}), "invalid"),
         (result({**ANSWER, "step_ms": True}), "invalid"),
+        (result({**ANSWER, "step_ms": jobmemory.MAX_STEP_MS + 1}), "invalid"),  # the hub would refuse the item
         (result({**ANSWER, "samples": "x"}), "invalid"),
         (result({**ANSWER, "samples": [[0, 1, 2, 0, 0, 0]] * (jobmemory.MAX_POINTS + 1)}), "invalid"),
         (result({**ANSWER, "samples": [[0, 1, 2, 0, 0]]}), "invalid"),  # a point without the CPU time

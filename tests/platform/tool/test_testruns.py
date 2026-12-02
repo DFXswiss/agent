@@ -170,6 +170,19 @@ def test_show_adds_the_memory_timeline_of_an_ended_run(tool: Tool, hub: HubFake,
     assert tool.run("test", "show", "tr-000000000001", "--session", session)[1]["hub_error"] == "forbidden"
 
 
+def test_the_cores_of_a_job_never_count_a_cpu_time_that_fell_as_0() -> None:
+    """CPU-HEALTH: a pair whose cumulative CPU time went down (a counter the guest restarted or sent wrong) has no
+    value, like a pair with a missed point - never 0 cores, like the web's chart (`core/monitoring/job.ts`)."""
+    points: list[list[Any]] = [
+        [0, 1, 2, 0, 0, 1_000_000],
+        [5000, 1, 2, 0, 0, 11_000_000],  # 10 s of CPU in 5 s: 2 cores
+        [10000, 1, 2, 0, 0, 4_000_000],  # fell: no value
+        [15000, None, None, None, None, None],  # missed: no value either side
+        [20000, 1, 2, 0, 0, 9_000_000],
+    ]
+    assert testruns._cores(points) == [2.0]
+
+
 def test_show_of_a_work_vm_job_carries_its_memory_timeline(tool: Tool, hub: HubFake, account: User) -> None:
     """MEMORY-HEALTH: `test show j-…` shows a command of `workvm_exec` (its `workvm.run` event, key `job`) and, once it
     ended, its memory timeline; a running job carries null."""
