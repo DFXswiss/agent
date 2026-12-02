@@ -1,10 +1,10 @@
 # ADR-484: A desktop program starts a normal cloud task, operated from a local tmux window
 
 Status: Accepted (2026-12-02); the changes of [§6 Punkt 7](../KONZEPT.md#k-6-b7) (in the form of
-[E-43](../KONZEPT.md#e-43)) and of the sentence on platform VMs in [E-47](../KONZEPT.md#e-47) below are for the owner to
-confirm with the merge
+[E-43](../KONZEPT.md#e-43)) and of the sentence on platform VMs in [E-47](../KONZEPT.md#e-47), and the `via_agent` mark
+of a window prompt below are for the owner to confirm with the merge
 
-- [KONZEPT](../KONZEPT.md): [E-51](../KONZEPT.md#e-51), [E-43](../KONZEPT.md#e-43), [E-46](../KONZEPT.md#e-46), [E-47](../KONZEPT.md#e-47), [E-32](../KONZEPT.md#e-32), [E-50](../KONZEPT.md#e-50), [§6 Punkt 6](../KONZEPT.md#k-6-b6), [§6 Punkt 7](../KONZEPT.md#k-6-b7), [§10](../KONZEPT.md#k-10)
+- [KONZEPT](../KONZEPT.md): [E-51](../KONZEPT.md#e-51), [E-43](../KONZEPT.md#e-43), [E-49](../KONZEPT.md#e-49), [E-46](../KONZEPT.md#e-46), [E-47](../KONZEPT.md#e-47), [E-32](../KONZEPT.md#e-32), [E-50](../KONZEPT.md#e-50), [§6 Punkt 6](../KONZEPT.md#k-6-b6), [§6 Punkt 7](../KONZEPT.md#k-6-b7), [§10](../KONZEPT.md#k-10)
 - Deviates from DESIGN.md: no
 - Summary: `agent-platform window install` puts the program "DFX Cloud Task" on the desktop; a double click asks for a text, creates an ordinary platform task with it (`task create`: the text is the task and its first prompt) and opens a tmux window on the person's computer whose upper pane prints the task's text log from its beginning and live and whose lower pane sends each line as a prompt (`task prompt`). The task runs on the platform like every other; the computer runs only the window, and only while it is open. No hub, runner, guest or web change, no migration.
 
@@ -31,13 +31,15 @@ Decision for [E-51](../KONZEPT.md#e-51) (package CLD-01). (Numbered after its pu
    VM with the platform harness, hooks, model gateway, subscriptions, billing, GitHub operations, checkpoints, working
    modes (none on by itself), end and close. The hub cannot tell the task from one created with `task create` (both
    come from the agent tool), and a prompt from the window is the same `prompt` event on the same route as one from
-   the browser: signed by the person (or the person's agent, recorded as `via_agent` as for every tool prompt), queued
-   by the same queue. There is no other path into the session.
+   the browser: signed by the person, queued by the same queue, and marked `via_agent` by the hub as every prompt of
+   the person's agent tool (see "What this changes"). There is no other path into the session.
 2. **The program.** `window install [--org] [--wg]` writes `~/Desktop/DFX Cloud Task.command` (0755), which runs
    `agent-platform window new --wg <wg>` by its absolute path; the workgroup is chosen once as for `local install`.
    Without tmux it runs `brew install tmux`. Nothing else is installed: no device, no LaunchAgent, no service.
 3. **The text.** `window new` asks in the terminal ("What should the new task on agent.dfx.swiss do?"); Enter sends, a
-   line ending in `\` goes on in the next line (as in Claude Code). The text is sent once. The task ID is made before
+   line ending in `\` goes on in the next line (as in Claude Code), and the lines of a paste, which arrive in one burst
+   (the next line is there within 50 ms), stay one text; the terminal's line editor (`readline`, where Python has it)
+   takes lines longer than the terminal's own line limit. The text is sent once. The task ID is made before
    the request: after a lost answer (`hub_unreachable`) Enter looks the task up under that ID; found, the task is
    there and its window opens; only an answer `not_found` sends it again, and any other answer is said and asked
    again. So it is never created twice: the hub answers a known task ID only for byte-identical events, which a second
@@ -57,17 +59,23 @@ Decision for [E-51](../KONZEPT.md#e-51) (package CLD-01). (Numbered after its pu
    (waiting up to 10 s per read), prints prompts with their author ("You" or the member's name), Claude's answers,
    tool calls (with a failed result's first line), file changes, operations (a `human.question` or `human.approval`
    with its question), their results, work VM runs and states, session states and errors; hook records are left out.
-   Control characters are removed before printing: a session's output must not act on the person's terminal.
+   Control characters are removed before printing: a session's output must not act on the person's terminal. Every
+   time in the window is the computer's local time.
 6. **Plain words** (acceptance 7). After each read the window states the task's situation when it changed, from
-   `tasks.waiting_reason`, `diagnose.task_next`, `diagnose.start_stuck` and `tasks.agent_state`: waits for a place to
-   run (with the reason and its next step, for example `capacity_exhausted`), starting in its work VM, a start that is
-   stuck (with the step of `diagnose`), works, waits for an answer of a person, finished its turn, failed (reason, next
+   `tasks.waiting_reason`, `diagnose.task_next`, `diagnose.start_stuck` and the hub's attention record of the task
+   (its category and reason, the start page's situations): waits for a place to run (with the reason and its next
+   step, for example `capacity_exhausted`), starting in its work VM, a start that is stuck (with the step of
+   `diagnose`), works, waits for an answer to a question or an approval, its pull request waits for the merge, waits
+   for model quota (with the consent command where a person may choose), waits for the person it is assigned to, any
+   other decision or a stuck task (with the reason, the browser names it), finished its turn, failed (reason, next
    step, a prompt starts it again), closed (a prompt opens it again). A failed read says that agent.dfx.swiss is not
    reachable (or what it refused, with the next step of `PlatformError` for the code and its reason), that the session
    goes on there and that the window tries again every 2 s (the poll interval of `task follow`), and then goes on with
    the log once the hub answers again. The prompt line says "Sent" (queued behind waiting prompts as every prompt is;
    `task queue` lists them) or "NOT sent" with the reason; the text is kept, Enter on an empty line sends it again,
-   and a new text that is sent instead of it says that it replaces it.
+   and a new text that is sent instead of it says that it replaces it. Ctrl-C (in either pane) and Ctrl-D (in the
+   prompt line) are said in words and the pane goes on; a missing tmux or an unsafe private directory names
+   `window install`, not the local session.
 7. **Nothing stops the task from here.** The window has no stop, interrupt or close; closing it sends nothing. Ending
    the task is done as for every task (browser, `task close`, `session stop`).
 
@@ -84,6 +92,12 @@ Decision for [E-51](../KONZEPT.md#e-51) (package CLD-01). (Numbered after its pu
   prompts. The window has no Esc interrupt (the owner asked to read and to prompt); a turn is interrupted as before in
   the browser or with `session interrupt`. **For the owner to confirm with the merge**; if he reads §6 Punkt 7 as "the
   browser's input field only", the window would have to be read-only, which contradicts his words.
+- **The record of a window prompt** ([E-49](../KONZEPT.md#e-49)): the window is the person's agent tool, and the hub
+  marks every prompt that comes through the person's agent as `via_agent` (`agent_hub/tasks/service.py`,
+  `agent_hub/sessions/prompts.py`): the queue shows it, and the session's sender line says that the hub reports it came
+  through their agent. Author, rights, queue and effect are those of a browser prompt (E-49 allows showing that an
+  action came through the agent). **For the owner to confirm with the merge**; a window prompt without that mark
+  needs a change at the hub, which this decision does not make.
 - **[E-47](../KONZEPT.md#e-47)**'s sentence "Für Sessions in Plattform-VMs gelten §6 Punkt 7 und §10 unverändert"
   holds for §10, and for §6 Punkt 7 only with the widening above. **For the owner to confirm with the merge** together
   with the point above.
