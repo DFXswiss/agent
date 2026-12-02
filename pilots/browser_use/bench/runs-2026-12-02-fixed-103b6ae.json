@@ -46,6 +46,14 @@
       "finished_at": "2026-12-02T17:46:51.201Z",
       "usage": {"created_at": "2026-12-02T17:30:23.433Z", "requests": 28, "input_tokens": 56, "output_tokens": 4939, "cache_read_tokens": 1296812, "cache_write_tokens": 27152, "cost_micro_usd": 494125},
       "final_text": "The first browser.open (01a237ce-cec0-7642-9666-c09ecc2725b3) failed with timeout after about 10 minutes; the second (01a237d7-7549-7808-88fb-9f548d6fd0a7) worked. Took the CSV link from the page's links (seq 3) and downloaded it with browser_download (seq 4, 197 bytes).\n```json\n{\"answer\": {\"font_count\": 6, \"font_names\": [\"collection\", \"otf\", \"sfnt\", \"ttf\", \"woff\", \"woff2\"]},\n \"ready_ms\": 376690,\n \"pages_used\": [\"https://www.iana.org/assignments/media-types/media-types.xhtml\", \"https://www.iana.org/assignments/media-types/font.csv\"],\n \"trace\": [{\"seq\": 2, \"tool\": \"browser_navigate\", \"url\": \"https://www.iana.org/assignments/media-types\", \"helper\": null},\n           {\"seq\": 3, \"tool\": \"browser_evaluate\", \"url\": \"https://www.iana.org/assignments/media-types\", \"helper\": null},\n           {\"seq\": 4, \"tool\": \"browser_download\", \"url\": \"https://www.iana.org/assignments/media-types\", \"helper\": null}]}\n```"
+    },
+    {
+      "scenario": "download",
+      "arm": "helpers",
+      "session_id": "01a237f8-4a6d-7c9a-8a1f-9d9e8e7bb79a",
+      "finished_at": "2026-12-02T18:26:37.164Z",
+      "usage": {"created_at": "2026-12-02T18:15:48.589Z", "requests": 25, "input_tokens": 50, "output_tokens": 4388, "cache_read_tokens": 1317319, "cache_write_tokens": 32944, "cost_micro_usd": 516142},
+      "final_text": "Second attempt of this run: the first session (01a237df-408e-70c7-bf78-f30f1fe3df07) got no browser within its 25 minutes (browser.open 01a237df-5ce7-7da6-8973-0d994867d106 failed after 15 min with 'No capacity for a work VM became free in time', the next one was still pending) and answered nothing. Here the downloads helper found one font CSV link; downloaded it with browser_download (197 bytes) and read it.\n```json\n{\"answer\": {\"font_count\": 6, \"font_names\": [\"collection\", \"otf\", \"sfnt\", \"ttf\", \"woff\", \"woff2\"]},\n \"ready_ms\": 610635,\n \"pages_used\": [\"https://www.iana.org/assignments/media-types/media-types.xhtml\", \"https://www.iana.org/assignments/media-types/font.csv\"],\n \"trace\": [{\"seq\": 2, \"tool\": \"browser_navigate\", \"url\": \"https://www.iana.org/assignments/media-types\", \"helper\": null},\n           {\"seq\": 3, \"tool\": \"browser_evaluate\", \"url\": \"https://www.iana.org/assignments/media-types\", \"helper\": \"downloads\"},\n           {\"seq\": 4, \"tool\": \"browser_download\", \"url\": \"https://www.iana.org/assignments/media-types\", \"helper\": null}]}\n```"
     }
   ]
 }

@@ -199,10 +199,77 @@ Two independent checks of the record, both after the runs:
 - **Limit for the repetition.** Its events were counted in the audit only. Their content, and so their helper markers,
   was not decrypted.
 
+## Third measurement: the corrected helpers (`103b6ae`)
+
+The review of #425 found defects in the helpers. This pull request fixes them:
+
+- The existing tool `browser_wait` replaces the helper `wait_for`.
+- Links whose URL does not parse no longer fail `downloads`, `links` or `items`.
+- Limits below 1 give the default.
+- `pager` sees a control disabled on a parent and a `#` link back to the same page.
+- `tables` reads a table that its selector names itself.
+- `text` keeps repeated table rows and list items.
+
+The six runs repeat the comparison with these helpers (`downloads@a5be1545`, `items@b1837b15`, `links@89861ec9`,
+`page_info@514cc745`, `pager@e0b211cc`, `tables@3010b218`, `text@fc30b150`) and the prompts of commit `103b6ae`. Model,
+scenarios and scoring are unchanged, and the runs were strictly sequential with an explicit `browser.open`.
+
+Generated with `python3 pilots/browser_use/bench.py report pilots/browser_use/bench/runs-2026-12-02-fixed-103b6ae.json`
+(runs of 2026-12-02, 16:59–18:27 UTC):
+
+| Scenario | Arm | Success | Fields | Runtime s | VM start s | Net s | Requests | Input tok | Output tok | Cache read tok | Cache write tok | Cost USD | Browser calls | Evaluate (helper) | Pages recorded | Seq gaps |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| multipage | baseline | yes | 3/3 | 123.40 | 50.55 | 72.80 | 15 | 30 | 4670 | 689706 | 27453 | 0.37 | 19 | 10 (0) | 10/10 | 1 |
+| multipage | helpers | yes | 3/3 | 399.60 | 284.77 | 114.80 | 22 | 44 | 14778 | 1257433 | 50379 | 0.80 | 20 | 10 (10) | 10/10 | 1 |
+| table | baseline | yes | 3/3 | 471.20 | 439.25 | 32.00 | 21 | 42 | 3185 | 987132 | 34919 | 0.44 | 5 | 2 (0) | 1/1 | 1 |
+| table | helpers | yes | 3/3 | 699.30 | 566.08 | 133.20 | 38 | 76 | 14220 | 2444854 | 69207 | 1.12 | 22 | 7 (6) | 1/1 | 1 |
+| download | baseline | yes | 2/2 | 987.80 | 376.69 | 611.10 | 28 | 56 | 4939 | 1296812 | 27152 | 0.49 | 3 | 1 (0) | 0/2 | 1 |
+| download | helpers | yes | 2/2 | 648.60 | 610.63 | 38.00 | 25 | 50 | 4388 | 1317319 | 32944 | 0.52 | 3 | 1 (1) | 0/2 | 1 |
+
+### What the third measurement says
+
+1. **Success is equal again: 6 of 6 runs are correct.** The fixes changed no answer.
+2. **The helpers still cost more.**
+   - Cost per scenario: +117 % (multipage), +157 % (table), +4 % (download). Together: 1.30 USD against 2.43 USD, +87 %.
+   - Output tokens: 3.2× (multipage), 4.5× (table), 0.9× (download).
+   - The cause is unchanged: every helper call repeats about 2 KB of code.
+   - These figures are noisier than before. While a session waits for `browser.open`, it polls the operation every
+     30 s, and each poll is a model request. The browser waits here were 51–611 s, longer than in the earlier
+     measurements, so requests and cache tokens grow with the wait in both arms.
+3. **Net time is not better with the helpers.**
+   - multipage: 115 s against 73 s. table: 133 s against 32 s. download: 38 s with the helpers.
+   - The download baseline's net 611 s includes a failed first `browser.open` of 554 s (below); without that wait it
+     is about 57 s.
+4. **The corrected helpers did what the review asked.**
+   - The table helper run waited for the Ajax rows with `browser_wait` (seq 3) instead of a waiting helper.
+   - It then read all six table pages with `tables`, only rendered rows. It paged by screen position because every
+     element `target` was still refused.
+   - The table baseline again read all 57 rows from the page's memory with its own `browser_evaluate`. 47 of those rows
+     were never on screen.
+
+### Platform faults during the third measurement
+
+1. **Element targets were still refused** in both table runs, with the same message as before. This is the
+   `journal.py` fault that #425 fixes; the fix still needs a release.
+2. **Every pending VM operation ended at 17:39:44 UTC with error code `timeout`.**
+   - Affected: the download/baseline `browser.open` (`01a237ce-cec0-7642-9666-c09ecc2725b3`, after 554 s), both
+     `test.run` checks of this pull request, and operations of other tasks in the workgroup (`github.bundle`,
+     `test.run`).
+   - At the same moment this task's work VM changed to `stopped`.
+   - The download/baseline session opened the browser again (`01a237d7-7549-7808-88fb-9f548d6fd0a7`, `ready_ms` 376690)
+     and finished correctly.
+3. **No capacity for a browser VM.**
+   - The first download/helpers session (`01a237df-408e-70c7-bf78-f30f1fe3df07`) got no browser within its 25 minutes.
+   - Its `browser.open` `01a237df-5ce7-7da6-8973-0d994867d106` failed after 15 minutes with `timeout` ("No capacity for
+     a work VM became free in time"). The next one was still pending when the session stopped.
+   - That session answered nothing and is not in the table. A second session ran the same prompt at 18:15, once
+     capacity had returned.
+
 ### Decision on the helpers
 
 - **Do not take the copy-paste helpers into production.**
-  - Two measurements on the DFX runner show the same success and a model cost 20–406 % higher.
+  - Three measurements on the DFX runner, the last with the corrected helpers, show the same success and a model cost
+    4–406 % higher per scenario (in total +86 %, +155 % and +87 %).
   - Net time is not better.
   - The cost lies in the transport: every call repeats the code.
 - **Keep them as a pilot artifact.** That is: the helpers, the build with the record header, the comparison and the
@@ -211,5 +278,5 @@ Two independent checks of the record, both after the runs:
   and that only rendered content is read. The rule "read what is rendered, open every page with `browser_navigate`"
   stays worth adopting on its own.
 - **Offering them by name would be a runner and image change** (ADR-085 section 5). This verification does not
-  propose one. Reconsider it only together with the review findings on the helpers (URL parsing, negative limits, the
-  disabled pager, a root selector that names the table).
+  propose one. The review findings on the helpers (URL parsing, limits, the disabled pager, a selector that names the
+  table, `wait_for` against `browser_wait`) are fixed, so such a change would start from corrected helpers.
