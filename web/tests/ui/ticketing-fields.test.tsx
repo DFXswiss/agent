@@ -382,7 +382,7 @@ describe('fields of this topic', () => {
     });
     fireEvent.click(screen.getByTestId('fields.save'));
     expect(await screen.findByTestId('fields.error')).toHaveAttribute('data-code', 'forbidden');
-    expect(screen.getByTestId('fields.error')).toHaveTextContent(/could not be saved|Forbidden|forbidden/i);
+    expect(screen.getByTestId('fields.error')).toHaveTextContent('The fields could not be saved: No access');
     fireEvent.change(screen.getAllByTestId('fields.field.name').at(-1)!, { target: { value: 'points' } });
     fireEvent.change(within(field('f-points')).getByTestId('fields.field.name'), { target: { value: 'Points' } });
     expect(screen.queryByTestId('fields.error')).toBeNull();

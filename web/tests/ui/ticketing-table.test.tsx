@@ -540,10 +540,65 @@ describe('the table view', () => {
     fireEvent.click(filter(fieldColumn(F.tags)));
     fireEvent.click(option(fieldColumn(F.tags), 't2'));
     await waitFor(() => expect(rows().map((row) => row.dataset.task)).toEqual([A]));
+    expect(filter(fieldColumn(F.tags))).toHaveTextContent('1 chosen');
+    fireEvent.click(option(fieldColumn(F.tags), 't2'));
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    expect(filter(fieldColumn(F.tags))).toHaveTextContent('All');
+    fireEvent.click(filter(fieldColumn(F.tags)));
+    // a single choice field: its options by label, the archived one included (a task may hold it)
+    fireEvent.click(filter(fieldColumn(F.phase)));
+    expect(
+      screen
+        .getAllByTestId(`table.filter.${fieldColumn(F.phase)}.option`)
+        .map((item) => item.parentElement!.textContent),
+    ).toEqual(['Analysis', 'Old']);
+    fireEvent.click(option(fieldColumn(F.phase), 'p2'));
+    await waitFor(() => expect(rows().map((row) => row.dataset.task)).toEqual([A]));
+    expect(seen.config.filters).toEqual([{ column: fieldColumn(F.phase), kind: 'options', values: ['p2'] }]);
+    // any of the chosen options; one no task holds matches none
+    fireEvent.click(option(fieldColumn(F.phase), 'p1'));
+    await waitFor(() => expect(rows().map((row) => row.dataset.task)).toEqual([A]));
+    fireEvent.click(option(fieldColumn(F.phase), 'p2'));
+    await waitFor(() => expect(screen.queryAllByTestId('table.row')).toHaveLength(0));
+    fireEvent.click(option(fieldColumn(F.phase), 'p1'));
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    fireEvent.click(filter(fieldColumn(F.phase)));
+    // the workgroup: one or more of the listed workgroups
+    fireEvent.click(filter('workgroup'));
+    fireEvent.click(option('workgroup', t.wg));
+    expect(seen.config.filters).toContainEqual({ column: 'workgroup', kind: 'options', values: [t.wg] });
+    expect(filter('workgroup')).toHaveTextContent('1 chosen');
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    fireEvent.click(option('workgroup', t.wg));
+    expect(filter('workgroup')).toHaveTextContent('All');
     // columns without a filter
     expect(cell(A, 'number')).toBeTruthy();
     expect(screen.queryByTestId('table.filter.number')).toBeNull();
     expect(screen.queryByTestId('table.filter.created')).toBeNull();
+  });
+
+  it('shows "All" for a stored filter of another kind and "Any" of yes/no removes only that filter', async () => {
+    const { t } = await world();
+    const title = { column: 'title', kind: 'text' as const, text: 'o' };
+    // filters of a kind the column does not take (a malformed or older view) narrow nothing in its control
+    const seen = mount(t, {
+      config: {
+        ...ALL,
+        filters: [
+          title,
+          { column: fieldColumn(F.phase), kind: 'text', text: 'x' },
+          { column: fieldColumn(F.aktiv), kind: 'text', text: 'x' },
+        ],
+      },
+    });
+    await waitFor(() => expect(screen.getAllByTestId('table.header').length).toBeGreaterThan(0));
+    expect(screen.getByTestId(`table.filter.${fieldColumn(F.phase)}`)).toHaveTextContent('All');
+    expect(screen.getByTestId(`table.filter.${fieldColumn(F.aktiv)}`)).toHaveValue('');
+    fireEvent.change(screen.getByTestId(`table.filter.${fieldColumn(F.aktiv)}`), { target: { value: 'no' } });
+    expect(seen.config.filters).toContainEqual({ column: fieldColumn(F.aktiv), kind: 'bool', value: 'no' });
+    // "Any" drops the yes/no filter and keeps every other one
+    fireEvent.change(screen.getByTestId(`table.filter.${fieldColumn(F.aktiv)}`), { target: { value: '' } });
+    expect(seen.config.filters).toEqual([title, { column: fieldColumn(F.phase), kind: 'text', text: 'x' }]);
   });
 
   it('applies the dashboard filters outside the table', async () => {
@@ -679,16 +734,18 @@ describe('inline edit', () => {
     fireEvent.click(within(cell(A, id)).getByTestId('table.edit.save'));
     await waitFor(() => expect(within(cell(A, id)).queryByTestId('table.edit')).toBeNull());
     expect(t.client.of('POST /v1/events')).toHaveLength(3);
-    await act(async () => {
-      t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => ({
-        tasks: [rowA, { ...rowB, topic_id: TOPIC }],
-        next_before: null,
-      }));
-    });
+    // the check read the topic's task list first
+    const topicReads = () =>
+      t.client.of(`GET /v1/workgroups/${t.wg}/tasks`).filter((call) => call.target.includes(`topic=${TOPIC}`));
+    expect(topicReads().length).toBeGreaterThan(0);
+    // a second free value is written as well, from the topic list already read
+    const reads = topicReads().length;
     fireEvent.click(within(cell(A, id)).getByTestId('table.edit.open'));
     fireEvent.change(within(cell(A, id)).getByTestId('table.edit.input'), { target: { value: 'SEC-003' } });
     fireEvent.click(within(cell(A, id)).getByTestId('table.edit.save'));
     await waitFor(() => expect(within(cell(A, id)).queryByTestId('table.edit')).toBeNull());
+    expect(t.client.of('POST /v1/events')).toHaveLength(4);
+    expect(topicReads()).toHaveLength(reads);
     // a failed write says why
     t.client.on('POST /v1/events', () => {
       throw new HubError('unavailable', 503);
