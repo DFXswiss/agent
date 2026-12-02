@@ -222,7 +222,8 @@ def test_the_operators_fallback_commits_as_before_and_other_records_stay_company
     """ADR-113 section 2: a person without an own account acts through the operator's account (E-06; here the operator's
     organization is the task's and the record is not enabled for the workgroup); its commit needs no co-author and no
     key. Another record of that organization without the operator's token cannot act while it is not enabled; enabled
-    and named for the commit, it is a company account: it needs the person as co-author, who has no own account."""
+    and named for the commit, it is a company account: signed, and without a co-author line, since the person has no
+    own account to name - the commit is never refused for that."""
     github = start_github(world=seeded())
 
     async def body(r: R10) -> None:
@@ -250,11 +251,46 @@ def test_the_operators_fallback_commits_as_before_and_other_records_stay_company
         made = double_commit(github, op.result["commit_sha"])
         assert (made.author.name, made.committer.name, made.message) == ("octo-bot", "octo-bot", "Change.")
         assert made.signature is None
+        keyed = kit.hub.add(bot_body(signing_key=signing_key(BOT_SEED)), owner=ORG_A, kind="org")
+        await choose(kit.env.pool, enabled=[(other, WG), (keyed, WG)], session_id=sid, task_id=TASK)
         kit.change(sid)
-        named = await r.run(sid, "github.commit", {**COMMIT, "github_identity": other})
-        assert refused(named) == "identity_unavailable"
-        assert named.answer is not None
-        assert named.answer["error"]["message"] == commit.COMPANY_NO_PERSON
+        named = await r.run(sid, "github.commit", {**COMMIT, "github_identity": keyed})
+        assert named.state == "succeeded", named.answer
+        assert named.result is not None
+        made = double_commit(github, named.result["commit_sha"])
+        assert (made.author.name, made.committer.name, made.message) == ("octo-bot", "octo-bot", "Change.")
+        assert made.signature is not None
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_a_company_commit_of_a_person_whose_own_account_is_the_company_account(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """The person who gave the instruction has an own account, but it is the same GitHub account as the company account
+    (the operator's case: own account and company account are one GitHub account). The commit is the company
+    account's, signed, and names nobody twice: no co-author line, never a refusal."""
+    github = start_github(world=seeded())
+
+    async def body(r: R10) -> None:
+        kit = Kit(r)
+        await kit.key(ORG_A)
+        bot = kit.hub.add(bot_body(signing_key=signing_key(BOT_SEED)), owner=ORG_A, kind="org")
+        await kit.legacy(ALICE, "alice", bot_body())  # alice's own primary account is octo-bot as well
+        sid = await r.session()
+        await kit.prompts(sid, ALICE)
+        await kit.checkout(sid)
+        kit.change(sid)
+        op = await r.run(sid, "github.commit", {**COMMIT, "github_identity": bot})
+        assert op.state == "succeeded", op.answer
+        assert op.result is not None
+        sha = op.result["commit_sha"]
+        made = double_commit(github, sha)
+        assert (made.author.name, made.committer.name, made.message) == ("octo-bot", "octo-bot", "Change.")
+        verification = github.double.world.repo("octo-org", "hello").verification(sha)
+        assert (verification.verified, verification.reason) == (True, "valid")
+        assert op.checked is not None
+        assert op.checked["data"]["commit"]["co_authors"] == []
 
     run10(store_dsn, github, tmp_path, body)
 
@@ -421,17 +457,19 @@ def test_every_refusal_of_the_commit_identity(store_dsn: str, start_github: Any,
             if message is not None:
                 assert op.answer is not None
                 assert op.answer["error"]["message"] == message, extra
-        # the person who gave the instruction has no own GitHub account: a company commit cannot name that person
+        # the person who gave the instruction has no own GitHub account: the company commit goes on without naming
+        # that person (never a refusal for it); a co-author the session names explicitly still needs an own account
         other = await r.ok.session(2, actor=BOB)  # bob gave the instruction of this turn
         for seq, author in ((3, ALICE), (4, BOB)):
             await deliver(kit.env.pool, author, seq, task_id=TASK, session_id=other)
         checked_out = await r.run(other, "github.checkout", {"repo": REPO, "github_identity": keyed_bot})
         assert checked_out.state == "succeeded", checked_out.answer  # bob acts, with the company account
         kit.change(other)
-        op = await r.run(other, "github.commit", {**COMMIT, "github_identity": keyed_bot})
-        assert refused(op) == "identity_unavailable"
-        assert op.answer is not None
-        assert op.answer["error"]["message"] == commit.COMPANY_NO_PERSON
+        op = await r.run(other, "github.commit", {**COMMIT, "github_identity": keyed_bot, "co_authors": [BOB]})
+        assert op.state == "succeeded", op.answer
+        assert op.result is not None
+        made = double_commit(github, op.result["commit_sha"])
+        assert (made.committer.name, made.message) == ("octo-bot", "Change.")
         # free text is refused by the formal checks; a trailer in the message too
         op = await r.run(sid, "github.commit", {**COMMIT, "author": "Octo <octo@example.com>"})
         assert refused(op) == "params_invalid"
@@ -439,7 +477,8 @@ def test_every_refusal_of_the_commit_identity(store_dsn: str, start_github: Any,
         assert refused(op) == "params_invalid"
         assert op.answer is not None
         assert op.answer["error"]["pointers"] == ["/params/message"]
-        assert [path for path in github.paths() if "git/commits" in path and path.startswith("POST")] == []
+        # every refused commit stopped before GitHub: the only commit created is bob's company commit
+        assert len([path for path in github.paths() if "git/commits" in path and path.startswith("POST")]) == 1
 
     run10(store_dsn, github, tmp_path, body)
 
