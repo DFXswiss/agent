@@ -1742,6 +1742,33 @@ describe('the (i) of every figure and the categories (2026-12-02)', () => {
     expect(text(id(1))).toContain('this reading has no week of Fable: 5 hours × week');
   });
 
+  it('names the fullest window of a used-up token file that has no window, with the switch off and on', async () => {
+    const t = await world();
+    t.client.on(LIST, () => ({ subscriptions: [] }));
+    await operator(t, [
+      {
+        ...operatorSub('team-z', null, FRESH, 'exhausted'),
+        fable: { used_percent: null, resets_at: null, release: iso(NOW + 3600_000) },
+      },
+    ]);
+    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    toggle(await screen.findByTestId('subscriptions.section'), true);
+    const text = () => {
+      const why = explain(within(account('operator:team-z')).getByTestId('subscriptions.account.why'));
+      const found = within(why).getByTestId('subscriptions.why.file').textContent;
+      expect(within(why).queryByTestId('subscriptions.why.general')).toBeNull();
+      expect(within(why).queryByTestId('subscriptions.why.fable')).toBeNull();
+      fireEvent.click(within(why).getByTestId('subscriptions.account.why.close'));
+      return found;
+    };
+    expect(within(account('operator:team-z')).getByTestId('subscriptions.account.free')).toHaveTextContent(
+      'net 0% free',
+    );
+    expect(text()).toContain('A token file names only its fullest window');
+    fireEvent.click(screen.getByTestId('subscriptions.fable'));
+    expect(text()).toContain('the fullest of its 5 hours, week and week of Fable');
+  });
+
   it('explains a used-up subscription whose release is unknown', async () => {
     const t = await world();
     t.client.on(LIST, () => ({

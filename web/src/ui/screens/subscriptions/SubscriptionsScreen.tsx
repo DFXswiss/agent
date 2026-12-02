@@ -5,10 +5,9 @@
 // settings; the clicks replace the former switch "detailed"). Every figure has its (i): how it is computed, with the
 // numbers of its line (`Why`). "Fable" at the top (off by default; on, every figure on all three levels is computed only
 // on what is left for Fable – 5 hours × the fuller of the week and the week of Fable –, off no Fable information
-// anywhere: `forFable`, ADR-091
-// section 3a); "least free first" puts the provider and the subscription with the least left first. The table that
-// showed the same subscriptions a second time is gone: what only it showed is on the third level. A time chart of the
-// total, when one comes, stands at the top, above the categories. Only the user reads it (the data are the user's own,
+// anywhere: `forFable`, ADR-091 section 3a); "least free first" puts the provider and the subscription with the least
+// left first. The table that showed the same subscriptions a second time is gone: what only it showed is on the third
+// level. A time chart of the total, when one comes, stands at the top, above the categories. Only the user reads it (the data are the user's own,
 // `loadSubscriptions`).
 // "Add subscription" and "Log in now" open the login dialogs of KOR-69 (ADR-090 section 2: the login runs on a
 // platform device, the user opens the link and pastes the code). A subscription is never "not readable" (2026-12-01):

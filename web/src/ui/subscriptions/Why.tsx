@@ -10,7 +10,6 @@ import {
   type AccountFree,
   factors,
   type Factor,
-  FULLEST,
   headlineParts,
   type HeadlinePart,
   isFable,
@@ -188,8 +187,9 @@ export function WhyAccount({
         </p>
       )}
       {/* which windows this view combines (the switch "Fable", ADR-091 section 3a): a token file – also the one a
-          record of its name is measured by – names its one fullest window */}
-      {counted.some((factor) => factor.window === FULLEST) ? (
+          record of its name is measured by (it brings its windows for Fable, `fileFable`), also without a window –
+          names its one fullest window */}
+      {row.source === 'operator' || row.fableWindows !== null ? (
         <p data-testid="subscriptions.why.file">
           {t(fable ? 'subscriptions.why.file.fable' : 'subscriptions.why.file')}
         </p>
