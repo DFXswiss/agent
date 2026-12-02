@@ -1036,6 +1036,34 @@ def test_a_prompt_held_for_a_working_session_that_a_pause_suspends_is_withdrawn_
     assert without_at(journal(context)) == [refused(SECOND_ID)]
 
 
+def test_a_prompt_held_for_a_working_session_waits_for_a_slow_resume_after_a_pause(
+    context: ControlContext, make: Callable[..., delivery.Delivery], tui: FakeTui, clock_: Clock
+) -> None:
+    """The pause ends within the wait, but the resumed agent is still starting when the limit is over: the held prompt
+    goes on waiting and is typed once the resumed agent is ready - neither refused nor dropped."""
+    put(context, "working")
+    register(context, "Weiter.")
+    engine = make(wait_seconds=1.0)
+    phases = [(1.0, "working", "idle"), (1.6, "idle", "suspended"), (1.8, "suspended", "agent_starting")]
+
+    def pause_and_slow_resume(elapsed: float) -> None:
+        state = context.state.session(SESSION_ID).state  # type: ignore[union-attr]
+        for at, before, after in phases:
+            if elapsed >= at and state == before:
+                if before == "working":
+                    engine.interrupt(SESSION_ID)
+                set_state(context, after)
+                return
+        if elapsed >= 6.0 and state == "agent_starting":  # far beyond the 1 s limit
+            set_state(context, "idle")
+
+    clock_.on_sleep = pause_and_slow_resume
+    assert engine.deliver(SESSION_ID, PROMPT_ID, "Weiter.")
+    assert tui.submitted == ["Weiter."]
+    assert sum(clock_.slept) >= 6.0
+    assert [body["state"] for body in journal(context)] == ["prompt_accepted"]
+
+
 # -------------------------------------------------------------------------------------------- TUI ready
 
 

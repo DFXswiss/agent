@@ -12,8 +12,10 @@ Delivery of one registered prompt (``POST /v1/sessions/{id}/prompts`` after ``Pr
    ``WAIT_SECONDS``. A session that ends (``stopping``, ``stopped``, ``failed``) refuses the prompt. The runner hands
    the next prompt of a working main session over at once (2026-12-02, ``agent_guest.waiting`` tells the agent):
    after an ``interrupt`` ended that turn the prompt waits ``INTERRUPT_SETTLE_SECONDS`` once more, and when the
-   session was suspended meanwhile (a credit or model pause interrupts and suspends it) and stays so, the unused
-   registration is withdrawn without a refusal (``_drop``): the runner hands it over again with the resume.
+   session was suspended meanwhile (a credit or model pause interrupts and suspends it) and is still suspended at
+   the end of the wait, the unused registration is withdrawn without a refusal (``_drop``): the runner hands it over
+   again with the resume. Such a prompt waits for a resume that is starting (``sandbox_ready``, ``agent_starting``)
+   without limit, as for ``working``: the resumed agent gets it once it is ready.
 2. Empty the input: capture the pane and send ``C-e C-u`` (three times per round; each removes one visual line of the
    input) until the input box reads empty, at most ``CLEAR_ROUNDS`` rounds (text that two rounds do not change is no
    input, for example a hint, and is left to the check of step 3). Claude Code puts an interrupted prompt and
@@ -130,6 +132,8 @@ COMPLETION_CHARS = frozenset("@\t")
 _COMMAND_RE = re.compile(r"(?:!|/[A-Za-z0-9_:-]+(?:\s|$))")
 READY_STATES = frozenset({"prompt_delivering", "idle"})
 STARTING_STATES = frozenset({"sandbox_ready", "agent_starting", "suspended"})
+RESUME_STATES = STARTING_STATES - {"suspended"}
+"""The start of a resumed agent: a prompt held for a working session waits for it without limit (step 1)."""
 _CONTROL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 _SPACE_RE = re.compile(r"\s+")
 
@@ -428,9 +432,10 @@ class Delivery:
 
     def _drop(self, session_id: str, prompt_id: str) -> None:
         """The prompt was held for a working session that was suspended meanwhile (a credit or model pause interrupts
-        and suspends it): its unused registration is withdrawn without a refusal, so the runner hands it over again
-        with the resume (``agent_runner.prompts.deliver``: a ``typed`` row of a suspended session); a refusal would end
-        the instruction for good."""
+        and suspends it) and is still suspended at the end of the wait: its unused registration is withdrawn without a
+        refusal, so the runner hands it over again with the resume (``agent_runner.prompts.deliver``: a ``typed`` row
+        of a suspended session); a refusal would end the instruction for good. A resume that is still starting is
+        waited for without limit (``_wait_ready``), so this worker types it once the resumed agent is ready."""
         with self._lock:
             self._queued.discard((session_id, prompt_id))
         with self.context.journal.transaction() as db:
@@ -464,11 +469,14 @@ class Delivery:
                 return False
             if session.state in READY_STATES and self._box(session_id) is not None:
                 return True
-            if session.state != "working":
+            resumed = seen is not None and "working" in seen and session.state in RESUME_STATES
+            if session.state != "working" and not resumed:
                 interval = self.poll
                 if waited >= self.wait_seconds:
                     return False
                 waited += self.poll
+            elif resumed:
+                interval = self.poll  # held for a working session that a pause suspended: its resume is waited for
             if not self._pause(interval):
                 return False
             if session.state == "working":
