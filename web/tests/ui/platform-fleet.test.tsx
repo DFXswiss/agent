@@ -243,12 +243,14 @@ describe('platform overview of devices and VMs', () => {
         orgs: [],
         devices_truncated: true,
         vms_truncated: true,
+        orgs_truncated: true,
       };
     });
     mount(w, at, '/platform/fleet');
     await screen.findByTestId('platform-fleet.device');
     expect(screen.getByTestId('platform-fleet.devices-truncated')).toHaveTextContent('newest 1 devices');
     expect(screen.getByTestId('platform-fleet.vms-truncated')).toBeVisible();
+    expect(screen.getByTestId('platform-fleet.orgs-truncated')).toHaveTextContent('shows as a team with its ID');
     expect(screen.getByTestId('platform-fleet.device.orgs')).toHaveTextContent('None');
     expect(screen.getAllByTestId('platform-fleet.group.empty')).toHaveLength(6);
     await act(async () => {

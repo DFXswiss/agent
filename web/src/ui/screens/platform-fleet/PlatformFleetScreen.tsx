@@ -407,6 +407,11 @@ function FleetView({ fleet }: { readonly fleet: Fleet }) {
           {t('platform-fleet.vms-truncated')}
         </p>
       )}
+      {fleet.orgs_truncated === true && (
+        <p className="rounded bg-gray-100 p-3 text-gray-800" data-testid="platform-fleet.orgs-truncated">
+          {t('platform-fleet.orgs-truncated')}
+        </p>
+      )}
       <WindowedList
         listId="platform.fleet"
         items={entries}

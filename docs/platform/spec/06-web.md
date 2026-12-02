@@ -1158,6 +1158,9 @@ Anyone else gets the neutral "not available" page (§12.6); the hub refuses them
   is its ID with "private" or "Team"; the private org of a member the admin knows from a shared org reads
   "Private – <name>" (the hub names the founder of a private org). No task, no title and no text of another org is
   read.
+- Every cut of the hub (ADR-086 §2) is said: a note for `devices_truncated`, `vms_truncated` and `orgs_truncated` (an
+  org the hub did not describe shows as a team with its ID), and "… and more" under a device's orgs for
+  `org_ids_truncated`.
 - Live like the monitoring: the overview is read again every 15 s while the page is visible (and when it becomes
   visible); values older than 60 s are greyed with their age, counted every second in their own cells.
 

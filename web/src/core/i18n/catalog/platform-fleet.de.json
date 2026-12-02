@@ -9,6 +9,7 @@
   "summary": "{devices} Geräte, {online} online, {vms} VMs",
   "devices-truncated": "Angezeigt werden die neuesten {shown} Geräte; der Hub hat weitere.",
   "vms-truncated": "Der Hub hat nicht alle VMs gesendet.",
+  "orgs-truncated": "Der Hub hat nicht alle Organisationen beschrieben; eine nicht beschriebene erscheint als Team mit ihrer ID.",
   "kind.platform": "Plattform-Gerät",
   "kind.org": "Org-Gerät",
   "state.pending_certification": "Wartet auf Zertifizierung",

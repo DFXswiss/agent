@@ -9,6 +9,7 @@
   "summary": "{devices} devices, {online} online, {vms} VMs",
   "devices-truncated": "Showing the newest {shown} devices; the hub has more.",
   "vms-truncated": "The hub did not send every VM.",
+  "orgs-truncated": "The hub did not describe every organization; one it did not describe shows as a team with its ID.",
   "kind.platform": "Platform device",
   "kind.org": "Org device",
   "state.pending_certification": "Waiting for certification",

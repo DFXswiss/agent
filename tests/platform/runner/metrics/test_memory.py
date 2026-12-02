@@ -47,6 +47,15 @@ def test_the_proc_files_of_a_vm() -> None:
     assert forged is not None
     assert (forged.total_bytes, forged.oom_kills) == (memory.MAX_COUNT, memory.MAX_COUNT)
     assert (forged.psi_some_avg10, forged.psi_some_avg60) == (100.0, 100.0)
+    # numbers longer than int() takes (4300 digits) and digits int() refuses never stop the round
+    huge = "9" * 5000
+    flood = parse_proc(
+        f"MemTotal: {huge} kB\nMemAvailable: {huge} kB\nsome avg10={huge} avg60=1 avg300=0 total=1\noom_kill {huge}\n"
+    )
+    assert flood is not None
+    assert (flood.total_bytes, flood.available_bytes, flood.oom_kills) == (memory.MAX_COUNT,) * 3
+    assert flood.psi_some_avg10 == 100.0
+    assert parse_proc("MemTotal: 100 kB\nMemAvailable: ²² kB\noom_kill ²\n") is None
     assert parse_proc("MemTotal: 100 kB\n") is None
     assert parse_proc("MemAvailable: 100 kB\n") is None
 

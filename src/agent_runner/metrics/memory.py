@@ -45,7 +45,9 @@ TIGHT_FACTOR = 2
 """Below this multiple of the reserve a VM is `tight`."""
 STATES = ("ok", "tight", "full")
 ALARMS = ("reserve", "pressure", "oom")
-_PSI_RE = re.compile(r"^(some|full) avg10=(\d+(?:\.\d+)?) avg60=(\d+(?:\.\d+)?) avg300=\d+(?:\.\d+)? total=\d+$")
+_PSI_RE = re.compile(
+    r"^(some|full) avg10=(\d+(?:\.\d+)?) avg60=(\d+(?:\.\d+)?) avg300=\d+(?:\.\d+)? total=\d+$", re.ASCII
+)
 _MEMINFO = {"MemTotal": "total", "MemAvailable": "available", "MemFree": "free", "SwapTotal": "swap_total"}
 
 
@@ -78,8 +80,21 @@ MAX_COUNT = 2**53 - 1
 """The largest count of the contracts: the hub refuses a whole `metrics` item with a larger one."""
 
 
-def _count(value: int) -> int:
-    return min(value, MAX_COUNT)
+COUNT_DIGITS = len(str(MAX_COUNT))
+"""A digit string longer than this is above `MAX_COUNT` anyway; it is never handed to `int()`, which refuses numbers of
+more than 4300 digits and would end the whole sampling round."""
+
+
+def _digits(text: str) -> bool:
+    """ASCII digits only (`str.isdigit` also accepts digits `int()` refuses, such as `²`)."""
+    return text.isascii() and text.isdigit()
+
+
+def _count(digits: str, factor: int = 1) -> int:
+    """A count of `/proc` (a digit string), times `factor`, clamped to `MAX_COUNT`."""
+    if len(digits) > COUNT_DIGITS:
+        return MAX_COUNT
+    return min(int(digits) * factor, MAX_COUNT)
 
 
 def _percent(text: str) -> float:
@@ -97,16 +112,16 @@ def parse_proc(text: str) -> VmMemory | None:
     for line in text.splitlines():
         name, separator, rest = line.partition(":")
         parts = rest.split()
-        if separator and name in _MEMINFO and len(parts) == 2 and parts[0].isdigit() and parts[1] == "kB":
-            found[_MEMINFO[name]] = _count(int(parts[0]) * KIB)
+        if separator and name in _MEMINFO and len(parts) == 2 and _digits(parts[0]) and parts[1] == "kB":
+            found[_MEMINFO[name]] = _count(parts[0], KIB)
             continue
         match = _PSI_RE.match(line.strip())
         if match is not None:
             psi[match.group(1)] = (_percent(match.group(2)), _percent(match.group(3)))
             continue
         words = line.split()
-        if len(words) == 2 and words[0] == "oom_kill" and words[1].isdigit():
-            oom = _count(int(words[1]))
+        if len(words) == 2 and words[0] == "oom_kill" and _digits(words[1]):
+            oom = _count(words[1])
     if "total" not in found or "available" not in found:
         return None
     some, full = psi.get("some"), psi.get("full")
