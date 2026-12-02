@@ -489,8 +489,9 @@ and exit code are kept outside the VM. The work VM stays unrestricted (E-08).
   capacity queue, `upstream_error` (workspace not readable, VM did not start; retryable). Once the command started the
   operation succeeds with the run's state.
 - Duplicates (§11 of the concept): a request of the same session with the same `kind`, `command`, `cwd`, `size`,
-  `timeout_seconds` and workspace digest (SHA-256 over the export manifest's paths and hashes) while a run is queued,
-  starting or running joins it (same `run_id` and result). A finished run is never joined.
+  `timeout_seconds` and workspace digest (SHA-256 over the export manifest's paths and hashes, a hash with the suffix
+  `+x` for an executable file - `sync.mirror_value`, HOT-62) while a run is queued, starting or running joins it (same
+  `run_id` and result). A finished run is never joined.
 
 ### 12.2 The run VM
 - A `runner.workvm` row of scope `run` (`session_id` = the requesting session): warm pool, queue, slot, RAM, disk,
