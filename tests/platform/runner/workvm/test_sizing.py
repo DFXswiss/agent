@@ -59,7 +59,7 @@ def world(runner_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> W
     return created
 
 
-async def guest(vms: WorkVms, version: str = "0.23.0") -> None:
+async def guest(vms: WorkVms, version: str = "0.24.0") -> None:
     """The workgroup VM of `session()` on a golden with guest `version` (`guest_features.current_guest`)."""
     async with vms.deps.db.connection() as conn:
         await conn.execute(
@@ -125,7 +125,7 @@ def test_without_a_declaration_standard_is_used_and_said(world: World) -> None:
 
 def test_a_guest_before_the_contract_gets_no_resources_but_the_job_records_them(world: World) -> None:
     async def body(vms: WorkVms) -> dict[str, Any]:
-        await guest(vms, "0.22.0")
+        await guest(vms, "0.23.0")
         return await vms.call(None, session(), "workvm_exec", run("bash ci.sh"))
 
     result = world.run(body)
@@ -223,7 +223,7 @@ def test_a_second_call_joins_the_own_start_of_a_main_session(world: World, monke
 
 
 def test_the_declaration_of_an_older_guest_is_read_without_head(world: World) -> None:
-    """A guest before 0.23.0 refuses `head` (its schema does not know it): the files are read again in full."""
+    """A guest before 0.24.0 refuses `head` (its schema does not know it): the files are read again in full."""
     world.old_guest = GuestRefused("files_export", 400, "request_invalid")
 
     async def body(vms: WorkVms) -> dict[str, Any]:
@@ -673,10 +673,10 @@ def test_operation_answers_for_older_guests(world: World) -> None:
 
     async def body(vms: WorkVms) -> list[dict[str, Any]]:
         found = [await guest_features.answer_for(vms.deps.db, VM_ID, answer)]  # an unknown VM: the oldest guest
-        await guest(vms, "0.22.0")
+        await guest(vms, "0.23.0")
         found.append(await guest_features.answer_for(vms.deps.db, VM_ID, answer))
         async with vms.deps.db.connection() as conn:
-            await conn.execute("UPDATE runner.golden SET guest_version = '0.23.0'")
+            await conn.execute("UPDATE runner.golden SET guest_version = '0.24.0'")
         found.append(await guest_features.answer_for(vms.deps.db, VM_ID, answer))
         return found
 

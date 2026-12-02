@@ -24,7 +24,7 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
 |---|---|---|---|
 | `workvm.request` | `{size?: "standard"\|"large"\|"xlarge", scope?: "task"\|"session", command?, cwd?}` | `{workvm_id, state, scope, size, cpus, memory_mib, disk_gib, created, ready_ms, resources?}` | none (idempotent: an existing VM of the scope that is large enough is returned with `created:false`) |
 | `workvm.release` | `{scope?: "task"\|"session"}` | `{released, workvm_id?}` | none (idempotent: nothing to release is `released:false`) |
-| `test.run` (KOR-43, §12) | `{kind, command, cwd?, timeout_seconds?, size?}` | `{run_id, state, exit_code, duration_ms, ready_ms, summary, log, tail, reason, resources?}` (`resources` is absent only for a run an older runner began and this one ended after a restart, and for a guest before 0.23.0) | none at the hub; the runner joins a run of the same session on the same workspace while it runs (§12) |
+| `test.run` (KOR-43, §12) | `{kind, command, cwd?, timeout_seconds?, size?}` | `{run_id, state, exit_code, duration_ms, ready_ms, summary, log, tail, reason, resources?}` (`resources` is absent only for a run an older runner began and this one ended after a restart, and for a guest before 0.24.0) | none at the hub; the runner joins a run of the same session on the same workspace while it runs (§12) |
 | `browser.open` / `browser.close` (KOR-44, §13) | `{url?, idle_seconds?}` / `{}` | `{browser_id, created, state, workvm_id, ready_ms, idle_seconds, url, title}` / `{closed, browser_id, actions, reason}` | none (idempotent per session, §13.1) |
 
 - Sizes: `standard` 4 CPU / 8192 MiB / 50 GiB (default), `large` 8 / 16384 / 100, `xlarge` 16 / 32768 / 200. A size
@@ -116,7 +116,7 @@ simple command:
 Anything else (a program on the PATH, inline code, a path outside `/workspace`, a `--workspace` of npm) has no
 declaration. Several declarations in one command need the largest value of each. The files are read from the
 session's workspace, not from the VM, through the guest's export of listed paths, each only up to 1 MiB
-(`files/export {dir: ".", paths, head: 1048576}`; a guest before 0.23.0 refuses `head` and is asked again without it;
+(`files/export {dir: ".", paths, head: 1048576}`; a guest before 0.24.0 refuses `head` and is asked again without it;
 `test.run` reads its own export). A file that exists only in the VM has no declaration.
 
 **Choice** – the smallest size of `standard`, `large`, `xlarge` that gives every declared value (at least the
@@ -147,7 +147,7 @@ needs more than its largest work VM, …".
 workvm_resources`): `declared` (`{cpus, memory_mib, disk_gib, sources: ["path:line"]}` or null), `size`, `reason`
 (`declared`, `not_declared`, `enlarged` – a smaller VM or requested size was replaced), `message`. It is in the
 tool result, the `workvm.run` / `test.run` event (the job view of the web) and the result of `workvm.request` with
-`command`; the runner logs `runner.workvm sized` / `runner.testrun sized`. A guest before 0.23.0 gets results without
+`command`; the runner logs `runner.workvm sized` / `runner.testrun sized`. A guest before 0.24.0 gets results without
 `resources` and cannot send `command` (`guest_features.RESOURCES`); a test run an older runner began has none either,
 so the field is optional in the contract.
 

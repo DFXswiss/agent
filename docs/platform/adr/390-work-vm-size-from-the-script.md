@@ -60,7 +60,7 @@ Additive (contracts/changes/ADR-390.md): `ops/objects.json` `workvm_need`, `work
 results of `workvm.request` and `test.run`, `command` and `cwd` in the params of `workvm.request`;
 `mcp/objects.json` `resources` in `output_workvm_exec` and `output_workvm_starting`; `events/objects.json`
 `resources` in `body_workvm_run` and `body_test_run`, reason `resized` of `body_workvm_state`. The guest contracts
-change, so the guest version rises to 0.23.0; the runner leaves `resources` out for an older guest
+change, so the guest version rises to 0.24.0; the runner leaves `resources` out for an older guest
 (`guest_features.RESOURCES`).
 
 ## Relation to other open work
