@@ -21,6 +21,7 @@ Device counters are read from the daemon at each sample; the areas that count th
 | `agent_runner_workvm_start_<phase>_seconds_total` | `WorkVms.start_times.seconds[<phase>]` (`metrics.workvm`) |
 | `agent_runner_workvm_step_failures_total` | `WorkVms.step_failures` (`metrics.workvm`) |
 | `agent_runner_device_self_check_failures_total{reason}` | `SelfCheck.failures[<reason>]` (`selfcheck.check`) |
+| `agent_runner_device_self_restarts_total{reason}` | `SelfCheck.restarts[<reason>]`, kept in the store across daemons |
 
 Session counters come from the guest's `GET /v1/metrics` (cgroup and journal counts of the guest, contracts/changes/
 RUN-15.md); a counter the guest does not send is left out for that session.
@@ -130,11 +131,12 @@ def _operator_failures(context: Any, _dropped: int) -> int:
     return operator_github.state_for(context).failures
 
 
-def _self_check(reason: str) -> Callable[[Any, int], int]:
-    """The refused probes of one reason of the daemon's check of itself (`selfcheck.check`), 0 before it ran."""
+def _self_check(read_count: Callable[[Any, str], int], reason: str) -> Callable[[Any, int], int]:
+    """A count of one reason of the daemon's check of itself (`selfcheck.check`: refused probes, restarts), 0 before
+    it ran."""
 
     def read(context: Any, _dropped: int) -> int:
-        return selfcheck.failures(context, reason)
+        return read_count(context, reason)
 
     return read
 
@@ -230,7 +232,16 @@ DEVICE_COUNTERS = (
         DeviceCounter(
             "agent_runner_device_self_check_failures_total",
             "Checks of the runner process the system refused by reason (threads, open_files, processes).",
-            _self_check(reason),
+            _self_check(selfcheck.failures, reason),
+            (("reason", reason),),
+        )
+        for reason in selfcheck.REASONS
+    ),
+    *(
+        DeviceCounter(
+            "agent_runner_device_self_restarts_total",
+            "Times the runner ended itself for a restart by reason, over all daemons of the device (stored).",
+            _self_check(selfcheck.restarts, reason),
             (("reason", reason),),
         )
         for reason in selfcheck.REASONS

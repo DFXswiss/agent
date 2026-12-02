@@ -88,10 +88,12 @@
 #
 # agent-runner-self-check-failed (critical, 0m). The runner process could not
 # start a thread, open a file or start a process (its own check every 15 s,
-# agent_runner_device_self_check_failures_total{reason} rose within 15
-# minutes). When that lasts a minute the runner ends itself with exit 75 and
-# launchd starts it again (log lines runner.alert self_check_failed and
-# runner.alert self_restart); the alert says that it happened and why.
+# agent_runner_device_self_check_failures_total{reason}), or it ended itself
+# for that (agent_runner_device_self_restarts_total{reason}, kept in its store
+# across restarts, so the next daemon reports it even when the exhausted one
+# could no longer write its metrics): one of them rose within 15 minutes. A
+# minute of refusals ends the runner with exit 75 and launchd starts it again
+# (log lines runner.alert self_check_failed and runner.alert self_restart).
 #
 # agent-runner-agent-start-timeout (warning, 0m). A session start ended
 # because its agent made no progress (no CPU time) or took longer than the
@@ -818,12 +820,15 @@ groups:
         annotations:
           summary: The runner process could not start a thread, open a file or start a process
           description: >-
-            agent_runner_device_self_check_failures_total rose within the last
-            15 minutes: the runner's own check (every 15 s) was refused by the
-            system. After one minute of refusals the runner ends itself with
-            exit 75 and launchd starts it again. The runner log lines
-            runner.alert self_check_failed and runner.alert self_restart name
-            the reason (threads, open_files, processes).
+            agent_runner_device_self_check_failures_total or
+            agent_runner_device_self_restarts_total rose within the last 15
+            minutes: the runner's own check (every 15 s) was refused by the
+            system, and after one minute of refusals the runner ended itself
+            with exit 75 so that launchd starts it again. The restarts are kept
+            in the runner's store, so the alert also sees a restart of a
+            process that could no longer write its metrics. The runner log
+            lines runner.alert self_check_failed and runner.alert self_restart
+            name the reason (threads, open_files, processes).
         data:
           - refId: A
             relativeTimeRange: { from: 900, to: 0 }
@@ -833,6 +838,7 @@ groups:
               datasource: { type: prometheus, uid: prometheus }
               expr: >-
                 sum by (server) (increase(agent_runner_device_self_check_failures_total[15m]))
+                + sum by (server) (increase(agent_runner_device_self_restarts_total[15m]))
               instant: true
               range: false
               intervalMs: 1000

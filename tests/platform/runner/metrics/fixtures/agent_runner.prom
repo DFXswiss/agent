@@ -108,6 +108,11 @@ agent_runner_workvm_step_failures_total 0
 agent_runner_device_self_check_failures_total{reason="threads"} 0
 agent_runner_device_self_check_failures_total{reason="open_files"} 0
 agent_runner_device_self_check_failures_total{reason="processes"} 0
+# HELP agent_runner_device_self_restarts_total Times the runner ended itself for a restart by reason, over all daemons of the device (stored).
+# TYPE agent_runner_device_self_restarts_total counter
+agent_runner_device_self_restarts_total{reason="threads"} 0
+agent_runner_device_self_restarts_total{reason="open_files"} 0
+agent_runner_device_self_restarts_total{reason="processes"} 0
 # HELP agent_runner_vm_probe_ok 1 when the guest of a VM that should run answered.
 # TYPE agent_runner_vm_probe_ok gauge
 agent_runner_vm_probe_ok{vm="vm-0a1b2c3d",wg="01930002-0000-7000-8000-00000000000a"} 1

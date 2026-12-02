@@ -81,6 +81,7 @@ def snapshot(wall: float, step: int = 0, capacity_low: bool = False) -> Snapshot
                 f'agent_runner_device_self_check_failures_total{{reason="{reason}"}}': 0
                 for reason in SELF_CHECK_REASONS
             },
+            **{f'agent_runner_device_self_restarts_total{{reason="{reason}"}}': 0 for reason in SELF_CHECK_REASONS},
             # every placement reason and room check result (HOT-32): sessions in a VM with room, one full VM
             **{
                 f'agent_runner_vm_placements_total{{reason="{reason}"}}': {"room": 7 + step, "new_vm": 2}.get(reason, 0)

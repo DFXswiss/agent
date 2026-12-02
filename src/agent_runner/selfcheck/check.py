@@ -16,7 +16,9 @@ the task) and never restarts the daemon.
 The first refused probe of a series logs `runner.alert self_check_failed reason=<reason>` and counts
 `agent_runner_device_self_check_failures_total{reason}` (alert `agent-runner-self-check-failed`). When the probes are
 still refused `RESTART_AFTER_S` after the first one, nothing in the process heals it any more: the check writes
-`runner.alert self_restart reason=<reason> failed_s=<n>` and asks the supervisor to end the daemon with
+`runner.alert self_restart reason=<reason> failed_s=<n>`, the task stores the restart (`runner.sync_state` key
+`STATE_KEY`, so `agent_runner_device_self_restarts_total{reason}` counts every daemon's restarts and the alarm sees one
+even when the exhausted process could no longer write its metrics) and asks the supervisor to end the daemon with
 `supervisor.EXIT_RESTART` (`Supervisor.restart`); launchd's `KeepAlive` starts it again. A probe that passes ends the
 series (`runner.selfcheck recovered failed_s=<n>`). A restart does not help a failure outside the process (a
 broken Lima, a missing slot home): those never stop the probes, so they never restart the daemon (HOT-59).
@@ -39,6 +41,8 @@ TRUE = "/usr/bin/true"
 REASONS = ("threads", "open_files", "processes")
 ATTRIBUTE = "self_check"
 """The context attribute that holds the running `SelfCheck` (for its counters in the metrics)."""
+STATE_KEY = "self_restarts"
+"""The key in `runner.sync_state` of the restarts per reason (JSON object)."""
 _THREAD_REFUSED = "can't start new thread"
 _FILES = {errno.EMFILE, errno.ENFILE}
 
@@ -107,27 +111,29 @@ def probe(probes: tuple[tuple[str, Callable[[], None]], ...] = PROBES) -> str | 
 
 
 class SelfCheck:
-    """The series of refused probes (module docstring); `look()` is one round."""
+    """The series of refused probes (module docstring); `look()` is one round, `due` the reason of the restart it
+    decided (once per daemon), `restarts` the restarts of every daemon so far (from the store, `selfcheck.tasks`)."""
 
     def __init__(
         self,
         log: Any,
-        restart: Callable[[str], None] | None,
         clock: Callable[[], float],
         *,
         look_once: Callable[[], str | None] = probe,
         restart_after: float = RESTART_AFTER_S,
+        restarts: dict[str, int] | None = None,
     ) -> None:
         self.log = log
-        self.restart = restart
         self.clock = clock
         self.look_once = look_once
         self.restart_after = restart_after
         self.failures = dict.fromkeys(REASONS, 0)
         """Refused probes per reason since the daemon started (`agent_runner_device_self_check_failures_total`)."""
+        self.restarts = {reason: (restarts or {}).get(reason, 0) for reason in REASONS}
+        """Restarts per reason of every daemon of this device (`agent_runner_device_self_restarts_total`)."""
         self.since: float | None = None
         """When the first refused probe of the current series was seen."""
-        self.restarting = False
+        self.due: str | None = None
 
     def _line(self, text: str) -> None:
         self.log.write(text + "\n")
@@ -147,15 +153,25 @@ class SelfCheck:
             self.since = now
             self._line(f"runner.alert self_check_failed reason={reason}")
         failed = now - self.since
-        if failed >= self.restart_after and not self.restarting:
-            self.restarting = True
+        if failed >= self.restart_after and self.due is None:
+            self.due = reason
+            self.restarts[reason] += 1
             self._line(f"runner.alert self_restart reason={reason} failed_s={int(failed)}")
-            if self.restart is not None:
-                self.restart(reason)
         return reason
+
+
+def _found(context: Any) -> SelfCheck | None:
+    found: SelfCheck | None = vars(context).get(ATTRIBUTE)
+    return found
 
 
 def failures(context: Any, reason: str) -> int:
     """The refused probes of `reason` of the daemon's check (0 before it ran)."""
-    found = vars(context).get(ATTRIBUTE)
-    return int(found.failures[reason]) if found is not None else 0
+    found = _found(context)
+    return found.failures[reason] if found is not None else 0
+
+
+def restarts(context: Any, reason: str) -> int:
+    """The restarts of `reason` of every daemon of this device (0 before the check ran)."""
+    found = _found(context)
+    return found.restarts[reason] if found is not None else 0

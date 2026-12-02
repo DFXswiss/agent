@@ -31,8 +31,8 @@ def test_writes_every_metric_like_the_runner(tmp_path: Path) -> None:
     # (HOT-44) + the subscriptions that cannot be measured (05 section 10.6a) + the silent work VMs (HOT-45)
     # + the five series of GitHub's quota (HOT-52) + the memory and the threads of both guest services (HOT-55)
     # + whether the boundary of the work VMs holds (HOT-57) + the failed steps of the work VM passes and the refused
-    # checks of the runner process (its restart when it can no longer start threads, files or processes)
-    assert len(names) == 82
+    # checks of the runner process and its restarts when it can no longer start threads, files or processes
+    assert len(names) == 83
     assert values(text, "agent_runner_workvm_unresponsive") == [0]
     assert values(text, "agent_runner_workvm_boundary_ok") == [1]
     assert 'agent_runner_vm_placements_total{reason="new_vm"} 2' in text

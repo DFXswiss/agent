@@ -329,6 +329,7 @@ def test_rule_expressions_follow_the_sketches_of_section_5() -> None:
     assert evaluator("agent-runner-workvm-steps-failing") == {"type": "gt", "params": [20]}
     assert expr("agent-runner-self-check-failed") == (
         "sum by (server) (increase(agent_runner_device_self_check_failures_total[15m]))"
+        " + sum by (server) (increase(agent_runner_device_self_restarts_total[15m]))"
     )
     assert evaluator("agent-runner-self-check-failed") == {"type": "gt", "params": [0]}
     assert expr("agent-runner-workvm-unresponsive") == "max by (server) (agent_runner_workvm_unresponsive)"

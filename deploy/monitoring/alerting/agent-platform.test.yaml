@@ -257,14 +257,23 @@ tests:
         alertname: agent-runner-workvm-steps-failing
         exp_alerts: []
 
-  # Self-check failed: test-device's probes were refused four times, then the runner restarted itself (its counters
-  # begin at 0 again, a counter reset); the alert fires at once and still names the device after the restart; a device
-  # whose probes pass never fires.
+  # Self-check failed: test-device's probes were refused four times, then the runner restarted itself (its refusals
+  # begin at 0 again, a counter reset; its stored restarts rise to 1); the alert fires at once and still names the
+  # device after the restart. silent-device could no longer write its metrics while exhausted: only the stored restart
+  # of the next daemon shows it, and that is enough. A device whose probes pass never fires.
   - interval: 15s
     input_series:
       - series: 'agent_runner_device_self_check_failures_total{server="test-device",reason="threads"}'
         values: '0x8 1 2 3 4 0x146'
+      - series: 'agent_runner_device_self_restarts_total{server="test-device",reason="threads"}'
+        values: '0x12 1x146'
+      - series: 'agent_runner_device_self_check_failures_total{server="silent-device",reason="threads"}'
+        values: '0x158'
+      - series: 'agent_runner_device_self_restarts_total{server="silent-device",reason="threads"}'
+        values: '0x40 1x118'
       - series: 'agent_runner_device_self_check_failures_total{server="ok-device",reason="threads"}'
+        values: '0x158'
+      - series: 'agent_runner_device_self_restarts_total{server="ok-device",reason="threads"}'
         values: '0x158'
     alert_rule_test:
       - eval_time: 1m
@@ -274,10 +283,11 @@ tests:
         alertname: agent-runner-self-check-failed
         exp_alerts:
           - exp_labels: { severity: critical, component: agent-platform, server: test-device }
-      - eval_time: 10m
+      - eval_time: 12m
         alertname: agent-runner-self-check-failed
         exp_alerts:
           - exp_labels: { severity: critical, component: agent-platform, server: test-device }
+          - exp_labels: { severity: critical, component: agent-platform, server: silent-device }
       - eval_time: 38m
         alertname: agent-runner-self-check-failed
         exp_alerts: []

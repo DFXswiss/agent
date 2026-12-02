@@ -72,8 +72,10 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
   `/usr/bin/true` in its event loop's thread. A refusal of the system (`threads`: `can't start new thread`;
   `open_files`: `EMFILE`/`ENFILE`; `processes`: `EAGAIN`) writes `runner.alert self_check_failed reason=<reason>` once
   per series and counts `agent_runner_device_self_check_failures_total{reason}`; still refused one minute after the
-  first refusal, the daemon writes `runner.alert self_restart reason= failed_s=` and stops like on SIGTERM but exits
-  75 (`Supervisor.restart`, `runner.supervisor restart_requested`), and launchd's `KeepAlive` starts a new process.
+  first refusal, the daemon writes `runner.alert self_restart reason= failed_s=`, stores the restart (`runner.sync_state`
+  key `self_restarts`, exported as `agent_runner_device_self_restarts_total{reason}` by every later daemon) and stops
+  like on SIGTERM but exits 75 (`Supervisor.restart`, `runner.supervisor restart_requested`); launchd's `KeepAlive`
+  starts a new process.
   On 2026-12-02 the daemon reached the per-process thread limit and every work VM step failed for 27 minutes until a
   person restarted it. A failure outside the process never restarts the daemon (HOT-59). The passes of the tasks `workvm`, `workvm_health`,
   `vm-pool` and `vm-idle` catch a failure per VM, pool entry and instance (`runner.workvm step_failed`) and per pass
