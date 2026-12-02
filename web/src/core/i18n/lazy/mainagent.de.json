@@ -34,7 +34,6 @@
   "agents.later": "Spätere Agenten zeigen",
   "agents.earlier": "Frühere Agenten zeigen",
   "item.identity.automatic": "Automatisch",
-  "item.no-attention": "Noch keine Lage bekannt",
   "tree.identity": "handelt als",
   "audit.main": "Hauptagent {agent} im Auftrag von {person}",
   "audit.main.nobody": "Hauptagent {agent} (keine einzelne Person)",

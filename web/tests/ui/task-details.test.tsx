@@ -29,8 +29,8 @@ import { names } from './org-world';
 afterEach(() => vi.useRealTimers());
 
 const PAGE = '/o/:org/t/:task';
-/** The agent's states are the start page's words (`attention.overview.*`): the tests read them from the catalog, so
- * a new wording of the start page needs no change here. */
+/** The agent's state is the one state of the start page's card (`attention.state.*`): the tests read the words from
+ * the catalog, so a new wording of the start page needs no change here. */
 const EN = createI18n('en');
 /** The org's job queue after a finished catch-up: a missing key is then "being unlocked" (ADR-058 section 2). */
 const SETTLED = { running: null, waiting: 0, last: { name: 'catch-up', ok: true, code: null, at: T0 } };
@@ -159,7 +159,10 @@ describe('the tab Details', () => {
     expect(within(field('changed')).getByText(/\d/)).toHaveAttribute('dateTime', '2026-11-21T10:30:00.000Z');
     // the agent's state comes with the task's read (`attention`)
     await waitFor(() => expect(field('agent')).toHaveAttribute('data-state', 'working'));
-    expect(field('agent')).toHaveTextContent(EN.t('attention.overview.working'));
+    expect(field('agent')).toHaveTextContent(EN.t('attention.state.working'));
+    // the head of the task says the same, once
+    expect(screen.getByTestId('task.agent.state')).toHaveTextContent(EN.t('attention.state.working'));
+    expect(screen.getByTestId('task.state')).not.toHaveTextContent('Working');
     // the charges total links the tab Costs
     const charges = await screen.findByTestId('task.details.charges.link');
     expect(charges).toHaveTextContent('$1.23');
@@ -349,7 +352,7 @@ describe('the tab Details', () => {
 
   it('names the state of the agent from the record, its frames and the task row', async () => {
     const { t } = await detailsPage({ attention: record({ category: 'needs_decision', reason: 'question' }) });
-    await waitFor(() => expect(field('agent')).toHaveTextContent(EN.t('attention.overview.waiting')));
+    await waitFor(() => expect(field('agent')).toHaveTextContent(EN.t('attention.state.question')));
     // a newer record (a live frame) moves it; an older one is ignored
     act(() =>
       putAttention(
@@ -358,10 +361,10 @@ describe('the tab Details', () => {
         record({ category: 'blocked', reason: 'session_failed', seq: 3, updated_at: '2026-11-21T12:00:03.000Z' }),
       ),
     );
-    expect(field('agent')).toHaveAttribute('data-state', 'no_agent');
-    expect(field('agent')).toHaveTextContent(EN.t('attention.overview.no_agent'));
+    expect(field('agent')).toHaveAttribute('data-state', 'failed');
+    expect(field('agent')).toHaveTextContent(EN.t('attention.state.failed'));
     act(() => putAttention(t.store, t.org, record({ seq: 2, updated_at: '2026-11-21T12:00:02.000Z' })));
-    expect(field('agent')).toHaveAttribute('data-state', 'no_agent');
+    expect(field('agent')).toHaveAttribute('data-state', 'failed');
     act(() =>
       putAttention(
         t.store,
@@ -369,9 +372,9 @@ describe('the tab Details', () => {
         record({ category: 'done', reason: 'closed', seq: 4, updated_at: '2026-11-21T12:00:04.000Z' }),
       ),
     );
-    // the row (still open, e.g. just reopened) overtakes a done/closed record: not "closed" above an open task
-    expect(field('agent')).toHaveAttribute('data-state', 'unknown');
-    expect(field('agent')).toHaveTextContent('Not known yet');
+    // the row (still open, e.g. just reopened) overtakes a done/closed record: not "Closed" above an open task
+    expect(field('agent')).toHaveAttribute('data-state', 'working');
+    expect(field('agent')).not.toHaveTextContent(EN.t('attention.state.closed'));
     // a closed task has no agent, whatever its record says
     act(() => putAttention(t.store, t.org, record({ seq: 5, updated_at: '2026-11-21T12:00:05.000Z' })));
     expect(field('agent')).toHaveAttribute('data-state', 'working');
@@ -383,20 +386,21 @@ describe('the tab Details', () => {
     expect(field('agent')).toHaveAttribute('data-state', 'closed');
   });
 
-  it('says "Not known yet" without a record from an older hub, and "No agent" for a task never started', async () => {
+  it('without a record from an older hub follows the row, and says "No agent started" for a task never started', async () => {
     const { t } = await detailsPage();
     await waitFor(() => expect(t.client.of(`GET /v1/tasks/${TASK}`)).toHaveLength(1));
-    expect(field('agent')).toHaveAttribute('data-state', 'unknown');
-    expect(field('agent')).toHaveTextContent('Not known yet');
+    expect(field('agent')).toHaveAttribute('data-state', 'working');
+    expect(field('agent')).toHaveTextContent(EN.t('attention.state.working'));
     cleanup();
     await detailsPage({ task: { main_session_id: null }, attention: null });
-    expect(field('agent')).toHaveAttribute('data-state', 'no_agent');
+    expect(field('agent')).toHaveAttribute('data-state', 'none');
+    expect(field('agent')).toHaveTextContent(EN.t('attention.state.none'));
     // a record of another task, or a malformed one, is ignored
     cleanup();
     const other = await detailsPage({ attention: record({ task_id: '0190f000-0000-7000-8000-000000000099' }) });
     await waitFor(() => expect(other.t.client.of(`GET /v1/tasks/${TASK}`)).toHaveLength(1));
     expect(other.t.store.getState().attention.rows).toEqual({});
-    expect(field('agent')).toHaveAttribute('data-state', 'unknown');
+    expect(field('agent')).toHaveAttribute('data-state', 'working');
     cleanup();
     const malformed = await detailsPage({ attention: { ...record(), category: 'nope' } });
     await waitFor(() => expect(malformed.t.client.of(`GET /v1/tasks/${TASK}`)).toHaveLength(1));
@@ -525,11 +529,11 @@ describe('the tab Details', () => {
       'Letzte Änderung',
       'Kosten',
     ]);
-    await waitFor(() => expect(field('agent')).toHaveTextContent(createI18n('de').t('attention.overview.waiting')));
+    await waitFor(() => expect(field('agent')).toHaveTextContent('Frage an dich · Der Agent bittet um deine Freigabe'));
     expect(screen.getByTestId('task.details.pulls')).toHaveAccessibleName('Pull Requests');
     cleanup();
     await detailsPage({ locale: 'de', task: { state: 'closed', closed_at: '2026-11-21T12:00:00.000Z' } });
-    expect(field('agent')).toHaveTextContent('Task geschlossen');
+    expect(field('agent')).toHaveTextContent('Abgeschlossen');
   });
 
   it('stacks in one column on a phone and wraps long values', async () => {
