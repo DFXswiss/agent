@@ -24,7 +24,7 @@ from agent_runner.crypto.encoding import body_json, format_time, parse_json, par
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7, uuid7
 
-KINDS = ("github", "anthropic_api_key", "claude_subscription", "mailbox", "dfx_debug", "personal_rules")
+KINDS = ("github", "anthropic_api_key", "claude_subscription", "mailbox", "dfx_debug", "personal_rules", "kas")
 RULES_MAX_CHARS = 20000
 """The `text` bound of `contracts/credentials/personal_rules.json` (ADR-344)."""
 LOGIN_RE = re.compile(r"[A-Za-z0-9-]{1,39}")
@@ -168,6 +168,21 @@ def valid_dfx_debug(body: dict[str, Any]) -> bool:
     )
 
 
+KAS_LOGIN_RE = re.compile(r"[a-z0-9]{1,32}")
+"""A KAS login (`contracts/credentials/kas.json`), the name of the account at the mail provider (`w0…`)."""
+
+
+def valid_kas(body: dict[str, Any]) -> bool:
+    """A body of `contracts/credentials/kas.json`: the login of a KAS account and its password."""
+    password = body.get("password")
+    return (
+        set(body) == {"login", "password"}
+        and _text(body["login"], KAS_LOGIN_RE)
+        and isinstance(password, str)
+        and 1 <= len(password) <= 1024
+    )
+
+
 def _subscription(body: dict[str, Any]) -> bool:
     keys = {"token", "email", "kind", *(("expires_at",) if "expires_at" in body else ())}
     return (
@@ -199,6 +214,7 @@ BODY_CHECKS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "mailbox": valid_mailbox,
     "dfx_debug": valid_dfx_debug,
     "personal_rules": _personal_rules,
+    "kas": valid_kas,
 }
 """The body check of each kind; every other kind is a subscription record."""
 
