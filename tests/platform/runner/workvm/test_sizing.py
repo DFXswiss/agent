@@ -314,6 +314,31 @@ def test_a_smaller_start_in_flight_is_started_again_larger(world: World, monkeyp
     assert any(line.endswith("error=resized") for line in world.logs if "implicit_start_failed" in line)
 
 
+def test_enlarged_is_kept_while_the_larger_vm_still_starts(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The replacement starts cold and the call answers `starting`: that answer and the first job on the new VM say
+    `enlarged`; a later job says `declared`."""
+    monkeypatch.setattr(manager_module, "START_JOIN_SECONDS", 0.05)
+    gate = Gate()
+
+    async def body(vms: WorkVms) -> list[dict[str, Any]]:
+        await guest(vms)
+        await vms.call(None, session(), "workvm_exec", run("jest"))
+        vms.deps.base_for = gate.base_for
+        answers = [await vms.call(None, session(), "workvm_exec", run("bash ci.sh"))]
+        gate.event.set()
+        for start in list(vms.starting.values()):
+            await asyncio.wait({start.task})
+        answers.append(await vms.call(None, session(), "workvm_exec", run("bash ci.sh")))
+        answers.append(await vms.call(None, session(), "workvm_exec", run("bash ci.sh")))
+        return answers
+
+    starting, first, later = world.run(body)
+    assert starting["state"] == "starting"
+    reasons = [answer["resources"]["reason"] for answer in (starting, first, later)]
+    assert reasons == ["enlarged", "enlarged", "declared"]
+    assert first["resources"]["message"] == ENLARGED
+
+
 def test_the_starting_answer_of_an_older_guest_has_no_resources(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(manager_module, "START_JOIN_SECONDS", 0.05)
     gate = Gate()

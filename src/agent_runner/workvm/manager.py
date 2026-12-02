@@ -457,6 +457,8 @@ class WorkVms:
         self.start_times = StartTimes()
         self.resume_failures: dict[str, int] = {}
         """Failed starts in a row of a stopped VM that was kept with its disk (`_keep_stopped`, HOT-42)."""
+        self.enlarged: dict[str, str] = {}
+        """Per VM begun in place of a smaller one: that one's size, until its first job records `enlarged` (ADR-390)."""
         deps.admission.counters[WORK] = self.active
         """The active work, browser and test VMs count for the order of the kinds in the device's admission."""
         deps.admission.counters[CI] = self.active_ci
@@ -1795,7 +1797,9 @@ class WorkVms:
             except OperationFailed as failed:
                 raise CallFailed("params_invalid", str(failed.message)) from None
         previous: str | None = None
-        while isinstance(found := await self._call_vm(session, tool, arguments, begun, choice), TooSmall):
+        while isinstance(
+            found := await self._call_vm(session, tool, arguments, begun, choice=choice, previous=previous), TooSmall
+        ):
             previous = previous or found.vm.size
             assert choice is not None  # only a call with a choice finds its VM too small
             try:
@@ -1813,7 +1817,8 @@ class WorkVms:
             except WorkVmError:
                 raise CallFailed("unavailable", NOT_RUNNING) from None
             self.last_call[vm.id] = self.deps.now()
-            ran = self._ran(need, vm, previous)
+            # the VM that replaced a smaller one: also when an earlier call began its start (`enlarged`)
+            ran = self._ran(need, vm, self.enlarged.pop(vm.id, None) or previous)
             try:
                 result = await self._tool(env, vm, session, tool, arguments=arguments, begun=begun, choice=ran)
             finally:
@@ -1864,7 +1869,9 @@ class WorkVms:
         tool: str,
         arguments: Mapping[str, Any],
         begun: float,
+        *,
         choice: Choice | None = None,
+        previous: str | None = None,
     ) -> WorkVm | dict[str, Any] | TooSmall:
         """The VM of a call: a stopped one is started again; `workvm_exec` and `workvm_browse` without one start it or
         join the start in flight (its `starting` answer while it goes on) - with the size of `choice` (`workvm_exec`,
@@ -1889,7 +1896,7 @@ class WorkVms:
         start = self._in_flight(session, vm)
         found: WorkVm | dict[str, Any] | None = vm
         if tool in IMPLICIT_TOOLS and (vm is None or start is not None):
-            found = await self._implicit(session, _join_seconds(tool, arguments, begun), choice)
+            found = await self._implicit(session, _join_seconds(tool, arguments, begun), choice, previous)
         elif start is not None:
             raise CallFailed("unavailable", NOT_RUNNING)
         if found is None:
@@ -1915,7 +1922,7 @@ class WorkVms:
         return start if start is not None and (vm is None or vm.id == start.vm.id) else None
 
     async def _implicit(
-        self, session: LocalSession, wait: float, choice: Choice | None = None
+        self, session: LocalSession, wait: float, choice: Choice | None = None, previous: str | None = None
     ) -> WorkVm | dict[str, Any] | None:
         """A VM of the size of `choice` (standard without one) for a tool call without one: the start of the scope that
         is in flight is joined - a start of a smaller size is cancelled first and a new one begins (ADR-390) -, else a
@@ -1934,15 +1941,17 @@ class WorkVms:
             if failed is not None:
                 raise CallFailed("unavailable", str(failed.failure))
             start = self._begin(session, size)
+            if previous is not None:  # it replaces a smaller VM: its first job records `enlarged` (`call`)
+                self.enlarged[start.vm.id] = previous
         done, _ = await asyncio.wait({start.task}, timeout=wait)
         if not done:
             if not await current_guest(self.deps.db, session.vm_id, START_ANSWER):
                 raise CallFailed("unavailable", NOT_RUNNING)
             answer = self._starting_answer(start)
             if choice is not None:
-                answer["resources"] = resources.choose(
-                    choice.need, SIZES, SIZE_ORDER, max_size=start.vm.size, floor=start.vm.size
-                ).body()
+                shown = resources.choose(choice.need, SIZES, SIZE_ORDER, max_size=start.vm.size, floor=start.vm.size)
+                replaced = self.enlarged.get(start.vm.id)
+                answer["resources"] = (shown if replaced is None else resources.enlarged(shown, replaced)).body()
             return answer
         if start.task.cancelled():
             raise CallFailed("unavailable", START_CANCELLED)

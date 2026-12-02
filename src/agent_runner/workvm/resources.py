@@ -20,12 +20,15 @@ of `workvm_exec`, for `workvm.request` with a `command` and for `test.run`.
 
 `cpus` (1-256) and `memory` (`<n>MiB` or `<n>GiB`, at most 4 TiB) are required, `disk` (`<n>GiB`, at most 64 TiB) is
 optional; every key at most once, nothing else on the line. **Strict**: a declaration line that does not follow this
-format, two declarations in one header or comment block, or an `agent-resources` entry of a `package.json` that is not
+format (also `agent-resources` without its colon, `agent-resources=` or in another casing), two declarations in one
+header or comment block, or an `agent-resources` entry of a `package.json` that is not
 a text in this format is an error that names the file and the line (`DeclarationError`); it is never ignored.
 
-**Resolution** (`declared`): the command of the job is split like the shell splits it (`shlex`, operators `;`, `&&`,
-`||`, `|`, `&`, sub-shells, redirections dropped); `cd` (and `pushd`) moves the working directory of the following
-commands (inside a sub-shell only until it closes; a brace group `{ ...; }` and the words of `if`/`while` keep it).
+**Resolution** (`declared`): the command of the job is split like the shell splits it (`shlex`, lines, operators `;`,
+`&&`, `||`, `|`, `&`, sub-shells, redirections dropped; a line continuation joins lines, a word that starts with `#`
+begins a comment, the lines of a here-document are text); `cd`, `cd -`, `pushd` and `popd` move the working directory
+of the following commands (inside a sub-shell only until it closes; a brace group `{ ...; }` and the words of
+`if`/`while` keep it; an absolute path inside `/workspace` needs no known directory).
 Prefixes are skipped (`VAR=value`, `sudo`, `env`, `time`, `nice`,
 `nohup`, `exec`, `command`, `timeout`, `uv run`, `poetry run`, `pipenv run`, `pdm run`, `npx`). Then per simple
 command, as far as it can be resolved deterministically:
@@ -35,7 +38,8 @@ command, as far as it can be resolved deterministically:
   extension (`python app`, `node ./server` name a directory or a module); `bash -c TEXT` resolves TEXT,
   `bash -eo pipefail FILE` skips the option's name;
 - a command word with a `/` (`./run.sh`, `scripts/ci.py`): the header of that file;
-- `npm|yarn|pnpm run NAME` (also `npm test`, `npm start`, `yarn NAME`, `--prefix`/`-C`/`--dir`/`--cwd`): the
+- `npm|yarn|pnpm run NAME` (also `npm test`, `npm start`, `yarn NAME`; `--prefix`/`-C`/`--dir`/`--cwd` before or
+  after NAME, up to `--`): the
   `agent-resources` entry of NAME in `package.json`, else the script's own command, resolved the same way;
 - `make [TARGET...]` (`-C`, `-f`): the declaration above each target's rule, else the file's own; no target is the
   default goal (`.DEFAULT_GOAL`, else the first rule);
@@ -85,7 +89,11 @@ Read = Callable[[Sequence[str]], Awaitable[Mapping[str, bytes]]]
 """Reads workspace files (paths relative to the workspace root); a missing file is absent from the answer."""
 
 _MARKERS = ("<!--", "/*", "//", "--", "#", ";", "%", "*", "'")
-_NO_COLON = "\0"
+_MALFORMED = "\0"
+_LINE = "\x1e"
+"""The word a line end of a command becomes (`_tokens`)."""
+_ASSIGNMENT = re.compile(r"^[^:=#\s][^:=]*?\s*(?:::=|:::=|:=|\?=|\+=|!=|=)")
+"""A Makefile variable assignment (`VAR ::= 1`, `VAR := 1`, `VAR ?= 1`): no rule, whatever colons it has."""
 _REM = re.compile(r"(?i)rem(?=\s)")
 _ITEM = re.compile(r"^([a-z]+)=([0-9]+)([A-Za-z]*)$")
 _RULE = re.compile(r"^([^\s:=#][^:=]*?)\s*::?(?!=)")
@@ -269,20 +277,23 @@ def _declaration(raw: str) -> str | None:
     else:
         return None
     rest = rest.lstrip("#/;%*-!' \t")
-    if not rest.startswith(KEYWORD):
+    if not rest.lower().startswith(KEYWORD):
         return None
-    rest = rest[len(KEYWORD) :]
-    if not rest.startswith(":"):
-        # `agent-resources cpus=8 ...` is a declaration without its colon; `agent-resources-x` is another word
-        return _NO_COLON if rest == "" or rest[0].isspace() else None
-    rest = rest[1:].strip()
+    word, tail = rest[: len(KEYWORD)], rest[len(KEYWORD) :]
+    if tail[:1] not in ("", ":", "=") and not tail[0].isspace():
+        return None  # another word (`agent-resources-docs`)
+    if word != KEYWORD or not tail.startswith(":"):
+        # `agent-resources cpus=8`, `agent-resources= ...`, `Agent-Resources: ...`: a declaration written wrongly
+        return _MALFORMED
+    rest = tail[1:].strip()
     for closing in ("*/", "-->"):
         rest = rest.removesuffix(closing).rstrip()
     return rest
 
 
 def _lines(data: bytes) -> list[str]:
-    return data[:READ_LIMIT].decode("utf-8", errors="replace").splitlines()
+    """The lines of a file (a UTF-8 byte-order mark at its start is no part of the first line)."""
+    return data[:READ_LIMIT].decode("utf-8-sig", errors="replace").splitlines()
 
 
 def _one_of(path: str, lines: Sequence[tuple[int, str]]) -> Need | None:
@@ -293,8 +304,8 @@ def _one_of(path: str, lines: Sequence[tuple[int, str]]) -> Need | None:
         text = _declaration(raw)
         if text is None:
             continue
-        if text == _NO_COLON:
-            raise DeclarationError(path, number, f"write {KEYWORD}: followed by the values (a colon is missing)")
+        if text == _MALFORMED:
+            raise DeclarationError(path, number, f"write {KEYWORD}: in lower case with a colon, then the values")
         if found is not None:
             raise DeclarationError(path, number, f"a second declaration (the first is line {first})")
         found, first = parse(text, path, number), number
@@ -355,7 +366,7 @@ def makefile(path: str, data: bytes, targets: Sequence[str]) -> Need | None:
             continue
         if goal is None and (found := _GOAL.match(line)):
             goal = found.group(1)
-        rule = _RULE.match(line)
+        rule = None if _ASSIGNMENT.match(line) else _RULE.match(line)
         if rule is None:
             continue
         for name in rule.group(1).split():
@@ -412,11 +423,14 @@ def relative(cwd: str) -> str | None:
 
 
 def join(base: str | None, path: str) -> str | None:
-    """`path` seen from the workspace directory `base`, as a workspace path; None outside the workspace."""
-    if base is None or not path or path.startswith("~") or "$" in path:
+    """`path` seen from the workspace directory `base` (None: unknown), as a workspace path; None outside the workspace
+    or when it depends on the unknown directory. An absolute path does not depend on it."""
+    if not path or path.startswith("~") or "$" in path:
         return None
     if path.startswith("/"):
         return relative(path)
+    if base is None:
+        return None
     joined = posixpath.normpath(posixpath.join(base, path))
     if joined == ".":
         return ""
@@ -424,8 +438,12 @@ def join(base: str | None, path: str) -> str | None:
 
 
 def _tokens(command: str) -> list[str] | None:
-    lexer = shlex.shlex(command.replace("\n", " ; "), posix=True, punctuation_chars=";&|()<>")
+    """The words and operators of `command`; every line end is the word `_LINE`. A line continuation joins its lines;
+    a `#` is kept in the word (it starts a comment only at the start of a word, which `command` drops)."""
+    text = command.replace("\\\n", " ").replace("\n", f" {_LINE} ")
+    lexer = shlex.shlex(text, posix=True, punctuation_chars=";&|()<>")
     lexer.whitespace_split = True
+    lexer.commenters = ""
     try:
         return list(lexer)
     except ValueError:  # an open quote: the shell refuses it as well
@@ -463,49 +481,82 @@ def _options(words: list[str], with_argument: frozenset[str]) -> list[str]:
 class _Resolver:
     def __init__(self, read: Read) -> None:
         self.read = read
+        self.dirs: list[str | None] = []
+        """The directory stack of `pushd` and `popd`."""
+        self.previous: str | None = None
+        """The directory before the last `cd` (`cd -`)."""
 
     async def files(self, paths: Sequence[str]) -> Mapping[str, bytes]:
         return await self.read(list(dict.fromkeys(paths)))
 
-    async def command(self, command: str, cwd: str | None, depth: int) -> Need | None:
+    async def command(self, command: str, cwd: str | None, depth: int) -> Need | None:  # noqa: PLR0912
+        """The declaration of the simple commands of `command`, the working directory followed from one to the next;
+        a comment (a word that starts with `#`) ends its line, and the lines of a here-document (`<<EOF` ... `EOF`)
+        are text, not commands."""
         tokens = _tokens(command)
         if tokens is None or depth > MAX_DEPTH:
             return None
         need: Need | None = None
         stack: list[str | None] = []
         words: list[str] = []
-        skip = False
-        for token in [*tokens, ";"]:
-            if skip:
-                skip = False
+        skip = heredoc = comment = False
+        pending: list[str] = []
+        body: list[str] | None = None
+        for token in [*tokens, _LINE]:
+            if body is not None:  # inside a here-document: up to the line that is only its delimiter
+                if token != _LINE:
+                    body.append(token)
+                elif body == [pending[0]]:
+                    pending.pop(0)
+                    body = [] if pending else None
+                else:
+                    body = []
                 continue
-            if _operator(token) and ("<" in token or ">" in token):
+            if skip:  # the target of a redirection; of `<<` the delimiter of a here-document
+                skip = False
+                if heredoc:
+                    pending.append(token.removeprefix("-"))
+                continue
+            if comment and token != _LINE:
+                continue
+            if token == _LINE or (_operator(token) and "<" not in token and ">" not in token):
+                cwd, found = await self._simple(words, cwd, depth)
+                need = _merged(need, found)
+                words, comment = [], False
+                if token == _LINE:
+                    body = [] if pending else None
+                    continue
+                for char in token:
+                    if char == "(":
+                        stack.append(cwd)
+                    elif char == ")" and stack:
+                        cwd = stack.pop()
+            elif _operator(token):
                 # a redirection and its target (`> out.log`, `2>&1`: the descriptor before it goes as well)
                 if words and words[-1].isdigit():
                     words.pop()
-                skip = True
-                continue
-            if not _operator(token):
+                skip, heredoc = True, token == "<<"
+            elif token.startswith("#"):
+                comment = True
+            else:
                 words.append(token)
-                continue
-            cwd, found = await self._simple(words, cwd, depth)
-            need = _merged(need, found)
-            words = []
-            for char in token:
-                if char == "(":
-                    stack.append(cwd)
-                elif char == ")" and stack:
-                    cwd = stack.pop()
         return need
 
     async def _simple(self, words: list[str], cwd: str | None, depth: int) -> tuple[str | None, Need | None]:
-        """One simple command: the working directory after it and its declaration."""
+        """One simple command: the working directory after it and its declaration (`cd`, `cd -`, `pushd`, `popd`
+        move the directory)."""
         words = _strip(words)
         if not words:
             return cwd, None
-        head = words[0]
-        if head in ("cd", "pushd"):
-            return (join(cwd, words[1]) if len(words) > 1 else None), None
+        head, target = words[0], (words[1] if len(words) > 1 else None)
+        if head in ("cd", "pushd", "popd"):
+            if head == "pushd":
+                self.dirs.append(cwd)
+            moved = self.previous if target == "-" else join(cwd, target) if target is not None else None
+            if head == "popd":
+                moved = self.dirs.pop() if self.dirs else None
+            self.previous = cwd
+            return moved, None
         return cwd, await self._program(words, cwd, depth)
 
     async def _program(  # noqa: PLR0911 - one return per kind of program
@@ -589,9 +640,10 @@ class _Resolver:
 
     async def _package(self, tool: str, rest: list[str], cwd: str | None, depth: int) -> Need | None:
         directory = cwd
-        script: str | None = None
+        names: list[str] = []
         index = 0
-        while index < len(rest):
+        # the options of the package directory may stand before or after the script's name, up to `--`
+        while index < len(rest) and rest[index] != "--":
             word = rest[index]
             option, _, value = word.partition("=")
             if option in ("--prefix", "-C", "--dir", "--cwd"):
@@ -602,12 +654,9 @@ class _Resolver:
             elif option in ("--workspace", "-w", "--filter", "-F", "--workspaces", "-ws", "-r", "--recursive"):
                 return None  # another package than the one in the directory
             elif not word.startswith("-"):
-                if word in _NPM_ALIASES:
-                    script = _NPM_ALIASES[word] or next((w for w in rest[index + 1 :] if not w.startswith("-")), None)
-                elif word in _NPM_LIFECYCLE or (tool != "npm" and word not in _YARN_BUILTINS):
-                    script = word
-                break
+                names.append(word)
             index += 1
+        script = _script_of(tool, names)
         if script is None or directory is None:
             return None
         path = posixpath.join(directory, "package.json") if directory else "package.json"
@@ -677,6 +726,19 @@ class _Resolver:
             if data is not None and (marker is None or any(line.strip() == marker for line in _lines(data))):
                 return header(path, data)
         return None
+
+
+def _script_of(tool: str, names: Sequence[str]) -> str | None:
+    """The package script `npm|yarn|pnpm` runs, from the words that are no option (`run test`, `test`, `t`, `start`,
+    for yarn and pnpm also a bare script name); None for a command of the tool (`install`, `ci`, `add`, ...)."""
+    if not names:
+        return None
+    first = names[0]
+    if first in _NPM_ALIASES:
+        return _NPM_ALIASES[first] or (names[1] if len(names) > 1 else None)
+    if first in _NPM_LIFECYCLE or (tool != "npm" and first not in _YARN_BUILTINS):
+        return first
+    return None
 
 
 def _looks_like_path(word: str) -> bool:

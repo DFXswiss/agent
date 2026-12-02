@@ -130,6 +130,14 @@ def with_(op_type: str, **changes: Any) -> dict[str, Any]:
     return {k: v for k, v in params.items() if v is not None}
 
 
+def test_a_work_vm_request_names_the_command_its_vm_is_for() -> None:
+    """ADR-390: `command` (the script whose resource declaration decides the size) and its `cwd` in the VM."""
+    params = {"size": "large", "scope": "session", "command": "bash ci.sh", "cwd": "/workspace/repo"}
+    assert checks.check(request("workvm.request", params)) == checks.effective("workvm.request", params, SETTINGS)
+    for bad in ({"cwd": "repo"}, {"cwd": 1}, {"command": ""}, {"command": "x" * 65537}):
+        assert refused("workvm.request", bad).code == "params_invalid", bad
+
+
 def test_the_rule_table_covers_every_type_with_the_contract_keys() -> None:
     assert set(checks.TYPES) == {entry["type"] for entry in INDEX["types"]}
     for op_type, rule in checks.TYPES.items():

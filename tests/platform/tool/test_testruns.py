@@ -74,7 +74,7 @@ def test_list_and_show(tool: Tool, hub: HubFake, account: User) -> None:
     wg, device, task, session, place = setup(tool, hub, account)
     assert tool.run("test", "list", "--session", session)[1]["runs"] == []
     first = body("tr-000000000001", started_at=at(60))
-    second = body("tr-000000000002", started_at=at(20), kind="lint")
+    second = body("tr-000000000002", started_at=at(20), kind="lint", resources=RESOURCES)
     same = body("tr-000000000003", started_at=at(20))
     log = add_log(hub, account, device, ref="tr-000000000001", output=b"collected 4 items\n", place=place)
     for item in (first, second, same, final("tr-000000000001", log, started_at=at(60))):
@@ -95,6 +95,10 @@ def test_list_and_show(tool: Tool, hub: HubFake, account: User) -> None:
         session,
     )
     assert "tail" not in done
+    # the size a run got and why is shown when its event names it (ADR-390)
+    assert listed["runs"][1]["resources"] == RESOURCES
+    assert "resources" not in done
+    assert tool.run("test", "show", "tr-000000000002", "--session", session)[1]["run"]["resources"] == RESOURCES
     whole = tool.run("test", "list", "--task", task)[1]
     assert len(whole["runs"]) == 4
     assert whole["session_id"] is None

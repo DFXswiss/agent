@@ -112,11 +112,24 @@ def test_lines_that_are_no_declaration_are_not_read(line: str) -> None:
     assert resources.header("x", f"{line}\n".encode()) is None
 
 
-def test_a_declaration_without_its_colon_is_an_error() -> None:
-    with pytest.raises(DeclarationError, match=r"x:1: write agent-resources: followed by the values"):
-        resources.header("x", b"# agent-resources cpus=8 memory=16GiB\n")
-    with pytest.raises(DeclarationError, match=r"x:2: write agent-resources:"):
-        resources.header("x", b"\n# agent-resources\n")
+@pytest.mark.parametrize(
+    "data",
+    [
+        b"# agent-resources cpus=8 memory=16GiB\n",  # no colon
+        b"# agent-resources= cpus=8 memory=16GiB\n",
+        b"# Agent-Resources: cpus=8 memory=16GiB\n",
+        b"# AGENT-RESOURCES cpus=8 memory=16GiB\n",
+        b"# agent-resources\n",
+    ],
+)
+def test_a_declaration_written_wrongly_is_an_error(data: bytes) -> None:
+    with pytest.raises(DeclarationError, match=r"x:1: write agent-resources: in lower case with a colon"):
+        resources.header("x", data)
+
+
+def test_a_byte_order_mark_does_not_hide_the_first_line() -> None:
+    data = b"\xef\xbb\xbf# agent-resources: cpus=8 memory=16GiB\n"
+    assert resources.header("x", data) == need(8, 16384, "x:1")
 
 
 def test_only_the_first_lines_are_read_and_two_declarations_are_an_error() -> None:
@@ -215,6 +228,9 @@ def test_makefile_without_rules_or_declarations() -> None:
     # the header declaration sits directly above a rule: it is that rule's, not the file's
     attached = b"# agent-resources: cpus=16 memory=32GiB\ntest:\n\ttrue\nlint:\n\ttrue\n"
     assert resources.makefile("Makefile", attached, ["lint"]) is None
+    # a variable assignment with colons is no rule: the default goal stays `test`
+    assigned = b"VAR ::= 1\nOTHER := 2\n# agent-resources: cpus=4 memory=8GiB\ntest:\n\ttrue\n"
+    assert resources.makefile("Makefile", assigned, []) == need(4, 8192, "Makefile:3")
     # a comment in the recipe of `build` is shell, not the block above `test`
     recipe = b"build:\n\tmake deps\n\t# agent-resources: cpus=16 memory=32GiB\ntest:\n\tpytest\n"
     assert resources.makefile("Makefile", recipe, ["test"]) is None
@@ -341,10 +357,35 @@ def test_operators_cd_subshells_and_redirections() -> None:
     assert declared("pushd repo\nbash ci.sh", files) == need(8, 16384, "repo/ci.sh:2")
     assert declared("bash ci.sh < input", files, cwd="/tmp") is None
     assert declared("bash ci.sh)", files, cwd="/workspace/repo") == need(8, 16384, "repo/ci.sh:2")
+    # an absolute path inside the workspace does not need the working directory
+    assert declared("bash /workspace/repo/ci.sh", files, cwd="/tmp") == need(8, 16384, "repo/ci.sh:2")
+    assert declared("cd /workspace/repo && ./ci.sh", files, cwd="/tmp") == need(8, 16384, "repo/ci.sh:2")
+    # popd and cd - go back
+    both = Need(8, 32768, 100, ("other/x.sh:1", "repo/ci.sh:2"))
+    assert declared("pushd other; bash x.sh; popd; cd repo; bash ci.sh", files) == both
+    assert declared("cd other && cd repo && cd - && bash x.sh", files) == need(2, 32768, "other/x.sh:1", disk=100)
+    assert declared("popd; bash repo/ci.sh", files) is None  # an empty stack: unknown
     # a brace group and a compound command keep the directory of the shell
     assert declared("{ cd repo && bash ci.sh; }", files) == need(8, 16384, "repo/ci.sh:2")
     assert declared("{ cd repo; } && bash ci.sh", files) == need(8, 16384, "repo/ci.sh:2")
     assert declared("if true; then cd repo; fi; bash ci.sh", files) == need(8, 16384, "repo/ci.sh:2")
+
+
+def test_comments_line_continuations_and_here_documents() -> None:
+    files = {"ci.sh": SCRIPT, "big.sh": b"# agent-resources: cpus=16 memory=32GiB\n"}
+    for command in (
+        "# run the tests\n./ci.sh",
+        "echo $# && ./ci.sh",
+        "curl -s http://example.test/#frag; ./ci.sh",
+        "./ci.sh # ./big.sh is only a comment",
+        "bash \\\n  ci.sh",
+        "cat <<EOF > note.txt\n./big.sh\nEOF\n./ci.sh",
+        "cat <<-'END' | tee x\n\t./big.sh\n\tEND\n./ci.sh",
+        "cat <<A <<B\n./big.sh\nA\n./big.sh\nB\n./ci.sh",
+        "cat <<<'./big.sh'; ./ci.sh",
+    ):
+        assert declared(command, files) == LARGE, command
+    assert declared("cat <<EOF\n./ci.sh", files) is None  # a here-document without its end is all text
 
 
 def test_prefixes_are_skipped() -> None:
@@ -384,6 +425,10 @@ def test_npm_yarn_and_pnpm_scripts() -> None:
         "yarn --cwd web run test",
         "pnpm --dir web test",
         "pnpm --dir=web run test",
+        "npm test --prefix web",
+        "npm run test --prefix=web",
+        "npm run --prefix web test",
+        "npm --prefix web test -- --prefix elsewhere",
     ):
         assert declared(command, files) == test, command
     assert declared("cd web && yarn e2e", files) == need(16, 32768, "web/package.json:9")

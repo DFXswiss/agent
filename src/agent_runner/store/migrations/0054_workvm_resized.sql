@@ -7,3 +7,7 @@ ALTER TABLE runner.workvm
     ADD CONSTRAINT workvm_delete_reason_check CHECK (delete_reason IN ('released', 'idle', 'session_ended',
         'task_closed', 'failed', 'restart', 'run_ended', 'credit_exhausted', 'session_paused', 'browser_closed',
         'browser_idle', 'vm_lost', 'login_ended', 'ci_ended', 'resized'));
+
+-- `test_run.resources`: the declared need, the size and the reason of the run (`workvm_resources` of
+-- `contracts/ops/objects.json`), written when the run starts, so a run ended after a restart still names them.
+ALTER TABLE runner.test_run ADD COLUMN resources jsonb;

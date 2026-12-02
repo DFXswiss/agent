@@ -431,6 +431,8 @@ def test_after_a_restart_a_running_run_ends_error(world: World) -> None:
     (final,) = events(world)
     assert (final["state"], final["reason"]) == ("error", "restart")
     assert final["ended_at"] is not None
+    # the size the run got and why was written when it started, so it survives the restart (ADR-390)
+    assert row["result"]["resources"]["reason"] == final["resources"]["reason"] == "not_declared"
 
 
 RUN_ID = "tr-00000000000a"

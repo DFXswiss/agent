@@ -431,11 +431,13 @@ class TestRuns:
         async with self.store.db.connection() as conn:
             cursor = await conn.execute(
                 "SELECT run_id, operation_id::text, session_id::text, task_id::text, org_id::text, wg_id::text, kind,"
-                " command, cwd, size, timeout_seconds, started_at, workvm_id FROM runner.test_run"
+                " command, cwd, size, timeout_seconds, started_at, workvm_id, resources FROM runner.test_run"
                 " WHERE state = 'running' ORDER BY started_at, run_id"
             )
             rows = await cursor.fetchall()
-        for run_id, operation_id, session_id, task_id, org_id, wg_id, kind, command, cwd, size, timeout, at, vm in rows:
+        for row in rows:
+            run_id, operation_id, session_id, task_id, org_id, wg_id = row[:6]
+            kind, command, cwd, size, timeout, at, vm = row[6:13]
             run = Run(
                 run_id=run_id,
                 operation_id=operation_id,
@@ -447,6 +449,7 @@ class TestRuns:
                 timeout=timeout,
                 started_at=at,
                 ready_ms=0,
+                resources=row[13],  # written when the run started (ADR-390); None for a run of an older runner
             )
             outcome = Outcome()
             tail, log = await self._salvage(vm, run, outcome)
@@ -461,6 +464,8 @@ class TestRuns:
                 "tail": tail,
                 "reason": "restart",
             }
+            if run.resources is not None:
+                run.result["resources"] = run.resources
             await self._end(run, "error")
             self.store.log(
                 f"runner.testrun ended run_id={run_id} state=error reason=restart logged={int(log is not None)}"
@@ -503,8 +508,8 @@ class TestRuns:
         async with self.store.db.connection() as conn:
             await conn.execute(
                 "INSERT INTO runner.test_run (run_id, operation_id, session_id, task_id, org_id, wg_id, workvm_id,"
-                " kind, command, cwd, size, timeout_seconds, digest, state, started_at)"
-                " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'running', %s)",
+                " kind, command, cwd, size, timeout_seconds, digest, state, started_at, resources)"
+                " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'running', %s, %s::jsonb)",
                 (
                     run.run_id,
                     run.operation_id,
@@ -520,6 +525,7 @@ class TestRuns:
                     run.timeout,
                     digest,
                     run.started_at,
+                    json.dumps(run.resources),
                 ),
             )
 

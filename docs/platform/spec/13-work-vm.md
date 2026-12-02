@@ -68,7 +68,8 @@ agent-resources: cpus=8 memory=16GiB disk=100GiB
 
 `cpus` (1–256) and `memory` (`<n>MiB` or `<n>GiB`, at most 4096 GiB) are required, `disk` (`<n>GiB`) is optional;
 every key at most once, nothing else. **Strict**: a line that starts like a declaration but does not follow the
-format (also a missing colon), two declarations in one header or comment block, or a `package.json` entry that is not
+format (also a missing colon, `agent-resources=` or another casing such as `Agent-Resources:`), two declarations in
+one header or comment block (a UTF-8 byte-order mark before line 1 is no part of it), or a `package.json` entry that is not
 such a text is an error naming the file and the line (`workvm_exec`: tool error `params_invalid`; `workvm.request`,
 `test.run`: `params_invalid`). It is never ignored.
 
@@ -96,16 +97,18 @@ test-all:
 {"scripts": {"test": "vitest run"}, "agent-resources": {"test": "cpus=8 memory=16GiB"}}
 ```
 
-**Which file** – the command is split like the shell splits it (`;`, `&&`, `||`, `|`, `&`, sub-shells, redirections);
-`cd`/`pushd` move the working directory (inside a sub-shell until it closes; a brace group `{ …; }` and the words of
-`if`/`while` keep it); prefixes are skipped (`VAR=value`,
+**Which file** – the command is split like the shell splits it (lines, `;`, `&&`, `||`, `|`, `&`, sub-shells,
+redirections; a line continuation joins lines, a word that starts with `#` begins a comment to the line end, the lines
+of a here-document `<<EOF` … `EOF` are text); `cd`, `cd -`, `pushd` and `popd` move the working directory (inside a
+sub-shell until it closes; a brace group `{ …; }` and the words of `if`/`while` keep it; an absolute path inside
+`/workspace` needs no known directory); prefixes are skipped (`VAR=value`,
 `sudo`, `env`, `time`, `nice`, `nohup`, `exec`, `command`, `timeout`, `uv`/`poetry`/`pipenv`/`pdm run`, `npx`). Per
 simple command:
 
 | Command | Declaration read |
 |---|---|
 | `bash\|sh\|zsh\|dash\|ksh FILE`, `python FILE`, `node\|tsx\|ts-node\|bun\|deno run\|ruby\|perl\|php\|Rscript\|lua\|pwsh FILE`, a path (`./ci.sh`) | the header of FILE (a shell's FILE needs a file extension or a `/`, an interpreter's a file extension: `python app` and `node ./server` name a directory or a module); `bash -c TEXT` resolves TEXT; `bash -eo pipefail FILE` skips the option's name |
-| `npm\|yarn\|pnpm [run] NAME` (`npm test`, `--prefix`, `-C`, `--dir`, `--cwd`) | the `agent-resources` entry of NAME in that `package.json`, else NAME's own command resolved the same way (at most 4 levels) |
+| `npm\|yarn\|pnpm [run] NAME` (`npm test`, `--prefix`, `-C`, `--dir`, `--cwd` before or after NAME, up to `--`) | the `agent-resources` entry of NAME in that `package.json`, else NAME's own command resolved the same way (at most 4 levels) |
 | `make [TARGET…]` (`-C`, `-f`) | above each target's rule, else the file's own; no target: `.DEFAULT_GOAL`, else the first rule |
 | `pytest`, `python -m pytest` | the header of the `-c`/`--config-file` file, else of the first of `pytest.ini`, `.pytest.ini`, `pyproject.toml` with `[tool.pytest.ini_options]`, `tox.ini` with `[pytest]`, `setup.cfg` with `[tool:pytest]` upwards from `--rootdir`, else from the common ancestor of the path arguments (`.`, or words with a `/`, `::` or `.py` whose last part is a directory or a `.py` file - a number, a file of another kind or a hidden file is an option's value; a file stands for its directory, `path::test` for its path), else from the working directory |
 
