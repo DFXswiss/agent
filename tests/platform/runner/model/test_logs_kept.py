@@ -160,3 +160,13 @@ def test_which_steps_run_anthropic_models() -> None:
         "api_key",
         access.OPERATOR,
     ]
+
+
+@pytest.mark.parametrize(
+    ("step", "logs", "left_out"),
+    [("platform", False, False), (access.OPERATOR, True, False), ("platform", True, True)],
+)
+def test_a_step_outside_anthropic_is_left_out_only_after_a_read(step: str, *, logs: bool, left_out: bool) -> None:
+    found = access.Walk()
+    assert access.kept(found, step, logs=logs) is left_out
+    assert found.logs is left_out

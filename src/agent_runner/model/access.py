@@ -464,6 +464,15 @@ async def logs_read(env: Any, desired: Desired) -> bool:
         return await log_reads.task_read(conn, desired.task_id)
 
 
+def kept(found: Walk, step: str, *, logs: bool) -> bool:
+    """`step` is left out because the task has read production logs (`logs`) and its access is outside Anthropic:
+    production logs never leave Anthropic, whatever the settings allow (`Walk.logs` records it)."""
+    if not logs or anthropic(step):
+        return False
+    found.logs = True
+    return True
+
+
 def serves(env: Any, desired: Desired, step: str) -> bool:
     """The access of `step` may run the session's model: always, unless the model is required
     (`Desired.model_required`) and the catalog does not allow it for the step's access kind."""
@@ -544,10 +553,7 @@ async def walk(env: Any, desired: Desired, *, probe: bool = False) -> Walk:
             if fits:
                 found.fitting.append(step)
                 await _own_step(env, desired, base, step, status, walk=found)
-        elif not fits:
-            continue
-        elif logs and not anthropic(step):
-            found.logs = True  # production logs never leave Anthropic, whatever the settings allow
+        elif not fits or kept(found, step, logs=logs):
             continue
         elif own and not settings.crossing:
             found.fitting.append(step)
