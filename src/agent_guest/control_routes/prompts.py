@@ -9,7 +9,9 @@
 * op ``prompt.check {session_id, prompt: string | null} -> {accepted, speaker}`` - the UserPromptSubmit decision of
   the API process (``prompts.PromptRegistry.decide``) with the sender line of exactly the row it accepted, read in
   the same transaction (``null``: refused, or a row without one); ``prompt`` ``null`` stands for a hook body that
-  could not be read (refused).
+  could not be read (refused). With ``answer_by`` (HOT-51 stage 2) a decision taken after that time - the API process
+  has already answered Claude Code with the closed ``block`` - is the refusal, so the registered prompt stays unused
+  and its delivery goes on as after any refusal.
 * ``SESSION_EVENTS["agent_starting"]`` - the TUI-ready watcher of ``delivery.py`` (``prompt_delivering`` and the
   deferred initial prompt).
 * ``STARTUP`` - after a restart of the control process the TUI-ready watcher of every ``agent_starting`` session is
@@ -19,6 +21,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from agent_guest import delivery
@@ -40,13 +43,26 @@ def register(context: ControlContext, request: Request) -> Response:
     return json_response({"state": "registered"})
 
 
+def answer_by(args: dict[str, Any]) -> float | None:
+    """The optional ``answer_by`` of a decision op: the system-wide monotonic time (``time.monotonic``, the same clock
+    in every process of the VM) by which the API process must have the decision; after it the API process has given
+    Claude Code the closed answer, so the decision must be that closed one too (HOT-51 stage 2)."""
+    value = args.get("answer_by")
+    if value is None:
+        return None
+    if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+        raise StateError("request_invalid")
+    return float(value)
+
+
 def check(context: ControlContext, args: dict[str, Any]) -> dict[str, Any]:
     session_id, prompt = args.get("session_id"), args.get("prompt")
-    if set(args) != {"session_id", "prompt"} or not isinstance(session_id, str):
+    if not {"session_id", "prompt"} <= set(args) <= {"session_id", "prompt", "answer_by"}:
         raise StateError("request_invalid")
-    if prompt is not None and not isinstance(prompt, str):
+    if not isinstance(session_id, str) or (prompt is not None and not isinstance(prompt, str)):
         raise StateError("request_invalid")
-    accepted, speaker = PromptRegistry(context.journal, context.state).decide(session_id, prompt)
+    registry = PromptRegistry(context.journal, context.state)
+    accepted, speaker = registry.decide(session_id, prompt, answer_by=answer_by(args))
     return {"accepted": accepted, "speaker": speaker}
 
 

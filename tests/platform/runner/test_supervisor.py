@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import io
 import os
+import resource
 import signal
 import time
 from collections.abc import Callable
@@ -130,6 +132,44 @@ def test_a_task_that_keeps_failing_raises_the_alarm_and_stays_in_its_restart() -
     assert seen[10] == ["sync"]
     assert "restart_limit" not in text
     assert "secret detail" not in text
+
+
+def test_a_task_out_of_descriptors_is_named_and_raises_the_alarm() -> None:
+    """HOT-61: `EMFILE` (as the cause of another error, then directly) is no silent restart loop: the errno in
+    `task_failed` exactly once and one `runner.alert open_files_exhausted` per failure, with the count and the limit."""
+    clock = Clock()
+    calls = {"n": 0}
+    stop: list[Callable[[], None]] = []
+
+    async def starved(_ctx: object) -> None:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            try:
+                raise OSError(errno.EMFILE, "Too many open files")
+            except OSError as exc:
+                raise Boom("secret detail") from exc
+        if calls["n"] == 2:
+            raise OSError(errno.EMFILE, "Too many open files in /secret/path")
+        stop[0]()
+        await asyncio.Event().wait()
+
+    sup, log = make([TaskSpec("workvm_health", starved)], clock)
+    stop.append(sup.request_stop)
+    assert asyncio.run(sup.run(Ctx())) == 0
+    lines = log.getvalue().splitlines()
+    failed = [line for line in lines if line.startswith("runner.supervisor task_failed name=workvm_health")]
+    assert len(failed) == 2
+    assert failed[0].startswith("runner.supervisor task_failed name=workvm_health error=Boom at=")
+    assert failed[0].endswith(" restarts=1 errno=EMFILE")
+    assert failed[1].startswith("runner.supervisor task_failed name=workvm_health error=OSError errno=EMFILE at=")
+    assert all(line.count("errno=EMFILE") == 1 for line in failed)
+    alerts = [line for line in lines if line.startswith("runner.alert open_files_exhausted")]
+    assert len(alerts) == 2
+    assert alerts[0].startswith(
+        "runner.alert open_files_exhausted task=workvm_health errno=EMFILE reason=too_many_open_files open="
+    )
+    assert f"limit={resource.getrlimit(resource.RLIMIT_NOFILE)[0]}" in alerts[0]
+    assert "secret" not in log.getvalue()
 
 
 def test_the_alarm_ends_when_the_task_runs_a_window_without_failing() -> None:

@@ -12,6 +12,11 @@ from pathlib import Path
 PACKAGE_ID = "swiss.dfx.agent-runner"
 RUNNER_LABEL = "swiss.dfx.agent-runner"
 MAINTENANCE_LABEL = "swiss.dfx.agent-runner.maintenance"
+RUNNER_PROCESS_TYPE = "Interactive"
+"""`ProcessType` of the runner's LaunchDaemon (HOT-61). Without the key launchd applies "light resource limits to the
+job, throttling its CPU usage and I/O bandwidth" (launchd.plist(5)): the runner, its PostgreSQL and the Lima host
+agents ran clamped to `THREAD_QOS_UTILITY`. `Interactive` runs "with the same resource limitations as apps, that is
+to say, none". Written by `install.daemons.runner_plist` and `service.plist_data`, checked by `agent-runner doctor`."""
 PACKAGE_PREFIX = "DFX-Agent-Runner-"
 SYSTEM_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 RUNNER_HOME_RELATIVE = Path(".local/share/dfx-agent-runner")
