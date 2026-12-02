@@ -119,12 +119,12 @@ Decision for [E-51](../KONZEPT.md#e-51) (package CLD-01). (Numbered after its pu
 | Point | How | Test |
 |---|---|---|
 | 1. one program, one install command, asks for a text | `window install`, `DFX Cloud Task.command` runs `window new` | `test_install_puts_the_program_on_the_desktop`, `test_new_asks_for_the_text_and_creates_a_normal_task` |
-| 2. the text is task and first prompt, sent once | `tasks.task_create`, one task ID, lookup before a resend | `test_new_asks_for_the_text_and_creates_a_normal_task`, `test_a_lost_answer_is_looked_up_never_sent_twice` |
+| 2. the text is task and first prompt, sent once | `tasks.task_create`, one task ID, lookup before a resend, a paste is one text | `test_new_asks_for_the_text_and_creates_a_normal_task`, `test_a_lost_answer_is_looked_up_never_sent_twice`, `test_a_paste_is_one_text` |
 | 3. nothing runs locally but the window | no device, no service; the panes are the agent tool | `test_install_puts_the_program_on_the_desktop`, `test_with_a_real_tmux_the_task_goes_on_when_the_window_is_gone` |
 | 4. tmux window, live from the beginning, prompts; closing changes nothing | panes `log` and `input`, `destroy-unattached` | `test_log_shows_the_text_log_from_its_beginning_and_live`, `test_with_a_real_tmux_the_task_goes_on_when_the_window_is_gone` |
 | 5. reopen later, any task, other computer, several | `window open <task>` | `test_open_any_readable_task_and_several_side_by_side`, real tmux test |
 | 6. everything else as for a normal task | the same routes and events as `task create` / `task prompt` | `test_a_prompt_of_the_window_is_the_prompt_of_task_prompt` |
-| 7. plain words | `situation`, `problem`, "Sent"/"NOT sent" | `test_log_says_every_situation_in_words`, `test_log_says_when_the_hub_is_unreachable_and_back`, `test_input_keeps_a_prompt_that_was_not_sent` |
+| 7. plain words | `situation` with the attention record, `problem`, "Sent"/"NOT sent", Ctrl-C, local times, the window's own next steps | `test_log_says_every_situation_in_words`, `test_log_says_when_the_hub_is_unreachable_and_back`, `test_input_keeps_a_prompt_that_was_not_sent`, `test_times_are_the_local_time_of_this_computer`, `test_the_window_names_its_own_install_for_tmux_and_the_directory` |
 
 ## Rollout
 Only the agent tool changes: a new release of the tool (`agent-platform` on the person's Mac, then `window install`).
