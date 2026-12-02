@@ -92,9 +92,11 @@ describe('the links of a task', () => {
     let refuse = true;
     t.client.on(`POST /v1/tasks/${TASK}/links`, (body) => {
       if (refuse) throw new HubError('unavailable', 503);
+      // "is blocked by": the hub stores the link from the other task to this one, seen from this task `in`
       const sent = body as { link_id: string };
-      links = [link(sent.link_id, OTHER, TASK, 'blocks', 'out')];
-      return { link: { link_id: sent.link_id } };
+      const stored = link(sent.link_id, OTHER, TASK, 'blocks', 'in');
+      links = [stored];
+      return { link: stored };
     });
     show(t, own);
     expect(await screen.findByTestId('task.links.empty')).toBeInTheDocument();
@@ -130,7 +132,7 @@ describe('the links of a task', () => {
     expect(second!.body).toEqual(first!.body);
     expect(first!.body).toMatchObject({ to_task_id: OTHER, kind: 'blocks', direction: 'in' });
     await waitFor(() => expect(items()).toHaveLength(1));
-    expect(items()[0]).toHaveAttribute('data-side', 'blocks');
+    expect(items()[0]).toHaveAttribute('data-side', 'blocked-by');
 
     // cancel
     fireEvent.click(screen.getByTestId('task.links.open'));

@@ -7,7 +7,11 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { useState } from 'react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
+import { openEvent } from '../../src/core/crypto/event';
+import { b64uDecode } from '../../src/core/encoding/b64u';
+import { fromUtf8 } from '../../src/core/encoding/bytes';
 import { createI18n } from '../../src/core/i18n';
+import { epochKey, WG } from '../../src/core/log/state';
 import { HubError } from '../../src/core/net/signedFetch';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
 import type { TaskRow } from '../../src/core/store/slices/tasks';
@@ -298,7 +302,9 @@ describe('the table view', () => {
     expect(value(A, 'github_repo')).toBe('acme/vault');
     expect(value(A, 'labels')).toBe('Backend, Legacy, Label');
     expect(value(A, 'workgroup')).toBe('Default');
-    expect(value(A, 'created')).toContain(':01:00');
+    // the local time of 12:01 UTC (a zone may shift the minutes as well, e.g. +05:30)
+    const created = new Date(at(1));
+    expect(value(A, 'created')).toContain(`:${String(created.getMinutes()).padStart(2, '0')}:00`);
     expect(value(A, fieldColumn(F.aktiv))).toBe('Yes');
     expect(value(B, fieldColumn(F.aktiv))).toBe('No');
     expect(value(A, fieldColumn(F.phase))).toBe('Old');
@@ -694,6 +700,41 @@ describe('inline edit', () => {
     await waitFor(() =>
       expect(within(cell(B, aktiv)).getByTestId('table.edit.error')).toHaveAttribute('data-code', 'unavailable'),
     );
+  });
+
+  it("writes an edit over the task's own newest set read from the hub, not over the shown one", async () => {
+    const { t } = await world();
+    const targets: string[] = [];
+    t.client
+      .on(`GET /v1/scopes/${t.wg}/events`, (_body, target) => {
+        targets.push(target);
+        // the hub holds a newer set of B than the bounded pull brought (the test reader only records what it reads)
+        if (target.includes(`task=${B}`)) {
+          putEvents(t.store, t.wg, [
+            event(
+              t,
+              t.wg,
+              { kind: 'task.fields', task: B },
+              { values: { [F.dring]: 7, [F.id]: 'SEC-007' }, labels: [] },
+            ),
+          ]);
+        }
+        return { events: [], next_before: null };
+      })
+      .on('POST /v1/events', () => ({ results: [{ id: 'x', scope_id: t.wg, scope_seq: 950 }] }));
+    mount(t);
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    expect(value(B, fieldColumn(F.dring))).toBe('3');
+    fireEvent.click(within(cell(B, 'labels')).getByTestId('table.edit.open'));
+    fireEvent.click(within(cell(B, 'labels')).getAllByTestId('table.edit.labels.option')[0]!);
+    fireEvent.click(within(cell(B, 'labels')).getByTestId('table.edit.save'));
+    await waitFor(() => expect(t.client.of('POST /v1/events')).toHaveLength(1));
+    expect(targets.some((target) => target.includes(`task=${B}`) && target.includes('kinds=task.fields'))).toBe(true);
+    const sealed = (t.client.of('POST /v1/events')[0]!.body as { events: { event: unknown }[] }).events[0]!.event;
+    const key = t.world.held.get(t.me.id)!.get(epochKey(WG, t.wg, t.world.state.epoch(WG, t.wg)))!;
+    const body = JSON.parse(fromUtf8(await openEvent(key, sealed, b64uDecode(t.me.identity.public().sig))));
+    // the hub's newer values are kept (7, SEC-007), not the shown ones (3, SEC-002, false)
+    expect(body).toEqual({ values: { [F.dring]: 7, [F.id]: 'SEC-007' }, labels: [L1] });
   });
 
   it('refuses a unique text another task of the topic holds', async () => {
