@@ -31,9 +31,9 @@ a hub cannot change them. `usable_in` reads the enablement for one record and ca
 6. **signing first** (FIX-03, `_preferred`): for an operation that names a `repo`, when H's primary record does not
    sign (`own_signs`: neither it nor a record of the same GitHub account H may use holds a signing key), the first
    record H may act with (`own`, or `task_org` enabled for the workgroup) that holds a signing key and whose token may
-   write the repository (`keyed_writer`, `may_write`: `GET /repos/{repo}` grants `push`, `maintain` or `admin`, the
-   account check passes; the cached records first, the owners' lists at the hub only when none qualifies), so a
-   commit of the task is signed and never silently unsigned;
+   write the repository (`keyed_writer`, `may_write`: `GET /repos/{repo}` answers and leaves the push to the token as
+   the write types read it, `fork.may_push`, and the account check passes; the cached records first, the owners'
+   lists at the hub only when none qualifies), so a commit of the task is signed and never silently unsigned;
 7. H's own primary record (`acting.opened`, fetched on demand);
 8. the operator's account (never in a private organization): the newest company record (header time) of the
    operator's organization whose body has `source:"operator"`, among the cached records of that organization (listed
@@ -71,7 +71,7 @@ from psycopg import AsyncConnection
 from agent_runner.credentials import acting, identities
 from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused
 from agent_runner.credentials.identities import ORG, USER, Identity
-from agent_runner.github import ops, people, selection
+from agent_runner.github import fork, ops, people, selection
 from agent_runner.github.client import TOKEN_RE, GitHubError
 from agent_runner.operations.extensions import CheckFailed, PrecheckRequest, PrecheckResult
 from agent_runner.orgs.book import OrgBook, book_for
@@ -325,12 +325,12 @@ async def keyed(context: Any, operation: Any, session: Any, book: OrgBook, *, li
 WRITERS = "github_identity_writers"
 WRITER_TTL_S = 300.0
 """How long the answer whether a record may write a repository is kept per daemon (`may_write`)."""
-WRITE_RIGHTS = ("push", "maintain", "admin")
 
 
 async def may_write(context: Any, operation: Any, item: Keyed, repo: str) -> bool:
-    """`GET /repos/{repo}` with the record's token grants a write right, and the token is the record's account at
-    GitHub (`check_account`); kept `WRITER_TTL_S` per record version and repository. Any failure is False."""
+    """`GET /repos/{repo}` with the record's token answers and leaves the push to it (`fork.may_push`), and the token
+    is the record's account at GitHub (`check_account`); kept `WRITER_TTL_S` per record version and repository. Any
+    failure is False."""
     kept: dict[tuple[str, int, str], tuple[bool, float]] | None = getattr(context, WRITERS, None)
     if kept is None:
         kept = {}
@@ -344,11 +344,10 @@ async def may_write(context: Any, operation: Any, item: Keyed, repo: str) -> boo
         await check_account(context, operation, data, item.found.version)
         async with ops.identity_client(context, operation, data) as client:
             answer = await client.request("GET", f"/repos/{repo}")
+            # the push right as the write types read it (`fork.may_push`, HOT-33): only an explicit `push` false is no
+            allowed = fork.may_push(ops.obj(answer.data))
     except (CheckFailed, ops.NotConnected, GitHubError):
         allowed = False
-    else:
-        rights = ops.obj(answer.data).get("permissions")
-        allowed = isinstance(rights, dict) and any(rights.get(name) is True for name in WRITE_RIGHTS)
     kept[key] = (allowed, now)
     return allowed
 
