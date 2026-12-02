@@ -71,7 +71,7 @@ from agent_runner.crypto.credential import open_credential, verify_credential
 from agent_runner.crypto.encoding import parse_json
 from agent_runner.crypto.errors import CryptoError
 
-CHECK_KINDS = ("anthropic_api_key", "claude_subscription", "mailbox")
+CHECK_KINDS = ("anthropic_api_key", "openai_api_key", "claude_subscription", "mailbox")
 GITHUB_SETTINGS_URL = "https://github.com/settings/applications"
 DEFAULT_WAIT_S = 60
 GH_HOST = "github.com"

@@ -1662,6 +1662,16 @@ cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
 §2: the slot of `claude.login` is the `subscription_id` of the decrypted body, so logins of different subscriptions run
 side by side; at most 40 slots per user and kind, a further root is `busy`).
 
+`credential.check` accepts the owner's `anthropic_api_key`, `openai_api_key` and `claude_subscription`. The first and
+last use the existing Anthropic `count_tokens` probe. `openai_api_key` uses exactly
+`GET https://api.openai.com/v1/models` with `Authorization: Bearer`, a 30 s timeout and redirects disabled; there is
+no configured URL or fallback and no completion request, and the OpenAI client ignores HTTP environment overrides.
+A complete `{object:"list",data:[…]}` whose entries have a non-empty model `id` is valid. A 401 is not valid; a 403
+is inconclusive because the key may lack model-list permission and is therefore `upstream_error`, as is another status
+or a malformed/partial model list. Transport and timeout failures are `upstream_unreachable`, and a missing record is
+`credential_missing`. Anthropic keeps its existing 401/403 not-valid treatment. Upstream bodies and credentials are
+never logged or returned.
+
 ### 11.2 `claude.login` – setup-token relay (default)
 
 1. Create temp dir `$AGENT_RUNNER_HOME/tmp/login-<id>` (0700) with its own `CLAUDE_CONFIG_DIR`/`HOME`; existing

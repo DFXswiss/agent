@@ -209,11 +209,18 @@ def test_claude_login_relay(tool: Tool, hub: HubFake, account: User) -> None:
 def test_credential_checks(tool: Tool, hub: HubFake, account: User) -> None:
     assign_device(tool, hub, account)
     tool.run("credentials", "set-api-key", stdin="sk-ant-x\n")
-    relay(hub).script["credential.check"] = [[({"step": "done", "valid": True}, True)]]
+    relay(hub).script["credential.check"] = [
+        [({"step": "done", "valid": True}, True)],
+        [({"step": "done", "valid": False}, True)],
+    ]
     code, checked = tool.run("credentials", "check", "--kind", "anthropic_api_key", "--wait", "5")
     assert code == 0, checked
     assert (checked["step"], checked["valid"]) == ("done", True)
     assert opened(hub, checked["request_id"]) == {"kind": "anthropic_api_key"}
+    code, checked = tool.run("credentials", "check", "--kind", "openai_api_key", "--wait", "5")
+    assert code == 0, checked
+    assert (checked["step"], checked["valid"]) == ("done", False)
+    assert opened(hub, checked["request_id"]) == {"kind": "openai_api_key"}
     started = tool.run("credentials", "check", "--kind", "mailbox", "--wait", "0")[1]
     assert opened(hub, started["request_id"]) == {}
     respond(hub, started["request_id"], {"step": "done", "valid": False}, final=True)
@@ -330,12 +337,14 @@ def test_credentials_list_and_records(tool: Tool, hub: HubFake, account: User) -
     subscription = {"token": "t", "email": None, "kind": "login_token", "expires_at": now_ms_text()}
     device_record(hub, account, device, "claude_subscription", subscription)
     device_record(hub, account, device, "github", GITHUB_BODY)
+    device_record(hub, account, device, "openai_api_key", {"key": "openai-key-not-real"})
     code, listed = tool.run("credentials", "list")
     assert code == 0, listed
     rows = {row["kind"]: row for row in listed["credentials"]}
     assert [row["kind"] for row in listed["credentials"]] == [
         "github",
         "anthropic_api_key",
+        "openai_api_key",
         "claude_subscription",
         "mailbox",
     ]
@@ -343,7 +352,7 @@ def test_credentials_list_and_records(tool: Tool, hub: HubFake, account: User) -
     assert rows["claude_subscription"]["origin"] == "login_token"
     assert {row["status"] for row in rows.values()} == {"verified"}
     text = json.dumps(listed)
-    assert all(secret not in text for secret in ("pass word", "sk-ant-x", "gho_x"))
+    assert all(secret not in text for secret in ("pass word", "sk-ant-x", "openai-key-not-real", "gho_x"))
     # records that do not open
     for body, epoch, expected in (
         ({**GITHUB_BODY, "login": "bad login"}, 1, "params_invalid"),

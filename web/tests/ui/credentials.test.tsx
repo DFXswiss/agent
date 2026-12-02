@@ -29,6 +29,7 @@ import {
   GITHUB,
   LOGIN_TOKEN,
   MAILBOX,
+  OPENAI_API_KEY,
   seed,
   SUBSCRIPTION,
 } from '../core/credentials/world';
@@ -134,7 +135,7 @@ const credentialsPage = (t: CredWorld) =>
 /** No secret of the fixtures anywhere in the document. */
 function noSecrets() {
   const html = document.body.innerHTML;
-  for (const secret of [API_KEY.key, MAILBOX.imap_password, SUBSCRIPTION.token, GITHUB.token]) {
+  for (const secret of [API_KEY.key, OPENAI_API_KEY.key, MAILBOX.imap_password, SUBSCRIPTION.token, GITHUB.token]) {
     expect(html).not.toContain(secret);
   }
 }
@@ -168,17 +169,23 @@ describe('credentials list', () => {
     const t = await world();
     await seed(t, 'github', GITHUB, { author: t.device });
     await seed(t, 'anthropic_api_key', API_KEY, { version: 3 });
+    await seed(t, 'openai_api_key', OPENAI_API_KEY, { version: 2 });
     await seed(t, 'claude_subscription', { ...SUBSCRIPTION, email: null }, { author: t.device });
     await seed(t, 'mailbox', MAILBOX);
     credentialsPage(t);
     expect(await screen.findByTestId('credentials.item.github.detail')).toHaveTextContent('Account octo-cat');
     expect(screen.getByTestId('credentials.item.anthropic_api_key.version')).toHaveTextContent(/^Version 3, changed /);
     expect(screen.queryByTestId('credentials.item.anthropic_api_key.detail')).toBeNull();
+    expect(screen.getByTestId('credentials.item.openai_api_key.version')).toHaveTextContent(/^Version 2, changed /);
+    expect(screen.queryByTestId('credentials.item.openai_api_key.detail')).toBeNull();
     expect(screen.queryByTestId('credentials.item.claude_subscription.detail')).toBeNull();
     expect(screen.getByTestId('credentials.item.mailbox.detail')).toHaveTextContent(
       'claude@example.com on imap.example.com',
     );
     expect(screen.getByTestId('api-key.input')).toHaveAttribute('type', 'password');
+    expect(screen.getByTestId('api-key.input')).toHaveAttribute('id', 'api-key-input');
+    expect(screen.getByTestId('openai-api-key.input')).toHaveAttribute('type', 'password');
+    expect(screen.getByTestId('openai-api-key.input')).toHaveAttribute('id', 'openai-api-key-input');
     expect(screen.getByTestId('claude.connect')).toHaveTextContent('Connect again');
     expect(screen.getByTestId('mailbox.save')).toHaveTextContent('Replace mailbox');
     noSecrets();
@@ -276,6 +283,48 @@ describe('API key', () => {
     fireEvent.change(input, { target: { value: 'sk-ant-another' } });
     fireEvent.click(screen.getByTestId('api-key.save'));
     expect(await screen.findByTestId('api-key.failed')).toHaveAttribute('data-code', 'forbidden');
+    noSecrets();
+  });
+
+  it('stores, checks, replaces and deletes an OpenAI key independently', async () => {
+    const t = await world();
+    await seed(t, 'anthropic_api_key', API_KEY);
+    const d = device(t);
+    credentialsPage(t);
+    const card = await screen.findByTestId('openai-api-key');
+    expect(within(card).getByRole('heading')).toHaveTextContent('OpenAI API key');
+    const input = within(card).getByLabelText('API key');
+    expect(input).toHaveAttribute('id', 'openai-api-key-input');
+    expect(input).toHaveAttribute('type', 'password');
+    fireEvent.change(input, { target: { value: ` ${OPENAI_API_KEY.key} ` } });
+    fireEvent.click(screen.getByTestId('openai-api-key.save'));
+    expect(await screen.findByTestId('openai-api-key.saved')).toBeVisible();
+    expect(input).toHaveValue('');
+    expect(await screen.findByTestId('credentials.item.openai_api_key')).toBeVisible();
+    expect(JSON.stringify(t.hub.records.get('openai_api_key'))).not.toContain(OPENAI_API_KEY.key);
+    const firstRecord = t.hub.records.get('openai_api_key');
+    expect(t.hub.records.has('anthropic_api_key')).toBe(true);
+    fireEvent.click(screen.getByTestId('openai-api-key.check'));
+    fireEvent.click(await screen.findByTestId('openai-api-key.check-flow.start'));
+    await screen.findByTestId('openai-api-key.check-flow.waiting');
+    expect(d.sent[0]).toMatchObject({ kind: 'credential.check' });
+    await d.respond(0, { step: 'done', valid: true }, true);
+    expect(await screen.findByTestId('openai-api-key.check-flow.result')).toHaveTextContent('The credential works.');
+    fireEvent.click(screen.getByTestId('openai-api-key.check-flow.close'));
+    const replacement = 'openai-api-key-not-real-0002';
+    fireEvent.change(input, { target: { value: replacement } });
+    fireEvent.click(screen.getByTestId('openai-api-key.save'));
+    await waitFor(() =>
+      expect(screen.getByTestId('credentials.item.openai_api_key.version')).toHaveTextContent('Version 2'),
+    );
+    expect(input).toHaveValue('');
+    expect(t.hub.records.get('openai_api_key')).not.toEqual(firstRecord);
+    expect(JSON.stringify(t.hub.records.get('openai_api_key'))).not.toContain(replacement);
+    fireEvent.click(screen.getByTestId('credentials.item.openai_api_key.delete'));
+    expect(screen.getByTestId('credentials.delete.dialog')).toHaveTextContent('Delete OpenAI API key?');
+    fireEvent.click(screen.getByTestId('credentials.delete.confirm'));
+    await waitFor(() => expect(screen.queryByTestId('credentials.item.openai_api_key')).toBeNull());
+    expect(screen.getByTestId('credentials.item.anthropic_api_key')).toBeVisible();
     noSecrets();
   });
 

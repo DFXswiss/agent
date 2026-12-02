@@ -217,6 +217,18 @@ def test_a_re_read_of_one_kind_never_hides_the_change_of_another(desk: Desk) -> 
     assert _changed(client) == []
 
 
+def test_anthropic_and_openai_key_notices_are_cleared_independently(desk: Desk) -> None:
+    writer, device = desk.scene.writer, desk.scene.device
+    assert desk.put(writer, desk.record(writer, "anthropic_api_key"), 0).status_code == 200
+    assert desk.put(writer, desk.record(writer, "openai_api_key"), 0).status_code == 200
+    client = desk.client(device)
+    assert _changed(client) == [writer.id]
+    assert client.get(f"/v1/device/credentials/{writer.id}/anthropic_api_key").status_code == 200
+    assert _changed(client) == [writer.id]
+    assert client.get(f"/v1/device/credentials/{writer.id}/openai_api_key").status_code == 200
+    assert _changed(client) == []
+
+
 def test_a_rotation_notices_every_rotated_kind(desk: Desk) -> None:
     writer, device = desk.scene.writer, desk.scene.device
     github = desk.record(writer, "github")

@@ -39,7 +39,14 @@ import { type RequestsContext, RequestError } from '../requests/client';
 import { type CredentialEntry, setCredentials } from '../store/slices/credentials';
 
 export type CredentialKind =
-  'github' | 'anthropic_api_key' | 'claude_subscription' | 'mailbox' | 'dfx_debug' | 'personal_rules' | 'kas';
+  | 'github'
+  | 'anthropic_api_key'
+  | 'openai_api_key'
+  | 'claude_subscription'
+  | 'mailbox'
+  | 'dfx_debug'
+  | 'personal_rules'
+  | 'kas';
 export const CREDENTIAL_KINDS = KINDS as readonly CredentialKind[];
 
 export const isCredentialKind = (value: unknown): value is CredentialKind =>
@@ -216,6 +223,7 @@ export function mailboxBody(values: MailboxForm): MailboxBody | null {
 const BODY_CHECKS: Readonly<Record<CredentialKind, (value: unknown) => boolean>> = {
   github: (value) => isGithubBody(value) && Number.isFinite(Date.parse(value.created_at)),
   anthropic_api_key: isApiKeyBody,
+  openai_api_key: isApiKeyBody,
   claude_subscription: isSubscriptionBody,
   mailbox: isMailboxBody,
   dfx_debug: isDfxDebugBody,
@@ -232,6 +240,7 @@ export function validBody(kind: CredentialKind, body: unknown): boolean {
 export type Summary =
   | { readonly kind: 'github'; readonly login: string }
   | { readonly kind: 'anthropic_api_key' }
+  | { readonly kind: 'openai_api_key' }
   | {
       readonly kind: 'claude_subscription';
       readonly email: string | null;
@@ -251,6 +260,7 @@ export function summarize(kind: CredentialKind, body: unknown): Summary {
     case 'github':
       return { kind, login: value.login as string };
     case 'anthropic_api_key':
+    case 'openai_api_key':
       return { kind };
     case 'claude_subscription':
       return {

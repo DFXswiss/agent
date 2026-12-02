@@ -42,7 +42,9 @@ SPEC_PLATFORM_TYPES = (
     " user_certify user_decertify platform_policy org_operator_subscriptions"  # ADR-079
 )
 # 04-crypto.md section 4.4 and 02-data-model.md section 2.7 (device_request.kind).
-SPEC_CREDENTIAL_KINDS = "github anthropic_api_key claude_subscription mailbox dfx_debug personal_rules kas"
+SPEC_CREDENTIAL_KINDS = (
+    "github anthropic_api_key openai_api_key claude_subscription mailbox dfx_debug personal_rules kas"
+)
 SPEC_REQUEST_KINDS = (
     "github.connect claude.login credential.check mailbox.check github.pull_status vnc.open mac.restore"
 )
@@ -338,14 +340,35 @@ def test_outbox_metric_samples_extend_the_row(contracts: Contracts) -> None:
 
 def test_credential_and_request_bodies(contracts: Contracts) -> None:
     common = defs(contracts, "common.json")
-    assert common["credential_kind"]["enum"] == SPEC_CREDENTIAL_KINDS.split()
+    credential_kinds = SPEC_CREDENTIAL_KINDS.split()
+    assert common["credential_kind"]["enum"] == credential_kinds
     assert common["request_kind"]["enum"] == SPEC_REQUEST_KINDS.split()
-    assert schema_names("credentials") == {f"credentials/{k}.json" for k in SPEC_CREDENTIAL_KINDS.split()}
+    assert schema_names("credentials") == {f"credentials/{kind}.json" for kind in credential_kinds}
     assert schema_names("requests") == {
         f"requests/{k}.{part}.json" for k in SPEC_REQUEST_KINDS.split() for part in ("request", "response")
     } | {"requests/objects.json"}
     client_only = [row["code"] for row in enum_file("error-codes.json")["codes"] if row["origin"] != "hub"]
     assert not set(defs(contracts, "requests/objects.json")["failure_code"]["enum"]) & set(client_only)
+
+    listed = {
+        "credentials": [
+            {"kind": kind, "version": 1, "epoch": 1, "updated_at": "2026-11-21T12:00:00.000Z"}
+            for kind in credential_kinds
+        ]
+    }
+    contracts.validate("api/me-credentials-list.response.json", listed)
+    assert contracts.errors(
+        "api/me-credentials-list.response.json",
+        {"credentials": [*listed["credentials"], listed["credentials"][0]]},
+    )
+
+    rotation = load_json(CONTRACTS / "fixtures/api/me-credentials-rotate.request/valid/basic.json")
+    rotation["records"] = [rotation["records"][0] for _kind in credential_kinds]
+    contracts.validate("api/me-credentials-rotate.request.json", rotation)
+    assert contracts.errors(
+        "api/me-credentials-rotate.request.json",
+        {**rotation, "records": [*rotation["records"], rotation["records"][0]]},
+    )
 
 
 def test_log_entries_per_type(contracts: Contracts) -> None:

@@ -41,7 +41,16 @@ import { createStore } from '../../../src/core/store';
 import { setSession } from '../../../src/core/store/slices/me';
 import { blockOrg, ensureOrg, setLog, setPlatform } from '../../../src/core/store/slices/orgs';
 import { actor, type Actor, idOf, seed as seedOf, T0, World } from '../log/world';
-import { API_KEY, credWorld, type CredWorld, LOGIN_TOKEN, MAILBOX, seed, SUBSCRIPTION } from '../credentials/world';
+import {
+  API_KEY,
+  credWorld,
+  type CredWorld,
+  LOGIN_TOKEN,
+  MAILBOX,
+  OPENAI_API_KEY,
+  seed,
+  SUBSCRIPTION,
+} from '../credentials/world';
 
 /** The epoch start of the world's CK_1 self-wrap (`credWorld`). */
 const START = Date.parse('2026-11-21T11:00:00.000Z');
@@ -309,6 +318,7 @@ describe('rotateCredentialKey', () => {
     const stay = await actor('staying-device');
     await t.world.admitDevice(t.me, stay, [t.wg]);
     await seed(t, 'anthropic_api_key', API_KEY);
+    await seed(t, 'openai_api_key', OPENAI_API_KEY);
     await seed(t, 'claude_subscription', SUBSCRIPTION, { author: stay, version: 3 });
     await seed(t, 'mailbox', MAILBOX, { author: t.device, ts: BEFORE });
     await unassign(t);
@@ -317,7 +327,7 @@ describe('rotateCredentialKey', () => {
     expect(await rotateCredentialKey(t.context, handled)).toEqual({
       status: 'rotated',
       epoch: 2,
-      records: 2,
+      records: 3,
       dropped: 1,
     });
     expect(handled.has(`${t.device.id} ${Date.parse(AFTER)}`)).toBe(true);
@@ -336,6 +346,9 @@ describe('rotateCredentialKey', () => {
       ts: formatTime(T0 + 3600_000),
     });
     expect(parseJson(await openCredential(key, byKind.anthropic_api_key, t.me.identity.sigPublic()))).toEqual(API_KEY);
+    expect(parseJson(await openCredential(key, byKind.openai_api_key, t.me.identity.sigPublic()))).toEqual(
+      OPENAI_API_KEY,
+    );
     // the next run finds the epoch newer than the loss
     expect(await rotateCredentialKey(t.context)).toBeNull();
   });

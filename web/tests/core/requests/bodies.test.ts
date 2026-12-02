@@ -50,6 +50,7 @@ describe('validRequestBody', () => {
     expect(validRequestBody('github.connect', { token: 'x', extra: 1 }, false)).toBe(false);
     expect(validRequestBody('mailbox.check', {}, false)).toBe(true);
     expect(validRequestBody('credential.check', { kind: 'anthropic_api_key' }, false)).toBe(true);
+    expect(validRequestBody('credential.check', { kind: 'openai_api_key' }, false)).toBe(true);
     expect(validRequestBody('credential.check', { kind: 'claude_subscription' }, false)).toBe(true);
     expect(validRequestBody('credential.check', { kind: 'github' }, false)).toBe(false);
     expect(validRequestBody('credential.check', { kind: 'anthropic_api_key' }, true)).toBe(false);

@@ -109,6 +109,22 @@ def test_a_rotation_without_records(desk: Desk) -> None:
     assert desk.audit("credential.rotate")[0][5] == {"epoch": 2, "records": 0}
 
 
+def test_a_rotation_accepts_six_primary_records_and_refuses_seven(desk: Desk) -> None:
+    writer = desk.scene.writer
+    kinds = ["github", "anthropic_api_key", "openai_api_key", "claude_subscription", "mailbox", "dfx_debug"]
+    stored = {}
+    for kind in kinds:
+        record = desk.record(writer, kind)
+        assert desk.put(writer, record, 0).status_code == 200
+        stored[kind] = record
+    assert _rotate(writer, 2, _wraps(desk, writer), _rotated(desk, writer, stored)).status_code == 200
+
+    reader = desk.scene.reader
+    seven = [desk.record(reader, kind) for kind in [*kinds, "personal_rules"]]
+    refused = _rotate(reader, 2, _wraps(desk, reader), seven, extensions=NO_CONTRACT)
+    assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid")
+
+
 @pytest.mark.parametrize(
     ("case", "status", "body"),
     [

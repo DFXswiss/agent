@@ -1228,6 +1228,10 @@ English.
   (`freePercent`, ADR-091 §3).
 - **Anthropic API key:** paste field (password type), stored as `anthropic_api_key` credential (encrypt with `CK`,
   `PUT /v1/me/credentials/anthropic_api_key`); optional "Check key" device request `credential.check`.
+- **OpenAI API key:** a separate paste field (password type) reusing the same editor and status flow, stored as the
+  personal `openai_api_key` credential (encrypt with `CK`, `PUT /v1/me/credentials/openai_api_key`); optional "Check
+  key" sends `credential.check` to the selected execution device. This stores and validates the key only: no Codex
+  task/runtime choice and no ChatGPT login are shown.
 - **Claude subscription (setup-token relay):** device request `claude.login` → response shows the authorize link →
   user authorizes in a new tab and pastes the displayed code into the field → follow-up device request message with
   the code → success shows the subscription e-mail; the token never appears in the UI.
