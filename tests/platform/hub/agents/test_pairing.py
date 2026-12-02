@@ -1,6 +1,7 @@
 """U-HUB-agents (pairing life cycle, 11-agent-access.md sections 2, 4 and 5, ADR-056 section 3): the agent registers
 its keys with a proof of possession, the user's browser confirms with the session of the pairing-tagged login (never an
-agent; the new agent replaces the user's main orchestrator), the agent claims with the secret from the loopback."""
+agent; the new agent joins the user's other orchestrators, ADR-432), the agent claims with the secret from the
+loopback."""
 
 from __future__ import annotations
 
@@ -316,9 +317,9 @@ def test_too_short_sealed_values_are_request_invalid(hub: HubHarness) -> None:
     assert session.post("/v1/me/agents", json={**body, "user_ct": b64u_encode(bytes(48))}).status_code == 200
 
 
-def test_a_new_confirmation_replaces_the_main_orchestrator(hub: HubHarness, published: MemoryPublisher) -> None:
-    """Concept idea 34: one main orchestrator per user. The passkey confirmation of a new pairing revokes the previous
-    (active or confirmed) agent in the same transaction, ends its streams and names it in `replaces`."""
+def test_a_new_confirmation_leaves_the_other_orchestrators(hub: HubHarness, published: MemoryPublisher) -> None:
+    """ADR-432: any number of orchestrators per user. The passkey confirmation of a new pairing revokes nobody: the
+    active and the confirmed agents of the user stay, their keys keep working, nothing is named in `replaces`."""
     user, identity = user_with_identity(hub)
     first = stored_agent(hub, user)
     second = paired(hub)
@@ -329,22 +330,19 @@ def test_a_new_confirmation_replaces_the_main_orchestrator(hub: HubHarness, publ
     old, new = agent_row(hub, first.agent_id), agent_row(hub, second.agent_id)
     assert old is not None
     assert new is not None
-    assert (old["state"], old["bundle_ct"], old["revoked_at"]) == ("revoked", None, hub.clock())
-    assert old["revoked_reason"] == "replaced"
-    assert (new["state"], new["replaces"]) == ("confirmed", first.agent_id)
-    assert first.client(hub).get("/v1/agent/me").json() == {"error": "key_revoked"}
+    assert (old["state"], old["revoked_at"], old["revoked_reason"]) == ("active", None, None)
+    assert (new["state"], new["replaces"]) == ("confirmed", None)
+    assert first.client(hub).get("/v1/agent/me").status_code == 200
     assert rows(hub, "SELECT action, target_id, agent_id FROM hub.audit WHERE action LIKE 'agent.%%' ORDER BY seq") == [
         ("agent.pairing", str(second.agent_id), None),
-        ("agent.revoke", str(first.agent_id), None),
         ("agent.confirm", str(second.agent_id), None),
     ]
-    assert [(item.frame, item.data) for item in published.items()] == [("close_keys", {"key_ids": [first.key_id]})]
+    assert published.items() == []
     listed = session.get("/v1/me/agents").json()["agents"]
-    assert [(entry["agent_id"], entry["state"], entry["replaces"]) for entry in listed] == [
-        (str(second.agent_id), "confirmed", str(first.agent_id)),
-        (str(first.agent_id), "revoked", None),
-    ]
-    # the repeat replaces nothing again; a third pairing replaces the confirmed (not yet claimed) second one
+    assert sorted((entry["agent_id"], entry["state"], entry["replaces"]) for entry in listed) == sorted(
+        [(str(second.agent_id), "confirmed", None), (str(first.agent_id), "active", None)]
+    )
+    # the repeat changes nothing; a third pairing leaves the confirmed (not yet claimed) second one too
     assert session.post("/v1/me/agents", json=confirm.body).status_code == 200
     third = paired(hub)
     later = gesture_client(hub, user, third.agent_id)
@@ -352,9 +350,9 @@ def test_a_new_confirmation_replaces_the_main_orchestrator(hub: HubHarness, publ
     states = rows(hub, "SELECT id, state, replaces FROM hub.agent WHERE user_id = %s ORDER BY created_at", user)
     assert sorted(states, key=lambda row: str(row[0])) == sorted(
         [
-            (first.agent_id, "revoked", None),
-            (second.agent_id, "revoked", first.agent_id),
-            (third.agent_id, "confirmed", second.agent_id),
+            (first.agent_id, "active", None),
+            (second.agent_id, "confirmed", None),
+            (third.agent_id, "confirmed", None),
         ],
         key=lambda row: str(row[0]),
     )
@@ -373,16 +371,18 @@ def test_an_agent_never_confirms_a_pairing(hub: HubHarness) -> None:
     assert first.client(hub).get("/v1/agent/me").status_code == 200
 
 
-def test_two_main_orchestrators_at_once_are_impossible(hub: HubHarness) -> None:
+def test_several_orchestrators_at_once_are_allowed(hub: HubHarness) -> None:
     user = stored_agent(hub).user_id
-    with pytest.raises(psycopg.errors.UniqueViolation):
-        stored_agent(hub, user, state="confirmed")
+    stored_agent(hub, user, state="confirmed")
+    stored_agent(hub, user)
+    counted = rows(hub, "SELECT state, count(*) FROM hub.agent WHERE user_id = %s GROUP BY state", user)
+    assert sorted(counted) == [("active", 2), ("confirmed", 1)]  # ADR-432: no index limits them any more
 
 
-def test_concurrent_confirmations_of_one_user_leave_exactly_one_main_orchestrator(
+def test_concurrent_confirmations_of_one_user_leave_both_orchestrators(
     hub: HubHarness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Two confirmations of one user at once: the second waits for the first (the user's lock), then replaces it."""
+    """Two confirmations of one user at once: the second waits for the first (the user's lock); both stay."""
     monkeypatch.setattr(store, "gesture_session", lambda *_args: None)  # the gesture is tested above
     user, identity = user_with_identity(hub)
     first, second = paired(hub), paired(hub)
@@ -412,10 +412,10 @@ def test_concurrent_confirmations_of_one_user_leave_exactly_one_main_orchestrato
         assert waiting.is_alive()  # blocked on the user's lock until the first transaction commits
     waiting.join(10)
     assert not waiting.is_alive()
-    assert [(result.changed, result.replaced) for result in results] == [(True, ()), (True, (first.agent_id,))]
+    assert [result.changed for result in results] == [True, True]
     states = rows(hub, "SELECT id, state, replaces FROM hub.agent WHERE user_id = %s", user)
     assert sorted(states, key=lambda row: str(row[0])) == sorted(
-        [(first.agent_id, "revoked", None), (second.agent_id, "confirmed", first.agent_id)],
+        [(first.agent_id, "confirmed", None), (second.agent_id, "confirmed", None)],
         key=lambda row: str(row[0]),
     )
 

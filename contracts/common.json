@@ -3665,7 +3665,7 @@
     },
     "log_agent_member": {
       "type": "object",
-      "description": "optional agent member of genesis and accept (ADR-082): the entry also adds the user's agent and is signed by the agent's key; cert is the user's signature over P||'agent-cert\\0'||canonical({agent, gen, pub, user, v: 1})",
+      "description": "optional agent member of genesis and accept (ADR-082): the entry also adds the user's agent and is signed by the agent's key; cert is the user's signature over P||'agent-cert\\0'||canonical({agent, gen, pub, user, v: 1}); alongside (ADR-432, only true): the agent joins the user's other agents instead of replacing them",
       "properties": {
         "id": {
           "$ref": "#/$defs/uuid"
@@ -3678,6 +3678,10 @@
         },
         "cert": {
           "$ref": "#/$defs/b64u_64"
+        },
+        "alongside": {
+          "type": "boolean",
+          "const": true
         }
       },
       "required": [
@@ -3690,7 +3694,7 @@
     },
     "log_body_agent_add": {
       "type": "object",
-      "description": "body of a agent_add entry (ADR-082): by is the user or the agent itself (subject); cert as in log_agent_member",
+      "description": "body of a agent_add entry (ADR-082): by is the user or the agent itself (subject); cert and alongside (ADR-432) as in log_agent_member",
       "properties": {
         "org": {
           "$ref": "#/$defs/uuid"
@@ -3737,6 +3741,10 @@
         },
         "cert": {
           "$ref": "#/$defs/b64u_64"
+        },
+        "alongside": {
+          "type": "boolean",
+          "const": true
         }
       },
       "required": [

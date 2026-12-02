@@ -287,15 +287,16 @@ def test_revoking_a_confirmed_remote_agent_clears_the_handover(hub: HubHarness) 
     assert row is not None
     assert (row["state"], row["handover_ct"], row["bundle_ct"]) == ("revoked", None, None)
     assert agent.client(hub).get("/v1/agent/handover").json() == {"error": "key_revoked"}
-    # a new remote pairing replaces a confirmed remote one and clears its handover
+    # ADR-432: a new remote pairing leaves a confirmed remote one as it is, its handover included
     first, _confirm = confirm_remote(hub, user, gen=2)
     second, _confirm = confirm_remote(hub, user, gen=3)
     row = agent_row(hub, first.agent_id)
     assert row is not None
-    assert (row["state"], row["handover_ct"]) == ("revoked", None)
-    replaced = agent_row(hub, second.agent_id)
-    assert replaced is not None
-    assert replaced["replaces"] == first.agent_id
+    assert row["state"] == "confirmed"
+    assert row["handover_ct"] is not None
+    later = agent_row(hub, second.agent_id)
+    assert later is not None
+    assert (later["state"], later["replaces"]) == ("confirmed", None)
 
 
 def test_the_remote_notice_and_the_audit_detail_rules() -> None:

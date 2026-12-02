@@ -297,10 +297,11 @@ def test_the_agent_of_an_account_alone_confirms_its_successor_in_the_new_form(hu
     claimed = successor.client(hub).post("/v1/agent/claim", json=confirm.claim_body).json()
     assert (claimed["identity"], claimed["gen"], claimed["migrate"]) == ("own", 1, False)
     assert "bundle_ct" not in claimed
-    # the registering agent held the account's identity: it is no candidate for a conversion (ADR-082 section 7)
+    # the registering agent held the account's identity (no candidate for a conversion, ADR-082 section 7); it stays
+    # active next to its successor (ADR-432)
     previous = agent_row(hub, account.agent.agent_id)
     assert previous is not None
-    assert (previous["state"], previous["revoked_reason"], previous["held_identity"]) == ("revoked", "replaced", True)
+    assert (previous["state"], previous["revoked_reason"], previous["held_identity"]) == ("active", None, True)
 
 
 # --- the own-identity agent at work -----------------------------------------------------------------------------------
@@ -379,91 +380,63 @@ def test_the_agent_appends_wraps_and_reads_under_its_own_id(world: World, publis
     assert slot not in client.get(f"/v1/orgs/{draft.id}/catch-up").json()["missing"]
 
 
-def test_a_higher_generation_replaces_the_agent_in_the_log_and_owes_its_rotation(world: World) -> None:
+def _verified_state(world: World, draft: OrgDraft) -> Any:
+    with world.hub.pool.connection() as connection:
+        org = logs.org_row(connection, uuid.UUID(draft.id))
+        assert org is not None
+        return logs.verified_log(connection, org, None).state
+
+
+def test_a_second_agent_joins_alongside_and_the_first_stays(world: World) -> None:
+    """ADR-432: a further pairing adds its agent `alongside` - no rotation, no revocation; both agents are in the log,
+    both keep their wraps. An agent entry in the form that would replace the first is refused (`client_outdated`)."""
     hub = world.hub
-    draft, member, first = scene_agent(world)
+    draft, _member, first = scene_agent(world)
     user = first.user
     successor = paired(hub)
     session = gesture_client(hub, user_uuid(user), successor.agent_id)
-    # the implicit removal of the old agent owes the rotation of everything it read: refused without it
-    batch = add_batch(draft, user, successor, gen=2)
+    body = handover(successor, user.id, user.identity, gen=2).body
+    replacing = add_batch(draft, user, successor, gen=2, alongside=False)
     draft.drop_pending()
-    body = {**handover(successor, user.id, user.identity, gen=2).body, "batches": [batch]}
-    response = session.post("/v1/me/agents", json=body)
-    assert (response.status_code, response.json()["error"]) == (409, "rotation_required")
-    # with the rotations and the new epochs for every remaining reader it is accepted
-    recipient = agent_actor(hub, successor)
-    readers = [user, member]
-    draft.add(
-        "agent_add",
-        user,
-        subject=str(successor.agent_id),
-        user=user.id,
-        pub=successor.identity.public(),
-        gen=2,
-        cert=certificate(successor, user.id, user.identity, 2),
-    )
-    draft.add("rotate", user, scope="org", scope_id=draft.id, epoch=2)
-    draft.add("rotate", user, scope="wg", scope_id=draft.default_wg, epoch=2)
-    wraps = [
-        *[draft.wrap(user, "org", draft.id, 2, reader) for reader in [*readers, recipient]],
-        *[draft.wrap(user, "wg", draft.default_wg, 2, reader) for reader in [*readers, recipient]],
-        draft.wrap(user, "org", draft.id, 1, recipient),
-        draft.wrap(user, "wg", draft.default_wg, 1, recipient),
-    ]
-    batch = {"org": draft.id, "expected_seq": draft.submitted, "entries": draft.pending(), "wraps": wraps}
+    response = session.post("/v1/me/agents", json={**body, "batches": [replacing]})
+    assert (response.status_code, response.json()) == (409, {"error": "client_outdated"})
+    batch = add_batch(draft, user, successor, gen=2)
     response = session.post("/v1/me/agents", json={**body, "batches": [batch]})
     assert response.status_code == 200, response.text
     submitted(draft)
     old = agent_row(hub, first.agent.agent_id)
     assert old is not None
-    assert (old["state"], old["revoked_reason"], old["user_ct"]) == ("revoked", "replaced", None)
-    # the replaced agent is out of the log and its wraps of the org's scopes are deleted
-    with hub.pool.connection() as connection:
-        org = logs.org_row(connection, uuid.UUID(draft.id))
-        assert org is not None
-        state = logs.verified_log(connection, org, None).state
-    assert state.member(first.actor.id) is None
-    assert state.member(str(successor.agent_id)) is not None
-    assert world.rows("SELECT count(*) FROM hub.key_wrap WHERE recipient_id = %s", first.actor.id) == [(0,)]
+    assert (old["state"], old["revoked_reason"]) == ("active", None)
+    assert first.agent.client(hub).get("/v1/agent/me").status_code == 200
+    state = _verified_state(world, draft)
+    assert [agent.id for agent in state.agents_of(user.id)] == [first.actor.id, str(successor.agent_id)]
+    assert state.agent_owed == {}
+    assert state.epoch("org", draft.id) == 1
+    assert world.rows("SELECT count(*) FROM hub.key_wrap WHERE recipient_id = %s", first.actor.id) != [(0,)]
 
 
-def test_a_member_without_admin_right_replaces_its_agent_with_the_rotations_it_owes(world: World) -> None:
-    """ADR-082 section 9.1 and `OrgState.agent_owed`: the scopes owed by replacing its own agent are rotated by the
-    user even without the admin role."""
+def test_a_member_without_admin_right_revokes_one_of_its_agents_with_the_rotations_it_owes(world: World) -> None:
+    """ADR-082 section 9.1 and `OrgState.agent_owed`: the scopes owed by removing one of its own agents are rotated by
+    the user even without the admin role; the user's other agent stays and receives the new epochs (ADR-432)."""
     hub = world.hub
     draft = world.public_org()
     admin, member = draft.founder, world.user()
     world.join(draft, member)
     first = own_agent(hub, member, [draft])
-    successor = paired(hub)
-    recipient = agent_actor(hub, successor)
-    draft.add(
-        "agent_add",
-        member,
-        subject=str(successor.agent_id),
-        user=member.id,
-        pub=successor.identity.public(),
-        gen=2,
-        cert=certificate(successor, member.id, member.identity, 2),
-    )
+    second = own_agent(hub, member, [draft], gen=2)
+    draft.add("remove", member, subject=first.actor.id)
     draft.add("rotate", member, scope="org", scope_id=draft.id, epoch=2)
     draft.add("rotate", member, scope="wg", scope_id=draft.default_wg, epoch=2)
-    readers = [admin, member, recipient]
+    readers = [admin, member, second.actor]
     wraps = [
         *[draft.wrap(member, "org", draft.id, 2, reader) for reader in readers],
         *[draft.wrap(member, "wg", draft.default_wg, 2, reader) for reader in readers],
     ]
-    batch = {"org": draft.id, "expected_seq": draft.submitted, "entries": draft.pending(), "wraps": wraps}
-    body = {**handover(successor, member.id, member.identity, gen=2).body, "batches": [batch]}
-    response = gesture_client(hub, user_uuid(member), successor.agent_id).post("/v1/me/agents", json=body)
+    response = draft.post(member, wraps)
     assert response.status_code == 200, response.text
-    submitted(draft)
-    with hub.pool.connection() as connection:
-        org = logs.org_row(connection, uuid.UUID(draft.id))
-        assert org is not None
-        state = logs.verified_log(connection, org, None).state
-    assert (state.member(first.actor.id), state.member(recipient.id) is not None) == (None, True)
+    state = _verified_state(world, draft)
+    assert (state.member(first.actor.id), state.member(second.actor.id) is not None) == (None, True)
+    assert state.principals[first.actor.id].removed_by_owner
     assert state.epoch("org", draft.id) == 2
     assert world.rows("SELECT role FROM hub.org_member WHERE principal_id = %s", member.id) == [("member",)]
 

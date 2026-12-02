@@ -57,8 +57,10 @@ def add_batch(
     cert: str | None = None,
     slots: Sequence[tuple[str, str, int]] | None = None,
     signer: Any = None,
+    alongside: bool = True,
 ) -> Json:
-    """`agent_add` by the user (pending in the draft) and the batch with the agent's wraps."""
+    """`agent_add` by the user (pending in the draft; `alongside` as every client writes it since ADR-432) and the
+    batch with the agent's wraps."""
     hub = draft.world.hub
     draft.add(
         "agent_add",
@@ -69,6 +71,7 @@ def add_batch(
         pub=agent.identity.public(),
         gen=gen,
         cert=cert or certificate(agent, user.id, user.identity, gen),
+        **({"alongside": True} if alongside else {}),
     )
     recipient = agent_actor(hub, agent)
     wraps = [

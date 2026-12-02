@@ -535,10 +535,10 @@ def test_the_owner_confirms_hands_over_and_the_session_claims(
     agent = register(scene)
     published.clear()
     confirmed = confirm(scene, agent, gen=2)
-    # the session's pairing replaced the local main orchestrator: one main orchestrator over both forms
+    # the session's pairing leaves the local orchestrator active: any number over both forms (ADR-432)
     previous = agent_row(scene.hub, local[0])
     assert previous is not None
-    assert (previous["state"], previous["revoked_reason"]) == ("revoked", "replaced")
+    assert (previous["state"], previous["revoked_reason"]) == ("active", None)
     row = agent_row(scene.hub, agent.agent_id)
     assert row is not None
     assert row["state"] == "confirmed"
@@ -592,12 +592,12 @@ def test_the_owner_confirms_hands_over_and_the_session_claims(
     assert hints(published, scene.device) == []
 
 
-def test_a_new_local_pairing_replaces_the_session_orchestrator(scene: Scene, published: MemoryPublisher) -> None:
+def test_a_new_local_pairing_leaves_the_session_orchestrator(scene: Scene, published: MemoryPublisher) -> None:
     agent = orchestrator_of(scene)
     published.clear()
     successor = paired(scene.hub)
     user, draft = scene.user, scene.draft
-    # the successor replaces the session's agent in the log: everything it read is rotated (ADR-082 section 9.1)
+    # ADR-432: the new agent joins the session's agent in the log `alongside`; nothing is rotated or revoked
     draft.add(
         "agent_add",
         user,
@@ -606,24 +606,21 @@ def test_a_new_local_pairing_replaces_the_session_orchestrator(scene: Scene, pub
         pub=successor.identity.public(),
         gen=2,
         cert=certificate(successor, user.id, user.identity, 2),
+        alongside=True,
     )
-    draft.add("rotate", user, scope="org", scope_id=draft.id, epoch=2)
-    draft.add("rotate", user, scope="wg", scope_id=draft.default_wg, epoch=2)
     recipient = agent_actor(scene.hub, successor)
     wraps = [
-        draft.wrap(user, scope, scope_id, epoch, reader)
-        for scope, scope_id in (("org", draft.id), ("wg", draft.default_wg))
-        for epoch, reader in ((2, user), (2, recipient), (1, recipient))
+        draft.wrap(user, scope, scope_id, 1, recipient) for scope, scope_id in (("org", draft.id), ("wg", draft.default_wg))
     ]
     batch = {"org": draft.id, "expected_seq": draft.submitted, "entries": draft.pending(), "wraps": wraps}
     body = {**handover(successor, user.id, user.identity, gen=2).body, "batches": [batch]}
     response = gesture_client(scene.hub, scene.user_id, successor.agent_id).post("/v1/me/agents", json=body)
     assert response.status_code == 200, response.text
-    assert hints(published, scene.device) == [{"type": "session.orchestrator", "session_id": scene.session}]
+    assert hints(published, scene.device) == []
     row = agent_row(scene.hub, agent.agent_id)
     assert row is not None
-    assert (row["state"], row["revoked_reason"]) == ("revoked", "replaced")
-    assert rows(scene.hub, "SELECT count(*) FROM hub.agent WHERE state IN ('confirmed', 'active')") == [(1,)]
+    assert (row["state"], row["revoked_reason"]) == ("active", None)
+    assert rows(scene.hub, "SELECT count(*) FROM hub.agent WHERE state IN ('confirmed', 'active')") == [(2,)]
 
 
 def test_only_the_task_owner_confirms_while_the_session_runs(scene: Scene, world: World) -> None:
@@ -872,7 +869,7 @@ def test_a_decertified_device_ends_the_orchestrator(world: World, fleet: Fleet, 
 
 
 def test_keys_are_registered_only_for_an_unanswered_request(scene: Scene) -> None:
-    """After the session's orchestrator was replaced, its device cannot register keys again without a new request
+    """After the session's orchestrator was revoked, its device cannot register keys again without a new request
     of the person (ADR-082 section 9.9)."""
     agent = orchestrator_of(scene)
     path = "/v1/device/orchestrator-pairings"

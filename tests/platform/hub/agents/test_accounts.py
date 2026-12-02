@@ -650,7 +650,7 @@ def test_a_recovery_agent_with_a_bad_key_or_short_bundle_is_refused(hub: HubHarn
 # --- confirmation by an agent ---------------------------------------------------------------------------------------
 
 
-def test_the_agent_of_an_account_without_a_passkey_replaces_itself(hub: HubHarness) -> None:
+def test_the_agent_of_an_account_without_a_passkey_adds_a_further_agent(hub: HubHarness) -> None:
     account = register(hub, seed_invite(hub))
     user = uuid.UUID(account.user_id)
     successor, _answer = create_remote(hub)
@@ -658,12 +658,11 @@ def test_the_agent_of_an_account_without_a_passkey_replaces_itself(hub: HubHarne
     confirm = remote_handover(successor, user, account.identity, old=True)
     response = account.client(hub).post("/v1/me/agents", json=confirm.body)
     assert (response.status_code, response.json()) == (200, {"agent_id": str(successor.agent_id)})
-    # the confirming agent is revoked at once and named in `replaces`
-    old = account.client(hub).get("/v1/me")
-    assert (old.status_code, old.json()) == (401, {"error": "key_revoked"})
+    # ADR-432: the confirming agent stays active, nothing is named in `replaces`
+    assert account.client(hub).get("/v1/me").status_code == 200
     row = agent_row(hub, successor.agent_id)
     assert row is not None
-    assert (row["state"], row["replaces"]) == ("confirmed", account.agent.agent_id)
+    assert (row["state"], row["replaces"]) == ("confirmed", None)
     assert [detail for (*_rest, detail) in audit(hub, "agent.confirm")] == [
         {"agent": str(successor.agent_id), "remote": True}
     ]
@@ -672,8 +671,9 @@ def test_the_agent_of_an_account_without_a_passkey_replaces_itself(hub: HubHarne
     assert notices == [
         ("agent.account_change", None, f"agent_paired_remote:{account.agent.agent_id}:{successor.agent_id}")
     ]
-    # an identical repeat by the (now revoked) agent is refused; nothing is notified twice
-    assert account.client(hub).post("/v1/me/agents", json=confirm.body).status_code == 401
+    # an identical repeat by the agent changes nothing; nothing is notified twice
+    assert account.client(hub).post("/v1/me/agents", json=confirm.body).status_code == 200
+    assert len(rows(hub, "SELECT 1 FROM hub.notification WHERE recipient_id = %s", user)) == 1
     # the successor fetches the handover and claims as after a person's confirmation
     successor.user_id = user
     client = successor.client(hub)
