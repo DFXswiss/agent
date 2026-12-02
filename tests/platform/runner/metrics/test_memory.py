@@ -136,7 +136,7 @@ def test_oom_line(line: str, kills: int | None) -> None:
 
 def test_from_guest() -> None:
     assert memory.from_guest(None) is MISSING
-    # a guest older than MEMORY-HEALTH (0.29.0 and before): its mem_used_bytes is MemTotal - MemAvailable inside it
+    # a guest older than MEMORY-HEALTH (0.31.0 and before): its mem_used_bytes is MemTotal - MemAvailable inside it
     assert memory.from_guest({"mem_total_bytes": 10, "mem_used_bytes": 4}) == Memory("ok", 4, 10, 6)
     assert memory.from_guest({"mem_total_bytes": 10, "mem_used_bytes": 11}) is MISSING  # not a measurement
     assert memory.from_guest({"mem_total_bytes": 10}) is MISSING

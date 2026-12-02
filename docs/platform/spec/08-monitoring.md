@@ -41,7 +41,7 @@ holds), `mem_psi_some_avg10`, `mem_psi_full_avg10` (ratios), `mem_psi_some_total
 (counters), `oom_kills_total` (counter; a restart of the VM resets it, read like the other counters) and `mem_probe`:
 `ok`, or `unavailable` when the VM did not answer in time or sent no memory health - then every memory value is null,
 never 0 and never an older value (`agent_runner/metrics/memory.py`). A workgroup VM whose guest is older than this
-(0.29.0 and before) sends only its MemTotal and its used memory (MemTotal - MemAvailable, measured inside it): its
+(0.31.0 and before) sends only its MemTotal and its used memory (MemTotal - MemAvailable, measured inside it): its
 MemAvailable is their difference and its pressure and OOM kills are null until the VM is rebuilt.
 
 **CPU health of every VM (CPU-HEALTH).** The same probe, with the same rules, gives the CPU inside the guest
@@ -176,7 +176,7 @@ web's audit view opens the same timeline; `agent-platform test show <j-…> --ta
 CI job has no `workvm.run` event). The runner's window of a test run's or CI check's job is the job's own start (when
 the helper started it, not when the run was requested) and its end, taken before the log capture; the timeline's
 times are the VM's own when they lie within that window (60 s slack). A timeline reaches the hub a few seconds after
-the job's end: the web reads a missing one again ("look again", or when it is opened again).
+the job's end: the web reads a missing one again ("Reload", or when it is opened again).
 
 ### 4.2 The VM start queue of a device (VM-QUEUE)
 
