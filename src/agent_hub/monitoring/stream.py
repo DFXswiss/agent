@@ -12,7 +12,7 @@ workgroup filter. The rights are those of the overview (`agent_hub.monitoring.re
 - work VM samples (KOR-29) go like the samples of the session their newest sample names.
 
 A frame holds `{samples:[{entity_kind, entity_id, sample}]}` (`contracts/ws/sse/metrics.json`; a VM's and a work VM's
-item adds the `status` and `memory_alerts` of its sample, CPU-HEALTH) and is split so that
+item adds the `cpu_state` of its sample, CPU-HEALTH) and is split so that
 its JSON stays within `FRAME_BYTES`: the bus between hub processes carries a frame in one PostgreSQL notification
 (< 7900 bytes, `agent_hub.stream.bus`), a larger one would turn into a resync. Each hub process runs the job; with
 several processes a stream can receive a sample more than once, which the client tolerates (it keeps the newest
@@ -30,7 +30,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.monitoring.read import MEMORY_KINDS, SAMPLE_COLUMNS, memory_alerts, sample_json, vm_status
+from agent_hub.monitoring.read import CPU_KINDS, SAMPLE_COLUMNS, cpu_state, sample_json
 from agent_hub.stream.publish import Audience, publish
 
 Connection = psycopg.Connection[Any]
@@ -66,8 +66,8 @@ def frames_of(items: Iterable[Item], limit: int = FRAME_BYTES) -> list[dict[str,
 
 def fresh_samples(connection: Connection, now: datetime) -> list[tuple[str, str, Item]]:
     """`(entity_kind, entity_id, item)` of the newest sample of every entity sampled within `FRESH_SECONDS`; a VM's
-    and a work VM's item also carries the `status` and `memory_alerts` of that sample as the overview computes them
-    (CPU-HEALTH), so the page never shows a live sample beside the status of an older one."""
+    and a work VM's item also carries the `cpu_state` of that sample as the overview computes it (CPU-HEALTH), so the
+    page never shows a live sample beside the state of an older one."""
     rows = connection.execute(
         f"SELECT DISTINCT ON (entity_kind, entity_id) entity_kind, entity_id, ts, {', '.join(SAMPLE_COLUMNS)}"
         " FROM hub.metric_sample WHERE ts > %s ORDER BY entity_kind, entity_id, ts DESC",
@@ -77,15 +77,9 @@ def fresh_samples(connection: Connection, now: datetime) -> list[tuple[str, str,
         (str(row[0]), str(row[1]), {"entity_kind": row[0], "entity_id": row[1], "sample": sample_json(row[2], row[3:])})
         for row in rows
     ]
-    for kind in MEMORY_KINDS:
-        latest = {entity_id: item["sample"] for entity_kind, entity_id, item in found if entity_kind == kind}
-        if not latest:
-            continue
-        alerts = memory_alerts(connection, kind, latest, now)
-        for entity_kind, entity_id, item in found:
-            if entity_kind == kind:
-                item["memory_alerts"] = alerts[entity_id]
-                item["status"] = vm_status(item["sample"], alerts[entity_id], now, kind)
+    for entity_kind, _entity_id, item in found:
+        if entity_kind in CPU_KINDS:
+            item["cpu_state"] = cpu_state(item["sample"], now, entity_kind)
     return found
 
 

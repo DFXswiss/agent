@@ -8,11 +8,7 @@
       "state": "running",
       "latest": null,
       "stale": true,
-      "memory_alerts": [],
-      "status": {
-        "memory": "busy",
-        "cpu": null
-      }
+      "cpu_state": "at_limit"
     }
   ],
   "sessions": [],

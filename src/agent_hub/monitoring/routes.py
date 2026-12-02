@@ -1,6 +1,6 @@
 """Routes of the monitoring area (03-api.md section 4.11): `GET /v1/monitoring/overview?org=` (`org:member`),
 `GET /v1/monitoring/series` (the rights of the overview for the entity) and `GET /v1/monitoring/job?id=` (the memory
-timeline of a job or test run, the rights of its session's workgroup; MEMORY-HEALTH). Semantics in
+timeline of a job or test run, the rights of its session's workgroup; JOB-TIMELINE). Semantics in
 `agent_hub.monitoring.read`.
 
 Reads never reveal foreign objects: an unknown, malformed or invisible org, entity or job is `404 not_found`; a

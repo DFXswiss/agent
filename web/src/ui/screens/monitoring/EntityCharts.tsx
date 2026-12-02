@@ -1,8 +1,7 @@
 // The charts of one device, VM or session (06-web.md section 9.1, 08-monitoring.md section 6): a range switch (15 min,
 // 1 h, 6 h, 24 h from raw samples; 7, 30, 90 days from rollups) and the charts CPU, memory, disk (workspace for a
-// session) and network – for a VM and a work VM also the memory health (available of total, pressure) and the CPU
-// health (busy share with CPU pressure, load with vCPUs, time waiting for a CPU) –, each with
-// legend, tooltip and data table. The series are read when the panel opens or the
+// session) and network – for a VM and a work VM also the CPU health (busy share, a work VM's with the busy share of its
+// job limit; CPU pressure; load; time waiting for a CPU) –, each with legend, tooltip and data table. The series are read when the panel opens or the
 // range changes; the slice keeps only the series of the shown window.
 import { useEffect, useMemo, useState } from 'react';
 import type { EntityKind } from '../../../core/monitoring/overview';

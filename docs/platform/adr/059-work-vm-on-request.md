@@ -81,26 +81,6 @@ change.
    the requesting session, so capacity grows with every added device; placement of a work VM on another device than
    its session is not part of this package (it would need the workspace mirror across devices).
 
-### Addendum 7 (2026-12-01): memory and CPU are measured inside every work VM (MEMORY-HEALTH, CPU-HEALTH)
-**Finding in operation (2026-12-01).** The runner reported per VM only the host's view (`mem_used_bytes` /
-`mem_limit_bytes`). A Virtualization.framework guest never gives memory back to the host, so a work VM that ran for a
-while showed its full size although its programs needed far less (32-GiB work VMs used 3-7 GiB inside); with slot
-accounts the host could not even read that figure (`mem_used_bytes` null). Measured by hand inside the guests, one
-session VM had 14 % `MemAvailable` left and another had already had an OOM kill; nothing on the platform showed it.
-
-**Decision of the client (2026-12-01, verbatim):** "das muss zwingend gemessen und protokolliert werden".
-
-**Consequence.** Addendum 1 stays: the session's activities in its VM are not watched - no destination logging, no
-scans, no agent. What is measured are resource figures of the VM and of the platform's own job helper, read from the
-kernel: every 15 s one `tail -n +1` of `/proc/meminfo`, `/proc/pressure/memory`, `/proc/vmstat`, `/proc/stat`,
-`/proc/pressure/cpu` and `/proc/loadavg` over the VM's control channel (`agent_runner/metrics/memory.py`, `cpu.py`),
-and for every job the memory and CPU time of its cgroup sampled by the helper's supervisor every 5 s (`workvm-job`,
-"Memory timeline"). On the host the runner lists every process once per round (`ps -A`) to split the device's RAM and
-cores by category for the admin page "Device load" (`agent_runner/metrics/load.py`); for a work VM it reads only its
-VZ process, never what runs inside it. No command, output, file or address is read for this; of a running job only
-its ID, kind and start leave the runner. The CPU part and the device load followed the client's request of 2026-12-02
-in the same change. Specification: 08-monitoring.md §1, §4.1 and §6, 13-work-vm.md §5 and §10.
-
 ### Addendum 4 (2026-11-26): idle work VMs give their slot back
 **Finding in operation (2026-11-26).** The platform device allows 4 work VMs at a time (`WORKVM_SLOTS=4`). All 4 slots
 were assigned, but only 2 VMs computed; the other two held 5.0 and 2.8 GB at 0–1 % CPU. Sessions waited for a slot
@@ -225,6 +205,22 @@ work VMs' disks: Lima 2.3.0 hard-codes `Fsync` in its vz driver (`pkg/driver/vz/
 setting, so it would need a patched Lima on every device; the guest rule needs nothing on the host and keeps the
 choice per image. A mount option per file system (ext4 `barrier=0`) covers only the file systems the image mounts, not
 those a session creates (loop devices, docker); `eatmydata` covers single programs only.
+
+### Addendum 8 (2026-12-02): the CPU of every work VM and the timeline of every job (CPU-HEALTH, JOB-TIMELINE)
+**Finding in operation (2026-12-01).** The runner reported per work VM only the host's view of its CPU (the VZ
+process' `%cpu`): whether the VM itself ran at its limit - every vCPU busy, tasks queueing for a CPU - did not show,
+and after a job had ended nothing said how much memory and CPU it had needed or whether the kernel's OOM killer had hit
+it.
+
+**Decision of the client (2026-12-01, verbatim):** "das muss zwingend gemessen und protokolliert werden".
+
+**Consequence.** Addendum 1 stays: the session's activities in its VM are not watched - no destination logging, no
+scans, no agent. What is measured are resource figures of the VM and of the platform's own job helper, read from the
+kernel: every 15 s one `tail -n +1` of `/proc/stat`, `/proc/pressure/cpu` and `/proc/loadavg` over the VM's control
+channel (`agent_runner/metrics/cpu.py`: the busy share of its vCPUs and of its job limit, the CPU pressure, the load),
+and for every job the memory and CPU time of its cgroup, the VM's `MemAvailable` and memory pressure sampled by the
+helper's supervisor every 5 s (`workvm-job`, "Memory timeline"), read once after the job ended. No command, output,
+file or address is read for this. Specification: 08-monitoring.md §1, §4.1 and §6, 13-work-vm.md §5 and §10.
 
 ### Addendum 2 (complete concept, 2026-11-23 19:30)
 The complete [KONZEPT](../KONZEPT.md#k-titel) (47 ideas) describes temporary test VMs (idea 27: "Lint, Prettier, Unit- und

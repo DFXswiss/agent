@@ -98,11 +98,8 @@
             "type": "boolean",
             "description": "true when latest is null or more than 60 s older than the hub clock (08-monitoring.md section 6; added by HUB-16)"
           },
-          "memory_alerts": {
-            "$ref": "objects.json#/$defs/memory_alerts"
-          },
-          "status": {
-            "$ref": "objects.json#/$defs/vm_status"
+          "cpu_state": {
+            "$ref": "objects.json#/$defs/cpu_state"
           }
         },
         "required": [
@@ -130,17 +127,6 @@
           },
           "wg_id": {
             "$ref": "../common.json#/$defs/uuid"
-          },
-          "vm_id": {
-            "description": "DEVICE-LOAD (optional, an older hub omits it): the workgroup VM the session lives in, null without one",
-            "anyOf": [
-              {
-                "$ref": "../common.json#/$defs/vm_id"
-              },
-              {
-                "type": "null"
-              }
-            ]
           },
           "state": {
             "$ref": "../common.json#/$defs/session_state"
@@ -223,11 +209,8 @@
             "type": "boolean",
             "description": "true when latest is null or more than 60 s older than the hub clock (08-monitoring.md section 6; added by HUB-16)"
           },
-          "memory_alerts": {
-            "$ref": "objects.json#/$defs/memory_alerts"
-          },
-          "status": {
-            "$ref": "objects.json#/$defs/vm_status"
+          "cpu_state": {
+            "$ref": "objects.json#/$defs/cpu_state"
           }
         },
         "required": [

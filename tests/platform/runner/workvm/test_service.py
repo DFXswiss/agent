@@ -753,7 +753,7 @@ class FakeOutbox:
 def test_report_memory_enqueues_a_job_memory_item_in_a_transaction(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """MEMORY-HEALTH: the timeline of an ended job goes into the runner's outbox as the item `job_memory`."""
+    """JOB-TIMELINE: the timeline of an ended job goes into the runner's outbox as the item `job_memory`."""
     outbox = FakeOutbox()
     env = FakeEnv(outbox=outbox)
     monkeypatch.setattr(sessions_service, "service_for", lambda ctx: SimpleNamespace(env=env))

@@ -12,9 +12,8 @@ import { NoName } from '../../names/names';
 import type { RowAttributes, RowProps } from '../../lists/WindowedList';
 import { deviceName } from '../devices/parts';
 import { EntityCharts } from './EntityCharts';
-import { CpuValues, MemoryAlerts, MemoryValues } from './memory';
+import { CpuStateBadge, CpuValues } from './cpu';
 import { Age, Metric, orNone, Toggle } from './parts';
-import { VmStatusBadges } from './status';
 import {
   chartsKey,
   type DeviceRow,
@@ -189,17 +188,11 @@ function WorkvmView({ row }: { readonly row: WorkvmRow }) {
         >
           {item.state}
         </span>
-        <MemoryAlerts alerts={row.stale ? [] : item.memory_alerts} prefix="monitoring.workvm" />
-        <VmStatusBadges
-          status={row.stale ? null : item.status}
-          alerted={item.memory_alerts.length > 0}
-          prefix="monitoring.workvm"
-        />
+        <CpuStateBadge state={row.stale ? null : item.cpu_state} prefix="monitoring.workvm" />
       </Header>
       <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         <Resources item={item} prefix="monitoring.workvm" />
-        <MemoryValues item={item} prefix="monitoring.workvm" />
-        <CpuValues item={item} prefix="monitoring.workvm" judged={!row.stale} busy />
+        <CpuValues item={item} prefix="monitoring.workvm" busy />
         <Metric label={t('monitoring.uptime')} testId="monitoring.workvm.uptime">
           {orNone(item.latest?.uptime_seconds ?? null, units.duration)}
         </Metric>
@@ -231,17 +224,11 @@ function VmView({ row }: { readonly row: VmRow }) {
           {t(`monitoring.vm-state.${vm.state}`)}
         </span>
         <Reachable sample={vm} prefix="monitoring.vm" />
-        <MemoryAlerts alerts={row.stale ? [] : vm.memory_alerts} prefix="monitoring.vm" />
-        <VmStatusBadges
-          status={row.stale ? null : vm.status}
-          alerted={vm.memory_alerts.length > 0}
-          prefix="monitoring.vm"
-        />
+        <CpuStateBadge state={row.stale ? null : vm.cpu_state} prefix="monitoring.vm" />
       </Header>
       <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         <Resources item={vm} prefix="monitoring.vm" />
-        <MemoryValues item={vm} prefix="monitoring.vm" />
-        <CpuValues item={vm} prefix="monitoring.vm" judged={!row.stale} busy={false} />
+        <CpuValues item={vm} prefix="monitoring.vm" busy={false} />
         <Metric label={t('monitoring.uptime')} testId="monitoring.vm.uptime">
           {orNone(vm.latest?.uptime_seconds ?? null, units.duration)}
         </Metric>

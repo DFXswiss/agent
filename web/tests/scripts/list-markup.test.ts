@@ -210,21 +210,13 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
   'src/ui/charts/RangeSwitch.tsx': {
     count: 1,
-    reason:
-      'the options of a fixed choice: the ranges of a time-series chart (at most seven), RAM | CPU of the device ' +
-      'load (two)',
+    reason: 'the fixed ranges of a time-series chart (a closed list of at most seven)',
   },
   'src/ui/charts/Sparkline.tsx': {
     count: 2,
     reason:
       'the series of one chart (a closed list: the metrics of a chart or the providers of the platform) and the dots ' +
       'of its preview (at most one per series, ADR-091 section 3d)',
-  },
-  'src/ui/screens/monitoring/DeviceLoad.tsx': {
-    count: 2,
-    reason:
-      "the fixed categories of a device's RAM or cores in its bar (nine), the tasks of one VM's sessions (a VM holds " +
-      'a few sessions)',
   },
   'src/ui/task-tabs/terminal/ClaudeInput.tsx': {
     count: 1,

@@ -99,7 +99,7 @@ class FakePusher:
 
 def context_for(harness: Harness, manager: VmManager, textfile_dir: Path | None, *, enrolled: bool = True) -> Any:
     ctx = SimpleNamespace(
-        config=SimpleNamespace(textfile_dir=textfile_dir, vm_prefix="agt"),
+        config=SimpleNamespace(textfile_dir=textfile_dir),
         pool=manager.env.db,
         identity=SimpleNamespace(device=SimpleNamespace(device_id=DEVICE_ID)) if enrolled else None,
         host=SimpleNamespace(env={"LIMA_HOME": "/lima"}, clock=harness.clock, sleep=harness.clock.sleep),
@@ -114,28 +114,8 @@ def context_for(harness: Harness, manager: VmManager, textfile_dir: Path | None,
     return ctx
 
 
-LOAD_PS = (
-    "92995 runner 1048576 12.5 /System/Library/XPCServices/com.apple.Virtualization.VirtualMachine\n"
-    "92989 runner 32768 0.5 /opt/homebrew/bin/limactl\n"
-    "70001 agtwvm03 2097152 50.0 /System/Library/XPCServices/com.apple.Virtualization.VirtualMachine\n"
-    "500 root 65536 1.0 /usr/libexec/somed\n"
-)
-
-
-class LoadRun(FakeRun):
-    """`ps -A` of the device load (DEVICE-LOAD) next to the recorded `ps -p` of the host values."""
-
-    def __call__(self, argv: Any, timeout: float) -> Any:
-        if Path(argv[0]).name == "ps" and "-A" in argv:
-            import subprocess  # noqa: PLC0415
-
-            self.calls.append(list(argv))
-            return subprocess.CompletedProcess(list(argv), 0, LOAD_PS, "")
-        return super().__call__(argv, timeout)
-
-
 def host_run(*rows_dirs: str) -> FakeRun:
-    run = LoadRun()
+    run = FakeRun()
     run.answers["lsof"] = (
         0,
         "".join(fixture("lsof.txt").replace("{VZ}", "92995").replace("{LIMA}", directory) for directory in rows_dirs),
@@ -234,28 +214,17 @@ def test_sample_writes_the_textfile_and_the_outbox(harness: Harness, tmp_path: P
     assert second.device.hub_connected is True
     assert second.device.values.ok is True
     assert (second.device.held, second.device.held_scopes) == (3, 2)
-    check_cpu_and_load(second, vm_entry)
+    check_cpu(vm_entry)
 
     check_textfile(textfile_dir / "agent_runner.prom", row)
     check_outbox(items, row)
     assert getattr(ctx, ATTRIBUTE).pusher.notified == 2
 
 
-def check_cpu_and_load(second: Any, vm_entry: Any) -> None:
+def check_cpu(vm_entry: Any) -> None:
     # CPU health inside the guest (CPU-HEALTH): measured, no share while the counters stand still
     assert vm_entry.cpu is not None
-    assert (vm_entry.cpu.probe, vm_entry.cpu.vcpus, vm_entry.cpu.busy_ratio) == ("ok", 4, None)
-    assert vm_entry.host_cpu_ratio is not None
-    # the device load (DEVICE-LOAD): the VZ process the host values found is the workgroup VM's, a slot account's
-    # VZ process a work VM's
-    load = second.device.load
-    assert load is not None
-    assert (load.ram["sessionvm_bytes"], load.ram["workvm_bytes"], load.ram["lima_bytes"]) == (
-        1024**3,
-        2 * 1024**3,
-        32 * 1024**2,
-    )
-    assert load.slots == {3: (2 * 1024**3, 0.5)}
+    assert (vm_entry.cpu.probe, vm_entry.cpu.busy_ratio, vm_entry.cpu.job_busy_ratio) == ("ok", None, None)
 
 
 def test_sampling_goes_on_without_hub_textfile_or_lima(harness: Harness, tmp_path: Path) -> None:
@@ -412,27 +381,25 @@ def test_vm_uptime_falls_back_to_the_guest() -> None:
     assert (entry.uptime_seconds, entry.cpu_ratio, entry.probe_ok) == (1234, None, True)
 
 
-def test_work_vm_cpu_and_host_share_of_a_slot_account() -> None:
-    """CPU-HEALTH: a running work VM's reading becomes a sample (`unavailable` without one); DEVICE-LOAD: a work VM
-    whose host values the runner could not read takes its slot account's VZ process from the device load."""
+def test_work_vm_cpu() -> None:
+    """CPU-HEALTH: a running work VM's reading becomes a sample (`unavailable` without one), with the busy share of its
+    job limit once two answers give a busy share; a starting one has none."""
     from agent_runner.metrics.cpu import MISSING as NO_CPU  # noqa: PLC0415
     from agent_runner.metrics.cpu import Counters, Reading  # noqa: PLC0415
-    from agent_runner.metrics.load import DeviceLoad  # noqa: PLC0415
     from agent_runner.metrics.workvm import WorkvmEntry  # noqa: PLC0415
 
-    entry = WorkvmEntry("wvm-0a1b2c3d", WORKING, "running", None, None, 8 * 1024**3, None, 50, 10, None, None, slot=3)
+    entry = WorkvmEntry("wvm-0a1b2c3d", WORKING, "running", None, None, 8 * 1024**3, None, 50, 10, None, None)
     sampler = Sampler(SimpleNamespace(), tools(FakeRun({})))
     probed = replace(entry, probed=True, cpu_reading=Reading(Counters(1, 10), 4))
     silent = replace(entry, workvm_id="wvm-0a1b2c3e", probed=True)
     starting = replace(entry, workvm_id="wvm-0a1b2c3f", state="starting")
     done = sampler._workvm_cpu((probed, silent, starting))
     assert (done[0].cpu.probe if done[0].cpu else None, done[1].cpu, done[2].cpu) == ("ok", NO_CPU, None)
-    found = DeviceLoad({}, {}, {3: (2 * 1024**3, 0.75)})
-    shared = sampler_module._host_share(entry, found)
-    assert (shared.memory_bytes, shared.cpu_ratio) == (2 * 1024**3, 0.75)
-    assert sampler_module._host_share(replace(entry, slot=4), found) == replace(entry, slot=4)
-    measured = replace(entry, memory_bytes=1, cpu_ratio=0.1)
-    assert sampler_module._host_share(measured, found) == measured
+    later = replace(probed, cpu_reading=Reading(Counters(7, 20), 4))
+    [again] = sampler._workvm_cpu((later,))
+    assert again.cpu is not None
+    # 60 % of 4 vCPUs is 80 % of the 3 its jobs may use (#374)
+    assert (again.cpu.busy_ratio, again.cpu.job_busy_ratio) == (0.6, 0.8)
 
 
 def test_the_sampler_scans_the_operator_subscriptions_when_they_are_configured(tmp_path: Path) -> None:

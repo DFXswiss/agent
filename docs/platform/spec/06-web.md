@@ -132,7 +132,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 | `/o/:org/pulls` and `/o/:org/w/:wg/pulls` | pull requests of the default / a workgroup, "Fix conflicts" (§5.6, KOR-48) | wg:read (link, fix: wg:write) |
 | `/o/:org/w/:wg/settings` | workgroup settings: repositories, protected branches, PR draft default (§8.1) | wg:read (edit: wg:write) |
 | `/o/:org/devices` | devices (§7.3) | org:member (edit: admin / private-org writer) |
-| `/o/:org/monitoring` | monitoring (§9.1); `?view=load`: the device load (§9.1, DEVICE-LOAD) | org:member (device load: org:admin) |
+| `/o/:org/monitoring` | monitoring (§9.1) | org:member |
 | `/o/:org/monitoring/unassigned` | monitoring entries not assigned to a listed device or VM (§9.1) | org:member |
 | `/o/:org/audit` | audit (§9.2) | org:member (scope per `03-api.md` §4.11) |
 | `/o/:org/github` | company GitHub accounts of the organization (§8.1, KOR-47) | org:admin |
@@ -911,10 +911,10 @@ open `workvm.request`; a stopped one (paused session) reads "stopped – starts 
 A run whose own last event still says running while its operation is `failed` with `device_failed` is shown
 cancelled with "Reason: the device failed" / "Grund: Gerät ausgefallen" (the hub cannot write the encrypted run
 event; the operation state wins, ADR-087 §5).
-An ended test run and an ended `workvm.run` job offer their memory timeline (MEMORY-HEALTH, CPU-HEALTH, 08-monitoring.md
+An ended test run and an ended `workvm.run` job offer their memory timeline (JOB-TIMELINE, 08-monitoring.md
 §4.1): a button opens it below the card and only then reads it (`GET /v1/monitoring/job`, rights of the session's
 workgroup): the peak, a marker when the OOM killer ended the job, the charts of the job's bytes with the VM's
-MemAvailable, of the VM's memory pressure and of the cores the job used; a missed point is a gap, never 0. A job
+MemAvailable, of the VM's memory pressure (percent) and of the cores the job used; a missed point is a gap, never 0. A job
 without a timeline yet (it reaches the hub a few seconds after the end) gets a note and the task tabs' "Reload".
 
 ### 5.4b Platform browser (KOR-44, ADR-085)
@@ -1381,23 +1381,12 @@ stored credentials (§8.2) shows the record with its length.
   uptime, reachability, state, free capacity), drill-down to VMs of own workgroups, then sessions (CPU, memory,
   tasks, workspace size, state, usage: tokens, cost, context %), below a session its work VMs (KOR-29: CPU, memory,
   disk, network, runtime, charts).
-- Memory and CPU health of a VM and a work VM (MEMORY-HEALTH, CPU-HEALTH, 08-monitoring.md §1 and §6): on its row the
-  badge of the hub's `memory_alerts` with its reasons, the status badges "RAM: …" and "CPU: …" (enough reserve, tight,
-  at the limit; `status`), the memory pressure, the CPU wait, the load of the vCPUs and, for a work VM, the busy share
-  of its vCPUs and of its job limit (vCPUs − 1); its memory stands once, in the row's "Memory" cell (MemTotal -
-  MemAvailable inside the guest, of the VM's size), and so does a workgroup VM's busy time, in its "CPU" cell (a work
-  VM's "CPU" cell is the host's cost of the VM, another figure); a probe that failed reads "Not measurable in the VM". The badges, the alert and the job-limit share are judgements of the sample: a row whose sample turned stale
-  shows none of them. While the alert badge shows, the memory level badge is left out: the alert already says that the
-  memory is at the limit, and why. The charts include the memory and CPU health series.
-- Device load (DEVICE-LOAD, `?view=load`, only for admins of the organization; the monitoring page links to it for
-  them): a switch RAM | CPU; per device one stacked bar of its RAM or cores (only the colour key of the rows: it
-  carries no figure) and its categories (kernel, work VMs, session VMs, Lima helpers, runner software, macOS services,
-  unassigned, file cache, free) with GiB or cores and percent and the measurement time; work and session VM categories open into one row per VM (what it holds on the
-  device, what it was given, its status badge, the in-VM values, its task or the tasks of its sessions and what runs
-  in it now). A value without a fresh sample reads "unavailable", never 0 (also what runs in a work VM: "Nothing runs"
-  only from a fresh sample), and a device whose sample turned stale shows no split; a footnote says that a VM keeps the host
-  RAM it once used. Read from the overview and its `metrics` frames only. The rows are the windowed list
-  `monitoring.load` (the monitoring tree's window: 100 at first, 50 per move, at most 200 rendered); view type of the UI health report: `monitoring`.
+- CPU health of a VM and a work VM (CPU-HEALTH, 08-monitoring.md §1 and §6): on its row the badge of the hub's
+  `cpu_state` ("CPU: enough reserve", "tight", "full"), the CPU pressure, the load and, for a work VM, the busy share of
+  its vCPUs and of its job limit (vCPUs − 1); a workgroup VM's busy time stands once, in its "CPU" cell (a work VM's
+  "CPU" cell is the host's cost of the VM, another figure); a probe that failed reads "Not measurable in the VM". The
+  badge is a judgement of the sample: a row whose sample turned stale shows none. The charts include the CPU health
+  series (busy share, CPU pressure, load, time waiting for a CPU).
 - Unassigned entries (`/o/:org/monitoring/unassigned`): VMs whose device the overview does not list and sessions
   without a known VM (mostly paused sessions without a VM and sessions being continued) are not shown on the
   monitoring page. They have a subpage of their own, headed "Sessions and VMs without a running VM or without a listed
@@ -1421,7 +1410,7 @@ stored credentials (§8.2) shows the record with its length.
 - `/o/:org/audit`: filters action, actor, workgroup, task, session, time; newest first; rows show actor display
   name, action, result, target names (decrypted where available), link to the referenced event. Admin: "Verify chain"
   (`GET /v1/orgs/{org}/audit/verify`) with result.
-- A row `ci.job` of an ended CI check that names its job (`job_id`, CPU-HEALTH) offers the job's memory and CPU
+- A row `ci.job` of an ended CI check that names its job (`job_id`, JOB-TIMELINE) offers the job's memory and CPU
   timeline below it, like the card of a test run (§5.4a).
 - Task tab Audit: same view filtered by task.
 - Volume (ADR-086 §1): the rows are a windowed list (lists `audit` and `task.audit`): 100 rows at first, 50 more per

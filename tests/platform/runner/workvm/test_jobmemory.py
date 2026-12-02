@@ -1,4 +1,4 @@
-"""U-RUN-workvm memory timeline of a job (MEMORY-HEALTH; `agent_runner.workvm.jobmemory`, 08-monitoring.md section 4.1).
+"""U-RUN-workvm memory timeline of a job (JOB-TIMELINE; `agent_runner.workvm.jobmemory`, 08-monitoring.md section 4.1).
 
 The answers are what `workvm-job memory ID` prints (`tests/platform/images/test_workvm_job.py` runs the helper itself)
 and every malformed shape a VM root could print instead.
@@ -33,7 +33,7 @@ ANSWER: dict[str, Any] = {
         [0, 12582912, 7516192768, 0, 0, 4000],
         [5003, 1073741824, 6442450944, 0.0, 0.0, 5_004_000],
         [10000, None, None, None, None, None],
-        [15004, 3221225472, 268435456, 0.4211, 0.1032, 25_000_000],
+        [15004, 3221225472, 268435456, 42.11, 10.32, 25_000_000],
     ],
 }
 
@@ -76,7 +76,7 @@ def test_a_complete_answer() -> None:
             (0, 12582912, 7516192768, 0.0, 0.0, 4000),
             (5003, 1073741824, 6442450944, 0.0, 0.0, 5_004_000),
             (10000, None, None, None, None, None),
-            (15004, 3221225472, 268435456, 0.4211, 0.1032, 25_000_000),
+            (15004, 3221225472, 268435456, 42.11, 10.32, 25_000_000),
         ),
         1764590400000,
         1764590420000,
@@ -107,7 +107,7 @@ def test_a_complete_answer() -> None:
         (result({**ANSWER, "samples": [[5, 1, 2, 0, 0, 0], [4, 1, 2, 0, 0, 0]]}), "invalid"),
         (result({**ANSWER, "samples": [[0, -1, 2, 0, 0, 0]]}), "invalid"),
         (result({**ANSWER, "samples": [[0, 1, 2.5, 0, 0, 0]]}), "invalid"),
-        (result({**ANSWER, "samples": [[0, 1, 2, 1.5, 0, 0]]}), "invalid"),
+        (result({**ANSWER, "samples": [[0, 1, 2, 100.5, 0, 0]]}), "invalid"),
         (result({**ANSWER, "samples": [[0, 1, 2, 0, True, 0]]}), "invalid"),
         (result({**ANSWER, "samples": [[0, 1, 2, 0, "0", 0]]}), "invalid"),
         (result({**ANSWER, "samples": [[0, 1, 2, 0, 0, -1]]}), "invalid"),
@@ -123,7 +123,7 @@ def test_anything_else_is_no_timeline(answer: ShellResult, reason: str) -> None:
     assert jobmemory.parse(answer) == reason
 
 
-def test_nan_is_no_ratio() -> None:
+def test_nan_is_no_pressure() -> None:
     text = json.dumps({**ANSWER, "samples": [[0, 1, 2, 0, 0, 0]]}).replace("[0, 1, 2, 0, 0, 0]", "[0, 1, 2, NaN, 0, 0]")
     assert jobmemory.parse(result(text.encode())) == "invalid"
 

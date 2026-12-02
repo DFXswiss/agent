@@ -5,7 +5,7 @@
 // <name> #42 on behalf of <person>" / "Subagent #42.1 of <name> #42 on behalf of <person>" (section 4.0a; the name when
 // the task's name is in the store, else the handle) –, action, result, the decrypted names of target, workgroup, task and device where the client has them,
 // and a link to the referenced event; an ended CI check (`ci.job` with `job_id`) opens its memory and CPU timeline
-// (CPU-HEALTH, `OpenJobMemory`). "Load more" pages with the hub's cursor. Admins verify the chain
+// (JOB-TIMELINE, `OpenJobMemory`). "Load more" pages with the hub's cursor. Admins verify the chain
 // (`GET /v1/orgs/{org}/audit/verify`) and see the result: head, newest checkpoint, ok or not.
 import { type FormEvent, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -432,7 +432,7 @@ function Row({ item }: RowProps<AuditItem>) {
   );
 }
 
-/** The job of an ended CI check (`ci.job` with `job_id`, CPU-HEALTH), whose memory and CPU timeline the row opens. */
+/** The job of an ended CI check (`ci.job` with `job_id`, JOB-TIMELINE), whose memory and CPU timeline the row opens. */
 const ciJobOf = (row: AuditRow): string | null =>
   row.action === 'ci.job' && typeof row.detail.job_id === 'string' && /^j-[0-9a-f]{12}$/.test(row.detail.job_id)
     ? row.detail.job_id

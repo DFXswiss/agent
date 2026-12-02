@@ -150,7 +150,7 @@ describe('chat item workvm.run', () => {
     else expect(screen.getByTestId('chat.workvm.run.exit')).toHaveTextContent(`Exit code ${exitCode}`);
     if (state === 'running') expect(screen.queryByTestId('chat.workvm.run.duration')).toBeNull();
     else expect(screen.getByTestId('chat.workvm.run.duration')).toHaveTextContent('3.0 s');
-    // MEMORY-HEALTH: an ended job offers its memory timeline, a running one not yet
+    // JOB-TIMELINE: an ended job offers its memory timeline, a running one not yet
     if (state === 'running') expect(screen.queryByTestId('job.memory.open')).toBeNull();
     else expect(screen.getByTestId('job.memory.open')).toHaveTextContent('Memory timeline');
   });

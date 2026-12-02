@@ -7,7 +7,7 @@ section 4):
 - `GET /v1/me/quotas` with `unreadable` (`{since}` while the subscription refuses the read, else null; KOR-40);
 - `GET /v1/monitoring/overview?org` (member, else `404`; missing `org` `400`; with the work VMs of KOR-29),
   `GET /v1/monitoring/series` (every parameter required, `step` at least 15), `GET /v1/monitoring/job?id` (`jobs`,
-  else `404`; MEMORY-HEALTH);
+  else `404`; JOB-TIMELINE);
 - `GET /v1/orgs/{org}/audit` (member: own rows and rows of readable workgroups; admin: all) with the filters (also
   `on_behalf_of`, KOR-52) and the page's `actors` (`agent_actors`: session -> `audit_agent`, for the actors
   `main_agent`/`subagent`), `GET /v1/orgs/{org}/audit/verify` (admins, else `404`), `GET /v1/me/audit`;
@@ -58,7 +58,7 @@ class Views:
     platform_invites: dict[str, Json] = field(default_factory=dict)
     series_queries: list[dict[str, str]] = field(default_factory=list)
     jobs: dict[str, Json] = field(default_factory=dict)
-    """`GET /v1/monitoring/job` answers by job or run ID (MEMORY-HEALTH); another ID is `404 not_found`."""
+    """`GET /v1/monitoring/job` answers by job or run ID (JOB-TIMELINE); another ID is `404 not_found`."""
 
 
 def views(hub: HubFake) -> Views:

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/monitoring-job.response.json",
   "title": "GET /v1/monitoring/job response",
-  "description": "the memory timeline of one ended job of a work VM (MEMORY-HEALTH, 08-monitoring.md section 4.1): sampled inside the VM every interval_ms from start to end (step_ms > interval_ms: a long timeline folded to the worse value of two neighbours); peak_bytes and oom_kills of the job's cgroup, oom_killed = oom_kills > 0 (null when the VM could not say); samples [offset_ms, job_bytes, available_bytes, psi_some_avg10, psi_full_avg10, job_cpu_usec (the job's CPU time so far, CPU-HEALTH)], every value but the offset null = a missed point",
+  "description": "the memory and CPU timeline of one ended job of a work VM (JOB-TIMELINE, 08-monitoring.md section 4.1): sampled inside the VM every interval_ms from start to end (step_ms > interval_ms: a long timeline folded to the worse value of two neighbours); peak_bytes and oom_kills of the job's cgroup, oom_killed = oom_kills > 0 (null when the VM could not say); samples [offset_ms, job_bytes, available_bytes, psi_some_avg10, psi_full_avg10, job_cpu_usec (the job's CPU time so far)]; the memory pressures in percent 0..100, every value but the offset null = a missed point",
   "type": "object",
   "properties": {
     "job_id": {
@@ -82,7 +82,7 @@
       "type": "array",
       "items": {
         "type": "array",
-        "description": "[offset_ms, job_bytes, available_bytes, psi_some_avg10, psi_full_avg10, job_cpu_usec] as the runner sent it (outbox/objects.json#/$defs/job_memory_point): the hub stored only points whose offset is an integer, whose byte and CPU values are integers or null and whose pressures are 0..1 or null (a producer rule, CTR-02 item 14)",
+        "description": "[offset_ms, job_bytes, available_bytes, psi_some_avg10, psi_full_avg10, job_cpu_usec] as the runner sent it (outbox/objects.json#/$defs/job_memory_point): the hub stored only points whose offset is an integer, whose byte and CPU values are integers or null and whose pressures are 0..100 (percent) or null (a producer rule, CTR-02 item 14)",
         "items": {
           "anyOf": [
             {

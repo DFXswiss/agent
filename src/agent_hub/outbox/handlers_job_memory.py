@@ -1,4 +1,4 @@
-"""Outbox item `job_memory` (MEMORY-HEALTH; 03-api.md section 6.1, 08-monitoring.md section 4.1): one row
+"""Outbox item `job_memory` (JOB-TIMELINE; 03-api.md section 6.1, 08-monitoring.md section 4.1): one row
 `hub.job_memory` per ended job of a work VM, with the memory timeline its job helper sampled in the VM.
 
 The job's session must run on the pushing device (`device:session`; an unknown session is `404 not_found`, a session of

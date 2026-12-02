@@ -11,16 +11,11 @@
 //   session), or – while that is not known – to the only VM of its workgroup; anything else is listed separately.
 //   Work VMs (KOR-29; agent docs/platform/spec/13-work-vm.md section 10) hang below the session they belong to
 //   (device → VM → session → work VM); an older hub sends no `workvms` list (none).
-// - **memory health** of a VM and a work VM (08-monitoring.md sections 1 and 4.1): the guest's MemTotal, MemAvailable,
-//   memory pressure (PSI) and OOM kills in the sample, and the hub's `memory_alerts` of the item; an older hub omits
-//   both (no values, no alerts).
-// - **CPU health and the host share** of a VM and a work VM (CPU-HEALTH, DEVICE-LOAD, 08-monitoring.md sections 1 and
-//   6): the guest's busy share, CPU pressure, load and vCPUs, what the VM holds of its device (`host_mem_bytes`,
-//   `host_cpu_ratio`), a work VM's running job, a device's `device_load`, and the hub's `status` of the item
-//   (`{memory, cpu}`: ok, tight, at_limit or null; a work VM's adds the busy share of its job limit the level was
-//   judged on); an older hub omits all of them. A live `metrics` frame carries the status and memory alerts of its
-//   sample, which replace the item's with the sample, so a badge always belongs to the values shown beside it. A session names its workgroup VM
-//   (`vm_id`) when the hub knows it.
+// - **CPU health** of a VM and a work VM (CPU-HEALTH, 08-monitoring.md sections 1 and 6): the guest's busy share, a
+//   work VM's busy share of its job limit (vCPUs − 1), the CPU pressure (PSI, percent 0…100) and the load, and the hub's
+//   `cpu_state` of the item (ok, tight, full or null); an older hub omits all of them. A live `metrics` frame carries the
+//   CPU state of its sample, which replaces the item's with the sample, so a badge always belongs to the values shown
+//   beside it.
 import { HubError } from '../net/signedFetch';
 import { isCapacity, type Capacity } from '../org/capacity';
 import { withNameHint } from '../org/name-hint';
@@ -42,112 +37,33 @@ export interface MetricSample {
   readonly state: string;
   readonly free_vm_slots: number | null;
   readonly free_mem_bytes: number | null;
-  // memory health measured inside the guest of a VM or work VM; absent from an older hub
-  readonly mem_total_bytes?: number | null;
-  readonly mem_available_bytes?: number | null;
-  /** Share of the last 10 s in which some task waited for memory (0…1). */
-  readonly mem_psi_some_avg10?: number | null;
-  /** Share of the last 10 s in which every task waited for memory (0…1). */
-  readonly mem_psi_full_avg10?: number | null;
-  readonly mem_psi_some_total_usec?: number | null;
-  readonly mem_psi_full_total_usec?: number | null;
-  readonly oom_kills_total?: number | null;
-  /** Whether the guest's memory probe answered (null: not asked). */
-  readonly mem_probe?: MemProbe | null;
   // CPU health measured inside the guest of a VM or work VM (CPU-HEALTH); absent from an older hub
   /** Busy share of the guest's vCPUs since the previous sample (0…1). */
   readonly cpu_busy_ratio?: number | null;
-  /** Share of the last 10 s in which some task waited for a CPU (0…1). */
+  /** A work VM's busy share of the vCPUs its jobs may use (vCPUs − 1, #374) since the previous sample (0…1). */
+  readonly cpu_job_busy_ratio?: number | null;
+  /** Percent (0…100) of the last 10 s in which some task waited for a CPU. */
   readonly cpu_psi_some_avg10?: number | null;
   readonly cpu_psi_some_total_usec?: number | null;
   readonly load1?: number | null;
-  readonly vcpus?: number | null;
   /** Whether the guest's CPU probe answered (null: not asked). */
-  readonly cpu_probe?: MemProbe | null;
-  // what a VM holds of its device (DEVICE-LOAD); absent from an older hub
-  readonly host_mem_bytes?: number | null;
-  /** Cores of the device the VM's process uses. */
-  readonly host_cpu_ratio?: number | null;
-  // the newest running command of a work VM (DEVICE-LOAD)
-  readonly job_id?: string | null;
-  readonly job_kind?: JobKind | null;
-  readonly job_started_at?: string | null;
-  /** What uses a device's RAM and cores (DEVICE-LOAD, device samples). */
-  readonly device_load?: DeviceLoad | null;
+  readonly cpu_probe?: CpuProbe | null;
 }
 
-export type MemProbe = 'ok' | 'unavailable';
+export type CpuProbe = 'ok' | 'unavailable';
 
-/**
- * What runs in a work VM now (`job_kind` of `contracts/api/objects.json#/$defs/metric_sample`); `unknown`: no job the
- * runner knows (a browser or login VM, or a VM taken up after a restart before no command of before was seen to run).
- */
-export const JOB_KINDS = ['exec', 'browse', 'test', 'ci', 'unknown'] as const;
-export type JobKind = (typeof JOB_KINDS)[number];
-
-/** The categories of a device's RAM in bytes (`#/$defs/device_load` `ram`, besides `total_bytes`). */
-export const RAM_PARTS = [
-  'wired',
-  'workvm',
-  'sessionvm',
-  'lima',
-  'runner',
-  'system',
-  'unassigned',
-  'cache',
-  'free',
-] as const;
-export type RamPart = (typeof RAM_PARTS)[number];
-
-/** The categories of a device's cores (`#/$defs/device_load` `cpu`, besides `cores`). */
-export const CPU_PARTS = ['workvm', 'sessionvm', 'lima', 'runner', 'system', 'unassigned', 'free'] as const;
-export type CpuPart = (typeof CPU_PARTS)[number];
-
-export interface DeviceLoad {
-  readonly ram: { readonly total_bytes: number } & { readonly [K in `${RamPart}_bytes`]: number };
-  readonly cpu: { readonly cores: number } & { readonly [K in `${CpuPart}_cores`]: number };
-}
-
-/** The optional CPU health and host share fields of a sample (number or null when present). */
+/** The optional CPU health fields of a sample (number or null when present). */
 export const CPU_FIELDS = [
   'cpu_busy_ratio',
+  'cpu_job_busy_ratio',
   'cpu_psi_some_avg10',
   'cpu_psi_some_total_usec',
   'load1',
-  'vcpus',
-  'host_mem_bytes',
-  'host_cpu_ratio',
 ] as const;
 
-/** A status level of `vm_status` (`contracts/api/objects.json#/$defs/vm_status_level`). */
-export const STATUS_LEVELS = ['ok', 'tight', 'at_limit'] as const;
-export type StatusLevel = (typeof STATUS_LEVELS)[number];
-
-/** The hub's status of a VM or work VM from its newest fresh measured sample (null: no such sample). */
-export interface VmStatus {
-  readonly memory: StatusLevel | null;
-  readonly cpu: StatusLevel | null;
-  /**
-   * A work VM's busy share the CPU level was judged on: the share of the vCPUs its jobs may use (#374); absent for a
-   * workgroup VM and from an older hub.
-   */
-  readonly job_busy_ratio?: number | null;
-}
-
-/** The optional memory health fields of a sample (number or null when present). */
-export const MEMORY_FIELDS = [
-  'mem_total_bytes',
-  'mem_available_bytes',
-  'mem_psi_some_avg10',
-  'mem_psi_full_avg10',
-  'mem_psi_some_total_usec',
-  'mem_psi_full_total_usec',
-  'oom_kills_total',
-] as const;
-
-/** The reasons of `memory_alerts` (`contracts/api/monitoring-overview.response.json`). */
-export const MEMORY_ALERTS = ['available_low', 'pressure', 'oom_kill'] as const;
-export type MemoryAlert = (typeof MEMORY_ALERTS)[number];
+/** The levels of `cpu_state` (`contracts/api/objects.json#/$defs/cpu_state`). */
+export const CPU_STATES = ['ok', 'tight', 'full'] as const;
+export type CpuState = (typeof CPU_STATES)[number];
 
 export const NUMERIC_FIELDS = [
   'cpu_ratio',
@@ -210,11 +126,9 @@ export interface MonitoredVm extends Sampled {
   readonly device_id: string;
   readonly wg_id: string | null;
   readonly state: string;
-  /** What the hub flagged in the VM's memory health (empty: nothing). */
-  readonly memory_alerts: readonly MemoryAlert[];
-  /** The hub's status of the VM; null from an older hub. */
-  readonly status: VmStatus | null;
-  /** The `ts` of the live sample whose status and alerts a `metrics` frame brought (absent: those of the read). */
+  /** The hub's CPU state of the VM; null without a fresh measured sample and from an older hub. */
+  readonly cpu_state: CpuState | null;
+  /** The `ts` of the live sample whose CPU state a `metrics` frame brought (absent: that of the read). */
   readonly judged?: string;
 }
 
@@ -224,8 +138,6 @@ export interface MonitoredSession extends Sampled {
   readonly wg_id: string;
   readonly state: string;
   readonly usage: Usage | null;
-  /** The workgroup VM the session lives in, as the hub names it (absent: not named). */
-  readonly vm_id?: string;
 }
 
 export interface MonitoredWorkvm extends Sampled {
@@ -235,11 +147,9 @@ export interface MonitoredWorkvm extends Sampled {
   readonly task_id: string;
   readonly wg_id: string;
   readonly state: string;
-  /** What the hub flagged in the work VM's memory health (empty: nothing). */
-  readonly memory_alerts: readonly MemoryAlert[];
-  /** The hub's status of the work VM; null from an older hub. */
-  readonly status: VmStatus | null;
-  /** The `ts` of the live sample whose status and alerts a `metrics` frame brought (absent: those of the read). */
+  /** The hub's CPU state of the work VM; null without a fresh measured sample and from an older hub. */
+  readonly cpu_state: CpuState | null;
+  /** The `ts` of the live sample whose CPU state a `metrics` frame brought (absent: that of the read). */
   readonly judged?: string;
 }
 
@@ -271,105 +181,30 @@ export function isSample(value: unknown): value is MetricSample {
     typeof value.reachable === 'boolean' &&
     isText(value.state) &&
     NUMERIC_FIELDS.every((field) => isNumberOrNull(value[field])) &&
-    MEMORY_FIELDS.every((field) => value[field] === undefined || isNumberOrNull(value[field])) &&
     CPU_FIELDS.every((field) => value[field] === undefined || isNumberOrNull(value[field])) &&
-    optional(value.mem_probe, isMemProbe) &&
-    optional(value.cpu_probe, isMemProbe) &&
-    optional(value.job_id, isText) &&
-    optional(value.job_kind, isJobKind) &&
-    optional(value.job_started_at, isTime) &&
-    optional(value.device_load, isDeviceLoad)
+    (value.cpu_probe === undefined || value.cpu_probe === null || isCpuProbe(value.cpu_probe))
   );
 }
 
-/** Absent, null or of the shape `check` accepts. */
-const optional = (value: unknown, check: (value: unknown) => boolean): boolean =>
-  value === undefined || value === null || check(value);
+const isCpuProbe = (value: unknown): value is CpuProbe => value === 'ok' || value === 'unavailable';
 
-const isTime = (value: unknown): boolean => isText(value) && !Number.isNaN(Date.parse(value));
-const isMemProbe = (value: unknown): value is MemProbe => value === 'ok' || value === 'unavailable';
-const isJobKind = (value: unknown): value is JobKind => (JOB_KINDS as readonly unknown[]).includes(value);
-const isAmount = (value: unknown): boolean => typeof value === 'number' && Number.isFinite(value) && value >= 0;
-
-/** A `device_load` with every category of RAM and cores as a number. */
-export function isDeviceLoad(value: unknown): value is DeviceLoad {
-  return (
-    isRecord(value) &&
-    isRecord(value.ram) &&
-    isRecord(value.cpu) &&
-    ['total', ...RAM_PARTS].every((part) => isAmount((value.ram as Record<string, unknown>)[`${part}_bytes`])) &&
-    isAmount(value.cpu.cores) &&
-    CPU_PARTS.every((part) => isAmount((value.cpu as Record<string, unknown>)[`${part}_cores`]))
-  );
-}
-
-const isLevel = (value: unknown): value is StatusLevel => (STATUS_LEVELS as readonly unknown[]).includes(value);
-
-/** The hub's `status` of an item; null when absent or malformed (an older hub), an unknown level is null. */
-export function vmStatus(value: unknown): VmStatus | null {
-  if (!isRecord(value)) return null;
-  const busy = value.job_busy_ratio;
-  return {
-    memory: isLevel(value.memory) ? value.memory : null,
-    cpu: isLevel(value.cpu) ? value.cpu : null,
-    ...(busy !== undefined && {
-      job_busy_ratio: typeof busy === 'number' && Number.isFinite(busy) && busy >= 0 && busy <= 1 ? busy : null,
-    }),
-  };
-}
-
-/**
- * The busy share of the vCPUs a work VM's jobs may use, as the hub judged its CPU level on it (`status.job_busy_ratio`);
- * null for a workgroup VM, an older hub or without a measured busy share.
- */
-export function jobBusyOf(item: Sampled): number | null {
-  const status = 'status' in item ? (item.status as VmStatus | null) : null;
-  return status?.job_busy_ratio ?? null;
-}
-
-/** The known reasons of an item's `memory_alerts`, in the contract's order (none when absent or malformed). */
-export function memoryAlerts(value: unknown): MemoryAlert[] {
-  if (!Array.isArray(value)) return [];
-  return MEMORY_ALERTS.filter((alert) => value.includes(alert));
-}
-
-export interface MemoryHealth {
-  readonly total: number | null;
-  readonly available: number | null;
-  /** MemAvailable / MemTotal, null without both. */
-  readonly availableShare: number | null;
-  readonly psiSome: number | null;
-  readonly psiFull: number | null;
-  readonly probe: MemProbe | null;
-}
-
-/** The memory health of a sample, null when it carries none (an older hub, a device or session). */
-export function memoryHealth(sample: MetricSample | null): MemoryHealth | null {
-  if (sample === null) return null;
-  if (sample.mem_probe === undefined && MEMORY_FIELDS.every((field) => sample[field] === undefined)) return null;
-  const total = sample.mem_total_bytes ?? null;
-  const available = sample.mem_available_bytes ?? null;
-  return {
-    total,
-    available,
-    availableShare: available === null || total === null || total <= 0 ? null : available / total,
-    psiSome: sample.mem_psi_some_avg10 ?? null,
-    psiFull: sample.mem_psi_full_avg10 ?? null,
-    probe: sample.mem_probe ?? null,
-  };
+/** The hub's `cpu_state` of an item; null when absent, null or unknown (an older hub). */
+export function cpuState(value: unknown): CpuState | null {
+  return (CPU_STATES as readonly unknown[]).includes(value) ? (value as CpuState) : null;
 }
 
 export interface CpuHealth {
   /** Busy share of the vCPUs (0…1), null for the first sample of a VM. */
   readonly busy: number | null;
-  /** CPU pressure: share of the last 10 s in which some task waited for a CPU (0…1). */
+  /** A work VM's busy share of its job limit (0…1); null for a workgroup VM or when unknown. */
+  readonly jobBusy: number | null;
+  /** CPU pressure: percent (0…100) of the last 10 s in which some task waited for a CPU. */
   readonly psiSome: number | null;
   readonly load1: number | null;
-  readonly vcpus: number | null;
-  readonly probe: MemProbe | null;
+  readonly probe: CpuProbe | null;
 }
 
-const CPU_HEALTH_FIELDS = ['cpu_busy_ratio', 'cpu_psi_some_avg10', 'load1', 'vcpus'] as const;
+const CPU_HEALTH_FIELDS = ['cpu_busy_ratio', 'cpu_job_busy_ratio', 'cpu_psi_some_avg10', 'load1'] as const;
 
 /** The CPU health of a sample, null when it carries none (an older hub, a device or session). */
 export function cpuHealth(sample: MetricSample | null): CpuHealth | null {
@@ -377,9 +212,9 @@ export function cpuHealth(sample: MetricSample | null): CpuHealth | null {
   if (sample.cpu_probe === undefined && CPU_HEALTH_FIELDS.every((field) => sample[field] === undefined)) return null;
   return {
     busy: sample.cpu_busy_ratio ?? null,
+    jobBusy: sample.cpu_job_busy_ratio ?? null,
     psiSome: sample.cpu_psi_some_avg10 ?? null,
     load1: sample.load1 ?? null,
-    vcpus: sample.vcpus ?? null,
     probe: sample.cpu_probe ?? null,
   };
 }
@@ -424,10 +259,8 @@ function vm(item: unknown): MonitoredVm | null {
   if (item.wg_id !== null && !isText(item.wg_id)) return null;
   const part = sampled(item);
   if (part === null) return null;
-  const memory_alerts = memoryAlerts(item.memory_alerts);
-  const status = vmStatus(item.status);
   const { vm_id, device_id, wg_id, state } = item;
-  return { vm_id, device_id, wg_id, state, memory_alerts, status, ...part };
+  return { vm_id, device_id, wg_id, state, cpu_state: cpuState(item.cpu_state), ...part };
 }
 
 function session(item: unknown): MonitoredSession | null {
@@ -436,7 +269,7 @@ function session(item: unknown): MonitoredSession | null {
   const part = sampled(item);
   if (part === null) return null;
   const { session_id, task_id, wg_id, state, usage } = item;
-  return { session_id, task_id, wg_id, state, usage, ...(isText(item.vm_id) && { vm_id: item.vm_id }), ...part };
+  return { session_id, task_id, wg_id, state, usage, ...part };
 }
 
 function workvm(item: unknown): MonitoredWorkvm | null {
@@ -445,9 +278,7 @@ function workvm(item: unknown): MonitoredWorkvm | null {
   const part = sampled(item);
   if (part === null) return null;
   const { workvm_id, device_id, session_id, task_id, wg_id, state } = item;
-  const memory_alerts = memoryAlerts(item.memory_alerts);
-  const status = vmStatus(item.status);
-  return { workvm_id, device_id, session_id, task_id, wg_id, state, memory_alerts, status, ...part };
+  return { workvm_id, device_id, session_id, task_id, wg_id, state, cpu_state: cpuState(item.cpu_state), ...part };
 }
 
 function items<T>(value: unknown, parse: (item: unknown) => T | null): T[] {
@@ -476,16 +307,15 @@ export interface LiveSample {
   readonly entity_kind: EntityKind;
   readonly entity_id: string;
   readonly sample: MetricSample;
-  /** A VM's or work VM's status and memory alerts of this very sample (CPU-HEALTH); absent from an older hub. */
-  readonly status?: VmStatus | null;
-  readonly memory_alerts?: readonly MemoryAlert[];
+  /** A VM's or work VM's CPU state of this very sample (CPU-HEALTH); absent from an older hub. */
+  readonly cpu_state?: CpuState | null;
 }
 
 const KINDS: readonly string[] = ['device', 'vm', 'session', 'workvm'];
 
 /**
- * The samples of a `metrics` frame (`{samples:[{entity_kind, entity_id, sample, status?, memory_alerts?}]}`);
- * malformed ones are left out.
+ * The samples of a `metrics` frame (`{samples:[{entity_kind, entity_id, sample, cpu_state?}]}`); malformed ones are
+ * left out.
  */
 export function frameSamples(data: unknown): LiveSample[] {
   if (!isRecord(data) || !Array.isArray(data.samples)) return [];
@@ -497,8 +327,7 @@ export function frameSamples(data: unknown): LiveSample[] {
       entity_kind: item.entity_kind as EntityKind,
       entity_id: item.entity_id,
       sample: item.sample,
-      ...(item.status !== undefined && { status: vmStatus(item.status) }),
-      ...(item.memory_alerts !== undefined && { memory_alerts: memoryAlerts(item.memory_alerts) }),
+      ...(item.cpu_state !== undefined && { cpu_state: cpuState(item.cpu_state) }),
     });
   }
   return found;
@@ -526,19 +355,19 @@ const listOf = (overview: Overview, kind: EntityKind): readonly Monitored[] =>
 
 /**
  * `item` with the live sample as its newest sample, if it is newer than the current one (else `item` itself); a VM's
- * or work VM's status and memory alerts come with it when the frame carries them, so a badge never belongs to an
- * older sample than the values beside it.
+ * or work VM's CPU state comes with it when the frame carries it, so a badge never belongs to an older sample than the
+ * values beside it.
  */
 function withSample<T extends Sampled>(item: T, live: LiveSample): T {
   const { sample } = live;
   if (item.latest !== null && Date.parse(sample.ts) <= Date.parse(item.latest.ts)) return item;
-  const judged = 'status' in item && live.status !== undefined && live.memory_alerts !== undefined;
+  const judged = 'cpu_state' in item && live.cpu_state !== undefined;
   return {
     ...item,
     previous: item.latest,
     latest: sample,
     stale: false,
-    ...(judged && { status: live.status, memory_alerts: live.memory_alerts, judged: sample.ts }),
+    ...(judged && { cpu_state: live.cpu_state, judged: sample.ts }),
   };
 }
 
@@ -594,10 +423,10 @@ const tsOf = (sample: MetricSample): number => Date.parse(sample.ts);
 function carry<T extends Sampled>(old: T | undefined, item: T): T {
   if (old === undefined || old.latest === null) return item;
   if (item.latest === null || tsOf(item.latest) < tsOf(old.latest)) {
-    // the newer live sample stays, and with it the status and alerts a frame brought for that very sample
+    // the newer live sample stays, and with it the CPU state a frame brought for that very sample
     const vm = old as Partial<MonitoredWorkvm>;
     const own = vm.judged !== undefined && vm.judged === old.latest.ts;
-    const judged = own && { status: vm.status, memory_alerts: vm.memory_alerts, judged: vm.judged };
+    const judged = own && { cpu_state: vm.cpu_state, judged: vm.judged };
     return { ...item, latest: old.latest, previous: old.previous, stale: old.stale, ...judged };
   }
   return { ...item, previous: tsOf(item.latest) === tsOf(old.latest) ? old.previous : old.latest };

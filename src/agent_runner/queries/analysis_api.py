@@ -99,18 +99,11 @@ METRICS = frozenset(
         "reachable",
         "free_vm_slots",
         "free_mem_bytes",
-        "mem_total_bytes",
-        "mem_available_bytes",
-        "mem_psi_some_avg10",
-        "mem_psi_full_avg10",
-        "mem_psi_some_total_usec",
-        "mem_psi_full_total_usec",
-        "oom_kills_total",
         "cpu_busy_ratio",
+        "cpu_job_busy_ratio",
         "cpu_psi_some_avg10",
         "cpu_psi_some_total_usec",
         "load1",
-        "vcpus",
     }
 )
 FIGURES = (

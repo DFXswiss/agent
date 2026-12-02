@@ -168,12 +168,12 @@ TIMELINE: dict[str, Any] = {
     "ended_at": 2,
     "peak_bytes": 4096,
     "oom_kills": 1,
-    "samples": [[0, 1024, 8192, 0, 0, 0], [5000, None, None, None, None, None], [10000, 4096, 512, 0.5, 0.25, 5]],
+    "samples": [[0, 1024, 8192, 0, 0, 0], [5000, None, None, None, None, None], [10000, 4096, 512, 50.0, 25.0, 5]],
 }
 
 
 def test_the_memory_timeline_of_a_run_goes_to_the_hub_under_its_run_id(world: World) -> None:
-    """MEMORY-HEALTH: before its VM goes, the run's job timeline is read from the helper and reported with the run ID;
+    """JOB-TIMELINE: before its VM goes, the run's job timeline is read from the helper and reported with the run ID;
     a job killed by the OOM killer keeps that fact (`oom_kills`)."""
     world.scripts["pytest -q"] = (PYTEST_FAIL, "exited", 137)
     world.reported = []
@@ -196,7 +196,7 @@ def test_the_memory_timeline_of_a_run_goes_to_the_hub_under_its_run_id(world: Wo
 
 
 def test_the_timeline_window_is_the_job_s_own_start_and_end(world: World) -> None:
-    """MEMORY-HEALTH: the runner's window of a run's timeline begins when the helper started the job (not when the run
+    """JOB-TIMELINE: the runner's window of a run's timeline begins when the helper started the job (not when the run
     was requested: a cold VM takes minutes) and ends before the log capture (which may take minutes too)."""
     world.scripts["pytest -q"] = (PYTEST_FAIL, "exited", 1)
     world.reported = []

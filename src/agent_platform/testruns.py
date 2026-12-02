@@ -9,7 +9,7 @@ the runs of the work VM panel and its log viewer).
   them. The events are the task's `test.run` events of the workgroup scope, opened and verified like the chat; an
   event of another task the hub slips in is left out;
 - `test show RUN_ID`: one run with its `tail` and its log reference, and once it ended its memory timeline
-  (`memory`, MEMORY-HEALTH: `GET /v1/monitoring/job`, every 5 s the job's bytes, the VM's available bytes and
+  (`memory`, JOB-TIMELINE: `GET /v1/monitoring/job`, every 5 s the job's bytes, the VM's available bytes and
   pressure, with a summary of peak, missed points and OOM kill; null when the hub has none, `run_memory`). A job ID
   (`j-…`) shows a work VM job of a `workvm.run` event (key `job`) with its memory timeline the same way;
 - `test log RUN_ID [--offset N] [--limit N] [--output FILE]`: the run's log, an encrypted object of the task
@@ -175,7 +175,7 @@ def _run_id(value: str) -> None:
 def run_show(account: Account, run: str, session: str | None, task: str | None) -> dict[str, Any]:
     """One test run (`tr-…`, key `run`) or work VM job (`j-…` of a `workvm.run` event, key `job`), with its memory
     timeline once it ended. A job without a `workvm.run` event - a CI check's job, named by its audit row `ci.job`
-    (CPU-HEALTH) - has `job` null and only its timeline, when the hub keeps one of the task (and of the session if
+    (JOB-TIMELINE) - has `job` null and only its timeline, when the hub keeps one of the task (and of the session if
     named)."""
     jobs = JOB_ID.fullmatch(run) is not None
     if not jobs:
@@ -362,7 +362,7 @@ def _write(account: Account, log: Log, output: str) -> dict[str, Any]:
     return {"output": output, "written_bytes": written}
 
 
-# --- the memory timeline (MEMORY-HEALTH) ---
+# --- the memory timeline (JOB-TIMELINE) ---
 
 
 def _numbers(points: list[list[Any]], index: int) -> list[float]:
@@ -371,11 +371,10 @@ def _numbers(points: list[list[Any]], index: int) -> list[float]:
 
 def run_memory(account: Account, ident: str) -> dict[str, Any] | None:
     """The memory timeline of a test run (`tr-…`) or work VM job (`j-…`): `GET /v1/monitoring/job` as the hub keeps it
-    (MEMORY-HEALTH), with a summary - points, missed points (every value null; a measured point may still lack one
-    value), the largest job bytes, the smallest available bytes, the
-    largest pressure, the most cores the job used between two points (CPU-HEALTH), the cgroup's peak and whether the OOM
-    killer hit the job; None when the hub has none (a run of an older work image, a run that has not ended, or a hub
-    before MEMORY-HEALTH)."""
+    (JOB-TIMELINE), with a summary - points, missed points (every value null; a measured point may still lack one
+    value), the largest job bytes, the smallest available bytes, the largest pressure (percent), the most cores the job
+    used between two points, the cgroup's peak and whether the OOM killer hit the job; None when the hub has none (a run
+    of an older work image, a run that has not ended, or a hub before JOB-TIMELINE)."""
     try:
         answer = account.call("GET", f"/v1/monitoring/job?id={segment(ident)}")
     except PlatformError as error:
@@ -402,7 +401,7 @@ def run_memory(account: Account, ident: str) -> dict[str, Any] | None:
 
 
 def _cores(points: list[list[Any]]) -> list[float]:
-    """The cores the job used between two neighbouring points that both carry its CPU time (CPU-HEALTH): the
+    """The cores the job used between two neighbouring points that both carry its CPU time (JOB-TIMELINE): the
     difference of the CPU time over the distance of the points; a pair with a missed point or a CPU time that fell
     gives none (never 0, like the web's chart)."""
     found: list[float] = []

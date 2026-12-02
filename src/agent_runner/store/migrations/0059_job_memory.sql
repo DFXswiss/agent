@@ -1,4 +1,4 @@
--- The memory timeline of every job of a work VM (MEMORY-HEALTH; `workvm/jobmemory.py`, 08-monitoring.md section 4.1):
+-- The memory timeline of every job of a work VM (JOB-TIMELINE; `workvm/jobmemory.py`, 08-monitoring.md section 4.1):
 -- `runner.outbox` accepts the item `job_memory` (one item per ended job: its memory sampled in the VM from start to
 -- end, with its peak and OOM kills).
 ALTER TABLE runner.outbox DROP CONSTRAINT outbox_item_kind_check;

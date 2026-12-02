@@ -46,7 +46,7 @@ or the capture fails, the run ends as before without log.
 vitest/jest, go test, cargo test, mocha, ESLint/ruff problems); the tail is at most `TAIL_CHARS` characters and every
 pattern is linear, so untrusted output cannot slow the runner.
 
-Memory (MEMORY-HEALTH): before the VM goes, the memory timeline of the run's job - sampled inside the VM by the job
+Memory (JOB-TIMELINE): before the VM goes, the memory timeline of the run's job - sampled inside the VM by the job
 helper every 5 s from start to end, with its peak and OOM kills - goes to the hub under the run ID
 (`jobmemory.remember`); a run whose VM gives no timeline ends as before.
 """
@@ -515,7 +515,7 @@ class TestRuns:
         return tail, log
 
     async def _remember(self, vm: WorkVm, run: Run, job_id: str, started: datetime | None, ended: datetime) -> None:
-        """The memory timeline of the run's job to the hub before its VM goes (MEMORY-HEALTH, `jobmemory`). The
+        """The memory timeline of the run's job to the hub before its VM goes (JOB-TIMELINE, `jobmemory`). The
         runner's window is the job's own start (when the helper started it; else the run's request, after a restart)
         and `ended`, taken before the log capture, which may take minutes - neither the VM's start nor the capture
         moves the timeline. A VM whose alarm is raised is not asked (HOT-45, like `WorkVms._remember`): the run has
@@ -766,7 +766,7 @@ class Outcome:
     exit_code: int | None = None
     job_id: str | None = None
     job_started_at: datetime | None = None
-    """When the helper started the job (the runner's clock), the start of its timeline's window (MEMORY-HEALTH)."""
+    """When the helper started the job (the runner's clock), the start of its timeline's window (JOB-TIMELINE)."""
     output_bytes: int = 0
     duration_ms: int = 0
     spool: Spool | None = None

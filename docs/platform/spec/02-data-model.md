@@ -248,24 +248,17 @@ children numbered by `created_at`, `id`); the partial index `task_open_owner` (`
 | `dfx_key_cost` | (`device_id`,`session_id`) PK, `org_id`, `cost_micro_usd` | provider cost the sessions of an org device reported on its key since the last booking (weights of the split) |
 | `ui_health_daily` | (`day` date,`version`,`view`) PK; `reports`, `blocks`, `blocked_ms` bigint; `max_bucket` smallint | anonymous UI health counters of the web clients (`POST /v1/telemetry/ui`, ADR-086 §5, KOR-35): per UTC day, client version and view type (closed list `contracts/enums/ui-views.json`); no user, org, device, address or object ID; only the version the hub serves by name, others count as `other`; kept 90 days (job `telemetry.ui_health_purge`); not exported with an org (hub-wide, `08-monitoring.md` §6.1) |
 
-Memory health (MEMORY-HEALTH, hub migration `0067_memory_health`): `metric_sample` also holds, for a workgroup VM and a work VM, what
-the runner measured inside the guest - `mem_total_bytes`, `mem_available_bytes`, `mem_psi_some_avg10` and
-`mem_psi_full_avg10` (real, ratio 0..1), `mem_psi_some_total_usec` and `mem_psi_full_total_usec` (counters),
-`oom_kills_total` (counter, reset by a restart of the VM) and `mem_probe` (`ok`, `unavailable`: no value at all; NULL
-for the other kinds and older runners); `mem_used_bytes` of these kinds is MemTotal - MemAvailable inside the guest.
-`metric_rollup` keeps the gauges as avg/max and the counters as the newest value. `job_memory` ((`device_id`,
-`job_id`) PK; `run_id` `tr-…` NULL, `workvm_id`, `session_id`, `started_at`, `ended_at`, `interval_ms`, `step_ms`,
-`peak_bytes` NULL, `oom_kills` NULL, `samples` jsonb `[[offset_ms, job_bytes, available_bytes, psi_some_avg10,
-psi_full_avg10, job_cpu_usec]]`, `received_at`) is the memory timeline of one ended job of a work VM, kept 90 days
-after its end (08-monitoring.md section 4.1).
+CPU health (CPU-HEALTH, hub migration `0070_cpu_health`): `metric_sample` also holds, for a workgroup VM and a work
+VM, what the runner measured inside the guest - `cpu_busy_ratio` (real, 0..1), for a work VM `cpu_job_busy_ratio` (real,
+0..1: the busy share of its job limit, vCPUs - 1), `cpu_psi_some_avg10` (real, percent 0..100), `cpu_psi_some_total_usec`
+(counter), `load1` (real) and `cpu_probe` (`ok`, `unavailable`: no value at all; NULL for the other kinds and older
+runners). `metric_rollup` keeps the CPU gauges as avg/max and the stall time as the newest value.
 
-CPU health and device load (CPU-HEALTH, DEVICE-LOAD, hub migration `0068_cpu_health`): `metric_sample` also holds, for a workgroup
-VM and a work VM, `cpu_busy_ratio`, `cpu_psi_some_avg10` (real, ratio 0..1), `cpu_psi_some_total_usec` (counter),
-`load1` (real), `vcpus` (integer) and `cpu_probe` (`ok`, `unavailable`), what the VM holds on the device
-(`host_mem_bytes`, `host_cpu_ratio`), for a work VM what runs in it now (`job_id` `j-…`, `job_kind` `exec`/`browse`/
-`test`/`ci`/`unknown`, `job_started_at`), and for a device `device_load` (jsonb: the split of its RAM and cores,
-`contracts/outbox/objects.json#/$defs/device_load`). `metric_rollup` keeps the CPU gauges as avg/max and the stall time
-as the newest value; the host share, the job and the device load are not rolled up.
+`job_memory` (JOB-TIMELINE, same migration; (`device_id`, `job_id`) PK; `run_id` `tr-…` NULL, `workvm_id`,
+`session_id`, `started_at`, `ended_at`, `interval_ms`, `step_ms`, `peak_bytes` NULL, `oom_kills` NULL, `samples` jsonb
+`[[offset_ms, job_bytes, available_bytes, psi_some_avg10, psi_full_avg10, job_cpu_usec]]` with the memory pressures in
+percent 0..100, `received_at`) is the memory and CPU timeline of one ended job of a work VM, kept 90 days after its end
+(08-monitoring.md section 4.1).
 
 ### 2.9 Audit and read log
 

@@ -93,7 +93,7 @@
       ]
     },
     "job_id": {
-      "description": "the job of the check in its work VM (stage ended; MEMORY-HEALTH: its memory and CPU timeline, GET /v1/monitoring/job); absent from runners before CPU-HEALTH",
+      "description": "the job of the check in its work VM (stage ended; JOB-TIMELINE: its memory and CPU timeline, GET /v1/monitoring/job); absent from runners before JOB-TIMELINE",
       "anyOf": [
         {
           "type": "string",

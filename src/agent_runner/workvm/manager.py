@@ -63,7 +63,7 @@
 - **logs**: a job whose output is longer than its event keeps (`RUN_OUTPUT_LIMIT`) is captured as an encrypted log
   object in the background (`capture`, injected); its final `workvm.run` event names the log, and the teardown of its
   VM waits for the capture (at most `CAPTURE_TIMEOUT`).
-- **memory timeline** (MEMORY-HEALTH): every job that ends - also one that is `lost` at teardown - sends the memory
+- **memory timeline** (JOB-TIMELINE): every job that ends - also one that is `lost` at teardown - sends the memory
   timeline its job helper sampled in the VM to the hub in the background (`jobmemory.remember`, injected
   `report_memory`); the teardown waits for it like for a log capture.
 - **credit**: on a platform device an exhausted organization gets no new VM (`credit_exhausted`).
@@ -338,7 +338,7 @@ class Deps:
     capture: Callable[[WorkVm, Identity, str, int], Awaitable[dict[str, Any] | None]] | None = None
     """Stores the output of a final job (`vm, identity, job_id, output_bytes`) as a log; returns its `log_ref`."""
     report_memory: jobmemory.Report | None = None
-    """Hands the memory timeline of an ended job to the hub (outbox item `job_memory`, MEMORY-HEALTH); default: none."""
+    """Hands the memory timeline of an ended job to the hub (outbox item `job_memory`, JOB-TIMELINE); default: none."""
     hub_lease: Callable[[], bool] = field(default_factory=lambda: _always)
     """The runner's lease of the tools with internet egress (`sync.lease.held`, ADR-087 section 4)."""
     admission: Admission = field(default_factory=lambda: Admission(cpu_load=_idle_cpu))
@@ -482,11 +482,6 @@ async def _no_alert(_vm: WorkVm, _seconds: int) -> None:
 
 
 class WorkVms:
-    unsure: frozenset[str] = frozenset()
-    """Running VMs taken up after a restart of the runner (`_adopt`): commands of the old daemon may still run in them,
-    which `runs` does not know, so what runs in them is `unknown` (DEVICE-LOAD, `metrics.workvm.current_job`) until a
-    look at their jobs finds none running (`_look`), or until they stop or go. Replaced, never changed in place."""
-
     def __init__(self, deps: Deps) -> None:
         self.deps = deps
         self.locks: dict[str, asyncio.Lock] = {}
@@ -1392,7 +1387,6 @@ class WorkVms:
         self.silent.pop(vm.id, None)
         self.alerted.discard(vm.id)
         self.unavailable.discard(vm.id)
-        self.unsure -= {vm.id}
         for job_id in [job_id for job_id, run in self.runs.items() if run.workvm_id == vm.id]:
             del self.runs[job_id]
         return True
@@ -1465,7 +1459,7 @@ class WorkVms:
         await self._write_run(run, job_id, view, state=state, final=final)
 
     def _remember(self, run: Run, job_id: str) -> None:
-        """Send the memory timeline of the ended job to the hub in the background (MEMORY-HEALTH, `jobmemory`); the
+        """Send the memory timeline of the ended job to the hub in the background (JOB-TIMELINE, `jobmemory`); the
         teardown of its VM waits for it like for a log capture. A VM whose alarm is raised is not asked (HOT-45: its
         teardown does not wait for calls that time out); the job then has no timeline, and the log line says why."""
         if self.deps.report_memory is None:
@@ -1669,7 +1663,6 @@ class WorkVms:
             stopped = await records.update(self.deps.db, vm.id, state="stopped", stopped_at=self.deps.now())
             assert stopped is not None
             await self._emit_state(stopped, "stopped", reason=reason)
-        self.unsure -= {vm.id}  # a stopped VM runs nothing
         self._wake()
         self.deps.log(f"runner.workvm stopped workvm_id={vm.id} reason={reason}")
         return True
@@ -1820,7 +1813,6 @@ class WorkVms:
 
     async def _idle_one(self, vm: WorkVm, changed: list[str]) -> None:
         await self._settle_runs(vm, at_teardown=False)
-        await self._look(vm)
         last = max(vm.last_used_at, self.last_call.get(vm.id, vm.last_used_at))
         if self.deps.now() - last < timedelta(seconds=self.deps.settings.idle_seconds):
             return
@@ -1830,19 +1822,6 @@ class WorkVms:
             running = []
         if not running and await self.stop(vm, reason="idle"):
             changed.append(vm.id)
-
-    async def _look(self, vm: WorkVm) -> None:
-        """Whether a command of the old daemon still runs in a VM taken up after a restart (`unsure`): once its job
-        list shows none running, what runs in it is known again. A VM whose alarm is raised or that does not answer
-        stays `unsure` until the next pass (HOT-45: it is not asked)."""
-        if vm.id not in self.unsure or vm.id in self.alerted:
-            return
-        try:
-            listed = await self._jobs(vm)
-        except WorkVmError:
-            return
-        if not any(job["state"] == "running" for job in listed):
-            self.unsure -= {vm.id}
 
     async def slot_pass(self) -> list[str]:
         """Reconcile the slots with the VMs that really exist (05-runner.md section 3.7): every row of a VM is compared
@@ -1916,7 +1895,6 @@ class WorkVms:
             )
         if stopped is None:
             return False
-        self.unsure -= {vm.id}  # its instance stopped: no command of the old daemon runs in it any more
         await self._emit_state(stopped, "stopped", reason="failed")
         self._wake()
         return True
@@ -2126,8 +2104,6 @@ class WorkVms:
             return False
         if statuses is None:
             self.deps.log(f"runner.workvm adopted workvm_id={vm.id} state={vm.state} instance=unknown")
-            if vm.state in ("running", "stopping"):  # a stop the restart cut off may have left its commands running
-                self.unsure |= {vm.id}
             return True
         status = statuses.get(vm.lima_name)
         if status is None:
@@ -2144,8 +2120,6 @@ class WorkVms:
             return True
         if state == "stopped" and vm.state == "running":
             await self._emit_state(changed, "stopped", reason="failed")
-        if state == "running":  # commands of the old daemon may still run in it (`unsure`)
-            self.unsure |= {vm.id}
         self.deps.log(f"runner.workvm adopted workvm_id={vm.id} state={state}")
         return True
 

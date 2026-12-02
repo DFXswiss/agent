@@ -18,17 +18,11 @@
       "free_vm_slots": null,
       "free_mem_bytes": null,
       "cpu_busy_ratio": 0.92,
-      "cpu_psi_some_avg10": 0.2531,
+      "cpu_psi_some_avg10": 25.31,
       "cpu_psi_some_total_usec": 123456789,
       "load1": 7.5,
-      "vcpus": 4,
       "cpu_probe": "ok",
-      "host_mem_bytes": 8321499136,
-      "host_cpu_ratio": 3.6,
-      "device_load": null,
-      "job_id": "j-0a1b2c3d4e5f",
-      "job_kind": "exec",
-      "job_started_at": "2026-11-21T11:58:00.000Z"
+      "cpu_job_busy_ratio": 1.0
     },
     {
       "entity_kind": "device",
@@ -46,31 +40,7 @@
       "state": "active",
       "free_vm_slots": null,
       "free_mem_bytes": null,
-      "cpu_probe": null,
-      "device_load": {
-        "ram": {
-          "total_bytes": 68719476736,
-          "wired_bytes": 4294967296,
-          "workvm_bytes": 25769803776,
-          "sessionvm_bytes": 17179869184,
-          "lima_bytes": 268435456,
-          "runner_bytes": 1073741824,
-          "system_bytes": 3221225472,
-          "unassigned_bytes": 2147483648,
-          "cache_bytes": 8589934592,
-          "free_bytes": 6174015488
-        },
-        "cpu": {
-          "cores": 10,
-          "workvm_cores": 3.6,
-          "sessionvm_cores": 1.2,
-          "lima_cores": 0.1,
-          "runner_cores": 0.3,
-          "system_cores": 0.2,
-          "unassigned_cores": 0.1,
-          "free_cores": 4.5
-        }
-      }
+      "cpu_probe": null
     }
   ]
 }

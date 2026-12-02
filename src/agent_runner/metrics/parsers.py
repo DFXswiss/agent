@@ -28,9 +28,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from agent_runner.metrics import cpu, memory
+from agent_runner.metrics import cpu
 from agent_runner.metrics.cpu import Reading
-from agent_runner.metrics.memory import MISSING, Memory
 
 MAX_COUNT = 2**53 - 1
 KIB = 1024
@@ -70,15 +69,10 @@ VM_FIELDS = (
     "net_tx_bytes",
     "uptime_seconds",
 )
-VM_MEMORY_COUNTS = ("mem_available_bytes", "mem_psi_some_total_usec", "mem_psi_full_total_usec", "oom_kills_total")
-VM_MEMORY_RATIOS = ("mem_psi_some_avg10", "mem_psi_full_avg10")
-"""The optional memory health of the guest's `vm` object (MEMORY-HEALTH): an older guest sends none of them (its
-memory then comes from `mem_total_bytes` and `mem_used_bytes`, `memory.from_guest`), a value outside the contract
-refuses the whole answer like any other."""
 VM_CPU_COUNTS = ("cpu_total_usec", "cpu_psi_some_total_usec")
-VM_CPU_RATIOS = ("cpu_psi_some_avg10",)
-"""The optional CPU health of the guest's `vm` object (CPU-HEALTH; `cpu_count` is checked by `cpu.vcpus`), checked like
-the memory health."""
+VM_CPU_PERCENTS = ("cpu_psi_some_avg10",)
+"""The optional CPU health of the guest's `vm` object (CPU-HEALTH): an older guest sends none of them, a value outside
+the contract refuses the whole answer like any other."""
 SESSION_COUNTS = (
     "cpu_usage_usec",
     "mem_current_bytes",
@@ -135,27 +129,21 @@ def parse_top_idle(text: str) -> float:
     return idle
 
 
-def vm_stat_pages(text: str) -> dict[str, int]:
-    """The page counts of `vm_stat` by their label, with the page size as `page size`."""
+def parse_vm_stat(text: str) -> int:
     lines = text.splitlines()
     size = _PAGE_SIZE_RE.search(lines[0]) if lines else None
     if size is None:
         raise ProbeError("vm_stat")
-    pages: dict[str, int] = {"page size": int(size.group(1))}
+    pages: dict[str, int] = {}
     for line in lines[1:]:
         match = _VM_STAT_RE.match(line.strip())
         if match is not None:
             pages[match.group(1)] = int(match.group(2))
-    return pages
-
-
-def parse_vm_stat(text: str) -> int:
-    pages = vm_stat_pages(text)
     try:
         used = pages["Pages active"] + pages["Pages wired down"] + pages["Pages occupied by compressor"]
     except KeyError:
         raise ProbeError("vm_stat") from None
-    return used * pages["page size"]
+    return used * int(size.group(1))
 
 
 def parse_df(text: str) -> tuple[int, int]:
@@ -275,8 +263,6 @@ class GuestMetrics:
     sessions: tuple[GuestSession, ...]
     services: Mapping[str, GuestService] = field(default_factory=dict)
     """Memory of the guest services (HOT-55); empty for a guest image that does not report it."""
-    memory: Memory = MISSING
-    """The VM's memory health (MEMORY-HEALTH); `unavailable` from a guest that does not send it."""
     cpu: Reading | None = None
     """The VM's CPU reading (CPU-HEALTH, `cpu.from_guest`); its counters are None from a guest that does not send
     them."""
@@ -326,22 +312,15 @@ def parse_guest_metrics(data: Mapping[str, Any]) -> GuestMetrics:
     parsed = tuple(_session(item) for item in sessions)
     if len({item.session_id for item in parsed}) != len(parsed):
         raise ProbeError("guest")
-    for name in (*VM_MEMORY_COUNTS, *VM_CPU_COUNTS):
+    for name in VM_CPU_COUNTS:
         if name in vm:
             _count(vm[name])
-    for name in (*VM_MEMORY_RATIOS, *VM_CPU_RATIOS):
-        if name in vm and memory.ratio(vm[name]) is None:
+    for name in VM_CPU_PERCENTS:
+        if name in vm and cpu.percent(vm[name]) is None:
             raise ProbeError("guest")
-    if "cpu_count" in vm and cpu.vcpus(vm["cpu_count"]) is None:
-        raise ProbeError("guest")
     services = _services(data.get("services"))
     return GuestMetrics(
-        {name: _count(vm.get(name)) for name in VM_FIELDS},
-        float(load),
-        parsed,
-        services,
-        memory=memory.from_guest(vm),
-        cpu=cpu.from_guest(vm),
+        {name: _count(vm.get(name)) for name in VM_FIELDS}, float(load), parsed, services, cpu=cpu.from_guest(vm)
     )
 
 

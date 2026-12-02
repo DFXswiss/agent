@@ -10,7 +10,7 @@ The runner runs every command of a session through this helper as root over Lima
   workvm-job selftest                 start, wait and kill a job; prints "ok"
   workvm-job apply ROOT               stdin: a push tar; applied below /workspace/ROOT; prints {files, bytes, deleted}
   workvm-job pack ROOT                stdout: a pack tar of /workspace/ROOT (`workvm_sync from_vm`)
-  workvm-job memory ID                the job's memory timeline as one JSON line (MEMORY-HEALTH, below)
+  workvm-job memory ID                the job's memory timeline as one JSON line (JOB-TIMELINE, below)
   workvm-job _run ID                  internal: the job's supervisor, started by systemd-run
 
 A job runs `/bin/bash -lc COMMAND` as root in its own process group inside the transient unit `workvm-job-ID`
@@ -44,11 +44,11 @@ relative to its parent with `O_NOFOLLOW | O_DIRECTORY`, files with `O_NOFOLLOW`.
   is set, HOT-62), then the files (`0755` for those, else `0644`). More than `MAX_ENTRIES` entries or `MAX_BYTES` of content stop
   the helper with exit code 2.
 
-Memory timeline (MEMORY-HEALTH, `workvm-job memory ID`; read by `agent_runner.workvm.jobmemory`). The supervisor of a
+Memory timeline (JOB-TIMELINE, `workvm-job memory ID`; read by `agent_runner.workvm.jobmemory`). The supervisor of a
 job samples, from the start of the command to its end, every `MEMORY_INTERVAL` seconds: the job's own memory
 (`memory.current` of its cgroup, the transient unit `workvm-job-ID.service` named in `/proc/self/cgroup`), the VM's
-`MemAvailable`, the memory pressure (PSI `some`/`full` avg10 as ratios) and the job's CPU time so far (`cpu.stat
-usage_usec` of its cgroup, CPU-HEALTH: the difference of two points over their distance is the cores the job used).
+`MemAvailable`, the memory pressure (PSI `some`/`full` avg10 in percent 0..100) and the job's CPU time so far (`cpu.stat
+usage_usec` of its cgroup, JOB-TIMELINE: the difference of two points over their distance is the cores the job used).
 One JSON line per point in `memory.jsonl`
 of the job's directory, `t` = milliseconds since the job started. A point the sampler could not take in time (the VM
 was too busy to wake it) is written as `missing`, never filled in; a value it could not read is null. At the end it
@@ -114,7 +114,7 @@ CREATE_FLAGS = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | _CLOEXEC
 HEADER_TYPES = (tarfile.XHDTYPE, tarfile.XGLTYPE, tarfile.SOLARIS_XHDTYPE, tarfile.GNUTYPE_LONGNAME,
                 tarfile.GNUTYPE_LONGLINK)
 MEMORY_INTERVAL = 5.0
-"""Seconds between two memory samples of a job (MEMORY-HEALTH). Short enough to show when a test run needed how much
+"""Seconds between two memory samples of a job (JOB-TIMELINE). Short enough to show when a test run needed how much
 RAM - a worker that starts, a build step that links - and long enough that the sampler costs the job nothing
 measurable: one sample reads four small files (about 50 microseconds of CPU every 5 s). Peaks between two samples are
 not lost: `memory.peak` of the job's cgroup keeps the exact peak."""
@@ -409,7 +409,7 @@ def cmd_selftest() -> None:
     print("ok")
 
 
-# -- memory timeline (MEMORY-HEALTH) ----------------------------------------------------------------------------------
+# -- memory timeline (JOB-TIMELINE) ----------------------------------------------------------------------------------
 
 
 def read_text(path: str) -> str:
@@ -448,7 +448,8 @@ def available_bytes() -> int | None:
 
 
 def pressure() -> tuple[float | None, float | None]:
-    """PSI `some` and `full` avg10 of the VM's memory as ratios (None without PSI)."""
+    """PSI `some` and `full` avg10 of the VM's memory in percent 0..100, as the kernel reports it (None without
+    PSI)."""
     found: dict[str, float] = {}
     for line in read_text(f"{PROC_ROOT}/pressure/memory").splitlines():
         kind, _, rest = line.partition(" ")
@@ -456,9 +457,9 @@ def pressure() -> tuple[float | None, float | None]:
             key, _, value = item.partition("=")
             if key == "avg10" and kind in ("some", "full"):
                 with contextlib.suppress(ValueError):
-                    share = float(value) / 100
-                    if 0 <= share <= 1:
-                        found[kind] = round(share, 6)
+                    share = float(value)
+                    if 0 <= share <= 100:  # NaN and infinity fail the range
+                        found[kind] = round(share, 4)
     return found.get("some"), found.get("full")
 
 

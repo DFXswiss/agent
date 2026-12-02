@@ -1430,7 +1430,7 @@
       "response": "api/monitoring-job.response.json",
       "read_resource": "monitoring.job",
       "streaming": false,
-      "owner": "MEMORY-HEALTH"
+      "owner": "JOB-TIMELINE"
     },
     {
       "method": "GET",

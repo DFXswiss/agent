@@ -1,4 +1,4 @@
-"""Work VM manager (MEMORY-HEALTH; docs/platform/spec/08-monitoring.md section 4.1): every command of `workvm_exec` that
+"""Work VM manager (JOB-TIMELINE; docs/platform/spec/08-monitoring.md section 4.1): every command of `workvm_exec` that
 ends - also one that is `lost` at teardown - sends the memory timeline its job helper sampled to the hub, and the
 teardown waits for it."""
 
@@ -22,7 +22,7 @@ TIMELINE: dict[str, Any] = {
     "ended_at": 2,
     "peak_bytes": 4096,
     "oom_kills": 0,
-    "samples": [[0, 1024, 8192, 0, 0, 0], [5000, 4096, 512, 0.5, 0.25, 4_000_000]],
+    "samples": [[0, 1024, 8192, 0, 0, 0], [5000, 4096, 512, 50.0, 25.0, 4_000_000]],
 }
 
 

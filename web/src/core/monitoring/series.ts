@@ -57,44 +57,39 @@ export type Metric =
   | 'disk_limit_bytes'
   | 'net_rx_bytes'
   | 'net_tx_bytes'
-  | 'mem_total_bytes'
-  | 'mem_available_bytes'
-  | 'mem_psi_some_avg10'
-  | 'mem_psi_full_avg10'
-  | 'mem_psi_some_total_usec'
-  | 'mem_psi_full_total_usec'
-  | 'oom_kills_total'
   | CpuMetric;
 
 /** The CPU health series of a VM and a work VM, measured inside the guest (CPU-HEALTH, 08-monitoring.md section 1). */
-export type CpuMetric = 'cpu_busy_ratio' | 'cpu_psi_some_avg10' | 'cpu_psi_some_total_usec' | 'load1' | 'vcpus';
+export type CpuMetric =
+  'cpu_busy_ratio' | 'cpu_job_busy_ratio' | 'cpu_psi_some_avg10' | 'cpu_psi_some_total_usec' | 'load1';
 
 /**
- * The unit of each CPU health series: shares 0…1 (`ratio`), the stall time in microseconds as a counter (`counter`),
- * the 1-minute load (`load`, a plain number) and the vCPUs (`count`).
+ * The unit of each CPU health series: shares 0…1 (`ratio`), the CPU pressure in percent 0…100 (`psi`), the stall time
+ * in microseconds as a counter (`counter`) and the 1-minute load (`load`, a plain number).
  */
-export const CPU_METRIC_UNITS: Readonly<Record<CpuMetric, 'ratio' | 'counter' | 'load' | 'count'>> = {
+export const CPU_METRIC_UNITS: Readonly<Record<CpuMetric, 'ratio' | 'psi' | 'counter' | 'load'>> = {
   cpu_busy_ratio: 'ratio',
-  cpu_psi_some_avg10: 'ratio',
+  cpu_job_busy_ratio: 'ratio',
+  cpu_psi_some_avg10: 'psi',
   cpu_psi_some_total_usec: 'counter',
   load1: 'load',
-  vcpus: 'count',
 };
 
 /**
- * A series of a chart that is no metric of `GET /v1/monitoring/series`: the bytes of one job and the cores it used
- * between two points (`core/monitoring/job.ts`).
+ * A series of a chart that is no metric of `GET /v1/monitoring/series`: the bytes of one job, the VM's available bytes
+ * and memory pressure during it, and the cores the job used between two points (`core/monitoring/job.ts`).
  */
-export type JobSeries = 'job_bytes' | 'job_cores';
+export type JobSeries = 'job_bytes' | 'available_bytes' | 'psi_some_avg10' | 'psi_full_avg10' | 'job_cores';
 
 /**
- * `stall`: a counter of microseconds shown as the share of each second spent stalled (the rate of the counter over
- * 1 000 000); `load`: a plain number with two decimals (the load and the vCPUs it is compared with).
+ * `ratio`: a share 0…1; `psi`: a pressure share in percent 0…100 as the kernel reports it; `stall`: a counter of
+ * microseconds shown as the share of each second spent stalled (the rate of the counter over 1 000 000); `load`: a
+ * plain number with two decimals.
  */
-export type ChartUnit = 'cores' | 'bytes' | 'rate' | 'ratio' | 'load' | 'stall';
+export type ChartUnit = 'cores' | 'bytes' | 'rate' | 'ratio' | 'psi' | 'load' | 'stall';
 
 export interface ChartSpec {
-  readonly id: 'cpu' | 'memory' | 'disk' | 'network' | 'available' | 'pressure' | 'busy' | 'load' | 'stall';
+  readonly id: 'cpu' | 'memory' | 'disk' | 'network' | 'busy' | 'wait' | 'load' | 'stall';
   readonly unit: ChartUnit;
   readonly metrics: readonly Metric[];
 }
@@ -106,25 +101,26 @@ export const CHARTS: readonly ChartSpec[] = [
   { id: 'network', unit: 'rate', metrics: ['net_rx_bytes', 'net_tx_bytes'] },
 ];
 
-/** The memory health charts of a VM and a work VM, measured inside the guest (08-monitoring.md section 4.1). */
-export const MEMORY_CHARTS: readonly ChartSpec[] = [
-  { id: 'available', unit: 'bytes', metrics: ['mem_available_bytes', 'mem_total_bytes'] },
-  { id: 'pressure', unit: 'ratio', metrics: ['mem_psi_some_avg10', 'mem_psi_full_avg10'] },
-];
-
 /**
- * The CPU health charts of a VM and a work VM, measured inside the guest (CPU-HEALTH): the busy share with the CPU
- * pressure, the load with the vCPUs, and the stall time as its share of each second.
+ * The CPU health charts of a VM and a work VM, measured inside the guest (CPU-HEALTH): the busy share (a work VM's with
+ * the busy share of its job limit), the CPU pressure, the load, and the stall time as its share of each second.
  */
-export const CPU_CHARTS: readonly ChartSpec[] = [
-  { id: 'busy', unit: 'ratio', metrics: ['cpu_busy_ratio', 'cpu_psi_some_avg10'] },
-  { id: 'load', unit: 'load', metrics: ['load1', 'vcpus'] },
-  { id: 'stall', unit: 'stall', metrics: ['cpu_psi_some_total_usec'] },
-];
+export function cpuCharts(kind: 'vm' | 'workvm'): readonly ChartSpec[] {
+  return [
+    {
+      id: 'busy',
+      unit: 'ratio',
+      metrics: kind === 'workvm' ? ['cpu_busy_ratio', 'cpu_job_busy_ratio'] : ['cpu_busy_ratio'],
+    },
+    { id: 'wait', unit: 'psi', metrics: ['cpu_psi_some_avg10'] },
+    { id: 'load', unit: 'load', metrics: ['load1'] },
+    { id: 'stall', unit: 'stall', metrics: ['cpu_psi_some_total_usec'] },
+  ];
+}
 
-/** The charts of an entity: every entity has `CHARTS`, a VM and a work VM also `MEMORY_CHARTS` and `CPU_CHARTS`. */
+/** The charts of an entity: every entity has `CHARTS`, a VM and a work VM also their `cpuCharts`. */
 export const chartsOf = (kind: EntityKind): readonly ChartSpec[] =>
-  kind === 'vm' || kind === 'workvm' ? [...CHARTS, ...MEMORY_CHARTS, ...CPU_CHARTS] : CHARTS;
+  kind === 'vm' || kind === 'workvm' ? [...CHARTS, ...cpuCharts(kind)] : CHARTS;
 
 export interface SeriesRequest {
   readonly kind: EntityKind;

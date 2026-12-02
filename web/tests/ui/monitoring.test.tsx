@@ -513,17 +513,8 @@ describe('work VMs (KOR-29)', () => {
   });
 });
 
-describe('memory health of VMs and work VMs', () => {
-  const HEALTH = {
-    mem_total_bytes: 8 * GIB,
-    mem_available_bytes: 0.5 * GIB,
-    mem_psi_some_avg10: 0.025,
-    mem_psi_full_avg10: 0.005,
-    oom_kills_total: 2,
-    mem_probe: 'ok' as const,
-  };
-
-  it('shows the alerts with their reasons, available of total, the pressure and the memory charts', async () => {
+describe('CPU health of VMs and work VMs', () => {
+  it('shows the CPU state, the busy shares, the CPU pressure and the load, and the CPU charts', async () => {
     const t = await setup({
       body: (w) => {
         const body = overview(w, Date.now());
@@ -534,25 +525,25 @@ describe('memory health of VMs and work VMs', () => {
           task_id: TASK,
           wg_id: w.world.defaultWg,
           state: 'running',
-          latest: sample(Date.now(), { mem_probe: 'unavailable' }),
+          latest: sample(Date.now(), { cpu_probe: 'unavailable' }),
           stale: false,
+          cpu_state: null,
           ...extra,
         });
+        const measured = { cpu_busy_ratio: 0.7, cpu_psi_some_avg10: 25.5, load1: 3.25, cpu_probe: 'ok' as const };
         return {
           ...body,
           vms: [
-            {
-              ...body.vms[0],
-              latest: sample(Date.now(), { ...HEALTH, mem_psi_full_avg10: null }),
-              stale: false,
-              memory_alerts: ['available_low', 'pressure'],
-            },
-            { ...body.vms[1], memory_alerts: [] },
+            { ...body.vms[0], latest: sample(Date.now(), measured), stale: false, cpu_state: 'full' },
+            { ...body.vms[1], cpu_state: null },
             body.vms[2],
           ],
           workvms: [
-            of('wvm-0000000a', { memory_alerts: ['oom_kill'] }),
-            of('wvm-0000000b', { latest: sample(Date.now(), { mem_total_bytes: 0, mem_available_bytes: 0 }) }),
+            of('wvm-0000000a', {}),
+            of('wvm-0000000b', {
+              latest: sample(Date.now(), { ...measured, cpu_job_busy_ratio: 0.9333, cpu_psi_some_avg10: 1 }),
+              cpu_state: 'tight',
+            }),
           ],
         };
       },
@@ -561,49 +552,45 @@ describe('memory health of VMs and work VMs', () => {
     t.w.client.on('GET /v1/monitoring/series', (_body, target) => {
       const metric = new URL(target, 'https://hub.example').searchParams.get('metric');
       metrics.push(metric);
-      if (metric === 'mem_psi_some_avg10') return { points: [[iso(t.now), 0.25]] };
-      if (metric === 'mem_available_bytes') return { points: [[iso(t.now), 2 * GIB]] };
+      if (metric === 'cpu_psi_some_avg10') return { points: [[iso(t.now), 25]] };
+      if (metric === 'cpu_busy_ratio') return { points: [[iso(t.now), 0.5]] };
       return { points: [] };
     });
     await screen.findAllByTestId('monitoring.device');
     fireEvent.click(within(device(DEV)).getByTestId('monitoring.device.vms-toggle'));
     const first = within(vm('vm-00000001'));
-    const badge = first.getByTestId('monitoring.vm.memory-alerts');
-    expect(badge).toHaveAttribute('data-alerts', 'available_low pressure');
-    expect(badge).toHaveTextContent('Memory alert: less than 10 % of the memory available, memory pressure');
-    // the memory stands once: the "Memory" cell; beside it only the pressure
-    expect(first.queryByTestId('monitoring.vm.memory-health')).toBeNull();
-    expect(first.getByTestId('monitoring.vm.memory-pressure')).toHaveTextContent('some 2.5% / full –');
-    // no alerts, no sample (and an older hub): neither badge nor values
+    const badge = first.getByTestId('monitoring.vm.cpu-state');
+    expect(badge).toHaveAttribute('data-level', 'full');
+    expect(badge).toHaveTextContent('CPU: full');
+    // a workgroup VM's busy time stands once, in its "CPU" cell; beside it the CPU pressure and the load
+    expect(first.queryByTestId('monitoring.vm.cpu-health')).toBeNull();
+    expect(first.getByTestId('monitoring.vm.cpu-wait')).toHaveTextContent('25.5%');
+    expect(first.getByTestId('monitoring.vm.load')).toHaveTextContent('3.25');
+    // no state, no sample (and an older hub): neither badge nor values
     const pool = within(vm('vm-00000002'));
-    expect(pool.queryByTestId('monitoring.vm.memory-alerts')).toBeNull();
-    expect(pool.queryByTestId('monitoring.vm.memory-health')).toBeNull();
-    // the memory charts of the VM: available of total, pressure as a share
+    expect(pool.queryByTestId('monitoring.vm.cpu-state')).toBeNull();
+    expect(pool.queryByTestId('monitoring.vm.cpu-wait')).toBeNull();
+    // the CPU charts of the VM: the busy share and the CPU pressure in percent
     fireEvent.click(first.getByTestId('monitoring.vm.charts-toggle'));
     const panel = within(await first.findByTestId('monitoring.charts'));
     const chart = (id: string) => panel.getAllByTestId('monitoring.chart').find((node) => node.dataset.chart === id)!;
-    await waitFor(() => expect(chart('pressure')).toBeDefined());
-    expect(within(chart('available')).getByRole('heading')).toHaveTextContent('Available memory');
-    expect(within(chart('available')).getByTestId('monitoring.chart.sparkline')).toHaveTextContent(
-      'Available: 2.0 GiB',
-    );
-    expect(within(chart('pressure')).getByRole('heading')).toHaveTextContent('Memory pressure');
-    expect(within(chart('pressure')).getByTestId('monitoring.chart.sparkline')).toHaveTextContent('Some stalled: 25%');
-    expect(metrics).toEqual(
-      expect.arrayContaining(['mem_available_bytes', 'mem_total_bytes', 'mem_psi_some_avg10', 'mem_psi_full_avg10']),
-    );
-    // the work VMs: an OOM kill, a probe that did not answer, an unknown total
+    await waitFor(() => expect(chart('wait')).toBeDefined());
+    expect(within(chart('busy')).getByRole('heading')).toHaveTextContent('CPU busy');
+    expect(within(chart('busy')).getByTestId('monitoring.chart.sparkline')).toHaveTextContent('Busy: 50%');
+    expect(within(chart('wait')).getByRole('heading')).toHaveTextContent('CPU pressure');
+    expect(within(chart('wait')).getByTestId('monitoring.chart.sparkline')).toHaveTextContent('Waiting (10 s): 25%');
+    expect(metrics).toEqual(expect.arrayContaining(['cpu_busy_ratio', 'cpu_psi_some_avg10', 'load1']));
+    expect(metrics).not.toContain('cpu_job_busy_ratio');
+    // the work VMs: a probe that did not answer, a measured one with the busy share of its job limit
     await waitFor(() => expect(t.w.store.getState().monitoring.links).toMatchObject({ [S1]: 'vm-00000001' }));
     fireEvent.click(first.getByTestId('monitoring.vm.sessions-toggle'));
-    const [killed, other] = screen.getAllByTestId('monitoring.workvm').map((node) => within(node));
-    expect(killed!.getByTestId('monitoring.workvm.memory-alerts')).toHaveTextContent(
-      'Memory alert: process ended by the OOM killer',
-    );
-    expect(killed!.getByTestId('monitoring.workvm.memory-health')).toHaveTextContent('Not measurable in the VM');
-    expect(killed!.queryByTestId('monitoring.workvm.memory-pressure')).toBeNull();
-    expect(other!.queryByTestId('monitoring.workvm.memory-alerts')).toBeNull();
-    expect(other!.queryByTestId('monitoring.workvm.memory-health')).toBeNull();
-    expect(other!.getByTestId('monitoring.workvm.memory-pressure')).toHaveTextContent('some – / full –');
+    const [silent, busy] = screen.getAllByTestId('monitoring.workvm').map((node) => within(node));
+    expect(silent!.getByTestId('monitoring.workvm.cpu-health')).toHaveTextContent('Not measurable in the VM');
+    expect(silent!.queryByTestId('monitoring.workvm.cpu-state')).toBeNull();
+    expect(busy!.getByTestId('monitoring.workvm.cpu-state')).toHaveTextContent('CPU: tight');
+    expect(busy!.getByTestId('monitoring.workvm.cpu-health')).toHaveTextContent('70%');
+    expect(busy!.getByTestId('monitoring.workvm.job-busy')).toHaveTextContent('93.3%');
+    expect(busy!.getByTestId('monitoring.workvm.cpu-wait')).toHaveTextContent('1%');
   });
 });
 

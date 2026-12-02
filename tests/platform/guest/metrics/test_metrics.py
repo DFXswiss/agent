@@ -84,60 +84,49 @@ def test_vm_values_from_proc_and_statvfs(tmp_path: Path) -> None:
         "cpu_usage_usec": (4705 + 12 + 3301 + 0 + 97 + 5) * 10_000,
         "mem_used_bytes": (8132508 - 7516304) * 1024,
         "mem_total_bytes": 8132508 * 1024,
-        "mem_available_bytes": 7516304 * 1024,
-        "mem_psi_some_avg10": 0.0125,
-        "mem_psi_some_total_usec": 123456,
-        "mem_psi_full_avg10": 0.005,
-        "mem_psi_full_total_usec": 4567,
-        "oom_kills_total": 2,
         "disk_used_bytes": 750 * 4096,
         "disk_total_bytes": 1000 * 4096,
         "net_rx_bytes": 52428800 + 2048,
         "net_tx_bytes": 1048576 + 1024,
         "uptime_seconds": 1234,
         "load1": 0.42,
-        # CPU-HEALTH: four vCPUs, the time of all of them (busy, idle, iowait), the CPU pressure's some line
-        "cpu_count": 4,
+        # CPU-HEALTH: the time of all CPUs (busy, idle, iowait), the CPU pressure's some line in percent
         "cpu_total_usec": (4705 + 12 + 3301 + 912345 + 210 + 0 + 97 + 5) * 10_000,
-        "cpu_psi_some_avg10": 0.06,
+        "cpu_psi_some_avg10": 6.0,
         "cpu_psi_some_total_usec": 314159,
     }
 
 
-def test_vm_values_without_pressure_or_oom_sources_leave_the_fields_out(tmp_path: Path) -> None:
-    """A kernel without PSI (no ``/proc/pressure``) and without the ``oom_kill`` line: the memory and CPU health fields
-    are absent, never 0, and the call still answers."""
+def test_vm_values_without_pressure_leave_the_fields_out(tmp_path: Path) -> None:
+    """A kernel without PSI (no ``/proc/pressure``): the CPU pressure fields are absent, never 0, and the call still
+    answers."""
     proc = copy_proc(tmp_path)
-    (proc / "pressure" / "memory").unlink()
     (proc / "pressure" / "cpu").unlink()
-    (proc / "vmstat").write_text("nr_free_pages 1\n", encoding="ascii")
     values = metrics.vm_values(metrics.Sources(proc_root=str(proc), statvfs=statvfs, clock_ticks=100))
-    assert values["mem_available_bytes"] == 7516304 * 1024
-    assert not {key for key in values if "_psi_" in key or key == "oom_kills_total"}
-    assert values["cpu_count"] == 4
+    assert not {key for key in values if "_psi_" in key}
+    assert values["cpu_total_usec"] == (4705 + 12 + 3301 + 912345 + 210 + 0 + 97 + 5) * 10_000
 
 
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
-        ("cpu  1 2 3 4 5 6 7 8 0 0\ncpu0 1 2 3 4 5 6 7 8 0 0\n", {"cpu_count": 1, "cpu_total_usec": 360_000}),
-        ("cpu  1 2 3 4 5 6 7 8 0 0\n", {}),  # no vCPU line
+        ("cpu  1 2 3 4 5 6 7 8 0 0\ncpu0 1 2 3 4 5 6 7 8 0 0\n", {"cpu_total_usec": 360_000}),
         ("cpu0 1 2 3 4 5 6 7 8 0 0\n", {}),  # no aggregate line
         ("cpu  1 2 x 4 5 6 7 8\ncpu0 1\n\n", {}),
     ],
 )
-def test_parse_cpu_count(text: str, expected: dict[str, int]) -> None:
-    assert metrics.parse_cpu_count(text, 100) == expected
+def test_parse_cpu_total(text: str, expected: dict[str, int]) -> None:
+    assert metrics.parse_cpu_total(text, 100) == expected
 
 
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
-        ("some avg10=0.00 avg60=0.00 avg300=0.00 total=0\n", {"mem_psi_some_avg10": 0.0, "mem_psi_some_total_usec": 0}),
-        ("full avg10=100.00 avg60=1 avg300=1 total=9\n", {"mem_psi_full_avg10": 1.0, "mem_psi_full_total_usec": 9}),
+        ("some avg10=0.00 avg60=0.00 avg300=0.00 total=0\n", {"cpu_psi_some_avg10": 0.0, "cpu_psi_some_total_usec": 0}),
+        ("some avg10=100.00 avg60=1 avg300=1 total=9\n", {"cpu_psi_some_avg10": 100.0, "cpu_psi_some_total_usec": 9}),
+        ("full avg10=1.00 avg60=1 avg300=1 total=9\n", {}),  # `full` of the CPU is not read
         ("", {}),
         ("\n", {}),
-        ("cpu avg10=1.00 total=5\n", {}),
         ("some\n", {}),
         ("some avg10=high total=5\n", {}),
         ("some avg10=nan total=5\n", {}),
@@ -146,29 +135,10 @@ def test_parse_cpu_count(text: str, expected: dict[str, int]) -> None:
         ("some avg10=100.01 total=5\n", {}),
         ("some avg10=1.00\n", {}),
         ("some avg10=1.00 total=-5\n", {}),
-        (
-            "some avg10=2.00 avg60=0 avg300=0 total=7\nfull avg10=x total=1\n",
-            {"mem_psi_some_avg10": 0.02, "mem_psi_some_total_usec": 7},
-        ),
     ],
 )
-def test_parse_psi(text: str, expected: dict[str, Any]) -> None:
-    assert metrics.parse_psi(text) == expected
-
-
-@pytest.mark.parametrize(
-    ("text", "expected"),
-    [
-        ("oom_kill 3\n", 3),
-        ("pgfault 1\noom_kill 0\n", 0),
-        ("oom_kill\n", None),
-        ("oom_kill x\n", None),
-        ("oom_kill 1 2\n", None),
-        ("", None),
-    ],
-)
-def test_parse_vmstat_oom(text: str, expected: int | None) -> None:
-    assert metrics.parse_vmstat_oom(text) == expected
+def test_parse_cpu_pressure(text: str, expected: dict[str, Any]) -> None:
+    assert metrics.parse_cpu_pressure(text) == expected
 
 
 @pytest.mark.parametrize(
@@ -217,7 +187,7 @@ def test_missing_or_unreadable_vm_sources_are_unavailable(tmp_path: Path) -> Non
 def test_counts_are_clamped_to_the_contract_range() -> None:
     assert metrics._count(-5) == 0
     assert metrics._count(2**60) == metrics.MAX_COUNT
-    assert metrics.parse_meminfo("MemTotal: 10 kB\nMemAvailable: 20 kB\n") == (0, 10240, 20480)
+    assert metrics.parse_meminfo("MemTotal: 10 kB\nMemAvailable: 20 kB\n") == (0, 10240)
 
 
 # -- cgroup -------------------------------------------------------------------------------------------------------

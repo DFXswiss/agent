@@ -44,13 +44,8 @@ export const TREE_SIZE = 100;
 export const TREE_PAGE = 50;
 export const TREE_MAX_ROWS = 200;
 
-/**
- * Task ID → verified title of the overview's sessions (or work VMs): one selector for the whole list, stable while
- * unchanged.
- */
-export function selectTitles(
-  sessions: readonly Pick<MonitoredSession, 'wg_id' | 'task_id'>[],
-): Selector<ReadonlyMap<string, string>> {
+/** Task ID → verified title of the overview's sessions: one selector for the whole list, stable while unchanged. */
+export function selectTitles(sessions: readonly MonitoredSession[]): Selector<ReadonlyMap<string, string>> {
   let events: StoreState['events'] | null = null;
   let last: ReadonlyMap<string, string> = new Map();
   return (state) => {
@@ -113,10 +108,6 @@ export interface MonitoringView {
   /** The rows of the page's part of the tree. */
   readonly rows: readonly TreeRow[];
   readonly actions: TreeActions;
-  /** The time staleness is computed at (moves when the next fresh entity turns stale). */
-  readonly now: number;
-  /** Device ID → label. */
-  readonly labels: ReadonlyMap<string, string>;
 }
 
 /** The overview of the route's org, live, as the rows of one part of the tree (module comment). */
@@ -176,7 +167,7 @@ export function useMonitoringView(part: TreePart): MonitoringView {
         : treeRows({ tree, workvms: overview!.workvms, opened, labels, workgroups, titles, now }, part),
     [tree, overview, opened, labels, workgroups, titles, now, part],
   );
-  return { org, entry, overview, tree, rows, actions, now, labels };
+  return { org, entry, overview, tree, rows, actions };
 }
 
 /** The notes of a failed read and of an overview the hub cut (sessions or devices). */

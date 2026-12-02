@@ -1268,7 +1268,7 @@ exits is restarted after 10 s. The runner's socket missing (`LinkDown`) means: n
 - **Audit:** the runner audit action `ci.job` (`contracts/audit/ci.job.json`) with `task_id` (the hub takes the
   workgroup and organization from the task and requires that the device serves it), target `ci_job`
   `run:<run id>:<request id>`, and the detail `stage` (`accepted`, `refused` with result `denied`, `ended`), event,
-  basis, reason, GitHub's result, size, duration, work VM and - for an ended check (CPU-HEALTH) - its `job_id`, which
+  basis, reason, GitHub's result, size, duration, work VM and - for an ended check (JOB-TIMELINE) - its `job_id`, which
   names the check's memory and CPU timeline (08-monitoring.md §4.1; absent from a controller before it). Refused jobs are written under the repository's fixed
   task. No repository, branch, workflow or person names reach the hub.
 - **Monitoring:** `agent_ci.prom` in the textfile directory (offered, accepted by basis, refused by reason,

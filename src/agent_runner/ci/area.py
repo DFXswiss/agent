@@ -79,7 +79,7 @@ TARGET = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
 CANCEL_REASONS = frozenset({"superseded", "closed", "stopped"})
 RESULTS = frozenset({"ok", "denied", "failed"})
 DETAIL_KEYS = ("stage", "event", "basis", "reason", "result", "size", "duration_ms", "workvm_id", "job_id")
-"""The keys of a `ci.job` detail; `job_id` (CPU-HEALTH) may be absent (a controller of an earlier version)."""
+"""The keys of a `ci.job` detail; `job_id` (JOB-TIMELINE) may be absent (a controller of an earlier version)."""
 REFUSALS = frozenset({"workvm_unavailable", "timeout", "limit_exceeded", "credit_exhausted"})
 FINAL = frozenset({"passed", "failed", "timed_out", "cancelled", "error"})
 BROWSER_TOOLS = frozenset({"browser_navigate", "browser_evaluate", "browser_click", "browser_snapshot", "browser_wait"})
@@ -182,7 +182,7 @@ class Check:
     workvm_id: str | None = None
     job_id: str | None = None
     job_started_at: datetime | None = None
-    """When the job started (the runner's clock), the start of its timeline's window (MEMORY-HEALTH)."""
+    """When the job started (the runner's clock), the start of its timeline's window (JOB-TIMELINE)."""
     cancel: str | None = None
     ended_at: float | None = None
     task: asyncio.Task[None] | None = None
@@ -450,7 +450,7 @@ class Area:
                 self.log(f"runner.ci capture_failed check_id={found.check_id} error={type(error).__name__}")
 
     async def _remember(self, vm: WorkVm, found: Check, job_id: str, ended: datetime) -> None:
-        """The memory timeline of the check's job to the hub before its VM goes (MEMORY-HEALTH, `jobmemory`), under
+        """The memory timeline of the check's job to the hub before its VM goes (JOB-TIMELINE, `jobmemory`), under
         the session that bears the check: the runner's window is the job's start and `ended` (taken before the log
         capture, which may take minutes); without a start time it began `duration_ms` before `ended`. A VM whose alarm
         is raised is not asked (HOT-45, like `WorkVms._remember`): the check has no timeline, and the log line says

@@ -1,21 +1,22 @@
-// The memory timeline of one ended job of a work VM or test run (08-monitoring.md section 4.1, 03-api.md section 4.11):
-// `GET /v1/monitoring/job?id=<tr-… or j-…>` answers the job's own bytes and the VM's MemAvailable and memory pressure
-// per point since the job started, the peak and whether the OOM killer ended it; `404 not_found` means the job has no
-// timeline (a run of an older work image, a hub before this change). A point whose values but the offset are all null
-// was missed; any null value (also `job_bytes` of a job outside a cgroup) is a gap in its chart, never a zero and never
-// an interpolated value.
+// The memory and CPU timeline of one ended job of a work VM or test run (JOB-TIMELINE; 08-monitoring.md section 4.1,
+// 03-api.md section 4.11): `GET /v1/monitoring/job?id=<tr-… or j-…>` answers the job's own bytes and the VM's
+// MemAvailable and memory pressure per point since the job started, the peak and whether the OOM killer ended it;
+// `404 not_found` means the job has no timeline (a run of an older work image, a hub before this change). A point whose
+// values but the offset are all null was missed; any null value (also `job_bytes` of a job outside a cgroup) is a gap in
+// its chart, never a zero and never an interpolated value.
 //
-// CPU-HEALTH: every point also carries the job's CPU time so far (`job_cpu_usec`, the cgroup's `usage_usec`), so two
-// neighbouring points give the cores the job used between them: the CPU time between them over the time between them.
-// A pair with a missed point (no CPU time) is a gap, never 0; a CPU time that fell is no value either. The VM's memory
-// pressure (PSI `some`/`full` avg10) of every point has its own chart (`jobPressureChartData`).
+// Every point also carries the job's CPU time so far (`job_cpu_usec`, the cgroup's `usage_usec`), so two neighbouring
+// points give the cores the job used between them: the CPU time between them over the time between them. A pair with a
+// missed point (no CPU time) is a gap, never 0; a CPU time that fell is no value either. The VM's memory pressure (PSI
+// `some`/`full` avg10, percent 0…100 like the kernel reports it) of every point has its own chart
+// (`jobPressureChartData`).
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { ChartData } from './series';
 
 /**
  * `[offset_ms, job_bytes, available_bytes, psi_some_avg10, psi_full_avg10, job_cpu_usec]`; null = not measured at that
- * point. A point of five values (the form before CPU-HEALTH, never released) is malformed.
+ * point; the two pressures in percent (0…100). A point of five values (an earlier form, never released) is malformed.
  */
 export type JobSample = readonly [number, number | null, number | null, number | null, number | null, number | null];
 
@@ -109,24 +110,27 @@ export function jobChartData(timeline: JobTimeline): ChartData {
     x: axis(timeline, samples),
     series: [
       { metric: 'job_bytes', values: samples.map((sample) => sample[1]) },
-      { metric: 'mem_available_bytes', values: samples.map((sample) => sample[2]) },
+      { metric: 'available_bytes', values: samples.map((sample) => sample[2]) },
     ],
   };
 }
 
-/** The chart of the VM's memory pressure during the job: x as in `jobChartData`, PSI `some` and `full` avg10 (ratios). */
+/**
+ * The chart of the VM's memory pressure during the job: x as in `jobChartData`, PSI `some` and `full` avg10 (percent
+ * 0…100).
+ */
 export function jobPressureChartData(timeline: JobTimeline): ChartData {
   const samples = ordered(timeline);
   return {
     x: axis(timeline, samples),
     series: [
-      { metric: 'mem_psi_some_avg10', values: samples.map((sample) => sample[3]) },
-      { metric: 'mem_psi_full_avg10', values: samples.map((sample) => sample[4]) },
+      { metric: 'psi_some_avg10', values: samples.map((sample) => sample[3]) },
+      { metric: 'psi_full_avg10', values: samples.map((sample) => sample[4]) },
     ],
   };
 }
 
-/** The highest memory pressure (PSI `some` avg10) during the job, null without a measured point. */
+/** The highest memory pressure (PSI `some` avg10, percent) during the job, null without a measured point. */
 export function jobPeakPressure(timeline: JobTimeline): number | null {
   const measured = timeline.samples.map((sample) => sample[3]).filter((value): value is number => value !== null);
   return measured.length === 0 ? null : Math.max(...measured);

@@ -590,7 +590,7 @@ def workvms_for(context: Any) -> WorkVms | None:
             await session_event(conn, service.env.outbox, local, kind=kind, body=body, ts=service.env.at())
 
     async def report_memory(body: dict[str, Any]) -> None:
-        """The memory timeline of an ended job as the outbox item `job_memory` (MEMORY-HEALTH)."""
+        """The memory timeline of an ended job as the outbox item `job_memory` (JOB-TIMELINE)."""
         async with service.env.transaction() as conn:
             await service.env.outbox.enqueue(conn, "job_memory", body)
 

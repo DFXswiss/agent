@@ -30,26 +30,18 @@ take the newest value in the bucket. The rights are those of the overview for th
 caller is a member of, a VM or session of a workgroup the caller reads, a work VM whose session (of its newest sample)
 is of a workgroup the caller reads; anything else is `404 not_found`.
 
-**Memory alerts** (MEMORY-HEALTH, `memory_alerts`): in the overview every VM and work VM carries the list of its memory
-alerts, empty when nothing is flagged: `available_low` (MemAvailable below `AVAILABLE_LOW_RATIO` of MemTotal),
-`pressure` (PSI some avg10 above `PRESSURE_SOME_RATIO`), both from its newest sample when that was measured and is
-fresh, and `oom_kill` (a new OOM kill within `OOM_WINDOW`). The samples carry the measured values themselves (`mem_*`,
-`oom_kills_total`, `mem_probe`).
+**CPU state** (CPU-HEALTH, `cpu_state`): every VM and work VM of the overview carries `ok`, `tight` or `full` from its
+newest fresh sample when that measured the CPU (`cpu_state`, thresholds as constants), null without one; a work VM is
+judged on the busy share of its job limit (`cpu_job_busy_ratio`, vCPUs - 1, which its runner sends). The samples carry
+the CPU health itself (`cpu_busy_ratio`, `cpu_job_busy_ratio`, `cpu_psi_*`, `load1`, `cpu_probe`).
 
-**Status** (CPU-HEALTH, DEVICE-LOAD; `status`): every VM and work VM of the overview carries `{memory, cpu}`, each `ok`,
-`tight` or `at_limit` from its newest fresh measured sample (`vm_status`, thresholds as constants), null without one;
-a work VM's busy share counts against the vCPUs its jobs may use (`job_busy`). The samples carry the CPU health
-(`cpu_busy_ratio`, `cpu_psi_*`, `load1`, `vcpus`, `cpu_probe`) and what a VM holds on the device (`host_mem_bytes`,
-`host_cpu_ratio`), a device sample its `device_load` (the split of its RAM and cores: device totals per category, no
-VM, session or org, so it goes wherever the device's other totals go, also in the `metrics` frames). The admin page
-"Device load" of the web reads them from the overview; nothing asks a device live.
-
-**Job memory** (MEMORY-HEALTH, `GET /v1/monitoring/job?id=`): the memory timeline of one ended job of a work VM
-(`hub.job_memory`) by its job ID (`j-...`) or the test run it belongs to (`tr-...`): times, `interval_ms`, `step_ms`,
-`peak_bytes`, `oom_kills` with `oom_killed` (true when the kernel killed a process of the job for memory, null when the
-VM could not say), the session's task and workgroup, and `samples` (`[offset_ms, job_bytes, available_bytes,
-psi_some_avg10, psi_full_avg10, job_cpu_usec]`, null values for a missed point). The rights are those of the session's
-workgroup (`wg:read`), like a session's series; anything else is `404 not_found`.
+**Job timeline** (JOB-TIMELINE, `GET /v1/monitoring/job?id=`): the memory and CPU timeline of one ended job of a work
+VM (`hub.job_memory`) by its job ID (`j-...`) or the test run it belongs to (`tr-...`): times, `interval_ms`,
+`step_ms`, `peak_bytes`, `oom_kills` with `oom_killed` (true when the kernel killed a process of the job for memory,
+null when the VM could not say), the session's task and workgroup, and `samples` (`[offset_ms, job_bytes,
+available_bytes, psi_some_avg10, psi_full_avg10, job_cpu_usec]`, PSI in percent 0..100, null values for a missed
+point). The rights are those of the session's workgroup (`wg:read`), like a session's series; anything else is
+`404 not_found`.
 """
 
 from __future__ import annotations
@@ -92,53 +84,17 @@ SAMPLE_COLUMNS = (
     "state",
     "free_vm_slots",
     "free_mem_bytes",
-    "mem_total_bytes",
-    "mem_available_bytes",
-    "mem_psi_some_avg10",
-    "mem_psi_full_avg10",
-    "mem_psi_some_total_usec",
-    "mem_psi_full_total_usec",
-    "oom_kills_total",
-    "mem_probe",
     "cpu_busy_ratio",
+    "cpu_job_busy_ratio",
     "cpu_psi_some_avg10",
     "cpu_psi_some_total_usec",
     "load1",
-    "vcpus",
     "cpu_probe",
-    "host_mem_bytes",
-    "host_cpu_ratio",
-    "device_load",
-    "job_id",
-    "job_kind",
-    "job_started_at",
 )
-RATIOS = frozenset(
-    {
-        "cpu_ratio",
-        "mem_psi_some_avg10",
-        "mem_psi_full_avg10",
-        "cpu_busy_ratio",
-        "cpu_psi_some_avg10",
-        "load1",
-        "host_cpu_ratio",
-    }
-)
+RATIOS = frozenset({"cpu_ratio", "cpu_busy_ratio", "cpu_job_busy_ratio", "cpu_psi_some_avg10", "load1"})
 """Sample columns of type `real`, answered as JSON numbers with a fraction."""
-AVAILABLE_LOW_RATIO = 0.10
-"""Memory alert `available_low` (MEMORY-HEALTH): MemAvailable below 10 % of MemTotal inside the guest. Below that the
-kernel reclaims the page cache hard and the next allocation peak can end in the OOM killer; on 2026-12-01 a session VM
-at 14 % was one step away from it, so 10 % is the line where a VM needs action, not just attention."""
-PRESSURE_SOME_RATIO = 0.01
-"""Memory alert `pressure`: PSI `some` avg10 above 1 % - at least one task of the VM waited for memory for more than
-0.1 s of the last 10 s. A healthy VM shows 0; a value above 1 % means its programs are already slowed by reclaim."""
-OOM_WINDOW = timedelta(minutes=15)
-"""Memory alert `oom_kill`: the kernel killed a process of the VM for memory within the last 15 minutes (the window of
-the session rule `agent-runner-session-oom`, 08-monitoring.md section 5). A count is compared with the newest earlier
-count of the VM within the raw retention, however long the VM did not answer in between (a VM that thrashes under
-memory pressure often misses rounds); a counter that fell (the VM restarted) counts its new value as new kills, as
-Prometheus' `increase` does."""
-MEMORY_KINDS = ("vm", "workvm")
+CPU_KINDS = ("vm", "workvm")
+"""The entities that carry a `cpu_state` (CPU-HEALTH)."""
 USAGE_COLUMNS = (
     "requests",
     "input_tokens",
@@ -153,36 +109,18 @@ USAGE_COLUMNS = (
     "last_provider",
     "updated_at",
 )
-RAW_ONLY = (
-    "state",
-    "mem_probe",
-    "cpu_probe",
-    "host_mem_bytes",
-    "host_cpu_ratio",
-    "device_load",
-    "job_id",
-    "job_kind",
-    "job_started_at",
-)
-"""Sample columns that are no series: states, and the device load page's values (DEVICE-LOAD), which are not rolled
-up."""
+RAW_ONLY = ("state", "cpu_probe")
+"""Sample columns that are no series: states."""
 METRICS = frozenset(name for name in SAMPLE_COLUMNS if name not in RAW_ONLY)
-MEMORY_TIGHT_RATIO = 0.25
-"""Memory status `tight` (DEVICE-LOAD badge): MemAvailable below 25 % of MemTotal - a quarter of reserve is what a
-work VM needs for the next build step or test batch without the kernel starting to reclaim hard."""
-MEMORY_TIGHT_PRESSURE = 0.001
-"""Memory status `tight`: PSI `some` avg10 above 0.1 % - tasks already waited for memory now and then."""
-CPU_SATURATED_BUSY = 0.90
-"""CPU status `at_limit` (CPU-HEALTH): the guest's vCPUs were busy more than 90 % since the previous sample."""
-CPU_SATURATED_PRESSURE = 0.20
-"""CPU status `at_limit`: PSI cpu `some` avg10 above 20 % - runnable tasks waited for a CPU a fifth of the time."""
+CPU_FULL_BUSY = 0.90
+"""CPU state `full` (CPU-HEALTH): the guest's vCPUs (a work VM: its job limit) were busy more than 90 % since the
+previous sample."""
+CPU_FULL_PRESSURE = 20.0
+"""CPU state `full`: PSI cpu `some` avg10 above 20 % - runnable tasks waited for a CPU a fifth of the time."""
 CPU_TIGHT_BUSY = 0.70
-"""CPU status `tight`: busy more than 70 % - little room for the next parallel job."""
-CPU_TIGHT_PRESSURE = 0.05
-"""CPU status `tight`: PSI cpu `some` avg10 above 5 % - tasks start to queue for a CPU."""
-WORKVM_RESERVED_VCPUS = 1
-"""The vCPUs of a work VM its jobs may not use (#374: the job slice's CPUQuota is `vcpus - 1`, so the guest's own
-services keep one), see `job_busy`."""
+"""CPU state `tight`: busy more than 70 % - little room for the next parallel job."""
+CPU_TIGHT_PRESSURE = 5.0
+"""CPU state `tight`: PSI cpu `some` avg10 above 5 % - tasks start to queue for a CPU."""
 ENTITY_KINDS = ("device", "vm", "session", "workvm")
 _VM_ID_RE = re.compile(r"vm-[0-9a-f]{8}")
 _WORKVM_ID_RE = re.compile(r"wvm-[0-9a-f]{8}")
@@ -210,102 +148,29 @@ def sample_json(ts: datetime, values: Sequence[Any]) -> dict[str, Any]:
     """A stored sample (`ts` and the values of `SAMPLE_COLUMNS`) as `objects.json#/$defs/metric_sample`."""
     found: dict[str, Any] = {"ts": format_time(ts)}
     for name, value in zip(SAMPLE_COLUMNS, values, strict=True):
-        if isinstance(value, datetime):
-            found[name] = format_time(value)
-        else:
-            found[name] = float(value) if name in RATIOS and value is not None else value
+        found[name] = float(value) if name in RATIOS and value is not None else value
     return found
 
 
-def memory_alerts(
-    connection: Connection, kind: str, latest: Mapping[str, dict[str, Any] | None], now: datetime
-) -> dict[str, list[str]]:
-    """The memory alerts of the VMs or work VMs `latest` names (MEMORY-HEALTH): `available_low` and `pressure` from the
-    newest sample when it was measured (`mem_probe` `ok`) and is fresh (an old value is no state of now), `oom_kill`
-    from the OOM counts within `OOM_WINDOW` (thresholds in the constants above). Every entity gets a list; an empty
-    list flags nothing."""
-    found: dict[str, list[str]] = {entity_id: [] for entity_id in latest}
-    for entity_id, sample in latest.items():
-        if sample is None or sample.get("mem_probe") != "ok" or is_stale(sample, now):
-            continue
-        total, available = sample["mem_total_bytes"], sample["mem_available_bytes"]
-        if total and available is not None and available < total * AVAILABLE_LOW_RATIO:
-            found[entity_id].append("available_low")
-        some = sample["mem_psi_some_avg10"]
-        if some is not None and some > PRESSURE_SOME_RATIO:
-            found[entity_id].append("pressure")
-    rows = connection.execute(
-        "SELECT DISTINCT entity_id FROM (SELECT entity_id, ts, oom_kills_total AS kills,"
-        " lag(oom_kills_total) OVER (PARTITION BY entity_id ORDER BY ts) AS before FROM hub.metric_sample"
-        " WHERE entity_kind = %s AND entity_id = ANY(%s::text[]) AND ts > %s AND oom_kills_total IS NOT NULL) s"
-        " WHERE ts > %s AND before IS NOT NULL AND (kills > before OR (kills < before AND kills > 0))",
-        (kind, sorted(found), now - RAW_RETENTION, now - OOM_WINDOW),
-    ).fetchall()
-    for (entity_id,) in rows:
-        found[str(entity_id)].append("oom_kill")
-    return found
+def cpu_state(sample: Mapping[str, Any] | None, now: datetime, kind: str = "vm") -> str | None:
+    """The CPU state of a VM or work VM (CPU-HEALTH): `ok`, `tight` or `full` from its newest sample (thresholds in the
+    constants above; a work VM is judged on the busy share of its job limit, `cpu_job_busy_ratio`, when its runner
+    sent it), null when that sample is stale or did not measure the CPU (`cpu_probe` not `ok`). `ok` needs a measured
+    busy share; without one only what the pressure shows alone counts (`full`, `tight`) - never a guess."""
+    if sample is None or is_stale(sample, now) or sample.get("cpu_probe") != "ok":
+        return None
+    busy, some = sample.get("cpu_busy_ratio"), sample.get("cpu_psi_some_avg10")
+    if kind == "workvm" and sample.get("cpu_job_busy_ratio") is not None:
+        busy = sample["cpu_job_busy_ratio"]
 
+    def over(busy_limit: float, pressure_limit: float) -> bool:
+        return (busy is not None and busy > busy_limit) or (some is not None and some > pressure_limit)
 
-def _level(at_limit: bool, tight: bool) -> str:
-    return "at_limit" if at_limit else "tight" if tight else "ok"
-
-
-def job_busy(busy: float, vcpus: int | None) -> float:
-    """The busy share of a work VM measured against what its jobs may use (CPU-HEALTH): the job slice of a work VM is
-    capped at `vcpus - WORKVM_RESERVED_VCPUS` (#374, HOT-45), so a job that uses all it may shows as `vcpus - 1` of
-    `vcpus` busy; scaled by `vcpus / (vcpus - 1)` (at most 1) it is the share of the job limit. A VM with one vCPU has
-    no reserve and keeps its value."""
-    if vcpus is None or vcpus <= WORKVM_RESERVED_VCPUS:
-        return busy
-    return min(1.0, busy * vcpus / (vcpus - WORKVM_RESERVED_VCPUS))
-
-
-def vm_status(
-    sample: Mapping[str, Any] | None, alerts: Sequence[str], now: datetime, kind: str = "vm"
-) -> dict[str, Any]:
-    """The memory and CPU status of a VM or work VM (CPU-HEALTH, DEVICE-LOAD): `ok`, `tight` or `at_limit` from its
-    newest sample (thresholds in the constants above; a memory alert is `at_limit`, also when the newest sample did
-    not measure the memory; a work VM's busy share against its
-    job limit, `job_busy`, which a work VM's status names as `job_busy_ratio` so the page shows the figure the level was
-    judged on), null when that sample is stale or was not measured, and `ok` only when its main figure was measured
-    (`_measured_level`) - never a guess."""
-    found: dict[str, Any] = {"memory": None, "cpu": None}
-    if kind == "workvm":
-        found["job_busy_ratio"] = None
-    if sample is None or is_stale(sample, now):
-        return found
-    if sample.get("mem_probe") == "ok":
-        total, available, some = sample["mem_total_bytes"], sample["mem_available_bytes"], sample["mem_psi_some_avg10"]
-        share = available / total if total and available is not None else None
-        low = share is not None and share < MEMORY_TIGHT_RATIO
-        tight = low or (some is not None and some > MEMORY_TIGHT_PRESSURE)
-        found["memory"] = _measured_level(share is not None, bool(alerts), tight)
-    elif alerts:
-        # an OOM kill within the window is a fact of its own sample, not of the newest one: it stays `at_limit` even
-        # when the newest sample could not measure the memory
-        found["memory"] = "at_limit"
-    if sample.get("cpu_probe") == "ok":
-        busy, some = sample["cpu_busy_ratio"], sample["cpu_psi_some_avg10"]
-        if kind == "workvm" and busy is not None:
-            busy = job_busy(busy, sample["vcpus"])
-            found["job_busy_ratio"] = round(busy, 4)
-
-        def over(busy_limit: float, pressure_limit: float) -> bool:
-            return (busy is not None and busy > busy_limit) or (some is not None and some > pressure_limit)
-
-        found["cpu"] = _measured_level(
-            busy is not None, over(CPU_SATURATED_BUSY, CPU_SATURATED_PRESSURE), over(CPU_TIGHT_BUSY, CPU_TIGHT_PRESSURE)
-        )
-    return found
-
-
-def _measured_level(measured: bool, at_limit: bool, tight: bool) -> str | None:
-    """The level when its main figure was measured (MemAvailable of MemTotal, the busy share); without it only what the
-    pressure or an alert shows alone counts (`at_limit`, `tight`) - "enough reserve" is never said of a value that was
-    not measured, the level is null then."""
-    if measured or at_limit or tight:
-        return _level(at_limit, tight)
-    return None
+    if over(CPU_FULL_BUSY, CPU_FULL_PRESSURE):
+        return "full"
+    if over(CPU_TIGHT_BUSY, CPU_TIGHT_PRESSURE):
+        return "tight"
+    return "ok" if busy is not None else None
 
 
 def latest_samples(connection: Connection, kind: str, ids: Iterable[str]) -> dict[str, dict[str, Any]]:
@@ -417,8 +282,6 @@ def overview(connection: Connection, org: UUID, user: UUID, now: datetime, onlin
     session_latest = latest_samples(connection, "session", (session[0] for session in view.sessions))
     workvm_latest = latest_samples(connection, "workvm", (workvm[0] for workvm in view.workvms))
     usage = usage_rows(connection, (session[0] for session in view.sessions))
-    vm_alerts = memory_alerts(connection, "vm", {vm[0]: vm_latest.get(vm[0]) for vm in view.vms}, now)
-    workvm_alerts = memory_alerts(connection, "workvm", {item[0]: workvm_latest[item[0]] for item in view.workvms}, now)
     devices = []
     for item in view.devices:
         latest = device_latest.get(item["device_id"])
@@ -444,17 +307,10 @@ def overview(connection: Connection, org: UUID, user: UUID, now: datetime, onlin
                 "state": state,
                 "latest": latest,
                 "stale": is_stale(latest, now),
-                "memory_alerts": vm_alerts[vm_id],
-                "status": vm_status(latest, vm_alerts[vm_id], now),
+                "cpu_state": cpu_state(latest, now),
             }
         )
     sessions = []
-    vm_of = {
-        str(session_id): None if vm_id is None else str(vm_id)
-        for session_id, vm_id in connection.execute(
-            "SELECT id, vm_id FROM hub.session WHERE id = ANY(%s::uuid[])", ([item[0] for item in view.sessions],)
-        ).fetchall()
-    }
     for session_id, task_id, wg_id, state in view.sessions:
         latest = session_latest.get(session_id)
         sessions.append(
@@ -462,7 +318,6 @@ def overview(connection: Connection, org: UUID, user: UUID, now: datetime, onlin
                 "session_id": session_id,
                 "task_id": task_id,
                 "wg_id": wg_id,
-                "vm_id": vm_of.get(session_id),
                 "state": state,
                 "latest": latest,
                 "usage": usage.get(session_id),
@@ -484,8 +339,7 @@ def overview(connection: Connection, org: UUID, user: UUID, now: datetime, onlin
                 "state": latest["state"],
                 "latest": latest,
                 "stale": is_stale(latest, now),
-                "memory_alerts": workvm_alerts[workvm_id],
-                "status": vm_status(latest, workvm_alerts[workvm_id], now, "workvm"),
+                "cpu_state": cpu_state(latest, now, "workvm"),
             }
         )
     return {

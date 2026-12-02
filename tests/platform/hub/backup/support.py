@@ -413,7 +413,7 @@ class Estate:
                 " updated_at) VALUES (%s, 2, 100, 5000, 'provider', %s)",
                 (self.session, now),
             ),
-            # the memory timeline of a job of the org's session (MEMORY-HEALTH)
+            # the memory timeline of a job of the org's session (JOB-TIMELINE)
             (
                 "INSERT INTO hub.job_memory (device_id, job_id, run_id, workvm_id, session_id, started_at, ended_at,"
                 " interval_ms, step_ms, peak_bytes, oom_kills, samples, received_at) VALUES (%s, 'j-0a1b2c3d4e5f',"

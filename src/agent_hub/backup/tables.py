@@ -152,7 +152,7 @@ RULES: tuple[TableRule, ...] = (
     TableRule("metric_sample", DEVICE_ROWS),
     TableRule("metric_rollup", DEVICE_ROWS),
     TableRule("metric_rollup_cursor", ALL_ROWS, seeded=True),
-    TableRule("job_memory", SESSION_ROWS),  # the memory timelines of the org's sessions' jobs (MEMORY-HEALTH)
+    TableRule("job_memory", SESSION_ROWS),  # the memory timelines of the org's sessions' jobs (JOB-TIMELINE)
     TableRule("usage_counter", SESSION_ROWS),
     TableRule("quota_snapshot", "owner_id = ANY(%(users)s)"),
     TableRule("quota_unreadable", "owner_id = ANY(%(users)s)"),

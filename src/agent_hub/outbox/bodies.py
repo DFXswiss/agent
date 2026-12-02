@@ -152,6 +152,8 @@ Positive = Annotated[int, Field(ge=1, le=MAX_SAFE_INTEGER)]
 Int4Positive = Annotated[int, Field(ge=1, le=MAX_INT4)]
 Int4Count = Annotated[int, Field(ge=0, le=MAX_INT4)]
 Ratio = Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
+Percent = Annotated[float, Field(ge=0, le=100, allow_inf_nan=False)]
+"""A pressure share (PSI) in percent 0..100, as the kernel reports it."""
 ModelAccess = Literal["subscription", "api_key", "platform"]
 OperationErrorCode = Literal[
     "unknown_type",
@@ -535,44 +537,6 @@ class SessionWaitBody(Strict):
     at: Time
 
 
-Cores = Annotated[float, Field(ge=0, le=4096, allow_inf_nan=False)]
-
-
-class DeviceRam(Strict):
-    """`device_load.ram` (DEVICE-LOAD): bytes of the device's RAM per category."""
-
-    total_bytes: Count
-    wired_bytes: Count
-    workvm_bytes: Count
-    sessionvm_bytes: Count
-    lima_bytes: Count
-    runner_bytes: Count
-    system_bytes: Count
-    unassigned_bytes: Count
-    cache_bytes: Count
-    free_bytes: Count
-
-
-class DeviceCpu(Strict):
-    """`device_load.cpu` (DEVICE-LOAD): cores of the device per category."""
-
-    cores: Cores
-    workvm_cores: Cores
-    sessionvm_cores: Cores
-    lima_cores: Cores
-    runner_cores: Cores
-    system_cores: Cores
-    unassigned_cores: Cores
-    free_cores: Cores
-
-
-class DeviceLoad(Strict):
-    """`device_load` of a device sample (DEVICE-LOAD, `contracts/outbox/objects.json#/$defs/device_load`)."""
-
-    ram: DeviceRam
-    cpu: DeviceCpu
-
-
 class VmQueueCounts(Strict):
     """The waiting VM starts of a device per kind (VM-QUEUE)."""
 
@@ -626,27 +590,13 @@ class MetricSample(Strict):
     state: StateText
     free_vm_slots: Int4Count | None
     free_mem_bytes: Count | None
-    # MEMORY-HEALTH: optional (an older runner sends none of them), measured inside the guest of a VM or work VM
-    mem_total_bytes: Count | None = None
-    mem_available_bytes: Count | None = None
-    mem_psi_some_avg10: Ratio | None = None
-    mem_psi_full_avg10: Ratio | None = None
-    mem_psi_some_total_usec: Count | None = None
-    mem_psi_full_total_usec: Count | None = None
-    oom_kills_total: Count | None = None
-    mem_probe: Literal["ok", "unavailable"] | None = None
+    # CPU-HEALTH: optional (an older runner sends none of them), measured inside the guest of a VM or work VM
     cpu_busy_ratio: Ratio | None = None
-    cpu_psi_some_avg10: Ratio | None = None
+    cpu_job_busy_ratio: Ratio | None = None
+    cpu_psi_some_avg10: Percent | None = None
     cpu_psi_some_total_usec: Count | None = None
     load1: Annotated[float, Field(ge=0, le=1_000_000, allow_inf_nan=False)] | None = None
-    vcpus: Annotated[int, Field(ge=1, le=1024)] | None = None
     cpu_probe: Literal["ok", "unavailable"] | None = None
-    host_mem_bytes: Count | None = None
-    host_cpu_ratio: Annotated[float, Field(ge=0, allow_inf_nan=False)] | None = None
-    device_load: DeviceLoad | None = None
-    job_id: Annotated[str, StringConstraints(pattern=r"^j-[0-9a-f]{12}$")] | None = None
-    job_kind: Literal["exec", "browse", "test", "ci", "unknown"] | None = None
-    job_started_at: Time | None = None
     vm_queue: VmQueue | None = None
     """Device samples only (VM-QUEUE): the device's VM start queue."""
 
@@ -672,8 +622,8 @@ class MetricsBody(Strict):
 JOB_MEMORY_POINTS = 4320
 JobMemoryPoint = Annotated[list[int | float | None], Field(min_length=6, max_length=6)]
 """`[offset_ms, job_bytes, available_bytes, psi_some_avg10, psi_full_avg10, job_cpu_usec]`; every value but the offset
-null: a missed point. The model checks each position (`_point_ok`): a count, two counts or null, two ratios or null, a
-count or null (the job's CPU time so far, CPU-HEALTH)."""
+null: a missed point. The model checks each position (`_point_ok`): a count, two counts or null, two memory pressure
+shares in percent 0..100 or null, a count or null (the job's CPU time so far)."""
 
 
 def _point_ok(point: list[int | float | None]) -> bool:
@@ -681,12 +631,12 @@ def _point_ok(point: list[int | float | None]) -> bool:
     counts_ok = all(
         value is None or (type(value) is int and 0 <= value <= MAX_SAFE_INTEGER) for value in (job, available, cpu)
     )
-    ratios_ok = all(value is None or (type(value) is not bool and 0 <= value <= 1) for value in (some, full))
-    return type(offset) is int and 0 <= offset <= MAX_SAFE_INTEGER and counts_ok and ratios_ok
+    percents_ok = all(value is None or (type(value) is not bool and 0 <= value <= 100) for value in (some, full))
+    return type(offset) is int and 0 <= offset <= MAX_SAFE_INTEGER and counts_ok and percents_ok
 
 
 class JobMemoryBody(Strict):
-    """`job_memory` (MEMORY-HEALTH): the memory timeline of one ended job of a work VM, offsets rising."""
+    """`job_memory` (JOB-TIMELINE): the memory and CPU timeline of one ended job of a work VM, offsets rising."""
 
     job_id: Annotated[str, StringConstraints(pattern=r"^j-[0-9a-f]{12}$")]
     run_id: Annotated[str, StringConstraints(pattern=r"^tr-[0-9a-f]{12}$")] | None
@@ -850,7 +800,7 @@ class CiJob(Strict):
     duration_ms: Count | None
     workvm_id: Annotated[str, StringConstraints(pattern=r"^wvm-[0-9a-f]{8}$")] | None
     job_id: Annotated[str, StringConstraints(pattern=r"^j-[0-9a-f]{12}$")] | None = None
-    """The check's job in its work VM (CPU-HEALTH: its timeline); absent from older runners."""
+    """The check's job in its work VM (JOB-TIMELINE: its timeline); absent from older runners."""
 
 
 class PrMissing(Strict):

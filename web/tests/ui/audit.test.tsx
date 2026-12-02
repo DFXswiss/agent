@@ -157,7 +157,7 @@ describe('audit view', () => {
     expect(wgs).toContain('Default');
   });
 
-  it('opens the memory and CPU timeline of an ended CI check (CPU-HEALTH)', async () => {
+  it('opens the memory and CPU timeline of an ended CI check (JOB-TIMELINE)', async () => {
     const { w, wg } = await world();
     const ci = (seq: number, detail: Record<string, string | number | null>) =>
       auditRow(seq, T0 + seq * 1000, {

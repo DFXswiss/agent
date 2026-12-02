@@ -38,7 +38,11 @@
   "peak": "Spitze {value}",
   "memory.oom": "Vom OOM-Killer beendet",
   "memory.job": "Lauf",
+  "memory.available": "Verfügbar in der VM",
   "pressure.peak": "Höchster Druck {value}",
+  "pressure.title": "Speicherdruck in der VM",
+  "pressure.some": "Teilweise blockiert",
+  "pressure.full": "Voll blockiert",
   "cpu.title": "CPU des Laufs",
   "cpu.job": "Genutzte Kerne"
 }

@@ -204,7 +204,7 @@ def test_an_agent_pull_request_is_checked_and_its_statuses_follow_the_checks(tmp
         "size": "standard",
         "duration_ms": 125_000,
         "workvm_id": "wvm-0000000a",
-        "job_id": "j-00000000000a",  # CPU-HEALTH: names the check's memory and CPU timeline
+        "job_id": "j-00000000000a",  # JOB-TIMELINE: names the check's memory and CPU timeline
     }
     assert link.audits[2]["detail"]["job_id"] == "j-00000000000a"
     assert link.audits[0]["detail"]["job_id"] is None  # accepted: no job yet

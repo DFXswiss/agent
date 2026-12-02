@@ -20,7 +20,9 @@ export interface Units {
   readonly rate: (value: number) => string;
   readonly cores: (value: number) => string;
   readonly percent: (value: number) => string;
-  /** A plain number with two decimals (load, vCPUs). */
+  /** A pressure share (PSI) in percent 0…100, as the kernel reports it, as a percent text. */
+  readonly psi: (value: number) => string;
+  /** A plain number with two decimals (the load). */
   readonly load: (value: number) => string;
   readonly duration: (seconds: number) => string;
   readonly money: (usd: number) => string;
@@ -62,6 +64,7 @@ function makeUnits(t: I18n['t'], locale: Locale): Units {
     rate: (value) => formatRate(value, locale),
     cores: (value) => t('monitoring.unit.cores', { value: formatCores(value, locale) }),
     percent: (value) => formatPercent(value, locale),
+    psi: (value) => formatPercent(value / 100, locale),
     load: (value) => formatLoad(value, locale),
     duration: formatDuration,
     money: (usd) => formatMoney(usd, locale),
@@ -74,6 +77,7 @@ function makeUnits(t: I18n['t'], locale: Locale): Units {
     rate: units.rate,
     cores: units.cores,
     ratio: units.percent,
+    psi: units.psi,
     stall: units.percent,
     load: units.load,
   };

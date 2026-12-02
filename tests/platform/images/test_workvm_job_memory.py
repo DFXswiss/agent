@@ -1,4 +1,4 @@
-"""The memory timeline of the job helper of the work VM (MEMORY-HEALTH; `images/workvm/files/usr/local/sbin/workvm-job`,
+"""The memory timeline of the job helper of the work VM (JOB-TIMELINE; `images/workvm/files/usr/local/sbin/workvm-job`,
 08-monitoring.md section 4.1). The helper is plain python3 stdlib; it is imported from its file like in
 `test_workvm_job.py`, with `/proc` and the cgroup tree pointed at fixture directories and a hand-driven clock.
 """
@@ -49,7 +49,7 @@ def unit_dir(helper: Any) -> Path:
 def test_readers(helper: Any, tmp_path: Path) -> None:
     assert helper.own_cgroup() == helper.CGROUP_ROOT + UNIT
     assert helper.available_bytes() == 7516304 * 1024
-    assert helper.pressure() == (0.0125, 0.005)
+    assert helper.pressure() == (1.25, 0.5)
     assert helper.read_count(str(unit_dir(helper) / "memory.current")) == 1048576
     assert helper.read_count(str(unit_dir(helper) / "memory.events"), "oom_kill") == 1
     assert helper.read_count(str(unit_dir(helper) / "memory.events"), "missing") is None
@@ -110,7 +110,7 @@ def test_the_sampler_writes_a_point_per_slot_the_missed_ones_and_the_end(
     clock.now += 1.3
     sampler.finish()
     found = lines(directory / helper.MEMORY_FILE)
-    point = {"job": 1048576, "avail": 7516304 * 1024, "some": 0.0125, "full": 0.005, "cpu": 2500000}
+    point = {"job": 1048576, "avail": 7516304 * 1024, "some": 1.25, "full": 0.5, "cpu": 2500000}
     assert found == [
         {"t": 5000, **point},
         {"t": 10000, "missing": True},

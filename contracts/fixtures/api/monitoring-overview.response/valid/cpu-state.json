@@ -37,7 +37,7 @@
       "latest": {
         "ts": "2026-11-21T12:00:00.000Z",
         "cpu_ratio": 0.75,
-        "mem_used_bytes": 7516192768,
+        "mem_used_bytes": 1073741824,
         "mem_limit_bytes": 8589934592,
         "disk_used_bytes": null,
         "disk_limit_bytes": null,
@@ -47,22 +47,9 @@
         "reachable": true,
         "state": "running",
         "free_vm_slots": null,
-        "free_mem_bytes": null,
-        "mem_total_bytes": 8321499136,
-        "mem_available_bytes": 805306368,
-        "mem_psi_some_avg10": 0.0312,
-        "mem_psi_full_avg10": 0.004,
-        "mem_psi_some_total_usec": 81234567,
-        "mem_psi_full_total_usec": 1234567,
-        "oom_kills_total": 1,
-        "mem_probe": "stale"
+        "free_mem_bytes": null
       },
-      "stale": false,
-      "memory_alerts": [
-        "available_low",
-        "pressure",
-        "oom_kill"
-      ]
+      "cpu_state": null
     }
   ],
   "sessions": [
@@ -99,7 +86,7 @@
       "latest": {
         "ts": "2026-11-21T12:00:00.000Z",
         "cpu_ratio": 0.75,
-        "mem_used_bytes": null,
+        "mem_used_bytes": 1073741824,
         "mem_limit_bytes": 8589934592,
         "disk_used_bytes": null,
         "disk_limit_bytes": null,
@@ -110,17 +97,15 @@
         "state": "running",
         "free_vm_slots": null,
         "free_mem_bytes": null,
-        "mem_total_bytes": null,
-        "mem_available_bytes": null,
-        "mem_psi_some_avg10": null,
-        "mem_psi_full_avg10": null,
-        "mem_psi_some_total_usec": null,
-        "mem_psi_full_total_usec": null,
-        "oom_kills_total": null,
-        "mem_probe": "unavailable"
+        "cpu_busy_ratio": 0.7,
+        "cpu_job_busy_ratio": 0.9333,
+        "cpu_psi_some_avg10": 25.31,
+        "cpu_psi_some_total_usec": 123456789,
+        "load1": 3.9,
+        "cpu_probe": "ok"
       },
       "stale": false,
-      "memory_alerts": []
+      "cpu_state": "full"
     }
   ]
 }

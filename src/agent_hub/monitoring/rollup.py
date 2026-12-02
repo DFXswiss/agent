@@ -5,22 +5,19 @@ section 3), `metric_rollup` one row per entity and 5-minute bucket for 90 days.
 A bucket starts at a multiple of 300 s since the epoch and holds the samples with `bucket <= ts < bucket + 300 s`.
 Per bucket the rollup keeps
 
-- gauges (`cpu_ratio`, memory, disk, `free_vm_slots`, `free_mem_bytes`; the memory health of MEMORY-HEALTH:
-  `mem_total_bytes`, `mem_available_bytes`, the PSI ratios; the CPU health of CPU-HEALTH: `cpu_busy_ratio`,
-  `cpu_psi_some_avg10`, `load1`, `vcpus`): the average and the maximum of the non-null values (null when the bucket has
-  none);
-- counters (`net_rx_bytes`, `net_tx_bytes`, the PSI stall times, `oom_kills_total`) and `uptime_seconds`: the value of
-  the newest sample that has one;
-- the device load and the host values of a VM (`device_load`, `host_mem_bytes`, `host_cpu_ratio`; DEVICE-LOAD) are not
-  rolled up: only the newest raw sample is read;
+- gauges (`cpu_ratio`, memory, disk, `free_vm_slots`, `free_mem_bytes`; the CPU health of CPU-HEALTH:
+  `cpu_busy_ratio`, `cpu_job_busy_ratio`, `cpu_psi_some_avg10`, `load1`): the average and the maximum of the non-null
+  values (null when the bucket has none);
+- counters (`net_rx_bytes`, `net_tx_bytes`, `cpu_psi_some_total_usec`) and `uptime_seconds`: the value of the newest
+  sample that has one;
 - `reachable`, `state` and `device_id`: the newest sample's value; `samples`: the number of samples.
 
 `roll_up` is one pass of the job (`agent_hub.monitoring.jobs`), in one transaction: it locks the cursor row (one pass
 at a time across hub processes), recomputes from the raw rows every bucket touched by a sample received since the
 cursor (minus `LATE_COMMIT_SECONDS` for transactions that committed after a pass read the table), moves the cursor to
 the start of its transaction and prunes raw rows older than 7 h (at most `PRUNE_BATCH` per pass, so a backlog goes in
-short steps), rollups older than 90 days and the memory timelines of jobs that ended more than 90 days ago (the same
-retention, MEMORY-HEALTH). Recomputing is
+short steps), rollups older than 90 days and the timelines of jobs that ended more than 90 days ago (the same
+retention, JOB-TIMELINE). Recomputing is
 idempotent; after an outage the pass catches up with everything received meanwhile. A bucket that already has a rollup
 is only replaced while all its raw samples are still kept (bucket start within the raw retention): a late sample of an
 older bucket would otherwise replace the complete rollup by one built from that sample alone.
@@ -52,37 +49,16 @@ GAUGES = (
     "disk_limit_bytes",
     "free_vm_slots",
     "free_mem_bytes",
-    "mem_total_bytes",
-    "mem_available_bytes",
-    "mem_psi_some_avg10",
-    "mem_psi_full_avg10",
     "cpu_busy_ratio",
+    "cpu_job_busy_ratio",
     "cpu_psi_some_avg10",
     "load1",
-    "vcpus",
 )
-LAST_VALUES = (
-    "net_rx_bytes",
-    "net_tx_bytes",
-    "uptime_seconds",
-    "mem_psi_some_total_usec",
-    "mem_psi_full_total_usec",
-    "oom_kills_total",
-    "cpu_psi_some_total_usec",
-)
-# Integer gauges are stored rounded; the averages of `cpu_ratio`, `free_vm_slots`, the PSI ratios and the CPU health
-# (CPU-HEALTH: busy share, load, vCPUs) are `real`.
+LAST_VALUES = ("net_rx_bytes", "net_tx_bytes", "uptime_seconds", "cpu_psi_some_total_usec")
+# Integer gauges are stored rounded; the averages of `cpu_ratio`, `free_vm_slots` and the CPU health (CPU-HEALTH: busy
+# shares, CPU pressure, load) are `real` columns.
 _REAL_AVERAGES = frozenset(
-    {
-        "cpu_ratio",
-        "free_vm_slots",
-        "mem_psi_some_avg10",
-        "mem_psi_full_avg10",
-        "cpu_busy_ratio",
-        "cpu_psi_some_avg10",
-        "load1",
-        "vcpus",
-    }
+    {"cpu_ratio", "free_vm_slots", "cpu_busy_ratio", "cpu_job_busy_ratio", "cpu_psi_some_avg10", "load1"}
 )
 
 
@@ -133,7 +109,7 @@ class RollupPass:
     samples_pruned: int
     rollups_pruned: int
     jobs_pruned: int = 0
-    """Job memory timelines (`hub.job_memory`, MEMORY-HEALTH) of jobs that ended more than 90 days ago."""
+    """Job timelines (`hub.job_memory`, JOB-TIMELINE) of jobs that ended more than 90 days ago."""
 
 
 def prune_samples(connection: Connection, before: datetime, batch: int) -> int:

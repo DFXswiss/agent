@@ -15,8 +15,6 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from psycopg.types.json import Jsonb
-
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.orgs.support import Actor, OrgDraft, World, new_id
 from tests.platform.hub.tasks.support import Desk
@@ -35,30 +33,15 @@ SAMPLE_COLUMNS = (
     "free_vm_slots",
     "free_mem_bytes",
 )
-MEMORY_COLUMNS = (
-    "mem_total_bytes",
-    "mem_available_bytes",
-    "mem_psi_some_avg10",
-    "mem_psi_full_avg10",
-    "mem_psi_some_total_usec",
-    "mem_psi_full_total_usec",
-    "oom_kills_total",
-    "mem_probe",
+CPU_COLUMNS = (
     "cpu_busy_ratio",
+    "cpu_job_busy_ratio",
     "cpu_psi_some_avg10",
     "cpu_psi_some_total_usec",
     "load1",
-    "vcpus",
     "cpu_probe",
-    "host_mem_bytes",
-    "host_cpu_ratio",
-    "device_load",
-    "job_id",
-    "job_kind",
-    "job_started_at",
 )
-"""The memory and CPU health of a VM sample and the device load (MEMORY-HEALTH, CPU-HEALTH, DEVICE-LOAD); stored only
-when a test names it (else NULL)."""
+"""The CPU health of a VM sample (CPU-HEALTH); stored only when a test names it (else NULL)."""
 
 
 def values(**overrides: Any) -> dict[str, Any]:
@@ -94,15 +77,9 @@ def insert_sample(
 ) -> None:
     """One raw sample (with `received_at` when given, else the column default; `session_id` for a work VM)."""
     row = values(**overrides)
-    memory = [name for name in MEMORY_COLUMNS if name in row]
-    columns = ["entity_kind", "entity_id", "ts", "device_id", *SAMPLE_COLUMNS, *memory]
-    params: list[Any] = [
-        kind,
-        entity_id,
-        ts,
-        device_id,
-        *(Jsonb(row[name]) if name == "device_load" else row[name] for name in (*SAMPLE_COLUMNS, *memory)),
-    ]
+    cpu = [name for name in CPU_COLUMNS if name in row]
+    columns = ["entity_kind", "entity_id", "ts", "device_id", *SAMPLE_COLUMNS, *cpu]
+    params: list[Any] = [kind, entity_id, ts, device_id, *(row[name] for name in (*SAMPLE_COLUMNS, *cpu))]
     if received_at is not None:
         columns.append("received_at")
         params.append(received_at)

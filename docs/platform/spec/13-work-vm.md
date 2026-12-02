@@ -278,10 +278,10 @@ The runner runs every command over Lima's SSH (vsock) as `sudo /usr/local/sbin/w
 - `apply ROOT` (a push tar on stdin; files get the member's mode) and `pack ROOT` (a pack tar of `/workspace/ROOT`
   on stdout, its listing `{files, excluded, executable}`, files `0755` when their owner execute bit is set, else
   `0644`; HOT-62): the mirror of `workvm_sync` (§3, formats in `agent_runner.workvm.sync`).
-- `memory ID` (MEMORY-HEALTH, ADR-059 addendum 7): `_run` starts a sampler beside the command that writes, every
+- `memory ID` (JOB-TIMELINE, ADR-059 addendum 8): `_run` starts a sampler beside the command that writes, every
   `MEMORY_INTERVAL` = 5 s from the start of the command to its end, one JSON line to `/var/lib/workvm/jobs/ID/
   memory.jsonl`: the job's cgroup `memory.current` and `cpu.stat usage_usec`, the VM's `MemAvailable` and its memory
-  PSI `some`/`full` avg10; a slot it could not take in time is written as missing, never filled in; at the end a last
+  PSI `some`/`full` avg10 (percent 0..100); a slot it could not take in time is written as missing, never filled in; at the end a last
   point, the cgroup's `memory.peak` and `memory.events oom_kill`. `memory ID` answers one JSON line `{interval_ms,
   step_ms, started_at, ended_at, peak_bytes, oom_kills, samples}` (at most `MEMORY_MAX_POINTS` points, longer
   timelines folded) or `{"error": "not_found"}` for a job without one; the runner reads it once after the job ended,
@@ -632,18 +632,14 @@ session puts there itself is its own business (addendum 1).
   device and session and lists it in `GET /v1/monitoring/overview` (`workvms`, for the readers of the session's
   workgroup, until 15 minutes after its last sample), in the series and the live `metrics` frames; the web shows it
   below its session (device → VM → session → work VM: CPU, RAM, disk, network, runtime, charts).
-- Memory and CPU health (MEMORY-HEALTH, CPU-HEALTH, ADR-059 addendum 7, 08-monitoring.md §1 and §4.1): the memory and
-  CPU of a running work VM are measured inside it every round (one `tail -n +1` of `/proc/meminfo`,
-  `/proc/pressure/memory`, `/proc/vmstat`, `/proc/stat`, `/proc/pressure/cpu`, `/proc/loadavg` over its control
-  channel, 5 s at most; `unavailable` when it does not answer), so `mem_used_bytes` is MemTotal - MemAvailable of the
-  VM and the samples carry MemAvailable, PSI, OOM kills, the busy share of its vCPUs, CPU pressure, load and vCPUs; the
-  overview flags `memory_alerts` and gives its `status`. The sample also names what runs in it now (`job_id`,
-  `job_kind`, `job_started_at`; from the runs the runner started - a browser or login VM, and a VM taken up after a
-  restart of the runner until a look at its jobs finds none running, are `unknown`, never "nothing") and what it holds on the device (`host_mem_bytes`, `host_cpu_ratio`; for a slot
-  account's VM from its VZ process). The job helper (`workvm-job`, section 5) samples every job's own memory and CPU
-  time, the VM's MemAvailable and PSI every 5 s from start to end into `/var/lib/workvm/jobs/ID/memory.jsonl` and
-  answers `workvm-job memory ID` with that timeline (peak and OOM kills of the job's cgroup); the runner sends it to
-  the hub after the job ended (outbox item `job_memory`), and the cards of test runs and work VM jobs show it.
+- CPU health and job timelines (CPU-HEALTH, JOB-TIMELINE, ADR-059 addendum 8, 08-monitoring.md §1 and §4.1): the
+  CPU of a running work VM is measured inside it every round (one `tail -n +1` of `/proc/stat`, `/proc/pressure/cpu`
+  and `/proc/loadavg` over its control channel, 5 s at most; `unavailable` when it does not answer): the samples carry
+  the busy share of its vCPUs and of its job limit (vCPUs - 1, `cpu_job_busy_ratio`), the CPU pressure and the load,
+  and the overview gives its `cpu_state`. The job helper (`workvm-job`, section 5) samples every job's own memory and
+  CPU time, the VM's MemAvailable and memory PSI every 5 s from start to end into `/var/lib/workvm/jobs/ID/memory.jsonl`
+  and answers `workvm-job memory ID` with that timeline (peak and OOM kills of the job's cgroup); the runner sends it
+  to the hub after the job ended (outbox item `job_memory`), and the cards of test runs and work VM jobs show it.
 
 - Test runs (KOR-43): the chat item of `test.run` (state, kind, command, summary "Tests: 3 failed, 12 passed", exit code,
   duration, start time, tail) with "Open log"; the operation card of `test.run`; `workvm.run` items with `log` open the

@@ -194,39 +194,24 @@ CHANGES: dict[str, Callable[[dict[str, Any]], None]] = {
     "float": _set("sessions.0.tasks_current", 1.5),
     "optional": _set("sessions.0.oom_kills", "1"),
     "limit-too-big": _set("sessions.0.mem_max_bytes", 2**60),
-    # MEMORY-HEALTH: the optional memory health of the VM follows the contract like every other field
-    "available-negative": _set("vm.mem_available_bytes", -1),
-    "oom-text": _set("vm.oom_kills_total", "1"),
-    "psi-above-one": _set("vm.mem_psi_some_avg10", 1.5),
-    "cpu-psi-above-one": _set("vm.cpu_psi_some_avg10", 1.5),
+    # CPU-HEALTH: the optional CPU health of the VM follows the contract like every other field
+    "cpu-psi-above-100": _set("vm.cpu_psi_some_avg10", 150),
+    "cpu-psi-bool": _set("vm.cpu_psi_some_avg10", True),
     "cpu-total-text": _set("vm.cpu_total_usec", "1"),
-    "cpu-count-zero": _set("vm.cpu_count", 0),
-    "cpu-count-flag": _set("vm.cpu_count", True),
-    "psi-bool": _set("vm.mem_psi_full_avg10", True),
+    "cpu-stall-negative": _set("vm.cpu_psi_some_total_usec", -1),
 }
 
 
-def test_guest_memory_health_of_a_current_and_of_an_older_guest() -> None:
-    """MEMORY-HEALTH: a guest that sends the memory health gives a measured sample; an older guest (no such fields)
-    keeps the memory it measured inside the VM - its `mem_used_bytes` is MemTotal - MemAvailable - without pressure
-    and OOM kills, so a workgroup VM keeps its "Memory" cell until it is rebuilt."""
-    current = parsers.parse_guest_metrics(guest_answer("memory-health.json")).memory
-    assert (current.probe, current.total_bytes, current.available_bytes, current.used_bytes) == ("ok", 2, 1, 1)
-    assert (current.psi_some_avg10, current.psi_full_total_usec, current.oom_kills_total) == (0.0123, 89, 1)
-    older = parsers.parse_guest_metrics(guest_answer("basic.json")).memory
-    assert (older.probe, older.total_bytes, older.available_bytes, older.used_bytes) == ("ok", 2, 1, 1)
-    assert (older.psi_some_avg10, older.psi_full_total_usec, older.oom_kills_total) == (None, None, None)
-
-
 def test_guest_cpu_health_of_a_current_and_of_an_older_guest() -> None:
-    """CPU-HEALTH: a guest that sends the CPU health gives a reading with counters; an older guest none."""
+    """CPU-HEALTH: a guest that sends the CPU health gives a reading with counters (the CPU pressure in percent); an
+    older guest none."""
     current = parsers.parse_guest_metrics(guest_answer("cpu-health.json")).cpu
     assert current is not None
-    found = (current.counters, current.vcpus, current.psi_some_avg10, current.load1)
-    assert found == (Counters(10, 40), 4, 0.2531, 3.5)
+    found = (current.counters, current.psi_some_avg10, current.psi_some_total_usec, current.load1)
+    assert found == (Counters(10, 40), 25.31, 123456, 3.5)
     older = parsers.parse_guest_metrics(guest_answer("basic.json")).cpu
     assert older is not None
-    assert (older.counters, older.vcpus) == (None, None)
+    assert (older.counters, older.psi_some_avg10) == (None, None)
 
 
 @pytest.mark.parametrize("change", sorted(CHANGES))

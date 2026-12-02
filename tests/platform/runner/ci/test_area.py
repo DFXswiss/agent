@@ -170,7 +170,7 @@ def test_a_check_runs_on_the_head_in_a_fresh_ci_vm_billed_to_the_pull_request(wo
     assert answer["summary"] == {"passed": 3, "failed": 0, "skipped": None, "errors": None}
     assert answer["log"] == {"log_ref": "lg-1", "bytes": len(TAIL)}
     assert answer["reason"] is None
-    # CPU-HEALTH: the answer names the check's job, whose timeline the controller's audit row carries on
+    # JOB-TIMELINE: the answer names the check's job, whose timeline the controller's audit row carries on
     assert answer["job_id"] == logs[0][1]
     assert answer["job_id"].startswith("j-")
     assert world.browser.uploads == [
@@ -185,7 +185,7 @@ def test_a_check_runs_on_the_head_in_a_fresh_ci_vm_billed_to_the_pull_request(wo
 
 
 def test_a_slow_log_capture_does_not_shift_the_check_s_timeline(world: World, spool: Path) -> None:
-    """MEMORY-HEALTH: the timeline's window is the job's own start and end on the runner's clock, never moved by a log
+    """JOB-TIMELINE: the timeline's window is the job's own start and end on the runner's clock, never moved by a log
     capture that took minutes (the VM's own times then lie outside the window's slack and would be dropped)."""
     world.scripts[PASSING] = (TAIL, "exited", 0)
     world.reported = []
@@ -596,7 +596,7 @@ def test_audit_rows_go_through_the_outbox_with_ids_only(world: World) -> None:
                 "detail": detail,
             }
         ]
-        # CPU-HEALTH: an ended check names its job; a controller before it sends no `job_id` (taken as it is above)
+        # JOB-TIMELINE: an ended check names its job; a controller before it sends no `job_id` (taken as it is above)
         ended = {**detail, "stage": "ended", "reason": None, "result": "passed", "job_id": "j-0123456789ab"}
         await area.handle("audit", {"task_id": PR_TASK, "target_id": target, "result": "ok", "detail": ended})
         assert audits[-1]["detail"] == ended

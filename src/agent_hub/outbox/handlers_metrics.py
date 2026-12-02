@@ -7,8 +7,7 @@ run on the device (`device:session`); a sample of a work VM ID whose newest samp
 dropped (a device cannot write into the series of a foreign work VM, and an ID that two devices happen to draw - 32
 random bits per device - costs only the samples of that work VM, never the whole item).
 A sample whose key (`entity_kind`, `entity_id`, `ts`) is already stored is ignored (the same sample reported twice).
-The memory health of a VM or work VM (MEMORY-HEALTH) is stored as it came; a sample of an older runner has none
-(NULL).
+The CPU health of a VM or work VM (CPU-HEALTH) is stored as it came; a sample of an older runner has none (NULL).
 Rollups and pruning belong to the monitoring area (HUB-16).
 
 The VM start queue of a device sample (`vm_queue`, VM-QUEUE) is not a series: the hub keeps the newest one per device
@@ -36,38 +35,13 @@ COLUMNS = (
     "state",
     "free_vm_slots",
     "free_mem_bytes",
-    "mem_total_bytes",
-    "mem_available_bytes",
-    "mem_psi_some_avg10",
-    "mem_psi_full_avg10",
-    "mem_psi_some_total_usec",
-    "mem_psi_full_total_usec",
-    "oom_kills_total",
-    "mem_probe",
     "cpu_busy_ratio",
+    "cpu_job_busy_ratio",
     "cpu_psi_some_avg10",
     "cpu_psi_some_total_usec",
     "load1",
-    "vcpus",
     "cpu_probe",
-    "host_mem_bytes",
-    "host_cpu_ratio",
-    "device_load",
-    "job_id",
-    "job_kind",
-    "job_started_at",
 )
-
-
-def _value(sample: MetricSample, name: str) -> object:
-    """The column value of `name`; the device load is stored as a JSON object, the job's start as a time
-    (DEVICE-LOAD)."""
-    if name == "device_load":
-        return None if sample.device_load is None else Jsonb(sample.device_load.model_dump())
-    if name == "job_started_at":
-        return None if sample.job_started_at is None else moment(sample.job_started_at)
-    return getattr(sample, name)
-
 
 INSERT = (
     f"INSERT INTO hub.metric_sample (entity_kind, entity_id, ts, device_id, session_id, {', '.join(COLUMNS)})"
@@ -122,7 +96,7 @@ def handle(item: ItemContext, body: MetricsBody) -> None:
                 moment(sample.ts),
                 item.device,
                 sample.session_id,
-                *(_value(sample, name) for name in COLUMNS),
+                *(getattr(sample, name) for name in COLUMNS),
             )
         )
     with item.connection.cursor() as cursor:

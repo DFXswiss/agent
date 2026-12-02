@@ -159,13 +159,9 @@
               "sample": {
                 "$ref": "../../api/objects.json#/$defs/metric_sample"
               },
-              "status": {
-                "description": "VM and work VM (CPU-HEALTH, optional): the status of this sample as the overview gives it, so a live sample never shows beside an older status",
-                "$ref": "../../api/objects.json#/$defs/vm_status"
-              },
-              "memory_alerts": {
-                "description": "VM and work VM (MEMORY-HEALTH, optional): the memory alerts at this sample",
-                "$ref": "../../api/objects.json#/$defs/memory_alerts"
+              "cpu_state": {
+                "description": "VM and work VM (CPU-HEALTH, optional): the CPU state of this sample as the overview gives it, so a live sample never shows beside an older state",
+                "$ref": "../../api/objects.json#/$defs/cpu_state"
               }
             },
             "required": [

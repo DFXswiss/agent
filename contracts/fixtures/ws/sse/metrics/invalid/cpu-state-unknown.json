@@ -18,11 +18,7 @@
         "free_vm_slots": null,
         "free_mem_bytes": null
       },
-      "status": {
-        "memory": "swapping",
-        "cpu": null
-      },
-      "memory_alerts": []
+      "cpu_state": "at_limit"
     }
   ]
 }

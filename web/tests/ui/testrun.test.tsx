@@ -460,12 +460,14 @@ describe('memory timeline of a test run', () => {
     expect(screen.getByTestId('job.memory.peak')).toHaveTextContent('Peak 3.0 GiB');
     expect(screen.queryByTestId('job.memory.oom')).toBeNull();
     const memoryChart = document.querySelector<HTMLElement>('[data-chart="job-memory"]')!;
-    expect(await within(memoryChart).findByTestId('uplot')).toHaveTextContent('Memory of the run: Run, Available');
+    expect(await within(memoryChart).findByTestId('uplot')).toHaveTextContent(
+      'Memory of the run: Run, Available in the VM',
+    );
     // the VM's memory pressure: its highest value and the chart of PSI some and full
     expect(screen.getByTestId('job.pressure.peak')).toHaveTextContent('Highest pressure 5%');
     const pressure = document.querySelector<HTMLElement>('[data-chart="job-pressure"]')!;
     expect(await within(pressure).findByTestId('uplot')).toHaveTextContent(
-      'Memory pressure: Some stalled, Fully stalled',
+      'Memory pressure in the VM: Some stalled, Fully stalled',
     );
     // the CPU between the points: none around the missed point (a gap, never 0), so no chart and no peak
     expect(screen.getByTestId('job.cpu.peak')).toHaveTextContent('Peak –');

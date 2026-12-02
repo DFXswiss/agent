@@ -1,18 +1,18 @@
-"""The memory timeline of every job of a work VM (MEMORY-HEALTH; 13-work-vm.md section 5, 08-monitoring.md section 4.1).
+"""The memory timeline of every job of a work VM (JOB-TIMELINE; 13-work-vm.md section 5, 08-monitoring.md section 4.1).
 
 The job helper's supervisor samples the job inside the VM from its start to its end (`workvm-job`, "Memory
 timeline"): every `MEMORY_INTERVAL` seconds the job's own memory (`memory.current` of its cgroup), the VM's
-`MemAvailable` and the memory pressure (PSI `some`/`full` avg10), a `missing` point for every slot it could not take in
-time, a last point at the exit, and the cgroup's `memory.peak` and `memory.events oom_kill`. Measuring costs the job
-nothing the runner does: the runner reads the finished timeline once, after the job ended (`workvm-job memory ID`,
-`fetch`), never while it runs.
+`MemAvailable` and the memory pressure (PSI `some`/`full` avg10, percent), a `missing` point for every slot it could
+not take in time, a last point at the exit, and the cgroup's `memory.peak` and `memory.events oom_kill`. Measuring
+costs the job nothing the runner does: the runner reads the finished timeline once, after the job ended (`workvm-job
+memory ID`, `fetch`), never while it runs.
 
 `remember` reads it and hands the outbox item `job_memory` to `report` (the hub keeps it with the monitoring data, 90
 days): the job (`job_id`), the test run it belongs to (`run_id`, `tr-...`, else null), the work VM, the session, the
 job's own start and end (`item`: the helper's times when they fit the runner's window of the job), `interval_ms`,
 `step_ms` (larger than the interval when the helper folded a long timeline), `peak_bytes`, `oom_kills` and
 `samples` = `[offset_ms, job_bytes, available_bytes, psi_some_avg10, psi_full_avg10, job_cpu_usec]` (the last one the
-job's CPU time so far, CPU-HEALTH) with null values for a missed point - never filled in, never 0. The VM's root is
+job's CPU time so far, JOB-TIMELINE) with null values for a missed point - never filled in, never 0. The VM's root is
 the session, so the answer is untrusted: anything outside that format (`parse`) is no timeline. A job of an older
 helper has none (`not_found`, or a usage error), and so has a job whose VM does not answer within `FETCH_TIMEOUT`;
 `remember` then logs the reason (`runner.workvm job_memory_missing job_id=<id> reason=<reason>`) and the job goes on
@@ -87,13 +87,14 @@ def _count(value: object) -> int | None:
     return value
 
 
-def _ratio(value: object) -> float | None:
+def _percent(value: object) -> float | None:
+    """A memory pressure in percent 0..100 (PSI avg10 as the kernel reports it), or None for a missed value."""
     if value is None:
         return None
     if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
-        raise ValueError("ratio")
-    if not 0 <= value <= 1:
-        raise ValueError("ratio")
+        raise ValueError("percent")
+    if not 0 <= value <= 100:
+        raise ValueError("percent")
     return float(value)
 
 
@@ -103,7 +104,7 @@ def _point(item: object, after: int) -> Point:
     offset = _count(item[0])
     if offset is None or offset < after:
         raise ValueError("offset")
-    return (offset, _count(item[1]), _count(item[2]), _ratio(item[3]), _ratio(item[4]), _count(item[5]))
+    return (offset, _count(item[1]), _count(item[2]), _percent(item[3]), _percent(item[4]), _count(item[5]))
 
 
 def parse(result: ShellResult) -> Timeline | str:  # noqa: PLR0911 - one return per reason there is no timeline

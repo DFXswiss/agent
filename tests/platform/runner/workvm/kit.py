@@ -120,17 +120,13 @@ class Job:
 
 
 PROC_TEXT = (
-    b"==> /proc/meminfo <==\nMemTotal:        8132508 kB\nMemAvailable:    7516304 kB\n\n"
-    b"==> /proc/pressure/memory <==\n"
-    b"some avg10=1.25 avg60=0.40 avg300=0.08 total=123456\nfull avg10=0.50 avg60=0.10 avg300=0.02 total=4567\n\n"
-    b"==> /proc/vmstat <==\nnr_free_pages 1866243\noom_kill 1\n\n"
     b"==> /proc/stat <==\ncpu  300 0 100 1500 100 0 0 0 0 0\ncpu0 150 0 50 750 50 0 0 0 0 0\n"
     b"cpu1 150 0 50 750 50 0 0 0 0 0\n\n"
     b"==> /proc/pressure/cpu <==\nsome avg10=6.00 avg60=1.00 avg300=0.10 total=99\n\n"
     b"==> /proc/loadavg <==\n1.75 1.00 0.50 2/100 42\n"
 )
-"""A work VM's `/proc` files of the monitoring probe (`memory.WORKVM_ARGV`, trimmed), as one `tail -n +1` prints
-them."""
+"""A work VM's `/proc` files of the CPU probe of the monitoring (`cpu.WORKVM_ARGV`, trimmed), as one `tail -n +1`
+prints them."""
 JPEG = b"\xff\xd8\xff\xe0fake-jpeg"
 PAGE_URL = "https://example.test/"
 
@@ -220,7 +216,7 @@ class FakeHelper:
     ) -> ShellResult:
         if list(argv[:3]) in (["sudo", "-n", browser_helper.HELPER], ["sudo", "-n", "/bin/sh"]):
             return await self.world.browser(vm, argv, stdin=stdin)
-        if argv[0] == "tail":  # the memory and CPU probe of the monitoring (MEMORY-HEALTH, CPU-HEALTH)
+        if argv[0] == "tail":  # the CPU probe of the monitoring (CPU-HEALTH)
             return self.world.proc_answer
         assert list(argv[:3]) == ["sudo", "-n", jobs.HELPER]
         command, args = argv[3], list(argv[4:])
@@ -470,9 +466,9 @@ class World:
     packed: list[str] = field(default_factory=list)
     """VM paths `workvm-job packfile` brought out of a VM."""
     timelines: dict[str, Any] = field(default_factory=dict)
-    """`workvm-job memory ID` answers per job, `*` for every job (MEMORY-HEALTH); else `not_found`."""
+    """`workvm-job memory ID` answers per job, `*` for every job (JOB-TIMELINE); else `not_found`."""
     proc_answer: ShellResult = field(default_factory=lambda: ShellResult(0, PROC_TEXT, False))
-    """What `cat /proc/meminfo /proc/pressure/memory /proc/vmstat` prints in every fake VM (MEMORY-HEALTH)."""
+    """What the CPU probe (`cpu.WORKVM_ARGV`) prints in every fake VM (CPU-HEALTH)."""
     reported: list[dict[str, Any]] | None = None
     """The `job_memory` items handed to `Deps.report_memory`; None: no reporter (the default of `Deps`)."""
     helper: FakeHelper = field(init=False)

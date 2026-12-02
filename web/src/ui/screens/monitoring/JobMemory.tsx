@@ -1,12 +1,12 @@
-// The memory timeline of an ended test run or work VM job (08-monitoring.md section 4.1): a button opens it below
-// itself and only then reads it (`GET /v1/monitoring/job`, like the log viewer reads a log on demand). It shows the
-// peak of the job's bytes, a clear marker when the OOM killer ended the job, and the monitoring chart of the job's
-// bytes with the VM's available bytes (a missed point is a gap), then the VM's memory pressure (PSI `some`/`full` avg10
-// with its highest value); a job without a timeline (`404`) gets a short note and the task tabs' "Reload" button
-// (`billing.reload`; the runner hands the timeline to the hub a few seconds after the job's end; reopening reads it
-// again too).
-// Below it the job's CPU use (CPU-HEALTH): its peak and the chart of the cores it used between neighbouring points (a
-// pair with a missed point is a gap, never 0).
+// The memory and CPU timeline of an ended test run or work VM job (JOB-TIMELINE, 08-monitoring.md section 4.1): a
+// button opens it below itself and only then reads it (`GET /v1/monitoring/job`, like the log viewer reads a log on
+// demand). It shows the peak of the job's bytes, a clear marker when the OOM killer ended the job, and the monitoring
+// chart of the job's bytes with the VM's available bytes (a missed point is a gap), then the VM's memory pressure (PSI
+// `some`/`full` avg10 in percent, with its highest value); a job without a timeline (`404`) gets a short note and the
+// task tabs' "Reload" button (`billing.reload`; the runner hands the timeline to the hub a few seconds after the job's
+// end; reopening reads it again too).
+// Below it the job's CPU use: its peak and the chart of the cores it used between neighbouring points (a pair with a
+// missed point is a gap, never 0).
 import { useEffect, useState } from 'react';
 import {
   jobChartData,
@@ -48,20 +48,20 @@ function Timeline({ timeline }: { readonly timeline: JobTimeline }) {
         id="job-memory"
         title={t('testrun.memory.title')}
         data={jobChartData(timeline)}
-        labels={[t('testrun.memory.job'), t('monitoring.metric.mem_available_bytes')]}
+        labels={[t('testrun.memory.job'), t('testrun.memory.available')]}
         format={units.bytes}
         formatTime={(seconds) => units.time(seconds * 1000)}
         formatTick={units.tick}
       />
       <span className="text-sm" data-testid="job.pressure.peak">
-        {t('testrun.pressure.peak', { value: peakPressure === null ? '–' : units.percent(peakPressure) })}
+        {t('testrun.pressure.peak', { value: peakPressure === null ? '–' : units.psi(peakPressure) })}
       </span>
       <Chart
         id="job-pressure"
-        title={t('monitoring.chart.pressure')}
+        title={t('testrun.pressure.title')}
         data={jobPressureChartData(timeline)}
-        labels={[t('monitoring.metric.mem_psi_some_avg10'), t('monitoring.metric.mem_psi_full_avg10')]}
-        format={units.percent}
+        labels={[t('testrun.pressure.some'), t('testrun.pressure.full')]}
+        format={units.psi}
         formatTime={(seconds) => units.time(seconds * 1000)}
         formatTick={units.tick}
       />

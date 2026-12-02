@@ -21,8 +21,6 @@ export const LIST_IDS = [
   'platform-invites',
   'settings.agents.activity',
   'monitoring.tree',
-  // the admin page "Device load" (DEVICE-LOAD): devices, their categories and the VMs of an open category
-  'monitoring.load',
   'session.workvm.runs',
   'task.charges',
   'task.queue',
