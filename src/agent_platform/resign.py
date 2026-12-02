@@ -8,17 +8,19 @@ the records of every former agent of the user are re-signed, those of a device t
 further records - which section 9.5 did not reach - follow right after it (`identities.rewrap_own`,
 `subscriptions.resign_replaced`, `mailboxes.resign_replaced`), and only under this narrower rule, so that nothing is
 widened for an agent the person revoked (section 9.14). A record already affected before this was built is repaired
-once by the same step on demand, `REPAIR` (`credentials rotate --force`, which only the user's own clients may run).
+only by the same step on demand, `REPAIR` (`credentials rotate --force`, which only the user's own clients may run):
+the journal of this computer's replacements that lets the automatic steps act starts with this version.
 
 - `replaced_agents`: an agent of the user that an `agent_add` (or the `agent` member of `genesis`/`accept`) of a higher
   generation of the same user removed at the same `seq` in a verified log of the user's orgs (`verify._add_agent`), and
   that no removal by its owner (`removed_by_owner`: "Disconnect" or `agents revoke` once their clean-up landed, the
   agent leaving by itself) ended before that replacement in any log - a `remove` has no successor at its `seq`, and a
   clean-up removal after the replacement (a stale entry of another log) does not count against it. A removal with its
-  user (the user left one org) or by an admin is no revocation and does not end its history. The chain of successors
-  must end at an agent `revoked_agents` does not name. The agent's history ends at the signed `ts` of the earliest
-  entry that replaced it.
-- `Resigner.replaced`: those agents that the hub also lists as revoked for being replaced (`GET /v1/me/agents`,
+  user (the user left one org) or by an admin is no revocation and does not end its history. Every chain of
+  successors - one per log that replaced it, so the order of the logs never matters - must end at an agent
+  `revoked_agents` does not name. The agent's history ends at the signed `ts` of the earliest entry that replaced it.
+- `Resigner.replaced`: judged only over the logs of every org of the user (`Account.all_user_logs`): a log the hub
+  holds back could hide the revocation of the agent, so then nobody counts. Of those, the agents that the hub also lists as revoked for being replaced (`GET /v1/me/agents`,
   `revoked_reason` `replaced`, as `revoke.cleanup` reads the hub's revocations): a "Disconnect" or the end of an
   orchestrator session revokes at the hub first and in the logs afterwards, and a clean-up that has not landed yet must
   not make the disconnected agent look replaced. The hub can only narrow this (no answer: nobody). With `only`, just
@@ -74,7 +76,7 @@ def replaced_agents(logs: Sequence[VerifiedLog], user: str) -> dict[str, Replace
     """Agent ID -> `Replaced` for every agent of `user` replaced by its successor in the user's own chain (module
     docstring)."""
     revoked = revoked_agents([log.state for log in logs])
-    successor: dict[str, str] = {}
+    successors: dict[str, set[str]] = {}
     replaced_at: dict[str, datetime] = {}
     revoked_at: dict[str, datetime] = {}
     keys: dict[str, str] = {}
@@ -94,16 +96,21 @@ def replaced_agents(logs: Sequence[VerifiedLog], user: str) -> dict[str, Replace
             # one entry per `seq`: an agent that joined at the removal's `seq` replaced it there (a `remove` adds none)
             for other in agents:
                 if other.joined_seq == agent.removed_seq and cast(int, other.gen) > cast(int, agent.gen):
-                    successor[agent.id] = other.id
+                    successors.setdefault(agent.id, set()).add(other.id)
                     earliest(replaced_at, agent.id, at)
+
+    def ends_active(agent: str) -> bool:
+        # every way along the successors - one per log that replaced it - must end at an agent that is not revoked,
+        # whatever order the logs come in; generations only grow along a way, so each one ends
+        follows = successors.get(agent)
+        return agent not in revoked if follows is None else all(ends_active(other) for other in follows)
+
     found: dict[str, Replaced] = {}
-    for replaced, follows in successor.items():
-        last = follows
-        while last in successor:  # generations only grow along the chain: it ends
-            last = successor[last]
+    for replaced, follows in successors.items():
         # its owner revoked it before any replacement: a revocation, whatever a stale entry of another log says
         first_revoked = revoked_at.get(replaced)
-        if last not in revoked and (first_revoked is None or first_revoked > replaced_at[replaced]):
+        chain = all(ends_active(other) for other in follows)
+        if chain and (first_revoked is None or first_revoked > replaced_at[replaced]):
             found[replaced] = Replaced(b64u_decode(keys[replaced], 32), replaced_at[replaced])
     return found
 
@@ -134,7 +141,9 @@ class Resigner:
 
     def replaced(self) -> dict[str, Replaced]:
         if self._found is None:
-            found = replaced_agents(self.account.user_logs(), self.account.user_id)
+            # a log the hub holds back could hide a revocation: no verdict without every log of the user's orgs
+            logs = self.account.all_user_logs()
+            found = {} if logs is None else replaced_agents(logs, self.account.user_id)
             if self.only is not None:
                 found = {agent: item for agent, item in found.items() if agent in self.only}
             confirmed = hub_replaced(self.account) if found else frozenset()

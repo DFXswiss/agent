@@ -38,8 +38,9 @@ open).
 - `rewrap_own` (`github rewrap`, and after every rotation of `CK`, `credkey`): own non-primary records under an epoch
   older than the newest own `CK` are re-sealed under it (same ID, version + 1, author the actor), opened with the
   re-signer's rule (`agent_platform.resign`: also a record an agent of the user wrote before its successor replaced it,
-  ADR-082 section 9.14); records that do not open are left alone, a concurrent write (`version_conflict`,
-  `epoch_stale`) waits for the next run. After a rotation and for the repair (`credkey`, with the re-signer it passes)
+  ADR-082 section 9.14; `github rewrap` itself only for agents a pairing on this computer replaced, like the automatic
+  steps); records that do not open are left alone, a concurrent write (`version_conflict`, `epoch_stale`) waits for
+  the next run. After a rotation and for the repair (`credkey`, with the re-signer it passes)
   a record of the current epoch whose newest version such an agent wrote is re-sealed too, and a concurrent write
   fails the step, so that the replaced agent does not count as handled. `github accounts` names the rotation of `CK`
   (`resign.REPAIR`) as `next` of a record whose newest version such an agent wrote (`author_not_writer`,
@@ -533,7 +534,8 @@ def rewrap_own(account: Account, resigner: Resigner | None = None) -> int:
     if not keys:
         return 0
     latest, strict = max(keys), resigner is not None
-    chosen = resigner if resigner is not None else Resigner(account)
+    # `github rewrap` itself: only agents a pairing on this computer replaced (as the automatic steps, ADR-082 §9.14)
+    chosen = resigner if resigner is not None else Resigner(account, only=account.home.replaced_here())
     return sum(
         1
         for meta in further

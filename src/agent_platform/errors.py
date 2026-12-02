@@ -213,10 +213,11 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "The session runs on no device now; start it again (`agent-platform task prompt`) and run the command again."
     ),
     ("hub_refused", "author_not_writer"): (
-        "The newest version of this record was written by an agent of this account that is no longer the active one "
-        "(a new pairing replaced it), so it does not verify and nothing is written over it. Run `agent-platform "
-        "credentials rotate --force` once: the rotation re-signs every record a replaced agent wrote. A record that "
-        "still does not open was written by a removed or foreign author: remove it and add it again."
+        "The newest version of this record was written by an author this account does not accept now, so it does not "
+        "verify and nothing is written over it. When the record's entry in `subscriptions list`, `mailbox list`, "
+        "`github accounts` or `credentials list` names `agent-platform credentials rotate --force` as `next`, an agent "
+        "of this account that a new pairing replaced wrote it: run that once, the rotation re-signs it. Without that "
+        "`next` a removed or foreign author wrote it: remove the record and add it again."
     ),
     ("invalid_argument", "replace_reason"): (
         '`--replace` and `--reason "<why>"` go together: the reason is one line of 1 to 200 characters.'

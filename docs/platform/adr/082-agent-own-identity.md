@@ -272,9 +272,11 @@ ADR-071 §3; the recovering agent then holds the identity again.
     of a record it could not open. Decided:
     - **Readers stay as §9.5 says.** A record is verified when its author is the owner, the owner's active, not
       revoked agent, or a device the verified logs entitle to the owner's `CK` - in the tool now also for
-      `credentials list`, `mailbox list` and every read of a primary record (`credentials.read_record`: `rules show`,
-      `diagnose`, the fields a new version keeps), and in the runner's cache (`credentials/cache.author_key`), which
-      all accepted every agent of the user in a verified log, also one the person disconnected. Nothing is widened for
+      `credentials list` and `mailbox list`, and in the runner's cache (`credentials/cache.author_key`), which all
+      accepted every agent of the user in a verified log, also one the person disconnected. The tool's other reads of a
+      primary record (`credentials.read_record`: `rules show`, `status`, `diagnose`, the fields a new version keeps)
+      accept, as before, only the owner and the active agent itself - no device, as they never did - and no longer a
+      former agent. Nothing is widened for
       an agent that was removed, for a foreign author or for a device that lost eligibility; writes that open the
       current version first (`rename`, `note`, `use`, `logout`, `mailbox change`, `set-mailbox`, ...) stay strict, and
       a primary record whose current version a replaced agent wrote is not written over (`credentials._put` refuses
@@ -288,7 +290,10 @@ ADR-071 §3; the recovering agent then holds the identity again.
       A → B → … must end at an agent of U that `revoked_agents` does not name. The hub must also list A as revoked for
       being replaced (`GET /v1/me/agents`, `revoked_reason` `replaced`): "Disconnect" and the end of an orchestrator
       session revoke at the hub first and in the logs later, and a clean-up that has not landed must not let a later
-      pairing make A look replaced; the hub can only narrow the rule (no answer: nobody). A's history ends at the
+      pairing make A look replaced; the hub can only narrow the rule (no answer: nobody). The rule is judged only over
+      the logs of every org of the user: a log the hub holds back could hide A's revocation, so then nobody counts. A
+      replaced in several logs counts only when every chain of successors ends at an agent that is not revoked, so the
+      order in which the hub lists the orgs never changes the verdict. A's history ends at the
       signed `ts` of the earliest entry that replaced A, with the clock margin between two signers (`SKEW`, 300 s, the
       margin `credkey` uses for losses); a record of A signed later is not re-signed. A signs that `ts` itself, so the
       bound only leaves out what an honest A cannot have written (the hub refuses a revoked agent's key); it is no
@@ -311,9 +316,11 @@ ADR-071 §3; the recovering agent then holds the identity again.
       runs again.
     - **Repair of records already affected**: `agent-platform credentials rotate --force` (the owner's client only:
       the hub takes a rotation from the user or the user's active agent); when no rotation happens - not owed, or
-      blocked by a primary record it cannot open - the command re-signs the further records all the same. For an agent
-      a pairing on this computer replaced, the next writing command of the agent tool after the update does it too
-      (`follow_replacements`). An `unverifiable` `author_not_writer` entry of
+      blocked by a primary record it cannot open - the command re-signs the further records all the same. Records
+      left behind by a replacement before this version (the incident of 2026-12-02 among them) are repaired only by
+      this command: the journal that lets the automatic steps act (`replacements.jsonl`) starts with this version, so
+      the tool never re-signs them by itself. For an agent a pairing on this computer replaced from this version on,
+      the next writing command does it too (`follow_replacements`). An `unverifiable` `author_not_writer` entry of
       `subscriptions list`, `mailbox list`, `github accounts` and `credentials list` names it as `next` only when it
       repairs that record (`Resigner.hint`: a replaced agent wrote it within its history); a foreign or revoked author
       gets no such step. No command of its own: the rotation is the re-sign §9.5 already decided, and it repairs every
@@ -331,10 +338,14 @@ ADR-071 §3; the recovering agent then holds the identity again.
     - **No silent replacement by the tool.** `pair`, `register` (also `--remote`), `register --own-account` (unless it
       resumes its own unfinished registration) and `recover` on a computer that holds a pairing (a `state.json`, also a
       damaged one) refuse with `already_paired` unless `--replace --reason <text>` is given; the reason opens the
-      pairing's message where a page confirms it, and once the new state is stored, a line with the replaced agent
-      (null for a damaged state), the new agent and the reason goes into `replacements.jsonl` of the state directory,
-      which a new pairing never deletes. A remote pairing started without `--replace` that finds a pairing stored here
-      before it claims stops with `already_paired`. `agents confirm` (an account of an agent alone hands itself to a
-      remote pairing with link and code: the replacement on purpose) journals its replacement with a fixed reason.
+      pairing's message where a page confirms it. Right before the new state is stored the check runs again
+      (`Home.replace_state`: another pairing may have completed here while this one waited for its confirmation, also
+      in a parallel run of `pair`), so a pairing without a reason never replaces one stored meanwhile; with one, a line
+      with the replaced agent (null for a damaged state), the new agent and the reason goes into `replacements.jsonl`
+      of the state directory first, which a new pairing never deletes, and only then are the old keys deleted. A remote
+      pairing started without `--replace` that finds a pairing stored here stops with `already_paired` before it
+      claims. `agents confirm` (an account of an agent alone hands itself to a remote pairing with link and code: the
+      replacement on purpose) and a session pairing (`pair --session`, confirmed on the session's page) journal their
+      replacement with a fixed reason.
     - **Not changed here:** the web's own rotation (job 5) still re-seals only the primary records and the further
       GitHub accounts it can open with the reader's rule; the agent tool's step above follows it.

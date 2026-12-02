@@ -255,21 +255,29 @@ class Home:
     def replacements_file(self) -> Path:
         return self.path / REPLACEMENTS_FILE
 
-    def replaced_state(self) -> dict[str, Any] | None:
-        """Before a new pairing's state is stored: the state it replaces, whose private keys are deleted now (`{}` for
-        a damaged state, whose keys cannot be named; None when nothing is paired here)."""
+    def replace_state(self, agent_id: str, reason: str | None) -> None:
+        """Right before the state of the new pairing `agent_id` is stored (ADR-082 section 9.14). Nothing paired here:
+        nothing to do. Otherwise the check of `pairing.guard_existing` runs again at this moment, since another pairing
+        may have completed here while this one waited for its confirmation: without a reason the stored pairing (also a
+        damaged one) is not replaced (`already_paired`). With one, the replacement is journaled first
+        (`note_replacement`) and only then are the previous private keys deleted, so no failure after it loses the
+        line."""
         try:
             previous = self.load()
         except PlatformError as error:
-            return None if error.code == "not_paired" else {}
-        self.delete(str(previous.get("agent_id")), previous.get("key_store"))
-        return previous
+            if error.code == "not_paired":
+                return
+            previous = {}  # damaged: its keys cannot be named
+        if reason is None:
+            agent = previous.get("agent_id")
+            raise PlatformError("already_paired", **({"agent_id": agent} if isinstance(agent, str) else {}))
+        self.note_replacement(previous, agent_id, reason)
+        if previous:
+            self.delete(str(previous.get("agent_id")), previous.get("key_store"))
 
-    def note_replacement(self, previous: Mapping[str, Any] | None, agent_id: str, reason: str | None) -> None:
-        """Once the new state is stored: one line in `replacements.jsonl` (`0600`; `delete` never removes it) for the
-        state `replaced_state` gave - the replaced agent (null for a damaged state), the new one and the reason."""
-        if previous is None:
-            return
+    def note_replacement(self, previous: Mapping[str, Any], agent_id: str, reason: str) -> None:
+        """One line in `replacements.jsonl` (`0600`; `delete` never removes it): the replaced agent (null for a damaged
+        state), the new one and the reason."""
         entry = {"at": format_time(datetime.now(UTC)), "replaced": previous.get("agent_id"), "agent_id": agent_id}
         self.ensure_dir()
         descriptor = os.open(self.replacements_file, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)

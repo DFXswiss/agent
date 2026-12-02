@@ -34,7 +34,9 @@ import { HubError } from '../../../src/core/net/signedFetch';
 import type { RequestView } from '../../../src/core/requests/client';
 import { putTasks } from '../../../src/core/store/slices/tasks';
 import { setLog } from '../../../src/core/store/slices/orgs';
-import { actor, TS } from '../log/world';
+import { signCert } from '../../../src/core/crypto/agent';
+import type { LogFields } from '../../../src/core/log/entries';
+import { actor, type Actor, TS } from '../log/world';
 import { taskRow, taskWorld } from '../tasks/world';
 import { selfWrap } from '../credentials/world';
 import { BODY, company, COMPANY, own, OWN, SECOND, sealed, world } from './identity-hub';
@@ -183,6 +185,44 @@ describe('loadIdentities', () => {
     expect(state).toMatchObject({ status: 'loaded', identities: loaded, knownLogins: {} });
     expect(state.defaults).toEqual([{ scope: 'wg', scopeId: t.wg, identityId: COMPANY, setBy: t.me.id, setAt: TS }]);
     expect(JSON.stringify(state)).not.toContain('gho_');
+  });
+
+  it('marks a company record a revoked agent wrote as not verifiable (ADR-082 section 9.14)', async () => {
+    const { t, hub } = await world();
+    const [bot, newer] = [await actor('gh company bot'), await actor('gh company bot 2')];
+    const add = async (agent: Actor, gen: number): Promise<LogFields> => {
+      const pub = agent.identity.public();
+      const cert = await signCert(t.me.identity.sig.privateKey, { agent: agent.id, pub, user: t.me.id, gen });
+      return { type: 'agent_add', subject: agent.id, user: t.me.id, pub, gen, cert };
+    };
+    t.world.add(bot, newer);
+    await t.world.batch(t.me, [await add(bot, 1)]);
+    await t.world.batch(t.me, [await add(newer, 2)]); // a new pairing supersedes bot
+    setLog(t.store, t.org, t.world.log!);
+    const third = '0190f000-0000-7000-8000-0000000000c9';
+    company(hub, COMPANY, { record: { header: { author: bot.id } } });
+    company(hub, SECOND, { record: { header: { author: newer.id } } });
+    company(hub, third, { record: { header: { author: bot.id } } });
+    const gone = '0190f000-0000-7000-8000-0000000000ca';
+    company(hub, gone, { record: { header: { author: bot.id } } });
+    const fallback = t.client.request;
+    t.client.request = async (method: string, target: string, options: { body?: unknown } = {}) => {
+      // a record this member may not read, or one gone meanwhile, stays as it is listed
+      if (method === 'GET' && target === `/v1/github-identities/${third}`) throw new HubError('forbidden', 403);
+      if (method === 'GET' && target === `/v1/github-identities/${gone}`) throw new HubError('not_found', 404);
+      return fallback(method, target, options);
+    };
+    const loaded = await loadIdentities(t.context);
+    expect(loaded.map((item) => [item.id, item.status])).toEqual([
+      [COMPANY, 'unverifiable'],
+      [SECOND, 'company'],
+      [third, 'company'],
+      [gone, 'company'],
+    ]);
+    expect(loaded[0]).toMatchObject({ code: 'author_not_writer' });
+    // offered to no task (`usableIdentities`)
+    const scope = { org: t.org, wg: t.wg, private: false };
+    expect(usableIdentities(loaded, null, t.me.id, scope).map((item) => item.id)).toEqual([SECOND, third, gone]);
   });
 
   it('reads no keys without own records and skips records that vanished', async () => {

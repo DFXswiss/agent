@@ -5,9 +5,12 @@ where their history ends, and which records the re-signer opens. The flows aroun
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+
+import pytest
 
 from agent_platform.errors import PlatformError
 from agent_platform.resign import REPAIR, SKEW, Resigner, left, replaced_agents
@@ -51,7 +54,7 @@ REPLACED = {"bot": "replaced", "bot2": "replaced", "bot3": None}
 
 
 def resigner(*logs: VerifiedLog, reasons: dict[str, str | None] = REPLACED) -> Resigner:
-    account: Any = SimpleNamespace(user_id=ALICE, user_logs=lambda: list(logs), call=hub_rows(reasons))
+    account: Any = SimpleNamespace(user_id=ALICE, all_user_logs=lambda: list(logs), call=hub_rows(reasons))
     return Resigner(account)
 
 
@@ -163,7 +166,7 @@ def test_the_resigner_opens_only_what_a_replaced_agent_signed_within_its_history
         logs.append(1)
         return [log]
 
-    account: Any = SimpleNamespace(user_id=ALICE, user_logs=user_logs, call=hub_rows(REPLACED))
+    account: Any = SimpleNamespace(user_id=ALICE, all_user_logs=user_logs, call=hub_rows(REPLACED))
     found = Resigner(account)
     key = v.identity("bot").sig_public()
     assert found.key(v.pid("bot"), v.ts(0)) == key
@@ -194,13 +197,13 @@ def test_the_hub_must_name_the_agent_revoked_for_being_replaced() -> None:
         raise PlatformError("hub_unreachable")
 
     for call in (refused, lambda method, path: {"agents": "x"}):
-        account: Any = SimpleNamespace(user_id=ALICE, user_logs=lambda: [log], call=call)
+        account: Any = SimpleNamespace(user_id=ALICE, all_user_logs=lambda: [log], call=call)
         assert Resigner(account).replaced() == {}  # no answer: nobody
 
     def never(method: str, path: str) -> dict[str, Any]:
         raise AssertionError("the hub is asked only when the logs name a replaced agent")
 
-    account = SimpleNamespace(user_id=ALICE, user_logs=lambda: [], call=never)
+    account = SimpleNamespace(user_id=ALICE, all_user_logs=lambda: [], call=never)
     assert Resigner(account).replaced() == {}
 
 
@@ -209,16 +212,77 @@ def test_the_agents_replaced_on_this_computer_come_from_the_journal(tmp_path: Pa
     assert home.replaced_here() == frozenset()  # no journal yet
     home.note_replacement({"agent_id": "a1"}, "a2", "first")
     home.note_replacement({}, "a3", "a damaged state names nobody")
-    home.note_replacement(None, "a4", None)  # nothing was paired: no line
     with home.replacements_file.open("a", encoding="utf-8") as journal:
         journal.write('not json\n["a list"]\n{"replaced": 7}\n')
     home.note_replacement({"agent_id": "a3"}, "a5", "second")
     assert home.replaced_here() == frozenset({"a1", "a3"})
 
 
+def test_a_state_is_replaced_only_with_a_reason_and_journaled_before_its_keys_go(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`Home.replace_state` (ADR-082 section 9.14): the check of `guard_existing` again, right before a new state is
+    stored, so a pairing that completed meanwhile is never replaced silently; the line before the old keys go."""
+    home = Home(tmp_path / "state", "security", False)
+    home.replace_state("a1", None)  # nothing paired: nothing to do, no line
+    assert not home.replacements_file.exists()
+    home.ensure_dir()
+    home.state_file.write_text("{damaged")
+    with pytest.raises(PlatformError) as damaged:
+        home.replace_state("a1", None)
+    assert (damaged.value.code, damaged.value.fields) == ("already_paired", {})
+    home.replace_state("a1", "over a damaged state")
+    home.save({"agent_id": "a1", "key_store": "file"})
+    with pytest.raises(PlatformError) as paired:
+        home.replace_state("a2", None)
+    assert (paired.value.code, paired.value.fields) == ("already_paired", {"agent_id": "a1"})
+    order: list[str] = []
+    real_note, real_delete = home.note_replacement, home.delete
+    monkeypatch.setattr(home, "note_replacement", lambda *args: (order.append("journal"), real_note(*args)))
+    monkeypatch.setattr(home, "delete", lambda *args: (order.append("delete"), real_delete(*args)))
+    home.replace_state("a2", "on purpose")
+    assert order == ["journal", "delete"]
+    assert not home.state_file.exists()
+    lines = [json.loads(line) for line in home.replacements_file.read_text().splitlines()]
+    assert [(line["replaced"], line["agent_id"], line["reason"]) for line in lines] == [
+        (None, "a1", "over a damaged state"),
+        ("a1", "a2", "on purpose"),
+    ]
+
+
+def test_a_log_held_back_leaves_nobody_replaced() -> None:
+    """A log the hub refuses could hold the revocation of the agent (ADR-082 section 9.14): no verdict then."""
+    account: Any = SimpleNamespace(user_id=ALICE, all_user_logs=lambda: None, call=hub_rows(REPLACED))
+    assert Resigner(account).replaced() == {}
+
+
+def test_every_chain_of_successors_must_end_active_whatever_the_order_of_the_logs() -> None:
+    """bot is replaced by bot2 in one org and by bot3 in another; bot2 was disconnected since. One chain ends at a
+    revoked agent, so bot is not replaced - in either order of the logs."""
+    first = v.LogBuilder()
+    first.genesis(agent="bot")  # seq 0
+    first.agent_add("alice", "bot2", "alice", 2)  # seq 1: replaces bot here
+    first.add("remove", "alice", subject=v.pid("bot2"))  # seq 2: bot2 disconnected
+    second = v.LogBuilder(v.ORG_B)
+    second.genesis(default_wg=v.WB)  # seq 0
+    second.agent_add("alice", "bot", "alice", 1)  # seq 1
+    second.agent_add("alice", "bot3", "alice", 3)  # seq 2: replaces bot here
+    logs = [verified(first), verify_log(second.entries, v.sig_pk("alice"))]
+    assert v.pid("bot") not in replaced_agents(logs, ALICE)
+    assert v.pid("bot") not in replaced_agents(list(reversed(logs)), ALICE)
+    # both chains end at the active bot3 once bot2's removal is gone: replaced, in either order
+    first = v.LogBuilder()
+    first.genesis(agent="bot")
+    first.agent_add("alice", "bot2", "alice", 2)
+    first.agent_add("alice", "bot3", "alice", 3)
+    logs = [verified(first), verify_log(second.entries, v.sig_pk("alice"))]
+    assert v.pid("bot") in replaced_agents(logs, ALICE)
+    assert v.pid("bot") in replaced_agents(list(reversed(logs)), ALICE)
+
+
 def test_only_narrows_to_the_agents_named() -> None:
     log = verified(chain())
-    account: Any = SimpleNamespace(user_id=ALICE, user_logs=lambda: [log], call=hub_rows(REPLACED))
+    account: Any = SimpleNamespace(user_id=ALICE, all_user_logs=lambda: [log], call=hub_rows(REPLACED))
     assert set(Resigner(account, only=frozenset({v.pid("bot2"), v.pid("bob")})).replaced()) == {v.pid("bot2")}
     assert Resigner(account, only=frozenset()).replaced() == {}
     assert set(Resigner(account).replaced()) == {v.pid("bot"), v.pid("bot2")}

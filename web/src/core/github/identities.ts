@@ -11,7 +11,9 @@
 //   account ID, whether the record holds a signing key, the connection time and whether the token is one the platform
 //   minted leave this module – never the token or the key seed. A record that does not verify is kept as
 //   `unverifiable` with its code. Company records stay `company` (organization, times; the login only when this
-//   browser stored the record in this sign-in, `knownLogins`). The result goes to the `githubIdentities` slice; the
+//   browser stored the record in this sign-in, `knownLogins`) – except one whose newest version a revoked agent wrote
+//   (ADR-082 section 9.14: a new pairing superseded the admin's agent): the devices refuse it, so it is `unverifiable`
+//   `author_not_writer`, offered to no task, and is connected again into the same record. The result goes to the `githubIdentities` slice; the
 //   single connection of before (`connection.ts`) stays the primary record.
 // - `makePrimary`, `removeIdentity`, `setGithubDefault`, `setTaskIdentity`: `PUT /v1/github-identities/{id}/primary`,
 //   `DELETE /v1/github-identities/{id}` (`404` counts as done), `PUT /v1/github-defaults/{scope}/{scope_id}` and
@@ -49,7 +51,7 @@ import { type OwnKey, ownKeys, sealRecord } from '../credentials/records';
 import { buildWraps } from '../log/catchup';
 import { excludedFor } from '../log/platform';
 import { ORG, type OrgState, USER } from '../log/state';
-import { compareSlots, CRED, credReaders } from '../log/wraps';
+import { compareSlots, CRED, credReaders, revokedAgents } from '../log/wraps';
 import { HubError } from '../net/signedFetch';
 import { verifiedPlatform } from '../org/batch';
 import { isRecord } from '../registry';
@@ -250,6 +252,28 @@ export function accountOf(body: GithubBody): IdentityAccount {
 const openCode = (error: unknown): string =>
   error instanceof CryptoError || error instanceof RequestError ? error.code : 'unavailable';
 
+/**
+ * Whether the newest version of the company record `id` was written by a revoked agent (superseded by a new pairing or
+ * removed by its user, `revokedAgents` over the verified, unblocked logs; ADR-082 section 9.14): the devices refuse it
+ * (`agent_runner/credentials/identities`) and nobody but a device can open it to re-sign it. False when the record
+ * cannot be read.
+ */
+async function companyAuthorRevoked(context: RequestsContext, id: string): Promise<boolean> {
+  let answer: unknown;
+  try {
+    answer = await fetchIdentity(context, id);
+  } catch {
+    return false;
+  }
+  const record = isRecord(answer) ? answer.record : null;
+  const author = isRecord(record) && isRecord(record.header) ? record.header.author : null;
+  if (typeof author !== 'string') return false;
+  const states = Object.values(context.store.getState().orgs.byId).flatMap((entry) =>
+    entry.log === null || entry.blocked !== null ? [] : [entry.log.state],
+  );
+  return revokedAgents(states).has(author);
+}
+
 /** Loads, verifies and stores every identity of the user (module comment). */
 export async function loadIdentities(context: RequestsContext): Promise<readonly GithubIdentity[]> {
   const generation = context.store.generation;
@@ -261,7 +285,11 @@ export async function loadIdentities(context: RequestsContext): Promise<readonly
   const identities: GithubIdentity[] = [];
   for (const meta of list.identities) {
     if (meta.ownerKind === ORG) {
-      identities.push({ ...meta, status: 'company' });
+      identities.push(
+        (await companyAuthorRevoked(context, meta.id))
+          ? { ...meta, status: 'unverifiable', code: 'author_not_writer' }
+          : { ...meta, status: 'company' },
+      );
       continue;
     }
     const answer = await fetchIdentity(context, meta.id);

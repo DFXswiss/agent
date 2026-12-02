@@ -392,7 +392,8 @@ class Pairing:
         return user_id, first
 
     def _store(self, user_id: str, first: Mapping[str, Any], handover: Handover) -> None:
-        previous = self.home.replaced_state()
+        # never silent (ADR-082 section 9.14): checked again now, journaled with the reason before the old keys go
+        self.home.replace_state(self.pairing_id, self.reason)
         where = self.home.store_keys(self.pairing_id, self.agent)
         self.home.save(
             {
@@ -411,8 +412,6 @@ class Pairing:
                 "key_store": where,
             }
         )
-        # never silent (ADR-082 section 9.14): which pairing this one replaced, and why
-        self.home.note_replacement(previous, self.pairing_id, self.reason)
         self.result = {"agent_id": self.pairing_id, "user_id": user_id}
 
 

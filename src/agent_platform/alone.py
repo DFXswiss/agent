@@ -125,9 +125,9 @@ class Sealed:
         *,
         reason: str | None = None,
     ) -> None:
-        """The state of this agent (a previous state is deleted first and the replacement kept in
-        `replacements.jsonl` with `reason`, ADR-082 section 9.14), as after a pairing."""
-        previous = home.replaced_state()
+        """The state of this agent (a previous state only with `reason`: journaled in `replacements.jsonl`, then
+        deleted, `Home.replace_state`, ADR-082 section 9.14), as after a pairing."""
+        home.replace_state(self.agent_id, reason)
         where = home.store_keys(self.agent_id, self.agent)
         home.save(
             {
@@ -143,7 +143,6 @@ class Sealed:
                 **extra,
             }
         )
-        home.note_replacement(previous, self.agent_id, reason)
 
 
 def _label(name: str, host: str) -> None:
@@ -445,7 +444,7 @@ def confirm(account: Account, *, link: str, code: str) -> dict[str, Any]:
     if answer.get("agent_id") != pairing_id:
         raise PlatformError("hub_refused", reason="response_invalid")
     # the confirmation is the replacement on purpose; journaled like `pair --replace` (ADR-082 section 9.14)
-    account.home.note_replacement(account.home.replaced_state(), pairing_id, CONFIRM_REASON)
+    account.home.replace_state(pairing_id, CONFIRM_REASON)
     back = agent_crypto.return_code(secret, pairing_id, user)
     return {
         "agent_id": pairing_id,
