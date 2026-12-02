@@ -514,7 +514,8 @@ async def _upload_hidden(
     known = {sha for tree in trees for _, sha in tree.values()}
     for path, (_, sha) in sorted(result.items()):
         if tarsafe.protected(path) and sha not in known:
-            body = {"content": base64.b64encode(store.read(sha)).decode("ascii"), "encoding": "base64"}
+            content = await bulkio.run(store.read, sha)
+            body = {"content": base64.b64encode(content).decode("ascii"), "encoding": "base64"}
             answer = await github.request("POST", f"/repos/{repo}/git/blobs", body=body)
             if ops.obj(answer.data).get("sha") != sha:
                 raise OperationFailed("tree_mismatch", message="GitHub stored a blob with another SHA.")
@@ -576,7 +577,7 @@ async def _compute(ctx: OperationContext, github: GitHubClient, progress: Progre
     # the pre-check's export, when there was one
     await bulkio.run(scratch.mkdir, mode=0o700, parents=True, exist_ok=True)
     store = await bulkio.run(Store, scratch / "blobs")
-    wanted = _needed(plan, o, a, b)
+    wanted = await asyncio.to_thread(_needed, plan, o, a, b)  # a walk of the whole merged tree
     local = len(wanted & store.known)
     source = await _contents(ctx.context, github, repo, data, wanted=wanted, store=store)
     progress.phase("contents", wanted=len(wanted), local=local, source=source)

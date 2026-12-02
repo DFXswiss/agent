@@ -11,7 +11,9 @@ handlers claimed with `BASE_KINDS`, ADR-037).
   `403 forbidden`): the model-quota wait of a session in any live state (ADR-081 sections 3 and 4) - `wait_until`
   (null clears the wait) and `dfx_choice`; a report older than the stored change (`session.wait_at`) changes
   nothing. A change derives the task again (its attention record shows `quota_wait` / `quota_choice` while its main
-  session waits).
+  session waits). With `cause: github_quota` (HOT-52) the item is instead the GitHub quota wait of the session's
+  operations: `session.github_wait_until` / `github_wait_at` the same way (the model-quota wait stays as it is); the
+  task shows `working/github_wait` with that time while a live session of it waits.
 - `audit` (an extension after the outbox area's handler): a stored `session.model_switched` notifies the task's
   owner (`agent_hub.notifications.rules.switch_rule`, published after the commit) - except the cause `renewed`
   (HOT-26: a refused access continued on its renewal; the task's line is enough, nobody needs to act).
@@ -36,6 +38,7 @@ from agent_hub.outbox.bodies import AuditBody, DfxKeyStateBody, OperatorQuotaBod
 from agent_hub.sessions.taskstate import Actor, TaskRow, lock_task, refresh_task
 
 RENEWED = "renewed"
+GITHUB_QUOTA = "github_quota"
 UPSERT_SNAPSHOT = (
     "INSERT INTO hub.operator_quota (device_id, at, snapshot, received_at) VALUES (%s, %s, %s, %s)"
     " ON CONFLICT (device_id) DO UPDATE SET at = EXCLUDED.at, snapshot = EXCLUDED.snapshot,"
@@ -89,6 +92,16 @@ def session_wait(item: ItemContext, body: SessionWaitBody) -> None:
     _org, _wg, task_id, session = session_on_device(item, body.session_id)
     task = cast(TaskRow, lock_task(item.connection, task_id))
     until = None if body.wait_until is None else moment(body.wait_until)
+    if body.cause == GITHUB_QUOTA:
+        changed = item.connection.execute(
+            "UPDATE hub.session SET github_wait_until = %s, github_wait_at = %s WHERE id = %s"
+            " AND (github_wait_at IS NULL OR github_wait_at <= %s)"
+            " AND github_wait_until IS DISTINCT FROM %s::timestamptz RETURNING id",
+            (until, moment(body.at), session, moment(body.at), until),
+        ).fetchone()
+        if changed is not None:
+            refresh_task(item.connection, task, item.now, Actor("device", item.device), item.effects)
+        return
     choice = body.dfx_choice and until is not None
     changed = item.connection.execute(
         "UPDATE hub.session SET wait_until = %s, dfx_choice = %s, wait_at = %s WHERE id = %s"

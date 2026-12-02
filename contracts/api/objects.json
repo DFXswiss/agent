@@ -326,7 +326,7 @@
               "type": "null"
             }
           ],
-          "description": "KOR-50, ADR-081 section 5: the time a quota_wait or quota_choice record continues by itself (null: unknown); absent for every other reason and from an older hub"
+          "description": "KOR-50, ADR-081 section 5: the time a quota_wait or quota_choice record (and, HOT-52, a github_wait record: an operation waits for the GitHub account's quota) continues by itself (null: unknown); absent for every other reason and from an older hub"
         }
       },
       "required": [

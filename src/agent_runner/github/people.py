@@ -38,7 +38,7 @@ async def operator_account_id(context: Any) -> int | None:
     if context.identity.device.kind != "platform" or path is None:
         return None
     try:
-        token = operator.read_token(path, operator.state_for(context), lambda text: _line(context, text))
+        token = await operator.token(path, operator.state_for(context), lambda text: _line(context, text))
         async with settings_for(context).client(token, None) as client:
             del token
             answer = await client.request("GET", "/user")

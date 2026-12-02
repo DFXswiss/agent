@@ -18,7 +18,7 @@ from typing import Any
 from agent_hub.device.state import OMIT, Section, StateRequest
 from agent_hub.models import dfx
 
-API = 2
+API = 3
 
 
 def provide(request: StateRequest) -> Mapping[str, Any]:

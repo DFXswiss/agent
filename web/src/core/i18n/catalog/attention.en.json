@@ -50,6 +50,8 @@
   "reason.subagents": "Helpers are working",
   "reason.quota_wait": "Waiting for model quota",
   "reason.quota_wait.at": "Waiting for model quota – continues at {time}",
+  "reason.github_wait": "Waiting for GitHub quota",
+  "reason.github_wait.at": "Waiting for GitHub quota – continues at {time}",
   "reason.idle": "Finished – waiting for you to close or continue",
   "reason.closed": "Closed",
   "generic.needs_decision": "Needs a decision",

@@ -405,7 +405,9 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   "Continue with DFX access" (`POST /v1/tasks/{task}/model-consent`) and, to the task's owner only, "Always" (the
   setting `fallback.own_to_dfx` of §8.2), with the note that DFX access is charged and that the task otherwise
   continues by itself; `quota_wait` (category `blocked`: counted under "No agent", never "Running") names the time ("Waiting for model
-  quota – continues at 14:05") and needs nobody (ADR-081 §5); every entry offers "Open task". Users without write access see the entry without controls.
+  quota – continues at 14:05") and needs nobody (ADR-081 §5); `github_wait` (category `working`, HOT-52: an operation
+  waits for the GitHub account's quota) names its time the same way ("Waiting for GitHub quota – continues at 00:34")
+  and needs nobody; every entry offers "Open task". Users without write access see the entry without controls.
 - **New task**: the composer of §4.1 follows the overview in a compact form (context line with the workgroup selector
   and the prompt field), so a new task is always one step away; its suggestion chips are shown while the
   organization's counters count no open task and none finished today, otherwise behind "Suggestions". Users without

@@ -37,6 +37,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from agent_runner import bulkio
 from agent_runner.github.client import TOKEN_RE
 
 KEY = "operator_github"
@@ -143,12 +144,28 @@ def read_token(path: Path, state: OperatorGitHub, line: Callable[[str], None]) -
     try:
         token = _read(path, state.euid())
     except Unusable as unusable:
-        if state.logged != unusable.reason:
-            state.logged = unusable.reason
-            line(f"operator_github file_unusable reason={unusable.reason}")
+        _unusable(state, line, unusable)
         raise
     state.logged = None
     return token
+
+
+async def token(path: Path, state: OperatorGitHub, line: Callable[[str], None]) -> str:
+    """`read_token` for the event loop: the file is read in the `bulkio` pool, never in the loop's thread (HOT-52);
+    the reason of an unusable file is logged in the loop."""
+    try:
+        found = await bulkio.run(_read, path, state.euid())
+    except Unusable as unusable:
+        _unusable(state, line, unusable)
+        raise
+    state.logged = None
+    return found
+
+
+def _unusable(state: OperatorGitHub, line: Callable[[str], None], unusable: Unusable) -> None:
+    if state.logged != unusable.reason:
+        state.logged = unusable.reason
+        line(f"operator_github file_unusable reason={unusable.reason}")
 
 
 def foreign_copy(context: Any, user: str, token: object) -> bool:

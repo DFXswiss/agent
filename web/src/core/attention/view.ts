@@ -7,7 +7,7 @@
 //   used up (ADR-081 section 5), "Choose automatically" while a task pinned to a failed device waits for it (ADR-087
 //   section 3; an unpinned task continues on another device or there by itself), "Try again" only where a new attempt
 //   can help, nothing else for a refused action ("Open task" is always offered);
-// - the text of a reason that continues by itself at a time (`quota_wait`, `quota_choice`) names that time
+// - the text of a reason that continues by itself at a time (`quota_wait`, `quota_choice`, `github_wait`) names that time
 //   (`reason-text.ts`, only for the lazily loaded view);
 // - the prompt of an approval: exactly `Approved.` or `Declined.` (English in every locale, so the agent reads the
 //   same), then a blank line and the comment when one was given;
@@ -44,7 +44,8 @@ export const REASONS: Readonly<Record<Category, readonly string[]>> = {
     // no agent works while a session waits for model quota: stuck with the time it continues, never "Running"
     'quota_wait',
   ],
-  working: ['queued', 'starting', 'working', 'operation', 'subagents'],
+  // `github_wait`: an operation waits for the GitHub account's quota and goes on by itself at a time (HOT-52)
+  working: ['queued', 'starting', 'working', 'operation', 'subagents', 'github_wait'],
   done: ['idle', 'closed'],
 };
 

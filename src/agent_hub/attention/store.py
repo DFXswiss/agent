@@ -34,6 +34,7 @@ import psycopg
 
 from agent_hub.attention.derive import (
     BLOCKING_CODES,
+    GITHUB_WAIT,
     OCCASIONS,
     QUESTION_TYPES,
     QUOTA_CHOICE,
@@ -68,8 +69,9 @@ ROW_FIELDS = (
     "updated_at",
     "wait_until",
 )
-QUOTA_REASONS = frozenset({QUOTA_CHOICE[1], QUOTA_WAIT[1]})
-"""The reasons whose rows carry `wait_until` (ADR-081 section 5); every other row leaves the field out."""
+QUOTA_REASONS = frozenset({QUOTA_CHOICE[1], QUOTA_WAIT[1], GITHUB_WAIT[1]})
+"""The reasons whose rows carry `wait_until` (ADR-081 section 5; `github_wait`, HOT-52); every other row leaves the
+field out."""
 ROW_COLUMNS = ", ".join(f"a.{name}" for name in ROW_FIELDS)
 _STORED = (
     "org_id, wg_id, owner_id, category, reason, ref_kind, ref_id, since, seq, subagents_total, subagents_active,"
@@ -127,7 +129,8 @@ _INPUTS = (
     " JOIN hub.device v ON v.id = o.device_id AND v.state = 'active'"
     " WHERE o.org_id = t.org_id AND o.unassigned_seq IS NULL)),"
     # the person a `todo` task waits for when it is not its owner (ADR-351)
-    " CASE WHEN t.status = 'todo' AND t.assignee_id <> t.owner_id THEN t.assignee_id END"
+    " CASE WHEN t.status = 'todo' AND t.assignee_id <> t.owner_id THEN t.assignee_id END,"
+    " s.github_wait_until"
     " FROM hub.task t"
     " LEFT JOIN LATERAL (SELECT id, state, state_reason, wait_until, dfx_choice FROM hub.session"
     " WHERE task_id = t.id AND depth = 0"
@@ -135,7 +138,9 @@ _INPUTS = (
     " CROSS JOIN LATERAL (SELECT COALESCE(bool_or(depth = 0 AND state = 'working'), false) AS main_working,"
     " COALESCE(bool_or(depth > 0 AND state = 'working'), false) AS subagent_working,"
     " count(*) FILTER (WHERE depth > 0) AS subagents_total,"
-    " count(*) FILTER (WHERE depth > 0 AND state NOT IN ('stopped', 'failed')) AS subagents_active"
+    " count(*) FILTER (WHERE depth > 0 AND state NOT IN ('stopped', 'failed')) AS subagents_active,"
+    # the earliest GitHub quota wait of a live session (HOT-52)
+    " min(github_wait_until) FILTER (WHERE state NOT IN ('stopped', 'failed')) AS github_wait_until"
     " FROM hub.session WHERE task_id = t.id) s"
     " WHERE t.id = %(task)s"
 )
@@ -170,7 +175,7 @@ def read_inputs(connection: Connection, task_id: UUID | str, now: datetime) -> R
         connection.execute(_INPUTS, {"task": task_id, "running": list(RUNNING_OPERATION_STATES)}).fetchone(),
     )
     state, reason, state_at, main_id, main_state, main_reason, wait_until, dfx_choice, consent, org_id = row[:10]
-    turn, prompt, main_working, subagent_working, total, active, running, device, assigned_to = row[10:]
+    turn, prompt, main_working, subagent_working, total, active, running, device, assigned_to, github_wait = row[10:]
     last_turn: tuple[Operation, ...] = ()
     if turn is not None:
         found = connection.execute(
@@ -202,6 +207,7 @@ def read_inputs(connection: Connection, task_id: UUID | str, now: datetime) -> R
         model_consent=bool(consent),
         credit_exhausted=_credit_exhausted(connection, (main_state, main_reason, wait_until, org_id), now),
         assigned_to=assigned_to,
+        github_wait_until=github_wait,
     )
     return Read(inputs, int(total), int(active), state_at)
 

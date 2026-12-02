@@ -379,7 +379,7 @@ def test_a_check_waits_for_the_quota_and_goes_on_by_itself(store_dsn: str, githu
         assert (await processed(r, op.id)).state == "received"  # before the reset: not even a request
         assert len(r.journal()) == asked
         github.clock.now += 601  # GitHub's window ended
-        r.ok.pipeline._quota_until[op.id] = 0.0  # the pipeline's clock passed the reset as well
+        r.ok.pipeline._quota_until[op.id] = ("github_quota", 0.0, sid)  # the pipeline's clock passed the reset too
         op = await processed(r, op.id)
         assert op.state == "succeeded", op.answer
         assert op.held_ended_at is not None
@@ -415,7 +415,7 @@ def test_a_held_step_that_meets_the_quota_gets_the_longer_limit(store_dsn: str, 
         async with r.ok.env.pool.connection() as conn:
             found = await session_records.get(conn, sid)
         assert found is not None
-        pipeline._quota_until[op_id] = pipeline.env.wall() + 600
+        pipeline._quota_until[op_id] = ("github_quota", pipeline.env.wall() + 600, sid)
         assert await pipeline._hold(op, found, {"code": "upstream_error"}, None) is None
         op = await r.ok.op(op_id)
         assert op.held_reason == "github_quota"

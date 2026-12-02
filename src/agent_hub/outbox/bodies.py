@@ -522,11 +522,13 @@ class DfxKeyUsageBody(Strict):
 
 
 class SessionWaitBody(Strict):
-    """`session_wait` (KOR-50, ADR-081 sections 3 and 4): the model-quota wait of a session (null clears it)."""
+    """`session_wait` (KOR-50, ADR-081 sections 3 and 4): the model-quota wait of a session (null clears it); with
+    `cause: github_quota` the GitHub quota wait of its operations (HOT-52)."""
 
     session_id: Uuid7
     wait_until: Time | None
     dfx_choice: bool
+    cause: Literal["model_quota", "github_quota"] = "model_quota"
     at: Time
 
 

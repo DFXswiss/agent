@@ -232,7 +232,7 @@ SPEC_ATTENTION = {
         " vm_set_aside"  # HOT-34
         " quota_wait",  # 2026-12-01: no agent works while it waits (before: working)
     ),
-    "working": ("since_desc", "queued starting working operation subagents"),
+    "working": ("since_desc", "queued starting working operation subagents github_wait"),  # HOT-52
     "done": ("since_desc", "idle closed"),
 }
 # 04-crypto.md section 4.3: (kind, scope, author kind, right).

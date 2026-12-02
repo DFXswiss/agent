@@ -234,7 +234,7 @@ the same endpoints (`11-agent-access.md`, KOR-24 parity); continuing is `POST /v
 Every task has one attention record (`hub.task_attention`, 02-data-model.md §2.4), derived by the hub from metadata
 it already holds and refreshed at the end of every transaction that changes an input (task and session transitions,
 prompts, operation states). `attention_row` = `{task_id,category,reason,ref_kind,ref_id,since,seq,subagents_total,
-subagents_active,updated_at,wait_until?}`; `wait_until` (time or null) only on the records `blocked/quota_wait` (until 2026-12-01 `working/quota_wait`) and
+subagents_active,updated_at,wait_until?}`; `wait_until` (time or null) only on the records `working/github_wait` (HOT-52: an operation of a live session waits for the GitHub account's quota and goes on by itself at that time), `blocked/quota_wait` (until 2026-12-01 `working/quota_wait`) and
 `needs_decision/quota_choice` (a session suspended with `model_quota_exhausted`: the time the task continues by
 itself, ADR-081 §5); categories and reasons: `contracts/enums/attention.json`; derivation: ADR-076 §2
 (normative). Every change is sent to the org's browsers as the stream frame `attention` (the `attention_row`) for
@@ -620,7 +620,7 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
 | `dfx_key_state` | `{issuer}` (platform devices only) | `hub.dfx_issuer` (ADR-081 §7) |
 | `dfx_key_issued` | `{request_id,org_id,device_id,key_ref,envelope}` (from the elected issuer) | `hub.dfx_key` (the envelope as an opaque string) |
 | `dfx_key_usage` | `{key_ref,org_id,device_id,spent_micro_usd,at}` (cumulative; from the issuer) | booking of the difference (`12-billing.md` §4a) |
-| `session_wait` | `{session_id,wait_until:time\|null,dfx_choice,at}` (the model-quota wait of a session in any live state, also a new main session in its start chain; `null` ends it) | the session's wait (newest by `at`, only from the device the session runs on); a main session with a wait gives the task `quota_wait` / `quota_choice` (ADR-081 §§3–5) |
+| `session_wait` | `{session_id,wait_until:time\|null,dfx_choice,cause?,at}` (the model-quota wait of a session in any live state, also a new main session in its start chain; `null` ends it; `cause:"github_quota"`, HOT-52, only to a hub with `model_fallback.api` ≥ 3: instead the earliest end of the GitHub quota waits of the session's operations) | the session's wait (newest by `at`, only from the device the session runs on); a main session with a wait gives the task `quota_wait` / `quota_choice` (ADR-081 §§3–5); a GitHub quota wait of a live session gives it `working/github_wait` |
 
 ADR-081 also adds the optional `limited:{at,until,readable}` to `quota` (stored in `hub.quota_limit`), the optional
 `wait_until` and `dfx_choice` to `session_transition` (not `failed`) with the reason `model_quota_exhausted`, and the
@@ -784,7 +784,7 @@ All argument objects have `additionalProperties:false`. Integers reject booleans
 | `get_task_messages` | `{task_id,after?,limit?≤200}` | chat items `[{seq,kind:"prompt"|"output",author_id,ts,text}]` of a task of a readable workgroup |
 | `get_whiteboard` | `{level:"org"|"workgroup"|"task",task_id?,workgroup_id?}` | `[{entry_id,author_id,created_at,updated_at,text}]`; `task_id` exactly for level `task` (a task of a readable workgroup), `workgroup_id` only for level `workgroup` |
 | `get_notifications` | `{}` | content-free pending pings `[{ping_id,kind,level?,ref,at}]`; marks them delivered |
-| `request_operation` | `{type,params,idempotency_key?:string≤128}` | `{operation_id,status:"succeeded"|"failed"|"rejected"|"duplicate"|"denied"|"pending",result?,error?,duplicate_of?}`; waits up to 20 s for a final state, else `pending` |
+| `request_operation` | `{type,params,idempotency_key?:string≤128}` | `{operation_id,status:"succeeded"|"failed"|"rejected"|"duplicate"|"denied"|"pending",result?,error?,duplicate_of?,waiting?}`; waits up to 20 s for a final state, else `pending`; a `pending` operation that waits for GitHub carries `waiting {reason:"github_quota"|"github_unavailable",until,message}` (HOT-52: the platform goes on by itself at `until`; a guest from 0.21.0 gets it at once) |
 | `get_operation` | `{operation_id,wait_seconds?≤30}` | as above |
 | `list_operations` | `{limit?≤100}` | operations of the own task (no `task_id` yet: the hub's task detail has no `created_at`, so another readable task's operations are read with `get_task`) |
 | `get_usage` **(KOR-53)** | `{workgroup_id?,since,until?,by?:"task"|"session",before?,limit?≤200}` | `{workgroup_id,since,until,by,total,rows,next_before}` – usage of a readable workgroup in a period (≤ 92 days): per task or per session started in it (session rows: `task_id,parent_session_id,depth,state,model_id,created_at,ended_at` – the subagent tree across tasks), requests, tokens, provider cost and charged amount (micro-USD), runtime, operations and failed operations; `total` on the first page only (ADR-097 §3) |

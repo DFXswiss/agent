@@ -39,6 +39,8 @@ async def get_operation(call: QueryCall) -> QueryOutcome:
         async with common.store(call.context) as (conn, _key):
             if not await guest_features.current_guest(conn, call.session.vm_id, guest_features.FORKS):
                 answer = guest_features.older_answer(answer)  # a guest before HOT-33
+            if not await guest_features.current_guest(conn, call.session.vm_id, guest_features.WAITING):
+                answer = guest_features.without_waiting(answer)  # a guest before HOT-52's `waiting`
         return common.ok(answer, 1, target_kind="operation", target_id=operation_id, read_wg_id=scope.wg_id)
 
     return await common.answered(read)

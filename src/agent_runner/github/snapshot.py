@@ -180,7 +180,7 @@ async def take(
     try:
         return await asyncio.to_thread(read_export, target, digest, scratch / "blobs")
     finally:
-        target.unlink()
+        await bulkio.run(target.unlink)  # the export may be large: never removed in the event loop's thread (HOT-52)
 
 
 def trim(scratch: Path, keep: set[str | None]) -> None:

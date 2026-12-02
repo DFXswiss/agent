@@ -1132,6 +1132,33 @@
       "minLength": 1,
       "maxLength": 128
     },
+    "operation_waiting": {
+      "type": "object",
+      "description": "HOT-52: why a pending operation waits and when the platform goes on with it by itself - github_quota: the GitHub account's request quota is used up until its reset; github_unavailable: GitHub did not answer properly, checked again at until. message is the platform's own sentence, never text of a session",
+      "properties": {
+        "reason": {
+          "type": "string",
+          "enum": [
+            "github_quota",
+            "github_unavailable"
+          ]
+        },
+        "until": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "required": [
+        "reason",
+        "until",
+        "message"
+      ],
+      "additionalProperties": false
+    },
     "operation_outcome": {
       "oneOf": [
         {
@@ -1207,7 +1234,7 @@
         },
         {
           "type": "object",
-          "description": "not final within the wait time; duplicate_of when the original is still running",
+          "description": "not final within the wait time; duplicate_of when the original is still running; waiting when the operation waits for GitHub and goes on by itself (HOT-52)",
           "properties": {
             "operation_id": {
               "$ref": "../common.json#/$defs/uuid"
@@ -1218,6 +1245,9 @@
             },
             "duplicate_of": {
               "$ref": "../common.json#/$defs/uuid"
+            },
+            "waiting": {
+              "$ref": "#/$defs/operation_waiting"
             }
           },
           "required": [
@@ -1304,7 +1334,7 @@
         },
         {
           "type": "object",
-          "description": "not final within the wait time; duplicate_of when the original is still running",
+          "description": "not final within the wait time; duplicate_of when the original is still running; waiting when the operation waits for GitHub and goes on by itself (HOT-52)",
           "properties": {
             "operation_id": {
               "$ref": "../common.json#/$defs/uuid"
@@ -1315,6 +1345,9 @@
             },
             "duplicate_of": {
               "$ref": "../common.json#/$defs/uuid"
+            },
+            "waiting": {
+              "$ref": "#/$defs/operation_waiting"
             }
           },
           "required": [
@@ -1401,7 +1434,7 @@
         },
         {
           "type": "object",
-          "description": "not final within the wait time; duplicate_of when the original is still running",
+          "description": "not final within the wait time; duplicate_of when the original is still running; waiting when the operation waits for GitHub and goes on by itself (HOT-52)",
           "properties": {
             "operation_id": {
               "$ref": "../common.json#/$defs/uuid"
@@ -1412,6 +1445,9 @@
             },
             "duplicate_of": {
               "$ref": "../common.json#/$defs/uuid"
+            },
+            "waiting": {
+              "$ref": "#/$defs/operation_waiting"
             }
           },
           "required": [
@@ -3838,7 +3874,7 @@
         },
         {
           "type": "object",
-          "description": "not final within the wait time; duplicate_of when the original is still running",
+          "description": "not final within the wait time; duplicate_of when the original is still running; waiting when the operation waits for GitHub and goes on by itself (HOT-52)",
           "properties": {
             "operation_id": {
               "$ref": "../common.json#/$defs/uuid"
@@ -3849,6 +3885,9 @@
             },
             "duplicate_of": {
               "$ref": "../common.json#/$defs/uuid"
+            },
+            "waiting": {
+              "$ref": "#/$defs/operation_waiting"
             }
           },
           "required": [

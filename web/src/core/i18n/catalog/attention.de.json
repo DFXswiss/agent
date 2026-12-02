@@ -50,6 +50,8 @@
   "reason.subagents": "Helfer arbeiten",
   "reason.quota_wait": "Wartet auf Modellkontingent",
   "reason.quota_wait.at": "Wartet auf Modellkontingent – weiter um {time}",
+  "reason.github_wait": "Wartet auf GitHub-Kontingent",
+  "reason.github_wait.at": "Wartet auf GitHub-Kontingent – weiter um {time}",
   "reason.idle": "Fertig – wartet darauf, dass du abschließt oder weitermachst",
   "reason.closed": "Abgeschlossen",
   "generic.needs_decision": "Braucht eine Entscheidung",

@@ -17,6 +17,8 @@ reads the guest version from the VM's golden record (`runner.vm.golden_version` 
   GitHub write types (HOT-33): `older_answer(answer)` leaves `fork` out of an operation answer and names the code
   `repo_read_only` as `repo_not_accessible` (`older_code`; its message, the exact sentence, stays), so the operation
   answer (`operations.pipeline`), `get_operation`, `list_operations` and `list_workgroup_operations` stay valid for it.
+- A guest before `WAITING` knows no `waiting` in a `pending` operation answer (HOT-52): `without_waiting(answer)`
+  leaves it out of `get_operation`, and the pipeline never answers such a guest's call early with it.
 """
 
 from __future__ import annotations
@@ -39,6 +41,13 @@ OLDER_CODES = {"repo_read_only": "repo_not_accessible"}
 """Operation error codes of a newer contract -> the code an older guest knows."""
 START_ANSWER = (0, 11, 0)
 """The first guest version that knows the answer of a work VM that is still starting (13-work-vm.md section 3)."""
+WAITING = (0, 21, 0)
+"""The first guest version that knows `waiting` in a `pending` operation answer (HOT-52)."""
+
+
+def without_waiting(answer: Mapping[str, Any]) -> dict[str, Any]:
+    """An operation answer without `waiting`, for a guest before `WAITING` (module docstring)."""
+    return {key: value for key, value in answer.items() if key != "waiting"}
 
 
 def older_code(code: Any) -> Any:

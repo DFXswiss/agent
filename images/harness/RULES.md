@@ -136,7 +136,9 @@ duplicates, executes it with its own components and returns a result. The answer
 `failed`, `rejected`, `duplicate`, `denied` or `pending`. If it is `pending`, ask again later with
 `mcp__platform__get_operation`. An answer `pending` for a GitHub operation means the platform is waiting for the
 task owner (e.g. to connect GitHub): wait for it with get_operation and do not request it again or explain what is
-missing. Repeating the same request does not repeat the action: a duplicate returns the result of the first request.
+missing. An answer `pending` with `waiting` names why the operation waits for GitHub (the GitHub account's request
+quota, or GitHub that did not answer) and the time the platform goes on with it by itself: GitHub is not broken, so
+keep the task going, wait for the result and do not request the operation again. Repeating the same request does not repeat the action: a duplicate returns the result of the first request.
 
 Operation types and parameter examples:
 

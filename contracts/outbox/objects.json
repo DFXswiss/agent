@@ -3797,7 +3797,7 @@
     },
     "body_session_wait": {
       "type": "object",
-      "description": "the model-quota wait of a session (KOR-50, ADR-081 sections 3 and 4): when it continues by itself (null clears the wait) and whether DFX access would be available but the crossing rule bars it; the hub keeps the newest report by `at` and accepts it only from the device the session runs on",
+      "description": "the model-quota wait of a session (KOR-50, ADR-081 sections 3 and 4): when it continues by itself (null clears the wait) and whether DFX access would be available but the crossing rule bars it; the hub keeps the newest report by `at` and accepts it only from the device the session runs on. With cause github_quota (HOT-52, only towards a hub with model_fallback.api 3 or more) it is instead the earliest end of the GitHub quota waits of the session's operations, kept apart from the model-quota wait; dfx_choice is then false",
       "properties": {
         "session_id": {
           "$ref": "../common.json#/$defs/uuid"
@@ -3814,6 +3814,14 @@
         },
         "dfx_choice": {
           "type": "boolean"
+        },
+        "cause": {
+          "type": "string",
+          "enum": [
+            "model_quota",
+            "github_quota"
+          ],
+          "description": "what the session waits for; absent: model_quota"
         },
         "at": {
           "$ref": "../common.json#/$defs/time"

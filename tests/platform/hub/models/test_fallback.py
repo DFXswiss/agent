@@ -247,6 +247,37 @@ def test_a_session_wait_holds_any_live_main_session(keys: Keys) -> None:
     assert keys.rows("SELECT wait_until FROM hub.session WHERE id = %s", session) == [(None,)]
 
 
+def _github_wait(keys: Keys, session: str, until: str | None, at: str) -> tuple[str, Any]:
+    body = {"session_id": session, "wait_until": until, "dfx_choice": False, "cause": "github_quota", "at": at}
+    return keys.status("session_wait", body, keys.device)
+
+
+def test_a_github_quota_wait_shows_in_the_overview_with_its_time(keys: Keys) -> None:
+    """HOT-52: an operation of the session waits for the GitHub account's quota - the task is "In progress" and names
+    the time it goes on; the model-quota wait of the session is not touched."""
+    task, session = keys.bill.meter.session("subscription")
+    _transition(keys, session, "working")
+    until = keys.bill.meter.time(1200)
+    assert _github_wait(keys, session, until, keys.bill.meter.time(-1)) == ("ok", None)
+    assert _attention(keys, task) == ("working", "github_wait", None, None, parse_time(until))
+    assert keys.rows("SELECT wait_until, github_wait_until FROM hub.session WHERE id = %s", session) == [
+        (None, parse_time(until))
+    ]
+    # an older report changes nothing
+    assert _github_wait(keys, session, None, keys.bill.meter.time(-30)) == ("ok", None)
+    assert _attention(keys, task)[:2] == ("working", "github_wait")
+    # the attention row of the API carries the time
+    row = keys.rows("SELECT wait_until FROM hub.task_attention WHERE task_id = %s", task)
+    assert row == [(parse_time(until),)]
+    # cleared: the task works again
+    assert _github_wait(keys, session, None, keys.bill.meter.time()) == ("ok", None)
+    assert _attention(keys, task)[:2] == ("working", "working")
+    # an ended session's wait does not hold the task
+    assert _github_wait(keys, session, until, keys.bill.meter.time()) == ("ok", None)
+    _transition(keys, session, "failed", "agent_exited")
+    assert _attention(keys, task)[1] != "github_wait"
+
+
 def test_a_session_wait_comes_from_the_session_s_device(keys: Keys) -> None:
     _task, session = keys.bill.meter.session("subscription")
     at = keys.bill.meter.time(-1)

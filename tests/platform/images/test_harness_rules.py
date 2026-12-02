@@ -101,6 +101,9 @@ MANDATORY = [
     "moves the branch with force only while it is still where it was read",
     "An answer `pending` for a GitHub operation means the platform is waiting for the task owner",
     "wait for it with get_operation and do not request it again or explain what is missing.",
+    # HOT-52: a GitHub wait is named with its reason and time; the agent never takes it for a broken GitHub
+    "An answer `pending` with `waiting` names why the operation waits for GitHub",
+    "GitHub is not broken, so keep the task going, wait for the result and do not request the operation again.",
     'The newest issue is the first entry of `{"repo": "example-org/example-repo"}`',
     "content-free hint",
     # HOT-09: a missing or connecting platform tool never ends the turn with an announcement

@@ -146,3 +146,36 @@ account with the person as co-author):
   (review of HOT-43): no step waits for a thread.
 - **Still open**: the accounts of section 6 wait for the owner's decision. `git` over HTTPS and GraphQL batching
   (section 2) stay not taken until the meter of section 1 shows that tarballs or many single reads still use the quota.
+
+## Addendum (2026-12-02, stage 3: what operations saw after release 43)
+
+Release 43 held the work as section 4 says (39 operations held for the quota, the keeper skipped 165 rounds, the holds
+ended after the reset at 00:34:37 UTC). Three things were missing:
+
+- **The agent did not see why.** A held operation's MCP call ended with a bare `pending` after 20 s and `get_operation`
+  said the same, without reason or time; several agents ended their work and reported GitHub as broken. Now a `pending`
+  answer of an operation that waits for GitHub carries `waiting {reason, until, message}` (`github_quota` or
+  `github_unavailable`, the time the platform goes on, the platform's own sentence "Waiting for GitHub quota … continues
+  this operation by itself at HH:MM:SS UTC. GitHub is not broken …"). A guest that knows it (0.21.0) gets this answer at
+  once when the hold starts, not after 20 s; the end then comes with `operation.finished` as for any late result. This
+  covers both waits: a held pre-check and an executor waiting for the reset. The harness rules say what such an answer
+  means.
+- **The overview did not show it.** The runner reports the earliest end of a session's GitHub quota waits to the hub
+  (item `session_wait` with `cause: github_quota`, only to a hub with `model_fallback.api` 3; hub migration
+  `0060_github_wait`); the task's attention record is then `working/github_wait` with `wait_until`, and the web client
+  says "Wartet auf GitHub-Kontingent – weiter um {time}" / "Waiting for GitHub quota – continues at {time}". It counts as
+  "In progress": the platform goes on by itself, nobody is asked.
+- **The burst after the reset.** At the reset every held operation checks again at the same moment (reset + 2 s), and
+  the keeper starts its rounds at that moment too. A pre-check is not retried, so any GitHub failure of that moment
+  (unreachable, a server error) rejected the operation with `upstream_error`. Now a pre-check that failed with
+  `upstream_error` after a request found GitHub unreachable or failing (`quota.Note.transient`) is held with the reason
+  `github_unavailable` (runner migration `0056_operation_github_wait`) and checked again after 30 s; nobody is asked and
+  no fixed number limits how many wait. The keeper does nothing while any operation waits for GitHub
+  (`skipped reason=github_waiting`), so after the reset the steps of persons ask first. A secondary rate limit in the
+  burst was already held for the quota (section 4).
+- **File work off the event loop, everywhere in `github`**: the stall `unlink <- github/snapshot.py trim <-
+  github/commit.py check` of release 43 is gone since stage 2 (trim in the pool). A check of every `async` function of
+  the package moved the remaining file work into workers as well - the export's removal after a snapshot, opening and
+  measuring the import archive (checkout, keeper), reading merged blobs before their upload (keeper, merge base), the
+  needed-blob walk of a merge and reading the operator's token file - and a test now names any file call left in an
+  `async` function of the package.
