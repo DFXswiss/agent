@@ -76,10 +76,13 @@ The **kind** of a comment comes first:
   in any text: a report block does not carry a comment past the rules.
 - A text that is shaped like an A38 review comment (its titles `First review with <model>` / `Second review with
   <model>` and German counterparts, its status line `Ready after N review passes.`, or its lane lines), or that
-  reports a review result, without the machine block. A review result is a clause - a sentence or a part of it up to
-  `;` - that names a review run (`Review 1`, `second review`, `Zweiter Review`) together with a result (`no defects`,
-  `3 findings`, `defects = 0`, `approved`, `passed`, `keine Mängel`), also inside `<details>`, not inside code. A
-  clause that says what was fixed (`fixed`, `addressed`, `behoben`) is progress. Such a text is refused with the
+  reports a review result, without the machine block. A review result is a result (`no defects`, `3 findings`,
+  `defects = 0`, `approved`, `passed`, `keine Mängel`) that belongs to the review run(s) named right before it
+  (`Review 1: no defects`, `Review 2 (Model B): no defects`, `Review 1 and Review 2 found no defects`, `First review
+  approved`), also inside `<details>`, not inside code. A result word elsewhere in the sentence ("Ready for the second
+  review now that CI passed.") is no review result, and a clause - a sentence or a part of it up to `;` - that says
+  what was fixed (`fixed`, `addressed`, `behoben`) is progress. A title names the model, which may contain dots
+  (`First review with Claude Opus 5.5`), but does not end like a sentence. Such a text is refused with the
   guard's reason for a missing marker; when it names both runs, also with `review runs must be separate comments`.
   The example comment of the task - the results of Review 1 and Review 2 of several rounds in one comment - is
   refused this way, also when it hides them in `<details>`.
@@ -124,8 +127,7 @@ listed in `text_gate.GATED`; a test compares that list with every `github.*` typ
   the team rule refuses and every pull request text cost one to four `GET` requests before they are refused or
   registered.
 - The review-result test is a pattern over words, not an understanding of the text: an unusual wording of a result
-  passes as a text (then still under the visible rule), and a progress note that pairs a run with a result word in
-  one clause is refused with a message that says how to post it.
+  ("the first review is clean") passes as a text and is then still held to the visible rule.
 - The rule of a repository is read from one line of its `CONTRIBUTING.md`. A repository that words its rule otherwise
   is judged by the team rule, which is stricter; its refusal names the team rule as the source, so the session sees
   why.

@@ -19,12 +19,12 @@ by the guard's own parser when it is posted (`github.a38`); an A38 local CI repo
 the existing parser of its machine block (`agent_cli.local_ci.parse_comment`) and, because the guard reads only that
 block, by the visible shape `agent a38 run` writes (`REPORT_RULE`); a text carrying both is refused with the guard's
 reason. Without the review marker, a text - also a local CI report - that has the shape of an A38 review comment
-(its titles, status line or lane lines) or that reports a review result (a clause - a sentence or a part of it up to
-`;` - naming a review run - `Review 1`, `second review`, `Zweiter Review` - together with a result - `no defects`,
-`3 findings`, `approved`, `keine Mängel` -, also inside `<details>`, not inside code) is refused with the guard's
-reason for a missing marker, and with the reason for both runs in one comment when it names both runs
-(`reports_review`). A clause that says what was fixed is progress, not a result. Every other text follows the visible
-rule; the word "review" alone changes nothing.
+(its titles, status line or lane lines) or that reports a review result (`_REPORTED`: a result - `no defects`,
+`3 findings`, `approved`, `keine Mängel` - that belongs to the review run(s) named right before it - `Review 1:`,
+`Review 2 (Model B):`, `Review 1 and Review 2 found` -, also inside `<details>`, not inside code) is refused with the
+guard's reason for a missing marker, and with the reason for both runs in one comment when it names both runs
+(`reports_review`). A clause - up to `;` or the end of a sentence - that says what was fixed is progress, not a
+result. Every other text follows the visible rule; the word "review" alone changes nothing.
 """
 
 from __future__ import annotations
@@ -69,19 +69,25 @@ _REPO_RULE = re.compile(
     r" labeled `EN:` / `DE:` on their own lines\.",
     re.MULTILINE,
 )
+_MODEL = r"[^\s.!?](?:[^!?]{0,78}[^\s.!?])?"
+"""A model name in a title: dots inside (`Claude Opus 5.5`), but no end of a sentence."""
 _REVIEW_SHAPE = re.compile(
-    r"^(?:(?:First|Second) review(?: with [^.!?]+)?|(?:Erster|Zweiter) Review(?: mit [^.!?]+)?"
+    rf"^(?:(?:First|Second) review(?: with {_MODEL})?|(?:Erster|Zweiter) Review(?: mit {_MODEL})?"
     r"|Ready after \d+ review passes\.|Bereit nach \d+ Review-Durchläufen\."
     r"|[*_\s]*Lane `(?:conformity|logic)-[ab]`:.*)$"
 )
 _FIRST_RUN = r"review\s*(?:run\s*)?1|first\s+review|erste[rn]?\s+review"
 _SECOND_RUN = r"review\s*(?:run\s*)?2|second\s+review|zweite[rn]?\s+review"
 _RUN = re.compile(rf"\b(?:(?P<first>{_FIRST_RUN})|(?P<second>{_SECOND_RUN}))\b", re.IGNORECASE)
-_RESULT = re.compile(
-    r"\b(?:no\s+(?:defects?|findings?)|keine\s+(?:mängel|befunde)|\d+\s+(?:defects?|findings?|mängel|befunde)"
-    r"|(?:defects?|findings?|mängel)\s*[:=]\s*\d+|approved|passed|bestanden)\b",
-    re.IGNORECASE,
+_ONE_RUN = rf"\b(?:{_FIRST_RUN}|{_SECOND_RUN})\b(?:\s*\([^)]*\))?"
+_RESULT = (
+    r"(?:no\s+(?:defects?|findings?)|keine\s+(?:mängel|befunde)|\d+\s+(?:defects?|findings?|mängel|befunde)"
+    r"|(?:defects?|findings?|mängel)\s*[:=]\s*\d+|approved|passed|bestanden)\b"
 )
+_LINK = r"\s*(?:[:=-]\s*|(?:found|finds|reports?|reported|has|had|gave|gives|is|was|ergab|ergibt|meldet|hat)\s+)?"
+_REPORTED = re.compile(rf"{_ONE_RUN}(?:\s*(?:,|and|und)\s*{_ONE_RUN})*{_LINK}{_RESULT}", re.IGNORECASE)
+"""A result that belongs to the run(s) named right before it: `Review 1: no defects`, `Review 1 (Model A) found 3
+findings`, `Review 1 and Review 2 found no defects`, `First review approved`."""
 _CLAUSE_END = re.compile(r"[;!?]|\.(?=\s|$)")
 _FIXED = re.compile(r"\b(?:fix|fixed|fixes|addressed|resolved|behoben|beheben)\b", re.IGNORECASE)
 GUARD_MIXED = "local CI report and review record must be separate comments"
@@ -273,9 +279,11 @@ def reports_review(body: str) -> set[str]:
     runs: set[str] = set()
     for line in without_code(body).splitlines():
         for clause in _CLAUSE_END.split(line):
-            if _RESULT.search(clause) is None or _FIXED.search(clause) is not None:
+            if _FIXED.search(clause) is not None:
                 continue
-            runs |= {name for match in _RUN.finditer(clause) for name, text in match.groupdict().items() if text}
+            for reported in _REPORTED.finditer(clause):
+                named = _RUN.finditer(reported.group(0))
+                runs |= {name for match in named for name, text in match.groupdict().items() if text}
     return runs
 
 
