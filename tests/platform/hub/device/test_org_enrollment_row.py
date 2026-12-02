@@ -1,6 +1,6 @@
 """U-HUB-device (ADR-074): the path of `agent-platform device add --this-computer` - the person creates the device
 invitation, the computer enrolls with it as an org device - writes the row of `hub.device_enrollment`, which names the
-invitation and so the person who added the device; hub migration 0062 adds it for the org devices enrolled before.
+invitation and so the person who added the device; hub migration 0064 adds it for the org devices enrolled before.
 Before, only a platform enrollment wrote it, and every check that reads it found nothing."""
 
 from __future__ import annotations
@@ -41,7 +41,7 @@ def test_the_migration_adds_the_row_of_a_device_enrolled_before(fleet: Fleet, wo
     device, invite, founder = _added(fleet, world)
     fleet.execute("DELETE FROM hub.device_enrollment WHERE device_id = %s", device)  # as the older hub left it
     assert _rows(fleet, device) == []
-    text = default_directory().joinpath("0062_org_device_enrollment.sql").read_text(encoding="utf-8")
+    text = default_directory().joinpath("0064_org_device_enrollment.sql").read_text(encoding="utf-8")
     fleet.execute(text)
     fleet.execute(text)  # a second run changes nothing
     assert _rows(fleet, device) == [(invite, "org", "linux", True, founder)]

@@ -1,4 +1,4 @@
--- 0062_org_device_enrollment: every org device has its enrollment row (ADR-074; 02-data-model.md section 2.1).
+-- 0064_org_device_enrollment: every org device has its enrollment row (ADR-074; 02-data-model.md section 2.1).
 --
 -- `hub.device_enrollment` names the invitation a device enrolled with, and so the person who added it. Until now only
 -- a platform enrollment wrote it (HUB-04); an org enrollment (`agent-platform device add --this-computer`, the devices

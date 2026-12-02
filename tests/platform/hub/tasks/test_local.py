@@ -2,7 +2,7 @@
 placement - the starter's computer is no device -, `POST /v1/sessions/{session}/local` (state, heartbeat, control),
 the text log of a local session written by its starter or the starter's agent (E7 `session_starter`), the silence of a
 local session (`local_unreachable`), `POST /v1/sessions/{session}/input` and the prompts a live local session refuses;
-the migration that ends the local sessions of the first version (0063)."""
+the migration that ends the local sessions of the first version (0065)."""
 
 from __future__ import annotations
 
@@ -331,13 +331,13 @@ def test_the_scheduler_never_places_a_local_session(desk: Desk, published: Memor
 
 
 def test_the_migration_ends_the_local_sessions_of_the_first_version(desk: Desk) -> None:
-    """0063: a local session of the first version ran on a device; no runner follows it any more."""
+    """0065: a local session of the first version ran on a device; no runner follows it any more."""
     old_task, old = _started(desk)
     new_task, new = _started(desk)
     desk.execute("UPDATE hub.session SET device_id = %s, state = 'working' WHERE id = %s", desk.scene.device.id, old)
     desk.execute("UPDATE hub.task SET state = 'working', state_reason = NULL WHERE id = %s", old_task)
     before = desk.rows("SELECT state FROM hub.task WHERE id = %s", new_task)
-    text = default_directory().joinpath("0063_local_sessions_without_device.sql").read_text(encoding="utf-8")
+    text = default_directory().joinpath("0065_local_sessions_without_device.sql").read_text(encoding="utf-8")
     for statement in text.split(";\n")[2:]:  # the columns exist already: only the ending of the old sessions
         if statement.strip():
             desk.execute(statement)

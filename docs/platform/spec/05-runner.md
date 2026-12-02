@@ -2408,5 +2408,5 @@ A local session runs on its starter's own computer, which is no device: no runne
 `localbridge.py`), as the person and only while local sessions run. The runner area `agent_runner/localsessions/` and
 the device-state section `local_sessions` are gone. The first version (a runner area that adopted the tmux sessions
 of the own Mac enrolled as an org device) is described in ADR-308 and in the history of this file; hub migration
-0063 ends the local sessions it left.
+0065 ends the local sessions it left.
 

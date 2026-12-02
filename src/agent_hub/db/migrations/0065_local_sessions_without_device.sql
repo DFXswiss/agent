@@ -1,4 +1,4 @@
--- 0063_local_sessions_without_device: a local session runs on no device (ADR-308 second revision; 02-data-model.md
+-- 0065_local_sessions_without_device: a local session runs on no device (ADR-308 second revision; 02-data-model.md
 -- section 2.4).
 --
 -- The starter's computer is no device any more: the starter's paired agent (the agent tool's `local bridge`) reports
