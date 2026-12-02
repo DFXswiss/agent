@@ -389,3 +389,50 @@ tests:
         alertname: agent-hub-database-per-task
         exp_alerts:
           - exp_labels: { severity: warning, component: agent-platform, server: hub-host }
+
+  # Guest services memory high (HOT-55): 200 + 150 MB from the start fires at minute 15; a VM at 100 + 100 MB never
+  # fires.
+  - interval: 15s
+    input_series:
+      - series: 'agent_runner_vm_guest_service_memory_bytes{server="test-device", vm="vm-0000beef", wg="", service="control"}'
+        values: '200000000x100'
+      - series: 'agent_runner_vm_guest_service_memory_bytes{server="test-device", vm="vm-0000beef", wg="", service="api"}'
+        values: '150000000x100'
+      - series: 'agent_runner_vm_guest_service_memory_bytes{server="test-device", vm="vm-0a1b2c3d", wg="", service="control"}'
+        values: '100000000x100'
+      - series: 'agent_runner_vm_guest_service_memory_bytes{server="test-device", vm="vm-0a1b2c3d", wg="", service="api"}'
+        values: '100000000x100'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: agent-runner-guest-memory-high
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: agent-runner-guest-memory-high
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: test-device, vm: vm-0000beef }
+
+  # Guest services memory growing (HOT-55): vm-0000beef grows by 1 MB per minute (its lowest value of the last hour
+  # passes the lowest of the hour two hours before by 100 MB at minute 160) and fires after the 30 minutes of `for`;
+  # vm-0a1b2c3d stays at 80 MB with a 10-minute peak of 400 MB (a large request): the lowest values never move.
+  - interval: 15s
+    input_series:
+      - series: 'agent_runner_vm_guest_service_memory_bytes{server="test-device", vm="vm-0000beef", wg="", service="control"}'
+        values: '50000000+250000x1200'
+      - series: 'agent_runner_vm_guest_service_memory_bytes{server="test-device", vm="vm-0000beef", wg="", service="api"}'
+        values: '20000000x1200'
+      - series: 'agent_runner_vm_guest_service_memory_bytes{server="test-device", vm="vm-0a1b2c3d", wg="", service="control"}'
+        values: '50000000x400 370000000x40 50000000x760'
+      - series: 'agent_runner_vm_guest_service_memory_bytes{server="test-device", vm="vm-0a1b2c3d", wg="", service="api"}'
+        values: '30000000x1200'
+    alert_rule_test:
+      - eval_time: 189m
+        alertname: agent-runner-guest-memory-growing
+        exp_alerts: []
+      - eval_time: 190m
+        alertname: agent-runner-guest-memory-growing
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: test-device, vm: vm-0000beef }
+      - eval_time: 290m
+        alertname: agent-runner-guest-memory-growing
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: test-device, vm: vm-0000beef }
