@@ -10,6 +10,7 @@ import io
 import json
 import tarfile
 from collections.abc import Callable, Mapping, Sequence
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -17,7 +18,7 @@ import pytest
 
 from agent_guest import policy
 from agent_runner.errors import RunnerError
-from agent_runner.github import tarsafe
+from agent_runner.github import gitobj, tarsafe
 from agent_runner.workvm import sync
 
 NOW = 1_800_000_000.0
@@ -748,3 +749,144 @@ def test_covered_by_exclusions() -> None:
     assert sync._covered("ignored/a/b", pack)
     assert sync._covered("link/x", pack)
     assert not sync._covered("other/x", pack)
+
+
+# -- modes (HOT-62) --------------------------------------------------------------------------------------------------
+
+
+def moded(files: Mapping[str, bytes], executable: Sequence[str] = ()) -> dict[str, Any]:
+    """The manifest of a guest from HOT-62: every file names its git mode."""
+    manifest = manifest_of(files)
+    for item in manifest["files"]:
+        item["mode"] = gitobj.EXEC_MODE if item["path"] in executable else gitobj.FILE_MODE
+    return manifest
+
+
+def test_read_export_takes_the_modes_and_refuses_another(tmp_path: Path) -> None:
+    files = {"run.sh": b"run", "a.txt": b"a"}
+    export = sync.read_export(write_export(tmp_path / "e.tar", files, manifest=moded(files, ["run.sh"])))
+    assert {path: entry.mode for path, entry in export.manifest.items()} == {"a.txt": "100644", "run.sh": "100755"}
+    assert export.manifest["run.sh"].executable
+    assert not export.manifest["a.txt"].executable
+    older = sync.read_export(write_export(tmp_path / "o.tar", files))
+    assert {entry.mode for entry in older.manifest.values()} == {None}
+    for bad in ("120000", "100775", 755, None, ["100755"], {"mode": "100755"}):
+        manifest = moded(files)
+        manifest["files"][0]["mode"] = bad
+        target = write_export(tmp_path / "b.tar", files, manifest=manifest)
+        assert refused(partial(sync.read_export, target)) == (INVALID, "manifest_invalid")
+
+
+def test_read_export_refuses_modes_for_some_files_only(tmp_path: Path) -> None:
+    files = {"run.sh": b"run", "a.txt": b"a"}
+    manifest = moded(files, ["run.sh"])
+    del manifest["files"][0]["mode"]
+    target = write_export(tmp_path / "m.tar", files, manifest=manifest)
+    assert refused(partial(sync.read_export, target)) == (INVALID, "manifest_invalid")
+
+
+def test_a_change_of_the_execute_bit_alone_is_pushed_with_its_mode(tmp_path: Path) -> None:
+    files = {"run.sh": b"run", "a.txt": b"a"}
+    first = sync.read_export(write_export(tmp_path / "1.tar", files, manifest=moded(files, ["run.sh"])))
+    plan = sync.plan_push(None, first)
+    assert plan.manifest == {"a.txt": sha(b"a"), "run.sh": sha(b"run") + "+x"}
+    out = tmp_path / "push.tar"
+    sync.write_push_tar(tmp_path / "1.tar", plan, out, "", now=lambda: NOW)
+    assert {name: mode for name, kind, mode, _mtime, _data in read_tar(out) if kind == "file"} == {
+        sync.DELETIONS: 0o644,
+        "a.txt": 0o644,
+        "run.sh": 0o755,
+    }
+    # the same content without the execute bit, and the other file with it: both are pushed again
+    second = sync.read_export(write_export(tmp_path / "2.tar", files, manifest=moded(files, ["a.txt"])))
+    again = sync.plan_push(plan.manifest, second)
+    assert (again.changed, again.deleted) == (["a.txt", "run.sh"], [])
+    sync.write_push_tar(tmp_path / "2.tar", again, out, "", now=lambda: NOW)
+    assert {name: mode for name, kind, mode, _mtime, _data in read_tar(out) if kind == "file"} == {
+        sync.DELETIONS: 0o644,
+        "a.txt": 0o755,
+        "run.sh": 0o644,
+    }
+    # unchanged: nothing to push; a mirror written before HOT-62 (no suffix) is a mirror of files without the bit
+    assert sync.plan_push(again.manifest, second).changed == []
+    assert sync.plan_push({"a.txt": sha(b"a"), "run.sh": sha(b"run")}, second).changed == ["a.txt"]
+
+
+def test_known_keys_ignore_the_execute_mark() -> None:
+    assert sync.known_keys({"run.sh": sha(b"run") + "+x"}) == [sync.known_key("run.sh", sha(b"run"))]
+    assert (sync.mirror_sha(sha(b"x") + "+x"), sync.mirror_sha(sha(b"x")), sync.mirror_sha(None)) == (
+        sha(b"x"),
+        sha(b"x"),
+        None,
+    )
+
+
+def test_merge_takes_the_execute_bits_the_pack_names_and_keeps_the_workspace_modes(tmp_path: Path) -> None:
+    workspace = {"kept.sh": b"k", "kept.txt": b"t", "was-exec.sh": b"w", "now-exec.txt": b"n"}
+    export = write_export(tmp_path / "ws.tar", workspace, manifest=moded(workspace, ["kept.sh", "was-exec.sh"]))
+    vm = {"was-exec.sh": b"w", "now-exec.txt": b"n", "new.sh": b"new", "new.txt": b"plain"}
+    listing = {"files": sorted(vm), "excluded": [], "executable": ["new.sh", "now-exec.txt"]}
+    pack = write_pack(tmp_path / "p.tar", vm, listing=listing)
+    out = tmp_path / "merged.tar"
+    result = sync.merge_from_vm(export, pack, None, out, now=lambda: NOW)
+    modes = {name: mode for name, kind, mode, _mtime, _data in read_tar(out) if kind == "file"}
+    assert modes == {
+        "kept.sh": 0o700,
+        "kept.txt": 0o600,
+        "new.sh": 0o700,
+        "new.txt": 0o600,
+        "now-exec.txt": 0o700,
+        "was-exec.sh": 0o600,
+    }
+    # two new files and two whose execute bit alone changed
+    assert (result.files, result.bytes) == (4, len(b"new") + len(b"plain") + 2)
+
+
+def test_merge_with_a_pack_of_a_helper_before_hot62(tmp_path: Path) -> None:
+    """No `executable` list: a VM file keeps the mode of the workspace file of the same path whatever its content (an
+    edited script stays executable, so the next commit does not take its execute bit away); a new VM file is not
+    executable."""
+    workspace = {"run.sh": b"run", "edited.sh": b"old", "plain.txt": b"p"}
+    export = write_export(tmp_path / "ws.tar", workspace, manifest=moded(workspace, ["run.sh", "edited.sh"]))
+    vm = {"run.sh": b"run", "edited.sh": b"new", "made.sh": b"m", "plain.txt": b"q"}
+    pack = write_pack(tmp_path / "p.tar", vm)
+    out = tmp_path / "merged.tar"
+    result = sync.merge_from_vm(export, pack, None, out, now=lambda: NOW)
+    modes = {name: mode for name, kind, mode, _mtime, _data in read_tar(out) if kind == "file"}
+    assert modes == {"edited.sh": 0o700, "made.sh": 0o600, "plain.txt": 0o600, "run.sh": 0o700}
+    assert result.files == 3  # the edited files and the new one; the unchanged script is no change
+
+
+@pytest.mark.parametrize(
+    "executable",
+    [["not-listed"], ["a", "a"], "a", [1], list(map(str, range(3)))],
+)
+def test_pack_with_a_bad_executable_list_is_refused(
+    tmp_path: Path, executable: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if executable == ["0", "1", "2"]:
+        monkeypatch.setattr(sync, "MAX_ENTRIES", 2)
+    pack = write_pack(
+        tmp_path / "p.tar", {"a": b"1"}, listing={"files": ["a"], "excluded": [], "executable": executable}
+    )
+    assert refused(lambda: merge(tmp_path, {}, pack))[1] in ("manifest_invalid", "size_exceeded")
+
+
+def test_merge_keeps_the_mirror_deletion_rule_for_executable_files(tmp_path: Path) -> None:
+    """A workspace file the VM deleted is dropped when the mirror pushed it, executable or not."""
+    workspace = {"gone.sh": b"g"}
+    export = write_export(tmp_path / "ws.tar", workspace, manifest=moded(workspace, ["gone.sh"]))
+    pack = write_pack(tmp_path / "p.tar", {}, listing={"files": [], "excluded": [], "executable": []})
+    out = tmp_path / "merged.tar"
+    result = sync.merge_from_vm(export, pack, {"gone.sh": sha(b"g") + "+x"}, out, now=lambda: NOW)
+    assert (result.deleted, read_tar(out)) == (1, [])
+
+
+def test_a_mode_only_change_the_export_left_out_needs_an_export_without_known(tmp_path: Path) -> None:
+    """The guest omits a file whose key (path and content) is known; a change of its execute bit alone still needs its
+    content for the push, so the plan is incomplete and the runner exports again without `known`."""
+    files = {"run.sh": b"run"}
+    manifest = {**moded(files, ["run.sh"]), "omitted": ["run.sh"]}
+    export = sync.read_export(write_export(tmp_path / "e.tar", files, manifest=manifest, members={}))
+    plan = sync.plan_push({"run.sh": sha(b"run")}, export)
+    assert (plan.changed, plan.incomplete) == (["run.sh"], ["run.sh"])

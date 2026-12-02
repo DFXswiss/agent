@@ -119,6 +119,15 @@ transcript (input and result) and in the read-only terminal (Claude Code's own r
   pushed and the VM removed, keeps every workspace file that was excluded on the VM side, re-packs one canonical tar
   on the host and imports it (`replace=true`). The answer counts added/changed (`files`), `deleted` and `skipped`.
   Limits of the guest import (512 MiB, 100 000 entries) apply.
+- **File modes** (HOT-62, both directions and `test.run`): git's mode of a file survives the mirror. The guest's export
+  names each file's `mode` (`100755` when its owner execute bit is set, else `100644`); `to_vm` writes a file `0755` or
+  `0644` accordingly, and a change of the execute bit alone is a change that is pushed (the mirror manifest marks an
+  executable file with `+x` after its SHA-256). `from_vm`: the helper's `pack` names the files whose owner execute bit
+  is set (`executable`, §5); the runner writes them `0700`, every other file `0600`, and the guest's import keeps that
+  bit. A work image from before HOT-62 names no modes: then a VM file keeps the mode of the workspace file of the same
+  path, whatever its content, and a VM file the workspace does not have is not executable. The duplicate key of
+  `test.run` (§12) names each file's execute bit, so a run after a `chmod` never joins one on the old modes. A guest
+  before `guest_features.FILE_MODES` names no modes and writes every imported file `0600`, as before.
 - Errors (`tool_error`): no VM → `not_found` ("No work VM: request one with workvm.request."); VM starting or
   stopped → the call starts it and waits (counts against `wait_seconds`; still starting → `unavailable`, but
   `workvm_exec` and `workvm_browse` during an implicit start answer `starting`, above); a VM being removed, and
@@ -176,6 +185,9 @@ The runner runs every command over Lima's SSH (vsock) as `sudo /usr/local/sbin/w
 - `wait ID OFFSET LIMIT WAIT` → one JSON line `{state, exit_code, output_bytes, output_start, duration_ms}` followed by
   the raw output bytes (blocks until new output, the end of the job or `WAIT`).
 - `kill ID SIGNAL`, `list`, `version`.
+- `apply ROOT` (a push tar on stdin; files get the member's mode) and `pack ROOT` (a pack tar of `/workspace/ROOT`
+  on stdout, its listing `{files, excluded, executable}`, files `0755` when their owner execute bit is set, else
+  `0644`; HOT-62): the mirror of `workvm_sync` (§3, formats in `agent_runner.workvm.sync`).
 Lifetime (HOT-60): a job is a system unit of its own, independent of the runner's SSH connection, the slot account's
 login session and its user manager. Its unit refuses a manual stop and restart (`RefuseManualStop`), and `_run` runs a
 job once. The answers decide from the state file and the supervisor's PID with its start time (recorded in the state
@@ -520,8 +532,9 @@ and exit code are kept outside the VM. The work VM stays unrestricted (E-08).
   capacity queue, `upstream_error` (workspace not readable, VM did not start; retryable). Once the command started the
   operation succeeds with the run's state.
 - Duplicates (§11 of the concept): a request of the same session with the same `kind`, `command`, `cwd`, `size`,
-  `timeout_seconds` and workspace digest (SHA-256 over the export manifest's paths and hashes) while a run is queued,
-  starting or running joins it (same `run_id` and result). A finished run is never joined.
+  `timeout_seconds` and workspace digest (SHA-256 over the export manifest's paths and hashes, a hash with the suffix
+  `+x` for an executable file - `sync.mirror_value`, HOT-62) while a run is queued, starting or running joins it (same
+  `run_id` and result). A finished run is never joined.
 
 ### 12.2 The run VM
 - A `runner.workvm` row of scope `run` (`session_id` = the requesting session): warm pool, queue, slot, RAM, disk,
