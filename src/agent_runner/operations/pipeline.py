@@ -482,7 +482,9 @@ class Pipeline:
         session = await self._session(op)
         if error is None and session is None:
             error = CheckFailed("not_found", message="The session is not known on this device.").error()
-            self._quota_until.pop(op.id, None)  # its session is gone: it waits for GitHub no more (`github_waiting`)
+            # its session is gone: it waits for GitHub no more (`github_waiting`), and the hub learns the session's wait
+            if self._quota_until.pop(op.id, None) is not None or op.session_id in self._reported:
+                await self._report_wait(op.session_id)
         if error is None:
             assert session is not None
             version = await self._github_version(op)
