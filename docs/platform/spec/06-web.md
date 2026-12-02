@@ -715,7 +715,9 @@ title filter `title` and "Only not unique" `not_unique: true`), the column keys 
 (`titles`, 1–60 characters each), an order always (the list's order, or the table's sort; the latest activity first
 when none is chosen), and the grouping with its collapsed groups when one is chosen (`group_by` of `view_group_by`;
 `collapsed`: at most 200 keys of `view_group_key` – a status or urgency code, a UUID or `none` –, each once, others
-left out); the table's text filters of organisation and repository are no part of a view.
+left out); the table's text filters of organisation and repository are no part of a view. The list applies a view's
+filters of custom fields as the table does. A view's grouping is saved again as it is stored, also while it does not
+apply (a field grouping before the topic's field definitions are read).
 
 ### 5.1b Resume notice (task page, KOR-33, ADR-072 §7)
 
@@ -816,18 +818,25 @@ the task keeps working.
   "does not match the field's definition") and is kept. An archived field takes no new value; "Clear"
   (`task.custom.clear`) removes the one it holds. Every edit reads the task's own newest `task.fields` first
   (`GET /v1/scopes/{wg}/events?kinds=task.fields&task=`, newest first until one is found) and writes the full set over
-  it, never over values it does not know; when the newest one is locked (no key) the panel says "locked", offers no
-  edit and refuses a write. A unique text is checked before it is written: every task of
+  it, never over values it does not know. The panel itself shows that same read, never the bounded pull of the
+  workgroup: "Loading …" (`task.custom.loading`) until it is done, the reason when it fails (`task.custom.failed`), and
+  no edit of values or labels until the set is known ("Edit labels" starts from the labels read); when the newest one
+  is locked (no key) the panel says "locked", shows no values, offers no edit and refuses a write. A unique text is
+  checked before it is written: every task of
   the topic in the readable workgroups is listed (hub filter `topic`, every page to the end) and their `task.fields`
   opened; a value another task holds (trimmed, any case) is refused, and when the scan cannot read every task of the
-  topic nothing is written ("could not be checked for uniqueness", also in "Capture task" and the table); a value two
+  topic – a list or a `task.fields` page fails, or another task's newest set is locked – nothing is written ("could not
+  be checked for uniqueness", also in "Capture task" and the table); a value two
   tasks hold already shows "not unique". Values of
   fields the current topic does not define stay under "Fields of another topic". "Fields of this topic" opens the
   definitions (any member): add a field (name, type), rename, set the range, mark a text unique, add, rename and
-  archive options, archive or restore a field; the type of a stored field is fixed (only a new, unsaved field offers the
+  archive options (two options of a field never share a label, in any case), archive or restore a field; the type of a
+  stored field is fixed (only a new, unsaved field offers the
   choice), and no stored field is left out; "Save fields" writes the full set. Labels of the organization (sealed
   `label.profile`) as chips, "Edit labels" for writers (at most 20), "Manage labels" (create, rename, color, archive; a
-  name another label has already, in any case, is refused).
+  name another label has already, in any case, is refused). A change of a topic's fields, a label or a view whose
+  newest event this browser cannot open is refused, as by the agent tool (`definitions_locked`, `label_locked`,
+  `view_locked`).
 - **Links** (ADR-455 §4, `TaskLinks`): `GET /v1/tasks/{task}/links`, both directions ("blocks", "is blocked by",
   "relates to", "duplicates", "is duplicated by") with the other task's number and title; "Remove" for writers
   (`DELETE /v1/tasks/{task}/links/{link}`); "Add link": the kind and a task picked by number or by title (the bounded
