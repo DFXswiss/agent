@@ -2467,7 +2467,7 @@ class WorkVms:
             pushed = await self._push_within(
                 env, vm, session, float(arguments.get("wait_seconds", 30)), begun, command=str(arguments["command"])
             )
-            synced ={"files": pushed["files"], "bytes": pushed["bytes"], "deleted": pushed["deleted"]}
+            synced = {"files": pushed["files"], "bytes": pushed["bytes"], "deleted": pushed["deleted"]}
         command = str(arguments["command"])
         body = choice.body()
         self.deps.log(
