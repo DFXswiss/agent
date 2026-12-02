@@ -7,12 +7,12 @@ export const CONTENT_SECURITY_POLICY = [
   "img-src 'self' data:",
   "connect-src 'self'",
   "font-src 'self'",
-  "base-uri 'none'",
-  "form-action 'self' http://127.0.0.1:*",
-  "frame-ancestors 'none'",
   // the web app manifest and the push-only service worker (`/manifest.webmanifest`, `/sw.js`)
   "manifest-src 'self'",
   "worker-src 'self'",
+  "base-uri 'none'",
+  "form-action 'self' http://127.0.0.1:*",
+  "frame-ancestors 'none'",
 ].join('; ');
 
 export const SECURITY_HEADERS: Readonly<Record<string, string>> = {

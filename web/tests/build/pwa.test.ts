@@ -66,6 +66,11 @@ describe('manifest', () => {
 });
 
 describe('icons', () => {
+  it('have names the hub serves from /icons/', () => {
+    for (const { file } of ICONS) expect(file).toMatch(/^[a-z0-9][a-z0-9-]{0,62}\.png$/);
+    for (const icon of manifest.icons) expect(icon.src).toMatch(/^\/icons\/[a-z0-9][a-z0-9-]{0,62}\.png$/);
+  });
+
   it('exist in the sizes of the script, the Apple icon 180 × 180', () => {
     for (const { file, size } of ICONS) expect(pngSize(read(`public/icons/${file}`))).toEqual([size, size]);
     expect(ICONS.find((icon) => icon.file === 'apple-touch-icon.png')?.size).toBe(180);
@@ -87,7 +92,10 @@ describe('icons', () => {
 
 describe('hub test server', () => {
   it('allows the manifest and the worker of the own origin only', () => {
-    expect(CONTENT_SECURITY_POLICY).toContain("manifest-src 'self'");
-    expect(CONTENT_SECURITY_POLICY).toContain("worker-src 'self'");
+    expect(CONTENT_SECURITY_POLICY).toBe(
+      "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; " +
+        "font-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; " +
+        "form-action 'self' http://127.0.0.1:*; frame-ancestors 'none'",
+    );
   });
 });
