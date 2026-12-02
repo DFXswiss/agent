@@ -233,9 +233,7 @@ def test_an_openai_key_is_created_rotated_and_deleted_with_durable_notices(desk:
     )
     recipients = [writer, desk.scene.device, desk.scene.other_device]
     wraps = [desk.wrap(writer, writer, 2, recipient) for recipient in recipients]
-    rotated = writer.browser.post(
-        "/v1/me/credentials/rotate", json={"epoch": 2, "wraps": wraps, "records": [second]}
-    )
+    rotated = writer.browser.post("/v1/me/credentials/rotate", json={"epoch": 2, "wraps": wraps, "records": [second]})
     assert (rotated.status_code, rotated.json()) == (200, {})
     assert writer.browser.get("/v1/me/credentials/openai_api_key").json() == {"record": second}
     assert notice_rows() == [(device, writer.id, "openai_api_key") for device in devices]

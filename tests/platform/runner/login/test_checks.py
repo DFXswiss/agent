@@ -157,9 +157,7 @@ def test_an_unreadable_catalog_falls_back_to_the_probe_model(
     )
 
 
-def _openai(
-    monkeypatch: pytest.MonkeyPatch, handler: Callable[[httpx.Request], httpx.Response]
-) -> None:
+def _openai(monkeypatch: pytest.MonkeyPatch, handler: Callable[[httpx.Request], httpx.Response]) -> None:
     monkeypatch.setattr(login_requests, "openai_transport", httpx.MockTransport(handler))
 
 
@@ -188,9 +186,7 @@ def test_an_openai_key_is_checked_only_by_a_complete_model_list(
     assert len(seen) == 1
 
 
-def test_a_rejected_openai_key_is_not_valid(
-    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_rejected_openai_key_is_not_valid(store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _openai(monkeypatch, lambda _request: httpx.Response(401, json={"error": UPSTREAM_DETAIL}))
     _check(
         store_dsn,
