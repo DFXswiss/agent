@@ -10,9 +10,9 @@ every guide change of a platform session left them behind and `develop` red. Now
 - no code, test, script or configuration reads a former copy, and no documentation links to one.
 
 The test reads the readers, never the former copies themselves: it gives the same answer in a platform session's
-checkout (where files named `agents.md` are absent) and in CI on the real tree (where they may still exist until a person
-removes them with ordinary git). A consumer that still needs a former copy therefore fails here in both, instead of
-passing silently where the file happens to be missing.
+checkout (where files named `agents.md` are absent) and in CI on the real tree (where they may still exist until a
+person removes them with ordinary git). A consumer that still needs a former copy therefore fails here in both,
+instead of passing silently where the file happens to be missing.
 """
 
 from __future__ import annotations
@@ -86,9 +86,9 @@ def former_links(root: Path) -> list[str]:
             continue
         for target in links(path.read_text("utf-8")):
             part = target.partition("#")[0]
-            if part and not re.match(r"^[a-z][a-z0-9+.-]*:", part, re.IGNORECASE):
-                if (path.parent / part).resolve() in former:
-                    found.append(f"{path.relative_to(root).as_posix()}: {target}")
+            external = re.match(r"^[a-z][a-z0-9+.-]*:", part, re.IGNORECASE)
+            if part and not external and (path.parent / part).resolve() in former:
+                found.append(f"{path.relative_to(root).as_posix()}: {target}")
     return found
 
 
