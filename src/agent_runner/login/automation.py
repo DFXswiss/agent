@@ -6,7 +6,8 @@ subscription's mailbox. Every page is recognised by its structure (`agent_runner
 double's markers) and handled once, then the automation waits for a different page (`page_timeout` per step):
 
 - `challenge` - a check for humans: handed to the owner (`human`, `HumanCheck` of `requests.py`); it returns when the
-  check is gone, else the automation gives up (`human_check`). Never circumvented;
+  check is gone, else the automation gives up (`human_check`). Never circumvented. The owner may send the address
+  from within the check, so the mailbox's turn and the time of the awaited mail start with it;
 - `email` - the address is typed and the continue button pressed - progress `email_entered`;
 - `check_email` - the mailbox is polled every `mail_poll` seconds until `mail_wait` (INBOX and the spam folder, sender
   filter): the sign-in link is opened (progress `magic_link_received`), else - when the page has a code input - the
@@ -205,16 +206,25 @@ class Driver:
             page = await self.next_page(page.kind)
         raise AutomationFailed("unknown_page")
 
-    async def challenge(self, page: Page) -> None:
-        await self.human(self.sandbox, page)
-
-    async def email(self, page: Page) -> None:
+    async def hold(self) -> None:
+        """Take the mailbox's turn (`mail_lock`) unless this login holds it; `mail_timeout` when it does not come."""
         if not self.holding:
             try:
                 await asyncio.wait_for(self.lock.acquire(), timeout=max(self.end - self.loop.time(), 0.0))
             except TimeoutError:
                 raise AutomationFailed("mail_timeout") from None
             self.holding = True
+
+    async def challenge(self, page: Page) -> None:
+        # The owner may send the address from within the check (a widget on the e-mail page): the mail of this login
+        # is then sent before the check ends, so its turn and its time start with the check.
+        await self.hold()
+        if self.since is None:
+            self.since = self.clock()
+        await self.human(self.sandbox, page)
+
+    async def email(self, page: Page) -> None:
+        await self.hold()
         await self.sandbox.type(target("email"), self.plan.email)
         self.since = self.clock()
         await self.sandbox.click(target("continue"))

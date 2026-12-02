@@ -7,11 +7,11 @@ fixture reaches a service."""
 from __future__ import annotations
 
 import asyncio
-import importlib.util
 import json
 from pathlib import Path
 
 import pytest
+from playwright.async_api import Route, async_playwright  # the login extra; the RUN-13 suites need it
 
 from agent_runner.login import pages
 from agent_runner.login.pages import Page
@@ -54,12 +54,6 @@ EMAIL_PAGE = (
 )
 
 
-@pytest.fixture(autouse=True)
-def _playwright_installed() -> None:
-    if importlib.util.find_spec("playwright") is None:
-        pytest.fail("the login extra (Playwright for Python) must be installed for the RUN-13 suites")
-
-
 def fixture(lang: str, widget: str = "") -> str:
     return (FIXTURES / f"check-email-{lang}.html").read_text().replace("<!--WIDGET-->", widget)
 
@@ -68,8 +62,6 @@ def classify(markup: str, prepare: str | None = None) -> Page:
     """`CLASSIFY` of `markup` in a fresh headless Chromium (every request aborted); `prepare` runs first."""
 
     async def main() -> Page:
-        from playwright.async_api import Route, async_playwright
-
         async def abort(route: Route) -> None:
             await route.abort()
 

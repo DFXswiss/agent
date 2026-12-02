@@ -4,14 +4,20 @@
 auth-page double - and returns `{kind, url, view, code, boxes}`:
 
 - `challenge`: a check for humans (a Cloudflare challenge or Turnstile widget, an hCaptcha or reCAPTCHA frame, the
-  challenge titles "Just a moment", "Sicherheitsüberprüfung", "Verify you are human");
+  challenge titles "Just a moment", "Sicherheitsüberprüfung", "Verify you are human"), with `why` = `title`, `stage`,
+  `heading` or `widget`. Once the address was sent (the `check_email` state below), a widget left in the page that
+  is invisible (smaller than 16 CSS pixels) or already solved (a filled `cf-turnstile-response`,
+  `g-recaptcha-response` or `h-captcha-response`) blocks nothing and the page is `check_email`; a challenge title,
+  stage or heading, and a visible unsolved widget, stay `challenge`;
 - `code`: the code page of the OAuth callback (`code` = the shown `code#state`, else built from the address);
 - `authorize`: the OAuth authorize page with its allow button (marked `authorize`);
 - `register`: inputs of a new account - full name (`name`), date of birth (`birth`, or `birth-day`, `birth-month`,
   `birth-year`), consent boxes (`box-<n>`, each with its class `terms`, `age`, `marketing` or `other` from its label
   and whether it is required) - and its button (`submit`);
-- `check_email`: the "check your e-mail" state; with the input for a code from the mail (`mail-code`) and its button
-  (`submit`) when the page offers it;
+- `check_email`: the "check your e-mail" state (no e-mail input; a code input, or the provider's wording in English or
+  German: "click the link sent to", "Verify email address", "Link, der an folgende Adresse gesendet wurde",
+  "E-Mail-Adresse bestätigen", "Verifizierungscode" and the like); with the input for a code from the mail
+  (`mail-code`) and its button (`submit`) when the page offers it;
 - `email`: an e-mail input (`email`) and its continue button (`continue`);
 - `error` (an error page) or `unknown`.
 
@@ -28,6 +34,8 @@ from dataclasses import dataclass
 
 KINDS = frozenset({"challenge", "code", "authorize", "register", "check_email", "email", "error", "unknown"})
 BOX_CLASSES = frozenset({"terms", "age", "marketing", "other"})
+WHYS = frozenset({"title", "stage", "heading", "widget"})
+"""What makes a page a `challenge`: its title, a challenge stage, its heading, or a widget that waits for a person."""
 CODE_RE = re.compile(r"^[!-~]{1,512}$")
 MARK_RE = re.compile(r"^[a-z0-9-]{1,32}$")
 URL_LIMIT = 8192
@@ -52,11 +60,28 @@ CLASSIFY = r"""(() => {
   const url = new URL(location.href);
   const out = { kind: 'unknown', url: location.href, view: [innerWidth, innerHeight], code: null, boxes: [], marks };
   document.querySelectorAll('[data-agent-login]').forEach((el) => el.removeAttribute('data-agent-login'));
+  const email = one('input[type=email], input[name=email], input[autocomplete=email], input[autocomplete=username]');
+  const mailCode = one('input[autocomplete=one-time-code], input[name*=code i], input[id*=code i]');
+  const sent = new RegExp('check your (e-?mail|inbox)|we sent|we\'ve sent|link sent to|verify (your )?e-?mail|' +
+    'wir haben|prüfe dein|posteingang|gesendet wurde|e-mail-adresse bestätigen|verification code|' +
+    'verifizierungscode|bestätigungscode|login code|anmeldecode', 'i');
+  const waiting = !email && (!!mailCode || sent.test(body));
   const challenge = /just a moment|sicherheitsüberprüfung|verify you are human|attention required/i;
-  if (challenge.test(title) || one('iframe[src*="challenges.cloudflare.com"], iframe[src*="hcaptcha.com"], ' +
-      'iframe[src*="recaptcha"], .cf-turnstile, #challenge-form, #challenge-stage, .g-recaptcha, .h-captcha') ||
-      challenge.test(text(one('h1, h2')))) {
+  const widgets = all('iframe[src*="challenges.cloudflare.com"], iframe[src*="hcaptcha.com"], ' +
+    'iframe[src*="recaptcha"], .cf-turnstile, .g-recaptcha, .h-captcha');
+  const sized = (el) => {
+    const box = el.getBoundingClientRect();
+    return box.width >= 16 && box.height >= 16;
+  };
+  const solved = Array.from(document.querySelectorAll('input[name="cf-turnstile-response"], ' +
+    'textarea[name="g-recaptcha-response"], textarea[name="h-captcha-response"]')).some((el) => !!el.value);
+  const why = challenge.test(title) ? 'title' : one('#challenge-form, #challenge-stage') ? 'stage'
+    : challenge.test(text(one('h1, h2'))) ? 'heading'
+    // after the address was sent, a widget that is invisible or already solved blocks nothing (KOR-73)
+    : widgets.length && !(waiting && (solved || !widgets.some(sized))) ? 'widget' : null;
+  if (why) {
     out.kind = 'challenge';
+    out.why = why;
     return out;
   }
   if (/\/oauth\/code\/callback|\/oauth\/code\b/.test(url.pathname)) {
@@ -73,7 +98,6 @@ CLASSIFY = r"""(() => {
     out.kind = 'authorize';
     return out;
   }
-  const email = one('input[type=email], input[name=email], input[autocomplete=email], input[autocomplete=username]');
   const name = one('input[autocomplete=name], input[name*=name i]:not([type=email]):not([type=hidden]), ' +
     'input[id*=fullname i]');
   const birth = one('input[type=date], input[autocomplete=bday], input[name*=birth i]:not([name*=day i])');
@@ -103,10 +127,7 @@ CLASSIFY = r"""(() => {
       one('button[type=submit], input[type=submit]'), 'submit');
     return out;
   }
-  const mailCode = one('input[autocomplete=one-time-code], input[name*=code i], input[id*=code i]');
-  const sent = new RegExp('check your (e-?mail|inbox)|we sent|we\'ve sent|wir haben|prüfe dein|posteingang|' +
-    'verification code|login code', 'i');
-  if (!email && (mailCode || sent.test(body))) {
+  if (waiting) {
     out.kind = 'check_email';
     if (mark(mailCode, 'mail-code')) {
       mark(button(/verify|continue|weiter|bestätigen|sign in|anmelden|submit/i) ||
@@ -142,6 +163,8 @@ class Page:
     code: str | None
     boxes: tuple[Box, ...]
     marks: frozenset[str] = frozenset()
+    why: str | None = None
+    """What made a `challenge` one (`WHYS`), for the runner log; None for every other kind."""
 
 
 UNKNOWN = Page("unknown", "", 0.0, 0.0, None, ())
@@ -189,7 +212,8 @@ def _form(data: object) -> Page | None:
     if width is None or height is None or len(found) != len(checked):
         return None
     shown = code if isinstance(code, str) and CODE_RE.fullmatch(code) else None
-    return Page(str(data["kind"]), url, width, height, shown, found, frozenset(str(item) for item in marks))
+    why = str(data["why"]) if data["kind"] == "challenge" and data.get("why") in WHYS else None
+    return Page(str(data["kind"]), url, width, height, shown, found, frozenset(str(item) for item in marks), why)
 
 
 def parse(text: str) -> Page:
