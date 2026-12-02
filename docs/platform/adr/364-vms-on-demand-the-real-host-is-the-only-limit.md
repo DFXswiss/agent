@@ -190,3 +190,10 @@ the words "VM-Plätze" and the old warning are gone. `agent-runner` keeps `promi
 ## Deviation from DESIGN.md
 
 None.
+
+## Addendum 1 (2026-12-02): no CPU overcommit - VMs never slow each other down
+
+### The owner's words (2026-12-02, verbatim)
+
+> VMs müssen so gebaut sein, dass sie immer optimal laufen; sich gegenseitig ausbremsen darf nicht möglich sein und
+> muss technisch unterbunden sein.
