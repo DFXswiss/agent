@@ -4,7 +4,7 @@ Status: Accepted (2026-12-02)
 
 - [KONZEPT](../KONZEPT.md): [E-41](../KONZEPT.md#e-41), [A22](../KONZEPT.md#a-22), [E-04](../KONZEPT.md#e-04), [E-26](../KONZEPT.md#e-26), [E-21](../KONZEPT.md#e-21), [E-25](../KONZEPT.md#e-25), [E-50](../KONZEPT.md#e-50)
 - Deviates from DESIGN.md: no
-- Summary: Captured tasks get what a Jira ticket has: a history per task (who changed which field when, old → new) built from the audit rows the hub already keeps and the signed task events opened in the client; custom fields per topic (sealed `topic.fields`, types integer, single choice, multi choice, text, date, yes/no, optionally unique text such as `SEC-NNN`) with sealed values per task (`task.fields`); labels of the organization (`label.profile`); links between tasks (relates to, blocks, duplicates; a hub table of IDs and codes, shown on both tasks); a table view of the dashboard with chosen columns, sort and filter per column, inline edit, widths and order; saved views (`view.profile`, private or shared); and `agent-platform task import` (dry run by default, idempotent on a unique field). Texts stay sealed; the hub learns link codes and task IDs only
+- Summary: Captured tasks get what a Jira ticket has: a history per task (who changed which field when, old → new) built from the audit rows the hub already keeps and the signed task events opened in the client; custom fields per topic (sealed `topic.fields`, types integer, single choice, multi choice, text, date, yes/no, optionally unique text such as `SEC-NNN`) with sealed values per task (`task.fields`); labels of the organization (`label.profile`); links between tasks (relates to, blocks, duplicates; a hub table of IDs and codes, shown on both tasks); a table view of the dashboard with chosen columns, sort and filter per column, inline edit, widths and order; grouping of list and table by topic, label, status, urgency, person or a choice field, with collapsible groups; saved views (`view.profile`, private or shared); and `agent-platform task import` (dry run by default, idempotent on a unique field). Texts stay sealed; the hub learns link codes and task IDs only
 
 Extends [ADR-107](107-captured-tasks.md) (captured tasks, `task.meta`, `topic.profile`, `PUT /v1/tasks/{task}/fields`)
 and [ADR-108](108-task-dashboard.md) (the dashboard) under [E-41](../KONZEPT.md#e-41) and its interpretation
@@ -129,6 +129,9 @@ check `from_task_id <> to_task_id`. "Is blocked by" is the other side of `blocks
   created_at, direction}]}` – `direction` `out` or `in` seen from `task` – only links whose other task the caller reads.
 - Audit `task.link` and `task.unlink`, one row on **each** of the two tasks (detail `{link_id, kind, other_task_id,
   direction}`), so both histories show it. A deleted task row deletes its links (`ON DELETE CASCADE`).
+- `relates` reads the same from both sides, so the reverse pair of an existing `relates` link is the same link
+  (`409 conflict`). A task has at most 1000 links (the bound of the list, ADR-086); a further link is refused.
+- A link to a task the reader cannot read is not listed, and its history entry names "a task you cannot read".
 - A link note was considered; it would be a sealed text and is left out (E-25: not ordered).
 
 Agent tool: `task link --task --to --kind relates|blocks|blocked-by|duplicates|duplicated-by` (the inverse kinds swap
@@ -159,10 +162,31 @@ The seven columns of the list above are the table with a topic "Security" whose 
 person ("Zuständig"), status ("Status": todo/inProgress/completed shown as Offen/In Arbeit/Erledigt in German) and
 `Aktiv`. A 30-character limit of a name is a convention of that list; the title allows 120.
 
+### 5a. Grouping ("Group by")
+
+The list and the table of the dashboard can be grouped by topic, label, status, urgency, person or a single-choice custom
+field (of the topic filter). A one-click button "Group by topic" sits beside the view switch, so that the tasks of one
+topic – for example the security holes of the organization – stand as their own group apart from every other task.
+
+- Each group has a header with its name and its count and can be collapsed and expanded; tasks without a value form the
+  group "No topic" / "No label" / "No person" / "No value", shown last. Status and urgency groups follow their code order
+  (todo, inProgress, completed; urgent, high, normal, low), the others are sorted by name. A task with several labels is
+  in the group of each of its labels.
+- Grouping happens in the client over the loaded rows (the names are sealed); the count is the count of loaded rows and
+  the bounded scan of ADR-086 ("load all", with the count of searched tasks) completes it. Inside a group the rows keep
+  the order of the list or the table's sort.
+- The chosen grouping and the collapsed groups are part of a saved view (§6: `group_by`, `collapsed`).
+
+Agent tool: `task list|overview --group-by topic|label|status|urgency|assignee|field:<name>` answers the rows per group
+(`groups: [{key, name, count, rows}]`, the same order); `task view save --group-by … --collapsed KEY` stores them and
+`task view apply` groups accordingly.
+
 ### 6. Saved views
 
 A view is the org-scope event kind **`view.profile`**: header `ref` = the view ID, right `org_member`, `device_pull:
-false`, sealed under the organization key. Body `{name, shared, mode, filters, columns, sort, widths?, deleted?}`:
+false`, sealed under the organization key. Body `{name, shared, mode, filters, columns, sort, widths?, group_by?,
+collapsed?, deleted?}` (`group_by` `topic`, `labels`, `status`, `urgency`, `assignee` or `field:<id>`; `collapsed` the
+keys of the collapsed groups – a code, an ID or `none`):
 `mode` `list` or `table`; `filters` the dashboard's filters (organization and workgroup IDs, state, overview, status,
 urgency, person, topic, GitHub organisation, repository, labels, custom field filters, "only mine", title search);
 `columns` the ordered column keys (`number`, `title`, …, `field:<id>`); `sort` `{column, direction}`; `widths` column
@@ -190,8 +214,12 @@ only: every row becomes `POST /v1/tasks` (a captured task, `imported: true`) and
 - **Columns**: `title`, `description`, `status` (`todo`/`inProgress`/`completed`, also `offen`, `in progress`,
   `erledigt`, case-insensitive), `urgency`, `assignee` (a user ID, `me` or a member's exact name), `repo` (`owner/name`, or
   `name` with `--repo-owner`), `labels` (names separated by `;`, created when missing with `--create-labels`), and one
-  column per custom field of the topic (by its name; yes/no takes `ja/nein/yes/no/true/false`, empty clears). An unknown
-  column is an error, unless `--ignore-column` names it.
+  column per custom field of the topic (by its name; yes/no takes `ja/nein/yes/no/true/false`, empty clears). The headers of
+  such a list are accepted as they are (`Name` → title, `Zuständig` → person, case- and umlaut-insensitive), and `--map
+  COLUMN=target` maps any other header. An unknown column is an error, unless `--ignore-column` names it.
+- A row without a key value while a key field is in effect is an error (`key_empty`); the key's `task.fields` is
+  written right after the task is created, so a re-run after a partial failure finds the task instead of creating a
+  second one. The scan of the topic's tasks runs to the end; if it cannot, nothing is written.
 - **Dry run by default**: it checks every row (types, ranges, options, persons, uniqueness within the file and the
   topic) and prints what it would create, update or leave; `--apply` writes.
 - **Idempotent on a unique field** (`--key <field name>`, default the topic's only unique text field): a row whose key a
