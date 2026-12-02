@@ -213,8 +213,30 @@ def test_defaults_the_actor_may_not_use_are_skipped_unreadable_ones_hold(store_d
         # a company record of the task's organization for somebody who is no member of it: skipped
         usable = hub.add(identity_body(login="octo-org"), owner=ORG_A, kind="org")
         await choose(env.pool, defaults=[("org", ORG_A, usable)])
-        assert await refused(env, actor=ZED) == "github_not_connected"
+        # ...and on this device zed's own connection could never arrive (no `cred` reader of zed): unavailable at once
+        assert await refused(env, actor=ZED) == "identity_unavailable"
         assert (await resolve(env)).identity_id == usable
+
+    run(store_dsn, body)
+
+
+def test_without_an_own_connection_only_a_credential_reader_waits_any_other_device_names_the_repair(
+    store_dsn: str,
+) -> None:
+    """A device the verified logs do not make a `cred` reader of the acting user never receives that user's
+    connection: no 15-minute wait for a connection that cannot arrive (ADR-060, ADR-082 section 9.1)."""
+
+    async def body(env: Env, _hub: IdentityHub) -> None:
+        # alice is a member whose org the device serves: her connection can arrive, so the operation waits for it
+        with pytest.raises(CheckFailed) as held:
+            await resolve(env)
+        assert (held.value.code, held.value.message) == ("github_not_connected", ops.NOT_CONNECTED)
+        assert cache.eligible(env.context, ALICE) is True
+        # zed's credential key is never this device's
+        assert cache.eligible(env.context, ZED) is False
+        with pytest.raises(CheckFailed) as unavailable:
+            await resolve(env, actor=ZED)
+        assert (unavailable.value.code, unavailable.value.message) == ("identity_unavailable", identity.NOT_READER)
 
     run(store_dsn, body)
 
@@ -246,7 +268,7 @@ def test_the_operators_account_needs_membership_the_operator_source_and_is_the_n
         found = await resolve(env)
         assert (found.identity_id, found.source) == (newer, "operator")
         assert older != newer
-        assert await refused(env, actor=ZED) == "github_not_connected"  # no member of the operator's organization
+        assert await refused(env, actor=ZED) == "identity_unavailable"  # no member of the operator's organization
         # the operator's organization is the task's: the record counts as a company record of it
         await env.add_ck(owner=ORG_A)
         env.context.config.operator_github_org = ORG_A

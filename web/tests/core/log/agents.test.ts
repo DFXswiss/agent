@@ -490,17 +490,26 @@ describe('credential readers and revoked agents', () => {
     );
     await two.admitDevice(carol, dev, [two.defaultWg]);
     expect(credReaders([one.state, two.state], bob.id)).toEqual(new Set([bob.id, bobBot.id, dev.id]));
+    // bobBot2 supersedes bobBot in org one only: org two, which bobBot joined for bob, gives no consent any more
+    const elsewhere = await append(one.log!, bob, [await agentAdd(bob, bobBot2, 2)]);
+    expect(revokedAgents([elsewhere.state, two.state])).toEqual(new Set([bobBot.id]));
+    expect(credReaders([elsewhere.state, two.state], bob.id)).toEqual(new Set([bob.id, bobBot2.id, dev.id]));
+    expect(two.state.principals.get(bob.id)!.joinAgent).toBe(bobBot.id);
+    // bob adds bobBot2 to org two as well (ADR-082 section 9.1 as amended): his own entry anchors the membership anew,
+    // so the re-pairing ends nothing there
     const replaced = await append(two.log!, bob, [await agentAdd(bob, bobBot2, 2)]);
-    const revoked = revokedAgents([one.state, replaced.state]);
-    expect(revoked).toEqual(new Set([bobBot.id]));
-    // bobBot is superseded everywhere; org two was joined by it, so its device gets no credential key from there
-    expect(credReaders([one.state, replaced.state], bob.id)).toEqual(new Set([bob.id, bobBot2.id, dev.id]));
-    expect(credReaders([replaced.state], bob.id)).toEqual(new Set([bob.id, bobBot2.id]));
-    // the replay of the losses (KOR-35): the device counted for bob in org two until the agent that joined bob there
-    // was superseded, and so did that agent itself
-    const losses = credentialLosses([replaced], null, bob.id);
-    expect([...losses.keys()].sort()).toEqual([bobBot.id, dev.id].sort());
-    expect(losses.get(dev.id)!.at).toBe(Date.parse(replaced.entries.at(-1)!.body.ts as string));
+    expect(revokedAgents([one.state, replaced.state])).toEqual(new Set([bobBot.id]));
+    expect(replaced.state.principals.get(bob.id)!.joinAgent).toBeNull();
+    expect(credReaders([replaced.state], bob.id)).toEqual(new Set([bob.id, bobBot2.id, dev.id]));
+    // the replay of the losses (KOR-35): only the superseded agent lost the key, the device kept it
+    expect([...credentialLosses([replaced], null, bob.id).keys()]).toEqual([bobBot.id]);
+    // the successor adding itself anchors the membership on itself
+    const byItself = await append(two.log!, bobBot2, [await agentAdd(bob, bobBot2, 2)]);
+    expect(byItself.state.principals.get(bob.id)!.joinAgent).toBe(bobBot2.id);
+    expect(credReaders([byItself.state], bob.id)).toEqual(new Set([bob.id, bobBot2.id, dev.id]));
+    // a membership the user joined by its own key stays anchored by it
+    const own = await append(one.log!, bobBot2, [await agentAdd(bob, bobBot2, 2)]);
+    expect(own.state.principals.get(bob.id)!.joinAgent).toBeNull();
   });
 });
 

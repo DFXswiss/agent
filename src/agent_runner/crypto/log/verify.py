@@ -31,12 +31,14 @@ key (`log_genesis`/`log_accept` otherwise; `inv_sig` unchanged) and add the agen
 org, except an agent of the same user with the same keys and generation that was removed with its user; `gen` is
 greater than the generation of every other agent of the user in the log; `cert` is valid under the user's signing key
 in the state before the entry. An active agent of the user with a lower generation is replaced (removed at the same
-`seq`). An agent authors every other entry with the rights of its user (`OrgState.acting`); `remove` of a user
-removes its active agent at the same `seq`; an agent is removed by itself (leaving), its user (or the user's agent) or
-an admin; `remove`/`role` by a principal whose subject is the author's user counts as the user leaving or demoting
-itself (`rotation.self_owed`). When a user (or its agent) removes its agent, or an `agent_add` replaces it, the R of
-that agent is owed by the user (`OrgState.agent_owed`): the user or its active agent may `rotate` those scopes
-without the admin or write right; a `rotate` clears the scope from `agent_owed` and from `pending`.
+`seq`). An `agent_add` also anchors anew a membership of its user that an agent joined (`join_agent` becomes the
+entry's signer: None for the user, else the added agent; ADR-082 section 9.1 as amended). An agent authors every
+other entry with the rights of its user (`OrgState.acting`); `remove` of a user removes its active agent at the same
+`seq`; an agent is removed by itself (leaving), its user (or the user's agent) or an admin; `remove`/`role` by a
+principal whose subject is the author's user counts as the user leaving or demoting itself (`rotation.self_owed`).
+When a user (or its agent) removes its agent, or an `agent_add` replaces it, the R of that agent is owed by the user
+(`OrgState.agent_owed`): the user or its active agent may `rotate` those scopes without the admin or write right; a
+`rotate` clears the scope from `agent_owed` and from `pending`.
 
 Support (ADR-096): `support_grant {wg, access}` by an active admin or a user with effective `write` on the workgroup
 (`OrgState.can_release`, an agent with its user's rights), the workgroup writable and the access different from the
@@ -469,7 +471,19 @@ def _agent_add(state: OrgState, body: Body, entry: Body, seq: int) -> OrgState:
     _rights(by == subject or cast(Principal, author).active)
     if by not in (user, subject):
         fail("log_agent")
-    return _add_agent(state, user, {"id": subject, **{k: body[k] for k in ("pub", "gen", "cert")}}, seq)
+    after = _add_agent(state, user, {"id": subject, **{k: body[k] for k in ("pub", "gen", "cert")}}, seq)
+    return _reanchor(after, user, None if by == user else subject)
+
+
+def _reanchor(state: OrgState, user: str, signer: str | None) -> OrgState:
+    """A user's membership whose join an agent signed (`join_agent`) is anchored anew by every later `agent_add` of the
+    user (ADR-082 section 9.1 as amended): signed by the user (None) or by the new agent itself, which carries the
+    user's certificate. A re-pairing thus never ends the consent of an org the former agent joined; a membership the
+    user joined by its own key stays anchored by it."""
+    member = state.principals[user]
+    if member.join_agent is None:
+        return state
+    return replace(state, principals={**state.principals, user: replace(member, join_agent=signer)})
 
 
 Transition = Callable[[OrgState, Body, int, _Context], OrgState]

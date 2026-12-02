@@ -162,7 +162,7 @@ function owe(state: OrgState, scopes: Iterable<string>, user: string): OrgState 
 }
 
 /** `agent_add`: by the user or by the agent itself (nobody else holds a certificate for this key). */
-function agentAdd(state: OrgState, body: Body, seq: number): Promise<OrgState> {
+async function agentAdd(state: OrgState, body: Body, seq: number): Promise<OrgState> {
   if (body.by !== body.user && body.by !== body.subject) fail('log_agent');
   const agent: NewAgent = {
     id: body.subject as string,
@@ -171,7 +171,20 @@ function agentAdd(state: OrgState, body: Body, seq: number): Promise<OrgState> {
     gen: body.gen as number,
     cert: body.cert as string,
   };
-  return addAgent(state, agent, seq);
+  const after = await addAgent(state, agent, seq);
+  return reanchor(after, agent.user, body.by === agent.user ? null : agent.id);
+}
+
+/**
+ * A user's membership whose join an agent signed (`joinAgent`) is anchored anew by every later `agent_add` of the user
+ * (ADR-082 section 9.1 as amended): signed by the user (null) or by the new agent itself, which carries the user's
+ * certificate. A re-pairing thus never ends the consent of an org the former agent joined; a membership the user joined
+ * by its own key stays anchored by it.
+ */
+function reanchor(state: OrgState, user: string, signer: string | null): OrgState {
+  const member = state.principals.get(user)!;
+  if (member.joinAgent === null) return state;
+  return state.with({ principals: withEntry(state.principals, user, { ...member, joinAgent: signer }) });
 }
 
 /** The agent of the `agent` member of a user's `genesis`/`accept`. */
