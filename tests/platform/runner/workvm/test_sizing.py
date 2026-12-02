@@ -510,6 +510,7 @@ def test_a_larger_call_after_the_session_or_task_ended_starts_nothing(
 
     async def body(vms: WorkVms) -> CallFailed:
         hold, _ = await own_standard_start(vms, monkeypatch)
+        closing: asyncio.Task[Any]
         if ending == "session_ended":
             closing = asyncio.create_task(vms.session_ended(session()))
         else:
