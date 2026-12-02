@@ -4,23 +4,30 @@
 // window. A title selects the desktop preview; on a phone, and for board cards, it opens the shared accessible Sheet.
 import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { mainHandle, taskNumber } from '../../../core/agents/name';
 import { selectQuestion } from '../../../core/attention/view';
 import { parseTime } from '../../../core/encoding/time';
 import type { ListId } from '../../../core/lists/ids';
 import { formatEventTime, formatNumber, localTimeZone } from '../../../core/i18n';
 import type { AttentionRow } from '../../../core/store/slices/attention';
 import { PAGE_SIZE } from '../../../core/tasks/list';
-import { taskStatus, taskUrgency } from '../../../core/tasks/tickets';
 import { AnalysisBadge } from '../../analysis/AnalysisBadge';
-import { useAgentLabel, useLabelText } from '../../agents/AgentName';
+import { AgentName } from '../../agents/AgentName';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { WindowedList, type RowAttributes, type RowProps } from '../../lists/WindowedList';
 import { ModeChips } from '../../modes/ModeChips';
 import { Sheet } from '../../responsive/Sheet';
 import { useAppEnv } from '../../shell/context';
-import { sameTaskItem, TaskActivity, type TaskItemData, taskHref, taskKey, TaskState, TaskTitle } from './TaskItem';
+import {
+  ROW_AGENT,
+  sameTaskItem,
+  TaskActivity,
+  type TaskItemData,
+  taskHref,
+  taskKey,
+  TaskState,
+  TaskTitle,
+} from './TaskItem';
 import { StatusBadge, UrgencyBadge } from './tickets';
 
 export type OverviewPresentation = 'list' | 'board';
@@ -81,13 +88,6 @@ const boardAttributes = (item: BoardItem): RowAttributes => ({
 
 function ListSummary({ item, choose }: { readonly item: TaskItemData; readonly choose: () => void }) {
   const { t } = useI18n();
-  const agent = useAgentLabel(item.row);
-  const agentText = useLabelText();
-  const number = taskNumber(item.row);
-  const duplicateAgent =
-    agent.status === 'automatic' && item.title.status === 'verified' && agent.text === item.title.text;
-  const status = taskStatus(item.row);
-  const urgency = taskUrgency(item.row);
   const owner = item.owner ?? t('tasks.owner.unknown');
   return (
     <article className="dw-task-row">
@@ -100,31 +100,16 @@ function ListSummary({ item, choose }: { readonly item: TaskItemData; readonly c
         >
           <TaskTitle title={item.title} />
         </button>
-        {!duplicateAgent && (
-          <span
-            className="inline-flex flex-wrap items-baseline gap-x-1 text-sm text-gray-700"
-            data-testid="tasks.row.agent"
-          >
-            <span
-              className={agent.status === 'given' || agent.status === 'automatic' ? '' : 'text-gray-500'}
-              data-testid="tasks.row.agent.name"
-              data-status={agent.status}
-            >
-              {agentText(agent)}
-            </span>
-            {number !== null && (
-              <span className="text-gray-600 tabular-nums" data-testid="tasks.row.agent.handle">
-                {mainHandle(number)}
-              </span>
-            )}
-          </span>
-        )}
+        <AgentName
+          row={item.row}
+          ids={ROW_AGENT}
+          className="text-sm text-gray-700"
+          dedupeAutomaticAgainst={item.title.status === 'verified' ? item.title.text : undefined}
+        />
         <ModeChips row={item.row} testId="tasks.row.modes" />
         <span className="flex flex-wrap items-center gap-x-2 gap-y-1" data-testid="tasks.row.ticket">
-          {(status !== 'todo' || item.row.main_session_id === null) && (
-            <StatusBadge row={item.row} testId="tasks.row.status" />
-          )}
-          {urgency !== 'normal' && <UrgencyBadge row={item.row} testId="tasks.row.urgency" />}
+          <StatusBadge row={item.row} testId="tasks.row.status" />
+          <UrgencyBadge row={item.row} testId="tasks.row.urgency" />
           {item.assignee !== null && item.assignee !== undefined && (
             <span className="text-xs text-gray-700" data-testid="tasks.row.person" data-person={item.row.assignee_id}>
               {t('tickets.row.person', { name: item.assignee })}
