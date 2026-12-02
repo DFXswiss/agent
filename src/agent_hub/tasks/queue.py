@@ -57,10 +57,10 @@ from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import PROMPT_WITHDRAW, outdated_devices
 from agent_hub.errors import HubError
+from agent_hub.failover import watchdog
 from agent_hub.http.context import HubContext
 from agent_hub.orgs import rights
 from agent_hub.sessions import prompts, rows
-from agent_hub.failover import watchdog
 from agent_hub.sessions.derive import IDLE, RESUMING, STARTUP, STOPPED, SUSPENDED, WORKING
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import Actor, TaskRow, audit, lock_task
@@ -112,22 +112,24 @@ def session_states(connection: Connection, session_ids: list[str]) -> dict[str, 
     return {str(row[0]): (str(row[1]), bool(row[2])) for row in found}
 
 
+REASON_OF_STATE = {
+    WORKING: "session_working",
+    SUSPENDED: "session_paused",
+    RESUMING: "session_paused",
+    IDLE: "not_taken",
+    **dict.fromkeys(STARTUP, "session_starting"),
+}
+"""The reason of an undelivered prompt by the state of its session; any other state (`stopping`) is `session_ending`."""
+
+
 def undelivered_reason(state: str, session: tuple[str, bool] | None) -> str:
     """Why a prompt past `UNDELIVERED_AFTER` has still not reached its session (module docstring, "Undelivered")."""
-    session_state, holds = session or (None, False)
+    session_state, holds = session or ("", False)
     if state == "waiting_for_device":
         return "device_offline"
     if holds:
         return "session_held"
-    if session_state == WORKING:
-        return "session_working"
-    if session_state in (SUSPENDED, RESUMING):
-        return "session_paused"
-    if session_state in STARTUP:
-        return "session_starting"
-    if session_state == IDLE:
-        return "not_taken"
-    return "session_ending"
+    return REASON_OF_STATE.get(session_state, "session_ending")
 
 
 def queue_json(connection: Connection, task_id: UUID, now: datetime, window: int) -> dict[str, Any]:
