@@ -40,8 +40,9 @@ an open delivery, any prompt since the export: `_marker`); then the round does n
    `MESSAGE` and the SSH signature of the resolved identity's key over exactly that commit object (`signer_of`,
    `signing.commit_text`, as `github.commit` signs; CONTRIBUTING: commits are signed). In the switch the row is
    written `merging` with the merge commit's SHA first, then `PATCH /git/refs/heads/<branch> {force: false}` (a branch
-   that moved meanwhile refuses it: the row goes, the next round tries again; a failure after which GitHub may have
-   moved the branch anyway leaves the row to `_open`), then the workspace gets the merged files (one import as
+   that moved meanwhile refuses it: the row goes, the next round tries again; after a failure the branch is read
+   again - holding the merge it goes on as moved, and when GitHub cannot say the row stays for `_open`), then the
+   workspace gets the merged files (one import as
    `github.merge_base` does, the head's contents from the export, the tar written before the switch) and the runner
    remembers it as clean at the merge commit (`merge_prep.remember`): row and notice `merged`. An import that fails is
    `stale`: the notice asks to check out the branch before the next commit. A `merging` row a stopped daemon left
@@ -573,12 +574,16 @@ async def _merged(
         try:
             await client.request("PATCH", ref, body={"sha": sha, "force": False})
         except GitHubError:
-            # GitHub may have moved the branch before the answer was lost (unreachable, a server error): the row goes
-            # only when the branch is known not to hold the merge; otherwise it stays `merging` for `_open`
-            if not await _moved(client, item.repo, pull.branch, sha):
+            # GitHub may have moved the branch before the answer was lost (unreachable, a server error): a branch that
+            # holds the merge goes on as moved (the workspace is updated now, before any turn runs on it), one that
+            # does not loses the row, and when GitHub cannot say the row stays `merging` for the next round's `_open`
+            moved = await _moved(client, item.repo, pull.branch, sha)
+            if moved is None:
+                raise
+            if not moved:
                 async with env.transaction() as conn:
                     await drop(conn, item, pull.base_sha)
-            raise
+                raise
         known = merge_prep.known_of(files, sha, pull.branch)
         outcome = MERGED if await refresh(env, session, item.repo, found, known, packed=packed) else STALE
         async with env.transaction() as conn:
@@ -586,13 +591,12 @@ async def _merged(
     return outcome
 
 
-async def _moved(client: GitHubClient, repo: str, branch: str, merge_sha: str) -> bool:
-    """Whether the branch holds the keeper's merge commit (its head or an ancestor); True also when GitHub cannot say
-    (the `merging` row then stays for the next round's `_open`)."""
+async def _moved(client: GitHubClient, repo: str, branch: str, merge_sha: str) -> bool | None:
+    """Whether the branch holds the keeper's merge commit (its head or an ancestor); None when GitHub cannot say."""
     try:
         return await merge_base._contains(client, repo, quote(branch, safe="/"), merge_sha)
     except GitHubError:
-        return True
+        return None
 
 
 async def merge_note(client: GitHubClient, repo: str, merge_sha: str) -> str:

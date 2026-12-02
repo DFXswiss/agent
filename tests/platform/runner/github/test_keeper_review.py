@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
@@ -729,8 +730,20 @@ def test_a_round_still_running_keeps_the_next_tick_off_and_any_failure_ends_one_
     run10(store_dsn, github, tmp_path, body, guest=files)
 
 
-def test_a_second_waiting_delivery_keeps_the_session_wanted(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
+def test_a_second_waiting_delivery_keeps_the_session_wanted(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two deliveries wait for one session; once the first holds the lock the second still waits, and the keeper must
+    still see the session as wanted (before: a set, emptied by the first)."""
     github = start_github(world=world())
+    inside = asyncio.Event()
+    hold = asyncio.Event()
+    real_rows = queue.open_rows
+
+    async def held_rows(conn: Any, session_id: str) -> Any:
+        inside.set()
+        await hold.wait()  # the first delivery stays inside its lock here
+        return await real_rows(conn, session_id)
 
     async def body(r: R10) -> None:
         sid = await r.session()
@@ -740,11 +753,44 @@ def test_a_second_waiting_delivery_keeps_the_session_wanted(store_dsn: str, star
         tasks = [asyncio.ensure_future(real.advance(sid)) for _ in range(2)]
         await asyncio.sleep(0.01)
         assert real.wanted == {sid: 2}
+        monkeypatch.setattr(queue, "open_rows", held_rows)
         lock.release()
+        async with asyncio.timeout(10):
+            await inside.wait()
+        assert lock.locked()  # the first delivery holds it ...
+        assert real.wanted == {sid: 1}  # ... and the second, still waiting, keeps the session wanted
+        hold.set()
         await asyncio.gather(*tasks)
         assert not real.wanted
 
     run10(store_dsn, github, tmp_path, body)
+
+
+def test_a_lost_answer_of_a_ref_update_github_made_goes_on_as_moved(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """GitHub moved the branch, but its answer was lost: the branch holds the merge, so the keeper finishes the switch
+    at once - the workspace is updated before any turn runs on it (first review, second round)."""
+    github = start_github(world=keyed_world())
+    advance(github, "main", {"docs/new.md": "new\n"})
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await ready(r)
+
+        def lost(request: httpx.Request) -> httpx.Response | None:
+            if request.method == "PATCH" and request.url.path.endswith("/git/refs/heads/feature"):
+                moved_to = json.loads(request.content)["sha"]
+                repo(github).refs["refs/heads/feature"] = moved_to  # GitHub did it ...
+                return httpx.Response(502, json={"message": "bad gateway"})  # ... but the answer is lost
+            return None
+
+        intercept(r, github, lost)
+        assert await keeper.keep(deliverer, item(sid)) == keeper.MERGED
+        assert await rows(r) == [("merged", True)]
+        assert (root_of(r, sid) / "docs" / "new.md").read_text() == "new\n"  # the workspace has the merge
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
 def test_a_commit_remembers_the_artefacts_its_tree_tracks(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
