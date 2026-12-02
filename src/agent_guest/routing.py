@@ -123,8 +123,7 @@ class Route:
     timeout: float | None = None
     on_timeout: Callable[[], Response] | None = None
     """The answer instead of ``503 unavailable`` - after the handler's time, when every handler is busy, or after an
-    unexpected error of the handler (HOT-51 stage 2: a decision hook answers closed, since Claude Code takes a ``503``
-    as no decision and goes on)."""
+    unexpected error of the handler (HOT-51 stage 2: a decision hook always gets its closed answer)."""
 
 
 class BodyReader:
@@ -343,8 +342,7 @@ class Handler(BaseHTTPRequestHandler):
         slots: threading.BoundedSemaphore = server.handler_slots
         if not slots.acquire(blocking=False):
             if route.on_timeout is not None:
-                # every handler is busy: a decision hook gets its closed answer, never the 503 Claude Code takes as
-                # no decision (HOT-51 stage 2)
+                # every handler is busy: a decision hook gets its closed answer (HOT-51 stage 2)
                 self.close_connection = True
                 return route.on_timeout()
             raise HttpError("unavailable")

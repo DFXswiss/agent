@@ -54,11 +54,12 @@ Status: Accepted (2026-11-24)
   guest failure (`session.status failed`, audit `session.failed`); the web shows the reason. `PreToolUse` and
   `UserPromptSubmit` keep their closed answers.
 - **Amended by HOT-51 stage 2 (ADR-371, 2026-12-02): a late decision gets the closed answer in time.** In the
-  incidents of 2026-12-01 the control process answered after more than 10 s (IO pressure); the API server then
-  answered `503` (`HANDLER_TIMEOUT`), which Claude Code takes as no decision and goes on - a tool call could run
-  unchecked - and the late answer ended the session. Now a decision hook is decided in a worker and answered within
+  incidents of 2026-12-01 and 2026-12-02 the control process answered late (IO pressure, several large file
+  transfers at once) and the late answer ended the sessions of the VM. Now a decision hook is decided in a worker and
+  answered within
   `DECISION_SECONDS` (8 s): the decision, else the closed answer (`PreToolUse` `deny`, `UserPromptSubmit` `block`,
-  `{}` for a turn's end); the router sends that closed answer too (`Route.on_timeout`), never `503`, when the API
+  `{}` for a turn's end) - a late or failed decision is answered closed, and the tool does not run; the router sends
+  that closed answer too (`Route.on_timeout`) when the API
   process itself stalls past the server's 10 s, when every handler slot is busy, or when the handler fails
   unexpectedly; a request whose own thread overran 8.5 s (1.5 s before the router's time) answers closed as well and
   treats a decision taken meanwhile as late. A worker that cannot be started answers closed and frees its slot. The
@@ -75,7 +76,11 @@ Status: Accepted (2026-11-24)
   starts the session again (ADR-371 §1). The report of a prompt accepted too late is tried again (1, 2, 4 s; it is
   idempotent), since the session would otherwise stay `working` without a turn; the control process checks
   `answer_by` once more right before it writes an acceptance, and the deadlines count from the request's arrival.
-  The control calls of a turn's end are repeated only when they never reached the control process (`apisock.SENT`).
+  The control calls of a turn's end are repeated for about half a minute: the session lookup and `session.turn_ended`
+  (idempotent) also after a call that was sent but not answered in time, the record `session.hook` only when it never
+  reached the control process (`apisock.SENT`); a record that still fails is only counted, the turn is still ended.
+  So a control process busy for a while - several large file transfers at once (checkout import, export for a work
+  VM, restore) - no longer ends the sessions of its VM at a turn's end.
   Known limits (counted, follow-ups of HOT-51 stage 2): a session notice or ping batch an addon took from the control
   process just before the deadline is lost with the late answer; `session.turn_ended` names no turn, so a turn's end
   delivered after its retries could mark a newer turn `idle`; a turn's end whose session could not even be named

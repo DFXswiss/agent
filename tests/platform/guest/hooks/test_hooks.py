@@ -766,8 +766,8 @@ def direct(
 def test_unreachable_control_process_never_answers_a_turns_end_with_503(
     guest_config: GuestConfig, schemas: SchemaSet, monkeypatch: pytest.MonkeyPatch, fail: str, body: dict[str, Any]
 ) -> None:
-    """HOT-51 stage 2: a turn's end has no decision, so it is answered `{}` after the attempts of `_again` - never
-    the `503` Claude Code takes as a missing decision; the failure is counted."""
+    """HOT-51 stage 2: a turn's end has no decision, so it is answered `{}` after the attempts of `_again`; the
+    failure is counted."""
     monkeypatch.setattr(hooks, "SLEEP", lambda seconds: None)
     control = FakeControl(fail)
     before = hooks.STATS.snapshot()["errors"]

@@ -36,17 +36,20 @@ Every request:
    counted and journaled as ``guest.error hook_handler_failed``; the decision itself never changes.
 6. Fail closed (ADR-064 section 2, ADR-371 stage 2): a decision hook (``DECISION_EVENTS``: ``UserPromptSubmit``,
    ``PreToolUse``, ``Stop``, ``StopFailure``) is decided in a worker thread and answered within ``DECISION_SECONDS``
-   (below the server's ``HANDLER_TIMEOUT``, whose ``503`` Claude Code would take as no decision): the decided answer
+   (below the server's ``HANDLER_TIMEOUT``): the decided answer
    (with the addon texts that are ready), else the closed answer - ``PreToolUse`` ``deny``, ``UserPromptSubmit``
    ``block``, ``{}`` for ``Stop``/``StopFailure``; the router answers the same closed answer when even its own
-   ``HANDLER_TIMEOUT`` passed (``Route.on_timeout``), never ``503``. The decision ops carry ``answer_by``
+   ``HANDLER_TIMEOUT`` passed (``Route.on_timeout``). The decision ops carry ``answer_by``
    (``ANSWER_MARGIN_SECONDS`` before the deadline): a decision the control process takes after it is the closed one
    (no prompt accepted, no question asked, the deny journaled), and once the closed answer left, no decision op is sent
    at all (``prompt.check`` with ``prompt`` null: the refusal). A decision that still comes later is counted
    (``guest.error hook_handler_failed``); it ends the session only when the guest's state contradicts what Claude Code
    got (a prompt accepted that Claude Code saw blocked). The control calls of a turn's end are tried again
-   (``TURN_RETRY_SECONDS``; its answer is ``{}`` anyway), so a short outage of the control process does not lose the
-   turn's end. The workers are bounded like the server's handlers (``WORKERS``): when all are busy a ``PreToolUse`` or
+   (``TURN_RETRY_SECONDS``, about half a minute; its answer is ``{}`` anyway) - the session lookup and the idle
+   addon's ``session.turn_ended`` (idempotent) also after a call that was sent but not answered in time, the record
+   ``session.hook`` only when it never reached the control process; a record that still fails is only counted. So a
+   control process busy for a while (large file transfers of several sessions) does not lose the turn's end and does
+   not end the session. The workers are bounded like the server's handlers (``WORKERS``): when all are busy a ``PreToolUse`` or
    ``UserPromptSubmit`` is answered closed at once. An addon of a decorated answer does not run once Claude Code has
    its answer (it would consume what it cannot deliver; a text that was ready too late is counted and lost).
    Reported to the control process (``session.hook_failed``), which ends the session with ``hook_unavailable``: the
@@ -378,27 +381,37 @@ def _decide(
         return _pre_tool_use(context, session["id"], body, box)
     if event == "UserPromptSubmit":
         return _user_prompt_submit(context, session["id"], body, box)
-    return _again(event, lambda: _other(context, event, session, body))
+    if event in TURN_EVENTS:
+        try:
+            return _again(event, lambda: _other(context, event, session, body))
+        except ApiSockError:
+            # only the record of the turn's end failed (the control process is overloaded, e.g. by large file
+            # transfers): counted, and the turn is still ended by its addon - the session goes on (HOT-51 stage 2)
+            _failure(context, session["id"])
+            return {}, "none"
+    return _other(context, event, session, body)
 
 
-TURN_RETRY_SECONDS = (1.0, 2.0, 4.0)
+TURN_RETRY_SECONDS = (1.0, 2.0, 4.0, 8.0, 16.0)
 """The waits before the next attempt of a control call of a turn's end (HOT-51 stage 2): its answer to Claude Code is
-always `{}` and has left, so the call is tried again instead of ending the session; `session.turn_ended` is
-idempotent."""
+always `{}` and has left, so the call is tried again instead of ending the session - over about half a minute plus
+the calls' own time, long enough for a control process busy with large file transfers."""
 SLEEP: Callable[[float], None] = time.sleep
 
 
-def _again[T](event: str, call: Callable[[], T]) -> T:
+def _again[T](event: str, call: Callable[[], T], *, repeatable: bool = False) -> T:
     """`call`, for a turn's end (`TURN_EVENTS`) again after each wait of `TURN_RETRY_SECONDS` while the control
-    process cannot be reached (`ApiSockError` `unavailable`); other events once."""
+    process cannot be reached (`ApiSockError` `unavailable`); other events once. A call that was sent but not answered
+    in time (`apisock.SENT`) is repeated only when it is `repeatable` (idempotent: the session lookup, the turn's end
+    `session.turn_ended`); else a repeat could write its record twice."""
     if event not in TURN_EVENTS:
         return call()
     for wait in TURN_RETRY_SECONDS:
         try:
             return call()
         except ApiSockError as error:
-            if error.code != "unavailable" or SENT in error.detail:
-                raise  # refused, or sent and maybe done: a repeat could record the turn's end twice
+            if error.code != "unavailable" or (SENT in error.detail and not repeatable):
+                raise
         SLEEP(wait)
     return call()
 
@@ -429,7 +442,8 @@ def _decorate(
         if call.decorate and not due():
             break
         try:
-            text = _again(call.event, partial(addon.handle, context, call))
+            # the addons of a turn's end (`hook_addons/idle.py`: `session.turn_ended`) are idempotent
+            text = _again(call.event, partial(addon.handle, context, call), repeatable=True)
         except Exception:
             sys.stderr.write(f"agent-guest-api: hook addon {name} failed\n")
             traceback.print_exc(file=sys.stderr)
@@ -459,9 +473,9 @@ def _decorate(
 
 
 DECISION_SECONDS = 8.0
-"""The deadline of a decision hook's answer (HOT-51 stage 2): below the server's `HANDLER_TIMEOUT` (10 s, after which
-it would answer `503`, which Claude Code takes as no decision and goes on) and well below Claude Code's own 15 s. What
-is not decided by then gets the closed answer in time (`_Answer`, module docstring step 6)."""
+"""The deadline of a decision hook's answer (HOT-51 stage 2): below the server's `HANDLER_TIMEOUT` (10 s) and well
+below Claude Code's own 15 s. What is not decided by then gets the closed answer in time (`_Answer`, module docstring
+step 6)."""
 ANSWER_MARGIN_SECONDS = 1.5
 """The control process decides by `DECISION_SECONDS` less this margin (`answer_by`), so its decision - commit, reply
 and the scheduling of this process included - still reaches the request before the deadline; after it the decision op
@@ -682,7 +696,7 @@ def _handle(
     closed = closed_answer(event)
     uid = peer.peer_uid(context.config.peer_table, request.server, request.peer)
     try:
-        session = _again(event, lambda: context.control.resolve_session(token, uid))
+        session = _again(event, lambda: context.control.resolve_session(token, uid), repeatable=True)
     except AuthLimited as error:
         STATS.count("unauthorized")
         return rate_limited(error.retry_after)
@@ -738,7 +752,7 @@ def _answer(
         if closed is not None:
             return json_response(closed)
         if event in TURN_EVENTS:
-            return json_response({})  # a turn's end has no decision: never the 503 of a missing one
+            return json_response({})  # a turn's end has no decision: its answer is always `{}`
         raise HttpError("unavailable") from None
     if box is not None and not box.decided(json_response(answer), decision):
         _late(context, session_id, event, decision)

@@ -1,6 +1,6 @@
 """HOT-51 stage 2 (ADR-371): a decision hook answers within ``DECISION_SECONDS`` even when the control process is held
-up (the incidents of 2026-12-01: IO pressure on the VM, the control process answered after more than 10 s, the API
-server answered ``503`` and the guest ended the sessions). What is not decided in time gets the closed answer; a late
+up (the incidents of 2026-12-01 and 2026-12-02: IO pressure, large file transfers; the guest ended the sessions). What
+is not decided in time gets the closed answer; a late
 decision ends the session only when the guest's state now contradicts what Claude Code got."""
 
 from __future__ import annotations
@@ -152,6 +152,81 @@ def test_a_turns_end_tries_the_control_process_again(
     assert control.reported() == []
 
 
+class Overloaded(Control):
+    """A control process busy with large file transfers of several sessions (the waves of 2026-12-02): its first
+    answers to the session lookup, the record of a turn's end and `session.turn_ended` come after the client's own
+    time, so each such call fails as sent but unanswered (`apisock.SENT`)."""
+
+    def __init__(self, late: int) -> None:
+        super().__init__()
+        self.late = {"session.resolve": late, "session.hook": late, "session.turn_ended": late}
+
+    def _late(self, name: str) -> None:
+        if self.late.get(name, 0) > 0:
+            self.late[name] -= 1
+            raise ApiSockError("unavailable", [SENT])
+
+    def resolve_session(self, token: str | None, peer_uid: int | None = None) -> dict[str, Any]:
+        self._late("session.resolve")
+        return super().resolve_session(token, peer_uid)
+
+    def append(self, kind: str, body: dict[str, Any], session_id: str | None = None) -> int:
+        if kind == "session.hook":
+            self._late("session.hook")
+        return super().append(kind, body, session_id)
+
+    def call(self, op: str, args: dict[str, Any] | None = None, timeout: float | None = None) -> dict[str, Any]:
+        self._late(op)
+        return super().call(op, args, timeout)
+
+
+class TurnEnded:
+    """The idle addon's call of `session.turn_ended` against the control stand-in."""
+
+    events = frozenset({"Stop", "StopFailure"})
+
+    def __init__(self) -> None:
+        self.ended: list[str] = []
+
+    def handle(self, context: ApiContext, call: HookCall) -> str | None:
+        context.control.call("session.turn_ended", {"session_id": call.session_id})
+        self.ended.append(call.event)
+        return None
+
+
+@pytest.mark.parametrize("event", ["Stop", "StopFailure"])
+def test_a_turns_end_survives_a_control_process_busy_with_file_transfers(
+    guest_config: GuestConfig, schemas: SchemaSet, monkeypatch: pytest.MonkeyPatch, event: str
+) -> None:
+    """The case of 2026-12-02 08:03 CET: the control process answers after more than the client's time; the session
+    lookup and the turn's end are tried again until it answers, the record is only counted - the turn is ended and
+    the session is not ended."""
+    monkeypatch.setattr(hooks, "SLEEP", lambda seconds: None)
+    monkeypatch.setattr(hooks, "DECISION_SECONDS", REAL_DEADLINE)
+    control = Overloaded(late=2)
+    idle = TurnEnded()
+    response = handle(guest_config, schemas, control, event, hook_body(event), addons=[("idle", cast(HookAddon, idle))])
+    assert (response.status, body_of(response)) == (200, {})
+    eventually(lambda: idle.ended == [event])
+    assert control.reported() == []  # the session goes on
+    assert [op for op, _ in control.calls].count("session.turn_ended") == 3  # two late answers, then in time
+
+
+def test_a_turns_end_whose_record_never_gets_through_still_ends_the_turn(
+    guest_config: GuestConfig, schemas: SchemaSet, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(hooks, "SLEEP", lambda seconds: None)
+    monkeypatch.setattr(hooks, "DECISION_SECONDS", REAL_DEADLINE)
+    control = Overloaded(late=0)
+    control.late["session.hook"] = 99  # the record is sent but never answered in time
+    idle = TurnEnded()
+    handle(guest_config, schemas, control, "Stop", hook_body("Stop"), addons=[("idle", cast(HookAddon, idle))])
+    eventually(lambda: idle.ended == ["Stop"])
+    assert control.reported() == []
+    assert failures(control) == 1
+    assert control.late["session.hook"] == 98  # sent once, never repeated (it might have been written)
+
+
 def test_a_call_that_reached_the_control_process_is_not_repeated(monkeypatch: pytest.MonkeyPatch) -> None:
     """`_again` retries only a call that never reached the control process: one that was sent may have run (a repeat
     would record the turn's end twice)."""
@@ -186,7 +261,7 @@ def test_a_turns_end_without_any_control_process_answers_in_time(
     monkeypatch.setattr(hooks, "SLEEP", lambda seconds: None)
     control = Control(fail=("session.resolve",))
     response = handle(guest_config, schemas, control, "Stop", hook_body("Stop"))
-    assert (response.status, body_of(response)) == (200, {})  # never the 503 of a missing decision
+    assert (response.status, body_of(response)) == (200, {})
 
 
 def test_an_answer_that_left_late_is_reported_once_the_session_is_known(
@@ -224,7 +299,7 @@ def test_the_router_answers_closed_when_even_its_own_time_passed(
     guest_config: GuestConfig, schemas: SchemaSet, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The API process stalls past the server's `HANDLER_TIMEOUT` before the deadline's answer: the router sends the
-    closed answer, never the `503` Claude Code would take as no decision."""
+    closed answer."""
     monkeypatch.setattr(hooks, "DECISION_SECONDS", 5.0)
     control = Control(slow=("hook.pre_tool_use",))
     context = ApiContext(config=guest_config, schemas=schemas, control=cast(ApiClient, control))
@@ -314,7 +389,7 @@ def test_with_every_handler_busy_the_router_answers_a_tool_call_closed(
     guest_config: GuestConfig, schemas: SchemaSet
 ) -> None:
     """All of the server's handler slots are taken (model and MCP requests, slow hooks): a `PreToolUse` gets `deny`,
-    never the `503` that lets Claude Code run the tool unchecked."""
+    the closed answer: the tool does not run."""
     context = ApiContext(config=guest_config, schemas=schemas, control=cast(ApiClient, Control()))
     api = server.ApiHttpServer(replace(guest_config, api_port=0), Router(hooks.routes([])), context)
     while api.handler_slots.acquire(blocking=False):
@@ -369,11 +444,9 @@ def test_a_decision_in_time_carries_the_addon_texts(
 def test_a_decision_after_eleven_seconds_never_lets_the_tool_run(
     guest_config: GuestConfig, schemas: SchemaSet, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The security finding of HOT-51 stage 2, with the real limits through the real API server: the control process
-    decides a `PreToolUse` only after 11 s. Before, the server answered `503` after its 10 s (`HANDLER_TIMEOUT`) -
-    Claude Code takes that as no decision and runs the tool unchecked - and the guest ended the session only for an
-    answer of 14 s or more. Now Claude Code gets `deny` in time (before the server's limit), so the tool does not run;
-    the late `allow` changes nothing and the session goes on."""
+    """With the real limits through the real API server: the control process decides a `PreToolUse` only after 11 s.
+    Claude Code gets the closed `deny` in time, so the tool does not run; the late `allow` changes nothing and the
+    session goes on."""
     monkeypatch.setattr(hooks, "DECISION_SECONDS", REAL_DEADLINE)
     control = Control(slow=("hook.pre_tool_use",))
     context = ApiContext(config=guest_config, schemas=schemas, control=cast(ApiClient, control))
@@ -392,7 +465,7 @@ def test_a_decision_after_eleven_seconds_never_lets_the_tool_run(
         status, payload = answer.status, json.loads(answer.read())
         elapsed = time.monotonic() - started
         connection.close()
-        assert status == 200  # not the 503 Claude Code would take as no decision
+        assert status == 200
         assert payload == hooks.closed_answer("PreToolUse")
         assert payload["hookSpecificOutput"]["permissionDecision"] == "deny"
         assert REAL_DEADLINE <= elapsed < server.HANDLER_TIMEOUT
