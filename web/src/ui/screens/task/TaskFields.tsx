@@ -3,7 +3,8 @@
 // urgency, person, topic, GitHub organisation and repository and the description (sealed in `task.meta`). "Edit" opens
 // the ticket form (`TicketForm.tsx`): the hub fields that changed go to `PUT …/fields`, changed sealed fields as a new
 // `task.meta` with the full set. A task without a main session (a captured task) offers "Start agent": its first prompt,
-// preset with the title, a blank line and the description, editable.
+// preset with the title, a blank line and the description, editable. Below the fields the custom fields and labels
+// (`TaskCustomFields.tsx`) and the links (`TaskLinks.tsx`) of ADR-455.
 import { useCallback, useId, useMemo, useState } from 'react';
 import type { Store } from '../../../core/store/store';
 import { PROMPT_MAX, sendErrorCode } from '../../../core/tasks/send';
@@ -32,6 +33,8 @@ import { useAppEnv } from '../../shell/context';
 import type { Directory } from '../../../core/tasks/directory';
 import { topicLabel, UrgencyBadge, useTopics } from '../tasks/tickets';
 import { TicketForm, type TicketValues } from '../tasks/TicketForm';
+import { TaskCustomFields } from './TaskCustomFields';
+import { TaskLinks } from './TaskLinks';
 
 /**
  * The open forms of the panel per task – the edit form's values, the "Start agent" prompt – kept while the panel is
@@ -249,6 +252,8 @@ export function TaskFields({
             : t('tickets.panel.failed', { reason: error(code.code).title })}
         </p>
       )}
+      <TaskCustomFields row={row} writer={writer} />
+      <TaskLinks row={row} writer={writer} />
       {row.main_session_id === null && row.state !== 'closed' && (
         <StartAgent row={row} writer={writer} title={meta.title} description={meta.description} />
       )}

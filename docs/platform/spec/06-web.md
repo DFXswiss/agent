@@ -628,9 +628,9 @@ further" button that starts the next request of at most 10 pages. While a search
 included), topic (choose, or create a sealed `topic.profile`), GitHub organisation and repository (suggestions, free
 input allowed), urgency (preset normal); it sends `POST /v1/tasks` with the sealed `task.meta` alone, so no agent
 starts. Rows show status, urgency, person and topic. The status is the person's bookkeeping, not the agent's state,
-and never reads like a working agent: `todo` "To do" / "Zu erledigen", `inProgress` "Begun" / "Angefangen" (not "In
-progress" / "In Arbeit": a begun task may have no agent working on it), `completed` "Completed" / "Erledigt"; the cards
-of the start page do not show it (§4.0). Both lists filter by person, topic, urgency and status at the hub
+and never reads like a working agent in English: `todo` "To do", `inProgress` "Begun" (not "In progress": a begun task
+may have no agent working on it), `completed` "Completed"; in German the words of the owner's lists (ADR-455 §5):
+"Offen", "In Arbeit", "Erledigt". The cards of the start page do not show it (§4.0). Both lists filter by person, topic, urgency and status at the hub
 (`assignee`, `topic`, `urgency`, `status`) and by GitHub organisation and repository in the browser with the bounded
 search above. The task page shows the fields with "Edit" (`PUT /v1/tasks/{task}/fields`; title, description,
 organisation and repository as a new sealed `task.meta`), the status as a choice (completed closes the task), and for a
@@ -649,7 +649,36 @@ again when a filter changes, when a row of the shown workgroups appears or chang
 after a reconnect; a list filtered by group loads again then too (a row frame does not carry the group); a failed request keeps
 the last numbers and says so. Sort: latest activity (default), newest, most urgent (`order=urgency`). Home links the
 dashboard ("Dashboard of all tasks"), so it is one click from Home and from the menu. "Capture task" captures in the
-route's organization.
+route's organization; once a topic is chosen it shows the topic's custom fields and the organization's labels, which
+follow the capture as the task's first `task.fields` (a unique text another task of the topic holds is refused first).
+
+**Labels, table view and saved views ([ADR-455](../adr/455-jira-like-tickets.md) §3, §5, §6).** A filter "Label" (the
+organization's labels, sealed `label.profile`) filters the opened `task.fields` of the loaded rows with the bounded
+search above; "Manage labels" creates, renames, colors and archives them. A view switch "List | Table" (`tasks.mode`;
+the list is the default and unchanged) shows the table (`TableView`, a component of its own that another mode of the
+switch – a board – can sit beside):
+
+- Rows are the dashboard's rows with its hub filters and paging; columns are chosen and ordered by the user ("Columns":
+  show or hide, move left or right, narrower or wider; a column's edge can be dragged): number, title, status,
+  urgency, person, topic, GitHub organisation, repository, labels, workgroup, created, last activity, and the custom
+  fields of the topic filter once one is set.
+- Sort by every column (a click on the header: ascending, descending, none). Activity, creation and urgency descending
+  are hub orders; every other order sorts the loaded rows, with "Load all to sort" (the bounded search of ADR-086).
+- Filter per column in the header: status, urgency, person and topic are the hub filters; title, organisation,
+  repository and text fields a text, labels and choice fields one or more options, integer and date fields a range,
+  yes/no fields yes, no or empty – in the browser over the opened values with the bounded search.
+- Inline edit where the user may write the task: status, urgency, person, topic (`PUT /v1/tasks/{task}/fields`), title
+  and repository (a new `task.meta`), labels and custom fields (a new `task.fields`, a unique text checked first).
+- The list of the owner – ID, Repo, Name, Dringlichkeit, Zuständig, Status, Aktiv – is this table with a topic whose
+  fields are "ID" (unique text), "Dringlichkeit" (integer 1–10) and "Aktiv" (yes/no); German column words of the
+  built-ins are "Name" (title), "Repo", "Zuständig" (person), "Status", "Prio" (urgency).
+- Phone: the table scrolls sideways inside its frame (`table.frame`); the page never does.
+
+"Views" beside the switch: the saved views the user sees (own ones and those shared in the organization; sealed
+`view.profile` on the hub, so the same in every browser, E-50) – choosing one applies its filters, mode, columns,
+order and widths; for the user's own view "Save view" (the dashboard as it is now), "Rename", "Share" / "Make private"
+and "Delete" (confirmed); "Save as …" saves the dashboard as a new view, private or shared (also a copy of a view of
+someone else). A view of another member is never changed: an event of another author on its `ref` is ignored.
 
 ### 5.1b Resume notice (task page, KOR-33, ADR-072 §7)
 
@@ -742,12 +771,42 @@ the task keeps working.
 - **Fields**: the ticket fields panel of E-41 (status, urgency, person, topic, GitHub organisation, repository,
   description) with "Edit" and the status choice for writers – the same form and requests (`TaskFields`); readers see
   it read-only. On this tab the panel is not repeated below the page header.
+- **Custom fields and labels** ([ADR-455](../adr/455-jira-like-tickets.md) §2, §3; `TaskCustomFields`, inside the
+  fields panel): the fields of the task's topic (sealed `topic.fields`), each with its value and "Edit" for writers – a
+  new sealed `task.fields` with the full set of values and labels (`POST /v1/events`); integer (range), single and
+  multiple choice, text, date, yes/no. An archived field shows only where the task holds a value; a value whose field
+  or option is archived or that no longer fits the definition shows with a hint ("archived field", "archived option",
+  "does not match the field's definition") and is kept. A unique text is checked before it is written: every task of
+  the topic in the readable workgroups is listed (hub filter `topic`, every page) and their `task.fields` opened; a value
+  another task holds (trimmed, any case) is refused, and a value two tasks hold already shows "not unique". Values of
+  fields the current topic does not define stay under "Fields of another topic". "Fields of this topic" opens the
+  definitions (any member): add a field (name, type), rename, set the range, mark a text unique, add, rename and
+  archive options, archive or restore a field; "Save fields" writes the full set. Labels of the organization (sealed
+  `label.profile`) as chips, "Edit labels" for writers (at most 20), "Manage labels" (create, rename, color, archive).
+- **Links** (ADR-455 §4, `TaskLinks`): `GET /v1/tasks/{task}/links`, both directions ("blocks", "is blocked by",
+  "relates to", "duplicates", "is duplicated by") with the other task's number and title; "Remove" for writers
+  (`DELETE /v1/tasks/{task}/links/{link}`); "Add link": the kind and a task picked by number or by title (the bounded
+  title search of §5.1a over the readable workgroups), `POST /v1/tasks/{task}/links` (the inverse kinds are written on
+  the other task). A hub without the routes (404) shows "The hub does not support links between tasks yet."
 - **Pull requests**: the linked pull requests with their state (the list of §5.6).
 - While the workgroup's key is missing (ADR-058 §2) the "being unlocked" line stands above the tab instead of replacing
   it: the metadata stays visible; the title shows as loading and the panel's sealed fields (description, GitHub
   organisation, repository) as "–", as the panel shows them on the other tabs; the section of the pull requests appears,
   and reads them, once the key is there (one status line, not two).
 - Phone: one column, long values wrap; the tab never scrolls sideways at 375 px.
+
+### 5.2c History (`/o/:org/t/:task?tab=history`, tab History, ADR-455 §1)
+
+Who changed which field of the task when, old → new, oldest first (`ui/task-tabs/history/`, `core/tasks/history.ts`).
+Not a store of its own: the join of the task's audit rows (`GET /v1/orgs/{org}/audit?task=`, paged back to the start, at
+most 20 pages of 200 rows – beyond that the tab says how far it read) and its verified `task.meta` and `task.fields`
+events (`GET /v1/scopes/{wg}/events?kinds=task.meta,task.fields&task=`). Entries: created, captured or imported
+(`task.create`, with the initial urgency, person and topic of a newer hub; an older task shows them as "not recorded"),
+status, urgency, person and topic (`task.fields` rows: the new value, the old one is the previous value), closed,
+reopened, links added and removed (`task.link`, `task.unlink`), and from the events title, description, GitHub
+organisation and repository, every custom value (named by the topic's definitions) and the labels. Each entry names
+who (a person from the member directory, an agent marked "by agent", a device, the platform) and when; an event the
+browser holds no key for shows as "locked", never as empty.
 
 ### 5.2 Chat (`/o/:org/t/:task?tab=chat`, tab Chat)
 

@@ -17,9 +17,11 @@ import { useId, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { meOrgs } from '../../../core/account/session';
 import { isSituation, type Situation, SITUATIONS, situationList } from '../../../core/attention/situation';
-import { ORDERS, type Order } from '../../../core/tasks/filters';
+import { NONE, ORDERS, type Order } from '../../../core/tasks/filters';
 import { readableWorkgroups } from '../../../core/tasks/overview';
 import { writableWorkgroups } from '../../../core/tasks/send';
+import { type ColumnFilter, DEFAULT_CONFIG, hubOrder, type TableConfig } from '../../../core/tasks/table';
+import { type SavedView, type ViewBody, VIEW_MODES, type ViewMode } from '../../../core/tasks/views';
 import { useNow } from '../../countdown/useNow';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
@@ -30,7 +32,12 @@ import { useDirectories, useDirectory, useOrgView } from './hooks';
 import { TaskCounters, useTaskCounts } from './TaskCounters';
 import { StateFilter, TaskTable } from './TaskTable';
 import { hubKey, NO_FILTERS, type TicketFilterValues, TicketFilters, ticketFiltered } from './TicketFilters';
-import { selectLogs } from './tickets';
+import { selectLogs, useTopicsOf } from './tickets';
+import { useFieldDefs, useLabelsOf } from './fieldkit';
+import { LabelsDialog } from './LabelsDialog';
+import { TableView } from './TableView';
+import { ViewsBar } from './ViewsBar';
+import '../../../core/i18n/lazy/ticketing';
 
 const FIELD = 'flex w-full min-w-0 items-center gap-2 sm:w-auto';
 const SELECT = 'min-h-11 min-w-0 max-w-full flex-1 rounded border border-gray-300 px-2 sm:flex-none';
@@ -81,6 +88,7 @@ export function OverviewScreen() {
   const wgId = useId();
   const searchId = useId();
   const orderId = useId();
+  const labelFilterId = useId();
   const { state, userId } = useOrgView(org);
   const profile = useStore((store) => store.me.profile, app.store);
   // every organization of the user, the route's first
@@ -101,6 +109,19 @@ export function OverviewScreen() {
   const [search, setSearch] = useState('');
   const [tickets, setTickets] = useState<TicketFilterValues>(NO_FILTERS);
   const [order, setOrder] = useState<Order>('activity');
+  const [mode, setMode] = useState<ViewMode>('list');
+  const [labelId, setLabelId] = useState('');
+  const [table, setTable] = useState<TableConfig>(DEFAULT_CONFIG);
+  const [activeView, setActiveView] = useState<string | null>(null);
+  const [dialog, setDialog] = useState(false);
+  const labelsBy = useLabelsOf(all);
+  const topicsBy = useTopicsOf(all);
+  // the custom fields of the topic filter: its organization is the one whose topics name it
+  const topicOrg =
+    tickets.topic === '' || tickets.topic === NONE
+      ? null
+      : ([...topicsBy].find(([, topics]) => topics.some((topic) => topic.id === tickets.topic))?.[0] ?? null);
+  const fields = useFieldDefs(topicOrg ?? org, topicOrg === null ? null : tickets.topic);
   // the organizations with a verified log (the others appear once verified); one when chosen
   const verified = all.filter((id) => logs.has(id));
   const shown = verified.includes(chosenOrg) ? [chosenOrg] : verified;
@@ -112,7 +133,13 @@ export function OverviewScreen() {
   const place = places.find((item) => item.wg === chosen) ?? null;
   const wgs = place === null ? places.map((item) => item.wg) : [place.wg];
   const listOrgs = place === null ? shown : [place.org];
-  const key = hubKey(filter, tickets, order);
+  // the table orders by its sort (the hub's order where it has one, else the browser's over the latest activity)
+  const listOrder = mode === 'table' ? ((hubOrder(table.sort) as Order | null) ?? 'activity') : order;
+  const key = hubKey(filter, tickets, listOrder);
+  const labelFilters = useMemo(
+    (): ColumnFilter[] => (labelId === '' ? [] : [{ column: 'labels', kind: 'options', values: [labelId] }]),
+    [labelId],
+  );
   const loaded = useTaskCounts(listOrgs, key, place?.wg ?? null, wgs);
   // until the route's log is verified and the user is known (two checks, KOR-32: the merged coverage of Vitest and
   // the browser counts each condition on its own)
@@ -142,6 +169,8 @@ export function OverviewScreen() {
     place !== null ||
     mine ||
     search.trim() !== '' ||
+    labelId !== '' ||
+    table.filters.length > 0 ||
     ticketFiltered(tickets);
   const reset = () => {
     setChosenOrg('');
@@ -150,7 +179,61 @@ export function OverviewScreen() {
     setMine(false);
     setSearch('');
     setTickets(NO_FILTERS);
+    setLabelId('');
+    setTable({ ...table, filters: [] });
   };
+  // the dashboard as a saved view (ADR-455 section 6) and back
+  const current: Omit<ViewBody, 'name' | 'shared'> = {
+    mode,
+    filters: {
+      org: chosenOrg,
+      wg: chosen,
+      state: filter ?? '',
+      overview: tickets.overview,
+      status: tickets.status,
+      urgency: tickets.urgency,
+      assignee: tickets.assignee,
+      topic: tickets.topic,
+      github_org: tickets.githubOrg,
+      github_repo: tickets.githubRepo,
+      labels: labelId === '' ? [] : [labelId],
+      columns: table.filters,
+      mine,
+      search,
+      order,
+    },
+    columns: table.columns,
+    sort: table.sort,
+    widths: table.widths,
+  };
+  const apply = (view: SavedView) => {
+    const chosenFilters = view.filters;
+    setActiveView(view.id);
+    setMode(view.mode);
+    setChosenOrg(chosenFilters.org);
+    setChosen(chosenFilters.wg);
+    setFilter(chosenFilters.state === '' ? null : chosenFilters.state);
+    setTickets({
+      overview: chosenFilters.overview,
+      status: chosenFilters.status,
+      urgency: chosenFilters.urgency,
+      assignee: chosenFilters.assignee,
+      topic: chosenFilters.topic,
+      githubOrg: chosenFilters.github_org,
+      githubRepo: chosenFilters.github_repo,
+    });
+    setLabelId(chosenFilters.labels[0] ?? '');
+    setMine(chosenFilters.mine);
+    setSearch(chosenFilters.search);
+    setOrder((ORDERS as readonly string[]).includes(chosenFilters.order) ? (chosenFilters.order as Order) : 'activity');
+    setTable({
+      columns: view.columns.length === 0 ? DEFAULT_CONFIG.columns : view.columns,
+      sort: view.sort,
+      widths: view.widths,
+      filters: chosenFilters.columns,
+    });
+  };
+  const labelOptions = [...labelsBy.values()].flat().filter((item) => !item.archived);
   const writable = writableWorkgroups(state, userId);
   const home = `/o/${encodeURIComponent(org)}`;
   const heading = (
@@ -183,8 +266,32 @@ export function OverviewScreen() {
       </main>
     );
   }
+  const empty = filtered ? (
+    <div className="flex flex-wrap items-center gap-2 text-gray-700">
+      <p>{t('tasks.overview.no-match')}</p>
+      <button type="button" className="min-h-11 underline" onClick={reset} data-testid="tasks.filter.reset">
+        {t('tasks.filter.reset')}
+      </button>
+    </div>
+  ) : (
+    <div className="flex flex-col items-start gap-2 text-gray-700">
+      <p>{t('tasks.overview.empty')}</p>
+      <p>{t('tasks.overview.how')}</p>
+      <Link
+        className="flex min-h-11 items-center rounded bg-blue-700 px-4 text-white"
+        to={home}
+        data-testid="tasks.overview.create"
+      >
+        {t('tasks.overview.create')}
+      </Link>
+    </div>
+  );
   return (
-    <main className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4" data-testid="tasks.overview">
+    <main
+      className={`mx-auto flex w-full ${mode === 'table' ? 'max-w-6xl' : 'max-w-3xl'} min-w-0 flex-col gap-4 p-4`}
+      data-testid="tasks.overview"
+      data-mode={mode}
+    >
       {heading}
       <TaskCounters
         loaded={loaded}
@@ -263,60 +370,135 @@ export function OverviewScreen() {
           />
           {t('tasks.filter.mine')}
         </label>
-        <div className={FIELD}>
-          <label htmlFor={orderId} className="text-sm">
-            {t('tasks.order.label')}
-          </label>
-          <select
-            id={orderId}
-            className={SELECT}
-            value={order}
-            onChange={(event) => setOrder(event.target.value as Order)}
-            data-testid="tasks.order"
-          >
-            {ORDERS.map((value) => (
-              <option key={value} value={value}>
-                {t(`tasks.order.${value}`)}
-              </option>
-            ))}
-          </select>
-        </div>
+        {mode === 'list' && (
+          <div className={FIELD}>
+            <label htmlFor={orderId} className="text-sm">
+              {t('tasks.order.label')}
+            </label>
+            <select
+              id={orderId}
+              className={SELECT}
+              value={order}
+              onChange={(event) => setOrder(event.target.value as Order)}
+              data-testid="tasks.order"
+            >
+              {ORDERS.map((value) => (
+                <option key={value} value={value}>
+                  {t(`tasks.order.${value}`)}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+        {labelOptions.length > 0 && (
+          <div className={FIELD}>
+            <label htmlFor={labelFilterId} className="text-sm">
+              {t('ticketing.labels.filter')}
+            </label>
+            <select
+              id={labelFilterId}
+              className={SELECT}
+              value={labelId}
+              onChange={(event) => setLabelId(event.target.value)}
+              data-testid="tasks.filter.label"
+            >
+              <option value="">{t('tickets.filter.any')}</option>
+              {labelOptions.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
       </div>
       <TicketFilters org={org} orgs={listOrgs} values={tickets} onChange={setTickets} />
-      <TaskTable
-        org={org}
-        orgs={listOrgs}
-        listId="tasks.overview"
-        wgs={wgs}
-        state={key}
-        mine={mine ? userId : null}
-        search={search}
-        githubOrg={tickets.githubOrg}
-        githubRepo={tickets.githubRepo}
-        showWorkgroup
-        empty={
-          filtered ? (
-            <div className="flex flex-wrap items-center gap-2 text-gray-700">
-              <p>{t('tasks.overview.no-match')}</p>
-              <button type="button" className="min-h-11 underline" onClick={reset} data-testid="tasks.filter.reset">
-                {t('tasks.filter.reset')}
-              </button>
-            </div>
-          ) : (
-            <div className="flex flex-col items-start gap-2 text-gray-700">
-              <p>{t('tasks.overview.empty')}</p>
-              <p>{t('tasks.overview.how')}</p>
-              <Link
-                className="flex min-h-11 items-center rounded bg-blue-700 px-4 text-white"
-                to={home}
-                data-testid="tasks.overview.create"
-              >
-                {t('tasks.overview.create')}
-              </Link>
-            </div>
-          )
-        }
-      />
+      <div className="flex flex-wrap items-end gap-x-4 gap-y-2" data-testid="tasks.views">
+        <ViewSwitch value={mode} onChange={setMode} />
+        <ViewsBar
+          org={org}
+          userId={userId}
+          current={current}
+          active={activeView}
+          onApply={apply}
+          onActive={setActiveView}
+        />
+        {!dialog && (
+          <button
+            type="button"
+            className="min-h-11 rounded border border-gray-300 px-3 text-sm"
+            onClick={() => setDialog(true)}
+            data-testid="tasks.labels.manage"
+          >
+            {t('ticketing.labels.manage')}
+          </button>
+        )}
+      </div>
+      {dialog && <LabelsDialog org={org} onClose={() => setDialog(false)} />}
+      {mode === 'list' ? (
+        <TaskTable
+          org={org}
+          orgs={listOrgs}
+          listId="tasks.overview"
+          wgs={wgs}
+          state={key}
+          mine={mine ? userId : null}
+          search={search}
+          githubOrg={tickets.githubOrg}
+          githubRepo={tickets.githubRepo}
+          columns={labelFilters}
+          showWorkgroup
+          empty={empty}
+        />
+      ) : (
+        <TableView
+          org={org}
+          orgs={listOrgs}
+          wgs={wgs}
+          listKey={key}
+          mine={mine ? userId : null}
+          search={search}
+          githubOrg={tickets.githubOrg}
+          githubRepo={tickets.githubRepo}
+          extraFilters={labelFilters}
+          config={table}
+          onConfig={setTable}
+          tickets={tickets}
+          onTickets={setTickets}
+          fields={fields}
+          labels={labelsBy}
+          empty={empty}
+        />
+      )}
     </main>
+  );
+}
+
+/** The view switch of the dashboard: the list (the default) or the table (ADR-455 section 5). */
+export function ViewSwitch({
+  value,
+  onChange,
+}: {
+  readonly value: ViewMode;
+  readonly onChange: (mode: ViewMode) => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <div className="flex" role="group" aria-label={t('ticketing.mode.label')} data-testid="tasks.mode">
+      {VIEW_MODES.map((mode) => (
+        <button
+          key={mode}
+          type="button"
+          className={`min-h-11 border border-gray-300 px-4 text-sm first:rounded-l last:rounded-r ${
+            value === mode ? 'bg-blue-700 text-white' : 'bg-white'
+          }`}
+          aria-pressed={value === mode}
+          onClick={() => onChange(mode)}
+          data-testid={`tasks.mode.${mode}`}
+        >
+          {t(`ticketing.mode.${mode}`)}
+        </button>
+      ))}
+    </div>
   );
 }

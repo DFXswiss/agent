@@ -1,0 +1,994 @@
+// The table view of the task dashboard (ADR-455 section 5): one more mode of the dashboard's view switch beside the
+// list, a component of its own so that any switch can host it. Rows are the dashboard's rows (its hub filters and
+// paging); columns are chosen and ordered by the user (`ColumnChooser`): the built-ins and, once a topic filter is set,
+// the topic's custom fields.
+//
+// - Sort by every column, ascending or descending (a click on the header: ascending, descending, none). Activity,
+//   creation and urgency descending are the hub's orders (the parent puts them into the list key, `hubOrder`); every
+//   other order sorts the loaded rows, with "Load all" (the bounded scan of ADR-086, with the count of loaded tasks).
+// - Filter per column: status, urgency, person and topic go to the hub (the dashboard's ticket filters); title,
+//   organisation, repository, labels and custom fields filter the opened values in the browser (`core/tasks/table.ts`,
+//   applied by the overview with the bounded scan): a text, options, a range or yes / no / empty.
+// - Inline edit of a cell where the user may write the task: status, urgency, person, topic (`PUT …/fields`), title and
+//   repository (a new `task.meta`), labels and custom fields (a new `task.fields`, a unique text checked first); every
+//   other cell, and every cell of a reader, is read-only.
+// - Column widths (drag the edge, or the arrow keys on it) and order are part of the settings (`TableConfig`) the
+//   parent keeps and a saved view stores. On a phone the table scrolls sideways inside its frame, never the page.
+import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { parseTime } from '../../../core/encoding/time';
+import { formatEventTime, formatNumber, localTimeZone } from '../../../core/i18n';
+import type { OrgState } from '../../../core/log/state';
+import {
+  type FieldDef,
+  type FieldValue,
+  findHolders,
+  inputValue,
+  loadTaskFields,
+  selectTaskFields,
+  withLabels,
+  withValue,
+  writeTaskFields,
+  EMPTY_SET,
+} from '../../../core/tasks/fields';
+import type { Label } from '../../../core/tasks/labels';
+import { PAGE_SIZE, titles } from '../../../core/tasks/list';
+import {
+  clientFiltered,
+  loadOverview,
+  loadOverviewMore,
+  readableWorkgroups,
+  selectOverview,
+} from '../../../core/tasks/overview';
+import { sendErrorCode } from '../../../core/tasks/send';
+import {
+  BUILTIN_COLUMNS,
+  type CellValue,
+  cellValue,
+  clampWidth,
+  codeRank,
+  type ColumnFilter,
+  fieldColumn,
+  fieldOf,
+  HUB_COLUMNS,
+  hubOrder,
+  moveColumn,
+  type SortKey,
+  sortRows,
+  type TableConfig,
+  TEXT_COLUMNS,
+  toggleColumn,
+  WIDTH_DEFAULT,
+  withFilter,
+} from '../../../core/tasks/table';
+import {
+  putFields,
+  selectMeta,
+  STATUSES,
+  type TaskStatus,
+  type Urgency,
+  URGENCIES,
+  writeMeta,
+  EMPTY_META,
+} from '../../../core/tasks/tickets';
+import { NONE } from '../../../core/tasks/filters';
+import type { TaskRow } from '../../../core/store/slices/tasks';
+import type { StoreState } from '../../../core/store/store';
+import { useNow } from '../../countdown/useNow';
+import { useLiveReload } from '../../hooks/useLiveReload';
+import { useStore } from '../../hooks/useStore';
+import { useI18n } from '../../i18n';
+import { personName } from '../../names/names';
+import { useAppEnv } from '../../shell/context';
+import { FieldInput, type RawValue, rawOf, valueHints, valueText } from './fieldkit';
+import { useDirectories } from './hooks';
+import { LabelPicker } from './LabelsDialog';
+import { scanPages, useSearchScan } from './scan';
+import { ScanStatus } from './TaskTable';
+import { type Person, selectLogs, topicLabel, useTopicsOf, usePeopleOf } from './tickets';
+import { type TicketFilterValues } from './TicketFilters';
+import '../../../core/i18n/lazy/ticketing';
+
+/** Rows rendered at most (the rest stays loaded; the list of the dashboard renders as many). */
+export const TABLE_ROWS = 200;
+/** Pixels "Narrower" and "Wider" change a column by. */
+export const WIDTH_STEP = 40;
+
+const BUTTON = 'min-h-11 rounded border border-gray-300 px-3 text-sm disabled:opacity-50';
+const SMALL = 'min-h-11 min-w-11 rounded border border-gray-300 px-2 text-xs disabled:opacity-50';
+const INPUT = 'min-h-11 w-full min-w-0 rounded border border-gray-300 px-1 text-sm';
+/** Columns a person edits in a cell (with `field:` columns). */
+const EDITABLE = new Set(['title', 'status', 'urgency', 'person', 'topic', 'repository', 'labels']);
+const TICKET_OF: Readonly<Record<string, keyof TicketFilterValues>> = {
+  status: 'status',
+  urgency: 'urgency',
+  person: 'assignee',
+  topic: 'topic',
+};
+
+export interface TableViewProps {
+  readonly org: string;
+  readonly orgs: readonly string[];
+  readonly wgs: readonly string[];
+  /** The hub list key (the dashboard's filters and, where it exists, the hub order of the sort). */
+  readonly listKey: string | null;
+  readonly mine: string | null;
+  readonly search: string;
+  readonly githubOrg: string;
+  readonly githubRepo: string;
+  /** Browser filters of the dashboard outside the table (the label filter). */
+  readonly extraFilters: readonly ColumnFilter[];
+  readonly config: TableConfig;
+  readonly onConfig: (config: TableConfig) => void;
+  /** The hub filters, shown and set in the header of their columns. */
+  readonly tickets: TicketFilterValues;
+  readonly onTickets: (values: TicketFilterValues) => void;
+  /** The custom fields of the topic filter (empty without one). */
+  readonly fields: readonly FieldDef[];
+  /** The labels of the organizations, by organization. */
+  readonly labels: ReadonlyMap<string, readonly Label[]>;
+  /** What an empty table says. */
+  readonly empty: ReactNode;
+}
+
+/** The cells of `rows` for `columns` (one selector; the same map while no cell changed). */
+function selectCells(
+  rows: readonly TaskRow[],
+  columns: readonly string[],
+): (state: StoreState) => ReadonlyMap<string, readonly CellValue[]> {
+  let last: ReadonlyMap<string, readonly CellValue[]> | null = null;
+  let lastText = '';
+  return (state) => {
+    const next = new Map(rows.map((row) => [row.task_id, columns.map((column) => cellValue(state, row, column))]));
+    const text = JSON.stringify([...next]);
+    if (last === null || text !== lastText) {
+      last = next;
+      lastText = text;
+    }
+    return last;
+  };
+}
+
+/** The ordered column keys that exist (a field column only while the topic defines the field). */
+function shownColumns(config: TableConfig, fields: readonly FieldDef[]): string[] {
+  const known = new Set(fields.map((field) => fieldColumn(field.id)));
+  return config.columns.filter((column) => fieldOf(column) === null || known.has(column));
+}
+
+/** Header, filter and cell texts of one table. */
+interface Names {
+  readonly column: (column: string) => string;
+  readonly person: (row: TaskRow, id: string) => string;
+  readonly topic: (row: TaskRow, id: string) => string;
+  readonly labels: (row: TaskRow, ids: readonly string[]) => string;
+  readonly workgroup: (row: TaskRow) => string;
+  readonly time: (value: string) => string;
+  readonly field: (column: string) => FieldDef | null;
+}
+
+/** The text of a cell. */
+function cellText(t: (key: string) => string, names: Names, row: TaskRow, column: string, value: CellValue): string {
+  const field = names.field(column);
+  if (value === null || (Array.isArray(value) && value.length === 0)) return t('ticketing.value.none');
+  if (field !== null) return valueText(t, field, value);
+  switch (column) {
+    case 'status':
+      return t(`tickets.status.${value as string}`);
+    case 'urgency':
+      return t(`tickets.urgency.${value as string}`);
+    case 'person':
+      return names.person(row, value as string);
+    case 'topic':
+      return names.topic(row, value as string);
+    case 'labels':
+      return names.labels(row, value as readonly string[]);
+    case 'workgroup':
+      return names.workgroup(row);
+    case 'created':
+    case 'activity':
+      return names.time(value as string);
+    default:
+      return String(value);
+  }
+}
+
+/** The key a column sorts by. */
+function sortKey(t: (key: string) => string, names: Names, row: TaskRow, column: string, value: CellValue): SortKey {
+  if (value === null || (Array.isArray(value) && value.length === 0)) return null;
+  if (typeof value === 'number') return value;
+  if (typeof value === 'boolean') return value ? 1 : 0;
+  if (column === 'status' || column === 'urgency') return codeRank(column, value as string);
+  if (column === 'created' || column === 'activity') return value as string;
+  const field = names.field(column);
+  if (field?.type === 'date' || field?.type === 'text' || column === 'title') return value as string;
+  return cellText(t, names, row, column, value).toLocaleLowerCase();
+}
+
+/** Show, hide and move the columns. */
+function ColumnChooser({
+  available,
+  config,
+  names,
+  onConfig,
+}: {
+  readonly available: readonly string[];
+  readonly config: TableConfig;
+  readonly names: Names;
+  readonly onConfig: (config: TableConfig) => void;
+}) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="flex flex-col gap-2">
+      <button
+        type="button"
+        className={`${BUTTON} self-start`}
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+        data-testid="table.columns"
+      >
+        {t('ticketing.table.columns')}
+      </button>
+      {open && (
+        <ul className="flex flex-col gap-1 rounded border border-gray-200 p-2" data-testid="table.columns.list">
+          {available.map((column) => {
+            const shown = config.columns.includes(column);
+            return (
+              <li
+                key={column}
+                className="flex flex-wrap items-center gap-2"
+                data-testid="table.columns.item"
+                data-column={column}
+              >
+                <label className="flex min-h-11 min-w-0 flex-1 items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    className="h-5 w-5"
+                    checked={shown}
+                    onChange={() => onConfig({ ...config, columns: toggleColumn(config.columns, column) })}
+                    data-testid="table.columns.toggle"
+                  />
+                  {names.column(column)}
+                </label>
+                {shown && (
+                  <>
+                    <button
+                      type="button"
+                      className={SMALL}
+                      aria-label={t('ticketing.table.move-left', { name: names.column(column) })}
+                      onClick={() => onConfig({ ...config, columns: moveColumn(config.columns, column, -1) })}
+                      data-testid="table.columns.left"
+                    >
+                      {t('ticketing.table.left')}
+                    </button>
+                    <button
+                      type="button"
+                      className={SMALL}
+                      aria-label={t('ticketing.table.move-right', { name: names.column(column) })}
+                      onClick={() => onConfig({ ...config, columns: moveColumn(config.columns, column, 1) })}
+                      data-testid="table.columns.right"
+                    >
+                      {t('ticketing.table.right')}
+                    </button>
+                    {(['narrower', 'wider'] as const).map((change) => (
+                      <button
+                        key={change}
+                        type="button"
+                        className={SMALL}
+                        aria-label={t(`ticketing.table.${change}-named`, { name: names.column(column) })}
+                        onClick={() => {
+                          const now = config.widths[column] ?? WIDTH_DEFAULT;
+                          const next = clampWidth(now + (change === 'wider' ? WIDTH_STEP : -WIDTH_STEP));
+                          onConfig({ ...config, widths: { ...config.widths, [column]: next } });
+                        }}
+                        data-testid={`table.columns.${change}`}
+                      >
+                        {t(`ticketing.table.${change}`)}
+                      </button>
+                    ))}
+                  </>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/** The options of a column filter: labels, the options of a choice field. */
+function OptionsFilter({
+  label,
+  options,
+  values,
+  onChange,
+  testId,
+}: {
+  readonly label: string;
+  readonly options: readonly { readonly id: string; readonly label: string }[];
+  readonly values: readonly string[];
+  readonly onChange: (values: readonly string[]) => void;
+  readonly testId: string;
+}) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="relative">
+      <button
+        type="button"
+        className={`${SMALL} w-full`}
+        aria-expanded={open}
+        aria-label={t('ticketing.table.filter-named', { name: label })}
+        onClick={() => setOpen(!open)}
+        data-testid={testId}
+      >
+        {values.length === 0 ? t('tickets.filter.any') : t('ticketing.table.chosen', { count: values.length })}
+      </button>
+      {open && (
+        <div className="absolute z-10 mt-1 flex max-h-64 min-w-40 flex-col overflow-y-auto rounded border border-gray-300 bg-white p-2 shadow">
+          {options.map((option) => (
+            <label key={option.id} className="flex min-h-11 items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                className="h-5 w-5"
+                checked={values.includes(option.id)}
+                onChange={(event) =>
+                  onChange(event.target.checked ? [...values, option.id] : values.filter((id) => id !== option.id))
+                }
+                data-testid={`${testId}.option`}
+                data-option={option.id}
+              />
+              {option.label}
+            </label>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** The filter of one column in the header (module comment). */
+function ColumnFilterInput({
+  column,
+  config,
+  onConfig,
+  tickets,
+  onTickets,
+  names,
+  people,
+  topics,
+  labels,
+}: {
+  readonly column: string;
+  readonly config: TableConfig;
+  readonly onConfig: (config: TableConfig) => void;
+  readonly tickets: TicketFilterValues;
+  readonly onTickets: (values: TicketFilterValues) => void;
+  readonly names: Names;
+  readonly people: readonly Person[];
+  readonly topics: readonly { readonly id: string; readonly name: string }[];
+  readonly labels: readonly Label[];
+}) {
+  const { t } = useI18n();
+  const name = names.column(column);
+  const testId = `table.filter.${column}`;
+  const current = config.filters.find((filter) => filter.column === column);
+  const set = (filter: ColumnFilter) => onConfig({ ...config, filters: withFilter(config.filters, filter) });
+  if (HUB_COLUMNS.has(column)) {
+    const key = TICKET_OF[column]!;
+    const options =
+      column === 'status'
+        ? STATUSES.map((value) => ({ value, label: t(`tickets.status.${value}`) }))
+        : column === 'urgency'
+          ? URGENCIES.map((value) => ({ value, label: t(`tickets.urgency.${value}`) }))
+          : column === 'person'
+            ? [
+                { value: NONE, label: t('tickets.filter.none-person') },
+                ...people.map((p) => ({ value: p.id, label: p.name })),
+              ]
+            : [
+                { value: NONE, label: t('tickets.filter.none-topic') },
+                ...topics.map((p) => ({ value: p.id, label: p.name })),
+              ];
+    return (
+      <select
+        className={INPUT}
+        aria-label={t('ticketing.table.filter-named', { name })}
+        value={tickets[key]}
+        onChange={(event) => onTickets({ ...tickets, [key]: event.target.value })}
+        data-testid={testId}
+      >
+        <option value="">{t('tickets.filter.any')}</option>
+        {options.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </select>
+    );
+  }
+  const field = names.field(column);
+  if (column === 'labels' || field?.type === 'single' || field?.type === 'multi') {
+    const options =
+      column === 'labels'
+        ? labels.map((label) => ({ id: label.id, label: label.name }))
+        : field!.options!.map((option) => ({ id: option.id, label: option.label }));
+    return (
+      <OptionsFilter
+        label={name}
+        options={options}
+        values={current?.kind === 'options' ? current.values : []}
+        onChange={(values) => set({ column, kind: 'options', values })}
+        testId={testId}
+      />
+    );
+  }
+  if (field?.type === 'integer' || field?.type === 'date') {
+    const range = current?.kind === 'range' ? current : { min: '', max: '' };
+    const type = field.type === 'integer' ? 'number' : 'date';
+    return (
+      <div className="flex gap-1">
+        {(['min', 'max'] as const).map((side) => (
+          <input
+            key={side}
+            type={type}
+            className={INPUT}
+            aria-label={t(`ticketing.table.${side}-named`, { name })}
+            value={range[side]}
+            onChange={(event) => set({ column, kind: 'range', ...range, [side]: event.target.value })}
+            data-testid={`${testId}.${side}`}
+          />
+        ))}
+      </div>
+    );
+  }
+  if (field?.type === 'bool') {
+    return (
+      <select
+        className={INPUT}
+        aria-label={t('ticketing.table.filter-named', { name })}
+        value={current?.kind === 'bool' ? current.value : ''}
+        onChange={(event) =>
+          event.target.value === ''
+            ? onConfig({ ...config, filters: config.filters.filter((filter) => filter.column !== column) })
+            : set({ column, kind: 'bool', value: event.target.value as 'yes' | 'no' | 'empty' })
+        }
+        data-testid={testId}
+      >
+        <option value="">{t('tickets.filter.any')}</option>
+        <option value="yes">{t('ticketing.bool.yes')}</option>
+        <option value="no">{t('ticketing.bool.no')}</option>
+        <option value="empty">{t('ticketing.value.empty')}</option>
+      </select>
+    );
+  }
+  if (TEXT_COLUMNS.has(column) || field?.type === 'text') {
+    return (
+      <input
+        type="search"
+        className={INPUT}
+        aria-label={t('ticketing.table.filter-named', { name })}
+        value={current?.kind === 'text' ? current.text : ''}
+        onChange={(event) => set({ column, kind: 'text', text: event.target.value })}
+        data-testid={testId}
+      />
+    );
+  }
+  return null;
+}
+
+/** An editor of one cell; `onDone` closes it. */
+function CellEditor({
+  row,
+  column,
+  field,
+  value,
+  people,
+  topics,
+  labels,
+  wgs,
+  onDone,
+}: {
+  readonly row: TaskRow;
+  readonly column: string;
+  readonly field: FieldDef | null;
+  readonly value: CellValue;
+  readonly people: readonly Person[];
+  readonly topics: readonly { readonly id: string; readonly name: string }[];
+  readonly labels: readonly Label[];
+  readonly wgs: readonly string[];
+  readonly onDone: () => void;
+}) {
+  const { app } = useAppEnv();
+  const { t, error } = useI18n();
+  const id = useId();
+  const initial: RawValue =
+    field !== null
+      ? rawOf(field, value ?? undefined)
+      : column === 'labels'
+        ? ((value ?? []) as readonly string[])
+        : ((value as string | null) ?? '');
+  const [raw, setRaw] = useState<RawValue>(initial);
+  const [busy, setBusy] = useState(false);
+  const [code, setCode] = useState<string | null>(null);
+  const save = async () => {
+    setBusy(true);
+    setCode(null);
+    try {
+      const state = app.store.getState();
+      const set = selectTaskFields(row.wg_id, row.task_id)(state) ?? EMPTY_SET;
+      if (field !== null) {
+        const next = inputValue(field, raw, value ?? undefined);
+        if (field.unique === true && typeof next === 'string') {
+          const holders = await findHolders(app.tasks, {
+            wgs,
+            topic: row.topic_id!,
+            field: field.id,
+            value: next,
+            task: row.task_id,
+          });
+          if (holders.tasks.length > 0) {
+            setCode('duplicate');
+            return;
+          }
+        }
+        await writeTaskFields(app.tasks, row, withValue(set, field.id, next));
+      } else if (column === 'labels') {
+        await writeTaskFields(app.tasks, row, withLabels(set, raw as readonly string[]));
+      } else if (column === 'title' || column === 'repository') {
+        const meta = selectMeta(row.wg_id, row.task_id)(state) ?? EMPTY_META;
+        const text = raw as string;
+        await writeMeta(app.tasks, row, {
+          title: column === 'title' ? text : meta.title,
+          description: meta.description,
+          githubOrg: meta.github_org,
+          githubRepo: column === 'repository' ? text : meta.github_repo,
+        });
+      } else {
+        const text = raw as string;
+        const fields =
+          column === 'status'
+            ? { status: text as TaskStatus }
+            : column === 'urgency'
+              ? { urgency: text as Urgency }
+              : column === 'person'
+                ? { assignee_id: text === '' ? null : text }
+                : { topic_id: text === '' ? null : text };
+        await putFields(app.tasks, row, fields);
+      }
+      onDone();
+    } catch (failure) {
+      setCode(sendErrorCode(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const choices =
+    column === 'status'
+      ? STATUSES.map((item) => ({ id: item, label: t(`tickets.status.${item}`) }))
+      : column === 'urgency'
+        ? URGENCIES.map((item) => ({ id: item, label: t(`tickets.urgency.${item}`) }))
+        : column === 'person'
+          ? [{ id: '', label: t('tickets.person.none') }, ...people.map((p) => ({ id: p.id, label: p.name }))]
+          : column === 'topic'
+            ? [{ id: '', label: t('tickets.topic.none') }, ...topics.map((p) => ({ id: p.id, label: p.name }))]
+            : null;
+  let input: ReactNode;
+  if (field !== null) {
+    input = (
+      <FieldInput
+        def={field}
+        value={raw}
+        held={value ?? undefined}
+        onChange={setRaw}
+        disabled={busy}
+        id={id}
+        testId="table.edit.input"
+      />
+    );
+  } else if (column === 'labels') {
+    input = (
+      <LabelPicker
+        labels={labels}
+        chosen={raw as readonly string[]}
+        onChange={setRaw}
+        disabled={busy}
+        testId="table.edit.labels"
+      />
+    );
+  } else if (choices !== null) {
+    input = (
+      <select
+        id={id}
+        className={INPUT}
+        value={raw as string}
+        disabled={busy}
+        onChange={(event) => setRaw(event.target.value)}
+        data-testid="table.edit.input"
+      >
+        {choices.map((choice) => (
+          <option key={choice.id} value={choice.id}>
+            {choice.label}
+          </option>
+        ))}
+      </select>
+    );
+  } else {
+    input = (
+      <input
+        id={id}
+        className={INPUT}
+        value={raw as string}
+        maxLength={column === 'title' ? 120 : 140}
+        disabled={busy}
+        onChange={(event) => setRaw(event.target.value)}
+        data-testid="table.edit.input"
+      />
+    );
+  }
+  return (
+    <form
+      className="flex flex-col gap-1"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void save();
+      }}
+      data-testid="table.edit"
+    >
+      <label htmlFor={id} className="sr-only">
+        {t('ticketing.table.edit-cell')}
+      </label>
+      {input}
+      <div className="flex gap-1">
+        <button type="submit" className={SMALL} disabled={busy} data-testid="table.edit.save">
+          {t('ticketing.value.save')}
+        </button>
+        <button type="button" className={SMALL} disabled={busy} onClick={onDone} data-testid="table.edit.cancel">
+          {t('ticketing.value.cancel')}
+        </button>
+      </div>
+      {code !== null && (
+        <p className="text-xs text-red-800" role="alert" data-testid="table.edit.error" data-code={code}>
+          {code === 'duplicate'
+            ? t('ticketing.value.duplicate')
+            : code === 'request_invalid'
+              ? t('ticketing.value.invalid')
+              : t('ticketing.value.failed', { reason: error(code).title })}
+        </p>
+      )}
+    </form>
+  );
+}
+
+/** The drag handle and keyboard control of a column's width. */
+function Resizer({ width, onWidth }: { readonly width: number; readonly onWidth: (width: number) => void }) {
+  const start = useRef<{ readonly x: number; readonly width: number } | null>(null);
+  // a pointer handle on the column's edge; the keyboard and touch way are "Narrower"/"Wider" of the column chooser
+  return (
+    <span
+      aria-hidden="true"
+      className="absolute right-0 top-0 h-full w-2 cursor-col-resize touch-none bg-transparent hover:bg-blue-200"
+      onPointerDown={(event) => {
+        start.current = { x: event.clientX, width };
+        event.currentTarget.setPointerCapture?.(event.pointerId);
+      }}
+      onPointerMove={(event) => {
+        if (start.current !== null) onWidth(clampWidth(start.current.width + event.clientX - start.current.x));
+      }}
+      onPointerUp={() => {
+        start.current = null;
+      }}
+      data-testid="table.resize"
+    />
+  );
+}
+
+export function TableView(props: TableViewProps) {
+  const { org, orgs, wgs, listKey, mine, search, githubOrg, githubRepo, config, onConfig, fields } = props;
+  const { app } = useAppEnv();
+  const { t, error, locale } = useI18n();
+  const directories = useDirectories(orgs);
+  const topicsBy = useTopicsOf(orgs);
+  const people = usePeopleOf(orgs);
+  const logs = useStore(
+    useMemo(() => selectLogs(orgs.join(',')), [orgs]),
+    app.store,
+  );
+  const userId = useStore((state) => state.me.userId, app.store);
+  const now = useNow(true, 30_000);
+  const [editing, setEditing] = useState<{ readonly task: string; readonly column: string } | null>(null);
+  const filters = useMemo(
+    () => [...props.extraFilters, ...config.filters.filter((filter) => !HUB_COLUMNS.has(filter.column))],
+    [props.extraFilters, config.filters],
+  );
+  const filtersKey = JSON.stringify(filters);
+  const wgsKey = JSON.stringify(wgs);
+  const query = useMemo(
+    () => ({
+      org,
+      wgs: JSON.parse(wgsKey) as string[],
+      state: listKey,
+      mine,
+      search,
+      githubOrg,
+      githubRepo,
+      columns: JSON.parse(filtersKey) as ColumnFilter[],
+    }),
+    [org, wgsKey, listKey, mine, search, githubOrg, githubRepo, filtersKey],
+  );
+  const view = useStore(
+    useMemo(() => selectOverview(query), [query]),
+    app.store,
+  );
+  useEffect(() => {
+    void loadOverview(app.tasks, query.wgs, query.state);
+  }, [app, query.wgs, query.state]);
+  useLiveReload(app.store, () => void loadOverview(app.tasks, query.wgs, query.state, true));
+  const columnsKey = shownColumns(config, fields).join(',');
+  const columns = useMemo(() => (columnsKey === '' ? [] : columnsKey.split(',')), [columnsKey]);
+  // the sealed values of every merged row: titles and task.meta, task.fields (bounded per workgroup)
+  useEffect(() => {
+    if (view.merged.length === 0) return;
+    void titles(app.tasks, view.merged);
+    void loadTaskFields(app.tasks, view.merged);
+  }, [app, view.merged]);
+  const filtering = clientFiltered(query);
+  const scan = useSearchScan(app.tasks, query, view, filtering);
+  const [loadingAll, setLoadingAll] = useState(false);
+  const defs = useMemo(
+    () => new Map(fields.map((field): [string, FieldDef] => [fieldColumn(field.id), field])),
+    [fields],
+  );
+  const names: Names = useMemo(
+    () => ({
+      column: (column) => defs.get(column)?.name ?? t(`ticketing.column.${column}`),
+      person: (row, id) => personName(t, directories.get(row.org_id)!, id),
+      topic: (row, id) => topicLabel(t, topicsBy.get(row.org_id)!, id),
+      labels: (row, ids) =>
+        ids
+          .map(
+            (id) =>
+              props.labels.get(row.org_id)?.find((label) => label.id === id)?.name ?? t('ticketing.label.unknown'),
+          )
+          .join(', '),
+      workgroup: (row) => directories.get(row.org_id)!.workgroups.get(row.wg_id) ?? t('tasks.wg.unnamed'),
+      time: (value) => formatEventTime(parseTime(value), { locale, timeZone: localTimeZone(), now }),
+      field: (column) => defs.get(column) ?? null,
+    }),
+    [defs, t, directories, topicsBy, props.labels, locale, now],
+  );
+  const cells = useStore(
+    useMemo(() => selectCells(view.rows, columns), [view.rows, columns]),
+    app.store,
+  );
+  const sort = config.sort;
+  const sorted = useMemo(() => {
+    // the hub's order is the rows' order already
+    if (sort === null || !columns.includes(sort.column) || hubOrder(sort) !== null) return view.rows;
+    const index = columns.indexOf(sort.column);
+    return sortRows(
+      view.rows,
+      (row) => sortKey(t, names, row, sort.column, cells.get(row.task_id)![index]!),
+      sort.direction,
+    );
+  }, [view.rows, sort, columns, cells, names, t]);
+  const shown = sorted.slice(0, TABLE_ROWS);
+  const available = [...BUILTIN_COLUMNS, ...fields.filter((f) => f.archived !== true).map((f) => fieldColumn(f.id))];
+  const canWrite = (row: TaskRow) => {
+    const log: OrgState | undefined = logs.get(row.org_id);
+    return userId !== null && log !== undefined && log.canWriteWg(userId, row.wg_id);
+  };
+  const readable = (row: TaskRow) => {
+    const log = logs.get(row.org_id);
+    return log === undefined || userId === null ? [] : readableWorkgroups(log, userId);
+  };
+  const width = (column: string) => config.widths[column] ?? WIDTH_DEFAULT;
+  const cycleSort = (column: string) => {
+    const next =
+      sort?.column !== column
+        ? { column, direction: 'asc' as const }
+        : sort.direction === 'asc'
+          ? { column, direction: 'desc' as const }
+          : null;
+    onConfig({ ...config, sort: next });
+  };
+  const loadAll = async () => {
+    setLoadingAll(true);
+    try {
+      await scanPages(app.tasks, query, Number.MAX_SAFE_INTEGER, () => false);
+    } finally {
+      setLoadingAll(false);
+    }
+  };
+  const clientSort = sort !== null && hubOrder(sort) === null;
+  const total = columns.reduce((sum, column) => sum + width(column), 0);
+  return (
+    <div className="flex min-w-0 flex-col gap-2" data-testid="table" aria-busy={view.busy || scan.loading}>
+      <ColumnChooser available={available} config={config} names={names} onConfig={onConfig} />
+      {view.code !== null && (
+        <div role="alert" className="flex items-center gap-2 text-red-800" data-testid="table.error">
+          <span>{error(view.code).title}</span>
+          <button
+            type="button"
+            className="min-h-11 underline"
+            onClick={() => void loadOverview(app.tasks, view.failed, query.state)}
+          >
+            {t('tasks.reload')}
+          </button>
+        </div>
+      )}
+      {view.status === 'loading' && (
+        <p className="text-gray-600" data-testid="table.loading">
+          {t('tasks.loading')}
+        </p>
+      )}
+      <div className="w-full overflow-x-auto rounded border border-gray-200" data-testid="table.frame">
+        <table className="table-fixed border-collapse text-sm" style={{ width: total }} data-testid="table.grid">
+          <colgroup>
+            {columns.map((column) => (
+              <col key={column} style={{ width: width(column) }} />
+            ))}
+          </colgroup>
+          <thead className="bg-gray-50">
+            <tr>
+              {columns.map((column) => {
+                const direction = sort?.column === column ? sort.direction : null;
+                return (
+                  <th
+                    key={column}
+                    scope="col"
+                    className="relative border-b border-gray-200 px-1 text-left font-medium"
+                    aria-sort={direction === null ? 'none' : direction === 'asc' ? 'ascending' : 'descending'}
+                    data-testid="table.header"
+                    data-column={column}
+                  >
+                    <button
+                      type="button"
+                      className="flex min-h-11 w-full items-center gap-1 truncate text-left"
+                      onClick={() => cycleSort(column)}
+                      data-testid="table.sort"
+                    >
+                      <span className="truncate">{names.column(column)}</span>
+                      {direction !== null && <span aria-hidden="true">{t(`ticketing.table.${direction}`)}</span>}
+                    </button>
+                    <Resizer
+                      width={width(column)}
+                      onWidth={(next) => onConfig({ ...config, widths: { ...config.widths, [column]: next } })}
+                    />
+                  </th>
+                );
+              })}
+            </tr>
+            <tr>
+              {columns.map((column) => (
+                <td key={column} className="border-b border-gray-200 px-1 py-1 align-top">
+                  <ColumnFilterInput
+                    column={column}
+                    config={config}
+                    onConfig={onConfig}
+                    tickets={props.tickets}
+                    onTickets={props.onTickets}
+                    names={names}
+                    people={people}
+                    topics={[...topicsBy.values()].flat()}
+                    labels={[...props.labels.values()].flat()}
+                  />
+                </td>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {shown.map((row) => {
+              const values = cells.get(row.task_id)!;
+              const writer = canWrite(row);
+              return (
+                <tr
+                  key={row.task_id}
+                  className="border-b border-gray-100 align-top"
+                  data-testid="table.row"
+                  data-task={row.task_id}
+                >
+                  {columns.map((column, index) => {
+                    const value = values[index] ?? null;
+                    const field = names.field(column);
+                    const text = cellText(t, names, row, column, value);
+                    const hints = field !== null && value !== null ? valueHints(field, value as FieldValue) : [];
+                    const edit = writer && (EDITABLE.has(column) || (field !== null && field.archived !== true));
+                    const open = editing?.task === row.task_id && editing.column === column;
+                    return (
+                      <td key={column} className="break-words px-1 py-1" data-testid="table.cell" data-column={column}>
+                        {open ? (
+                          <CellEditor
+                            row={row}
+                            column={column}
+                            field={field}
+                            value={value}
+                            people={people}
+                            topics={topicsBy.get(row.org_id)!}
+                            labels={props.labels.get(row.org_id) ?? []}
+                            wgs={readable(row)}
+                            onDone={() => setEditing(null)}
+                          />
+                        ) : (
+                          <div className="flex min-h-11 flex-wrap items-center gap-1">
+                            {column === 'title' || column === 'number' ? (
+                              <Link
+                                className="flex min-h-11 min-w-11 items-center text-blue-800 underline"
+                                to={`/o/${encodeURIComponent(row.org_id)}/t/${encodeURIComponent(row.task_id)}?tab=details`}
+                                data-testid="table.value"
+                              >
+                                {text}
+                              </Link>
+                            ) : (
+                              <span data-testid="table.value">{text}</span>
+                            )}
+                            {hints.map((hint) => (
+                              <span
+                                key={hint}
+                                className="rounded bg-amber-100 px-1 text-xs text-amber-900"
+                                data-testid="table.hint"
+                                data-hint={hint}
+                              >
+                                {t(`ticketing.hint.${hint}`)}
+                              </span>
+                            ))}
+                            {edit && (
+                              <button
+                                type="button"
+                                className="min-h-11 min-w-11 text-xs text-gray-600 underline"
+                                aria-label={t('ticketing.table.edit-named', { name: names.column(column) })}
+                                onClick={() => setEditing({ task: row.task_id, column })}
+                                data-testid="table.edit.open"
+                              >
+                                {t('ticketing.value.edit')}
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </td>
+                    );
+                  })}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      {view.status === 'ready' && view.code === null && view.rows.length === 0 && !scan.loading && (
+        <div data-testid="table.empty">{props.empty}</div>
+      )}
+      <div className="flex flex-wrap items-center gap-2 text-sm text-gray-700">
+        <span data-testid="table.count">
+          {t('ticketing.table.count', {
+            shown: formatNumber(shown.length, locale),
+            loaded: formatNumber(view.merged.length, locale),
+          })}
+        </span>
+        {!filtering && view.binding !== null && (
+          <button
+            type="button"
+            className={BUTTON}
+            disabled={view.busy}
+            onClick={() => void loadOverviewMore(app.tasks, query)}
+            data-testid="table.more"
+          >
+            {t('ticketing.table.more', { count: PAGE_SIZE })}
+          </button>
+        )}
+        {clientSort && view.binding !== null && (
+          <button
+            type="button"
+            className={BUTTON}
+            disabled={loadingAll}
+            onClick={() => void loadAll()}
+            data-testid="table.load-all"
+          >
+            {t('ticketing.table.load-all')}
+          </button>
+        )}
+      </div>
+      {filtering && view.status === 'ready' && view.code === null && <ScanStatus scan={scan} />}
+    </div>
+  );
+}

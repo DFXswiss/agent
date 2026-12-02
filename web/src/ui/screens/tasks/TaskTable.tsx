@@ -15,6 +15,8 @@ import { selectCountsSignature } from '../../../core/tasks/counts';
 import { byOverview, parseFilter } from '../../../core/tasks/filters';
 import { PAGE_SIZE } from '../../../core/tasks/list';
 import { clientFiltered, loadOverview, loadOverviewMore, selectOverview } from '../../../core/tasks/overview';
+import { loadTaskFields } from '../../../core/tasks/fields';
+import type { ColumnFilter } from '../../../core/tasks/table';
 import { taskAssignee, taskTopic } from '../../../core/tasks/tickets';
 import { useLiveReload } from '../../hooks/useLiveReload';
 import { useStore } from '../../hooks/useStore';
@@ -30,6 +32,7 @@ import { sameTaskItem, TaskItem, type TaskItemData, taskKey, taskRowAttributes }
 
 /** The most rows rendered at once. */
 export const MAX_ROWS = 200;
+const NO_COLUMNS: readonly ColumnFilter[] = [];
 
 export interface TaskTableProps {
   readonly org: string;
@@ -48,6 +51,8 @@ export interface TaskTableProps {
   /** GitHub organisation and repository of the sealed `task.meta` (empty: any; ADR-107). */
   readonly githubOrg?: string;
   readonly githubRepo?: string;
+  /** Filters of sealed columns in the browser (the dashboard's label filter, ADR-455; empty: none). */
+  readonly columns?: readonly ColumnFilter[];
   /** Show the workgroup of each row (lists of several workgroups). */
   readonly showWorkgroup?: boolean;
   /** What an empty list says. */
@@ -64,6 +69,7 @@ export function TaskTable({
   search = '',
   githubOrg = '',
   githubRepo = '',
+  columns = NO_COLUMNS,
   showWorkgroup = false,
   empty,
 }: TaskTableProps) {
@@ -77,16 +83,20 @@ export function TaskTable({
   const wgsKey = JSON.stringify(wgs);
   const lists = useMemo(() => JSON.parse(wgsKey) as string[], [wgsKey]);
   const query = useMemo(
-    () => ({ org, wgs: lists, state, mine, search, githubOrg, githubRepo }),
-    [org, lists, state, mine, search, githubOrg, githubRepo],
+    () => ({ org, wgs: lists, state, mine, search, githubOrg, githubRepo, columns }),
+    [org, lists, state, mine, search, githubOrg, githubRepo, columns],
   );
   const select = useMemo(() => selectOverview(query), [query]);
   const view = useStore(select, app.store);
   const rows = view.rows;
   const info = useRowInfo(rows);
   const now = useNow(true, 30_000);
-  // the search and "only mine" need the titles and owners of every merged row, not only of the shown ones
+  // the search and "only mine" need the titles and owners of every merged row, not only of the shown ones; a label
+  // filter their `task.fields`
   useTitles(view.merged);
+  useEffect(() => {
+    if (columns.length > 0 && view.merged.length > 0) void loadTaskFields(app.tasks, view.merged);
+  }, [app, columns, view.merged]);
   useEffect(() => {
     void loadOverview(app.tasks, lists, state);
   }, [app, lists, state]);
