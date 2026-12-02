@@ -38,7 +38,7 @@ import type { Fields } from '../crypto/fields';
 import type { Identity } from '../crypto/keys';
 import type { Secret } from '../crypto/secret';
 import { unwrapKey, verifyWrap } from '../crypto/wrap';
-import { AGENT } from '../log/state';
+import { AGENT, type OrgState } from '../log/state';
 import { CRED, revokedAgents } from '../log/wraps';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
@@ -131,10 +131,15 @@ export async function credentialKey(
  * The signing key of the user's active agent `author` that no verified log revokes (ADR-082 section 9.5: superseded
  * or removed other than with its user in any verified, unblocked log), else null.
  */
-export function activeAgentKey(store: Store, userId: string, author: unknown): Uint8Array | null {
-  const states = Object.values(store.getState().orgs.byId).flatMap((entry) =>
+/** The states of the verified, unblocked logs of the user's organizations. */
+export function verifiedStates(store: Store): OrgState[] {
+  return Object.values(store.getState().orgs.byId).flatMap((entry) =>
     entry.log === null || entry.blocked !== null ? [] : [entry.log.state],
   );
+}
+
+export function activeAgentKey(store: Store, userId: string, author: unknown): Uint8Array | null {
+  const states = verifiedStates(store);
   const revoked = revokedAgents(states);
   const agent = states.map((state) => state.activeAgent(userId)).find((found) => found?.id === author);
   return agent === undefined || revoked.has(agent!.id) ? null : b64uDecode(agent!.sig);

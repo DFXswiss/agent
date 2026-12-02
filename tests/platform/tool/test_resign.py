@@ -238,8 +238,17 @@ def test_a_state_is_replaced_only_with_a_reason_and_journaled_before_its_keys_go
     assert (paired.value.code, paired.value.fields) == ("already_paired", {"agent_id": "a1"})
     order: list[str] = []
     real_note, real_delete = home.note_replacement, home.delete
-    monkeypatch.setattr(home, "note_replacement", lambda *args: (order.append("journal"), real_note(*args)))
-    monkeypatch.setattr(home, "delete", lambda *args: (order.append("delete"), real_delete(*args)))
+
+    def note(*args: Any) -> None:
+        order.append("journal")
+        real_note(*args)
+
+    def delete(*args: Any) -> None:
+        order.append("delete")
+        real_delete(*args)
+
+    monkeypatch.setattr(home, "note_replacement", note)
+    monkeypatch.setattr(home, "delete", delete)
     home.replace_state("a2", "on purpose")
     assert order == ["journal", "delete"]
     assert not home.state_file.exists()

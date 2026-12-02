@@ -20,8 +20,9 @@ the journal of this computer's replacements that lets the automatic steps act st
   successors - one per log that replaced it, so the order of the logs never matters - must end at an agent
   `revoked_agents` does not name. The agent's history ends at the signed `ts` of the earliest entry that replaced it.
 - `Resigner.replaced`: judged only over the logs of every org of the user (`Account.all_user_logs`): a log the hub
-  holds back could hide the revocation of the agent, so then nobody counts. Of those, the agents that the hub also lists as revoked for being replaced (`GET /v1/me/agents`,
-  `revoked_reason` `replaced`, as `revoke.cleanup` reads the hub's revocations): a "Disconnect" or the end of an
+  holds back could hide the revocation of the agent, so then nobody counts. Of those, the agents that the hub also
+  lists as revoked for being replaced (`GET /v1/me/agents`, `revoked_reason` `replaced`, as `revoke.cleanup` reads
+  the hub's revocations): a "Disconnect" or the end of an
   orchestrator session revokes at the hub first and in the logs afterwards, and a clean-up that has not landed yet must
   not make the disconnected agent look replaced. The hub can only narrow this (no answer: nobody). With `only`, just
   the agents named there: the automatic steps (`credkey`) pass the agents a pairing on this computer replaced

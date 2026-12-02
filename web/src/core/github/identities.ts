@@ -60,7 +60,7 @@ import { RequestError, type RequestView, type RequestsContext } from '../request
 import { noteCompanyLogin, setGithubIdentities } from '../store/slices/githubIdentities';
 import { orgEntry } from '../store/slices/orgs';
 import { putTasks } from '../store/slices/tasks';
-import { authorKey, isRevocable, KIND } from './connection';
+import { authorKey, isRevocable, KIND, verifiedStates } from './connection';
 
 export type OwnerKind = 'user' | 'org';
 export type DefaultScope = 'org' | 'wg';
@@ -267,11 +267,7 @@ async function companyAuthorRevoked(context: RequestsContext, id: string): Promi
   }
   const record = isRecord(answer) ? answer.record : null;
   const author = isRecord(record) && isRecord(record.header) ? record.header.author : null;
-  if (typeof author !== 'string') return false;
-  const states = Object.values(context.store.getState().orgs.byId).flatMap((entry) =>
-    entry.log === null || entry.blocked !== null ? [] : [entry.log.state],
-  );
-  return revokedAgents(states).has(author);
+  return typeof author === 'string' && revokedAgents(verifiedStates(context.store)).has(author);
 }
 
 /** Loads, verifies and stores every identity of the user (module comment). */
