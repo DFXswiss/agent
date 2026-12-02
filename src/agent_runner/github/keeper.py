@@ -651,23 +651,30 @@ async def recall(client: GitHubClient, item: Candidate, pull: Pull, row: Row) ->
 # -- notice ----------------------------------------------------------------------------------------------------------
 
 
-async def notify(deliverer: Any, session_id: str, notice_id: str, text: str) -> bool:
-    """Hand the notice to the session (module docstring, "The notice"); False when it must wait for a later round."""
+async def _notice_vm(deliverer: Any, session_id: str) -> Any:
+    """The running VM of the session when a notice may be handed over now - resumed for it when it was suspended -,
+    else None (module docstring, "The notice")."""
     env: SessionEnv = deliverer.env
     async with env.transaction() as conn:
         session = await records.get(conn, session_id)
     if session is None or session.state not in ACTIVE or credit.deferred(env, session):
-        return False
+        return None
     if await _interrupted(deliverer, session_id, None):
         # a prompt of a person waits: the delivery resumes the session for it and hands it over first; the notice
         # follows in a later round (before, the keeper resumed for its notice and the instruction was lost)
-        return False
+        return None
     # the resume (a VM start) runs without the session's lock: an instruction never waits for it
     if session.state == "suspended" and await deliverer.resumer.resume(session) != RESUMED:
-        return False
+        return None
     async with env.transaction() as conn:
         current = await records.get(conn, session_id)
-    row = None if current is None else await vm_running(env, current)
+    return None if current is None else await vm_running(env, current)
+
+
+async def notify(deliverer: Any, session_id: str, notice_id: str, text: str) -> bool:
+    """Hand the notice to the session (module docstring, "The notice"); False when it must wait for a later round."""
+    env: SessionEnv = deliverer.env
+    row = await _notice_vm(deliverer, session_id)
     if row is None:
         return False
     try:

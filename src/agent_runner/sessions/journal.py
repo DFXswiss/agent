@@ -9,7 +9,8 @@ the host, 00-overview.md section 3 B4: a guest never speaks for another VM's ses
 - `session.state`: `session_transition` through `records.advance` with the device time (`prompt_accepted` ->
   `working`, with the reason `platform_prompt` when the accepted prompt is one the runner wrote itself - a branch
   keeper notice or a continuation, `runner.platform_prompt` -: the hub counts only the other `working` transitions as
-  delivered prompts of a person, so a notice never takes the place of an instruction; a repeated state with a new `claude_session_id` only updates the ID, decisions/GST-05.md item 8);
+  delivered prompts of a person, so a notice never takes the place of an instruction; a repeated state with a new
+  `claude_session_id` only updates the ID, decisions/GST-05.md item 8);
   `failed` (only with a reason a guest can know, `GUEST_FAILURES`) also writes a `session.status` event
   (`events.fail`); `prompt_refused` writes the audit `session.prompt_refused`; then the observers of
   `session_state.py:OBSERVERS`.
