@@ -1358,7 +1358,8 @@ stored credentials (§8.2) shows the record with its length.
   of its vCPUs and of its job limit (vCPUs − 1); its memory stands once, in the row's "Memory" cell (MemTotal -
   MemAvailable inside the guest, of the VM's size), and so does a workgroup VM's busy time, in its "CPU" cell (a work
   VM's "CPU" cell is the host's cost of the VM, another figure); a probe that failed reads "Not measurable in the VM". The badges, the alert and the job-limit share are judgements of the sample: a row whose sample turned stale
-  shows none of them. The charts include the memory and CPU health series.
+  shows none of them. While the alert badge shows, the memory level badge is left out: the alert already says that the
+  memory is at the limit, and why. The charts include the memory and CPU health series.
 - Device load (DEVICE-LOAD, `?view=load`, only for admins of the organization; the monitoring page links to it for
   them): a switch RAM | CPU; per device one stacked bar of its RAM or cores (only the colour key of the rows: it
   carries no figure) and its categories (kernel, work VMs, session VMs, Lima helpers, runner software, macOS services,

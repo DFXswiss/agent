@@ -37,13 +37,21 @@ export function LevelBadge(props: {
   );
 }
 
-/** The badges of a row of the monitoring tree: the levels the hub gave (nothing from an older hub). */
-export function VmStatusBadges(props: { readonly status: VmStatus | null; readonly prefix: string }) {
+/**
+ * The badges of a row of the monitoring tree: the levels the hub gave (nothing from an older hub). While the row shows
+ * memory alerts, their badge already says that the memory is at the limit, and why (the hub's memory `at_limit` comes
+ * from the alerts): the memory level is left out, so the fact stands once.
+ */
+export function VmStatusBadges(props: {
+  readonly status: VmStatus | null;
+  readonly alerted: boolean;
+  readonly prefix: string;
+}) {
   const { status } = props;
   if (status === null) return null;
   return (
     <>
-      {status.memory !== null && (
+      {status.memory !== null && !props.alerted && (
         <LevelBadge of="memory" level={status.memory} testId={`${props.prefix}.status.memory`} />
       )}
       {status.cpu !== null && <LevelBadge of="cpu" level={status.cpu} testId={`${props.prefix}.status.cpu`} />}

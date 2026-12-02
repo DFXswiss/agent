@@ -457,6 +457,29 @@ describe('status badges on the monitoring tree', () => {
     expect(within(aged).queryByTestId('monitoring.workvm.job-busy')).toBeNull();
     expect(within(aged).getByTestId('monitoring.workvm.cpu-health')).toHaveTextContent('30%');
   });
+
+  it('says a memory at the limit once: the alert badge, without the memory level beside it', async () => {
+    await setup({
+      path: (w) => `/o/${w.org}/monitoring`,
+      body: (w, now) => {
+        const body = loadOverview(w, now);
+        return {
+          ...body,
+          vms: body.vms.map((item) =>
+            item.vm_id === 'vm-0a1b2c3d'
+              ? { ...item, memory_alerts: ['pressure'], status: { memory: 'at_limit', cpu: 'ok' } }
+              : item,
+          ),
+        };
+      },
+    });
+    const device = (await screen.findAllByTestId('monitoring.device')).find((node) => node.dataset.device === DEV)!;
+    fireEvent.click(within(device).getByTestId('monitoring.device.vms-toggle'));
+    const vm = screen.getAllByTestId('monitoring.vm').find((node) => node.dataset.vm === 'vm-0a1b2c3d')!;
+    expect(within(vm).getByTestId('monitoring.vm.memory-alerts')).toHaveTextContent('Memory alert: memory pressure');
+    expect(within(vm).queryByTestId('monitoring.vm.status.memory')).toBeNull();
+    expect(within(vm).getByTestId('monitoring.vm.status.cpu')).toHaveTextContent('CPU: enough reserve');
+  });
 });
 
 describe('rows of the device load', () => {

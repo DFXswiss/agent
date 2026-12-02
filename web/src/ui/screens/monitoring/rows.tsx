@@ -190,7 +190,11 @@ function WorkvmView({ row }: { readonly row: WorkvmRow }) {
           {item.state}
         </span>
         <MemoryAlerts alerts={row.stale ? [] : item.memory_alerts} prefix="monitoring.workvm" />
-        <VmStatusBadges status={row.stale ? null : item.status} prefix="monitoring.workvm" />
+        <VmStatusBadges
+          status={row.stale ? null : item.status}
+          alerted={item.memory_alerts.length > 0}
+          prefix="monitoring.workvm"
+        />
       </Header>
       <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         <Resources item={item} prefix="monitoring.workvm" />
@@ -228,7 +232,11 @@ function VmView({ row }: { readonly row: VmRow }) {
         </span>
         <Reachable sample={vm} prefix="monitoring.vm" />
         <MemoryAlerts alerts={row.stale ? [] : vm.memory_alerts} prefix="monitoring.vm" />
-        <VmStatusBadges status={row.stale ? null : vm.status} prefix="monitoring.vm" />
+        <VmStatusBadges
+          status={row.stale ? null : vm.status}
+          alerted={vm.memory_alerts.length > 0}
+          prefix="monitoring.vm"
+        />
       </Header>
       <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         <Resources item={vm} prefix="monitoring.vm" />

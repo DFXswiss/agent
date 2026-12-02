@@ -31,8 +31,6 @@
   "vm.job-busy": "Ausgelastet am Job-Limit (vCPUs − 1)",
   "vm.cpu-wait": "CPU-Wartezeit",
   "vm.load.value": "{load} auf {vcpus} vCPUs",
-  "vm.task": "Task",
-  "vm.tasks": "Tasks",
   "vm.job": "Läuft gerade",
   "vm.job.none": "Nichts läuft",
   "vm.job.value": "{kind} seit {time}",

@@ -39,6 +39,7 @@ import { useUnits } from './units';
 import { OverviewNotes, selectTitles, TREE_MAX_ROWS, TREE_PAGE, TREE_SIZE, useMonitoringView } from './view';
 import '../../../core/i18n/lazy/deviceload';
 import '../../../core/i18n/lazy/identities';
+import '../../../core/i18n/lazy/pulls';
 import '../../../core/i18n/lazy/testrun';
 
 /** The text of each kind of work VM job: a command and a browser job are the chat's `workvm.run` kinds. */
@@ -176,7 +177,8 @@ function PartView({ row }: { readonly row: LoadPartRow }) {
 function Tasks({ row }: { readonly row: LoadVmRow }) {
   const { t } = useI18n();
   const { org } = useLoad();
-  const label = t(row.of === 'workvm' ? 'deviceload.vm.task' : 'deviceload.vm.tasks');
+  // the existing words: a pull request's link to its task, the task list's title
+  const label = t(row.of === 'workvm' ? 'pulls.link.task' : 'tasks.nav');
   return (
     <Metric label={label} testId="load.vm.tasks">
       {row.tasks.length === 0
