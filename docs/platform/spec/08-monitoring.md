@@ -120,8 +120,8 @@ existing node_exporter + `macos-memory-free.sh` series under the same `server` l
 - The display: the table "Queue" per device for platform admins (one row per kind: number waiting, enqueued from - to,
   longest wait; the entries on a click: task, size, reason, since), part of the platform overview of devices and VMs;
   the web component is `web/src/ui/vm-queue/VmQueue.tsx`.
-- Rollout: hub first (migration 0064, then the code): an older hub refuses a `metrics` item whose device sample carries
-  `vm_queue` (`request_invalid`).
+- Rollout: hub first (migration `0068_device_vm_queue`, then the code): an older hub refuses a `metrics` item whose
+  device sample carries `vm_queue` (`request_invalid`).
 
 ## 5. Grafana assets (`agent`: `deploy/monitoring/`)
 
