@@ -1,6 +1,7 @@
 # ADR-082: The main orchestrator's own identity, real revocation and the orchestrator on platform hardware
 
-Status: Accepted (2026-11-24, KOR-57; refined after the design review, §9 takes precedence). Supersedes ADR-056 §2 (key handover of the user's identity) and §9 (design of
+Status: Accepted (2026-11-24, KOR-57; refined after the design review, §9 takes precedence). §3 and the replacement
+of a previous agent in §1, §2 and §4 superseded by [ADR-432](432-any-number-of-orchestrators.md) (2026-12-02). Supersedes ADR-056 §2 (key handover of the user's identity) and §9 (design of
 the orchestrator on platform hardware) and amends ADR-056 §4a, §5, ADR-067 and ADR-071 where named. Implements concept
 idea 34 ("eigene kryptografische Session-/Geräteidentität ähnlich SSH-Schlüsseln … Widerruf … Der Orchestrator kann
 auf DFX-Hardware oder lokal laufen"), the open part of idea 30 ("Rechtevererbung, Schlüsselverteilung und Widerruf")
@@ -96,6 +97,10 @@ Key model: `key-model.md` §11 "KOR-57" (rules KM-28, KM-29, KM-30, KM-37).
 - `credential.json`-style formats, events and wraps are unchanged: only the author and recipient IDs are new values.
 
 ### 3. Exactly one, also in the logs
+> **Superseded by [ADR-432](432-any-number-of-orchestrators.md) (2026-12-02):** a user has any number of agents, at
+> the hub and in every log; a new one is added `alongside` and replaces none. The text below describes entries
+> written without `alongside`, which keep their meaning.
+
 - At the hub: unchanged (`agent_one_per_user`, confirmations of one user serialised); a pairing of a platform session
   (§6) is a pairing like any other, so "exactly one" holds over local and platform form.
 - In every log: at most one active agent per user (L5 of `agent_add`). A replacement is `remove` of the old one

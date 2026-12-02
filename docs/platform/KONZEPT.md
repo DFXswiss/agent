@@ -238,6 +238,8 @@ Ein Dashboard-Button „Prozesse optimieren“ startet eine separate Analyse-Ses
 <a id="k-idee-34"></a>
 
 #### 34. Ein delegierter Hauptorchestrator pro Nutzer
+> Seit [E-50](#e-50) (2026-12-02): beliebig viele Orchestratoren je Person; „genau einer“ gilt nicht mehr.
+
 Ein Nutzer darf **genau einer** aktiven Claude-Code-Session seine gesamten Plattformrechte innerhalb seines eigenen Berechtigungsrahmens delegieren. Passkey-Freigabe, eigene kryptografische Session-/Geräteidentität ähnlich SSH-Schlüsseln, vollständiges Audit und Widerruf sind erforderlich. Der Orchestrator kann auf DFX-Hardware oder lokal laufen. Auch er verwendet nur kontrollierte Plattformoperationen.
 
 <a id="k-idee-35"></a>
@@ -1185,6 +1187,24 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   `agent_hub/agents/scope.py`, [agent-parity.md](agent-parity.md)); zwei ungeschriebene Ungleichbehandlungen stehen
   unter [Offene Abweichungen](#d-offen).
 
+<a id="e-50"></a>
+
+### E-50 – Beliebig viele Orchestratoren je Person
+
+- **Datum:** 2026-12-02
+- **Regel:** Eine Person darf beliebig viele Orchestratoren gleichzeitig haben: lokale Agenten auf einem oder mehreren
+  Rechnern und Orchestratoren auf der Plattform, in jeder Mischung, ohne Obergrenze. Ein neuer Orchestrator ersetzt
+  keinen bestehenden; ein Orchestrator endet nur durch einen ausdrücklichen Widerruf (in den Einstellungen, mit
+  `agents revoke`) oder mit dem Ende seiner Plattform-Session. Was ein Orchestrator für die Person oder die
+  Organisation geschrieben hat, bleibt gültig, wenn ein weiterer dazukommt. Jeder Orchestrator hat eigene Schlüssel
+  und ein eigenes Zertifikat der Person; die Freigabe eines lokalen Agenten bleibt die Passkey-Geste.
+- **Wortlaut:** Titel „Es soll beliebig viele Orchestratoen geben“, Beschreibung „Die Einschränkung auf nur einen
+  orchestrator soll vollständig entfernt werden“
+- **Bezug:** löst „genau einer“ in [Idee 34](#k-idee-34) und [A3](#a-3) ab (die jüngere ausdrückliche Aussage gilt,
+  [E-01](#e-01)); Passkey-Freigabe, eigene Identität, Audit und Widerruf aus Idee 34 bleiben. Die Ausnahme der
+  Passkey-Zustimmung in [E-49](#e-49) gilt weiter für jeden neuen Orchestrator eines Kontos mit Passkey.
+- **Umsetzung:** [ADR-432](adr/432-any-number-of-orchestrators.md).
+
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
 **Dies sind Auslegungen, keine Entscheide des Auftraggebers.** Sie lösen Widersprüche zwischen Konzept und Regeln und
@@ -1202,7 +1222,8 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
 - **A2 – „Konflikte beheben“:** Der PR-Branch wird per Merge-Commit aktualisiert, nichts wird überschrieben
   ([Idee 41](#k-idee-41)). Rebase mit `--force-with-lease` nur nach ausdrücklichem Entscheid.
 <a id="a-3"></a>
-- **A3 – Agent des Nutzers:** genau ein Hauptorchestrator je Nutzer ([Idee 34](#k-idee-34)); Koppeln und Ersetzen nur
+- **A3 – Agent des Nutzers:** beliebig viele Orchestratoren je Nutzer ([E-50](#e-50), vorher genau einer nach
+  [Idee 34](#k-idee-34)); Koppeln und Widerrufen nur
   mit einer Passkey-Geste, soweit es um das Konto eines Menschen geht (ein Konto ohne Mensch regelt [E-27](#e-27));
   der Agent kann alles, was der Nutzer kann ([E-04](#e-04)), und hält dazu dessen Identität.
   Eine eigene Identität mit Rotation ist eine spätere Härtung. Die Plattform-Schnittstelle mit Audit gilt als

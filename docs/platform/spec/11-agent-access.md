@@ -12,7 +12,7 @@ up with the agent tool `agent-platform` (repository `agent`).
 | Term | Meaning |
 |---|---|
 | Agent | A delegated access of one user, held by an AI agent on the user's computer, with its own key pair. |
-| Main orchestrator | ("Hauptorchestrator" in the interface) the one `confirmed` or `active` agent of a user (concept idea 34, ADR-056 §4a); a new pairing replaces it. |
+| Main orchestrator | ("Orchestrator" in the interface) a `confirmed` or `active` agent of a user. A user has any number of them at once, local and on the platform (E-50, ADR-432); a new pairing adds one and replaces none. |
 | Pairing | The agent's request to be connected; becomes the agent row once confirmed. Pairing ID = agent ID (UUIDv7, drawn by the agent). |
 | Label | `{"name","host"}` chosen by the agent (e.g. `Claude Code`, the computer's name); only sealed at the hub. |
 | Request message | The requester's optional personal message (rule E-28, KOR-64): the agent's in a pairing link (`t`), the inviter's in an org invitation package (`04-crypto.md` §4.6). Shown where the user approves, quoted as the requester's words, as plain text only. |
@@ -31,8 +31,8 @@ up with the agent tool `agent-platform` (repository `agent`).
 set from `confirmed` on), `claim_misses integer`, `source text null` (the anonymous rate-limit source of an `open`
 row, IPv6 by /64; cleared at the confirmation), `created_at`, `expires_at` (created + 600 s; the claim deadline),
 `confirmed_at`, `claimed_at`, `last_used_at`, `revoked_at`, `replaces uuid null` (the agent this one revoked at its
-confirmation). Revocation clears `bundle_ct`. At most one row per user is `confirmed` or `active` (unique index
-`agent_one_per_user` on `user_id` where `state` ∈ {`confirmed`,`active`}).
+confirmation; written only before ADR-432). Revocation clears `bundle_ct`. Any number of rows per user may be
+`confirmed` or `active`: migration `0062_agents_alongside.sql` drops the unique index `agent_one_per_user` (ADR-432).
 `hub.ceremony.pairing_id uuid null` and `hub.browser_session.pairing_id uuid null` (the login ceremony that confirms
 a pairing, §5). `hub.audit.agent_id uuid null` (§7). Unclaimed rows (`open`, `confirmed`) are deleted one hour after
 `expires_at` (job `agents.unclaimed_purge`); a user deleted as an orphan registration loses its agent rows. Limits:
@@ -121,17 +121,13 @@ browser session (600/min per key). Error codes (new, `03-api.md` §11): `pairing
    agent's name and computer, the agent's request message when the link has one (a quote marked as the agent's words,
    as stated by the link; without `t` nothing is shown), the age of the request, and the warning "Only
    confirm if you have just asked your AI agent on this computer to connect", and that the agent becomes the user's
-   main orchestrator ("Hauptorchestrator") with **full access** to the account and can do everything the user can;
-   when the user has one already (from `GET /v1/me/agents` once the user is signed in, name from its sealed label), "replaces
-   <name>" (it is disconnected at once) – plus one button "Confirm with passkey". The page uses plain words, no key
-   jargon (concept idea 30).
+   orchestrator with **full access** to the account and can do everything the user can, and that the user's other
+   orchestrators keep working (ADR-432: nothing is replaced) – plus one button "Confirm with passkey". The page uses
+   plain words, no key jargon (concept idea 30).
 3. Gesture: login ceremony with `pairing_id` (PRF unlocks the identity; without PRF the usual unlock of `06-web.md`
-   §3 – remembered browser key or recovery code – comes first). A tab that was signed out learns of an existing main
-   orchestrator only now (the hub tells a signed-out page nothing about the account); it then shows "replaces <name>"
-   and asks for an explicit "Replace and connect" before it confirms (still within 300 s of the gesture). Then draw `r`, compute `k`, `claim`, the sealed
-   identity, the sealed label and `claim_hash`, and `POST /v1/me/agents`, signed by the new session; the hub revokes
-   the previous main orchestrator in the same transaction. On `pairing_gesture_required` (more than 300 s passed) the
-   page offers the gesture again.
+   §3 – remembered browser key or recovery code – comes first). Then draw `r`, compute `k`, `claim`, the sealed
+   identity, the sealed label and `claim_hash`, and `POST /v1/me/agents`, signed by the new session; no other agent of
+   the user is revoked. On `pairing_gesture_required` (more than 300 s passed) the page offers the gesture again.
 4. The **same tab** submits a top-level form POST (`application/x-www-form-urlencoded`, fields `p`, `u` (the user ID),
    `r` (b64u), `k` = platform root key of the build; no window, frame or fetch) to `http://127.0.0.1:<port>/agent-pairing`
    (CSP `form-action 'self' http://127.0.0.1:*`); `r` never appears in a URL or the history. After the confirmation
@@ -159,7 +155,7 @@ browser session (600/min per key). Error codes (new, `03-api.md` §11): `pairing
    account without the agent.
 4. After the private organization is created (or the org invitation accepted) the page continues on `/connect` with
    the pairing in the route state instead of a fragment: it confirms at once with the identity the registration
-   unlocked (§5.1 step 3; the replacement question when the user has a main orchestrator; a new gesture on
+   unlocked (§5.1 step 3; a new gesture on
    `pairing_gesture_required`) and hands over (§5.1 step 4). The user creates the passkey and does nothing else.
 5. Agent: §5.1 step 5; `register` returns like `pair`, plus the invitation's `scope` and the display name.
 
@@ -188,12 +184,12 @@ No person, no passkey, no browser in any step. The invitation and the limits of 
    revoked, `replaces` set, its streams closed), marks the proof ceremony used, audits `auth.recovery {step: finish}`
    and `agent.register {agent, method}` and notifies the user (`recovery_finished`, target the new agent). The tool
    stores the state and replaces the recovery code at once (`PUT /v1/me/bundles/recovery`, `recovery new`).
-5. Replacing the main orchestrator without the code: the new agent starts a remote pairing (`pair --remote`, §5.4);
+5. A further orchestrator without the code: the new agent starts a remote pairing (`pair --remote`, §5.4);
    the current agent runs `agents confirm --link --code`, which does what the page does (link and hub agree, the typed
    agent code matches, identity, label and handover sealed with a fresh `r`) and `POST /v1/me/agents` signed with its
    agent key – admitted without a gesture because the account has no passkey; then it gives the new agent the return
-   code and deletes its own state (it was replaced). For an account with a passkey the hub answers `403 forbidden`:
-   the person's approval stays (concept idea 34).
+   code. Both stay active (ADR-432); the current one ends only when it is revoked (`agents revoke`). For an account
+   with a passkey the hub answers `403 forbidden`: the person's approval stays (concept idea 34, E-49).
 
 An account of an agent alone is a valid state everywhere: lists, members, settings, recovery, audit, usage and
 billing, leaving and removal work on users without regard to passkeys; the web client shows it as a member with its
@@ -202,18 +198,19 @@ back with `recover` and the recovery code (not with a pairing). It never signs i
 of the web client makes it an account of a person (then §6's exception and idea 34 apply).
 
 ### 5.3 Revocation
-Settings "Connected agents" shows the main orchestrator ("Hauptorchestrator") and the history of earlier ones (each
-with the one it replaced). "Disconnect" (the dialog says that the agent loses all access at once and that what it
-has already read stays with it) → `DELETE /v1/me/agents/{id}`; "Disconnect all agents" → `DELETE /v1/me/agents`
-(→ `{revoked: n}`). An agent may revoke agents of its user too (also itself). The agent's next request is answered `401 key_revoked`;
-the agent tool deletes its local state and reports `agent_revoked` with the next step "pair again".
-A main orchestrator replaced by a new pairing (§4, `POST /v1/me/agents`) is revoked in the same way.
+Settings "Connected agents" shows every orchestrator of the person (name, kind - local or on the platform -, place,
+last use) and the history of earlier ones. "Disconnect" per entry (the dialog says that this agent loses all access
+at once, that what it has already read stays with it and that the other orchestrators keep working) →
+`DELETE /v1/me/agents/{id}`; "Disconnect all agents" → `DELETE /v1/me/agents` (→ `{revoked: n}`). An agent may revoke
+agents of its user too (also itself). The agent's next request is answered `401 key_revoked`; the agent tool deletes
+its local state and reports `agent_revoked` with the next step "pair again". A new pairing revokes nobody (ADR-432);
+the only flow that revokes without being asked to revoke is the recovery of an account without a passkey (§5.5).
 
 ### 5.6 Own identity, replacement and revocation (ADR-082)
 The confirming browser (or the agent of an account alone, `agents confirm`) sends instead of the sealed identity the
-certificate, `user_ct` and one append batch per organization of the user: `agent_add{by: user}` with the hub's
-generation (which removes an older agent of the user in that log, with its rotations and the wraps of the new epochs)
-and wraps of every epoch it holds to the new agent, plus the `CK` wraps; the hub stores everything in one transaction
+certificate, `user_ct` and one append batch per organization of the user: `agent_add{by: user, alongside: true}` with
+the hub's generation (ADR-432: the user's other agents in that log stay; an entry without `alongside` is
+`409 client_outdated`) and wraps of every epoch it holds to the new agent, plus the `CK` wraps; the hub stores everything in one transaction
 (`04-crypto.md` §4.7). The agent then signs as itself (`by`, `author`, `wrapped_by`, credential `author`, device
 request `user` = its agent ID) with its user's rights (§6). Revocation removes it from every log with the rotation of
 everything it read (by the user's client – browser or the new agent – or by itself as `pending`), followed by the
@@ -272,8 +269,8 @@ passkey is a WebAuthn `create()` ceremony; the agent tool opens the settings pag
 `POST /v1/me/recovery/begin` (starts a WebAuthn assertion; an agent replaces the recovery code with
 `PUT /v1/me/bundles/recovery` and its signed request as the proof). `POST /v1/me/agents` is admitted and decided by
 its handler (KOR-62): an agent of an account with a passkey gets `403 forbidden` (the concept requires the person's
-passkey approval to replace the main orchestrator, idea 34 and ADR-056 §4a; the agent tool's `pair` opens the pairing
-page in the user's browser), the agent of an account without a passkey confirms its successor itself (§5.5 step 5) –
+passkey approval of every new orchestrator, idea 34, ADR-056 §4a and E-49; the agent tool's `pair` opens the pairing
+page in the user's browser), the agent of an account without a passkey confirms a further agent itself (§5.5 step 5) –
 the only step that still needs a person concerns accounts of persons only. A `confirmed` agent may only claim. Included,
 among everything else: tasks and prompts, closing tasks, session control, the live stream, whiteboards and
 notifications, every membership-log entry type (also `role`, `remove`, `rotate`, admin invitations), `CK` rotation,
@@ -341,7 +338,7 @@ commands and options as `agent-platform <group> --help` lists them):
 
 | Command | Effect |
 |---|---|
-| `pair --hub <url> [--name] [--host] [--no-browser] [--message <text>\|-]` | §5.1; `--message` puts the request message (§3) into the link as `t` (`-`: stdin); prints the link it opened; waits for the claim (10 min); the user's approval replaces the previous main orchestrator, also the one running this command (the tool then holds only the new state) |
+| `pair --hub <url> [--name] [--host] [--no-browser] [--message <text>\|-]` | §5.1; `--message` puts the request message (§3) into the link as `t` (`-`: stdin); prints the link it opened; waits for the claim (10 min); the user's approval adds the agent next to the user's other orchestrators and revokes none of them (ADR-432); on a computer that holds a pairing the tool then holds the new state, the earlier agent stays active until it is revoked |
 | `register --display-name <name> [--name] [--host] [--message <text>\|-]` (invitation link on stdin or `AGENT_PLATFORM_INVITE`) | §5.2; waits like `pair`; never prints the link; `--message -` reads stdin only when the link comes from `AGENT_PLATFORM_INVITE` (`invalid_argument` otherwise) |
 | `pair --hub <url> --remote [--name] [--host] [--replace-pending] [--message <text>\|-]` | §5.4; refuses while a pending pairing exists (`pairing_pending`) unless `--replace-pending`; returns at once `{"state":"waiting","connect_link","code","expires_at"}`; never falls back from or to loopback (`hub_too_old` when the hub does not echo `remote` and a nonce) |
 | `register --own-account --display-name <name> [--name] [--host] [--platform-root-key]` (invitation link on stdin or `AGENT_PLATFORM_INVITE`) | §5.5: an account of this agent alone, no person, no browser; returns at once like `register` plus the organization and `recovery_code` (`secret_fields`) |
@@ -374,7 +371,7 @@ commands and options as `agent-platform <group> --help` lists them):
 | `billing --org` | the organization's credit (KOR-31, ADR-062, `GET /v1/orgs/{org}/billing`): balance, `exhausted`, `billing_active`, the customer prices of the price list in force, the credit history and the consumption per day and per workgroup; read only, there is no top-up |
 | `community status|key|serve|messages|post|delete|mutes|mute|unmute` | the Community (KOR-26, `14-community.md`, ADR-069): join and state; the key flow of `14-community.md` §4.2 on this computer (create epoch 1, open the self-wrap, or a key request whose one-off X25519 key stays in `state.json` until a holder's wrap is opened, checked and replaced by the self-wrap; a wrong wrap is rejected; `key --wait`); serving open requests of others; messages verified under the authors' pinned identity keys and opened with the key (what fails a check carries no content), the read position; posting (name and text cleaned and checked like the web client; a post refused with `429` names `retry_after` and is sent byte for byte again); deleting own messages; muting as a moderator |
 | `notifications list|read`, `quotas`, `monitoring`, `audit` | the user's notifications, subscription quotas (with `unreadable_since` when the subscription refuses the read; `quotas --org`: the model access of an organization – own and operator subscriptions, DFX access, next release, ADR-081 §6), monitoring of devices, VMs, sessions and work VMs, account and org audit (with the chain check; `--on-behalf-of USER` and an `actor_text` "Main agent <name> #42 on behalf of <person>" / "Subagent #42.1 of <name> #42 on behalf of <person>" for the actors `main_agent`/`subagent`, KOR-52, ADR-095 §4) |
-| `agents confirm --link <connect link> --code <agent code>` | §5.5 step 5: the main orchestrator of an account without a passkey confirms a remote pairing; returns `agent_id`, `replaced` (itself) and `return_code` for the new agent, then deletes its own state; `pairing_failed` (`pairing_mismatch`, `agent_code_mismatch`), `not_own_account` |
+| `agents confirm --link <connect link> --code <agent code>` | §5.5 step 5: an orchestrator of an account without a passkey confirms a remote pairing of a further one; returns `agent_id` and `return_code` for the new agent and keeps its own state (both stay active, ADR-432); `pairing_failed` (`pairing_mismatch`, `agent_code_mismatch`), `not_own_account` |
 | `passkey list|remove|add`, `recovery new`, `agents list|revoke`, `platform invite|list|revoke`, `security` | the account's security: passkeys (`add` opens the settings page), a new recovery code, the agents, platform invitations (inviters), the web build check |
 | `agents people|list --org|show|rename`, `task list --by-person` | main agents with names (KOR-52, ADR-095 §§1, 2, 5, 7): per person the open main agents of an org (`GET /v1/orgs/{org}/people/agents`), one person's main agents with handle `#<number>`, name, state, GitHub identity and subagents (`GET /v1/orgs/{org}/main-agents`), a task's agent tree with handles, purposes and identities, renaming as a sealed `task.agent_name` (checked here: 1-80 characters on one line, `wg:write`), the workgroup's tasks grouped by the responsible person; task rows print the main agent as `<name> #<number>` |
 | `guide [--topic T]` | prints the short start for AI agents shipped with the tool (KOR-63, E-26), or the sections of the full guide whose heading matches `T` (`all`: the whole guide); `topics` lists them |
@@ -452,11 +449,13 @@ in with another one; `claude service install` syncs once first and installs noth
 |---|---|---|
 | Third party sends a pairing link (or an invitation link with a pairing) with its own agent | loopback handover: `r` reaches only a listener on the confirming computer, and without `r` the agent can neither claim nor open the identity; unclaimed pairings expire in 10 min; the page warns to confirm only a connection the user just asked for (name and computer on the page come from the link and prove nothing) | another local OS user of a shared computer listening on the loopback port; a careless user on a computer where the attacker already runs code |
 | Malicious hub or database writer | fragment fingerprint against key swaps; `r` never reaches the hub, so it cannot open `bundle_ct` even with its own key in a phishing link and cannot give the agent a forged identity; the tool verifies logs, wraps and the platform log itself (§8.3) | hub serves malicious JavaScript (as `04-crypto.md` §9); withholding data; forged agent rows in the list (labels are not signed) |
-| Agent (stolen, prompt-injected or careless) pairs an agent of its own, or two orchestrators at once | an agent cannot confirm a pairing **with its agent key**: `POST /v1/me/agents` is not open to agents (§6) and needs the pairing-tagged passkey session; the unique index `agent_one_per_user` and the per-user lock allow one `confirmed`/`active` agent only; the approval page names the one it replaces | under equal rights an agent can replace the recovery code (`PUT /v1/me/bundles/recovery`, signed request, no assertion), run the anonymous recovery with a software authenticator to register a passkey of its own, sign in pairing-tagged with it and confirm a pairing – so a stolen agent key can pair (and replace) agents. Countered only by visibility: notifications `recovery_replaced` and `recovery_finished` (passkey added), the passkey list, the account audit, "Disconnect all agents" and `runbooks/agent-account-takeover.md`. A user who confirms a foreign pairing replaces their own orchestrator (the warning of §5.1 step 2) |
+| Agent (stolen, prompt-injected or careless) pairs an agent of its own | an agent cannot confirm a pairing **with its agent key**: `POST /v1/me/agents` is not open to agents (§6) and needs the pairing-tagged passkey session. Several orchestrators at once are allowed (ADR-432); each needs its own approval, has its own keys and certificate and is listed with kind, place and last use, with "Disconnect" per entry | under equal rights an agent can replace the recovery code (`PUT /v1/me/bundles/recovery`, signed request, no assertion), run the anonymous recovery with a software authenticator to register a passkey of its own, sign in pairing-tagged with it and confirm a pairing – so a stolen agent key can add agents. Countered only by visibility: notifications `recovery_replaced` and `recovery_finished` (passkey added), the passkey list, the agent list, the account audit, "Disconnect all agents" and `runbooks/agent-account-takeover.md`. Since ADR-432 such an agent can no longer *replace* (revoke) the person's other orchestrators by pairing; a user who confirms a foreign pairing adds it next to their own (the warning of §5.1 step 2) |
 | Replayed confirmation or claim | pairing single-use; confirmation only from the pairing-tagged session within 300 s; claim bound to the agent key and to `claim_hash`; signed-request nonce store | – |
 | Prompt-injected or careless agent | none that limits it (owner's decision, §6); full audit "by agent", notifications of account-changing actions, visible list, one-click "Disconnect all agents" | everything the user can do |
-| Stolen agent key and state | revocation at once (also by pairing a new main orchestrator, which replaces it); notifications `agent.account_change` (passkey removed, recovery code replaced, agent revoked) and of every finished recovery (passkey added); last use in the list; keychain where available | a full account takeover until revoked, lasting beyond it: passkey removal, recovery-code replacement, an own passkey added through recovery and with it new pairings (row above); what was read stays read. After a takeover: disconnect all agents, remove unknown passkeys, replace the recovery code, then pair a fresh orchestrator (runbook) |
-| Revoked or replaced agent | resolver refuses at once (`key_revoked`); sealed identity deleted at the hub; open live streams closed; the tool deletes its state | the agent held the user's identity: what it read stays with it, and its copy of the identity would open later wraps of a future database leak; identities do not rotate in this version (roadmap); a passkey it added through recovery stays until the user removes it |
+| Stolen agent key and state | explicit revocation at once of exactly that agent ("Disconnect" in the list, `agents revoke`; since ADR-432 a new pairing no longer revokes it by itself); notifications `agent.account_change` (passkey removed, recovery code replaced, agent revoked) and of every finished recovery (passkey added); last use in the list; keychain where available | a full account takeover until revoked, lasting beyond it: passkey removal, recovery-code replacement, an own passkey added through recovery and with it new pairings (row above); what was read stays read. After a takeover: disconnect all agents, remove unknown passkeys, replace the recovery code, then pair a fresh orchestrator (runbook) |
+| Revoked agent | resolver refuses at once (`key_revoked`); sealed identity deleted at the hub; open live streams closed; the tool deletes its state; it is removed from every log with the rotation of everything it read and the user's `CK` is rotated, so it can sign nothing valid any more (its author signatures fail `revoked_agents` in every verifier); the user's other agents are untouched and receive the new epochs | the agent held the user's identity (paired before ADR-082): what it read stays with it, and its copy of the identity would open later wraps of a future database leak; identities do not rotate in this version (roadmap); a passkey it added through recovery stays until the user removes it |
+| Records of an explicitly revoked agent (ADR-432) | readers accept as author only the user, an active and not revoked agent of the user, an entitled device or - for a company record - an active admin or its active, not revoked agent; a record whose author was revoked is `unverifiable` and never used: a GitHub operation that needs it fails at once with the reason and the one step that repairs it (connect the account again), never stays pending, and a commit is never pushed unsigned when the account has a signing key; the web and the tool show the record with reason and step | until an admin connects the account again the organization works without it; adding a further orchestrator never causes this (it revokes nobody) |
+| Many active orchestrators (ADR-432) | every one is a full delegation of its person (as one was); each has its own keys, certificate and approval; the list shows all of them; revocation is per agent and leaves the others untouched | the surface grows with the number of agents a person keeps; the person decides how many |
 | Compromised computer of the agent | private key `0600`; revocation in the settings | equals an unlocked browser of the user: identity and the user's readable data |
 | Claude login token leak | read-only, never logged; encrypted under `CK` before it leaves the computer | the token is valid until it expires (hours) and has the scopes of the Claude Code login |
 | Third party sends the user a **remote** link of its own agent (with its code), ADR-067 | explicit mode, the warning of §5.4, the typed agent code, 300 s deadline, the return code the user must hand to *that* agent, notification on every client, banner while a remote orchestrator is active, the list with its computer name, one-click "Disconnect" | **higher than loopback:** a user persuaded to open the third party's link, type its code and send the return code back confirms the third party's agent – a full account access until revoked (device-code phishing class); accepted by rule E-04 and reading A3 of `KONZEPT.md` |
@@ -478,13 +477,15 @@ The end-to-end scenarios of the agent access are E2E-49 and E2E-50 (`07-testing.
 are other scenarios). Everything else below is part of this package.
 
 Hub: resolver, route parity (every registered user route admits an active agent, the exception list exactly the
-WebAuthn ceremonies and `POST /v1/me/agents`), an agent cannot confirm a pairing, a second pairing replaces the
-first (revoked in the same transaction, `replaces` set, never two `confirmed`/`active` rows, also under concurrent
-confirmations), notifications of account-changing agent actions, per-source limit, pairing life cycle, gesture
+WebAuthn ceremonies and `POST /v1/me/agents`), an agent cannot confirm a pairing, a second pairing leaves the first
+active (two `confirmed`/`active` rows, also under concurrent confirmations; an agent entry without `alongside`
+refused with `client_outdated`, an `alongside` batch refused with `peer_outdated` while a device lacks
+`log.agents_alongside`, ADR-432), notifications of account-changing agent actions, per-source limit, pairing life cycle, gesture
 binding, claim with and without the right secret, revocation, audit `agent_id` and hash compatibility, orphan
 deletion and export with agent rows, migration on the previous schema with data. Web: fragment parsing, fingerprint,
-seal/open against the vectors, `/connect` screen (mismatch, expired, gesture retry, same-tab handover, "replaces
-<name>"), invitation with pairing (platform and org invitation, broken link, expired request, expiry before the sign-in, `/connect` resumed from the route state), settings list (main orchestrator and history) and disconnect, audit marker,
+seal/open against the vectors, `/connect` screen (mismatch, expired, gesture retry, same-tab handover), invitation
+with pairing (platform and org invitation, broken link, expired request, expiry before the sign-in, `/connect` resumed
+from the route state), settings list (every orchestrator and the history) and disconnect per entry, audit marker,
 `login_token` records in the settings and the CK re-wrap job. Agent tool: every command against a real hub (test
 PostgreSQL) and the doubles, the listener (host header, foreign pairing, bad `r`, bind address), token readers
 against fake `security` programs and credential files, secret canaries on every output and error path, every command
@@ -493,8 +494,8 @@ inherited access of admins), and the parity test of §8.4 (web source, hub route
 (the loopback pairing of an existing account, then the agent alone, without a browser, runs a whole user journey:
 team organization, invitation, workgroup with a grant, platform device, task with prompt followed to the result,
 further prompt, interrupt, stop and close, whiteboard entry, member removal with key rotation, its attempt to confirm
-a pairing refused, revoking itself), E2E-50 (the pairing from another computer below, a second pairing that replaces
-the first); the new account through the invitation with pairing is covered by the web client tests; attack tests: a
+a pairing refused, revoking itself), E2E-50 (the pairing from another computer below, a second pairing next to the
+first); the new account through the invitation with pairing is covered by the web client tests; attack tests: a
 link opened on another computer (no listener), a reused pairing, a revoked agent, a foreign account's pairing, a
 hub-substituted bundle, an agent that tries to confirm a pairing (`403 forbidden`).
 
@@ -521,8 +522,8 @@ browser step, no passkey, plus the person's web view of the agent's membership a
 
 Concept idea 34: the main orchestrator may run on DFX hardware. A running **main session** of the user's own task in
 the user's **private organization** on a **platform device** becomes the main orchestrator. Same rights (§6), same
-revocation (§5.3), same audit (§7), same rule "exactly one" (a session pairing is a pairing like any other: it replaces
-a local orchestrator and is replaced by a new pairing of either form, `agent_one_per_user`). Hub:
+revocation (§5.3), same audit (§7), same rule as every pairing (ADR-432: a session pairing is added next to the
+person's local orchestrators and other platform orchestrators and replaces none of them). Hub:
 `agents/orchestrator.py`; web: `core/agents/orchestrator.ts`, `ui/screens/session/OrchestratorAction.tsx` and
 `OrchestratorDialog.tsx`; runner, guest and tool: 05-runner.md and §8.
 
@@ -552,10 +553,10 @@ task owner of a running main session for which `GET /v1/sessions/{id}/orchestrat
    key, no other active user member; else `orchestrator_unavailable`), that the keys have the fingerprint `fp` and
    that `device_sig` verifies under the device's key from the
    **verified platform log** (a `device_certify` not ended), else `pairing_mismatch`. It shows the session ("This
-   session"), its device by name, "Replaces “X”" when the user has a main orchestrator, the full-access text and that
-   the key stays inside the session on DFX hardware and ends with it. "Confirm with passkey" runs the login ceremony
-   tagged with the pairing and confirms with `POST /v1/me/agents` exactly as §5.1 and §5.6 (certificate, one batch per
-   organization with the replacement, `cred_wraps`); the hub accepts the confirmation of a session pairing only from
+   session"), its device by name, the full-access text, that the user's other orchestrators keep working (ADR-432) and
+   that the key stays inside the session on DFX hardware and ends with it. "Confirm with passkey" runs the login
+   ceremony tagged with the pairing and confirms with `POST /v1/me/agents` exactly as §5.1 and §5.6 (certificate, one
+   batch per organization with `agent_add{alongside: true}`, `cred_wraps`); the hub accepts the confirmation of a session pairing only from
    the task owner's browser session (an agent, also the one of an account without a passkey, `403 forbidden`) while
    the session is still allowed. The label the browser seals for itself names "A session on DFX hardware" and the
    device (never an ID, ADR-073).
@@ -669,6 +670,20 @@ tool reports `hub_refused` and nothing is created. Rolling back behind KOR-62 ke
 working (the rows are ordinary active agents), only the move and the self-replacement wait for the new hub. The old
 hub verifies the audit chain with rows of the new action `agent.register` unchanged (verification recomputes hashes and
 checks no action list); only its audit filter does not offer the action.
+
+Migration `0062_agents_alongside.sql` (ADR-432) drops the unique index `agent_one_per_user`; nothing else changes and
+no row is rewritten, so existing agents, logs and records stay valid. Rollout: hub and web of one release, then the
+runners (they announce `log.agents_alongside`). Until every active device of an organization announces it, the hub
+refuses a batch that adds an agent `alongside` there (`409 peer_outdated` with the devices; the pairing then fails with
+that reason and nothing is replaced), and the new hub refuses every agent entry without `alongside`
+(`409 client_outdated`) - so during the rollout a new pairing in such an organization waits for its devices, while
+every existing agent keeps working. Rollback behind it: the old hub needs the index again, so first revoke all but the
+newest `confirmed`/`active` agent of each user (`UPDATE hub.agent a SET state = 'revoked', revoked_reason = 'revoked',
+revoked_at = now(), bundle_ct = NULL WHERE state IN ('confirmed', 'active') AND EXISTS (SELECT 1 FROM hub.agent b WHERE
+b.user_id = a.user_id AND b.state IN ('confirmed', 'active') AND (coalesce(b.gen, 0), b.id) > (coalesce(a.gen, 0),
+a.id)))`), then recreate it;
+a log that holds an `alongside` entry is unreadable for an older runner or web client, so a rollback behind ADR-432 is
+only safe for organizations without such an entry.
 
 The web client is delivered by the hub itself (`agent_hub/static_routes.py`, `06-web.md` §10.1: the build is part of
 the hub release; `index.html` is revalidated on every load, assets are content-hashed and integrity-checked), so a new
