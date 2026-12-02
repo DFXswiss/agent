@@ -24,14 +24,16 @@ is repeated in the next tick; a counted case only retries the hand-over and read
    waiting (`NEGATED`: "never a reason", "no reason to wait", "kein Grund", "never wait") states the rule and is no
    excuse;
 3. the turn did not end for a legitimate reason: no `human.question`, `human.approval` or `person.request` (a real
-   question, a request to a colleague), no `task.complete`, `review.verdict` or passing `test.run` (finished work)
+   question, a request to a colleague), no `task.complete`, `review.verdict` or passing test suite (`test.run` of a
+   kind in `SUITES`; lint and format are quick checks before it) (finished work)
    since the start of its last turn (`LEGITIMATE`, `TURN_START`: its last accepted prompt of a person or of the
    platform);
 4. GitHub reports no conflict for the session's open pull requests and at least one of them is still a draft
    (`conflicted`): `mergeable` false or `mergeable_state` `dirty` is a conflict being resolved, every open pull
-   request out of draft is finished work, a closed or merged one (or one outside the workgroup's repositories) is
-   nothing to work on - all final and left alone. When GitHub cannot say - `mergeable` still unknown, no identity, a
-   refusal, the account's quota below its reserve (`client.low()`, HOT-52) - the check is repeated in the next tick.
+   request out of draft is finished work, a closed or merged one (or one outside the workgroup's repositories, or one
+   GitHub refuses for good: `FINAL_REFUSALS`) is nothing to work on - all final and left alone. When GitHub cannot say
+   now - `mergeable` still unknown, no identity, a passing refusal, the account's quota below its reserve
+   (`client.low()`, HOT-52) - the check is repeated in the next tick.
 
 **What happens**: every case is counted once (`Counts.found`, metric `agent_runner_device_target_moved_idle_total`,
 since the daemon started) and reported as outbox audit `runner.alert` `{alert: "target_moved_idle", value: <answers
@@ -41,7 +43,8 @@ line `speaker.PLATFORM_RULE`, stored with the person of its last turn, `credenti
 `branch`, one prompt ID per turn end, `answer_id`, so a repeated hand-over is the same prompt to the guest; a
 suspended session is resumed for it, as for the keeper's notice), under the deliverer's lock, only while no prompt of
 a person waits for it (that prompt starts the next turn anyway) and no credit or model pause holds it. A guest that
-refused the prompt has not registered it: its row goes; a guest that answered `state_conflict` has it already. At most
+refused the prompt has not registered it: its row goes; `state_conflict` means handed over only when the guest
+accepted this prompt (`platform_prompt.accepted_at`), else the session's guest session ended. At most
 `MAX_ANSWERS` answers in a row per session (reset by a turn end that is not such a case): after that the case is still
 counted and reported (`exhausted` in the log), so a session that does not follow the rule is shown to people instead
 of being woken forever.
@@ -84,6 +87,11 @@ LINE = speaker.check(speaker.PLATFORM_RULE)
 CAUSE = "branch"
 """The cause of its `runner.platform_prompt` row: an answer about the pull request's branch, as the keeper's notice."""
 LEGITIMATE = ("human.question", "human.approval", "person.request", "task.complete", "review.verdict")
+SUITES = ("unit", "integration", "custom")
+"""The kinds of a passing `test.run` that count as finished work: a test suite; lint, format and a security scan are
+quick checks before it."""
+FINAL_REFUSALS = frozenset({"not_found", "forbidden", "unauthorized", "gone"})
+"""GitHub refusals that last (the pull request or the access is gone): nothing to work on, final."""
 CONFLICT, CLEAN, READY, NONE, UNKNOWN = "conflict", "clean", "ready", "none", "unknown"
 QUOTE_MAX = 300
 ANSWER = (
@@ -222,9 +230,10 @@ async def legitimate(env: SessionEnv, session_id: str) -> bool:
     async with env.transaction() as conn:
         cur = await conn.execute(
             "SELECT 1 FROM runner.operation o JOIN runner.session s ON s.id = o.session_id WHERE o.session_id = %s"
-            " AND (o.type = ANY(%s) OR (o.type = 'test.run' AND o.result->>'state' = 'passed'))"
+            " AND (o.type = ANY(%s) OR (o.type = 'test.run' AND o.params->>'kind' = ANY(%s)"
+            " AND o.result->>'state' = 'passed'))"
             f" AND o.created_at >= {TURN_START} LIMIT 1",
-            (session_id, list(LEGITIMATE)),
+            (session_id, list(LEGITIMATE), list(SUITES)),
         )
         return await cur.fetchone() is not None
 
@@ -276,7 +285,9 @@ async def _github(deliverer: Any, session: LocalSession, items: list[keeper.Cand
             if client.low():
                 return UNKNOWN, ""  # background work leaves a low quota to the steps people wait for (HOT-52)
             return await conflicted(client, allowed)
-    except (keeper.Skip, ops.NotConnected, GitHubError):
+    except GitHubError as exc:
+        return (NONE if exc.kind in FINAL_REFUSALS else UNKNOWN), ""
+    except (keeper.Skip, ops.NotConnected):
         return UNKNOWN, ""
     finally:
         quota.CALLER.reset(caller)
@@ -421,8 +432,11 @@ async def _register(env: SessionEnv, row: Any, session_id: str, answer: str, tex
         async with await env.client(row) as guest:
             await speaker.register(env, guest, vm_id=row.id, session_id=session_id, prompt_id=answer, text=text, line=LINE)
     except GuestRefused as refused:
-        if refused.error == "state_conflict":
+        if refused.error == "state_conflict" and await _accepted(env, answer):
             return True  # the guest accepted this prompt already (a repeated hand-over)
+        if refused.error == "state_conflict":  # or its session is stopped: the next tick sees the session's state
+            _line(env, f"answer_failed session_id={session_id} code={refused.code}")
+            return False
         async with env.transaction() as conn:  # refused: never registered, its row goes
             await conn.execute("DELETE FROM runner.platform_prompt WHERE prompt_id = %s", (answer,))
         _line(env, f"answer_failed session_id={session_id} code={refused.code}")
@@ -432,6 +446,15 @@ async def _register(env: SessionEnv, row: Any, session_id: str, answer: str, tex
         _line(env, f"answer_failed session_id={session_id} code={exc.code}")
         return False
     return True
+
+
+async def _accepted(env: SessionEnv, answer: str) -> bool:
+    """Whether the guest accepted the answer (`runner.platform_prompt.accepted_at`)."""
+    async with env.transaction() as conn:
+        cur = await conn.execute(
+            "SELECT 1 FROM runner.platform_prompt WHERE prompt_id = %s AND accepted_at IS NOT NULL", (answer,)
+        )
+        return await cur.fetchone() is not None
 
 
 CANDIDATES = keeper.CANDIDATES.replace(" AND NOT o.result ? 'fork'", "")

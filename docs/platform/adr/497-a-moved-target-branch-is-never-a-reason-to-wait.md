@@ -77,12 +77,14 @@ A case is:
    observed sentences and with legitimate ones); a sentence whose negation is bound to the reason or the waiting
    ("never a reason", "no reason to wait", "never wait") states the rule and is no excuse;
 3. the turn asked no person and finished nothing: no `human.question`, `human.approval`, `person.request`,
-   `task.complete`, `review.verdict` or passing `test.run` since the start of its last turn (its last accepted prompt
-   of a person or of the platform);
+   `task.complete`, `review.verdict` or passing test suite (`test.run` of kind `unit`, `integration` or `custom`; lint
+   and format are quick checks before it) since the start of its last turn (its last accepted prompt of a person or of
+   the platform);
 4. GitHub reports no conflict for the session's open pull requests and at least one is still a draft (`mergeable`
    false or `mergeable_state` `dirty` is a conflict being resolved; every open one out of draft is finished work;
-   closed, merged or outside the workgroup's repositories is nothing to work on - all final; unknown, no identity, a
-   refusal or the account's quota below its reserve leave the session for the next tick).
+   closed, merged, outside the workgroup's repositories or refused for good (not found, forbidden) is nothing to work
+   on - all final; unknown, no identity, a passing refusal or the account's quota below its reserve leave the session
+   for the next tick).
 
 Each case is counted once per turn end (metric `agent_runner_device_target_moved_idle_total`) and reported as audit
 `runner.alert` `{alert: target_moved_idle, value: <answers in a row>}` with the task and the session, which the people

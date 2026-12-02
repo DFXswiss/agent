@@ -83,12 +83,14 @@ async def session_with_pull(r: R10) -> tuple[str, Deliverer]:
     return sid, Deliverer(r.ok.kit.session_env)
 
 
-async def operation(r: R10, sid: str, op_type: str, result: dict[str, Any] | None = None) -> None:
+async def operation(
+    r: R10, sid: str, op_type: str, result: dict[str, Any] | None = None, params: dict[str, Any] | None = None
+) -> None:
     async with r.ok.env.pool.connection() as conn:
         await conn.execute(
             "INSERT INTO runner.operation (id, session_id, task_id, wg_id, type, state, params, result)"
             " VALUES (%s, %s, %s, %s, %s, 'succeeded', %s, %s)",
-            (uuid7(), sid, TASK, WG, op_type, json.dumps({}), json.dumps(result or {})),
+            (uuid7(), sid, TASK, WG, op_type, json.dumps(params or {}), json.dumps(result or {})),
         )
 
 
@@ -345,25 +347,31 @@ def test_legitimate_ends_are_left_alone(store_dsn: str, start_github: Any, tmp_p
 @pytest.mark.parametrize(
     "case",
     [
-        ("human.approval", {}, True),
-        ("person.request", {}, True),
-        ("task.complete", {}, True),
-        ("review.verdict", {}, True),
-        ("test.run", {"state": "passed"}, True),
-        ("test.run", {"state": "failed"}, False),
+        ("human.approval", {}, {}, True),
+        ("person.request", {}, {}, True),
+        ("task.complete", {}, {}, True),
+        ("review.verdict", {}, {}, True),
+        ("test.run", {"kind": "unit"}, {"state": "passed"}, True),
+        ("test.run", {"kind": "integration"}, {"state": "passed"}, True),
+        ("test.run", {"kind": "unit"}, {"state": "failed"}, False),
+        # a quick check before the suite is no finished work: "the suite waits for the final state" is still found
+        ("test.run", {"kind": "lint"}, {"state": "passed"}, False),
     ],
 )
 def test_a_person_asked_or_finished_work_is_legitimate(
-    store_dsn: str, start_github: Any, tmp_path: Path, case: tuple[str, dict[str, Any], bool]
+    store_dsn: str,
+    start_github: Any,
+    tmp_path: Path,
+    case: tuple[str, dict[str, Any], dict[str, Any], bool],
 ) -> None:
-    kind, result, legitimate = case
+    kind, params, result, legitimate = case
     github = start_github(world=draft_world())
     files = guest(tmp_path)
 
     async def body(r: R10) -> None:
         sid, deliverer = await session_with_pull(r)
         await turn_ends(r, sid, EXCUSE)
-        await operation(r, sid, kind, result)
+        await operation(r, sid, kind, result, params)
         expected = "legitimate" if legitimate else "found"
         assert await moved_target.check(deliverer, sid, pull_request(sid)) == expected
         assert len(files.prompts) == (0 if legitimate else 1)
@@ -434,6 +442,16 @@ def test_without_an_answer_from_github_the_check_is_repeated(
         assert await moved_target.check(deliverer, sid, items) == "unknown"
         monkeypatch.setattr(pulls, "read_pull", read_pull)
         assert await moved_target.check(deliverer, sid, items) == "found"
+        # a refusal that lasts (the pull request or the access is gone): nothing to work on, final
+
+        async def gone(*_args: Any) -> Any:
+            raise GitHubError("not_found", status=404)
+
+        await turn_ends(r, sid, EXCUSE)
+        monkeypatch.setattr(pulls, "read_pull", gone)
+        assert await moved_target.check(deliverer, sid, items) == "none"
+        assert await moved_target.check(deliverer, sid, items) is None
+        monkeypatch.setattr(pulls, "read_pull", read_pull)
         # the account's quota below its reserve: background work waits (HOT-52)
         budget = r.ok.env.context.github_settings.gate("account:101").budget("core")
         budget.limit, budget.remaining, budget.reset = 5000, 999, github.clock() + 3600
@@ -498,9 +516,12 @@ def test_an_answer_is_never_forced_on_a_session(
             cur = await conn.execute("SELECT prompt_id::text FROM runner.platform_prompt WHERE cause = 'branch'")
             assert await cur.fetchall() == [(prompt_id,)]  # the same prompt as before
         assert moved_target.found_total(context, 0) == 1  # one turn end, counted once
-        # a guest that has the prompt already (a repeated hand-over) counts as handed over
+        # `state_conflict`: handed over only when the guest accepted this prompt, else its session ended
         await turn_ends(r, sid, EXCUSE)
         files.refuse = "state_conflict"
+        assert await moved_target.check(deliverer, sid, items) == "waiting"
+        async with r.ok.env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.platform_prompt SET accepted_at = now() WHERE accepted_at IS NULL")
         assert await moved_target.check(deliverer, sid, items) == "found"
         assert [a["detail"]["value"] for a in alerts(await r.ok.outbox())] == [1, 2]
 
