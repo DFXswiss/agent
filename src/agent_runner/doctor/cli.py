@@ -15,9 +15,10 @@ afterwards, `vm.cli.existing_store`); it makes no hub request. Facts, one per li
         supported=yes|no role=current|previous|unused|kept bytes=<n|unknown>       (per golden version, HOT-38)
     runner.status.goldens count=<n> bytes=<n> unused=<n> unused_bytes=<n> min_guest=<v> vms_unsupported=<n>
     runner.status.pool size=1 ready=<n>              (the fixed POOL_SIZE; 0 only under TEST_POOL_EMPTY in test mode)
-    runner.capacity budget_mib=… used_mib=… slots_total=… slots_free=… pool_ready=… capacity_low=yes|no
+    runner.capacity budget_mib=… used_mib=… slots_total=… slots_free=… pool_ready=… [vcpus_total=… vcpus_reserved=…]
+        capacity_low=yes|no
     runner.status.workvm slots=… held=… free=… stopped=… waiting=… oldest_wait_s=… memory_free_mib=…
-        cpu_load_pct=… cpu_load_max_pct=… disk_used_gib=… disk_quota_gib=<n|none>   (with a store)
+        vcpus_free=<n|unknown> cpu_load_pct=… disk_used_gib=… disk_quota_gib=<n|none>   (with a store)
 
 The golden facts (`vm.guest_stand.golden_uses`, HOT-38) say how many VMs (not `deleted`, pool VMs included) run each
 golden and so each guest stand, whether that guest reaches the runner's minimum (`supported`), the golden's role
@@ -42,6 +43,7 @@ from __future__ import annotations
 
 import argparse
 import functools
+import os
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
@@ -89,10 +91,13 @@ WORKVM_SLOTS = (
     " (SELECT COALESCE(sum(memory_mib), 0) FROM runner.workvm WHERE state = ANY(%s))"
     " + (SELECT COALESCE(sum(memory_mib), 0) FROM runner.workvm_pool),"
     " (SELECT COALESCE(sum(disk_gib), 0) FROM runner.workvm WHERE state <> 'deleted')"
-    " + (SELECT count(*) FROM runner.workvm_pool) * 50"
+    " + (SELECT count(*) FROM runner.workvm_pool) * 50,"
+    " (SELECT COALESCE(sum(cpus), 0) FROM runner.workvm WHERE state = ANY(%s))"
+    " + (SELECT count(*) FROM runner.workvm_pool) * 4"
 )
 """Work VM slots held (a VM that is not stopped, a pool entry), stopped VMs, waiting requests, the age of the oldest in
-seconds, the RAM (MiB) and the disk (GiB) work VMs and their pool hold (ADR-059 addendum 4, `workvm.records`)."""
+seconds, the RAM (MiB), the disk (GiB) and the vCPUs work VMs and their pool (standard entries of 50 GiB and 4 vCPUs,
+`workvm.manager.SIZES`) hold (ADR-059 addendum 4, ADR-364 addendum 1, `workvm.records`)."""
 ADMISSION = (
     "SELECT kind, (CASE kind WHEN 'session' THEN (SELECT count(*) FROM runner.vm WHERE state = ANY(%s))"
     " WHEN 'work' THEN (SELECT count(*) FROM runner.workvm WHERE state = ANY(%s)) ELSE 0 END),"
@@ -133,7 +138,7 @@ def _rows(dsn: str | None, lima: Path) -> dict[str, Any]:
                 "SELECT (SELECT COUNT(*) FROM runner.log_head), (SELECT COUNT(*) FROM runner.scope_key)"
             ).fetchone()
             vms = conn.execute(
-                "SELECT id, lima_name, state, wg_id::text, golden_version, memory_mib FROM runner.vm"
+                "SELECT id, lima_name, state, wg_id::text, golden_version, memory_mib, cpus FROM runner.vm"
                 " WHERE state <> 'deleted' ORDER BY created_at, id"
             ).fetchall()
             sessions = conn.execute(
@@ -142,7 +147,7 @@ def _rows(dsn: str | None, lima: Path) -> dict[str, Any]:
                 (sorted(FINAL),),
             ).fetchall()
             states = list(SLOT_STATES)
-            slots = conn.execute(WORKVM_SLOTS, (states, states)).fetchone()
+            slots = conn.execute(WORKVM_SLOTS, (states, states, states)).fetchone()
             kinds = conn.execute(ADMISSION, (ACTIVE_VM_STATES, ACTIVE_WORKVM_STATES, list(admission.KINDS))).fetchall()
             goldens = guest_stand.golden_uses(conn, lima)
     except psycopg.Error:
@@ -207,7 +212,7 @@ def cmd_status(_args: argparse.Namespace, ctx: Any) -> int:
         },
     )
     out.fact("status.keys", {"orgs": found["orgs"], "scope_keys": found["keys"]})
-    for vm_id, name, vm_state, wg, golden, _memory in found["vms"]:
+    for vm_id, name, vm_state, wg, golden, _memory, _cpus in found["vms"]:
         out.fact(
             "status.vm",
             {"vm_id": vm_id, "lima_name": name, "state": vm_state, "wg_id": wg or "none", "golden_version": golden},
@@ -218,16 +223,21 @@ def cmd_status(_args: argparse.Namespace, ctx: Any) -> int:
             {"session_id": sid, "state": session_state, "wg_id": wg, "vm_id": vm_id or "none", "depth": depth},
         )
     _golden_facts(out, found["goldens"])
-    slots = [(str(vm[2]), int(vm[5])) for vm in found["vms"]]
+    slots = [(str(vm[2]), int(vm[5]), int(vm[6])) for vm in found["vms"]]
     physical = capacity_module.physical_memory_mib()
     held = capacity_module.SLOT_STATES
+    work_cpus = 0 if found["workvm"] is None else found["workvm"][6]
     capacity = capacity_module.compute(
         physical_mib=physical,
         reserve_mib=config.memory_reserve_mib,
         vm_memory_mib=config.vm_memory_mib,
         vms=slots,
+        other=capacity_module.Usage(cpus=work_cpus),
+        cores=os.cpu_count(),
+        vm_cpus=config.vm_cpus,
     )
     out.fact("status.pool", {"size": config.pool_size, "ready": capacity.pool_ready})
+    vcpus = {} if capacity.cpu is None else capacity.cpu.heartbeat()
     out.fact(
         "capacity",
         {
@@ -236,12 +246,13 @@ def cmd_status(_args: argparse.Namespace, ctx: Any) -> int:
             "slots_total": capacity.slots_total,
             "slots_free": capacity.slots_free,
             "pool_ready": capacity.pool_ready,
+            **vcpus,
             "capacity_low": capacity.capacity_low,
         },
     )
     if found["workvm"] is not None:
-        workgroup = sum(capacity_module.vm_footprint_mib(memory) for state, memory in slots if state in held)
-        _workvm_fact(out, config, found["workvm"], physical, workgroup)
+        workgroup = sum(capacity_module.vm_footprint_mib(memory) for state, memory, _cpus in slots if state in held)
+        _workvm_fact(out, config, found["workvm"], physical, workgroup, cpu=capacity.cpu)
     for kind, active, waiting in found["kinds"]:  # fewest active first (05-runner.md section 3.8)
         out.fact("status.admission", {"kind": kind, "active": active, "waiting": waiting})
     return EXIT_OK
@@ -281,9 +292,19 @@ def _golden_facts(out: Any, goldens: list[guest_stand.GoldenUse]) -> None:
     )
 
 
-def _workvm_fact(out: Any, config: Config, counts: tuple[int, ...], physical: int, workgroup_mib: int) -> None:
-    """`runner.status.workvm`: the slots and what the device's admission sees free (ADR-059 addendum 4, 05 §3.8)."""
-    held, stopped, waiting, oldest, work_mib, disk_gib = counts
+def _workvm_fact(
+    out: Any,
+    config: Config,
+    counts: tuple[int, ...],
+    physical: int,
+    workgroup_mib: int,
+    *,
+    cpu: capacity_module.CpuBook | None,
+) -> None:
+    """`runner.status.workvm`: the slots and what the device's admission sees free (ADR-059 addendum 4, 05 §3.8): the
+    RAM, the vCPUs (`vcpus_free`, negative while the device runs above its budget, `unknown` without the cores; ADR-364
+    addendum 1) and the CPU load (shown only)."""
+    held, stopped, waiting, oldest, work_mib, disk_gib, _work_cpus = counts
     total = accounts.slot_count(physical, config.memory_reserve_mib)
     work = work_mib + held * capacity_module.VM_HOST_MIB  # every work VM and pool entry with its host share
     room = physical - capacity_module.host_reserve_mib(config.memory_reserve_mib) - workgroup_mib - work
@@ -297,8 +318,8 @@ def _workvm_fact(out: Any, config: Config, counts: tuple[int, ...], physical: in
             "waiting": waiting,
             "oldest_wait_s": oldest,
             "memory_free_mib": max(0, room),
-            "cpu_load_pct": round(capacity_module.cpu_load_per_core() * 100),
-            "cpu_load_max_pct": round(admission.cpu_load_max(config.cpu_load_max_percent) * 100),
+            "vcpus_free": "unknown" if cpu is None else cpu.free,
+            "cpu_load_pct": capacity_module.cpu_load_pct(capacity_module.cpu_load_per_core()),
             "disk_used_gib": disk_gib,
             "disk_quota_gib": config.workvm_disk_quota_gib or "none",
         },

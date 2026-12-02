@@ -19,8 +19,8 @@ async def usage(_context: Any) -> Usage:
     return NO_USAGE
 
 
-async def reclaim(_context: Any, _need_mib: int) -> int:
-    """A box holds no RAM of the controller: nothing to give back to a workgroup VM."""
+async def reclaim(_context: Any, _need_mib: int, _need_cpus: int = 0) -> int:
+    """A box holds no RAM and no core of the controller: nothing to give back to a workgroup VM."""
     return 0
 
 

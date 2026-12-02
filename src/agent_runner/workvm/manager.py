@@ -93,7 +93,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from agent_runner import bulkio
-from agent_runner.admission import CI, WORK, Admission, Demand, Device, Ticket
+from agent_runner.admission import CI, WORK, Admission, Demand, Device, Ticket, Verdict
 from agent_runner.credentials import acting
 from agent_runner.crypto.encoding import format_time
 from agent_runner.errors import RunnerError
@@ -268,6 +268,36 @@ class Waiter:
     """Its place in the device's admission while it waits (fewest active first, then the older)."""
     kind: str = WORK
     """Its kind in the device's admission (`work`, or `ci` for a CI VM)."""
+    reason: str | None = None
+    """What it waits for after its last look (`cpu`: vCPUs, `memory`, `disk`, `slot`, `turn`; logged on a change and
+    named when it times out)."""
+
+
+WAIT_TEXT: Mapping[str | None, str] = {
+    None: "No capacity for a work VM became free in time; request again.",
+    "cpu": (
+        "No capacity for a work VM became free in time: waiting for CPU - the other VMs of this device reserve its"
+        " cores and VMs never share them. Request again, or with fewer cpus."
+    ),
+    "memory": "No capacity for a work VM became free in time: waiting for memory. Request again.",
+    "disk": "No capacity for a work VM became free in time: waiting for disk. Request again.",
+    "slot": "No capacity for a work VM became free in time: every slot of this device is held. Request again.",
+    "turn": "No capacity for a work VM became free in time: earlier requests went first. Request again.",
+    "macos": "No capacity for a work VM became free in time; request again.",
+}
+"""The message of a request that timed out in the queue, by what it waited for last (`Waiter.reason`)."""
+
+
+@dataclass(frozen=True)
+class Free:
+    """What a new VM may take now (`WorkVms._fits`): RAM in MiB (negative when the host is short) and vCPUs (negative
+    while the device runs above its vCPU budget; None when the cores are unknown)."""
+
+    mib: int
+    cpus: int | None = None
+
+    def cpus_fit(self, cpus: int) -> bool:
+        return self.cpus is None or self.cpus >= cpus
 
 
 @dataclass(frozen=True)
@@ -282,7 +312,12 @@ class SlotState:
     memory_free_mib: int = 0
     """RAM a new work VM may still use (above the reserve, less room for one more workgroup VM)."""
     cpu_load: float = 0.0
-    """The host's CPU load per core."""
+    """The host's CPU load per core (shown; no input of the admission)."""
+    cpus_free: int | None = None
+    """vCPUs a new VM may reserve now (negative while the device runs above its budget, ADR-364 addendum 1); None when
+    the cores are unknown."""
+    waiting_cpu: int = 0
+    """Waiting requests whose last look found too few vCPUs (`Waiter.reason` `cpu`)."""
     disk_used_gib: int = 0
     """Disk allocated to work VMs and pool entries (`WORKVM_DISK_QUOTA_GIB` bounds it when set)."""
     kinds: Mapping[str, tuple[int, int]] = field(default_factory=dict)
@@ -320,8 +355,10 @@ class Deps:
     hub_lease: Callable[[], bool] = field(default_factory=lambda: _always)
     """The runner's lease of the tools with internet egress (`sync.lease.held`, ADR-087 section 4)."""
     admission: Admission = field(default_factory=lambda: Admission(cpu_load=_idle_cpu))
-    """The device's one admission (`agent_runner.admission`): its transaction, the order of the kinds, CPU; default:
-    idle CPU."""
+    """The device's one admission (`agent_runner.admission`): its transaction, the order of the kinds; default: an own
+    one with an idle CPU load."""
+    free_cpus: Callable[[], Awaitable[int | None]] = field(default_factory=lambda: _cores_unknown)
+    """The vCPUs a new VM may reserve now (ADR-364 addendum 1, `service.free_cpus`); default: the cores are unknown."""
     volume_ok: Callable[[], Awaitable[bool]] = field(default_factory=lambda: _in_place)
     """The volume of the slot homes hangs at its mount point (HOT-25; always in self mode)."""
     alert: Callable[[WorkVm, int], Awaitable[None]] = field(default_factory=lambda: _no_alert)
@@ -444,6 +481,10 @@ def _always() -> bool:
 
 async def _idle_cpu() -> float:
     return 0.0
+
+
+async def _cores_unknown() -> int | None:
+    return None
 
 
 async def _no_alert(_vm: WorkVm, _seconds: int) -> None:
@@ -749,35 +790,37 @@ class WorkVms:
                 triggered_by=triggered_by,
             )
 
-        memory_mib, disk_gib = SIZES[size][1], SIZES[size][2]
+        cpus, memory_mib, disk_gib = SIZES[size]
         waiter = Waiter(secrets.token_hex(8), kind=kind)
 
         async def attempt() -> WorkVm | None:
-            """A ready pool entry (`running`, standard size only), else a free slot with RAM and disk: the row
-            `build(slot)` (`starting`). A ready pool entry gives its slot, RAM and disk back to a request that does not
-            fit otherwise, the oldest stopped VM its disk."""
+            """A ready pool entry (`running`, standard size only), else a free slot with vCPUs, RAM and disk: the row
+            `build(slot)` (`starting`). A ready pool entry gives its slot, vCPUs, RAM and disk back to a request that
+            does not fit otherwise, the oldest stopped VM its disk."""
             while True:
                 pooled = await from_pool()
                 if pooled is not None:
                     return pooled
                 async with self.slot_lock:
                     slot = await self._free_slot()
-                    fits, free = await self._fits(memory_mib, waiter.admit, kind=kind)
+                    verdict, free = await self._fits(memory_mib, waiter.admit, kind=kind, cpus=cpus)
                     disk = await self._disk_fits(disk_gib)
-                    if slot is not None and fits and disk:
+                    if slot is not None and verdict.admitted and disk:
                         row = build(slot)
                         waiter.workvm_id = row.id
                         return await self._insert(row)
-                if await self._drop_one_pooled(free_mib=free, need_mib=memory_mib, disk_short=not disk):
+                self._waits_for(waiter, verdict.reason or ("slot" if slot is None else "disk"))
+                # a ready pool entry gives back its vCPUs with its RAM (dropped unless even that RAM would not do)
+                if await self._drop_one_pooled(free_mib=free.mib, need_mib=memory_mib, disk_short=not disk):
                     continue
                 if not disk and await self._drop_one_stopped():
                     continue
-                if await self._make_room(memory_mib, free):
+                if await self._make_room(memory_mib, free, cpus):
                     continue
                 return None
 
         queued = time.monotonic()
-        vm = await self._queued(waiter, attempt, memory_mib)
+        vm = await self._queued(waiter, attempt, memory_mib, cpus)
         phases = {"queue": time.monotonic() - queued}
         try:
             if vm.state == "starting":
@@ -801,18 +844,21 @@ class WorkVms:
             f" total_ms={int(sum(phases.values()) * 1000)}"
         )
 
-    async def _queued(self, waiter: Waiter, attempt: Callable[[], Awaitable[WorkVm | None]], memory_mib: int) -> WorkVm:
+    async def _queued(
+        self, waiter: Waiter, attempt: Callable[[], Awaitable[WorkVm | None]], memory_mib: int, cpus: int = 0
+    ) -> WorkVm:
         """Wait in the queue until it is the waiter's turn (`_turn`) and `attempt` finds capacity, at most
-        `WORKVM_QUEUE_SECONDS` (then `timeout`, retryable). The waiter stays in the queue, `granted`, until the caller
-        leaves it (`_leave`) once its VM runs; a time-out, a cancelled operation or a failing step leave it at once.
-        Meanwhile it holds its place in the device's admission (`waiter.admit`): freed room goes to the kind with the
-        fewest active instances first, then to the older request."""
+        `WORKVM_QUEUE_SECONDS` (then `timeout`, retryable, naming what it waited for: `WAIT_TEXT`). The waiter stays in
+        the queue, `granted`, until the caller leaves it (`_leave`) once its VM runs; a time-out, a cancelled operation
+        or a failing step leave it at once. Meanwhile it holds its place in the device's admission (`waiter.admit`, with
+        its RAM and vCPUs): freed room goes to the kind with the fewest active instances first, then to the older
+        request."""
         self.queue.append(waiter)
         _mark_queued(waiter.ticket)
         deadline = self.deps.now() + timedelta(seconds=self.deps.settings.queue_seconds)
         try:
             await records.wait_add(self.deps.db, waiter.ticket, waiter.slot, self.deps.now())
-            async with self.deps.admission.waits(waiter.kind, memory_mib) as admit:
+            async with self.deps.admission.waits(waiter.kind, memory_mib, cpus=cpus) as admit:
                 waiter.admit = admit
                 while True:
                     # taken before the look: a slot freed while the request looks wakes the pause below at once
@@ -822,10 +868,10 @@ class WorkVms:
                         if found is not None:
                             waiter.granted = True
                             return found
+                    else:
+                        self._waits_for(waiter, "turn")
                     if self.deps.now() >= deadline:
-                        raise OperationFailed(
-                            "timeout", message="No capacity for a work VM became free in time; request again."
-                        )
+                        raise OperationFailed("timeout", message=WAIT_TEXT.get(waiter.reason, WAIT_TEXT[None]))
                     await self._pause(released)
         except BaseException:
             await self._leave(waiter)
@@ -868,11 +914,23 @@ class WorkVms:
         with contextlib.suppress(Exception):  # the mirror is for display; the queue itself is `queue`
             await records.wait_remove(self.deps.db, waiter.ticket)
 
-    async def _make_room(self, memory_mib: int, free_mib: int) -> bool:
-        """When the RAM is short for a VM of `memory_mib`, idle work VMs give way first (ADR-364: nobody waits or is
-        refused while an idle VM could give the room back): True when one was stopped, so the request looks again."""
+    def _waits_for(self, waiter: Waiter, reason: str | None) -> None:
+        """Record what the waiter waits for; a change is logged (`runner.workvm waiting ... reason=cpu` is the wait for
+        vCPUs, ADR-364 addendum 1)."""
+        if reason != waiter.reason:
+            waiter.reason = reason
+            self.deps.log(f"runner.workvm waiting ticket={waiter.ticket} kind={waiter.kind} reason={reason or 'none'}")
+
+    async def _make_room(self, memory_mib: int, free: Free, cpus: int = 0) -> bool:
+        """When the RAM or the vCPUs are short for a VM of `memory_mib` and `cpus`, idle work VMs give way first
+        (ADR-364: nobody waits or is refused while an idle VM could give the room back): True when one was stopped, so
+        the request looks again."""
         need = vm_footprint_mib(memory_mib)
-        return free_mib < need and await self.give_way(need - free_mib, pool=False) > 0
+        need_mib = max(need - free.mib, 0)
+        need_cpus = 0 if free.cpus is None else max(cpus - free.cpus, 0)
+        if need_mib == 0 and need_cpus == 0:
+            return False
+        return await self.give_way(need_mib, need_cpus=need_cpus, pool=False) > 0
 
     async def pressure_pass(self) -> int:
         """Watch the host while VMs run (ADR-364): when the memory the host really has free falls below the reserve
@@ -899,24 +957,27 @@ class WorkVms:
         admission, the disk quota) - a look, no reservation; the CI controller acquires a job only then."""
         if await self.available() is None:
             return False
-        _cpus, memory_mib, disk_gib = SIZES[size]
+        cpus, memory_mib, disk_gib = SIZES[size]
         async with self.slot_lock:
             if await self._free_slot() is None:
                 return False
-            fits, _free = await self._fits(memory_mib, kind=kind)
-            return fits and await self._disk_fits(disk_gib)
+            verdict, _free = await self._fits(memory_mib, kind=kind, cpus=cpus)
+            return verdict.admitted and await self._disk_fits(disk_gib)
 
-    async def _fits(self, memory_mib: int, own: Ticket | None = None, *, kind: str = WORK) -> tuple[bool, int]:
-        """Whether the device's one admission admits a work, browser or test VM of `memory_mib` now (CPU; the RAM
-        above `MEMORY_RESERVE_MIB` that every VM and every admitted workgroup VM in flight leave, less what waiting
-        requests of other kinds that go first need - `own` is the request's place), and that free RAM. The disk quota is
+    async def _fits(
+        self, memory_mib: int, own: Ticket | None = None, *, kind: str = WORK, cpus: int = 0
+    ) -> tuple[Verdict, Free]:
+        """The verdict of the device's one admission on a work, browser, test or CI VM of `memory_mib` and `cpus` now
+        (the vCPUs of the cores minus the host reserve that every VM and every admitted workgroup VM in flight leave,
+        ADR-364 addendum 1; the RAM above `MEMORY_RESERVE_MIB` they leave; less what waiting requests of other kinds
+        that go first need - `own` is the request's place), and that free RAM and those free vCPUs. The disk quota is
         `_disk_fits`; the slot accounts only isolate. Call it under `slot_lock` (the admission's transaction)."""
-        room = await self.deps.free_memory_mib()
+        free = Free(await self.deps.free_memory_mib(), await self.deps.free_cpus())
         # the VM's memory and its host share (its Lima helper, `vm.capacity.VM_HOST_MIB`), counted at its start
         verdict = await self.deps.admission.judge(
-            Demand(kind, vm_footprint_mib(memory_mib)), Device(free_mib=room), own
+            Demand(kind, vm_footprint_mib(memory_mib), cpus=cpus), Device(free_mib=free.mib, free_cpus=free.cpus), own
         )
-        return verdict.admitted, room
+        return verdict, free
 
     async def _free_slot(self) -> int | None:
         """The free slot with the fewest stopped VMs (their own slot stays free for their start when it can)."""
@@ -939,6 +1000,8 @@ class WorkVms:
             len(self.queue),
             memory_free_mib=max(0, await self.deps.free_memory_mib()),
             cpu_load=await self.deps.admission.cpu_load(),
+            cpus_free=await self.deps.free_cpus(),
+            waiting_cpu=sum(1 for waiter in self.queue if waiter.reason == "cpu"),
             disk_used_gib=await records.disk_in_use(self.deps.db, SIZES[POOL_SIZE][2]),
             kinds=await self.deps.admission.summary(),
             unresponsive=self.unresponsive(),
@@ -1120,7 +1183,7 @@ class WorkVms:
         for entry in await records.pool(self.deps.db):
             if entry.image != image:
                 await self._step("pool_pass", "pool_entry", self._drop(entry))
-        memory_mib = SIZES[POOL_SIZE][1]
+        cpus, memory_mib = SIZES[POOL_SIZE][0], SIZES[POOL_SIZE][1]
         if image is None or self.queue:
             return 0
         async with self.slot_lock:
@@ -1128,7 +1191,7 @@ class WorkVms:
             if (
                 len(await records.pool(self.deps.db)) >= settings.pool_size
                 or slot is None
-                or not (await self._fits(2 * memory_mib))[0]
+                or not (await self._fits(2 * memory_mib, cpus=2 * cpus))[0].admitted
                 or not await self._disk_fits(2 * SIZES[POOL_SIZE][2])
             ):
                 return 0
@@ -1449,27 +1512,35 @@ class WorkVms:
         except WorkVmError:
             return True
 
-    async def give_way(self, need_mib: int, *, pool: bool = True) -> int:
-        """Idle work VMs give way (05-runner.md section 3.8): give back up to `need_mib` of RAM to a workgroup VM that
-        needs it - ready pool entries, then the idle task and session VMs, least recently used first: stopped, reason
-        `idle`, their disks stay and they start again when there is room. Idle means no job and no call in progress
-        and, besides, either no use for `WORKVM_IDLE_SECONDS` or no working session that may use it (`_unused`: a
-        session between two tool calls keeps its services, containers and background processes, HOT-32). Running work
-        is never ended: `stop(..., unless_busy=True)` checks the calls and jobs again under the VM's lock and backs
-        off. Run and browser VMs belong to their owner. Returns the MiB given back. Without `pool` the pool entries
-        stay (a work VM request settles them itself, `_drop_one_pooled`)."""
-        released = 0
+    async def give_way(self, need_mib: int, *, need_cpus: int = 0, pool: bool = True) -> int:
+        """Idle work VMs give way (05-runner.md section 3.8): give back up to `need_mib` of RAM and `need_cpus` vCPUs
+        (ADR-364 addendum 1) to a VM that needs them - ready pool entries, then the idle task and session VMs, least
+        recently used first: stopped, reason `idle`, their disks stay and they start again when there is room. Idle
+        means no job and no call in progress and, besides, either no use for `WORKVM_IDLE_SECONDS` or no working session
+        that may use it (`_unused`: a session between two tool calls keeps its services, containers and background
+        processes, HOT-32). Running work is never ended: `stop(..., unless_busy=True)` checks the calls and jobs again
+        under the VM's lock and backs off. Run and browser VMs belong to their owner. Returns the MiB given back.
+        Without `pool` the pool entries stay (a work VM request settles them itself, `_drop_one_pooled`)."""
+        released = cores = 0
+        pool_cpus = SIZES[POOL_SIZE][0]
+
+        def enough() -> bool:
+            return released >= need_mib and cores >= need_cpus
+
         for entry in await records.pool(self.deps.db) if pool else []:
-            if released < need_mib and entry.state == "ready":
+            if not enough() and entry.state == "ready":
                 await self._drop(entry)
-                released += entry.memory_mib
+                released, cores = released + entry.memory_mib, cores + pool_cpus
         for vm in await self.idle():
-            if released >= need_mib:
+            if enough():
                 break
             if await self.stop(vm, reason="idle", unless_busy=True):
-                released += vm.memory_mib
+                released, cores = released + vm.memory_mib, cores + vm.cpus
         if released:
-            self.deps.log(f"runner.workvm gave_way need_mib={need_mib} released_mib={released}")
+            self.deps.log(
+                f"runner.workvm gave_way need_mib={need_mib} need_cpus={need_cpus} released_mib={released}"
+                f" released_cpus={cores}"
+            )
         return released
 
     async def idle(self, *, jobs: bool = True) -> list[WorkVm]:
@@ -1543,7 +1614,8 @@ class WorkVms:
         async def attempt() -> WorkVm | None:
             while True:
                 async with self.slot_lock:
-                    enough, free = await self._fits(vm.memory_mib, waiter.admit)
+                    verdict, free = await self._fits(vm.memory_mib, waiter.admit, cpus=vm.cpus)
+                    enough = verdict.admitted
                     fits = enough and vm.slot not in await records.used_slots(self.deps.db)
                     # one conditional update: `starting` when it fits, else unchanged; no row: it is not stopped now
                     current = await records.update(
@@ -1553,16 +1625,17 @@ class WorkVms:
                         raise _Gone
                     if fits:
                         return current
+                self._waits_for(waiter, verdict.reason or "slot")
                 if await self._drop_pooled_in(vm.slot) or await self._drop_one_pooled(
-                    free_mib=free, need_mib=vm.memory_mib, disk_short=False
+                    free_mib=free.mib, need_mib=vm.memory_mib, disk_short=False
                 ):
                     continue
-                if not enough and await self._make_room(vm.memory_mib, free):
+                if not enough and await self._make_room(vm.memory_mib, free, vm.cpus):
                     continue
                 return None
 
         try:
-            starting = await self._queued(waiter, attempt, vm.memory_mib)
+            starting = await self._queued(waiter, attempt, vm.memory_mib, vm.cpus)
         except _Gone:
             current = await records.get(self.deps.db, vm.id)
             return current if current is not None and current.state != "deleted" else None
@@ -2397,7 +2470,7 @@ class WorkVms:
             session,
             kind="exec",
             command=command,
-            spec=jobs.start_input(command, arguments.get("env", []), arguments.get("stdin")),
+            spec=jobs.start_input(command, arguments.get("env", []), arguments.get("stdin"), cpus=vm.cpus),
             cwd=str(arguments.get("cwd", WORKSPACE)),
             timeout=arguments.get("timeout_seconds"),
             resources=body,

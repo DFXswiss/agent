@@ -30,7 +30,13 @@ def test_writes_every_metric_like_the_runner(tmp_path: Path) -> None:
     # session starts and the start timeouts (HOT-42) + the late platform calls (HOT-46) + the rejected outbox items
     # (HOT-44) + the subscriptions that cannot be measured (05 section 10.6a) + the silent work VMs (HOT-45)
     # + the five series of GitHub's quota (HOT-52) + the memory and the threads of both guest services (HOT-55)
-    assert len(names) == 79
+    # + the vCPU budget and reservation of the device and the free vCPUs and requests waiting for them (ADR-364
+    # addendum 1)
+    assert len(names) == 83
+    assert values(text, "agent_runner_device_vcpus") == [34]
+    assert values(text, "agent_runner_device_vcpus_reserved") == [16]
+    assert values(text, "agent_runner_workvm_vcpus_free") == [18]
+    assert values(text, "agent_runner_workvm_requests_waiting_cpu") == [0]
     assert values(text, "agent_runner_workvm_unresponsive") == [0]
     assert 'agent_runner_vm_placements_total{reason="new_vm"} 2' in text
     assert 'agent_runner_vm_room_checks_total{result="full"} 1' in text
@@ -46,6 +52,8 @@ def test_capacity_low_variant(tmp_path: Path) -> None:
     text = sample.write(tmp_path, 1.0, capacity_low=True).read_text(encoding="utf-8")
     assert values(text, "agent_runner_device_capacity_low") == [1]
     assert values(text, "agent_runner_device_vm_slots_free") == [0]
+    assert values(text, "agent_runner_device_vcpus_reserved") == [34]  # every vCPU reserved
+    assert values(text, "agent_runner_workvm_vcpus_free") == [0]
 
 
 def test_repeated_writes_advance_time_and_counters(tmp_path: Path) -> None:

@@ -222,9 +222,10 @@ async def take_pool(
     return VmRow(**rows[0]) if rows else None
 
 
-async def slot_rows(db: Any) -> list[tuple[str, int]]:
-    rows = await _rows(db, "SELECT state, memory_mib FROM runner.vm WHERE state <> 'deleted'")
-    return [(row["state"], int(row["memory_mib"])) for row in rows]
+async def slot_rows(db: Any) -> list[tuple[str, int, int]]:
+    """`(state, memory_mib, cpus)` of every workgroup and pool VM that is not deleted (the capacity, ADR-364)."""
+    rows = await _rows(db, "SELECT state, memory_mib, cpus FROM runner.vm WHERE state <> 'deleted'")
+    return [(row["state"], int(row["memory_mib"]), int(row["cpus"])) for row in rows]
 
 
 _USAGE = """

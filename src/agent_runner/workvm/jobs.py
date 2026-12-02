@@ -174,8 +174,35 @@ def start_argv(job_id: str, cwd: str, timeout: int | None) -> list[str]:
     return ["sudo", "-n", HELPER, "start", job_id, cwd, str(timeout or 0)]
 
 
-def start_input(command: str, env: Sequence[Mapping[str, str]], stdin: str | None) -> bytes:
-    spec: dict[str, Any] = {"command": command, "env": {item["name"]: item["value"] for item in env}}
+WORKER_CAPS = ("PYTEST_XDIST_AUTO_NUM_WORKERS",)
+"""Worker counts that "auto" resolves to (pytest-xdist `-n auto`/`-n logical`). The job helper in the VM sets them to
+the vCPUs the jobs' slice may use, vCPU - 1 (HOT-45, `images/workvm/files/usr/local/sbin/workvm-job`), and a value of
+the call's `env` wins there - so the runner caps such a value before it reaches the VM (`worker_env`)."""
+
+
+def job_workers(cpus: int) -> int:
+    """The workers a job of a VM of `cpus` vCPUs may run: the vCPUs of the jobs' slice, all but one, at least one (the
+    job helper's `job_workers`, HOT-45)."""
+    return max(1, cpus - 1)
+
+
+def worker_env(env: Mapping[str, str], cpus: int) -> dict[str, str]:
+    """The call's `env` of a job in a VM of `cpus` vCPUs with its worker counts capped (ADR-364 addendum 1: a job fits
+    its VM): a value of a `WORKER_CAPS` name from 1 to `job_workers(cpus)` stays, any other value (larger, zero, not a
+    number) becomes `job_workers(cpus)`; a name the call does not set stays unset (the helper's default is the same)."""
+    found = dict(env)
+    cap = job_workers(cpus)
+    for name in WORKER_CAPS:
+        value = found.get(name)
+        if value is not None and not (value.isascii() and value.isdigit() and 1 <= int(value) <= cap):
+            found[name] = str(cap)
+    return found
+
+
+def start_input(command: str, env: Sequence[Mapping[str, str]], stdin: str | None, *, cpus: int | None = None) -> bytes:
+    """The start spec of a job; with the VM's `cpus` a worker count of the call is capped to the VM (`worker_env`)."""
+    given = {item["name"]: item["value"] for item in env}
+    spec: dict[str, Any] = {"command": command, "env": given if cpus is None else worker_env(given, cpus)}
     if stdin is not None:
         spec["stdin"] = stdin
     return json.dumps(spec).encode("utf-8")

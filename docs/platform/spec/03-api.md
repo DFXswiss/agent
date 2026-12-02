@@ -308,8 +308,10 @@ stopped the session. Refusals in a row for the same prompts (sessions refused be
 – the task never fails for want of capacity (ADR-075 §7). The attempt resumes from the last session that
 ran, on whichever device (§4.6.3; a refused session never ran an agent).
 Capacity warning: the device carries `capacity_low:true` in all device lists (UI badge) when its CPU or its memory is
-short by the runner's own rule (`contracts/changes/DEVICE-CPU.md`): the CPU load over the admission's bound
-(`cpu_load_pct > cpu_load_max_pct`) or less than 10 % of the RAM above the reserve free for a new VM
+short by the runner's own rule (`contracts/changes/DEVICE-CPU.md`, `DEVICE-VCPU.md`): less than 10 % of the vCPU
+budget free (`(vcpus_total - vcpus_reserved) * 10 < vcpus_total`, ADR-364 addendum 1: VMs never share cores; an older
+runner without these counters: its CPU load over its admission's bound, `cpu_load_pct > cpu_load_max_pct`) or less
+than 10 % of the RAM above the reserve free for a new VM
 (`memory_free_mib * 10 < vm_memory_budget_mib`; a device without that RAM is short); the web names the reason from the
 same inputs. A runner that does not report these inputs yet is judged by its VM slots: `vm_slots_free /
 vm_slots_total < 0.1`. Such a runner (ADR-364) derives both counters from the bytes of the real host -

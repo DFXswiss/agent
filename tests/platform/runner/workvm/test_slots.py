@@ -26,7 +26,7 @@ from agent_runner.sessions.records import LocalSession
 from agent_runner.store.migrate import migrate
 from agent_runner.vm.lima import Instance, LimaError
 from agent_runner.workvm import records, service
-from agent_runner.workvm.manager import CallFailed, SlotState, Waiter, WorkVms
+from agent_runner.workvm.manager import WAIT_TEXT, CallFailed, SlotState, Waiter, WorkVms
 from agent_runner.workvm.records import WorkVm
 
 from .kit import CHILD, ORG, SESSION, START, TASK, TASK_B, WG, FakeLima, Job, World, session
@@ -474,36 +474,47 @@ def test_a_stop_that_finished_meanwhile_is_not_stopped_again(world: World, monke
 
 def test_new_vms_are_admitted_while_the_free_resources_last(world: World) -> None:
     """No fixed number (ADR-075 addendum 2): with 8 slot accounts, a VM is admitted while the RAM above the reserve
-    holds it and the CPU load is below the bound; short of either, the request waits and goes when it is there."""
+    holds it and its vCPUs fit beside every other VM's (ADR-364 addendum 1); short of either, the request waits - with
+    the reason it waits for logged and named when it times out - and goes when it is there. The load is no input."""
     world.settings = dataclasses.replace(world.settings, slots=8, queue_seconds=10)
-    load = [0.2]
 
     async def body(vms: WorkVms) -> list[Any]:
-        async def cpu() -> float:
-            return load[0]
+        async def busy() -> float:
+            return 1.67  # the load of the finding: shown, never judged
 
-        vms.deps.admission.cpu_load = cpu
-        vms.deps.admission.cpu_load_max = 0.85
+        vms.deps.admission.cpu_load = busy
         world.free_mib = 2 * 8400  # room for two work VMs
+        world.free_cpus = 8  # and vCPUs for two standard VMs of 4
         found: list[Any] = []
         for task_id in (TASK, TASK_B):
             found.append((await vms.request(of(task_id), {}))["created"])
             world.free_mib -= 8192  # the started VM holds its RAM
+            world.free_cpus -= 4  # and its vCPUs
         with pytest.raises(OperationFailed) as short:
-            await vms.request(of(TASK_C), {})  # no RAM left: waits, then times out
-        found.append(short.value.code)
-        world.free_mib = 1_000_000
-        load[0] = 0.9  # the CPU is busy: waits until the load is down again
+            await vms.request(of(TASK_C), {})  # no vCPU and no RAM left: waits, then times out
+        found.append((short.value.code, short.value.message))
+        world.free_mib = 1_000_000  # RAM again, but every vCPU is still reserved: waits for CPU
 
-        def calm(w: World) -> None:
-            load[0] = 0.5
+        def freed(w: World) -> None:
+            w.free_cpus = 4  # a VM stopped: its 4 vCPUs are free
 
-        world.on_sleep = calm
+        world.on_sleep = freed
         found.append((await vms.request(of(TASK_C), {}))["created"])
         found.append(len(world.sleeps))
+        state = await vms.slot_state()
+        found.append((state.cpus_free, state.waiting_cpu))
         return found
 
-    assert world.run(body) == [True, True, "timeout", True, 6]  # 5 polls of the time-out, 1 for the CPU
+    assert world.run(body) == [
+        True,
+        True,
+        ("timeout", WAIT_TEXT["cpu"]),
+        True,
+        6,  # 5 polls of the time-out, 1 for the vCPUs
+        (4, 0),
+    ]
+    waits = [line for line in world.logs if line.startswith("runner.workvm waiting")]
+    assert [line.rsplit("reason=", 1)[1] for line in waits] == ["cpu", "cpu"]
 
 
 def test_the_slot_accounts_follow_the_ram() -> None:
@@ -573,16 +584,19 @@ def test_work_vms_give_way_to_workgroup_vms_only_when_idle(world: World) -> None
     assert found == {TASK: "running", TASK_B: "stopped", TASK_C: "stopped"}
     reasons = [reason for state, reason in states(world) if state == "stopped"]
     assert reasons == ["idle", "idle"]  # TASK_B, then TASK_C
-    assert any("gave_way need_mib=24576 released_mib=8192" in line for line in world.logs)
+    assert any("gave_way need_mib=24576 need_cpus=0 released_mib=8192 released_cpus=4" in line for line in world.logs)
 
 
 def released_into_the_room(world: World, vms: WorkVms) -> None:
     """What `give_way` stops gives its RAM back to the fake host (the real one measures it)."""
     give_way = vms.give_way
 
-    async def counted(need_mib: int, *, pool: bool = True) -> int:
-        released = await give_way(need_mib, pool=pool)
+    async def counted(need_mib: int, *, need_cpus: int = 0, pool: bool = True) -> int:
+        stopped_before = len([1 for state, _ in states(world) if state == "stopped"])
+        released = await give_way(need_mib, need_cpus=need_cpus, pool=pool)
         world.free_mib += released
+        if world.free_cpus is not None:  # each standard VM stopped gives its 4 vCPUs back
+            world.free_cpus += 4 * (len([1 for state, _ in states(world) if state == "stopped"]) - stopped_before)
         return released
 
     vms.give_way = counted  # type: ignore[method-assign]
@@ -604,7 +618,42 @@ def test_an_idle_work_vm_gives_way_before_a_request_waits(world: World) -> None:
 
     assert world.run(body) == [True, "stopped"]
     assert [reason for state, reason in states(world) if state == "stopped"] == ["idle"]
-    assert any("gave_way need_mib=7376 released_mib=8192" in line for line in world.logs)
+    assert any("gave_way need_mib=7376 need_cpus=0 released_mib=8192 released_cpus=4" in line for line in world.logs)
+
+
+def test_an_idle_work_vm_gives_its_vcpus_to_a_request_that_lacks_them(world: World) -> None:
+    """ADR-364 addendum 1: the RAM is plentiful but every vCPU is reserved; the idle VM of another task gives its 4
+    vCPUs back (stopped `idle`, disk kept) and the request starts at once instead of waiting for CPU."""
+    world.settings = dataclasses.replace(world.settings, slots=4, pool_size=0, queue_seconds=4)
+
+    async def body(vms: WorkVms) -> list[Any]:
+        released_into_the_room(world, vms)
+        world.free_cpus = 4
+        await vms.request(of(TASK_B), {})
+        world.free_cpus = 0  # TASK_B's VM took the last 4
+        world.now += timedelta(seconds=world.settings.idle_seconds)
+        created = (await vms.request(of(TASK), {}))["created"]
+        return [created, (await vm_of(vms, TASK_B)).state, world.sleeps]
+
+    assert world.run(body) == [True, "stopped", []]
+    assert any("gave_way need_mib=0 need_cpus=4 released_mib=8192 released_cpus=4" in line for line in world.logs)
+
+
+def test_a_larger_request_waits_for_cpu_while_the_vcpus_of_a_busy_vm_stay_reserved(world: World) -> None:
+    """ADR-364 addendum 1: a `large` request (8 vCPUs) on a device with 6 free vCPUs and a busy VM never starts
+    overcommitted: nothing idle can give way, so it waits for CPU and times out with that reason."""
+    world.settings = dataclasses.replace(world.settings, slots=4, pool_size=0, queue_seconds=4)
+
+    async def body(vms: WorkVms) -> Any:
+        world.free_cpus = 10
+        await vms.request(of(TASK_B), {})
+        world.free_cpus = 6
+        vms.calls[(await vm_of(vms, TASK_B)).id] += 1  # busy: a call in progress
+        with pytest.raises(OperationFailed) as caught:
+            await vms.request(of(TASK), {"size": "large"})
+        return caught.value.message, (await vm_of(vms, TASK_B)).state
+
+    assert world.run(body) == (WAIT_TEXT["cpu"], "running")
 
 
 def test_an_idle_work_vm_gives_way_before_a_stopped_vm_waits_to_start_again(world: World) -> None:

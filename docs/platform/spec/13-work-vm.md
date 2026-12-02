@@ -151,6 +151,25 @@ tool result, the `workvm.run` / `test.run` event (the job view of the web) and t
 `resources` and cannot send `command` (`guest_features.RESOURCES`); a test run an older runner began has none either,
 so the field is optional in the contract.
 
+**A job fits its VM** (ADR-364 addendum 1, the owner's rule of 2026-12-02: VMs never slow each other down, and one
+job does not oversubscribe its own VM either). A VM is given exactly its `cpus` as virtual CPUs and reserves them on
+the host; no VM can use more cores than that. Inside, a job's parallel workers use at most those vCPUs:
+
+- The job helper (§5, HOT-45) runs every job in `workvm-jobs.slice`, capped at vCPU − 1 (`CPUQuota`; one vCPU stays
+  with the control channel), and gives `pytest -n auto` vCPU − 1 workers (`PYTEST_XDIST_AUTO_NUM_WORKERS`). A job can
+  therefore never use more than its VM: more workers only share the same vCPUs.
+- A worker count the call sets itself in `env` wins in the helper, so the runner caps it first for every job it
+  starts (`workvm_exec`, `test.run`, CI checks; `workvm.jobs.worker_env`): `PYTEST_XDIST_AUTO_NUM_WORKERS` from 1 to
+  vCPU − 1 is kept, any other value becomes vCPU − 1.
+- Inside the guest every "auto" already resolves to the VM's vCPUs (`nproc`, `os.cpu_count()`,
+  `os.availableParallelism()` see only them): `pytest -n auto`, jest's and vitest's default workers, `cargo`, `go`,
+  `make -j"$(nproc)"`.
+- **Rule for repository authors**: declare what the job needs next to it (`agent-resources: cpus=8 memory=16GiB`)
+  and let its workers follow the VM: `pytest -n auto`, jest's and vitest's default `maxWorkers`, `make -j"$(nproc)"`,
+  never a fixed count above the declared `cpus` (`pytest -n 12` in a 4-vCPU VM makes 12 workers share 3 vCPUs and
+  only slows the run) and never an unbounded `make -j`. A job that needs more workers declares more `cpus`; the
+  runner then picks a larger VM, and that VM waits until its vCPUs are free on the device.
+
 ## 3. Tools in the session (03-api.md §8.1)
 
 Five MCP tools of the `platform` server. The guest forwards each call as journal record `workvm.call
@@ -419,10 +438,15 @@ filter all the same; a boundary by interface is left to a later package.
 `dns:` Cloudflare's two public resolvers (set per clone), no `param`; the clone gets fresh SSH host keys and
 machine-id at first boot (cloud-init new instance-id).
 ## 7. Capacity, lifetime, restart (temporary VMs, ADR-059 decisions 8 and 11)
-- RAM budget of 05 §3.4 shared: a work VM holds `memory_mib` while `starting|running|deleting`. A new work VM is
-  admitted by the device admission (05 §3.8: RAM above the host reserve, CPU load with about 1–2 cores left free, disk
-  quota, no session waiting), never by a fixed number - also browser VMs (§13) and test run VMs (§12); sessions come
-  first - idle task and session VMs give way when a workgroup VM needs their RAM, running work is never ended for it.
+- RAM budget of 05 §3.4 shared: a work VM holds `memory_mib` and reserves its `cpus` while
+  `starting|running|deleting` (a stopped VM gives both back). A new work VM is admitted by the device admission (05
+  §3.8: its vCPUs fit beside the vCPUs of every other VM into the cores minus the host reserve - no CPU overcommit,
+  ADR-364 addendum 1 -, RAM above the host reserve, disk quota, no session waiting), never by a fixed number and never
+  by the host's load - also browser VMs (§13), test run VMs (§12), login VMs and CI VMs; sessions come first - idle
+  task and session VMs give way when a workgroup VM needs their RAM or vCPUs, running work is never ended for it. A
+  request that does not fit waits in the queue; the reason it waits for is logged (`runner.workvm waiting
+  reason=cpu|memory|disk|slot|turn`) and named when it times out ("waiting for CPU - the other VMs of this device
+  reserve its cores").
 - Queue: requests wait FIFO per device; a freed slot wakes them at once, and a stopped VM waiting for its own slot
   does not hold up the requests behind it (05-runner.md §3.7). No fixed share per organization (the former, never
   built `WORKVM_ORG_RAM_SHARE` is dropped, ADR-075 addendum 2).

@@ -87,7 +87,6 @@ NAMES = (
     "WORKVM_MAX_SIZE",
     "WORKVM_IDLE_SECONDS",
     "WORKVM_KEEP_STOPPED_SECONDS",
-    "CPU_LOAD_MAX_PERCENT",
     "WORKVM_POOL_SIZE",
     "WORKVM_DISK_QUOTA_GIB",
     "WORKVM_QUEUE_SECONDS",
@@ -117,11 +116,20 @@ NAMES = (
     "MAC_OPERATORS",
 )
 REMOVED_CAPACITY_SETTINGS = frozenset(
-    {"WORKVM_SLOTS", "WORKVM_MAX_PER_TASK", "WORKVM_MAX_PER_ORG", "WORKVM_MAX_PER_OWNER", "SESSIONS_PER_VM", "MAX_VMS"}
+    {
+        "WORKVM_SLOTS",
+        "WORKVM_MAX_PER_TASK",
+        "WORKVM_MAX_PER_ORG",
+        "WORKVM_MAX_PER_OWNER",
+        "SESSIONS_PER_VM",
+        "MAX_VMS",
+        "CPU_LOAD_MAX_PERCENT",
+    }
 )
-"""Fixed capacity limits that no longer exist (the free resources decide, ADR-075 addendum 2): set in an older
-`runner.env` they are ignored - no `config_invalid` - and named once in the log at the start (`Config.retired`). The
-retired setting `POOL_SIZE` is in `RETIRED_NAMES`."""
+"""Fixed capacity limits that no longer exist (the free resources decide, ADR-075 addendum 2; the CPU load bound went
+with ADR-364 addendum 1: the admission counts reserved vCPUs, not the load): set in an older `runner.env` they are
+ignored - no `config_invalid` - and named once in the log at the start (`Config.retired`). The retired setting
+`POOL_SIZE` is in `RETIRED_NAMES`."""
 # Required for the daemon (`run`, `service install`); commands that never talk to the hub load without them.
 HUB_NAMES = frozenset({"HUB_URL", "PLATFORM_ROOT_KEY"})
 
@@ -165,9 +173,6 @@ _INTEGERS: dict[str, tuple[int, int, int]] = {
 _OPTIONAL_INTEGERS: dict[str, tuple[int, int]] = {
     # the host reserve: empty = the host's measured base need, 4 GiB; each VM adds its host share (`vm.capacity`)
     "MEMORY_RESERVE_MIB": (0, 4_194_304),
-    # the device's one admission (`agent_runner.admission`): a new VM of any kind only while the host's CPU load (1 min,
-    # per core) is at most this; empty = about 1-2 cores stay free (`vm.capacity.host_cpu_ratio`)
-    "CPU_LOAD_MAX_PERCENT": (10, 100),
     # the store connections of the daemon (HOT-40): empty = one per daemon task plus the sessions' share, always within
     # the server's max_connections (`store.pool.open_store`)
     "STORE_CONNECTIONS": (8, 1000),
@@ -246,9 +251,6 @@ class Config:
     """How long a restore waits for the final checkpoint of the session it continues and retries the hub."""
     vm_load_max_percent: int = 85
     """A running workgroup VM takes one more session while its load per vCPU is at most this (`vm.room`)."""
-    cpu_load_max_percent: int | None = None
-    """The device's one admission: a new VM of any kind only while the host's load per core is at most this; None:
-    about 1-2 cores stay free (`vm.capacity.host_cpu_ratio`)."""
     store_connections: int | None = None
     """The daemon's store connections when set; None: one per daemon task plus the sessions' share (HOT-40)."""
     retired: tuple[str, ...] = ()
@@ -407,7 +409,6 @@ def load_config(
         vm_disk_gib=integers["VM_DISK_GIB"],
         memory_reserve_mib=chosen["MEMORY_RESERVE_MIB"],
         vm_load_max_percent=integers["VM_LOAD_MAX_PERCENT"],
-        cpu_load_max_percent=chosen["CPU_LOAD_MAX_PERCENT"],
         store_connections=chosen["STORE_CONNECTIONS"],
         retired=retired,
         session_idle_seconds=integers["SESSION_IDLE_SECONDS"],

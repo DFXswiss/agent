@@ -596,7 +596,6 @@
    "DEFAULT_DFX_KEY_MAX_HEADROOM_MICRO_USD": "integer",
    "_MAX_DFX_KEY_HEADROOM_MICRO_USD": "integer",
    "browser_live_max_kbps": "rate",
-   "cpu_load_max_percent": "setting",
    "dfx_key_max_headroom_micro_usd": "integer",
    "dfx_key_max_per_org": "setting",
    "log_max_mib": "size",

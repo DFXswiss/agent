@@ -78,9 +78,12 @@ the metrics (`VmEnv.placements` by reason, `VmEnv.room_checks` by result; `agent
 The choice runs under an
 asyncio lock per `wg_id`, and the session row names its VM (`records.assign_session`) before the lock is released, so
 two starts of one workgroup never both take the last place of a VM. A restart or a clone needs a free slot (section
-3.4): when none is free, a pool VM is given up first, then the least recently used idle VM of another workgroup is
-stopped, else the request fails with `capacity_exhausted`. Failures are `RunnerError`s with the session failure
-reasons `vm_start_failed` and `capacity_exhausted`.
+3.4): its memory and its vCPUs (`VM_CPUS`) beside the vCPUs every other VM reserves within the cores minus the host
+reserve (ADR-364 addendum 1, `vm.capacity.CpuBook`; checked again from the rows after a VM gave way, so a VM that
+backed off never lets a start overcommit the cores). When it does not fit, a pool VM is given up first, then idle work
+VMs give way, then the least recently used idle VM of another workgroup is stopped, else the request fails with
+`capacity_exhausted` and the short resource (`cpu`: waiting for vCPUs, `memory`, `disk`, `turn`). Failures are
+`RunnerError`s with the session failure reasons `vm_start_failed` and `capacity_exhausted`.
 
 Further rules:
 - `health_pass()` (task `vm-idle`, every 5 s): a running VM whose guest fails the health probe 3 times in a row
@@ -133,7 +136,7 @@ from agent_runner.guestlink import cursor
 from agent_runner.guestlink.client import GuestClient, Health
 from agent_runner.guestlink.errors import GuestError
 from agent_runner.vm import guest_stand, records
-from agent_runner.vm.capacity import Candidate, Capacity, cpu_percents, lru_victim, vm_footprint_mib
+from agent_runner.vm.capacity import Candidate, Capacity, cpu_load_pct, lru_victim, vm_footprint_mib
 from agent_runner.vm.extensions import Retire
 from agent_runner.vm.golden_cleanup import GoldenCleanup
 from agent_runner.vm.golden_switch import SWITCH_STATES, GoldenSwitch, judge
@@ -231,6 +234,7 @@ class VmManager:
         self.reserved = 0
         # the workgroup VMs admitted and still in flight count for every kind (the device's one admission)
         env.admission.pending = lambda: (self.pool.filling + self.reserved) * vm_footprint_mib(env.settings.memory_mib)
+        env.admission.pending_cpus = lambda: (self.pool.filling + self.reserved) * env.settings.cpus
         env.admission.counters[SESSION] = self.active
         env.admission.store = env.db
         self._locks: dict[str, asyncio.Lock] = {}
@@ -277,14 +281,14 @@ class VmManager:
 
     async def report(self) -> dict[str, object]:
         """The heartbeat's `capacity`: the five base counters plus the counters and settings of ADR-075
-        section 2 (`cpus` and `disk_free_mib` only when known) and both inputs of the capacity warning, the memory free
-        for a new VM and the CPU load with the admission's bound (contracts/changes/DEVICE-CPU.md); no free slot
-        without a ready golden and a VM."""
+        section 2 (`cpus` and `disk_free_mib` only when known) and the inputs of the capacity warning, the memory free
+        for a new VM and the vCPUs of the cores minus the host reserve with those the VMs reserve (`vcpus_total`,
+        `vcpus_reserved`, only when the cores are known; contracts/changes/DEVICE-CPU.md, DEVICE-VCPU.md), plus the
+        measured CPU load for the monitoring; no free slot without a ready golden and a VM."""
         env = self.env
-        admission = env.admission
-        load = await admission.cpu_load()
-        # a CPU over its bound admits no VM: the hub sees no room and the warning is true (ADR-364)
-        capacity = await env.capacity(self.pool.filling + self.reserved, cpu_short=not admission.cpu_within(load))
+        load = await env.admission.cpu_load()
+        # no free vCPU for a VM of the default size: `vm_slots_free` is 0, the hub places elsewhere (ADR-364 addendum 1)
+        capacity = await env.capacity(self.pool.filling + self.reserved)
         vms, sessions = await records.load(env.db)
         free = capacity.heartbeat()
         if vms == 0 and await records.ready_golden(env.db) is None:
@@ -297,7 +301,8 @@ class VmManager:
             "sessions_active": sessions,
             "work_vms_running": capacity.other_vms,
             "memory_free_mib": capacity.memory_free_mib,
-            **cpu_percents(load, admission.cpu_load_max),
+            "cpu_load_pct": cpu_load_pct(load),
+            **({} if capacity.cpu is None else capacity.cpu.heartbeat()),
         }  # no `sessions_per_vm` / `vms_max`: there are no fixed numbers any more (a hub reads absent as none)
         for name, value in (("cpus", env.cpus()), ("disk_free_mib", env.disk_free_mib())):
             if value is not None:
@@ -869,7 +874,7 @@ class VmManager:
         try:
             await self._take_slot(wg_id, evict=evict)
         except RunnerError:
-            await self.env.admission.refused(SESSION, self.env.settings.memory_mib)
+            await self.env.admission.refused(SESSION, self.env.settings.memory_mib, self.env.settings.cpus)
             raise
         await self.env.admission.started(SESSION)
 
@@ -877,52 +882,80 @@ class VmManager:
         """Workgroup VMs that hold a slot (a pool entry is not active: it is speculative)."""
         return len(await records.live(self.env.db, "assigning", "running", "stopping"))
 
+    async def _cpus_now(self, cpus: int) -> bool:
+        """Whether `cpus` vCPUs fit now beside every VM that is not stopped (read again from the rows after a VM gave
+        way: a VM that backed off still holds its vCPUs, ADR-364 addendum 1)."""
+        return (await self.capacity()).cpus_fit(cpus, now=True)
+
+    @staticmethod
+    def _cpus_lacking(capacity: Capacity, cpus: int) -> int:
+        """The vCPUs other VMs must give back before a VM of `cpus` fits now (0 when the cores are unknown)."""
+        room = capacity.cpu_room(now=True)
+        return 0 if room is None else max(cpus - room, 0)
+
     async def _take_slot(self, wg_id: str | None, *, evict: bool) -> None:
         env = self.env
-        if not await env.admission.cpu_ok():
-            raise RunnerError("capacity_exhausted", "cpu")
         disk = env.disk_free_mib()
         if disk is not None and disk < env.settings.disk_gib * 1024:
             raise RunnerError("capacity_exhausted", "disk")
         capacity = await self.capacity()
-        # fewest active first: waiting requests of another kind that go first keep the RAM they need
-        demand = Demand(SESSION, vm_footprint_mib(env.settings.memory_mib))  # with its host share
-        ahead = await env.admission.ahead_mib(demand, env.admission.hold(SESSION))
-        if ahead and capacity.room_now_mib - ahead < demand.memory_mib:
+        cpus = env.settings.cpus
+        # fewest active first: waiting requests of another kind that go first keep the RAM and vCPUs they need
+        demand = Demand(SESSION, vm_footprint_mib(env.settings.memory_mib), cpus=cpus)  # with its host share
+        ahead_mib, ahead_cpus = await env.admission.ahead(demand, env.admission.hold(SESSION))
+        cpu_now = capacity.cpu_room(now=True)
+        if (ahead_mib and capacity.room_now_mib - ahead_mib < demand.memory_mib) or (
+            ahead_cpus and cpu_now is not None and cpu_now - ahead_cpus < cpus
+        ):
             raise RunnerError("capacity_exhausted", "turn")
-        # the real host decides, no count of slots (ADR-364): the VM fits into the measured room
-        if capacity.fits(demand.memory_mib):
-            if not capacity.fits(demand.memory_mib, now=True):  # idle work VMs hold the room: they give way
-                released = await env.reclaim(env.settings.memory_mib)
+        # the real host decides, no count of slots (ADR-364): the VM fits into the measured room, and its vCPUs beside
+        # the vCPUs of every other VM into the cores minus the host reserve (addendum 1: no CPU overcommit)
+        if capacity.fits(demand.memory_mib, cpus=cpus):
+            if not capacity.fits(demand.memory_mib, cpus=cpus, now=True):  # idle work VMs hold the room: they give way
+                released = await env.reclaim(env.settings.memory_mib, self._cpus_lacking(capacity, cpus))
                 env.log("vm.slot_from_work_vms", {"released_mib": released})
+                if not await self._cpus_now(cpus):  # an idle VM became busy and kept its vCPUs: never overcommit
+                    raise RunnerError("capacity_exhausted", "cpu")
             return
+        memory_short = capacity.room_mib < demand.memory_mib
         for candidate in await records.live(env.db, "pool"):
             if await env.delete(candidate, expect=("pool",)) is not None:
                 env.log("vm.slot_from_pool", {"vm_id": candidate.id})
-                return
+                if await self._cpus_now(cpus):
+                    return
+                break
         # idle work VMs give way (stopped, disk kept); running work is never ended
-        released = await env.reclaim(env.settings.memory_mib)
-        if released >= env.settings.memory_mib:
+        released = await env.reclaim(
+            env.settings.memory_mib if memory_short else 0, self._cpus_lacking(await self.capacity(), cpus)
+        )
+        if (not memory_short or released >= env.settings.memory_mib) and await self._cpus_now(cpus):
             env.log("vm.slot_from_work_vms", {"released_mib": released})
             return
-        if not evict:
-            raise RunnerError("capacity_exhausted", "memory")
+        if evict and await self._stop_lru(wg_id) and await self._cpus_now(cpus):
+            return
+        # the host is really full: nothing idle gave room back (ADR-364); `cpu` is the wait for vCPUs (addendum 1)
+        raise RunnerError("capacity_exhausted", "memory" if await self._cpus_now(cpus) else "cpu")
+
+    async def _stop_lru(self, wg_id: str | None) -> bool:
+        """Stop the least recently used idle VM of another workgroup (`lru_victim`); True when one was stopped."""
+        env = self.env
         victim = lru_victim(
             await records.usage(env.db), exclude_wg=wg_id, now=env.now(), idle_seconds=env.settings.vm_idle_seconds
         )
-        if victim is not None and victim.wg_id is not None:
-            lock = self.lock(victim.wg_id)
-            # Never wait for another workgroup's lock while holding this one (no deadlock): a busy VM is no victim.
-            if not lock.locked():
-                async with lock:
-                    current = await records.get(env.db, victim.vm_id)
-                    if current is not None and current.state == "running":
-                        env.log("vm.lru_stop", {"vm_id": current.id})
-                        with contextlib.suppress(LimaNotFound):  # its instance was gone: the row is gone too
-                            await self._stop(current)
-                        return
-        # the host is really full: nothing idle gave room back (ADR-364)
-        raise RunnerError("capacity_exhausted", "memory")
+        if victim is None or victim.wg_id is None:
+            return False
+        lock = self.lock(victim.wg_id)
+        # Never wait for another workgroup's lock while holding this one (no deadlock): a busy VM is no victim.
+        if lock.locked():
+            return False
+        async with lock:
+            current = await records.get(env.db, victim.vm_id)
+            if current is None or current.state != "running":
+                return False
+            env.log("vm.lru_stop", {"vm_id": current.id})
+            with contextlib.suppress(LimaNotFound):  # its instance was gone: the row is gone too
+                await self._stop(current)
+        return True
 
     # -- stop and delete ---------------------------------------------------------------------------------------
 

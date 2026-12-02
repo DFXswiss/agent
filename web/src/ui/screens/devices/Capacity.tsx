@@ -1,6 +1,7 @@
-// The capacity of a device card (06-web.md section 7.3, contracts/changes/DEVICE-CPU.md): two bars of one style, one
-// under the other – the memory the host really uses of the RAM above its reserve, and the CPU load of its cores with the
-// bound up to which the device starts new VMs – each red while that input is short by the runner's rule (`lowReasons`),
+// The capacity of a device card (06-web.md section 7.3, contracts/changes/DEVICE-CPU.md, DEVICE-VCPU.md): two bars of
+// one style, one under the other – the memory the host really uses of the RAM above its reserve, and the vCPUs the VMs
+// reserve of the cores minus the host reserve (an older runner: the CPU load of its cores with the bound up to which it
+// starts new VMs) – each red while that input is short by the runner's rule (`lowReasons`),
 // and the capacity-low badge with its reason and its (i): the rule, with the device's numbers. The texts of the CPU,
 // the reasons and the (i) are the lazily added area `capacity`.
 import { useEffect, useRef, useState } from 'react';
@@ -16,6 +17,7 @@ import {
   type LowReason,
   lowReasons,
   memoryShort,
+  vcpuUse,
 } from '../../../core/org/devices';
 import { Explain } from '../../responsive/Explain';
 
@@ -58,13 +60,15 @@ function useCores() {
   };
 }
 
-/** The memory bar and, when the runner reports its load and cores, the CPU bar. A runner that does not report its free
- *  memory colours the memory bar by the hub's warning, as before. */
+/** The memory bar and the CPU bar: the vCPUs the VMs reserve of the budget when the runner reports them
+ *  (DEVICE-VCPU), else its load and cores (an older runner). A runner that does not report its free memory colours the
+ *  memory bar by the hub's warning, as before. */
 export function CapacityBars({ hub }: { readonly hub: HubDevice }) {
   const { t } = useI18n();
   const cores = useCores();
   const use = capacityUse(hub.capacity);
-  const cpu = cpuUse(hub.capacity);
+  const vcpus = vcpuUse(hub.capacity);
+  const cpu = vcpus === null ? cpuUse(hub.capacity) : null;
   return (
     <div className="flex flex-col gap-2" data-testid="devices.item.capacity">
       <Bar
@@ -75,6 +79,16 @@ export function CapacityBars({ hub }: { readonly hub: HubDevice }) {
         now={use.used}
         max={use.total}
       />
+      {vcpus !== null && (
+        <Bar
+          testId="devices.item.vcpus"
+          text={t('capacity.vcpus', { reserved: vcpus.reserved, total: vcpus.total, free: vcpus.free })}
+          share={vcpus.share}
+          short={vcpus.short}
+          now={Math.min(vcpus.reserved, vcpus.total)}
+          max={vcpus.total}
+        />
+      )}
       {cpu !== null && (
         <Bar
           testId="devices.item.cpu"
@@ -113,8 +127,10 @@ function LowBadge({ hub, onOpenChange }: { readonly hub: HubDevice; readonly onO
   const gib = (mib: number) => new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(mib / 1024);
   const reasons: readonly LowReason[] = lowReasons(hub.capacity);
   const badge = t(BADGE[reasons.join(' ')] ?? 'devices.capacity-low');
-  const load = cpuLoad(hub.capacity);
-  const cpu = cpuUse(hub.capacity);
+  const vcpus = vcpuUse(hub.capacity);
+  // an older runner's load only while the vCPUs are not reported (the runner's own rule, `cpuShort`)
+  const load = vcpus === null ? cpuLoad(hub.capacity) : null;
+  const cpu = vcpus === null ? cpuUse(hub.capacity) : null;
   const short = memoryShort(hub.capacity);
   const budget = hub.capacity.vm_memory_budget_mib;
   const box = useRef<HTMLSpanElement>(null);
@@ -153,6 +169,15 @@ function LowBadge({ hub, onOpenChange }: { readonly hub: HubDevice; readonly onO
       >
         <p>{t('capacity.why.rule')}</p>
         {!hub.capacity_low && <p data-testid="devices.capacity-low.why.ended">{t('capacity.why.ended')}</p>}
+        {vcpus !== null && (
+          <p className="tabular-nums" data-testid="devices.capacity-low.why.cpu">
+            {t(vcpus.short ? 'capacity.why.vcpus.short' : 'capacity.why.vcpus.ok', {
+              reserved: vcpus.reserved,
+              total: vcpus.total,
+              free: vcpus.free,
+            })}
+          </p>
+        )}
         {cpu !== null && (
           <p className="tabular-nums" data-testid="devices.capacity-low.why.cpu">
             {t(cpu.short ? 'capacity.why.cpu.short' : 'capacity.why.cpu.ok', cores(cpu))}
@@ -176,7 +201,7 @@ function LowBadge({ hub, onOpenChange }: { readonly hub: HubDevice; readonly onO
             })}
           </p>
         )}
-        {hub.capacity_low && load === null && short === null && (
+        {hub.capacity_low && vcpus === null && load === null && short === null && (
           <p data-testid="devices.capacity-low.why.unknown">{t('capacity.why.unknown')}</p>
         )}
       </Explain>

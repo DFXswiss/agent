@@ -54,18 +54,21 @@ def test_in_flight_clones_count_and_free_never_negative() -> None:
 
 
 def test_capacity_low_is_true_only_when_the_host_is_really_short() -> None:
-    """ADR-364: the warning follows the really free memory (under 10 % of the RAM above the reserve) and the CPU, not a
-    share of VM slots."""
+    """ADR-364: the warning follows the really free memory (under 10 % of the RAM above the reserve) and the free vCPUs
+    (under 10 % of the vCPU budget, addendum 1), not a share of VM slots."""
 
-    def low(room: int, budget: int = 100_000, *, cpu_short: bool = False) -> bool:
+    def low(room: int, budget: int = 100_000, *, cpu: capacity.CpuBook | None = None) -> bool:
         return capacity.Capacity(
-            budget_mib=budget, used_mib=0, slots_total=0, slots_free=0, pool_ready=0, room_mib=room, cpu_short=cpu_short
+            budget_mib=budget, used_mib=0, slots_total=0, slots_free=0, pool_ready=0, room_mib=room, cpu=cpu
         ).capacity_low
 
     assert low(10_000) is False
     assert low(9_999) is True
     assert low(0, 0) is True  # a device without memory for VMs
-    assert low(50_000, cpu_short=True) is True
+    assert low(50_000, cpu=capacity.CpuBook(34, 31)) is True  # 3 of 34 vCPUs free: under a tenth
+    assert low(50_000, cpu=capacity.CpuBook(34, 30)) is False  # 4 of 34 free
+    assert low(50_000, cpu=capacity.CpuBook(34, 31, yielding=4)) is False  # idle work VMs give 4 back
+    assert low(50_000, cpu=capacity.CpuBook(0, 0)) is True  # a device without cores for VMs
 
 
 PRODUCTION_MIB = 512 * 1024
@@ -116,10 +119,14 @@ def test_the_promise_is_bounded_and_the_real_floor_holds() -> None:
         physical_mib=host, reserve_mib=None, vm_memory_mib=8192, vms=[], other=idle, measured_used_mib=10 * VM
     )
     assert (tight.room_now_mib, tight.room_mib, tight.slots_free, tight.slots_free_now) == (0, 2 * VM, 2, 0)
-    busy = compute(physical_mib=host, reserve_mib=None, vm_memory_mib=8192, vms=[], cpu_short=True)
-    assert (busy.room_mib, busy.slots_free, busy.balance_mib, busy.capacity_low) == (0, 0, 10 * VM, True)
+    # every vCPU reserved (ADR-364 addendum 1): no VM of the default size fits, the memory room stays what it is
+    busy = compute(
+        physical_mib=host, reserve_mib=None, vm_memory_mib=8192, vms=[("running", 8192, 34)], cores=36, vm_cpus=4
+    )
+    assert (busy.room_mib, busy.slots_free, busy.balance_mib, busy.capacity_low) == (9 * VM, 0, 9 * VM, True)
+    assert (busy.fits(VM), busy.fits(VM, cpus=1), busy.cpu_short) == (True, False, True)
     # the heartbeat still says how much memory is free: the warning names the CPU, not the memory (DEVICE-CPU)
-    assert busy.memory_free_mib == 10 * VM
+    assert busy.memory_free_mib == 9 * VM
     assert (tight.memory_free_mib, full.memory_free_mib, one_less.memory_free_mib) == (2 * VM, 0, VM)
     # idle work VMs that really use nothing yet still give back what they were promised: the room may pass the RAM
     # above the reserve, the free memory the heartbeat reports does not
@@ -286,20 +293,82 @@ def test_cpu_load_per_core() -> None:
     assert capacity.cpu_load_per_core() >= 0.0
 
 
-def test_the_cpu_load_and_its_bound_in_whole_percent_keep_the_admissions_verdict() -> None:
-    """DEVICE-CPU: the heartbeat reports the load per core and the admission's bound in whole percent; whoever compares
-    the two integers (`cpu_load_pct > cpu_load_max_pct`) comes to the admission's verdict (`load > bound`)."""
-    bound = capacity.host_cpu_ratio(36)  # 34 of 36 cores: 94.4 %
-    # the finding of 2026-12-02: load 60 on 36 cores
-    assert capacity.cpu_percents(60 / 36, bound) == {"cpu_load_pct": 167, "cpu_load_max_pct": 94}
-    assert capacity.cpu_percents(0.25, bound) == {"cpu_load_pct": 25, "cpu_load_max_pct": 94}
-    # just over the bound rounds to the bound: one more, so the integers say "over" as the admission does
-    assert capacity.cpu_percents(0.9445, bound) == {"cpu_load_pct": 95, "cpu_load_max_pct": 94}
-    assert bound < 0.9445
-    # on the bound or under it: rounding never passes the rounded bound (it keeps the order), so the load stays
-    assert capacity.cpu_percents(bound, bound) == {"cpu_load_pct": 94, "cpu_load_max_pct": 94}
-    assert capacity.cpu_percents(0.703, 0.704) == {"cpu_load_pct": 70, "cpu_load_max_pct": 70}
-    assert capacity.cpu_percents(0.0, 1.0) == {"cpu_load_pct": 0, "cpu_load_max_pct": 100}
+def test_the_cpu_load_is_reported_in_whole_percent_for_the_monitoring_only() -> None:
+    """DEVICE-VCPU: the load per core in whole percent (the finding of 2026-12-02: load 60 on 36 cores is 167 %); it is
+    no input of the admission any more, so it is rounded plainly."""
+    assert capacity.cpu_load_pct(60 / 36) == 167
+    assert capacity.cpu_load_pct(0.9445) == 94
+    assert capacity.cpu_load_pct(0.0) == 0
+    assert capacity.cpu_load_pct(-0.2) == 0  # never below 0 (`count` of the contract)
+
+
+def test_no_cpu_overcommit_on_the_platform_device() -> None:
+    """ADR-364 addendum 1 with the numbers of the 36-core device: the VMs may reserve 34 vCPUs together (2 cores stay
+    with the host). Before the rule 152 vCPUs ran there (about 4x overcommit); now a VM is admitted only while its
+    vCPUs fit beside every other VM's."""
+    assert capacity.HOST_CPU_RESERVE == 2
+    assert capacity.vcpu_budget(36) == 34
+    assert capacity.vcpu_budget(8) == 6
+    assert capacity.vcpu_budget(1) == 0  # never below 0
+    assert capacity.vcpu_budget(None) is None
+    host = 4096 + 60 * VM
+    # 7 workgroup VMs of 4 vCPUs (one in the pool, one stopping) and 2 work VMs of 2 vCPUs: 32 of 34 reserved
+    rows: list[tuple[str, int, int]] = [("running", 8192, 4)] * 5 + [("pool", 8192, 4), ("stopping", 8192, 4)]
+    rows.append(("stopped", 8192, 4))  # a stopped VM holds no core
+    work = capacity.Usage(vms=2, memory_mib=2 * 8192, cpus=4)
+    found = compute(physical_mib=host, reserve_mib=None, vm_memory_mib=8192, vms=rows, other=work, cores=36, vm_cpus=4)
+    assert found.cpu == capacity.CpuBook(34, 32)
+    assert found.cpu.free == 2
+    assert found.cpu_room() == 2
+    assert (found.cpus_fit(2), found.cpus_fit(3), found.fits(VM, cpus=4)) == (True, False, False)
+    assert found.slots_free == 0  # memory for 50 more, but no 4 vCPUs: the hub places elsewhere
+    assert found.cpu.heartbeat() == {"vcpus_total": 34, "vcpus_reserved": 32}
+    assert found.capacity_low is True  # 2 of 34 free: under a tenth
+    # a clone in flight reserves its vCPUs at once
+    flying = compute(physical_mib=host, reserve_mib=None, vm_memory_mib=8192, vms=[], in_flight=2, cores=36, vm_cpus=4)
+    assert flying.cpu == capacity.CpuBook(34, 8)
+    assert flying.slots_free == 6  # 26 vCPUs: six more of 4
+    # work VMs of other kinds in flight (the admission's pending vCPUs)
+    pending = compute(
+        physical_mib=host, reserve_mib=None, vm_memory_mib=8192, vms=[], cores=36, vm_cpus=4, in_flight_cpus=16
+    )
+    assert pending.cpu == capacity.CpuBook(34, 16)
+    # rows without vCPUs reserve none (the memory-only form of the rows)
+    assert compute(physical_mib=host, reserve_mib=None, vm_memory_mib=8192, vms=[("running", 8192)], cores=36).cpu == (
+        capacity.CpuBook(34, 0)
+    )
+    # without the cores the CPU is not judged: every count of vCPUs fits
+    unknown = compute(physical_mib=host, reserve_mib=None, vm_memory_mib=8192, vms=rows, other=work)
+    assert (unknown.cpu, unknown.cpu_room(), unknown.cpus_fit(1000), unknown.cpu_short) == (None, None, True, False)
+
+
+def test_a_device_above_its_vcpu_budget_admits_nothing_until_it_is_back_under() -> None:
+    """Migration (ADR-364 addendum 1): a device that ran 152 vCPUs on 36 cores before the rule keeps them all - nothing
+    is ended - and admits no VM until the sum is under the budget again; idle work VMs that give way count for a
+    workgroup VM, not for a speculative start."""
+    host = 4096 + 60 * VM
+    over = compute(
+        physical_mib=host, reserve_mib=None, vm_memory_mib=8192, vms=[("running", 8192, 4)] * 38, cores=36, vm_cpus=4
+    )
+    assert over.cpu == capacity.CpuBook(34, 152)
+    assert (over.cpu.free, over.cpu_room(), over.cpus_fit(1), over.slots_free) == (-118, 0, False, 0)
+    assert over.cpu.heartbeat() == {"vcpus_total": 34, "vcpus_reserved": 152}
+    idle = capacity.Usage(vms=3, memory_mib=3 * 8192, yielding_vms=3, yielding_mib=3 * 8192, cpus=12, yielding_cpus=12)
+    back = compute(
+        physical_mib=host,
+        reserve_mib=None,
+        vm_memory_mib=8192,
+        vms=[("running", 8192, 4)] * 6,
+        other=idle,
+        cores=36,
+        vm_cpus=4,
+    )
+    assert back.cpu == capacity.CpuBook(34, 36, 12)
+    assert (back.cpu_room(), back.cpu_room(now=True)) == (10, 0)
+    assert (back.cpus_fit(4), back.cpus_fit(4, now=True)) == (True, False)
+    assert (back.slots_free, back.slots_free_now) == (2, 0)
+    assert capacity.cpu_book(None, []) is None
+    assert capacity.Usage(cpus=1, yielding_cpus=1) + capacity.Usage(cpus=2) == capacity.Usage(cpus=3, yielding_cpus=1)
 
 
 def test_the_host_reserve_is_a_base_need_plus_a_share_per_vm() -> None:
@@ -323,19 +392,12 @@ def test_the_host_reserve_is_a_base_need_plus_a_share_per_vm() -> None:
     assert shared.used_mib == 8192 + 2 * capacity.VM_HOST_MIB  # VMs of other areas count their host share too
 
 
-def test_about_one_or_two_cores_stay_free() -> None:
-    """No fixed CPU reserve: an eighth of the cores, at least 1, at most 2, at least half of them admitted."""
-    assert capacity.host_cpu_ratio(8) == 7 / 8
-    assert capacity.host_cpu_ratio(24) == 22 / 24
-    assert capacity.host_cpu_ratio(12) == 11 / 12
-    assert capacity.host_cpu_ratio(1) == 0.5
-    assert capacity.host_cpu_ratio(None) == 0.5
-
-
 def test_own_usage_and_disk_free() -> None:
     assert asyncio.run(capacity.USAGE(None)) == capacity.NO_USAGE
     assert asyncio.run(capacity.RECLAIM(None, 8192)) == 0
+    assert asyncio.run(capacity.RECLAIM(None, 8192, 4)) == 0
     assert asyncio.run(pool._no_reclaim(8192)) == 0  # a `VmEnv` without other areas
+    assert asyncio.run(pool._no_reclaim(8192, 4)) == 0
     assert asyncio.run(pool._no_usage()) == capacity.NO_USAGE
 
     def usage(path: str) -> SimpleNamespace:

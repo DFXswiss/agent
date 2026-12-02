@@ -112,12 +112,43 @@ def test_only_what_is_physically_free_is_admitted() -> None:
     assert MACOS_VMS_MAX == 2
 
     async def busy() -> float:
-        return 0.9
+        return 1.67  # the load of the finding of 2026-12-02: no input of the admission any more
 
-    gate.cpu_load, gate.cpu_load_max = busy, 0.85
-    assert judge(gate, Demand(WORK, 1), Device(free_mib=8)) == Verdict(False, "cpu")
-    # the same verdict on a load read once (the heartbeat reports that load with it, DEVICE-CPU)
-    assert (gate.cpu_within(0.85), gate.cpu_within(0.9)) == (True, False)
+    gate.cpu_load = busy
+    assert judge(gate, Demand(WORK, 1, cpus=4), Device(free_mib=8, free_cpus=4)) == Verdict(True)
+
+
+def test_vcpus_are_reserved_and_never_overcommitted() -> None:
+    """ADR-364 addendum 1: a VM is admitted only while its vCPUs fit beside every other VM's into the cores minus the
+    host reserve; `cpu` is the first reason (the wait for vCPUs), whatever the memory. Unknown cores are not judged."""
+    gate = gate_at([0.0])
+    assert judge(gate, Demand(WORK, VM, cpus=4), Device(free_mib=VM, free_cpus=4)) == Verdict(True)
+    assert judge(gate, Demand(WORK, VM, cpus=4), Device(free_mib=VM, free_cpus=3)) == Verdict(False, "cpu")
+    assert judge(gate, Demand(WORK, 2 * VM, cpus=4), Device(free_mib=VM, free_cpus=3)) == Verdict(False, "cpu")
+    # a device above its budget after a deploy: nothing new until the sum is back under it
+    assert judge(gate, Demand(SESSION, 1, cpus=1), Device(free_mib=VM, free_cpus=-118)) == Verdict(False, "cpu")
+    assert judge(gate, Demand(WORK, VM, cpus=64), Device(free_mib=VM, free_cpus=None)) == Verdict(True)
+    assert Admission.short(Demand(WORK, VM, cpus=2), Device(free_mib=VM, free_cpus=2)) is None
+
+
+def test_waiting_requests_keep_their_vcpus_from_a_newer_request() -> None:
+    """Fewest active first holds for the vCPUs as for the RAM: a waiting work VM of 8 vCPUs ahead keeps them from a new
+    session; with vCPUs for both, both start."""
+    now = [0.0]
+    gate = gate_at(now, session=3, work=0)
+
+    async def body() -> list[Any]:
+        async with gate.waits(WORK, VM, cpus=8):
+            now[0] += 1
+            tight = Device(free_mib=10 * VM, free_cpus=10)
+            wide = Device(free_mib=10 * VM, free_cpus=12)
+            return [
+                await gate.judge(Demand(SESSION, VM, cpus=4), tight),
+                await gate.judge(Demand(SESSION, VM, cpus=4), wide),
+                await gate.ahead(Demand(SESSION, VM, cpus=4)),
+            ]
+
+    assert asyncio.run(body()) == [Verdict(False, "turn"), Verdict(True), (VM, 8)]
 
 
 class Store:
@@ -145,8 +176,10 @@ def test_a_refused_session_keeps_its_age_until_it_starts_or_its_hold_ends() -> N
     gate.store = store
 
     async def body() -> list[Any]:
-        await gate.refused(SESSION, VM)
+        await gate.refused(SESSION, VM, 4)
         first = gate.hold(SESSION)
+        assert first is not None
+        assert first.cpus == 4
         now[0] += 60
         await gate.refused(SESSION, VM)  # the hub's next attempt is refused again: still the first refusal's age
         held = gate.hold(SESSION)
@@ -166,13 +199,9 @@ def test_a_refused_session_keeps_its_age_until_it_starts_or_its_hold_ends() -> N
     asyncio.run(Admission(cpu_load=idle).mirror())  # no store: nothing to mirror
 
 
-def test_one_admission_per_device_with_its_cpu_bound() -> None:
-    context = SimpleNamespace(config=SimpleNamespace(cpu_load_max_percent=70))
+def test_one_admission_per_device() -> None:
+    context = SimpleNamespace(config=SimpleNamespace())
     gate = admission.of(context)
     assert admission.of(context) is gate
-    assert gate.cpu_load_max == 0.7
-    assert gate.pending() == 0
-    # without the setting about 1-2 cores stay free for macOS, the runner and the VMs' input and output
-    assert admission.cpu_load_max(None, lambda: 16) == 14 / 16
-    assert admission.of(SimpleNamespace(config=SimpleNamespace(cpu_load_max_percent=None))).cpu_load_max < 1
-    assert asyncio.run(admission.host_cpu_load()) >= 0.0
+    assert (gate.pending(), gate.pending_cpus()) == (0, 0)
+    assert asyncio.run(admission.host_cpu_load()) >= 0.0  # reported for the monitoring, never judged

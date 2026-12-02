@@ -78,6 +78,40 @@ def test_device_lists_carry_the_cpu_load_and_warn_by_the_runners_rule(desk: Desk
         assert (other["capacity"], other["capacity_low"]) == (calm, False)
 
 
+def test_device_lists_carry_the_reserved_vcpus_and_warn_by_them(desk: Desk) -> None:
+    """DEVICE-VCPU (ADR-364 addendum 1): a runner reports the vCPUs its VMs may reserve and those they reserve; the
+    lists (also the monitoring overview) carry them and `capacity_low` follows them - every vCPU reserved warns
+    although memory is free and the load is low; a heavy load with free vCPUs does not."""
+    reserved = {
+        "vm_memory_budget_mib": 499712,
+        "vm_memory_used_mib": 234496,
+        "vm_slots_total": 59,
+        "vm_slots_free": 0,
+        "pool_ready": 0,
+        "cpus": 36,
+        "memory_free_mib": 265216,
+        "cpu_load_pct": 50,
+        "vcpus_total": 34,
+        "vcpus_reserved": 34,
+    }
+    loaded = {**reserved, "vm_slots_free": 4, "cpu_load_pct": 167, "vcpus_reserved": 18}
+    desk.set_capacity(desk.scene.device, reserved)
+    desk.set_capacity(desk.scene.other_device, loaded)
+    reader = desk.scene.reader.browser
+    for listed in (
+        reader.get(f"/v1/workgroups/{desk.wg}").json()["devices"],
+        reader.get(f"/v1/orgs/{desk.org}/devices").json()["devices"],
+        reader.get(f"/v1/monitoring/overview?org={desk.org}").json()["devices"],
+    ):
+        found = {item["device_id"]: item for item in listed}
+        assert (found[desk.scene.device.id]["capacity"], found[desk.scene.device.id]["capacity_low"]) == (
+            reserved,
+            True,
+        )
+        other = found[desk.scene.other_device.id]
+        assert (other["capacity"], other["capacity_low"]) == (loaded, False)
+
+
 def test_device_lists_carry_the_proposed_hardware_name(desk: Desk) -> None:
     """`name_hint` (`agent_hub.device.name_hint`) in every list that names a device to the web; absent without one."""
     desk.execute("UPDATE hub.device SET name_hint = %s WHERE id = %s", "Mac Studio M5 Ultra", desk.scene.device.id)

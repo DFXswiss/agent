@@ -666,11 +666,19 @@
         },
         "cpu_load_pct": {
           "$ref": "#/$defs/count",
-          "description": "the host's 1-minute load average per core in whole percent (100 = every core busy), rounded to the side of the admission's verdict"
+          "description": "the host's 1-minute load average per core in whole percent (100 = every core busy); shown only since DEVICE-VCPU, an older runner rounds it to the side of its admission's verdict"
         },
         "cpu_load_max_pct": {
           "$ref": "#/$defs/count",
-          "description": "the admission's bound for cpu_load_pct in whole percent: over it no VM is admitted"
+          "description": "an older runner's admission bound for cpu_load_pct in whole percent: over it no VM is admitted (a runner that reports vcpus_total no longer sends it)"
+        },
+        "vcpus_total": {
+          "$ref": "#/$defs/count",
+          "description": "the vCPUs the VMs of the device may reserve together: its cores minus the host reserve (contracts/changes/DEVICE-VCPU.md, ADR-364 addendum 1)"
+        },
+        "vcpus_reserved": {
+          "$ref": "#/$defs/count",
+          "description": "the vCPUs reserved by every VM of the device that is not stopped, of every kind; above vcpus_total only after a deploy onto a device that ran more (no new VM starts until it is back under)"
         }
       },
       "required": [

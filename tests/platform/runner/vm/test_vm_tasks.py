@@ -174,7 +174,6 @@ def test_manager_for_builds_one_manager(fake_clock: Any, tmp_path: Path, monkeyp
     config = SimpleNamespace(
         vm_prefix=PREFIX, vm_cpus=4, vm_memory_mib=8192, vm_disk_gib=20, memory_reserve_mib=32768,
         pool_size=POOL_SIZE, vm_idle_seconds=1800, home=tmp_path / "home", vm_load_max_percent=85,
-        cpu_load_max_percent=80,
     )  # fmt: skip
     ctx = context(fake_clock)
     ctx.config = config
@@ -188,8 +187,7 @@ def test_manager_for_builds_one_manager(fake_clock: Any, tmp_path: Path, monkeyp
     assert manager.env.tokens.directory == tmp_path / "home" / "vm"
     assert manager.env.settings.pool_size == POOL_SIZE == 1
     assert manager.env.admission is admission.of(ctx)  # the device's one admission, shared with the work VMs
-    assert manager.env.admission.cpu_load_max == 0.8
-    assert manager.env.cpus() == os.cpu_count()
+    assert manager.env.cpus() == os.cpu_count()  # the cores the vCPU budget comes from (ADR-364 addendum 1)
     assert manager.golden_cleanup.records == manager.env.golden_records == tmp_path / "home" / "golden"
 
     async def usage() -> Usage:
@@ -330,12 +328,13 @@ def test_vm_state_goes_to_the_outbox_and_the_heartbeat(harness: Harness, fake_cl
             ctx.config = SimpleNamespace(
                 vm_prefix=PREFIX, vm_cpus=4, vm_memory_mib=8192, vm_disk_gib=20, pool_size=POOL_SIZE,
                 memory_reserve_mib=32768, vm_idle_seconds=1800, home=tmp_path / "home",
-                vm_load_max_percent=85, cpu_load_max_percent=85,
+                vm_load_max_percent=85,
             )  # fmt: skip
             ctx.identity = None
             manager = tasks.manager_for(ctx)
             manager.env.lima = Lima(harness.fake, prefix=PREFIX)
             manager.env.physical_mib = lambda: 32768 + 4 * 8400
+            manager.env.cpus = lambda: 36  # the platform device, not the test machine's cores
 
             async def idle() -> float:  # the test machine's own load and disk do not decide here
                 return 0.0
@@ -372,11 +371,12 @@ def test_vm_state_goes_to_the_outbox_and_the_heartbeat(harness: Harness, fake_cl
     assert notified == (2, 2)  # pushed and the heartbeat brought forward per state change
     assert capacity == {"vm_memory_budget_mib": capacity["vm_memory_budget_mib"], "vm_memory_used_mib": 8400,
                         "vm_slots_total": capacity["vm_slots_total"], "vm_slots_free": capacity["vm_slots_total"] - 1,
-                        "pool_ready": 0, "cpus": os.cpu_count(), "memory_total_mib": 32768 + 4 * 8400,
+                        "pool_ready": 0, "cpus": 36, "memory_total_mib": 32768 + 4 * 8400,
                         "vms_running": 1, "sessions_active": 0, "work_vms_running": 0,
-                        # the inputs of the capacity warning (DEVICE-CPU): the room beside the VM, an idle CPU and
-                        # the bound of the device's setting (`cpu_load_max_percent` 85)
-                        "memory_free_mib": 4 * 8400 - 8400, "cpu_load_pct": 0, "cpu_load_max_pct": 85,
+                        # the inputs of the capacity warning (DEVICE-CPU, DEVICE-VCPU): the room beside the VM, the
+                        # vCPU budget of 36 cores and the 4 vCPUs of the VM; the idle load is shown only
+                        "memory_free_mib": 4 * 8400 - 8400, "cpu_load_pct": 0,
+                        "vcpus_total": 34, "vcpus_reserved": 4,
                         **{key: capacity[key] for key in ("disk_free_mib",) if key in capacity}}  # fmt: skip
     assert vms == [{"vm_id": row.id, "state": "running"}]
     sections = extensions.heartbeat_sections()
@@ -398,19 +398,24 @@ def test_the_usage_of_other_areas_is_summed_and_checked() -> None:
 
 
 def test_the_other_areas_give_room_back_in_turn_until_it_is_enough() -> None:
-    """ADR-059 addendum 4: a workgroup VM asks the areas' `RECLAIM` hooks for the RAM it needs."""
-    asked: list[tuple[str, int]] = []
+    """ADR-059 addendum 4: a workgroup VM asks the areas' `RECLAIM` hooks for the RAM it needs; when it lacks vCPUs
+    (ADR-364 addendum 1) every area is asked for them, since only the capacity read again says whether they fit."""
+    asked: list[tuple[str, int, int]] = []
 
     def area(name: str, gives: int) -> Any:
-        async def give(context: Any, need_mib: int) -> int:
-            asked.append((name, need_mib))
+        async def give(context: Any, need_mib: int, need_cpus: int = 0) -> int:
+            asked.append((name, need_mib, need_cpus))
             return gives
 
         return give
 
-    reclaim = tasks.reclaim_of("ctx", [area("vm", 0), area("workvm", 6144), area("other", 4096), area("last", 1)])
+    areas = [area("vm", 0), area("workvm", 6144), area("other", 4096), area("last", 1)]
+    reclaim = tasks.reclaim_of("ctx", areas)
     assert asyncio.run(reclaim(8192)) == 10240
-    assert asked == [("vm", 8192), ("workvm", 8192), ("other", 2048)]
+    assert asked == [("vm", 8192, 0), ("workvm", 8192, 0), ("other", 2048, 0)]
+    asked.clear()
+    assert asyncio.run(reclaim(0, 4)) == 10241
+    assert asked == [("vm", 0, 4), ("workvm", 0, 4), ("other", 0, 4), ("last", 0, 4)]
     assert asyncio.run(tasks.reclaim_of("ctx", [])(8192)) == 0
     assert registry.capacity_reclaimers()  # the vm and workvm areas register one each
 

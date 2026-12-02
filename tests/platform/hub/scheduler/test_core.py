@@ -10,7 +10,9 @@ from typing import Any
 import pytest
 
 from agent_hub.scheduler.core import (
+    CAPACITY_EXHAUSTED,
     CATEGORIES,
+    ESTIMATE_CLONE_MS,
     Candidate,
     Capacity,
     NoPlacement,
@@ -325,6 +327,28 @@ BUSY_HOST = {"vm_memory_budget_mib": 488 * GIB, "vm_slots_total": 59, "vm_slots_
         ({"memory_free_mib": 0, "cpu_load_pct": 200, "cpu_load_max_pct": 94}, True, True),
         # a load without its bound is no CPU verdict
         ({"memory_free_mib": 259 * GIB, "cpu_load_pct": 200}, False, False),
+        # DEVICE-VCPU (ADR-364 addendum 1): the vCPUs decide, the load is shown only - 34 of 34 reserved: low
+        ({"memory_free_mib": 259 * GIB, "cpu_load_pct": 50, "vcpus_total": 34, "vcpus_reserved": 34}, True, False),
+        # 3 of 34 free: under a tenth; 4 free: not; a heavy load with free vCPUs is no shortage
+        ({"memory_free_mib": 259 * GIB, "vcpus_total": 34, "vcpus_reserved": 31}, True, False),
+        ({"memory_free_mib": 259 * GIB, "cpu_load_pct": 200, "vcpus_total": 34, "vcpus_reserved": 30}, False, False),
+        # above the budget after a deploy (152 vCPUs on 36 cores)
+        ({"memory_free_mib": 259 * GIB, "vcpus_total": 34, "vcpus_reserved": 152}, True, False),
+        # an older runner's load bound no longer counts once the vCPUs are reported
+        (
+            {
+                "memory_free_mib": 259 * GIB,
+                "cpu_load_pct": 167,
+                "cpu_load_max_pct": 94,
+                "vcpus_total": 34,
+                "vcpus_reserved": 4,
+            },
+            False,
+            False,
+        ),
+        # a device without cores for VMs; only one of the two counters is no verdict
+        ({"memory_free_mib": 259 * GIB, "vcpus_total": 0, "vcpus_reserved": 0}, True, False),
+        ({"memory_free_mib": 259 * GIB, "vcpus_total": 34}, False, False),
     ],
 )
 def test_capacity_low_follows_the_inputs_the_runner_reports(reported: dict[str, int], cpu: bool, memory: bool) -> None:
@@ -339,6 +363,34 @@ def test_capacity_low_follows_the_inputs_the_runner_reports(reported: dict[str, 
 def test_a_device_without_ram_above_its_reserve_is_short_of_memory() -> None:
     capacity = Capacity.of({"memory_free_mib": 0, "cpu_load_pct": 0, "cpu_load_max_pct": 94})
     assert (capacity.cpu_short, capacity.memory_short, capacity.low) == (False, True, True)
+
+
+def test_free_vcpus_are_the_budget_less_the_reservation() -> None:
+    assert Capacity.of({"vcpus_total": 34, "vcpus_reserved": 20}).free_vcpus == 14
+    assert Capacity.of({"vcpus_total": 34, "vcpus_reserved": 152}).free_vcpus == 0  # never below 0
+    assert Capacity.of({"vcpus_total": 34}).free_vcpus is None
+    assert Capacity.of({}).free_vcpus is None
+
+
+def test_placement_prefers_the_device_with_free_vcpus_and_ram() -> None:
+    """ADR-364 addendum 1 across devices: a device whose cores are all reserved reports no free slot (the runner counts
+    only VMs whose memory and vCPUs both fit), so the session goes to the device with free vCPUs although the first
+    has more memory; with equal slots the free vCPUs come before the free memory, and before the device ID."""
+    full_cpu = {"vm_memory_budget_mib": 400 * GIB, "vm_slots_total": 40, "vm_slots_free": 0, "pool_ready": 0,
+                "vcpus_total": 34, "vcpus_reserved": 34}  # fmt: skip
+    free_cpu = {"vm_memory_budget_mib": 100 * GIB, "vm_slots_total": 10, "vm_slots_free": 4, "pool_ready": 0,
+                "vcpus_total": 34, "vcpus_reserved": 18}  # fmt: skip
+    a = Candidate("dev-a", True, Capacity.of(full_cpu))
+    b = Candidate("dev-b", True, Capacity.of(free_cpu))
+    assert choose([a, b]) == Placement("dev-b", ESTIMATE_CLONE_MS)
+    assert choose([a]) == NoPlacement(CAPACITY_EXHAUSTED)  # nowhere free: the task waits for capacity
+    # the same slots and memory: more free vCPUs first, whatever the device ID
+    fewer = Candidate("dev-a", True, Capacity.of({**free_cpu, "vcpus_reserved": 30}))
+    more = Candidate("dev-z", True, Capacity.of({**free_cpu, "vcpus_reserved": 10}))
+    assert [item.device_id for item in order([fewer, more])] == ["dev-z", "dev-a"]
+    # an older runner without vCPUs counts as none free for the tie
+    older = Candidate("dev-0", True, Capacity.of({key: free_cpu[key] for key in free_cpu if "vcpus" not in key}))
+    assert [item.device_id for item in order([older, more])] == ["dev-z", "dev-0"]
 
 
 @pytest.mark.parametrize(

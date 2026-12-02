@@ -373,7 +373,7 @@ class TestRuns:
         except (WorkVmError, CallFailed):
             outcome.end("error", reason="transfer_failed")
             return
-        spec = jobs.start_input(run.command, [], None)
+        spec = jobs.start_input(run.command, [], None, cpus=vm.cpus)
         job_id = jobs.new_job_id()
         shell = self.workvms.deps.shell_for(vm)
         started = await shell(jobs.start_argv(job_id, run.cwd, run.timeout), stdin=spec, timeout=30.0, limit=4096)

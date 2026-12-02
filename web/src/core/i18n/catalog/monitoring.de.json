@@ -28,6 +28,8 @@
   "uptime": "Laufzeit",
   "capacity": "Freie Kapazität",
   "capacity.value": "{memory} Arbeitsspeicher frei, {pool} vorbereitete VMs",
+  "vcpus": "vCPUs",
+  "vcpus.value": "{free} frei, {reserved} von {total} reserviert",
   "tokens": "Tokens",
   "tokens.value": "{input} ein / {output} aus",
   "cost": "Kosten",

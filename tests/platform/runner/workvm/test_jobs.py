@@ -184,6 +184,33 @@ def test_start_input() -> None:
     assert json.loads(jobs.start_input("cat", [], "")) == {"command": "cat", "env": {}, "stdin": ""}
 
 
+def test_a_worker_count_of_the_call_is_capped_to_the_vm() -> None:
+    """ADR-364 addendum 1: a job fits its VM. The job helper runs jobs in a slice of vCPU - 1 and gives pytest-xdist's
+    "auto" vCPU - 1 workers (HOT-45), but a value of the call's env wins there: the runner caps it first. A value from
+    1 to vCPU - 1 stays, any other value becomes vCPU - 1; without one the helper's default applies (nothing added)."""
+    plain = json.loads(jobs.start_input("pytest -n auto", [{"name": "A", "value": "1"}], None, cpus=4))
+    assert plain == {"command": "pytest -n auto", "env": {"A": "1"}}
+    given = [{"name": "PYTEST_XDIST_AUTO_NUM_WORKERS", "value": "12"}]
+    capped = json.loads(jobs.start_input("pytest -n auto", given, None, cpus=4))
+    assert capped["env"] == {"PYTEST_XDIST_AUTO_NUM_WORKERS": "3"}
+    for value, kept in (
+        ("2", "2"),
+        ("3", "3"),
+        ("4", "3"),
+        ("12", "3"),
+        ("0", "3"),
+        ("auto", "3"),
+        ("", "3"),
+        ("٣", "3"),
+    ):
+        assert jobs.worker_env({"PYTEST_XDIST_AUTO_NUM_WORKERS": value}, 4) == {
+            "PYTEST_XDIST_AUTO_NUM_WORKERS": kept
+        }, value
+    assert jobs.worker_env({"PYTEST_XDIST_AUTO_NUM_WORKERS": "1"}, 1) == {"PYTEST_XDIST_AUTO_NUM_WORKERS": "1"}
+    assert (jobs.job_workers(1), jobs.job_workers(4), jobs.job_workers(16)) == (1, 3, 15)
+    assert jobs.WORKER_CAPS == ("PYTEST_XDIST_AUTO_NUM_WORKERS",)
+
+
 def item(**changes: Any) -> dict[str, Any]:
     value: dict[str, Any] = {
         "job_id": JOB,

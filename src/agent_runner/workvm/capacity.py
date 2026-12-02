@@ -15,29 +15,35 @@ from typing import Any
 
 from agent_runner.vm.capacity import Usage
 from agent_runner.workvm import records
+from agent_runner.workvm.manager import POOL_SIZE, SIZES
 from agent_runner.workvm.service import existing
 
 
 async def usage(context: Any) -> Usage:
-    """VM count and memory of the work VMs and of the warm pool, and the part that yields: the pool and the idle task
-    and session VMs (`WorkVms.idle`), which `RECLAIM` stops at once when another VM needs the room (ADR-364)."""
+    """VM count, memory and vCPUs of the work VMs and of the warm pool, and the part that yields: the pool and the idle
+    task and session VMs (`WorkVms.idle`), which `RECLAIM` stops at once when another VM needs the room (ADR-364 and its
+    addendum 1)."""
     db = context.pool
     live = await records.live(db, *records.MEMORY_STATES)
     pooled = await records.pool(db)
     workvms = existing(context)
     idle = [] if workvms is None else await workvms.idle(jobs=False)  # no guest call per heartbeat
+    pool_cpus = SIZES[POOL_SIZE][0]
     return Usage(
         vms=len(live) + len(pooled),
         memory_mib=await records.memory_in_use(db),
         yielding_vms=len(pooled) + len(idle),
         yielding_mib=sum(entry.memory_mib for entry in pooled) + sum(vm.memory_mib for vm in idle),
+        cpus=await records.cpus_in_use(db, pool_cpus),
+        yielding_cpus=len(pooled) * pool_cpus + sum(vm.cpus for vm in idle),
     )
 
 
-async def reclaim(context: Any, need_mib: int) -> int:
-    """Give `need_mib` of RAM back to a workgroup VM (stopped work VMs keep their disks); returns the MiB given back."""
+async def reclaim(context: Any, need_mib: int, need_cpus: int = 0) -> int:
+    """Give `need_mib` of RAM and `need_cpus` vCPUs back to a workgroup VM (stopped work VMs keep their disks); returns
+    the MiB given back."""
     workvms = existing(context)
-    return 0 if workvms is None else await workvms.give_way(need_mib)
+    return 0 if workvms is None else await workvms.give_way(need_mib, need_cpus=need_cpus)
 
 
 USAGE = usage

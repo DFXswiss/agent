@@ -133,7 +133,7 @@ def _unknown() -> int | None:
     return None
 
 
-async def _no_reclaim(_need_mib: int) -> int:
+async def _no_reclaim(_need_mib: int, _need_cpus: int = 0) -> int:
     return 0
 
 
@@ -215,8 +215,9 @@ class VmEnv:
     guards: dict[str, threading.Lock] = field(default_factory=dict)
     # VMs and memory of the other runner areas (`<area>/capacity.py:USAGE`, ADR-075 section 2).
     other_usage: Callable[[], Awaitable[Usage]] = _no_usage
-    reclaim: Callable[[int], Awaitable[int]] = _no_reclaim
-    """Ask the other areas to give back the MiB a workgroup VM needs (their `RECLAIM`, ADR-059 addendum 4)."""
+    reclaim: Callable[[int, int], Awaitable[int]] = _no_reclaim
+    """Ask the other areas to give back the MiB and the vCPUs a workgroup VM needs (their `RECLAIM`, ADR-059 addendum
+    4, ADR-364 addendum 1); returns the MiB given back."""
     session_room: Callable[[VmRow], Awaitable[Room]] = _room_unmeasured
     """The measured room of a running VM for one more session (`vm.room.checker`; default: room)."""
     placements: dict[str, int] = field(default_factory=dict)
@@ -225,7 +226,7 @@ class VmEnv:
     """Room checks of running VMs by result (`agent_runner_vm_room_checks_total{result}`, HOT-32)."""
     admission: Admission = field(default_factory=_admission)
     """The device's one admission (`agent_runner.admission`, shared with the work VMs): its transaction (`lock`, the
-    pool's slot lock), the order of the kinds (fewest active first), CPU; default: idle CPU."""
+    pool's slot lock), the order of the kinds (fewest active first); default: an own one with an idle CPU load."""
     # Host facts of the capacity report (None: unknown, the counter is left out).
     cpus: Callable[[], int | None] = _unknown
     disk_free_mib: Callable[[], int | None] = _unknown
@@ -337,8 +338,9 @@ class VmEnv:
         self.log("vm.deleted", {"vm_id": row.id, "lima_name": row.lima_name})
         return deleted
 
-    async def capacity(self, in_flight: int = 0, *, cpu_short: bool = False) -> Capacity:
-        """The device's capacity now: the VM rows, the other areas and the memory the host really uses (ADR-364)."""
+    async def capacity(self, in_flight: int = 0) -> Capacity:
+        """The device's capacity now: the VM rows, the other areas, the memory the host really uses (ADR-364) and the
+        vCPUs every VM reserves of the host's cores (ADR-364 addendum 1)."""
         return compute(
             physical_mib=self.physical_mib(),
             reserve_mib=self.settings.memory_reserve_mib,
@@ -347,7 +349,8 @@ class VmEnv:
             in_flight=in_flight,
             other=await self.other_usage(),
             measured_used_mib=await self.blocking(self.measured_used_mib),
-            cpu_short=cpu_short,
+            cores=self.cpus(),
+            vm_cpus=self.settings.cpus,
         )
 
     def new_ids(self) -> tuple[str, str]:
@@ -524,8 +527,14 @@ class Pool:
         capacity = await self.env.capacity(self.filling + self._reserved())
         # only room nobody holds or waits for: a warm VM is no reason to make work VMs give way (ADR-059 addendum 4),
         # and the waiting requests of the device's admission keep what they need (05-runner.md section 3.8)
-        waiting = sum(ticket.memory_mib for ticket in self.env.admission.live())
-        room = capacity.slots_free_now - -(-waiting // vm_footprint_mib(self.env.settings.memory_mib))
+        tickets = self.env.admission.live()
+        waiting = sum(ticket.memory_mib for ticket in tickets)
+        waiting_cpus = sum(ticket.cpus for ticket in tickets)
+        held = max(
+            -(-waiting // vm_footprint_mib(self.env.settings.memory_mib)),
+            -(-waiting_cpus // max(self.env.settings.cpus, 1)),
+        )
+        room = capacity.slots_free_now - held
         return max(min(wanted, MAX_PARALLEL_FILLS - self.filling, room), 0)
 
     async def purge(self, golden: GoldenRef | None) -> int:

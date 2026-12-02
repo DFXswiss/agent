@@ -178,10 +178,11 @@ def capacity_usages(package: str = ROOT_PACKAGE) -> list[Callable[[Any], Awaitab
     return found
 
 
-def capacity_reclaimers(package: str = ROOT_PACKAGE) -> list[Callable[[Any, int], Awaitable[int]]]:
-    """The `RECLAIM` hooks of the areas (`async (context, need_mib) -> released_mib`: an area that reports yielding
-    usage gives room back to a workgroup VM, ADR-059 addendum 4), in area order."""
-    found: list[Callable[[Any, int], Awaitable[int]]] = []
+def capacity_reclaimers(package: str = ROOT_PACKAGE) -> list[Callable[[Any, int, int], Awaitable[int]]]:
+    """The `RECLAIM` hooks of the areas (`async (context, need_mib, need_cpus) -> released_mib`: an area that reports
+    yielding usage gives memory and vCPUs back to a workgroup VM, ADR-059 addendum 4, ADR-364 addendum 1), in area
+    order."""
+    found: list[Callable[[Any, int, int], Awaitable[int]]] = []
     for area, value in discover("capacity", "RECLAIM", package):
         if not callable(value):
             raise RunnerError("registry_invalid", f"{area}.capacity")

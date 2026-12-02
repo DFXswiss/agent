@@ -82,7 +82,8 @@ pool clones in flight (rate protection of one process).
 A new VM - workgroup VM or work, browser, test or later CI VM - of `need` = its memory plus its host share is admitted
 when all of these hold, checked in the device's one admission transaction (05 §3.8):
 
-1. **CPU**: the host's 1-minute load per core is within its bound (about 1-2 cores stay free).
+1. **CPU**: the host's 1-minute load per core is within its bound (about 1-2 cores stay free). *Replaced by addendum
+   1 (2026-12-02): the VM's vCPUs fit beside the vCPUs of every other VM into the cores minus 2; the load is no input.*
 2. **Hard floor of really free memory**: `physical RAM - memory the host really uses now - host reserve - VMs admitted
    but not yet measured >= need`. The host's use is read with `vm_stat` (active + wired + compressor pages, the same
    reading as the device sample of 08-monitoring.md). A new VM may touch all of its memory at once and the reserve is
@@ -197,3 +198,88 @@ None.
 
 > VMs müssen so gebaut sein, dass sie immer optimal laufen; sich gegenseitig ausbremsen darf nicht möglich sein und
 > muss technisch unterbunden sein.
+
+Status: Accepted (2026-12-02). Replaces the CPU part of §3.1 (the load bound); the memory rule of §3 stays as it is.
+
+### Context
+
+The platform device (36 cores) ran at a load of 40-46 for hours and showed "Kapazität knapp"; earlier the same day
+the VMs that ran there had 152 vCPUs on 36 cores, about four times as many. The admission (§3.1) judged a new VM by the
+host's 1-minute load. That stops new VMs only once the host is already overloaded and does nothing for the VMs already
+running: they compete for the cores. One jest run measured 73 % of its time waiting for a CPU inside a 4-vCPU VM while
+other VMs ran `pytest -n 12`. Memory had no such problem: it is admitted by the full size of every VM.
+
+### Decision
+
+1. **Admission by reserved vCPUs, not by load.** Every VM reserves its vCPUs while it is not stopped - workgroup VMs
+   and their warm pool, VMs being started or cloned, work, login, browser and test run VMs, CI VMs and the warm work VM
+   pool. The sum over all of them never exceeds the device's cores minus `HOST_CPU_RESERVE`:
+
+       vcpu budget = cores - HOST_CPU_RESERVE          (vm.capacity.vcpu_budget)
+       a new VM of n vCPUs is admitted when  reserved + in flight + n <= vcpu budget
+
+   `HOST_CPU_RESERVE` = 2 cores: outside every vCPU the host runs macOS, the runner with its PostgreSQL, and per VM its
+   Lima host agent and the Virtualization framework's device threads (disk, network, console) - the work a guest waits
+   for. §2 of this ADR already kept "about 1-2 cores" free for it; 2 is that bound, fixed (the host's own need does not
+   grow with the cores). The 36-core device: **34 vCPUs** for VMs, e.g. 8 workgroup VMs of 4 vCPUs (32) and one
+   `standard` work VM would not fit (36 > 34): it waits until 4 vCPUs are free; 6 workgroup VMs (24) leave room for two
+   `standard` work VMs (8), or one `large` (8) - or one `xlarge` (16) not at all until two more VMs stop.
+   The load is no input any more; the setting `CPU_LOAD_MAX_PERCENT` is retired (ignored when set) and the load is
+   reported for the monitoring only (`cpu_load_pct`). The same one admission, the same one transaction (05-runner.md
+   §3.8): the vCPUs of the workgroup VMs in flight count from their admission (`Admission.pending_cpus`), waiting
+   requests keep the vCPUs they need from newer ones (`Admission.ahead`, reason `turn`).
+2. **A VM that does not fit waits.** A work VM request waits in its queue (reason `cpu`, logged on each change and named
+   when it times out: "waiting for CPU"); a workgroup VM is refused with `capacity_exhausted` `cpu` and the hub places
+   the next attempt on a device with free vCPUs (point 4). Before it waits or is refused, idle work VMs give way with
+   their vCPUs (`RECLAIM` and `WorkVms.give_way` take `need_cpus`), then a pool VM, then the least recently used idle
+   workgroup VM of another workgroup - running work is never ended. After each step the vCPUs are read again from the
+   rows: a VM that backed off (it became busy) still holds its vCPUs, and the start never overcommits.
+3. **Every running VM keeps its vCPUs; nothing gives it more.** A VM is cloned with exactly its `cpus` (`limactl clone
+   --set .cpus=N`, Lima's `vz` driver sets `VZVirtualMachineConfiguration.cpuCount`); a running VM never changes its
+   size (ADR-075 addendum 3, 05-runner.md §3.3.2), so the vCPUs it reserved are all it can ever use. What Apple's
+   Virtualization framework allows and does not allow:
+   - **Allows**: a fixed vCPU count per VM (`cpuCount`, between `minimumAllowedCPUCount` and
+     `maximumAllowedCPUCount`). Each vCPU runs as one host thread, so a VM never uses more cores than its vCPUs - that
+     is the hard upper bound per VM this rule relies on.
+   - **Does not allow**: a CPU quota or shares per VM, pinning vCPUs to cores (no affinity on Apple silicon), or a QoS
+     class per VM - every vCPU runs like a high-QoS host thread whatever the guest does, and `maximumAllowedCPUCount`
+     may exceed the physical cores. Nothing stops the framework itself from overcommitting; this admission is what
+     does. `taskpolicy`/`renice` on the VM's process could lower its priority but bounds nothing, so it is not used.
+   - **Remaining**: the cores of the device include its efficiency cores; a vCPU the scheduler puts there runs slower.
+     The host reserve absorbs the host's own threads; a host that needs more than 2 cores for itself (for example while
+     it builds a golden) can still take time from the VMs - the device sample (08-monitoring.md) shows it.
+4. **Placement across devices.** A current runner's `vm_slots_free` counts only VMs of the default size whose memory
+   **and** vCPUs fit, so a device whose cores are reserved offers no slot and the hub places elsewhere; among devices
+   with the same level and free slots the one with more free vCPUs goes first, then more free memory
+   (`scheduler.core.ranked`). The heartbeat reports `vcpus_total` and `vcpus_reserved` (contracts/changes/DEVICE-VCPU.md);
+   the capacity warning is up when less than 10 % of the vCPU budget is free (the rule of the memory). The device card
+   shows the reserved vCPUs of the budget and the free ones beside the memory bar (#430/#450); the monitoring page shows
+   them per device; `agent-runner status` prints `vcpus_total`, `vcpus_reserved` and `vcpus_free`; the metrics are
+   `agent_runner_device_vcpus`, `agent_runner_device_vcpus_reserved`, `agent_runner_workvm_vcpus_free` and
+   `agent_runner_workvm_requests_waiting_cpu`.
+5. **Jobs fit their VM.** Inside a VM every "auto" resolves to its vCPUs; the job helper already runs every job in a
+   slice capped at vCPU - 1 and gives `pytest -n auto` vCPU - 1 workers (HOT-45). A worker count the call sets itself
+   wins in the helper, so the runner now caps `PYTEST_XDIST_AUTO_NUM_WORKERS` of the call to vCPU - 1 before the job
+   starts (`workvm.jobs.worker_env`), and 13-work-vm.md §2.1 states the rule for repository authors next to the
+   resource declaration (ADR-390): workers follow the VM, never a fixed count above the declared `cpus`. A job that
+   still oversubscribes its own VM (an explicit `-n 12`) slows only its own slice - the slice quota and the host bound
+   of point 3 keep it from the control channel and from every other VM.
+6. **Migration.** Deployed onto a device that already runs more vCPUs than its budget, nothing running is stopped or
+   ended. `vcpus_reserved` shows the excess, the warning is up, and every new VM waits (`cpu`) until VMs stop or end and
+   the sum is back under the budget; idle work VMs give way to a waiting request as usual. Roll-out: hub first, then
+   runners (an older hub closes a heartbeat with the new counters).
+
+### Consequences
+
+- VMs never compete for cores: the sum of their vCPUs fits the cores the host leaves them.
+- Fewer VMs run at once on a device whose guests are mostly idle; a busy device places sessions on other devices and
+  work VM requests wait instead of running slowly. Small devices feel it most: a device of 8 cores (6 vCPUs) runs one
+  workgroup VM of 4 vCPUs and no `standard` work VM beside it; such a device lowers `VM_CPUS`.
+- The load bar of the device card becomes a vCPU bar; an older runner still shows its load bar.
+
+### Alternatives considered
+
+- **Keep the load bound, lower it.** Still judges after the fact and does nothing for running VMs.
+- **Overcommit by a fixed factor (e.g. 1.5x).** VMs would still slow each other down whenever they are busy together -
+  against the owner's rule.
+- **Bound each VM's host CPU** (quota, shares, pinning): the Virtualization framework offers none of them (point 3).

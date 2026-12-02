@@ -429,6 +429,8 @@ class World:
     now: datetime = START
     boundary: bool = True
     free_mib: int = 1_000_000
+    free_cpus: int | None = None
+    """The vCPUs a new VM may reserve (`Deps.free_cpus`, ADR-364 addendum 1); None: the cores are unknown."""
     image: str | None = "wp-t-wimg-1"
     settings: Settings = field(
         default_factory=lambda: Settings(
@@ -489,6 +491,9 @@ class World:
         async def free_memory_mib() -> int:
             return world.free_mib
 
+        async def free_cpus() -> int | None:
+            return world.free_cpus
+
         async def sleep(seconds: float) -> None:
             world.sleeps.append(seconds)
             world.now += timedelta(seconds=seconds)
@@ -516,6 +521,7 @@ class World:
             base_for=base_for,
             boundary_ok=boundary_ok,
             free_memory_mib=free_memory_mib,
+            free_cpus=free_cpus,
             log=self.logs.append,
             sleep=sleep,
             scratch=self.tmp,

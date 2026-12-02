@@ -88,9 +88,10 @@ sudo AGENT_RUNNER=<path>/agent-runner images/workvm/host-rehearsal.sh \
 Sizing: a standard work VM holds 8 GiB RAM and up to 50 GiB disk, `large` 16 GiB/100 GiB. Work VMs share the RAM
 budget with the workgroup VMs through the device's one admission (05-runner.md §3.8): the kind with the fewest active
 instances goes first (sessions or work VMs; `agent-runner status`: `runner.status.admission`), and idle work VMs are
-stopped when a workgroup VM needs their RAM; running work is never ended for it. The CPU bound for every new VM leaves about 1–2 cores free
-(`AGENT_RUNNER_CPU_LOAD_MAX_PERCENT` replaces the rule when set; it replaces `WORKVM_CPU_LOAD_MAX_PERCENT`); the host
-reserve is the host's base need of 4 GiB plus about 0.2 GiB per VM (05-runner.md §1.3.1), unless
+stopped when a workgroup VM needs their RAM or vCPUs; running work is never ended for it. No CPU overcommit (ADR-364
+addendum 1): every VM reserves its vCPUs while it is not stopped, and their sum never exceeds the cores minus 2 (a
+36-core device: 34); a VM that does not fit waits (`runner.workvm waiting reason=cpu`, `agent-runner status`:
+`vcpus_free`). The former `AGENT_RUNNER_CPU_LOAD_MAX_PERCENT` is ignored. The host reserve is the host's base need of 4 GiB plus about 0.2 GiB per VM (05-runner.md §1.3.1), unless
 `AGENT_RUNNER_MEMORY_RESERVE_MIB` replaces the base need. The disk quota is a physical bound of the volume: choose it
 for the disk the device can give work VMs (about 100 GiB each, stopped ones included).
 

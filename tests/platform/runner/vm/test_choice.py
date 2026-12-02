@@ -236,10 +236,10 @@ def test_the_capacity_report(harness: Harness) -> None:
         harness.session("vm-00000001", WG_A, "suspended")
 
         async def work_vms() -> Usage:
-            return Usage(vms=1, memory_mib=4096)
+            return Usage(vms=1, memory_mib=4096, cpus=2)
 
         manager.env.other_usage = work_vms
-        manager.env.cpus = lambda: 8
+        manager.env.cpus = lambda: 16
         without_disk = await manager.report()
         manager.env.disk_free_mib = lambda: 51200
         return without_disk, await manager.report()
@@ -251,23 +251,24 @@ def test_the_capacity_report(harness: Harness) -> None:
         "vm_slots_total": 4,  # the memory budget alone (no fixed number of VMs)
         "vm_slots_free": 2,
         "pool_ready": 0,
-        "cpus": 8,
+        "cpus": 16,
         "memory_total_mib": 32768 + 4 * 8400,
         "vms_running": 1,
         "sessions_active": 1,
         "work_vms_running": 1,
-        # the inputs of the capacity warning (DEVICE-CPU): the room as far as the memory goes, an idle CPU and the
-        # default bound of the test admission (every core)
+        # the inputs of the capacity warning (DEVICE-CPU, DEVICE-VCPU): the room as far as the memory goes, the vCPU
+        # budget (16 cores - 2) and what the running VM (4) and the work VM (2) reserve; the load is shown only
         "memory_free_mib": 4 * 8400 - 8400 - 4096 - 208,
         "cpu_load_pct": 0,
-        "cpu_load_max_pct": 100,
+        "vcpus_total": 14,
+        "vcpus_reserved": 6,
     }
     assert report == {**without_disk, "disk_free_mib": 51200}
 
 
-def test_a_busy_cpu_is_reported_with_the_memory_that_is_free(harness: Harness) -> None:
-    """DEVICE-CPU (finding of 2026-12-02): the CPU over the admission's bound leaves no VM slot free, but the heartbeat
-    still says how much memory is free and how high the load is, so the warning names the CPU and not the memory."""
+def test_a_busy_cpu_is_reported_but_admits_by_the_reserved_vcpus(harness: Harness) -> None:
+    """ADR-364 addendum 1: the load of the finding of 2026-12-02 (60 on 36 cores) is reported for the monitoring, but no
+    longer cuts the room: the vCPUs nobody reserves decide, and with 36 cores and no VM all 34 are free."""
     harness.add_golden()
 
     async def body(manager: VmManager) -> Any:
@@ -275,12 +276,33 @@ def test_a_busy_cpu_is_reported_with_the_memory_that_is_free(harness: Harness) -
             return 60 / 36
 
         manager.env.admission.cpu_load = load
-        manager.env.admission.cpu_load_max = 34 / 36
+        manager.env.cpus = lambda: 36
         return await manager.report()
 
     report = harness.run(rows_only(body), reconcile=False)
-    assert (report["vm_slots_free"], report["cpu_load_pct"], report["cpu_load_max_pct"]) == (0, 167, 94)
+    assert (report["vm_slots_free"], report["cpu_load_pct"], report["vcpus_total"], report["vcpus_reserved"]) == (
+        4,
+        167,
+        34,
+        0,
+    )
+    assert "cpu_load_max_pct" not in report
     assert report["memory_free_mib"] == report["vm_memory_budget_mib"] > 0
+
+
+def test_reserved_vcpus_leave_no_slot_although_memory_is_free(harness: Harness) -> None:
+    """ADR-364 addendum 1: 8 cores leave 6 vCPUs; one running VM of 4 leaves 2 - memory for two more VMs, but no slot
+    for a VM of 4 vCPUs, so the hub places the next session on a device with free vCPUs."""
+    harness.add_golden()
+
+    async def body(manager: VmManager) -> Any:
+        await add_row(manager, "vm-00000001")
+        manager.env.cpus = lambda: 8
+        return await manager.report()
+
+    report = harness.run(rows_only(body), reconcile=False)
+    assert (report["vm_slots_free"], report["vcpus_total"], report["vcpus_reserved"]) == (0, 6, 4)
+    assert report["memory_free_mib"] > 2 * 8400
 
 
 def test_a_device_without_a_ready_golden_reports_no_room(harness: Harness) -> None:

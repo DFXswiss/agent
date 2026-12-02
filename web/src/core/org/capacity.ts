@@ -29,6 +29,10 @@ export interface Capacity {
   readonly memory_free_mib?: number;
   readonly cpu_load_pct?: number;
   readonly cpu_load_max_pct?: number;
+  /** The vCPUs the VMs may reserve (the cores minus the host reserve) and those every VM that is not stopped reserves
+   *  (contracts/changes/DEVICE-VCPU.md, ADR-364 addendum 1: VMs never share cores). */
+  readonly vcpus_total?: number;
+  readonly vcpus_reserved?: number;
 }
 
 const CAPACITY_FIELDS = ['vm_memory_budget_mib', 'vm_memory_used_mib', 'vm_slots_total', 'vm_slots_free', 'pool_ready'];
@@ -38,3 +42,35 @@ export const count = (value: unknown): value is number => Number.isSafeInteger(v
 
 export const isCapacity = (value: unknown): value is Capacity =>
   isRecord(value) && CAPACITY_FIELDS.every((field) => count(value[field]));
+
+/** The share of the RAM above the reserve, and of the vCPU budget, under which it is short (the runner's
+ *  `LOW_FRACTION`). */
+export const LOW_DIVISOR = 10;
+
+/** The vCPUs of a device as its runner reports them (contracts/changes/DEVICE-VCPU.md): VMs never share cores. */
+export interface VcpuUse {
+  /** The vCPUs the VMs may reserve together (the cores minus the host reserve). */
+  readonly total: number;
+  /** The vCPUs every VM that is not stopped reserves; above `total` only after a deploy onto a fuller device. */
+  readonly reserved: number;
+  /** The vCPUs a new VM may still reserve (never below 0). */
+  readonly free: number;
+  /** The reserved share of the budget (at most 1; 1 for a device without a budget). */
+  readonly share: number;
+  /** Less than a tenth of the budget is free (a device without a budget is short) – the hub's `Capacity.cpu_short`. */
+  readonly short: boolean;
+}
+
+/** The reported vCPU budget and reservation; null while the runner does not report both. */
+export function vcpuUse(capacity: Capacity): VcpuUse | null {
+  const { vcpus_total: total, vcpus_reserved: reserved } = capacity;
+  if (!count(total) || !count(reserved)) return null;
+  const free = Math.max(total - reserved, 0);
+  return {
+    total,
+    reserved,
+    free,
+    share: total === 0 ? 1 : Math.min(reserved / total, 1),
+    short: total === 0 || free * LOW_DIVISOR < total,
+  };
+}

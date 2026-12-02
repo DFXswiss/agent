@@ -9,7 +9,17 @@ ADR-364: the real host is the only limit).
     promise room = MEMORY_OVERCOMMIT x budget_mib - promised_mib   (the bounded overcommit)
     room_mib     = min(real room, promise room)       the RAM a new VM of any size may take now
 
-A new VM is admitted when its memory plus its host share fits into `room_mib` - there is no count of slots. When the
+    vcpu budget  = the host's cores - HOST_CPU_RESERVE          (ADR-364 addendum 1: no CPU overcommit)
+    reserved     = the vCPUs of every VM that is not stopped (workgroup and pool VMs, VMs in flight, the vCPUs other
+                   areas report in their `Usage`: work, login, browser, test and CI VMs and their warm pool)
+    vcpu room    = vcpu budget - reserved                        (`CpuBook`; never below 0 for a new VM)
+
+A new VM is admitted when its vCPUs fit into the vCPU room and its memory plus its host share fits into `room_mib`:
+the sum of the vCPUs of all VMs that run or start never exceeds the cores minus the host reserve, so a VM never waits
+for a core another VM holds (each vCPU is one host thread, a VM can never use more cores than it has vCPUs). The load
+of the host is no input of the admission any more; it is reported for the monitoring only. A host whose cores cannot be
+read (`os.cpu_count()` None, which macOS never answers) has no `CpuBook` and is judged by its memory alone. There is
+no count of slots. When the
 host's memory cannot be measured (`measured_used_mib` None: not macOS, the probe failed for longer than
 `VM_STAT_HOLD_S`) or the reading cannot be true (below 0 or above the RAM, `plausible_used_mib`) the real use is taken
 to be the promise: the room is never larger than without measurement, and a broken probe never refuses every VM.
@@ -21,11 +31,12 @@ but not for a speculative start (`room_now_mib`: the pool refill).
 
 The counters `vm_slots_total` and `vm_slots_free` of the heartbeat stay for the hub's placement (contract
 `common.json#/$defs/capacity`, no schema change): they now say how many VMs of the default size (`VM_MEMORY_MIB`) the
-RAM above the reserve holds and how many fit into `room_mib` now - derived from the bytes, no number of their own.
-`vm_memory_used_mib` is the measured use. `capacity_low` is the true warning: less than 10 % of the RAM above the
-reserve is really free, or the CPU is over its bound. The heartbeat names both inputs of that warning as optional
-counters (contracts/changes/DEVICE-CPU.md): `memory_free_mib` (`Capacity.memory_free_mib`, the room whatever the CPU)
-and `cpu_load_pct` with its bound `cpu_load_max_pct` (`cpu_percents`), so the hub and the web show which one is short.
+RAM above the reserve holds and how many fit into `room_mib` and the vCPU room now - derived from the bytes and the
+cores, no number of their own. `vm_memory_used_mib` is the measured use. `capacity_low` is the true warning: less than
+10 % of the RAM above the reserve is really free, or less than 10 % of the vCPU budget (`CpuBook.short`). The heartbeat
+names the inputs of that warning as optional counters (contracts/changes/DEVICE-CPU.md, DEVICE-VCPU.md):
+`memory_free_mib` (`Capacity.memory_free_mib`, the room whatever the CPU), `vcpus_total` and `vcpus_reserved`
+(`CpuBook.heartbeat`), so the hub and the web show which one is short; `cpu_load_pct` is the measured load, shown only.
 
 `lru_victim(...)` picks the VM to stop when a session needs a slot and none is free: the least recently used
 running VM of *another* workgroup that has no active session and no suspended session younger than
@@ -69,6 +80,10 @@ class Usage:
     """Of `vms`, those the area gives back when a workgroup VM needs the room (its `RECLAIM`, ADR-059 addendum 4)."""
     yielding_mib: int = 0
     """Their memory (part of `memory_mib`)."""
+    cpus: int = 0
+    """The vCPUs those VMs reserve (ADR-364 addendum 1)."""
+    yielding_cpus: int = 0
+    """The vCPUs of the yielding VMs (part of `cpus`)."""
 
     def __add__(self, other: Usage) -> Usage:
         return Usage(
@@ -76,10 +91,69 @@ class Usage:
             self.memory_mib + other.memory_mib,
             self.yielding_vms + other.yielding_vms,
             self.yielding_mib + other.yielding_mib,
+            self.cpus + other.cpus,
+            self.yielding_cpus + other.yielding_cpus,
         )
 
 
 NO_USAGE = Usage()
+
+HOST_CPU_RESERVE = 2
+"""Cores of every device that no VM may reserve (ADR-364 addendum 1). Outside every vCPU the host runs macOS and its
+services, the runner with its PostgreSQL store, and per running VM its Lima host agent and the Virtualization
+framework's device threads (virtio disk, network, console): the work of the host that a VM's guest waits for. ADR-364
+kept "about 1-2 cores" free for exactly this (an eighth of the cores, at most 2); 2 is that bound on the platform
+device, and on a smaller device it costs one VM of 2 vCPUs at most. A fixed number of cores, not a share: the host's own
+need does not grow with the cores."""
+
+
+def vcpu_budget(cores: int | None) -> int | None:
+    """The vCPUs the VMs of a device may reserve together: its cores minus `HOST_CPU_RESERVE` (never below 0); None when
+    the cores are unknown."""
+    return None if cores is None else max(cores - HOST_CPU_RESERVE, 0)
+
+
+@dataclass(frozen=True)
+class CpuBook:
+    """The vCPUs of a device (ADR-364 addendum 1): `budget` its cores minus the host reserve, `reserved` the vCPUs of
+    every VM that is not stopped (of every kind, VMs in flight included), `yielding` of those the vCPUs the idle work
+    VMs and the warm work VM pool give back on `RECLAIM`. `reserved` may exceed `budget` after a deploy onto a device
+    that ran more (nothing running is ended; new VMs wait until the sum is back under the budget)."""
+
+    budget: int
+    reserved: int
+    yielding: int = 0
+
+    @property
+    def free(self) -> int:
+        """The vCPUs no VM holds (negative while the device runs above its budget)."""
+        return self.budget - self.reserved
+
+    def room(self, *, now: bool = False) -> int:
+        """The vCPUs a new VM may reserve: what is free, plus what the yielding VMs give back unless `now`."""
+        return max(self.free + (0 if now else self.yielding), 0)
+
+    @property
+    def short(self) -> bool:
+        """Less than 10 % of the budget is free for a new VM (counting what idle VMs give back), the rule of the memory
+        (`LOW_FRACTION`) in whole numbers; a device without a budget is short."""
+        return self.budget == 0 or self.room() * 10 < self.budget
+
+    def heartbeat(self) -> dict[str, int]:
+        """The heartbeat's `vcpus_total` and `vcpus_reserved` (contracts/changes/DEVICE-VCPU.md)."""
+        return {"vcpus_total": self.budget, "vcpus_reserved": self.reserved}
+
+
+def cpu_book(
+    cores: int | None, vms: Iterable[tuple[str, int]], *, in_flight_cpus: int = 0, other: Usage = NO_USAGE
+) -> CpuBook | None:
+    """The `CpuBook` of the VM rows `(state, cpus)` (those of `SLOT_STATES` reserve), the vCPUs admitted and in flight
+    and the VMs of the other areas; None when the cores are unknown."""
+    budget = vcpu_budget(cores)
+    if budget is None:
+        return None
+    reserved = sum(cpus for state, cpus in vms if state in SLOT_STATES) + in_flight_cpus + other.cpus
+    return CpuBook(budget, reserved, other.yielding_cpus)
 
 
 @dataclass(frozen=True)
@@ -103,11 +177,11 @@ class Capacity:
     of really free memory or the promise over its bound (the work VMs' admission and pressure pass)."""
     promised_mib: int = 0
     """Memory promised to the VMs of every kind (their memory and host share)."""
-    cpu_short: bool = False
-    """The host's CPU load is over the admission's bound (no VM is admitted now)."""
+    cpu: CpuBook | None = None
+    """The vCPUs of the device (ADR-364 addendum 1); None when its cores are unknown (judged by memory alone)."""
     memory_free_mib: int = 0
-    """`room_mib` whatever the CPU (the same before the CPU cut), at most `budget_mib`: the RAM a new VM may take as far
-    as the memory goes, the heartbeat's `memory_free_mib`."""
+    """`room_mib` at most `budget_mib`: the RAM a new VM may take as far as the memory goes, the heartbeat's
+    `memory_free_mib`."""
 
     @property
     def slots_free_now(self) -> int:
@@ -115,14 +189,29 @@ class Capacity:
         return max(self.slots_free - self.slots_yielding, 0)
 
     @property
+    def cpu_short(self) -> bool:
+        """Less than 10 % of the vCPU budget is free (`CpuBook.short`); False when the cores are unknown."""
+        return self.cpu is not None and self.cpu.short
+
+    @property
     def capacity_low(self) -> bool:
         """True when the host is really short (UI badge, alert rule): less than 10 % of the RAM above the reserve is
-        really free (counting what idle VMs give back), or the CPU is over its bound."""
+        really free (counting what idle VMs give back), or less than 10 % of the vCPU budget."""
         return self.cpu_short or self.budget_mib == 0 or self.room_mib < self.budget_mib * LOW_FRACTION
 
-    def fits(self, need_mib: int, *, now: bool = False) -> bool:
-        """Whether a new VM of `need_mib` (memory plus host share) fits; `now`: without what other areas yield."""
-        return (self.room_now_mib if now else self.room_mib) >= need_mib
+    def cpu_room(self, *, now: bool = False) -> int | None:
+        """The vCPUs a new VM may reserve (`CpuBook.room`); None when the cores are unknown."""
+        return None if self.cpu is None else self.cpu.room(now=now)
+
+    def cpus_fit(self, cpus: int, *, now: bool = False) -> bool:
+        """Whether a new VM of `cpus` vCPUs fits into the vCPU room (always when the cores are unknown)."""
+        room = self.cpu_room(now=now)
+        return room is None or room >= cpus
+
+    def fits(self, need_mib: int, *, cpus: int = 0, now: bool = False) -> bool:
+        """Whether a new VM of `need_mib` (memory plus host share) and `cpus` vCPUs fits; `now`: without what other
+        areas yield."""
+        return (self.room_now_mib if now else self.room_mib) >= need_mib and self.cpus_fit(cpus, now=now)
 
     def heartbeat(self) -> dict[str, int]:
         return {
@@ -139,23 +228,34 @@ def compute(
     physical_mib: int,
     reserve_mib: int | None,
     vm_memory_mib: int,
-    vms: Sequence[tuple[str, int]],
+    vms: Sequence[tuple[str, int] | tuple[str, int, int]],
     in_flight: int = 0,
     other: Usage = NO_USAGE,
     measured_used_mib: int | None = None,
-    cpu_short: bool = False,
+    cores: int | None = None,
+    vm_cpus: int = 1,
+    in_flight_cpus: int = 0,
 ) -> Capacity:
-    """Capacity from the VM rows `(state, memory_mib)` plus `in_flight` VMs of the default size being created, the
-    VMs of `other` areas and the memory the host really uses (`measured_used_mib`, None: unknown) - module docstring.
+    """Capacity from the VM rows `(state, memory_mib[, cpus])` plus `in_flight` VMs of the default size being created,
+    the VMs of `other` areas and the memory the host really uses (`measured_used_mib`, None: unknown) - module
+    docstring.
     Every VM costs its memory plus its host share (`VM_HOST_MIB`); `reserve_mib` None: the host's own base need
-    (`host_reserve_mib`). `vm_memory_mib` only converts the room into VMs of the default size for the heartbeat; it
-    never bounds what runs."""
+    (`host_reserve_mib`). With the host's `cores` every VM also reserves its vCPUs (a row without them none; the VMs in
+    flight `in_flight` x `vm_cpus` plus `in_flight_cpus` of other kinds): the slots count only VMs of the default size
+    (`vm_memory_mib`, `vm_cpus`) whose memory and vCPUs both fit. The default size only converts the room into VMs for
+    the heartbeat; it never bounds what runs."""
     reserve = host_reserve_mib(reserve_mib)
     budget = max(physical_mib - reserve, 0)
     measured_used_mib = plausible_used_mib(measured_used_mib, physical_mib)
     size = vm_footprint_mib(vm_memory_mib)
-    occupying = [memory for state, memory in vms if state in SLOT_STATES]
-    pool_ready = sum(1 for state, _ in vms if state == "pool")
+    occupying = [row[1] for row in vms if row[0] in SLOT_STATES]
+    pool_ready = sum(1 for row in vms if row[0] == "pool")
+    cpu = cpu_book(
+        cores,
+        [(row[0], row[2] if len(row) > 2 else 0) for row in vms],
+        in_flight_cpus=in_flight * vm_cpus + in_flight_cpus,
+        other=other,
+    )
     flight = in_flight * size
     promised = sum(vm_footprint_mib(memory) for memory in occupying) + flight + other.memory_mib
     promised += other.vms * VM_HOST_MIB
@@ -168,9 +268,10 @@ def compute(
     room = max(min(real + yielding, promise_room + yielding), 0)
     # what idle work VMs give back may count beyond what they really use: never more free than the RAM above the reserve
     memory_free = min(room, budget)
-    if cpu_short:
-        room_now = room = 0
     free, now = room // size, room_now // size
+    if cpu is not None:
+        per_vm = max(vm_cpus, 1)
+        free, now = min(free, cpu.room() // per_vm), min(now, cpu.room(now=True) // per_vm)
     return Capacity(
         budget_mib=budget,
         used_mib=used,
@@ -183,7 +284,7 @@ def compute(
         room_now_mib=room_now,
         balance_mib=balance,
         promised_mib=promised,
-        cpu_short=cpu_short,
+        cpu=cpu,
         memory_free_mib=memory_free,
     )
 
@@ -242,7 +343,7 @@ async def own_usage(_context: Any) -> Usage:
 USAGE = own_usage
 
 
-async def own_reclaim(_context: Any, _need_mib: int) -> int:
+async def own_reclaim(_context: Any, _need_mib: int, _need_cpus: int = 0) -> int:
     """The VM area's own `RECLAIM`: its VMs are the ones the room is given back to."""
     return 0
 
@@ -281,37 +382,17 @@ def vm_footprint_mib(memory_mib: int) -> int:
     return memory_mib + VM_HOST_MIB
 
 
-CPU_RESERVE_DIVISOR = 8
-CPU_RESERVE_FLOOR = 1
-CPU_RESERVE_CEILING = 2
-CPU_RATIO_FLOOR = 0.5
-
-
-def host_cpu_ratio(cores: int | None) -> float:
-    """The load per core up to which the admission starts new VMs when `CPU_LOAD_MAX_PERCENT` is not set: about 1-2
-    cores stay free for macOS, the runner and the VMs' input and output (an eighth of the cores, at least 1, at most 2;
-    no fixed reserve), at least half of the cores on a very small machine."""
-    count = max(cores or 1, 1)
-    free = max(CPU_RESERVE_FLOOR, min(CPU_RESERVE_CEILING, count // CPU_RESERVE_DIVISOR))
-    return max(CPU_RATIO_FLOOR, (count - free) / count)
-
-
 def cpu_load_per_core(
     loadavg: Callable[[], tuple[float, float, float]] = os.getloadavg, cpus: Callable[[], int | None] = os.cpu_count
 ) -> float:
-    """The host's CPU load: the 1-minute load average per core (1.0 = every core busy; work VMs, ADR-059 addendum 4)."""
+    """The host's CPU load: the 1-minute load average per core (1.0 = every core busy). Monitoring only: since ADR-364
+    addendum 1 the admission counts reserved vCPUs (`CpuBook`), not the load."""
     return loadavg()[0] / (cpus() or 1)
 
 
-def cpu_percents(load: float, bound: float) -> dict[str, int]:
-    """The heartbeat's `cpu_load_pct` and `cpu_load_max_pct`: the load per core and the admission's bound for it
-    (`admission.Admission.cpu_within`: over the bound when `load > bound`) in whole percent, so that whoever compares
-    the two whole numbers (the hub's warning, the web's CPU bar) comes to the admission's verdict. Rounding keeps the
-    order, so a load at or under the bound never passes it; a load over the bound that rounds to the bound counts one
-    percent more (at most one percent off, only within half a percent of the bound)."""
-    bound_pct = round(bound * 100)
-    load_pct = round(load * 100)
-    return {"cpu_load_pct": max(load_pct, bound_pct + 1) if load > bound else load_pct, "cpu_load_max_pct": bound_pct}
+def cpu_load_pct(load: float) -> int:
+    """The heartbeat's `cpu_load_pct`: the load per core in whole percent (shown, never judged)."""
+    return max(round(load * 100), 0)
 
 
 @dataclass(frozen=True)

@@ -23,7 +23,6 @@ import httpx
 import psycopg
 import pytest
 
-from agent_runner import admission
 from agent_runner.cli import run_cli
 from agent_runner.config import load_config
 from agent_runner.doctor import checks
@@ -868,15 +867,28 @@ def test_status_shows_the_work_vm_slots(case: Case, monkeypatch: pytest.MonkeyPa
         "INSERT INTO runner.workvm_wait (ticket, slot, since)"
         " VALUES ('00000000000000aa', NULL, now() - interval '90 s'), ('00000000000000bb', 1, now())"
     )
-    [found] = lines(case.cli("status")[1], "runner.status.workvm")
+    monkeypatch.setattr("os.cpu_count", lambda: 36)  # the platform device (ADR-364 addendum 1)
+    case.sql(
+        "INSERT INTO runner.vm (id, lima_name, golden_version, state, control_token_hash, cpus, memory_mib,"
+        " created_at) VALUES ('vm-0000000a', 'wp-arp-0000000a', 'g1', 'stopped', %s, 8, 8192, %s)",
+        "0" * 64,
+        now,
+    )  # a stopped workgroup VM reserves no core
+    output = case.cli("status")[1]
+    [found] = lines(output, "runner.status.workvm")
     oldest = int(found.pop("oldest_wait_s"))
     load = int(found.pop("cpu_load_pct"))  # of the machine running the test
-    cpu_max = str(round(admission.cpu_load_max(None) * 100))  # about 1-2 cores of the test machine stay free
+    # 34 vCPUs for VMs; the running work VM and the pool entry reserve 4 each, the stopped ones none
     assert found == {"slots": "3", "held": "2", "free": "1", "stopped": "2", "waiting": "2",
-                     "memory_free_mib": str(32768 - 2 * (8192 + 208)), "cpu_load_max_pct": cpu_max,
+                     "memory_free_mib": str(32768 - 2 * (8192 + 208)), "vcpus_free": "26",
                      "disk_used_gib": "200", "disk_quota_gib": "500"}  # fmt: skip
     assert 90 <= oldest < 150
     assert load >= 0
+    [capacity] = lines(output, "runner.capacity")
+    assert (capacity["vcpus_total"], capacity["vcpus_reserved"]) == ("34", "8")
+    monkeypatch.setattr("os.cpu_count", lambda: None)
+    [unknown] = lines(case.cli("status")[1], "runner.status.workvm")
+    assert unknown["vcpus_free"] == "unknown"
     # the device's admission per kind: active instances and the queue (a session hold counts while it runs)
     case.sql(
         "INSERT INTO runner.workvm_wait (ticket, kind, since, until) VALUES ('00000000000000cc', 'session', now(),"

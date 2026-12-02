@@ -7,6 +7,7 @@ import { createContext, type ReactNode, useContext, useId } from 'react';
 import { Link } from 'react-router-dom';
 import { contextShare, costUsd, netRates, type Sampled } from '../../../core/monitoring/overview';
 import { share } from '../../../core/monitoring/units';
+import { vcpuUse } from '../../../core/org/capacity';
 import { useI18n } from '../../i18n';
 import { NoName } from '../../names/names';
 import type { RowAttributes, RowProps } from '../../lists/WindowedList';
@@ -245,6 +246,7 @@ function DeviceView({ row }: { readonly row: DeviceRow }) {
   const device = row.item;
   const latest = device.latest;
   const capacity = device.capacity;
+  const vcpus = vcpuUse(capacity);
   return (
     <>
       <Header item={device} prefix="monitoring.device">
@@ -281,6 +283,11 @@ function DeviceView({ row }: { readonly row: DeviceRow }) {
             pool: capacity.pool_ready,
           })}
         </Metric>
+        {vcpus !== null && (
+          <Metric label={t('monitoring.vcpus')} testId="monitoring.device.vcpus">
+            {t('monitoring.vcpus.value', { free: vcpus.free, reserved: vcpus.reserved, total: vcpus.total })}
+          </Metric>
+        )}
       </dl>
       <div className="flex flex-wrap gap-2">
         <Toggle open={row.open} onToggle={() => flip(vmsKey(device.device_id))} testId="monitoring.device.vms-toggle">

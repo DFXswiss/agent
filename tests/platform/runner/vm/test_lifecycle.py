@@ -384,21 +384,22 @@ def test_idle_work_vms_give_way_before_another_workgroup_is_stopped(harness: Har
     assert not any(name == "vm.lru_stop" for name, _ in harness.logs)
 
 
-@pytest.mark.parametrize(("cpu", "disk", "reason"), [(0.99, None, "cpu"), (0.0, 1024, "disk")])
+@pytest.mark.parametrize(("cores", "disk", "reason"), [(5, None, "cpu"), (None, 1024, "disk")])
 def test_the_admission_refuses_a_workgroup_vm_without_cpu_or_disk_and_keeps_its_place(
-    harness: Harness, cpu: float, disk: int | None, reason: str
+    harness: Harness, cores: int | None, disk: int | None, reason: str
 ) -> None:
-    """The device's one admission (05 section 3.8): CPU and disk count for every kind; a refused session keeps its
-    place (a hold) while the hub places it again."""
+    """The device's one admission (05 section 3.8): vCPUs and disk count for every kind; a refused session keeps its
+    place (a hold) while the hub places it again. 5 cores leave 3 vCPUs for VMs: a VM of 4 never starts there, however
+    idle the host is (ADR-364 addendum 1: the load is no input)."""
     harness.add_golden()
     harness.settings = settings(pool_size=0)
+    harness.cores = cores
 
     async def body(manager: VmManager) -> Any:
-        async def load() -> float:
-            return cpu
+        async def idle() -> float:
+            return 0.0
 
-        manager.env.admission.cpu_load = load
-        manager.env.admission.cpu_load_max = 0.85
+        manager.env.admission.cpu_load = idle
         manager.env.disk_free_mib = lambda: disk
         with pytest.raises(RunnerError) as caught:
             await manager.ensure_vm(ORG, WG_A)
@@ -1068,7 +1069,7 @@ def test_two_clones_never_share_the_last_slot(harness: Harness) -> None:
         arrived: list[int] = []
         both = asyncio.Event()
 
-        async def capacity(in_flight: int = 0, *, cpu_short: bool = False) -> Any:
+        async def capacity(in_flight: int = 0) -> Any:
             # Both checks start before either finishes (the store query is the await between check and claim).
             arrived.append(in_flight)
             if len(arrived) == 2:
@@ -1076,7 +1077,7 @@ def test_two_clones_never_share_the_last_slot(harness: Harness) -> None:
             if len(arrived) <= 2:
                 with contextlib.suppress(TimeoutError):
                     await asyncio.wait_for(both.wait(), 0.5)
-            return await original(in_flight, cpu_short=cpu_short)
+            return await original(in_flight)
 
         manager.env.capacity = capacity  # type: ignore[method-assign]
         results = await asyncio.gather(

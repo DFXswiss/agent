@@ -65,10 +65,12 @@ OPTIONAL_CAPACITY_KEYS = frozenset(
         "memory_free_mib",
         "cpu_load_pct",
         "cpu_load_max_pct",
+        "vcpus_total",
+        "vcpus_reserved",
     }
 )
 """Counters and settings a runner may add to its capacity (ADR-075 section 2; the dedicated Macs of ADR-325; the
-inputs of the capacity warning, contracts/changes/DEVICE-CPU.md)."""
+inputs of the capacity warning, contracts/changes/DEVICE-CPU.md and DEVICE-VCPU.md)."""
 
 SESSION_STATES = frozenset(
     {

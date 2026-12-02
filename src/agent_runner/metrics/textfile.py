@@ -38,7 +38,10 @@ itself); a measurable record has no series. The alert `agent-runner-subscription
 The work VM slots (ADR-059 addendum 4; only on a device with work VMs, `Snapshot.workvm_slots`):
 `agent_runner_workvm_slots{state}` (`held`, `free`), `agent_runner_workvm_requests_waiting`,
 `agent_runner_workvm_stopped` and the capacity that admits new work VMs: `agent_runner_workvm_memory_free_bytes`,
-`agent_runner_workvm_cpu_load_ratio`, `agent_runner_workvm_disk_used_bytes`; the device's admission (05-runner.md
+`agent_runner_workvm_vcpus_free` (when the cores are known) and `agent_runner_workvm_requests_waiting_cpu` (ADR-364
+addendum 1), `agent_runner_workvm_disk_used_bytes`, and the load `agent_runner_workvm_cpu_load_ratio` (shown only).
+The device's vCPU budget and reservation: `agent_runner_device_vcpus`, `agent_runner_device_vcpus_reserved`. The
+device's admission (05-runner.md
 section 3.8): `agent_runner_admission_active{kind}` and `agent_runner_admission_waiting{kind}` (`session`, `work`,
 `ci`); the alarm of running work VMs that have not answered for 2 minutes, `agent_runner_workvm_unresponsive` (HOT-45).
 
@@ -187,9 +190,20 @@ def _device(snapshot: Snapshot, spend: Mapping[str, float] | None) -> list[Metri
         capacity.used_mib * MIB,
     )
     single("agent_runner_device_pool_ready", "Warm pool VMs ready for assignment.", capacity.pool_ready)
+    if capacity.cpu is not None:
+        single(
+            "agent_runner_device_vcpus",
+            "vCPUs the VMs may reserve: the cores minus the host reserve (ADR-364 addendum 1).",
+            capacity.cpu.budget,
+        )
+        single(
+            "agent_runner_device_vcpus_reserved",
+            "vCPUs reserved by every VM that is not stopped (above the budget only after a deploy).",
+            capacity.cpu.reserved,
+        )
     single(
         "agent_runner_device_capacity_low",
-        "1 when the host is really short: under 10 % of the RAM above the reserve free, or CPU over its bound.",
+        "1 when the host is really short: under 10 % of the RAM above the reserve or of the vCPU budget free.",
         capacity.capacity_low,
     )
     single(
@@ -226,8 +240,17 @@ def _workvm_slots(snapshot: Snapshot) -> list[Metric]:
         "RAM a new work VM may use (above the reserve, less what every VM holds).",
     )
     memory.add((), slots.memory_free_mib * MIB)
-    cpu = _gauge("agent_runner_workvm_cpu_load_ratio", "Host CPU load per core that admits new work VMs.")
+    cpu = _gauge("agent_runner_workvm_cpu_load_ratio", "Host CPU load per core (shown; the admission counts vCPUs).")
     cpu.add((), round(slots.cpu_load, 3))
+    waiting_cpu = _gauge(
+        "agent_runner_workvm_requests_waiting_cpu", "Requests waiting for vCPUs (the cores are reserved by other VMs)."
+    )
+    waiting_cpu.add((), slots.waiting_cpu)
+    vcpus = [waiting_cpu]
+    if slots.cpus_free is not None:
+        free = _gauge("agent_runner_workvm_vcpus_free", "vCPUs a new VM may reserve (negative while above the budget).")
+        free.add((), slots.cpus_free)
+        vcpus.append(free)
     disk = _gauge("agent_runner_workvm_disk_used_bytes", "Disk allocated to work VMs and their pool.")
     disk.add((), slots.disk_used_gib * 1024 * MIB)
     active = _gauge("agent_runner_admission_active", "Active instances per kind in the device's admission.")
@@ -239,7 +262,7 @@ def _workvm_slots(snapshot: Snapshot) -> list[Metric]:
         "agent_runner_workvm_unresponsive", "Running work VMs that have not answered for more than 2 minutes."
     )
     unresponsive.add((), slots.unresponsive)
-    return [held, waiting, stopped, memory, cpu, disk, active, queued, unresponsive]
+    return [held, waiting, stopped, memory, cpu, *vcpus, disk, active, queued, unresponsive]
 
 
 def _store(snapshot: Snapshot) -> list[Metric]:

@@ -97,8 +97,8 @@ Loaded once at start; a missing required or invalid value exits with `config_inv
 The former fixed numbers of what may run at once - `SESSIONS_PER_VM`, `MAX_VMS`, `WORKVM_SLOTS`,
 `WORKVM_MAX_PER_TASK`, `WORKVM_MAX_PER_OWNER` and `WORKVM_MAX_PER_ORG` - no longer exist (ADR-075 addendum 2): set
 in an older `runner.env` they are ignored, never `config_invalid`, and the start names each once
-(`runner.config.ignored name=<NAME> reason=fixed_limit_removed`). The device admission (§3.8) decides by free RAM,
-CPU and disk.
+(`runner.config.ignored name=<NAME> reason=fixed_limit_removed`); so is the former `CPU_LOAD_MAX_PERCENT` (ADR-364
+addendum 1). The device admission (§3.8) decides by free vCPUs, free RAM and disk.
 
 | Name | Default | Notes |
 |---|---|---|
@@ -109,7 +109,7 @@ CPU and disk.
 | `POOL_SIZE` | retired | no longer read: the warm pool is fixed at 1 on every device (§3.2, ADR-009 addendum of 2026-11-26); a set value is no `config_invalid`, the daemon reports it once at start (`runner.config_ignored name=POOL_SIZE pool_size=1`) and uses 1 |
 | `MEMORY_RESERVE_MIB` | empty = the host's base need, 4 GiB | the host's own need excluded from the VM budget; the same on every device, platform and own; each VM adds its host share when it is admitted (§1.3.1); a number replaces the base need |
 | `VM_LOAD_MAX_PERCENT` | 85 | a running workgroup VM takes one more session only while its own free resources last, measured before every placement: its 1-minute load per vCPU is at most this (10–100) and its free RAM is enough (§3.3.1, `vm.room`) |
-| `CPU_LOAD_MAX_PERCENT` | empty = about 1–2 cores stay free | the device admission (§3.8) starts a new VM of any kind only while the host's 1-minute load per core is at most this; no fixed CPU reserve: empty leaves an eighth of the cores, at least 1, at most 2, for macOS, the runner and the VMs' input and output (`vm.capacity.host_cpu_ratio`, at least half the cores admitted); a number (10–100) replaces the rule |
+| `CPU_LOAD_MAX_PERCENT` | retired | no longer read (ADR-364 addendum 1): the device admission (§3.8) counts the vCPUs every VM reserves against the cores minus `HOST_CPU_RESERVE` (2), not the load; a set value is ignored like the fixed limits above (`runner.config.ignored name=CPU_LOAD_MAX_PERCENT`) |
 | `SESSION_IDLE_SECONDS` / `VM_IDLE_SECONDS` | 1800 / 1800 | |
 | `TEXTFILE_DIR` | empty = textfile sink off | node_exporter textfile directory (08 §3) |
 | `MODEL_CATALOG` | packaged `model-catalog.json` | §10.5 |
@@ -520,8 +520,8 @@ twice as many handlers, half the handlers for model requests (`agent_guest.capac
 
 A VM whose guest does not answer within 2 s is **not measured** and counts as having no room for a new task: a
 guest that cannot answer its own metrics in 2 s is the overloaded VM of the finding, not a VM with room ("first look
-whether there is room, and if not take a new VM"). The device itself is not measured here: whether a further VM may start is the device admission's (§3.8: free RAM
-above the reserve, the host's CPU load, disk). The numbers are no count of sessions; a VM takes as many as its
+whether there is room, and if not take a new VM"). The device itself is not measured here: whether a further VM may start is the device admission's (§3.8: free vCPUs
+of the cores minus the host reserve, free RAM above the reserve, disk). The numbers are no count of sessions; a VM takes as many as its
 measured resources allow.
 
 #### 3.3.2 Size of a workgroup VM and its change (HOT-32)
@@ -559,15 +559,32 @@ memory plus its host share of 208 MiB; the host's real use is read with `vm_stat
     promise room = MEMORY_OVERCOMMIT (2) × budget_mib − memory promised to every VM not stopped
     room         = min(real room, promise room)          (without a reading the promise is the real use)
 
-A new VM fits when its memory plus host share fits into the room; what idle work VMs yield (§3.7) counts for a
-workgroup VM, not for the warm pool's refill. Stopped VMs hold nothing (RAM is returned on stop; Spike A
-high-water-mark finding). Reported in every heartbeat (`capacity`, `02-data-model.md` §2.1) with true values:
-`vm_memory_used_mib` the real use, `vm_slots_total`/`vm_slots_free` the VMs of the default size the budget holds and
-the room takes now (derived from the bytes; `vm_slots_free = 0` while the CPU is over its bound). A session needing a
-new VM goes through the device admission (§3.8): CPU load and disk first, then the room - when only idle work VMs hold
-it, they give way (`RECLAIM`, §3.7); else a pool VM is given up, idle work VMs are stopped, or the least recently used
-idle VM of another workgroup (no running or suspended session younger than `VM_IDLE_SECONDS`) is stopped; else the
-request fails with `capacity_exhausted` and the reason `memory` (the hub then
+**No CPU overcommit** (ADR-364 addendum 1, owner 2026-12-02: VMs must never slow each other down): every VM reserves
+its vCPUs while it is not stopped, and the sum over all VMs of every kind - workgroup and pool VMs, VMs being
+started, work, login, browser, test and CI VMs and the warm work VM pool - never exceeds the cores minus
+`HOST_CPU_RESERVE` (2 cores for macOS, the runner and its store, the Lima host agents and the Virtualization
+framework's device threads):
+
+    vcpu budget  = cores − HOST_CPU_RESERVE                  (36 cores: 34)
+    vcpu room    = vcpu budget − vCPUs of every VM not stopped − vCPUs admitted in flight
+
+A VM is given exactly its `cpus` as virtual CPUs (`limactl clone --set .cpus=N`; Apple's Virtualization framework
+runs one host thread per vCPU and offers no quota, shares or affinity), so a VM can never use more cores than it
+reserved, and with the sum within the budget no VM waits for a core another VM holds. The load of the host is no input
+of the admission (it is reported for the monitoring only).
+
+A new VM fits when its vCPUs fit into the vCPU room and its memory plus host share fits into the room; what idle work
+VMs yield (§3.7: their RAM and their vCPUs) counts for a workgroup VM, not for the warm pool's refill. Stopped VMs hold
+nothing (RAM and cores are returned on stop; Spike A high-water-mark finding). Reported in every heartbeat
+(`capacity`, `02-data-model.md` §2.1) with true values: `vm_memory_used_mib` the real use, `vm_slots_total`/
+`vm_slots_free` the VMs of the default size the budget holds and the room takes now (derived from the bytes and the
+vCPUs: a VM of the default size counts only when its memory and its `VM_CPUS` both fit). A session needing a new VM
+goes through the device admission (§3.8): disk first, then the vCPUs and the room - when only idle work VMs hold them,
+they give way (`RECLAIM`, §3.7, with the vCPUs it lacks); else a pool VM is given up, idle work VMs are stopped, or
+the least recently used idle VM of another workgroup (no running or suspended session younger than `VM_IDLE_SECONDS`)
+is stopped - after each step the vCPUs are read again from the rows, so a VM that backed off never lets the start
+overcommit; else the request fails with `capacity_exhausted` and the reason `cpu` (waiting for vCPUs) or `memory`
+(the hub then
 re-schedules: a new main session of the task, `03-api.md` §4.6.2, ADR-049; the refused session ID is never started
 again). A device without a ready golden and without a VM (a new one that
 still builds its first golden, ADR-074 amendment KOR-67) reports `vm_slots_free = 0` and `pool_ready = 0`, so the hub
@@ -577,10 +594,12 @@ The capacity report also carries (all optional for the hub, ADR-075): `cpus` and
 `disk_free_mib` of the volume holding `$LIMA_HOME`, `vms_running`, `sessions_active` (occupying sessions),
 `work_vms_running` (VMs of other runner areas, e.g. work VMs; areas report them through
 `<area>/capacity.py:USAGE`, which returns their VM count and the memory they hold, both counted against the
-budget), and both inputs of the capacity warning (`contracts/changes/DEVICE-CPU.md`): `memory_free_mib` (the room
-as far as the memory goes, whatever the CPU, at most the RAM above the reserve) and `cpu_load_pct` with `cpu_load_max_pct` (the 1-minute load per core
-and the admission's bound for it in whole percent, the load rounded to the side of the admission's verdict,
-`vm.capacity.cpu_percents`). The former settings `sessions_per_vm` and `vms_max` are no longer reported (the hub
+budget), the inputs of the capacity warning (`contracts/changes/DEVICE-CPU.md`, `DEVICE-VCPU.md`):
+`memory_free_mib` (the room as far as the memory goes, at most the RAM above the reserve), `vcpus_total` (the vCPU
+budget) and `vcpus_reserved` (the vCPUs every VM not stopped reserves, `vm.capacity.CpuBook`; only when the cores are
+known) - the warning is up when less than 10 % of either is free - and `cpu_load_pct`, the 1-minute load per core in
+whole percent, for the monitoring only (`cpu_load_max_pct` is no longer sent: there is no load bound). The former
+settings `sessions_per_vm` and `vms_max` are no longer reported (the hub
 treats their absence as no limit). The enrollment body keeps the five base counters. The
 live channel announces `log.org_assign` and `vm.choice` (`Agent-Features`, ADR-075).
 
@@ -678,10 +697,14 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   (checked at the first use, once per daemon). The former `WORKVM_SLOTS` and `WORKVM_MAX_PER_TASK`/`_OWNER`/`_ORG` are
   gone (§1.3).
 - **Admission** (`WorkVms._fits`, for every new or restarted work VM, browser VM, test run VM and the work VM pool): the
-  device admission (§3.8) as kind `work`: the VM's RAM fits into the RAM above the reserve that the workgroup VMs
-  (also those being started) and the work VMs leave, less what waiting requests of a kind with fewer active instances
-  (or of the same count and older) need, the host's 1-minute load per core is at most `CPU_LOAD_MAX_PERCENT`, the disk
-  quota `WORKVM_DISK_QUOTA_GIB` holds, and a slot account is free. Otherwise the request waits in the queue (below).
+  device admission (§3.8) as kind `work`: the VM's vCPUs fit into the vCPUs of the cores minus the host reserve and
+  its RAM into the RAM above the reserve that the workgroup VMs (also those being started) and the work VMs leave
+  (`WorkVms._fits`, `Deps.free_cpus`, `Deps.free_memory_mib`; ADR-364 addendum 1), less what waiting requests of a
+  kind with fewer active instances (or of the same count and older) need, the disk quota `WORKVM_DISK_QUOTA_GIB`
+  holds, and a slot account is free. Otherwise idle work VMs give way for the vCPUs or RAM it lacks (`_make_room`),
+  else the request waits in the queue (below) with the reason it waits for (`runner.workvm waiting ticket= kind=
+  reason=cpu|memory|disk|slot|turn`, logged on each change; a request that times out names it, `cpu` as "waiting for
+  CPU").
 - **Idle and speculative VMs give way**: the running task and session work VMs and the work VM pool are reported as yielding
   (`Usage.yielding_vms`/`yielding_mib`, `workvm/capacity.py:USAGE`): they take no workgroup slot (`vm_slots_free` of
   the capacity report is not reduced by them; `work_vms_running` still counts them). A workgroup VM start (§3.4
@@ -750,9 +773,10 @@ counts only while its VM is needed, and **the free resources, not a fixed number
 - **Visible**: the chat shows `stopped` with reason `idle` as one quiet line ("Arbeits-VM angehalten, ungenutzt –
   startet bei Bedarf neu"); the metrics `agent_runner_workvm_slots{state}` (`held`, `free`),
   `agent_runner_workvm_requests_waiting` and `agent_runner_workvm_stopped` (08 §3); `workvm_status` reports a stopped
-  VM as `stopped`; the capacity metrics `agent_runner_workvm_memory_free_bytes`, `agent_runner_workvm_cpu_load_ratio`
-  and `agent_runner_workvm_disk_used_bytes` (08 §3); `agent-runner status` prints `runner.status.workvm slots= held=
-  free= stopped= waiting= oldest_wait_s= memory_free_mib= cpu_load_pct= cpu_load_max_pct= disk_used_gib=
+  VM as `stopped`; the capacity metrics `agent_runner_workvm_memory_free_bytes`, `agent_runner_workvm_vcpus_free`,
+  `agent_runner_workvm_requests_waiting_cpu`, `agent_runner_workvm_cpu_load_ratio` (shown only) and
+  `agent_runner_workvm_disk_used_bytes` (08 §3); `agent-runner status` prints `runner.status.workvm slots= held= free=
+  stopped= waiting= oldest_wait_s= memory_free_mib= vcpus_free=<n|unknown> cpu_load_pct= disk_used_gib=
   disk_quota_gib=<n|none>`.
 
 ### 3.8 Device admission
@@ -766,21 +790,25 @@ use it up to 100 %.
   room becomes free or several requests come at the same time, the waiting request of the kind with the fewest active
   instances on this device goes first, on a tie the older request. Kinds: `session` (workgroup VMs: active = those that
   hold a slot), `work` (work, browser and test run VMs: active = not stopped), later `ci`; the areas register their
-  counts (`Admission.counters`). A request that waits holds a ticket (`Admission.waits`: kind, RAM, since): a work VM
-  request in its queue, and a session the device refused for lack of capacity as a hold that keeps the age of the
-  first refusal until the hub's next attempt starts here (`refused`/`started`, at most `REFUSAL_HOLD_S`, 120 s). A new
-  request may start only with the RAM the waiting requests ahead of it leave (`ahead_mib`, reason `turn`); with room
-  for all, all start. Within a kind its own queue keeps the order (work VMs FIFO); CI requests carry a group
+  counts (`Admission.counters`). A request that waits holds a ticket (`Admission.waits`: kind, RAM, vCPUs, since): a
+  work VM request in its queue, and a session the device refused for lack of capacity as a hold that keeps the age of
+  the first refusal until the hub's next attempt starts here (`refused`/`started`, at most `REFUSAL_HOLD_S`, 120 s). A
+  new request may start only with the RAM and the vCPUs the waiting requests ahead of it leave (`ahead`, reason
+  `turn`); with room for all, all start. Within a kind its own queue keeps the order (work VMs FIFO); CI requests carry a group
   (organisation, class) and the same rule holds between the groups.
 - **One transaction**: the workgroup VM area and the work VM area take the same lock (`Admission.lock`;
-  `Pool.slot_lock` and `WorkVms.slot_lock` are this lock) from the check to the row that holds the capacity. RAM of
-  workgroup VMs being started or filled into the pool counts while they start (`Admission.pending`); the warm pool of
-  workgroup VMs fills only room no waiting request needs.
-- **Checks** (`Admission.judge`, reasons `cpu`, `memory`, `disk`, `macos`, `turn`): the host's 1-minute load per core
-  leaves about 1–2 cores free (or `CPU_LOAD_MAX_PERCENT`, §1.3); the VM's RAM plus its host share fits into the room
-  of §3.4 - the memory the host really has free beyond its base need, and the bounded promise of the VMs of every kind
-  (ADR-364); the disk it needs is free; at most **2 macOS VMs per Mac** (`MACOS_VMS_MAX`, Apple's
-  licence, 16 §8.4) - the only fixed number; then the turn (above).
+  `Pool.slot_lock` and `WorkVms.slot_lock` are this lock) from the check to the row that holds the capacity. RAM and
+  vCPUs of workgroup VMs being started or filled into the pool count while they start (`Admission.pending`,
+  `Admission.pending_cpus`); the warm pool of workgroup VMs fills only room no waiting request needs.
+- **Checks** (`Admission.judge`, reasons `cpu`, `memory`, `disk`, `macos`, `turn`): the VM's vCPUs fit beside the
+  vCPUs of every VM not stopped into the cores minus `HOST_CPU_RESERVE` (§3.4, ADR-364 addendum 1: no CPU overcommit;
+  reason `cpu` is the wait for vCPUs); the VM's RAM plus its host share fits into the room of §3.4 - the memory the
+  host really has free beyond its base need, and the bounded promise of the VMs of every kind (ADR-364); the disk it
+  needs is free; at most **2 macOS VMs per Mac** (`MACOS_VMS_MAX`, Apple's licence, 16 §8.4) - the only fixed number;
+  then the turn (above). The host's load is no check.
+- **Above the budget after a deploy**: a device that already runs more vCPUs than its budget (before this rule
+  152 vCPUs ran on 36 cores) ends nothing; every new VM waits (`cpu`) until VMs stop or end and the sum is back under
+  the budget, and idle work VMs give way to a waiting request as usual.
 - **Running work is never ended** to make room. What gives way: warm pool entries, then idle work VMs (§3.7: no job
   or call in progress, and unused for `WORKVM_IDLE_SECONDS` or without a working session; stopped with their disk,
   started again on demand) - for a workgroup VM, for a work VM request whose RAM is short before it waits, and every

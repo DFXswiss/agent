@@ -18,6 +18,7 @@ import {
   type Capacity,
   cpuDigits,
   cpuLoad,
+  cpuShort,
   cpuUse,
   deviceLabel,
   deviceRows,
@@ -36,6 +37,7 @@ import {
   unassignOrgPlan,
   unassignPlan,
   unpairPlan,
+  vcpuUse,
   WHOLE_ORG,
 } from '../../../src/core/org/devices';
 import { createStore } from '../../../src/core/store';
@@ -244,6 +246,51 @@ describe('labels, the command and capacity', () => {
     expect(memoryShort(CAPACITY)).toBeNull();
     expect(memoryShort({ ...busy, memory_free_mib: -1 })).toBeNull();
     expect(lowReasons(CAPACITY)).toEqual([]);
+  });
+
+  it('reads the reserved vCPUs and judges the CPU by them, not by the load (DEVICE-VCPU)', () => {
+    // the 36-core device: 34 vCPUs for VMs
+    const reserved = { ...CAPACITY, vm_memory_budget_mib: 499_712, cpus: 36, memory_free_mib: 265_216 };
+    expect(vcpuUse({ ...reserved, vcpus_total: 34, vcpus_reserved: 18 })).toEqual({
+      total: 34,
+      reserved: 18,
+      free: 16,
+      share: 18 / 34,
+      short: false,
+    });
+    // 3 of 34 free: under a tenth; 4 free: not
+    expect(vcpuUse({ ...reserved, vcpus_total: 34, vcpus_reserved: 31 })?.short).toBe(true);
+    expect(vcpuUse({ ...reserved, vcpus_total: 34, vcpus_reserved: 30 })?.short).toBe(false);
+    // above the budget after a deploy: nothing free, the bar full
+    expect(vcpuUse({ ...reserved, vcpus_total: 34, vcpus_reserved: 152 })).toEqual({
+      total: 34,
+      reserved: 152,
+      free: 0,
+      share: 1,
+      short: true,
+    });
+    expect(vcpuUse({ ...reserved, vcpus_total: 0, vcpus_reserved: 0 })).toMatchObject({ share: 1, short: true });
+    // a load over an older bound does not count once the vCPUs are reported; a free budget is no reason
+    const loaded = { ...reserved, cpu_load_pct: 167, cpu_load_max_pct: 94, vcpus_total: 34, vcpus_reserved: 4 };
+    expect(cpuShort(loaded)).toBe(false);
+    expect(lowReasons(loaded)).toEqual([]);
+    expect(lowReasons({ ...loaded, vcpus_reserved: 34, memory_free_mib: 0 })).toEqual(['cpu', 'memory']);
+    // an older runner: its load; nothing reported: no verdict
+    expect(cpuShort({ ...reserved, cpu_load_pct: 167, cpu_load_max_pct: 94 })).toBe(true);
+    expect(cpuShort(CAPACITY)).toBeNull();
+    // incomplete or malformed: no vCPU reading
+    for (const capacity of [
+      reserved,
+      { ...reserved, vcpus_total: 34 },
+      { ...reserved, vcpus_total: 34, vcpus_reserved: -1 },
+      { ...reserved, vcpus_total: 1.5, vcpus_reserved: 0 },
+    ] as Capacity[]) {
+      expect(vcpuUse(capacity)).toBeNull();
+    }
+    // without a load bound the cores stand in the details again
+    expect(capacityDetails({ ...reserved, cpu_load_pct: 50, vcpus_total: 34, vcpus_reserved: 4 })).toEqual([
+      ['cpus', 36],
+    ]);
   });
 });
 

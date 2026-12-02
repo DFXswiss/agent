@@ -374,7 +374,7 @@ class Area:
         try:
             started = await shell(
                 jobs.start_argv(job_id, cwd, found.spec.timeout_seconds),
-                stdin=jobs.start_input(found.spec.command, [], None),
+                stdin=jobs.start_input(found.spec.command, [], None, cpus=vm.cpus),
                 timeout=30.0,
                 limit=4096,
             )

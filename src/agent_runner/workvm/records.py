@@ -213,6 +213,18 @@ async def memory_in_use(db: Any) -> int:
     return int(rows[0]["mib"])
 
 
+async def cpus_in_use(db: Any, pool_cpus: int) -> int:
+    """vCPUs reserved by work VMs (states of `MEMORY_STATES`: a stopped VM gives its cores back) and by the pool
+    entries, each of `pool_cpus` (the pool holds VMs of one size; its rows carry no cores), ADR-364 addendum 1."""
+    rows = await _rows(
+        db,
+        "SELECT (SELECT coalesce(sum(cpus), 0) FROM runner.workvm WHERE state = ANY(%s))"
+        " + (SELECT count(*) FROM runner.workvm_pool) * %s AS cpus",
+        (list(MEMORY_STATES), pool_cpus),
+    )
+    return int(rows[0]["cpus"])
+
+
 @dataclass(frozen=True)
 class Pooled:
     """A warm pool entry (migration 0012 `runner.workvm_pool`)."""

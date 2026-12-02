@@ -20,8 +20,11 @@ workgroup exists (the former `AGENT_HUB_VMS_PER_WG` is ignored): the free resour
   (`Candidate.keys` False) is skipped as well (it could not open the task).
 - A platform device of an org whose credit is used up (`Candidate.unpaid`, KOR-31, ADR-062) is never chosen; own
   devices of the org still are.
-- The rest is ordered by (level, most free slots, most free VM memory budget, smallest device ID); the first one
-  wins. Before that order, a device whose inbox is still catching up on the workgroup's scope
+- The rest is ordered by (level, most free slots, most free vCPUs, most free VM memory budget, smallest device ID);
+  the first one wins. A current runner's free slots already count only VMs whose memory and vCPUs both fit (ADR-364
+  addendum 1: no CPU overcommit), so a device whose cores are reserved has no free slot and the session goes to one
+  with free vCPUs and RAM; `free_vcpus` (0 for a runner that does not report them) breaks a tie of slots. Before that
+  order, a device whose inbox is still catching up on the workgroup's scope
   (`Candidate.catching_up`: its last pull did not drain the scope, so a new prompt would wait behind older events)
   goes after every device with room (levels 1-3) and before the level-4 devices. It is still chosen when no other
   device has room: no waiting reason is given for it, because the pull skips the epochs the device never held
@@ -33,9 +36,10 @@ workgroup exists (the former `AGENT_HUB_VMS_PER_WG` is ignored): the free resour
   (`Candidate.pinned_vm`) only that VM's room counts.
 
 The same inputs always give the same device (no clock, no randomness, no dictionary order). `Capacity.low` is the
-capacity warning of every device list, the runner's own rule on the inputs it reports (contracts/changes/DEVICE-CPU.md):
-the CPU load over the admission's bound (`cpu_load_pct > cpu_load_max_pct`) or less than 10 % of the RAM above the
-reserve free for a new VM (`memory_free_mib`). For a runner that does not report them yet: `vm_slots_free` is under
+capacity warning of every device list, the runner's own rule on the inputs it reports (contracts/changes/DEVICE-CPU.md,
+DEVICE-VCPU.md): less than 10 % of the vCPU budget free (`vcpus_total`, `vcpus_reserved`; an older runner: its CPU
+load over its admission's bound, `cpu_load_pct > cpu_load_max_pct`) or less than 10 % of the RAM above the reserve free
+for a new VM (`memory_free_mib`). For a runner that does not report them yet: `vm_slots_free` is under
 10 % of `vm_slots_total` (a device without them is low); it derives both from the bytes of the real host (ADR-364),
 so that warning says the host is really short as well.
 """
@@ -80,6 +84,8 @@ OPTIONAL_KEYS = (
     "memory_free_mib",
     "cpu_load_pct",
     "cpu_load_max_pct",
+    "vcpus_total",
+    "vcpus_reserved",
 )
 MAX_COUNT = 9007199254740991
 """The largest `count` of the contracts (2^53 - 1)."""
@@ -143,9 +149,21 @@ class Capacity:
         return max(self.vm_memory_budget_mib - self.vm_memory_used_mib, 0)
 
     @property
+    def free_vcpus(self) -> int | None:
+        """The vCPUs a new VM may reserve (`vcpus_total - vcpus_reserved`, at least 0;
+        contracts/changes/DEVICE-VCPU.md); None while the runner does not report both."""
+        total, reserved = self.optional.get("vcpus_total"), self.optional.get("vcpus_reserved")
+        return None if total is None or reserved is None else max(total - reserved, 0)
+
+    @property
     def cpu_short(self) -> bool:
-        """The runner reports its CPU load over the admission's bound (`cpu_load_pct > cpu_load_max_pct`); False while
-        it reports neither."""
+        """The CPU is short by the runner's rule: with `vcpus_total`/`vcpus_reserved` (ADR-364 addendum 1) less than
+        10 % of the vCPU budget is free (a device without a budget is short); an older runner that reports its load:
+        `cpu_load_pct > cpu_load_max_pct`; False while it reports neither."""
+        free = self.free_vcpus
+        if free is not None:
+            total = self.optional["vcpus_total"]
+            return total == 0 or free * 10 < total
         load, bound = self.optional.get("cpu_load_pct"), self.optional.get("cpu_load_max_pct")
         return load is not None and bound is not None and load > bound
 
@@ -303,6 +321,7 @@ def ranked(candidates: Iterable[Candidate]) -> list[tuple[Candidate, Fit]]:
             pair[0].catching_up,
             pair[1].level,
             -pair[1].slots_free,
+            -(pair[0].capacity.free_vcpus or 0),
             -pair[0].capacity.free_memory_mib,
             pair[0].device_id,
         ),

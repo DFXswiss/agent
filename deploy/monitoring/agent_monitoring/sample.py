@@ -28,7 +28,7 @@ from agent_runner.metrics.snapshot import DeviceEntry, Snapshot, VmEntry
 from agent_runner.quota.need import Need
 from agent_runner.sessions.gate import QueueState
 from agent_runner.store.pool import PoolStats
-from agent_runner.vm.capacity import Capacity
+from agent_runner.vm.capacity import Capacity, CpuBook
 from agent_runner.workvm.manager import SlotState
 
 WG = "01930002-0000-7000-8000-00000000000a"
@@ -51,6 +51,8 @@ def snapshot(wall: float, step: int = 0, capacity_low: bool = False) -> Snapshot
         # the RAM a new VM may take (HOT-50): none when the capacity is low, else what the free slots need
         room_mib=0 if capacity_low else 49152,
         room_now_mib=0 if capacity_low else 49152,
+        # the vCPUs of a 36-core device (ADR-364 addendum 1): all reserved when the capacity is low
+        cpu=CpuBook(34, 34 if capacity_low else 16),
     )
     device = DeviceEntry(
         values=DeviceValues(1.5, 10 * GIB, 32 * GIB, 100 * GIB, 1000 * GIB, 5, 6, 3600, True),
@@ -143,6 +145,7 @@ def snapshot(wall: float, step: int = 0, capacity_low: bool = False) -> Snapshot
         waiting=0,
         memory_free_mib=0 if capacity_low else 16384,
         cpu_load=0.25,
+        cpus_free=0 if capacity_low else 18,
         disk_used_gib=150,
         kinds={"session": (1, 0), "work": (2, 0), "ci": (0, 0)},
     )

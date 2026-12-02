@@ -50,7 +50,7 @@ import {
   type SubmitProgress,
   verifiedPlatform,
 } from './batch';
-import { type Capacity, count, isCapacity } from './capacity';
+import { type Capacity, count, isCapacity, LOW_DIVISOR, vcpuUse } from './capacity';
 import { workgroupOrder } from './members';
 import { withNameHint } from './name-hint';
 import { LIMIT, LIMIT_MAX, type ListPage, readHubPage } from './pages';
@@ -71,7 +71,7 @@ export function deviceLabel(input: string): string | null {
 
 // --- the hub's view ---
 
-export { type Capacity, isCapacity } from './capacity';
+export { type Capacity, isCapacity, LOW_DIVISOR, type VcpuUse, vcpuUse } from './capacity';
 
 /** The optional details of a capacity report that are present and well-formed, in display order. */
 export const DETAIL_FIELDS = [
@@ -230,8 +230,11 @@ export function cpuUse(capacity: Capacity): CpuUse | null {
   return { ...found, load, bound, cores, share: Math.min(found.loadPct / 100, 1), digits: cpuDigits(load, bound) };
 }
 
-/** The share of the RAM above the reserve under which the memory is short (the runner's `LOW_FRACTION`). */
-export const LOW_DIVISOR = 10;
+/** Whether the CPU is short by the runner's rule: by the vCPUs when reported (`vcpuUse`), else an older runner's load
+ *  over its bound (`cpuLoad`); null while it reports neither. */
+export function cpuShort(capacity: Capacity): boolean | null {
+  return vcpuUse(capacity)?.short ?? cpuLoad(capacity)?.short ?? null;
+}
 
 /** Whether less than a tenth of the RAM above the reserve is free for a new VM (`memory_free_mib`; a device without
  *  that RAM is short – the hub's `Capacity.memory_short`); null while the runner does not report it. */
@@ -246,10 +249,11 @@ export function memoryShort(capacity: Capacity): boolean | null {
 export type LowReason = 'cpu' | 'memory';
 
 /** The reasons of the capacity warning (`capacity_low`, 03-api.md section 4.6.2) by the inputs the runner reports:
- *  the CPU first, then the memory; empty for a runner that reports neither (the hub then judges by its VM slots). */
+ *  the CPU first (its vCPUs, an older runner's load), then the memory; empty for a runner that reports neither (the hub
+ *  then judges by its VM slots). */
 export function lowReasons(capacity: Capacity): LowReason[] {
   return [
-    ...(cpuLoad(capacity)?.short === true ? (['cpu'] as const) : []),
+    ...(cpuShort(capacity) === true ? (['cpu'] as const) : []),
     ...(memoryShort(capacity) === true ? (['memory'] as const) : []),
   ];
 }

@@ -174,7 +174,7 @@ def test_without_slot_or_golden_the_replacement_waits(harness: Harness) -> None:
 
 
 def test_a_refused_slot_for_the_replacement_waits(harness: Harness) -> None:
-    """The restart times out twice, then the slot check refuses the new VM (no CPU left): `capacity_exhausted` - the
+    """The restart times out twice, then the slot check refuses the new VM (no vCPU left): `capacity_exhausted` - the
     hub places the next attempt -, not `vm_set_aside`; the VM stays set aside."""
     harness.add_golden()
     harness.settings = settings(pool_size=0)
@@ -182,13 +182,14 @@ def test_a_refused_slot_for_the_replacement_waits(harness: Harness) -> None:
     time_out_starts_of(harness, old.lima_name)
 
     async def body(manager: VmManager) -> Any:
-        admission = manager.env.admission
-        allowed = iter([True])  # the restart gets its slot, the replacement does not
+        original = manager._take_slot
+        cores = iter([36])  # the restart gets its vCPUs; then only 3 are left for VMs (5 cores)
 
-        async def cpu_ok() -> bool:
-            return next(allowed, False)
+        async def take(wg_id: str | None, *, evict: bool) -> None:
+            harness.cores = next(cores, 5)
+            await original(wg_id, evict=evict)
 
-        admission.cpu_ok = cpu_ok  # type: ignore[method-assign]
+        manager._take_slot = take  # type: ignore[method-assign]
         with pytest.raises(RunnerError) as caught:
             await manager.ensure_vm(ORG, WG_A)
         return caught.value.code, caught.value.name

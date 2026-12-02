@@ -69,13 +69,15 @@ def usage_of(context: Any, providers: list[Any]) -> Any:
 
 
 def reclaim_of(context: Any, providers: list[Any]) -> Any:
-    """Ask the other areas' `RECLAIM` in turn to give back `need_mib` for a workgroup VM (ADR-059 addendum 4)."""
+    """Ask the other areas' `RECLAIM` in turn to give back `need_mib` and `need_cpus` for a workgroup VM (ADR-059
+    addendum 4, ADR-364 addendum 1). Returns the MiB given back; whether the vCPUs fit now the caller reads from the
+    capacity again (an area gives back whole VMs, so the vCPUs are no sum it could report on its own)."""
 
-    async def reclaim(need_mib: int) -> int:
+    async def reclaim(need_mib: int, need_cpus: int = 0) -> int:
         released = 0
         for give in providers:
-            if released < need_mib:
-                released += int(await give(context, need_mib - released))
+            if released < need_mib or need_cpus > 0:
+                released += int(await give(context, max(need_mib - released, 0), need_cpus))
         return released
 
     return reclaim

@@ -1,0 +1,17 @@
+{
+  "type": "heartbeat",
+  "capacity": {
+    "vm_memory_budget_mib": 499712,
+    "vm_memory_used_mib": 234496,
+    "vm_slots_total": 59,
+    "vm_slots_free": 0,
+    "pool_ready": 0,
+    "cpus": 36,
+    "memory_free_mib": 265216,
+    "cpu_load_pct": 94,
+    "vcpus_total": 34,
+    "vcpus_reserved": 34
+  },
+  "sessions": [],
+  "vms": []
+}

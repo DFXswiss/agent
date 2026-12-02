@@ -90,7 +90,7 @@ def test_default_home_expands_user(base: dict[str, str]) -> None:
 
 
 def test_every_name_is_listed_once() -> None:
-    assert len(NAMES) == len(set(NAMES)) == 64
+    assert len(NAMES) == len(set(NAMES)) == 63  # CPU_LOAD_MAX_PERCENT went (ADR-364 addendum 1)
     assert not REMOVED_CAPACITY_SETTINGS & set(NAMES)
     assert not set(RETIRED_NAMES) & set(NAMES)
     assert "VM_PREFIX" in NAMES
@@ -770,7 +770,7 @@ def test_workvm_defaults_offer_no_work_vm(base: dict[str, str]) -> None:
     cfg = load(base)
     # ADR-059 addendum 4: no fixed number of work VMs; the free resources decide
     assert (cfg.workvm_slots_self, cfg.workvm_max_size) == (False, "large")
-    assert cfg.cpu_load_max_percent is None  # the device's one admission: about 1-2 cores stay free
+    assert not hasattr(cfg, "cpu_load_max_percent")  # the admission counts vCPUs, not the load (ADR-364 addendum 1)
     assert (cfg.workvm_idle_seconds, cfg.workvm_queue_seconds, cfg.workvm_pool_size) == (600, 900, 1)
     assert cfg.workvm_keep_stopped_seconds == 86400  # ADR-059 addendum 4
     assert cfg.workvm_disk_quota_gib == 0
@@ -788,7 +788,6 @@ def test_workvm_settings_round_trip(base: dict[str, str], tmp_path: Path) -> Non
             "AGENT_RUNNER_WORKVM_MAX_SIZE": "xlarge",
             "AGENT_RUNNER_WORKVM_IDLE_SECONDS": "900",
             "AGENT_RUNNER_WORKVM_KEEP_STOPPED_SECONDS": "3600",
-            "AGENT_RUNNER_CPU_LOAD_MAX_PERCENT": "70",
             "AGENT_RUNNER_WORKVM_POOL_SIZE": "0",
             "AGENT_RUNNER_WORKVM_DISK_QUOTA_GIB": "500",
             "AGENT_RUNNER_WORKVM_TEMPLATE": str(template),
@@ -798,11 +797,9 @@ def test_workvm_settings_round_trip(base: dict[str, str], tmp_path: Path) -> Non
     assert (cfg.workvm_slots_self, cfg.workvm_max_size) == (True, "xlarge")
     assert (cfg.workvm_idle_seconds, cfg.workvm_template, cfg.workvm_pool_size) == (900, template, 0)
     assert (cfg.workvm_disk_quota_gib, cfg.workvm_keep_stopped_seconds) == (500, 3600)
-    assert cfg.cpu_load_max_percent == 70
     env = environment(cfg)
     assert env["AGENT_RUNNER_WORKVM_KEEP_STOPPED_SECONDS"] == "3600"
     assert env["AGENT_RUNNER_WORKVM_SLOTS_SELF"] == "1"
-    assert env["AGENT_RUNNER_CPU_LOAD_MAX_PERCENT"] == "70"
     assert load(env) == cfg
     assert "AGENT_RUNNER_MEMORY_RESERVE_MIB" not in env  # empty: the rule of every device
 
@@ -814,7 +811,11 @@ def test_workvm_settings_are_checked(base: dict[str, str]) -> None:
     refused({**base, "AGENT_RUNNER_WORKVM_MAX_SIZE": "huge"}, "WORKVM_MAX_SIZE")
     refused({**base, "AGENT_RUNNER_WORKVM_POOL_SIZE": "17"}, "WORKVM_POOL_SIZE")
     refused({**base, "AGENT_RUNNER_WORKVM_KEEP_STOPPED_SECONDS": "599"}, "WORKVM_KEEP_STOPPED_SECONDS")
-    refused({**base, "AGENT_RUNNER_CPU_LOAD_MAX_PERCENT": "9"}, "CPU_LOAD_MAX_PERCENT")
+    # the former load bound (ADR-364 addendum 1) is ignored whatever its value: an older runner.env still starts
+    for value in ("9", "70"):
+        cfg = load({**base, "AGENT_RUNNER_CPU_LOAD_MAX_PERCENT": value})
+        assert cfg.retired == ("CPU_LOAD_MAX_PERCENT",)
+        assert "AGENT_RUNNER_CPU_LOAD_MAX_PERCENT" not in environment(cfg)
 
 
 def test_the_store_connections_are_a_setting_with_an_empty_default(base: dict[str, str]) -> None:

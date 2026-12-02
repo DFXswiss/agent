@@ -134,6 +134,27 @@ describe('monitoring screen', () => {
     expect(screen.queryByText('Device without a name')).toBeNull();
   });
 
+  it('shows the free and reserved vCPUs of a device that reports them (DEVICE-VCPU)', async () => {
+    await setup({
+      body: (w) => {
+        const body = overview(w, Date.now());
+        return {
+          ...body,
+          devices: body.devices.map((item) =>
+            item.device_id === DEV
+              ? { ...item, capacity: { ...item.capacity, vcpus_total: 34, vcpus_reserved: 30 } }
+              : item,
+          ),
+        };
+      },
+    });
+    await screen.findAllByTestId('monitoring.device');
+    const vcpus = within(device(DEV)).getByTestId('monitoring.device.vcpus');
+    expect(vcpus).toHaveTextContent('vCPUs');
+    expect(vcpus).toHaveTextContent('4 free, 30 of 34 reserved');
+    expect(within(device(DEV2)).queryByTestId('monitoring.device.vcpus')).toBeNull(); // an older runner
+  });
+
   it('shows the tree with units, freshness, names and the capacity warning', async () => {
     // the clock stands still: the age shown must not depend on how long the setup takes on a loaded device
     vi.useFakeTimers({ shouldAdvanceTime: false, toFake: ['Date'] });

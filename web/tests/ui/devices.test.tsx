@@ -875,6 +875,59 @@ describe('the memory and CPU bars and the reason of the warning (DEVICE-CPU)', (
     expect(badge).toHaveAttribute('data-reasons', 'cpu memory');
   });
 
+  it('shows the reserved vCPUs instead of the load and names the CPU when they are all reserved (DEVICE-VCPU)', async () => {
+    const { cpu_load_max_pct: _bound, ...current } = BUSY;
+    const row = await shown({ ...current, cpu_load_pct: 50, vcpus_total: 34, vcpus_reserved: 34 });
+    expect(within(row).queryByTestId('devices.item.cpu')).toBeNull(); // no load bar beside the vCPUs
+    const vcpus = within(row).getByTestId('devices.item.vcpus');
+    expect(vcpus).toHaveTextContent('vCPUs 34 of 34 reserved · 0 free');
+    expect(vcpus).toHaveAttribute('data-short', 'true');
+    expect(bar(vcpus).className).toContain('bg-red-700');
+    expect(bar(vcpus).style.width).toBe('100%');
+    const meter = within(vcpus).getByRole('meter');
+    expect(meter).toHaveAttribute('aria-valuenow', '34');
+    expect(meter).toHaveAttribute('aria-valuemax', '34');
+    const block = within(row).getByTestId('devices.item.capacity');
+    expect([...block.children].map((node) => (node as HTMLElement).dataset.testid)).toEqual([
+      'devices.item.memory',
+      'devices.item.vcpus',
+    ]);
+    // the vCPU bar names no cores: they stand in the details
+    expect(within(row).getByTestId('devices.item.details')).toHaveTextContent('CPUs: 36');
+    const badge = within(row).getByTestId('devices.item.capacity-low');
+    expect(badge).toHaveTextContent('Capacity low: CPU');
+    fireEvent.click(within(row).getByTestId('devices.item.capacity-low.why'));
+    expect(screen.getByTestId('devices.item.capacity-low.why.text')).toHaveTextContent(
+      'VMs never share cores: each reserves its vCPUs',
+    );
+    expect(screen.getByTestId('devices.capacity-low.why.cpu')).toHaveTextContent(
+      'CPU: 34 of 34 vCPUs reserved, 0 free, less than a tenth – low.',
+    );
+    expect(screen.queryByTestId('devices.capacity-low.why.unknown')).toBeNull();
+  });
+
+  it('shows free vCPUs as not short and above the budget after a deploy as full', async () => {
+    const { cpu_load_max_pct: _bound, ...current } = BUSY;
+    const free = await shown({ ...current, vcpus_total: 34, vcpus_reserved: 18, memory_free_mib: 0 });
+    const vcpus = within(free).getByTestId('devices.item.vcpus');
+    expect(vcpus).toHaveTextContent('vCPUs 18 of 34 reserved · 16 free');
+    expect(vcpus).toHaveAttribute('data-short', 'false');
+    expect(within(free).getByTestId('devices.item.capacity-low')).toHaveTextContent('Capacity low: memory');
+    fireEvent.click(within(free).getByTestId('devices.item.capacity-low.why'));
+    expect(screen.getByTestId('devices.capacity-low.why.cpu')).toHaveTextContent(
+      'CPU: 18 of 34 vCPUs reserved, 16 free, at least a tenth – not low.',
+    );
+  });
+
+  it('shows a device above its vCPU budget as a full bar', async () => {
+    const { cpu_load_max_pct: _bound, ...current } = BUSY;
+    const over = await shown({ ...current, vcpus_total: 34, vcpus_reserved: 152 });
+    const vcpus = within(over).getByTestId('devices.item.vcpus');
+    expect(vcpus).toHaveTextContent('vCPUs 152 of 34 reserved · 0 free');
+    expect(within(vcpus).getByRole('meter')).toHaveAttribute('aria-valuenow', '34');
+    expect(bar(vcpus).style.width).toBe('100%');
+  });
+
   it('shows both bars without a badge while nothing is short', async () => {
     const row = await shown({ ...BUSY, vm_slots_free: 31, cpu_load_pct: 50 }, false);
     expect(within(row).getByTestId('devices.item.cpu')).toHaveTextContent('CPU load 18 of 36 cores · limit 34');

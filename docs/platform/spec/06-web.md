@@ -1085,9 +1085,11 @@ Without a switch by hand the VM stays on its version; a switch continues the ses
 
 - List (windowed, §7.1; newest device first): label (decrypted `device.profile`), kind (platform/org), online state,
   last seen, agent version, assigned workgroups (chips bounded as in §7.1) or **"Whole organization"**, two capacity
-  bars of one style, one under the other – memory ("229 of 488 GiB memory in use") and, when the runner reports its
-  load, CPU ("CPU load 60 of 36 cores · limit 34": the 1-minute load and the bound up to which the device starts new
-  VMs, in cores) – each red while that input is short by the runner's rule (DEVICE-CPU; the memory bar of a runner
+  bars of one style, one under the other – memory ("229 of 488 GiB memory in use") and CPU: the vCPUs the VMs reserve
+  of the cores minus the host reserve when the runner reports them ("vCPUs 18 of 34 reserved · 16 free",
+  DEVICE-VCPU, ADR-364 addendum 1: VMs never share cores), else an older runner's load ("CPU load 60 of 36 cores ·
+  limit 34": the 1-minute load and the bound up to which it starts new VMs, in cores) – each red while that input is
+  short by the runner's rule (DEVICE-CPU; the vCPUs: less than a tenth free; the memory bar of a runner
   that does not report its free memory follows `capacity_low`), the **capacity-low badge** when `capacity_low`
   (`03-api.md` §4.6.2) with its reason ("Capacity low: CPU", "…: memory", "…: CPU and memory"; without a reason for a
   runner that reports neither input) and its (i): the rule with the device's load, bound, free memory and threshold

@@ -33,7 +33,7 @@ from agent_runner.vm.lima import Lima, LimactlRun
 from agent_runner.workvm import firewall, records, service
 from agent_runner.workvm.jobs import WorkVmError
 from agent_runner.workvm.manager import Identity, Settings, WorkVms
-from agent_runner.workvm.records import WorkVm
+from agent_runner.workvm.records import Pooled, WorkVm
 from agent_runner.workvm.service import Bases, Boundary
 from agent_runner.workvm.shell import SlotCommand, VmShell
 from agent_runner.workvm.testrun import Spool
@@ -288,7 +288,6 @@ def config(home: Path, **changes: Any) -> SimpleNamespace:
         "home": home,
         "memory_reserve_mib": 4096,
         "vm_memory_mib": 8192,
-        "cpu_load_max_percent": 85,
         "test_mode": False,
         "vm_prefix": "agent",
         "workvm_slots_self": False,
@@ -432,7 +431,6 @@ def test_wiring_with_slot_accounts(monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
         keep_stopped_seconds=7200,
     )
     assert deps.admission is admission.of(ctx)  # the device's one admission, shared with the workgroup VMs
-    assert deps.admission.cpu_load_max == 0.85
     assert deps.now() == datetime.fromtimestamp(WALL, UTC)
     assert deps.sleep is host_sleep
     assert deps.scratch == tmp_path / "tmp"
@@ -653,6 +651,53 @@ def test_free_memory_counts_held_workgroup_vms_and_work_vms(
     assert empty == 65536 - 4096 - 1000  # unmeasured: the promise counts
     # every VM with its host share (ADR-075 addendum 4): four workgroup VMs hold a slot, two work VMs their RAM
     assert used == 65536 - 4096 - 1000 - (8192 + 512 + 4096 + 1024 + 4 * 208) - (8192 + 4096 + 2 * 208)
+
+
+def test_free_cpus_count_the_vcpus_of_every_vm_that_is_not_stopped(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, store_dsn: str
+) -> None:
+    """ADR-364 addendum 1 on real rows: the cores minus the host reserve (36 - 2), less the vCPUs of the workgroup and
+    pool VMs that hold a slot, of the work VMs that are not stopped, of the work VM pool entries (standard: 4 each) and
+    of the workgroup VMs admitted and in flight. Unknown cores: None."""
+
+    async def run() -> tuple[int | None, int | None, int | None]:
+        db = await open_pool(store_dsn)
+        try:
+            fake_service(monkeypatch, db)
+            ctx = context(tmp_path)
+            workvms = service.workvms_for(ctx)
+            assert workvms is not None
+            admission.of(ctx).pending_cpus = lambda: 4  # a workgroup VM admitted and still being cloned
+            monkeypatch.setattr("os.cpu_count", lambda: 36)
+            empty = await workvms.deps.free_cpus()
+            states = ["pool", "assigning", "running", "stopping", "stopped", "deleted"]
+            for n, state in enumerate(states):
+                await vm_records.insert(
+                    db,
+                    vm_id=f"vm-0000000{n}",
+                    lima_name=f"agent-vm-0000000{n}",
+                    golden_version="g1",
+                    state=state,
+                    token_sha256="0" * 64,
+                    cpus=2,
+                    memory_mib=8192,
+                    created_at=AT,
+                )
+            for n, state in enumerate(["running", "stopped", "deleting", "deleted"]):
+                await insert_workvm(db, workvm_row(f"wvm-0000000{n}", slot=n, state=state, memory_mib=8192))
+            await records.pool_add(db, Pooled("agent-wvm-pool0001", 7, "agent-wimg-1", 8192, "ready", AT))
+            used = await workvms.deps.free_cpus()
+            monkeypatch.setattr("os.cpu_count", lambda: None)
+            return empty, used, await workvms.deps.free_cpus()
+        finally:
+            await db.close()
+
+    empty, used, unknown = asyncio.run(run())
+    assert empty == 34 - 4
+    # four workgroup VMs of 2 (pool, assigning, running, stopping), two work VMs of 4 (running, deleting), one pool
+    # entry of 4 and the 4 in flight: 24 of 34
+    assert used == 34 - (4 * 2) - (2 * 4) - 4 - 4 == 10
+    assert unknown is None
 
 
 # -- test runs, log capture and credit (KOR-43) ----------------------------------------------------------------------

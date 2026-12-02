@@ -4,13 +4,13 @@
 workvm install` did not run: its first slot account is missing). Slots are the accounts `<prefix>wvm00 …`
 (`accounts.slot_accounts`; their number `accounts.slot_count`: the RAM decides, no setting, ADR-059 addendum 4), or
 the runner's own account in `TEST_MODE` with `WORKVM_SLOTS_SELF`. A new VM is admitted by the device's one admission
-(`agent_runner.admission.of(context)`, shared with the workgroup VMs: fewest active first, CPU, the RAM above the
-reserve that every
-VM and every admitted workgroup VM in flight leave) and the disk quota. The boundary check (`boundary_ok`) renders the
-pf anchor for the slot accounts and compares it with the live filter (`firewall.check`, read through `sudo -n` with the
-exact read commands sudoers allows), cached for `BOUNDARY_TTL` seconds. The boundary holds whether or not the device's
-Cloudflare client is up; without it the work VMs have no internet (`internet` false). Self mode needs no filter (refused
-outside `TEST_MODE` by the configuration).
+(`agent_runner.admission.of(context)`, shared with the workgroup VMs: fewest active first, the vCPUs of the cores minus
+the host reserve and the RAM above the reserve that every VM and every admitted workgroup VM in flight leave -
+`free_cpus`, `free_memory_mib`, ADR-364 and its addendum 1) and the disk quota. The boundary check (`boundary_ok`)
+renders the pf anchor for the slot accounts and compares it with the live filter (`firewall.check`, read through
+`sudo -n` with the exact read commands sudoers allows), cached for `BOUNDARY_TTL` seconds. The boundary holds whether
+or not the device's Cloudflare client is up; without it the work VMs have no internet (`internet` false). Self mode
+needs no filter (refused outside `TEST_MODE` by the configuration).
 
 The lease of the tools with internet egress (`Deps.hub_lease`, ADR-087 section 4) is `sync.lease.held` over the
 daemon's hub client and the last desired state.
@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import os
 import subprocess
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -48,12 +49,12 @@ from agent_runner.sessions.records import LocalSession
 from agent_runner.sync import lease
 from agent_runner.sync.http import HubClient, HubTransportError
 from agent_runner.vm import records as vm_records
-from agent_runner.vm.capacity import Usage, compute, measured_used_mib, physical_memory_mib
+from agent_runner.vm.capacity import Usage, compute, cpu_book, measured_used_mib, physical_memory_mib
 from agent_runner.workvm import accounts, firewall, records, volume
 from agent_runner.workvm.browser import Browsers, BrowserSettings
 from agent_runner.workvm.browser_live import Link, LiveStreams, spawn_process
 from agent_runner.workvm.jobs import WorkVmError
-from agent_runner.workvm.manager import Deps, Identity, Settings, WorkVms
+from agent_runner.workvm.manager import POOL_SIZE, SIZES, Deps, Identity, Settings, WorkVms
 from agent_runner.workvm.records import WorkVm
 from agent_runner.workvm.shell import SlotCommand, VmShell
 from agent_runner.workvm.testrun import Spool, Store, TestRuns, read_output
@@ -414,6 +415,18 @@ def workvms_for(context: Any) -> WorkVms | None:
         )
         return found.balance_mib - device_admission.pending()
 
+    async def free_cpus() -> int | None:
+        """The vCPUs a new VM may reserve now (ADR-364 addendum 1), negative while the device runs above its budget:
+        the cores minus the host reserve, less the vCPUs of every workgroup and pool VM, work VM and work VM pool entry
+        that is not stopped, less the workgroup VMs admitted and in flight; None when the cores are unknown."""
+        book = cpu_book(
+            os.cpu_count(),
+            [(state, cpus) for state, _memory, cpus in await vm_records.slot_rows(db)],
+            in_flight_cpus=device_admission.pending_cpus(),
+            other=Usage(cpus=await records.cpus_in_use(db, SIZES[POOL_SIZE][0])),
+        )
+        return None if book is None else book.free
+
     def shell_for(vm: WorkVm) -> VmShell:
         return VmShell(command, vm.slot, vm.lima_name)
 
@@ -465,6 +478,7 @@ def workvms_for(context: Any) -> WorkVms | None:
         ),
         boundary_ok=Boundary(config, slots),
         free_memory_mib=free_memory_mib,
+        free_cpus=free_cpus,
         admission=device_admission,
         log=_logger(context),
         emit=emit,

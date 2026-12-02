@@ -220,6 +220,12 @@ class Harness:
     """The MiB a workgroup VM asked the other areas for (`VmEnv.reclaim`); answered by letting them go."""
     measured: int | None = None
     """The memory the host really uses (`VmEnv.measured_used_mib`, ADR-364); None: unmeasured, the promise counts."""
+    cores: int | None = None
+    """The host's cores (`VmEnv.cpus`, ADR-364 addendum 1); None: unknown, the vCPUs are not judged."""
+    reclaimed_cpus: list[int] = field(default_factory=list)
+    """The vCPUs a workgroup VM asked the other areas for (`VmEnv.reclaim`)."""
+    yields: bool = True
+    """Whether the other areas' VMs give way when asked (False: they became busy and keep what they hold)."""
 
     def __post_init__(self) -> None:
         # The token store creates its missing parents with the process umask; created while a guest of this process
@@ -236,9 +242,12 @@ class Harness:
         async def other_usage() -> Usage:
             return self.other
 
-        async def reclaim(need_mib: int) -> int:
-            """The other areas' VMs give way (as if idle) and are gone."""
+        async def reclaim(need_mib: int, need_cpus: int = 0) -> int:
+            """The other areas' VMs give way (as if idle) and are gone - unless they became busy (`yields`)."""
             self.reclaimed.append(need_mib)
+            self.reclaimed_cpus.append(need_cpus)
+            if not self.yields:
+                return 0
             released, self.other = self.other.memory_mib, NO_USAGE
             return released
 
@@ -256,6 +265,7 @@ class Harness:
             clock=self.clock,
             sleep=self.clock.sleep,
             measured_used_mib=lambda: self.measured,
+            cpus=lambda: self.cores,
         )
 
     def run(self, body: Callable[[VmManager], Awaitable[T]], *, reconcile: bool = True) -> T:
