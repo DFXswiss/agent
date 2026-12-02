@@ -7,9 +7,10 @@
 - Adapted into `helpers.js` (rewritten for one `browser_evaluate` call, no CDP):
   - `page_info`: the fields of `_PAGE_INFO_JS` and `page_info` in `src/browser_harness/helpers.py` lines 207-231
     (`url`, `title`, `w`, `h`, `sx`, `sy`, `pw`, `ph`), plus `ready`.
-  - `wait_for`: the visibility test of `wait_for_element` in `src/browser_harness/helpers.py` lines 603-631
-    (`checkVisibility({checkOpacity, checkVisibilityCSS})` with the computed-style fallback) and its polling, moved
-    into the page with a bound of 15 s.
+  - `shown` (shared by the helpers): the visibility test of `wait_for_element` in `src/browser_harness/helpers.py`
+    lines 603-631 (`checkVisibility({checkOpacity, checkVisibilityCSS})` with the computed-style fallback). Its
+    polling was adapted as the helper `wait_for` until the follow-up of #425 removed that helper in favour of the
+    existing tool `browser_wait`.
 - Adopted as a pattern, not as code: small core helpers plus a SKILL.md that tells the agent when to use them
   (`SKILL.md` of browser-harness, "Core helpers stay short").
 - Deliberately not taken: the CDP daemon, `cdp()`/`js()` over a websocket, `http_get` (a fetch outside the recorded

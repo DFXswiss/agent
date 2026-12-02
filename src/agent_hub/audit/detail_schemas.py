@@ -397,6 +397,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "github.pull_status",
                         "vnc.open",
                         "mac.restore",
+                        "process.profile",
                     ],
                 }
             ],
@@ -417,6 +418,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "github.pull_status",
                         "vnc.open",
                         "mac.restore",
+                        "process.profile",
                     ],
                 }
             ],
@@ -437,6 +439,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "github.pull_status",
                         "vnc.open",
                         "mac.restore",
+                        "process.profile",
                     ],
                 }
             ],
@@ -457,6 +460,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "github.pull_status",
                         "vnc.open",
                         "mac.restore",
+                        "process.profile",
                     ],
                 }
             ],
@@ -477,6 +481,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "github.pull_status",
                         "vnc.open",
                         "mac.restore",
+                        "process.profile",
                     ],
                 }
             ],

@@ -1,12 +1,14 @@
 #!/bin/bash
 # agent-guest-harden.service (docs/platform/spec/05-runner.md sections 3.1 and 3.2). Runs as root on every boot after
-# cloud-init. Lima re-runs cloud-init on every clone, which restores the default user's unrestricted sudo and the
-# Lima parameters; this script undoes both before the guest services start.
-#  1. The Lima default user is the only member of `agent-ctl` and may only restart the guest services with sudo, plus
-#     the two exact reads Lima's host agent runs at every start (sudoers.in, HOT-34). The rule is written again at
-#     every boot, so a sudoers state lost in between is restored before the guest services start.
-#     A TEST_MODE golden (install.json "test_mode": true) keeps the user's unrestricted sudo for the test hooks of the
-#     E2E suite (ADR-036); a production golden never has it. Session users are not affected either way.
+# cloud-init. Lima re-runs cloud-init on every clone, which writes the default user's sudo rule and the Lima
+# parameters; this script replaces the first with the image's own rule and consumes the second before the guest
+# services start.
+#  1. The Lima default user is the only member of `agent-ctl` and has root through sudo in every golden, production
+#     included (sudoers.in; ADR-465 section 6: the operator's root in every guest VM). The rule is the image's, not
+#     cloud-init's or a group's, and is written again at every boot, so a sudoers state lost in between is restored
+#     before the guest services start. A TEST_MODE golden (install.json "test_mode": true) still writes its own grant
+#     for the test hooks of the E2E suite (ADR-036), unchanged; it adds nothing to the rule above. Session users get no
+#     sudo rule either way.
 #  2. The control token handed over by the Lima provisioning step (golden.yaml) is written to
 #     /etc/agent-guest/control-token (root 0600); the staged copy is removed.
 set -euo pipefail
@@ -24,7 +26,8 @@ TEST_MODE_CHECK='import json, sys; sys.exit(json.load(open(sys.argv[1])).get("te
 
 log() { echo "agent-guest-harden: $*"; }
 
-# cloud-init's grant of unrestricted sudo goes first, so that every later failure leaves the user without it.
+# cloud-init's grant goes first; the image's rule (step 1) takes its place. A boot that fails before step 1 keeps the
+# image's rule of the previous boot (/etc/sudoers.d/90-agent-guest stays on the disk).
 CLOUD_INIT_SUDOERS=/etc/sudoers.d/90-cloud-init-users
 if [ -e "$CLOUD_INIT_SUDOERS" ]; then
   rm -f "$CLOUD_INIT_SUDOERS"

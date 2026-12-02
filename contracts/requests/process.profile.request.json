@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/requests/process.profile.request.json",
+  "title": "device request body process.profile",
+  "description": "A py-spy profile of a platform process, for platform operators only (05-runner.md section 5.6, ADR-465): the guest control process (control) or API process (server) of a running VM of the device, named by its VM ID or Lima instance name (vm), or the device's runner with its children (runner, no vm). record samples for seconds (default 30) at rate per second (default 100); dump takes all thread stacks once and none of seconds, rate, threads, gil, idle. Local variables and arguments are never captured. Only a request signed by the user itself (not by an agent) of the platform role operator is served; anyone else gets failed forbidden.",
+  "type": "object",
+  "properties": {
+    "target": {
+      "type": "string",
+      "enum": [
+        "control",
+        "server",
+        "runner"
+      ]
+    },
+    "vm": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,62}$"
+    },
+    "mode": {
+      "type": "string",
+      "enum": [
+        "record",
+        "dump"
+      ]
+    },
+    "seconds": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 300
+    },
+    "rate": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1000
+    },
+    "threads": {
+      "type": "boolean"
+    },
+    "gil": {
+      "type": "boolean"
+    },
+    "idle": {
+      "type": "boolean"
+    },
+    "native": {
+      "type": "boolean"
+    },
+    "subprocesses": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "target",
+    "mode"
+  ],
+  "additionalProperties": false
+}
