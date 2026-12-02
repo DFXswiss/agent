@@ -335,8 +335,8 @@ def test_export_with_head_sends_only_the_first_bytes(ws: Session, control_client
     manifest, contents, _ = unpack(reply.body)
     assert contents == {"big.bin": b"#!x\n", "small.sh": b"# a\n"}
     assert manifest["files"] == [
-        {"path": "big.bin", "size": 4, "sha256": hashlib.sha256(b"#!x\n").hexdigest()},
-        {"path": "small.sh", "size": 4, "sha256": hashlib.sha256(b"# a\n").hexdigest()},
+        {"path": "big.bin", "size": 4, "sha256": hashlib.sha256(b"#!x\n").hexdigest(), "mode": "100644"},
+        {"path": "small.sh", "size": 4, "sha256": hashlib.sha256(b"# a\n").hexdigest(), "mode": "100644"},
     ]
     refused = do_export(control_client, {"dir": "repo", "head": 0}).json()
     assert (refused["error"], refused["detail"]["pointers"]) == ("request_invalid", ["/head"])
