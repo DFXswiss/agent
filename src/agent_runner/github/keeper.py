@@ -8,13 +8,13 @@ pull requests landed on `develop` between its push at 11:59 and the next look).
 succeeded, its own repository, not a fork) whose task still has a live main session - the newest one, which gets the
 notice and whose workspace is kept.
 
-**One round** (`run_once`, `TICK_S` after the previous round ended) acts only while that session is `idle` or
-`suspended` - never during a turn, and never while a credit or model pause holds it (the notice could not be handed
-over). An instruction of a person always comes first (review of HOT-43): GitHub reads, the export and the merge run
-without the deliverer's lock of the session; the lock is taken only for the short switch - the ref update, the
-workspace import and the notice - and only when nobody waits for it, and the keeper gives way at every safe point to a
-prompt that arrived (`Deliverer.wanted`, an open delivery, any prompt since the export: `_marker`); then the round does
-nothing for the candidate (`skipped reason=prompt_waiting`) and the next round tries again:
+**One round** (`run_once`, once per tick of the daemon's loop, `TICK_S` after the previous tick ended) acts only while
+that session is `idle` or `suspended` - never during a turn, and never while a credit or model pause holds it (the
+notice could not be handed over). An instruction of a person always comes first (review of HOT-43): GitHub reads, the
+export and the merge run without the deliverer's lock of the session; the lock is taken only for the short switch - the
+ref update, the workspace import and the notice - and only when nobody waits for it, and the keeper gives way at every
+safe point to a prompt that arrived (`Deliverer.wanted`, an open delivery, any prompt since the export: `_marker`);
+then the round does nothing for the candidate (`skipped reason=prompt_waiting`) and the next round tries again:
 
 1. the identity: the ADR-078 resolution of an operation of the task (`github.identity.resolve`) whose acting user is
    the person of the session's last turn (`credentials.acting.turn_actor`, as for the continuations of HOT-28);
