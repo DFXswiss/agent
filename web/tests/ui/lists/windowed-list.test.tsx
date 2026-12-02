@@ -2,8 +2,7 @@
 // both ends, moves by a page with focus on the first new row and a kept reading position, "Jump to the newest",
 // server paging with "Load more", memoized rows, ARIA set positions and the live region after user actions only.
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { memo } from 'react';
-import { createPortal } from 'react-dom';
+import { memo, useEffect, useSyncExternalStore } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 // the chat timeline's labels of the list (area `chat-list`, added lazily by the timeline)
 import '../../../src/core/i18n/lazy/chat-list';
@@ -205,6 +204,65 @@ describe('memoized rows', () => {
 });
 
 describe('server paging', () => {
+  it('clears a queued page focus when the loaded list becomes empty before layout', () => {
+    type Step = 'initial' | 'loaded' | 'empty' | 'next';
+    let current: Step = 'initial';
+    const listeners = new Set<() => void>();
+    const getStep = () => current;
+    const subscribe = (listener: () => void) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    };
+    const setStep = (next: Step) => {
+      current = next;
+      for (const listener of [...listeners]) listener();
+    };
+
+    function ListThatEmptiesAfterLoading() {
+      const step = useSyncExternalStore(subscribe, getStep);
+      const initial = newestFirst(2, 10);
+      const items =
+        step === 'initial'
+          ? initial
+          : step === 'loaded'
+            ? [...initial, { id: 'k9', text: 'loaded' }]
+            : step === 'next'
+              ? [{ id: 'k9', text: 'next' }]
+              : [];
+
+      useEffect(() => {
+        if (step === 'loaded') setStep('empty');
+      }, [step]);
+
+      return (
+        <List
+          items={items}
+          hasMore={step === 'initial'}
+          onLoadMore={() => setStep('loaded')}
+          empty={
+            <button type="button" data-testid="list.next" onClick={() => setStep('next')}>
+              Show next page
+            </button>
+          }
+        />
+      );
+    }
+
+    render(
+      <I18nProvider value={createI18n('en')}>
+        <ListThatEmptiesAfterLoading />
+      </I18nProvider>,
+    );
+    fireEvent.click(screen.getByTestId('list.load-more'));
+    const next = screen.getByTestId('list.next');
+    next.focus();
+    fireEvent.click(next);
+    expect(screen.getByTestId('row.text')).toHaveTextContent('next');
+    expect(document.activeElement).toBe(document.body);
+  });
+
   it('loads more at the loaded end and shows the new page', () => {
     const loadMore = vi.fn();
     const items = newestFirst(3, 10);
