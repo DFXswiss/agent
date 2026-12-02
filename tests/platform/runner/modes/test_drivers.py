@@ -63,13 +63,15 @@ class Rig:
 
 @pytest.fixture
 def rig_factory(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> Any:
-    def build(hub: Hub | None = None, sync: bool = True) -> Any:
+    def build(hub: Hub | None = None, sync: bool = True, answers: list[bool] | None = None) -> Any:
         found = hub or Hub()
         woken: list[tuple[str, str]] = []
+        later = list(answers or [])
 
-        async def wake(_context: Any, session_id: str, ref: str) -> bool:
+        async def wake(_context: Any, session_id: str, ref: str, actor: str | None = None) -> bool:
+            assert actor == CHOOSER  # the wake acts for the person who chose the mode
             woken.append((session_id, ref))
-            return True
+            return later.pop(0) if later else True
 
         monkeypatch.setattr(drivers, "wake", wake)
         monkeypatch.setattr(drivers, "runtime", lambda _c: SimpleNamespace(client=found) if sync else None)
@@ -131,6 +133,52 @@ def test_a_step_becomes_an_operation_of_the_main_session(store_dsn: str, rig_fac
         await rig.store(section({}))  # the mode is off: the driver stops at its step boundary
         assert await drivers.run_once(rig.context, now=NOW) == 0
         assert await rig.rows("SELECT count(*) FROM runner.mode_driver") == [(0,)]
+
+    _run(store_dsn, body)
+
+
+def test_a_wake_that_must_wait_is_handed_over_at_a_later_pass(store_dsn: str, rig_factory: Any) -> None:
+    """A wake that cannot go out now (an instruction of a person comes first, no VM) stays in `wake_ref` and goes out
+    at the next pass; it is never lost and never repeated once handed over."""
+    hub, woken = rig_factory(answers=[False, False])
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        rig = Rig(pool, hub, woken)
+        async with pool.connection() as conn:
+            await session(conn)
+        await rig.store(section())
+        assert await drivers.run_once(rig.context, now=NOW) == 1
+        [(op_id,)] = await rig.rows("SELECT id::text FROM runner.operation")
+        assert await rig.rows("SELECT wake_ref::text FROM runner.mode_driver") == [(op_id,)]
+        assert await drivers.run_once(rig.context, now=NOW) == 0  # tried again, must still wait
+        assert await rig.rows("SELECT wake_ref::text FROM runner.mode_driver") == [(op_id,)]
+        assert await drivers.run_once(rig.context, now=NOW) == 0  # handed over now
+        assert await rig.rows("SELECT wake_ref FROM runner.mode_driver") == [(None,)]
+        assert woken == [(MAIN, op_id)] * 3
+        assert await drivers.run_once(rig.context, now=NOW) == 0
+        assert len(woken) == 3  # never again
+        # a later step without a wake keeps a wake that still waits
+        async with pool.connection() as conn:
+            await conn.execute("UPDATE runner.mode_driver SET wake_ref = %s", (op_id,))
+            mode = state.TaskMode(TASK, "test", CHOOSER, None)
+            await drivers._save(conn, mode, step="woken", counters={"runs": 1}, next_at=None, at=NOW)
+        assert await rig.rows("SELECT wake_ref::text FROM runner.mode_driver") == [(op_id,)]
+
+    _run(store_dsn, body)
+
+
+def test_a_wake_without_a_main_session_waits(store_dsn: str, rig_factory: Any) -> None:
+    hub, woken = rig_factory()
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        rig = Rig(pool, hub, woken)
+        await rig.store(section())
+        mode = state.TaskMode(TASK, "test", CHOOSER, None)
+        ref = "0193000c-0000-7000-8000-000000000031"
+        async with pool.connection() as conn:
+            await drivers._save(conn, mode, step="woken", counters={}, next_at=None, at=NOW, wake_ref=ref)
+        assert not await drivers._wake_due(rig.context, mode)  # no live main session with a VM
+        assert woken == []
 
     _run(store_dsn, body)
 
@@ -231,6 +279,10 @@ class Env:
         self.pool = pool
         self.prompts: list[tuple[str, str, str]] = []
         self.failure: Exception | None = None
+        self.lines: list[str] = []
+
+    def log(self, line: str) -> None:
+        self.lines.append(line)
 
     @asynccontextmanager
     async def transaction(self) -> AsyncIterator[AsyncConnection[Any]]:
@@ -258,11 +310,16 @@ class Env:
 
 
 class Deliverer:
+    """The deliverer's parts the wake uses; `advance` hands the session's pending rows to the guest when `hands`."""
+
     def __init__(self, env: Env, outcome: str = RESUMED) -> None:
         self.env = env
         self.outcome = outcome
         self.resumed: list[str] = []
         self.resumer = self
+        self.wanted: dict[str, int] = {}
+        self.hands = True
+        self.advanced: list[str] = []
 
     def lock(self, _session_id: str) -> Any:
         return asyncio.Lock()
@@ -270,6 +327,53 @@ class Deliverer:
     async def resume(self, session: Any) -> str:
         self.resumed.append(session.id)
         return self.outcome
+
+    async def advance(self, session_id: str) -> None:
+        self.advanced.append(session_id)
+        if self.hands:
+            async with self.env.pool.connection() as conn:
+                await conn.execute(
+                    "UPDATE runner.prompt_delivery SET state = 'typed' WHERE session_id = %s AND state = 'pending'",
+                    (session_id,),
+                )
+
+
+def test_an_instruction_of_a_person_goes_before_the_wake(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A wake never displaces an instruction of a person (PROMPT-UNDELIVERED): a waiting one is handed over first; when
+    the delivery cannot hand it over now, or waits for the session's lock, the wake waits (`wake_deferred`)."""
+    ref = "0193000c-0000-7000-8000-000000000032"
+    event = "0193000c-0000-7000-8000-000000000033"
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Env(pool)
+        deliverer = Deliverer(env)
+
+        async def vm_running(_env: Any, _session: Any) -> Any:
+            return SimpleNamespace(id="vm-00000001")
+
+        monkeypatch.setattr(drivers, "vm_running", vm_running)
+        monkeypatch.setattr(drivers, "deliverer_for", lambda _c: deliverer)
+        async with pool.connection() as conn:
+            await session(conn)
+            await conn.execute(
+                "INSERT INTO runner.prompt_delivery (event_id, session_id, task_id, scope_seq, state)"
+                " VALUES (%s, %s, %s, 1, 'pending')",
+                (event, MAIN, TASK),
+            )
+        deliverer.hands = False  # the delivery cannot hand it over now (a backoff, a running turn)
+        assert not await drivers.wake(None, MAIN, ref, CHOOSER)
+        assert env.prompts == []
+        assert deliverer.advanced == [MAIN]
+        assert any(f"wake_deferred session_id={MAIN}" in line for line in env.lines)
+        deliverer.wanted[MAIN] = 1  # a delivery waits for the session's lock
+        assert not await drivers.wake(None, MAIN, ref, CHOOSER)
+        deliverer.wanted.clear()
+        deliverer.hands = True
+        assert await drivers.wake(None, MAIN, ref, CHOOSER)  # the instruction first, then the wake
+        assert deliverer.advanced == [MAIN, MAIN, MAIN]
+        assert [prompt_id for _sid, prompt_id, _text in env.prompts] == [stable_ping_id("mode.wake", ref)]
+
+    _run(store_dsn, body)
 
 
 def test_the_wake_up(store_dsn: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -290,14 +394,26 @@ def test_the_wake_up(store_dsn: str, monkeypatch: pytest.MonkeyPatch, tmp_path: 
         assert not await drivers.wake(None, MAIN, ref)  # no such session
         async with pool.connection() as conn:
             await session(conn)
-        assert await drivers.wake(None, MAIN, ref)
+        assert await drivers.wake(None, MAIN, ref, CHOOSER)
         [(session_id, prompt_id, text)] = env.prompts
         assert (session_id, text) == (MAIN, drivers.WAKE.format(ref=ref))
         assert prompt_id == stable_ping_id("mode.wake", ref)
+        # stored as the platform's prompt with the person who chose the mode (its turn never counts as an instruction)
+        stored = await Rig(pool, Hub(), []).rows(
+            "SELECT session_id::text, actor_id::text, cause FROM runner.platform_prompt WHERE prompt_id = %s",
+            prompt_id,
+        )
+        assert stored == [(MAIN, CHOOSER, drivers.CAUSE)]
         async with pool.connection() as conn:
             await records.update(conn, MAIN, state="suspended")
         assert await drivers.wake(None, MAIN, ref)
         assert deliverer.resumed == [MAIN]
+        async with pool.connection() as conn:
+            await records.update(conn, MAIN, state="resuming")
+        assert await drivers.wake(None, MAIN, ref)  # resumed for an instruction just now: not resumed again
+        assert deliverer.resumed == [MAIN]
+        async with pool.connection() as conn:
+            await records.update(conn, MAIN, state="suspended")
         deliverer.outcome = "retry"
         assert not await drivers.wake(None, MAIN, ref)
         async with pool.connection() as conn:

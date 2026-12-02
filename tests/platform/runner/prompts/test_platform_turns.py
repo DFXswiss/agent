@@ -13,11 +13,13 @@ import asyncio
 from typing import Any
 
 from agent_runner.github import keeper
+from agent_runner.modes import drivers
+from agent_runner.pings.send import stable_ping_id
 from agent_runner.prompts import queue
 from agent_runner.sessions import journal
 
 from ..reconcile.rig import Rig
-from ..sessions.kit import TASK, session_id
+from ..sessions.kit import OWNER, TASK, session_id
 from .kit import add_prompt, pull, run, setup
 
 AT = "2026-11-21T12:00:02.000Z"
@@ -117,6 +119,40 @@ def test_a_notice_gives_way_to_a_delivery_that_holds_the_session(rig: Rig) -> No
         assert pk.guest.sent() == []
         assert await keeper.notify(pk.deliverer, sid, NOTICE, CONFLICT)
         assert pk.guest.sent() == [NOTICE]
+
+    run(rig, body)
+
+
+def test_a_mode_wake_follows_a_waiting_instruction_and_is_the_platforms_turn(rig: Rig) -> None:
+    """The wake of a working mode's driver is a prompt of the platform as well (review of PROMPT-UNDELIVERED): it never
+    goes before a waiting instruction - not while the session works, and after a resume only behind it - and its turn
+    is reported as the platform's, so the hub never takes it for the delivery of the next instruction."""
+
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        sid = await pk.add_session(state="working")
+        event_id = add_prompt(env, 1, "follow", text="Bitte weiter.")
+        await pull(env)
+        await pk.route(sid, 1, event_id)
+        ref = session_id(72)
+        wake_id = stable_ping_id("mode.wake", ref)
+        assert not await drivers.wake(env.context, sid, ref, OWNER)  # a turn runs: the instruction waits, so does it
+        assert pk.guest.sent() == []
+        assert any(f"wake_deferred session_id={sid}" in line for line in pk.lines)
+        await pk.set_state(sid, "suspended")  # paused meanwhile: the delivery resumes it for the instruction
+        assert await drivers.wake(env.context, sid, ref, OWNER)
+        assert [name for name in pk.guest.names() if name == "create_session"] == ["create_session"]  # resumed once
+        assert pk.guest.sent() == [event_id, wake_id]  # the instruction first, the wake behind it
+        for state in ("sandbox_ready", "agent_starting", "prompt_delivering"):
+            await pk.journal(sid, state=state, at=AT)
+        await pk.journal(sid, state="prompt_accepted", prompt_id=event_id, at=AT)
+        await pk.journal(sid, state="idle", at=AT)
+        await pk.journal(sid, state="prompt_accepted", prompt_id=wake_id, at=AT)
+        transitions = await pk.kit.transitions(sid)
+        assert [item for item in transitions if item[0] == "working"][-2:] == [
+            ("working", None),
+            ("working", journal.PLATFORM_TURN),
+        ]
 
     run(rig, body)
 

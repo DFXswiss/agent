@@ -11,5 +11,5 @@ session: the hub counted the notice's turn as the delivery of the instruction.
 
 ## Outbox `session_transition`
 No schema change: a transition into `working` that a prompt of the platform started (a branch keeper notice, a
-continuation) carries the reason `platform_prompt` (an `error_code`, allowed before). The hub does not count such a
+continuation, the wake of a working mode's driver) carries the reason `platform_prompt` (an `error_code`, allowed before). The hub does not count such a
 transition as a delivered prompt of a person.

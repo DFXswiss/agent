@@ -23,7 +23,12 @@ driver and a live main session of its task on this device, one step each when it
    through the ordinary pipeline - formal checks, pre-checks, registration at the hub, audit, execution, result.
 5. **Wake-up**: when the step has work for the model, the session is resumed if it is paused and gets a content-free
    platform sentence naming the operation (`wake`; the path of the continuation after a model or credit pause,
-   ADR-081 section 5, with a stable prompt ID per operation). Models never poll and never wait.
+   ADR-081 section 5, with a stable prompt ID per operation). Models never poll and never wait. The wake is a prompt
+   of the platform (PROMPT-UNDELIVERED, migration `0058_mode_wake`): it is stored with the person who chose the mode
+   (`acting.continuation`, cause `mode`), so its turn is reported as the platform's and the hub never counts it as a
+   delivered instruction; an instruction of a person that waits for the session is handed over first (the delivery
+   resumes the session for it), and a wake that must wait stays in `runner.mode_driver.wake_ref` and goes out at a
+   later pass (`wake_deferred` in the log) - it is never lost.
 6. **Report**: the new state goes to the hub (`PUT /v1/device/tasks/{task}/modes/{mode}/driver`, metadata only); an
    answer `{on: false}` (switched off meanwhile) deletes the row at once. An unreachable hub is reported at the next
    run.
@@ -39,6 +44,7 @@ from typing import Any, Protocol
 from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 
+from agent_runner.credentials import acting
 from agent_runner.crypto.ids import uuid7
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError
@@ -48,8 +54,8 @@ from agent_runner.operations import records as operations
 from agent_runner.operations.journal import CHANNEL
 from agent_runner.orgs.db import session as store_session
 from agent_runner.pings.send import stable_ping_id
-from agent_runner.prompts import speaker
-from agent_runner.prompts.deliver import deliverer_for
+from agent_runner.prompts import queue, speaker
+from agent_runner.prompts.deliver import HOLD_S, deliverer_for
 from agent_runner.prompts.resume import RESUMED, vm_running
 from agent_runner.sessions import records
 from agent_runner.sessions.records import LocalSession, time_text
@@ -60,7 +66,8 @@ START = "start"
 BUDGET_PER_HOUR = 600
 """Requests per GitHub identity and hour for all drivers of the device (GitHub allows 5000; sessions keep the rest)."""
 WINDOW = timedelta(hours=1)
-RESUMABLE = frozenset({"suspended", "resuming"})
+CAUSE = "mode"
+"""The cause of the wake as a prompt of the platform (`credentials.acting.continuation`, migration `0058_mode_wake`)."""
 WAKE = (
     "A working mode of this task has new work for you: operation {ref} finished. Read its result with get_operation"
     " and continue as the section of the mode in your rules says."
@@ -194,37 +201,94 @@ async def request(conn: AsyncConnection[Any], session: LocalSession, chooser: st
     return operation_id
 
 
-async def wake(context: Any, session_id: str, ref: str) -> bool:
-    """Resume a paused session and hand it the platform sentence of the operation (module docstring, step 5)."""
+async def wake(context: Any, session_id: str, ref: str, actor: str | None = None) -> bool:
+    """Resume a paused session and hand it the platform sentence of the operation (module docstring, step 5); False
+    when it must wait for a later pass. `actor`: the person who chose the mode, stored with the wake."""
     deliverer = deliverer_for(context)
-    if deliverer is None:
+    if deliverer is None or not await _instruction_first(deliverer, session_id):
         return False
     env = deliverer.env
+    prompt_id = stable_ping_id("mode.wake", ref)
     async with deliverer.lock(session_id):
-        async with env.transaction() as conn:
-            found = await records.get(conn, session_id)
-        if found is None or found.state in records.FINAL:
-            return False
-        if found.state in RESUMABLE and await deliverer.resumer.resume(found) != RESUMED:
-            return False
-        async with env.transaction() as conn:
-            current = await records.get(conn, session_id)
-        row = None if current is None else await vm_running(env, current)
+        row = await _wake_vm(deliverer, session_id)
         if row is None:
             return False
         try:
+            async with env.transaction() as conn:
+                await acting.continuation(conn, session_id=session_id, prompt_id=prompt_id, actor_id=actor, cause=CAUSE)
             async with await env.client(row) as guest:
                 await speaker.register(
                     env,
                     guest,
                     vm_id=row.id,
                     session_id=session_id,
-                    prompt_id=stable_ping_id("mode.wake", ref),
+                    prompt_id=prompt_id,
                     text=WAKE.format(ref=ref),
                     line=WAKE_LINE,
                 )
         except (GuestError, RunnerError):
             return False
+    return True
+
+
+async def _instruction_waits(deliverer: Any, session_id: str) -> bool:
+    """An instruction of a person waits for the session: its delivery waits for the lock, a delivery row was not handed
+    to the guest yet, or a prompt of the task is stored and its routing still on its way (`deliver.HOLD_S`)."""
+    if session_id in deliverer.wanted:
+        return True
+    async with deliverer.env.transaction() as conn:
+        session = await records.get(conn, session_id)
+        if session is None:
+            return False
+        if any(row.state == "pending" for row in await queue.open_rows(conn, session_id)):
+            return True
+        return await queue.unrouted_recent(conn, session.task_id, HOLD_S)
+
+
+async def _instruction_first(deliverer: Any, session_id: str) -> bool:
+    """True when no instruction of a person waits for the session any longer: a waiting one is handed over first (the
+    delivery resumes the session for it), so the wake follows it at the guest; else the wake waits (`wake_deferred`)."""
+    if not await _instruction_waits(deliverer, session_id):
+        return True
+    await deliverer.advance(session_id)
+    if not await _instruction_waits(deliverer, session_id):
+        return True
+    deliverer.env.log(f"runner.modes wake_deferred session_id={session_id}")
+    return False
+
+
+async def _wake_vm(deliverer: Any, session_id: str) -> Any:
+    """The running VM of the session, resumed for the wake when it was paused; None when it cannot take it now. A
+    session already `resuming` (the delivery resumed it for an instruction just now) is not resumed a second time."""
+    env = deliverer.env
+    async with env.transaction() as conn:
+        found = await records.get(conn, session_id)
+    if found is None or found.state in records.FINAL:
+        return None
+    if found.state == "suspended" and await deliverer.resumer.resume(found) != RESUMED:
+        return None
+    async with env.transaction() as conn:
+        current = await records.get(conn, session_id)
+    return None if current is None else await vm_running(env, current)
+
+
+async def _wake_due(context: Any, mode: TaskMode) -> bool:
+    """Hand over the wake a step of the mode left (`runner.mode_driver.wake_ref`); True when it went out now. A wake
+    that must wait (an instruction of a person comes first, no VM, an unreachable guest) stays for the next pass."""
+    async with store_session(context.pool) as conn:
+        cursor = await conn.execute(
+            "SELECT wake_ref::text FROM runner.mode_driver WHERE task_id = %s AND mode = %s AND wake_ref IS NOT NULL",
+            (mode.task_id, mode.mode),
+        )
+        found = await cursor.fetchone()
+        session = None if found is None else await _main_session(conn, mode.task_id)
+    if found is None or session is None or not await wake(context, session.id, str(found[0]), mode.chosen_by):
+        return False
+    async with store_session(context.pool) as conn:
+        await conn.execute(
+            "UPDATE runner.mode_driver SET wake_ref = NULL WHERE task_id = %s AND mode = %s AND wake_ref = %s::uuid",
+            (mode.task_id, mode.mode, str(found[0])),
+        )
     return True
 
 
@@ -260,7 +324,10 @@ async def run_once(context: Any, *, now: datetime | None = None, budget: Budget 
     taken = 0
     for mode in modes:
         driver = DRIVERS.get(mode.mode)
-        if driver is not None and await _one(context, mode, driver, at, limits):
+        if driver is None:
+            continue
+        await _wake_due(context, mode)  # a wake an earlier pass could not hand over
+        if await _one(context, mode, driver, at, limits):
             taken += 1
     return taken
 
@@ -281,9 +348,10 @@ async def _one(context: Any, mode: TaskMode, driver: Driver, at: datetime, budge
             return False
         refs = [await request(conn, session, mode.chosen_by, op_type, params) for op_type, params in outcome.requests]
         later = None if outcome.next_in is None else at + timedelta(seconds=outcome.next_in)
-        await _save(conn, mode, step=outcome.step, counters=dict(outcome.counters), next_at=later, at=at)
-    if outcome.wake and refs:
-        await wake(context, session.id, refs[-1])
+        ref = refs[-1] if outcome.wake and refs else None
+        await _save(conn, mode, step=outcome.step, counters=dict(outcome.counters), next_at=later, at=at, wake_ref=ref)
+    if ref is not None:
+        await _wake_due(context, mode)
     if not await _report(context, mode, outcome, at):
         async with store_session(context.pool) as conn:
             await conn.execute(
@@ -300,10 +368,13 @@ async def _save(
     counters: dict[str, int],
     next_at: datetime | None,
     at: datetime,
+    wake_ref: str | None = None,
 ) -> None:
+    """The driver's state; `wake_ref` names a new wake to hand over (an earlier one still waiting is kept)."""
     await conn.execute(
-        "INSERT INTO runner.mode_driver (task_id, mode, step, counters, next_at, updated_at) VALUES (%s, %s, %s, %s,"
-        " %s, %s) ON CONFLICT (task_id, mode) DO UPDATE SET step = EXCLUDED.step, counters = EXCLUDED.counters,"
-        " next_at = EXCLUDED.next_at, updated_at = EXCLUDED.updated_at",
-        (mode.task_id, mode.mode, step, Jsonb(counters), next_at, at),
+        "INSERT INTO runner.mode_driver (task_id, mode, step, counters, next_at, updated_at, wake_ref) VALUES (%s, %s,"
+        " %s, %s, %s, %s, %s) ON CONFLICT (task_id, mode) DO UPDATE SET step = EXCLUDED.step, counters ="
+        " EXCLUDED.counters, next_at = EXCLUDED.next_at, updated_at = EXCLUDED.updated_at,"
+        " wake_ref = COALESCE(EXCLUDED.wake_ref, runner.mode_driver.wake_ref)",
+        (mode.task_id, mode.mode, step, Jsonb(counters), next_at, at, wake_ref),
     )
