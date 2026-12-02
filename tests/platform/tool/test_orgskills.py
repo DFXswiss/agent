@@ -1,0 +1,124 @@
+"""`org skills show|set|clear` against the hub double (ADR-433 sections 1 and 6): the `settings.skills` event sealed for
+the organization with `ref` = the target, the newest verified one per target wins, the source a workgroup uses, the
+newest starts of the org audit, the arguments' rules and the admin right."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from agent_platform import orgskills
+from agent_runner.crypto.encoding import body_json
+from agent_runner.crypto.event import new_header, seal_event
+from agent_runner.crypto.ids import uuid7
+from agent_runner.crypto.log.state import ORG
+
+from .conftest import Tool
+from .hubfake import HubFake, User, now_ms_text
+from .seeding import default_wg, private_org, reader
+
+SOURCE = {"repo": "example-org/team-skills", "ref": "main", "manifest": "skills.json"}
+ARGS = ("--repo", SOURCE["repo"], "--ref", SOURCE["ref"], "--manifest", SOURCE["manifest"])
+
+
+def foreign_event(hub: HubFake, user: User, target: str, body: object) -> None:
+    """A `settings.skills` event of the user written by another client."""
+    org = private_org(hub, user)
+    log = hub.orgs[org].log
+    header = new_header(
+        id=uuid7(),
+        org=org,
+        scope=ORG,
+        scope_id=org,
+        epoch=log.state.epoch(ORG, org),
+        author=user.id,
+        kind=orgskills.KIND,
+        ts=now_ms_text(),
+        lh=log.head.seq,
+        ref=target,
+    )
+    hub.store_event(org, seal_event(hub.org_key(org, user), header, body_json(body), user.identity.sig))
+
+
+def test_an_admin_sets_and_clears_the_source_and_the_override(tool: Tool, hub: HubFake, account: User) -> None:
+    org, wg = private_org(hub, account), default_wg(hub, account)
+    hub.hooks[("GET", f"/v1/orgs/{org}/audit")] = lambda body, request: (200, {"rows": []})
+    shown = tool.run("org", "skills", "show", "--org", org)[1]
+    assert (shown["org_source"], shown["used"], shown["admin"], shown["recent"]) == (None, None, True, [])
+    code, saved = tool.run("org", "skills", "set", "--org", org, *ARGS)
+    assert code == 0, saved
+    assert (saved["status"], saved["source"], saved["wg_id"]) == ("set", SOURCE, None)
+    event = hub.events[org][-1]["event"]
+    assert (event["header"]["kind"], event["header"]["ref"]) == ("settings.skills", org)
+    assert b"team-skills" not in b"".join(hub.bodies)  # sealed
+    shown = tool.run("org", "skills", "show", "--org", org, "--wg", wg)[1]
+    assert (shown["org_source"]["source"], shown["wg_override"], shown["used"]["origin"]) == (SOURCE, None, "org")
+    override = ("--repo", "example-org/wg-skills", "--ref", "a" * 40, "--manifest", "s/skills.json")
+    assert tool.run("org", "skills", "set", "--org", org, "--wg", wg, *override)[1]["status"] == "set"
+    shown = tool.run("org", "skills", "show", "--org", org, "--wg", wg)[1]
+    assert (shown["used"]["origin"], shown["used"]["source"]["repo"]) == ("wg", "example-org/wg-skills")
+    assert hub.events[org][-1]["event"]["header"]["ref"] == wg
+    assert tool.run("org", "skills", "clear", "--org", org, "--wg", wg)[1]["status"] == "removed"
+    shown = tool.run("org", "skills", "show", "--org", org, "--wg", wg)[1]
+    assert (shown["wg_override"]["status"], shown["used"]["origin"]) == ("removed", "org")
+    tool.run("org", "skills", "clear", "--org", org)
+    assert tool.run("org", "skills", "show", "--org", org, "--wg", wg)[1]["used"] is None
+
+
+def test_the_newest_starts_and_a_stored_body_outside_the_contract(tool: Tool, hub: HubFake, account: User) -> None:
+    org = private_org(hub, account)
+    row: dict[str, Any] = {
+        "seq": 3,
+        "at": "2026-12-02T12:00:00.000Z",
+        "actor_id": None,
+        "actor_kind": "device",
+        "action": "session.skills",
+        "result": "ok",
+        "org_id": org,
+        "wg_id": None,
+        "task_id": uuid7(),
+        "session_id": uuid7(),
+        "device_id": None,
+        "target_kind": "session",
+        "target_id": "s",
+        "detail": {"outcome": "loaded", "origin": "org", "sha": "b" * 40, "setting": None, "skills": 2, "error": None},
+        "event_id": None,
+    }
+    queries: list[str] = []
+
+    def audit(body: Any, request: Any) -> tuple[int, Any]:
+        queries.append(str(request.query) if hasattr(request, "query") else "")
+        return 200, {"rows": [row, {**row, "action": "session.failed"}, {"seq": "bad"}]}
+
+    hub.hooks[("GET", f"/v1/orgs/{org}/audit")] = audit
+    foreign_event(hub, account, org, {"source": {"repo": "x"}})
+    shown = tool.run("org", "skills", "show", "--org", org)[1]
+    assert [(r["outcome"], r["sha"], r["skills"]) for r in shown["recent"]] == [("loaded", "b" * 40, 2)]
+    assert (shown["org_source"]["status"], shown["used"]["status"]) == ("invalid", "invalid")
+
+
+def test_the_arguments_and_the_admin_right(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:
+    org = private_org(hub, account)
+    for argv, reason in (
+        (("--repo", "no slash", "--ref", "main", "--manifest", "s.json"), "repo_invalid"),
+        (("--repo", "a/b", "--ref", "../x", "--manifest", "s.json"), "ref_invalid"),
+        (("--repo", "a/b", "--ref", "main", "--manifest", ".claude/s.json"), "manifest_invalid"),
+    ):
+        answer = tool.run("org", "skills", "set", "--org", org, *argv)[1]
+        assert (answer["error"], answer["reason"]) == ("invalid_argument", reason), argv
+    assert tool.run("org", "skills", "show", "--org", "x")[1]["error"] == "invalid_argument"
+    other, _bob, team, team_wg = reader(tool, hub, tmp_path)
+    assert tool.run("org", "skills", "set", "--org", org, "--wg", team_wg, *ARGS)[1]["reason"] == "wg_not_in_org"
+    hub.hooks[("GET", f"/v1/orgs/{team}/audit")] = lambda body, request: (200, {"rows": []})
+    assert other.run("org", "skills", "set", "--org", team, *ARGS)[1]["error"] == "not_admin"
+    assert other.run("org", "skills", "show", "--org", team)[1]["admin"] is False
+
+
+def test_the_rules_of_a_body() -> None:
+    assert orgskills.source_of({"source": SOURCE}) == SOURCE
+    assert orgskills.source_of({"source": None}) is None
+    for body in (None, {}, {"source": "x"}, {"source": {**SOURCE, "repo": 7}}, {"source": {"repo": "a/b"}}):
+        assert orgskills.source_of(body) is False
+    assert orgskills.manifest_ok("a/b/skills.json") is True
+    for path in ("", "a" * 256, "a//b", ".x", "a/CLAUDE.md", "a\\b"):
+        assert orgskills.manifest_ok(path) is False

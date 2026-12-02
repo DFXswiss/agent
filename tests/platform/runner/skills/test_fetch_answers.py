@@ -1,0 +1,338 @@
+"""U-RUN-skills: reading a skill set from GitHub (ADR-433 section 3, `agent_runner.skills.fetch`).
+
+GitHub is a mock transport of the real client: the pin, the tree, the manifest and only the planned blobs are read;
+a set is kept per commit and read back without a blob request; every answer outside its shape and every GitHub error
+ends in its skill error, and a failure after the pin names the pinned commit. The owner's connection is opened by the
+one place of personal connections (`credentials.acting.opened_for_start`), never a foreign copy of the operator's token.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import hashlib
+import json
+import os
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import httpx
+import pytest
+
+from agent_runner.credentials import acting, cache
+from agent_runner.credentials.cache import CredentialUnavailable
+from agent_runner.github import operator, ops
+from agent_runner.github.client import GitHubClient, GitHubError, RateGate
+from agent_runner.skills import fetch, manifest
+from agent_runner.skills.manifest import SkillError, SkillSet, Source
+from agent_runner.sync.http import HubRefusal, HubTransportError
+
+SHA = "c" * 40
+SOURCE = Source("example-org/team-skills", "main", "skills.json")
+REPO = "/repos/example-org/team-skills"
+SKILL_MD = b"---\nname: review-rules\ndescription: How we review.\n---\n\nRead the diff.\n"
+FILES = {
+    "skills.json": json.dumps({"version": 1, "skills": ["review-rules"]}).encode(),
+    "review-rules/SKILL.md": SKILL_MD,
+    "review-rules/notes/a.md": b"- tests\n",
+    "hooks/pre.sh": b"#!/bin/sh\n",
+}
+
+
+def blob_sha(data: bytes) -> str:
+    return hashlib.sha1(data, usedforsecurity=False).hexdigest()
+
+
+def tree_of(files: dict[str, bytes]) -> list[dict[str, Any]]:
+    entries: list[dict[str, Any]] = []
+    dirs = sorted({"/".join(path.split("/")[:i]) for path in files for i in range(1, path.count("/") + 1)})
+    entries += [{"path": d, "type": "tree", "mode": "040000", "sha": "d" * 40} for d in dirs]
+    entries += [
+        {"path": p, "type": "blob", "mode": "100644", "sha": blob_sha(data), "size": len(data)} for p, data in files.items()
+    ]
+    return entries
+
+
+class Hub:
+    """GitHub's answers for one repository, and the paths it was asked for."""
+
+    def __init__(self, files: dict[str, bytes] | None = None) -> None:
+        self.files = dict(FILES if files is None else files)
+        self.tree: list[dict[str, Any]] = tree_of(self.files)
+        self.truncated: object = False
+        self.asked: list[str] = []
+        self.answers: dict[str, httpx.Response] = {}
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        self.asked.append(path)
+        if path in self.answers:
+            return self.answers[path]
+        if path == f"{REPO}/commits/main":
+            return httpx.Response(200, json={"sha": SHA})
+        if path == f"{REPO}/git/trees/{SHA}":
+            return httpx.Response(200, json={"sha": SHA, "tree": self.tree, "truncated": self.truncated})
+        for data in self.files.values():
+            if path == f"{REPO}/git/blobs/{blob_sha(data)}":
+                content = base64.b64encode(data).decode()
+                return httpx.Response(200, json={"encoding": "base64", "content": content[:4] + "\n" + content[4:]})
+        return httpx.Response(404, json={"message": "Not Found"})
+
+    def blobs(self) -> int:
+        return len([path for path in self.asked if "/git/blobs/" in path])
+
+
+async def _sleep(_seconds: float) -> None:
+    return None
+
+
+@asynccontextmanager
+async def client(hub: Hub) -> AsyncIterator[GitHubClient]:
+    built = GitHubClient(
+        api_url="https://api.github.test",
+        web_url="https://github.test",
+        token="t",
+        wall=lambda: 0.0,
+        sleep=_sleep,
+        gate=RateGate(),
+        transport=httpx.MockTransport(hub.handle),
+    )
+    async with built:
+        yield built
+
+
+def context(tmp_path: Path) -> Any:
+    (tmp_path / "tmp").mkdir(exist_ok=True)
+    return SimpleNamespace(config=SimpleNamespace(tmp_dir=str(tmp_path / "tmp")))
+
+
+def serve(monkeypatch: pytest.MonkeyPatch, hub: Hub) -> None:
+    @asynccontextmanager
+    async def opened(_context: Any, _owner: str) -> AsyncIterator[GitHubClient]:
+        async with client(hub) as github:
+            yield github
+
+    monkeypatch.setattr(fetch, "owner_client", opened)
+
+
+def load(tmp_path: Path, source: Source = SOURCE, timeout: float = fetch.LOAD_TIMEOUT_S) -> SkillSet:
+    return asyncio.run(fetch.load(context(tmp_path), "owner", source, timeout))
+
+
+def failed(tmp_path: Path, source: Source = SOURCE, timeout: float = fetch.LOAD_TIMEOUT_S) -> fetch.Failed:
+    with pytest.raises(fetch.Failed) as raised:
+        load(tmp_path, source, timeout)
+    return raised.value
+
+
+def test_a_set_is_pinned_read_and_kept_per_commit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    hub = Hub()
+    serve(monkeypatch, hub)
+    found = load(tmp_path)
+    assert found.sha == SHA
+    assert found.names == ["review-rules"]
+    assert [f.path for f in found.skills[0].files] == ["SKILL.md", "notes/a.md"]
+    assert hub.blobs() == 3  # the manifest and the two files of the listed skill; never hooks/pre.sh
+    kept = fetch.root(context(tmp_path)) / fetch.kept_name(SOURCE, SHA)
+    assert kept.is_file()
+    again = load(tmp_path)
+    assert again == found
+    assert hub.blobs() == 3  # the kept set: only the pin was asked again
+    kept.write_text("damaged", encoding="utf-8")
+    assert load(tmp_path) == found
+    assert hub.blobs() == 6
+
+
+def test_the_kept_name_ignores_the_case_of_the_repository() -> None:
+    upper = Source("Example-Org/Team-Skills", "main", "skills.json")
+    assert fetch.kept_name(upper, SHA) == fetch.kept_name(SOURCE, SHA)
+    assert fetch.kept_name(SOURCE, SHA) != fetch.kept_name(Source(SOURCE.repo, "main", "other.json"), SHA)
+
+
+@pytest.mark.parametrize(
+    ("kind", "expected"),
+    [
+        ("unauthorized", "github_not_connected"),
+        ("not_found", "source_not_found"),
+        ("forbidden", "source_not_found"),
+        ("conflict", "source_not_found"),
+        ("gone", "source_not_found"),
+        ("unprocessable", "source_not_found"),
+        ("rate_limited", "source_unreachable"),
+        ("unreachable", "source_unreachable"),
+    ],
+)
+def test_github_errors(kind: str, expected: str) -> None:
+    assert fetch.failure(GitHubError(kind)).code == expected
+
+
+def answer(hub: Hub, path: str, body: object, status: int = 200) -> None:
+    hub.answers[path] = httpx.Response(status, json=body)
+
+
+@pytest.mark.parametrize(
+    ("change", "expected", "pinned"),
+    [
+        (lambda hub: answer(hub, f"{REPO}/commits/main", {"message": "No commit"}, 422), "source_not_found", False),
+        (lambda hub: answer(hub, f"{REPO}/commits/main", {"sha": "short"}), "source_unreachable", False),
+        (lambda hub: answer(hub, f"{REPO}/commits/main", ["a list"]), "source_unreachable", False),
+        (lambda hub: setattr(hub, "truncated", True), "tree_truncated", True),
+        (lambda hub: setattr(hub, "tree", "not a list"), "source_unreachable", True),
+        (lambda hub: setattr(hub, "tree", [*hub.tree, "x"]), "source_unreachable", True),
+        (lambda hub: setattr(hub, "tree", [e for e in hub.tree if e["path"] != "skills.json"]), "source_not_found", True),
+    ],
+)
+def test_answers_outside_their_shape(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: Callable[[Hub], None], expected: str, pinned: bool
+) -> None:
+    hub = Hub()
+    change(hub)
+    serve(monkeypatch, hub)
+    failure = failed(tmp_path)
+    assert (failure.code, failure.sha) == (expected, SHA if pinned else None)
+
+
+def manifest_entry(hub: Hub, **values: object) -> None:
+    hub.tree = [{**e, **values} if e["path"] == "skills.json" else e for e in hub.tree]
+
+
+@pytest.mark.parametrize(
+    ("values", "expected"),
+    [
+        ({"type": "tree"}, "source_not_found"),
+        ({"mode": "120000"}, "symlink"),
+        ({"size": "10"}, "source_unreachable"),
+        ({"sha": None}, "source_unreachable"),
+        ({"size": manifest.MAX_MANIFEST_BYTES + 1}, "size_exceeded"),
+    ],
+)
+def test_the_manifest_entry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, values: dict[str, object], expected: str) -> None:
+    hub = Hub()
+    manifest_entry(hub, **values)
+    serve(monkeypatch, hub)
+    assert failed(tmp_path).code == expected
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"encoding": "utf-8", "content": "x"},
+        {"encoding": "base64", "content": 7},
+        {"encoding": "base64", "content": "!!!"},
+        {"encoding": "base64", "content": base64.b64encode(b"other size").decode()},
+    ],
+)
+def test_a_blob_outside_its_shape(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, body: dict[str, object]) -> None:
+    hub = Hub()
+    answer(hub, f"{REPO}/git/blobs/{blob_sha(SKILL_MD)}", body)
+    serve(monkeypatch, hub)
+    assert failed(tmp_path).code == "source_unreachable"
+
+
+def test_a_skill_outside_the_rules_names_its_code(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    hub = Hub({**FILES, "review-rules/SKILL.md": b"---\nname: other\ndescription: d\n---\n"})
+    serve(monkeypatch, hub)
+    assert (failed(tmp_path).code, failed(tmp_path).sha) == ("skill_invalid", SHA)
+
+
+def test_a_load_that_takes_too_long_is_unreachable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    @asynccontextmanager
+    async def slow(_context: Any, _owner: str) -> AsyncIterator[GitHubClient]:
+        await asyncio.sleep(1)
+        async with client(Hub()) as github:
+            yield github
+
+    monkeypatch.setattr(fetch, "owner_client", slow)
+    failure = failed(tmp_path, timeout=0.01)
+    assert (failure.code, failure.sha) == ("source_unreachable", None)
+
+
+@asynccontextmanager
+async def raising(error: Exception | None) -> AsyncIterator[dict[str, Any]]:
+    if error is not None:
+        raise error
+    yield {"token": "t"}
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        (CredentialUnavailable("missing"), "github_not_connected"),
+        (CredentialUnavailable("shared"), "github_not_connected"),
+        (HubRefusal(403, "forbidden", {}), "github_not_connected"),
+        (ops.NotConnected(), "github_not_connected"),
+        (HubTransportError("hub_unreachable"), "source_unreachable"),
+    ],
+)
+def test_the_owner_connection_fails_with_its_error(
+    monkeypatch: pytest.MonkeyPatch, error: Exception, expected: str
+) -> None:
+    monkeypatch.setattr(acting, "opened_for_start", lambda *_args: raising(error))
+
+    async def main() -> None:
+        async with fetch.owner_client(SimpleNamespace(), "owner"):
+            pass  # pragma: no cover - the connection fails first
+
+    with pytest.raises(SkillError) as raised:
+        asyncio.run(main())
+    assert raised.value.code == expected
+
+
+def test_the_owner_connection_gives_a_client_of_the_owner(monkeypatch: pytest.MonkeyPatch) -> None:
+    used: list[tuple[object, str]] = []
+
+    @asynccontextmanager
+    async def client_of(_context: Any, body: dict[str, Any], label: str) -> AsyncIterator[str]:
+        used.append((body, label))
+        yield "client"
+
+    monkeypatch.setattr(acting, "opened_for_start", lambda *_args: raising(None))
+    monkeypatch.setattr(ops, "client_of", client_of)
+
+    async def main() -> object:
+        async with fetch.owner_client(SimpleNamespace(), "owner") as github:
+            return github
+
+    assert asyncio.run(main()) == "client"
+    assert used == [({"token": "t"}, "owner")]
+
+
+@pytest.mark.parametrize("foreign", [True, False])
+def test_the_start_opens_the_owner_connection_through_the_one_place_and_never_a_foreign_copy(
+    monkeypatch: pytest.MonkeyPatch, foreign: bool
+) -> None:
+    opened: list[tuple[str, str]] = []
+
+    @asynccontextmanager
+    async def cached(_context: Any, owner: str, kind: str) -> AsyncIterator[dict[str, Any]]:
+        opened.append((owner, kind))
+        yield {"token": "operator-copy"}
+
+    monkeypatch.setattr(cache, "opened", cached)
+    monkeypatch.setattr(operator, "foreign_copy", lambda _context, _owner, token: foreign and bool(token))
+
+    async def main() -> dict[str, Any]:
+        async with acting.opened_for_start(SimpleNamespace(), "owner") as body:
+            return body
+
+    if foreign:
+        with pytest.raises(CredentialUnavailable) as refused:
+            asyncio.run(main())
+        assert refused.value.reason == "shared"
+    else:
+        assert asyncio.run(main()) == {"token": "operator-copy"}
+    assert opened == [("owner", "github")]
+
+
+def test_kept_sets_beyond_the_bound_are_removed_least_recently_used_first(tmp_path: Path) -> None:
+    for index, name in enumerate(("old.json", "mid.json", "new.json")):
+        path = tmp_path / name
+        path.write_text("x" * 10, encoding="utf-8")
+        os.utime(path, (1000 + index, 1000 + index))
+    assert fetch.trim(tmp_path, 25) == 1
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["mid.json", "new.json"]
+    assert fetch.trim(tmp_path, 100) == 0
+    assert fetch.read(tmp_path / "missing.json") is None

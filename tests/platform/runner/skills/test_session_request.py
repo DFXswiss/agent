@@ -1,0 +1,223 @@
+"""U-RUN-skills: the request amender `skills.org` (ADR-433 sections 4 and 5, `agent_runner.skills.session_request`).
+
+A session of an organization without a source gets nothing and records nothing; with a source it gets the pinned set
+as `harness.skills`, and every start records the sealed `session.status` `skills` and the audit row `session.skills`
+in one transaction. Every failure - an unreadable setting, an older guest, a source that cannot be read - is recorded
+the same way and fails the start with `skills_unavailable`. The amender runs on resume too.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from agent_runner.sessions import service
+from agent_runner.sessions.extensions import request_amenders
+from agent_runner.sessions.records import LocalSession
+from agent_runner.sessions.start import StartFailed
+from agent_runner.skills import fetch, session_request, settings
+from agent_runner.skills.manifest import Skill, SkillFile, SkillSet, Source
+from agent_runner.skills.settings import Setting, Unreadable
+
+SHA = "e" * 40
+SETTING = "01a23652-0000-7000-8000-000000000009"
+SOURCE = Source("example-org/team-skills", "main", "skills.json")
+SET = SkillSet(SOURCE, SHA, (Skill("review-rules", (SkillFile("SKILL.md", b"---\n"),)),))
+
+
+@dataclass
+class Outbox:
+    items: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
+
+    async def enqueue(self, _conn: object, kind: str, body: dict[str, Any]) -> None:
+        self.items.append((kind, body))
+
+
+@dataclass
+class Env:
+    outbox: Outbox = field(default_factory=Outbox)
+    lines: list[str] = field(default_factory=list)
+    transactions: int = 0
+    storage_key: bytes = b"k"
+
+    @asynccontextmanager
+    async def transaction(self) -> AsyncIterator[object]:
+        self.transactions += 1
+        yield object()
+
+    @asynccontextmanager
+    async def read_transaction(self) -> AsyncIterator[object]:
+        yield object()
+
+    def at(self) -> str:
+        return "2026-12-02T12:00:00.000Z"
+
+    def line(self, text: str) -> None:
+        self.lines.append(text)
+
+
+def local() -> LocalSession:
+    return LocalSession(
+        id="01a23652-0000-7000-8000-000000000011",
+        task_id="01a23652-0000-7000-8000-000000000012",
+        org_id="01a23652-0000-7000-8000-000000000013",
+        wg_id="01a23652-0000-7000-8000-000000000014",
+        vm_id="vm-00000001",
+        parent_id=None,
+        depth=0,
+        state="sandbox_ready",
+        claude_session_id=None,
+        model_access="platform",
+        model_id=None,
+        owner_id="01a23652-0000-7000-8000-000000000015",
+        created_at=datetime(2026, 12, 2, tzinfo=UTC),
+        ready_at=None,
+        ended_at=None,
+    )
+
+
+def prepared(
+    monkeypatch: pytest.MonkeyPatch,
+    found: Setting | Unreadable | None,
+    *,
+    guest: bool = True,
+    loaded: SkillSet | fetch.Failed = SET,
+) -> tuple[Env, list[dict[str, Any]]]:
+    env = Env()
+    events: list[dict[str, Any]] = []
+
+    async def load_setting(_conn: object, key: bytes, org: str, wg: str) -> Setting | Unreadable | None:
+        assert (key, org, wg) == (b"k", local().org_id, local().wg_id)
+        return found
+
+    async def current(_pool: object, vm: str | None, version: tuple[int, int, int]) -> bool:
+        assert (vm, version) == ("vm-00000001", (0, 27, 0))
+        return guest
+
+    async def load_set(_context: object, owner: str, source: Source) -> SkillSet:
+        assert (owner, source) == (local().owner_id, SOURCE)
+        if isinstance(loaded, fetch.Failed):
+            raise loaded
+        return loaded
+
+    async def event(_conn: object, _outbox: object, session: LocalSession, **values: Any) -> None:
+        assert session == local()
+        events.append(values)
+
+    monkeypatch.setattr(session_request, "_env", lambda _context: env)
+    monkeypatch.setattr(settings, "load", load_setting)
+    monkeypatch.setattr(session_request, "current_guest", current)
+    monkeypatch.setattr(fetch, "load", load_set)
+    monkeypatch.setattr(session_request, "session_event", event)
+    return env, events
+
+
+def amend(request: dict[str, Any]) -> None:
+    asyncio.run(session_request.amend(SimpleNamespace(pool=object()), local(), request))
+
+
+def test_the_amender_is_registered_for_every_start_and_resume() -> None:
+    found = [a for a in request_amenders() if a.name == "skills.org"]
+    assert len(found) == 1
+    assert found[0].on_resume is True
+    assert found[0].amend is session_request.amend
+
+
+def test_without_a_source_nothing_is_added_or_recorded(monkeypatch: pytest.MonkeyPatch) -> None:
+    env, events = prepared(monkeypatch, None)
+    request: dict[str, Any] = {"harness": {"context_markdown": "c"}}
+    amend(request)
+    assert request == {"harness": {"context_markdown": "c"}}
+    assert (env.outbox.items, events, env.transactions) == ([], [], 0)
+
+
+def test_a_source_gives_the_pinned_set_and_records_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    env, events = prepared(monkeypatch, Setting("wg", SETTING, SOURCE))
+    request: dict[str, Any] = {"harness": {"context_markdown": "c"}}
+    amend(request)
+    assert request["harness"]["skills"] == SET.body()
+    assert events == [
+        {
+            "kind": "session.status",
+            "body": {
+                "state": "skills",
+                "outcome": "loaded",
+                "origin": "wg",
+                **SOURCE.body(),
+                "sha": SHA,
+                "skills": ["review-rules"],
+                "error": None,
+            },
+            "ts": "2026-12-02T12:00:00.000Z",
+        }
+    ]
+    assert env.outbox.items == [
+        (
+            "audit",
+            {
+                "action": "session.skills",
+                "result": "ok",
+                "task_id": local().task_id,
+                "session_id": local().id,
+                "target_kind": "session",
+                "target_id": local().id,
+                "detail": {"outcome": "loaded", "origin": "wg", "sha": SHA, "setting": SETTING, "skills": 1, "error": None},
+            },
+        )
+    ]
+    assert env.transactions == 1
+    assert env.lines == [f"skills loaded session_id={local().id} origin=wg sha={SHA} error=None"]
+
+
+@pytest.mark.parametrize(
+    ("found", "guest", "loaded", "error", "sha"),
+    [
+        (Unreadable("org", SETTING), True, SET, "settings_unreadable", None),
+        (Setting("org", SETTING, SOURCE), False, SET, "guest_outdated", None),
+        (Setting("org", SETTING, SOURCE), True, fetch.Failed("source_not_found", None), "source_not_found", None),
+        (Setting("org", SETTING, SOURCE), True, fetch.Failed("skill_invalid", SHA), "skill_invalid", SHA),
+    ],
+)
+def test_every_failure_is_recorded_and_fails_the_start(  # noqa: PLR0917 - the parameters of one case
+    monkeypatch: pytest.MonkeyPatch,
+    found: Setting | Unreadable,
+    guest: bool,
+    loaded: SkillSet | fetch.Failed,
+    error: str,
+    sha: str | None,
+) -> None:
+    env, events = prepared(monkeypatch, found, guest=guest, loaded=loaded)
+    request: dict[str, Any] = {"harness": {"context_markdown": "c"}}
+    with pytest.raises(StartFailed) as failed:
+        amend(request)
+    assert failed.value.reason == "skills_unavailable"
+    assert "skills" not in request["harness"]
+    detail = {"outcome": "failed", "origin": found.origin, "sha": sha, "setting": SETTING, "skills": 0, "error": error}
+    assert [(kind, body["result"], body["detail"]) for kind, body in env.outbox.items] == [("audit", "failed", detail)]
+    if isinstance(found, Unreadable):
+        assert events == []  # nothing of a source to name; the audit row says what failed
+    else:
+        assert events[0]["body"] == {
+            "state": "skills",
+            "outcome": "failed",
+            "origin": "org",
+            **SOURCE.body(),
+            "sha": sha,
+            "skills": [],
+            "error": error,
+        }
+
+
+def test_the_environment_of_the_daemon(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(service, "service_for", lambda _context: None)
+    with pytest.raises(StartFailed):
+        session_request._env(object())
+    monkeypatch.setattr(service, "service_for", lambda _context: SimpleNamespace(env="the env"))
+    assert session_request._env(object()) == "the env"

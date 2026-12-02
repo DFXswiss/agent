@@ -1,7 +1,7 @@
 # ORG-SKILLS – contract changes
 
-ADR-027 section 3 (additive: every message that was valid stays valid). Decision: ADR-422 (organization skill sets,
-rule E-50).
+ADR-027 section 3 (additive: every message that was valid stays valid). Decision: ADR-433 (organization skill sets,
+rule E-51). This record replaces the placeholder that #422 left on `develop`.
 
 ## Common (`common.json`)
 - `event_kind` and the header kinds add `settings.skills`.
@@ -24,8 +24,9 @@ rule E-50).
 
 ## Guest (`guest/sessions-create.request.json`)
 - `POST /v1/sessions` adds the optional `harness.skills` (1 to 64 skills): installed root-owned and read-only at
-  `$CLAUDE_CONFIG_DIR/skills/`. Sent only to guests 0.25.0 and later; a session whose organization has a source and
+  `$CLAUDE_CONFIG_DIR/skills/`. Sent only to guests 0.27.0 and later; a session whose organization has a source and
   whose guest is older fails `skills_unavailable` (`guest_outdated`) instead of starting without the skills.
+- Version 0.27.0: the contracts the guest bundles change (`scripts/guest_version.py`, HOT-23).
 
 ## Outbox and audit
 - `enums/outbox-audit-actions.json`, `enums/audit-actions.json` (group `session`): `session.skills`;
@@ -33,8 +34,10 @@ rule E-50).
   `outbox/objects.json` `body_audit` inlines it.
 - `api/objects.json` `notification_row.kind` adds `skills.failed` (`ref` = `skills:<setting or empty>:<error>`).
 - `enums/attention.json`: reason `skills_unavailable` in the category `blocked`.
+- `vectors/log-events.json`: the kind matrix includes `settings.skills`.
 
-Producers and consumers: the web client and the agent tool write `settings.skills`; the runner keeps it, writes the
-`skills` status and the audit row, and fails a start with `skills_unavailable`; the hub stores the audit row, notifies
-the admins and derives the attention record. An older hub refuses the new audit action and failure reason, so the
-roll-out is hub first, then the runners and the goldens (guest 0.25.0).
+Producers and consumers: the web client and the agent tool write `settings.skills`; the runner keeps it (runner
+migration `0057_skill_settings`), writes the `skills` status and the audit row, and fails a start with
+`skills_unavailable`; the hub stores the audit row, notifies the admins (hub migration `0062_skill_sets` widens the
+notification kinds) and derives the attention record. An older hub refuses the new audit action and failure reason,
+so the roll-out is hub first, then the runners and the goldens (guest 0.27.0).

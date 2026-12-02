@@ -106,7 +106,8 @@ SPEC_GUEST = {
 SPEC_GUEST_TAR = {("POST", "/v1/sessions/{id}/files/export"), ("POST", "/v1/sessions/{id}/context/export")}
 # 03-api.md section 7.1, nested objects.
 SPEC_GUEST_NESTED = {
-    ("guest/sessions-create.request.json", "/properties/harness"): "context_markdown personal_rules",  # ADR-344
+    # ADR-344 (personal_rules), ADR-433 (skills)
+    ("guest/sessions-create.request.json", "/properties/harness"): "context_markdown personal_rules skills",
     ("guest/sessions-create.request.json", "/properties/model"): "access model_id env",
     ("guest/sessions-create.request.json", "/properties/initial_prompt"): "prompt_id text speaker",
     ("guest/sessions-create.request.json", "/properties/limits"): "memory_max cpu_quota tasks_max runtime_max_sec",

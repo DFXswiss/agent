@@ -84,7 +84,8 @@ CAUSES = frozenset(
 )
 """Session failure reasons the platform is responsible for (`contracts/enums/session-failure-reasons.json`). Not
 here: what a person or the organization decides or must change (`prompt_refused`, `runtime_exceeded`,
-`budget_exceeded`, `credit_exhausted`, `unassigned`, `model_quota_exhausted`), what has its own next attempt
+`budget_exceeded`, `credit_exhausted`, `unassigned`, `model_quota_exhausted`, `skills_unavailable` - an admin must fix
+the organization's skill source, ADR-433 section 5), what has its own next attempt
 (`capacity_exhausted`, `device_failed`) and `oom` (the work of the session itself)."""
 MAX_ATTEMPTS = 3
 """Automatic attempts in a row before the task counts as stuck (module docstring)."""

@@ -71,6 +71,13 @@ as well:
   that may be named as co-authors (the task owner through the prompt that created the task). Prompt events are pruned
   a day after their delivery except the earliest accepted one of each task (`prompts.retention`), so a person whose
   prompts are all pruned can no longer be named.
+
+Start of a session (ADR-433 section 2): the organization's skill set is read when a session starts or resumes, before
+an instruction of the turn is accepted, so there is no acting user and no operation. `opened_for_start(context,
+owner_id)` opens the session owner's own `github` body for that read: the session is the owner's, the read is a GET of
+exactly the source the organization's admins named for every session of the organization, and its result is that
+skill set, the same for every person who writes in the task. No operation, `github.*` type or instruction of another
+person ever reaches this function; a foreign copy of the operator's token does not open (`shared`).
 """
 
 from __future__ import annotations
@@ -273,6 +280,15 @@ async def opened_identity(context: Any, operation: Acting, record: Identity) -> 
         raise cache.CredentialUnavailable("not_actor")
     async with identities.opened(context, record) as body:
         if record.owner_kind == identities.USER and operator.foreign_copy(context, record.owner, body.get("token")):
+            raise cache.CredentialUnavailable("shared")
+        yield body
+
+
+@asynccontextmanager
+async def opened_for_start(context: Any, owner_id: str) -> AsyncIterator[dict[str, Any]]:
+    """The session owner's own `github` body for the start's read of the organization's skills (module docstring)."""
+    async with cache.opened(context, owner_id, "github") as body:
+        if operator.foreign_copy(context, owner_id, body.get("token")):
             raise cache.CredentialUnavailable("shared")
         yield body
 

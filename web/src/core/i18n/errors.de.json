@@ -689,6 +689,11 @@
     "body": "Der Inhalt ist grösser als erlaubt.",
     "action": "Kürze den Inhalt und versuche es noch einmal."
   },
+  "skills_unavailable": {
+    "title": "Skills der Organisation nicht verfügbar",
+    "body": "Die Skill-Quelle, die ein Admin für diese Organisation genannt hat, ließ sich nicht lesen, festlegen oder prüfen, oder die VM der Workgroup hat einen zu alten Guest; die Session ist nicht ohne die Skills gestartet.",
+    "action": "Bitte einen Admin, die Quelle unter Einstellungen → Skills der Organisation zu prüfen, und starte den Task dann noch einmal."
+  },
   "stalled": {
     "title": "Session hing fest",
     "body": "Die Session blieb länger im Start, im Wiederaufnehmen oder im Anhalten, als die Plattform erlaubt; die Plattform hat sie beendet.",

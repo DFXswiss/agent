@@ -49,6 +49,7 @@ const BY_RECORD: Readonly<Record<string, AgentState>> = {
   'blocked/limit_reached': 'failed',
   'blocked/vm_set_aside': 'failed',
   'blocked/quota_wait': 'paused',
+  'blocked/skills_unavailable': 'failed',
   'working/queued': 'starting',
   'working/starting': 'starting',
   'working/working': 'working',

@@ -689,6 +689,11 @@
     "body": "The content is larger than allowed.",
     "action": "Shorten the content and try again."
   },
+  "skills_unavailable": {
+    "title": "Organization skills unavailable",
+    "body": "The skill source an admin named for this organization could not be read, pinned or checked, or the workgroup's VM runs a guest that is too old; the session did not start without the skills.",
+    "action": "Ask an admin to check the source in Settings → Organization skills, then retry the task."
+  },
   "stalled": {
     "title": "Session stalled",
     "body": "The session stayed longer in a start, resume or stop than the platform allows, so the platform ended it.",

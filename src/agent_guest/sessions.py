@@ -13,6 +13,8 @@
 * no login of Claude Code's own: every create, resume and restore removes ``home/.claude/.credentials.json``
   (``forget_logins``, HOT-26) - the model access is the gateway's (``ANTHROPIC_AUTH_TOKEN`` = session token), and an
   old login file kept in a resumed or restored sandbox would win over it ("OAuth access token has expired")
+* the organization's skills of ``harness.skills`` at ``home/.claude/skills``, root-owned and read-only, replacing any
+  earlier set at every create, resume and restore (``skills.py``, ADR-433)
 * the harness file ``/run/agent-guest/harness/<id>.md`` (``harness.py``; the name of the start's ``profile`` decides
   about its block ``## Process analysis``, ADR-097)
 * journal ``session.state sandbox_ready`` with ``harness_version``
@@ -116,7 +118,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Protocol
 
-from agent_guest import contexts, harness, profiles, registry, tmux, toolsready
+from agent_guest import contexts, harness, profiles, registry, skills, tmux, toolsready
 from agent_guest.clock import iso_ms
 from agent_guest.control import ControlContext
 from agent_guest.driver import AgentDriver, ClaudeCodeDriver, DriverError, Launch
@@ -435,6 +437,10 @@ class SessionManager:
             raise SessionError("request_invalid")
         if any("\x00" in text or not _encodable(text) for text in texts):
             raise SessionError("request_invalid")
+        try:
+            skills.check(data["harness"].get("skills"))
+        except ValueError:
+            raise SessionError("request_invalid") from None
 
     def _facts(self, data: Mapping[str, Any], restarted: bool) -> harness.SessionFacts:
         limits, profile = data["limits"], data.get("profile")
@@ -527,6 +533,7 @@ class SessionManager:
             if staged is not None:
                 contexts.restore(staged, base, lambda path: self.system.chown(path, uid))
             forget_logins(base)
+            skills.install(base, data["harness"].get("skills"))
             harness.write(self.paths.harness_file(session_id), text)
             undo.append(lambda: Path(self.paths.harness_file(session_id)).unlink(missing_ok=True))
             keys = notice_keys(
@@ -625,6 +632,7 @@ class SessionManager:
             if staged is not None:
                 contexts.restore(staged, base, lambda path: self.system.chown(path, existing.uid))
             forget_logins(base)
+            skills.install(base, data["harness"].get("skills"))
             harness.write(self.paths.harness_file(existing.id), text)
             meta = {
                 "request_sha256": digest,

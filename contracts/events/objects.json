@@ -842,6 +842,81 @@
             "until"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "the organization's skill set of this start of the session (ADR-433 section 5): loaded with the commit it was pinned to, or failed with the error (the session then fails skills_unavailable); sealed, so it names the source",
+          "properties": {
+            "state": {
+              "type": "string",
+              "const": "skills"
+            },
+            "outcome": {
+              "type": "string",
+              "enum": [
+                "loaded",
+                "failed"
+              ]
+            },
+            "origin": {
+              "type": "string",
+              "enum": [
+                "org",
+                "wg"
+              ],
+              "description": "org: the organization's source; wg: the workgroup's override"
+            },
+            "repo": {
+              "$ref": "../ops/objects.json#/$defs/repo"
+            },
+            "ref": {
+              "$ref": "../ops/objects.json#/$defs/ref"
+            },
+            "manifest": {
+              "$ref": "../ops/objects.json#/$defs/rel_path"
+            },
+            "sha": {
+              "anyOf": [
+                {
+                  "$ref": "../ops/objects.json#/$defs/sha"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "the commit the source was pinned to; null when it could not be resolved"
+            },
+            "skills": {
+              "type": "array",
+              "items": {
+                "$ref": "../skills/manifest.json#/$defs/skill_name"
+              },
+              "maxItems": 64,
+              "description": "the names of the delivered skills (empty when failed)"
+            },
+            "error": {
+              "anyOf": [
+                {
+                  "$ref": "../common.json#/$defs/skill_error"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "state",
+            "outcome",
+            "origin",
+            "repo",
+            "ref",
+            "manifest",
+            "sha",
+            "skills",
+            "error"
+          ],
+          "additionalProperties": false
         }
       ]
     },
@@ -3010,6 +3085,47 @@
         "org_name",
         "wg_name",
         "members"
+      ],
+      "additionalProperties": false
+    },
+    "skill_source": {
+      "type": "object",
+      "description": "where the organization's Claude Code skills come from (ADR-433 section 1): a GitHub repository, a branch or a full commit SHA, and the repository-relative path of the manifest (contracts/skills/manifest.json)",
+      "properties": {
+        "repo": {
+          "$ref": "../ops/objects.json#/$defs/repo"
+        },
+        "ref": {
+          "$ref": "../ops/objects.json#/$defs/ref"
+        },
+        "manifest": {
+          "$ref": "../ops/objects.json#/$defs/rel_path"
+        }
+      },
+      "required": [
+        "repo",
+        "ref",
+        "manifest"
+      ],
+      "additionalProperties": false
+    },
+    "body_settings_skills": {
+      "type": "object",
+      "description": "The skill source of the organization (header ref = the organization ID) or a workgroup's override (header ref = the workgroup ID), ADR-433 section 1; the newest verified event of a ref wins (scope_seq). source null removes the organization's source or the workgroup's override.",
+      "properties": {
+        "source": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/skill_source"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "source"
       ],
       "additionalProperties": false
     }

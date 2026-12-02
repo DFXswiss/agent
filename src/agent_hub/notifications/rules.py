@@ -54,6 +54,9 @@ A `notification` row is content-free: recipient, kind, org, workgroup, task, a r
   transaction; `ref` = the entry, nothing for an entry sent with `notify:true`, which notifies every reader already)
   and the close of the task (`ref` = `completed`, `created_at` = the close) reach the owner and the assignee except
   the author or closer (the user of an agent), each only while it reads the task's workgroup, once per reference.
+- `skills.failed` (`agent_hub.notifications.skills`, ADR-433 section 5): to every admin of the organization when the
+  hub stores a runner's audit row `session.skills` with the outcome `failed`; `ref` = `skills:<setting>:<error>`, not
+  again while the same one is unread.
 - `rotation.required` is no longer created (KOR-34, ADR-058 section 3: owed rotations run silently in the admins'
   browsers, 06-web.md section 11 job 4); the kind stays valid so that existing rows still list and render.
 

@@ -78,6 +78,9 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | rules-show | settings/personal-rules (the personal rules every new session reads; ADR-344) | `rules show` | done |
 | rules-save | settings/personal-rules (save the rules: a new version of the record `personal_rules`) | `rules set` | done |
 | rules-remove | settings/personal-rules (remove the rules) | `rules clear` | done |
+| org-skills-show | settings/org-skills (the organization's skill source, the workgroup overrides and the newest starts; ADR-433) | `org skills show` | done |
+| org-skills-set | settings/org-skills (an admin names the source of the organization or a workgroup) | `org skills set` | done |
+| org-skills-clear | settings/org-skills (an admin removes the source or a workgroup's override) | `org skills clear` | done |
 | model-quotas | settings/model-quotas (model access and quotas of the active organization: own subscription, operator subscriptions with state and release or "not readable" with the last observed limit, DFX access, summary; ADR-081) | `quotas --org` | done |
 | github-status | settings/github | `github status` | done |
 | github-connect | settings/github | `github connect --device --request --wait` | done |

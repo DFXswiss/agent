@@ -109,6 +109,8 @@ SPEC_SESSION_FAILURES = (
     " vm_set_aside"
     # ADR-371 (contracts/changes/HOT-51.md): the hub's watchdog ended the session in a transitional state
     " stalled"
+    # ADR-433 section 5 (contracts/changes/ORG-SKILLS.md): the organization's skill set could not be used
+    " skills_unavailable"
 )
 # 03-api.md section 6.1 / 02-data-model.md section 4.
 SPEC_OUTBOX_KINDS = (
@@ -126,6 +128,7 @@ SPEC_OUTBOX_AUDIT = (
     " dfx.read"  # ADR-110 section 6 (contracts/changes/DBG-01.md)
     " session.continued"  # ADR-070 addendum HOT-28 (contracts/changes/HOT-28.md)
     " ci.job"  # spec 16 section 18.1 (contracts/changes/CI-01.md)
+    " session.skills"  # ADR-433 section 5 (contracts/changes/ORG-SKILLS.md)
 )
 # 03-api.md section 8.1: the session platform tools that read (request_operation writes).
 SPEC_MCP_TOOLS = (
@@ -221,6 +224,8 @@ ADR106_AUDIT = "vnc.connect vnc.close"
 ADR113_AUDIT = "github.enablement"
 # spec 16 section 18.1 (CI-01): one step of the platform's own checks of a pull request head
 CI01_AUDIT = "ci.job"
+# ADR-433 section 5 (contracts/changes/ORG-SKILLS.md): the organization's skill set of one start of a session
+ADR433_AUDIT = "session.skills"
 SPEC_TASK_STATES = "scheduling starting working idle failed closed"
 # 03-api.md section 4.6.2, ADR-075 section 7: reasons of a waiting task beyond the session failure reasons
 SPEC_WAITING_REASONS = (
@@ -239,7 +244,8 @@ SPEC_ATTENTION = {
         " device_failed"  # ADR-087
         " limit_reached"  # ADR-088
         " vm_set_aside"  # HOT-34
-        " quota_wait",  # 2026-12-01: no agent works while it waits (before: working)
+        " quota_wait"  # 2026-12-01: no agent works while it waits (before: working)
+        " skills_unavailable",  # ADR-433 section 5
     ),
     "working": ("since_desc", "queued starting working operation subagents"),
     "done": ("since_desc", "idle closed"),
@@ -259,6 +265,7 @@ SPEC_EVENT_MATRIX = [
     ("whiteboard.edit", "wg", "user", "wg_write"),
     ("whiteboard.delete", "wg", "user", "wg_write"),
     ("settings.workgroup", "wg", "user", "wg_write"),
+    ("settings.skills", "org", "user", "org_admin"),  # ADR-433 section 1 (contracts/changes/ORG-SKILLS.md)
     ("support.info", "wg", "user", "wg_release"),  # ADR-096 (contracts/changes/KOR-56.md)
     ("task.meta", "wg", "user", "wg_write"),
     ("task.meta", "wg", "device", "device_assigned_wg"),
@@ -290,7 +297,9 @@ SPEC_EVENT_KINDS = (
     "org.profile wg.profile member.profile member.name topic.profile device.profile task.meta task.agent_name prompt"
     " session.input"
     " whiteboard.entry"
-    " whiteboard.edit whiteboard.delete settings.workgroup support.info session.output session.tool session.hook"
+    " whiteboard.edit whiteboard.delete settings.workgroup"
+    " settings.skills"  # ADR-433 section 1
+    " support.info session.output session.tool session.hook"
     " session.file"
     " session.status session.error operation.params operation.result platform.read workvm.run"
     " workvm.state test.run browser.action browser.state mac.state"

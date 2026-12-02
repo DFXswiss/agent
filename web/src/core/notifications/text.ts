@@ -136,6 +136,16 @@ export function subscriptionNeedOf(row: Pick<NotificationRow, 'ref'>): { blocker
 export const REPLY_KIND = 'task.reply';
 export const COMPLETED_REF = 'completed';
 
+/** The organization's skill source could not be used for a session start (ADR-433 section 5); `ref` =
+ *  `skills:<settings.skills event ID or empty>:<skill error>`. */
+export const SKILLS_KIND = 'skills.failed';
+
+/** The skill error of a `skills.failed` row, empty when malformed. */
+export function skillsError(row: Pick<NotificationRow, 'ref'>): string {
+  const [prefix = '', , error = ''] = (row.ref ?? '').split(':');
+  return prefix === 'skills' ? error : '';
+}
+
 /** The reasons of an `operator.request` (ADR-079 section 4). */
 export const OPERATOR_REASONS = ['credit_exhausted', 'platform_access_required'];
 
@@ -200,6 +210,8 @@ export function notificationMessage(row: NotificationRow, names: Names, fallback
     }
     case 'device.needed':
       return { key: 'notifications.text.device.needed', params: { wg, org } };
+    case SKILLS_KIND:
+      return { key: 'notifications.text.skills.failed', params: { task, org, error: skillsError(row) } };
     case 'support.release': {
       const change = RELEASE_REFS[row.ref ?? ''] ?? 'unknown';
       return { key: `notifications.text.support.release.${change}`, params: { wg, org } };
@@ -234,7 +246,8 @@ export function notificationTarget(row: NotificationRow, member = true): string 
     // one click opens the subscription's login (and with it a new check for humans) on "My subscriptions"
     return subscription === '' ? '/subscriptions' : `/subscriptions?login=${encodeURIComponent(subscription)}`;
   }
-  if (row.org_id === null) return '/settings';
+  // the source is set in the section "Organization skills" of the settings (ADR-433 section 6)
+  if (row.org_id === null || row.kind === SKILLS_KIND) return '/settings';
   if (!member && row.kind.startsWith('support.')) return '/support';
   const org = `/o/${encodeURIComponent(row.org_id)}`;
   switch (row.kind) {

@@ -1,0 +1,215 @@
+"""Reading an organization skill set from GitHub, pinned to a commit and kept per commit (ADR-433 section 3).
+
+`load(context, owner_id, source)` gives the `SkillSet` of a source for one start of a session:
+
+1. a client with the task owner's own GitHub connection (`owner_client`: the owner's `github` credential record from
+   the device's cache, fetched once when it is not cached, opened by the one place of personal connections,
+   `credentials.acting.opened_for_start`; `github.ops.client_of`) - no connection, a record that does not open, a
+   foreign copy of the operator's token or GitHub refusing the token (`401`) is `github_not_connected`;
+2. the pin: `GET /repos/{repo}/commits/{ref}` - a branch is resolved to the SHA of its head, a SHA stays (and GitHub
+   confirms that this connection reads the commit). The client's response cache (HOT-52) answers a SHA without a
+   request and asks a branch again with `If-None-Match`;
+3. the set kept for `(repository, SHA, manifest)` in `<runner home>/skill-sets/` (`root`), when there is one: a commit
+   never changes, and the pin of step 2 already showed that the owner's connection reads it;
+4. else the commit's tree (`GET /repos/{repo}/git/trees/{sha}?recursive=1`; `truncated: true` is `tree_truncated`), the
+   manifest's blob, the plan of `manifest.plan` (every limit before a blob is read), every planned blob
+   (`GET /repos/{repo}/git/blobs/{sha}`, its decoded size must be the tree's) and `manifest.check_skill`; the set is
+   then kept (written to a temporary file and renamed, the least recently used kept sets beyond `CACHE_BYTES` removed).
+
+GitHub's failures: `404`, `409`, `410`, `422` and `403` (the connection does not reach the repository, the ref or the
+manifest does not exist) are `source_not_found`; network errors, `5xx`, rate limits and answers outside their shape
+are `source_unreachable`. The whole load is bounded by `LOAD_TIMEOUT_S` (`source_unreachable`). A failure names the
+commit it was pinned to, when the pin succeeded (`Failed.sha`). File work runs outside the event loop's thread
+(`bulkio`, HOT-49). Nothing of a set leaves the device but the session's copy: the hub sees no content.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import binascii
+import hashlib
+import os
+import tempfile
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+from urllib.parse import quote
+
+from agent_runner import bulkio
+from agent_runner.credentials import acting
+from agent_runner.credentials.cache import CredentialUnavailable
+from agent_runner.github import ops
+from agent_runner.github.client import GitHubClient, GitHubError
+from agent_runner.skills import manifest
+from agent_runner.skills.manifest import SkillError, SkillSet, Source
+from agent_runner.sync.http import HubRefusal, HubTransportError
+
+DIRECTORY = "skill-sets"
+CACHE_BYTES = 256 * 1024 * 1024
+LOAD_TIMEOUT_S = 60.0
+NOT_FOUND_KINDS = frozenset({"not_found", "conflict", "gone", "unprocessable", "forbidden"})
+
+
+class Failed(Exception):
+    """A load that failed with its `skill_error` code and the commit it was pinned to (None before the pin)."""
+
+    def __init__(self, code: str, sha: str | None) -> None:
+        super().__init__(code)
+        self.code = code
+        self.sha = sha
+
+
+def root(context: Any) -> Path:
+    """`<runner home>/skill-sets`, next to `tmp` and not emptied at a daemon start (a commit never changes)."""
+    return Path(context.config.tmp_dir).parent / DIRECTORY
+
+
+def kept_name(source: Source, sha: str) -> str:
+    """The file of a kept set: a hash of the repository (case-insensitive like GitHub), commit and manifest."""
+    seed = "\n".join((source.repo.lower(), sha, source.manifest))
+    return hashlib.sha256(seed.encode("utf-8")).hexdigest() + ".json"
+
+
+def failure(error: GitHubError) -> SkillError:
+    """The skill error of a GitHub failure (module docstring)."""
+    if error.kind == "unauthorized":
+        return SkillError("github_not_connected")
+    if error.kind in NOT_FOUND_KINDS:
+        return SkillError("source_not_found")
+    return SkillError("source_unreachable")
+
+
+@asynccontextmanager
+async def owner_client(context: Any, owner_id: str) -> AsyncIterator[GitHubClient]:
+    """A client with the owner's own GitHub connection (module docstring, step 1)."""
+    try:
+        async with (
+            acting.opened_for_start(context, owner_id) as body,
+            ops.client_of(context, body, owner_id) as client,
+        ):
+            yield client
+    except (CredentialUnavailable, HubRefusal, ops.NotConnected):
+        raise SkillError("github_not_connected") from None
+    except HubTransportError:
+        raise SkillError("source_unreachable") from None
+
+
+async def _get(github: GitHubClient, path: str, params: dict[str, str | int] | None = None) -> dict[str, Any]:
+    try:
+        answer = await github.request("GET", path, params=params)
+    except GitHubError as error:
+        raise failure(error) from None
+    if not isinstance(answer.data, dict):
+        raise SkillError("source_unreachable")
+    return answer.data
+
+
+def _repo(source: Source) -> str:
+    return "/repos/" + quote(source.repo, safe="/")
+
+
+async def pin(github: GitHubClient, source: Source) -> str:
+    """The commit SHA of the source's ref (module docstring, step 2)."""
+    data = await _get(github, f"{_repo(source)}/commits/{quote(source.ref, safe='')}")
+    sha = data.get("sha")
+    if not isinstance(sha, str) or len(sha) != 40 or any(c not in "0123456789abcdef" for c in sha):
+        raise SkillError("source_unreachable")
+    return sha
+
+
+async def blob(github: GitHubClient, source: Source, sha: str, size: int) -> bytes:
+    """One blob's bytes; its size must be the one the tree named."""
+    data = await _get(github, f"{_repo(source)}/git/blobs/{sha}")
+    content = data.get("content")
+    if data.get("encoding") != "base64" or not isinstance(content, str):
+        raise SkillError("source_unreachable")
+    try:
+        found = base64.b64decode(content.replace("\n", ""), validate=True)
+    except (binascii.Error, ValueError):
+        raise SkillError("source_unreachable") from None
+    if len(found) != size:
+        raise SkillError("source_unreachable")
+    return found
+
+
+def read(path: Path) -> SkillSet | None:
+    """A kept set (its access time renewed for the trim); None when there is none or it is damaged."""
+    try:
+        text = path.read_text(encoding="utf-8")
+        os.utime(path)
+    except (OSError, UnicodeDecodeError):
+        return None
+    return SkillSet.from_json(text)
+
+
+async def _take(github: GitHubClient, source: Source, sha: str) -> SkillSet:
+    """Steps 4 of the module docstring."""
+    data = await _get(github, f"{_repo(source)}/git/trees/{sha}", {"recursive": 1})
+    tree = data.get("tree")
+    if data.get("truncated") is True:
+        raise SkillError("tree_truncated")
+    if not isinstance(tree, list) or not all(isinstance(entry, dict) for entry in tree):
+        raise SkillError("source_unreachable")
+    entry = next((e for e in tree if e.get("path") == source.manifest), None)
+    if entry is None or entry.get("type") != "blob":
+        raise SkillError("source_not_found")
+    if str(entry.get("mode")) == manifest.LINK_MODE:
+        raise SkillError("symlink")
+    size = entry.get("size")
+    if type(size) is not int or not isinstance(entry.get("sha"), str):
+        raise SkillError("source_unreachable")
+    if size > manifest.MAX_MANIFEST_BYTES:
+        raise SkillError("size_exceeded")
+    dirs = manifest.listed(await blob(github, source, str(entry["sha"]), size))
+    skills = []
+    for planned in manifest.plan(tree, source.manifest, dirs):
+        contents = {path: await blob(github, source, blob_sha, length) for path, blob_sha, length in planned.files}
+        skills.append(manifest.check_skill(planned, contents))
+    return SkillSet(source, sha, tuple(skills))
+
+
+def trim(directory: Path, keep_bytes: int) -> int:
+    """Remove the least recently used kept sets until the rest fits `keep_bytes`; the number removed."""
+    files = sorted(directory.glob("*.json"), key=lambda path: path.stat().st_atime, reverse=True)
+    used, removed = 0, 0
+    for path in files:
+        used += path.stat().st_size
+        if used > keep_bytes:
+            path.unlink(missing_ok=True)
+            removed += 1
+    return removed
+
+
+def _keep(directory: Path, name: str, found: SkillSet) -> None:
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    handle, temporary = tempfile.mkstemp(dir=directory, prefix=".kept-")
+    with os.fdopen(handle, "w", encoding="utf-8") as out:
+        out.write(found.to_json())
+    os.replace(temporary, directory / name)
+    trim(directory, CACHE_BYTES)
+
+
+async def _load(context: Any, owner_id: str, source: Source, pinned: list[str]) -> SkillSet:
+    async with owner_client(context, owner_id) as github:
+        sha = await pin(github, source)
+        pinned.append(sha)
+        directory, name = root(context), kept_name(source, sha)
+        kept = await bulkio.run(read, directory / name)
+        if kept is not None and kept.sha == sha and kept.source == source:
+            return kept
+        found = await _take(github, source, sha)
+    await bulkio.run(_keep, directory, name, found)
+    return found
+
+
+async def load(context: Any, owner_id: str, source: Source, timeout: float = LOAD_TIMEOUT_S) -> SkillSet:
+    """The set of `source` for a start (module docstring); `Failed` with the code and the pinned commit."""
+    pinned: list[str] = []
+    try:
+        return await asyncio.wait_for(_load(context, owner_id, source, pinned), timeout)
+    except SkillError as error:
+        raise Failed(error.code, pinned[0] if pinned else None) from None
+    except TimeoutError:
+        raise Failed("source_unreachable", pinned[0] if pinned else None) from None

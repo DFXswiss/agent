@@ -1295,6 +1295,16 @@ the pool whose binding ended, and for any other access. Deltas of different subs
   its 65 536 characters. Rules that do not open or are outside the contract start the session without them (fact line
   `runner.rules unusable … reason=…`, never the text). They are no fact lines: a resumed conversation keeps the rules
   of its first start. `RULES.md` says they apply to the whole session and never lift a rule of the harness.
+- Organization skills (ADR-433, rule E-51): the inbox consumer `skills.settings` keeps the newest verified
+  `settings.skills` event per organization and `ref` (`runner.skill_settings`, migration `0057_skill_settings`; a body
+  outside the contract is refused like every inbound check). The request amender `skills.org` (`on_resume`) runs at
+  every start and resume: the source of the session's workgroup (its override, else the organization's source; none:
+  nothing is added); the guest must be 0.27.0 or later; the source is pinned (`GET /repos/{repo}/commits/{ref}`)
+  with the task owner's own GitHub connection (`credentials.acting.opened_for_start`), the listed skill directories
+  are read and checked (`agent_runner/skills/manifest.py`) and kept per commit in `<runner home>/skill-sets/`, and
+  the set goes as `harness.skills` to the guest, which installs it root-owned and read-only at
+  `$CLAUDE_CONFIG_DIR/skills/`. Every start records the sealed `session.status` `skills` and the outbox audit
+  `session.skills`; a failure fails the start `skills_unavailable`.
 - Rendered by control into `/run/agent-guest/harness/<session_id>.md` (root, 0444) = RULES.md + context;
   `harness_version` (sha256 of RULES.md) journaled in `session.state` and stored at the hub transition reason.
   Placed via `--append-system-prompt-file` (top-level system prompt; Spike C: mid-conversation system messages

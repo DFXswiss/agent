@@ -51,6 +51,7 @@
   "reason.subagents": "Helpers are working",
   "reason.quota_wait": "Waiting for model quota",
   "reason.quota_wait.at": "Waiting for model quota – continues at {time}",
+  "reason.skills_unavailable": "The organization's skills could not be loaded – the admins were notified",
   "reason.idle": "Result ready – waiting for you to close or continue",
   "reason.closed": "Closed",
   "generic.needs_decision": "Needs a decision",

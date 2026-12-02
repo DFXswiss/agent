@@ -180,6 +180,20 @@
       }
     },
     {
+      "kind": "settings.skills",
+      "scope": "org",
+      "authors": [
+        "user"
+      ],
+      "right": "org_admin",
+      "header": {
+        "wg": "empty",
+        "task": "empty",
+        "ref": "set"
+      },
+      "note": "ref = the organization ID (its skill source) or a workgroup ID (that workgroup's override), ADR-433"
+    },
+    {
       "kind": "support.info",
       "scope": "wg",
       "authors": [

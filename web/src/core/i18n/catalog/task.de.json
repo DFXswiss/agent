@@ -75,6 +75,8 @@
   "chat.status.stopped": "Session beendet",
   "chat.status.closed": "Task geschlossen",
   "chat.status.other": "Session-Zustand: {state}",
+  "chat.status.skills.loaded": "Skills der Organisation: {count} aus {repo} @ {ref}, Commit {sha}",
+  "chat.status.skills.failed": "Skills der Organisation aus {repo} @ {ref} ließen sich nicht laden ({error})",
   "chat.countdown.failed": "Die Session konnte nicht starten: {reason}",
   "chat.countdown.starting": "Session startet",
   "sessions.label": "Sessions",

@@ -51,6 +51,7 @@
   "reason.subagents": "Helfer arbeiten",
   "reason.quota_wait": "Wartet auf Modellkontingent",
   "reason.quota_wait.at": "Wartet auf Modellkontingent – weiter um {time}",
+  "reason.skills_unavailable": "Die Skills der Organisation ließen sich nicht laden – die Admins sind benachrichtigt",
   "reason.idle": "Ergebnis liegt vor – wartet darauf, dass du abschließt oder weitermachst",
   "reason.closed": "Abgeschlossen",
   "generic.needs_decision": "Braucht eine Entscheidung",

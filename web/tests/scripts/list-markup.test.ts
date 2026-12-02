@@ -35,6 +35,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'the three consents of a new account and the organisations the user belongs to (a handful)',
   },
   'src/ui/settings/SettingsScreen.tsx': { count: 1, reason: 'settings sections of the registry (a handful)' },
+  'src/ui/settings/sections/org-skills/index.tsx': {
+    count: 4,
+    reason:
+      'the workgroups of the organization with their skill source and as choices of the form (a handful), the three fields of a' +
+      ' source and the newest 20 starts (ADR-433)',
+  },
   'src/ui/screens/task/Tabs.tsx': { count: 1, reason: 'task tabs of the registry (a handful)' },
   'src/ui/screens/workgroups/WorkgroupsScreen.tsx': {
     count: 3,

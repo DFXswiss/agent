@@ -1547,6 +1547,18 @@
       "action": "Kürze den Inhalt und versuche es noch einmal."
     }
   },
+  "skills_unavailable": {
+    "en": {
+      "title": "Organization skills unavailable",
+      "body": "The skill source an admin named for this organization could not be read, pinned or checked, or the workgroup's VM runs a guest that is too old; the session did not start without the skills.",
+      "action": "Ask an admin to check the source in Settings → Organization skills, then retry the task."
+    },
+    "de": {
+      "title": "Skills der Organisation nicht verfügbar",
+      "body": "Die Skill-Quelle, die ein Admin für diese Organisation genannt hat, ließ sich nicht lesen, festlegen oder prüfen, oder die VM der Workgroup hat einen zu alten Guest; die Session ist nicht ohne die Skills gestartet.",
+      "action": "Bitte einen Admin, die Quelle unter Einstellungen → Skills der Organisation zu prüfen, und starte den Task dann noch einmal."
+    }
+  },
   "statement_invalid": {
     "en": {
       "title": "Sign-in statement invalid",

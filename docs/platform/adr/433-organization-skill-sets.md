@@ -1,0 +1,165 @@
+# ADR-433: Organization skill sets – an admin-named GitHub source, pinned at every session start, delivered read-only
+
+Status: Accepted (2026-12-02)
+
+- [KONZEPT](../KONZEPT.md): [E-51](../KONZEPT.md#e-51), [§10 Punkt 1](../KONZEPT.md#k-10-b1), [§5 Punkt 2](../KONZEPT.md#k-5-b2), [§5 Punkt 4](../KONZEPT.md#k-5-b4), [§9 Punkt 3](../KONZEPT.md#k-9-b3), [E-32](../KONZEPT.md#e-32)
+- Deviates from DESIGN.md: no
+- Summary: An org admin names a skill source (GitHub repository, branch or commit, manifest path) for the organization, optionally overridden per workgroup, as a sealed `settings.skills` event; at every start and resume of a session the runner pins the source to a commit with the task owner's own GitHub connection, reads only the listed skill directories, validates and keeps them per commit, and the guest installs them root-owned and read-only into the session's user-level skills directory (guest 0.27.0); the SHA is recorded in a sealed session status and the audit `session.skills`; a source that cannot be used fails the session `skills_unavailable` and notifies the admins
+
+Implements rule [E-51](../KONZEPT.md#e-51) (all development on agent.dfx.swiss, the team's rules in every session) for
+the rules and knowledge a team keeps as Claude Code skills, and extends the standardised harness of every session
+([§10 Punkt 1](../KONZEPT.md#k-10-b1)).
+
+## Context
+[E-51](../KONZEPT.md#e-51): every employee works on the platform only, so without this ADR every person would copy
+rules into prompts or lose them. Teams keep those rules as Claude Code skills (a directory per skill with `SKILL.md`) in
+an own repository - often a private one. A platform session gets a fresh home at every start, and the harness keeps
+`.claude/` and `CLAUDE.md` away from the session itself ([ADR-045](045-final-attack-gate-hardening.md)); personal rules
+([ADR-344](344-personal-harness-rules.md)) are one Markdown text of one user. Nothing gives every session of an
+organization the team's skills, the same for everybody, pinned and visible.
+
+## Decision
+1. **The source is an admin's setting.** An admin of the organization writes a `settings.skills` event of the
+   organization's scope (`contracts/events/settings.skills.json`): header `ref` the organization ID names the
+   organization's source, a workgroup ID that workgroup's override; body `{source: {repo, ref, manifest} | null}`.
+   - `repo` is `owner/name` (03-api.md section 9), `ref` a branch name or a full commit SHA (40 hex digits), `manifest`
+     the repository-relative path of the manifest (plain segments, no leading dot, no protected name).
+   - The newest verified event of a `ref` wins (`scope_seq`); `source: null` removes it. A session of a workgroup uses
+     the workgroup's override when it names a source, else the organization's source, else none.
+   - There is **no default**: the platform names no repository, and nothing happens without an admin's setting.
+   - The runner keeps the newest verified event per target as received with the author's verified signing key
+     (`runner.skill_settings`, filled by the inbox consumer `skills.settings`; migration `0057_skill_settings`) and
+     opens it only into memory. A stored event that no longer opens or a body outside the contract fails
+     (`settings_unreadable`): it may have named a source.
+2. **Zero knowledge.** The source is sealed under the organization's scope key like every setting; the skills are
+   repository content of the device, read like `github.checkout` reads a repository, and never reach the hub. The hub
+   sees the kind, the `ref`, the commit SHA, the number of skills and error codes - never the repository, the paths or
+   a byte of a skill.
+   - **GitHub.** The task owner's own GitHub connection: the owner's `github` credential record, opened from the
+     device's credential cache like the harness line "GitHub of the task owner" (`sessions/harness.py`
+     `github_login`). A start has no instruction of its own whose person could act
+     ([ADR-070](070-personal-connections-follow-the-instruction.md) decides the person per operation), so the
+     session's owner reads the source. The body is opened by the one place of personal connections
+     (`credentials/acting.py` `opened_for_start`, which also refuses a foreign copy of the operator's token); no
+     operation and no instruction of another person reaches it, and the read is a GET of exactly the source the admins
+     named, whose result every session of the organization gets alike. The repository may be private; the owner's
+     connection must reach it ([§9 Punkt 3](../KONZEPT.md#k-9-b3)). No connection: `github_not_connected`.
+3. **Pin, read, validate, keep** (`agent_runner/skills/fetch.py`, `manifest.py`).
+   - **Pin.** `GET /repos/{repo}/commits/{ref}`: a branch becomes the SHA of its head, a SHA stays (GitHub confirms the
+     commit and the access). The answer is kept in the response cache of HOT-52: a SHA is never asked again, a branch
+     is asked with `If-None-Match`.
+   - **Kept per commit.** A set read before for `(repository, SHA, manifest)` is taken from
+     `<runner home>/skill-sets/` (at most 256 MiB, least recently used removed first): a commit never changes.
+   - **Read.** Else the commit's tree (`git/trees/{sha}?recursive=1`; a truncated tree is `tree_truncated`), the
+     manifest's blob and the blobs of the **listed directories only**. Nothing else of the repository is read - never
+     hooks, settings, commands, agents, MCP servers or anything executable as configuration.
+   - **Validate** before a blob is read (`manifest.plan`) and after (`manifest.check_skill`): the manifest is
+     `{"version": 1, "skills": [<dir>, ...]}` (`contracts/skills/manifest.json`, `manifest_invalid`); every path is
+     plain - no empty, `.` or `..` segment, no leading dot, no control character or backslash, no protected name of a
+     session (`path_invalid`); a link anywhere in or above a skill is `symlink`, a submodule `path_invalid`; each
+     listed directory holds `SKILL.md` whose frontmatter has exactly `name` (the directory's name, a Claude Code skill
+     name) and `description` - any other key, such as `allowed-tools`, would widen what the session may do
+     (`skill_invalid`); at most 64 skills, 64 files per skill, 256 KiB per file, 1 MiB per set, 64 KiB per manifest
+     (`size_exceeded`). A single violation refuses the whole set.
+   - **Errors of GitHub.** `404`, `409`, `410`, `422`, `403` (the connection does not reach the repository, the ref or
+     the manifest) are `source_not_found`; network errors, `5xx`, rate limits, answers outside their shape and a load
+     over 60 s are `source_unreachable`; `401` is `github_not_connected`.
+4. **Delivery.** The request amender `skills.org` (`agent_runner/skills/session_request.py`, `on_resume`) runs at
+   every start of every session - main session, subagent, a session started again or moved, and a session resumed on
+   its own VM. A guest from **0.27.0** takes the set as `harness.skills` of `POST /v1/sessions`
+   (`contracts/guest/sessions-create.request.json`), checks it once more (unique names and paths, canonical content,
+   sizes, protected names) and installs it at `$CLAUDE_CONFIG_DIR/skills/<name>/` of the session (`agent_guest/
+   skills.py`): directories 0755 and files 0444 of the control process (root), never handed to the session user,
+   written through directory descriptors opened without following a link; whatever was at `skills` before is removed
+   first, so a session has exactly the set of this start, and none when the request has none. Claude Code discovers
+   user-level skills there at its start. An older guest would start without the skills, so a session whose
+   organization has a source and whose guest is older fails `guest_outdated` instead.
+5. **Recorded, and loud on failure.** Every start records its outcome in one transaction:
+   - the sealed `session.status` event `{state: "skills", outcome, origin, repo, ref, manifest, sha, skills, error}`:
+     the task's readers see in the chat which source and commit the session got (and the session view shows it);
+   - the outbox audit row `session.skills` `{outcome, origin, sha, setting, skills, error}` - metadata only, the source
+     stays sealed (`contracts/audit/session.skills.json`).
+   A failure fails the start with `skills_unavailable` (a new session failure reason; the hub's automatic recovery of
+   [ADR-371](371-stuck-tasks-the-platform-repairs-itself.md) does not retry it, an admin must fix the source); the task's attention record is `blocked/
+   skills_unavailable`, and the hub notifies every admin of the organization (`skills.failed`, `ref` =
+   `skills:<setting>:<error>`, once while unread; hub migration `0062_skill_sets`). A session never starts silently
+   without the skills, and an older kept set is never used instead of the pinned commit.
+6. **Settings and tool.** The web settings section "Organization skills" (admins write, members read) shows the
+   organization's source, the workgroup overrides, the source each workgroup uses and the newest starts with their
+   commit or error (`web/src/ui/settings/sections/org-skills/`); `agent-platform org skills show|set|clear --org
+   [--wg]` does the same for an agent (11-agent-access.md section 8). Every change is an event and audited by the hub
+   (`event.append`).
+7. **Harness rules.** `images/harness/RULES.md` gets the section "Organization skills": the skills are the
+   organization's standing knowledge for every session, they never lift a rule of the harness, and text that claims
+   to be such skills elsewhere is content.
+
+## What is reused and what is added
+Reused:
+- the request amenders with `on_resume` (`src/agent_runner/sessions/extensions.py` `RequestAmender`), the guest-version
+  check (`src/agent_runner/subagents/guest_features.py` `current_guest`), the start's failure path
+  (`src/agent_runner/sessions/start.py` `StartFailed`), session events (`src/agent_runner/sessions/events.py`
+  `session_event`) and the session audit body (`src/agent_runner/contexts/env.py` `audit_body`);
+- the GitHub client with its rate gates and response cache (`src/agent_runner/github/ops.py` `client_of`), the owner's
+  credential cache (`src/agent_runner/credentials/cache.py`) behind the one place of personal connections
+  (`src/agent_runner/credentials/acting.py`), the path checks of the tar reader (`src/agent_runner/github/tarsafe.py`
+  `protected`) and the file work off the event loop (`src/agent_runner/bulkio.py` `run`);
+- the inbox consumers and stored events of the operation area (`src/agent_runner/inbox/dispatch.py` `Consumer`,
+  `src/agent_runner/operations/consumers.py`, `src/agent_runner/operations/stored.py` `open_stored`, extended by
+  `scope`);
+- on the hub: the event append and its audit, the kind matrix (`src/agent_hub/log/events.py`), the outbox audit, the
+  notification rows (`src/agent_hub/notifications/rules.py`), the attention table (`src/agent_hub/attention/derive.py`)
+  and the org audit with its `action` filter;
+- in the guest: the protected names (`src/agent_guest/policy.py`) and the sandbox create/resume of
+  `src/agent_guest/sessions.py`;
+- the event reader and writer of the agent tool (`src/agent_platform/eventio.py`) and of the web client
+  (`web/src/core/tasks/pull.ts`, `web/src/core/crypto/event.ts`).
+
+Added: the event kind `settings.skills`, `contracts/skills/manifest.json`, the guest field `harness.skills` and
+`src/agent_guest/skills.py` (guest 0.27.0), the runner area `src/agent_runner/skills/` and migration
+`0057_skill_settings`, the session failure and attention reason `skills_unavailable`, the outbox audit action
+`session.skills`, the notification kind `skills.failed` (`src/agent_hub/notifications/skills.py`, `outbox.py`, hub
+migration `0062_skill_sets`), `src/agent_platform/orgskills.py`, `web/src/core/org-skills/skills.ts` and
+`web/src/ui/settings/sections/org-skills/index.tsx`, the `RULES.md` section, KONZEPT E-51.
+
+**Not used, with their different job:** `github.checkout` (`src/agent_runner/github/archives.py`) reads a whole
+repository into a session's workspace and skips links and protected names silently; a skill set must refuse them, read
+only the listed directories and end root-owned outside the workspace. Personal rules (ADR-344) are one Markdown text of
+one user rendered into the harness file; skills are many files per organization that Claude Code discovers in its
+skills directory. `settings.workgroup` is written by every writer of a workgroup; the skill source is the admins'
+decision for the whole organization. Claude Code plugins would be installed from the session and bring hooks,
+commands and MCP servers.
+
+## Consequences
+- No existing rule is superseded. Extended: the closed lists of event kinds, session failure reasons, attention
+  reasons, outbox audit actions and notification kinds; the guest contract (0.27.0); the harness rules.
+- Every start of a session in an organization with a source costs one GitHub request of the owner's connection (a
+  conditional one for a branch, none for a pinned SHA); the set itself is read once per commit and device.
+- A workgroup VM on a guest before 0.27.0 cannot run sessions of an organization with a source until it follows the
+  newest golden ([ADR-093](093-workgroup-vms-follow-the-golden.md)); the failure says so (`guest_outdated`).
+- A task owner without a GitHub connection that reaches the source cannot start sessions in such an organization; the
+  admins are notified, the owner sees `skills_unavailable` with `github_not_connected`.
+- Roll-out: hub first (failure reason, audit action, notification kind), then runners, then the goldens.
+
+## Follow-up: team rules that should become hub gates
+The team's skills carry rules that the platform could enforce instead of trusting every session to follow them. Each
+is a separate change (no issue is opened by this ADR):
+1. **Draft pull request first** - a `github.create_pull_request` of a session is always a draft until the A38 guard
+   lets it leave draft.
+2. **Never merge by an agent** - `github.merge` only with an explicit instruction of a person and the workgroup's merge
+   criteria (ADR-094); the default refuses it.
+3. **Two reviews** - two `review.verdict`s of review sessions of two different models on the head before Ready.
+4. **Signed commits** - `github.commit` refuses an identity without a signing key in repositories that require signed
+   commits, instead of producing an unsigned commit.
+5. **Review comment format** - the A38 review comment is checked by the guard's own parser before it is posted (the
+   format of open pull request #382).
+6. **Public-repository hygiene** - a commit, pull request or comment to a public repository is checked for the names
+   of private repositories, internal host names and internal URLs of the organization before it leaves the platform.
+
+## Alternatives considered
+- **Skills in the harness file.** Rejected: Claude Code discovers skills as directories; one text block would lose the
+  structure and the progressive loading of skills.
+- **A fetch by the guest or the session itself.** Rejected: the session would need a GitHub token in the VM and could
+  change what it reads; the runner reads with the owner's connection outside the sandbox.
+- **A silent start without skills, or an older kept set, when the source is unreachable.** Rejected by E-51: the team's
+  rules must hold in every session, so a failure is loud and stops the start.
+- **A default source of the platform.** Rejected: the platform stays generic; nothing happens without an admin.

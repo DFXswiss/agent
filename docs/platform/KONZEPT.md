@@ -1217,6 +1217,26 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Organisation für alle Aufgaben unbrauchbar.
 - **Umsetzung:** offen – jede Stelle, die heute widerspricht, steht unter [Offene Abweichungen](#d-offen).
 
+<a id="e-51"></a>
+
+### E-51 – Entwickelt wird nur auf agent.dfx.swiss: die Regeln und das Wissen des Teams sind in jeder Session
+
+- **Datum:** 2026-12-02
+- **Regel:** Alle Mitarbeitenden entwickeln ausschließlich auf agent.dfx.swiss, nie lokal. Die Regeln und das Wissen,
+  die ein Team heute als Claude-Code-Skills in einem eigenen Repository pflegt, gelten deshalb in jeder Session der
+  Plattform, ohne dass eine Person sie in Prompts kopiert: Ein Administrator der Organization nennt die Quelle der
+  Skills (für die ganze Organization, wahlweise abweichend für eine Workgroup), und jede Session – Hauptagent,
+  Subagent, neu gestartete Session – erhält den vollständigen Satz auf einen Commit festgelegt und unveränderbar. Eine
+  Quelle, die nicht gelesen werden kann, fällt laut auf; eine Session startet nie still ohne die Skills. Ohne
+  Einstellung eines Administrators gibt es keine Skills, die Plattform setzt keine Quelle voraus.
+- **Wortlaut:** „All DFX employees shall develop exclusively on agent.dfx.swiss, never locally.“ (Entscheid des
+  Auftraggebers vom 2026-12-02, im Auftrag des Tasks wiedergegeben)
+- **Bezug:** verallgemeinert [E-32](#e-32) („nichts läuft lokal“) auf die Regeln und das Wissen eines Teams; ergänzt
+  das standardisierte Harness ([§10 Punkt 1](#k-10-b1)) und die persönlichen Regeln (E-48); die Quelle liegt zentral
+  und versiegelt wie alle Einstellungen ([E-50](#e-50)); die Vertraulichkeit folgt [§5 Punkt 2](#k-5-b2) und
+  [§5 Punkt 4](#k-5-b4).
+- **Umsetzung:** gebaut – [ADR-433](adr/433-organization-skill-sets.md).
+
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
 **Dies sind Auslegungen, keine Entscheide des Auftraggebers.** Sie lösen Widersprüche zwischen Konzept und Regeln und

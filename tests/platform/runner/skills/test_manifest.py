@@ -1,0 +1,254 @@
+"""U-RUN-skills: the rules of an organization skill set (ADR-433 section 3, `agent_runner.skills.manifest`).
+
+Only the listed directories are read; every path is a plain path outside the protected names; links, submodules,
+skills without `SKILL.md`, frontmatter keys beyond `name` and `description` and every limit refuse the whole set with
+its code. The kept form of a set reads back exactly, and anything else reads back as None.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+import pytest
+
+from agent_runner.skills import manifest
+from agent_runner.skills.manifest import Planned, Skill, SkillError, SkillFile, SkillSet, Source
+
+SHA = "a" * 40
+BLOB = "b" * 40
+SOURCE = Source("example-org/team-skills", "main", "skills.json")
+GOOD_MD = b"---\nname: review-rules\ndescription: How we review.\n---\n\nRead the diff.\n"
+
+
+def code(work: Any, *args: Any) -> str:
+    with pytest.raises(SkillError) as raised:
+        work(*args)
+    return raised.value.code
+
+
+def tree(*entries: tuple[str, str] | tuple[str, str, int] | tuple[str, str, int, str]) -> list[dict[str, Any]]:
+    """Tree entries `(path, type[, size[, mode]])` of GitHub's trees API."""
+    found = []
+    for entry in entries:
+        path, kind = entry[0], entry[1]
+        size = entry[2] if len(entry) > 2 else 10
+        mode = entry[3] if len(entry) > 3 else ("040000" if kind == "tree" else "100644")
+        item: dict[str, Any] = {"path": path, "type": kind, "mode": mode, "sha": BLOB}
+        if kind == "blob":
+            item["size"] = size
+        found.append(item)
+    return found
+
+
+GOOD_TREE = tree(
+    ("skills.json", "blob"),
+    ("review-rules", "tree"),
+    ("review-rules/SKILL.md", "blob", 60),
+    ("review-rules/checklists", "tree"),
+    ("review-rules/checklists/review.md", "blob", 8),
+    ("hooks", "tree"),
+    ("hooks/pre.sh", "blob", 5, "100755"),
+)
+
+
+@pytest.mark.parametrize(
+    ("path", "ok"),
+    [
+        ("skills.json", True),
+        ("team/review-rules", True),
+        ("a" * 255, True),
+        ("a" * 256, False),
+        ("", False),
+        ("a//b", False),
+        ("a/", False),
+        ("./a", False),
+        ("../a", False),
+        ("a/.hidden", False),
+        (".claude/skills", False),
+        ("a/CLAUDE.md", False),
+        ("a/agents.md", False),
+        ("a\\b", False),
+        ("a\nb", False),
+        ("a\x7fb", False),
+    ],
+)
+def test_paths(path: str, ok: bool) -> None:
+    assert manifest.path_ok(path) is ok
+    assert manifest.manifest_path_ok(path) is ok
+
+
+def test_source_of_a_body() -> None:
+    body = {"source": {"repo": "example-org/team-skills", "ref": "release/v1", "manifest": "claude/skills.json"}}
+    assert manifest.source_of(body) == Source("example-org/team-skills", "release/v1", "claude/skills.json")
+    assert manifest.source_of({"source": None}) is None
+    assert SOURCE.body() == {"repo": "example-org/team-skills", "ref": "main", "manifest": "skills.json"}
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        None,
+        [],
+        {},
+        {"source": None, "extra": 1},
+        {"source": "x"},
+        {"source": {"repo": "a/b", "ref": "main"}},
+        {"source": {"repo": "not a repo", "ref": "main", "manifest": "s.json"}},
+        {"source": {"repo": 7, "ref": "main", "manifest": "s.json"}},
+        {"source": {"repo": "a/b", "ref": "../x", "manifest": "s.json"}},
+        {"source": {"repo": "a/b", "ref": "x.", "manifest": "s.json"}},
+        {"source": {"repo": "a/b", "ref": 3, "manifest": "s.json"}},
+        {"source": {"repo": "a/b", "ref": "main", "manifest": ".claude/s.json"}},
+        {"source": {"repo": "a/b", "ref": "main", "manifest": None}},
+    ],
+)
+def test_a_body_outside_the_contract_is_unreadable(body: object) -> None:
+    assert code(manifest.source_of, body) == "settings_unreadable"
+
+
+def test_the_listed_directories() -> None:
+    raw = json.dumps({"version": 1, "skills": ["review-rules", "team/release"]}).encode()
+    assert manifest.listed(raw) == ["review-rules", "team/release"]
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (b"\xff", "manifest_invalid"),
+        (b"{", "manifest_invalid"),
+        (b"[]", "manifest_invalid"),
+        (json.dumps({"version": 2, "skills": ["a"]}).encode(), "manifest_invalid"),
+        (json.dumps({"version": 1, "skills": ["a"], "hooks": {}}).encode(), "manifest_invalid"),
+        (json.dumps({"version": 1, "skills": []}).encode(), "manifest_invalid"),
+        (json.dumps({"version": 1, "skills": "a"}).encode(), "manifest_invalid"),
+        (json.dumps({"version": 1, "skills": [1]}).encode(), "manifest_invalid"),
+        (json.dumps({"version": 1, "skills": ["a", "a"]}).encode(), "manifest_invalid"),
+        (json.dumps({"version": 1, "skills": ["../a"]}).encode(), "path_invalid"),
+        (json.dumps({"version": 1, "skills": [f"s{i}" for i in range(65)]}).encode(), "size_exceeded"),
+        (b" " * (manifest.MAX_MANIFEST_BYTES + 1), "size_exceeded"),
+    ],
+)
+def test_a_manifest_outside_the_rules(raw: bytes, expected: str) -> None:
+    assert code(manifest.listed, raw) == expected
+
+
+def test_the_plan_reads_only_the_listed_directories() -> None:
+    planned = manifest.plan(GOOD_TREE, "skills.json", ["review-rules"])
+    assert planned == [
+        Planned("review-rules", "review-rules", (("SKILL.md", BLOB, 60), ("checklists/review.md", BLOB, 8)))
+    ]
+
+
+def test_directories_are_relative_to_the_manifest() -> None:
+    found = tree(("claude", "tree"), ("claude/team", "tree"), ("claude/team/a-b", "tree"), ("claude/team/a-b/SKILL.md", "blob"))
+    assert [p.directory for p in manifest.plan(found, "claude/skills.json", ["team/a-b"])] == ["claude/team/a-b"]
+
+
+@pytest.mark.parametrize(
+    ("entries", "dirs", "expected"),
+    [
+        (tree(("x", "tree", 0, "120000")), ["x/y"], "symlink"),
+        (tree(("r", "tree"), ("r/SKILL.md", "blob"), ("r/l", "blob", 3, "120000")), ["r"], "symlink"),
+        (tree(("r", "tree"), ("r/SKILL.md", "blob"), ("r/sub", "commit")), ["r"], "path_invalid"),
+        (tree(("r", "tree"), ("r/SKILL.md", "blob"), ("r/.hidden", "blob")), ["r"], "path_invalid"),
+        (tree(("r", "tree"), ("r/SKILL.md", "blob"), ("r/CLAUDE.md", "blob")), ["r"], "path_invalid"),
+        (tree(("r", "tree"), ("r/SKILL.md", "blob"), ("r/x", "blob", -1)), ["r"], "path_invalid"),
+        ([{"path": "r", "type": "tree"}, {"path": "r/SKILL.md", "type": "blob", "size": 1, "sha": "x"}], ["r"], "path_invalid"),
+        (tree(("r", "tree"), ("r/SKILL.md", "blob", manifest.MAX_FILE_BYTES + 1)), ["r"], "size_exceeded"),
+        (tree(("r", "tree"), ("r/notes.md", "blob")), ["r"], "skill_invalid"),
+        (tree(("r", "blob")), ["r"], "skill_invalid"),
+        ([], ["r"], "skill_invalid"),
+        (tree(("Upper", "tree"), ("Upper/SKILL.md", "blob")), ["Upper"], "skill_invalid"),
+        (
+            tree(("a", "tree"), ("a/r", "tree"), ("a/r/SKILL.md", "blob"), ("b", "tree"), ("b/r", "tree"), ("b/r/SKILL.md", "blob")),
+            ["a/r", "b/r"],
+            "skill_invalid",
+        ),
+        (tree(*[("r", "tree"), ("r/SKILL.md", "blob")], *[(f"r/f{i}", "blob") for i in range(64)]), ["r"], "size_exceeded"),
+        (
+            tree(*[(f"s{i}", "tree") for i in range(5)], *[(f"s{i}/SKILL.md", "blob", manifest.MAX_FILE_BYTES) for i in range(5)]),
+            [f"s{i}" for i in range(5)],
+            "size_exceeded",
+        ),
+    ],
+)
+def test_a_tree_outside_the_rules(entries: list[dict[str, Any]], dirs: list[str], expected: str) -> None:
+    assert code(manifest.plan, entries, "skills.json", dirs) == expected
+
+
+def test_a_listed_directory_in_a_dot_directory_of_the_manifest_is_refused() -> None:
+    assert code(manifest.plan, GOOD_TREE, ".config/skills.json", ["review-rules"]) == "path_invalid"
+
+
+@pytest.mark.parametrize(
+    ("text", "keys"),
+    [
+        ("---\nname: a\ndescription: b\n---\n", {"name": "a", "description": "b"}),
+        ("---\r\nname: 'a'\r\ndescription: \"b c\"\r\n---\r\nbody", {"name": "a", "description": "b c"}),
+        ("---\nname: x\n---", {"name": "x"}),
+    ],
+)
+def test_frontmatter(text: str, keys: dict[str, str]) -> None:
+    assert manifest.frontmatter(text) == keys
+
+
+@pytest.mark.parametrize(
+    "text", ["", "name: a\n", "---\nname: a\n", "---\nname: a\nname: b\n---\n", "---\nnot a key\n---\n", "---\n:x\n---\n"]
+)
+def test_a_frontmatter_outside_the_rules(text: str) -> None:
+    assert code(manifest.frontmatter, text) == "skill_invalid"
+
+
+def planned_skill() -> Planned:
+    return Planned("review-rules", "review-rules", (("SKILL.md", BLOB, len(GOOD_MD)), ("notes.md", BLOB, 2)))
+
+
+def test_a_checked_skill_keeps_every_file() -> None:
+    skill = manifest.check_skill(planned_skill(), {"SKILL.md": GOOD_MD, "notes.md": b"\x00\x01"})
+    assert skill == Skill("review-rules", (SkillFile("SKILL.md", GOOD_MD), SkillFile("notes.md", b"\x00\x01")))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        b"\xff\xfe",
+        b"---\nname: other\ndescription: d\n---\n",
+        b"---\nname: review-rules\n---\n",
+        b"---\nname: review-rules\ndescription: d\nallowed-tools: Bash\n---\n",
+        b"---\nname: review-rules\ndescription: '  '\n---\n",
+        b"---\nname: review-rules\ndescription: " + b"d" * (manifest.MAX_DESCRIPTION + 1) + b"\n---\n",
+    ],
+)
+def test_a_skill_outside_the_rules(text: bytes) -> None:
+    assert code(manifest.check_skill, planned_skill(), {"SKILL.md": text, "notes.md": b""}) == "skill_invalid"
+
+
+def test_a_kept_set_reads_back_exactly() -> None:
+    found = SkillSet(SOURCE, SHA, (Skill("review-rules", (SkillFile("SKILL.md", GOOD_MD), SkillFile("a/b.bin", b"\xff"))),))
+    assert found.names == ["review-rules"]
+    assert found.body() == [
+        {
+            "name": "review-rules",
+            "files": [
+                {"path": "SKILL.md", "content_b64u": manifest._b64u(GOOD_MD)},
+                {"path": "a/b.bin", "content_b64u": "_w"},
+            ],
+        }
+    ]
+    assert SkillSet.from_json(found.to_json()) == found
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "[]",
+        "{}",
+        json.dumps({"source": {"repo": "a/b"}, "sha": SHA, "skills": []}),
+        json.dumps({"source": SOURCE.body(), "sha": "short", "skills": []}),
+        json.dumps({"source": SOURCE.body(), "sha": SHA, "skills": [{"name": "a", "files": [{"path": "x", "content_b64u": "!"}]}]}),
+    ],
+)
+def test_anything_else_does_not_read_back(text: str) -> None:
+    assert SkillSet.from_json(text) is None

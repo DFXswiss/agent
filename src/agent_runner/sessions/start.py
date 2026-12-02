@@ -30,6 +30,7 @@ device time. Failures end the session `failed` with the reason of `session-failu
   an org device for the platform access): `model_access_unavailable`;
 - platform access while the organization's daily platform budget is spent: `budget_exceeded`;
 - guest refused the sandbox or the credential: `sandbox_failed`;
+- the organization's skill source could not be used (the amender `skills.org`, ADR-433): `skills_unavailable`;
 - guest reports that the agent did not start: `agent_start_failed` (from the journal).
 
 Any other error of a step (store, extension provider) fails the session with `agent_start_failed` - except a store that

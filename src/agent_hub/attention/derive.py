@@ -72,6 +72,7 @@ CATEGORIES: Mapping[str, tuple[str, tuple[str, ...]]] = MappingProxyType(
                 "limit_reached",
                 "vm_set_aside",
                 "quota_wait",
+                "skills_unavailable",
             ),
         ),
         WORKING: (DESCENDING, ("queued", "starting", "working", "operation", "subagents")),
@@ -97,6 +98,8 @@ FAILED_REASONS: Mapping[str, Outcome] = MappingProxyType(
         "capacity_exhausted": (BLOCKED, "no_capacity"),
         # the workgroup's VM could not be started again and no replacement could be made (HOT-34): said as it is
         "vm_set_aside": (BLOCKED, "vm_set_aside"),
+        # the organization's skill source could not be used (ADR-433 section 5): an admin must look at the source
+        "skills_unavailable": (BLOCKED, "skills_unavailable"),
     }
 )
 FAILED_DEFAULT: Outcome = (BLOCKED, "session_failed")

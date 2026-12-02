@@ -671,6 +671,23 @@ them to `~/.claude/rules/agent-dfx-swiss.md` (or `$CLAUDE_CONFIG_DIR/rules/`), w
 every session on this computer. `rules set` and `rules clear` update that file at once, `claude watch` every round.
 A running session keeps the rules it started with.
 
+**Organization skills**
+
+```sh
+agent-platform org skills show --org <org_id> [--wg <wg_id>]     # the source a session uses and the newest starts
+agent-platform org skills set --org <org_id> [--wg <wg_id>] --repo example-org/team-skills --ref main --manifest skills.json
+agent-platform org skills clear --org <org_id> [--wg <wg_id>]    # admins; --wg removes only that workgroup's override
+```
+
+Organization skills (ADR-433, rule E-51): an admin names a GitHub repository of the team's Claude Code skills, a branch
+or a full commit SHA and the path of its manifest `{"version": 1, "skills": ["<dir>", ...]}`; `--wg` sets an override
+for one workgroup. There is no default: without a setting no session gets skills. Every session of the organization -
+main session, subagent, a session started again - pins the source to a commit at its start, with the task owner's own
+GitHub connection, and gets the listed skills read-only in its skills directory; only the listed directories are read,
+each with a `SKILL.md` whose frontmatter has exactly `name` and `description`. The session's chat and the org audit
+(`session.skills`) name the commit; a source that cannot be read fails the session `skills_unavailable` and notifies
+the admins - a session never starts without the skills. `show` lists the newest starts with their commit or error.
+
 **Mailboxes**
 
 ```sh

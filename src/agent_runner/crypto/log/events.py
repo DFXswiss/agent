@@ -115,6 +115,15 @@ KIND_RULES: tuple[KindRule, ...] = (
         )
     ),
     KindRule("settings.workgroup", "wg", (USER,), WG_WRITE, {"wg": "scope_id"}),
+    # the organization's skill source or a workgroup's override, an admin's decision (ADR-433 section 1)
+    KindRule(
+        "settings.skills",
+        "org",
+        (USER,),
+        ORG_ADMIN,
+        {"wg": "empty", "task": "empty", "ref": "set"},
+        "ref = the organization ID (its skill source) or a workgroup ID (that workgroup's override), ADR-433",
+    ),
     # the names a support person needs (org, workgroup, members), sealed under the workgroup key (ADR-096)
     KindRule(
         "support.info",

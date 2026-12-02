@@ -44,6 +44,7 @@ AUDIT_ACTIONS = frozenset(
         "task.model_consent",
         "session.model_switched",
         "session.continued",
+        "session.skills",
         "session.interrupted",
         "session.interruption_ended",
         "session.recovered",

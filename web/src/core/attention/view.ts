@@ -43,6 +43,8 @@ export const REASONS: Readonly<Record<Category, readonly string[]>> = {
     'vm_set_aside',
     // no agent works while a session waits for model quota: stuck with the time it continues, never "Running"
     'quota_wait',
+    // the organization's skill source could not be used (ADR-433): an admin must fix it, "Open task" shows why
+    'skills_unavailable',
   ],
   working: ['queued', 'starting', 'working', 'operation', 'subagents'],
   done: ['idle', 'closed'],

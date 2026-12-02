@@ -1,0 +1,138 @@
+"""The organization's skill set of a session (ADR-433 section 4; `harness.skills` of `POST /v1/sessions`).
+
+The runner sends the skills it pinned, read and checked (`agent_runner.skills`); the guest checks them once more
+(`check`, before anything of the session is created) and installs them at every create and resume (`install`):
+
+- `$CLAUDE_CONFIG_DIR/skills/<name>/<path>` of the session (`<base>/home/.claude/skills`), the user-level skills
+  directory Claude Code reads at its start; directories 0755 and files 0444, created by the control process (root)
+  and so owned by root, never handed to the session user (unlike `work` and `home`): the session user reads every
+  skill and changes none (the harness also keeps `.claude` from the agent's tools, ADR-045);
+- every step works on directory descriptors opened without following a link (`O_NOFOLLOW`): `home` and `home/.claude`
+  belong to the session user, who could have put a link there;
+- whatever is at `skills` (an earlier set, or anything the session left there) is removed first, so a session has
+  exactly the set of this start - and none when the request has none.
+
+`check` refuses (`ValueError`) two skills of one name, a path twice in a skill, a path whose segment is a protected
+name (`.claude`, `CLAUDE.md`, ...), content that is not canonical base64url, a file over `MAX_FILE_BYTES` and a set over
+`MAX_SET_BYTES` decoded bytes; the contract already bounds the counts and the path characters.
+"""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import contextlib
+import os
+import shutil
+import stat
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+from agent_guest import policy
+
+MAX_FILE_BYTES = 256 * 1024
+MAX_SET_BYTES = 1024 * 1024
+DIRECTORY = "skills"
+DIR_MODE = 0o755
+FILE_MODE = 0o444
+_PROTECTED = policy.PROTECTED_DIRS | policy.PROTECTED_FILES
+_OPEN_DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+
+
+def decode(text: str) -> bytes:
+    """Canonical base64url without padding; `ValueError` for anything else."""
+    try:
+        data = base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+    except (binascii.Error, ValueError):
+        raise ValueError("content") from None
+    if base64.urlsafe_b64encode(data).decode("ascii").rstrip("=") != text:
+        raise ValueError("content")
+    return data
+
+
+def check(skills: Sequence[Mapping[str, Any]] | None) -> list[tuple[str, list[tuple[str, bytes]]]]:
+    """The decoded set (module docstring); empty without skills."""
+    found: list[tuple[str, list[tuple[str, bytes]]]] = []
+    names: set[str] = set()
+    total = 0
+    for skill in skills or ():
+        name = skill["name"]
+        if name in names:
+            raise ValueError("name")
+        names.add(name)
+        files: list[tuple[str, bytes]] = []
+        paths: set[str] = set()
+        for entry in skill["files"]:
+            path = entry["path"]
+            if path in paths or any(segment.casefold() in _PROTECTED for segment in path.split("/")):
+                raise ValueError("path")
+            paths.add(path)
+            data = decode(entry["content_b64u"])
+            total += len(data)
+            if len(data) > MAX_FILE_BYTES or total > MAX_SET_BYTES:
+                raise ValueError("size")
+            files.append((path, data))
+        found.append((name, files))
+    return found
+
+
+def _remove(parent: int, name: str) -> None:
+    """Remove `name` below the descriptor `parent`, whatever it is, never following a link."""
+    try:
+        mode = os.stat(name, dir_fd=parent, follow_symlinks=False).st_mode
+    except FileNotFoundError:
+        return
+    if stat.S_ISDIR(mode):
+        shutil.rmtree(name, dir_fd=parent)
+    else:
+        os.unlink(name, dir_fd=parent)
+
+
+def _directory(parent: int, name: str) -> int:
+    """A new root-owned directory `name` below `parent` (`DIR_MODE`), opened."""
+    with contextlib.suppress(FileExistsError):
+        os.mkdir(name, DIR_MODE, dir_fd=parent)
+    found = os.open(name, _OPEN_DIR, dir_fd=parent)
+    os.fchmod(found, DIR_MODE)
+    return found
+
+
+def _write(parent: int, name: str, data: bytes) -> None:
+    handle = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, FILE_MODE, dir_fd=parent)
+    with os.fdopen(handle, "wb") as out:
+        out.write(data)
+        os.fchmod(out.fileno(), FILE_MODE)
+
+
+def _install_skill(skills_dir: int, name: str, files: Sequence[tuple[str, bytes]]) -> None:
+    opened = [_directory(skills_dir, name)]
+    try:
+        for path, data in files:
+            *parents, leaf = path.split("/")
+            current = opened[0]
+            for segment in parents:
+                current = _directory(current, segment)
+                opened.append(current)
+            _write(current, leaf, data)
+    finally:
+        for descriptor in opened:
+            os.close(descriptor)
+
+
+def install(base: str, skills: Sequence[Mapping[str, Any]] | None) -> None:
+    """Install the set of this start at `<base>/home/.claude/skills` (module docstring); `OSError` on failure."""
+    decoded = check(skills)
+    opened: list[int] = []
+    try:
+        opened.append(os.open(f"{base}/home", _OPEN_DIR))
+        opened.append(os.open(".claude", _OPEN_DIR, dir_fd=opened[0]))
+        claude = opened[1]
+        _remove(claude, DIRECTORY)
+        if not decoded:
+            return
+        opened.append(_directory(claude, DIRECTORY))
+        for name, files in decoded:
+            _install_skill(opened[2], name, files)
+    finally:
+        for descriptor in opened:
+            os.close(descriptor)

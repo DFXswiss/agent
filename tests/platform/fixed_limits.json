@@ -166,6 +166,10 @@
   "src/agent_guest/sessions.py": {
    "limits": "resource"
   },
+  "src/agent_guest/skills.py": {
+   "MAX_FILE_BYTES": "size",
+   "MAX_SET_BYTES": "size"
+  },
   "src/agent_guest/transcript.py": {
    "MAX_COUNT": "integer",
    "MAX_LINE": "size",
@@ -1136,6 +1140,15 @@
   "src/agent_runner/sessions/service.py": {
    "BACKOFF_MAX_S": "time"
   },
+  "src/agent_runner/skills/manifest.py": {
+   "MAX_DESCRIPTION": "size",
+   "MAX_FILES_PER_SKILL": "answer",
+   "MAX_FILE_BYTES": "size",
+   "MAX_MANIFEST_BYTES": "size",
+   "MAX_PATH": "size",
+   "MAX_SET_BYTES": "size",
+   "MAX_SKILLS": "answer"
+  },
   "src/agent_runner/startguard/reconcile.py": {
    "AGENT_START_MAX_S": "time"
   },
@@ -1926,7 +1939,8 @@
    "/$defs/body_workvm_run/properties/exit_code/anyOf/0/maximum": "integer",
    "/$defs/body_workvm_state/properties/cpus/maximum": "integer",
    "/$defs/body_workvm_state/properties/disk_gib/maximum": "integer",
-   "/$defs/body_workvm_state/properties/memory_mib/maximum": "size"
+   "/$defs/body_workvm_state/properties/memory_mib/maximum": "size",
+   "/$defs/body_session_status/oneOf/3/properties/skills/maxItems": "answer"
   },
   "contracts/guest/error.response.json": {
    "/properties/detail/properties/pointers/maxItems": "answer"
@@ -1979,7 +1993,8 @@
    "/properties/limits/properties/cpu_quota/maximum": "integer",
    "/properties/limits/properties/memory_max/maximum": "integer",
    "/properties/limits/properties/runtime_max_sec/maximum": "integer",
-   "/properties/limits/properties/tasks_max/maximum": "integer"
+   "/properties/limits/properties/tasks_max/maximum": "integer",
+   "/properties/harness/properties/skills/maxItems": "answer"
   },
   "contracts/log/invitation-package.json": {
    "/properties/keys/maxItems": "answer"
@@ -2197,6 +2212,10 @@
   },
   "contracts/requests/vnc.open.response.json": {
    "/oneOf/0/properties/idle_seconds/maximum": "time"
+  },
+  "contracts/skills/manifest.json": {
+   "/$defs/skill/properties/files/maxItems": "answer",
+   "/properties/skills/maxItems": "answer"
   },
   "contracts/ws/device/objects.json": {
    "/$defs/heartbeat/properties/sessions/maxItems": "answer",

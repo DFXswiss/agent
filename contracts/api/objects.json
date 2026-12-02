@@ -1061,7 +1061,8 @@
             "support.access",
             "support.people",
             "subscription.attention",
-            "task.reply"
+            "task.reply",
+            "skills.failed"
           ]
         },
         "org_id": {
@@ -1104,7 +1105,7 @@
               "type": "string",
               "pattern": "^[a-z_]{1,32}:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?:[A-Za-z0-9_:-]{0,128}$",
               "maxLength": 200,
-              "description": "agent.account_change: <action>:<acting agent ID or empty>:<target> (11-agent-access.md section 8); subscription.attention: <blocker>:<subscription record ID>:<cause> (SUB-NEED)"
+              "description": "agent.account_change: <action>:<acting agent ID or empty>:<target> (11-agent-access.md section 8); subscription.attention: <blocker>:<subscription record ID>:<cause> (SUB-NEED); skills.failed: skills:<settings.skills event ID>:<skill error> (ADR-433 section 5)"
             },
             {
               "type": "string",

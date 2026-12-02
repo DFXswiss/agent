@@ -1,0 +1,110 @@
+"""Request amender of the skills area (`sessions.extensions`, ADR-433 sections 4 and 5, rule E-51): every session of an
+organization with a skill source starts with the organization's skills, pinned to one commit.
+
+`amend` runs for every start - a main session, a subagent, a session started again or moved - and, being `on_resume`,
+also for a session resumed on its own VM, so no start ever goes without the set:
+
+1. the source of the session's workgroup (`skills.settings.load`: the workgroup's override, else the organization's
+   source). None: nothing is added and nothing recorded (no admin named a source; the platform has no default);
+2. the guest must take `harness.skills` (`SKILLS_GUEST` or later, `guest_features.current_guest`), else
+   `guest_outdated` - an older guest would start the session without the skills;
+3. the set (`skills.fetch.load`: pinned with the task owner's own GitHub connection, read, validated, kept per commit);
+4. `harness.skills` of the request: the guest installs the set root-owned and read-only.
+
+Every start records its outcome twice, in one transaction: a sealed `session.status` event `{state: "skills", outcome,
+origin, repo, ref, manifest, sha, skills, error}` (the task's readers see source and commit in the chat), and the
+outbox audit row `session.skills` with metadata only (outcome, origin, SHA, the setting's event ID, the number of
+skills, the error), from which the hub notifies the organization's admins of a failure. A failure then fails the
+start with `skills_unavailable` (`StartFailed`): a session never starts silently without the skills, and an older
+kept set is never used instead of the pinned commit.
+"""
+
+from __future__ import annotations
+
+from typing import Any, NoReturn
+
+from agent_runner.contexts.env import audit_body
+from agent_runner.sessions.events import session_event
+from agent_runner.sessions.extensions import RequestAmender
+from agent_runner.sessions.records import LocalSession
+from agent_runner.sessions.start import StartFailed
+from agent_runner.skills import fetch, settings
+from agent_runner.skills.settings import Setting, Unreadable
+from agent_runner.subagents.guest_features import current_guest
+
+SKILLS_GUEST = (0, 27, 0)
+"""The first guest version that takes `harness.skills` (ADR-433 section 4)."""
+ACTION = "session.skills"
+REASON = "skills_unavailable"
+
+
+def _env(context: Any) -> Any:
+    from agent_runner.sessions.service import service_for  # noqa: PLC0415 - the service imports the extension points
+
+    service = service_for(context)
+    if service is None:
+        raise StartFailed(REASON)
+    return service.env
+
+
+async def _record(
+    env: Any,
+    session: LocalSession,
+    found: Setting | Unreadable,
+    *,
+    sha: str | None,
+    names: list[str],
+    error: str | None,
+) -> None:
+    outcome = "failed" if error is not None else "loaded"
+    source = found.source.body() if isinstance(found, Setting) else None
+    detail = {
+        "outcome": outcome,
+        "origin": found.origin,
+        "sha": sha,
+        "setting": found.setting,
+        "skills": len(names),
+        "error": error,
+    }
+    audit = audit_body(
+        action=ACTION,
+        result="ok" if error is None else "failed",
+        task_id=session.task_id,
+        session_id=session.id,
+        detail=detail,
+    )
+    async with env.transaction() as conn:
+        if source is not None:
+            status: dict[str, object] = {"state": "skills", "outcome": outcome, "origin": found.origin, **source}
+            status |= {"sha": sha, "skills": names, "error": error}
+            await session_event(conn, env.outbox, session, kind="session.status", body=status, ts=env.at())
+        await env.outbox.enqueue(conn, "audit", audit)
+    env.line(f"skills {outcome} session_id={session.id} origin={found.origin} sha={sha} error={error}")
+
+
+async def _failed(
+    env: Any, session: LocalSession, found: Setting | Unreadable, error: str, sha: str | None
+) -> NoReturn:
+    await _record(env, session, found, sha=sha, names=[], error=error)
+    raise StartFailed(REASON)
+
+
+async def amend(context: Any, session: LocalSession, request: dict[str, Any]) -> None:
+    env = _env(context)
+    async with env.read_transaction() as conn:
+        found = await settings.load(conn, env.storage_key, session.org_id, session.wg_id)
+    if found is None:
+        return
+    if isinstance(found, Unreadable):
+        await _failed(env, session, found, "settings_unreadable", None)
+    if not await current_guest(context.pool, session.vm_id, SKILLS_GUEST):
+        await _failed(env, session, found, "guest_outdated", None)
+    try:
+        skill_set = await fetch.load(context, str(session.owner_id), found.source)
+    except fetch.Failed as failure:
+        await _failed(env, session, found, failure.code, failure.sha)
+    request["harness"]["skills"] = skill_set.body()
+    await _record(env, session, found, sha=skill_set.sha, names=skill_set.names, error=None)
+
+
+AMENDERS = [RequestAmender("skills.org", amend, on_resume=True)]

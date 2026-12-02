@@ -1,7 +1,8 @@
 // Chat item `session.status` (06-web.md section 5.2): system rows – session errors (`session.status` events with the
 // failure reason from the catalog), the transitions `suspended`/`stopped`/`failed` and the close of the task. A valid
 // `waiting` event (KOR-25) is the waiting card (`waiting/WaitingCard.tsx`); a `waiting` body the contract does not allow
-// stays a neutral row that shows nothing of it.
+// stays a neutral row that shows nothing of it. A `skills` event (ADR-433 section 5) names the organization's skill
+// source of this start and the commit it was pinned to, or the error that stopped the start.
 import { isRecord } from '../../core/registry';
 import type { TimelineItem } from '../../core/chat/timeline';
 import type { ChatItem, ChatItemProps } from '../registries/chat-items';
@@ -11,6 +12,19 @@ import { WaitingCard } from './waiting/WaitingCard';
 
 const PLAIN = new Set(['suspended', 'stopped', 'closed']);
 
+type Translate = (key: string, params?: Record<string, string | number>) => string;
+
+/** The line of a `skills` status: the source with the pinned commit and the number of skills, or the error. */
+export function skillsText(body: Record<string, unknown>, t: Translate): string {
+  const text = (name: string): string => (typeof body[name] === 'string' ? (body[name] as string) : '');
+  const source = { repo: text('repo'), ref: text('ref') };
+  if (body.outcome === 'loaded') {
+    const count = Array.isArray(body.skills) ? body.skills.length : 0;
+    return t('task.chat.status.skills.loaded', { ...source, sha: text('sha').slice(0, 12), count });
+  }
+  return t('task.chat.status.skills.failed', { ...source, error: text('error') });
+}
+
 function Status({ item }: ChatItemProps) {
   const { at, body, source, waiting } = item as TimelineItem;
   const { t, error } = useI18n();
@@ -18,7 +32,8 @@ function Status({ item }: ChatItemProps) {
   const state = isRecord(body) && typeof body.state === 'string' ? body.state : '';
   const reason = isRecord(body) && typeof body.reason === 'string' ? body.reason : null;
   let text: string;
-  if (state === 'failed') text = t('task.chat.status.failed', { reason: error(reason ?? 'unavailable').title });
+  if (state === 'skills' && isRecord(body)) text = skillsText(body, t);
+  else if (state === 'failed') text = t('task.chat.status.failed', { reason: error(reason ?? 'unavailable').title });
   else if (PLAIN.has(state)) text = t(`task.chat.status.${state}`);
   else text = t('task.chat.status.other', { state });
   return (
