@@ -75,6 +75,7 @@ OUTBOX_AUDIT_ACTIONS = (
     "dfx.read",
     "session.continued",
     "ci.job",
+    "loki.read",
 )
 """A copy of `contracts/enums/outbox-audit-actions.json` (a test compares them)."""
 OPERATION_ERROR_CODES = (
@@ -713,6 +714,18 @@ class CiJob(Strict):
     workvm_id: Annotated[str, StringConstraints(pattern=r"^wvm-[0-9a-f]{8}$")] | None
 
 
+class LokiRead(Strict):
+    """`loki.read` (ADR-440 section 5): a session queried the production logs - the length of the time range, the
+    limit, the number of entries or series and the outcome, never the query, a label value or a log line."""
+
+    operation_id: Uuid7
+    owner_id: Uuid7
+    range_seconds: Annotated[int, Field(ge=1, le=86400)]
+    limit: Annotated[int, Field(ge=1, le=1000)]
+    entries: Count
+    result: Literal["ok", "params_invalid", "upstream_error", "timeout"]
+
+
 AUDIT_DETAILS: dict[str, type[Strict]] = {
     "hook.denied": HookDenied,
     **{action: ReadCount for action in OUTBOX_AUDIT_ACTIONS if action.startswith("read.session.")},
@@ -732,6 +745,7 @@ AUDIT_DETAILS: dict[str, type[Strict]] = {
     "dfx.read": DfxRead,
     "session.continued": Continued,
     "ci.job": CiJob,
+    "loki.read": LokiRead,
 }
 
 
@@ -771,6 +785,7 @@ class AuditBody(Strict):
         "dfx.read",
         "session.continued",
         "ci.job",
+        "loki.read",
     ]
     result: Literal["ok", "denied", "rejected", "duplicate", "failed"]
     task_id: Uuid7 | None = None

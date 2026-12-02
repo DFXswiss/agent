@@ -28,6 +28,7 @@ from typing import Any
 
 import httpx
 
+from agent_runner.credentials import owner_access
 from agent_runner.dfxdebug import access, client, dto
 from agent_runner.operations.extensions import CheckFailed, OperationContext, OperationFailed
 
@@ -35,7 +36,6 @@ MAX_ANSWER_BYTES = 200 * 1024
 MAX_KEYS = 100
 MAX_KEY_LENGTH = 128
 MAX_ROWS = 10000
-MAX_MESSAGE = 600
 LIMIT_CODE = "PII_READ_LIMIT"
 SWITCHED_OFF = "Endpoint disabled"
 LIMIT = (
@@ -58,11 +58,7 @@ BROKEN = "The DFX API answered with something that is no debug result."
 
 def _message(text: str | None, sign_in: access.SignIn) -> str:
     """The endpoint's message for the session: no secret of the sign-in, printable ASCII, bounded."""
-    found = text or ""
-    for secret in (sign_in.signature, sign_in.address):
-        found = found.replace(secret, "[hidden]")
-    found = "".join(char if " " <= char <= "~" else " " for char in found).strip()
-    return found[:MAX_MESSAGE]
+    return owner_access.plain(text, (sign_in.signature, sign_in.address))
 
 
 def _refused_query(said: str) -> str:

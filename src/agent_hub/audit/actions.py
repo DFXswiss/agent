@@ -39,6 +39,7 @@ AUDIT_ACTIONS = frozenset(
         "read.device.mailboxes",
         "mail.read",
         "dfx.read",
+        "loki.read",
         "task.github_identity",
         "task.fields",
         "task.model_consent",

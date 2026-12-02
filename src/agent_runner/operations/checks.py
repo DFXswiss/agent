@@ -191,6 +191,7 @@ _TIME_RE = re.compile(
 _MAILBOX_RE = re.compile(r"[A-Za-z0-9._-]{1,64}")
 _MAIL_TEXT_RE = re.compile(r"[ !#-\[\]-~]{1,200}")
 _MAIL_ID_RE = re.compile(r"(inbox|spam):[1-9][0-9]{0,9}")
+_LOGQL_RE = re.compile(r"[ -~]{1,2048}")
 
 
 def _matches(pattern: re.Pattern[str]) -> Rule:
@@ -483,6 +484,19 @@ TYPES: Mapping[str, TypeRules] = {
             "offset": _range(0, 1000000),
         },
         ("table", "select", "limit"),
+    ),
+    # ADR-440 section 4 (the rules of the time range: `loki.window.check`)
+    "loki.query": TypeRules(
+        {
+            "query": _matches(_LOGQL_RE),
+            "since_minutes": _range(1, 1440),
+            "start": _matches(_TIME_RE),
+            "end": _matches(_TIME_RE),
+            "limit": _range(1, 1000),
+            "direction": _one_of("backward", "forward"),
+            "step": _range(1, 3600),
+        },
+        ("query",),
     ),
 }
 """Parameter rules per type (`contracts/ops/<type>.params.json`; a test compares the key sets with the contracts)."""

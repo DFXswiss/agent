@@ -1866,6 +1866,9 @@
         },
         {
           "$ref": "#/$defs/result_github_bundle"
+        },
+        {
+          "$ref": "#/$defs/result_loki_query"
         }
       ],
       "description": "result of any operation type"
@@ -4048,6 +4051,154 @@
         "table",
         "keys",
         "rows",
+        "rows_total",
+        "truncated"
+      ],
+      "additionalProperties": false
+    },
+    "params_loki_query": {
+      "type": "object",
+      "description": "loki.query (ADR-440 section 4): one read-only LogQL query of the production logs (GET /loki/api/v1/query_range of the log store) with the Loki login its owner released to the session's workgroup. The time range is either since_minutes (default 60) or start and end (end not in the future, after start, at most 24 h after it, start at most 30 days ago); the runner checks these rules (params_invalid with pointers).",
+      "properties": {
+        "query": {
+          "type": "string",
+          "description": "the LogQL query, printable ASCII",
+          "pattern": "^[ -~]{1,2048}$"
+        },
+        "since_minutes": {
+          "type": "integer",
+          "description": "the last minutes up to now (not together with start and end)",
+          "minimum": 1,
+          "maximum": 1440
+        },
+        "start": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "end": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "limit": {
+          "type": "integer",
+          "description": "at most this many log entries (default 100)",
+          "minimum": 1,
+          "maximum": 1000
+        },
+        "direction": {
+          "type": "string",
+          "description": "backward (newest first, the default) or forward (oldest first)",
+          "enum": [
+            "backward",
+            "forward"
+          ]
+        },
+        "step": {
+          "type": "integer",
+          "description": "seconds between the points of a metric query",
+          "minimum": 1,
+          "maximum": 3600
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "additionalProperties": false
+    },
+    "loki_labels": {
+      "type": "object",
+      "description": "the labels of a stream or series as the log store answered them",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "result_loki_query": {
+      "type": "object",
+      "description": "the answer of the log store: a log query answers entries (its streams merged and ordered by time in the requested direction, each line cut to 2000 characters), a metric query answers series; rows_total is the number of entries or series the store answered, truncated true when the last ones were left out to keep the answer within 200 KiB",
+      "properties": {
+        "result_type": {
+          "type": "string",
+          "enum": [
+            "streams",
+            "matrix",
+            "vector"
+          ]
+        },
+        "entries": {
+          "type": "array",
+          "maxItems": 1000,
+          "items": {
+            "type": "object",
+            "properties": {
+              "ts": {
+                "type": "string",
+                "description": "the time of the entry in nanoseconds since 1970-01-01 UTC",
+                "pattern": "^[0-9]{1,20}$"
+              },
+              "labels": {
+                "$ref": "#/$defs/loki_labels"
+              },
+              "line": {
+                "type": "string",
+                "maxLength": 2000
+              }
+            },
+            "required": [
+              "ts",
+              "labels",
+              "line"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "series": {
+          "type": "array",
+          "maxItems": 10000,
+          "items": {
+            "type": "object",
+            "properties": {
+              "labels": {
+                "$ref": "#/$defs/loki_labels"
+              },
+              "values": {
+                "type": "array",
+                "description": "[time in seconds since 1970-01-01 UTC, value] pairs",
+                "maxItems": 11000,
+                "items": {
+                  "type": "array",
+                  "description": "the time (a number) and the value (a string)",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string"
+                      }
+                    ]
+                  },
+                  "minItems": 2,
+                  "maxItems": 2
+                }
+              }
+            },
+            "required": [
+              "labels",
+              "values"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "rows_total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "result_type",
+        "entries",
+        "series",
         "rows_total",
         "truncated"
       ],

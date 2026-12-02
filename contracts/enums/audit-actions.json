@@ -1124,6 +1124,10 @@
     {
       "action": "dfx.read",
       "group": "runner"
+    },
+    {
+      "action": "loki.read",
+      "group": "runner"
     }
   ]
 }
