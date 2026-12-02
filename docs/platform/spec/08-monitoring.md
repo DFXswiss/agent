@@ -32,14 +32,35 @@ Virtualization.framework guest never gives memory back, so a VM that ran for a w
 work VMs used 3-7 GiB inside), and the VZ process' RSS can even exceed the VM's size (14.4 GB for an 8-GiB VM: the
 process' own memory beside the guest RAM). The runner therefore measures every VM it manages inside the guest, every
 round (15 s): workgroup VMs (`runner.vm`, the pool included) through the guest's `GET /v1/metrics` (fields
-`mem_available_bytes`, `mem_psi_*`, `oom_kills_total` of `vm_metrics`), work VMs (`runner.workvm`) with one `cat` of
-`/proc/meminfo`, `/proc/pressure/memory` and `/proc/vmstat` over their control channel (the shell of the job helper; no
-agent in the VM, ADR-059 addendum 5), bounded by 5 s and concurrent for all VMs. Each VM sample carries
+`mem_available_bytes`, `mem_psi_*`, `oom_kills_total` of `vm_metrics`), work VMs (`runner.workvm`) with one `tail -n
++1` of `/proc/meminfo`, `/proc/pressure/memory`, `/proc/vmstat`, `/proc/stat`, `/proc/pressure/cpu` and `/proc/loadavg`
+over their control channel (the shell of the job helper; no agent in the VM, ADR-059 addendum 6; the `==> file <==`
+headers keep the two PSI files apart), bounded by 5 s and concurrent for all VMs. Each VM sample carries
 `mem_total_bytes`, `mem_available_bytes`, `mem_used_bytes` (= MemTotal - MemAvailable, so never above what the VM
 holds), `mem_psi_some_avg10`, `mem_psi_full_avg10` (ratios), `mem_psi_some_total_usec`, `mem_psi_full_total_usec`
 (counters), `oom_kills_total` (counter; a restart of the VM resets it, read like the other counters) and `mem_probe`:
 `ok`, or `unavailable` when the VM did not answer in time or sent no memory health - then every memory value is null,
 never 0 and never an older value (`agent_runner/metrics/memory.py`).
+
+**CPU health of every VM (CPU-HEALTH).** The same probe, with the same rules, gives the CPU inside the guest
+(`agent_runner/metrics/cpu.py`): `cpu_busy_ratio` (the busy share of the guest's vCPUs between this and the previous
+answer: the busy time of `/proc/stat` - user, nice, system, irq, softirq, steal - over the time of all CPUs including
+idle and iowait, so neither clock is trusted; null for the first answer of a VM and after its counters fell, never 0),
+`cpu_psi_some_avg10` (ratio) and `cpu_psi_some_total_usec` (counter) of `/proc/pressure/cpu`, `load1` and `vcpus` (the
+`cpu<N>` lines of `/proc/stat`), and `cpu_probe` (`ok`, or `unavailable` with every CPU value null). The guest's
+`GET /v1/metrics` carries `cpu_count`, `cpu_total_usec`, `cpu_psi_some_avg10` and `cpu_psi_some_total_usec` for it
+(optional fields; `guest/objects.json#/$defs/vm_metrics`).
+
+**Device load (DEVICE-LOAD).** For the admin page "Device load" of the web, every device sample also carries
+`device_load` (`agent_runner/metrics/load.py`): one `ps -A -o pid=,user=,rss=,%cpu=,comm=` and `vm_stat` per round split
+the device's physical RAM into kernel (`wired`), work VMs, workgroup VMs (the VZ processes of their disks), Lima helpers
+(`limactl`), runner software (the runner's and the slot accounts' other processes), macOS services, unassigned (the
+rest: compressor, shared and purgeable pages), file cache (file-backed pages, reclaimable) and free, and its cores into
+the same categories plus unassigned and free (`top`'s use). Resident sizes count shared pages per process, so the split
+is a close estimate. A VM sample carries what the VM holds on the device: `host_mem_bytes` (VZ RSS, plus the hostagent
+for a workgroup VM) and `host_cpu_ratio` (VZ `%cpu` / 100); a work VM of a slot account, whose processes the runner
+cannot look up by its disk, takes them from the VZ process of its slot account (`<prefix>wvmNN`). These values are read
+from the newest raw sample only (no series, no rollup).
 
 VZ process lookup: `lsof -t <lima instance dir>/disk` (same user, no sudo), excluding the hostagent PID
 (Spike A `vm-metrics.sh`). Command parsing is stdlib `subprocess` with fixed argv, 5 s timeout; a failing probe
@@ -125,19 +146,23 @@ existing node_exporter + `macos-memory-free.sh` series under the same `server` l
 Every job that runs in a work VM - a `test.run` (`runner.test_run`), a command of `workvm_exec`, a CI check - runs
 through the job helper `workvm-job` in its own cgroup (the transient unit `workvm-job-<id>.service`). Its supervisor
 samples, from the start of the command to its end, every `MEMORY_INTERVAL` = 5 s: the job's own memory
-(`memory.current` of that cgroup), the VM's `MemAvailable` and the memory pressure (PSI `some`/`full` avg10). 5 s
+(`memory.current` of that cgroup), the VM's `MemAvailable`, the memory pressure (PSI `some`/`full` avg10) and the job's
+CPU time so far (`cpu.stat usage_usec` of that cgroup, CPU-HEALTH: two points give the cores the job used between
+them). 5 s
 shows the steps of a test run (a worker that starts, a build step that links) while one sample - four small files -
 costs the job nothing measurable; peaks between two samples are kept by the cgroup's `memory.peak`. A slot the sampler
 could not take in time (the VM too busy to wake it) is written as missing, never filled in; at the exit it writes a
 last point and the cgroup's `memory.peak` and `memory.events oom_kill` (a job the OOM killer hit shows a count above 0).
 A timeline longer than 6 hours is folded to at most 4320 points (two neighbours into the larger job bytes, the smaller
-available bytes and the larger pressure; the step doubles), so it still covers the whole runtime.
+available bytes, the larger pressure and the later CPU time; the step doubles), so it still covers the whole runtime.
 
 The runner reads the finished timeline once, after the job ended and before its VM goes (`workvm-job memory <id>`,
 `agent_runner/workvm/jobmemory.py`, never while the job runs), and sends it as the outbox item `job_memory`; the hub
 keeps it in `job_memory` for 90 days like the rollups. A job of an older work image has no timeline (logged as
-`runner.workvm job_memory_missing`). Read it with `GET /v1/monitoring/job?id=<tr-…|j-…>` (03-api.md §4.11),
-`agent-platform test show <run_id>` (its `memory`, with a summary) and the timeline of the test run card in the web.
+`runner.workvm job_memory_missing`), and so has a job whose work VM's alarm is raised (`reason=unresponsive`: its
+teardown does not ask it, HOT-45). Read it with `GET /v1/monitoring/job?id=<tr-…|j-…>` (03-api.md §4.11),
+`agent-platform test show <tr-…|j-…>` (its `memory`, with a summary) and in the web on the card of an ended test run
+and of an ended work VM job (`workvm.run`).
 
 ## 5. Grafana assets (`agent`: `deploy/monitoring/`)
 
@@ -207,6 +232,22 @@ shows as a badge on its row: `available_low` - MemAvailable below 10 % of MemTot
 `pressure` - PSI some avg10 above 1 % (`PRESSURE_SOME_RATIO`), `oom_kill` - a new OOM kill within the last 15 minutes
 (`OOM_WINDOW`, a counter that fell after a restart counts its new value); thresholds in
 `agent_hub/monitoring/read.py`. The VM's charts include the memory health series.
+
+Status of a VM (CPU-HEALTH, DEVICE-LOAD): the overview gives every VM and work VM `status` = `{memory, cpu}`, each
+`ok`, `tight` or `at_limit` from its newest fresh measured sample, null without one (`vm_status`, constants in
+`agent_hub/monitoring/read.py`): memory `at_limit` with a memory alert, `tight` with MemAvailable below 25 %
+(`MEMORY_TIGHT_RATIO`) or PSI some above 0.1 % (`MEMORY_TIGHT_PRESSURE`); CPU `at_limit` above 90 % busy
+(`CPU_SATURATED_BUSY`) or PSI cpu some above 20 % (`CPU_SATURATED_PRESSURE`), `tight` above 70 % (`CPU_TIGHT_BUSY`) or
+5 % (`CPU_TIGHT_PRESSURE`). The VM's charts include the CPU health series.
+
+Device load (DEVICE-LOAD): the web's admin page "Device load" (only for org admins) shows, per platform device of the
+overview, a switch RAM | CPU above one stacked bar of the device's RAM (or cores) and the list of its categories
+(`device_load`, §1) with GB (cores) and percent; work VMs and workgroup VMs open on click into one row per VM: what it
+holds on the device (`host_mem_bytes`, `host_cpu_ratio`), what it was given (`mem_limit_bytes`, `vcpus`) and its
+status badge with the in-VM values (available GB and %, OOM kills; busy %, CPU pressure, load), for a work VM its task
+and its running job, for a workgroup VM the tasks of its sessions. Every value comes from the stored samples with its
+measurement time; a VM without a fresh sample shows "unavailable". A footnote says that a VM keeps the host RAM it once
+used and that the in-VM status shows the real headroom.
 
 ### 6.1 UI health of the web clients (early warning, ADR-086 §5, KOR-35)
 

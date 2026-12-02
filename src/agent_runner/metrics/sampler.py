@@ -13,7 +13,9 @@
 VM CPU: the guest's `cpu_usage_usec` delta (exact, 1.0 = one core) when two answers exist, else the VZ process'
 `%cpu` from `ps`. Uptime: the VZ process' elapsed time, else the guest's uptime. Memory: measured inside the guest
 (`agent_runner.metrics.memory`, MEMORY-HEALTH) for every VM that must answer its probe; a VM that did not answer is
-`unavailable`, never the host's figure. A sink that fails is logged
+`unavailable`, never the host's figure. CPU health (CPU-HEALTH, `agent_runner.metrics.cpu`): the busy share of the
+guest's vCPUs between this and the previous answer of the same VM (`self.cpu`, workgroup VMs and work VMs alike), its
+CPU pressure, load and vCPUs; `unavailable` like the memory. A sink that fails is logged
 (`runner.metrics textfile_failed|outbox_failed error=<type>`) and the round still counts; nothing here depends on the
 hub being reachable.
 """
@@ -24,12 +26,13 @@ import asyncio
 import time
 from collections import Counter
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
 from agent_runner.github import client as github_client
 from agent_runner.github.quota import Sample
-from agent_runner.metrics import counters, device, outbox, textfile, vm, workvm
+from agent_runner.metrics import counters, cpu, device, load, outbox, textfile, vm, workvm
 from agent_runner.metrics.memory import MISSING
 from agent_runner.metrics.parsers import GuestMetrics
 from agent_runner.metrics.probes import Tools
@@ -52,6 +55,13 @@ MIB = 1024 * 1024
 USEC = 1_000_000
 
 
+def _host_share(entry: workvm.WorkvmEntry, found: load.DeviceLoad) -> workvm.WorkvmEntry:
+    """A work VM whose host values the runner could not read itself (a slot account's VM) takes those of its slot's VZ
+    process from the device load (DEVICE-LOAD); a slot without exactly that process changes nothing."""
+    share = found.slots.get(entry.slot) if entry.memory_bytes is None and entry.slot is not None else None
+    return entry if share is None else replace(entry, memory_bytes=share[0], cpu_ratio=round(share[1], 4))
+
+
 def github_sample(context: Any) -> Sample | None:
     """GitHub's quota of the daemon (HOT-52); None before its first GitHub request made the settings."""
     found = getattr(context, github_client.ATTRIBUTE, None)
@@ -66,6 +76,7 @@ class Sampler:
         self.sessions = SessionTracker()
         self.sink = outbox.OutboxSink()
         self.vm_cpu: dict[str, tuple[int, float]] = {}
+        self.cpu = cpu.Tracker()
         self.final_sent: set[str] = set()
 
     def line(self, text: str) -> None:
@@ -122,6 +133,15 @@ class Sampler:
             net_tx_bytes=host.net_tx_bytes if host is not None else None,
             sessions=dict(states),
             memory=(guest.memory if guest is not None else MISSING) if row.state in PROBED_STATES else None,
+            cpu=self.cpu.sample(row.id, None if guest is None else guest.cpu) if row.state in PROBED_STATES else None,
+            host_cpu_ratio=host.cpu_ratio if host is not None else None,
+        )
+
+    def _workvm_cpu(self, entries: tuple[workvm.WorkvmEntry, ...]) -> tuple[workvm.WorkvmEntry, ...]:
+        """The CPU health of every running work VM from its probe's reading (CPU-HEALTH, `cpu.Tracker`)."""
+        return tuple(
+            replace(entry, cpu=self.cpu.sample(entry.workvm_id, entry.cpu_reading)) if entry.probed else entry
+            for entry in entries
         )
 
     async def snapshot(self) -> Snapshot:
@@ -170,6 +190,20 @@ class Sampler:
             held = await cur.fetchone()
             assert held is not None
         sync = runtime(context)
+        workvms = self._workvm_cpu(await workvm.entries(context, self.tools, at, self.line))
+        self.cpu.forget({row.id for row in rows} | {entry.workvm_id for entry in workvms})
+        found = await load.sample(
+            self.tools,
+            memsize=values.mem_total_bytes,
+            ncpu=values.cpu_count,
+            used_cores=values.cpu_ratio,
+            prefix=context.config.vm_prefix,
+            session_pids={item.vz_pid for item in host.values() if item.vz_pid is not None},
+            work_pids={entry.vz_pid for entry in workvms if entry.vz_pid is not None},
+            env=context.host.env,
+        )
+        if found is not None:
+            workvms = tuple(_host_share(entry, found) for entry in workvms)
         summary = DeviceEntry(
             values=values,
             capacity=await manager.capacity(),
@@ -180,8 +214,8 @@ class Sampler:
             held=int(held[0]),
             held_scopes=int(held[1]),
             vms_broken=len(await manager.broken()),
+            load=found,
         )
-        workvms = await workvm.entries(context, self.tools, at, self.line)
         return Snapshot(
             wall=wall,
             at=at,

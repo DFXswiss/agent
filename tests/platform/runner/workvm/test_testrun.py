@@ -165,7 +165,7 @@ TIMELINE: dict[str, Any] = {
     "ended_at": 2,
     "peak_bytes": 4096,
     "oom_kills": 1,
-    "samples": [[0, 1024, 8192, 0, 0], [5000, None, None, None, None], [10000, 4096, 512, 0.5, 0.25]],
+    "samples": [[0, 1024, 8192, 0, 0, 0], [5000, None, None, None, None, None], [10000, 4096, 512, 0.5, 0.25, 5]],
 }
 
 
@@ -187,7 +187,8 @@ def test_the_memory_timeline_of_a_run_goes_to_the_hub_under_its_run_id(world: Wo
         vm_rows(world)[0]["id"],
         SESSION,
     )
-    assert (item["peak_bytes"], item["oom_kills"], item["samples"][1]) == (4096, 1, [5000, None, None, None, None])
+    missed = [5000, None, None, None, None, None]
+    assert (item["peak_bytes"], item["oom_kills"], item["samples"][1]) == (4096, 1, missed)
     assert ("memory" in {command for _vm, command in world.shell_calls}) is True
 
 

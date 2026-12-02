@@ -22,7 +22,7 @@ TIMELINE: dict[str, Any] = {
     "ended_at": 2,
     "peak_bytes": 4096,
     "oom_kills": 0,
-    "samples": [[0, 1024, 8192, 0, 0], [5000, 4096, 512, 0.5, 0.25]],
+    "samples": [[0, 1024, 8192, 0, 0, 0], [5000, 4096, 512, 0.5, 0.25, 4_000_000]],
 }
 
 
@@ -92,3 +92,26 @@ def test_a_timeline_of_a_vm_that_is_already_gone_is_not_read(world: World) -> No
     world.run(body)
     assert world.reported == []
     assert world.shell_calls == []
+
+
+def test_a_vm_whose_alarm_is_raised_is_not_asked_for_a_timeline(world: World) -> None:
+    """HOT-45: the teardown of a silent VM does not wait for calls that time out, so its jobs get no timeline."""
+    world.reported = []
+    world.timelines["*"] = TIMELINE
+    run = Run(
+        identity=Identity(ORG, WG, TASK, SESSION),
+        workvm_id="wvm-0a1b2c3d",
+        kind="exec",
+        command="make",
+        started_at=START,
+    )
+
+    async def body(vms: WorkVms) -> bool:
+        vms.alerted.add(run.workvm_id)
+        vms._remember(run, "j-0a1b2c3d4e5f")
+        return bool(vms.captures.get(run.workvm_id))
+
+    assert world.run(body) is False
+    assert world.reported == []
+    assert world.shell_calls == []
+    assert "runner.workvm job_memory_missing job_id=j-0a1b2c3d4e5f reason=unresponsive" in world.logs

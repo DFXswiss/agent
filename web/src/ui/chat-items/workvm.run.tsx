@@ -1,6 +1,7 @@
 // Chat item `workvm.run` (13-work-vm.md sections 8 and 10): a job of the session's work VM – kind, command, a state
 // badge, exit code and duration; the output tail in a collapsed monospace block ("show all" opens it) and, when the
-// output was longer than the event keeps, "Open full log" (the encrypted log object, `ui/logs`). The timeline keeps
+// output was longer than the event keeps, "Open full log" (the encrypted log object, `ui/logs`); an ended job offers its
+// memory timeline (MEMORY-HEALTH, `OpenJobMemory`). The timeline keeps
 // only the latest event of a job, so a running item is replaced by its final one (`core/chat/workvm.ts`). A body
 // that does not follow the contract is a neutral row with a code, never content.
 import type { ReactNode } from 'react';
@@ -12,6 +13,7 @@ import { useSeconds } from '../countdown/parts';
 import { useI18n } from '../i18n';
 import { EventTime } from '../task-tabs/chat/EventTime';
 import { EventLog } from '../logs/LogView';
+import { OpenJobMemory } from '../screens/monitoring/JobMemory';
 
 const BADGE: Record<RunState, string> = {
   running: 'bg-blue-100 text-blue-900',
@@ -90,6 +92,7 @@ export function RunView({ run, at, log }: { readonly run: WorkvmRun; readonly at
         </details>
       )}
       {log}
+      {run.state !== 'running' && <OpenJobMemory id={run.job_id} />}
     </div>
   );
 }

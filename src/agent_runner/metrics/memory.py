@@ -26,6 +26,7 @@ a 0 and never the value of an earlier round.
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -36,10 +37,14 @@ PROBE_TIMEOUT_S = 5.0
 """How long the runner waits for a work VM's answer; a busy VM that answers later is `unavailable` for that round
 (the next round asks again), so the sampling round never waits longer."""
 PROBE_LIMIT = 64 * 1024
-"""Output bytes of the work VM probe at most (the three files have a few KiB together)."""
-WORKVM_ARGV = ("cat", "/proc/meminfo", "/proc/pressure/memory", "/proc/vmstat")
-"""The work VM probe: world-readable files, no helper and no root; `cat` still prints the others when a kernel without
-PSI has no `/proc/pressure/memory` (its exit code is then 1)."""
+"""Output bytes of the work VM probe at most (the six files have a few KiB together)."""
+MEMINFO, PRESSURE_MEMORY, VMSTAT = "/proc/meminfo", "/proc/pressure/memory", "/proc/vmstat"
+STAT, PRESSURE_CPU, LOADAVG = "/proc/stat", "/proc/pressure/cpu", "/proc/loadavg"
+WORKVM_ARGV = ("tail", "-n", "+1", MEMINFO, PRESSURE_MEMORY, VMSTAT, STAT, PRESSURE_CPU, LOADAVG)
+"""The work VM probe of the memory and the CPU health (CPU-HEALTH, `cpu.py`): world-readable files, no helper and no
+root; `tail` prints each whole file after a header `==> <path> <==`, which keeps the two PSI files apart, and still
+prints the others when a kernel without PSI has no `/proc/pressure/*` (its exit code is then 1)."""
+_HEADER = re.compile(r"^==> (/proc/[a-z/]+) <==$")
 OK = "ok"
 UNAVAILABLE = "unavailable"
 PSI_LINES = ("some", "full")
@@ -127,20 +132,42 @@ def _psi(rest: str) -> tuple[float | None, int | None]:
     return (share, total) if share is not None and total is not None else (None, None)
 
 
-def parse_proc(text: str) -> Memory:
-    """The memory health of a work VM from the output of `WORKVM_ARGV` (the three files one after the other)."""
-    found: dict[str, Any] = {}
-    meminfo: dict[str, int | None] = {}
+def sections(text: str) -> dict[str, str]:
+    """The files of the output of `WORKVM_ARGV` by path (the text after each `tail` header); text before the first
+    header and a path that repeats are no file."""
+    found: dict[str, list[str]] = {}
+    current: list[str] | None = None
     for line in text.splitlines():
+        header = _HEADER.match(line)
+        if header is not None:
+            current = None if header.group(1) in found else found.setdefault(header.group(1), [])
+        elif current is not None:
+            current.append(line)
+    return {path: "\n".join(lines) for path, lines in found.items()}
+
+
+def parse_psi(text: str) -> dict[str, Any]:
+    """`psi_<line>_avg10` and `psi_<line>_total_usec` of the lines of one PSI file."""
+    found: dict[str, Any] = {}
+    for line in text.splitlines():
+        kind, _, rest = line.partition(" ")
+        if kind in PSI_LINES:
+            found[f"psi_{kind}_avg10"], found[f"psi_{kind}_total_usec"] = _psi(rest)
+    return found
+
+
+def parse_proc(files: Mapping[str, str]) -> Memory:
+    """The memory health of a work VM from the files of `WORKVM_ARGV` (`sections`)."""
+    meminfo: dict[str, int | None] = {}
+    for line in files.get(MEMINFO, "").splitlines():
         name, colon, rest = line.partition(":")
         parts = rest.split()
         if colon and name in ("MemTotal", "MemAvailable") and len(parts) == 2 and parts[1] == "kB":
             value = _digits(parts[0])
             meminfo[name] = None if value is None else count(value * KIB)
-            continue
+    found = parse_psi(files.get(PRESSURE_MEMORY, ""))
+    for line in files.get(VMSTAT, "").splitlines():
         kind, _, rest = line.partition(" ")
-        if kind in PSI_LINES:
-            found[f"psi_{kind}_avg10"], found[f"psi_{kind}_total_usec"] = _psi(rest)
-        elif kind == "oom_kill":
+        if kind == "oom_kill":
             found["oom_kills_total"] = _digits(rest.strip())
     return measured(meminfo.get("MemTotal"), meminfo.get("MemAvailable"), **found)

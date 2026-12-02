@@ -8,7 +8,9 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from agent_runner.github.quota import Sample
+from agent_runner.metrics.cpu import Cpu
 from agent_runner.metrics.device import DeviceValues
+from agent_runner.metrics.load import DeviceLoad
 from agent_runner.metrics.memory import Memory
 from agent_runner.metrics.session import SessionEntry
 from agent_runner.metrics.workvm import WorkvmEntry
@@ -51,6 +53,8 @@ class DeviceEntry:
     """Scopes whose queue waits (for a key of the needed epoch or a verified log head)."""
     vms_broken: int = 0
     """Workgroup VMs set aside after a failed restart, kept for the analysis (HOT-34, `runner.vm_broken`)."""
+    load: DeviceLoad | None = None
+    """What uses the device's RAM and cores (DEVICE-LOAD, `agent_runner.metrics.load`); None without its probes."""
 
 
 @dataclass(frozen=True)
@@ -71,6 +75,10 @@ class VmEntry:
     memory: Memory | None = None
     """Memory health inside the guest (MEMORY-HEALTH): `unavailable` when a VM that must answer did not; None for a VM
     that is not expected to run (stopping, stopped)."""
+    cpu: Cpu | None = None
+    """CPU health inside the guest (CPU-HEALTH, `cpu.Tracker`), present and absent like `memory`."""
+    host_cpu_ratio: float | None = None
+    """Cores of the device the VZ process uses (`%cpu` / 100; the device load page)."""
 
 
 @dataclass(frozen=True)

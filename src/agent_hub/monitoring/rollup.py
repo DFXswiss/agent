@@ -6,10 +6,13 @@ A bucket starts at a multiple of 300 s since the epoch and holds the samples wit
 Per bucket the rollup keeps
 
 - gauges (`cpu_ratio`, memory, disk, `free_vm_slots`, `free_mem_bytes`; the memory health of MEMORY-HEALTH:
-  `mem_total_bytes`, `mem_available_bytes`, the PSI ratios): the average and the maximum of the non-null values (null
-  when the bucket has none);
+  `mem_total_bytes`, `mem_available_bytes`, the PSI ratios; the CPU health of CPU-HEALTH: `cpu_busy_ratio`,
+  `cpu_psi_some_avg10`, `load1`, `vcpus`): the average and the maximum of the non-null values (null when the bucket has
+  none);
 - counters (`net_rx_bytes`, `net_tx_bytes`, the PSI stall times, `oom_kills_total`) and `uptime_seconds`: the value of
   the newest sample that has one;
+- the device load and the host values of a VM (`device_load`, `host_mem_bytes`, `host_cpu_ratio`; DEVICE-LOAD) are not
+  rolled up: only the newest raw sample is read;
 - `reachable`, `state` and `device_id`: the newest sample's value; `samples`: the number of samples.
 
 `roll_up` is one pass of the job (`agent_hub.monitoring.jobs`), in one transaction: it locks the cursor row (one pass
@@ -53,6 +56,10 @@ GAUGES = (
     "mem_available_bytes",
     "mem_psi_some_avg10",
     "mem_psi_full_avg10",
+    "cpu_busy_ratio",
+    "cpu_psi_some_avg10",
+    "load1",
+    "vcpus",
 )
 LAST_VALUES = (
     "net_rx_bytes",
@@ -61,9 +68,22 @@ LAST_VALUES = (
     "mem_psi_some_total_usec",
     "mem_psi_full_total_usec",
     "oom_kills_total",
+    "cpu_psi_some_total_usec",
 )
-# Integer gauges are stored rounded; the averages of `cpu_ratio`, `free_vm_slots` and the PSI ratios are `real`.
-_REAL_AVERAGES = frozenset({"cpu_ratio", "free_vm_slots", "mem_psi_some_avg10", "mem_psi_full_avg10"})
+# Integer gauges are stored rounded; the averages of `cpu_ratio`, `free_vm_slots`, the PSI ratios and the CPU health
+# (CPU-HEALTH: busy share, load, vCPUs) are `real`.
+_REAL_AVERAGES = frozenset(
+    {
+        "cpu_ratio",
+        "free_vm_slots",
+        "mem_psi_some_avg10",
+        "mem_psi_full_avg10",
+        "cpu_busy_ratio",
+        "cpu_psi_some_avg10",
+        "load1",
+        "vcpus",
+    }
+)
 
 
 def bucket_start(moment: datetime) -> datetime:

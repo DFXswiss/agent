@@ -134,7 +134,12 @@ def test_show_adds_the_memory_timeline_of_an_ended_run(tool: Tool, hub: HubFake,
         "run_id": "tr-000000000001",
         "peak_bytes": 4096,
         "oom_killed": True,
-        "samples": [[0, 1024, 8192, 0, 0], [5000, None, None, None, None], [10000, 4096, 512, 0.5, 0.25]],
+        "samples": [
+            [0, 1024, 8192, 0, 0, 1_000_000],
+            [5000, None, None, None, None, None],
+            [10000, 4096, 512, 0.5, 0.25, 21_000_000],
+            [15000, 4096, 512, 0.5, 0.25, 31_000_000],
+        ],
     }
     views(hub).jobs["tr-000000000001"] = timeline
     code, shown = tool.run("test", "show", "tr-000000000001", "--session", session)
@@ -142,11 +147,12 @@ def test_show_adds_the_memory_timeline_of_an_ended_run(tool: Tool, hub: HubFake,
     assert shown["memory"] == {
         **timeline,
         "summary": {
-            "points": 3,
+            "points": 4,
             "missing": 1,
             "max_job_bytes": 4096,
             "min_available_bytes": 512,
             "max_psi_some_avg10": 0.5,
+            "max_job_cores": 2.0,  # 10 s of CPU in 5 s; the pairs with the missed point give none
             "peak_bytes": 4096,
             "oom_killed": True,
         },
@@ -158,6 +164,39 @@ def test_show_adds_the_memory_timeline_of_an_ended_run(tool: Tool, hub: HubFake,
     assert refused["reason"] == "response_invalid"
     hub.hooks[("GET", "/v1/monitoring/job")] = lambda _body, _request: (403, {"error": "forbidden"})
     assert tool.run("test", "show", "tr-000000000001", "--session", session)[1]["hub_error"] == "forbidden"
+
+
+def test_show_of_a_work_vm_job_carries_its_memory_timeline(tool: Tool, hub: HubFake, account: User) -> None:
+    """MEMORY-HEALTH: `test show j-…` shows a command of `workvm_exec` (its `workvm.run` event, key `job`) and, once it
+    ended, its memory timeline; a running job carries null."""
+    _wg, device, task, session, place = setup(tool, hub, account)
+    ended = run_body("j-0000000000bb", state="exited", exit_code=0, ended_at=at(0), output="ok\n", output_bytes=3)
+    device_event(hub, account, device, "workvm.run", ended, **place)
+    device_event(hub, account, device, "workvm.run", run_body("j-0000000000cc"), **place)
+    timeline: dict[str, Any] = {
+        "job_id": "j-0000000000bb",
+        "run_id": None,
+        "peak_bytes": None,
+        "oom_killed": None,
+        "samples": [],
+    }
+    views(hub).jobs["j-0000000000bb"] = timeline
+    code, shown = tool.run("test", "show", "j-0000000000bb", "--session", session)
+    assert code == 0, shown
+    assert (shown["task_id"], "run" in shown) == (task, False)
+    assert shown["job"] == {"session_id": session, **ended}
+    assert shown["memory"]["summary"] == {
+        "points": 0,
+        "missing": 0,
+        "max_job_bytes": None,
+        "min_available_bytes": None,
+        "max_psi_some_avg10": None,
+        "max_job_cores": None,
+        "peak_bytes": None,
+        "oom_killed": None,
+    }
+    assert tool.run("test", "show", "j-0000000000cc", "--session", session)[1]["memory"] is None
+    assert tool.run("test", "show", "j-0000000000dd", "--session", session)[1]["error"] == "not_found"
 
 
 def test_place_refusals(tool: Tool, hub: HubFake, account: User) -> None:

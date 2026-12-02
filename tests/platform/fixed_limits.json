@@ -888,6 +888,13 @@
    "MAX_TO": "size",
    "limit": "page"
   },
+  "src/agent_runner/metrics/cpu.py": {
+   "MAX_LOAD": "integer",
+   "MAX_VCPUS": "integer"
+  },
+  "src/agent_runner/metrics/load.py": {
+   "MAX_CORES": "integer"
+  },
   "src/agent_runner/metrics/memory.py": {
    "MAX_COUNT": "integer",
    "PROBE_LIMIT": "size"
@@ -1555,6 +1562,11 @@
    "/properties/modes/maxItems": "answer"
   },
   "contracts/api/objects.json": {
+   "/$defs/device_cores/maximum": "integer",
+   "/$defs/metric_sample/properties/cpu_busy_ratio/anyOf/0/maximum": "integer",
+   "/$defs/metric_sample/properties/cpu_psi_some_avg10/anyOf/0/maximum": "integer",
+   "/$defs/metric_sample/properties/load1/anyOf/0/maximum": "integer",
+   "/$defs/metric_sample/properties/vcpus/anyOf/0/maximum": "integer",
    "/$defs/memory_alerts/maxItems": "answer",
    "/$defs/metric_sample/properties/mem_psi_full_avg10/anyOf/0/maximum": "integer",
    "/$defs/metric_sample/properties/mem_psi_some_avg10/anyOf/0/maximum": "integer",
@@ -1901,6 +1913,8 @@
    "/$defs/body_usage/properties/status/maximum": "integer"
   },
   "contracts/guest/objects.json": {
+   "/$defs/vm_metrics/properties/cpu_count/maximum": "integer",
+   "/$defs/vm_metrics/properties/cpu_psi_some_avg10/maximum": "integer",
    "/$defs/vm_metrics/properties/mem_psi_full_avg10/maximum": "integer",
    "/$defs/vm_metrics/properties/mem_psi_some_avg10/maximum": "integer"
   },
@@ -2106,8 +2120,13 @@
    "/$defs/body_quota/anyOf/0/properties/windows/maxItems": "answer",
    "/$defs/body_runtime/properties/runtime_ms/maximum": "time",
    "/$defs/body_vm_state/properties/cpus/maximum": "integer",
+   "/$defs/device_cores/maximum": "integer",
    "/$defs/job_memory_point/items/anyOf/0/maximum": "integer",
    "/$defs/job_memory_point/maxItems": "answer",
+   "/$defs/metric_sample/properties/cpu_busy_ratio/anyOf/0/maximum": "integer",
+   "/$defs/metric_sample/properties/cpu_psi_some_avg10/anyOf/0/maximum": "integer",
+   "/$defs/metric_sample/properties/load1/anyOf/0/maximum": "integer",
+   "/$defs/metric_sample/properties/vcpus/anyOf/0/maximum": "integer",
    "/$defs/metric_sample/properties/mem_psi_full_avg10/anyOf/0/maximum": "integer",
    "/$defs/metric_sample/properties/mem_psi_some_avg10/anyOf/0/maximum": "integer",
    "/$defs/operator_subscription/properties/windows/maxItems": "answer",

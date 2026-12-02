@@ -155,11 +155,22 @@ metric_rollup: metrics | entity_kind:code entity_id:code ts:time device_id:uuid 
   mem_limit_bytes_max:number disk_used_bytes_avg:number disk_used_bytes_max:number disk_limit_bytes_avg:number
   disk_limit_bytes_max:number free_vm_slots_avg:number free_vm_slots_max:number free_mem_bytes_avg:number
   free_mem_bytes_max:number net_rx_bytes:number net_tx_bytes:number uptime_seconds:number reachable:flag state:code
+  mem_total_bytes_avg:number mem_total_bytes_max:number mem_available_bytes_avg:number mem_available_bytes_max:number
+  mem_psi_some_avg10_avg:number mem_psi_some_avg10_max:number mem_psi_full_avg10_avg:number
+  mem_psi_full_avg10_max:number mem_psi_some_total_usec:number mem_psi_full_total_usec:number oom_kills_total:number
+  cpu_busy_ratio_avg:number cpu_busy_ratio_max:number cpu_psi_some_avg10_avg:number cpu_psi_some_avg10_max:number
+  load1_avg:number load1_max:number vcpus_avg:number vcpus_max:number cpu_psi_some_total_usec:number
 metric_rollup_cursor: metrics | id:number received_through:time
 metric_sample: metrics | entity_kind:code entity_id:code ts:time device_id:uuid cpu_ratio:number
   mem_used_bytes:number mem_limit_bytes:number disk_used_bytes:number disk_limit_bytes:number net_rx_bytes:number
   net_tx_bytes:number uptime_seconds:number reachable:flag state:code free_vm_slots:number free_mem_bytes:number
-  received_at:time session_id:uuid
+  received_at:time session_id:uuid mem_total_bytes:number mem_available_bytes:number mem_psi_some_avg10:number
+  mem_psi_full_avg10:number mem_psi_some_total_usec:number mem_psi_full_total_usec:number oom_kills_total:number
+  mem_probe:code cpu_busy_ratio:number cpu_psi_some_avg10:number cpu_psi_some_total_usec:number load1:number
+  vcpus:number cpu_probe:code host_mem_bytes:number host_cpu_ratio:number device_load:json job_id:code job_kind:code
+  job_started_at:time
+job_memory: metrics | device_id:uuid job_id:code run_id:code workvm_id:code session_id:uuid started_at:time
+  ended_at:time interval_ms:number step_ms:number peak_bytes:number oom_kills:number samples:json received_at:time
 notification: notifications | id:uuid recipient_id:uuid kind:code org_id:uuid wg_id:uuid task_id:uuid ref:code
   created_at:time read_at:time
 operation: operations | id:uuid org_id:uuid wg_id:uuid task_id:uuid session_id:uuid device_id:uuid actor_id:uuid

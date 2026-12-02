@@ -1,7 +1,8 @@
 """U-RUN-metrics memory health inside the VMs (MEMORY-HEALTH; `agent_runner.metrics.memory`, 08-monitoring.md §1).
 
-The parsers run against the text a Linux 6.8 guest prints for `cat /proc/meminfo /proc/pressure/memory /proc/vmstat`
-(trimmed to the lines that matter plus neighbours) and against every malformed shape an untrusted guest could send.
+The parsers run against the text a Linux 6.8 guest prints for `tail -n +1 /proc/meminfo /proc/pressure/memory
+/proc/vmstat ...` (trimmed to the lines that matter plus neighbours) and against every malformed shape an untrusted
+guest could send.
 """
 
 from __future__ import annotations
@@ -18,8 +19,18 @@ PSI = "some avg10=1.25 avg60=0.40 avg300=0.08 total=123456\nfull avg10=0.50 avg6
 VMSTAT = "nr_free_pages 1866243\npgmajfault 341\noom_kill 2\nnuma_hit 4482934\n"
 
 
+def answer(meminfo: str | None = MEMINFO, psi: str | None = PSI, vmstat: str | None = VMSTAT, **more: str) -> str:
+    """What `tail -n +1` prints for the files (a file of None is left out, as for a kernel without it)."""
+    files = {memory.MEMINFO: meminfo, memory.PRESSURE_MEMORY: psi, memory.VMSTAT: vmstat, **more}
+    return "\n".join(f"==> {path} <==\n{text}" for path, text in files.items() if text is not None)
+
+
+def parse(meminfo: str | None = MEMINFO, psi: str | None = PSI, vmstat: str | None = VMSTAT) -> Memory:
+    return memory.parse_proc(memory.sections(answer(meminfo, psi, vmstat)))
+
+
 def test_a_complete_work_vm_answer() -> None:
-    found = memory.parse_proc(MEMINFO + PSI + VMSTAT)
+    found = parse()
     assert found == Memory(
         "ok",
         used_bytes=(8132508 - 7516304) * 1024,
@@ -44,14 +55,32 @@ def test_a_complete_work_vm_answer() -> None:
     }
 
 
+def test_sections_keep_the_files_apart() -> None:
+    text = "noise before\n" + answer(**{memory.PRESSURE_CPU: "some avg10=50.00 total=9\n"})
+    files = memory.sections(text + "\n==> /proc/meminfo <==\nMemTotal: 1 kB\n")  # a repeated path is no file
+    assert set(files) == {memory.MEMINFO, memory.PRESSURE_MEMORY, memory.VMSTAT, memory.PRESSURE_CPU}
+    assert files[memory.MEMINFO].startswith("MemTotal:        8132508 kB")
+    assert "MemTotal: 1 kB" not in files[memory.MEMINFO]
+    # the CPU pressure never counts as memory pressure
+    assert memory.parse_proc(files).psi_some_avg10 == 0.0125
+    assert memory.sections("MemTotal: 1 kB\n") == {}
+
+
+def test_lines_of_a_psi_file_other_than_some_and_full_are_left_out() -> None:
+    assert memory.parse_psi("\nother avg10=5.00 total=1\nsome avg10=1.00 total=2\n") == {
+        "psi_some_avg10": 0.01,
+        "psi_some_total_usec": 2,
+    }
+
+
 def test_a_kernel_without_psi_and_oom_line_still_measures_meminfo() -> None:
-    found = memory.parse_proc(MEMINFO + "nr_free_pages 1\n")
+    found = parse(psi=None, vmstat="nr_free_pages 1\n")
     assert found.probe == "ok"
     assert (found.psi_some_avg10, found.psi_full_total_usec, found.oom_kills_total) == (None, None, None)
 
 
 def test_available_above_total_never_gives_negative_use() -> None:
-    found = memory.parse_proc("MemTotal: 10 kB\nMemAvailable: 20 kB\n")
+    found = parse("MemTotal: 10 kB\nMemAvailable: 20 kB\n")
     assert (found.used_bytes, found.total_bytes, found.available_bytes) == (0, 10240, 20480)
 
 
@@ -69,7 +98,7 @@ def test_available_above_total_never_gives_negative_use() -> None:
     ],
 )
 def test_without_both_meminfo_values_the_sample_is_unavailable(text: str) -> None:
-    assert memory.parse_proc(text + PSI + VMSTAT) is MISSING
+    assert parse(text) is MISSING
 
 
 @pytest.mark.parametrize(
@@ -89,7 +118,7 @@ def test_without_both_meminfo_values_the_sample_is_unavailable(text: str) -> Non
     ],
 )
 def test_psi_lines(line: str, ratio: float | None, total: int | None) -> None:
-    found = memory.parse_proc(MEMINFO + line + "\n")
+    found = parse(psi=line + "\n")
     assert (found.psi_some_avg10, found.psi_some_total_usec) == (ratio, total)
 
 
@@ -98,7 +127,7 @@ def test_psi_lines(line: str, ratio: float | None, total: int | None) -> None:
     [("oom_kill 0", 0), ("oom_kill 7", 7), ("oom_kill x", None), ("oom_kill", None), ("oom_kill -1", None)],
 )
 def test_oom_line(line: str, kills: int | None) -> None:
-    assert memory.parse_proc(MEMINFO + line + "\n").oom_kills_total == kills
+    assert parse(vmstat=line + "\n").oom_kills_total == kills
 
 
 def test_from_guest() -> None:

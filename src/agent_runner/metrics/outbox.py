@@ -6,16 +6,20 @@
 
 - device: CPU from `top`, memory from `vm_stat`/`hw.memsize`, disk from `df`, network from `netstat -ib`, uptime
   from the boot time; `reachable` true, `state` `active` (`sync_fatal` while pushing is stopped); free VM slots and
-  free VM memory budget from the capacity.
+  free VM memory budget from the capacity; `device_load` the split of the RAM and cores (DEVICE-LOAD,
+  `agent_runner.metrics.load`), null without its probes.
 - vm: CPU (guest delta or VZ `%cpu`), memory measured inside the guest / configured memory (MEMORY-HEALTH:
   `mem_used_bytes` = MemTotal - MemAvailable, with `mem_total_bytes`, `mem_available_bytes`, the PSI fields,
   `oom_kills_total` and `mem_probe`; `agent_runner.metrics.memory`), disk file blocks / disk size, hostagent bytes, VZ
-  elapsed time; `reachable` = the guest answered; `state` = the VM state. The host's RSS of the VM is not a sample
-  value: it is what the VM costs the device, not what runs in it, and it exceeds the VM's size (it stays in the
-  textfile, `agent_runner_vm_memory_bytes`).
+  elapsed time; `reachable` = the guest answered; `state` = the VM state. CPU health measured inside the guest
+  (CPU-HEALTH: `cpu_busy_ratio`, `cpu_psi_some_avg10`, `cpu_psi_some_total_usec`, `load1`, `vcpus`, `cpu_probe`;
+  `agent_runner.metrics.cpu`). The host's RSS of the VM is never `mem_used_bytes`: it is what the VM costs the device,
+  not what runs in it, and it exceeds the VM's size; it is its own field `host_mem_bytes` (VZ + hostagent RSS, the
+  device load page) next to `host_cpu_ratio` (VZ `%cpu` / 100, cores of the device).
 - workvm (KOR-29): like a VM, plus `session_id` (the session the work VM belongs to); `uptime_seconds` is the runtime
-  since the work VM was created; `reachable` true, `state` the work VM state; memory measured inside the work VM over
-  its control channel.
+  since the work VM was created; `reachable` true, `state` the work VM state; memory and CPU measured inside the work
+  VM over its control channel; the host values when the runner can see the VM's processes; what runs in it now
+  (`job_id`, `job_kind`, `job_started_at`; DEVICE-LOAD: no command, only the job and since when).
 - session: cgroup CPU delta, `memory.current` / `memory.max`, workspace bytes (no limit), model response / request
   bytes as received / sent, seconds since created; `reachable` = the guest reported it; `state` = the session state.
 
@@ -37,6 +41,7 @@ from typing import Any
 
 from psycopg.types.json import Jsonb
 
+from agent_runner.metrics.cpu import Cpu
 from agent_runner.metrics.memory import Memory
 from agent_runner.metrics.session import SessionEntry
 from agent_runner.metrics.snapshot import Snapshot
@@ -71,6 +76,13 @@ def _sample(kind: str, entity_id: str, ts: str, **values: Any) -> Sample:
         "free_vm_slots": None,
         "free_mem_bytes": None,
         **NO_MEMORY,
+        **NO_CPU,
+        "host_mem_bytes": None,
+        "host_cpu_ratio": None,
+        "device_load": None,
+        "job_id": None,
+        "job_kind": None,
+        "job_started_at": None,
     }
     base.update(values)
     return base
@@ -78,11 +90,18 @@ def _sample(kind: str, entity_id: str, ts: str, **values: Any) -> Sample:
 
 NO_MEMORY: Sample = {name: None for name in Memory("").fields() if name != "mem_used_bytes"}
 """The memory health fields of an entity without them (device, session, a VM that is not expected to run)."""
+NO_CPU: Sample = dict.fromkeys(Cpu("").fields())
+"""The CPU health fields of an entity without them (CPU-HEALTH)."""
 
 
 def _memory(found: Memory | None) -> Sample:
     """The memory fields of a VM or work VM sample: measured inside the guest (MEMORY-HEALTH), else null."""
     return {"mem_used_bytes": None, **NO_MEMORY} if found is None else found.fields()
+
+
+def _cpu(found: Cpu | None) -> Sample:
+    """The CPU health fields of a VM or work VM sample (CPU-HEALTH), else null."""
+    return dict(NO_CPU) if found is None else found.fields()
 
 
 def _session(entry: SessionEntry, ts: str) -> Sample:
@@ -123,6 +142,7 @@ def samples_of(snapshot: Snapshot, device_id: str, sessions: Iterable[SessionEnt
             state="sync_fatal" if device.sync_fatal else "active",
             free_vm_slots=capacity.slots_free,
             free_mem_bytes=max(capacity.budget_mib - capacity.used_mib, 0) * MIB,
+            device_load=None if device.load is None else device.load.document(),
         )
     ]
     for vm in snapshot.vms:
@@ -133,6 +153,9 @@ def samples_of(snapshot: Snapshot, device_id: str, sessions: Iterable[SessionEnt
                 ts,
                 cpu_ratio=vm.cpu_ratio,
                 **_memory(vm.memory),
+                **_cpu(vm.cpu),
+                host_mem_bytes=vm.memory_bytes,
+                host_cpu_ratio=vm.host_cpu_ratio,
                 mem_limit_bytes=vm.memory_limit_bytes,
                 disk_used_bytes=vm.disk_used_bytes,
                 disk_limit_bytes=vm.disk_limit_bytes,
@@ -152,6 +175,12 @@ def samples_of(snapshot: Snapshot, device_id: str, sessions: Iterable[SessionEnt
                 session_id=entry.session_id,
                 cpu_ratio=entry.cpu_ratio,
                 **_memory(entry.memory),
+                **_cpu(entry.cpu),
+                host_mem_bytes=entry.memory_bytes,
+                host_cpu_ratio=entry.cpu_ratio,
+                job_id=entry.job_id,
+                job_kind=entry.job_kind,
+                job_started_at=None if entry.job_started_at is None else format_time(entry.job_started_at),
                 mem_limit_bytes=entry.memory_limit_bytes,
                 disk_used_bytes=entry.disk_used_bytes,
                 disk_limit_bytes=entry.disk_limit_bytes,

@@ -46,13 +46,15 @@ relative to its parent with `O_NOFOLLOW | O_DIRECTORY`, files with `O_NOFOLLOW`.
 Memory timeline (MEMORY-HEALTH, `workvm-job memory ID`; read by `agent_runner.workvm.jobmemory`). The supervisor of a
 job samples, from the start of the command to its end, every `MEMORY_INTERVAL` seconds: the job's own memory
 (`memory.current` of its cgroup, the transient unit `workvm-job-ID.service` named in `/proc/self/cgroup`), the VM's
-`MemAvailable` and the memory pressure (PSI `some`/`full` avg10 as ratios). One JSON line per point in `memory.jsonl`
+`MemAvailable`, the memory pressure (PSI `some`/`full` avg10 as ratios) and the job's CPU time so far (`cpu.stat
+usage_usec` of its cgroup, CPU-HEALTH: the difference of two points over their distance is the cores the job used).
+One JSON line per point in `memory.jsonl`
 of the job's directory, `t` = milliseconds since the job started. A point the sampler could not take in time (the VM
 was too busy to wake it) is written as `missing`, never filled in; a value it could not read is null. At the end it
 writes a last point (the exit) and the cgroup's `memory.peak` and `memory.events oom_kill` (a job killed by the OOM
 killer shows a count above 0). `memory ID` answers one JSON line `{interval_ms, step_ms, started_at, ended_at,
-peak_bytes, oom_kills, samples}` with `samples` = `[t, job_bytes, available_bytes, psi_some, psi_full]` (null values
-for a missed point), folded to at most `MEMORY_MAX_POINTS`; a job without a timeline (started by an older helper) is
+peak_bytes, oom_kills, samples}` with `samples` = `[t, job_bytes, available_bytes, psi_some, psi_full, job_cpu_usec]`
+(null values for a missed point), folded to at most `MEMORY_MAX_POINTS` (a folded point keeps the larger CPU time); a job without a timeline (started by an older helper) is
 `{"error": "not_found"}`.
 """
 
@@ -461,7 +463,8 @@ def pressure() -> tuple[float | None, float | None]:
 def memory_point(cgroup: str | None, offset_ms: int) -> dict:
     some, full = pressure()
     job = read_count(f"{cgroup}/memory.current") if cgroup else None
-    return {"t": offset_ms, "job": job, "avail": available_bytes(), "some": some, "full": full}
+    cpu = read_count(f"{cgroup}/cpu.stat", "usage_usec") if cgroup else None
+    return {"t": offset_ms, "job": job, "avail": available_bytes(), "some": some, "full": full, "cpu": cpu}
 
 
 def append_line(path: str, value: dict) -> None:
@@ -534,6 +537,7 @@ def fold(samples: list, step_ms: int) -> tuple[list, int]:
                     worst(first[2], second[2], min),
                     worst(first[3], second[3], max),
                     worst(first[4], second[4], max),
+                    worst(first[5], second[5], max),  # a cumulative time: the later (larger) value
                 ]
             )
         samples, step_ms = merged, step_ms * 2
@@ -557,9 +561,18 @@ def memory_timeline(directory: str) -> dict | None:
         if "end" in point:
             summary = point
         elif point.get("missing") is True:
-            samples.append([point.get("t"), None, None, None, None])
+            samples.append([point.get("t"), None, None, None, None, None])
         else:
-            samples.append([point.get("t"), point.get("job"), point.get("avail"), point.get("some"), point.get("full")])
+            samples.append(
+                [
+                    point.get("t"),
+                    point.get("job"),
+                    point.get("avail"),
+                    point.get("some"),
+                    point.get("full"),
+                    point.get("cpu"),
+                ]
+            )
     interval_ms = int(MEMORY_INTERVAL * 1000)
     samples, step_ms = fold(samples, interval_ms)
     state = state_of(directory)

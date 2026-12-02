@@ -100,6 +100,9 @@
           },
           "memory_alerts": {
             "$ref": "objects.json#/$defs/memory_alerts"
+          },
+          "status": {
+            "$ref": "objects.json#/$defs/vm_status"
           }
         },
         "required": [
@@ -127,6 +130,17 @@
           },
           "wg_id": {
             "$ref": "../common.json#/$defs/uuid"
+          },
+          "vm_id": {
+            "description": "DEVICE-LOAD (optional, an older hub omits it): the workgroup VM the session lives in, null without one",
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/vm_id"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "state": {
             "$ref": "../common.json#/$defs/session_state"
@@ -211,6 +225,9 @@
           },
           "memory_alerts": {
             "$ref": "objects.json#/$defs/memory_alerts"
+          },
+          "status": {
+            "$ref": "objects.json#/$defs/vm_status"
           }
         },
         "required": [

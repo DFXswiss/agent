@@ -1187,8 +1187,12 @@ class WorkVms:
 
     def _remember(self, run: Run, job_id: str) -> None:
         """Send the memory timeline of the ended job to the hub in the background (MEMORY-HEALTH, `jobmemory`); the
-        teardown of its VM waits for it like for a log capture."""
+        teardown of its VM waits for it like for a log capture. A VM whose alarm is raised is not asked (HOT-45: its
+        teardown does not wait for calls that time out); the job then has no timeline, and the log line says why."""
         if self.deps.report_memory is None:
+            return
+        if run.workvm_id in self.alerted:
+            self.deps.log(f"runner.workvm job_memory_missing job_id={job_id} reason=unresponsive")
             return
         task = asyncio.ensure_future(self._remembered(run, job_id))
         self.captures.setdefault(run.workvm_id, set()).add(task)

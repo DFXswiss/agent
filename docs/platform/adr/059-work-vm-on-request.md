@@ -81,7 +81,7 @@ change.
    the requesting session, so capacity grows with every added device; placement of a work VM on another device than
    its session is not part of this package (it would need the workspace mirror across devices).
 
-### Addendum 5 (2026-12-01): memory is measured inside every work VM (MEMORY-HEALTH)
+### Addendum 6 (2026-12-01): memory and CPU are measured inside every work VM (MEMORY-HEALTH, CPU-HEALTH)
 **Finding in operation (2026-12-01).** The runner reported per VM only the host's view (`mem_used_bytes` /
 `mem_limit_bytes`). A Virtualization.framework guest never gives memory back to the host, so a work VM that ran for a
 while showed its full size although its programs needed far less (32-GiB work VMs used 3-7 GiB inside); with slot
@@ -92,10 +92,14 @@ session VM had 14 % `MemAvailable` left and another had already had an OOM kill;
 
 **Consequence.** Addendum 1 stays: the session's activities in its VM are not watched - no destination logging, no
 scans, no agent. What is measured are resource figures of the VM and of the platform's own job helper, read from the
-kernel: every 15 s one `cat` of `/proc/meminfo`, `/proc/pressure/memory` and `/proc/vmstat` over the VM's control
-channel (`agent_runner/metrics/memory.py`), and for every job the memory of its cgroup sampled by the helper's
-supervisor every 5 s (`workvm-job`, "Memory timeline"). No command, output, file or address is read for this.
-Specification: 08-monitoring.md §1 and §4.1, 13-work-vm.md §5 and §10.
+kernel: every 15 s one `tail -n +1` of `/proc/meminfo`, `/proc/pressure/memory`, `/proc/vmstat`, `/proc/stat`,
+`/proc/pressure/cpu` and `/proc/loadavg` over the VM's control channel (`agent_runner/metrics/memory.py`, `cpu.py`),
+and for every job the memory and CPU time of its cgroup sampled by the helper's supervisor every 5 s (`workvm-job`,
+"Memory timeline"). On the host the runner lists every process once per round (`ps -A`) to split the device's RAM and
+cores by category for the admin page "Device load" (`agent_runner/metrics/load.py`); for a work VM it reads only its
+VZ process, never what runs inside it. No command, output, file or address is read for this; of a running job only
+its ID, kind and start leave the runner. The CPU part and the device load followed the client's request of 2026-12-02
+in the same change. Specification: 08-monitoring.md §1, §4.1 and §6, 13-work-vm.md §5 and §10.
 
 ### Addendum 4 (2026-11-26): idle work VMs give their slot back
 **Finding in operation (2026-11-26).** The platform device allows 4 work VMs at a time (`WORKVM_SLOTS=4`). All 4 slots

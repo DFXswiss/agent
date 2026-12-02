@@ -15,28 +15,26 @@
 --
 -- Every change is additive; the previous hub code starts on this schema (the new columns are NULL, the table unused).
 
-ALTER TABLE hub.metric_sample
-  ADD COLUMN mem_total_bytes bigint NULL CHECK (mem_total_bytes >= 0),
-  ADD COLUMN mem_available_bytes bigint NULL CHECK (mem_available_bytes >= 0),
-  ADD COLUMN mem_psi_some_avg10 real NULL CHECK (mem_psi_some_avg10 BETWEEN 0 AND 1),
-  ADD COLUMN mem_psi_full_avg10 real NULL CHECK (mem_psi_full_avg10 BETWEEN 0 AND 1),
-  ADD COLUMN mem_psi_some_total_usec bigint NULL CHECK (mem_psi_some_total_usec >= 0),
-  ADD COLUMN mem_psi_full_total_usec bigint NULL CHECK (mem_psi_full_total_usec >= 0),
-  ADD COLUMN oom_kills_total bigint NULL CHECK (oom_kills_total >= 0),
-  ADD COLUMN mem_probe text NULL CHECK (mem_probe IN ('ok', 'unavailable'));
+ALTER TABLE hub.metric_sample ADD COLUMN mem_total_bytes bigint NULL CHECK (mem_total_bytes >= 0);
+ALTER TABLE hub.metric_sample ADD COLUMN mem_available_bytes bigint NULL CHECK (mem_available_bytes >= 0);
+ALTER TABLE hub.metric_sample ADD COLUMN mem_psi_some_avg10 real NULL CHECK (mem_psi_some_avg10 BETWEEN 0 AND 1);
+ALTER TABLE hub.metric_sample ADD COLUMN mem_psi_full_avg10 real NULL CHECK (mem_psi_full_avg10 BETWEEN 0 AND 1);
+ALTER TABLE hub.metric_sample ADD COLUMN mem_psi_some_total_usec bigint NULL CHECK (mem_psi_some_total_usec >= 0);
+ALTER TABLE hub.metric_sample ADD COLUMN mem_psi_full_total_usec bigint NULL CHECK (mem_psi_full_total_usec >= 0);
+ALTER TABLE hub.metric_sample ADD COLUMN oom_kills_total bigint NULL CHECK (oom_kills_total >= 0);
+ALTER TABLE hub.metric_sample ADD COLUMN mem_probe text NULL CHECK (mem_probe IN ('ok', 'unavailable'));
 
-ALTER TABLE hub.metric_rollup
-  ADD COLUMN mem_total_bytes_avg bigint NULL,
-  ADD COLUMN mem_total_bytes_max bigint NULL,
-  ADD COLUMN mem_available_bytes_avg bigint NULL,
-  ADD COLUMN mem_available_bytes_max bigint NULL,
-  ADD COLUMN mem_psi_some_avg10_avg real NULL,
-  ADD COLUMN mem_psi_some_avg10_max real NULL,
-  ADD COLUMN mem_psi_full_avg10_avg real NULL,
-  ADD COLUMN mem_psi_full_avg10_max real NULL,
-  ADD COLUMN mem_psi_some_total_usec bigint NULL,
-  ADD COLUMN mem_psi_full_total_usec bigint NULL,
-  ADD COLUMN oom_kills_total bigint NULL;
+ALTER TABLE hub.metric_rollup ADD COLUMN mem_total_bytes_avg bigint NULL;
+ALTER TABLE hub.metric_rollup ADD COLUMN mem_total_bytes_max bigint NULL;
+ALTER TABLE hub.metric_rollup ADD COLUMN mem_available_bytes_avg bigint NULL;
+ALTER TABLE hub.metric_rollup ADD COLUMN mem_available_bytes_max bigint NULL;
+ALTER TABLE hub.metric_rollup ADD COLUMN mem_psi_some_avg10_avg real NULL;
+ALTER TABLE hub.metric_rollup ADD COLUMN mem_psi_some_avg10_max real NULL;
+ALTER TABLE hub.metric_rollup ADD COLUMN mem_psi_full_avg10_avg real NULL;
+ALTER TABLE hub.metric_rollup ADD COLUMN mem_psi_full_avg10_max real NULL;
+ALTER TABLE hub.metric_rollup ADD COLUMN mem_psi_some_total_usec bigint NULL;
+ALTER TABLE hub.metric_rollup ADD COLUMN mem_psi_full_total_usec bigint NULL;
+ALTER TABLE hub.metric_rollup ADD COLUMN oom_kills_total bigint NULL;
 
 CREATE TABLE hub.job_memory (
   device_id    uuid        NOT NULL,

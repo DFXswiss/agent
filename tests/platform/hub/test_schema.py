@@ -594,6 +594,19 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("mem_psi_full_total_usec", BI),
         ("oom_kills_total", BI),
         ("mem_probe", T),
+        # the CPU health measured inside the guest and the device load (CPU-HEALTH, DEVICE-LOAD, migration 0061)
+        ("cpu_busy_ratio", R),
+        ("cpu_psi_some_avg10", R),
+        ("cpu_psi_some_total_usec", BI),
+        ("load1", R),
+        ("vcpus", INT),
+        ("cpu_probe", T),
+        ("host_mem_bytes", BI),
+        ("host_cpu_ratio", R),
+        ("device_load", J),
+        ("job_id", T),
+        ("job_kind", T),
+        ("job_started_at", TS),
     ],
     # the memory timeline of one ended job of a work VM (MEMORY-HEALTH, migration 0060)
     "job_memory": [
@@ -727,6 +740,16 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("mem_psi_some_total_usec", BI),
         ("mem_psi_full_total_usec", BI),
         ("oom_kills_total", BI),
+        # CPU-HEALTH (migration 0061)
+        ("cpu_busy_ratio_avg", R),
+        ("cpu_busy_ratio_max", R),
+        ("cpu_psi_some_avg10_avg", R),
+        ("cpu_psi_some_avg10_max", R),
+        ("load1_avg", R),
+        ("load1_max", R),
+        ("vcpus_avg", R),
+        ("vcpus_max", R),
+        ("cpu_psi_some_total_usec", BI),
     ],
     "usage_counter": [
         ("session_id", U),
@@ -1259,6 +1282,8 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
         ("github_default", "scope", ["org", "wg"]),
         ("metric_sample", "entity_kind", ["device", "vm", "session", "workvm"]),
         ("metric_sample", "mem_probe", ["ok", "unavailable"]),  # MEMORY-HEALTH, migration 0060
+        ("metric_sample", "cpu_probe", ["ok", "unavailable"]),  # CPU-HEALTH, migration 0061
+        ("metric_sample", "job_kind", ["exec", "browse", "test", "ci"]),  # DEVICE-LOAD, migration 0061
         ("usage_counter", "cost_basis", ["provider", "list_price", "subscription_equivalent"]),
         (
             "audit",

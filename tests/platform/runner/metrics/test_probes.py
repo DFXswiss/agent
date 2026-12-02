@@ -82,6 +82,7 @@ def test_device_sample_from_recorded_output(fake_run: FakeRun) -> None:
         net_tx_bytes=111747567845 + 844937,
         uptime_seconds=3600,
         ok=True,
+        cpu_count=10,
     )
     assert sorted(fake_run.calls) == sorted(
         [list(device.SYSCTL_ARGV), list(device.TOP_ARGV), list(device.VM_STAT_ARGV), ["/bin/df", "-k", "/lima"],

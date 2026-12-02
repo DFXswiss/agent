@@ -46,6 +46,8 @@ class DeviceValues:
     net_tx_bytes: int | None
     uptime_seconds: int | None
     ok: bool
+    cpu_count: int | None = None
+    """The device's cores (`hw.ncpu`; the device load, DEVICE-LOAD)."""
 
 
 async def sample(tools: Tools, env: Mapping[str, str], wall: float) -> DeviceValues:
@@ -71,4 +73,5 @@ async def sample(tools: Tools, env: Mapping[str, str], wall: float) -> DeviceVal
         net_tx_bytes=None if net is None else net[1],
         uptime_seconds=uptime,
         ok=None not in (sysctl, idle, used, disk, net),
+        cpu_count=ncpu,
     )

@@ -533,6 +533,44 @@ class SessionWaitBody(Strict):
     at: Time
 
 
+Cores = Annotated[float, Field(ge=0, le=4096, allow_inf_nan=False)]
+
+
+class DeviceRam(Strict):
+    """`device_load.ram` (DEVICE-LOAD): bytes of the device's RAM per category."""
+
+    total_bytes: Count
+    wired_bytes: Count
+    workvm_bytes: Count
+    sessionvm_bytes: Count
+    lima_bytes: Count
+    runner_bytes: Count
+    system_bytes: Count
+    unassigned_bytes: Count
+    cache_bytes: Count
+    free_bytes: Count
+
+
+class DeviceCpu(Strict):
+    """`device_load.cpu` (DEVICE-LOAD): cores of the device per category."""
+
+    cores: Cores
+    workvm_cores: Cores
+    sessionvm_cores: Cores
+    lima_cores: Cores
+    runner_cores: Cores
+    system_cores: Cores
+    unassigned_cores: Cores
+    free_cores: Cores
+
+
+class DeviceLoad(Strict):
+    """`device_load` of a device sample (DEVICE-LOAD, `contracts/outbox/objects.json#/$defs/device_load`)."""
+
+    ram: DeviceRam
+    cpu: DeviceCpu
+
+
 class MetricSample(Strict):
     """One raw metric sample (02-data-model.md section 2.8)."""
 
@@ -567,6 +605,18 @@ class MetricSample(Strict):
     mem_psi_full_total_usec: Count | None = None
     oom_kills_total: Count | None = None
     mem_probe: Literal["ok", "unavailable"] | None = None
+    cpu_busy_ratio: Ratio | None = None
+    cpu_psi_some_avg10: Ratio | None = None
+    cpu_psi_some_total_usec: Count | None = None
+    load1: Annotated[float, Field(ge=0, le=1_000_000, allow_inf_nan=False)] | None = None
+    vcpus: Annotated[int, Field(ge=1, le=1024)] | None = None
+    cpu_probe: Literal["ok", "unavailable"] | None = None
+    host_mem_bytes: Count | None = None
+    host_cpu_ratio: Annotated[float, Field(ge=0, allow_inf_nan=False)] | None = None
+    device_load: DeviceLoad | None = None
+    job_id: Annotated[str, StringConstraints(pattern=r"^j-[0-9a-f]{12}$")] | None = None
+    job_kind: Literal["exec", "browse", "test", "ci"] | None = None
+    job_started_at: Time | None = None
 
     @model_validator(mode="after")
     def _id_of_the_kind(self) -> MetricSample:
@@ -586,15 +636,16 @@ class MetricsBody(Strict):
 
 
 JOB_MEMORY_POINTS = 4320
-JobMemoryPoint = Annotated[list[int | float | None], Field(min_length=5, max_length=5)]
-"""`[offset_ms, job_bytes, available_bytes, psi_some_avg10, psi_full_avg10]`; `job_bytes` null: a missed point. The
-model checks each position (`_point_ok`): a count, two counts or null, two ratios or null."""
+JobMemoryPoint = Annotated[list[int | float | None], Field(min_length=6, max_length=6)]
+"""`[offset_ms, job_bytes, available_bytes, psi_some_avg10, psi_full_avg10, job_cpu_usec]`; `job_bytes` null: a missed
+point. The model checks each position (`_point_ok`): a count, two counts or null, two ratios or null, a count or null
+(the job's CPU time so far, CPU-HEALTH)."""
 
 
 def _point_ok(point: list[int | float | None]) -> bool:
-    offset, job, available, some, full = point
+    offset, job, available, some, full, cpu = point
     counts_ok = all(
-        value is None or (type(value) is int and 0 <= value <= MAX_SAFE_INTEGER) for value in (job, available)
+        value is None or (type(value) is int and 0 <= value <= MAX_SAFE_INTEGER) for value in (job, available, cpu)
     )
     ratios_ok = all(value is None or (type(value) is not bool and 0 <= value <= 1) for value in (some, full))
     return type(offset) is int and 0 <= offset <= MAX_SAFE_INTEGER and counts_ok and ratios_ok

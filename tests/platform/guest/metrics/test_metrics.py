@@ -96,18 +96,38 @@ def test_vm_values_from_proc_and_statvfs(tmp_path: Path) -> None:
         "net_tx_bytes": 1048576 + 1024,
         "uptime_seconds": 1234,
         "load1": 0.42,
+        # CPU-HEALTH: four vCPUs, the time of all of them (busy, idle, iowait), the CPU pressure's some line
+        "cpu_count": 4,
+        "cpu_total_usec": (4705 + 12 + 3301 + 912345 + 210 + 0 + 97 + 5) * 10_000,
+        "cpu_psi_some_avg10": 0.06,
+        "cpu_psi_some_total_usec": 314159,
     }
 
 
 def test_vm_values_without_pressure_or_oom_sources_leave_the_fields_out(tmp_path: Path) -> None:
-    """A kernel without PSI (no ``/proc/pressure``) and without the ``oom_kill`` line: the memory health fields are
-    absent, never 0, and the call still answers."""
+    """A kernel without PSI (no ``/proc/pressure``) and without the ``oom_kill`` line: the memory and CPU health fields
+    are absent, never 0, and the call still answers."""
     proc = copy_proc(tmp_path)
     (proc / "pressure" / "memory").unlink()
+    (proc / "pressure" / "cpu").unlink()
     (proc / "vmstat").write_text("nr_free_pages 1\n", encoding="ascii")
     values = metrics.vm_values(metrics.Sources(proc_root=str(proc), statvfs=statvfs, clock_ticks=100))
     assert values["mem_available_bytes"] == 7516304 * 1024
-    assert not {key for key in values if key.startswith("mem_psi_") or key == "oom_kills_total"}
+    assert not {key for key in values if "_psi_" in key or key == "oom_kills_total"}
+    assert values["cpu_count"] == 4
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("cpu  1 2 3 4 5 6 7 8 0 0\ncpu0 1 2 3 4 5 6 7 8 0 0\n", {"cpu_count": 1, "cpu_total_usec": 360_000}),
+        ("cpu  1 2 3 4 5 6 7 8 0 0\n", {}),  # no vCPU line
+        ("cpu0 1 2 3 4 5 6 7 8 0 0\n", {}),  # no aggregate line
+        ("cpu  1 2 x 4 5 6 7 8\ncpu0 1\n\n", {}),
+    ],
+)
+def test_parse_cpu_count(text: str, expected: dict[str, int]) -> None:
+    assert metrics.parse_cpu_count(text, 100) == expected
 
 
 @pytest.mark.parametrize(

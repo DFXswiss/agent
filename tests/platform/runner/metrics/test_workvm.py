@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 
 from agent_guest.schema import SchemaSet
-from agent_runner.metrics import memory, outbox
+from agent_runner.metrics import cpu, memory, outbox
 from agent_runner.metrics import vm as metrics_vm
 from agent_runner.metrics import workvm as workvm_metrics
 from agent_runner.metrics.vm import HostVm
@@ -30,6 +30,7 @@ from ..workvm.kit import CHILD, PROC_TEXT, SESSION, START, World, session
 from .test_sinks import DEVICE_ID, snapshot
 
 REPO = Path(__file__).parents[4]
+FILES = memory.sections(PROC_TEXT.decode())
 HOST = HostVm(
     vz_pid=10,
     hostagent_pid=11,
@@ -100,8 +101,15 @@ def test_entries_of_the_live_work_vms(world: World, monkeypatch: pytest.MonkeyPa
         uptime_seconds=120,
         net_rx_bytes=700,
         net_tx_bytes=800,
-        memory=memory.parse_proc(PROC_TEXT.decode()),
+        memory=memory.parse_proc(FILES),
+        cpu_reading=cpu.parse_proc(FILES),
+        probed=True,
+        slot=first.slot,
+        vz_pid=first.vz_pid,
     )
+    assert first.vz_pid is not None
+    # the CPU of every running work VM is read by the same probe (CPU-HEALTH)
+    assert second.cpu_reading == cpu.parse_proc(FILES)
     # the memory is measured inside every running work VM, also where the host probes do not reach (slot accounts)
     assert second.memory is not None
     assert (second.memory.probe, second.memory.used_bytes) == ("ok", (8132508 - 7516304) * 1024)
@@ -148,7 +156,7 @@ def test_a_hanging_listing_does_not_hold_up_the_round(world: World, monkeypatch:
     ("answer", "probe"),
     [
         (ShellResult(0, PROC_TEXT, False), "ok"),
-        (ShellResult(1, PROC_TEXT, False), "ok"),  # `cat` of a kernel without /proc/pressure/memory
+        (ShellResult(1, PROC_TEXT, False), "ok"),  # `tail` of a kernel without /proc/pressure/*
         (ShellResult(124, b"", False), "unavailable"),  # no answer within the probe's time
         (ShellResult(255, b"", False), "unavailable"),  # the shell refused
         (ShellResult(0, PROC_TEXT, True), "unavailable"),  # more than the probe reads
@@ -157,8 +165,8 @@ def test_a_hanging_listing_does_not_hold_up_the_round(world: World, monkeypatch:
     ],
 )
 def test_the_memory_probe_of_a_work_vm(answer: ShellResult | Exception, probe: str) -> None:
-    """MEMORY-HEALTH: one bounded `cat` over the VM's control channel; anything but an answer in the format is
-    `unavailable`, never 0 and never an older value."""
+    """MEMORY-HEALTH, CPU-HEALTH: one bounded `tail` over the VM's control channel; anything but an answer in the format
+    is `unavailable`, never 0 and never an older value."""
     calls: list[tuple[list[str], float, int]] = []
 
     async def shell(argv: Any, *, stdin: Any, timeout: float, limit: int, out: Any = None) -> ShellResult:
@@ -167,10 +175,13 @@ def test_the_memory_probe_of_a_work_vm(answer: ShellResult | Exception, probe: s
             raise answer
         return answer
 
-    found = asyncio.run(workvm_metrics.guest_memory(shell))
+    found, reading = asyncio.run(workvm_metrics.guest_health(shell))
     assert found.probe == probe
     if probe == "unavailable":
         assert found == memory.MISSING
+        assert reading is None or reading.counters is None
+    else:
+        assert reading == cpu.parse_proc(FILES)
     assert calls == [(list(memory.WORKVM_ARGV), memory.PROBE_TIMEOUT_S, memory.PROBE_LIMIT)]
 
 
@@ -216,7 +227,7 @@ def test_work_vm_samples_match_the_outbox_contract() -> None:
     assert (sample["mem_used_bytes"], sample["mem_probe"]) == (None, None)
 
 
-@pytest.mark.parametrize("health", [memory.parse_proc(PROC_TEXT.decode()), memory.MISSING])
+@pytest.mark.parametrize("health", [memory.parse_proc(FILES), memory.MISSING])
 def test_work_vm_memory_health_matches_the_outbox_contract(health: memory.Memory) -> None:
     entry = WorkvmEntry(
         "wvm-0a1b2c3d", SESSION, "running", None, 7 * GIB, 8 * GIB, None, 50 * GIB, 60, None, None, health
@@ -224,6 +235,54 @@ def test_work_vm_memory_health_matches_the_outbox_contract(health: memory.Memory
     samples = outbox.samples_of(snapshot(workvms=(entry,)), DEVICE_ID, [])
     assert SchemaSet(str(REPO / "contracts")).errors("outbox/metrics.json", {"samples": samples}) == []
     sample = samples[-1]
-    # the work VM's memory is what runs inside it, never the host's figure of the VM (`memory_bytes`)
+    # the work VM's memory is what runs inside it, never the host's figure of the VM (`memory_bytes`), which is its own
+    # field (DEVICE-LOAD)
     assert {key: sample[key] for key in health.fields()} == health.fields()
     assert sample["mem_used_bytes"] != 7 * GIB
+    assert sample["host_mem_bytes"] == 7 * GIB
+
+
+def test_the_current_job_of_a_work_vm() -> None:
+    """DEVICE-LOAD: the newest running command of the VM, else the VM's own job (a test run's or CI check's VM)."""
+    from agent_runner.workvm.manager import Identity, Run  # noqa: PLC0415
+
+    row = SimpleNamespace(id="wvm-0a1b2c3d", scope="session", created_at=START)
+    identity = Identity("o", "w", "t", SESSION)
+    later = START + timedelta(minutes=2)
+    runs = {
+        "j-000000000001": Run(identity, "wvm-0a1b2c3d", "exec", "make", START),
+        "j-000000000002": Run(identity, "wvm-0a1b2c3d", "browse", "https://example.test/", later),
+        "j-000000000003": Run(identity, "wvm-99999999", "exec", "other", later + timedelta(minutes=1)),
+    }
+    assert workvm_metrics.current_job(row, runs) == ("j-000000000002", "browse", later)
+    assert workvm_metrics.current_job(row, {}) == (None, None, None)
+    test_vm = SimpleNamespace(id="wvm-0a1b2c3e", scope="run", created_at=START)
+    assert workvm_metrics.current_job(test_vm, runs) == (None, "test", START)
+    ci_vm = SimpleNamespace(id="wvm-0a1b2c3f", scope="ci", created_at=START)
+    assert workvm_metrics.current_job(ci_vm, {}) == (None, "ci", START)
+
+
+def test_the_current_job_matches_the_outbox_contract() -> None:
+    entry = WorkvmEntry(
+        "wvm-0a1b2c3d", SESSION, "running", None, None, 8 * GIB, None, 50 * GIB, 60, None, None,
+        job_id="j-000000000002", job_kind="browse", job_started_at=START,
+    )  # fmt: skip
+    samples = outbox.samples_of(snapshot(workvms=(entry,)), DEVICE_ID, [])
+    assert SchemaSet(str(REPO / "contracts")).errors("outbox/metrics.json", {"samples": samples}) == []
+    assert (samples[-1]["job_id"], samples[-1]["job_kind"], samples[-1]["job_started_at"]) == (
+        "j-000000000002",
+        "browse",
+        "2026-11-23T10:00:00.000Z",
+    )
+
+
+@pytest.mark.parametrize("found", [cpu.MISSING, cpu.Cpu("ok", 0.5, 0.06, 99, 1.75, 2)])
+def test_work_vm_cpu_health_matches_the_outbox_contract(found: cpu.Cpu) -> None:
+    entry = WorkvmEntry(
+        "wvm-0a1b2c3d", SESSION, "running", 0.4, None, 8 * GIB, None, 50 * GIB, 60, None, None, cpu=found
+    )
+    samples = outbox.samples_of(snapshot(workvms=(entry,)), DEVICE_ID, [])
+    assert SchemaSet(str(REPO / "contracts")).errors("outbox/metrics.json", {"samples": samples}) == []
+    sample = samples[-1]
+    assert {key: sample[key] for key in found.fields()} == found.fields()
+    assert sample["host_cpu_ratio"] == 0.4

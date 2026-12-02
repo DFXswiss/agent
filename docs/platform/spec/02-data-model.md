@@ -244,8 +244,16 @@ for the other kinds and older runners); `mem_used_bytes` of these kinds is MemTo
 `metric_rollup` keeps the gauges as avg/max and the counters as the newest value. `job_memory` ((`device_id`,
 `job_id`) PK; `run_id` `tr-…` NULL, `workvm_id`, `session_id`, `started_at`, `ended_at`, `interval_ms`, `step_ms`,
 `peak_bytes` NULL, `oom_kills` NULL, `samples` jsonb `[[offset_ms, job_bytes, available_bytes, psi_some_avg10,
-psi_full_avg10]]`, `received_at`) is the memory timeline of one ended job of a work VM, kept 90 days after its end
-(08-monitoring.md section 4.1).
+psi_full_avg10, job_cpu_usec]]`, `received_at`) is the memory timeline of one ended job of a work VM, kept 90 days
+after its end (08-monitoring.md section 4.1).
+
+CPU health and device load (CPU-HEALTH, DEVICE-LOAD, hub migration `0061`): `metric_sample` also holds, for a workgroup
+VM and a work VM, `cpu_busy_ratio`, `cpu_psi_some_avg10` (real, ratio 0..1), `cpu_psi_some_total_usec` (counter),
+`load1` (real), `vcpus` (integer) and `cpu_probe` (`ok`, `unavailable`), what the VM holds on the device
+(`host_mem_bytes`, `host_cpu_ratio`), for a work VM what runs in it now (`job_id` `j-…`, `job_kind` `exec`/`browse`/
+`test`/`ci`, `job_started_at`), and for a device `device_load` (jsonb: the split of its RAM and cores,
+`contracts/outbox/objects.json#/$defs/device_load`). `metric_rollup` keeps the CPU gauges as avg/max and the stall time
+as the newest value; the host share, the job and the device load are not rolled up.
 
 ### 2.9 Audit and read log
 

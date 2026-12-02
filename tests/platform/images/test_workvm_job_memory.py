@@ -34,6 +34,7 @@ def helper(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     (unit / "memory.current").write_text("1048576\n", encoding="ascii")
     (unit / "memory.peak").write_text("3221225472\n", encoding="ascii")
     (unit / "memory.events").write_text("low 0\nhigh 0\nmax 4\noom 1\noom_kill 1\n", encoding="ascii")
+    (unit / "cpu.stat").write_text("usage_usec 2500000\nuser_usec 2000000\nsystem_usec 500000\n", encoding="ascii")
     monkeypatch.setattr(module, "PROC_ROOT", str(proc))
     monkeypatch.setattr(module, "CGROUP_ROOT", str(cgroup))
     monkeypatch.setattr(module, "ROOT", str(tmp_path / "jobs"))
@@ -68,7 +69,7 @@ def test_readers_without_the_sources(helper: Any) -> None:
         "some avg10=x total=1\nfull avg10=101 total=1\ncpu avg10=1 total=1\nsome total=1\n", encoding="ascii"
     )
     assert helper.pressure() == (None, None)
-    assert helper.memory_point(None, 7) == {"t": 7, "job": None, "avail": None, "some": None, "full": None}
+    assert helper.memory_point(None, 7) == {"t": 7, "job": None, "avail": None, "some": None, "full": None, "cpu": None}
 
 
 class Clock:
@@ -108,12 +109,13 @@ def test_the_sampler_writes_a_point_per_slot_the_missed_ones_and_the_end(
     clock.now += 1.3
     sampler.finish()
     found = lines(directory / helper.MEMORY_FILE)
+    point = {"job": 1048576, "avail": 7516304 * 1024, "some": 0.0125, "full": 0.005, "cpu": 2500000}
     assert found == [
-        {"t": 5000, "job": 1048576, "avail": 7516304 * 1024, "some": 0.0125, "full": 0.005},
+        {"t": 5000, **point},
         {"t": 10000, "missing": True},
         {"t": 15000, "missing": True},
-        {"t": 20200, "job": 1048576, "avail": 7516304 * 1024, "some": 0.0125, "full": 0.005},
-        {"t": 21500, "job": 1048576, "avail": 7516304 * 1024, "some": 0.0125, "full": 0.005},
+        {"t": 20200, **point},
+        {"t": 21500, **point},
         {"end": 21500, "peak": 3221225472, "oom_kills": 1},
     ]
     assert woken == [5.0, 5.0, 4.8]
@@ -151,15 +153,16 @@ def test_a_write_that_fails_loses_the_point_not_the_job(helper: Any, tmp_path: P
 def test_fold_keeps_the_worst_values_and_doubles_the_step(helper: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(helper, "MEMORY_MAX_POINTS", 2)
     samples = [
-        [0, 10, 100, 0.1, 0.0],
-        [5000, 30, 50, None, 0.2],
-        [10000, None, None, None, None],
-        [15000, None, None, None, None],
-        [20000, 5, 70, 0.3, None],
+        [0, 10, 100, 0.1, 0.0, 100],
+        [5000, 30, 50, None, 0.2, 900],
+        [10000, None, None, None, None, None],
+        [15000, None, None, None, None, None],
+        [20000, 5, 70, 0.3, None, 2000],
     ]
     folded, step = helper.fold(samples, 5000)
     assert step == 20000
-    assert folded == [[0, 30, 50, 0.1, 0.2], [20000, 5, 70, 0.3, None]]
+    # the job's CPU time is cumulative: a folded point keeps the later (larger) value
+    assert folded == [[0, 30, 50, 0.1, 0.2, 900], [20000, 5, 70, 0.3, None, 2000]]
     assert helper.fold(samples[:2], 5000) == (samples[:2], 5000)
 
 
@@ -175,11 +178,11 @@ def write_job(helper: Any, job_id: str, memory: str | None, state: dict[str, Any
 def test_memory_timeline_of_a_finished_job(helper: Any) -> None:
     memory = "\n".join(
         [
-            '{"t": 0, "job": 1, "avail": 2, "some": 0.0, "full": 0.0}',
+            '{"t": 0, "job": 1, "avail": 2, "some": 0.0, "full": 0.0, "cpu": 10}',
             '{"t": 5000, "missing": true}',
             '{"t": 5100, "job": 3',  # cut by a crash of the VM
             "[1, 2]",
-            '{"t": 7000, "job": 4, "avail": 5, "some": 0.5, "full": 0.25}',
+            '{"t": 7000, "job": 4, "avail": 5, "some": 0.5, "full": 0.25}',  # a point without its CPU time
             '{"end": 7000, "peak": 9, "oom_kills": 0}',
         ]
     )
@@ -191,7 +194,7 @@ def test_memory_timeline_of_a_finished_job(helper: Any) -> None:
         "ended_at": 17,
         "peak_bytes": 9,
         "oom_kills": 0,
-        "samples": [[0, 1, 2, 0.0, 0.0], [5000, None, None, None, None], [7000, 4, 5, 0.5, 0.25]],
+        "samples": [[0, 1, 2, 0.0, 0.0, 10], [5000, None, None, None, None, None], [7000, 4, 5, 0.5, 0.25, None]],
     }
 
 
@@ -200,7 +203,7 @@ def test_memory_timeline_of_a_running_job_and_of_one_without(helper: Any, monkey
     point = '{"t": 0, "job": 1, "avail": 2, "some": null, "full": null}\n'
     running = write_job(helper, "j-0a1b2c3d4e5f", point, {"state": "running", "started_at": 10})
     found = helper.memory_timeline(str(running))
-    assert (found["ended_at"], found["peak_bytes"], found["samples"]) == (None, None, [[0, 1, 2, None, None]])
+    assert (found["ended_at"], found["peak_bytes"], found["samples"]) == (None, None, [[0, 1, 2, None, None, None]])
     older = write_job(helper, "j-0a1b2c3d4e5e", None, {"state": "exited", "started_at": 1, "ended_at": 2})
     assert helper.memory_timeline(str(older)) is None
 

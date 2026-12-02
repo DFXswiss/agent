@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 
 from agent_runner.metrics import parsers
+from agent_runner.metrics.cpu import Counters
 from agent_runner.metrics.parsers import ProbeError, ProcessStat
 
 from .conftest import fixture
@@ -197,6 +198,10 @@ CHANGES: dict[str, Callable[[dict[str, Any]], None]] = {
     "available-negative": _set("vm.mem_available_bytes", -1),
     "oom-text": _set("vm.oom_kills_total", "1"),
     "psi-above-one": _set("vm.mem_psi_some_avg10", 1.5),
+    "cpu-psi-above-one": _set("vm.cpu_psi_some_avg10", 1.5),
+    "cpu-total-text": _set("vm.cpu_total_usec", "1"),
+    "cpu-count-zero": _set("vm.cpu_count", 0),
+    "cpu-count-flag": _set("vm.cpu_count", True),
     "psi-bool": _set("vm.mem_psi_full_avg10", True),
 }
 
@@ -210,6 +215,17 @@ def test_guest_memory_health_of_a_current_and_of_an_older_guest() -> None:
     older = parsers.parse_guest_metrics(guest_answer("basic.json")).memory
     assert older.probe == "unavailable"
     assert older.used_bytes is None
+
+
+def test_guest_cpu_health_of_a_current_and_of_an_older_guest() -> None:
+    """CPU-HEALTH: a guest that sends the CPU health gives a reading with counters; an older guest none."""
+    current = parsers.parse_guest_metrics(guest_answer("cpu-health.json")).cpu
+    assert current is not None
+    found = (current.counters, current.vcpus, current.psi_some_avg10, current.load1)
+    assert found == (Counters(10, 40), 4, 0.2531, 3.5)
+    older = parsers.parse_guest_metrics(guest_answer("basic.json")).cpu
+    assert older is not None
+    assert (older.counters, older.vcpus) == (None, None)
 
 
 @pytest.mark.parametrize("change", sorted(CHANGES))

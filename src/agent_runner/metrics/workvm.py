@@ -4,16 +4,17 @@ Every work VM in state `starting` or `running` (`runner.workvm`) is one entry pe
 session it belongs to: its own session (scope `session`), else the session that requested the task VM. The values come
 from the same host probes as the workgroup VMs (`agent_runner.metrics.vm.host_values`: VZ `%cpu` and RSS, disk file
 blocks, hostagent bytes) over the instances of each slot's Lima home (`limactl list` through the slot's command).
-Nothing is installed or kept running in the work VM for the monitoring (ADR-059 addendum 1): its memory health
-(MEMORY-HEALTH, `agent_runner.metrics.memory`) is one `cat` of three world-readable `/proc` files per round over the
-VM's control channel (`guest_memory`, the shell of the job helper), concurrently for all running work VMs and bounded
-by `memory.PROBE_TIMEOUT_S`, so a busy VM costs the round at most that long and is `unavailable` for it. This is the
-only memory figure of a work VM: `mem_used_bytes` is MemTotal - MemAvailable inside the VM.
+Nothing is installed or kept running in the work VM for the monitoring (ADR-059 addendum 1): its memory and CPU health
+(MEMORY-HEALTH, CPU-HEALTH; `agent_runner.metrics.memory`, `cpu`) is one `tail` of six world-readable `/proc` files per
+round over the VM's control channel (`guest_health`, the shell of the job helper), concurrently for all running work
+VMs and bounded by `memory.PROBE_TIMEOUT_S`, so a busy VM costs the round at most that long and is `unavailable` for
+it. This is the only memory figure of a work VM: `mem_used_bytes` is MemTotal - MemAvailable inside the VM.
 
 With slot accounts the runner may not be able to read a slot's Lima home or its processes (homes are 0700, `lsof` sees
-only the runner's own processes); the probes then answer None and the entry still carries the configured memory and
-disk sizes, the state and the runtime since the VM was created (`uptime_seconds`, KONZEPT idea 46). A slot whose
-listing fails is left out of the host values (`runner.metrics workvm_list_failed slot=<n> code=<code>`).
+only the runner's own processes); the sampler then takes the host RAM and cores of the slot account's VZ process from
+the device load (`agent_runner.metrics.load`, DEVICE-LOAD), and without it the entry still carries the configured
+memory and disk sizes, the state and the runtime since the VM was created (`uptime_seconds`, KONZEPT idea 46). A slot
+whose listing fails is left out of the host values (`runner.metrics workvm_list_failed slot=<n> code=<code>`).
 
 `slots` is the state of the work VM slots for the device metrics (`agent_runner_workvm_slots{state}`,
 `agent_runner_workvm_requests_waiting`, `agent_runner_workvm_stopped`; ADR-059 addendum 4).
@@ -29,19 +30,20 @@ daemon's work VMs every value is 0.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
 from agent_runner.errors import RunnerError
-from agent_runner.metrics import memory, vm
+from agent_runner.metrics import cpu, memory, vm
+from agent_runner.metrics.cpu import Cpu
 from agent_runner.metrics.memory import MISSING, Memory
 from agent_runner.metrics.probes import Tools
 from agent_runner.vm.lima import Instance, LimaError
 from agent_runner.workvm import records
 from agent_runner.workvm.jobs import Shell
-from agent_runner.workvm.manager import SlotState, StartTimes
+from agent_runner.workvm.manager import CI_SCOPE, RUN_SCOPE, Run, SlotState, StartTimes
 from agent_runner.workvm.service import existing
 
 LIST_TIMEOUT_S = 10.0
@@ -64,7 +66,37 @@ class WorkvmEntry:
     net_rx_bytes: int | None
     net_tx_bytes: int | None
     memory: Memory | None = None
-    """Memory health inside the work VM (`guest_memory`, MEMORY-HEALTH) for a running work VM; None while it starts."""
+    """Memory health inside the work VM (`guest_health`, MEMORY-HEALTH) for a running work VM; None while it starts."""
+    cpu_reading: cpu.Reading | None = None
+    """What the probe read of the CPU (`guest_health`, CPU-HEALTH); None without an answer or while it starts."""
+    probed: bool = False
+    """The VM runs, so it was asked (its CPU sample is then `ok` or `unavailable`, never absent)."""
+    cpu: Cpu | None = None
+    """The CPU health sample the sampler made of `cpu_reading` (`cpu.Tracker`); None while it starts."""
+    slot: int | None = None
+    """The work VM slot (its slot account's VZ process carries the host values of the device load, DEVICE-LOAD)."""
+    vz_pid: int | None = None
+    """The VZ process the host probes found for the VM's disk (self mode), else None."""
+    job_id: str | None = None
+    """The newest running command of `workvm_exec` in the VM (`j-…`, the device load page), else None."""
+    job_kind: str | None = None
+    """What runs: `exec` or `browse` (a command), `test` (a test run's VM), `ci` (a CI check's VM); None: nothing."""
+    job_started_at: datetime | None = None
+    """Since when it runs (the command's start, else the VM's creation for a test run or CI VM)."""
+
+
+JOB_SCOPES = {RUN_SCOPE: "test", CI_SCOPE: "ci"}
+"""Work VMs that exist for one job: their job is the VM itself."""
+
+
+def current_job(row: Any, runs: Mapping[str, Run]) -> tuple[str | None, str | None, datetime | None]:
+    """`(job_id, kind, started_at)` of what runs in the work VM now (`WorkvmEntry.job_*`)."""
+    running = [(run.started_at, job_id, run) for job_id, run in runs.items() if run.workvm_id == row.id]
+    if running:
+        started, job_id, run = max(running, key=lambda item: (item[0], item[1]))
+        return job_id, run.kind, started
+    kind = JOB_SCOPES.get(row.scope)
+    return (None, kind, row.created_at) if kind is not None else (None, None, None)
 
 
 async def slots(context: Any) -> SlotState | None:
@@ -126,17 +158,19 @@ async def entries(context: Any, tools: Tools, at: datetime, line: Any) -> tuple[
     slots = sorted({row.slot for row in rows})
     listings, measured = await asyncio.gather(
         asyncio.gather(*(listing(slot) for slot in slots)),
-        asyncio.gather(*(guest_memory(workvms.deps.shell_for(row)) for row in rows if row.state == "running")),
+        asyncio.gather(*(guest_health(workvms.deps.shell_for(row)) for row in rows if row.state == "running")),
     )
     for listed in listings:
         instances.update((instance.name, instance) for instance in listed)
     health = dict(zip((row.id for row in rows if row.state == "running"), measured, strict=True))
+    nothing: tuple[Memory | None, cpu.Reading | None] = (None, None)
     known = {row.lima_name for row in rows}
     host = await vm.host_values(tools, [instance for name, instance in instances.items() if name in known])
     found = []
     for row in rows:
         values = host.get(row.lima_name)
         runtime = max(0, int((at - row.created_at).total_seconds()))
+        job_id, job_kind, job_started_at = current_job(row, workvms.runs)
         found.append(
             WorkvmEntry(
                 workvm_id=row.id,
@@ -150,20 +184,29 @@ async def entries(context: Any, tools: Tools, at: datetime, line: Any) -> tuple[
                 uptime_seconds=runtime,
                 net_rx_bytes=None if values is None else values.net_rx_bytes,
                 net_tx_bytes=None if values is None else values.net_tx_bytes,
-                memory=health.get(row.id),
+                memory=health.get(row.id, nothing)[0],
+                cpu_reading=health.get(row.id, nothing)[1],
+                probed=row.id in health,
+                slot=row.slot,
+                vz_pid=None if values is None else values.vz_pid,
+                job_id=job_id,
+                job_kind=job_kind,
+                job_started_at=job_started_at,
             )
         )
     return tuple(found)
 
 
-async def guest_memory(shell: Shell) -> Memory:
-    """The memory health inside a running work VM (`agent_runner.metrics.memory`): one `cat` over the VM's control
-    channel within `PROBE_TIMEOUT_S`; no answer in time, a refusal or an answer outside the format is `unavailable`."""
+async def guest_health(shell: Shell) -> tuple[Memory, cpu.Reading | None]:
+    """The memory and CPU health inside a running work VM (`agent_runner.metrics.memory`, `cpu`): one `tail` over the
+    VM's control channel within `PROBE_TIMEOUT_S`; no answer in time, a refusal or an answer outside the format is
+    `unavailable` (memory `MISSING`, CPU reading None)."""
     try:
         result = await shell(memory.WORKVM_ARGV, stdin=None, timeout=memory.PROBE_TIMEOUT_S, limit=memory.PROBE_LIMIT)
     except (OSError, RunnerError):
-        return MISSING
-    # `cat` exits 1 when a kernel without PSI has no /proc/pressure/memory; the other files still count
+        return MISSING, None
+    # `tail` exits 1 when a kernel without PSI has no /proc/pressure/*; the other files still count
     if result.returncode not in (0, 1) or result.truncated:
-        return MISSING
-    return memory.parse_proc(result.stdout.decode("ascii", errors="replace"))
+        return MISSING, None
+    files = memory.sections(result.stdout.decode("ascii", errors="replace"))
+    return memory.parse_proc(files), cpu.parse_proc(files)

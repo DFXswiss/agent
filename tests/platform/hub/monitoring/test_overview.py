@@ -83,6 +83,7 @@ def test_the_admin_sees_devices_vms_and_sessions(watch: Watch) -> None:
         "latest": vms[vm]["latest"],
         "stale": False,
         "memory_alerts": [],
+        "status": {"memory": None, "cpu": None},
     }
     assert vms[hidden_vm]["state"] == "stopped"
     assert vms[hidden_vm]["latest"] is None

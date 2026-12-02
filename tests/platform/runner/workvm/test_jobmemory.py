@@ -30,10 +30,10 @@ ANSWER: dict[str, Any] = {
     "peak_bytes": 3221225472,
     "oom_kills": 1,
     "samples": [
-        [0, 12582912, 7516192768, 0, 0],
-        [5003, 1073741824, 6442450944, 0.0, 0.0],
-        [10000, None, None, None, None],
-        [15004, 3221225472, 268435456, 0.4211, 0.1032],
+        [0, 12582912, 7516192768, 0, 0, 4000],
+        [5003, 1073741824, 6442450944, 0.0, 0.0, 5_004_000],
+        [10000, None, None, None, None, None],
+        [15004, 3221225472, 268435456, 0.4211, 0.1032, 25_000_000],
     ],
 }
 
@@ -73,10 +73,10 @@ def test_a_complete_answer() -> None:
         3221225472,
         1,
         (
-            (0, 12582912, 7516192768, 0.0, 0.0),
-            (5003, 1073741824, 6442450944, 0.0, 0.0),
-            (10000, None, None, None, None),
-            (15004, 3221225472, 268435456, 0.4211, 0.1032),
+            (0, 12582912, 7516192768, 0.0, 0.0, 4000),
+            (5003, 1073741824, 6442450944, 0.0, 0.0, 5_004_000),
+            (10000, None, None, None, None, None),
+            (15004, 3221225472, 268435456, 0.4211, 0.1032, 25_000_000),
         ),
         1764590400000,
         1764590420000,
@@ -99,16 +99,18 @@ def test_a_complete_answer() -> None:
         (result({**ANSWER, "step_ms": 4999}), "invalid"),
         (result({**ANSWER, "step_ms": True}), "invalid"),
         (result({**ANSWER, "samples": "x"}), "invalid"),
-        (result({**ANSWER, "samples": [[0, 1, 2, 0, 0]] * (jobmemory.MAX_POINTS + 1)}), "invalid"),
-        (result({**ANSWER, "samples": [[0, 1, 2, 0]]}), "invalid"),
+        (result({**ANSWER, "samples": [[0, 1, 2, 0, 0, 0]] * (jobmemory.MAX_POINTS + 1)}), "invalid"),
+        (result({**ANSWER, "samples": [[0, 1, 2, 0, 0]]}), "invalid"),  # a point without the CPU time
         (result({**ANSWER, "samples": [{"t": 0}]}), "invalid"),
-        (result({**ANSWER, "samples": [[None, 1, 2, 0, 0]]}), "invalid"),
-        (result({**ANSWER, "samples": [[5, 1, 2, 0, 0], [4, 1, 2, 0, 0]]}), "invalid"),
-        (result({**ANSWER, "samples": [[0, -1, 2, 0, 0]]}), "invalid"),
-        (result({**ANSWER, "samples": [[0, 1, 2.5, 0, 0]]}), "invalid"),
-        (result({**ANSWER, "samples": [[0, 1, 2, 1.5, 0]]}), "invalid"),
-        (result({**ANSWER, "samples": [[0, 1, 2, 0, True]]}), "invalid"),
-        (result({**ANSWER, "samples": [[0, 1, 2, 0, "0"]]}), "invalid"),
+        (result({**ANSWER, "samples": [[None, 1, 2, 0, 0, 0]]}), "invalid"),
+        (result({**ANSWER, "samples": [[5, 1, 2, 0, 0, 0], [4, 1, 2, 0, 0, 0]]}), "invalid"),
+        (result({**ANSWER, "samples": [[0, -1, 2, 0, 0, 0]]}), "invalid"),
+        (result({**ANSWER, "samples": [[0, 1, 2.5, 0, 0, 0]]}), "invalid"),
+        (result({**ANSWER, "samples": [[0, 1, 2, 1.5, 0, 0]]}), "invalid"),
+        (result({**ANSWER, "samples": [[0, 1, 2, 0, True, 0]]}), "invalid"),
+        (result({**ANSWER, "samples": [[0, 1, 2, 0, "0", 0]]}), "invalid"),
+        (result({**ANSWER, "samples": [[0, 1, 2, 0, 0, -1]]}), "invalid"),
+        (result({**ANSWER, "samples": [[0, 1, 2, 0, 0, 0.5]]}), "invalid"),
         (result({**ANSWER, "peak_bytes": -1}), "invalid"),
         (result({**ANSWER, "started_at": "x"}), "invalid"),
     ],
@@ -118,7 +120,7 @@ def test_anything_else_is_no_timeline(answer: ShellResult, reason: str) -> None:
 
 
 def test_nan_is_no_ratio() -> None:
-    text = json.dumps({**ANSWER, "samples": [[0, 1, 2, 0, 0]]}).replace("[0, 1, 2, 0, 0]", "[0, 1, 2, NaN, 0]")
+    text = json.dumps({**ANSWER, "samples": [[0, 1, 2, 0, 0, 0]]}).replace("[0, 1, 2, 0, 0, 0]", "[0, 1, 2, NaN, 0, 0]")
     assert jobmemory.parse(result(text.encode())) == "invalid"
 
 

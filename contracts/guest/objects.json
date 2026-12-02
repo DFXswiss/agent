@@ -104,8 +104,24 @@
     },
     "vm_metrics": {
       "type": "object",
-      "description": "VM-wide counters (cgroup root, /proc); the optional memory health (MEMORY-HEALTH): mem_available_bytes is MemAvailable of /proc/meminfo, mem_psi_some_avg10 / mem_psi_full_avg10 the avg10 of the some / full line of /proc/pressure/memory as a ratio (percent / 100), mem_psi_some_total_usec / mem_psi_full_total_usec their cumulative stall time in microseconds, oom_kills_total oom_kill of /proc/vmstat (since boot); a PSI line or the oom_kill line the kernel does not offer is left out, and an older guest sends none of them",
+      "description": "VM-wide counters (cgroup root, /proc); the optional memory health (MEMORY-HEALTH): mem_available_bytes is MemAvailable of /proc/meminfo, mem_psi_some_avg10 / mem_psi_full_avg10 the avg10 of the some / full line of /proc/pressure/memory as a ratio (percent / 100), mem_psi_some_total_usec / mem_psi_full_total_usec their cumulative stall time in microseconds, oom_kills_total oom_kill of /proc/vmstat (since boot); the optional CPU health (CPU-HEALTH): cpu_count the vCPUs (cpu<N> lines of /proc/stat), cpu_total_usec the time of all CPUs (busy, idle, iowait; cpu_usage_usec / cpu_total_usec between two samples is the busy share), cpu_psi_some_avg10 the avg10 of the some line of /proc/pressure/cpu as a ratio, cpu_psi_some_total_usec its stall time; a PSI line or the oom_kill line the kernel does not offer is left out, and an older guest sends none of them",
       "properties": {
+        "cpu_count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1024
+        },
+        "cpu_total_usec": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "cpu_psi_some_avg10": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "cpu_psi_some_total_usec": {
+          "$ref": "../common.json#/$defs/count"
+        },
         "cpu_usage_usec": {
           "$ref": "../common.json#/$defs/count"
         },

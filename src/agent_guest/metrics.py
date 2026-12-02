@@ -13,6 +13,10 @@ The control process (root) reads everything itself; nothing here runs inside a s
   the cumulative stall time ``total`` in microseconds) and ``oom_kill`` of ``/proc/vmstat`` (``oom_kills_total``, the
   kernel's OOM kills since boot). A kernel without PSI or without the line leaves those fields out; it never fails the
   call and never reports 0 in place of a value it could not read.
+* VM CPU health (CPU-HEALTH, optional fields): the vCPUs (``cpu_count``, the ``cpu<N>`` lines of ``/proc/stat``), the
+  time of all CPUs (``cpu_total_usec``: busy, idle and iowait; ``cpu_usage_usec`` / ``cpu_total_usec`` between two
+  samples is the busy share) and the CPU pressure of ``/proc/pressure/cpu`` (line ``some``: ``cpu_psi_some_avg10`` as a
+  ratio, ``cpu_psi_some_total_usec``), left out like the memory fields when the kernel does not offer them.
 * Session: the cgroup v2 directory of its unit ``system.slice/agent-session-<id>.service`` (``sandbox/unit.py``):
   ``cpu.stat usage_usec``, ``memory.current``, ``memory.max`` (``max`` -> null), ``memory.events oom_kill``,
   ``pids.current`` and the summed ``rbytes``/``wbytes`` of ``io.stat``. Without the unit (not started yet, suspended,
@@ -166,14 +170,15 @@ PSI_LINES = ("some", "full")
 task stalled at once."""
 
 
-def parse_psi(text: str) -> dict[str, Any]:
-    """The memory pressure (PSI) of ``/proc/pressure/memory``: per line ``some``/``full`` its ``avg10`` as a ratio (the
-    kernel's percent / 100) and its cumulative stall time ``total`` in microseconds, as ``mem_psi_<line>_avg10`` and
-    ``mem_psi_<line>_total_usec``. A line that does not parse is left out."""
+def parse_psi(text: str, prefix: str = "mem", lines: tuple[str, ...] = PSI_LINES) -> dict[str, Any]:
+    """The pressure (PSI) of ``/proc/pressure/memory`` (``prefix`` ``mem``) or ``/proc/pressure/cpu`` (``cpu``, line
+    ``some`` only: ``full`` of the CPU is not defined for the whole system): per line its ``avg10`` as a ratio (the
+    kernel's percent / 100) and its cumulative stall time ``total`` in microseconds, as ``<prefix>_psi_<line>_avg10``
+    and ``<prefix>_psi_<line>_total_usec``. A line that does not parse is left out."""
     found: dict[str, Any] = {}
     for line in text.splitlines():
         kind, _, rest = line.partition(" ")
-        if kind not in PSI_LINES:
+        if kind not in lines:
             continue
         fields = {key: value for key, _, value in (item.partition("=") for item in rest.split())}
         try:
@@ -183,9 +188,34 @@ def parse_psi(text: str) -> dict[str, Any]:
         total = fields.get("total", "")
         if not 0 <= ratio <= 1 or not total.isdigit():  # NaN and infinity fail the range
             continue
-        found[f"mem_psi_{kind}_avg10"] = round(ratio, 6)
-        found[f"mem_psi_{kind}_total_usec"] = _count(int(total))
+        found[f"{prefix}_psi_{kind}_avg10"] = round(ratio, 6)
+        found[f"{prefix}_psi_{kind}_total_usec"] = _count(int(total))
     return found
+
+
+def parse_cpu_count(text: str, clock_ticks: int) -> dict[str, Any]:
+    """The vCPUs (``cpu<N>`` lines) and the time of all of them in microseconds - busy, idle and iowait together - of
+    ``/proc/stat`` as ``cpu_count`` and ``cpu_total_usec`` (CPU-HEALTH): with ``cpu_usage_usec`` the reader gets the
+    busy share between two samples without trusting the clocks. Without both the fields are left out."""
+    count, total = 0, None
+    for line in text.splitlines():
+        parts = line.split()
+        if not parts:
+            continue
+        if parts[0] == "cpu" and len(parts) >= 9 and all(item.isdigit() for item in parts[1:9]):
+            total = _count(sum(int(item) for item in parts[1:9]) * 1_000_000 // clock_ticks)
+        elif parts[0].startswith("cpu") and parts[0][3:].isdigit():
+            count += 1
+    return {} if total is None or count == 0 else {"cpu_count": count, "cpu_total_usec": total}
+
+
+def cpu_health(proc: str, stat: str, clock_ticks: int) -> dict[str, Any]:
+    """The optional CPU fields of the VM (CPU-HEALTH, module docstring); a source the kernel does not offer is left
+    out."""
+    return {
+        **parse_cpu_count(stat, clock_ticks),
+        **parse_psi(read_text(f"{proc}/pressure/cpu") or "", "cpu", ("some",)),
+    }
 
 
 def parse_vmstat_oom(text: str) -> int | None:
@@ -263,9 +293,11 @@ def vm_values(sources: Sources) -> dict[str, Any]:
         fs = sources.statvfs(sources.root_fs)
     except OSError:
         raise MetricsUnavailable("statvfs") from None
+    stat = _required(f"{proc}/stat")
     return {
         **memory_health(proc),
-        "cpu_usage_usec": parse_proc_stat(_required(f"{proc}/stat"), sources.clock_ticks),
+        **cpu_health(proc, stat, sources.clock_ticks),
+        "cpu_usage_usec": parse_proc_stat(stat, sources.clock_ticks),
         "mem_used_bytes": used,
         "mem_total_bytes": total,
         "mem_available_bytes": available,

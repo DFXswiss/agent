@@ -1164,6 +1164,142 @@
       },
       "maxItems": 3
     },
+    "vm_status": {
+      "type": "object",
+      "description": "CPU-HEALTH, DEVICE-LOAD (optional, an older hub omits it): the memory and CPU status of a VM or work VM from its newest fresh measured sample - ok, tight or at_limit (memory: at_limit with a memory alert, tight below 25 % MemAvailable or PSI some above 0.1 %; CPU: at_limit above 90 % busy or 20 % PSI some, tight above 70 % / 5 %), null without such a sample (08-monitoring.md section 6)",
+      "properties": {
+        "memory": {
+          "$ref": "#/$defs/vm_status_level"
+        },
+        "cpu": {
+          "$ref": "#/$defs/vm_status_level"
+        }
+      },
+      "required": [
+        "memory",
+        "cpu"
+      ],
+      "additionalProperties": false
+    },
+    "vm_status_level": {
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "ok",
+            "tight",
+            "at_limit"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "device_load": {
+      "type": "object",
+      "description": "DEVICE-LOAD: the split of a device's physical RAM (bytes) and of its cores (contracts/outbox/objects.json#/$defs/device_load, 08-monitoring.md section 1)",
+      "properties": {
+        "ram": {
+          "type": "object",
+          "properties": {
+            "total_bytes": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "wired_bytes": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "workvm_bytes": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "sessionvm_bytes": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "lima_bytes": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "runner_bytes": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "system_bytes": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "unassigned_bytes": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "cache_bytes": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "free_bytes": {
+              "$ref": "../common.json#/$defs/count"
+            }
+          },
+          "required": [
+            "total_bytes",
+            "wired_bytes",
+            "workvm_bytes",
+            "sessionvm_bytes",
+            "lima_bytes",
+            "runner_bytes",
+            "system_bytes",
+            "unassigned_bytes",
+            "cache_bytes",
+            "free_bytes"
+          ],
+          "additionalProperties": false
+        },
+        "cpu": {
+          "type": "object",
+          "properties": {
+            "cores": {
+              "$ref": "#/$defs/device_cores"
+            },
+            "workvm_cores": {
+              "$ref": "#/$defs/device_cores"
+            },
+            "sessionvm_cores": {
+              "$ref": "#/$defs/device_cores"
+            },
+            "lima_cores": {
+              "$ref": "#/$defs/device_cores"
+            },
+            "runner_cores": {
+              "$ref": "#/$defs/device_cores"
+            },
+            "system_cores": {
+              "$ref": "#/$defs/device_cores"
+            },
+            "unassigned_cores": {
+              "$ref": "#/$defs/device_cores"
+            },
+            "free_cores": {
+              "$ref": "#/$defs/device_cores"
+            }
+          },
+          "required": [
+            "cores",
+            "workvm_cores",
+            "sessionvm_cores",
+            "lima_cores",
+            "runner_cores",
+            "system_cores",
+            "unassigned_cores",
+            "free_cores"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "ram",
+        "cpu"
+      ],
+      "additionalProperties": false
+    },
+    "device_cores": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 4096
+    },
     "metric_sample": {
       "type": "object",
       "description": "latest metric sample of one entity (02-data-model.md section 2.8)",
@@ -1369,6 +1505,158 @@
                 "ok",
                 "unavailable"
               ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cpu_busy_ratio": {
+          "description": "CPU-HEALTH: busy share of the guest's vCPUs since the previous sample (0..1)",
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cpu_psi_some_avg10": {
+          "description": "CPU-HEALTH: avg10 of the some line of /proc/pressure/cpu as a ratio",
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cpu_psi_some_total_usec": {
+          "description": "CPU-HEALTH (counter): stall time of the some line of /proc/pressure/cpu in microseconds",
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "load1": {
+          "description": "CPU-HEALTH: 1-minute load of the guest",
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1000000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "vcpus": {
+          "description": "CPU-HEALTH: vCPUs of the guest",
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1024
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cpu_probe": {
+          "description": "CPU-HEALTH: ok = measured inside the guest, unavailable = the guest did not answer in time (no CPU value), null = not a VM or a sample without CPU health",
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "ok",
+                "unavailable"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "host_mem_bytes": {
+          "description": "DEVICE-LOAD: resident bytes of the VM's processes on the device (what the VM holds of the device's RAM)",
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "host_cpu_ratio": {
+          "description": "DEVICE-LOAD: cores of the device the VM's VZ process uses",
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "job_id": {
+          "description": "DEVICE-LOAD (work VM samples): the newest running command of workvm_exec in the work VM",
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^j-[0-9a-f]{12}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "job_kind": {
+          "description": "DEVICE-LOAD (work VM samples): exec or browse (a command), test (a test run's VM), ci (a CI check's VM); null = nothing runs",
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "exec",
+                "browse",
+                "test",
+                "ci"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "job_started_at": {
+          "description": "DEVICE-LOAD (work VM samples): since when it runs",
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "device_load": {
+          "description": "DEVICE-LOAD (device samples): what uses the device's RAM and cores",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/device_load"
             },
             {
               "type": "null"

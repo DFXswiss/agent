@@ -14,6 +14,8 @@ Rollups and pruning belong to the monitoring area (HUB-16).
 
 from __future__ import annotations
 
+from psycopg.types.json import Jsonb
+
 from agent_hub.errors import HubError
 from agent_hub.outbox.base import ItemContext, moment, session_on_device
 from agent_hub.outbox.bodies import MetricSample, MetricsBody
@@ -39,7 +41,31 @@ COLUMNS = (
     "mem_psi_full_total_usec",
     "oom_kills_total",
     "mem_probe",
+    "cpu_busy_ratio",
+    "cpu_psi_some_avg10",
+    "cpu_psi_some_total_usec",
+    "load1",
+    "vcpus",
+    "cpu_probe",
+    "host_mem_bytes",
+    "host_cpu_ratio",
+    "device_load",
+    "job_id",
+    "job_kind",
+    "job_started_at",
 )
+
+
+def _value(sample: MetricSample, name: str) -> object:
+    """The column value of `name`; the device load is stored as a JSON object, the job's start as a time
+    (DEVICE-LOAD)."""
+    if name == "device_load":
+        return None if sample.device_load is None else Jsonb(sample.device_load.model_dump())
+    if name == "job_started_at":
+        return None if sample.job_started_at is None else moment(sample.job_started_at)
+    return getattr(sample, name)
+
+
 INSERT = (
     f"INSERT INTO hub.metric_sample (entity_kind, entity_id, ts, device_id, session_id, {', '.join(COLUMNS)})"
     f" VALUES ({', '.join(['%s'] * (5 + len(COLUMNS)))}) ON CONFLICT DO NOTHING"
@@ -88,7 +114,7 @@ def handle(item: ItemContext, body: MetricsBody) -> None:
                 moment(sample.ts),
                 item.device,
                 sample.session_id,
-                *(getattr(sample, name) for name in COLUMNS),
+                *(_value(sample, name) for name in COLUMNS),
             )
         )
     with item.connection.cursor() as cursor:

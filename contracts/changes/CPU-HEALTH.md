@@ -1,0 +1,46 @@
+# CPU-HEALTH and DEVICE-LOAD – contract changes
+
+ADR-027 section 3 (additive), `docs/platform/spec/08-monitoring.md` sections 1, 4.1 and 6. Delivered in the same pull
+request as MEMORY-HEALTH (`MEMORY-HEALTH.md`), so the job timeline's point is changed before any release.
+
+## Guest `GET /v1/metrics`: CPU health of the VM (additive)
+
+`guest/objects.json#/$defs/vm_metrics` gets four optional properties: `cpu_count` (the vCPUs, the `cpu<N>` lines of
+`/proc/stat`, 1..1024), `cpu_total_usec` (the time of all CPUs - busy, idle and iowait - in microseconds; with
+`cpu_usage_usec` it gives the busy share between two samples), `cpu_psi_some_avg10` (the `avg10` of the `some` line of
+`/proc/pressure/cpu` as a ratio 0..1) and `cpu_psi_some_total_usec` (its stall time). A kernel without PSI leaves the
+pressure out; an older guest sends none of them, and the runner then reports the VM's CPU health as `unavailable`.
+`agent_guest.__version__` 0.22.0 names the digest of these contracts.
+
+## Metric samples: CPU health, host share, current job, device load (additive)
+
+`outbox/objects.json#/$defs/metric_sample` and `api/objects.json#/$defs/metric_sample` get optional properties:
+
+- VM and work VM (CPU-HEALTH): `cpu_busy_ratio` (0..1, null for the first sample of a VM), `cpu_psi_some_avg10`,
+  `cpu_psi_some_total_usec` (counter), `load1`, `vcpus`, `cpu_probe` (`ok`, `unavailable`, null);
+- VM and work VM (DEVICE-LOAD): `host_mem_bytes` (what the VM holds of the device's RAM) and `host_cpu_ratio` (cores of
+  the device its VZ process uses);
+- work VM (DEVICE-LOAD): `job_id` (`j-…` of the newest running command), `job_kind` (`exec`, `browse`, `test`, `ci`,
+  null) and `job_started_at` - no command text;
+- device (DEVICE-LOAD): `device_load` (`#/$defs/device_load`: `ram` in bytes - total, wired, workvm, sessionvm, lima,
+  runner, system, unassigned, cache, free - and `cpu` in cores - cores, workvm, sessionvm, lima, runner, system,
+  unassigned, free).
+
+An older runner sends none of them; an older hub refuses a `metrics` item that carries them (`request_invalid`), so the
+hub is rolled out before the runner. `api/monitoring-series.request.json`, `api/device-workgroup-metrics.*`, the
+sessions' `get_metrics` (`mcp/objects.json`) and `agent-platform monitoring --metric` accept the five CPU metrics
+(`cpu_busy_ratio`, `cpu_psi_some_avg10`, `cpu_psi_some_total_usec`, `load1`, `vcpus`); the host share, the job and the
+device load are read from the newest sample only (no series).
+
+## Overview: status of every VM (additive)
+
+`api/monitoring-overview.response.json`: every item of `vms` and `workvms` gets the optional `status`
+(`api/objects.json#/$defs/vm_status`: `memory` and `cpu`, each `ok`, `tight`, `at_limit` or null), every item of
+`sessions` the optional `vm_id` (the workgroup VM the session lives in, null without one). An older hub omits them.
+
+## Job timeline: the job's CPU time (changed before release)
+
+`outbox/objects.json#/$defs/job_memory_point` and the `samples` of `api/monitoring-job.response.json` get a sixth value,
+`job_cpu_usec` (`cpu.stat usage_usec` of the job's cgroup so far; null when not read): a point is now
+`[offset_ms, job_bytes, available_bytes, psi_some_avg10, psi_full_avg10, job_cpu_usec]`. MEMORY-HEALTH introduced the
+point in the same pull request; no released runner, hub or web knows the five-value form.

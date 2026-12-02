@@ -128,11 +128,18 @@ def test_memory_series_and_rollups(watch: Watch) -> None:
 
 JOB = "j-0a1b2c3d4e5f"
 RUN = "tr-0a1b2c3d4e5f"
-SAMPLES = [[0, 1024, 8192, 0, 0], [5000, None, None, None, None], [10000, 4096, 512, 0.5, 0.25]]
+SAMPLES = [[0, 1024, 8192, 0, 0, 0], [5000, None, None, None, None, None], [10000, 4096, 512, 0.5, 0.25, 9_000_000]]
 
 
 def insert_job(
-    watch: Watch, session: str, job_id: str, *, run_id: str | None, oom_kills: int | None, age: float
+    watch: Watch,
+    session: str,
+    job_id: str,
+    *,
+    run_id: str | None,
+    oom_kills: int | None,
+    age: float,
+    device: Any = None,
 ) -> None:
     ended = watch.now() - timedelta(seconds=age)
     with watch.hub.pool.connection() as connection, connection.transaction():
@@ -141,7 +148,7 @@ def insert_job(
             " interval_ms, step_ms, peak_bytes, oom_kills, samples) VALUES (%s, %s, %s, %s, %s, %s, %s, 5000, 5000,"
             " %s, %s, %s::jsonb)",
             (
-                watch.own.id,
+                (device or watch.own).id,
                 job_id,
                 run_id,
                 WVM,
@@ -187,6 +194,12 @@ def test_the_memory_timeline_of_a_job_or_test_run(watch: Watch) -> None:
     hidden_job = get(watch.admin, "j-0a1b2c3d4e50").json()
     assert (hidden_job["oom_killed"], hidden_job["peak_bytes"], hidden_job["run_id"]) == (None, None, None)
     assert get(watch.other.founder, JOB).status_code == 404
+    # a newer row another device sent under the same IDs for a session the member cannot read never hides it
+    _, foreign = watch.session(watch.shared, watch.other.default_wg, watch.other)
+    insert_job(watch, foreign, JOB, run_id=RUN, oom_kills=0, age=1, device=watch.shared)
+    assert get(watch.member, RUN).json() == by_run.json()
+    assert get(watch.member, JOB).json() == by_run.json()
+    assert get(watch.other.founder, JOB).json()["session_id"] == foreign
     assert get(watch.member, "j-ffffffffffff").status_code == 404
     for bad in ("x", "tr-0A1B2C3D4E5F", "j-0a1b2c3d4e5"):
         answer = watch.member.browser.get("/v1/monitoring/job", params={"id": bad}, extensions={"contract": False})
