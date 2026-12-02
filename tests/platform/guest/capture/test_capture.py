@@ -18,6 +18,7 @@ from typing import Any
 import pytest
 
 from agent_guest import hooks, sessions, tmux, transcript
+from agent_guest import scanner as scanner_module
 from agent_guest.apisock import ApiClient, ApiSockError, token_sha256
 from agent_guest.config import GuestConfig
 from agent_guest.control import ControlContext, ControlService
@@ -138,6 +139,22 @@ def test_a_session_run_is_captured_from_start_to_end_as_text(
     assert not (base / "terminal.cast").exists()
     kinds = {record["kind"] for record in context.journal.read(0, 1000)[0]}
     assert kinds <= {"session.output", "session.tool", "session.hook", "session.file", "session.state"}
+
+
+def test_the_end_of_a_capture_gives_its_texts_back_to_the_budget(
+    context: ControlContext, capture: Capture, base: Path
+) -> None:
+    """HOT-55: ``agent_ended`` releases the scanner's known contents at once, also while the capture object is still
+    referenced (the weakref finalizer alone would wait for the scanner to be dropped)."""
+    save(context, base, "sandbox_ready")
+    before = scanner_module.TEXT_BUDGET.used
+    emit(context, "sandbox_ready")
+    held = capture.sessions[SID]
+    assert held.scanner._text_bytes == len("from the runner\n")
+    assert scanner_module.TEXT_BUDGET.used == before + held.scanner._text_bytes
+    emit(context, "agent_ended")
+    assert held.scanner._texts == {}
+    assert scanner_module.TEXT_BUDGET.used == before
 
 
 def test_a_resumed_run_replaces_the_previous_one(

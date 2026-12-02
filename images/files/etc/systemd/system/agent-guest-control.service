@@ -10,6 +10,8 @@ StartLimitIntervalSec=0
 Type=simple
 User=root
 WorkingDirectory=/opt/agent-guest
+# Freed memory of all threads collects in two malloc arenas instead of up to eight per CPU (agent_guest/memory.py).
+Environment=MALLOC_ARENA_MAX=2
 ExecStart=/usr/bin/python3 -E -s -m agent_guest.control
 Restart=always
 RestartSec=1s

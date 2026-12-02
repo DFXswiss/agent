@@ -38,6 +38,8 @@ RULE_UIDS = (
     "agent-runner-outbox-rejected",
     "agent-runner-subscription-unmeasurable",
     "agent-runner-workvm-unresponsive",
+    "agent-runner-guest-memory-high",
+    "agent-runner-guest-memory-growing",
 )
 DEVICE_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 METRIC_RE = re.compile(r"\bagent_runner_[a-z0-9_]+\b")

@@ -37,6 +37,8 @@ UIDS = [
     "agent-runner-outbox-rejected",
     "agent-runner-subscription-unmeasurable",
     "agent-runner-workvm-unresponsive",
+    "agent-runner-guest-memory-high",
+    "agent-runner-guest-memory-growing",
 ]
 
 
