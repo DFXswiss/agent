@@ -156,6 +156,56 @@ def test_the_alarm_ends_when_the_task_runs_a_window_without_failing() -> None:
     assert sup.failing == []
 
 
+def test_no_recovery_is_reported_while_a_failed_task_waits_for_its_restart() -> None:
+    """Review of HOT-59: the recovery watch fired during the backoff of a run that had just failed."""
+
+    async def scenario() -> str:
+        state = {"n": 0}
+        log = io.StringIO()
+
+        async def task(_ctx: object) -> None:
+            state["n"] += 1
+            if state["n"] <= 2:
+                raise Boom
+            if state["n"] == 3:
+                await asyncio.sleep(0.12)  # shorter than the window, then a failure
+                raise Boom
+            await asyncio.Event().wait()
+
+        async def backoff(_s: float) -> None:
+            await asyncio.sleep(0.15)  # the watch would fire here (0.12 + 0.15 > 0.2)
+
+        sup = Supervisor(
+            [TaskSpec("t", task)],
+            policy=SupervisorPolicy(restart_limit=1, restart_window=0.2),
+            clock=time.monotonic,
+            sleep=backoff,
+            log=log,
+            install_signals=False,
+        )
+        run = asyncio.ensure_future(sup.run(Ctx()))
+        while state["n"] < 4:
+            await asyncio.sleep(0.01)
+        sup.request_stop()
+        await run
+        return log.getvalue()
+
+    text = asyncio.run(scenario())
+    assert "runner.alert task_failing name=t" in text
+    assert "task_recovered" not in text
+
+
+def test_the_restarts_kept_stay_bounded_while_a_task_keeps_failing() -> None:
+    clock = Clock()
+    stop: list[Callable[[], None]] = []
+    sup, log = make([failing_until(clock, 40, stop)], clock)
+    stop.append(sup.request_stop)
+    assert asyncio.run(sup.run(Ctx())) == 0
+    counts = [int(line.rsplit("=", 1)[1]) for line in log.getvalue().splitlines() if "task_failed" in line]
+    assert max(counts) == RESTART_LIMIT + 1
+    assert len(counts) == 40
+
+
 def test_the_alarm_ends_while_a_recovered_task_keeps_running() -> None:
     """A task in alarm that now runs without failing: after one window on the loop's clock the alarm ends."""
 

@@ -569,6 +569,31 @@ def test_run_a_task_that_keeps_failing_raises_the_alarm_and_the_daemon_goes_on(
     assert calls[-1] == "stop pg"
 
 
+def test_teardowns_get_their_time_before_the_remaining_tasks_are_cancelled() -> None:
+    """Review of HOT-59: the shielded deletion of a VM was cancelled with every other task at the stop."""
+    from agent_runner.registry import TEARDOWN  # noqa: PLC0415
+
+    async def scenario() -> tuple[list[str], int]:
+        done: list[str] = []
+
+        async def teardown() -> None:
+            await asyncio.sleep(0.05)
+            done.append("teardown")
+
+        async def other() -> None:
+            await asyncio.Event().wait()
+
+        before = asyncio.all_tasks()
+        torn = asyncio.create_task(teardown(), name=f"{TEARDOWN}wvm-1")
+        stray = asyncio.create_task(other())
+        count = await lifecycle._finish_stray_tasks(1.0, before, teardown=1.0)
+        done.append("cancelled" if stray.cancelled() else "running")
+        assert torn.done()
+        return done, count
+
+    assert asyncio.run(scenario()) == (["teardown", "cancelled"], 2)
+
+
 def test_the_exit_watchdog_ends_a_process_that_does_not_end() -> None:
     """HOT-59: whatever still runs after the supervisor returned, the process ends with its code."""
     ended: list[int] = []

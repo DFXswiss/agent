@@ -23,10 +23,12 @@ FRAMES = 6
 
 
 def _file(path: str) -> str:
-    parts = PurePath(path).parts
-    for index, part in enumerate(parts):
-        if part.startswith("agent_"):
-            return "/".join(parts[index:])
+    """The path below the innermost package directory `agent_*` (an installation or home directory that happens to
+    start with `agent_` further up never appears), else the base name."""
+    parts = PurePath(path).parts[:-1]
+    for index in range(len(parts) - 1, -1, -1):
+        if parts[index].startswith("agent_"):
+            return "/".join(PurePath(path).parts[index:])
     return PurePath(path).name
 
 

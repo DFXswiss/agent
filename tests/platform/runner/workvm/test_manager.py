@@ -1687,6 +1687,26 @@ def test_reconcile_leaves_a_vm_alone_whose_start_runs_in_this_daemon(world: Worl
     assert sum("deleted" in line and "reason=restart" in line for line in world.logs) == 1
 
 
+def test_the_guard_counts_only_the_vms_it_deleted(world: World) -> None:
+    """Review of HOT-59: a VM whose deletion failed was counted as deleted."""
+
+    async def closed() -> bool:
+        return False
+
+    async def broken(_vm: Any, *, reason: str) -> None:
+        raise RuntimeError("delete")
+
+    async def body(vms: WorkVms) -> list[str]:
+        await request(vms)
+        vms.deps.boundary_ok = closed
+        vms.delete = broken  # type: ignore[method-assign,assignment]
+        return await vms.guard_pass()
+
+    assert world.run(body) == []
+    assert any("step_failed step=guard_pass" in line for line in world.logs)
+    assert not any("boundary_failed" in line for line in world.logs)
+
+
 def test_a_row_changed_since_the_look_is_left_as_it_is(world: World) -> None:
     """Review of HOT-59: the adoption decided on an old look and wrote `stopped` over a VM a session had resumed."""
 

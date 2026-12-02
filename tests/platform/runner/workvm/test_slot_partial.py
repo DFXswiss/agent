@@ -67,7 +67,7 @@ class Slots:
     def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         self.account = subprocess.run(["/usr/bin/id", "-un"], capture_output=True, text=True, check=True).stdout.strip()
         if not accounts._ACCOUNT_RE.fullmatch(self.account):
-            pytest.fail("the test account name is not a valid slot account name")
+            pytest.skip("the account running the tests has no valid slot account name")
         bindir = tmp_path / "bin"
         bindir.mkdir()
         self.sudo_log = tmp_path / "sudo.log"
@@ -217,6 +217,13 @@ def test_self_mode_removes_its_own_leftover_directly(tmp_path: Path) -> None:
     assert SlotCommand(()).lima(0, PREFIX).remove_partial is lima_module.remove_own_partial
     gone = Instance(NAME, "Broken", str(tmp_path / NAME), 0, 0, 0, {})
     assert lima_module.remove_own_partial(gone, 1.0) is False  # removed meanwhile
+    target = tmp_path / "elsewhere"
+    target.mkdir()
+    (tmp_path / NAME).symlink_to(target)
+    with pytest.raises(LimaError) as caught:
+        lima_module.remove_own_partial(gone, 1.0)
+    assert caught.value.detail == "partial clone: not a directory"
+    assert target.exists()
 
 
 def test_a_wrapper_that_hangs_is_a_time_out(slots: Slots, tmp_path: Path) -> None:
@@ -238,7 +245,7 @@ def test_a_file_system_error_of_the_removal_is_a_lima_failure_without_the_path(t
         if argv[0] == "list":
             line = f'{{"name":"{NAME}","status":"Broken","dir":"{directory}","LimaHome":"{tmp_path}"}}\n'
             return subprocess.CompletedProcess(argv, 0, line, "")
-        return subprocess.CompletedProcess(argv, 1, "", "msg=\"... it was NOT deleted, in case ...\"")
+        return subprocess.CompletedProcess(argv, 1, "", 'msg="... it was NOT deleted, in case ..."')
 
     def denied(_instance: Instance, _timeout: float) -> bool:
         raise PermissionError(13, "Permission denied", str(directory / "lima.yaml"))

@@ -1485,11 +1485,7 @@ class WorkVms:
             if self._lock(vm.id).locked():
                 continue
             await self._step("sweep", f"workvm_id={vm.id}", self._sweep_one(vm, swept))
-        names = {vm.lima_name for vm in await records.live(self.deps.db)}
-        names |= {entry.lima_name for entry in await records.pool(self.deps.db)}
-        async with self.slot_lock:
-            orphans = await self._delete_orphans("sweep", dict.fromkeys(range(self.deps.settings.slots), names))
-        return len(swept) + orphans
+        return len(swept) + await self._delete_orphans("sweep")
 
     async def _sweep_one(self, vm: WorkVm, swept: list[str]) -> None:
         async with self._lock(vm.id):
@@ -1669,8 +1665,8 @@ class WorkVms:
             await self._step("guard_pass", "pool_entry", self._drop(entry))
         removed: list[str] = []
         for vm in await records.live(self.deps.db, "starting", "running"):
-            await self._step("guard_pass", f"workvm_id={vm.id}", self.delete(vm, reason="failed"))
-            removed.append(vm.id)
+            if await self._step("guard_pass", f"workvm_id={vm.id}", self.delete(vm, reason="failed")):
+                removed.append(vm.id)
         if removed:
             self.deps.log(f"runner.workvm boundary_failed deleted={len(removed)}")
         return removed
@@ -1750,10 +1746,7 @@ class WorkVms:
                 listed[current.slot] = await self._statuses(current.slot)
             if not await self._step("reconcile", f"workvm_id={vm.id}", self._take_up(current, listed[current.slot])):
                 failed.append(current)
-        known: dict[int, set[str]] = {}
-        for vm in await records.live(self.deps.db):
-            known.setdefault(vm.slot, set()).add(vm.lima_name)
-        await self._delete_orphans("reconcile", known)
+        await self._delete_orphans("reconcile")
         self.left = failed
         self.reconciled = not failed
 
@@ -1836,27 +1829,42 @@ class WorkVms:
             return False
         return True
 
-    async def _delete_orphans(self, step: str, known: Mapping[int, set[str]]) -> int:
-        """Delete every own `wvm-` instance of a slot whose name `known` does not hold for that slot; one failure is
-        logged and the next instance follows. Returns the number deleted."""
+    async def _delete_orphans(self, step: str) -> int:
+        """Delete every own `wvm-` instance of a slot that has neither a live row nor a pool entry; one failure is
+        logged and the next instance follows. Returns the number deleted.
+
+        Everything happens under `slot_lock`, the lock a start holds from choosing its slot and name to inserting its
+        row or pool entry: the names are read inside it, so an instance whose clone runs right now always has its row
+        and is never taken for an orphan (review of HOT-59: the names were read before the lock, and the wrapper's
+        removal of an interrupted clone would have removed the directory a running `limactl clone` wrote into)."""
         deleted = 0
-        for slot in range(self.deps.settings.slots):
-            lima = self.deps.lima_for(slot)
-            marker = lima.prefix + "wvm-"
-            for instance in await self._instances(slot, lima):
-                if not instance.name.startswith(marker) or instance.name in known.get(slot, set()):
-                    continue
-                try:
-                    await asyncio.to_thread(lima.delete, instance.name)
-                except LimaError as error:
-                    self.deps.log(f"runner.workvm orphan_delete_failed slot={slot} {failure(error)}")
-                    continue
-                except Exception as error:
-                    self.deps.log(f"runner.workvm step_failed step={step} slot={slot} {self._unexpected(error)}")
-                    continue
-                deleted += 1
-                self.deps.log(f"runner.workvm orphan_deleted slot={slot}")
+        async with self.slot_lock:
+            known = {vm.lima_name for vm in await records.live(self.deps.db)}
+            known |= {entry.lima_name for entry in await records.pool(self.deps.db)}
+            for slot in range(self.deps.settings.slots):
+                deleted += await self._delete_orphans_in(step, slot, known)
         return deleted
+
+    async def _delete_orphans_in(self, step: str, slot: int, known: set[str]) -> int:
+        deleted = 0
+        lima = self.deps.lima_for(slot)
+        marker = lima.prefix + "wvm-"
+        for instance in await self._instances(slot, lima):
+            if instance.name.startswith(marker) and instance.name not in known:
+                deleted += await self._delete_orphan(step, slot, lima, instance.name)
+        return deleted
+
+    async def _delete_orphan(self, step: str, slot: int, lima: Lima, name: str) -> int:
+        try:
+            await asyncio.to_thread(lima.delete, name)
+        except LimaError as error:
+            self.deps.log(f"runner.workvm orphan_delete_failed slot={slot} {failure(error)}")
+            return 0
+        except Exception as error:
+            self.deps.log(f"runner.workvm step_failed step={step} slot={slot} {self._unexpected(error)}")
+            return 0
+        self.deps.log(f"runner.workvm orphan_deleted slot={slot}")
+        return 1
 
     # -- tool calls --------------------------------------------------------------------------------------------
 

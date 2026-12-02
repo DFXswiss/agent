@@ -503,7 +503,9 @@ def remove_own_partial(instance: Instance, _timeout: float) -> bool:
     VMs and the work VMs in self mode); True when removed. A directory that holds a `lima.yaml` stays
     (`lima_failed`)."""
     directory = Path(instance.dir)
-    if directory.is_symlink() or (directory / "lima.yaml").exists() or (directory / "lima.yaml").is_symlink():
+    if directory.is_symlink():
+        raise LimaError("lima_failed", "delete", returncode=1, detail="partial clone: not a directory")
+    if (directory / "lima.yaml").exists() or (directory / "lima.yaml").is_symlink():
         raise LimaError("lima_failed", "delete", returncode=1, detail="partial clone: has lima.yaml")
     if not directory.exists():
         return False

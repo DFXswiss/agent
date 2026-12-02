@@ -40,14 +40,17 @@ from agent_runner.supervisor import Supervisor, SupervisorPolicy
 
 # Runner data below the home that `uninstall` deletes (the identity files are handled separately).
 DATA_ENTRIES = ("pg", "golden", "log", "tmp", "vm", service.PLIST_NAME)
-# 05-runner.md section 1.1: exit within 10 s of SIGTERM. The supervisor gets 8 s; closing the pool (at most 1 s) and
-# the fast cluster stop use the rest.
-SUPERVISOR_STOP_S = 8.0
+# 05-runner.md section 1.1: exit within 10 s of SIGTERM. The supervisor gets 7 s; the teardowns still running (1 s),
+# the cancelled remaining tasks (0.5 s), closing the pool (at most 1 s) and the fast cluster stop use the rest.
+SUPERVISOR_STOP_S = 7.0
+TEARDOWN_S = 1.0
+"""How long the daemon waits for teardown tasks (`registry.TEARDOWN`, a shielded VM deletion) before it cancels them."""
+STRAY_TASKS_S = 0.5
+"""How long the daemon waits for the tasks outside the supervisor it cancelled, before it closes the pool."""
 POOL_CLOSE_S = 1.0
-STRAY_TASKS_S = 1.0
-"""How long the daemon waits for tasks outside the supervisor it cancelled, before it closes the pool."""
-EXIT_GRACE_S = 30.0
-"""After the supervisor returned, the process ends at the latest after this many seconds (`exit_watchdog`, HOT-59)."""
+EXIT_GRACE_S = 10.0
+"""After the supervisor returned, the process ends at the latest after this many seconds (`exit_watchdog`, HOT-59):
+before the service manager's own kill (launchd: 20 s after SIGTERM), so the store is still stopped."""
 EXIT_FAILURE = 1
 
 
@@ -96,7 +99,8 @@ def run_daemon(
     *,
     announce: Callable[[str, dict[str, str | int]], None],
 ) -> int:
-    """Run the daemon in the foreground; returns the exit code (0 after SIGTERM, 1 after a restart limit).
+    """Run the daemon in the foreground; returns the exit code (0 after SIGTERM; a failing task no longer ends the
+    daemon, HOT-59).
 
     The daemon runs as the unprivileged runner account (05 section 1.1); root is refused (`run_as_root`).
     """
@@ -170,16 +174,22 @@ def _pool_task(task: asyncio.Task[Any]) -> bool:
     return code is not None and "psycopg_pool" in code.co_filename
 
 
-async def _finish_stray_tasks(timeout: float, before: set[asyncio.Task[Any]]) -> int:
-    """Cancel every asyncio task that outlived the supervisor (implicit starts, captures, log shippers) - not the
-    current one, not those that ran before the daemon's tasks (`before`: the pool's own) and no worker of the pool - and
-    wait at most `timeout` for them, so none uses the pool after it is closed; returns how many there were."""
+async def _finish_stray_tasks(timeout: float, before: set[asyncio.Task[Any]], teardown: float = 0.0) -> int:
+    """End every asyncio task that outlived the supervisor (implicit starts, captures, log shippers) - not the current
+    one, not those that ran before the daemon's tasks (`before`: the pool's own) and no worker of the pool - so none
+    uses the pool after it is closed; returns how many there were. Teardowns (`registry.TEARDOWN`: a shielded VM
+    deletion) first get `teardown` seconds to end on their own; then every one left is cancelled and waited for at most
+    `timeout`. A cancelled task's open transaction rolls back (psycopg); what it did not commit, the next daemon's
+    reconciliation finds (a row left `deleting` keeps its reason)."""
     current = asyncio.current_task()
     stray = [
         task
         for task in asyncio.all_tasks()
         if task is not current and task not in before and not task.done() and not _pool_task(task)
     ]
+    teardowns = [task for task in stray if task.get_name().startswith(registry.TEARDOWN)]
+    if teardowns and teardown > 0:
+        await asyncio.wait(teardowns, timeout=teardown)
     for task in stray:
         task.cancel()
     if stray:
@@ -216,7 +226,7 @@ async def _serve(
         return code
     finally:
         arm_exit(code)  # from here on the process ends within EXIT_GRACE_S, whatever still runs (HOT-59)
-        if stray := await _finish_stray_tasks(STRAY_TASKS_S, before):
+        if stray := await _finish_stray_tasks(STRAY_TASKS_S, before, teardown=TEARDOWN_S):
             log.write(f"runner.stray_tasks cancelled={stray}\n")
             log.flush()
         await pool.close(timeout=POOL_CLOSE_S)

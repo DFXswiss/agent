@@ -42,7 +42,6 @@ STOP_TIMEOUT_S = 10.0
 # Share of the stop budget given to the shutdown hooks; the rest is for cancelling the tasks.
 HOOK_SHARE = 0.8
 EXIT_OK = 0
-EXIT_FAILURE = 1
 
 
 @dataclass
@@ -152,12 +151,12 @@ class Supervisor:
         while True:
             started = self._clock()
             # a task in alarm that now runs one window without failing has recovered (checked on the loop's clock)
-            watch = (
-                loop.call_later(self.policy.restart_window, self._recovered, state) if state.alerted else None
-            )
+            watch = loop.call_later(self.policy.restart_window, self._recovered, state) if state.alerted else None
             try:
                 await state.spec.run(self._context)
             except Exception as exc:
+                if watch is not None:  # the run failed: no recovery may be reported during the backoff below
+                    watch.cancel()
                 if self._stopping.is_set():
                     return
                 ran = self._clock() - started
@@ -168,7 +167,8 @@ class Supervisor:
                 state.active += ran
                 now = state.active
                 state.restarts = [t for t in state.restarts if now - t < self.policy.restart_window]
-                state.restarts.append(now)
+                # bounded: a task in alarm that fails at once barely moves its clock, so the window keeps every entry
+                state.restarts = [*state.restarts, now][-(self.policy.restart_limit + 1) :]
                 count = len(state.restarts)
                 self._line(f"task_failed name={state.spec.name} {describe(exc)} restarts={count}")
                 if count > self.policy.restart_limit and not state.alerted:
@@ -222,7 +222,7 @@ class Supervisor:
             except TimeoutError:
                 self._line(f"hook_timeout name={hook.name}")
             except Exception as exc:
-                self._line(f"hook_failed name={hook.name} error={type(exc).__name__}")
+                self._line(f"hook_failed name={hook.name} {describe(exc)}")
         await self._cancel_all(max(deadline - loop.time(), 0.0))
         self._line("stopped")
 

@@ -33,11 +33,13 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
   name, innermost frames; never the message, `agent_runner.failplace`). More than 10 restarts in 60 s of the same task
   raise the alarm `runner.alert task_failing name=<task>` once and the task stays in its restart (30 s backoff) while
   the daemon and its other tasks go on; `runner.alert task_recovered` ends it after one window without failure
-  (HOT-59, decisions/HOT-59.md). Once the supervisor returned, the daemon cancels the asyncio tasks outside it, closes
-  its pool and ends within 30 s whatever still runs (`exit_watchdog`), so the service manager can always restart it.
-  The passes of the task `workvm` catch a failure per VM, pool entry and instance (`runner.workvm step_failed`) and
-  per pass (`runner.workvm pass_failed`); the start reconciliation runs once per daemon, not again after a restart of
-  the task. SIGTERM: stop accepting work, mark running sessions as they are (VMs keep running), flush outbox, exit 0
+  (HOT-59, decisions/HOT-59.md). Once the supervisor returned (7 s), the daemon gives running teardowns 1 s, cancels
+  the asyncio tasks outside it, closes its pool and ends 10 s later at the latest whatever still runs
+  (`exit_watchdog`), so the service manager can always restart it. The passes of the tasks `workvm`, `workvm_health`,
+  `vm-pool` and `vm-idle` catch a failure per VM, pool entry and instance (`runner.workvm step_failed`) and per pass
+  (`pass_failed`); the first failure of a pass raises `runner.alert pass_failing` once, also one of the whole device
+  such as `errno=EMFILE`. The start reconciliation runs once per daemon, not again after a restart of the task; a
+  leftover whose step failed is tried again in the next round. SIGTERM: stop accepting work, mark running sessions as they are (VMs keep running), flush outbox, exit 0
   within 10 s. The start after it ends no VM and no session, also when `VM_CPUS` / `VM_MEMORY_MIB` changed in between
   (§3.3.2; test `tests/platform/runner/vm/test_placement.py::test_a_restart_of_the_runner_ends_no_session`).
 

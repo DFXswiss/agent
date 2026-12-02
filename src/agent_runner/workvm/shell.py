@@ -23,6 +23,7 @@ import asyncio
 import contextlib
 import errno
 import os
+import re
 import shutil
 import subprocess
 from collections.abc import Callable, Sequence
@@ -44,6 +45,8 @@ from agent_runner.workvm.accounts import HOME_ROOT, PARTIAL_ABSENT, PARTIAL_REMO
 from agent_runner.workvm.jobs import ShellResult
 
 WRAPPER = "/usr/local/libexec/agent-runner-workvm-limactl"
+_REFUSED = re.compile(r"partial clone NOT removed: ([a-z_]+)")
+"""The closed reason of a refusal of the wrapper's removal (`accounts.wrapper_script`)."""
 CHUNK = 65536
 
 
@@ -100,7 +103,12 @@ class SlotCommand:
             answer = done.stdout.strip()
             if done.returncode == 0 and answer in (PARTIAL_REMOVED, PARTIAL_ABSENT):
                 return answer == PARTIAL_REMOVED
-            raise LimaError("lima_failed", "delete", returncode=done.returncode, detail=done.stderr or answer)
+            # a closed detail only: the wrapper's stderr may name the slot home (`rm: cannot remove '<path>'`)
+            refused = _REFUSED.search(done.stderr or "")
+            detail = (
+                f"partial clone NOT removed: {refused.group(1)}" if refused else f"partial clone: rc={done.returncode}"
+            )
+            raise LimaError("lima_failed", "delete", returncode=done.returncode, detail=detail)
 
         return remove
 
