@@ -57,7 +57,16 @@ TABLES = {
     "outbox": ["origin_seq", "item_kind", "body_ct", "sealed", "created_at", "pushed_at"],
     "sync_state": ["key", "value"],
     "inbox_cursor": ["scope_id", "scope_seq"],
-    "golden": ["version", "lima_name", "claude_version", "guest_version", "image_digest", "built_at", "state"],
+    "golden": [
+        "version",
+        "lima_name",
+        "claude_version",
+        "guest_version",
+        "image_digest",
+        "built_at",
+        "state",
+        "guest_changes",  # 0058 (ADR-491): the guest contract changes of the golden's guest
+    ],
     "vm": [
         "id",
         "lima_name",
@@ -331,6 +340,8 @@ TABLES = {
     "golden_switch_request": ["vm_id", "requested_at"],
     # 0045 (HOT-38): VMs an operator asked to replace (`agent-runner vm replace`)
     "vm_replace_request": ["vm_id", "requested_at"],
+    # 0058_vm_cordon: VMs an operator closed for new sessions (`agent-runner vm cordon`)
+    "vm_cordon": ["vm_id", "cordoned_at"],
     "context_object": [
         "object_id",
         "task_id",

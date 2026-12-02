@@ -378,7 +378,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   passkey anlegen, alles andere macht sein ki agent!“ – dazu: „ich weiss nicht was ein terminal ist“
 - **Bezug:** ergänzt [Grundprinzip](#k-gp) (Einstieg ohne Konfiguration), [§4 Punkt 2](#k-4-b2) und
   [Idee 34](#k-idee-34).
-- **Umsetzung:** gebaut – [ADR-056](adr/056-delegated-agent-access.md) (KOR-24), Anleitung [agents.md](agents.md).
+- **Umsetzung:** gebaut – [ADR-056](adr/056-delegated-agent-access.md) (KOR-24), Anleitung [guide.md](../../src/agent_platform/guide.md) (ausgeliefert als
+  `https://agent.dfx.swiss/agents.md`, ADR-492).
 
 <a id="e-04"></a>
 
@@ -715,7 +716,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Bezug:** ergänzt [E-04](#e-04) und [Idee 34](#k-idee-34).
 - **Umsetzung:** gebaut – `agent-platform guide` (kurzer Einstieg), `search`, `guide --topic`, `--limit`/`--fields`
   und der lokale MCP-Server `mcp` mit `install-connector` (KOR-63, [Entscheidungen](decisions/KOR-63.md)),
-  Anleitung [agents.md](agents.md).
+  Anleitung [guide.md](../../src/agent_platform/guide.md).
 
 <a id="e-27"></a>
 
@@ -1259,7 +1260,11 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   **Betrifft [E-47](#e-47)** (ebenfalls zur Bestätigung): Dort steht „Für Sessions in Plattform-VMs gelten §6 Punkt 7
   und §10 unverändert“; für §6 Punkt 7 gilt das mit E-51 nur noch mit der genannten Erweiterung, §10 bleibt
   unverändert. Esc zum Unterbrechen (E-43) hat das Fenster nicht; unterbrochen wird wie bisher im Browser oder mit
-  `session interrupt`.
+  `session interrupt`. **Ein Unterschied im Vermerk** (ebenfalls zur Bestätigung): Das Fenster ist das Agentenwerkzeug
+  der Person, und der Hub vermerkt jeden Prompt, der über deren Agenten kommt, als `via_agent` – in der Warteschlange
+  und in der Absenderzeile der Session („kam über ihren Agenten“). Autor, Rechte, Warteschlange und Wirkung sind
+  dieselben wie im Browser ([E-49](#e-49): dass ein Eingriff über den Agenten kam, darf angezeigt werden); sollen
+  Prompts aus dem Fenster ohne diesen Vermerk erscheinen, braucht es eine Änderung am Hub.
   Präzisiert [E-32](#e-32): Auf dem Rechner läuft nur das Fenster, solange es offen ist, kein Claude Code. Für
   [E-50](#e-50) gilt die offene Abweichung „Kopplung und Schlüssel eines lokalen Agenten“ auch hier: Ein weiterer
   Rechner braucht das gekoppelte Agentenwerkzeug.

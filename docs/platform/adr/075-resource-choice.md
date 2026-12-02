@@ -138,7 +138,8 @@ counts as "no limit" (the behaviour before this ADR).
 >   replaced). Their reserve is the "one more task as large as the largest" kept at the placement of new tasks.
 >   Preferred VMs (the user's choice, the parent's VM, the VM of `resume_from`) are taken without refusal even when
 >   full - the task's work lives there - and measured for the log (replaced by addendum 6: only where something live
->   ties the session there). Not chosen: a fixed number of subagents reserved per
+>   ties the session there). *Changed by addendum 9: subagents no longer run in the VM of their task by rule; a new
+>   subagent is placed like a new task.* Not chosen: a fixed number of subagents reserved per
 >   task, a second lower threshold for new tasks, refusing subagents above a hard bound.
 > - **One small size, more VMs** (05-runner.md §3.3.2): client, 2026-11-27: "die grösse der vm sollten wir zum start
 >   immer gleich halten für claude sachen und eher klein, lieber mehrere vm". Every session VM keeps `VM_CPUS` /
@@ -169,7 +170,8 @@ counts as "no limit" (the behaviour before this ADR).
 >   of a session whose VM was set aside (HOT-34); no second mechanism.
 > - A subagent, a task with another working session there and a resume without a complete checkpoint keep the VM, and
 >   so does a session whose move found no VM (`capacity_exhausted` and the like): nothing running is refused. The
->   placement names the reason (`stay=`) and the runner writes `runner.alert vm_placed_full`.
+>   placement names the reason (`stay=`) and the runner writes `runner.alert vm_placed_full`. *Changed by addendum 9:
+>   a new subagent leaves the VM like a new task; only a resumed child keeps its own VM.*
 > - A move is logged `reason=moved from=<vm> via=<step>` and counted under `moved`.
 > - Not chosen: moving a working session (it would end running work), a second move mechanism beside the checkpoint
 >   restore, and a bound on sessions per VM (addendum 2).
@@ -195,8 +197,102 @@ counts as "no limit" (the behaviour before this ADR).
 > - Only when no VM of the newest golden can be made (`capacity_exhausted`) does a running VM of an older golden with
 >   room take the new task: nothing that was placed before is refused now.
 > - Preferences (steps 1 and 2) are unchanged: the user's choice, a subagent's parent VM and a resume go to their VM.
+>   (A new subagent's parent VM: changed by addendum 9.)
 > - Not chosen: letting the runner overrule the guest's `unknown_type` (the guest has answered the session already and
 >   its contracts would refuse the result), and raising the minimum guest of HOT-38 for every new operation type.
+
+> **Addendum 9 (2026-12-02): a subagent follows the same placement rules as every other session.** Owner decision of
+> 2026-12-02: that a subagent always lands in its parent's VM regardless of the placement checks is a bug; subagents
+> follow the same rules as every other session. This replaces "a subagent lives in its parent's VM" of addendum 6.
+> Finding on a production runner the same day: every new subagent stayed on its parent's VM (`_stays` answered
+> `subagent` for every `depth > 0`), also when that VM was full or could not be measured; in one log window 114
+> placements on four overloaded VMs of an older golden were `stay=subagent`, every room check there `unmeasured`. The
+> golden switch counted each such child as the hold `subagent`, and the long tasks there kept starting subagents, so
+> neither the switch to the newest golden nor `agent-runner vm replace` could run for hours.
+>
+> - **Nothing ties a new subagent to its parent's VM.** Its sandbox is new and its own on any VM (own Unix user,
+>   workspace and home on the guest; own work VM); its first instruction, follow-ups, results, pings and forwarded
+>   reads go through the runner, and the hub's view follows the VM its start names. The only check that compared the
+>   child's VM with its parent's (the request amender, `subagents.controller.amend`) is gone.
+> - **A new subagent is placed like a new task.** Its parent's VM is its first preference (§4 step 2): taken when it
+>   runs with room; passed over before any room is measured when it is of an older size or of an older golden than
+>   the newest ready one (`passed_over=<vm>:size|golden`; addendum 8); left without room (`full`, `unmeasured`) also
+>   while its parent works there (the hold `task_active` of addendum 6 does not apply to it). It then gets a running VM
+>   with room, a stopped VM or a new VM by steps 3-5 (`reason=moved from= via=`). A stopped parent VM it passes over is
+>   judged by those steps as for a new task.
+> - **Never refused (HOT-48).** When no other VM can be had (`capacity_exhausted`), the subagent stays on its parent's
+>   VM with that code (`stay=capacity_exhausted`; the room is measured then for the log), logged, counted as
+>   `preferred` and alerted (`vm_placed_full`) when the VM has no room. A parent's VM of an older golden that has room
+>   is taken in that case before any other VM of an older golden (the fallback of addendum 8). The refused VM start
+>   leaves no hold in the device's VM start queue (VM-QUEUE): every placement that ends with a VM ends the task's hold,
+>   as no next attempt of the hub follows (also for a main session's stay of addendum 6 and the fallback of
+>   addendum 8).
+> - **Limit kept: a stalled start of a subagent is not set up again on another VM** (HOT-42, `Starter.restart`): its
+>   first instruction comes from the request that started it (`subagents.controller.amend`), which the runner keeps
+>   only for that start, so the child ends `agent_start_failed` as before and its parent may request a new one. The
+>   placement of its start follows this addendum; giving the second start the request again is a separate change.
+> - **A resumed child stays on its own VM** (`stay=subagent`): its conversation and workspace exist only there, as a
+>   child has no context checkpoint (ADR-072). This is the rule of every resume (it leaves its VM only with a complete
+>   checkpoint), not an exception; giving children checkpoints is a separate decision.
+> - **The golden switch and `vm replace`** keep the hold `subagent` for a child on the VM that has not ended (it cannot
+>   move). Such a VM now drains: no new subagent is placed on it while another VM can be had, its children end with
+>   their turn, `subagent.stop`, their parent's end, the task's close or the runtime setting, and then the switch (or a
+>   replace) moves it with its paused main sessions.
+> - Not chosen: moving a running or suspended child (no checkpoint: it would lose its conversation), ending children
+>   for a switch, and keeping the parent's VM for a subagent while its parent works there.
+
+> **Addendum 10 (2026-12-02): an operator closes one workgroup VM for new sessions.** Finding on 2026-12-02 on a
+> production runner: four workgroup VMs of an older golden had an overloaded guest control service, and the operator
+> requested `agent-runner vm replace` for each of them. None ran: the replacement waits until no session on the VM
+> works and no child lives there, and the placement kept putting sessions on exactly these VMs. The exclusions that
+> existed (a VM set aside, a guest below the minimum, an older size, an older golden for new tasks) are automatic; an
+> operator could not say "this VM gets nothing new".
+>
+> - `agent-runner vm cordon VM_ID` closes one live workgroup VM of the device for new sessions, `vm uncordon VM_ID`
+>   opens it again (05-runner.md §1.2, `runner.vm_cordon`). A requested `vm replace` closes its VM the same way from the
+>   request until it is carried out or ends, so new placements can no longer starve it. Refused like `vm replace`: an
+>   invalid ID, an unknown or deleted VM, a pool VM, a VM made for one task (ADR-112).
+> - A closed VM takes no new session through any step of §4: steps 3 and 4 pass it over (`passed_over=<vm>:cordoned`,
+>   `agent_runner_vm_room_checks_total{result="cordoned"}`) - a running one even with room, a stopped one is neither
+>   restarted nor replaced for a new session, and a closed VM of an older golden is no fallback for
+>   `capacity_exhausted` (addendum 8). In steps 1 and 2 it counts like a preferred VM without room (addendum 6), by the
+>   same rule (`VmManager._stays`), so there is no second mechanism: a session leaves it when nothing live ties it
+>   there.
+> - (a) A resume whose own VM is closed leaves it only with a complete checkpoint to continue from (the rule of the
+>   golden switch, ADR-093); without one it stays (`stay=checkpoint_due` …), because moving would lose work. A new main
+>   session stays while another session of its task works there (`stay=task_active`).
+> - (b) A subagent whose parent lives on the closed VM follows the same rule. Since addendum 9 a new subagent may
+>   leave its parent's VM, so it leaves a closed VM like any other session (`passed_over=<vm>:cordoned`); the closed
+>   check comes before the new-task rule of addendum 9, so a closed parent VM of an older golden is never its
+>   `capacity_exhausted` fallback. A resumed child keeps its own VM (`stay=subagent`), closed or not. The closed state
+>   adds no rule of its own for subagents.
+> - Nothing running is refused: a session that may leave but whose move finds no VM (`capacity_exhausted` and the like)
+>   stays on the closed VM as the last resort - a stopped one is restarted for it - and the placement says so
+>   (`stay=<code> cordoned=cordon|replace`). New tasks are refused instead (`capacity_exhausted`) and the hub places the
+>   next attempt.
+> - The command touches no session: nothing is stopped, interrupted or failed; the VM drains and its idle stop follows
+>   as for every VM. The answer names the sessions on it now (`working`, `resting`, `children`).
+> - Kept in the runner store: the state survives a restart of the runner and ends with `vm uncordon` or by itself once
+>   the VM is deleted or replaced (the pool task removes the row, `runner.vm.cordon_ended`). Visible in `agent-runner
+>   status` (`runner.status.vm … cordoned=`), as the gauge `agent_runner_vm_cordoned{vm,wg}` and in every placement on
+>   the VM (`cordoned=`).
+> - **Stored on the device, and why that keeps [E-50](../KONZEPT.md#e-50).** E-50 requires that everything a
+>   session needs - passwords, tokens, keys, connected accounts, subscriptions, settings - is stored on
+>   agent.dfx.swiss and available on every device without a manual step per device. The closed state is none of
+>   that: it is an operator's instruction about one Lima instance that exists only on this device and goes with it,
+>   like a VM set aside (HOT-34) or a requested replacement (HOT-38, migration 0045), which are kept in the same store
+>   for the same reason. No session needs it on another device, and another device has no such VM to close. A
+>   session that moves to another device takes nothing of it along and loses nothing by it.
+> - Open point (not built here): the hub does not know the state. Its device choice (§3) still counts a closed VM's
+>   room, so it may choose this device for a session of the workgroup, which the runner then places on another VM of
+>   the workgroup (or refuses with `capacity_exhausted` when none can be had); a user's VM choice (§6) may name a
+>   closed VM, and the web shows it like any other. Proposal: the runner reports the closed state with its VMs (a field
+>   of the VM status the hub already projects into `hub.vm`), the hub's level 1 and 2 skip a closed VM and the web
+>   shows it; an operator action on the hub that closes a VM would be a signed request to the runner like the switch
+>   requests of HOT-24, never a second store of the state.
+> - Not chosen: stopping or moving the sessions of the VM (it would end running work), a fixed list of closed VMs in the
+>   runner's configuration (it would need a restart and outlive the VM), and a second placement rule for closed VMs
+>   beside the rule of a full preferred VM.
 
 ### 2. Capacity report (runner → hub, additive)
 The `capacity` object of the heartbeat gains optional counters: `cpus`, `memory_total_mib`, `disk_free_mib`,
@@ -243,7 +339,8 @@ its VM (so two concurrent starts never both take the last place of a VM):
    without regard to the limit (the hub placed it only when the VM had room);
 2. for a subagent the VM of its parent session, for a resumed main session (`resume_from`) the VM of that session –
    the same workgroup check, without regard to the limit (the work lives there; since addendum 6 a preferred VM
-   without room is left when nothing live ties the session there);
+   without room is left when nothing live ties the session there; since addendum 9 a new subagent's parent VM is
+   judged by the rules of a new task);
 3. a running VM of the workgroup with room: most room first, then the smallest VM ID;
 4. a stopped VM of the workgroup with room (restart; the golden replacement rule of ADR-009 stays), smallest ID;
 5. a new VM (pool, then clone) when the hub allows it (`vm_new_allowed`) and a slot is free (`AGENT_RUNNER_MAX_VMS`,

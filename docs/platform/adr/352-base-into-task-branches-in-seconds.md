@@ -5,6 +5,8 @@ Status: Accepted (2026-12-01); amended by [ADR-386](386-migration-numbers-of-par
 in the branch's own lines; amended by [ADR-497](497-a-moved-target-branch-is-never-a-reason-to-wait.md) (2026-12-02):
 the keeper no longer merges a clean base nor tells a session about it - only a conflict or a migration number the base
 took gives a merge or a notice - and §5 runs the tests a new head needs at once, never "once the base stands still".
+in the branch's own lines; amended by [ADR-491](491-guest-contract-changes-without-conflicts.md) (2026-12-02): section
+4 "Guest version" is replaced, each guest contract change is one file and the guest version is derived from them.
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-25](../KONZEPT.md#e-25)
 - Deviates from DESIGN.md: no
@@ -176,3 +178,11 @@ minutes sessions merged, waited and started over without end. Changed against th
 - **Every notice says exactly what to do** and what the new head needs, and that the session never waits for the
   base to stop moving; the sender line names a conflict or a renumbering, not a movement.
 - **§5**: the tests a new head needs run at once; the full suite runs on the finished change.
+## Amendment (2026-12-02, ADR-491)
+
+§4 "Guest version" and the consequence "A session that changes guest contracts runs `scripts/guest_version.py
+--bump`" are replaced by [ADR-491](491-guest-contract-changes-without-conflicts.md): the two lines still conflicted
+between every two pull requests that changed guest contracts, because each picked its version before it was merged.
+`CONTRACTS_DIGEST` and `--bump` are gone; each change is one file `src/agent_guest/contract_changes/<NAME>.json`
+(`scripts/guest_version.py --record`), the version is derived from these files, the check compares a pull request with
+its base, and a later gate names the change.
