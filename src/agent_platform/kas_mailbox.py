@@ -15,7 +15,9 @@ one the command is `invalid_argument` with `reason: kas_missing`.
    (of another subscription, or a mailbox record of `mailbox list`) is `unchanged` (`in_use`): a new password would
    lock that mailbox out. A mail account that two named subscriptions match is `unchanged` for both (`shared`): its
    password would be replaced twice and the first subscription's mailbox would stop working within the same run.
-   Nothing of an unmatched mail account is ever sent back to the provider.
+   When a subscription or mailbox record does not open here, its mailbox is unknown, so no mail account is known to be
+   free: every match is then `unchanged` (`records_unverifiable`) and the answer names those records (`unverifiable`);
+   the records are repaired or removed first. Nothing of an unmatched mail account is ever sent back to the provider.
 3. `--dry-run` stops here: each match is `planned` with the mail account's login and the IMAP host, nothing changes.
 4. Otherwise a device that checks mailboxes is chosen first (none: `no_device` before anything changed), then one
    subscription at a time: a new password (`new_password`, `PASSWORD_LENGTH` characters of `secrets`) is set on that
@@ -96,13 +98,18 @@ def _selected(account: Account, args: Any) -> tuple[list[dict[str, Any]], list[d
     return entries, chosen
 
 
-def _in_use(account: Account, entries: list[dict[str, Any]]) -> set[str]:
-    """The addresses (lower case) of every own mailbox already stored: of a subscription (`subscriptions list`) or of
-    a mailbox record that opens (`mailboxes.overview`, the list of `mailbox list`) - module docstring point 2."""
+def _in_use(account: Account, entries: list[dict[str, Any]]) -> tuple[set[str], list[str]]:
+    """The addresses (lower case) of every own mailbox already stored - of a subscription (`subscriptions list`) or of
+    a mailbox record (`mailboxes.overview`, the list of `mailbox list`) - and the IDs of the records that do not open
+    here, whose mailbox is unknown (module docstring point 2)."""
     found = {str(entry["mailbox"]).lower() for entry in entries if entry.get("mailbox") is not None}
-    boxes = mailboxes.overview(account)["mailboxes"]
-    found.update(str(box["email"]).lower() for box in boxes if box["status"] == "verified")
-    return found
+    unknown = [entry["id"] for entry in entries if entry["status"] == "unverifiable"]
+    for box in mailboxes.overview(account)["mailboxes"]:
+        if box["status"] == "verified":
+            found.add(str(box["email"]).lower())
+        else:
+            unknown.append(box["id"])
+    return found, unknown
 
 
 def _skip(entry: dict[str, Any]) -> str | None:
@@ -199,7 +206,7 @@ def _run(account: Account, args: Any, kas: Kas) -> dict[str, Any]:
         accounts = kas.mail_accounts()
     except KasError as error:
         raise PlatformError("kas_refused", reason=error.code) from None
-    used = _in_use(account, entries)
+    used, unknown = _in_use(account, entries)
     rows: list[dict[str, Any]] = []
     matched: list[tuple[dict[str, Any], dict[str, Any], MailAccount]] = []
     for entry in chosen:
@@ -213,14 +220,18 @@ def _run(account: Account, args: Any, kas: Kas) -> dict[str, Any]:
         row.update(mail_login=found.login, imap_host=imap_host(kas.login))
         matched.append((entry, row, found))
     shared = Counter(mail.login for _entry, _row, mail in matched)
-    work = [item for item in matched if shared[item[2].login] == 1]
-    for _entry, row, mail in matched:
-        if shared[mail.login] > 1:
-            row.update(result="unchanged", reason="shared")
+    work: list[tuple[dict[str, Any], dict[str, Any], MailAccount]] = []
+    for entry, row, mail in matched:
+        reason = "records_unverifiable" if unknown else "shared" if shared[mail.login] > 1 else None
+        if reason is None:
+            work.append((entry, row, mail))
+        else:
+            row.update(result="unchanged", reason=reason)
+    extra = {"unverifiable": unknown} if unknown else {}
     if args.dry_run:
         for _entry, row, _mail in work:
             row["result"] = "planned"
-        return {"dry_run": True, "kas_login": kas.login, "subscriptions": rows}
+        return {"dry_run": True, "kas_login": kas.login, "subscriptions": rows, **extra}
     if work:
         device, keys, _side = subscriptions._device(account, args.device, parallel=True)
         for entry, row, mail in work:
@@ -228,4 +239,4 @@ def _run(account: Account, args: Any, kas: Kas) -> dict[str, Any]:
     failed = sum(row["result"] == "failed" for row in rows)
     if failed:
         raise PlatformError("kas_incomplete", failed=failed, subscriptions=rows)
-    return {"dry_run": False, "kas_login": kas.login, "subscriptions": rows}
+    return {"dry_run": False, "kas_login": kas.login, "subscriptions": rows, **extra}

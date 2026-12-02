@@ -47,7 +47,9 @@ Builds on [ADR-100](100-parallel-subscription-logins.md) §1 (an own mailbox per
   record of `mailbox list`) is `unchanged` `in_use`: its new password would lock that mailbox out. A mail account that
   two of the named subscriptions match is `unchanged` `shared` for both: setting its password twice would leave the
   first subscription with a mailbox that no longer opens while its result said `set_checked`. One of them can be named
-  with `--id`; the others then see the mail account `in_use`.
+  with `--id`; the others then see the mail account `in_use`. When a subscription or mailbox record of the user does not
+  open on this computer, its mailbox is unknown and no mail account is known to be free: every match is `unchanged`
+  `records_unverifiable`, and the answer names those records (`unverifiable`) to repair or remove first.
 - `--dry-run` ends here: each match is `planned` with the mail account's login and the IMAP host. Nothing is written.
 - Otherwise a device that checks mailboxes (`subscriptions.parallel`) is chosen before anything changes (none:
   `no_device`, nothing changed). Then one subscription at a time: a new password of 32 random letters and digits

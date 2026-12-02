@@ -23,10 +23,13 @@ from .conftest import Tool
 from .fakes import mailboxes as mailbox_routes
 from .fakes.kas import LOGIN, PASSWORD, TOKEN, KasFake
 from .fakes.kas import account as mail_account
+from .fakes.mailboxes import add as add_box
 from .fakes.relay import opened, relay
 from .fakes.subscriptions import KIND, add, state_of
 from .hubfake import HubFake, User
 from .seeding import assign_device
+from .test_mailboxes import body as box_body
+from .test_mailboxes import sealed as sealed_box
 from .test_subscriptions import body, reading, sealed, stored
 
 ORG = "01930001-0000-7000-8000-0000000000aa"
@@ -197,7 +200,6 @@ def test_the_dry_run_lists_every_match_and_changes_nothing(
         },
     )
     none = subscription(hub, account, None, name="None")
-    broken = add(hub, account.id, sealed(hub, account, body(), key=b"w" * 32))
     hub.credentials[(account.id, KIND)] = {"record": sealed(hub, account, body()), "version": 1}
     puts = len(state_of(hub).puts)
     code, answer = tool.run(*TAKE, "--all-missing", "--dry-run")
@@ -217,8 +219,8 @@ def test_the_dry_run_lists_every_match_and_changes_nothing(
     assert (rows[twice]["result"], rows[twice]["reason"]) == ("unchanged", "ambiguous")
     assert (rows[boxed]["result"], rows[boxed]["reason"]) == ("unchanged", "mailbox_present")
     assert (rows[none]["result"], rows[none]["reason"]) == ("unchanged", "no_email")
-    assert (rows[broken]["result"], rows[broken]["reason"]) == ("unchanged", "unverifiable")
-    assert len(rows) == 7  # the primary subscription is not a candidate of --all-missing
+    assert len(rows) == 6  # the primary subscription is not a candidate of --all-missing
+    assert "unverifiable" not in answer
     assert kas_api.actions() == ["KasAuth", "get_mailaccounts"]
     assert kas_api.passwords == {}
     assert len(state_of(hub).puts) == puts
@@ -345,6 +347,39 @@ def test_a_mail_account_in_use_or_matched_twice_is_never_changed(
     rows = {row["subscription_id"]: row for row in again["subscriptions"]}
     assert (rows[ada]["reason"], rows[alias]["reason"], rows[ben]["reason"]) == ("mailbox_present", "in_use", "in_use")
     assert set(kas_api.passwords) == {"m0000001"}
+
+
+def test_a_record_that_does_not_open_leaves_every_mail_account_unchanged(
+    tool: Tool, hub: HubFake, account: User, kas_api: KasFake
+) -> None:
+    device_for(tool, hub, account)
+    store_kas(tool)
+    kas_api.accounts = [mail_account("m0000001", "ada@example.org")]
+    ada = subscription(hub, account, "ada@example.org", 1.0, name="Ada")
+    broken = add(hub, account.id, sealed(hub, account, body(), key=b"w" * 32), reading(2.0))
+    # a subscription that does not open: its mailbox is unknown, so no mail account is known to be free
+    code, answer = tool.run(*TAKE, "--all-missing", "--dry-run")
+    assert code == 0, answer
+    rows = {row["subscription_id"]: row for row in answer["subscriptions"]}
+    assert (rows[ada]["result"], rows[ada]["reason"], rows[ada]["mail_login"]) == (
+        "unchanged",
+        "records_unverifiable",
+        "m0000001",
+    )
+    assert (rows[broken]["result"], rows[broken]["reason"]) == ("unchanged", "unverifiable")
+    assert answer["unverifiable"] == [broken]
+    # the same for a mailbox record that does not open, also without --dry-run and for one named subscription
+    del state_of(hub).records[broken]
+    box = add_box(hub, account.id, sealed_box(hub, account, box_body(), key=b"w" * 32))
+    code, answer = tool.run(*TAKE, "--id", ada)
+    assert code == 0, answer
+    assert (answer["dry_run"], answer["subscriptions"][0]["reason"], answer["unverifiable"]) == (
+        False,
+        "records_unverifiable",
+        [box],
+    )
+    assert kas_api.passwords == {}
+    assert relay(hub).requests == {}
 
 
 def test_a_failure_of_one_subscription_never_stops_the_others(
