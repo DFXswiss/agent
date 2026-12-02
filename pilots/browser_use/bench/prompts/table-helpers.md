@@ -64,7 +64,7 @@ is the URL of the next page; `next: null` with `next_control: true` is a script 
 </skill>
 
 <helpers>
-downloads: /*dfx-bu:downloads@d9dd4927*/(async()=>{
+downloads: /*dfx-bu:downloads@3dd5516d*/(async()=>{
 const clip = (s, n) => {
 s = String(s).replace(/\s+/g, ' ').trim();
 return s.length > n ? s.slice(0, n - 1) + '…' : s;
@@ -74,7 +74,13 @@ const r = sel ? document.querySelector(sel) : document.querySelector('main,[role
 if (!r) throw new Error('no element matches ' + sel);
 return r;
 };
+const shown = (e) => {
+if (typeof e.checkVisibility === 'function') return e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
+const s = getComputedStyle(e);
+return s.display !== 'none' && s.visibility !== 'hidden' && s.opacity !== '0';
+};
 const LIMIT = 20000;
+const ROOM = 64;
 const fit = (list, room) => {
 let used = 0;
 let kept = 0;
@@ -92,17 +98,22 @@ const ext = (a.ext || ['csv', 'tsv', 'json', 'xml', 'txt', 'pdf', 'zip', 'gz', '
 const re = a.match ? new RegExp(a.match, 'i') : null;
 const limit = Math.min(Number(a.limit) || 100, 500);
 const out = [];
-for (const e of root(a.selector).querySelectorAll('a[href]')) {
+let more = false;
+for (const e of root(a.selector).querySelectorAll('a[href]:not(svg a)')) {
+if (!shown(e)) continue;
 const x = (new URL(e.href).pathname.split('/').pop().split('.').slice(1).pop() || '').toLowerCase();
 if (!ext.includes(x) && !e.hasAttribute('download')) continue;
 const text = clip(e.innerText || e.title, 120);
 if (re && !re.test(text) && !re.test(e.href)) continue;
-out.push({ text, href: e.href, ext: x || null });
-if (out.length >= limit) break;
+if (out.length >= limit) {
+more = true;
+break;
 }
-return { downloads: out, truncated: fit(out, LIMIT) };
+out.push({ text, href: e.href, ext: x || null });
+}
+return { downloads: out, truncated: fit(out, LIMIT - ROOM) || more };
 })(__ARGS__)})()
-items: /*dfx-bu:items@75bf3d9b*/(async()=>{
+items: /*dfx-bu:items@34bf497c*/(async()=>{
 const clip = (s, n) => {
 s = String(s).replace(/\s+/g, ' ').trim();
 return s.length > n ? s.slice(0, n - 1) + '…' : s;
@@ -112,7 +123,13 @@ const r = sel ? document.querySelector(sel) : document.querySelector('main,[role
 if (!r) throw new Error('no element matches ' + sel);
 return r;
 };
+const shown = (e) => {
+if (typeof e.checkVisibility === 'function') return e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
+const s = getComputedStyle(e);
+return s.display !== 'none' && s.visibility !== 'hidden' && s.opacity !== '0';
+};
 const LIMIT = 20000;
+const ROOM = 64;
 const fit = (list, room) => {
 let used = 0;
 let kept = 0;
@@ -141,15 +158,20 @@ return n ? read(n) : null;
 };
 const limit = Math.min(Number(a.limit) || 200, 1000);
 const out = [];
+let more = false;
 for (const el of root(a.selector).querySelectorAll(a.item)) {
+if (!shown(el)) continue;
+if (out.length >= limit) {
+more = true;
+break;
+}
 const o = {};
 for (const [k, spec] of Object.entries(a.fields || {})) o[k] = one(el, String(spec));
 out.push(o);
-if (out.length >= limit) break;
 }
-return { items: out, truncated: fit(out, LIMIT) };
+return { items: out, truncated: fit(out, LIMIT - ROOM) || more };
 })(__ARGS__)})()
-links: /*dfx-bu:links@c2903993*/(async()=>{
+links: /*dfx-bu:links@c157c679*/(async()=>{
 const clip = (s, n) => {
 s = String(s).replace(/\s+/g, ' ').trim();
 return s.length > n ? s.slice(0, n - 1) + '…' : s;
@@ -165,6 +187,7 @@ const s = getComputedStyle(e);
 return s.display !== 'none' && s.visibility !== 'hidden' && s.opacity !== '0';
 };
 const LIMIT = 20000;
+const ROOM = 64;
 const fit = (list, room) => {
 let used = 0;
 let kept = 0;
@@ -182,18 +205,22 @@ const re = a.match ? new RegExp(a.match, 'i') : null;
 const limit = Math.min(Number(a.limit) || 100, 500);
 const seen = new Set();
 const out = [];
-for (const e of root(a.selector).querySelectorAll('a[href]')) {
+let more = false;
+for (const e of root(a.selector).querySelectorAll('a[href]:not(svg a)')) {
 if (!shown(e)) continue;
 const href = e.href;
 const text = clip(e.innerText || e.getAttribute('aria-label') || e.title, 120);
 if (re && !re.test(text) && !re.test(href)) continue;
 if (a.same_origin && new URL(href).origin !== location.origin) continue;
 if (seen.has(href + text)) continue;
+if (out.length >= limit) {
+more = true;
+break;
+}
 seen.add(href + text);
 out.push({ text, href });
-if (out.length >= limit) break;
 }
-return { links: out, truncated: fit(out, LIMIT) };
+return { links: out, truncated: fit(out, LIMIT - ROOM) || more };
 })(__ARGS__)})()
 page_info: /*dfx-bu:page_info@02d761c2*/(async()=>{
 return(async (a) => {
@@ -203,7 +230,7 @@ url: location.href, title: document.title, ready: document.readyState,
 w: innerWidth, h: innerHeight, sx: scrollX, sy: scrollY, pw: d.scrollWidth, ph: d.scrollHeight,
 };
 })(__ARGS__)})()
-pager: /*dfx-bu:pager@91fa376d*/(async()=>{
+pager: /*dfx-bu:pager@044764b6*/(async()=>{
 const clip = (s, n) => {
 s = String(s).replace(/\s+/g, ' ').trim();
 return s.length > n ? s.slice(0, n - 1) + '…' : s;
@@ -218,7 +245,7 @@ const pick = (rel, words) => {
 const r = document.querySelector(`a[rel~=${rel}][href],link[rel~=${rel}][href]`);
 if (r) return [r.href, true];
 const re = new RegExp('^(' + words + ')$', 'i');
-for (const e of document.querySelectorAll('a[href],button,[role=link],[role=button]')) {
+for (const e of document.querySelectorAll('a[href]:not(svg a),button,[role=link],[role=button]')) {
 const s = clip(e.innerText || e.getAttribute('aria-label') || e.title, 40).replace(/[→←]/g, '').trim();
 if (!re.test(s) || !shown(e)) continue;
 if (e.disabled || e.getAttribute('aria-disabled') === 'true' || /\bdisabled\b/.test(e.className)) break;
@@ -230,7 +257,7 @@ const [next, nextControl] = pick('next', 'next|next page|›|»|>|weiter|nächst
 const [prev, prevControl] = pick('prev', 'previous|prev|‹|«|<|zurück|vorherige|précédent');
 return { next, prev, next_control: nextControl, prev_control: prevControl };
 })(__ARGS__)})()
-tables: /*dfx-bu:tables@5907b847*/(async()=>{
+tables: /*dfx-bu:tables@a6765636*/(async()=>{
 const clip = (s, n) => {
 s = String(s).replace(/\s+/g, ' ').trim();
 return s.length > n ? s.slice(0, n - 1) + '…' : s;
@@ -246,6 +273,7 @@ const s = getComputedStyle(e);
 return s.display !== 'none' && s.visibility !== 'hidden' && s.opacity !== '0';
 };
 const LIMIT = 20000;
+const ROOM = 64;
 const fit = (list, room) => {
 let used = 0;
 let kept = 0;
@@ -262,6 +290,7 @@ return(async (a) => {
 const max = Math.min(Number(a.max_rows) || 200, 1000);
 const all = [...root(a.selector).querySelectorAll('table')].filter(shown);
 const picked = Number.isInteger(a.index) ? [all[a.index]].filter(Boolean) : all;
+let truncated = false;
 const tables = picked.map((t) => {
 const cells = (r) => [...r.cells].map((c) => clip(c.innerText, 200));
 const head = t.tHead && t.tHead.rows.length ? t.tHead.rows[t.tHead.rows.length - 1] : null;
@@ -272,13 +301,13 @@ headers = cells(rows[0]);
 rows = rows.slice(1);
 }
 const body = rows.map(cells).filter((r) => r.some((c) => c));
+if (body.length > max) truncated = true;
 return {
 index: all.indexOf(t), id: t.id || null, caption: t.caption ? clip(t.caption.innerText, 200) : null,
 headers, rows: body.slice(0, max), total_rows: body.length,
 };
 });
-let room = LIMIT;
-let truncated = false;
+let room = LIMIT - ROOM;
 const kept = [];
 for (const t of tables) {
 const rows = t.rows;
@@ -296,7 +325,7 @@ kept.push(t);
 }
 return { tables: kept, truncated };
 })(__ARGS__)})()
-text: /*dfx-bu:text@95f53427*/(async()=>{
+text: /*dfx-bu:text@86ff2c63*/(async()=>{
 const clip = (s, n) => {
 s = String(s).replace(/\s+/g, ' ').trim();
 return s.length > n ? s.slice(0, n - 1) + '…' : s;
@@ -312,6 +341,7 @@ const s = getComputedStyle(e);
 return s.display !== 'none' && s.visibility !== 'hidden' && s.opacity !== '0';
 };
 const LIMIT = 20000;
+const ROOM = 64;
 return(async (a) => {
 const max = Math.min(Number(a.max_chars) || 6000, 16000);
 const out = [];
@@ -324,7 +354,10 @@ out.push('| ' + [...n.cells].map((c) => clip(c.innerText, 80)).join(' | ') + ' |
 return;
 }
 if (n.querySelector(inner)) {
-for (const c of n.children) walk(c);
+for (const c of n.childNodes) {
+if (c.nodeType === 1) walk(c);
+else if (c.nodeType === 3 && c.textContent.trim()) out.push(clip(c.textContent, 400));
+}
 return;
 }
 const s = clip(n.innerText, 400);
@@ -333,14 +366,17 @@ const head = /^H[1-6]$/.test(n.tagName) ? '#'.repeat(+n.tagName[1]) + ' ' : n.ta
 out.push((block.test(n.tagName) ? head : '') + s);
 };
 walk(root(a.selector));
+const url = clip(location.href, 2000);
+const title = clip(document.title, 500);
 let text = out.filter((s, i) => s !== out[i - 1]).join('\n');
 let truncated = text.length > max;
 text = text.slice(0, max);
-while (JSON.stringify(text).length > LIMIT) {
+const size = () => JSON.stringify({ url, title, chars: text.length, truncated: false, text }).length;
+while (size() > LIMIT) {
 text = text.slice(0, Math.floor(text.length * 0.9));
 truncated = true;
 }
-return { url: location.href, title: document.title, chars: text.length, truncated, text };
+return { url, title, chars: text.length, truncated, text };
 })(__ARGS__)})()
 wait_for: /*dfx-bu:wait_for@ffe95828*/(async()=>{
 const shown = (e) => {

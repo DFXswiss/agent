@@ -39,8 +39,10 @@ const root = (sel) => {
 
 // @shared limit
 // browser_evaluate returns at most 24000 characters of JSON (RESULT_LIMIT of workvm-browser) and cuts the rest, which
-// breaks the JSON; a helper keeps its answer within LIMIT.
+// breaks the JSON; a helper keeps the JSON of its whole answer within LIMIT. A list helper gives fit the room of LIMIT
+// less ROOM characters for the object around its list ({"links":[],"truncated":false} and the like).
 const LIMIT = 20000;
+const ROOM = 64;
 // @end
 
 // @shared fit
@@ -103,7 +105,10 @@ async (a) => {
       return;
     }
     if (n.querySelector(inner)) {
-      for (const c of n.children) walk(c);
+      for (const c of n.childNodes) {
+        if (c.nodeType === 1) walk(c);
+        else if (c.nodeType === 3 && c.textContent.trim()) out.push(clip(c.textContent, 400));
+      }
       return;
     }
     const s = clip(n.innerText, 400);
@@ -112,14 +117,17 @@ async (a) => {
     out.push((block.test(n.tagName) ? head : '') + s);
   };
   walk(root(a.selector));
+  const url = clip(location.href, 2000);
+  const title = clip(document.title, 500);
   let text = out.filter((s, i) => s !== out[i - 1]).join('\n');
   let truncated = text.length > max;
   text = text.slice(0, max);
-  while (JSON.stringify(text).length > LIMIT) {
+  const size = () => JSON.stringify({ url, title, chars: text.length, truncated: false, text }).length;
+  while (size() > LIMIT) {
     text = text.slice(0, Math.floor(text.length * 0.9));
     truncated = true;
   }
-  return { url: location.href, title: document.title, chars: text.length, truncated, text };
+  return { url, title, chars: text.length, truncated, text };
 }
 // @end
 
@@ -131,18 +139,22 @@ async (a) => {
   const limit = Math.min(Number(a.limit) || 100, 500);
   const seen = new Set();
   const out = [];
-  for (const e of root(a.selector).querySelectorAll('a[href]')) {
+  let more = false;
+  for (const e of root(a.selector).querySelectorAll('a[href]:not(svg a)')) {
     if (!shown(e)) continue;
     const href = e.href;
     const text = clip(e.innerText || e.getAttribute('aria-label') || e.title, 120);
     if (re && !re.test(text) && !re.test(href)) continue;
     if (a.same_origin && new URL(href).origin !== location.origin) continue;
     if (seen.has(href + text)) continue;
+    if (out.length >= limit) {
+      more = true;
+      break;
+    }
     seen.add(href + text);
     out.push({ text, href });
-    if (out.length >= limit) break;
   }
-  return { links: out, truncated: fit(out, LIMIT) };
+  return { links: out, truncated: fit(out, LIMIT - ROOM) || more };
 }
 // @end
 
@@ -155,6 +167,7 @@ async (a) => {
   const max = Math.min(Number(a.max_rows) || 200, 1000);
   const all = [...root(a.selector).querySelectorAll('table')].filter(shown);
   const picked = Number.isInteger(a.index) ? [all[a.index]].filter(Boolean) : all;
+  let truncated = false;
   const tables = picked.map((t) => {
     const cells = (r) => [...r.cells].map((c) => clip(c.innerText, 200));
     const head = t.tHead && t.tHead.rows.length ? t.tHead.rows[t.tHead.rows.length - 1] : null;
@@ -165,13 +178,13 @@ async (a) => {
       rows = rows.slice(1);
     }
     const body = rows.map(cells).filter((r) => r.some((c) => c));
+    if (body.length > max) truncated = true;
     return {
       index: all.indexOf(t), id: t.id || null, caption: t.caption ? clip(t.caption.innerText, 200) : null,
       headers, rows: body.slice(0, max), total_rows: body.length,
     };
   });
-  let room = LIMIT;
-  let truncated = false;
+  let room = LIMIT - ROOM;
   const kept = [];
   for (const t of tables) {
     const rows = t.rows;
@@ -191,8 +204,8 @@ async (a) => {
 }
 // @end
 
-// @helper items uses=clip,root,limit,fit
-// {items: [{field: value}], truncated}: one object per element of `item` (CSS) under `selector`; `fields` maps a name
+// @helper items uses=clip,root,shown,limit,fit
+// {items: [{field: value}], truncated}: one object per visible element of `item` (CSS) under `selector`; `fields` maps a name
 // to a CSS selector inside the item, "sel@attr" for an attribute (href and src as absolute URLs), "sel*" for the texts
 // of all matches, "" for the item itself; at most limit (default 200, at most 1000).
 async (a) => {
@@ -211,13 +224,18 @@ async (a) => {
   };
   const limit = Math.min(Number(a.limit) || 200, 1000);
   const out = [];
+  let more = false;
   for (const el of root(a.selector).querySelectorAll(a.item)) {
+    if (!shown(el)) continue;
+    if (out.length >= limit) {
+      more = true;
+      break;
+    }
     const o = {};
     for (const [k, spec] of Object.entries(a.fields || {})) o[k] = one(el, String(spec));
     out.push(o);
-    if (out.length >= limit) break;
   }
-  return { items: out, truncated: fit(out, LIMIT) };
+  return { items: out, truncated: fit(out, LIMIT - ROOM) || more };
 }
 // @end
 
@@ -231,7 +249,7 @@ async (a) => {
     const r = document.querySelector(`a[rel~=${rel}][href],link[rel~=${rel}][href]`);
     if (r) return [r.href, true];
     const re = new RegExp('^(' + words + ')$', 'i');
-    for (const e of document.querySelectorAll('a[href],button,[role=link],[role=button]')) {
+    for (const e of document.querySelectorAll('a[href]:not(svg a),button,[role=link],[role=button]')) {
       const s = clip(e.innerText || e.getAttribute('aria-label') || e.title, 40).replace(/[→←]/g, '').trim();
       if (!re.test(s) || !shown(e)) continue;
       if (e.disabled || e.getAttribute('aria-disabled') === 'true' || /\bdisabled\b/.test(e.className)) break;
@@ -245,8 +263,8 @@ async (a) => {
 }
 // @end
 
-// @helper downloads uses=clip,root,limit,fit
-// {downloads: [{text, href, ext}], truncated}: links to files (extensions in `ext`, default csv, tsv, json, xml, txt,
+// @helper downloads uses=clip,root,shown,limit,fit
+// {downloads: [{text, href, ext}], truncated}: visible links to files (extensions in `ext`, default csv, tsv, json, xml, txt,
 // pdf, zip, gz, xlsx, xls, or a download attribute) under `selector`; `match` filters text or href; at most limit
 // (default 100, at most 500).
 async (a) => {
@@ -254,14 +272,19 @@ async (a) => {
   const re = a.match ? new RegExp(a.match, 'i') : null;
   const limit = Math.min(Number(a.limit) || 100, 500);
   const out = [];
-  for (const e of root(a.selector).querySelectorAll('a[href]')) {
+  let more = false;
+  for (const e of root(a.selector).querySelectorAll('a[href]:not(svg a)')) {
+    if (!shown(e)) continue;
     const x = (new URL(e.href).pathname.split('/').pop().split('.').slice(1).pop() || '').toLowerCase();
     if (!ext.includes(x) && !e.hasAttribute('download')) continue;
     const text = clip(e.innerText || e.title, 120);
     if (re && !re.test(text) && !re.test(e.href)) continue;
+    if (out.length >= limit) {
+      more = true;
+      break;
+    }
     out.push({ text, href: e.href, ext: x || null });
-    if (out.length >= limit) break;
   }
-  return { downloads: out, truncated: fit(out, LIMIT) };
+  return { downloads: out, truncated: fit(out, LIMIT - ROOM) || more };
 }
 // @end

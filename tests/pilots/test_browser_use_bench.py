@@ -133,6 +133,9 @@ def test_correct(bench: ModuleType) -> None:
     assert bench.correct(expected, {"font_count": 2, "font_names": [" TTF ", "otf"]}) == (2, 2)
     assert bench.correct(expected, {"font_count": 3}) == (0, 2)
     assert bench.correct(expected, None) == (0, 2)
+    assert bench.correct(expected, {"font_count": 2, "font_names": ["otf", "otf", "ttf"]}) == (2, 2)
+    assert bench.correct({"x": [1, "a", [2, "b"]]}, {"x": [[" B", 2], "A", 1]}) == (1, 1)
+    assert bench.correct({"x": [1, "a"]}, {"x": [1, {"a": 1}]}) == (0, 1)
 
 
 def test_coverage(bench: ModuleType) -> None:

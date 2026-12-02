@@ -50,6 +50,8 @@ PAGES = {
   <table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table>
   <span>loose span</span>
   <svg width="10" height="10"><text>icon</text></svg><math><mi>x</mi></math>
+  <div>Before <p>inside</p> after</div>
+  <ul><li>Parent item<ul><li>child</li></ul></li></ul>
   <a href="/a">Alpha</a> <a href="/a">Alpha</a> <a href="https://other.test/x">Other site</a>
   <a href="/hidden" style="display:none">Hidden link</a>
   <a href="/b" aria-label="Bravo label"></a>
@@ -76,6 +78,11 @@ PAGES = {
 </body>""",
     "/big-table": f"<!doctype html><title>Big</title><body><table><tr><th>C</th><th>N</th></tr>{BIG_ROWS}</table>"
     f"<table><tr><td>second</td></tr></table></body>",
+    "/svg": """<!doctype html><title>Svg</title><body><main>
+<svg width="40" height="20"><a href="/s.csv"><text x="0" y="15">svg link</text></a></svg>
+<a href="/h.csv" style="display:none">hidden file</a><a href="/v.csv">visible file</a>
+<div class="it" style="display:none">hidden item</div><div class="it">visible item</div>
+<button aria-label="Next"></button></main></body>""",
     "/many-tables": "<!doctype html><title>Tables</title><body>"
     + "".join(
         "<table><thead><tr>" + "".join(f"<th>{'h' * 40} {i}.{j}</th>" for j in range(6)) + "</tr></thead></table>"
@@ -146,10 +153,15 @@ def go(page: Any, path: str) -> None:
         page.goto(ORIGIN + path)
 
 
+def size(value: Any) -> int:
+    """Characters of the JSON that browser_evaluate returns (JSON.stringify: compact, not ASCII-escaped)."""
+    return len(json.dumps(value, separators=(",", ":"), ensure_ascii=False))
+
+
 def run(page: Any, build: ModuleType, path: str, name: str, args: dict[str, Any] | None = None) -> Any:
     go(page, path)
     value = page.evaluate(build.load()[name].expression(args))
-    assert len(json.dumps(value, ensure_ascii=False)) < RESULT_LIMIT
+    assert size(value) <= 20000 < RESULT_LIMIT
     return value
 
 
@@ -195,6 +207,8 @@ def test_text(page: Any, build: ModuleType) -> None:
     assert "loose span" in lines
     assert "undefined" not in result["text"]
     assert "icon" not in result["text"]
+    assert lines[lines.index("Before") : lines.index("Before") + 3] == ["Before", "inside", "after"]
+    assert lines[lines.index("Parent item") + 1] == "- child"
     assert "Bravo label" not in result["text"]
     assert "hidden text" not in result["text"]
     assert "var x" not in result["text"]
@@ -212,8 +226,8 @@ def test_text(page: Any, build: ModuleType) -> None:
 def test_text_keeps_its_json_within_the_limit(page: Any, build: ModuleType) -> None:
     escaped = run(page, build, "/escapes", "text", {"max_chars": 16000})
     assert escaped["truncated"] is True
-    assert len(json.dumps(escaped["text"])) <= 20000
-    assert escaped["chars"] > 8000
+    assert 15000 < size(escaped) <= 20000
+    assert escaped["chars"] > 7000
 
 
 def test_a_missing_selector_fails_in_the_page(page: Any, build: ModuleType) -> None:
@@ -238,7 +252,8 @@ def test_links(page: Any, build: ModuleType) -> None:
     assert run(page, build, "/article", "links", {"match": "/data/report"})["links"][0]["text"] == "Report CSV"
     same = run(page, build, "/article", "links", {"same_origin": True})["links"]
     assert all(link["href"].startswith(ORIGIN) for link in same)
-    assert len(run(page, build, "/article", "links", {"limit": 2})["links"]) == 2
+    two = run(page, build, "/article", "links", {"limit": 2})
+    assert (len(two["links"]), two["truncated"]) == (2, True)
     assert run(page, build, "/article", "links", {"selector": "nav"})["links"] == [
         {"text": "Home", "href": f"{ORIGIN}/home"}
     ]
@@ -266,7 +281,9 @@ def test_tables(page: Any, build: ModuleType) -> None:
     assert (keys["id"], keys["caption"]) == (None, None)
     assert (bare["headers"], bare["rows"]) == ([], [["x", "y"]])
     assert (empty["headers"], empty["rows"], empty["total_rows"]) == ([], [], 0)
-    one = run(page, build, "/tables", "tables", {"index": 1, "max_rows": 1})["tables"]
+    cut = run(page, build, "/tables", "tables", {"index": 1, "max_rows": 1})
+    one = cut["tables"]
+    assert cut["truncated"] is True
     assert len(one) == 1
     assert one[0]["rows"] == [["a", "1"]]
     assert one[0]["total_rows"] == 2
@@ -281,12 +298,11 @@ def test_tables_keep_their_json_within_the_limit(page: Any, build: ModuleType) -
     assert 20 < len(first["rows"]) < 300
     assert first["rows"][0][0].endswith("…")
     assert len(big["tables"]) in (1, 2)
-    assert len(json.dumps(big, separators=(",", ":"), ensure_ascii=False)) <= 20000 + 100
+    assert size(big) > 19000
     many = run(page, build, "/many-tables", "tables")
     assert many["truncated"] is True
     assert 10 < len(many["tables"]) < 150
     assert [t["index"] for t in many["tables"]] == list(range(len(many["tables"])))
-    assert len(json.dumps(many, separators=(",", ":"), ensure_ascii=False)) <= 20000 + 100
 
 
 def test_items(page: Any, build: ModuleType) -> None:
@@ -305,7 +321,7 @@ def test_items(page: Any, build: ModuleType) -> None:
     assert (items[1]["author"], items[1]["link"], items[1]["tags"]) == (None, None, ["z"])
     assert items[2]["tags"] == []
     one = run(page, build, "/items", "items", {"item": ".q", "fields": {"t": ".t"}, "limit": 1})
-    assert one["items"] == [{"t": "To be"}]
+    assert (one["items"], one["truncated"]) == ([{"t": "To be"}], True)
     assert run(page, build, "/items", "items", {"item": ".q"})["items"] == [{}, {}, {}]
     fields = {"src": "@src", "cls": "@class", "x": "@alt"}
     pics = run(page, build, "/items", "items", {"item": ".pic", "fields": fields})
@@ -356,10 +372,21 @@ def test_downloads(page: Any, build: ModuleType) -> None:
     ]
     assert run(page, build, "/article", "downloads", {"match": "archive"})["downloads"][0]["ext"] == "zip"
     assert run(page, build, "/article", "downloads", {"match": "nothing-matches"})["downloads"] == []
-    assert len(run(page, build, "/article", "downloads", {"limit": 1})["downloads"]) == 1
+    first = run(page, build, "/article", "downloads", {"limit": 1})
+    assert (len(first["downloads"]), first["truncated"]) == (1, True)
     many = run(page, build, "/many", "downloads", {"limit": 500})
     assert many["truncated"] is True
     assert 50 < len(many["downloads"]) < 500
+
+
+def test_svg_links_and_hidden_elements_are_left_out(page: Any, build: ModuleType) -> None:
+    visible = {"text": "visible file", "href": f"{ORIGIN}/v.csv"}
+    assert run(page, build, "/svg", "links")["links"] == [visible]
+    assert run(page, build, "/svg", "links", {"same_origin": True})["links"] == [visible]
+    assert run(page, build, "/svg", "downloads")["downloads"] == [{**visible, "ext": "csv"}]
+    items = run(page, build, "/svg", "items", {"item": ".it", "fields": {"t": ""}})
+    assert items == {"items": [{"t": "visible item"}], "truncated": False}
+    assert run(page, build, "/svg", "pager")["next_control"] is True
 
 
 # -- block coverage of the helper code ---------------------------------------------------------------------------
@@ -401,6 +428,10 @@ COVERAGE_CALLS: list[Call] = [
     ("/pager-disabled", "pager", None),
     ("/pager-class", "pager", None),
     ("/pager-none", "pager", None),
+    ("/svg", "pager", None),
+    ("/svg", "links", {"same_origin": True}),
+    ("/svg", "items", {"item": ".it", "fields": {"t": ""}}),
+    ("/svg", "downloads", None),
     ("/article", "downloads", None),
     ("/article", "downloads", {"ext": ["html"], "match": "page|generated"}),
     ("/article", "downloads", {"match": "archive"}),
@@ -415,6 +446,8 @@ FALLBACK_CALLS: list[Call] = [
     ("/article", "text", None),
     ("/tables", "tables", None),
     ("/pager-text", "pager", None),
+    ("/svg", "items", {"item": ".it"}),
+    ("/svg", "downloads", None),
 ]
 IGNORED = re.compile(r"[\s;,(){}\[\]]*")
 """V8 reports the closing brace after a return or break as a block of its own; such ranges hold no code."""

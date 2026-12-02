@@ -233,11 +233,18 @@ def final_json(text: str) -> dict[str, Any] | None:
 
 
 def _norm(value: Any) -> Any:
+    """Strings case- and space-insensitive; lists as sets of the canonical JSON of their normalised items."""
     if isinstance(value, str):
         return re.sub(r"\s+", " ", value).strip().casefold()
     if isinstance(value, list):
-        return sorted(_norm(item) for item in value)
+        return frozenset(_key(item) for item in value)
     return value
+
+
+def _key(value: Any) -> str:
+    if isinstance(value, list):
+        return json.dumps(sorted(_key(item) for item in value))
+    return json.dumps(_norm(value), sort_keys=True)
 
 
 def correct(expected: dict[str, Any], answer: Any) -> tuple[int, int]:

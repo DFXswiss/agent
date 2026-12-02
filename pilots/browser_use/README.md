@@ -21,14 +21,14 @@ uses the `browser_*` tools alone.
 |---|---|---|
 | `browser_evaluate` (one expression, JSON answer ≤ 24000 characters) | `images/workvm/files/usr/local/bin/workvm-browser:51`, `:672-679`; ADR-085 section 3 | reused, unchanged |
 | `browser_navigate`, `browser_download`, `browser_click`, `browser_select`, `browser_type`, `browser_wait` | ADR-085 section 3, `src/agent_runner/workvm/browser.py` | reused, unchanged |
-| The record keeps 1024 characters of the expression | `src/agent_runner/workvm/browser.py:94` (`EVENT_TEXT_LIMIT`), `:143-173` (`describe`) | reused; the header `/*dfx-bu:<name>@<sha8>*/` is new and fits into it |
+| The record keeps 1024 characters of the expression | `src/agent_runner/workvm/browser.py:95` (`EVENT_TEXT_LIMIT`), `:158-188` (`describe`) | reused; the header `/*dfx-bu:<name>@<sha8>*/` is new and fits into it |
 | `page_info` fields | browser-harness `src/browser_harness/helpers.py:207-231` | adapted (MIT, `THIRD_PARTY.md`) |
 | `wait_for` visibility test and polling | browser-harness `src/browser_harness/helpers.py:603-631` | adapted; new because `browser_wait` waits for a text, a URL or a time, not for a CSS selector |
-| Shared `clip`, `shown`, `root`, `limit`, `fit` | `pilots/browser_use/helpers.js:17-61` | new (`shown` adapted, above) |
-| `page_info`, `wait_for` | `pilots/browser_use/helpers.js:63-88` | adapted (above) |
-| `text`, `links`, `tables`, `items`, `pager`, `downloads` | `pilots/browser_use/helpers.js:90-124`, `:126-147`, `:149-192`, `:194-222`, `:224-246`, `:248-267` | new |
+| Shared `clip`, `shown`, `root`, `limit`, `fit` | `pilots/browser_use/helpers.js:17-63` | new (`shown` adapted, above) |
+| `page_info`, `wait_for` | `pilots/browser_use/helpers.js:65-90` | adapted (above) |
+| `text`, `links`, `tables`, `items`, `pager`, `downloads` | `pilots/browser_use/helpers.js:92-132`, `:134-159`, `:161-205`, `:207-240`, `:242-264`, `:266-290` | new |
 | Expression builder with record header (`parse`, `load`, `render`, `identify`, `main`) | `pilots/browser_use/build.py:85`, `:119`, `:134`, `:147`, `:183` | new |
-| Comparison: scenarios, truth, prompts, scoring, coverage, report | `pilots/browser_use/bench.py:59`, `:100-145`, `:192-220`, `:223-326`, `:256`, `:338`; data in `bench/` | new |
+| Comparison: scenarios, truth, prompts, scoring, coverage, report | `pilots/browser_use/bench.py:59`, `:100-146`, `:192-220`, `:223-333`, `:263`, `:345`; data in `bench/` | new |
 | Machine `target` only for work VM tools (`machine` and its two callers) | `src/agent_runner/workvm/journal.py:373-379`, `:325-330`, `:404` | fix of existing code |
 
 ## Contents
