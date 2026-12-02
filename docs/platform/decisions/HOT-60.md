@@ -108,7 +108,7 @@ every other end must say why.
    Call workvm_exec again") in time and starts nothing; the mirror goes on in the background, so the repetition finds
    it done or joins it (`push` runs the mirrors of a VM and session one after the other). For a call the runner does
    not answer at all, the guest's `timeout` now says: do not repeat yet, look with `workvm_status` whether the command
-   started, repeat only when it did not (guest 0.25.0).
+   started, repeat only when it did not (guest 0.26.0).
 6. **`workvm_sync from_vm` times out by the size of the target directory (finding, not changed here).** Another task
    (2026-12-02, 01:19 and 01:20 MEZ) brought one new file back into a workspace directory of 7,380 files: twice
    `timeout`, the workspace unchanged; a small new directory came back at once. The return path copies the whole
