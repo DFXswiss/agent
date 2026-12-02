@@ -324,6 +324,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mailbox",
                         "dfx_debug",
                         "personal_rules",
+                        "kas",
                     ],
                 }
             ],
@@ -344,6 +345,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mailbox",
                         "dfx_debug",
                         "personal_rules",
+                        "kas",
                     ],
                 }
             ],
@@ -1561,6 +1563,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.me.quotas": {"properties": {}, "required": []},
     "read.me.subscriptions": {"properties": {}, "required": []},
     "read.me.subscriptions.usage": {"properties": {}, "required": []},
+    "read.me.subscriptions.history": {"properties": {}, "required": []},
     "read.monitoring.overview": {"properties": {}, "required": []},
     "read.monitoring.series": {"properties": {}, "required": []},
     "read.notifications": {"properties": {}, "required": []},
@@ -2275,8 +2278,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     },
     "task.close": {
         "properties": {
-            "by": [{"type": "string", "enum": ["user", "hub", "system"]}],
-            "reason": [{"type": "string", "enum": ["pulls_done"]}],
+            "by": [{"type": "string", "enum": ["user", "hub", "system", "agent"]}],
+            "reason": [{"type": "string", "enum": ["pulls_done", "agent_done"]}],
             "pulls": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],
             "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
             "tag": [{"type": "string", "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"}],
@@ -2289,6 +2292,9 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$"
                     ),
                 }
+            ],
+            "operation": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
             ],
         },
         "required": ["by"],

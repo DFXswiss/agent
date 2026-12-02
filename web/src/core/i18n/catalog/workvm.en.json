@@ -43,5 +43,11 @@
   "state.reason.session_paused": "session paused",
   "state.reason.credit_exhausted": "credit used up",
   "panel.phase.stopped": "stopped – starts again on next use",
-  "run.log": "Open full log"
+  "run.log": "Open full log",
+  "state.reason.resized": "replaced by a larger one",
+  "resources.not_declared": "No resource declaration – {size}",
+  "resources.declared": "Declared in {sources} ({need}) – {size}",
+  "resources.enlarged": "Declared in {sources} ({need}) – enlarged to {size}",
+  "resources.need": "{cpus} CPU, {memory} GiB RAM",
+  "resources.need.disk": "{cpus} CPU, {memory} GiB RAM, {disk} GiB disk"
 }

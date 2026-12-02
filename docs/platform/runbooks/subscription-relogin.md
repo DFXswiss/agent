@@ -1,0 +1,84 @@
+# Logging a Claude subscription in again
+
+For the operator when a subscription of "My subscriptions" shows **Check needed** (`check_needed`), **Login needed**
+(`login_needed`) or **no data** ("keine Daten") instead of its quota. The commands are those of the agent tool
+(`agent-platform`, guide section 4 "Account"); `subscriptions list` shows `status`, `email`, `use` and, for a
+subscription that needs a login, `next` with the command that logs it in. Placeholders: `<subscription_id>`,
+`<request_id>`, `<address>` (the address the subscription signs in with).
+
+## 1. Automatic login: only with its own mailbox and the stall fixed
+
+```sh
+agent-platform subscriptions login --id <subscription_id> --automatic
+```
+
+The device signs in through the mailbox and needs no browser. Use it only when both hold:
+
+- the subscription has **its own mailbox**: `subscriptions list` shows its address under `mailbox`, and
+  `subscriptions mailbox --id <subscription_id> --check` lets a platform device sign in to it;
+- the known stall after the check for humans is fixed: until the pull request "Automatic subscription login no longer
+  stalls after the check for humans" is merged and rolled out to the platform devices, an automatic login that met a
+  check for humans (`check_needed`) does not go on after the person solved it.
+
+Otherwise take the manual path (section 2).
+
+## 2. Manual login (works today)
+
+One subscription at a time: finish steps 1–8 for it before you start the next. A second login in the same browser
+signs in with the account of the first.
+
+1. **Sign out of claude.ai first.** In the operator's browser, log out of claude.ai, then open claude.ai in a new tab:
+   it must redirect to `/login`. If it does not, you are still signed in, and the authorization request of step 2 is
+   approved silently for the account that is signed in, not for the subscription.
+2. **Start the login.**
+
+   ```sh
+   agent-platform subscriptions login --id <subscription_id>
+   ```
+
+   The tool prints the authorization link ("authorize the Claude login at: …") and opens it by itself in the
+   program of `AGENT_PLATFORM_BROWSER`, else in the system's default browser. If that is not the browser of step 1,
+   close the tab it opened and open the link in the browser of step 1; or set `AGENT_PLATFORM_BROWSER` to that browser
+   before the command. Note `<request_id>` and the `state` and `code_challenge` of the link.
+3. **Set the address yourself.** Clear the address field and type `<address>`, then read it back. The field may be
+   filled from the record (login hint), and that value can be stale.
+4. **Continue with email.** The person clicks "Continue with email".
+5. **Magic link.** Take the newest mail of claude.ai from the subscription's mailbox (look in spam too) and open its
+   link in the **same** browser. If a code is shown, enter it in the tab that waits for it.
+6. **Check before "Authorize".** The page says "Signed in as `<address>`", and the `state` and `code_challenge` in its
+   address bar equal those of the link of step 2: the page belongs to this request, not to an older one. If anything
+   differs, do not authorize: close the tab, sign out (step 1) and start again at step 2.
+7. **Send the code.** Authorize, copy the shown code and send it on stdin:
+
+   ```sh
+   printf '%s' "$CODE" | agent-platform claude login --request <request_id> --code
+   ```
+
+8. **Verify.** `agent-platform subscriptions list` must show the subscription with `email` `<address>` at once. Its
+   `status` turns `logged_in` with the device's next measurement (up to about 15 minutes); until then it may still
+   show the old `check_needed` or `login_needed`. If the address is wrong, log it out at once
+   (`subscriptions logout --id <subscription_id>`) and start again at step 1. Then sign out of claude.ai before the
+   next subscription.
+
+## 3. Read-only subscriptions (measure only)
+
+A subscription that is only measured serves no session besides measuring: in `subscriptions list` its `use` is
+`{"pool": false, "orgs": []}` (the default of a new subscription). A login again keeps name, note and use, so it
+switches nothing on. Check `use` after step 8 of section 2; if an organization or the pool appears, set it back:
+
+```sh
+agent-platform subscriptions use --id <subscription_id> --measure
+```
+
+Do not run `subscriptions use` with `--org` or `--pool` for such a subscription.
+
+## 4. Pitfalls
+
+- **Stale login hint:** the address field can be prefilled from an old record; always type and check the address
+  (step 3).
+- **Silent approval with another account:** while the browser is still signed in to claude.ai, the request is approved
+  for that account without a question; the subscription then holds the wrong account (steps 1 and 6).
+- **Magic-link fragment lost:** some automation (a link opener, a preview, a script that passes the link on) drops the
+  part after `#`; the link then fails. Copy the whole link into the address bar of the browser.
+- **Requests expire:** an authorization request is valid for a few minutes only. If the code is refused, start again
+  at step 2 with a new request instead of reusing the old link or code.

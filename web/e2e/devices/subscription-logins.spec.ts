@@ -118,7 +118,15 @@ test('two subscriptions log in side by side with progress, a check for humans an
   await expect(manualRow.getByTestId('subbatch.done')).toBeVisible();
   expect(await page.content()).not.toContain(PASSWORD);
   await page.getByTestId('subbatch.close').click();
-  await expect(page.getByTestId('subscriptions.row')).toHaveCount(2);
+  // both are listed once, each in its category: the categories count them
+  await expect
+    .poll(async () =>
+      (await page.getByTestId('subscriptions.section.total').allTextContents()).reduce(
+        (sum, text) => sum + Number(/\d+/.exec(text)![0]),
+        0,
+      ),
+    )
+    .toBe(2);
 });
 
 test('one subscription with its own mailbox and a new account is written first and logged in automatically', async ({
@@ -160,6 +168,9 @@ test('one subscription with its own mailbox and a new account is written first a
   await answer(user.device, [{ body: { step: 'done', email: 'seat-3@example.com' }, final: true }], {
     request_id: started.request_id,
   });
-  await expect(page.getByTestId('subscriptions.row')).toHaveCount(1);
+  // its use names an organization: it is in DFX Workspace, listed once
+  await expect(page.getByTestId('subscriptions.section')).toHaveAttribute('data-category', 'workspace');
+  await page.getByTestId('subscriptions.section.toggle').click();
+  await expect(page.getByTestId('subscriptions.account')).toHaveCount(1);
   expect(await page.content()).not.toContain(PASSWORD);
 });

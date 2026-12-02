@@ -1,5 +1,6 @@
 // The accessible data table of a chart (06-web.md section 9.1): one row per bucket, newest first (repository rule),
-// times as `HH:MM:SS.mmm` (section 12.4), values with units, "–" for a bucket without data.
+// times as `HH:MM:SS.mmm` (section 12.4), values with units, "–" for a bucket without data. The scrolling box is a
+// named region that keyboard users reach.
 //
 // Bounded (ADR-086 section 1): every range asks for at most `TABLE_ROWS` buckets (its length divided by its step,
 // `core/monitoring/series.ts`), so the table stays a real table; points beyond that (a hub answering with more, up to
@@ -24,7 +25,14 @@ export function DataTable(props: ChartProps & { readonly timeLabel: string }) {
     return newest;
   }, [x]);
   return (
-    <div className="max-h-64 overflow-auto" data-testid="monitoring.chart.table">
+    <div
+      className="max-h-64 overflow-auto"
+      // the table scrolls: keyboard users reach it, and it is named (axe scrollable-region-focusable)
+      tabIndex={0}
+      role="region"
+      aria-label={props.title}
+      data-testid="monitoring.chart.table"
+    >
       {x.length > rows.length && (
         <p className="px-2 py-1 text-sm text-gray-600" data-testid="monitoring.chart.table.cut">
           {t('monitoring.chart.table.cut', {

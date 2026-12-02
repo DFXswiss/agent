@@ -9,6 +9,7 @@ import asyncio
 from collections.abc import Awaitable, Callable
 
 from agent_runner.credentials.cache import _store
+from agent_runner.github import text_gate
 from agent_runner.github.client import GitHubOptions
 from agent_runner.github.executors import EXECUTORS
 from agent_runner.github.op_prechecks import PRECHECKS
@@ -78,16 +79,19 @@ def test_an_open_pull_request_at_github_succeeds_as_existing_and_is_answered_dup
 ) -> None:
     async def body(kit: OKit) -> None:
         sid = await kit.session()
-        params = {"repo": REPO, "head": "feature", "base": "main", "title": "Feature"}
+        params = {"repo": REPO, "head": "feature", "base": "main", "title": "Feature", "body": "Adds the feature."}
         op = await kit.run(sid, "github.create_pull_request", params)
         assert op.state == "succeeded"
         assert op.answer is not None
         assert op.answer["status"] == "duplicate"
         assert op.answer["result"]["existing"] is True
         assert op.answer["result"]["number"] == 1
+        # the comment gate reads the rule of the text at the base branch first (ADR-382)
+        rule = [f"GET /repos/{REPO}/contents/{path}?ref=main" for path in text_gate.CONTRIBUTING]
         assert github.journal() == [
             "GET /user",
             f"GET /repos/{REPO}",
+            *rule,
             f"GET /repos/{REPO}/pulls?head=octo-org%3Afeature&base=main&state=open",
         ]
 

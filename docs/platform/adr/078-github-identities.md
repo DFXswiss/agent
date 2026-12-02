@@ -73,7 +73,7 @@ runner computes for the signed object (the byte-exact form of the signed commit)
   unchanged, `k_cred = HKDF(CK_e, salt, P‖"credential")` with the organization's credential key): its readers are
   **devices only** – every active device that is a member of the organization and assigned to one of its workgroups
   (key model KM-35: never every member, and not one user's `CK`, which would not survive that user). They are
-  **authored only by an admin** of the organization (browser or agent tool). An admin writes each version under a
+  **authored only by an admin** of the organization (browser or agent tool; a record that stops being usable when its author's agent is replaced: Contradicts [E-50](../KONZEPT.md#e-50) (everything stored centrally), open in [KONZEPT part D](../KONZEPT.md#d-offen)). An admin writes each version under a
   **fresh epoch**: it creates the key, wraps it for every reader device, seals the record and forgets the key, so it
   cannot read the record back; the hub stores epoch, wraps and record in one transaction (`PUT
   /v1/github-identities/{id}` with `key {epoch, wraps}`). Devices holding an epoch wrap it to devices assigned later

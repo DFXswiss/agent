@@ -6,7 +6,8 @@
 // - Both ends show what is not rendered as a button with its count ("4 812 more entries – show"), "Jump to the newest"
 //   and – when the window reaches the loaded end and the server has more – "Load more" (server paging). Real buttons
 //   of at least 44 × 44 px.
-// - Live inflow never takes focus away: when follow mode would drop the row that has focus, the window becomes
+// - Live inflow never takes focus away: when follow mode would drop the row that has focus (or a dialog it opened, such
+//   as an (i) sheet), the window becomes
 //   anchored (`keepRow`). When the focused row leaves the list itself (its item was deleted), focus moves to the
 //   nearest row still shown (the next one, else the previous one), else to the first control of the list, and the
 //   list forgets the row (no anchor on a row that is gone).
@@ -150,13 +151,6 @@ class ScrollKeeper extends Component<KeeperProps> {
   override render(): ReactNode {
     return this.props.children;
   }
-}
-
-/** Key of the row of `list` that contains `node` (an element inside the list). */
-function rowKey(list: Element, node: Element): string {
-  let row = node;
-  while (row.parentElement !== list) row = row.parentElement!;
-  return (row as HTMLElement).dataset.key!;
 }
 
 const rowElement = (list: HTMLElement, key: string): HTMLElement | undefined =>
@@ -352,7 +346,6 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
           data-total={n}
           data-shown={shownKeys.length}
           data-mode={settled.mode}
-          onFocus={(event) => setFocused(rowKey(event.currentTarget, event.target))}
           onBlur={() => setFocused(null)}
         >
           {items.slice(range.from, range.to).map((item, index) => {
@@ -363,6 +356,9 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
                 key={key}
                 data-key={key}
                 tabIndex={-1}
+                // the row that holds the focus, also in a dialog the row opened (its (i) sheet, a portal into the
+                // document body: React passes its focus on to the row, the DOM does not)
+                onFocus={() => setFocused(key)}
                 aria-setsize={setsize}
                 aria-posinset={range.from + index + 1}
                 className={`${ROW} ${HEIGHT[props.rowHeight ?? 'md']} ${props.rowClassName ?? ''} ${extra}`}

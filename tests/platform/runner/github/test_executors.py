@@ -16,7 +16,7 @@ from agent_guest.schema import SchemaSet
 from agent_runner.credentials import identities
 from agent_runner.crypto.encoding import body_json
 from agent_runner.crypto.ids import uuid7
-from agent_runner.github import branches, comments, precheck, pulls, repos
+from agent_runner.github import branches, comments, pulls, repos, text_gate
 from agent_runner.github.client import GitHubOptions
 from agent_runner.github.executors import EXECUTORS
 from agent_runner.github.op_prechecks import PRECHECKS
@@ -515,9 +515,12 @@ def test_prechecks_check_connection_and_repository_access(store_dsn: str, github
             "github.create_pull_request",
             "github.comment",
         ):
-            found = await PRECHECKS[op_type](precheck_request(env, op_type, {"repo": REPO, "head": "feature"}))
+            # a new pull request carries a text, judged by the comment gate (ADR-382)
+            params = {"repo": REPO, "head": "feature", "base": "main", "title": "T", "body": "One sentence."}
+            found = await PRECHECKS[op_type](precheck_request(env, op_type, params))
             assert (found.dedupe, found.data) == ({}, await own(env))
-        assert github.paths() == ["GET /user"] + [f"GET /repos/{REPO}"] * 4
+        rule = [f"GET /repos/{REPO}/contents/{path}" for path in text_gate.CONTRIBUTING]
+        assert github.paths() == ["GET /user"] + [f"GET /repos/{REPO}"] * 3 + rule + [f"GET /repos/{REPO}"]
         assert await refused(env, "github.comment", {"repo": "octo-org/hidden"}) == "repo_not_accessible"
         assert await refused(env, "github.comment", {"repo": REPO}, owner=None) == "github_not_connected"
         assert await refused(env, "github.list_repositories", {}, owner=None) == "github_not_connected"
@@ -544,7 +547,7 @@ def test_the_modules_expose_their_executors() -> None:
         "github.create_pull_request": pulls.execute_create,
         "github.comment": comments.execute,
     }.items() <= EXECUTORS.items()
-    assert PRECHECKS["github.comment"].__wrapped__ is precheck.repo_access  # type: ignore[attr-defined]
+    assert PRECHECKS["github.comment"].__wrapped__ is text_gate.checked  # type: ignore[attr-defined]
 
 
 def test_a_brief_pull_request_holds_the_header_and_the_state_of_the_checks(store_dsn: str, github: GitHub) -> None:

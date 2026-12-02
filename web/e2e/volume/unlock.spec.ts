@@ -9,8 +9,8 @@ export const COVERS = ['flow:unlock'];
 
 test('flow:unlock', async ({ volume }, info) => {
   knownGap(info, 'flow:unlock');
-  // the list of the tile "No agent", which holds the idle volume tasks (the first tile holds none)
-  const since = await volume.open(orgPath(volume.data, '?show=no_agent'));
+  // the list of the tile "Result ready" (HOT-53), which holds the idle volume tasks (the first tile holds none)
+  const since = await volume.open(orgPath(volume.data, '?show=result'));
   const page = volume.page;
   await measure(page, info, 'flow:unlock', {
     since,

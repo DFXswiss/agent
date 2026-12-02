@@ -396,6 +396,7 @@ TYPES: Mapping[str, TypeRules] = {
     ),
     "subagent.stop": TypeRules({"session_id": UUID}, ("session_id",)),
     "task.set_title": TypeRules({"title": rules.title_valid}, ("title",)),
+    "task.complete": TypeRules({"result": rules.result_valid}, ("result",)),
     # ADR-098 section 3 (KOR-75): whether the quote is the person's is the modes area's pre-check
     "task.mode": TypeRules(
         {
@@ -407,7 +408,14 @@ TYPES: Mapping[str, TypeRules] = {
     ),
     # docs/platform/spec/13-work-vm.md section 2 (ADR-059)
     "workvm.request": TypeRules(
-        {"size": _one_of("standard", "large", "xlarge"), "scope": _one_of("task", "session")}, ()
+        {
+            "size": _one_of("standard", "large", "xlarge"),
+            "scope": _one_of("task", "session"),
+            # the command the VM is for: its script's resource declaration decides the size (ADR-390)
+            "command": _text(1, 65536),
+            "cwd": lambda value: isinstance(value, str) and _CWD_RE.fullmatch(value) is not None,
+        },
+        (),
     ),
     "workvm.release": TypeRules({"scope": _one_of("task", "session")}, ()),
     # docs/platform/spec/13-work-vm.md section 12 (ADR-080)

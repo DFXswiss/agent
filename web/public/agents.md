@@ -761,6 +761,7 @@ agent-platform quotas                                            # unreadable_si
 agent-platform quotas [--org <org_id>]                           # with --org: own and operator subscriptions, DFX access, release
 agent-platform subscriptions list                                # every Claude subscription: status, use, remaining quota
 agent-platform subscriptions usage --period week                # per subscription: who used how much of it in the window
+agent-platform subscriptions history --range 7d [--fable]        # "net free" per provider over time (null: not measured)
 agent-platform subscriptions add --name "Team" [--note "..."]    # logged in on a platform device; answers the link
 agent-platform subscriptions add --name "Mail" --automatic [--email <address>]  # through the mailbox, no browser
 agent-platform subscriptions add --name "Ada" --automatic --org <org_id>   # side by side: its own slot, used by that org
@@ -775,6 +776,10 @@ agent-platform vnc --login <request_id>   # the user takes the screen of a check
 agent-platform vnc --task <task_id>   # or --session <session_id>: the screen of an open platform browser, for its task owner
 printf '%s' "$PASSWORD" | agent-platform subscriptions mailbox --id <subscription_id> --mailbox-host imap.example.com --mailbox-user me --mailbox-email me@example.com --mailbox-password-stdin
 agent-platform subscriptions mailbox --id <subscription_id> --check   # or --clear: the single mailbox is used again
+printf '%s' "$KAS_PASSWORD" | agent-platform credentials set-kas --login w0000000   # once: the KAS login of the mail provider
+agent-platform subscriptions mailbox --from-kas --all-missing --dry-run   # which subscription takes which mail account
+agent-platform subscriptions mailbox --from-kas --all-missing   # REPLACES each matched mailbox password at the provider
+agent-platform subscriptions mailbox --from-kas --id <subscription_id>   # one subscription only
 agent-platform subscriptions login --id <subscription_id>        # log it in again ("not_logged_in", refused token)
 agent-platform subscriptions rename --id <subscription_id> --name "Review"
 agent-platform subscriptions note --id <subscription_id> --note "..."   # or --clear
@@ -811,6 +816,26 @@ connect`) serves your user's own sessions. `status` per subscription: `logged_in
 `relogin` (the device could not renew the login: log it in again, `next`), `not_readable` (the provider refuses to show
 its quota - an older login with a setup token: log it in again, `next`) or `unverifiable`. A login made since KOR-71
 lists `expires_at` (its access token, renewed by the device well before) and `plan` (`type`, `tier`).
+When a subscription shows "Check needed", "Login needed" or "no data", the operator runbook
+`docs/platform/runbooks/subscription-relogin.md` of the repository `DFXswiss/agent` describes the login again step by
+step.
+
+**Own mailboxes from the KAS account.** A subscription logs in again by itself (`subscriptions login --automatic`) only
+with its own mailbox. When the subscriptions' addresses are mail accounts of one KAS account at the mail provider,
+`subscriptions mailbox --from-kas` sets them up at once, with this tool signed in as your user (an agent identity of its
+own is refused, `owner_only`): your user stores the KAS login once with `credentials set-kas` (password on stdin,
+sealed like every credential; `credentials list` shows the login only). The command lists the provider's mail accounts
+and matches every subscription without an own mailbox by its address, exactly and ignoring case; one that matches no
+mail account, or two, stays `unchanged`, and so does one whose mail account already serves a stored own mailbox
+(`in_use`), is matched by another named subscription too (`shared`; name one of them with `--id`) or does not name
+its webmail autologin switch (`autologin_unknown`). While a subscription or mailbox record does not open, nothing
+changes (`records_unverifiable`; `unverifiable` names the records to repair or remove). **Warning: without
+`--dry-run` it replaces the password of every matched mail account at the provider** - a mail program or person still
+using the old password is locked out. Run `--dry-run` first and show your user the plan; then, one subscription at a time, it sets a new random password (nothing else of
+the mail account changes, and no unmatched mail account is touched), stores the own mailbox (IMAP host
+`<KAS login>.kasserver.com`, port 993) and lets a device check it. Each subscription ends `unchanged`, `set_checked`
+or `failed` with its reason; any failure is the error `kas_incomplete` with the same list, and the others are done. A
+KAS account with two-factor sign-in is not supported: the provider refuses the login (`kas_refused` with its code).
 
 `recovery new` needs your user's own key: with your own key (`identity: "own"`) it opens the settings page in your
 user's browser instead (`opened`), as `passkey add` does; tell your user to choose "New recovery code" there. For the

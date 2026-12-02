@@ -563,7 +563,8 @@ class Flow:
         self.follow_ups = follow_ups
         self.sent: list[dict[str, Any]] = []
         self.id = "req-1"
-        self.context = SimpleNamespace(log=SimpleNamespace(lines=[], write=lambda _t: None, flush=lambda: None))
+        self.lines: list[str] = []
+        self.context = SimpleNamespace(log=SimpleNamespace(write=self.lines.append, flush=lambda: None))
 
     async def respond(self, body: dict[str, Any], **_kw: Any) -> None:
         self.sent.append(body)
@@ -615,17 +616,43 @@ def test_a_click_of_the_owner_passes_the_check_and_an_agent_click_or_a_bad_follo
 
 
 @pytest.mark.parametrize(
-    ("follow_ups", "extended", "picture"),
+    ("follow_ups", "extended", "picture", "lines"),
     [
-        ([follow({"relay": True})], True, SHOT),
-        ([], True, None),
-        ([], False, SHOT),
+        ([follow({"relay": True})], True, SHOT, ["verify_started kind=challenge", "verify_relayed kind=challenge"]),
+        ([], True, None, ["verify_started kind=challenge", "verify_timeout kind=challenge why=widget frames=0"]),
+        ([], False, SHOT, []),
     ],
 )
-def test_the_check_is_given_up(follow_ups: list[Any], extended: bool, picture: Picture | None) -> None:
+def test_the_check_is_given_up_and_the_log_names_the_page_seen_last(
+    follow_ups: list[Any], extended: bool, picture: Picture | None, lines: list[str]
+) -> None:
     flow = Flow(follow_ups)
     with pytest.raises(AutomationFailed, match="human_check"):
-        check_human(flow, Scripted([page("challenge")], picture=picture), extended=extended)
+        check_human(flow, Scripted([page("challenge", why="widget")], picture=picture), extended=extended)
+    assert flow.lines == [f"runner.login {line} request_id=req-1\n" for line in lines]
+
+
+def test_the_log_names_the_page_that_ended_the_check() -> None:
+    flow = Flow([follow({"click": {"x": 0.5, "y": 0.5}})])
+    check_human(flow, Scripted([page("challenge"), page("check_email")], picture=SHOT))
+    assert flow.lines == [
+        "runner.login verify_started kind=challenge request_id=req-1\n",
+        "runner.login verify_passed kind=check_email request_id=req-1\n",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("why", "kind", "read"),
+    [
+        ("widget", "challenge", "widget"),
+        ("title", "challenge", "title"),
+        ("nope", "challenge", None),
+        ("widget", "check_email", None),
+        (None, "challenge", None),
+    ],
+)
+def test_only_a_challenge_names_what_made_it_one(why: Any, kind: str, read: str | None) -> None:
+    assert pages.parse(page(kind, why=why)).why == read
 
 
 def test_a_changing_picture_is_sent_until_the_frames_are_used_up(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -641,6 +668,75 @@ def test_a_changing_picture_is_sent_until_the_frames_are_used_up(monkeypatch: py
     with pytest.raises(AutomationFailed, match="human_check"):
         check_human(flow, Changing([page("challenge")]), opts=dataclasses.replace(FAST, verify_wait=5.0))
     assert [body["frame"] for body in flow.sent] == [1, 2, 3]
+    assert flow.lines[-1] == "runner.login verify_frames_used frames=3 request_id=req-1\n"
+
+
+def _check_then_mail(script: list[str]) -> tuple[str, list[tuple[float | None, bool]], list[float | None]]:
+    """Drive `script` with a clock that moves on every read; what the check and the mail read saw (since, holding)."""
+    box = Scripted(script)
+    ticks = iter(range(1, 100))
+    seen: list[tuple[float | None, bool]] = []
+    read: list[float | None] = []
+
+    async def main() -> str:
+        driver = Driver(
+            box,
+            PLAN,
+            url="https://x.example/oauth/authorize",
+            opts=FAST,
+            progress=lambda _s: asyncio.sleep(0),
+            human=lambda _b, _p: owner(),
+            end=asyncio.get_running_loop().time() + 1.0,
+            clock=lambda: float(next(ticks)),
+        )
+
+        async def owner() -> None:
+            seen.append((driver.since, driver.holding))
+            box._next("human sends the address")
+
+        async def mail(_with_code: bool) -> tuple[str, str]:
+            read.append(driver.since)
+            return "link", "https://x.example/magic-link#t"
+
+        driver._mail = mail  # type: ignore[method-assign,assignment]
+        code = await driver.run()
+        assert not driver.lock.locked()
+        return code
+
+    return asyncio.run(main()), seen, read
+
+
+def test_the_mail_sent_from_within_the_check_is_awaited_from_the_start_of_the_check() -> None:
+    """The owner sends the address in the check: the mailbox's turn and the mail's time start with the check, not
+    with the page after it (a mail is only taken when it is not older than that time)."""
+    script = [page("challenge"), page("check_email"), page("authorize", marks=["authorize"]), page("code", code="C#S")]
+    code, seen, read = _check_then_mail(script)
+    assert (code, seen, read) == ("C#S", [(1.0, True)], [1.0])
+
+
+def test_a_check_after_the_mail_was_read_takes_no_turn_of_the_mailbox() -> None:
+    """The turn runs from the address to the mail read (ADR-100 section 2): a later check (on the authorize page, say)
+    neither waits for logins that share the mailbox nor keeps them waiting."""
+    script = [
+        page("challenge"),
+        page("check_email"),
+        page("challenge"),
+        page("authorize", marks=["authorize"]),
+        page("code", code="C#S"),
+    ]
+    code, seen, read = _check_then_mail(script)
+    assert (code, seen, read) == ("C#S", [(1.0, True), (1.0, False)], [1.0])
+
+
+def test_a_check_after_the_address_keeps_the_time_of_the_address() -> None:
+    script = [
+        page("email", marks=["email", "continue"]),
+        page("challenge"),
+        page("check_email"),
+        page("code", code="C#S"),
+    ]
+    code, seen, read = _check_then_mail(script)
+    assert (code, seen, read) == ("C#S", [(1.0, True)], [1.0])
 
 
 # --- the code of the mail ------------------------------------------------------------------------------------------

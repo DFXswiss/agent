@@ -1,7 +1,7 @@
 # ADR-091: Every subscription at a glance – home card and page "My subscriptions"
 
 Status: Accepted (2026-11-25); §3 corrected 2026-11-26 (what is left, all windows per subscription); §3b added
-2026-12-01 (one count of the subscriptions)
+2026-12-01 (one count of the subscriptions); §3c added 2026-12-02 ("net free" over time)
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
@@ -23,7 +23,7 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
 
 ## Decision
 
-1. **No new hub data.** The web client reads `GET /v1/me/subscriptions` (records with their newest reading) and opens
+1. **No new hub data** (but the samples of §3c). The web client reads `GET /v1/me/subscriptions` (records with their newest reading) and opens
    every record itself (`GET /v1/subscriptions/{id}`, checked like every own record) for name, note, address, token or
    none ("not logged in") and use – the hub never sees them. A record the browser cannot open keeps its reading and
    shows "cannot be opened (code)". For the holder of the platform role `operator` in the verified platform log only,
@@ -94,7 +94,8 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
      of a model 75 % free looked partly green while it could not be used; then the figure was the smallest window, so
      5 hours 50 % and week 50 % read 50 % instead of 25 %; the provider line first showed totals per window and the
      mean of the binding windows.
-   - **Table.** Per subscription the one figure ("Free": share left and usable or not; "x% · view only" for one only
+   - **Table** (removed 2026-12-02, point 6: it showed the subscriptions a second time; its fields are on the third
+     level). Per subscription the one figure ("Free": share left and usable or not; "x% · view only" for one only
      to look at) and its time ("Reset"); "Log in now" for a further subscription that is not logged in or not
      readable.
    - "least free first" orders the providers by what is left of their headline. Nothing missing is shown as 0 %. A
@@ -113,10 +114,18 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
    first", off by default, kept like it while the page is open. The card of the home page has no switch and shows what
    the page shows with it off.
    - **Off:** no Fable information anywhere – the week of Fable (`weekly:<model>` whose model names Fable, e.g. "Week
-     Fable") is left out of every level and the table. Everything is counted on 5 hours × week by the hub's `state`
+     Fable") is left out of every level. Everything is counted on 5 hours × week by the hub's `state`
      (§3).
-   - **On:** every figure on all three levels is computed only on what is left for Fable. The factors of a
-     subscription are the **5 hours and the week of Fable** – the week of Fable instead of the week of all models
+   - **On:** every figure on all three levels is computed only on what is left for Fable. **Corrected 2026-12-02**
+     (the owner's report: the total jumped from "net 9.8% free" off to "net 47.3% free" on for the same 15
+     subscriptions – a bug): Fable use counts in the 5 hours, the week of all models and the week of Fable, and the
+     week of Fable is a cap inside the week (below), so a subscription's Fable figure is **5 hours × the fuller of the
+     week and the week of Fable** (`factors`, `windowProduct` of `web/src/core/subscriptions/subscriptions.ts`), never
+     freer than its general 5 hours × week; a token file's `fable` is the fullest of all three (`agent_hub.models.quotas`).
+     The switch reads "Fable only (5h, week and week of Fable)", and every (i) names the windows its view combines.
+     The text that follows up to "Does the week of all models block Fable?" records the decision of 2026-11-30 that
+     this replaces – it dropped the week of all models from the figure while it was not used up. Old text: the factors
+     of a subscription are the **5 hours and the week of Fable** – the week of Fable instead of the week of all models
      (decision of 2026-11-30); the 5 hours count because they block Fable too. Usable or not and when come from the
      hub's second state `fable_state` of `GET /v1/me/subscriptions`: a subscription is exhausted for Fable while its
      5 hours, its week of all models or its week of Fable is at 100 % or more with a reset in the future – or without a
@@ -164,15 +173,48 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
      file reports no `account_ref` (HOT-39) – only a name equal to a record's joins them. When every token file has
      moved to a record, the files, their snapshot `operator_quota` and the operator part of `GET
      /v1/orgs/{org}/quotas` can be removed.
+3c. **"Net free" over time** (2026-12-02: the figure "netto … frei" of every provider as a chart, at the very top of
+   the page, above the list). The figure stays the browser's (§3b: only the browser knows which rows are listed and
+   which only to look at), so the hub keeps no figure of its own but what the figure is computed from: per subscription
+   record (primary and further) and per token file of a platform device one sample per 5-minute bucket of its
+   measurement time – the reading and the hub's states (`state`, `fable_state`) as `GET /v1/me/subscriptions` gives
+   them at that time, a token file's entry as `GET /v1/orgs/{org}/quotas` gives it (read back with its Fable part as
+   the fuller of it and the general value, `fable_floor`: the general value with its reset, a Fable part that is
+   fuller or equal with the later of the two resets; a sample stored before 2026-12-02 counted the week of Fable
+   without the week) – written with each `quota` and
+   `operator_quota` item (`agent_hub.subscriptions.history`; the devices measure every 15 minutes, so every round is a
+   sample; the bucket bounds the rows when a device reports more often) and kept 90 days, like the rollups of the
+   monitoring (job `subscriptions.prune_history`). `GET /v1/me/subscriptions/history` gives, of each own record and,
+   for the organizations the platform log grants them, of each token file, the newest sample before a span and the
+   newest sample of each of its steps. The browser computes every point with the code of the page
+   (`core/subscriptions/history.ts`): the rows as listed now (provider, name, use – "view only" and the provider follow
+   the page) with their newest measurement up to the step's end, whatever its age, as the page counts every
+   subscription's newest reading; the switch "Fable" (`forFable`) and the totals per category and provider (`sections`) at the
+   step's end. So the chart follows "Fable" without a second series and shows the page's figure. A step in which no
+   subscription of a provider was measured – none in the step and none in the 30 minutes (two rounds) before its end –
+   is a gap, never a line over a time in which nothing was measured. The
+   ranges and steps are those of the monitoring charts (24 h in 5 minutes, 7 days in 30 minutes, 30 days in 2 hours,
+   90 days in 6 hours); the chart is the monitoring's (uPlot on wide screens with legend and tooltip, a sparkline of
+   every line on a phone, the data table). It stands above the two categories of the page ("DFX Workspace", "View
+   only"; 06-web.md §12.3b) with one line per category and provider – each the total that category shows (`sections`),
+   each with its own gaps. Parity: `agent-platform subscriptions history --range --fable` (one line per category).
+   - A subscription removed since has no line part any more (its samples go with its record); one added later counts
+     from its first measurement; "view only" is the use of today, not of the time of the measurement.
 
 4. **Where.** A card on the home page (the situation view of the landing organization, which needs no choice since
    KOR-68 stage 0), the same three levels, with a link to the page `/subscriptions` (the switches, the
-   table) and from the settings. The card and the page load lazily; the first load of the app does not grow. Without
+   categories of point 6) and from the settings. The card and the page load lazily; the first load of the app does not grow. Without
    any subscription the card and the page say so and lead to "Add subscription"; a subscription that is not logged in
    offers "Log in now". These two are where the login dialogs of ADR-090 hang in; until then they name the agent
    tool's command.
 5. **Only the owner.** The data are the caller's own records; the token files only for the operator. Organizations,
    admins and other members see nothing of it here.
+6. **One presentation, two categories, (i)** (2026-12-02). The page showed every subscription twice – in the levels
+   and again in the table. The table is removed (rule 06-web.md §12.3b: every piece of information once on a page);
+   what only it showed (status, note, use, listed, plan, changed) is on the third level, "Log in now" in the line of
+   the subscription. The page splits the subscriptions by their use into "DFX Workspace" and "View only", each with
+   its own first level, so a subscription only to look at never counts in the total or in "usable now" of the
+   workspace. Every figure has an (i) that shows how it is computed from the measurements, with its numbers.
 
 ## Consequences
 
