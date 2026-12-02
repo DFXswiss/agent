@@ -66,8 +66,8 @@ function useHistory(rangeId: string) {
 /** The chart with, next to the range switch, the switch "Preview next 7 days" (on by default, ADR-091 section 3d): on,
  *  the chart continues the course by how every line recovers if nothing more is used from now on, with one sentence of
  *  explanation above it and the milestones below (`FreePreview.tsx`, `core/subscriptions/preview.ts`); off, the chart
- *  is the course alone. `now` is the page's clock: the milestones count the time to a mark from it, as the page writes
- *  a release. */
+ *  is the course alone. `now` is the page's clock: the preview starts at it, as the list counts, and the milestones
+ *  count the time to a mark from it, as the page writes a release. */
 export function FreeChart({
   rows,
   fable,
@@ -83,14 +83,18 @@ export function FreeChart({
   const { read, error, reload } = useHistory(range.id);
   // the preview of the next 7 days (ADR-091 section 3d): on by default, off the chart is the course alone
   const [foresee, setForesee] = useState(true);
-  // computed again with a new read, a new list of the page or the switch "Fable" – not with every tick of the clock: the
-  // course and its preview from the time of the read, over the rows as the page shows them (`forFable`)
+  // the course: computed again with a new read, a new list of the page or the switch "Fable"
+  const chart = useMemo(
+    () => (read === null ? null : historyChart(read.history, rows, fable, read.at)),
+    [read, rows, fable],
+  );
+  // its preview from the page's clock, over the rows as the page shows them (`forFable`): its value at now is the
+  // figure the list shows at the same time, also when a window reset or a release lies between the read and now
   const found = useMemo(() => {
-    if (read === null) return null;
-    const chart = historyChart(read.history, rows, fable, read.at);
+    if (chart === null) return null;
     const lines = chart.series.map((series) => series.metric);
-    return { chart, ahead: preview(forFable(rows, fable), lines, read.at) };
-  }, [read, rows, fable]);
+    return { chart, ahead: preview(forFable(rows, fable), lines, now) };
+  }, [chart, rows, fable, now]);
   // the data the chart draws: the course continued by the preview, or the course alone
   const shown = useMemo(
     () => (found === null ? null : { ...found, data: foresee ? withPreview(found.chart, found.ahead) : found.chart }),

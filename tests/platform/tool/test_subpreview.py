@@ -180,6 +180,13 @@ def test_an_exhausted_subscription_without_a_counted_window_stays_at_zero() -> N
     assert [point["free_percent"] for point in subpreview.line([own, model], False, now)["points"]] == pytest.approx(
         [25.0, 50.0, 50.0]
     )
+    # one released already an hour ago counts now as the course counts it: usable without a figure, left out
+    passed = subhistory.record_sample(exhausted(at(1), win("weekly:Opus", 100, at(-60)), release=at(-60)))
+    assert subpreview.released(passed, False, now, ms(END)) is passed
+    assert subhistory.figure(passed, False, now) is None
+    assert [point["free_percent"] for point in subpreview.line([own, passed], False, now)["points"]] == pytest.approx(
+        [50.0, 100.0, 100.0]
+    )
 
 
 def test_a_category_without_a_figure_has_points_but_no_milestones(tool: Tool, hub: HubFake, account: User) -> None:

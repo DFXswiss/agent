@@ -186,7 +186,6 @@ test('"net free" over time stands at the top: a line per category and provider, 
     const tooltip = history.getByTestId('monitoring.chart.tooltip');
     await expect(tooltip).toContainText('· preview');
     await expect(tooltip).toContainText('DFX Workspace · Claude: 100%');
-    await page.screenshot({ path: info.outputPath('preview.png'), fullPage: true });
   }
   // the exact values in the data table, newest first: the end of the preview, the 6 days, the 3 hours, now – the
   // figure the list shows –, then the steps measured; the steps before the measurement are gaps

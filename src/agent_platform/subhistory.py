@@ -1,7 +1,7 @@
 """`subscriptions history`: the course of "net x% free" per category and provider (SUB-HISTORY, ADR-091 §3c; twin of
 `web/src/core/subscriptions/history.ts` and the chart at the top of "My subscriptions").
 
-`subscriptions history [--range 1h|5h|24h|7d|30d|90d] [--fable]` reads `GET /v1/me/subscriptions/history` for the
+`subscriptions history [--range 1h|5h|24h|7d|30d|90d] [--fable] [--preview]` reads `GET /v1/me/subscriptions/history` for the
 range (steps of the web: 1, 5, 24 h in 5 min, 7 days in 30 min, 30 days in 2 h, 90 days in 6 h; the window ends with
 the step that holds now) and computes, as the web does, per step, category and provider the mean of the one figure of
 the subscriptions listed by `subscriptions list` (`net` of the page: per subscription the product of the shares left of
@@ -16,7 +16,9 @@ again, as the page's list computes it. The token files of the organizations the 
 operator's subscriptions count for the holder of the platform role `operator` (a file named like an own subscription -
 its record's own name, the primary one's sealed name - is that subscription, as on the page). The answer: the range,
 its span and step, and per category that holds a subscription and provider (`lines`) its points `{at, free_percent}`
-(the start of the step). A malformed answer of the hub is `response_invalid`.
+(the start of the step); with `--preview` also `preview`, how each line recovers over the next 7 days without further
+use (ADR-091 §3d, `agent_platform.subpreview`), from the same read. A malformed answer of the hub is
+`response_invalid`.
 """
 
 from __future__ import annotations

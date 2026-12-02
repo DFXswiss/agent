@@ -45,35 +45,37 @@ const DAY = seriesWindow(historyRange('24h'), T0);
 /** In the step before the newest: it counts there and, half an hour at most, in the newest one too. */
 const MEASURED = DAY.to - 2 * DAY.step * 1000 + 60_000;
 
-const win = (name: string, used: number) => ({
+const win = (name: string, used: number, resets: number) => ({
   window: name,
   used_percent: used,
-  resets_at: iso(NOW + 3 * 3600_000),
+  resets_at: iso(resets),
   severity: null,
 });
 
-/** The measurement of the subscription: in the course and, as its newest reading, in the list of the page. */
-const measurement = {
+/** The measurement of the subscription, its windows resetting at `resets`: in the course and, as its newest reading,
+ *  in the list of the page. */
+const measure = (resets = NOW + 3 * 3600_000) => ({
   // 5 hours 40 % × week 10 % used: 54 % left; for Fable 5 hours × the fuller week (of Fable, 75 % used): 15 %
   reading: {
     fetched_at: iso(MEASURED),
     device_id: SUB,
     unreadable: false,
-    windows: [win('five_hour', 40), win('seven_day', 10), win('weekly:Fable', 75)],
+    windows: [win('five_hour', 40, resets), win('seven_day', 10, resets), win('weekly:Fable', 75, resets)],
   },
   state: { usable: true, binding: 'five_hour', release: null },
   fable_state: { usable: true, binding: 'weekly:Fable', release: null },
-};
+});
+const measurement = measure();
 
-const course = () => ({
+const course = (found = measurement) => ({
   since: iso(DAY.from),
   until: iso(DAY.to),
   step: DAY.step,
-  subscriptions: [{ id: SUB, samples: [{ at: iso(MEASURED), ...measurement }] }],
+  subscriptions: [{ id: SUB, samples: [{ at: iso(MEASURED), ...found }] }],
   operator: [],
 });
 
-async function world(measured = true): Promise<CredWorld> {
+async function world(measured = true, found = measurement): Promise<CredWorld> {
   const t = await credWorld();
   setPhase(t.store, 'unlocked');
   t.client.on('GET /v1/me/subscriptions', () => ({
@@ -86,7 +88,7 @@ async function world(measured = true): Promise<CredWorld> {
         epoch: 1,
         created_at: iso(NOW),
         updated_at: iso(NOW),
-        ...(measured ? measurement : { reading: null }),
+        ...(measured ? found : { reading: null }),
       },
     ],
   }));
@@ -156,11 +158,12 @@ describe('the course of "net free"', () => {
     expect(within(section).getByTestId('subscriptions.preview.note')).toHaveTextContent(
       'Right of “now”: how net free recovers if nothing more is used from now on – every step is the reset of a window or a release.',
     );
-    // the chart continues from the time of the read (the app's clock, T0) with the preview's texts
-    expect(chart).toHaveAttribute('data-from', String(T0 / 1000));
+    // the chart continues from the page's clock (10 minutes after the read at the app's clock, T0) with the preview's
+    // texts
+    expect(chart).toHaveAttribute('data-from', String(NOW / 1000));
     expect(chart).toHaveTextContent('| Preview · without further use | Preview | now | preview | 100');
-    // the steps before now, then now, the resets of the windows (all three in 3 h 10 min) and the end
-    expect(chart).toHaveAttribute('data-points', String(287 + 3));
+    // the 288 steps before now, then now, the resets of the windows (all three in 3 h) and the end
+    expect(chart).toHaveAttribute('data-points', String(288 + 3));
     fireEvent.click(within(section).getByTestId('monitoring.chart.table-toggle'));
     const rows = within(section).getAllByTestId('monitoring.chart.table.row');
     expect(rows.slice(0, 4).map((row) => row.getAttribute('data-kind'))).toEqual([
@@ -183,7 +186,7 @@ describe('the course of "net free"', () => {
     const marks = within(line).getAllByTestId('subscriptions.preview.mark');
     expect(marks.map((mark) => mark.getAttribute('data-mark'))).toEqual(['50', '75', '100']);
     expect(marks[0]).toHaveTextContent('50% freealready now');
-    // the time to it from the page's clock (10 minutes after the read), as the page writes a release
+    // the time to it from the page's clock, as the page writes a release
     expect(marks[1]).toHaveTextContent(/^75% freefrom .+ \(in 3 h 0 min\)$/);
     expect(marks[2]).toHaveTextContent(/^100% freefrom .+ \(in 3 h 0 min\)$/);
     // "Fable" of the page: the preview of what is left for Fable (15 % now)
@@ -209,9 +212,27 @@ describe('the course of "net free"', () => {
     t.client.on(HISTORY, () => course());
     page(t);
     const section = await screen.findByTestId('subscriptions.history');
-    expect(await within(section).findByTestId('uplot')).toHaveAttribute('data-from', String(T0 / 1000));
+    expect(await within(section).findByTestId('uplot')).toHaveAttribute('data-from', String(NOW / 1000));
     expect(within(section).getByTestId('subscriptions.preview.note')).toBeVisible();
     expect(within(section).queryByTestId('subscriptions.preview.milestones')).toBeNull();
+  });
+
+  it('starts at the figure the list shows when a window reset between the read and the clock of the page', async () => {
+    // the windows reset 5 minutes after the read (the app's clock, T0) and 5 minutes before the page's clock (NOW)
+    const reset = measure(T0 + 5 * 60_000);
+    const t = await world(true, reset);
+    t.client.on(HISTORY, () => course(reset));
+    page(t);
+    const section = await screen.findByTestId('subscriptions.history');
+    expect(await within(section).findByTestId('uplot')).toHaveAttribute('data-from', String(NOW / 1000));
+    expect(screen.getByTestId('subscriptions.section.free')).toHaveTextContent('net 100% free');
+    fireEvent.click(within(section).getByTestId('monitoring.chart.table-toggle'));
+    const now = within(section)
+      .getAllByTestId('monitoring.chart.table.row')
+      .filter((row) => row.getAttribute('data-kind') === 'now');
+    expect(now).toHaveLength(1);
+    expect(now[0]).toHaveTextContent(/· now100%$/);
+    expect(within(section).getAllByTestId('subscriptions.preview.mark')[2]).toHaveTextContent('100% freealready now');
   });
 
   it('says "not within 7 days" for a mark a line does not reach', () => {

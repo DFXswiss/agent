@@ -70,12 +70,16 @@ def _counted(sample: dict[str, Any], fable: bool) -> list[tuple[str, float, int 
 def released(sample: dict[str, Any], fable: bool, now: int, at: int) -> dict[str, Any]:
     """The sample as it counts at `at` if nothing more is used after `now` (`releasedAt` of the web). A record's release
     (`release`) is counted by `figure` itself: usable from it on. A token file's (`until`, only the preview's) is
-    counted here when it lies in `(now, at]`. One without a counted window has no product to count with after its
-    release: it stays at its 0 % (its release dropped), so it never drops out of the mean while nothing resets."""
+    counted here when it lies in `(now, at]`. One without a counted window has no product to count with after a later
+    release: it stays at its 0 % (its release dropped), so it never drops out of the mean while nothing resets; a
+    record's release that has passed by now stays, so it counts as in the course now (usable, without a figure)."""
     key, prefix = ("fable_usage", "fable_") if fable else ("usage", "")
     if sample[key] != "exhausted":
         return sample
     if not _counted(sample, fable):
+        release = sample[f"{prefix}release"]
+        if release is not None and release <= now:
+            return sample
         return {**sample, f"{prefix}release": None, f"{prefix}until": None}
     until = sample.get(f"{prefix}until")
     return {**sample, key: "usable"} if until is not None and now < until <= at else sample
