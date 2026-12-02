@@ -238,6 +238,7 @@ def test_report_and_review_in_one_comment_are_refused_with_the_guard_reason() ->
         "EN:\nSecond review with Model B 6\nNo defects.",
         "Erster Review mit Model A 4.7",
         "Lane `logic-a`:\nResult: pass",
+        "Lane conformity-a: pass",
         "**Lane `conformity-b`:**",
     ],
 )
@@ -263,6 +264,13 @@ def test_a_review_without_its_machine_block_is_refused_with_the_guard_reason(tex
         ("Review 2: no defects; fixed a typo in the docs.", {"second"}),
         ("Review 1 (Model A): 2 findings, fixed in the next commit.", {"first"}),
         ("After the fix, Review 1 and Review 2 found no defects.", {"first", "second"}),
+        ("Review 1 " + chr(0x2014) + " no defects", {"first"}),
+        ("Review 2 " + chr(0x2013) + " passed", {"second"}),
+        ("Review 1 " + chr(0x2192) + " approved", {"first"}),
+        ("Review #1: no defects", {"first"}),
+        ("Review no. 2: 1 finding", {"second"}),
+        ("Review 1 result: no defects", {"first"}),
+        ("Review 2 (Model B) verdict - approved", {"second"}),
     ],
 )
 def test_review_results_without_the_marker_are_refused_with_the_guard_reasons(text: str, runs: set[str]) -> None:
@@ -301,8 +309,27 @@ def test_code_is_text_not_markup() -> None:
     fenced = "One.\n```html\n<details>\n<summary>x</summary>\n```\n~~~\n</details>\n~~~"
     assert visible(fenced) == "One.\n" + "\n".join(["code"] * 7)
     assert codes("One.\n```\n<details>\n```") == ["summary_too_long"]
-    # an unclosed fence is no code block: its tag still counts
-    assert codes("One.\n```\n<details>") == ["details_unclosed"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "EN:\nSummary.\n```\n<details>\nlog\n</details>",  # an unclosed fence runs to the end of the text
+        "Summary.\n```\n<details>\nlog\n`````\n",  # a longer closing fence closes it
+        "Summary.\n~~~\n<details>\n```\nlog\n</details>\n~~~",  # only the same character closes it
+        "Summary.\n\n    <details>\n    log\n\n    </details>",  # an indented block after a blank line
+    ],
+)
+def test_code_blocks_are_read_as_github_renders_them(text: str) -> None:
+    shown = visible(text)
+    assert shown is not None
+    assert "<details>" not in shown
+    assert "log" not in shown
+    assert codes(text) == ["summary_too_long"]
+
+
+def test_an_indented_line_inside_a_paragraph_is_text() -> None:
+    assert text_rules.without_code("Summary.\n    <details>\n</details>") == "Summary.\n    <details>\n</details>"
 
 
 def test_every_line_of_a_visible_code_block_counts() -> None:
@@ -386,6 +413,12 @@ def test_a_pull_request_text_carries_no_review(text: str) -> None:
 def test_a_pull_request_text_may_mention_reviews() -> None:
     assert text_rules.pull_shape(EN_DE_SUMMARY) == []
     assert text_rules.pull_shape("EN:\nThe second review is next.\nThe note `Review 1: no defects` is quoted.") == []
+    # markers, titles and results inside code are quoted, not used
+    assert text_rules.pull_shape("EN:\nThe parser reads the `A38-REVIEW:v1` block.") == []
+    quoted = "EN:\nA review starts with its title.\n<details>\n\n```\nFirst review with Model A\n```\n\n</details>"
+    assert text_rules.pull_shape(quoted) == []
+    assert kind("The `A38-REVIEW:v1` marker is quoted.", a38_review=False) == text_rules.TEXT
+    assert shape("`<!-- DFX-LOCAL-CI:v1 -->` and `<!-- A38-REVIEW:v1 -->` are quoted.", a38_review=False) == []
 
 
 def test_the_review_markers_are_the_guards() -> None:

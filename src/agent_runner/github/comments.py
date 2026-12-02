@@ -1,23 +1,22 @@
 """Executor `github.comment` (05-runner.md section 12.1, 03-api.md section 9):
 `POST /repos/{r}/issues/{n}/comments {body}` -> `{comment_id, url}`; an unknown issue or pull request is `not_found`.
-With `a38_review: true` (FIX-02), and for every body that carries the A38 review marker (`a38_review.looks_like_review`,
-ADR-382), the comment is posted only when the A38 guard would count it (`a38.check`); the result then carries
-`a38 {run, head, signal?, timings_ms}`. The comment gate (`text_gate`) judged the text before."""
+With `a38_review: true` (FIX-02), and for every body that carries the A38 review marker outside code
+(`text_rules.kind`, ADR-382), the comment is posted only when the A38 guard would count it (`a38.check`); the result
+then carries `a38 {run, head, signal?, timings_ms}`. The comment gate (`text_gate`) judged the text before."""
 
 from __future__ import annotations
 
 import time
 from typing import Any
 
-from agent_cli.a38_review import looks_like_review
-from agent_runner.github import a38, ops
+from agent_runner.github import a38, ops, text_rules
 from agent_runner.github.client import GitHubClient
 from agent_runner.operations.extensions import OperationContext
 
 
 async def comment(ctx: OperationContext, client: GitHubClient) -> dict[str, Any]:
     repo, number, body = str(ctx.params["repo"]), int(ctx.params["number"]), str(ctx.params["body"])
-    review = ctx.params.get("a38_review") is True or looks_like_review(body)
+    review = text_rules.kind(body, a38_review=ctx.params.get("a38_review") is True) == text_rules.REVIEW
     checked = await a38.check(ctx, client, repo, number, body) if review else None
     post_began = time.monotonic()
     answer = await client.request("POST", f"/repos/{repo}/issues/{number}/comments", body={"body": body})

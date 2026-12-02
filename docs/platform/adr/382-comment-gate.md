@@ -38,28 +38,28 @@ guest (a session's sandbox, not the platform); rewriting the text (the session m
 
 ### 2. Which rule binds, in this order
 
-1. The repository's `CONTRIBUTING.md` at the base branch of the pull request (`params.base` of a new one,
-   `base.ref` of an existing one), or at the default branch for an issue: the first of `.github/CONTRIBUTING.md`,
-   `CONTRIBUTING.md`, `docs/CONTRIBUTING.md` (GitHub's own order) that exists. Its rule is the line
-   `Visible summary: at most <n> sentences of English, then at most <m> sentences of German, labeled `EN:` / `DE:` on
-   their own lines.` (one to ten, in words or digits; the German part may be left out). In this repository
-   (`CONTRIBUTING.md`, "Pull request text") that is four English and four German sentences.
+1. The rule the repository states for the kind of text, in its `CONTRIBUTING.md` at the base branch of the pull
+   request (`params.base` of a new one, `base.ref` of an existing one, the default branch when GitHub names none):
+   the first of `.github/CONTRIBUTING.md`, `CONTRIBUTING.md`, `docs/CONTRIBUTING.md` (GitHub's own order) that
+   exists. The rule it states is the line `Visible summary: at most <n> sentences of English, then at most <m>
+   sentences of German, labeled `EN:` / `DE:` on their own lines.` (one to ten, in words or digits; the German part
+   may be left out). That line is a rule of the pull request text: in this repository it stands under "Pull request
+   text" (four English and four German sentences), while for comments `CONTRIBUTING.md` says only "English for
+   commits and comments".
 2. Otherwise the team rule: one English sentence visible, everything else inside `<details>`.
 
-A file without that line, an unreadable file or no file leaves the team rule. The base branch is the binding one, as
-for every rule of a pull request: a pull request that changes `CONTRIBUTING.md` does not change the rule its own
-texts are judged by. A pull request text is always judged by the repository's rule, because that rule is written for
-it and asks for its labels also when the text is one sentence. A comment is first judged by the team rule, without a
-request; only a comment it refuses is judged again by the repository's rule. For a comment every rule a repository
-can state lets through what the team rule lets through, so that order changes no verdict, only the number of
-requests: a one-sentence comment costs none.
+So a pull request text is judged by its repository's rule, and a comment by the team rule, without a request to
+GitHub. A file without that line, an unreadable file or no file leaves the team rule for the pull request text too.
+The base branch is the binding one, as for every rule of a pull request: a pull request that changes
+`CONTRIBUTING.md` does not change the rule its own text is judged by.
 
 ### 3. What is judged
 
 The **visible part** is the text outside `<details>…</details>` and outside HTML comments; a tag inside inline code or
-a fenced code block is text, not a tag, and every line of a visible code block counts (a pasted log belongs into
+a code block as GitHub renders it (a fence closed by one at least as long or open to the end of the text, an indented
+block after a blank line) is text, not a tag, and every line of a visible code block counts (a pasted log belongs into
 `<details>`). Each non-blank visible line counts as at least one sentence; a `.`, `!` or `?` before a space or the
-line end ends one. A comment that is one sentence passes every rule and needs no `<details>`. A repository rule needs
+line end ends one. A comment that is one sentence needs no `<details>`. A repository rule needs
 the labels for more, and for a pull request text always: `EN:` first, optionally `DE:`, each alone on its own line and
 once. The judged text is what the operation leaves on GitHub: the `body`, also an empty one, and the empty text of a
 new pull request without a `body`; an update without `body` leaves the text as it is and is not judged. A text with

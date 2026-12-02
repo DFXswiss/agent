@@ -3,17 +3,18 @@
 `text_gate` reads the binding rule of the target repository and calls these functions before the operation is
 registered. Every refusal names the broken rules as `CODES` and a sentence with the fix per rule.
 
-**Visible part.** Everything outside `<details>...</details>` and outside HTML comments (`visible`); a tag inside inline
-code or a fenced code block is text, not a tag, and every line of a visible code block counts. Each non-blank visible
-line is counted as at least one sentence, and every `.`, `!` or `?` followed by a space or the line end ends one
-(`sentences`). A comment that is one sentence is accepted under every rule and needs no `<details>`. A text with
-nothing visible - also an empty text and a new pull request without one (`written`) - has no summary.
+**Visible part.** Everything outside `<details>...</details>` and outside HTML comments (`visible`); code - inline,
+fenced or indented, as GitHub renders it (`without_code`) - is text, not markup, so a tag inside it is no tag, and
+every line of a visible code block counts. Each non-blank visible line is counted as at least one sentence, and every
+`.`, `!` or `?` followed by a space or the line end ends one (`sentences`). A comment that is one sentence needs no
+`<details>`. A text with nothing visible - also an empty text and a new pull request without one (`written`) - has no
+summary.
 
-**Rules** (`Rule`): the team rule (`TEAM`: one English sentence visible, everything else in `<details>`) and a rule
-the repository's `CONTRIBUTING.md` states in the line `Visible summary: at most <n> sentences of English, then at most
-<m> sentences of German, labeled `EN:` / `DE:` on their own lines.` (`repo_rule`). A repository rule needs the labels
-`EN:` (first) and optionally `DE:`, each on its own line, once - for a pull request text always (the rule is the
-repository's rule of the pull request text), for a comment from the second sentence on.
+**Rules** (`Rule`): the team rule (`TEAM`: one English sentence visible, everything else in `<details>`) binds a
+comment; a pull request text is bound by the rule its repository's `CONTRIBUTING.md` states for it in the line
+`Visible summary: at most <n> sentences of English, then at most <m> sentences of German, labeled `EN:` / `DE:` on
+their own lines.` (`repo_rule`), else by the team rule as well. A repository rule needs the labels `EN:` (first) and
+optionally `DE:`, each on its own line, once, also for one sentence.
 
 **Kinds of text** (`kind`): an A38 review comment (the guard's marker `A38-REVIEW:v1`, or `a38_review: true`) is judged
 by the guard's own parser when it is posted (`github.a38`); an A38 local CI report (the marker `DFX-LOCAL-CI:v1`) by
@@ -22,7 +23,8 @@ block, by the visible shape `agent a38 run` writes (`REPORT_RULE`); a text carry
 reason. Without the review marker, a text - also a local CI report - that has the shape of an A38 review comment
 (its titles, status line or lane lines) or that reports a review result (`_REPORTED`: a result - `no defects`,
 `3 findings`, `approved`, `keine Mängel` - that belongs to the review run(s) named right before it - `Review 1:`,
-`Review 2 (Model B):`, `Review 1 and Review 2 found` -, also inside `<details>`, not inside code) is refused with the
+`Review #2 (Model B) -`, `Review 1 result:`, `Review 1 and Review 2 found`, with a dash or an arrow as well -, also
+inside `<details>`; markers, titles and results inside code are quoted, not used) is refused with the
 guard's reason for a missing marker, and with the reason for both runs in one comment when it names both runs
 (`reports_review`); a result word elsewhere in a sentence is no review result. A pull request text never carries a
 review (`pull_shape`): the guard reads a review only from a comment of its own. Every other text follows the visible
@@ -62,7 +64,9 @@ NUMBERS = {
     for value, word in enumerate(("one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"), 1)
 }
 _COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
-_FENCE = re.compile(r"^[ \t]*(`{3,}|~{3,})[^\n]*\n.*?^[ \t]*\1[ \t]*$", re.MULTILINE | re.DOTALL)
+_FENCE_OPEN = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+_FENCE_CLOSE = re.compile(r"^ {0,3}(`{3,}|~{3,})[ \t]*$")
+_INDENTED = re.compile(r"^(?: {4}|\t)")
 _INLINE_CODE = re.compile(r"(`+)[^\n]*?\1")
 _DETAILS = re.compile(r"<(/?)details\b[^>]*>", re.IGNORECASE)
 _SENTENCE_END = re.compile(r"[.!?]+(?=\s|$)")
@@ -77,17 +81,23 @@ _MODEL = r"[^\s.!?](?:[^!?]{0,78}[^\s.!?])?"
 _REVIEW_SHAPE = re.compile(
     rf"^(?:(?:First|Second) review(?: with {_MODEL})?|(?:Erster|Zweiter) Review(?: mit {_MODEL})?"
     r"|Ready after \d+ review passes\.|Bereit nach \d+ Review-Durchläufen\."
-    r"|[*_\s]*Lane `(?:conformity|logic)-[ab]`:.*)$"
+    r"|[*_\s]*Lane\s+`?(?:conformity|logic)-[ab]`?\s*:.*)$"
 )
-_FIRST_RUN = r"review\s*(?:run\s*)?1|first\s+review|erste[rn]?\s+review"
-_SECOND_RUN = r"review\s*(?:run\s*)?2|second\s+review|zweite[rn]?\s+review"
+_NUMBERED = r"review\s*(?:run\s*|#\s*|no\.\s*|nr\.\s*|-\s*)?"
+_FIRST_RUN = rf"{_NUMBERED}1|first\s+review|erste[rn]?\s+review"
+_SECOND_RUN = rf"{_NUMBERED}2|second\s+review|zweite[rn]?\s+review"
 _RUN = re.compile(rf"\b(?:(?P<first>{_FIRST_RUN})|(?P<second>{_SECOND_RUN}))\b", re.IGNORECASE)
 _ONE_RUN = rf"\b(?:{_FIRST_RUN}|{_SECOND_RUN})\b(?:\s*\([^)]*\))?"
 _RESULT = (
     r"(?:no\s+(?:defects?|findings?)|keine\s+(?:mängel|befunde)|\d+\s+(?:defects?|findings?|mängel|befunde)"
     r"|(?:defects?|findings?|mängel)\s*[:=]\s*\d+|approved|passed|bestanden)\b"
 )
-_LINK = r"\s*(?:[:=-]\s*|(?:found|finds|reports?|reported|has|had|gave|gives|is|was|ergab|ergibt|meldet|hat)\s+)?"
+_ARROWS = re.escape("".join(map(chr, (0x2013, 0x2014, 0x2192, 0x21D2))))
+"""En dash, em dash and two arrows: the separators people put between a run and its result."""
+_LINK = (
+    r"\s*(?:(?:results?|verdict|outcome|status|ergebnis)\s*)?"
+    rf"(?:[:=#>|{_ARROWS}-]+\s*|(?:found|finds|reports?|reported|has|had|gave|gives|is|was|ergab|ergibt|meldet|hat)\s+)?"
+)
 _REPORTED = re.compile(rf"{_ONE_RUN}(?:\s*(?:,|and|und)\s*{_ONE_RUN})*{_LINK}{_RESULT}", re.IGNORECASE)
 """A result that belongs to the run(s) named right before it: `Review 1: no defects`, `Review 1 (Model A) found 3
 findings`, `Review 1 and Review 2 found no defects`, `First review approved`."""
@@ -145,22 +155,46 @@ def repo_rule(contributing: str, source: str) -> Rule | None:
 
 
 def kind(body: str, *, a38_review: bool) -> str:
-    """`REVIEW`, `REPORT` or `TEXT` (module docstring)."""
-    if a38_review or looks_like_review(body):
+    """`REVIEW`, `REPORT` or `TEXT` (module docstring); a marker inside code is quoted, not used."""
+    text = without_code(body)
+    if a38_review or looks_like_review(text):
         return REVIEW
-    if BEGIN_MARK in body or END_MARK in body:
+    if BEGIN_MARK in text or END_MARK in text:
         return REPORT
     return TEXT
 
 
-def _code_lines(match: re.Match[str]) -> str:
-    return "\n".join("code" for _line in match.group(0).splitlines())
-
-
-def without_code(body: str) -> str:
-    """`body` with every inline code span replaced by the word `code` and every line of a fenced code block by a line
-    `code`: code is text, not markup, and a visible block counts with every line it shows."""
-    return _INLINE_CODE.sub("code", _FENCE.sub(_code_lines, body))
+def without_code(body: str, *, inline: bool = True) -> str:
+    """`body` with every line of a code block replaced by a line `code` and every inline code span by the word `code`:
+    code is text, not markup, and a visible block counts with every line it shows. Code blocks as GitHub renders
+    them: a fence of three or more backticks or tildes, closed by a fence of the same character at least as long or
+    else open to the end of the text, and an indented block (four spaces or a tab) after a blank line. `inline` false
+    keeps inline code: the lane lines of an A38 review comment quote their lane id that way."""
+    out: list[str] = []
+    fence: str | None = None
+    indented = False
+    blank = True
+    for line in body.split("\n"):
+        if fence is not None:
+            closing = _FENCE_CLOSE.match(line)
+            if closing and closing.group(1)[0] == fence[0] and len(closing.group(1)) >= len(fence):
+                fence = None
+            out.append("code")
+            continue
+        opening = _FENCE_OPEN.match(line)
+        if opening:
+            fence = opening.group(1)
+            out.append("code")
+            blank = indented = False
+            continue
+        if not line.strip():
+            out.append(line)
+            blank = True
+            continue
+        indented = _INDENTED.match(line) is not None and (blank or indented)
+        blank = False
+        out.append("code" if indented else _INLINE_CODE.sub("code", line) if inline else line)
+    return "\n".join(out)
 
 
 def visible(body: str) -> str | None:
@@ -249,7 +283,7 @@ def summary(body: str, rule: Rule, *, pull: bool = False) -> list[Broken]:
 
 def shape(body: str, *, a38_review: bool) -> list[Broken]:
     """The refusals that depend on the kind of the text alone (module docstring)."""
-    if mixes_report_and_review(body):
+    if mixes_report_and_review(without_code(body)):
         return [Broken("review_mixed", f"The guard says: {GUARD_MIXED}; post the report and the review apart.")]
     found = kind(body, a38_review=a38_review)
     if found == REVIEW:
@@ -275,7 +309,7 @@ def _unmarked(body: str) -> list[Broken]:
     """`review_unmarked` for a text with the shape of an A38 review comment or with review results (module
     docstring), empty otherwise."""
     runs = reports_review(body)
-    shaped = any(_REVIEW_SHAPE.match(line.strip()) for line in body.splitlines())
+    shaped = any(_REVIEW_SHAPE.match(line.strip()) for line in without_code(body, inline=False).splitlines())
     if not shaped and not runs:
         return []
     what = "has the shape of an A38 review comment" if shaped else "reports review results"
@@ -292,7 +326,7 @@ def _unmarked(body: str) -> list[Broken]:
 def pull_shape(body: str) -> list[Broken]:
     """The refusals of a pull request text by its content: the guard reads a review only from a comment of its own, so a
     pull request text carries no review block and no review results."""
-    if looks_like_review(body):
+    if looks_like_review(without_code(body)):
         return [
             Broken(
                 "review_unmarked",

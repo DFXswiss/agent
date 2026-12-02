@@ -140,12 +140,29 @@ def test_a_long_note_is_refused_with_the_rule_of_the_repository(store_dsn: str) 
     github.files["CONTRIBUTING.md@develop"] = contents(AGENT_RULES)
 
     async def body(env: Env) -> None:
-        failed = await refusal(env, "github.comment", comment(LONG_NOTE))
+        failed = await refusal(env, "github.update_pull_request", comment(LONG_NOTE))
         message = str(failed.error()["message"])
         assert message.startswith("comment_rules=summary_labels,summary_too_long: The labels are wrong")
         assert "6 English sentences or lines are visible" in message
         assert "CONTRIBUTING.md of octo-org/hello at develop allows 4" in message
         assert github.seen == [PULL, *tried("develop", "CONTRIBUTING.md")]
+
+    with_github(store_dsn, github, body)
+
+
+def test_a_comment_follows_the_team_rule_without_a_request(store_dsn: str) -> None:
+    # the repository's `Visible summary:` line is its rule of the pull request text (CONTRIBUTING.md, "Pull request
+    # text"); for comments it states none, so the team rule binds them
+    github = GitHub()
+    github.files["CONTRIBUTING.md@develop"] = contents(AGENT_RULES)
+
+    async def body(env: Env) -> None:
+        for text in (EN_DE_SUMMARY, LONG_NOTE, "One.\n<details>\nTwo."):
+            failed = await refusal(env, "github.comment", comment(text))
+            assert "summary" in str(failed.message) or "details_unclosed" in str(failed.message)
+        failed = await refusal(env, "github.comment", comment(EN_DE_SUMMARY))
+        assert "the team rule (one English sentence visible) allows 1" in str(failed.message)
+        assert github.seen == []
 
     with_github(store_dsn, github, body)
 
@@ -157,17 +174,16 @@ def test_texts_that_keep_the_rules_pass(store_dsn: str) -> None:
 
     async def body(env: Env) -> None:
         await passes(env, "github.comment", comment(ONE_SENTENCE))
+        await passes(env, "github.comment", comment("EN:\n" + ONE_SENTENCE))
         await passes(env, "github.comment", comment("Please move the log into a `<details>` block."))
+        await passes(env, "github.comment", comment("The log is attached.\n<details>\n\n" + LONG_NOTE + "\n</details>"))
         await passes(env, "github.update_pull_request", {"number": 1, "title": "A new title"})
-        assert github.seen == []  # the team rule decided: no rule was read
-        await passes(env, "github.comment", comment(EN_DE_SUMMARY))
+        assert github.seen == []  # a comment needs no rule from GitHub
         await passes(env, "github.update_pull_request", comment(EN_DE_SUMMARY))
         await passes(env, "github.create_pull_request", pull(EN_DE_SUMMARY))
         await passes(env, "github.create_pull_request", pull("EN:\n" + ONE_SENTENCE))
-        assert github.seen == [
-            *[PULL, *tried("develop", "docs/CONTRIBUTING.md")] * 2,
-            *tried("main", "CONTRIBUTING.md") * 2,
-        ]
+        await passes(env, "github.create_pull_request", pull("EN:\nThe parser reads the `A38-REVIEW:v1` block."))
+        assert github.seen == [PULL, *tried("develop", "docs/CONTRIBUTING.md"), *tried("main", "CONTRIBUTING.md") * 3]
         # the repository's rule labels a pull request text also when it is one sentence
         github.seen.clear()
         unlabeled = await refusal(env, "github.create_pull_request", pull(ONE_SENTENCE))
@@ -184,16 +200,17 @@ def test_texts_that_keep_the_rules_pass(store_dsn: str) -> None:
 
 def test_the_team_rule_binds_without_a_repository_rule(store_dsn: str) -> None:
     github = GitHub()
-    github.pull = NOT_FOUND  # an issue: the default branch
+    github.pull = NOT_FOUND  # GitHub names no base branch: the default branch
 
     async def body(env: Env) -> None:
-        failed = await refusal(env, "github.comment", comment(EN_DE_SUMMARY))
+        failed = await refusal(env, "github.update_pull_request", comment(EN_DE_SUMMARY))
         assert str(failed.message).startswith("comment_rules=summary_too_long: 2 English sentences")
         assert "the team rule (one English sentence visible) allows 1" in str(failed.message)
         assert github.seen == [PULL, *tried("-")]
         github.files["CONTRIBUTING.md@-"] = contents("# Contributing\n\nBe kind.\n")
         github.seen.clear()
-        assert "the team rule" in str((await refusal(env, "github.comment", comment(EN_DE_SUMMARY))).message)
+        again = await refusal(env, "github.update_pull_request", comment(EN_DE_SUMMARY))
+        assert "the team rule" in str(again.message)
         assert github.seen == [PULL, *tried("-", "CONTRIBUTING.md")]
         # a pull request without a readable base branch name: the default branch
         github.files["CONTRIBUTING.md@-"] = contents(AGENT_RULES)
@@ -226,7 +243,7 @@ def test_an_unreadable_contributing_md_leaves_the_team_rule(store_dsn: str, answ
     github.files["CONTRIBUTING.md@develop"] = contents(AGENT_RULES)  # GitHub's order: .github/ comes first
 
     async def body(env: Env) -> None:
-        failed = await refusal(env, "github.comment", comment(EN_DE_SUMMARY))
+        failed = await refusal(env, "github.update_pull_request", comment(EN_DE_SUMMARY))
         assert "the team rule" in str(failed.message)
         assert github.seen == [PULL, *tried("develop", ".github/CONTRIBUTING.md")]
 
@@ -267,10 +284,9 @@ def test_refusals_of_the_kind_need_no_rule(store_dsn: str) -> None:
         assert str(broken.message).startswith("comment_rules=local_ci_report_invalid:")
         mixed = await refusal(env, "github.comment", comment(REPORT + "\n" + example(FIRST_RUN), a38_review=True))
         assert "local CI report and review record must be separate comments" in str(mixed.message)
-        assert github.seen == []
         unclosed = await refusal(env, "github.comment", comment("One.\n<details>\nTwo."))
         assert str(unclosed.message).startswith("comment_rules=details_unclosed:")
-        assert github.seen == [PULL, *tried("develop")]
+        assert github.seen == []
 
     with_github(store_dsn, github, body)
 
@@ -291,7 +307,7 @@ def test_a_rule_that_cannot_be_read_is_an_upstream_error(store_dsn: str, where: 
         github.files[".github/CONTRIBUTING.md@develop"] = answer
 
     async def body(env: Env) -> None:
-        failed = await refusal(env, "github.comment", comment(LONG_NOTE))
+        failed = await refusal(env, "github.update_pull_request", comment(LONG_NOTE))
         assert (failed.code, failed.message) == ("upstream_error", text_gate.UNREADABLE)
 
     with_github(store_dsn, github, body)

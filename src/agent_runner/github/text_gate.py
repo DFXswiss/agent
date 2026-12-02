@@ -9,14 +9,12 @@ is refused at once (`summary_missing`). Then:
 1. A comment: the refusals of its kind (`text_rules.shape`: report and review in one comment, a review or review
    results without the machine block, a local CI report whose block does not parse). An A38 review comment and a
    local CI report then keep their own format check; an A38 review comment is posted only when the guard would count
-   it (`github.a38`).
-2. A pull request text: no review block and no review results (`text_rules.pull_shape`), then step 3.
-3. Every other comment and every pull request text: the visible rule of the binding rule of the repository: its
-   `CONTRIBUTING.md` (`.github/`, the root, `docs/`: GitHub's own order) at the base branch of the pull request
-   (`params.base` of a new one, `base.ref` of an existing one) or, for an issue, the default branch. A file without a
-   `Visible summary:` rule, or no file, leaves the team rule (`text_rules.TEAM`). A comment the team rule lets
-   through needs no GitHub request: every rule a repository can state lets the same comment through. A pull request
-   text always reads the rule, because a repository rule asks for its labels also for one sentence.
+   it (`github.a38`). Every other comment follows the team rule (`text_rules.TEAM`), without a GitHub request: a
+   repository's `Visible summary:` line is its rule of the pull request text, not of comments.
+2. A pull request text: no review block and no review results (`text_rules.pull_shape`), then the visible rule its
+   repository states: the `Visible summary:` line of its `CONTRIBUTING.md` (`.github/`, the root, `docs/`: GitHub's
+   own order) at the base branch of the pull request (`params.base` of a new one, `base.ref` of an existing one, the
+   default branch when GitHub names none). A file without that line, or no file, leaves the team rule.
 
 A refusal is `params_invalid` with the pointer `/params/body` and `text_rules.message`: it is registered as a local
 rejection (05-runner.md section 12 step 2), so the hub records it in the task's operations and its audit, no dedupe
@@ -55,7 +53,7 @@ async def base_ref(client: GitHubClient, request: PrecheckRequest) -> str | None
         answer = await client.request("GET", f"/repos/{params['repo']}/pulls/{params['number']}")
     except GitHubError as error:
         if error.kind == "not_found":
-            return None  # an issue
+            return None  # no such pull request: the default branch's rule; the update itself fails at GitHub
         raise
     base = ops.obj(answer.data).get("base")
     ref = base.get("ref") if isinstance(base, dict) else None
@@ -119,8 +117,10 @@ async def judge(request: PrecheckRequest) -> None:
             raise refused(broken)
         if text_rules.exempt(body, a38_review=flagged):
             return
-        if not text_rules.summary(body, text_rules.TEAM):
-            return
+        broken = text_rules.summary(body, text_rules.TEAM)
+        if broken:
+            raise refused(broken)
+        return
     rule = await binding_rule(request)
     broken = text_rules.summary(body, rule, pull=pull)
     if broken:
