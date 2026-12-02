@@ -42,7 +42,7 @@ OLDER_CODES = {"repo_read_only": "repo_not_accessible"}
 """Operation error codes of a newer contract -> the code an older guest knows."""
 START_ANSWER = (0, 11, 0)
 """The first guest version that knows the answer of a work VM that is still starting (13-work-vm.md section 3)."""
-RESOURCES = (0, 21, 0)
+RESOURCES = (0, 23, 0)
 """The first guest version that knows `resources` in the results of `workvm_exec`, `workvm.request` and `test.run`
 and `command`/`cwd` in the parameters of `workvm.request` (ADR-390)."""
 
