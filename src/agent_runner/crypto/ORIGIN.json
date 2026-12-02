@@ -295,8 +295,8 @@
     },
     {
       "copy": "tests/platform/runner/crypto/log/test_events.py",
-      "copy_sha256": "b2b0ff0dffa67936de9c8d5580c0ff0d34d973f8118ffc258e15421ef5b58477",
-      "sha256": "8b09881f21d825fe0e550d972804dc3b55fb610587349317fc9201292f16fc8a",
+      "copy_sha256": "3bd9861cc1537b4c3b6381755a10f9e06977462436f93bbc33b62af2a04ca67b",
+      "sha256": "731b4e8868fca33b7bb10dcf13f03bdced083494051b11d0fb146abfed92129e",
       "source": "tests/platform/hub/log/test_events.py"
     },
     {

@@ -6,12 +6,17 @@ ticket fields of `task.create`, and the history rows of a task through `GET /v1/
 from __future__ import annotations
 
 from typing import Any
+from uuid import UUID, uuid4
 
 import pytest
 
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.device import pull
+from agent_hub.errors import HubError
 from agent_hub.log.events import kind_rule
+from agent_hub.sessions.effects import Effects
+from agent_hub.sessions.taskstate import TaskRow
+from agent_hub.tasks import requests
 from tests.platform.hub.events.support import Json, Scene
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.tasks.support import Desk, audit_rows
@@ -247,6 +252,42 @@ def test_imported_and_the_initial_fields_of_a_new_task(desk: Desk) -> None:
         "/v1/tasks", json={**body, "task_id": new_id(), "imported": "yes"}, extensions={"contract": False}
     )
     assert malformed.status_code == 400
+
+
+def test_the_checks_of_a_task_a_session_captures_for_a_person(desk: Desk) -> None:
+    """`agent_hub.tasks.requests` (ADR-351), whose audit row now carries the initial fields: a member who does not read
+    the workgroup is refused, a `task.meta` without a header object is malformed, a known task ID is a conflict."""
+    scene = desk.scene
+    task = _capture(desk)
+    row = TaskRow(UUID(task), UUID(desk.org), UUID(desk.wg), UUID(scene.writer.id), "idle", None)
+    outsider = scene.world.user()
+    scene.world.join(scene.draft, outsider)
+
+    def request(person: str, task_id: str | None = None, meta: Json | None = None) -> requests.PersonRequest:
+        return requests.PersonRequest(
+            task_id=task_id or new_id(), assignee_id=person, meta_event=meta or _meta(desk, scene.writer, task)
+        )
+
+    asker = UUID(scene.writer.id)
+    with desk.hub.pool.connection() as connection:
+        assert requests.refusal(connection, request(scene.reader.id), row, asker) is None
+        assert requests.refusal(connection, request(outsider.id), row, asker) == "params_invalid"
+        with pytest.raises(HubError) as malformed:
+            requests.check_meta(request(scene.reader.id, meta={"header": "x"}), UUID(desk.wg))
+        assert malformed.value.detail == {"pointers": ["/person_request/meta_event/header"]}
+        with pytest.raises(HubError) as known:
+            requests.create(
+                connection,
+                row,
+                request(scene.reader.id, task_id=task),
+                operation=uuid4(),
+                session=uuid4(),
+                device=UUID(scene.device.id),
+                owner=asker,
+                now=desk.hub.clock(),
+                effects=Effects(),
+            )
+        assert known.value.code == "id_conflict"
 
 
 def test_the_history_of_a_task_through_the_org_audit(desk: Desk) -> None:
