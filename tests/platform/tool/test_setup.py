@@ -798,6 +798,7 @@ def test_diagnose_credentials_with_the_dfx_fallback(
     tool: Tool,
     hub: HubFake,
     account: User,
+    *,
     access: str,
     credential: dict[str, Any] | str | None,
     reason: str | None,
@@ -858,7 +859,10 @@ def _session(state: str, created: str, *transitions: tuple[str, str]) -> dict[st
             [_session("prompt_delivering", _at(1200), ("prompt_delivering", _at(900)), ("prompt_delivering", _at(60)))],
             "task_running",
         ),
-        ([_session("prompt_delivering", _at(1200), ("agent_starting", _at(1100)), ("prompt_delivering", _at(30)))], "task_running"),
+        (
+            [_session("prompt_delivering", _at(1200), ("agent_starting", _at(1100)), ("prompt_delivering", _at(30)))],
+            "task_running",
+        ),
         ([_session("prompt_delivering", _at(60))], "task_running"),
         ([_session("working", _at(1200), ("prompt_delivering", _at(1100)))], "task_running"),
         # only the newest session counts: an older one stuck before it was replaced is not the task's state

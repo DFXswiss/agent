@@ -101,7 +101,10 @@ _RUNNING = {"starting", "working", "idle", "running"}
 STARTING = frozenset({"agent_starting", "prompt_delivering"})
 """Session states before the agent has its prompt (`contracts/enums/session-states.json`)."""
 STUCK_SECONDS = 300
-"""How long a session may stay in a state of `STARTING` before diagnose names it (a start takes seconds)."""
+"""How long a session may stay in a state of `STARTING` before diagnose names it: the hub's `PROMPT_SECONDS` of
+`agent_hub.failover.watchdog` (a prompt that waits undelivered), which this package may not import
+(tests/platform/test_import_boundaries.py). The watchdog's longer `MAX_SECONDS` end such a session as `stalled`;
+diagnose tells the user earlier, while the session may still go on."""
 
 
 def task_next(row: dict[str, Any]) -> str | None:

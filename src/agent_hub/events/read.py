@@ -180,7 +180,10 @@ def _rows(
     clauses = ["scope_id = %s", "scope_seq < %s" if backwards else "scope_seq > %s"]
     params: list[Any] = [scope_id, before if backwards else after]
     if min_epoch > 1:  # every stored epoch is at least 1 (`hub.event` CHECK)
-        clauses.append("epoch >= %s")
+        # `+ 0`: a filter, not a range of `event_scope_epoch`; that index would read every later event of the held
+        # epochs and sort them, while the primary key yields the order and the filter passes almost every row after
+        # `first_seq` (module docstring)
+        clauses.append("epoch + 0 >= %s")
         params.append(min_epoch)
     if kinds is None:
         clauses.append("kind <> ALL(%s)")

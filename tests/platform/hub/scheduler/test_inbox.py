@@ -35,7 +35,7 @@ def test_a_device_still_catching_up_is_passed_over(world: World, fleet: Fleet) -
     desk.online(other, LOW)
     # nobody pulled since the connect: both count as catching up, the ordinary order decides
     assert catching_up(desk) == {device.id: True, other.id: True}
-    task, session = desk.started()
+    _task, session = desk.started()
     assert desk.session(session)["device_id"] == device.id
     # the incident: the better device still pages through the workgroup's events, the other one has drained them
     pull(fleet, desk, device, limit="1")

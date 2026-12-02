@@ -225,7 +225,8 @@ def test_the_first_held_epoch_follows_the_holders_rule_of_the_runner(world: Worl
     assert (holders, pull.log_held_epoch(log, newcomer.id, "wg", scene.wg)) == ({3}, 3)
     assert pull.log_held_epoch(log, newcomer.id, "wg", scene.wg) == 3  # cached by the head
     assert pull.log_held_epoch(log, scene.stranger.id, "wg", scene.wg) == 1
-    authored = replace(log.state, head="authored", epoch_authors={**log.state.epoch_authors, ("wg", scene.wg, 2): newcomer.id})
+    authors = {**log.state.epoch_authors, ("wg", scene.wg, 2): newcomer.id}
+    authored = replace(log.state, head="authored", epoch_authors=authors)
     changed = VerifiedLog(log.entries, (*log.states[:-1], authored))
     assert newcomer.id in changed.epoch_holders("wg", scene.wg, 2)
     assert pull.log_held_epoch(changed, newcomer.id, "wg", scene.wg) == 2

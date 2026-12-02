@@ -25,7 +25,8 @@ workgroup exists (the former `AGENT_HUB_VMS_PER_WG` is ignored): the free resour
   (`Candidate.catching_up`: its last pull did not drain the scope, so a new prompt would wait behind older events)
   goes after every device with room (levels 1-3) and before the level-4 devices. It is still chosen when no other
   device has room: no waiting reason is given for it, because the pull skips the epochs the device never held
-  (`agent_hub.device.pull`) and its catch-up is short, while a waiting task would only start later. Estimates: level 1 2500 ms, level 2 6500 ms, level 3 3000 ms with `pool_ready > 0` and 8000 ms without.
+  (`agent_hub.device.pull`) and its catch-up is short, while a waiting task would only start later. Estimates:
+  level 1 2500 ms, level 2 6500 ms, level 3 3000 ms with `pool_ready > 0` and 8000 ms without.
 - Nothing usable: `capacity_exhausted`, or `keys_pending` when only devices without the key had room;
   `credit_exhausted` when an online device was skipped for the credit (the task waits and is placed once credit is
   added). With a chosen device (`pinned`) the reasons are `placement_offline` and `placement_full`; with a chosen VM

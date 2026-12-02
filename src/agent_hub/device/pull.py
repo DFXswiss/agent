@@ -202,18 +202,6 @@ def pull_page(
     return PullPage({"events": events, "more": more}, tuple(drained))
 
 
-def pull(
-    connection: Connection,
-    view: DeviceView,
-    cursors: Sequence[Cursor],
-    *,
-    kinds: Collection[str] | None = None,
-    limit: int = PAGE_DEFAULT,
-) -> dict[str, Any]:
-    """The pull answer (module docstring)."""
-    return pull_page(connection, view, cursors, kinds=kinds, limit=limit).answer
-
-
 def record_drained(connection: Connection, device_id: UUID | str, drained: Sequence[str]) -> None:
     """Store the drained scopes of the device's last pull (module docstring); no write when they are unchanged."""
     found = sorted(drained)
