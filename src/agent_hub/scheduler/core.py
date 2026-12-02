@@ -20,12 +20,17 @@ workgroup exists (the former `AGENT_HUB_VMS_PER_WG` is ignored): the free resour
   (`Candidate.keys` False) is skipped as well (it could not open the task).
 - A platform device of an org whose credit is used up (`Candidate.unpaid`, KOR-31, ADR-062) is never chosen; own
   devices of the org still are.
-- The rest is ordered by (level, most free slots, most free VM memory budget, smallest device ID); the first one
-  wins. Before that order, a device whose inbox is still catching up on the workgroup's scope
-  (`Candidate.catching_up`: its last pull did not drain the scope, so a new prompt would wait behind older events)
-  goes after every device with room (levels 1-3) and before the level-4 devices. It is still chosen when no other
-  device has room: no waiting reason is given for it, because the pull skips the epochs the device never held
-  (`agent_hub.device.pull`) and its catch-up is short, while a waiting task would only start later. Estimates:
+- The rest is ordered by the free room of the device first (ADR-471, rule E-50: sessions, and the work VMs that run
+  beside them, go to the device with the most free room): a device without the capacity warning (`Capacity.low`)
+  before one with it, then the free RAM of the real host measured from the device with the most of it, in whole
+  session VMs (the sort key of `ranked`, `SPACE_STEP_MIB`: devices within one VM of the best one rank alike, so the
+  level decides there; a runner that does not report `memory_free_mib` counts as having none), then (level, most free
+  slots, most free VM memory budget, smallest device ID); the first one wins. Before that order, a device whose inbox
+  is still catching up on the workgroup's scope (`Candidate.catching_up`: its last pull did not drain the scope, so a
+  new prompt would wait behind older events) goes after every device with room (levels 1-3) and before the level-4
+  devices. It is still chosen when no other device has room: no waiting reason is given for it, because the pull
+  skips the epochs the device never held (`agent_hub.device.pull`) and its catch-up is short, while a waiting task
+  would only start later. Estimates:
   level 1 2500 ms, level 2 6500 ms, level 3 3000 ms with `pool_ready > 0` and 8000 ms without.
 - Nothing usable: `capacity_exhausted`, or `keys_pending` when only devices without the key had room;
   `credit_exhausted` when an online device was skipped for the credit (the task waits and is placed once credit is
@@ -50,6 +55,11 @@ ESTIMATE_RUNNING_MS = 2500
 ESTIMATE_STOPPED_MS = 6500
 ESTIMATE_POOL_MS = 3000
 ESTIMATE_CLONE_MS = 8000
+SPACE_STEP_MIB = 8192
+"""The free RAM of a device counts as equal to the best device's while it is less than one session VM (ADR-075
+addendum 5: 8 GiB) below it: there the level decides (a running VM of the workgroup before a new one), so one
+workgroup does not start a VM on every device for a difference that would not hold one more VM. Measured from the best
+device, not in fixed steps, so the best device and every device within one VM of it always rank alike."""
 NEW_VM_DISK_MIB = 20480
 """Free disk a new VM needs when the device reports `disk_free_mib` (the default `VM_DISK_GIB` of 20 GiB)."""
 DEVICE_OFFLINE = "device_offline"
@@ -141,6 +151,12 @@ class Capacity:
     def free_memory_mib(self) -> int:
         """The free part of the VM memory budget."""
         return max(self.vm_memory_budget_mib - self.vm_memory_used_mib, 0)
+
+    @property
+    def host_free_mib(self) -> int:
+        """The RAM the real host has free beyond its reserve (`memory_free_mib`, ADR-364); 0 for a runner that does not
+        report it."""
+        return self.optional.get("memory_free_mib", 0)
 
     @property
     def cpu_short(self) -> bool:
@@ -296,11 +312,15 @@ def ranked(candidates: Iterable[Candidate]) -> list[tuple[Candidate, Fit]]:
     """The usable candidates with their fit, in scheduler order."""
     found = [(item, item.fit()) for item in candidates if item.online and item.keys and not item.unpaid]
     usable = [(item, fit) for item, fit in found if fit.level > 0]
+    best = max((item.capacity.host_free_mib for item, _fit in usable), default=0)
     return sorted(
         usable,
         key=lambda pair: (
             pair[1].level == LAST_RESORT,
             pair[0].catching_up,
+            pair[0].capacity.low,
+            # whole session VMs less free RAM than the best device (ADR-471): within one VM the level decides
+            (best - pair[0].capacity.host_free_mib) // SPACE_STEP_MIB,
             pair[1].level,
             -pair[1].slots_free,
             -pair[0].capacity.free_memory_mib,

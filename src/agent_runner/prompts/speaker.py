@@ -30,7 +30,10 @@ produce it.
   the runner itself writes after a credit (`billing.pause`), a model pause (`model.fallback`) or a model rate limit
   (`model.retry`, FIX-02) names the platform, never a person. It is no new instruction; the continued turn keeps the
   acting user of the interrupted one (HOT-28, `credentials.acting`). `PLATFORM_BRANCH`: the notice of the branch
-  keeper (`github.keeper`, HOT-43) that the base of a pull request of the task moved, with the same acting user.
+  keeper (`github.keeper`, HOT-43) that a pull request of the task conflicts with its base or must renumber its
+  migrations (a moved base alone sends none, ADR-497), with the same acting user. `PLATFORM_RULE`: the answer to a
+  turn that ended with a moved target branch as its reason (`github.moved_target`, ADR-497), with the same acting
+  user.
 - **Older guest** (`register`, `unsupported`): a guest whose golden does not know the field refuses it with
   `400 request_invalid` (the line passed the contract, so nothing else can be meant). The registration is sent once
   more without it; this is logged (`runner.prompts speaker_unsupported ...`) and reported once per VM and daemon as
@@ -87,8 +90,12 @@ PLATFORM_RETRY = (
     " overload) and the interrupted instruction continues."
 )
 PLATFORM_BRANCH = (
-    PREFIX + "the platform (not a person): the base branch of a pull request of this task moved; this is a notice"
-    " about the branch, not a new instruction."
+    PREFIX + "the platform (not a person): a pull request of this task conflicts with its base branch or must renumber"
+    " its migrations; this is a notice about the branch, not a new instruction."
+)
+PLATFORM_RULE = (
+    PREFIX + "the platform (not a person): your last turn ended for a reason the session rules exclude, and the"
+    " interrupted work continues."
 )
 UNSUPPORTED = "speaker_unsupported"
 _SEPARATORS_RE = re.compile(r"[\W_]+")
