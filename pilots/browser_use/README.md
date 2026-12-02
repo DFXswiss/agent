@@ -111,8 +111,8 @@ Full table, notes and conclusion: [`bench/RESULTS.md`](bench/RESULTS.md). In sho
   - Element targets were still refused, because the `journal.py` fix needs a release.
   - Decision: the copy-paste helpers are not taken into production (see `bench/RESULTS.md`).
 - **Third measurement with the corrected helpers** (`bench/runs-2026-12-02-fixed-103b6ae.json`, review findings fixed,
-  no `wait_for`): 6 of 6 runs correct again; the helper arm cost +4 to +157 % (total +87 %) and was not faster. The
-  decision stands.
+  no `wait_for`): 6 of 6 runs correct again; the helper arm cost +4 to +157 % (total +87 %); its net time
+  was shorter only in download (38 s against about 57 s) and longer in multipage and table. The decision stands.
 
 ## Blockers and platform faults
 
