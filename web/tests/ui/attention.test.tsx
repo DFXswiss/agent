@@ -861,7 +861,7 @@ describe('the one overview of all tasks', () => {
     ]);
     expect(count('waiting')).toHaveTextContent('2Needs a decisionA question, an approval or a decision');
     expect(count('no_agent')).toHaveTextContent(
-      '5No agentNo agent is working: failed, paused, or the result is ready and waits for youof which 3 failed or paused',
+      '5No agentNo agent is working: failed, paused, not started, or the result is ready and waits for youof which 3 failed or paused',
     );
     expect(count('working')).toHaveTextContent('1RunningAn agent is starting or working');
     expect(count('done')).toHaveTextContent('4Finished todaySince midnight – not among the open ones');
@@ -897,9 +897,9 @@ describe('the one overview of all tasks', () => {
     expect(within(entry('i')).queryByTestId('tasks.row.state')).toBeNull();
     expect(within(entry('i')).queryByTestId('attention.item.agent')).toBeNull();
     expect(within(list).queryByText('In progress')).toBeNull();
-    // the line after the word follows the word: "Finished …" for the result, "Stuck for …" for the failure
+    // the line after the word follows the word: "Finished …" for the result, "Failed for …" for the failure
     expect(within(entry('i')).getByTestId('attention.item.since')).toHaveTextContent(/^Finished /);
-    expect(within(entry('r')).getByTestId('attention.item.since')).toHaveTextContent(/^Stuck for /);
+    expect(within(entry('r')).getByTestId('attention.item.since')).toHaveTextContent(/^Failed for /);
     expect(screen.queryByTestId('attention.group.needs_decision')).toBeNull();
     expect(t.client.calls.map((call) => call.target)).toContain(
       `/v1/orgs/${t.org}/attention?overview=no_agent&limit=50`,

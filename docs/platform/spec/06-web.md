@@ -420,13 +420,15 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   The computer is not reachable", "Question for you · The agent asks for your approval"); `question`, `assigned`,
   `idle`, `closed`, `working`, `starting` and an unknown reason add nothing. The line after it follows the state word,
   never the tile the card stands in: "Running for 5 min" (`working`), "Starting for …", "Waiting for …" (`question`,
-  `assigned`), "Stuck for …" (`failed`), "Paused for …", "Finished 14:05" (`result`, `closed`), "Captured 14:05"
+  `assigned`), "Failed for …" (`failed`), "Paused for …", "Finished 14:05" (`result`, `closed`), "Captured 14:05"
   (`none`); the subagents only while the agent works. The tile "No agent" reads "No agent is working: failed, paused,
-  or the result is ready and waits for you" with the note "of which 2 failed or paused" (the `blocked` records),
-  "Running" reads "An agent is starting or working".
-- **The same word everywhere**: the rows of the task lists (§5.1, §5.1a) show this word as their state badge (from the
-  row alone: "Result ready – waiting for you", never "Ready"), the head of a task and its tab "Details" (§5.2b) the
-  same line as the card. The ticket status of ADR-107 is a person's bookkeeping and always carries its name: "Ticket:
+  not started, or the result is ready and waits for you" with the note "of which 2 failed or paused" (the `blocked`
+  records), "Running" reads "An agent is starting or working".
+- **The same word everywhere**: the rows of the task lists (§5.1, §5.1a) show this word as their state badge ("Result
+  ready – waiting for you", never "Ready"): from the task's attention record and main session where the browser holds
+  them, else from what the list's overview filter says of the row (`overviewHint`: a row listed under "Needs a
+  decision" reads "Question for you", under "No agent" never "Starting"), else from the row; the head of a task and its
+  tab "Details" (§5.2b) show the same line as the card. The ticket status of ADR-107 is a person's bookkeeping and always carries its name: "Ticket:
   Begun" in a row, "Ticket status" in the fields of a task.
 - **Act without opening the task** (the next step, never only an explanation, E-05): `question` shows the agent's
   question (the sealed `operation.params` opened in the browser) with an answer field (sends a follow-up prompt);
@@ -563,8 +565,9 @@ workgroup uploads nothing again and re-sends the identical prompt.
 ### 5.1 Task list (`/o/:org/w/:wg`)
 
 Newest activity first (`GET /v1/workgroups/{wg}/tasks?order=activity`, KOR-32), with decrypted title, state badge
-(the one state of §4.0 from the row; the ticket status beside it reads "Ticket: …"), owner display name, last activity; filter by state. Composer at the top (same as §4.1) for users with `wg:write`. Task
-creation is possible in any workgroup with write access.
+(the one state of §4.0; the ticket status beside it reads "Ticket: …"), owner display name, last activity; filter by
+state. Composer at the top (same as §4.1) for users with `wg:write`. Task creation is possible in any workgroup with
+write access.
 
 **Volume (ADR-086 §1).** The rows are a windowed list (`tasks.list`; the home screen's recent tasks use the same list
 with 5 rows and no paging): newest first, 100 rows at first, 50 more per "older" move, at most 200 rows rendered;
@@ -717,8 +720,8 @@ the task keeps working.
   ("Workgroup without a name" until its name is known), the one state of the task's agent – the line of the start
   page's card (§4.0 "One state per card": "Result ready – waiting for you", "Agent is working", "Failed · …", "No agent
   started", …, from the task's attention record: `attention` of `GET /v1/tasks/{task}`, then the `attention` frames;
-  before it arrives the main session and the row decide), the same line as in the head of the task –, created by (the signed author, KOR-04) and when, the
-  last change (the later of the last activity and the last state change), and the total of the task's charges as a link
+  before it arrives the main session and the row decide), the same line as in the head of the task –, created by (the
+  signed author, KOR-04) and when, the last change (the later of the last activity and the last state change), and the total of the task's charges as a link
   to the tab Costs (`GET /v1/tasks/{task}/charges`, read again when the task changes its state and after a reconnect;
   left out when the hub refuses it with `forbidden` or `not_found`; any other failure is the Costs tab's alert with
   "Reload").

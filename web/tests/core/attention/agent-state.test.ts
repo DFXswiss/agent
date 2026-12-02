@@ -5,7 +5,14 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { AGENT_STATES, agentDetail, agentState, type AgentState, SINCE } from '../../../src/core/attention/agent-state';
+import {
+  AGENT_STATES,
+  agentDetail,
+  agentState,
+  type AgentState,
+  overviewHint,
+  SINCE,
+} from '../../../src/core/attention/agent-state';
 import { WEB_DIR } from '../../helpers';
 
 const catalog = (locale: string) =>
@@ -75,6 +82,26 @@ describe('the one state of a card', () => {
     const state = agentState({ attention: old, task: task('working'), session: 'working' });
     expect(state).toBe('paused');
     expect(agentDetail(old, state)).toBe(true);
+  });
+
+  it('keeps a list row filtered by an overview in that counter’s words without its record', () => {
+    const row = (state: string, main: string | null = 'm') =>
+      agentState({ attention: overviewHint(OVERVIEW, state), task: task(state, main), session: null });
+    let OVERVIEW: string | null = 'waiting';
+    // the row alone says "idle"; the hub listed it under "Needs a decision": a question, never "Result ready"
+    expect(row('idle')).toBe('question');
+    OVERVIEW = 'working';
+    expect(row('working')).toBe('working');
+    OVERVIEW = 'no_agent';
+    expect(row('idle')).toBe('result');
+    expect(row('idle', null)).toBe('none');
+    // a device that is not reachable: the row says "scheduling", the counter "No agent" – failed, never "Starting"
+    expect(row('scheduling')).toBe('failed');
+    expect(row('failed')).toBe('failed');
+    OVERVIEW = null;
+    expect(overviewHint(OVERVIEW, 'idle')).toBeNull();
+    expect(overviewHint('other', 'idle')).toBeNull();
+    expect(agentDetail(overviewHint('no_agent', 'failed'), 'failed')).toBe(false);
   });
 
   it('lets an open row overtake a done/closed record (a reopened task before the next frame)', () => {

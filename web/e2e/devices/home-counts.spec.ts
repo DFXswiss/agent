@@ -86,7 +86,7 @@ test('the start page shows one overview of all tasks, each counted once, a tile 
   await expect(tile(page, 'waiting')).toContainText('A question, an approval or a decision');
   await expect(tile(page, 'no_agent')).toContainText('No agent');
   await expect(tile(page, 'no_agent')).toContainText(
-    'No agent is working: failed, paused, or the result is ready and waits for you',
+    'No agent is working: failed, paused, not started, or the result is ready and waits for you',
   );
   await expect(tile(page, 'working')).toContainText('An agent is starting or working');
   await expect(tile(page, 'done')).toContainText('Since midnight – not among the open ones');

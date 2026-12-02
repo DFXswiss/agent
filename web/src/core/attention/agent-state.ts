@@ -19,7 +19,9 @@
 // - `none` "No agent started": a captured task without a main session (E-41), also under the hub's `done/idle`.
 //
 // The same word stands on the cards of the start page, in the rows of the task lists, in the head of a task and in
-// its tab "Details" (06-web.md sections 4.0, 5.1, 5.2b); the card's "since" line follows the word (`SINCE`).
+// its tab "Details" (06-web.md sections 4.0, 5.1, 5.2b); the card's "since" line follows the word (`SINCE`). A list
+// row uses the task's record where the browser holds it, else what its overview filter says (`overviewHint`), else
+// the row.
 //
 // Next to the state word the card shows the reason in plain words (`reason-text.ts`) only where it says more than the
 // word (`agentDetail`): "Frage an dich" needs no "The agent has a question" beside it, "Failed" needs the cause.
@@ -82,6 +84,22 @@ const TASK: Readonly<Record<string, AgentState>> = {
   failed: 'failed',
   closed: 'closed',
 };
+
+/**
+ * What a list filtered by an overview of the open tasks (`?overview=`, ADR-108) knows of a row's record without
+ * having it: its category (the hub listed the row there), so the row's word never contradicts the counter it was
+ * chosen by ("Needs a decision" never lists "Result ready"); null for any other list. The reason stays unknown ("").
+ */
+export function overviewHint(
+  overview: string | null | undefined,
+  state: string,
+): Pick<AttentionRow, 'category' | 'reason'> | null {
+  if (overview === 'waiting') return { category: 'needs_decision', reason: '' };
+  if (overview === 'working') return { category: 'working', reason: '' };
+  // "No agent": stuck (a failed or waiting row) or finished (an idle row)
+  if (overview === 'no_agent') return { category: state === 'idle' ? 'done' : 'blocked', reason: '' };
+  return null;
+}
 
 /** Without a usable record: the main session's state, else the task row's, else nothing started. */
 function fromRows(task: AgentStateInput['task'], session: string | null): AgentState {
