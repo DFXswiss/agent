@@ -70,7 +70,27 @@
                   "resets_at": "2026-12-01T13:00:00.000Z",
                   "release": "2026-12-01T13:00:00.000Z"
                 }
-              }
+              },
+              "later": [
+                {
+                  "from": "2026-12-01T13:00:00.000Z",
+                  "entry": {
+                    "label": "seat-a",
+                    "state": "exhausted",
+                    "readable": true,
+                    "used_percent": 20,
+                    "resets_at": "2026-12-05T00:00:00.000Z",
+                    "limited_at": null,
+                    "until": "2026-12-01T13:00:00.000Z",
+                    "fetched_at": "2026-12-01T12:10:00.000Z",
+                    "fable": {
+                      "used_percent": 20,
+                      "resets_at": "2026-12-05T00:00:00.000Z",
+                      "release": null
+                    }
+                  }
+                }
+              ]
             }
           ]
         }
