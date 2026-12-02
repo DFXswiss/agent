@@ -16,7 +16,7 @@ from agent_runner.credentials.cache import _store
 from agent_runner.crypto.encoding import b64u_encode
 from agent_runner.crypto.ids import uuid7
 from agent_runner.github import commit, signing
-from agent_runner.operations.extensions import OperationContext, OperationFailed
+from agent_runner.operations.extensions import CheckFailed, OperationContext, OperationFailed
 from agent_runner.orgs.db import session
 from agent_runner.orgs.keys import store_scope_key
 
@@ -485,10 +485,10 @@ def test_only_the_operators_fallback_escapes_the_company_rule() -> None:
     assert commit._company(operator, operator, "none") is False  # its signing stays the committer's choice
     assert commit._company(own, own, "none") is False
     for author, committer in ((own, company), (company, operator), (operator, company)):
-        with pytest.raises(commit.CheckFailed) as mixed:
+        with pytest.raises(CheckFailed) as mixed:
             commit._company(author, committer, None)
         assert mixed.value.message == commit.COMPANY_SAME
-    with pytest.raises(commit.CheckFailed) as unsigned:
+    with pytest.raises(CheckFailed) as unsigned:
         commit._company(company, company, "none")
     assert unsigned.value.message == commit.COMPANY_SIGNED
 

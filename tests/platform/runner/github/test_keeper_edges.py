@@ -17,6 +17,7 @@ import pytest
 from agent_runner.billing import pause as credit
 from agent_runner.credentials import acting
 from agent_runner.github import (
+    checkout,
     gitobj,
     heavy,
     identity,
@@ -357,6 +358,7 @@ def stage(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Stage:
     monkeypatch.setattr(merge_base, "fill", found.fill)
     monkeypatch.setattr(keeper, "merge_commit", found.merge_commit)
     monkeypatch.setattr(keeper, "refresh", yes)
+    monkeypatch.setattr(checkout, "modes_kept", yes)  # the directory holds git's modes (HOT-62)
     return found
 
 

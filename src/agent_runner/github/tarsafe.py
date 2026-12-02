@@ -22,7 +22,8 @@ file (`kind="file"`) and directory (`kind="dir"`), in archive order:
 
 `repack(source, target, strip_top=True, ...)` rewrites a GitHub tarball (`<owner>-<repo>-<sha7>/...`) as a plain tar
 without its top directory: one top directory shared by every member (`path_invalid` otherwise), PAX format, files
-`0600`, directories `0700`, owner `0`, modification time `0`; links are skipped, and so is every member with a
+`0600` - `0700` when the owner may execute the member (git's `100755`, HOT-62: the guest's import keeps that bit) -,
+directories `0700`, owner `0`, modification time `0`; links are skipped, and so is every member with a
 `protected` name: the names Claude Code reads as its instructions or configuration (`.claude/`, `.claude.json`,
 `.mcp.json`, `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`) and `.gitconfig`, compared case-insensitively on every segment
 (05 section 5.3; ATS-03, ADR-045). A repository may contain them, but a session must never see them as its own (prompt
@@ -38,6 +39,7 @@ from typing import IO, BinaryIO, Literal
 
 CHUNK = 1024 * 1024
 FILE_MODE = 0o600
+EXEC_MODE = 0o700
 DIR_MODE = 0o700
 _FORBIDDEN_SEGMENTS = frozenset({"", ".", ".."})
 PROTECTED_SEGMENTS = frozenset(
@@ -196,10 +198,12 @@ def copy_exact(reader: IO[bytes], size: int, write: Callable[[bytes], object]) -
         left -= len(data)
 
 
-def _info(path: str, kind: Literal["file", "dir", "symlink"], size: int) -> tarfile.TarInfo:
+def _info(
+    path: str, kind: Literal["file", "dir", "symlink"], size: int, *, executable: bool = False
+) -> tarfile.TarInfo:
     info = tarfile.TarInfo(path)
     info.type = tarfile.REGTYPE if kind == "file" else tarfile.DIRTYPE
-    info.mode = FILE_MODE if kind == "file" else DIR_MODE
+    info.mode = (EXEC_MODE if executable else FILE_MODE) if kind == "file" else DIR_MODE
     info.size = size
     info.mtime = 0
     info.uid = info.gid = 0
@@ -207,9 +211,10 @@ def _info(path: str, kind: Literal["file", "dir", "symlink"], size: int) -> tarf
     return info
 
 
-def member_info(path: str, kind: Literal["file", "dir"], size: int) -> tarfile.TarInfo:
-    """A plain-tar member header as `repack` writes it (files `0600`, directories `0700`, owner and time `0`)."""
-    return _info(path, kind, size)
+def member_info(path: str, kind: Literal["file", "dir"], size: int, *, executable: bool = False) -> tarfile.TarInfo:
+    """A plain-tar member header as `repack` writes it (files `0600`, executable files `0700`, directories `0700`, owner
+    and time `0`)."""
+    return _info(path, kind, size, executable=executable)
 
 
 def repack(
@@ -241,7 +246,7 @@ def repack(
                     stats.files -= 1
                     stats.bytes -= entry.size
                 continue
-            info = _info(path, entry.kind, entry.size)
+            info = _info(path, entry.kind, entry.size, executable=entry.kind == "file" and bool(entry.mode & 0o100))
             if entry.reader is None:
                 out.addfile(info)
                 continue

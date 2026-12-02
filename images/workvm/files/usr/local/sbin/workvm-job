@@ -39,8 +39,9 @@ relative to its parent with `O_NOFOLLOW | O_DIRECTORY`, files with `O_NOFOLLOW`.
   protected names (`PROTECTED`, case-insensitive; the guest's write policy) and git-ignored entries: `git ls-files -o
   -i --exclude-standard --directory` in ROOT when ROOT is inside a work tree, else with a temporary `GIT_DIR` and
   ROOT as work tree (so `.gitignore` rules apply without a repository), and again in every nested repository; without
-  git no ignore rules. The answer starts with `.workvm-pack.json` = `{files:[path], excluded:[path]}` (an excluded
-  directory ends with `/`), then the files (`0644`). More than `MAX_ENTRIES` entries or `MAX_BYTES` of content stop
+  git no ignore rules. The answer starts with `.workvm-pack.json` = `{files:[path], excluded:[path],
+  executable:[path]}` (an excluded directory ends with `/`; `executable` are the packed files whose owner execute bit
+  is set, HOT-62), then the files (`0755` for those, else `0644`). More than `MAX_ENTRIES` entries or `MAX_BYTES` of content stop
   the helper with exit code 2.
 
 Memory timeline (MEMORY-HEALTH, `workvm-job memory ID`; read by `agent_runner.workvm.jobmemory`). The supervisor of a
@@ -840,6 +841,7 @@ class Packing:
         self.archive = archive
         self.files: list[str] = []
         self.excluded: list[str] = []
+        self.executable: list[str] = []
         self.bytes = 0
 
     def counted(self) -> None:
@@ -869,13 +871,16 @@ class Packing:
                         raise SyncError("too large")
                 member = tarfile.TarInfo(path)
                 member.size = spool.tell()
-                member.mode = 0o644
+                executable = bool(info.st_mode & stat.S_IXUSR)
+                member.mode = 0o755 if executable else 0o644
                 member.mtime = int(info.st_mtime)
                 member.uid = member.gid = 0
                 member.uname = member.gname = ""
                 spool.seek(0)
                 self.archive.addfile(member, spool)
         self.files.append(path)
+        if executable:
+            self.executable.append(path)
         self.bytes += member.size
         self.counted()
 
@@ -926,7 +931,7 @@ def pack(root: str, out) -> dict:
                 packing.walk(base, "", directory, git_ignored(directory, False), 0)
         finally:
             os.close(base)
-        listing = {"files": packing.files, "excluded": packing.excluded}
+        listing = {"files": packing.files, "excluded": packing.excluded, "executable": packing.executable}
         data = json.dumps(listing, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
         head = tarfile.TarInfo(PACK_MANIFEST)
         head.size, head.mode, head.mtime = len(data), 0o644, 0
@@ -941,7 +946,8 @@ def pack(root: str, out) -> dict:
 
 
 def packfile(path: str, name: str, out) -> dict:
-    """Write a pack tar holding the one regular file `path` of the VM as `name` (a screenshot of `workvm_browse`)."""
+    """Write a pack tar holding the one regular file `path` of the VM as `name` (a screenshot of `workvm_browse`); a file
+    its owner may execute is `0700` and listed in `executable` (HOT-62)."""
     if not name_ok(name) or not os.path.isabs(path):
         raise SyncError("invalid file")
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
@@ -949,14 +955,15 @@ def packfile(path: str, name: str, out) -> dict:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode):
             raise SyncError("not a regular file")
-        listing = {"files": [name], "excluded": []}
+        executable = bool(info.st_mode & stat.S_IXUSR)
+        listing = {"files": [name], "excluded": [], "executable": [name] if executable else []}
         data = json.dumps(listing, sort_keys=True, separators=(",", ":")).encode("utf-8")
         with tarfile.open(fileobj=out, mode="w|", format=tarfile.PAX_FORMAT) as archive:
             head = tarfile.TarInfo(PACK_MANIFEST)
             head.size = len(data)
             archive.addfile(head, io.BytesIO(data))
             member = tarfile.TarInfo(name)
-            member.size, member.mode = info.st_size, 0o600
+            member.size, member.mode = info.st_size, 0o700 if executable else 0o600
             with os.fdopen(os.dup(fd), "rb") as source:
                 archive.addfile(member, source)
     finally:
