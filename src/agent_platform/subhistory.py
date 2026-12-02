@@ -1,24 +1,24 @@
 """`subscriptions history`: the course of "net x% free" per category and provider (SUB-HISTORY, ADR-091 §3c; twin of
 `web/src/core/subscriptions/history.ts` and the chart at the top of "My subscriptions").
 
-`subscriptions history [--range 1h|5h|24h|7d|30d|90d] [--fable] [--preview]` reads `GET /v1/me/subscriptions/history` for the
-range (steps of the web: 1, 5, 24 h in 5 min, 7 days in 30 min, 30 days in 2 h, 90 days in 6 h; the window ends with
-the step that holds now) and computes, as the web does, per step, category and provider the mean of the one figure of
-the subscriptions listed by `subscriptions list` (`net` of the page: per subscription the product of the shares left of
-its counted windows - 5 hours and week, with `--fable` 5 hours and the fuller of the week and the week of Fable -, 0 %
-while the hub's state counts it as not usable; one without a measurement and an unreadable one count in no total). The
-categories are those of the page: `workspace` ("DFX Workspace", every subscription sessions may use) and `view` ("View
-only", use "measure only"), each with its own total and its own gaps. A subscription counts in a step with its newest
-measurement up to the step's end, whatever its age, as on the page (the hub also gives the newest one before the range);
-a step in which no subscription was measured - none in the step and none at most `STALE_MS` before its end, now for the
-step that holds now - is `null` (a gap); a record used up until a release that has passed by then counts as usable
-again, as the page's list computes it. The token files of the organizations the verified platform log grants the
-operator's subscriptions count for the holder of the platform role `operator` (a file named like an own subscription -
-its record's own name, the primary one's sealed name - is that subscription, as on the page). The answer: the range,
-its span and step, and per category that holds a subscription and provider (`lines`) its points `{at, free_percent}`
-(the start of the step); with `--preview` also `preview`, how each line recovers over the next 7 days without further
-use (ADR-091 §3d, `agent_platform.subpreview`), from the same read. A malformed answer of the hub is
-`response_invalid`.
+`subscriptions history [--range 1h|5h|24h|7d|30d|90d] [--fable] [--preview]` reads `GET /v1/me/subscriptions/history`
+for the range (steps of the web: 1, 5, 24 h in 5 min, 7 days in 30 min, 30 days in 2 h, 90 days in 6 h; the window
+ends with the step that holds now) and computes, as the web does, per step, category and provider the mean of the one
+figure of the subscriptions listed by `subscriptions list` (`net` of the page: per subscription the product of the
+shares left of its counted windows - 5 hours and week, with `--fable` 5 hours and the fuller of the week and the week
+of Fable -, 0 % while the hub's state counts it as not usable; one without a measurement and an unreadable one count in
+no total). The categories are those of the page: `workspace` ("DFX Workspace", every subscription sessions may use)
+and `view` ("View only", use "measure only"), each with its own total and its own gaps. A subscription counts in a step
+with its newest measurement up to the step's end, whatever its age, as on the page (the hub also gives the newest one
+before the range); a step in which no subscription was measured - none in the step and none at most `STALE_MS` before
+its end, now for the step that holds now - is `null` (a gap); a record used up until a release that has passed by then
+counts as usable again, as the page's list computes it. The token files of the organizations the verified platform log
+grants the operator's subscriptions count for the holder of the platform role `operator` (a file named like an own
+subscription - its record's own name, the primary one's sealed name - is that subscription, as on the page). The
+answer: the range, its span and step, and per category that holds a subscription and provider (`lines`) its points
+`{at, free_percent}` (the start of the step); with `--preview` also `preview`, how each line recovers over the next 7
+days without further use (ADR-091 §3d, `agent_platform.subpreview`), from the same read. A malformed answer of the hub
+is `response_invalid`.
 """
 
 from __future__ import annotations

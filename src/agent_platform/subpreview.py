@@ -55,7 +55,8 @@ def file_sample(value: Any) -> dict[str, Any] | None:
     if found is None:
         return None
     # `file_sample` checked every later item (`from` a time, `entry` an object) and sorted them by `from`, as here
-    raw = sorted(((subhistory._ms(item["from"]) or 0, item["entry"]) for item in value.get("later") or []), key=lambda x: x[0])
+    items = value.get("later") or []
+    raw = sorted(((subhistory._ms(item["from"]) or 0, item["entry"]) for item in items), key=lambda x: x[0])
     later = [(start, _until(entry, item)) for (start, entry), (_start, item) in zip(found["later"], raw, strict=True)]
     return {**_until(found, value["entry"]), "later": later}
 
