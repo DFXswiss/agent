@@ -38,7 +38,6 @@ export interface PushDevice {
   readonly endpointSha256: string;
 }
 
-export const SUBSCRIPTIONS = '/v1/me/push-subscriptions';
 const KEY_BYTES = 65;
 
 function malformed(): never {
@@ -61,7 +60,7 @@ export async function fetchPushKey(client: PushClient): Promise<Uint8Array<Array
 
 /** `POST /v1/me/push-subscriptions`; returns the subscription ID. */
 export async function postSubscription(client: PushClient, body: SubscriptionBody, lang: PushLang): Promise<string> {
-  const answer = await client.request('POST', SUBSCRIPTIONS, { body: { ...body, lang } });
+  const answer = await client.request('POST', '/v1/me/push-subscriptions', { body: { ...body, lang } });
   if (!isRecord(answer) || typeof answer.subscription_id !== 'string') malformed();
   return answer.subscription_id;
 }
@@ -91,7 +90,7 @@ function parseDevice(value: unknown): PushDevice {
 
 /** `GET /v1/me/push-subscriptions`, newest first. */
 export async function listSubscriptions(client: PushClient): Promise<PushDevice[]> {
-  const body = await client.request('GET', SUBSCRIPTIONS);
+  const body = await client.request('GET', '/v1/me/push-subscriptions');
   if (!isRecord(body) || !Array.isArray(body.subscriptions)) malformed();
   return body.subscriptions.map(parseDevice).sort((a, b) => b.createdAt - a.createdAt);
 }
@@ -99,7 +98,7 @@ export async function listSubscriptions(client: PushClient): Promise<PushDevice[
 /** `DELETE /v1/me/push-subscriptions/{id}`; `not_found` counts as deleted. */
 export async function deleteSubscription(client: PushClient, id: string): Promise<void> {
   try {
-    await client.request('DELETE', `${SUBSCRIPTIONS}/${encodeURIComponent(id)}`);
+    await client.request('DELETE', `/v1/me/push-subscriptions/${encodeURIComponent(id)}`);
   } catch (error) {
     if (!(error instanceof HubError && error.code === 'not_found')) throw error;
   }

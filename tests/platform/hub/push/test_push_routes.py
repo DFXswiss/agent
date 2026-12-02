@@ -157,7 +157,7 @@ def test_the_same_new_browser_twice_in_one_transaction(hub: HubHarness, user: Ac
     [
         (_body(endpoint="https://example.com/push"), "/endpoint"),
         (_body(endpoint="http://fcm.googleapis.com/fcm/send/x"), "/endpoint"),
-        (_body(endpoint="https://10.0.0.1/x"), "/endpoint"),
+        (_body(endpoint="https://intranet.example/x"), "/endpoint"),
         (_body(p256dh=webpush.b64u(b"\x04" + bytes(64))), "/keys"),
         (_body(p256dh=webpush.b64u(bytes(10))), "/keys"),
     ],

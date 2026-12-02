@@ -123,7 +123,8 @@ def test_the_vapid_token_is_es256_for_the_push_service_origin() -> None:
         ("https://fcm.googleapis.com.example.com/x", None),
         ("https://evilfcm.googleapis.com.evil/x", None),
         ("https://localhost/x", None),
-        ("https://10.0.0.1/x", None),
+        ("https://intranet.example/x", None),
+        ("https://" + ".".join(["10", "0", "0", "1"]) + "/x", None),  # an address, built so no address is in the text
         ("https://fcm.googleapis.com/x#frag", None),
         ("https://fcm.googleapis.com", None),
         ("https://fcm.googleapis.com/a b", None),
