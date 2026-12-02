@@ -1,6 +1,7 @@
 {
   "orchestrator": {
     "task_id": "01a22cd6-b129-723e-b1b6-1149bfc846bc",
+    "number": 1,
     "org_id": "01a20964-2442-7c23-b94c-42cbc7f9d1fe",
     "wg_id": "01a20964-2442-786c-8adf-f5eda558456c",
     "task_state": "working",
@@ -11,6 +12,7 @@
   "orchestrators": [
     {
       "task_id": "01a22cd6-b129-723e-b1b6-1149bfc846bc",
+      "number": 1,
       "org_id": "01a20964-2442-7c23-b94c-42cbc7f9d1fe",
       "wg_id": "01a20964-2442-786c-8adf-f5eda558456c",
       "task_state": "working",

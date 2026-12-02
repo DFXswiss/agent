@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/me-orchestrator-get.response.json",
   "title": "GET /v1/me/orchestrator response",
-  "description": "the user's hosted orchestrators (ADR-320, ADR-432 section 7): orchestrators lists every one whose task is not closed, newest first (at most 100), each with its task in the user's private organization, the task's newest main session and that session's newest orchestrator agent; orchestrator is the first of them (null without one) for clients before ADR-432 section 7",
+  "description": "the user's hosted orchestrators (ADR-320, ADR-432 section 7): orchestrators lists every one whose task is not closed, newest first (at most 100; truncated: true when there are more), each with its number (the smallest no other open one of the user held at its creation, for the names Orchestrator, Orchestrator 2, ...), its task in the user's private organization, the task's newest main session and that session's newest orchestrator agent; orchestrator is the first of them (null without one) for clients before ADR-432 section 7",
   "type": "object",
   "properties": {
     "orchestrator": {
@@ -21,6 +21,11 @@
       "items": {
         "$ref": "#/$defs/hosted"
       }
+    },
+    "truncated": {
+      "type": "boolean",
+      "const": true,
+      "description": "the list was cut at 100 hosted orchestrators, the newest ones are listed (ADR-086 section 2)"
     }
   },
   "required": [
@@ -34,6 +39,10 @@
       "properties": {
         "task_id": {
           "$ref": "../common.json#/$defs/uuid"
+        },
+        "number": {
+          "type": "integer",
+          "minimum": 1
         },
         "org_id": {
           "$ref": "../common.json#/$defs/uuid"
@@ -124,6 +133,7 @@
       },
       "required": [
         "task_id",
+        "number",
         "org_id",
         "wg_id",
         "task_state",

@@ -595,14 +595,16 @@ reads the list; it creates, pairs and revokes nothing by itself.
 
 1. `GET /v1/me/orchestrator` (`user`, read audit `read.me.orchestrator`): `{orchestrators: [...], orchestrator}`.
    `orchestrators` holds every hosted orchestrator of the user whose task is not closed, newest first (at most 100),
-   each `{task_id, org_id, wg_id, task_state, created_at, session: {session_id, state, device_id} | null, agent:
+   each `{task_id, number, org_id, wg_id, task_state, created_at, session: {session_id, state, device_id} | null, agent:
    {agent_id, state, last_used_at} | null}` – the newest main session of the task and that session's newest
-   orchestrator agent (`state` as the agent list shows it). `orchestrator` is the first entry or null (for a web client
-   before ADR-432 §7). The page shows per entry the task's title, its state, the session's device and the agent's last
+   orchestrator agent (`state` as the agent list shows it); a longer list adds `truncated: true` and the page says that
+   only the newest 100 are shown. `number` is the smallest number no other open hosted orchestrator of the user held
+   at its creation; the page names the entry by it ("Orchestrator", "Orchestrator 2", ...) and shows the sealed title
+   below it where it differs. `orchestrator` is the first entry or null (for a web client before ADR-432 §7). The page shows per entry the task's title, its state, the session's device and the agent's last
    use, with **Open** and **Close**, and the button **New orchestrator**.
 2. **New orchestrator**: `POST /v1/tasks` in the default workgroup of the user's private organization (the verified
    log, `privateOf`) with a fixed first prompt and `orchestrator: true`. The hub stores one more row of
-   `hub.hosted_orchestrator` (one per task) and the task's snapshot of the built-in profile `orchestrator` in the
+   `hub.hosted_orchestrator` (one per task, with its number) and the task's snapshot of the built-in profile `orchestrator` in the
    creating transaction, audit `task.create` with `orchestrator: true`; the user's other hosted orchestrators do not
    matter (no `409 id_conflict` for an open one any more); `409 orchestrator_unavailable` (`not_private`) outside the
    user's private organization, `400 request_invalid` (`/orchestrator`) for a captured task or an analysis. Then the

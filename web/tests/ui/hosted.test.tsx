@@ -41,6 +41,7 @@ const T = Date.parse('2026-11-30T12:00:00.000Z');
 function hosted(t: TaskWorld, task: string, overrides: Partial<Hosted> = {}): Hosted {
   return {
     taskId: task,
+    number: task === FIRST ? 1 : 2,
     orgId: t.org,
     wgId: t.wg,
     taskState: 'working',
@@ -104,33 +105,53 @@ async function mount(locale: 'en' | 'de' = 'en') {
 beforeEach(() => {
   for (const mock of Object.values(mocks)) mock.mockReset();
   mocks.useTaskTitle.mockImplementation((task: string) =>
-    task === FIRST ? { status: 'verified', text: 'My first orchestrator' } : { status: 'missing' },
+    task === FIRST
+      ? { status: 'verified', text: 'My first orchestrator' }
+      : { status: 'verified', text: 'Orchestrator 2' },
   );
   mocks.closeHosted.mockResolvedValue(undefined);
-  mocks.loadHosted.mockResolvedValue([]);
+  mocks.loadHosted.mockResolvedValue(list());
 });
+
+/** The answer of `loadHosted`. */
+function list(entries: Hosted[] = [], truncated = false) {
+  return { entries, truncated };
+}
 
 describe('OrchestratorScreen', () => {
   it('lists the hosted orchestrators and starts, pairs or revokes nothing when it opens', async () => {
     const t = await taskWorld();
-    mocks.loadHosted.mockResolvedValue([
-      hosted(t, FIRST),
-      hosted(t, SECOND, { taskState: 'idle', session: null, agent: null }),
-    ]);
+    mocks.loadHosted.mockResolvedValue(
+      list([hosted(t, FIRST), hosted(t, SECOND, { taskState: 'idle', session: null, agent: null })]),
+    );
     await mount();
     const items = await screen.findAllByTestId('hosted.item');
     expect(items.map((item) => item.dataset.task)).toEqual([FIRST, SECOND]);
     const [first, second] = items;
-    expect(first).toHaveTextContent('My first orchestrator');
+    // the numbered name, and the sealed title only where it differs
+    expect(first!.querySelector('[data-testid="hosted.item.title"]')).toHaveTextContent(/^Orchestrator$/);
+    expect(first!.querySelector('[data-testid="hosted.item.sealed-title"]')).toHaveTextContent('My first orchestrator');
+    expect(second!.querySelector('[data-testid="hosted.item.title"]')).toHaveTextContent('Orchestrator 2');
+    expect(second!.querySelector('[data-testid="hosted.item.sealed-title"]')).toBeNull();
+    expect(screen.queryByTestId('hosted.truncated')).toBeNull();
     expect(first).toHaveTextContent('Working');
     expect(first).toHaveTextContent('Device:');
     expect(first).toHaveTextContent('Last used');
-    expect(second).toHaveTextContent('Orchestrator');
     expect(second).toHaveTextContent('Idle');
     expect(second).toHaveTextContent('Device: not assigned yet');
     expect(second).toHaveTextContent('Not used yet');
     expect(mocks.startHosted).not.toHaveBeenCalled();
     expect(mocks.closeHosted).not.toHaveBeenCalled();
+  });
+
+  it('says when the hub cut the list', async () => {
+    const t = await taskWorld();
+    mocks.loadHosted.mockResolvedValue(list([hosted(t, FIRST)], true));
+    await mount();
+    expect(await screen.findByTestId('hosted.truncated')).toHaveTextContent('100 newest');
+    document.body.innerHTML = '';
+    await mount('de');
+    expect(await screen.findByTestId('hosted.truncated')).toHaveTextContent('100 neusten');
   });
 
   it('says when there is none, in German too, and loads again after a failure', async () => {
@@ -146,13 +167,13 @@ describe('OrchestratorScreen', () => {
   });
 
   it('shows the loading state and ignores answers that come after the page was left', async () => {
-    const pending = later<Hosted[]>();
+    const pending = later<ReturnType<typeof list>>();
     mocks.loadHosted.mockReturnValueOnce(pending.promise);
     const { view } = await mount();
     expect(screen.getByTestId('hosted.loading')).toBeInTheDocument();
     view.unmount();
-    await act(async () => pending.resolve([]));
-    const failing = later<Hosted[]>();
+    await act(async () => pending.resolve(list()));
+    const failing = later<ReturnType<typeof list>>();
     mocks.loadHosted.mockReturnValueOnce(failing.promise);
     const again = await mount();
     again.view.unmount();
@@ -175,7 +196,7 @@ describe('OrchestratorScreen', () => {
 
   it('opens one, tries again after a refusal (a created one by its task) and goes back to the list', async () => {
     const t = await taskWorld();
-    mocks.loadHosted.mockResolvedValue([hosted(t, FIRST)]);
+    mocks.loadHosted.mockResolvedValue(list([hosted(t, FIRST)]));
     await mount();
     mocks.startHosted.mockRejectedValueOnce(new HubError('pairing_mismatch', 0));
     fireEvent.click(await screen.findByTestId('hosted.item.open'));
@@ -213,7 +234,7 @@ describe('OrchestratorScreen', () => {
 
   it('closes one after asking, says when closing fails, and closes nothing when cancelled', async () => {
     const t = await taskWorld();
-    mocks.loadHosted.mockResolvedValue([hosted(t, FIRST), hosted(t, SECOND)]);
+    mocks.loadHosted.mockResolvedValue(list([hosted(t, FIRST), hosted(t, SECOND)]));
     await mount();
     const [, second] = await screen.findAllByTestId('hosted.item.close');
     fireEvent.click(second!);
@@ -230,7 +251,7 @@ describe('OrchestratorScreen', () => {
     await act(async () => pending.reject(new HubError('forbidden', 403)));
     expect(await screen.findByTestId('hosted.close-dialog.error')).toHaveAttribute('data-code', 'forbidden');
     // closed: the list is read again and names only the other one
-    mocks.loadHosted.mockResolvedValue([hosted(t, FIRST)]);
+    mocks.loadHosted.mockResolvedValue(list([hosted(t, FIRST)]));
     fireEvent.click(screen.getByTestId('hosted.close-dialog.confirm'));
     await waitFor(() => expect(screen.queryByTestId('hosted.close-dialog')).toBeNull());
     expect(mocks.closeHosted.mock.calls.at(-1)![1]).toBe(SECOND);

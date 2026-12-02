@@ -7,7 +7,6 @@
   "new": "New orchestrator",
   "open": "Open",
   "close": "Close",
-  "untitled": "Orchestrator",
   "created": "Created {time}",
   "device": "Device: {device}",
   "device.none": "Device: not assigned yet",
@@ -34,5 +33,6 @@
   "retry": "Try again",
   "task.title": "Orchestrator",
   "task.prompt": "You are my orchestrator. Get an overview of my open tasks and report briefly what runs, what waits and what needs a decision.",
-  "label": "My hosted orchestrator"
+  "label": "My hosted orchestrator",
+  "truncated": "Only your 100 newest open orchestrators are shown."
 }

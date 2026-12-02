@@ -141,8 +141,39 @@ def test_the_list_names_at_most_the_newest_listed(world: World, monkeypatch: pyt
     user = world.user()
     draft = world.private_org(user)
     monkeypatch.setattr(hosted, "LISTED", 2)
-    sent = created(world, user, draft, 3)
-    assert [entry["task_id"] for entry in me(user)["orchestrators"]] == [sent[2]["task_id"], sent[1]["task_id"]]
+    sent = created(world, user, draft, 2)
+    assert "truncated" not in me(user)  # exactly LISTED: complete
+    sent += created(world, user, draft, 1)
+    listed = me(user)
+    assert [entry["task_id"] for entry in listed["orchestrators"]] == [sent[2]["task_id"], sent[1]["task_id"]]
+    assert listed["truncated"] is True
+
+
+def test_each_new_one_gets_the_smallest_number_no_open_one_holds(world: World) -> None:
+    """ADR-432 section 7: "Orchestrator", "Orchestrator 2", ... - the numbers of the user's open hosted orchestrators;
+    a closed one's number is free again; another user counts on their own."""
+    user = world.user()
+    draft = world.private_org(user)
+
+    def numbers() -> dict[str, int]:
+        return {entry["task_id"]: entry["number"] for entry in me(user)["orchestrators"]}
+
+    sent = [item["task_id"] for item in created(world, user, draft, 3)]
+    assert numbers() == {sent[0]: 1, sent[1]: 2, sent[2]: 3}
+    assert user.browser.post(f"/v1/tasks/{sent[1]}/close", json={}).status_code == 200
+    fourth = created(world, user, draft, 1)[0]["task_id"]
+    assert numbers() == {sent[0]: 1, sent[2]: 3, fourth: 2}
+    fifth = created(world, user, draft, 1)[0]["task_id"]
+    assert numbers()[fifth] == 4
+    for task in (sent[0], sent[2], fourth, fifth):
+        assert user.browser.post(f"/v1/tasks/{task}/close", json={}).status_code == 200
+    assert numbers() == {}
+    created(world, user, draft, 1)
+    assert list(numbers().values()) == [1]
+    other = world.user()
+    other_draft = world.private_org(other)
+    created(world, other, other_draft, 1)
+    assert [entry["number"] for entry in me(other)["orchestrators"]] == [1]
 
 
 def test_only_in_the_users_own_private_organization(world: World) -> None:
@@ -202,7 +233,7 @@ def hosted_scene(world: World, fleet: Fleet) -> Scene:
     now = world.hub.clock()
     execute(
         world.hub,
-        "INSERT INTO hub.hosted_orchestrator (user_id, task_id, created_at) VALUES (%s, %s, %s)",
+        "INSERT INTO hub.hosted_orchestrator (user_id, task_id, created_at, number) VALUES (%s, %s, %s, 1)",
         scene.user.id,
         scene.task,
         now,
@@ -314,7 +345,7 @@ def test_closing_one_hosted_orchestrator_leaves_the_others(world: World, fleet: 
     second, second_session = insert_session(world.hub, scene.draft, scene.user, scene.device)
     execute(
         world.hub,
-        "INSERT INTO hub.hosted_orchestrator (user_id, task_id, created_at) VALUES (%s, %s, %s)",
+        "INSERT INTO hub.hosted_orchestrator (user_id, task_id, created_at, number) VALUES (%s, %s, %s, 2)",
         scene.user.id,
         second,
         world.hub.clock(),

@@ -16,6 +16,7 @@ import { PageUser } from '../helpers/user.ts';
 
 interface Hosted {
   readonly task_id: string;
+  readonly number: number;
   readonly org_id: string;
   readonly session: { readonly session_id: string; readonly state: string } | null;
   readonly agent: { readonly agent_id: string; readonly state: string } | null;
@@ -83,6 +84,7 @@ test('the menu entry lists the hosted orchestrators; new, open and close act on 
   await page.getByTestId('hosted.new').click();
   await expect(page.getByTestId('hosted.progress')).toContainText('Starting the orchestrator…');
   const found = await created(user, 1);
+  expect(found.number).toBe(1);
   expect(found.org_id).toBe(ada.org);
   await expect(page.getByTestId('hosted.step')).toHaveText('The session is starting');
   await walk(found.session.session_id, [...START_STEPS, 'working'], { intervalMs: 20 });
@@ -126,6 +128,7 @@ test('the menu entry lists the hosted orchestrators; new, open and close act on 
   await page.getByTestId('hosted.new').click();
   const second = await created(user, 2);
   expect(second.task_id).not.toBe(found.task_id);
+  expect(second.number).toBe(2);
   await walk(second.session.session_id, [...START_STEPS, 'working'], { intervalMs: 20 });
   const secondAgent = await approve(origin, user, second.session.session_id);
   await expect(page).toHaveURL(new RegExp(`/o/${ada.org}/t/${second.task_id}$`));
@@ -136,6 +139,8 @@ test('the menu entry lists the hosted orchestrators; new, open and close act on 
   await navigateInApp(page, `/o/${ada.org}`);
   await openFromMenu(page);
   await expect(page.getByTestId('hosted.item')).toHaveCount(2);
+  await expect(item(page, found.task_id).getByTestId('hosted.item.title')).toHaveText('Orchestrator');
+  await expect(item(page, second.task_id).getByTestId('hosted.item.title')).toHaveText('Orchestrator 2');
   await item(page, second.task_id).getByTestId('hosted.item.close').click();
   await page.getByTestId('hosted.close-dialog.cancel').click();
   await expect(page.getByTestId('hosted.item')).toHaveCount(2);

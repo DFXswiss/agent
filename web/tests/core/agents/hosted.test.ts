@@ -9,6 +9,8 @@ import {
   closeHosted,
   type HostedEnv,
   loadHosted,
+  nextNumber,
+  numberedTitle,
   parseHosted,
   privateOrg,
   START_MS,
@@ -76,8 +78,8 @@ const USED = '2026-11-30T12:05:00.000Z';
 
 type Answer = Record<string, unknown>;
 
-function entry(t: TaskWorld, session: Answer | null, agent: Answer | null = null, task = TASK): Answer {
-  return { task_id: task, org_id: t.org, wg_id: t.wg, task_state: 'working', created_at: T, session, agent };
+function entry(t: TaskWorld, session: Answer | null, agent: Answer | null = null, task = TASK, number = 2): Answer {
+  return { task_id: task, number, org_id: t.org, wg_id: t.wg, task_state: 'working', created_at: T, session, agent };
 }
 
 /** The answer of `GET /v1/me/orchestrator` with `entries` (newest first). */
@@ -87,7 +89,7 @@ function listed(...entries: Answer[]): Answer {
 
 /** The answer with the orchestrator of `TASK` in this state, next to another one. */
 function hosted(t: TaskWorld, session: Answer | null, agent: Answer | null = null): Answer {
-  return listed(entry(t, running('working'), ACTIVE, OTHER), entry(t, session, agent));
+  return listed(entry(t, running('working'), ACTIVE, OTHER, 1), entry(t, session, agent));
 }
 
 const running = (state = 'idle'): Answer => ({ session_id: SESSION, state, device_id: null });
@@ -148,13 +150,18 @@ beforeEach(() => {
 describe('parseHosted', () => {
   it('reads none, several, a task without a session and a full answer, and refuses a malformed one', async () => {
     const { t } = await scene();
-    expect(parseHosted(listed())).toEqual([]);
-    const [other, one] = parseHosted(hosted(t, null));
-    expect(other).toMatchObject({ taskId: OTHER, agent: { agentId: PAIRING, lastUsedAt: Date.parse(USED) } });
-    expect(one).toMatchObject({ taskId: TASK, orgId: t.org, session: null, agent: null });
+    expect(parseHosted(listed())).toEqual({ entries: [], truncated: false });
+    expect(parseHosted({ ...listed(), truncated: true }).truncated).toBe(true);
+    const [other, one] = parseHosted(hosted(t, null)).entries;
+    expect(other).toMatchObject({
+      taskId: OTHER,
+      number: 1,
+      agent: { agentId: PAIRING, lastUsedAt: Date.parse(USED) },
+    });
+    expect(one).toMatchObject({ taskId: TASK, number: 2, orgId: t.org, session: null, agent: null });
     const [, full] = parseHosted(
       hosted(t, { ...running(), device_id: 'd' }, { agent_id: PAIRING, state: 'confirmed', last_used_at: null }),
-    );
+    ).entries;
     expect(full?.session).toEqual({ sessionId: SESSION, state: 'idle', deviceId: 'd' });
     expect(full?.agent).toEqual({ agentId: PAIRING, state: 'confirmed', lastUsedAt: null });
     const base = entry(t, null);
@@ -165,6 +172,9 @@ describe('parseHosted', () => {
       { orchestrators: {} },
       { orchestrators: [1] },
       { orchestrators: [{ ...base, task_id: 3 }] },
+      { orchestrators: [{ ...base, number: 0 }] },
+      { orchestrators: [{ ...base, number: 1.5 }] },
+      { orchestrators: [{ ...base, number: '2' }] },
       { orchestrators: [{ ...base, session: 'x' }] },
       { orchestrators: [{ ...base, agent: 'x' }] },
       { orchestrators: [{ ...base, agent: { ...ACTIVE, last_used_at: 3 } }] },
@@ -176,12 +186,25 @@ describe('parseHosted', () => {
   it('loads through the client and finds only the private organization', async () => {
     const s = await scene();
     s.answers.push(listed());
-    expect(await loadHosted(s.t.client)).toEqual([]);
+    expect(await loadHosted(s.t.client)).toEqual({ entries: [], truncated: false });
     ensureOrg(s.t.store, '01a22cdd-0000-7000-8000-000000000000'); // known, its log not read yet
     expect(privateOrg(s.t.context, s.t.me.id)).toBe(s.t.org);
     expect(privateOrg(s.t.context, s.t.devices[0]!.id)).toBeNull();
     const shared = await scene({ private: false });
     expect(privateOrg(shared.t.context, shared.t.me.id)).toBeNull();
+  });
+});
+
+describe('numberedTitle and nextNumber', () => {
+  it('names the first one plainly and the others with their number, and finds the smallest free number', async () => {
+    const { t } = await scene();
+    expect(numberedTitle('Orchestrator', 1)).toBe('Orchestrator');
+    expect(numberedTitle('Orchestrator', 3)).toBe('Orchestrator 3');
+    const [first, second] = parseHosted(hosted(t, null)).entries;
+    expect(nextNumber([])).toBe(1);
+    expect(nextNumber([first!, second!])).toBe(3);
+    expect(nextNumber([second!])).toBe(1);
+    expect(nextNumber([first!, { ...second!, number: 3 }])).toBe(2);
   });
 });
 
@@ -204,7 +227,12 @@ describe('startHosted', () => {
 
   it('creates a new one next to the others, waits for the session and approves it in the background', async () => {
     const s = await scene();
-    s.answers.push(hosted(s.t, null), hosted(s.t, running('starting')), hosted(s.t, running('idle')));
+    s.answers.push(
+      listed(entry(s.t, running('working'), ACTIVE, OTHER, 1)),
+      hosted(s.t, null),
+      hosted(s.t, running('starting')),
+      hosted(s.t, running('idle')),
+    );
     agentsSay(s.t, 'confirmed', 'active');
     const steps: [Step, string | null][] = [];
     const started = await startHosted(s.env, null, (step, task) => steps.push([step, task]));
@@ -219,7 +247,7 @@ describe('startHosted', () => {
       org: s.t.org,
       wg: s.t.wg,
       prompt: 'You are my orchestrator.',
-      title: 'Orchestrator',
+      title: 'Orchestrator 2',
     });
     expect(mocks.sendTask.mock.calls[0]![1].body.orchestrator).toBe(true);
     // a task without a session yet is prompted once, then waited for

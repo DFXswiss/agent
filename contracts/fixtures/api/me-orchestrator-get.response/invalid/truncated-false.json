@@ -1,0 +1,59 @@
+{
+  "orchestrator": {
+    "task_id": "01a22cd6-b129-723e-b1b6-1149bfc846bc",
+    "number": 1,
+    "org_id": "01a20964-2442-7c23-b94c-42cbc7f9d1fe",
+    "wg_id": "01a20964-2442-786c-8adf-f5eda558456c",
+    "task_state": "working",
+    "created_at": "2026-11-30T12:00:00.000Z",
+    "session": {
+      "session_id": "01a22cdd-9c7d-774b-b550-7da7c7bb9bee",
+      "state": "working",
+      "device_id": "01a20964-2442-7aaa-8adf-f5eda558456c"
+    },
+    "agent": {
+      "agent_id": "01a22cdd-9c7d-7aaa-b550-7da7c7bb9bee",
+      "state": "active",
+      "last_used_at": "2026-11-30T12:05:00.000Z"
+    }
+  },
+  "orchestrators": [
+    {
+      "task_id": "01a22cd6-b129-723e-b1b6-1149bfc846bc",
+      "number": 1,
+      "org_id": "01a20964-2442-7c23-b94c-42cbc7f9d1fe",
+      "wg_id": "01a20964-2442-786c-8adf-f5eda558456c",
+      "task_state": "working",
+      "created_at": "2026-11-30T12:00:00.000Z",
+      "session": {
+        "session_id": "01a22cdd-9c7d-774b-b550-7da7c7bb9bee",
+        "state": "working",
+        "device_id": "01a20964-2442-7aaa-8adf-f5eda558456c"
+      },
+      "agent": {
+        "agent_id": "01a22cdd-9c7d-7aaa-b550-7da7c7bb9bee",
+        "state": "active",
+        "last_used_at": "2026-11-30T12:05:00.000Z"
+      }
+    },
+    {
+      "task_id": "01a22cd6-b129-7aaa-b1b6-1149bfc846bc",
+      "number": 2,
+      "org_id": "01a20964-2442-7c23-b94c-42cbc7f9d1fe",
+      "wg_id": "01a20964-2442-786c-8adf-f5eda558456c",
+      "task_state": "working",
+      "created_at": "2026-11-30T12:00:00.000Z",
+      "session": {
+        "session_id": "01a22cdd-9c7d-774b-b550-7da7c7bb9bee",
+        "state": "working",
+        "device_id": "01a20964-2442-7aaa-8adf-f5eda558456c"
+      },
+      "agent": {
+        "agent_id": "01a22cdd-9c7d-7bbb-b550-7da7c7bb9bee",
+        "state": "confirmed",
+        "last_used_at": null
+      }
+    }
+  ],
+  "truncated": false
+}

@@ -223,7 +223,7 @@ class Estate:
             ),
             (
                 # the hosted orchestrator of the writer (ADR-320): exported with its task
-                "INSERT INTO hub.hosted_orchestrator (user_id, task_id, created_at) VALUES (%s, %s, %s)",
+                "INSERT INTO hub.hosted_orchestrator (user_id, task_id, created_at, number) VALUES (%s, %s, %s, 1)",
                 (writer.id, self.task, now),
             ),
             (

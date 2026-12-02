@@ -188,9 +188,10 @@ Task rows carry `analysis` (`{scope,since,until}` of an analysis task, null othe
 11-agent-access.md §11a): only in the user's private organization (`409 orchestrator_unavailable`, `not_private`), any
 number per user, never captured, with `analysis` or with `local_session` (`400 request_invalid` `/orchestrator`); the
 task gets the built-in profile `orchestrator`, which is never changed.
-`GET /v1/me/orchestrator` (`user`) answers `{orchestrators: [{task_id, org_id, wg_id, task_state, created_at, session,
-agent}], orchestrator: null | <the first of orchestrators>}`: the user's hosted orchestrators whose task is not closed,
-newest first, at most 100; `agent` carries `last_used_at`.
+`GET /v1/me/orchestrator` (`user`) answers `{orchestrators: [{task_id, number, org_id, wg_id, task_state, created_at,
+session, agent}], orchestrator: null | <the first of orchestrators>, truncated?: true}`: the user's hosted
+orchestrators whose task is not closed, newest first, at most 100 (`truncated` when there are more); `number` is the
+smallest number no other open one of the user held at its creation; `agent` carries `last_used_at`.
 
 **Captured tasks (KOR-77, ADR-107, E-41).** `POST /v1/tasks` with `events:[task.meta]` alone captures a task without
 an agent: no session and no scheduler decision, state `idle`, answer `session: null`, audit `task.create` with

@@ -1,5 +1,6 @@
 // The page behind the menu entry "Orchestrator" (ADR-320 section 1, ADR-432 section 7): the list of the user's hosted
-// orchestrators (title, state, device, last use; `loadHosted`) - opening the page reads the list and does nothing else.
+// orchestrators (the numbered name, the sealed title when it differs, state, device, last use; `loadHosted`, with a hint
+// when the hub cut the list) - opening the page reads the list and does nothing else.
 // "New orchestrator" creates one more, "Open" starts the chosen one: both show only the progress ("Starting the
 // orchestrator…" and the current step) while `startHosted` creates or finds it, waits for its session and approves it
 // in the background (no dialog, no further passkey gesture: the unlocked identity of this browser session is the
@@ -9,7 +10,15 @@
 // an expired sign-in signs in again and comes back here.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { closeHosted, type Hosted, loadHosted, type Step, startHosted } from '../../../core/agents/hosted';
+import {
+  closeHosted,
+  type Hosted,
+  type HostedList,
+  loadHosted,
+  numberedTitle,
+  type Step,
+  startHosted,
+} from '../../../core/agents/hosted';
 import { formatEventTime } from '../../../core/i18n';
 import { useNow } from '../../countdown/useNow';
 import { useI18n } from '../../i18n';
@@ -44,23 +53,30 @@ function Entry({
 }) {
   const { t, locale } = useI18n();
   const title = useTaskTitle(entry.taskId);
-  const name = useDeviceNames([entry.orgId]);
+  const deviceName = useDeviceNames([entry.orgId]);
   const now = useNow(false);
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const time = (at: number) => formatEventTime(at, { locale, timeZone, now });
   const device = entry.session?.deviceId ?? null;
   const used = entry.agent?.lastUsedAt ?? null;
+  const name = numberedTitle(t('hosted.task.title'), entry.number);
+  const sealed = title.status === 'verified' && title.text !== name ? title.text : null;
   return (
     <li className="flex flex-col gap-2 py-3" data-testid="hosted.item" data-task={entry.taskId}>
       <div className="flex flex-col gap-1">
         <span className="font-semibold break-words" data-testid="hosted.item.title">
-          {title.status === 'verified' ? title.text : t('hosted.untitled')}
+          {name}
         </span>
+        {sealed !== null && (
+          <span className="text-sm break-words text-gray-700" data-testid="hosted.item.sealed-title">
+            {sealed}
+          </span>
+        )}
         <span className="text-sm" data-testid="hosted.item.state" data-state={entry.taskState}>
           {t(`hosted.state.${entry.taskState}`)}
         </span>
         <span className="text-sm text-gray-700" data-testid="hosted.item.device">
-          {device === null ? t('hosted.device.none') : t('hosted.device', { device: name(device) })}
+          {device === null ? t('hosted.device.none') : t('hosted.device', { device: deviceName(device) })}
         </span>
         <span className="text-sm text-gray-600" data-testid="hosted.item.created">
           {t('hosted.created', { time: time(entry.createdAt) })}
@@ -85,7 +101,7 @@ export function OrchestratorScreen() {
   const { app } = useAppEnv();
   const { t, error } = useI18n();
   const navigate = useNavigate();
-  const [list, setList] = useState<readonly Hosted[] | null>(null);
+  const [list, setList] = useState<HostedList | null>(null);
   const [loadFailed, setLoadFailed] = useState<string | null>(null);
   const [start, setStart] = useState<Start | null>(null);
   const [closing, setClosing] = useState<Hosted | null>(null);
@@ -211,11 +227,11 @@ export function OrchestratorScreen() {
         </div>
       ) : list === null ? (
         <p data-testid="hosted.loading">{t('hosted.loading')}</p>
-      ) : list.length === 0 ? (
+      ) : list.entries.length === 0 ? (
         <p data-testid="hosted.empty">{t('hosted.empty')}</p>
       ) : (
         <ul className="flex flex-col divide-y divide-gray-200" data-testid="hosted.list">
-          {list.map((entry) => (
+          {list.entries.map((entry) => (
             <Entry
               key={entry.taskId}
               entry={entry}
@@ -224,6 +240,11 @@ export function OrchestratorScreen() {
             />
           ))}
         </ul>
+      )}
+      {list?.truncated === true && (
+        <p role="status" className="text-sm text-gray-700" data-testid="hosted.truncated">
+          {t('hosted.truncated')}
+        </p>
       )}
       {closing !== null && (
         <Dialog title={t('hosted.close.title')} testId="hosted.close-dialog" busy={busy} onClose={cancelClose}>

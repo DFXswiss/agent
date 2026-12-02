@@ -1,5 +1,7 @@
 // The user's hosted orchestrators behind the menu entry "Orchestrator" (ADR-320, ADR-432 section 7; 11-agent-access.md
-// section 11a). A user has any number of them; the page lists them (`loadHosted`) and does nothing else by itself.
+// section 11a). A user has any number of them; the page lists them (`loadHosted`: at most 100, the newest, `truncated`
+// when there are more) and does nothing else by itself. The hub numbers the open ones (the smallest number no other open
+// one holds); the page names them by it (`numberedTitle`: "Orchestrator", "Orchestrator 2", ...).
 //
 // `startHosted` runs for the one the person chose ("Open": its task ID) or for a new one ("New orchestrator": null), in
 // the background, without a dialog and without another passkey gesture (decision of the owner, ADR-320 section 2): the
@@ -8,8 +10,10 @@
 //
 // 1. `create` (only for a new one): a task in the default workgroup of the user's private organization (the verified
 //    log: private, founded by the user, no other active user member, `privateOf`) with the fixed first prompt and
-//    `orchestrator: true` (`POST /v1/tasks`; the hub gives it the built-in profile `orchestrator`; the user's other
-//    hosted orchestrators stay as they are). No private organization: `orchestrator_unavailable`.
+//    `orchestrator: true` (`POST /v1/tasks`; the hub gives it the built-in profile `orchestrator` and its number; the
+//    user's other hosted orchestrators stay as they are). The sealed title is the numbered default name of the number
+//    the hub will give it (`nextNumber` of the list read just before; the hub, which never reads the title, decides the
+//    number). No private organization: `orchestrator_unavailable`.
 //    `find` (only for an existing one): `GET /v1/me/orchestrator` names it (task, newest main session, its agent); a
 //    task that is closed or gone meanwhile is `unavailable`.
 // 2. `session`: the main session runs (`working` or `idle`, read every `POLL_MS`, at most `START_MS`). A task whose main
@@ -75,6 +79,8 @@ export interface HostedAgent {
 
 export interface Hosted {
   readonly taskId: string;
+  /** The hub's number among the user's open hosted orchestrators (1, 2, ...): its default name. */
+  readonly number: number;
   readonly orgId: string;
   readonly wgId: string;
   readonly taskState: string;
@@ -89,6 +95,8 @@ function fail(code: string): never {
 
 const text = (value: unknown): string => (typeof value === 'string' ? value : fail('header_invalid'));
 const nullableText = (value: unknown): string | null => (value === null ? null : text(value));
+const positive = (value: unknown): number =>
+  typeof value === 'number' && Number.isInteger(value) && value >= 1 ? value : fail('header_invalid');
 
 function parseSession(value: unknown): HostedSession | null {
   if (value === null) return null;
@@ -111,6 +119,7 @@ function parseEntry(found: unknown): Hosted {
   if (!isRecord(found)) fail('header_invalid');
   return {
     taskId: text(found.task_id),
+    number: positive(found.number),
     orgId: text(found.org_id),
     wgId: text(found.wg_id),
     taskState: text(found.task_state),
@@ -120,15 +129,34 @@ function parseEntry(found: unknown): Hosted {
   };
 }
 
-/** The checked list of `GET /v1/me/orchestrator`, newest first (`header_invalid` when malformed). */
-export function parseHosted(body: unknown): Hosted[] {
+/** The list of `GET /v1/me/orchestrator`: newest first, `truncated` when the hub cut it at its bound. */
+export interface HostedList {
+  readonly entries: readonly Hosted[];
+  readonly truncated: boolean;
+}
+
+/** The checked list of `GET /v1/me/orchestrator` (`header_invalid` when malformed). */
+export function parseHosted(body: unknown): HostedList {
   if (!isRecord(body) || !Array.isArray(body.orchestrators)) fail('header_invalid');
-  return body.orchestrators.map(parseEntry);
+  return { entries: body.orchestrators.map(parseEntry), truncated: body.truncated === true };
 }
 
 /** The user's hosted orchestrators whose task is not closed, newest first. */
-export async function loadHosted(client: TasksContext['client']): Promise<Hosted[]> {
+export async function loadHosted(client: TasksContext['client']): Promise<HostedList> {
   return parseHosted(await client.request('GET', '/v1/me/orchestrator'));
+}
+
+/** The default name of the hosted orchestrator with `number`: `base` for the first, else `base` and the number. */
+export function numberedTitle(base: string, number: number): string {
+  return number === 1 ? base : `${base} ${number}`;
+}
+
+/** The number the hub gives a new hosted orchestrator: the smallest that none of `entries` holds. */
+export function nextNumber(entries: readonly Hosted[]): number {
+  const taken = new Set(entries.map((entry) => entry.number));
+  let number = 1;
+  while (taken.has(number)) number += 1;
+  return number;
 }
 
 /** The user's private organization in the verified logs of the store (the smallest ID when there are several). */
@@ -145,7 +173,10 @@ export interface HostedEnv extends Waiting {
   readonly confirm: ConfirmContext;
   readonly userId: string;
   readonly rootKey: string;
-  /** The first prompt of the orchestrator's task and the label the browser seals for it (in the user's language). */
+  /**
+   * The first prompt of the orchestrator's task, the base of its numbered title and the label the browser seals for it
+   * (in the user's language).
+   */
   readonly prompt: string;
   readonly title: string;
   readonly label: string;
@@ -163,14 +194,15 @@ export type Progress = (step: Step, task: string | null) => void;
 async function create(env: HostedEnv): Promise<string> {
   const org = privateOrg(env.tasks, env.userId) ?? fail('orchestrator_unavailable');
   const wg = orgEntry(env.tasks.store.getState().orgs, org).log!.state.defaultWg;
-  const prepared = await prepareTask(env.tasks, { org, wg, prompt: env.prompt, title: env.title });
+  const title = numberedTitle(env.title, nextNumber((await loadHosted(env.tasks.client)).entries));
+  const prepared = await prepareTask(env.tasks, { org, wg, prompt: env.prompt, title });
   await sendTask(env.tasks, { ...prepared, body: { ...prepared.body, orchestrator: true } });
   return prepared.taskId;
 }
 
 /** The hosted orchestrator of `task` as the hub lists it now (`unavailable` when it is closed or gone). */
 async function find(env: HostedEnv, task: string): Promise<Hosted> {
-  return (await loadHosted(env.tasks.client)).find((entry) => entry.taskId === task) ?? fail('unavailable');
+  return (await loadHosted(env.tasks.client)).entries.find((entry) => entry.taskId === task) ?? fail('unavailable');
 }
 
 /** The hosted orchestrator once its main session runs (step 2 of the module comment). */

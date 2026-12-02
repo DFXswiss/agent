@@ -6,7 +6,9 @@ makes by hand; what is new here:
 
 - **Any number per user** (`hub.hosted_orchestrator`, primary key `task_id`, ADR-432 section 7): `POST /v1/tasks` with
   `orchestrator: true` creates one more (`check_new` before the insert, `mark` in the same transaction, one row per
-  task); it replaces none of the others. Only in the user's private organization (private, founded by the user, the
+  task); it replaces none of the others. Each gets a `number`, the smallest that no open one of the user holds, so the
+  web names them "Orchestrator", "Orchestrator 2", ... (the title itself is sealed by the browser, the hub never reads
+  it). Only in the user's private organization (private, founded by the user, the
   user its only active user member; else `409 orchestrator_unavailable` with reason `not_private`), never together with
   an analysis or as a captured task (`400 request_invalid` `/orchestrator`). Closing one is closing its task: its
   session ends, its agent is revoked (`session_ended`), the others stay as they are.
@@ -20,8 +22,9 @@ makes by hand; what is new here:
   (`keeps_on_suspend`); the keys stay in the VM, which is stopped and kept, or move with the session sealed under the
   user's credential key. Stopped and failed still revoke.
 - **`view`** (`GET /v1/me/orchestrator`): every hosted orchestrator of the user whose task is not closed, newest first
-  (at most `LISTED`), each with its task, its newest main session and that session's newest orchestrator agent, for
-  the menu entry "Orchestrator"; `orchestrator` names the newest of them for clients before ADR-432 section 7.
+  (at most `LISTED`; a longer list adds `truncated: true`), each with its number, its task, its newest main session
+  and that session's newest orchestrator agent, for the menu entry "Orchestrator"; `orchestrator` names the newest of
+  them for clients before ADR-432 section 7.
 """
 
 from __future__ import annotations
@@ -39,7 +42,7 @@ from agent_hub.errors import HubError
 Connection = psycopg.Connection[Any]
 
 LISTED = 100
-"""The most hosted orchestrators `view` names (the newest ones whose task is not closed)."""
+"""The most hosted orchestrators `view` names (the newest ones whose task is not closed; more: `truncated`)."""
 
 _PRIVATE = (
     "SELECT o.private AND o.created_by = %(user)s AND NOT EXISTS (SELECT 1 FROM hub.org_member m"
@@ -47,8 +50,13 @@ _PRIVATE = (
     " FROM hub.org o JOIN hub.wg w ON w.org_id = o.id WHERE w.id = %(wg)s"
 )
 
+_OPEN_NUMBERS = (
+    "SELECT h.number FROM hub.hosted_orchestrator h JOIN hub.task t ON t.id = h.task_id"
+    " WHERE h.user_id = %s AND t.state <> 'closed'"
+)
+
 _VIEW = (
-    "SELECT t.id, t.org_id, t.wg_id, t.state, h.created_at, s.id, s.state, s.device_id,"
+    "SELECT t.id, t.org_id, t.wg_id, t.state, h.created_at, h.number, s.id, s.state, s.device_id,"
     " a.id, a.state, a.expires_at, a.last_used_at"
     " FROM hub.hosted_orchestrator h JOIN hub.task t ON t.id = h.task_id"
     " LEFT JOIN LATERAL (SELECT id, state, device_id FROM hub.session WHERE task_id = t.id AND depth = 0"
@@ -72,10 +80,13 @@ def check_new(connection: Connection, user: UUID, wg_id: UUID) -> None:
 
 
 def mark(connection: Connection, user: UUID, task_id: UUID, now: datetime) -> None:
-    """Record `task_id` as one more hosted orchestrator of the user (after `check_new`, in the creating transaction)."""
+    """Record `task_id` as one more hosted orchestrator of the user (after `check_new`, in the creating transaction,
+    under the user's lock) with the smallest number that no open one of the user holds."""
+    taken = {number for (number,) in connection.execute(_OPEN_NUMBERS, (user,)).fetchall()}
+    number = next(candidate for candidate in range(1, len(taken) + 2) if candidate not in taken)
     connection.execute(
-        "INSERT INTO hub.hosted_orchestrator (task_id, user_id, created_at) VALUES (%s, %s, %s)",
-        (task_id, user, now),
+        "INSERT INTO hub.hosted_orchestrator (task_id, user_id, created_at, number) VALUES (%s, %s, %s, %s)",
+        (task_id, user, now, number),
     )
 
 
@@ -119,10 +130,11 @@ def keeps_on_suspend(connection: Connection, session_id: UUID) -> bool:
 
 
 def _entry(row: tuple[Any, ...], now: datetime) -> dict[str, Any]:
-    (task_id, org_id, wg_id, task_state, created_at, session_id, session_state, device_id) = row[:8]
-    agent_id, agent_state, expires_at, last_used_at = row[8:]
+    (task_id, org_id, wg_id, task_state, created_at, number, session_id, session_state, device_id) = row[:9]
+    agent_id, agent_state, expires_at, last_used_at = row[9:]
     return {
         "task_id": str(task_id),
+        "number": number,
         "org_id": str(org_id),
         "wg_id": str(wg_id),
         "task_state": task_state,
@@ -146,7 +158,10 @@ def _entry(row: tuple[Any, ...], now: datetime) -> dict[str, Any]:
 
 def view(connection: Connection, user: UUID, now: datetime) -> dict[str, Any]:
     """`GET /v1/me/orchestrator`: `orchestrators`, the user's hosted orchestrators whose task is not closed, newest
-    first (at most `LISTED`), each with its task, the task's newest main session and that session's newest orchestrator
-    agent (`state` as the agent list shows it, `last_used_at`); `orchestrator` the first of them or null."""
-    found = [_entry(row, now) for row in connection.execute(_VIEW, (user, LISTED)).fetchall()]
-    return {"orchestrator": found[0] if found else None, "orchestrators": found}
+    first (at most `LISTED`, `truncated: true` when there are more), each with its number, its task, the task's newest
+    main session and that session's newest orchestrator agent (`state` as the agent list shows it, `last_used_at`);
+    `orchestrator` the first of them or null."""
+    rows = connection.execute(_VIEW, (user, LISTED + 1)).fetchall()
+    found = [_entry(row, now) for row in rows[:LISTED]]
+    cut = {"truncated": True} if len(rows) > LISTED else {}
+    return {"orchestrator": found[0] if found else None, "orchestrators": found, **cut}

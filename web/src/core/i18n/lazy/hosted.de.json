@@ -7,7 +7,6 @@
   "new": "Neuer Orchestrator",
   "open": "Öffnen",
   "close": "Schliessen",
-  "untitled": "Orchestrator",
   "created": "Angelegt {time}",
   "device": "Gerät: {device}",
   "device.none": "Gerät: noch nicht zugewiesen",
@@ -34,5 +33,6 @@
   "retry": "Erneut versuchen",
   "task.title": "Orchestrator",
   "task.prompt": "Du bist mein Orchestrator. Verschaffe dir einen Überblick über meine offenen Aufgaben und berichte mir kurz, was läuft, was wartet und was eine Entscheidung braucht.",
-  "label": "Mein gehosteter Orchestrator"
+  "label": "Mein gehosteter Orchestrator",
+  "truncated": "Nur deine 100 neusten offenen Orchestratoren werden angezeigt."
 }
