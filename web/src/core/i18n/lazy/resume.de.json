@@ -11,5 +11,6 @@
   "restored.workspace_partial": "Fortgesetzt mit dem vollständigen Gesprächsverlauf; der Arbeitsstand wurde nur teilweise wiederhergestellt.",
   "restored.golden_switch": "Auf neuer Fassung der Arbeitsgruppen-VM fortgesetzt – Dateien übernommen.",
   "interrupted": "Unterbrochen – das Gerät ist seit {time} nicht erreichbar. Die Aufgabe läuft weiter, sobald es zurück ist oder ein anderes passendes Gerät sie übernehmen kann.",
-  "failover": "Nach einem Geräteausfall fortgesetzt (Stand des letzten gesicherten Checkpoints)"
+  "failover": "Nach einem Geräteausfall fortgesetzt (Stand des letzten gesicherten Checkpoints)",
+  "recovered": "Die Plattform hat diese Sitzung selbst neu gestartet, nachdem die vorige gescheitert war ({cause}) – automatischer Versuch {attempt}"
 }

@@ -121,7 +121,8 @@ def test_a_restart_on_the_same_device_resumes(world: World, fleet: Fleet) -> Non
     task, first = desk.started()
     desk.walk(first, "prompt_delivering", "working")
     desk.prompt(desk.scene.writer, task)  # never delivered: the session fails first
-    desk.transition(first, "failed", "agent_exited")
+    # a failure of the session's own work (a failure of the platform gets its automatic attempt, HOT-51)
+    desk.transition(first, "failed", "oom")
     desk.hub.clock.advance(3)
     second = desk.prompt(desk.scene.writer, task).json()["session_id"]
     ids = prompt_ids(desk, task)

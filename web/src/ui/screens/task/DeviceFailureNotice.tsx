@@ -3,9 +3,12 @@
 // the device is unreachable and that the task continues by itself – once the device is back or another suitable
 // device can take it over; a task pinned to that device offers "Choose automatically" to writers (E-05,
 // `Waiting.tsx`). A main session that continues a session lost to a device failure gets one unobtrusive line, like a
-// restored context (`ContextNotice`). Old hubs report neither, then nothing is shown.
+// restored context (`ContextNotice`). A main session the platform started again by itself after a failure of its own
+// (ADR-371, HOT-51) gets one line as well: why, and which automatic attempt it is. Old hubs report none of it, then
+// nothing is shown.
 import { localTimeZone, formatEventTime } from '../../../core/i18n';
 import { deviceFailure } from '../../../core/sessions/failover';
+import { recovery } from '../../../core/sessions/recovery';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import { WaitingAction } from '../../countdown/Waiting';
 import { useNow } from '../../countdown/useNow';
@@ -16,13 +19,13 @@ import '../../../core/i18n/lazy/resume';
 
 export function DeviceFailureNotice({ row }: { readonly row: TaskRow }) {
   const { app } = useAppEnv();
-  const { t, locale } = useI18n();
+  const { t, locale, error } = useI18n();
   const now = useNow(false);
   const sessionId = row.main_session_id;
   const entry = useStore((state) => (sessionId === null ? null : (state.tasks.sessions[sessionId] ?? null)), app.store);
   const failure = deviceFailure(entry);
-  if (failure === null) return null;
-  if (failure.interruptedAt !== null)
+  const restarted = recovery(entry);
+  if (failure?.interruptedAt != null)
     return (
       <div
         className="flex flex-col gap-2 rounded border border-amber-300 bg-amber-50 px-3 py-2 text-sm break-words text-amber-900"
@@ -37,6 +40,13 @@ export function DeviceFailureNotice({ row }: { readonly row: TaskRow }) {
         <WaitingAction task={row} reason="device_failed" />
       </div>
     );
+  if (restarted !== null)
+    return (
+      <p className="text-xs text-gray-600" data-testid="task.recovery" data-from={restarted.of}>
+        {t('resume.recovered', { cause: error(restarted.cause).title, attempt: String(restarted.attempt) })}
+      </p>
+    );
+  if (failure === null) return null;
   return (
     <p className="text-xs text-gray-600" data-testid="task.device-failure.failover" data-from={failure.failoverOf!}>
       {t('resume.failover')}

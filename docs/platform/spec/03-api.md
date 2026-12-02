@@ -383,6 +383,26 @@ follow-up's, without a new prompt; after a user's "Stop" or on a closed task the
 - **Lost device.** Its later transitions for the session are refused, its registrations denied (H1), its events
   stamped after the move refused (E7); it gets `reconcile` and finds the session no longer listed.
 
+#### 4.6.6 Failures of the platform and stalled transitional states (HOT-51, ADR-371)
+
+- **Automatic next attempt.** A main session that fails with a reason the platform is responsible for
+  (`vm_start_failed`, `guest_unreachable`, `sandbox_failed`, `agent_start_failed`, `agent_exited`, `delivery_failed`,
+  `device_offline`, `device_shutdown`, `hook_unavailable`, `vm_set_aside`, `stalled`, and `model_access_unavailable`
+  while the owner holds a model credential) gets the hub's next attempt, unless a user stopped it, it was `stopping`,
+  the task is closed, it is a local session or nothing is to be continued: first transition `requested` with
+  `platform_recovery`, `session_row.recovery_of`/`recovery_cause`/`recovery_attempt`, audit `session.recovered`. It
+  takes the undelivered prompts and, for a running turn, first the last accepted prompt again (`failover_of` the failed
+  session, as §4.6.5). Attempt n waits 30 s, 2 min, 10 min (task `scheduling`, reason `recovering`); a prompt of a
+  person ends the wait. After three attempts in a row since the last session a person caused: audit
+  `session.recovery_exhausted`, the task stays `failed`.
+- **Watchdog.** The job `failover.watchdog` (30 s) ends a session of an online device that stays longer than its
+  maximum in `requested` (placed: 20 min since the placement), `vm_assigning` (20 min), `vm_ready` (10 min),
+  `sandbox_ready` (10 min), `agent_starting` (15 min), `prompt_delivering` (20 min), `resuming` (20 min): `failed` with
+  `stalled` by the hub, `reconcile` to the device, then the automatic next attempt; `stopping` beyond 10 min ends
+  `stopped` with `stalled`. A main session `idle` or `suspended` that holds a prompt undelivered for 5 min (prompt and
+  state both that old; not a model-quota wait or a credit or budget stop) is ended the same way, and the attempt takes
+  the prompt at once, without the wait.
+
 ### 4.7 Operations (read-only for browsers)
 
 `GET /v1/tasks/{task}/operations` (task:read) → newest first; `GET /v1/operations/{id}` (task:read) → operation
@@ -1038,7 +1058,7 @@ Operation codes (in operation results): `unknown_type`, `params_invalid`, `repo_
 `model_access_unavailable`, `vm_start_failed`, `vm_set_aside` (the workgroup's VM was set aside after a failed restart
 and no replacement could be made, HOT-34), `guest_unreachable`, `sandbox_failed`, `agent_start_failed`,
 `agent_exited`, `prompt_refused`, `delivery_failed`, `device_offline`, `device_shutdown`, `capacity_exhausted`,
-`runtime_exceeded`, `budget_exceeded`, `credit_exhausted` (also a task's `scheduling` reason, `12-billing.md` §7), `oom`, `unassigned`. Additional operation codes: `tree_mismatch`, `no_changes`; `identity_forbidden` and `identity_unavailable` (KOR-47,
+`runtime_exceeded`, `budget_exceeded`, `credit_exhausted` (also a task's `scheduling` reason, `12-billing.md` §7), `oom`, `unassigned`, `stalled` (written by the hub's watchdog, §4.6.6). Additional operation codes: `tree_mismatch`, `no_changes`; `identity_forbidden` and `identity_unavailable` (KOR-47,
 ADR-078); `conflict_markers`, `conflicts_unresolved`, `merge_outdated`, `merge_pending`, `merge_unsupported`,
 `workspace_dirty` (KOR-48, ADR-084 §4); `mode_not_instructed`, `mode_needs` (KOR-75, ADR-098 §3). Additional: `identity_forbidden` (403, a GitHub identity the caller may not choose there; KOR-47); working modes (KOR-75, ADR-098 §3): `mode_needs` (409, `detail.modes`), `mode_needs_instruction` (403, an agent paired in a session).
 

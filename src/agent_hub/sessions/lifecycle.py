@@ -3,7 +3,9 @@
 `create_main_session` inserts a session of depth 0 in state `requested` (agent `claude-code`, the only agent software
 of v1, `triggered_by` = the author of the prompt it is created for, ADR-083 section 2) with its first transition and
 the audit row `session.requested`, then `place` applies the scheduler's
-decision: with a device it sets `device_id` and `estimate_ms` and records the hint `session.start {session_id}` for
+decision: with a device it sets `device_id`, `estimate_ms` and `placed_at` (the hub time of the placement, from which
+the watchdog measures a placed `requested` session, `agent_hub.failover.watchdog`) and records the hint
+`session.start {session_id}` for
 that device; without one the session waits (`device_id` NULL) and the task stays `scheduling` with the scheduler's
 reason. Both end with the `session` frame and the task derivation. Callers hold the task row (`lock_task`) or have
 just created it.
@@ -43,8 +45,8 @@ def place(
     reason = None
     if isinstance(decision, Placement):
         connection.execute(
-            "UPDATE hub.session SET device_id = %s, estimate_ms = %s WHERE id = %s",
-            (decision.device_id, decision.estimate_ms, session_id),
+            "UPDATE hub.session SET device_id = %s, estimate_ms = %s, placed_at = %s WHERE id = %s",
+            (decision.device_id, decision.estimate_ms, now, session_id),
         )
         effects.hint(decision.device_id, START_HINT, {"session_id": str(session_id)})
     else:
