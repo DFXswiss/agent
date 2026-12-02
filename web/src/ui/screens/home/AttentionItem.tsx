@@ -20,6 +20,7 @@ import type { Directory } from '../../../core/tasks/directory';
 import { taskPlacement } from '../../../core/tasks/placement';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
+import { knownPersonName } from '../../names/names';
 import { useAppEnv } from '../../shell/context';
 import { durationLabel, TaskEntry } from '../tasks/TaskItem';
 import { Actions } from './Actions';
@@ -69,6 +70,8 @@ function Item({ org, id, category: list, state, userId, directory, now }: Attent
   if (!state.canRead(userId, WG, task.wg_id)) return null;
   const since = parseTime(row.since);
   const reason = reasonText(category, row, { locale, timeZone: localTimeZone(), now });
+  // "With a person" names the person the task waits for (HOT-53; `ref_id` of `needs_decision/assigned`)
+  const person = row.reason === 'assigned' ? knownPersonName(t, directory, row.ref_id) : undefined;
   const action = actionOf(row, taskPlacement(task) !== null);
   const writer = state.canWriteWg(userId, task.wg_id);
   const assign = state.isAdmin(userId) || (state.private && writer);
@@ -89,7 +92,7 @@ function Item({ org, id, category: list, state, userId, directory, now }: Attent
           data-category={row.category}
           data-reason={row.reason}
         >
-          {t(reason.key, reason.params)}
+          {person === undefined ? t(reason.key, reason.params) : t('attention.reason.assigned.name', { name: person })}
         </span>
         {agent !== null && (
           <span className="text-gray-700" data-testid="attention.item.agent" data-state={agent}>

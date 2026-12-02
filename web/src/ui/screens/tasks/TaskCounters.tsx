@@ -1,5 +1,5 @@
-// The counters of the task dashboard (ADR-108 section 1): the open tasks in the start page's three groups (in
-// progress, waiting for a question, no agent), and per status and per urgency the number of tasks of the shown
+// The counters of the task dashboard (ADR-108 section 1): the open tasks in the start page's tiles (the situations,
+// HOT-53), and per status and per urgency the number of tasks of the shown
 // organizations under the hub filters of the list (`core/tasks/counts.ts`). A click on a counter sets that filter, a
 // click on the chosen one clears it. They load again when a filter changes, when a row of the shown workgroups appears
 // or changes its state, status or urgency (a live row frame), and after a reconnect (KOR-11).
@@ -111,7 +111,7 @@ export function TaskCounters({
       <p className="text-sm text-gray-700" data-testid="dashboard.counts.total" data-count={counts?.total ?? ''}>
         {t('tasks.dashboard.total', { count: count(counts?.total) })}
       </p>
-      {/* the start page's three groups of the open tasks first (in progress, waiting for a question, no agent) */}
+      {/* the start page's tiles of the open tasks first (the situations, HOT-53) */}
       {group('overview', OVERVIEWS, overview, counts?.byOverview, onOverview)}
       {group('status', STATUSES, status, counts?.byStatus, onStatus)}
       {group('urgency', URGENCIES, urgency, counts?.byUrgency, onUrgency)}

@@ -23,7 +23,7 @@ export interface HubFilter {
 const NAMES = ['state', 'status', 'urgency', 'assignee', 'topic', 'overview', 'order'] as const;
 
 /** The situations of the open tasks, the tiles of the start page (HOT-53, `agent_hub.attention.derive.SITUATIONS`). */
-export const OVERVIEWS = ['answer', 'person', 'merge', 'decision', 'stuck', 'result', 'working'] as const;
+export const OVERVIEWS = ['answer', 'person', 'merge', 'decision', 'stuck', 'result', 'todo', 'working'] as const;
 export type Overview = (typeof OVERVIEWS)[number];
 
 /**

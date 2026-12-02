@@ -23,6 +23,7 @@
   "overview.decision": "Braucht eine Entscheidung",
   "overview.stuck": "Steckt fest",
   "overview.result": "Ergebnis liegt vor",
+  "overview.todo": "Nicht begonnen",
   "overview.working": "Läuft",
   "field.workgroup": "Workgroup",
   "field.repo.placeholder": "owner/name",

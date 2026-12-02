@@ -57,6 +57,7 @@
         "decision",
         "stuck",
         "result",
+        "todo",
         "working"
       ],
       "description": "only the open tasks of one situation of the start page, read from their attention record (agent_hub.attention.derive.SITUATIONS, HOT-53)"

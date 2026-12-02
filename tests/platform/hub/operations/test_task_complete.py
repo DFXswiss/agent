@@ -130,3 +130,59 @@ def test_a_subagent_may_not_book_the_task(ops: Ops) -> None:
     assert ops.decide(child, COMPLETE)[1] == {"state": "denied", "error_code": "rights_denied"}
     _end_turn(ops, session)
     assert _task(ops, task)[0] != "closed"
+
+
+def test_a_prompt_written_during_the_turn_is_answered_first(ops: Ops) -> None:
+    """Somebody writes while the agent works and the agent then reports done in the same turn: the prompt waits for
+    delivery, so the report does not close the task (review of #404)."""
+    task, session = ops.session()
+    ops.hub.clock.advance(1)
+    response = ops.desk.prompt(ops.scene.writer, task)
+    assert response.status_code == 200, response.text
+    operation, _answer = ops.decide(session, COMPLETE)
+    ops.finish(operation)
+    _end_turn(ops, session)
+    assert _task(ops, task)[0] != "closed"
+    assert _closes(ops, task) == []
+
+
+def _person_request(ops: Ops, task: str, session: str, *, state: str) -> None:
+    """A `person.request` of the session that captured a task for another person, in `state` (rows as the hub keeps
+    them, `agent_hub.tasks.requests`)."""
+    operation, _answer = ops.decide(session, "github.comment")
+    ops.desk.execute("UPDATE hub.operation SET type = 'person.request' WHERE id = %s", operation)
+    ops.desk.execute(
+        "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, closed_at,"
+        " request_operation_id) SELECT %s, org_id, wg_id, owner_id, %s, now(), now(), now(),"
+        " CASE WHEN %s = 'closed' THEN now() END, %s FROM hub.task WHERE id = %s",
+        new_id(),
+        state,
+        state,
+        operation,
+        task,
+    )
+
+
+def test_an_open_person_request_keeps_the_task_open_until_that_task_is_closed(ops: Ops) -> None:
+    task, session = ops.session()
+    _person_request(ops, task, session, state="idle")
+    done, _answer = ops.decide(session, COMPLETE)
+    ops.finish(done)
+    _end_turn(ops, session)
+    assert _task(ops, task)[0] == "idle"
+    other, second = ops.session()
+    _person_request(ops, other, second, state="closed")
+    finished, _answer = ops.decide(second, COMPLETE)
+    ops.finish(finished)
+    _end_turn(ops, second)
+    # the person completed the captured task: its answers are in, the agent's report books the task
+    assert _task(ops, other) == ("closed", "completed", "agent")
+
+
+def test_a_late_pull_request_link_shows_the_task_waiting_for_the_merge(ops: Ops) -> None:
+    task, session = ops.session()
+    _end_turn(ops, session)
+    assert _attention(ops, task)[:2] == ("done", "idle")
+    # the runner posts the link in the background, after the end of the turn: the record follows at once
+    _link(ops, session)
+    assert _attention(ops, task)[:2] == ("needs_decision", "merge")

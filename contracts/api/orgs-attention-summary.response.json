@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/orgs-attention-summary.response.json",
   "title": "GET /v1/orgs/{org}/attention/summary response",
-  "description": "Body of a successful response to GET /v1/orgs/{org}/attention/summary (03-api.md section 4.6, KOR-39): counts over the readable workgroups; done_since counts done records with since at or after the parameter; open_working, open_waiting and open_no_agent are the overview of the open tasks (every task that is not closed in exactly one of them). closed_since is the closed part of done_since; open_answer, open_person, open_merge, open_decision, open_stuck, open_result and open_working are the situations of the open tasks (HOT-53; every task that is not closed in exactly one of them).",
+  "description": "Body of a successful response to GET /v1/orgs/{org}/attention/summary (03-api.md section 4.6, KOR-39): counts over the readable workgroups; done_since counts done records with since at or after the parameter; open_working, open_waiting and open_no_agent are the overview of the open tasks (every task that is not closed in exactly one of them). closed_since is the closed part of done_since; open_answer, open_person, open_merge, open_decision, open_stuck, open_result, open_todo and open_working are the situations of the open tasks (HOT-53; every task that is not closed in exactly one of them).",
   "type": "object",
   "properties": {
     "needs_decision": {
@@ -59,6 +59,10 @@
     "open_result": {
       "$ref": "../common.json#/$defs/count",
       "description": "open tasks whose agent ended its turn, nothing open, nobody booked them done (done/idle)"
+    },
+    "open_todo": {
+      "$ref": "../common.json#/$defs/count",
+      "description": "open tasks nobody started an agent on (done/unstarted)"
     }
   },
   "required": [
@@ -76,7 +80,8 @@
     "open_merge",
     "open_decision",
     "open_stuck",
-    "open_result"
+    "open_result",
+    "open_todo"
   ],
   "additionalProperties": false
 }

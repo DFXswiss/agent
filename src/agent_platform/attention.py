@@ -36,7 +36,7 @@ OVERVIEW_CATEGORIES = {"working": ("working",), "waiting": ("needs_decision",), 
 OVERVIEW_KEYS = ("open_working", "open_waiting", "open_no_agent")
 """The summary counts of the overview and their names in the answer of `task overview`."""
 OVERVIEW_NAMES = {"open_working": "working", "open_waiting": "waiting", "open_no_agent": "no_agent"}
-SITUATIONS = ("answer", "person", "merge", "decision", "stuck", "result", "working")
+SITUATIONS = ("answer", "person", "merge", "decision", "stuck", "result", "todo", "working")
 """The situations of the open tasks, the start page's tiles (HOT-53, `agent_hub.attention.derive.SITUATIONS`); the
 summary counts them as `open_<situation>`."""
 ASKING = {"question": "human.question", "approval": "human.approval"}

@@ -202,6 +202,7 @@ describe('counters', () => {
     open_decision: 0,
     open_stuck: 0,
     open_result: 1,
+    open_todo: 0,
   };
 
   it('load since local midnight; failures and malformed answers keep the old ones', async () => {

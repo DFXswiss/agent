@@ -384,8 +384,8 @@ platform closes the task when your turn ends; a person who writes into it afterw
 
 Do not book it while something is still open: a pull request that waits for its merge (the platform books such a task
 by itself once its pull requests are merged or closed), a question or approval you asked, a person you reached with
-`person.request` whose answer you need, or work you announced. Then the platform keeps the task open. A subagent never
-books a task; it reports its result to its main agent.
+`person.request` since the last instruction (the platform keeps the task open while that request is the newest thing in
+it), or work you announced. A subagent never books a task; it reports its result to its main agent.
 
 ## Notices
 

@@ -47,7 +47,8 @@ export const REASONS: Readonly<Record<Category, readonly string[]>> = {
     'quota_wait',
   ],
   working: ['queued', 'starting', 'working', 'operation', 'subagents'],
-  done: ['idle', 'closed'],
+  // `unstarted`: nobody started an agent on the task (HOT-53)
+  done: ['idle', 'closed', 'unstarted'],
 };
 
 /** The message key of a reason's plain words (`attention` catalog). */

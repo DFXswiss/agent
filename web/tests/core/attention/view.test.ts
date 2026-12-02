@@ -267,6 +267,7 @@ describe('selectors', () => {
       open_decision: 0,
       open_stuck: 0,
       open_result: 0,
+      open_todo: 0,
     };
     putSummary(store, 'o', none);
     expect(empty(store.getState())).toBe(true);

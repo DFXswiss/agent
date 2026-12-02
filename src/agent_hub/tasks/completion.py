@@ -34,13 +34,13 @@ the operation `task.complete {result}` - one sentence of result, sealed in `oper
 The hub books it at the end of that turn, when the task becomes `idle` (`agent_hub.sessions.taskstate.refresh_task`),
 never in the middle of it (closing stops every live session, also the one still writing its answer). It books when
 
-1. the task is `idle` and its newest `task.complete` of a main session was accepted (`accepted`, `executing` or
-   `succeeded`) after the newest prompt - a prompt afterwards (somebody wrote into the task) voids it;
+1. the task is `idle`, its newest `task.complete` of a main session was accepted (`accepted`, `executing` or
+   `succeeded`) after the newest prompt and no prompt waits for delivery (`agent_hub.sessions.prompts.routing`) -
+   somebody who wrote into the task, during the turn or after it, is answered first;
 2. no pull request the task opened is open (a pull request waiting for the merge keeps it open - "waiting for the
    merge" - and the rule above books it when the last one ended);
-3. its attention record is `done/idle` and no session runs or starts, and no question, approval or request to another
-   person of the task (`human.question`, `human.approval`, `person.request`) was accepted after the newest prompt:
-   nobody is asked.
+3. its attention record is `done/idle` and no session runs or starts, no question or approval was accepted after the
+   newest prompt and no task it captured for another person (`person.request`) is still open: nobody is asked.
 
 Then it is closed like `POST /v1/tasks/{task}/close` with the requesting session as actor (`completed_by` `agent`) and
 audited `task.close {by: "agent", reason: "agent_done", operation}`.
@@ -70,8 +70,8 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.device.access import DeviceView
 from agent_hub.errors import HubError
 from agent_hub.github.identities import is_member
-from agent_hub.operations.types import HUMAN_TYPES
-from agent_hub.sessions import rows
+from agent_hub.operations.types import HUMAN_TYPES, PERSON_REQUEST
+from agent_hub.sessions import prompts, rows
 from agent_hub.sessions.derive import CLOSED
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, Actor, TaskRow, audit, close_task, lock_task
@@ -263,15 +263,26 @@ def _reported(connection: Connection, task_id: UUID) -> tuple[UUID, UUID, UUID |
 
 
 def _asked(connection: Connection, task_id: UUID) -> bool:
-    """A question, an approval or a request to another person of the task was accepted after its newest prompt: the
-    task waits for an answer (`agent_done` step 3, also where the attention record cannot see the turn)."""
+    """The task waits for an answer (`agent_done` step 3, also where the attention record cannot see the turn): a
+    question or an approval was accepted after its newest prompt (its answer is the next prompt), or a task it captured
+    for another person (`person.request`, ADR-351) is still open - the answers come on that task's whiteboard, so only
+    its close ends the wait."""
     found = connection.execute(
-        "SELECT 1 FROM hub.operation o WHERE o.task_id = %(task)s AND o.type = ANY(%(types)s)"
+        "SELECT 1 FROM hub.operation o WHERE o.task_id = %(task)s AND o.type = ANY(%(questions)s)"
         " AND o.state = ANY(%(states)s) AND COALESCE(o.decided_at, o.created_at) > COALESCE((SELECT max(e.received_at)"
-        " FROM hub.event e WHERE e.task_id = %(task)s AND e.kind = 'prompt'), '-infinity'::timestamptz) LIMIT 1",
-        {"task": task_id, "types": sorted(HUMAN_TYPES), "states": list(REPORTED)},
+        " FROM hub.event e WHERE e.task_id = %(task)s AND e.kind = 'prompt'), '-infinity'::timestamptz)"
+        " UNION ALL SELECT 1 FROM hub.task r JOIN hub.operation o ON o.id = r.request_operation_id"
+        " WHERE o.task_id = %(task)s AND r.state <> 'closed' LIMIT 1",
+        {"task": task_id, "questions": sorted(HUMAN_TYPES - {PERSON_REQUEST}), "states": list(REPORTED)},
     ).fetchone()
     return found is not None
+
+
+def _unanswered(connection: Connection, task_id: UUID) -> bool:
+    """A prompt of the task is not delivered yet (`agent_hub.sessions.prompts.routing`): somebody wrote into the task
+    while the agent worked; its report does not answer that prompt, so the task stays open for it (`agent_done` step
+    1)."""
+    return any(item.pending for item in prompts.routing(connection, [task_id]).values())
 
 
 def agent_done(connection: Connection, task: TaskRow, now: datetime, effects: Effects) -> TaskRow | None:
@@ -282,7 +293,7 @@ def agent_done(connection: Connection, task: TaskRow, now: datetime, effects: Ef
     reported = _reported(connection, task.id)
     if reported is None:
         return None
-    if any(row[2] not in FINAL_OUTCOMES for row in _pulls(connection, task.id)):
+    if _unanswered(connection, task.id) or any(row[2] not in FINAL_OUTCOMES for row in _pulls(connection, task.id)):
         return None
     category = connection.execute(
         "SELECT category, reason FROM hub.task_attention WHERE task_id = %s", (task.id,)

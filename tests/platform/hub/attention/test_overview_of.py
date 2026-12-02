@@ -58,6 +58,7 @@ def test_every_category_is_in_one_overview() -> None:
         ("needs_decision", "later_reason", "decision"),
         ("blocked", "quota_wait", "stuck"),
         ("done", "idle", "result"),
+        ("done", "unstarted", "todo"),
         ("done", "later_reason", "result"),
         ("done", "closed", None),
         ("working", "queued", "working"),
@@ -84,11 +85,20 @@ def test_every_situation_lies_in_one_overview_and_covers_every_reason_once() -> 
 
 
 def test_an_idle_task_with_an_open_pull_request_waits_for_the_merge() -> None:
-    idle = Inputs(task_state="idle", task_reason=None)
+    idle = Inputs(task_state="idle", task_reason=None, main_id=UUID("0190f000-0000-7000-8000-0000000000b2"))
     assert derive(idle) == Attention("done", "idle")
     assert derive(replace(idle, pulls_open=True)) == Attention("needs_decision", "merge")
     # an assignment to a person who has not begun comes first
     person = UUID("0190f000-0000-7000-8000-0000000000a1")
-    assert derive(replace(idle, pulls_open=True, assigned_to=person)) == Attention(
+    assert derive(replace(idle, main_id=None, pulls_open=True, assigned_to=person)) == Attention(
         "needs_decision", "assigned", "user", person
     )
+
+
+def test_a_task_nobody_started_is_not_a_result() -> None:
+    """HOT-53 (review of #404): a captured task without a main session is `done/unstarted`, situation `todo`."""
+    unstarted = Inputs(task_state="idle", task_reason=None, main_id=None)
+    assert derive(unstarted) == Attention("done", "unstarted")
+    assert situation_of("done", "unstarted") == "todo"
+    started = replace(unstarted, main_id=UUID("0190f000-0000-7000-8000-0000000000b1"))
+    assert derive(started) == Attention("done", "idle")

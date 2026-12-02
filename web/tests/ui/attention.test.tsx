@@ -68,6 +68,7 @@ const SUMMARY = {
   open_decision: 0,
   open_stuck: 3,
   open_result: 2,
+  open_todo: 0,
 };
 
 afterEach(() => {
@@ -250,6 +251,7 @@ describe('situation view', () => {
       open_merge: 0,
       open_stuck: 0,
       open_result: 0,
+      open_todo: 0,
     };
     t.client.on(`GET /v1/orgs/${t.org}/attention/summary`, () => none);
     mount(t);
@@ -878,12 +880,13 @@ describe('the one overview of all tasks', () => {
       'overview.count.decision',
       'overview.count.stuck',
       'overview.count.result',
+      'overview.count.todo',
       'overview.count.working',
       'overview.count.done',
     ]);
     expect(screen.queryByTestId('overview.count.no_agent')).toBeNull();
     expect(count('answer')).toHaveTextContent('1Waiting for an answerA question or an approval of the agent');
-    expect(count('merge')).toHaveTextContent('1Waiting for the mergeThe pull request is ready');
+    expect(count('merge')).toHaveTextContent('1Waiting for the mergeA pull request waits for its merge');
     expect(count('stuck')).toHaveTextContent('3StuckSomebody has to give it a push');
     expect(count('result')).toHaveTextContent('2Result readyThe agent is finished – close it or go on');
     expect(count('working')).toHaveTextContent('1RunningAn agent works on them');
@@ -956,6 +959,17 @@ describe('the one overview of all tasks', () => {
     expect(await screen.findByTestId('attention.group.situation:answer')).toBeInTheDocument();
   });
 
+  it('names the person a task waits for in "With a person"', async () => {
+    const t = await world((w) => ({
+      needs_decision: [item(w, 'p', { reason: 'assigned', ref_kind: 'user', ref_id: w.me.id })],
+    }));
+    const profile = { kind: 'member.profile', ref: t.me.id, author: t.me.id };
+    putEvents(t.store, t.org, [{ ...verified(t, 1, profile, { display_name: 'Bob' }), scopeId: t.org }]);
+    mount(t, `/o/${t.org}?show=person`);
+    await waitFor(() => expect(screen.getAllByTestId('attention.item')).toHaveLength(1));
+    expect(within(entry('p')).getByTestId('attention.item.reason')).toHaveTextContent('Waiting for Bob');
+  });
+
   it('sums every organization of the user and names the others in the list of a number', async () => {
     const other = '0190f000-0000-7000-8000-0000000000e9';
     const t = await world(() => ({}));
@@ -966,6 +980,7 @@ describe('the one overview of all tasks', () => {
       open_merge: 0,
       open_stuck: 2,
       open_result: 0,
+      open_todo: 0,
     }));
     t.client.on(`GET /v1/scopes/${other}/events`, () => ({ events: [], next_after: null, head: 0 }));
     const orgs = [t.org, other].map((org) => ({ org_id: org, role: 'member', private: false, default_wg: t.wg }));
@@ -1038,8 +1053,9 @@ describe('the one overview of all tasks', () => {
     // an unknown tile: the first one
     expect(screen.getByTestId('attention.group.situation:answer')).toBeInTheDocument();
     expect(shownTile('merge')).toBe('merge');
-    // the former collective tile names nothing any more (HOT-53)
-    expect(shownTile('no_agent')).toBe('answer');
+    // the former tiles open the tile that holds their tasks now (HOT-53)
+    expect(shownTile('no_agent')).toBe('stuck');
+    expect(shownTile('waiting')).toBe('answer');
     expect(shownTile('closed')).toBe('answer');
     expect(shownTile(null)).toBe('answer');
   });

@@ -18,7 +18,7 @@ const ANSWER = {
   by_status: { todo: 2, inProgress: 1, completed: 0 },
   by_urgency: { low: 0, normal: 2, high: 0, urgent: 1 },
   by_overview: { working: 1, waiting: 0, no_agent: 2 },
-  by_situation: { answer: 0, person: 0, merge: 1, decision: 0, stuck: 0, result: 1, working: 1 },
+  by_situation: { answer: 0, person: 0, merge: 1, decision: 0, stuck: 0, result: 1, todo: 0, working: 1 },
   total: 3,
 };
 
@@ -58,14 +58,14 @@ describe('counters', () => {
     const one: TaskCounts = {
       byStatus: { todo: 1, inProgress: 2, completed: 3 },
       byUrgency: { low: 1, normal: 2, high: 2, urgent: 1 },
-      byOverview: { answer: 1, person: 0, merge: 1, decision: 0, stuck: 0, result: 1, working: 0 },
+      byOverview: { answer: 1, person: 0, merge: 1, decision: 0, stuck: 0, result: 1, todo: 1, working: 0 },
       total: 6,
     };
     expect(sumCounts([])).toEqual(NO_COUNTS);
     expect(sumCounts([one, one])).toEqual({
       byStatus: { todo: 2, inProgress: 4, completed: 6 },
       byUrgency: { low: 2, normal: 4, high: 4, urgent: 2 },
-      byOverview: { answer: 2, person: 0, merge: 2, decision: 0, stuck: 0, result: 2, working: 0 },
+      byOverview: { answer: 2, person: 0, merge: 2, decision: 0, stuck: 0, result: 2, todo: 2, working: 0 },
       total: 12,
     });
   });

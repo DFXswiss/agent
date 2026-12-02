@@ -64,9 +64,11 @@ und nichts mehr offen; nicht, solange ein PR auf den Merge wartet oder eine Rüc
   like every parameter; the hub never reads it. The runner has nothing to do; the result is `{}`.
 - **Booked at the end of the turn** (`agent_hub.tasks.completion.agent_done`, called by `refresh_task` when the task
   becomes `idle`), never in the middle of it: closing stops every live session, also the one still writing its answer.
-  It books when the newest `task.complete` of a main session was accepted after the newest prompt (somebody writing
-  into the task afterwards voids it), no pull request of the task is open, its attention record is `done/idle`, no
-  session runs or starts, and no question, approval or request to another person was accepted since the last prompt.
+  It books when the newest `task.complete` of a main session was accepted after the newest prompt and no prompt waits
+  for delivery (somebody who wrote into the task, during the turn or after it, is answered first), no pull request of
+  the task is open, its attention record is `done/idle`, no session runs or starts, no question or approval was
+  accepted since the last prompt, and no task it captured with `person.request` is still open (its answers come on
+  that task's whiteboard; its close ends the wait).
   Then it is closed like a person's close with the session as actor (`completed_by` `agent`) and audited
   `task.close {by: "agent", reason: "agent_done", operation}` (actor `main_agent`, on behalf of the person the agent
   acted for).
@@ -83,15 +85,16 @@ the task dashboard and `task overview` count the same tasks:
 | Situation | Records | Overview |
 |---|---|---|
 | "Wartet auf Antwort" (`answer`) | `needs_decision/question`, `approval` - with the question | waiting |
-| "Bei einer Person" (`person`) | `needs_decision/assigned` - with the person's name | waiting |
+| "Bei einer Person" (`person`) | `needs_decision/assigned` - with the person's name ("Wartet auf Ada") | waiting |
 | "Wartet auf Merge" (`merge`) | `needs_decision/merge` (new reason: an idle task whose own pull request is neither merged nor closed) - with the link to the pull request | waiting |
 | "Braucht eine Entscheidung" (`decision`) | every other `needs_decision` (connection, credit, computer, model quota) | waiting |
 | "Steckt fest" (`stuck`) | `blocked` - what somebody must push (its restarts and their display are HOT-51's, #371) | no_agent |
-| "Ergebnis liegt vor" (`result`) | `done` without `done/closed`: the agent ended its turn and nobody booked the task done | no_agent |
+| "Ergebnis liegt vor" (`result`) | `done/idle` (and every later `done` reason except `closed` and `unstarted`): the agent ended its turn and nobody booked the task done | no_agent |
+| "Nicht begonnen" (`todo`) | `done/unstarted` (new reason: a task that never had a main session, a captured task nobody started; `attention.recheck` re-derives the records of before once) | no_agent |
 | "Läuft" (`working`) | `working` | working |
 | "Fertig" | `done/closed`: not open; "Heute fertig" counts the tasks closed since local midnight | - |
 
-- The summary counts each situation (`open_answer` … `open_result`, `open_working`) and `closed_since`; the attention
+- The summary counts each situation (`open_answer` … `open_result`, `open_todo`, `open_working`) and `closed_since`; the attention
   list and the task lists take `situation`, the task counters answer `by_situation`; `task overview` names the
   situations of every organization.
 - **"Heute fertig" counts every booking** (point 4): inside the category `done` a change of reason (`idle` to `closed`)
@@ -108,6 +111,8 @@ the task dashboard and `task overview` count the same tasks:
   (stage 2).
 - A pull request opened by another device or linked by a person by its address does not count for the rule.
 - A task without a pull request of its own is booked by its agent (section 3) or a person; until then it stands under
-  "Ergebnis liegt vor", never under "Steckt fest".
+  "Ergebnis liegt vor" (or "Nicht begonnen" when no agent ever worked on it), never under "Steckt fest".
+- An old address or bookmark of a former tile opens the tile that holds its tasks now (`no_agent` → "Steckt fest",
+  `waiting` → "Wartet auf Antwort").
 - An older web client reads the new reason `merge` with the generic text of `needs_decision` and keeps its three
   numbers (the hub still answers `open_waiting`, `open_no_agent` and `open_working`).

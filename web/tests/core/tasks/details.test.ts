@@ -32,18 +32,20 @@ const row = (overrides: Partial<TaskRow> = {}): TaskRow =>
 describe('agentState', () => {
   it.each([
     ['working', 'queued', 'working'],
-    ['blocked', 'quota_wait', 'no_agent'],
-    ['needs_decision', 'question', 'waiting'],
-    ['needs_decision', 'credit_empty', 'waiting'],
-    ['blocked', 'session_failed', 'no_agent'],
-    ['done', 'idle', 'no_agent'],
+    ['blocked', 'quota_wait', 'stuck'],
+    ['needs_decision', 'question', 'answer'],
+    ['needs_decision', 'merge', 'merge'],
+    ['needs_decision', 'credit_empty', 'decision'],
+    ['blocked', 'session_failed', 'stuck'],
+    ['done', 'idle', 'result'],
+    ['done', 'unstarted', 'todo'],
   ])('names a %s/%s record %s', (category, reason, state) => {
     expect(agentState(row({ state: 'working' }), record(category, reason))).toBe(state);
   });
 
   it('lets an open row overtake a done/closed record (a reopened task before the next frame)', () => {
     expect(agentState(row({ state: 'idle' }), record('done', 'closed'))).toBe('unknown');
-    expect(agentState(row({ state: 'idle', main_session_id: null }), record('done', 'closed'))).toBe('no_agent');
+    expect(agentState(row({ state: 'idle', main_session_id: null }), record('done', 'closed'))).toBe('todo');
   });
 
   it('says closed for a closed task whatever its record says', () => {
@@ -51,8 +53,8 @@ describe('agentState', () => {
     expect(agentState(row({ state: 'closed', main_session_id: null }), null)).toBe('closed');
   });
 
-  it('knows "no agent" without a record only for a task never started', () => {
-    expect(agentState(row({ state: 'idle', main_session_id: null }), null)).toBe('no_agent');
+  it('knows "not started" without a record only for a task never started', () => {
+    expect(agentState(row({ state: 'idle', main_session_id: null }), null)).toBe('todo');
     expect(agentState(row({ state: 'working' }), null)).toBe('unknown');
   });
 });

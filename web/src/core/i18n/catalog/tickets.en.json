@@ -23,6 +23,7 @@
   "overview.decision": "Needs a decision",
   "overview.stuck": "Stuck",
   "overview.result": "Result ready",
+  "overview.todo": "Not started",
   "overview.working": "Running",
   "field.workgroup": "Workgroup",
   "field.repo.placeholder": "owner/name",

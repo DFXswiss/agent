@@ -7,7 +7,8 @@
 //   approval waits for its person), "With a person" (`open_person`: a task assigned to a person who has not begun),
 //   "Waiting for the merge" (`open_merge`: its pull request is ready), "Needs a decision" (`open_decision`: a
 //   connection, credit, a device or model quota), "Stuck" (`open_stuck`), "Result ready" (`open_result`: the agent ended
-//   its turn and nobody booked the task done) and "Running" (`open_working`). Every task that is not closed counts in
+//   its turn and nobody booked the task done), "Not started" (`open_todo`: nobody started an agent on it) and "Running"
+//   (`open_working`). Every task that is not closed counts in
 //   exactly one of them, so their sum is every open task – the same numbers as the task overview and `task overview`.
 // - "Finished today" (`closed_since`, since local midnight) stands beside them and is not part of the sum: the tasks
 //   closed today, by a person, by the system (its pull requests ended) or by its agent.
@@ -45,6 +46,7 @@ export const TILE_FIELD: Readonly<Record<Tile, keyof AttentionSummary>> = {
   decision: 'open_decision',
   stuck: 'open_stuck',
   result: 'open_result',
+  todo: 'open_todo',
   working: 'open_working',
   done: 'closed_since',
 };

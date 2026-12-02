@@ -12,13 +12,15 @@
 // - Live frames are applied in batches: at most one store update per `FRAME_MS` (HOT-05); each batch counts
 //   `changes`, which the counters follow (refetched at most once per second, `core/attention/load.ts`).
 // - A group may be narrowed by a `GroupFilter` (the lists behind the counters: "Waiting for me" is the decisions of the
-//   user's own tasks, "Finished today" the records finished since local midnight). A narrowed group is a group of its
+//   user's own tasks, "Finished today" the tasks closed since local midnight, list `closed`). A narrowed group is a group of its
 //   own; a changed record enters it only when it matches the filter (its owner known from a page and the same, its
 //   `since` not before the bound) and leaves it otherwise.
 //
 // - The start page's overview of the open tasks (`OVERVIEWS`, contracts/changes/HOME-COUNTS.md): the counters carry
 //   its three numbers, and the list `no_agent` (`GET …/attention?overview=no_agent`) is a group like a category's,
 //   ordered newest first; a record belongs to it by `overviewOf` (frames move it in and out like between categories).
+//   The start page's tiles are the situations (HOT-53, `SITUATIONS`): the list `situation:<name>` is a group as well,
+//   a record belongs to it by `situationOf`.
 //
 // The slice also exports `frames` (the live-channel frames it applies, `core/net/frames.ts`).
 import { parseTime } from '../../encoding/time';
@@ -53,9 +55,9 @@ export function overviewOf(row: Pick<AttentionRow, 'category' | 'reason'>): Over
  * the matter, one per record – a question or approval waits for its person (`answer`), a task assigned to a person who
  * has not begun (`person`), a pull request waits for the merge (`merge`), another decision of a person (`decision`),
  * stuck (`stuck`, every `blocked` record), the agent's result is ready and nobody booked it done (`result`,
- * `done/idle`), an agent works (`working`). In the order of the start page's tiles.
+ * `done/idle`), nobody started an agent on it (`todo`, `done/unstarted`), an agent works (`working`). In the order of the start page's tiles.
  */
-export const SITUATIONS = ['answer', 'person', 'merge', 'decision', 'stuck', 'result', 'working'] as const;
+export const SITUATIONS = ['answer', 'person', 'merge', 'decision', 'stuck', 'result', 'todo', 'working'] as const;
 export type Situation = (typeof SITUATIONS)[number];
 /** The reasons of a situation inside its category; null: every other reason of the category. */
 const SITUATION_RULES: Readonly<Record<Situation, readonly [Category, readonly string[] | null]>> = {
@@ -65,6 +67,7 @@ const SITUATION_RULES: Readonly<Record<Situation, readonly [Category, readonly s
   decision: ['needs_decision', null],
   stuck: ['blocked', null],
   result: ['done', null],
+  todo: ['done', ['unstarted']],
   working: ['working', null],
 };
 
@@ -159,6 +162,7 @@ export interface AttentionSummary {
   readonly open_decision: number;
   readonly open_stuck: number;
   readonly open_result: number;
+  readonly open_todo: number;
 }
 
 export type GroupStatus = 'idle' | 'loading' | 'ready' | 'error';
@@ -264,6 +268,7 @@ const SUMMARY_FIELDS = [
   'open_decision',
   'open_stuck',
   'open_result',
+  'open_todo',
 ] as const;
 
 export function isSummary(value: unknown): value is AttentionSummary {

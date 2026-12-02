@@ -241,7 +241,7 @@ SPEC_ATTENTION = {
         " quota_wait",  # 2026-12-01: no agent works while it waits (before: working)
     ),
     "working": ("since_desc", "queued starting working operation subagents"),
-    "done": ("since_desc", "idle closed"),
+    "done": ("since_desc", "idle closed unstarted"),  # HOT-53: unstarted
 }
 # 04-crypto.md section 4.3: (kind, scope, author kind, right).
 SPEC_EVENT_MATRIX = [

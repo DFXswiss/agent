@@ -27,6 +27,7 @@
         "decision",
         "stuck",
         "result",
+        "todo",
         "working",
         "closed"
       ],

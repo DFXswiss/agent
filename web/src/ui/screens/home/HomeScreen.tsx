@@ -44,7 +44,11 @@ import { SubscriptionRequests } from '../../subscriptions/SubscriptionRequests';
 import { useSubscriptions } from '../../subscriptions/useSubscriptions';
 
 /** The tile whose tasks are shown (`?show=`; anything else: the first tile). */
-export const shownTile = (value: string | null): Tile => (isTile(value) ? value : FIRST_TILE);
+/** The tiles of before HOT-53 that an old address or bookmark may name, and the tile that holds their tasks now. */
+const FORMER_TILES: Readonly<Record<string, Tile>> = { no_agent: 'stuck', waiting: 'answer' };
+
+export const shownTile = (value: string | null): Tile =>
+  isTile(value) ? value : (FORMER_TILES[value ?? ''] ?? FIRST_TILE);
 
 export function HomeScreen() {
   const { org } = useParams() as { readonly org: string };

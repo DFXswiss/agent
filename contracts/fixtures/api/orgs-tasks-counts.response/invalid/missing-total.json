@@ -22,6 +22,7 @@
     "decision": 0,
     "stuck": 0,
     "result": 0,
+    "todo": 0,
     "working": 0
   }
 }

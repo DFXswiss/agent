@@ -12,7 +12,8 @@ a record is never selected, and a refresh of the same state writes nothing. A ba
 (`device_missing`, `device_unreachable`, `queued`), which change without a write to the task. A changed record is
 announced like any refresh (frame, notification after the commit); an unchanged one writes nothing. Each task
 has its own short transaction (the refresh holds the global audit lock), and the backfill batches are small for the
-same reason.
+same reason. It also re-derives, once, the `done/idle` records of tasks that never had a session: a release before
+HOT-53 stage 2 derived `done/idle` for them, now `done/unstarted` (the select finds none once they are re-derived).
 """
 
 from __future__ import annotations
@@ -54,7 +55,11 @@ def recheck(context: Any) -> int:
     """Re-derive the records of the tasks waiting for a device (module docstring); how many were looked at."""
     with context.pool.connection() as connection:
         with connection.transaction():
-            found = connection.execute("SELECT id FROM hub.task WHERE state = 'scheduling' ORDER BY id").fetchall()
+            found = connection.execute(
+                "SELECT t.id FROM hub.task t WHERE t.state = 'scheduling' OR EXISTS (SELECT 1 FROM hub.task_attention a"
+                " WHERE a.task_id = t.id AND a.category = 'done' AND a.reason = 'idle')"
+                " AND NOT EXISTS (SELECT 1 FROM hub.session s WHERE s.task_id = t.id) ORDER BY t.id"
+            ).fetchall()
         for (task_id,) in found:
             effects = Effects()
             with connection.transaction():

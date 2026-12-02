@@ -27,7 +27,8 @@
    that waits as `todo` for another person than its owner (`Inputs.assigned_to`, ADR-351) → `needs_decision/assigned`
    (ref: the user it is assigned to); a task with a pull request of its own that is neither merged nor closed
    (`Inputs.pulls_open`, HOT-53: `hub.pr_link` with a session and no `outcome`) → `needs_decision/merge` (no ref: the
-   entry names its pull requests itself); otherwise `done/idle`.
+   entry names its pull requests itself); a task that never had a main session (a captured task nobody started) →
+   `done/unstarted` (HOT-53: no agent ever worked on it, so no result is ready); otherwise `done/idle`.
 
 The mappings are tables: a later package adds a reason by a row here and in `contracts/enums/attention.json` (the
 contract test compares `CATEGORIES` with the enum). Only `needs_decision` and `blocked` records carry a ref; a record
@@ -36,12 +37,13 @@ of `working` or `done` names no object (a phase change inside `working` is no ne
 The overview of the open tasks (`OVERVIEW`, `overview_of`) reads only these records: `working` is "In progress",
 `needs_decision` "Waiting for a person", `blocked` and `done/idle` "No agent"; `done/closed` is not open.
 
-The situation of an open task (`SITUATIONS`, `situation_of`; HOT-53, ADR-387 section 3) splits these overviews into what
+The situation of an open task (`SITUATIONS`, `situation_of`; HOT-53, ADR-387 section 4) splits these overviews into what
 really is the matter, one situation per record: `answer` (a question or an approval waits for its person), `person` (a
 task assigned to a person who has not begun), `merge` (its pull request waits for the merge), `decision` (another
 decision of a person: a connection, credit, a device, model quota), `stuck` (every `blocked` record), `result`
-(`done/idle`: the agent ended its turn, nothing is open, nobody booked it done) and `working`. Each lies in exactly one
-overview, so the start page, the task overview and the tools count the same tasks.
+(`done/idle`: the agent ended its turn, nothing is open, nobody booked it done), `todo` (`done/unstarted`: nobody
+started an agent on it) and `working`. Each lies in exactly one overview, so the start page, the task overview and the
+tools count the same tasks.
 """
 
 from __future__ import annotations
@@ -85,7 +87,7 @@ CATEGORIES: Mapping[str, tuple[str, tuple[str, ...]]] = MappingProxyType(
             ),
         ),
         WORKING: (DESCENDING, ("queued", "starting", "working", "operation", "subagents")),
-        DONE: (DESCENDING, ("idle", "closed")),
+        DONE: (DESCENDING, ("idle", "closed", "unstarted")),
     }
 )
 """Category → (list order, reasons): a copy of `contracts/enums/attention.json` (a test compares them)."""
@@ -162,6 +164,8 @@ IDLE_REASONS: Mapping[str, Outcome] = MappingProxyType(
 )
 ASSIGNED: Outcome = (NEEDS_DECISION, "assigned")
 """Rule 6 (ADR-351): a task captured for another person waits for that person (ref kind `user`)."""
+UNSTARTED = "unstarted"
+"""Rule 6 (HOT-53): a task that never had a main session - nobody started an agent on it."""
 MERGE: Outcome = (NEEDS_DECISION, "merge")
 """Rule 6 (HOT-53): an idle task whose own pull request is neither merged nor closed waits for the merge."""
 MODEL_QUOTA = "model_quota_exhausted"
@@ -189,7 +193,7 @@ OVERVIEW: Mapping[str, tuple[str, ...]] = MappingProxyType(
 """The overview of the open tasks (the start page's three numbers): overview → the categories it counts. Every record
 falls into exactly one overview except `done/closed` (a closed task is not open); see `overview_of`."""
 SITUATION_ANSWER, SITUATION_PERSON, SITUATION_MERGE, SITUATION_DECISION = "answer", "person", "merge", "decision"
-SITUATION_STUCK, SITUATION_RESULT, SITUATION_WORKING = "stuck", "result", "working"
+SITUATION_STUCK, SITUATION_RESULT, SITUATION_TODO, SITUATION_WORKING = "stuck", "result", "todo", "working"
 SITUATIONS: Mapping[str, tuple[str, tuple[str, ...] | None]] = MappingProxyType(
     {
         # in the order of the start page: what a person must do first
@@ -199,6 +203,7 @@ SITUATIONS: Mapping[str, tuple[str, tuple[str, ...] | None]] = MappingProxyType(
         SITUATION_DECISION: (NEEDS_DECISION, None),
         SITUATION_STUCK: (BLOCKED, None),
         SITUATION_RESULT: (DONE, None),
+        SITUATION_TODO: (DONE, (UNSTARTED,)),
         SITUATION_WORKING: (WORKING, None),
     }
 )
@@ -212,6 +217,7 @@ SITUATION_OVERVIEW: Mapping[str, str] = MappingProxyType(
         SITUATION_DECISION: OVERVIEW_WAITING,
         SITUATION_STUCK: OVERVIEW_NO_AGENT,
         SITUATION_RESULT: OVERVIEW_NO_AGENT,
+        SITUATION_TODO: OVERVIEW_NO_AGENT,
         SITUATION_WORKING: OVERVIEW_WORKING,
     }
 )
@@ -376,6 +382,8 @@ def _idle(inputs: Inputs) -> Attention:
         return Attention(*ASSIGNED, "user", inputs.assigned_to)
     if inputs.pulls_open:
         return Attention(*MERGE)
+    if inputs.main_id is None:
+        return Attention(DONE, UNSTARTED)
     return Attention(DONE, "idle")
 
 

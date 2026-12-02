@@ -299,11 +299,12 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   | Tile | English | Deutsch | Counter: records |
   |---|---|---|---|
   | `answer` | Waiting for an answer | Wartet auf Antwort | `open_answer`: `needs_decision/question`, `approval` |
-  | `person` | With a person | Bei einer Person | `open_person`: `needs_decision/assigned` (the entry names the person) |
+  | `person` | With a person | Bei einer Person | `open_person`: `needs_decision/assigned` (the entry names the person: "Waiting for Ada" / "Wartet auf Ada") |
   | `merge` | Waiting for the merge | Wartet auf Merge | `open_merge`: `needs_decision/merge` (the entry names its pull requests, `PullLine`) |
   | `decision` | Needs a decision | Braucht eine Entscheidung | `open_decision`: every other `needs_decision` (a connection, credit, a computer, model quota) and the user's subscriptions that need their owner |
   | `stuck` | Stuck | Steckt fest | `open_stuck`: `blocked` (what somebody must push; its restart is HOT-51's) |
-  | `result` | Result ready | Ergebnis liegt vor | `open_result`: `done` without `done/closed` – the agent ended its turn and nobody booked the task done |
+  | `result` | Result ready | Ergebnis liegt vor | `open_result`: `done` without `done/closed` and `done/unstarted` – the agent ended its turn and nobody booked the task done |
+  | `todo` | Not started | Nicht begonnen | `open_todo`: `done/unstarted` – nobody started an agent on the task (a captured task) |
   | `working` | Running | Läuft | `open_working`: `working` |
 
   Every task that is not closed counts in exactly one of them; their sum is shown as "n open" (the same numbers as
@@ -312,8 +313,8 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   requests ended, or by their agent). There is no second set of counters on the page. The head links the task
   dashboard (§5.1a).
 - **A tile is a switch**: right below the tiles the list of exactly its tasks of the shown organization
-  (`?show=answer|person|merge|decision|stuck|result|working|done`; "Waiting for an answer" while the address names
-  none, so what needs a person comes first): the lists `…/attention?situation=<tile>` and, for "Finished today",
+  (`?show=answer|person|merge|decision|stuck|result|todo|working|done`; "Waiting for an answer" while the address names
+  none, the former `no_agent` opens "Stuck" and `waiting` "Waiting for an answer", so what needs a person comes first): the lists `…/attention?situation=<tile>` and, for "Finished today",
   `…/attention?situation=closed` with `since` = local midnight (with the link to the default workgroup's task list). Every other organization with tasks in
   the chosen tile is named with its number as a link to the same tile there. The shown organization's numbers follow
   its live channel, the others are loaded again after a reconnect and every 30 s. The navigation entry Home (sidebar,
@@ -599,7 +600,7 @@ user reads: every organization of `GET /v1/me` with a verified log and every rea
 and agent tasks in one list; with several organizations each row names "organization · workgroup", and the filters
 offer the organization and the workgroups of all of them. On top the counters of the start page's tiles of the open
 tasks (HOT-53: the situations, the hub's `by_situation` and filter `situation`; a captured task that was never started
-has no agent and counts as "Result ready" until a person or the system books it), then per status and per urgency
+has no agent and counts as "Not started"), then per status and per urgency
 (`GET /v1/orgs/{org}/tasks/counts` per organization shown, summed; under the hub filters of the list); a click on a
 counter sets that filter, a second click clears it (the tiles are also a filter of both task lists). They load
 again when a filter changes, when a row of the shown workgroups appears or changes its state, status or urgency, and

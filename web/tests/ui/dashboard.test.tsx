@@ -38,11 +38,11 @@ const counts = (todo: number, progress: number, urgent: number) => ({
   by_status: { todo, inProgress: progress, completed: 0 },
   by_urgency: { low: 0, normal: todo + progress - urgent, high: 0, urgent },
   by_overview: { working: progress, waiting: 0, no_agent: todo },
-  // the situations (HOT-53): a captured task never started lies idle - its result is up to a person
-  by_situation: { answer: 0, person: 0, merge: 0, decision: 0, stuck: 0, result: todo, working: progress },
+  // the situations (HOT-53): a captured task never started is "Not started"
+  by_situation: { answer: 0, person: 0, merge: 0, decision: 0, stuck: 0, result: 0, todo, working: progress },
   total: todo + progress,
 });
-const SITUATION_OF: Readonly<Record<string, string>> = { todo: 'result', inProgress: 'working' };
+const SITUATION_OF: Readonly<Record<string, string>> = { todo: 'todo', inProgress: 'working' };
 
 /**
  * Ada in two organizations: "Acme" (the route's, a captured urgent task and an agent task) and "Beta" (one task;
@@ -172,8 +172,8 @@ describe('task dashboard', () => {
     // the start page's tiles of the open tasks (HOT-53), first
     expect(count('overview.working')).toBe('1');
     expect(count('overview.answer')).toBe('0');
-    expect(count('overview.result')).toBe('2');
-    expect(screen.getByTestId('dashboard.count.overview.result')).toHaveTextContent('Result ready');
+    expect(count('overview.todo')).toBe('2');
+    expect(screen.getByTestId('dashboard.count.overview.todo')).toHaveTextContent('Not started');
     expect(screen.queryByTestId('dashboard.count.overview.no_agent')).toBeNull();
     expect(screen.getByTestId('dashboard.counts.total')).toHaveTextContent('Tasks: 3');
     const orgs = within(screen.getByTestId('tasks.filter.org')).getAllByRole('option');
@@ -221,13 +221,13 @@ describe('task dashboard', () => {
     expect(screen.getByTestId('tickets.filter.urgency')).toHaveValue('urgent');
     fireEvent.click(screen.getByTestId('dashboard.count.urgency.urgent'));
     expect(screen.getByTestId('tickets.filter.urgency')).toHaveValue('');
-    // "Result ready": the captured tasks that were never started (the hub's situation filter)
-    fireEvent.click(screen.getByTestId('dashboard.count.overview.result'));
+    // "Not started": the captured tasks that were never started (the hub's situation filter)
+    fireEvent.click(screen.getByTestId('dashboard.count.overview.todo'));
     await waitFor(() => expect(titles()).toEqual(['Write docs', 'Fix payments']));
-    expect(screen.getByTestId('tickets.filter.overview')).toHaveValue('result');
-    expect(countCalls(t).some((call) => call.target.endsWith('counts?situation=result'))).toBe(true);
+    expect(screen.getByTestId('tickets.filter.overview')).toHaveValue('todo');
+    expect(countCalls(t).some((call) => call.target.endsWith('counts?situation=todo'))).toBe(true);
     // a row that changes its state loads the list by situation again (the row does not carry its situation)
-    const loads = () => t.client.calls.filter((call) => call.target.includes('situation=result&')).length;
+    const loads = () => t.client.calls.filter((call) => call.target.includes('situation=todo&')).length;
     const before = loads();
     act(() =>
       putTasks(t.store, [
@@ -241,7 +241,7 @@ describe('task dashboard', () => {
       ]),
     );
     await waitFor(() => expect(loads()).toBeGreaterThan(before));
-    fireEvent.click(screen.getByTestId('dashboard.count.overview.result'));
+    fireEvent.click(screen.getByTestId('dashboard.count.overview.todo'));
     await waitFor(() => expect(titles()).toHaveLength(3));
     fireEvent.change(screen.getByTestId('tasks.order'), { target: { value: 'urgency' } });
     await waitFor(() => expect(titles()).toEqual(['Fix payments', 'Weekly report', 'Write docs']));

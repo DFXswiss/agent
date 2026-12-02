@@ -21,7 +21,8 @@ active member with an unrevoked access; archived workgroups stay readable) - in 
   it), `closed_since` (the part of them that is closed: "Finished today", the list `situation=closed`), the overview
   of the open tasks: `open_working`, `open_waiting` and `open_no_agent` (every open task in exactly one of them,
   `overview_counts`), and the situations of the open tasks: `open_answer`, `open_person`, `open_merge`,
-  `open_decision`, `open_stuck`, `open_result` and `open_working` (every open task in exactly one of them as well).
+  `open_decision`, `open_stuck`, `open_result`, `open_todo` and `open_working` (every open task in exactly one of
+  them as well).
 """
 
 from __future__ import annotations
@@ -130,7 +131,7 @@ def overview_counts(connection: Connection, org: UUID, wgs: list[UUID]) -> dict[
     """The open tasks of the workgroups by overview (`agent_hub.attention.derive.overview_of`): every record of an open
     task counts in exactly one of `open_working`, `open_waiting` and `open_no_agent` - and by situation
     (`situation_of`) in exactly one of `open_answer`, `open_person`, `open_merge`, `open_decision`, `open_stuck`,
-    `open_result` and `open_working` (the situation `working` is the overview `working`)."""
+    `open_result`, `open_todo` and `open_working` (the situation `working` is the overview `working`)."""
     counts = dict.fromkeys(OVERVIEW, 0)
     situations = dict.fromkeys(SITUATIONS, 0)
     found = connection.execute(

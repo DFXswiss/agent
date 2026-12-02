@@ -349,7 +349,7 @@ describe('the tab Details', () => {
 
   it('names the state of the agent from the record, its frames and the task row', async () => {
     const { t } = await detailsPage({ attention: record({ category: 'needs_decision', reason: 'question' }) });
-    await waitFor(() => expect(field('agent')).toHaveTextContent(EN.t('attention.overview.waiting')));
+    await waitFor(() => expect(field('agent')).toHaveTextContent(EN.t('attention.overview.answer')));
     // a newer record (a live frame) moves it; an older one is ignored
     act(() =>
       putAttention(
@@ -358,10 +358,10 @@ describe('the tab Details', () => {
         record({ category: 'blocked', reason: 'session_failed', seq: 3, updated_at: '2026-11-21T12:00:03.000Z' }),
       ),
     );
-    expect(field('agent')).toHaveAttribute('data-state', 'no_agent');
-    expect(field('agent')).toHaveTextContent(EN.t('attention.overview.no_agent'));
+    expect(field('agent')).toHaveAttribute('data-state', 'stuck');
+    expect(field('agent')).toHaveTextContent(EN.t('attention.overview.stuck'));
     act(() => putAttention(t.store, t.org, record({ seq: 2, updated_at: '2026-11-21T12:00:02.000Z' })));
-    expect(field('agent')).toHaveAttribute('data-state', 'no_agent');
+    expect(field('agent')).toHaveAttribute('data-state', 'stuck');
     act(() =>
       putAttention(
         t.store,
@@ -383,14 +383,15 @@ describe('the tab Details', () => {
     expect(field('agent')).toHaveAttribute('data-state', 'closed');
   });
 
-  it('says "Not known yet" without a record from an older hub, and "No agent" for a task never started', async () => {
+  it('says "Not known yet" without a record from an older hub, and "Not started" for a task never started', async () => {
     const { t } = await detailsPage();
     await waitFor(() => expect(t.client.of(`GET /v1/tasks/${TASK}`)).toHaveLength(1));
     expect(field('agent')).toHaveAttribute('data-state', 'unknown');
     expect(field('agent')).toHaveTextContent('Not known yet');
     cleanup();
     await detailsPage({ task: { main_session_id: null }, attention: null });
-    expect(field('agent')).toHaveAttribute('data-state', 'no_agent');
+    expect(field('agent')).toHaveAttribute('data-state', 'todo');
+    expect(field('agent')).toHaveTextContent('Not started');
     // a record of another task, or a malformed one, is ignored
     cleanup();
     const other = await detailsPage({ attention: record({ task_id: '0190f000-0000-7000-8000-000000000099' }) });
@@ -525,7 +526,7 @@ describe('the tab Details', () => {
       'Letzte Änderung',
       'Kosten',
     ]);
-    await waitFor(() => expect(field('agent')).toHaveTextContent(createI18n('de').t('attention.overview.waiting')));
+    await waitFor(() => expect(field('agent')).toHaveTextContent(createI18n('de').t('attention.overview.answer')));
     expect(screen.getByTestId('task.details.pulls')).toHaveAccessibleName('Pull Requests');
     cleanup();
     await detailsPage({ locale: 'de', task: { state: 'closed', closed_at: '2026-11-21T12:00:00.000Z' } });

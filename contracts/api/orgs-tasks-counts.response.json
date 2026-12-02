@@ -92,6 +92,9 @@
         "result": {
           "$ref": "../common.json#/$defs/count"
         },
+        "todo": {
+          "$ref": "../common.json#/$defs/count"
+        },
         "working": {
           "$ref": "../common.json#/$defs/count"
         }
@@ -103,6 +106,7 @@
         "decision",
         "stuck",
         "result",
+        "todo",
         "working"
       ],
       "additionalProperties": false

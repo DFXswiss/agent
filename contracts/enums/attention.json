@@ -47,7 +47,8 @@
       "order": "since_desc",
       "reasons": [
         "idle",
-        "closed"
+        "closed",
+        "unstarted"
       ]
     }
   ]

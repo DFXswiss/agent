@@ -83,6 +83,7 @@ from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical, forma
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.device.access import DeviceView
 from agent_hub.errors import HubError
+from agent_hub.sessions.effects import Effects
 
 Connection = psycopg.Connection[Any]
 STALE_UPLOAD = timedelta(hours=6)
@@ -561,8 +562,10 @@ def link_pr(
     tag: str,
     sealed: str | None,
     now: datetime,
+    effects: Effects | None = None,
 ) -> bool:
-    """Store the tag of a pull request the session created (module docstring); True for a replay."""
+    """Store the tag of a pull request the session created (module docstring); True for a replay. A new link refreshes
+    the task's attention record (`effects`: its frame, sent by the caller after the commit)."""
     session = own_session(connection, view, device, session_id)
     known = connection.execute(
         "SELECT 1 FROM hub.scope_epoch WHERE scope = 'wg' AND scope_id = %s AND epoch = %s", (session.wg_id, epoch)
@@ -576,6 +579,10 @@ def link_pr(
     ).fetchone()
     if stored is not None:
         _device_audit(connection, session, device, now=now, action=PR_LINKED, tag=tag, epoch=epoch)
+        # an open pull request is an input of the attention record ("waiting for the merge", HOT-53)
+        from agent_hub.attention import store as attention  # noqa: PLC0415 - the attention area reads this table
+
+        attention.refresh(connection, session.task_id, now, effects or Effects())
         return False
     found = cast(tuple[Any, ...], _find(connection, session.wg_id, epoch, tag, lock=True))
     if found[5] is not None:

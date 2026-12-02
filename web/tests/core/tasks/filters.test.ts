@@ -104,7 +104,7 @@ describe('the overview of the open tasks (ADR-108)', () => {
     expect(byOverview('status=todo')).toBe(false);
     expect(byOverview(null)).toBe(false);
     // the situations of the open tasks, the start page's tiles (HOT-53); the hub's query parameter is `situation`
-    expect(OVERVIEWS).toEqual(['answer', 'person', 'merge', 'decision', 'stuck', 'result', 'working']);
+    expect(OVERVIEWS).toEqual(['answer', 'person', 'merge', 'decision', 'stuck', 'result', 'todo', 'working']);
     const params = new URLSearchParams();
     filterParams(key, params);
     expect(params.toString()).toBe('status=todo&situation=merge&order=urgency');

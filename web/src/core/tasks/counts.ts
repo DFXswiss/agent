@@ -22,7 +22,7 @@ export interface TaskCounts {
 export const NO_COUNTS: TaskCounts = {
   byStatus: { todo: 0, inProgress: 0, completed: 0 },
   byUrgency: { low: 0, normal: 0, high: 0, urgent: 0 },
-  byOverview: { answer: 0, person: 0, merge: 0, decision: 0, stuck: 0, result: 0, working: 0 },
+  byOverview: { answer: 0, person: 0, merge: 0, decision: 0, stuck: 0, result: 0, todo: 0, working: 0 },
   total: 0,
 };
 

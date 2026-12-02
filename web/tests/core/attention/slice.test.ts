@@ -89,6 +89,7 @@ describe('validation', () => {
       open_decision: 0,
       open_stuck: 2,
       open_result: 3,
+      open_todo: 0,
     };
     expect(isSummary(summary)).toBe(true);
     expect(isSummary({ ...summary, open_merge: undefined })).toBe(false);
@@ -155,6 +156,7 @@ describe('groups', () => {
       open_decision: 0,
       open_stuck: 0,
       open_result: 0,
+      open_todo: 0,
     };
     putSummary(store, 'o', summary);
     expect(store.getState().attention.summaries.o).toEqual(summary);
@@ -324,6 +326,7 @@ describe('the situations of the open tasks (HOT-53)', () => {
       decision: 'waiting',
       stuck: 'no_agent',
       result: 'no_agent',
+      todo: 'no_agent',
       working: 'working',
     } as const;
     for (const category of CATEGORIES)
@@ -334,6 +337,7 @@ describe('the situations of the open tasks (HOT-53)', () => {
         'credit_empty',
         'session_failed',
         'idle',
+        'unstarted',
         'queued',
         'closed',
       ]) {

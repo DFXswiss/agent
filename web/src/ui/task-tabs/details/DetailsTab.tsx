@@ -172,7 +172,7 @@ function Summary({ row, directory }: { readonly row: TaskRow; readonly directory
           {directory.workgroups.get(row.wg_id) ?? t('names.workgroup.unknown')}
         </Item>
         <Item label={t('task.details.agent')} testId="task.details.agent" state={agent}>
-          {/* the three groups in the words of the start page; closed and not known yet are this tab's own */}
+          {/* the situation in the words of the start page's tiles; closed and not known yet are this tab's own */}
           {agent === 'closed' || agent === 'unknown'
             ? t(`task.details.agent.${agent}`)
             : t(`attention.overview.${agent}`)}

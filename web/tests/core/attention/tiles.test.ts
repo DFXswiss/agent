@@ -63,6 +63,7 @@ function summaryOf(rows: readonly AttentionRow[], after: string): AttentionSumma
     open_decision: count((row) => situationOf(row) === 'decision'),
     open_stuck: count((row) => situationOf(row) === 'stuck'),
     open_result: count((row) => situationOf(row) === 'result'),
+    open_todo: count((row) => situationOf(row) === 'todo'),
   };
 }
 
@@ -99,6 +100,7 @@ describe('the one overview of all tasks', () => {
     expect(of('needs_decision', 'a_later_reason')).toBe('decision');
     expect(of('blocked', 'session_failed')).toBe('stuck');
     expect(of('done', 'idle')).toBe('result');
+    expect(of('done', 'unstarted')).toBe('todo');
     expect(of('done', 'closed')).toBeNull();
     expect(of('working', 'queued')).toBe('working');
     expect(of('a_later_category', 'x')).toBeNull();
@@ -116,7 +118,7 @@ describe('the one overview of all tasks', () => {
     // the situations split the three overviews of the hub
     const sum = (field: keyof AttentionSummary) => summaries.a[field] + summaries.b[field];
     expect(counts.answer + counts.person + counts.merge + counts.decision).toBe(sum('open_waiting'));
-    expect(counts.stuck + counts.result).toBe(sum('open_no_agent'));
+    expect(counts.stuck + counts.result + counts.todo).toBe(sum('open_no_agent'));
     expect(counts.working).toBe(sum('open_working'));
     // "Finished today": the closed records since the bound, by whoever closed them
     const closedToday = [...a, ...b].filter((row) => row.category === 'done' && row.reason === 'closed');
@@ -131,7 +133,7 @@ describe('the one overview of all tasks', () => {
 
   it('names the tiles, the first one and the list of each', () => {
     const now = Date.parse('2026-12-01T15:30:00.000Z');
-    expect(TILES).toEqual(['answer', 'person', 'merge', 'decision', 'stuck', 'result', 'working', 'done']);
+    expect(TILES).toEqual(['answer', 'person', 'merge', 'decision', 'stuck', 'result', 'todo', 'working', 'done']);
     expect(FIRST_TILE).toBe('answer');
     expect(isTile('done')).toBe(true);
     expect(isTile('no_agent')).toBe(false);

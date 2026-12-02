@@ -11,7 +11,9 @@ per-task prompt lock (`agent_hub.tasks.service.add_prompt`, an advisory lock no 
 (`append_events`: org rows, scope heads), then the task row (`lock_task`), then its session rows, then audit rows.
 Both `refresh_task` and `close_task` end with the refresh of the task's attention record (`agent_hub.attention.store`,
 ADR-076), which takes the audit lock before the attention row. A task that `refresh_task` leaves `idle` is then booked
-as done when its agent reported so in the turn that ended (`agent_hub.tasks.completion.agent_done`, HOT-53).
+as done when its agent reported so in the turn that ended (`agent_hub.tasks.completion.agent_done`, HOT-53); that
+close locks the task's session rows after the attention refresh took the audit lock, like a person's close and the
+system's (`complete_if_done`): the global audit lock serialises these writers, so the order adds no deadlock.
 """
 
 from __future__ import annotations
