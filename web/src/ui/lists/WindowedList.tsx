@@ -239,16 +239,23 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
 
   // after a user move: focus the first newly shown row, or the newest row after a jump
   useLayoutEffect(() => {
+    const current = list.current;
+    if (current === null) {
+      // A loaded page may queue focus before a parent empties the items in the same effect flush; no list is rendered.
+      jump.current = false;
+      focus.current = null;
+      return;
+    }
     if (jump.current) {
       jump.current = false;
-      const row = (newest === 'end' ? list.current!.lastElementChild : list.current!.firstElementChild) as HTMLElement;
+      const row = (newest === 'end' ? current.lastElementChild : current.firstElementChild) as HTMLElement;
       row.scrollIntoView({ block: newest });
       row.focus({ preventScroll: true });
       return;
     }
     if (focus.current === null) return;
     // live inflow rendered with the move may have dropped the row again (a follow window): focus then stays
-    rowElement(list.current!, focus.current)?.focus({ preventScroll: true });
+    rowElement(current, focus.current)?.focus({ preventScroll: true });
     focus.current = null;
   });
 
