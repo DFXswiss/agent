@@ -64,7 +64,7 @@ is the URL of the next page; `next: null` with `next_control: true` is a script 
 </skill>
 
 <helpers>
-downloads: /*dfx-bu:downloads@3dd5516d*/(async()=>{
+downloads: /*dfx-bu:downloads@70c21dc9*/(async()=>{
 const clip = (s, n) => {
 s = String(s).replace(/\s+/g, ' ').trim();
 return s.length > n ? s.slice(0, n - 1) + '…' : s;
@@ -75,6 +75,7 @@ if (!r) throw new Error('no element matches ' + sel);
 return r;
 };
 const shown = (e) => {
+if (getComputedStyle(e).display === 'contents') return shown(e.parentElement);
 if (typeof e.checkVisibility === 'function') return e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
 const s = getComputedStyle(e);
 return s.display !== 'none' && s.visibility !== 'hidden' && s.opacity !== '0';
@@ -113,7 +114,7 @@ out.push({ text, href: e.href, ext: x || null });
 }
 return { downloads: out, truncated: fit(out, LIMIT - ROOM) || more };
 })(__ARGS__)})()
-items: /*dfx-bu:items@34bf497c*/(async()=>{
+items: /*dfx-bu:items@38e3e969*/(async()=>{
 const clip = (s, n) => {
 s = String(s).replace(/\s+/g, ' ').trim();
 return s.length > n ? s.slice(0, n - 1) + '…' : s;
@@ -124,6 +125,7 @@ if (!r) throw new Error('no element matches ' + sel);
 return r;
 };
 const shown = (e) => {
+if (getComputedStyle(e).display === 'contents') return shown(e.parentElement);
 if (typeof e.checkVisibility === 'function') return e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
 const s = getComputedStyle(e);
 return s.display !== 'none' && s.visibility !== 'hidden' && s.opacity !== '0';
@@ -171,7 +173,7 @@ out.push(o);
 }
 return { items: out, truncated: fit(out, LIMIT - ROOM) || more };
 })(__ARGS__)})()
-links: /*dfx-bu:links@c157c679*/(async()=>{
+links: /*dfx-bu:links@b6a59016*/(async()=>{
 const clip = (s, n) => {
 s = String(s).replace(/\s+/g, ' ').trim();
 return s.length > n ? s.slice(0, n - 1) + '…' : s;
@@ -182,6 +184,7 @@ if (!r) throw new Error('no element matches ' + sel);
 return r;
 };
 const shown = (e) => {
+if (getComputedStyle(e).display === 'contents') return shown(e.parentElement);
 if (typeof e.checkVisibility === 'function') return e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
 const s = getComputedStyle(e);
 return s.display !== 'none' && s.visibility !== 'hidden' && s.opacity !== '0';
@@ -222,25 +225,31 @@ out.push({ text, href });
 }
 return { links: out, truncated: fit(out, LIMIT - ROOM) || more };
 })(__ARGS__)})()
-page_info: /*dfx-bu:page_info@02d761c2*/(async()=>{
+page_info: /*dfx-bu:page_info@514cc745*/(async()=>{
+const clip = (s, n) => {
+s = String(s).replace(/\s+/g, ' ').trim();
+return s.length > n ? s.slice(0, n - 1) + '…' : s;
+};
 return(async (a) => {
 const d = document.documentElement;
 return {
-url: location.href, title: document.title, ready: document.readyState,
+url: clip(location.href, 2000), title: clip(document.title, 500), ready: document.readyState,
 w: innerWidth, h: innerHeight, sx: scrollX, sy: scrollY, pw: d.scrollWidth, ph: d.scrollHeight,
 };
 })(__ARGS__)})()
-pager: /*dfx-bu:pager@044764b6*/(async()=>{
+pager: /*dfx-bu:pager@711e1efb*/(async()=>{
 const clip = (s, n) => {
 s = String(s).replace(/\s+/g, ' ').trim();
 return s.length > n ? s.slice(0, n - 1) + '…' : s;
 };
 const shown = (e) => {
+if (getComputedStyle(e).display === 'contents') return shown(e.parentElement);
 if (typeof e.checkVisibility === 'function') return e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
 const s = getComputedStyle(e);
 return s.display !== 'none' && s.visibility !== 'hidden' && s.opacity !== '0';
 };
 return(async (a) => {
+const cap = (u) => (u && u.length > 4000 ? null : u);
 const pick = (rel, words) => {
 const r = document.querySelector(`a[rel~=${rel}][href],link[rel~=${rel}][href]`);
 if (r) return [r.href, true];
@@ -255,9 +264,9 @@ return [null, false];
 };
 const [next, nextControl] = pick('next', 'next|next page|›|»|>|weiter|nächste|suivant');
 const [prev, prevControl] = pick('prev', 'previous|prev|‹|«|<|zurück|vorherige|précédent');
-return { next, prev, next_control: nextControl, prev_control: prevControl };
+return { next: cap(next), prev: cap(prev), next_control: nextControl, prev_control: prevControl };
 })(__ARGS__)})()
-tables: /*dfx-bu:tables@a6765636*/(async()=>{
+tables: /*dfx-bu:tables@d03529c3*/(async()=>{
 const clip = (s, n) => {
 s = String(s).replace(/\s+/g, ' ').trim();
 return s.length > n ? s.slice(0, n - 1) + '…' : s;
@@ -268,6 +277,7 @@ if (!r) throw new Error('no element matches ' + sel);
 return r;
 };
 const shown = (e) => {
+if (getComputedStyle(e).display === 'contents') return shown(e.parentElement);
 if (typeof e.checkVisibility === 'function') return e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
 const s = getComputedStyle(e);
 return s.display !== 'none' && s.visibility !== 'hidden' && s.opacity !== '0';
@@ -325,7 +335,7 @@ kept.push(t);
 }
 return { tables: kept, truncated };
 })(__ARGS__)})()
-text: /*dfx-bu:text@86ff2c63*/(async()=>{
+text: /*dfx-bu:text@8bca0add*/(async()=>{
 const clip = (s, n) => {
 s = String(s).replace(/\s+/g, ' ').trim();
 return s.length > n ? s.slice(0, n - 1) + '…' : s;
@@ -336,6 +346,7 @@ if (!r) throw new Error('no element matches ' + sel);
 return r;
 };
 const shown = (e) => {
+if (getComputedStyle(e).display === 'contents') return shown(e.parentElement);
 if (typeof e.checkVisibility === 'function') return e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
 const s = getComputedStyle(e);
 return s.display !== 'none' && s.visibility !== 'hidden' && s.opacity !== '0';
@@ -378,8 +389,9 @@ truncated = true;
 }
 return { url, title, chars: text.length, truncated, text };
 })(__ARGS__)})()
-wait_for: /*dfx-bu:wait_for@ffe95828*/(async()=>{
+wait_for: /*dfx-bu:wait_for@0daea481*/(async()=>{
 const shown = (e) => {
+if (getComputedStyle(e).display === 'contents') return shown(e.parentElement);
 if (typeof e.checkVisibility === 'function') return e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
 const s = getComputedStyle(e);
 return s.display !== 'none' && s.visibility !== 'hidden' && s.opacity !== '0';

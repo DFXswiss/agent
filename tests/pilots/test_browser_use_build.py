@@ -44,7 +44,8 @@ def test_every_helper_is_built_with_a_header_inside_the_record_limit(build: Modu
 
 def test_helpers_carry_only_the_shared_functions_they_name(build: ModuleType) -> None:
     helpers = build.load()
-    assert "const clip" not in helpers["page_info"].template
+    assert "const shown" not in helpers["page_info"].template
+    assert "const clip" in helpers["page_info"].template
     assert "const shown" in helpers["wait_for"].template
     assert "const clip" not in helpers["wait_for"].template
     assert "const root" in helpers["tables"].template

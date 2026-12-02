@@ -9,7 +9,7 @@ version in the browser.action record.
 {downloads: [{text, href, ext}], truncated}: visible links to files (extensions in `ext`, default csv, tsv, json, xml, txt, pdf, zip, gz, xlsx, xls, or a download attribute) under `selector`; `match` filters text or href; at most limit (default 100, at most 500).
 
 ```js
-/*dfx-bu:downloads@3dd5516d*/(async()=>{
+/*dfx-bu:downloads@70c21dc9*/(async()=>{
 const clip = (s, n) => {
 s = String(s).replace(/\s+/g, ' ').trim();
 return s.length > n ? s.slice(0, n - 1) + '…' : s;
@@ -20,6 +20,7 @@ if (!r) throw new Error('no element matches ' + sel);
 return r;
 };
 const shown = (e) => {
+if (getComputedStyle(e).display === 'contents') return shown(e.parentElement);
 if (typeof e.checkVisibility === 'function') return e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
 const s = getComputedStyle(e);
 return s.display !== 'none' && s.visibility !== 'hidden' && s.opacity !== '0';
@@ -65,7 +66,7 @@ return { downloads: out, truncated: fit(out, LIMIT - ROOM) || more };
 {items: [{field: value}], truncated}: one object per visible element of `item` (CSS) under `selector`; `fields` maps a name to a CSS selector inside the item, "sel@attr" for an attribute (href and src as absolute URLs), "sel*" for the texts of all matches, "" for the item itself; at most limit (default 200, at most 1000).
 
 ```js
-/*dfx-bu:items@34bf497c*/(async()=>{
+/*dfx-bu:items@38e3e969*/(async()=>{
 const clip = (s, n) => {
 s = String(s).replace(/\s+/g, ' ').trim();
 return s.length > n ? s.slice(0, n - 1) + '…' : s;
@@ -76,6 +77,7 @@ if (!r) throw new Error('no element matches ' + sel);
 return r;
 };
 const shown = (e) => {
+if (getComputedStyle(e).display === 'contents') return shown(e.parentElement);
 if (typeof e.checkVisibility === 'function') return e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
 const s = getComputedStyle(e);
 return s.display !== 'none' && s.visibility !== 'hidden' && s.opacity !== '0';
@@ -130,7 +132,7 @@ return { items: out, truncated: fit(out, LIMIT - ROOM) || more };
 {links: [{text, href}], truncated}: visible links under `selector`; `match` filters text or href (case-insensitive regular expression), same_origin:true keeps this site only; at most limit (default 100, at most 500).
 
 ```js
-/*dfx-bu:links@c157c679*/(async()=>{
+/*dfx-bu:links@b6a59016*/(async()=>{
 const clip = (s, n) => {
 s = String(s).replace(/\s+/g, ' ').trim();
 return s.length > n ? s.slice(0, n - 1) + '…' : s;
@@ -141,6 +143,7 @@ if (!r) throw new Error('no element matches ' + sel);
 return r;
 };
 const shown = (e) => {
+if (getComputedStyle(e).display === 'contents') return shown(e.parentElement);
 if (typeof e.checkVisibility === 'function') return e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
 const s = getComputedStyle(e);
 return s.display !== 'none' && s.visibility !== 'hidden' && s.opacity !== '0';
@@ -185,14 +188,18 @@ return { links: out, truncated: fit(out, LIMIT - ROOM) || more };
 
 ## page_info
 
-{url, title, ready, w, h, sx, sy, pw, ph}: viewport, scroll and page size (browser-harness page_info).
+{url, title, ready, w, h, sx, sy, pw, ph}: viewport, scroll and page size (browser-harness page_info); url and title are cut at 2000 and 500 characters.
 
 ```js
-/*dfx-bu:page_info@02d761c2*/(async()=>{
+/*dfx-bu:page_info@514cc745*/(async()=>{
+const clip = (s, n) => {
+s = String(s).replace(/\s+/g, ' ').trim();
+return s.length > n ? s.slice(0, n - 1) + '…' : s;
+};
 return(async (a) => {
 const d = document.documentElement;
 return {
-url: location.href, title: document.title, ready: document.readyState,
+url: clip(location.href, 2000), title: clip(document.title, 500), ready: document.readyState,
 w: innerWidth, h: innerHeight, sx: scrollX, sy: scrollY, pw: d.scrollWidth, ph: d.scrollHeight,
 };
 })(__ARGS__)})()
@@ -200,20 +207,22 @@ w: innerWidth, h: innerHeight, sx: scrollX, sy: scrollY, pw: d.scrollWidth, ph: 
 
 ## pager
 
-{next, prev, next_control, prev_control}: the URL of the next and previous page (rel=next/prev, then a visible link or button whose text, aria-label or title is Next, ›, », Weiter ...), and whether a usable control exists. A usable button without a URL (a script pager) gives next null with next_control true: click it with browser_click. A disabled control or none gives null and false.
+{next, prev, next_control, prev_control}: the URL of the next and previous page (rel=next/prev, then a visible link or button whose text, aria-label or title is Next, ›, », Weiter ...), and whether a usable control exists. A usable button without a URL (a script pager) gives next null with next_control true: click it with browser_click. A disabled control or none gives null and false. A URL longer than 4000 characters is given as null with the control true (click the control instead), so the answer stays within LIMIT.
 
 ```js
-/*dfx-bu:pager@044764b6*/(async()=>{
+/*dfx-bu:pager@711e1efb*/(async()=>{
 const clip = (s, n) => {
 s = String(s).replace(/\s+/g, ' ').trim();
 return s.length > n ? s.slice(0, n - 1) + '…' : s;
 };
 const shown = (e) => {
+if (getComputedStyle(e).display === 'contents') return shown(e.parentElement);
 if (typeof e.checkVisibility === 'function') return e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
 const s = getComputedStyle(e);
 return s.display !== 'none' && s.visibility !== 'hidden' && s.opacity !== '0';
 };
 return(async (a) => {
+const cap = (u) => (u && u.length > 4000 ? null : u);
 const pick = (rel, words) => {
 const r = document.querySelector(`a[rel~=${rel}][href],link[rel~=${rel}][href]`);
 if (r) return [r.href, true];
@@ -228,7 +237,7 @@ return [null, false];
 };
 const [next, nextControl] = pick('next', 'next|next page|›|»|>|weiter|nächste|suivant');
 const [prev, prevControl] = pick('prev', 'previous|prev|‹|«|<|zurück|vorherige|précédent');
-return { next, prev, next_control: nextControl, prev_control: prevControl };
+return { next: cap(next), prev: cap(prev), next_control: nextControl, prev_control: prevControl };
 })(__ARGS__)})()
 ```
 
@@ -237,7 +246,7 @@ return { next, prev, next_control: nextControl, prev_control: prevControl };
 {tables: [{index, id, caption, headers, rows, total_rows}], truncated}: the visible tables under `selector` (or table number `index`) with their visible rows, header cells from thead or the first row of th, at most max_rows rows each (default 200, at most 1000); total_rows counts all visible body rows. Within LIMIT, tables are kept in page order while their own fields fit and rows are cut where the room ends; truncated says rows or tables were left out.
 
 ```js
-/*dfx-bu:tables@a6765636*/(async()=>{
+/*dfx-bu:tables@d03529c3*/(async()=>{
 const clip = (s, n) => {
 s = String(s).replace(/\s+/g, ' ').trim();
 return s.length > n ? s.slice(0, n - 1) + '…' : s;
@@ -248,6 +257,7 @@ if (!r) throw new Error('no element matches ' + sel);
 return r;
 };
 const shown = (e) => {
+if (getComputedStyle(e).display === 'contents') return shown(e.parentElement);
 if (typeof e.checkVisibility === 'function') return e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
 const s = getComputedStyle(e);
 return s.display !== 'none' && s.visibility !== 'hidden' && s.opacity !== '0';
@@ -312,7 +322,7 @@ return { tables: kept, truncated };
 {url, title, chars, truncated, text}: the visible text of `selector` (default main/article/body) as compact markdown lines: headings with #, list items with -, table rows with |; at most max_chars (default 6000, at most 16000). script, style, noscript, template, svg and math are skipped (svg and math elements have no innerText).
 
 ```js
-/*dfx-bu:text@86ff2c63*/(async()=>{
+/*dfx-bu:text@8bca0add*/(async()=>{
 const clip = (s, n) => {
 s = String(s).replace(/\s+/g, ' ').trim();
 return s.length > n ? s.slice(0, n - 1) + '…' : s;
@@ -323,6 +333,7 @@ if (!r) throw new Error('no element matches ' + sel);
 return r;
 };
 const shown = (e) => {
+if (getComputedStyle(e).display === 'contents') return shown(e.parentElement);
 if (typeof e.checkVisibility === 'function') return e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
 const s = getComputedStyle(e);
 return s.display !== 'none' && s.visibility !== 'hidden' && s.opacity !== '0';
@@ -372,8 +383,9 @@ return { url, title, chars: text.length, truncated, text };
 {found, ms}: waits until the CSS `selector` matches (and is visible with visible:true), at most timeout_ms (default 10000, at most 15000). browser_wait waits for a text, a URL or a time; this waits for an element, e.g. the rows of a table that an Ajax call renders.
 
 ```js
-/*dfx-bu:wait_for@ffe95828*/(async()=>{
+/*dfx-bu:wait_for@0daea481*/(async()=>{
 const shown = (e) => {
+if (getComputedStyle(e).display === 'contents') return shown(e.parentElement);
 if (typeof e.checkVisibility === 'function') return e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
 const s = getComputedStyle(e);
 return s.display !== 'none' && s.visibility !== 'hidden' && s.opacity !== '0';

@@ -22,7 +22,10 @@ const clip = (s, n) => {
 // @end
 
 // @shared shown
+// An element with display:contents has no box (checkVisibility says false) but its children are shown: it is as
+// visible as its parent.
 const shown = (e) => {
+  if (getComputedStyle(e).display === 'contents') return shown(e.parentElement);
   if (typeof e.checkVisibility === 'function') return e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
   const s = getComputedStyle(e);
   return s.display !== 'none' && s.visibility !== 'hidden' && s.opacity !== '0';
@@ -62,12 +65,13 @@ const fit = (list, room) => {
 };
 // @end
 
-// @helper page_info
-// {url, title, ready, w, h, sx, sy, pw, ph}: viewport, scroll and page size (browser-harness page_info).
+// @helper page_info uses=clip
+// {url, title, ready, w, h, sx, sy, pw, ph}: viewport, scroll and page size (browser-harness page_info); url and
+// title are cut at 2000 and 500 characters.
 async (a) => {
   const d = document.documentElement;
   return {
-    url: location.href, title: document.title, ready: document.readyState,
+    url: clip(location.href, 2000), title: clip(document.title, 500), ready: document.readyState,
     w: innerWidth, h: innerHeight, sx: scrollX, sy: scrollY, pw: d.scrollWidth, ph: d.scrollHeight,
   };
 }
@@ -243,8 +247,10 @@ async (a) => {
 // {next, prev, next_control, prev_control}: the URL of the next and previous page (rel=next/prev, then a visible link
 // or button whose text, aria-label or title is Next, ›, », Weiter ...), and whether a usable control exists. A usable
 // button without a URL (a script pager) gives next null with next_control true: click it with browser_click. A
-// disabled control or none gives null and false.
+// disabled control or none gives null and false. A URL longer than 4000 characters is given as null with the control
+// true (click the control instead), so the answer stays within LIMIT.
 async (a) => {
+  const cap = (u) => (u && u.length > 4000 ? null : u);
   const pick = (rel, words) => {
     const r = document.querySelector(`a[rel~=${rel}][href],link[rel~=${rel}][href]`);
     if (r) return [r.href, true];
@@ -259,7 +265,7 @@ async (a) => {
   };
   const [next, nextControl] = pick('next', 'next|next page|›|»|>|weiter|nächste|suivant');
   const [prev, prevControl] = pick('prev', 'previous|prev|‹|«|<|zurück|vorherige|précédent');
-  return { next, prev, next_control: nextControl, prev_control: prevControl };
+  return { next: cap(next), prev: cap(prev), next_control: nextControl, prev_control: prevControl };
 }
 // @end
 

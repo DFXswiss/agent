@@ -24,9 +24,9 @@ uses the `browser_*` tools alone.
 | The record keeps 1024 characters of the expression | `src/agent_runner/workvm/browser.py:95` (`EVENT_TEXT_LIMIT`), `:158-188` (`describe`) | reused; the header `/*dfx-bu:<name>@<sha8>*/` is new and fits into it |
 | `page_info` fields | browser-harness `src/browser_harness/helpers.py:207-231` | adapted (MIT, `THIRD_PARTY.md`) |
 | `wait_for` visibility test and polling | browser-harness `src/browser_harness/helpers.py:603-631` | adapted; new because `browser_wait` waits for a text, a URL or a time, not for a CSS selector |
-| Shared `clip`, `shown`, `root`, `limit`, `fit` | `pilots/browser_use/helpers.js:17-63` | new (`shown` adapted, above) |
-| `page_info`, `wait_for` | `pilots/browser_use/helpers.js:65-90` | adapted (above) |
-| `text`, `links`, `tables`, `items`, `pager`, `downloads` | `pilots/browser_use/helpers.js:92-132`, `:134-159`, `:161-205`, `:207-240`, `:242-264`, `:266-290` | new |
+| Shared `clip`, `shown`, `root`, `limit`, `fit` | `pilots/browser_use/helpers.js:17-66` | new (`shown` adapted, above) |
+| `page_info`, `wait_for` | `pilots/browser_use/helpers.js:68-94` | adapted (above) |
+| `text`, `links`, `tables`, `items`, `pager`, `downloads` | `pilots/browser_use/helpers.js:96-136`, `:138-163`, `:165-209`, `:211-244`, `:246-270`, `:272-296` | new |
 | Expression builder with record header (`parse`, `load`, `render`, `identify`, `main`) | `pilots/browser_use/build.py:85`, `:119`, `:134`, `:147`, `:183` | new |
 | Comparison: scenarios, truth, prompts, scoring, coverage, report | `pilots/browser_use/bench.py:59`, `:100-146`, `:192-220`, `:223-333`, `:263`, `:345`; data in `bench/` | new |
 | Machine `target` only for work VM tools (`machine` and its two callers) | `src/agent_runner/workvm/journal.py:373-379`, `:325-330`, `:404` | fix of existing code |

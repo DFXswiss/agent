@@ -83,6 +83,18 @@ PAGES = {
 <a href="/h.csv" style="display:none">hidden file</a><a href="/v.csv">visible file</a>
 <div class="it" style="display:none">hidden item</div><div class="it">visible item</div>
 <button aria-label="Next"></button></main></body>""",
+    "/contents": """<!doctype html><title>Contents</title><body><main>
+<div class="q" style="display:contents"><span class="t">Quote A</span></div>
+<div class="q"><span class="t">Quote B</span></div>
+<ul style="display:contents"><li>li</li></ul>
+<table style="display:contents"><tr><td>c</td></tr></table>
+<a href="/c.csv" style="display:contents">contents file</a>
+<button style="display:contents">Next</button>
+<div id="cw" style="display:contents">w</div>
+<div style="display:none"><div class="q" style="display:contents"><span class="t">Hidden C</span></div></div>
+</main></body>""",
+    "/huge": f"<!doctype html><title>{'T' * 30000}</title><body>"
+    f'<a rel="next" href="/n?q={"x" * 30000}">2</a><a rel="prev" href="/p1">1</a></body>',
     "/many-tables": "<!doctype html><title>Tables</title><body>"
     + "".join(
         "<table><thead><tr>" + "".join(f"<th>{'h' * 40} {i}.{j}</th>" for j in range(6)) + "</tr></thead></table>"
@@ -389,12 +401,42 @@ def test_svg_links_and_hidden_elements_are_left_out(page: Any, build: ModuleType
     assert run(page, build, "/svg", "pager")["next_control"] is True
 
 
+def test_display_contents_counts_as_visible(page: Any, build: ModuleType) -> None:
+    text = run(page, build, "/contents", "text")["text"].split("\n")
+    assert "Quote A" in text
+    assert "- li" in text
+    assert "Hidden C" not in text
+    items = run(page, build, "/contents", "items", {"item": ".q", "fields": {"t": ".t"}})["items"]
+    assert items == [{"t": "Quote A"}, {"t": "Quote B"}]
+    assert run(page, build, "/contents", "tables")["tables"][0]["rows"] == [["c"]]
+    assert run(page, build, "/contents", "links", {"match": "contents"})["links"][0]["text"] == "contents file"
+    assert run(page, build, "/contents", "downloads")["downloads"][0]["href"] == f"{ORIGIN}/c.csv"
+    assert run(page, build, "/contents", "pager")["next_control"] is True
+    assert run(page, build, "/contents", "wait_for", {"selector": "#cw", "visible": True})["found"] is True
+
+
+def test_long_urls_and_titles_stay_within_the_limit(page: Any, build: ModuleType) -> None:
+    info = run(page, build, "/huge", "page_info")
+    assert (len(info["title"]), info["title"][-1]) == (500, "…")
+    pager = run(page, build, "/huge", "pager")
+    assert pager == {"next": None, "prev": f"{ORIGIN}/p1", "next_control": True, "prev_control": True}
+
+
 # -- block coverage of the helper code ---------------------------------------------------------------------------
 
 Call = tuple[str, str, dict[str, Any] | None]
 
 COVERAGE_CALLS: list[Call] = [
     ("/long", "page_info", None),
+    ("/huge", "page_info", None),
+    ("/huge", "pager", None),
+    ("/contents", "text", None),
+    ("/contents", "items", {"item": ".q", "fields": {"t": ".t"}}),
+    ("/contents", "tables", None),
+    ("/contents", "links", None),
+    ("/contents", "downloads", None),
+    ("/contents", "pager", None),
+    ("/contents", "wait_for", {"selector": "#cw", "visible": True}),
     ("/late", "wait_for", {"selector": "#late", "timeout_ms": 5000}),
     ("/late", "wait_for", {"selector": "#late", "visible": True}),
     ("/late", "wait_for", {"selector": "#ghost", "visible": True, "timeout_ms": 300}),
