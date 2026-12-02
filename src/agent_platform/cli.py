@@ -880,7 +880,7 @@ def _ticket_commands(tree: Tree, group: Any) -> None:
         "replies",
         with_account(cmd_task_replies),
         "the answers on a task captured for a person: its whiteboard messages and status (waits with --wait)",
-        example="agent-platform task replies --task <task_id> [--after <next_after>] [--wait 600]",
+        example="agent-platform task replies --task <task_id> --after <next_after> --wait 600",
         words=(
             "antwort rückfrage person kollege absprache nachricht abwarten erreichen fragen reply answer person"
             " colleague ask agreement message wait reach"
