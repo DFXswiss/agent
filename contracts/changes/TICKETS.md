@@ -35,7 +35,9 @@ kinds (`kind_not_allowed`) and the link routes (`404`), and the clients then say
     `filters` (`view_filters`, every key optional): `orgs`, `workgroups` (ID lists), `state`, `overview`, `status`,
     `urgency`, `assignee` and `topic` (an ID or `none`), `github_org`, `github_repo`, `labels` (every one of them),
     `fields` (field ID → `view_field_filter {min?, max?, from?, to?, options?, bool?: yes|no|empty, text?}`, at
-    least one key), `mine`, `search` (1-200 characters).
+    least one key), `mine`, `search` (1-200 characters). Optional grouping (ADR-455 section 5a): `group_by`
+    (`view_group_by`: `topic`, `labels`, `status`, `urgency`, `assignee` or `field:<field ID>`) and `collapsed` (at
+    most 200 `view_group_key`s: a status or urgency code, a UUID or `none`).
 
 ## Links between tasks
 

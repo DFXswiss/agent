@@ -1937,6 +1937,7 @@
    "/$defs/body_task_fields/properties/labels/maxItems": "open",
    "/$defs/body_task_fields/properties/values/maxProperties": "open",
    "/$defs/body_topic_fields/properties/fields/maxItems": "open",
+   "/$defs/body_view_profile/properties/collapsed/maxItems": "answer",
    "/$defs/body_view_profile/properties/columns/maxItems": "answer",
    "/$defs/body_view_profile/properties/widths/additionalProperties/maximum": "size",
    "/$defs/body_view_profile/properties/widths/maxProperties": "answer",

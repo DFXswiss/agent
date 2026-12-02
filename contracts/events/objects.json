@@ -828,6 +828,16 @@
       "description": "a column of the dashboard (ADR-455 sections 5 and 6): number, title, status, urgency, assignee (the person), topic, github_org, github_repo, labels, workgroup, created, activity (last activity), or field:<field ID> for a custom field",
       "pattern": "^(number|title|status|urgency|assignee|topic|github_org|github_repo|labels|workgroup|created|activity|field:[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$"
     },
+    "view_group_by": {
+      "type": "string",
+      "description": "what the rows of a view are grouped by (ADR-455 section 5a): topic, labels, status, urgency, assignee (the person), or field:<field ID> for a custom field; absent: no groups",
+      "pattern": "^(topic|labels|status|urgency|assignee|field:[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$"
+    },
+    "view_group_key": {
+      "type": "string",
+      "description": "the key of one group (ADR-455 section 5a): a status code (todo, inProgress, completed), an urgency code (low, normal, high, urgent), a UUID (a topic, label, person or option ID) or none (the group without a value)",
+      "pattern": "^(todo|inProgress|completed|low|normal|high|urgent|none|[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$"
+    },
     "view_field_filter": {
       "type": "object",
       "description": "a filter on one custom field (ADR-455 section 5): min/max for an integer field, from/to for a date field, options (any of them) for a choice field, bool (yes, no or empty) for a yes/no field, text (contained, case-insensitive) for a text field",
@@ -1040,6 +1050,18 @@
         "deleted": {
           "type": "boolean",
           "description": "true: the view is removed from the lists"
+        },
+        "group_by": {
+          "$ref": "#/$defs/view_group_by"
+        },
+        "collapsed": {
+          "type": "array",
+          "description": "the groups shown collapsed (ADR-455 section 5a); a key that no group has is ignored",
+          "items": {
+            "$ref": "#/$defs/view_group_key"
+          },
+          "minItems": 0,
+          "maxItems": 200
         }
       },
       "required": [

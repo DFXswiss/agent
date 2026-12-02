@@ -1,0 +1,20 @@
+{
+  "name": "Nach Status",
+  "shared": true,
+  "mode": "table",
+  "filters": {},
+  "columns": [
+    "number",
+    "title",
+    "status"
+  ],
+  "sort": {
+    "column": "urgency",
+    "direction": "desc"
+  },
+  "group_by": "status",
+  "collapsed": [
+    "completed",
+    "none"
+  ]
+}
