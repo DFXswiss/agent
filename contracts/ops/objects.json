@@ -763,11 +763,11 @@
         },
         "brief": {
           "const": true,
-          "description": "the answer of brief: true - body null, files and comments empty, checks set"
+          "description": "the answer of brief: true - body null, files and comments empty, truncated only for a cut title; checks set unless GitHub refused reading them"
         },
         "checks": {
           "type": "object",
-          "description": "brief only: the state of the head's check runs and statuses as github.get_checks gives it",
+          "description": "brief only: the state of the head's check runs and statuses as github.get_checks gives it; missing when GitHub refused reading them (the state is unknown)",
           "properties": {
             "state": {
               "type": "string",

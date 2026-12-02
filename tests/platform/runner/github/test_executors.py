@@ -12,12 +12,13 @@ from typing import Any
 import httpx
 import pytest
 
+from agent_doubles.github.repos import CheckRun
 from agent_guest.schema import SchemaSet
 from agent_runner.credentials import identities
 from agent_runner.crypto.encoding import body_json
 from agent_runner.crypto.ids import uuid7
-from agent_runner.github import branches, comments, pulls, repos, text_gate
-from agent_runner.github.client import GitHubOptions
+from agent_runner.github import branches, comments, merge, pulls, repos, text_gate
+from agent_runner.github.client import GitHubError, GitHubOptions
 from agent_runner.github.executors import EXECUTORS
 from agent_runner.github.op_prechecks import PRECHECKS
 from agent_runner.operations.extensions import CheckFailed, OperationContext, OperationFailed, PrecheckRequest
@@ -570,5 +571,39 @@ def test_a_brief_pull_request_holds_the_header_and_the_state_of_the_checks(store
         assert not any("/files" in line or "/comments" in line for line in journal)
         assert any("/check-runs" in line for line in journal)
         assert any(line.endswith("/status") for line in journal)
+
+    with_env(store_dsn, github, body)
+
+
+CHECK_RUNS = "GET /repos/{owner}/{repo}/commits/{ref}/check-runs"
+
+
+def test_a_brief_pull_request_names_its_checks_and_goes_without_them_when_github_refuses_them(
+    store_dsn: str, github: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`brief: true`: the state of the head's checks as `github.get_checks` gives it (a failed run: `failure`); when
+    GitHub refuses reading the checks for good the answer keeps the header and goes without `checks` (unknown); a
+    failure a retry may mend fails the read, so the operation waits for GitHub."""
+    hello = github.double.world.repo("octo-org", "hello")
+    assert hello is not None
+    head = str(hello.refs["refs/heads/feature"])
+    hello.check_runs.append(CheckRun(902, "ci", head, "completed", "failure"))
+    params = {"repo": REPO, "number": 1, "brief": True}
+
+    async def body(env: Env) -> None:
+        result = await execute(env, "github.get_pull_request", params)
+        assert (result["head"]["sha"], result["checks"], result["truncated"]) == (head, {"state": "failure"}, False)
+        github.faults({"route": CHECK_RUNS, "kind": "error", "status": 502, "times": 1})
+        failed = await fails(env, "github.get_pull_request", params)
+        assert (failed.code, failed.retryable) == ("upstream_error", True)
+
+        async def forbidden(*_args: Any) -> dict[str, Any]:
+            raise GitHubError("forbidden", status=403)
+
+        with monkeypatch.context() as patched:
+            patched.setattr(merge, "checks_of", forbidden)
+            refused = await execute(env, "github.get_pull_request", params)
+        assert "checks" not in refused
+        assert (refused["brief"], refused["head"]["sha"], refused["mergeable"]) == (True, head, True)
 
     with_env(store_dsn, github, body)
