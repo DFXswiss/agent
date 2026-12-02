@@ -219,8 +219,15 @@ describe('start and stop', () => {
     expect(h.logs[0]).toBe('reusing the local certificate');
     h.watchCalls[0]!.onBuilt();
     h.chromes[0]!.emit('exit', 0);
-    await running.stopped;
+    expect(await running.stopped).toBeNull();
     expect(h.logs).toContain('the Chrome instance ended; stopping');
+
+    // a CHROME_PATH that does not exist: the spawn fails, everything stops with the reason
+    const missing = harness(hub, { findChrome: () => '/opt/no-chrome' });
+    const fourth = await main(['--port', '0'], missing.deps);
+    missing.watchCalls[0]!.onBuilt();
+    missing.chromes[0]!.emit('error', new Error('spawn /opt/no-chrome ENOENT'));
+    expect(await fourth.stopped).toBe('Chrome could not start (/opt/no-chrome): spawn /opt/no-chrome ENOENT');
 
     const find = vi.fn(() => '/opt/chrome');
     const closed = harness(hub, { findChrome: find });
@@ -279,7 +286,7 @@ describe('run', () => {
     hub = null;
   });
 
-  it('exits with 0 after a stop and with 1 and the reason when it cannot start', async () => {
+  it('exits with 0 after a stop and with 1 and the reason when it cannot start or has to stop', async () => {
     hub = await startFakeHub((_req, res) => res.end(JSON.stringify({ origin: HUB_ORIGIN, platform_root_key: KEY })));
     const h = harness(hub, { onSignal: (stop) => setTimeout(stop, 10) });
     const codes: number[] = [];
@@ -302,8 +309,26 @@ describe('run', () => {
       (code) => codes.push(code),
       (text) => errors.push(text),
     );
-    expect(codes).toEqual([0, 1, 1]);
-    expect(errors).toEqual([USAGE, 'no openssl']);
+    // stopped with a reason (a Chrome that could not start): printed, exit 1
+    const failing = harness(hub, {
+      launch: () => {
+        const chrome = new FakeChrome();
+        setTimeout(() => chrome.emit('error', new Error('spawn EACCES')), 10);
+        return chrome as unknown as ChildProcess;
+      },
+      watch: async (options) => {
+        setTimeout(options.onBuilt, 5);
+        return { on: () => {}, close: () => {} };
+      },
+    });
+    await run(
+      ['--port', '0'],
+      failing.deps,
+      (code) => codes.push(code),
+      (text) => errors.push(text),
+    );
+    expect(codes).toEqual([0, 1, 1, 1]);
+    expect(errors).toEqual([USAGE, 'no openssl', 'Chrome could not start (/opt/chrome): spawn EACCES']);
     const printed = vi.spyOn(console, 'error').mockImplementation(() => {});
     await run(['--bad'], h.deps, (code) => codes.push(code));
     expect(printed).toHaveBeenCalledWith(USAGE);

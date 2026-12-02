@@ -4,7 +4,8 @@
 import type { LookupAddress } from 'node:dns';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { request as httpsRequest } from 'node:https';
-import type { IncomingMessage } from 'node:http';
+import type { IncomingHttpHeaders, IncomingMessage, OutgoingHttpHeaders } from 'node:http';
+import { connect as http2Connect, type ClientHttp2Session } from 'node:http2';
 import { connect as netConnect, type AddressInfo, type LookupFunction } from 'node:net';
 import { join } from 'node:path';
 import { connect, type TLSSocket } from 'node:tls';
@@ -17,6 +18,7 @@ import {
   createLocalServer,
   EVENTS_PATH,
   forwardHeaders,
+  headerObject,
   isLoopback,
   publicLookup,
   readIn,
@@ -152,6 +154,15 @@ describe('header forwarding', () => {
       'odd',
     ];
     expect(forwardHeaders(raw, new Set(['etag']))).toEqual(['Set-Cookie', 's=1']);
+  });
+});
+
+describe('HTTP/2 headers', () => {
+  it('turns a rawHeaders list into lower-case names with repeated headers as lists', () => {
+    expect(
+      headerObject(['Content-Type', 'text/html', 'Set-Cookie', 'a=1', 'set-cookie', 'b=2', 'Set-Cookie', 'c=3']),
+    ).toEqual({ 'content-type': 'text/html', 'set-cookie': ['a=1', 'b=2', 'c=3'] });
+    expect(headerObject([])).toEqual({});
   });
 });
 
@@ -337,6 +348,99 @@ describe('local server', () => {
     expect(headerValues(seen!.rawHeaders, 'connection')).not.toContain('close');
   });
 
+  /** An HTTP/2 connection to the local server, as Chrome opens one (ALPN h2). */
+  function h2(): ClientHttp2Session {
+    return http2Connect(`https://${HUB_HOST}:${port}`, { ca: testCertificate().cert, lookup: loopback });
+  }
+
+  /** One complete HTTP/2 request: its response headers and body. */
+  function h2request(session: ClientHttp2Session, headers: OutgoingHttpHeaders) {
+    return new Promise<{ headers: IncomingHttpHeaders; body: string }>((resolve, reject) => {
+      const stream = session.request(headers);
+      const chunks: Buffer[] = [];
+      let answer: IncomingHttpHeaders = {};
+      stream.on('response', (received) => (answer = received));
+      stream.on('data', (chunk: Buffer) => chunks.push(chunk));
+      stream.on('end', () => resolve({ headers: answer, body: Buffer.concat(chunks).toString('utf8') }));
+      stream.on('error', reject);
+      stream.end();
+    });
+  }
+
+  it('speaks HTTP/2 to the page and HTTP/1.1 to the hub: Host from :authority, cookie fields joined', async () => {
+    await start(
+      await startFakeHub((req, res) => {
+        if (req.url === '/') {
+          res.writeHead(200, { 'Content-Type': 'text/html', 'Content-Security-Policy': "default-src 'none'" });
+          return void res.end('hub page');
+        }
+        res.writeHead(201, 'Made', [
+          'Content-Type',
+          'application/json',
+          'Set-Cookie',
+          'a=1; Secure',
+          'Set-Cookie',
+          'b=2; Secure',
+          'Connection',
+          'keep-alive',
+        ]);
+        res.end('{"ok":true}');
+      }),
+    );
+    const session = h2();
+    const api = await h2request(session, {
+      ':method': 'POST',
+      ':path': '/v1/tasks?x=1',
+      cookie: ['sid=1', 'other=2'],
+      'x-signature': 'sig',
+    });
+    expect([api.headers[':status'], api.body]).toEqual([201, '{"ok":true}']);
+    expect(api.headers['set-cookie']).toEqual(['a=1; Secure', 'b=2; Secure']);
+    expect(api.headers.connection).toBeUndefined();
+    const [seen] = hub!.seen;
+    expect(seen).toMatchObject({ method: 'POST', url: '/v1/tasks?x=1', servername: HUB_HOST });
+    expect(headerValues(seen!.rawHeaders, 'host')).toEqual([`${HUB_HOST}:${port}`]);
+    expect(headerValues(seen!.rawHeaders, 'cookie')).toEqual(['sid=1; other=2']);
+    expect(headerValues(seen!.rawHeaders, 'x-signature')).toEqual(['sig']);
+    expect(seen!.rawHeaders.filter((name, index) => index % 2 === 0 && name.startsWith(':'))).toEqual([]);
+    const page = await h2request(session, { ':path': '/' });
+    expect([page.headers[':status'], page.body]).toEqual([200, withBadge(INDEX)]);
+    expect(page.headers['content-security-policy']).toBe("default-src 'none'");
+    expect(headerValues(hub!.seen[1]!.rawHeaders, 'cookie')).toEqual([]);
+    session.close();
+  });
+
+  it('keeps more long-lived streams open than HTTP/1.1 allows per host, with requests still answered', async () => {
+    let open = 0;
+    await start(
+      await startFakeHub(
+        (req, res) => {
+          if (req.url === '/v1/stream') {
+            open += 1;
+            res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+            return void res.write(': open\n\n');
+          }
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end('{"ok":true}');
+        },
+        undefined,
+        true,
+      ),
+    );
+    const session = h2();
+    // what eight tabs hold: the client's event stream each (and the rebuild events below)
+    const streams = Array.from({ length: 8 }, () => session.request({ ':path': '/v1/stream' }));
+    const rebuilds = Array.from({ length: 8 }, () => session.request({ ':path': EVENTS_PATH }));
+    await Promise.all(
+      [...streams, ...rebuilds].map((stream) => new Promise((resolve) => stream.once('data', resolve))),
+    );
+    expect(open).toBe(8);
+    const answer = await h2request(session, { ':path': '/v1/config' });
+    expect([answer.headers[':status'], answer.body]).toEqual([200, '{"ok":true}']);
+    for (const stream of [...streams, ...rebuilds]) stream.close();
+    session.close();
+  });
+
   it('answers a page of the hub with the local index.html under the hub status and headers', async () => {
     await start(
       await startFakeHub((req, res) => {
@@ -390,10 +494,12 @@ describe('local server', () => {
     const fake = await startFakeHub((req, res) => {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.write('{"partial":');
-      setTimeout(() => req.socket.destroy(), 20);
+      // a hub that closes the connection, and one whose connection is reset (a broken network)
+      setTimeout(() => (req.url === '/v1/closed' ? req.socket.destroy() : fake.reset()), 20);
     });
     await start(fake);
-    await expect(send('GET', '/v1/broken')).rejects.toThrow();
+    await expect(send('GET', '/v1/closed')).rejects.toThrow();
+    await expect(send('GET', '/v1/reset')).rejects.toThrow();
     await fake.close();
     const unreachable = await send('GET', '/v1/config');
     expect([unreachable.status, unreachable.body]).toEqual([503, UNAVAILABLE.toString()]);

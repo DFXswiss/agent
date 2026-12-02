@@ -79,7 +79,8 @@ What it does:
 - builds the client into `~/.agent-dfx-swiss-local/build/` with the production platform root key (taken from the
   hub's `GET /v1/config`, or from `VITE_PLATFORM_ROOT_KEY` when set) and rebuilds on every change of `web/`; the window
   reloads itself after each rebuild;
-- serves that build over HTTPS on `127.0.0.1:8443` and forwards every other path (`/v1/…`, streams, WebSockets,
+- serves that build over HTTPS (HTTP/2 like the hub, so any number of tabs keep their event streams open) on
+  `127.0.0.1:8443` and forwards every other path (`/v1/…`, streams, WebSockets,
   `/agents.md`) unchanged to the hub, resolved through public DNS (one query to 1.1.1.1 of at most 2 s; where that is
   blocked, the system resolver for the rest of the run, whose answer is refused if it is this machine, so a hosts entry
   for the hub's name cannot make the server forward to itself); the page keeps the hub's own status and security

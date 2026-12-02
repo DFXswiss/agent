@@ -4,7 +4,7 @@
 import { mkdirSync, mkdtempSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createServer, type Server } from 'node:https';
-import type { AddressInfo } from 'node:net';
+import type { AddressInfo, Socket } from 'node:net';
 import { join } from 'node:path';
 import type { Duplex } from 'node:stream';
 import type { TLSSocket } from 'node:tls';
@@ -42,6 +42,8 @@ export interface FakeHub {
   readonly port: number;
   readonly upstream: Upstream;
   readonly seen: SeenRequest[];
+  /** Resets every TCP connection (RST), as a broken network does. */
+  reset(): void;
   close(): Promise<void>;
 }
 
@@ -81,6 +83,12 @@ export async function startFakeHub(
     sockets.add(socket);
     socket.on('close', () => sockets.delete(socket));
   });
+  // the TCP connections below TLS, for a reset like a broken network
+  const tcp = new Set<Socket>();
+  server.on('connection', (socket: Socket) => {
+    tcp.add(socket);
+    socket.on('close', () => tcp.delete(socket));
+  });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const port = (server.address() as AddressInfo).port;
   return {
@@ -88,6 +96,9 @@ export async function startFakeHub(
     port,
     upstream: { hostname: HUB_HOST, port, lookup: loopback, ca: tls.cert },
     seen,
+    reset: () => {
+      for (const socket of tcp) socket.resetAndDestroy();
+    },
     close: () =>
       new Promise((resolve) => {
         for (const socket of sockets) socket.destroy();

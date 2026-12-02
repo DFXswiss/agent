@@ -132,9 +132,9 @@ export const defaultDeps = (): Deps => ({
 
 export interface Running {
   readonly port: number;
-  /** Resolves when everything has stopped. */
-  readonly stopped: Promise<void>;
-  stop(): void;
+  /** Resolves when everything has stopped: null after Ctrl+C or the end of Chrome, else why it had to stop. */
+  readonly stopped: Promise<string | null>;
+  stop(reason?: string | null): void;
 }
 
 export async function main(argv: readonly string[], deps: Deps): Promise<Running> {
@@ -153,19 +153,19 @@ export async function main(argv: readonly string[], deps: Deps): Promise<Running
 
   let chrome: ChildProcess | null = null;
   let watcher: Watcher | null = null;
-  let finish!: () => void;
-  const stopped = new Promise<void>((resolve) => (finish = resolve));
+  let finish!: (reason: string | null) => void;
+  const stopped = new Promise<string | null>((resolve) => (finish = resolve));
   let stopping = false;
-  const stop = () => {
+  const stop = (reason: string | null = null) => {
     if (stopping) return;
     stopping = true;
     chrome?.kill();
     // a build that cannot close does not keep the server open
     void Promise.allSettled([watcher?.close()])
       .then(() => local.close())
-      .then(finish);
+      .then(() => finish(reason));
   };
-  deps.onSignal(stop);
+  deps.onSignal(() => stop());
 
   let opened = false;
   const binary = options.open ? deps.findChrome(deps.env, deps.platform) : null;
@@ -180,6 +180,8 @@ export async function main(argv: readonly string[], deps: Deps): Promise<Running
       deps.log('the Chrome instance ended; stopping');
       stop();
     });
+    // a binary that does not exist or cannot run (CHROME_PATH)
+    chrome.once('error', (error) => stop(`Chrome could not start (${binary}): ${error.message}`));
   };
   const onError = (error: unknown) =>
     deps.log(`build failed: ${error instanceof Error ? error.message : String(error)}`);
@@ -195,22 +197,23 @@ export async function main(argv: readonly string[], deps: Deps): Promise<Running
   return { port, stopped, stop };
 }
 
-/** Runs `main` to its end and exits with 0, or prints the reason it could not start and exits with 1. */
+/**
+ * Runs `main` to its end and exits with 0, or prints the reason it could not start or had to stop and exits with 1.
+ */
 export async function run(
   argv: readonly string[],
   deps: Deps,
   exit: (code: number) => void,
   error: (text: string) => void = console.error,
 ): Promise<void> {
+  let failure: string | null;
   try {
-    await (
-      await main(argv, deps)
-    ).stopped;
-    exit(0);
+    failure = await (await main(argv, deps)).stopped;
   } catch (reason) {
-    error(reason instanceof Error ? reason.message : String(reason));
-    exit(1);
+    failure = reason instanceof Error ? reason.message : String(reason);
   }
+  if (failure !== null) error(failure);
+  exit(failure === null ? 0 : 1);
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) void run(process.argv.slice(2), defaultDeps(), process.exit);
