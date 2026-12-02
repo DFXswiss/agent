@@ -20,3 +20,10 @@
 - No new field for a local session that does not take: it fails with `agent_start_failed`; its `session.status`
   carries `details {local: "not_adopted", cause}` (the open `details` object of `body_session_status`), which the web
   shows as its own text.
+- Guest 0.23.0 (`scripts/guest_version.py --bump` on develop's 0.22.0): the guest validates against the changed
+  `common.json` (`local_unreachable`) and `events/objects.json` (the text pattern of `session.input`). The guest never
+  writes either itself, so an older guest only refuses what it would not have sent; no new field is given to a guest.
+- `vectors/log-events.json`: a person's `session.output` is reader-valid (`local_output`); at the hub it passes only
+  with the session's starter (`hub_valid` `local_output` with `session_starter`; refused:
+  `hub_E7_local_session_of_another_starter`, `hub_E7_session_not_local`). The negative cases of a person's or an
+  agent's `session.output` became `session.hook` (`E3_hook_by_user`, `agent_writes_session_hook`).
