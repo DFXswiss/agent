@@ -448,7 +448,7 @@ def register(tree: Tree) -> None:
         "save the dashboard's filters, columns and sort as a view (private, or shared with the organization)",
         writes=True,
         example='agent-platform task view save --org <org_id> --name "Security" --shared --topic <topic_id>'
-        " --columns number,title,status,person --sort number:asc",
+        " --sort number:asc",
         words="ansicht speichern tabelle spalten filter sortierung teilen view save table columns filter sort share",
         then="agent-platform task view apply --org <org_id> --view Security",
     )

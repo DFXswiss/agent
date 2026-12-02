@@ -9,7 +9,8 @@ closes the task as usual) and `task.fields` (custom field values and labels).
   (`todo`/`inProgress`/`completed`, also `offen`, `in progress`, `erledigt`), `urgency` (`low`/`normal`/`high`/
   `urgent`), `assignee` (a user ID, `me` or a member's exact name), `repo` (`owner/name`, or `name` with
   `--repo-owner`), `labels` (names separated by `;`; one the organization lacks is created with `--create-labels`) and
-  one column per custom field of the topic (by its name, parsed as `task edit --field`; empty clears). An unknown column
+  one column per custom field of the topic (by its name, parsed as `task edit --field`; empty clears; an empty title
+  keeps the task's title, and a new task needs one). An unknown column
   is refused (`column_unknown` with its position), unless `--ignore-column` names it.
 - **Dry run by default**: every row is checked (types, ranges, options, persons, labels, uniqueness within the file and
   in the topic) and reported as `create`, `update`, `unchanged` or `error` with its reasons; `--apply` writes, and only
@@ -267,9 +268,12 @@ def parse_row(
     for column, target in mapped.items():
         text = cells.get(column, "")
         try:
-            if target in SEALED:
+            if target == "title":
+                if text.strip():  # an empty title keeps the task's title (a new task needs one: `title_missing`)
+                    sealed["title"] = text
+            elif target in SEALED:
                 value = repository(text, options.repo_owner) if target == "repo" else text
-                sealed[SEALED[target]] = value if target == "title" else value.strip()
+                sealed[SEALED[target]] = value.strip()
             elif target == "labels":
                 planned.labels = label_names(context, text, options.create_labels)
             elif target.startswith("field:"):
@@ -447,7 +451,7 @@ def task_import(account: Account, wg: str, topic: str, path: str, options: Optio
     org = find_org(account, uuid_argument(wg))
     uuid_argument(topic)
     if topic not in tickets.topics(account, org):
-        raise invalid("topic_unknown")
+        raise PlatformError("not_found", reason="topic_unknown")
     rows = read_file(path)
     if options.repo_owner is not None and tickets.GITHUB_ORG_RE.fullmatch(options.repo_owner) is None:
         raise invalid("github_org_invalid")
@@ -499,7 +503,7 @@ def register(tree: Tree) -> None:
         _import,
         "capture tasks in bulk from a CSV or JSON file (dry run by default; idempotent on a unique field)",
         writes=True,
-        example="agent-platform task import --wg <wg_id> --topic <topic_id> --file tasks.csv [--apply]",
+        example="agent-platform task import --wg <wg_id> --topic <topic_id> --file tasks.csv",
         words=(
             "importieren massenimport tabelle csv json markdown übernehmen migration liste import bulk table"
             " migrate spreadsheet list"

@@ -227,7 +227,7 @@ def _topic_name(account: Account, org: str, topic: str) -> str:
 
     found = topics(account, org).get(topic)
     if found is None:
-        raise invalid("topic_unknown")
+        raise PlatformError("not_found", reason="topic_unknown")
     return found
 
 
@@ -684,7 +684,7 @@ def register(tree: Tree) -> None:
         _edit,
         "change a custom field: rename it, change its bounds, add, rename or archive options, archive it",
         writes=True,
-        example='agent-platform topic field edit --org <org_id> --topic <topic_id> --field "Severity" --max 5',
+        example='agent-platform topic field edit --org <org_id> --topic <topic_id> --field "Phase" --add-option Review',
         words="feld ändern umbenennen archivieren option edit rename archive field option bounds",
         then="agent-platform topic field list --org <org_id> --topic <topic_id>",
     )

@@ -1,0 +1,544 @@
+"""Tickets like in Jira with the agent tool on the real hub (ADR-455): custom fields of a topic and their values,
+labels and the label filter, links between tasks, the history of a task, saved views and the bulk import (dry run,
+apply, re-run, update, every error form), and the history through the tool's MCP server (`run`)."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+from ..test_mcp import INIT, call, stdio
+from .support import Person, RealHub, pair, person, run_ok
+
+
+def _setup(real: RealHub) -> tuple[Person, str, str, str]:
+    ada = person(real, "Ada")
+    pair(real, ada)
+    org = str(run_ok(ada.tool, "org", "create", "--name", "Acme", "--display-name", "Ada")["org_id"])
+    wg = str(run_ok(ada.tool, "wg", "create", "--org", org, "--name", "Research")["wg_id"])
+    topic = str(run_ok(ada.tool, "topic", "create", "--org", org, "--name", "Security")["topic_id"])
+    return ada, org, wg, topic
+
+
+def _fields(ada: Person, org: str, topic: str) -> dict[str, str]:
+    """The fields of the list of ADR-455 section 5 (and a choice): name -> field ID."""
+    for argv in (
+        ("--name", "ID", "--type", "text", "--unique"),
+        ("--name", "Dringlichkeit", "--type", "integer", "--min", "1", "--max", "10"),
+        ("--name", "Aktiv", "--type", "bool"),
+        ("--name", "Phase", "--type", "single", "--option", "Analysis", "--option", "Fix"),
+    ):
+        run_ok(ada.tool, "topic", "field", "add", "--org", org, "--topic", topic, *argv)
+    listed = run_ok(ada.tool, "topic", "field", "list", "--org", org, "--topic", topic)
+    return {field["name"]: field["id"] for field in listed["fields"]}
+
+
+def _error(who: Person, *argv: str) -> tuple[object, object]:
+    code, document = who.tool.run(*argv)
+    assert (code, document["ok"]) == (1, False), (argv, document)
+    return document["error"], document.get("reason")
+
+
+def _invite(real: RealHub, ada: Person, org: str, wg: str, name: str) -> Person:
+    other = person(real, name)
+    pair(real, other)
+    invited = run_ok(ada.tool, "org", "invite", "--org", org, "--wg", f"{wg}:write")
+    run_ok(other.tool, "org", "join", "--display-name", name, stdin=invited["invite_link"])
+    return other
+
+
+def test_custom_fields_and_labels(real: RealHub) -> None:
+    ada, org, wg, topic = _setup(real)
+    ids = _fields(ada, org, topic)
+    assert list(ids) == ["ID", "Dringlichkeit", "Aktiv", "Phase"]
+    for argv, reason in (
+        (("--name", "id", "--type", "text"), "field_name_taken"),
+        (("--name", "X", "--type", "single"), "options_invalid"),
+        (("--name", "X", "--type", "text", "--min", "1"), "field_range_invalid"),
+    ):
+        assert _error(ada, "topic", "field", "add", "--org", org, "--topic", topic, *argv) == (
+            "invalid_argument",
+            reason,
+        )
+    other_topic = "01930000-0000-7000-8000-000000000000"
+    assert _error(ada, "topic", "field", "list", "--org", org, "--topic", other_topic) == ("not_found", "topic_unknown")
+    edited = run_ok(
+        ada.tool,
+        "topic",
+        "field",
+        "edit",
+        "--org",
+        org,
+        "--topic",
+        topic,
+        "--field",
+        "phase",
+        "--add-option",
+        "Review",
+        "--rename-option",
+        "Fix=Fixing",
+        "--archive-option",
+        "Analysis",
+    )
+    assert [(o["label"], o.get("archived", False)) for o in edited["field"]["options"]] == [
+        ("Analysis", True),
+        ("Fixing", False),
+        ("Review", False),
+    ]
+    run_ok(ada.tool, "topic", "field", "edit", "--org", org, "--topic", topic, "--field", "Aktiv", "--archive")
+    back = run_ok(
+        ada.tool, "topic", "field", "edit", "--org", org, "--topic", topic, "--field", ids["Aktiv"], "--unarchive"
+    )
+    assert "archived" not in back["field"]
+    assert _error(ada, "topic", "field", "edit", "--org", org, "--topic", topic, "--field", "Nope", "--name", "X") == (
+        "invalid_argument",
+        "field_unknown",
+    )
+
+    security = run_ok(ada.tool, "label", "create", "--org", org, "--name", "security", "--color", "red")
+    run_ok(ada.tool, "label", "create", "--org", org, "--name", "ops")
+    assert _error(ada, "label", "create", "--org", org, "--name", "OPS") == ("invalid_argument", "label_taken")
+    run_ok(ada.tool, "label", "edit", "--org", org, "--label", "ops", "--archive")
+    renamed = run_ok(ada.tool, "label", "edit", "--org", org, "--label", "security", "--color", "orange")
+    assert (renamed["name"], renamed["color"], renamed["label_id"]) == ("security", "orange", security["label_id"])
+    assert [(row["name"], row["archived"]) for row in run_ok(ada.tool, "label", "list", "--org", org)["labels"]] == [
+        ("ops", True),
+        ("security", False),
+    ]
+    assert _error(ada, "label", "edit", "--org", org, "--label", "ops") == ("invalid_argument", "nothing_to_change")
+    plain = run_ok(ada.tool, "label", "edit", "--org", org, "--label", "ops", "--color", "", "--name", "Ops")
+    assert (plain["name"], plain["color"], plain["archived"]) == ("Ops", None, True)
+    # a second workgroup without tasks of the topic: the uniqueness check reads it and finds none
+    run_ok(ada.tool, "wg", "create", "--org", org, "--name", "Elsewhere")
+
+    first = run_ok(
+        ada.tool,
+        "task",
+        "capture",
+        "--wg",
+        wg,
+        "--title",
+        "Rotate the keys",
+        "--topic",
+        topic,
+        "--field",
+        "ID=SEC-001",
+        "--field",
+        "Dringlichkeit=3",
+        "--label",
+        "security",
+    )
+    task = str(first["task_id"])
+    assert {row["name"]: row["value"] for row in first["fields"]} == {
+        "ID": "SEC-001",
+        "Dringlichkeit": 3,
+        "Aktiv": None,
+        "Phase": None,
+    }
+    assert [label["name"] for label in first["labels"]] == ["security"]
+    assert _error(
+        ada, "task", "capture", "--wg", wg, "--title", "Twice", "--topic", topic, "--field", "ID= sec-001 "
+    ) == ("invalid_argument", "unique_taken")
+    edited_task = run_ok(
+        ada.tool,
+        "task",
+        "edit",
+        "--task",
+        task,
+        "--field",
+        "Dringlichkeit=",
+        "--field",
+        "Aktiv=ja",
+        "--field",
+        "Phase=Fixing",
+        "--field",
+        "ID=SEC-001",
+        "--label",
+        "security",
+    )
+    assert {row["name"]: row["value"] for row in edited_task["fields"]} == {
+        "ID": "SEC-001",
+        "Dringlichkeit": None,
+        "Aktiv": True,
+        "Phase": "Fixing",
+    }
+    # a new unique value: the task's own old value does not count
+    rekeyed = run_ok(ada.tool, "task", "edit", "--task", task, "--field", "ID=SEC-011")
+    assert {row["name"]: row["value"] for row in rekeyed["fields"]}["ID"] == "SEC-011"
+    run_ok(ada.tool, "task", "edit", "--task", task, "--field", "ID=SEC-001")
+    for option, value, reason in (
+        ("--field", "Dringlichkeit=11", "value_invalid"),
+        ("--field", "Phase=Analysis", "option_archived"),
+        ("--label", "ops", "label_archived"),
+        ("--label", "nope", "label_unknown"),
+        ("--field", "Nope=1", "field_unknown"),
+    ):
+        assert _error(ada, "task", "edit", "--task", task, option, value) == ("invalid_argument", reason), value
+    shown = run_ok(ada.tool, "task", "show", "--task", task)["task"]
+    assert ([label["name"] for label in shown["labels"]], shown["fields_locked"]) == (["security"], False)
+    second = str(run_ok(ada.tool, "task", "capture", "--wg", wg, "--title", "Without topic")["task_id"])
+    assert _error(ada, "task", "edit", "--task", second, "--field", "ID=SEC-002") == (
+        "invalid_argument",
+        "topic_missing",
+    )
+    run_ok(ada.tool, "task", "edit", "--task", second, "--label", "security")
+    unlabelled = run_ok(ada.tool, "task", "edit", "--task", second, "--unlabel", "security")
+    assert unlabelled["labels"] == []
+
+    # the label filter of the lists and the dashboard
+    def ids_of(*argv: str) -> list[str]:
+        return [str(row["task_id"]) for row in run_ok(ada.tool, *argv)["tasks"]]
+
+    assert ids_of("task", "list", "--wg", wg, "--label", "security") == [task]
+    assert ids_of("task", "list", "--org", org, "--label", "SECURITY") == [task]
+    assert ids_of("task", "overview", "--label", security["label_id"]) == [task]
+    assert ids_of("task", "list", "--wg", wg, "--label", "ops") == []
+    assert _error(ada, "task", "list", "--wg", wg, "--label", "nope") == ("invalid_argument", "label_unknown")
+    # a moved task keeps its values: shown as fields of another topic
+    run_ok(ada.tool, "task", "edit", "--task", task, "--topic", "none")
+    moved = run_ok(ada.tool, "task", "show", "--task", task)["task"]
+    assert {row["name"] for row in moved["fields"] if row["other_topic"]} == {"ID", "Aktiv", "Phase"}
+
+
+def test_links_and_history(real: RealHub) -> None:
+    ada, org, wg, topic = _setup(real)
+    ids = _fields(ada, org, topic)
+    one = str(run_ok(ada.tool, "task", "capture", "--wg", wg, "--title", "One", "--urgency", "high")["task_id"])
+    two = str(run_ok(ada.tool, "task", "capture", "--wg", wg, "--title", "Two")["task_id"])
+    made = run_ok(ada.tool, "task", "link", "--task", one, "--to", two, "--kind", "blocked-by")["link"]
+    assert (made["relation"], made["other_task_id"], made["direction"]) == ("blocked-by", two, "in")
+    run_ok(ada.tool, "task", "link", "--task", one, "--to", two, "--kind", "relates")
+    seen = {
+        (row["relation"], row["other_task_id"]) for row in run_ok(ada.tool, "task", "links", "--task", one)["links"]
+    }
+    assert seen == {("blocked-by", two), ("relates", two)}
+    other = {
+        (row["relation"], row["other_task_id"]) for row in run_ok(ada.tool, "task", "links", "--task", two)["links"]
+    }
+    assert other == {("blocks", one), ("relates", one)}
+    assert _error(ada, "task", "link", "--task", one, "--to", one, "--kind", "relates") == (
+        "invalid_argument",
+        "link_self",
+    )
+    removed = run_ok(ada.tool, "task", "unlink", "--task", two, "--link", made["link_id"])
+    assert removed == {"ok": True, "task_id": two, "link_id": made["link_id"], "removed": True}
+    assert _error(ada, "task", "unlink", "--task", two, "--link", made["link_id"]) == ("not_found", "link_unknown")
+
+    run_ok(ada.tool, "task", "edit", "--task", one, "--title", "One, renamed", "--repo", "example-org/app")
+    run_ok(ada.tool, "task", "edit", "--task", one, "--topic", topic, "--field", "ID=SEC-007", "--assignee", "me")
+    run_ok(ada.tool, "task", "edit", "--task", one, "--field", "Phase=Fix", "--status", "completed")
+    history = run_ok(ada.tool, "task", "history", "--task", one)
+    assert (history["complete"], history["read_back_to"], history["unverified"]) == (True, None, 0)
+    changes = [(e["field"], e["old"], e["new"], e["source"]) for e in history["entries"]]
+    assert changes[0] == ("task", None, "captured", "audit")
+    for change in (
+        ("urgency", None, "high", "audit"),
+        ("title", None, "One", "event"),
+        ("title", "One", "One, renamed", "event"),
+        ("github_repo", None, "example-org/app", "event"),
+        ("topic", None, "Security", "audit"),
+        ("person", None, "Ada", "audit"),
+        ("ID", None, "SEC-007", "event"),
+        ("Phase", None, "Fix", "event"),
+        ("status", "todo", "completed", "audit"),
+        ("state", "open", "closed", "audit"),
+    ):
+        assert change in changes, change
+    links = [e for e in history["entries"] if e["field"] == "link"]
+    assert [(e["old"] is None, (e["new"] or e["old"])["relation"]) for e in links] == [
+        (True, "blocked-by"),
+        (True, "relates"),
+        (False, "blocked-by"),
+    ]
+    assert all(e["by_agent"] for e in history["entries"] if e["source"] == "event")
+    assert {e["actor"] for e in history["entries"]} == {"Ada"}
+    assert ids["ID"] in {e["field_id"] for e in history["entries"]}
+    trimmed = run_ok(ada.tool, "task", "history", "--task", one, "--limit", "2")
+    assert len(trimmed["entries"]) == 2
+    # the same through the MCP server
+    replies, _stderr, code = stdio(ada.tool.env, [INIT, call(2, "run", {"args": ["task", "history", "--task", one]})])
+    assert code == 0
+    assert replies[1]["result"]["structuredContent"]["entries"] == history["entries"]
+
+
+def test_saved_views(real: RealHub) -> None:
+    ada, org, wg, topic = _setup(real)
+    ids = _fields(ada, org, topic)
+    bob = _invite(real, ada, org, wg, "Bob")
+    run_ok(ada.tool, "label", "create", "--org", org, "--name", "security")
+    for key, urgency in (("SEC-002", "low"), ("SEC-010", "high"), ("SEC-001", "urgent")):
+        run_ok(
+            ada.tool,
+            "task",
+            "capture",
+            "--wg",
+            wg,
+            "--title",
+            f"Task {key}",
+            "--topic",
+            topic,
+            "--urgency",
+            urgency,
+            "--field",
+            f"ID={key}",
+            "--label",
+            "security",
+        )
+    run_ok(ada.tool, "task", "capture", "--wg", wg, "--title", "Elsewhere")
+    # Bob reads only the first workgroup: his uniqueness check skips the second one
+    hidden = str(run_ok(ada.tool, "wg", "create", "--org", org, "--name", "Hidden")["wg_id"])
+    run_ok(ada.tool, "task", "capture", "--wg", hidden, "--title", "Hidden", "--topic", topic, "--field", "ID=SEC-900")
+    bobs = run_ok(
+        bob.tool, "task", "capture", "--wg", wg, "--title", "Bob's", "--topic", topic, "--field", "ID=SEC-900"
+    )
+    run_ok(bob.tool, "task", "close", "--task", str(bobs["task_id"]))
+    columns = f"field:{ids['ID']},title,urgency,labels,person,repository,number"
+    shared = run_ok(
+        ada.tool,
+        "task",
+        "view",
+        "save",
+        "--org",
+        org,
+        "--name",
+        "Security",
+        "--shared",
+        "--topic",
+        topic,
+        "--label",
+        "security",
+        "--columns",
+        columns,
+        "--sort",
+        f"field:{ids['ID']}:asc",
+        "--width",
+        "title=300",
+    )
+    assert (shared["mode"], shared["filters"]) == (
+        "table",
+        {"topic": topic, "labels": [shared["filters"]["labels"][0]]},
+    )
+    private = run_ok(ada.tool, "task", "view", "save", "--org", org, "--name", "Mine", "--mine", "--state", "open")
+    assert private["mode"] == "list"
+    applied = run_ok(ada.tool, "task", "view", "apply", "--org", org, "--view", "security")
+    assert [row[f"field:{ids['ID']}"] for row in applied["rows"]] == ["SEC-001", "SEC-002", "SEC-010"]
+    assert applied["rows"][0]["labels"] == ["security"]
+    assert applied["columns"] == columns.split(",")
+    assert applied["ignored_filters"] == []
+    assert len(run_ok(ada.tool, "task", "view", "apply", "--org", org, "--view", "Mine")["rows"]) == 4
+    assert [view["name"] for view in run_ok(ada.tool, "task", "view", "list", "--org", org)["views"]] == [
+        "Mine",
+        "Security",
+    ]
+    # Bob sees only the shared view, may apply it, but neither change nor delete it
+    assert [(v["name"], v["mine"]) for v in run_ok(bob.tool, "task", "view", "list", "--org", org)["views"]] == [
+        ("Security", False)
+    ]
+    assert len(run_ok(bob.tool, "task", "view", "apply", "--org", org, "--view", "Security")["rows"]) == 3
+    assert _error(bob, "task", "view", "delete", "--org", org, "--view", "Security") == (
+        "invalid_argument",
+        "view_not_owned",
+    )
+    assert _error(bob, "task", "view", "save", "--org", org, "--name", "X", "--view", "Security") == (
+        "invalid_argument",
+        "view_not_owned",
+    )
+    assert _error(bob, "task", "view", "apply", "--org", org, "--view", "Mine") == ("invalid_argument", "view_unknown")
+    replaced = run_ok(
+        ada.tool,
+        "task",
+        "view",
+        "save",
+        "--org",
+        org,
+        "--name",
+        "Security (desc)",
+        "--view",
+        "Security",
+        "--shared",
+        "--topic",
+        topic,
+        "--sort",
+        "urgency:desc",
+    )
+    assert replaced["view_id"] == shared["view_id"]
+    names = [
+        row["title"]
+        for row in run_ok(ada.tool, "task", "view", "apply", "--org", org, "--view", shared["view_id"])["rows"]
+    ]
+    assert names == ["Task SEC-001", "Task SEC-010", "Task SEC-002"]
+    run_ok(ada.tool, "task", "view", "delete", "--org", org, "--view", "Mine")
+    assert [v["name"] for v in run_ok(ada.tool, "task", "view", "list", "--org", org)["views"]] == ["Security (desc)"]
+    for argv, reason in (
+        (("--name", "X", "--columns", "nope"), "column_invalid"),
+        (("--name", "X", "--wg", "01930000-0000-7000-8000-000000000000"), "wg_not_in_org"),
+        (("--name", "X", "--label", "nope"), "label_unknown"),
+        (("--name", ""), "view_name_invalid"),
+    ):
+        assert _error(ada, "task", "view", "save", "--org", org, *argv) == ("invalid_argument", reason), argv
+    wg_view = run_ok(ada.tool, "task", "view", "save", "--org", org, "--name", "WG", "--wg", wg, "--status", "todo")
+    assert wg_view["filters"] == {"wg": wg, "status": "todo"}
+    assert len(run_ok(ada.tool, "task", "view", "apply", "--org", org, "--view", "WG")["rows"]) == 4
+
+
+CSV = """ID,title,Dringlichkeit,Aktiv,assignee,status,repo,labels,Notes
+SEC-001,Rotate keys,3,ja,Ada,offen,app,security,x
+SEC-002,Pin the base images,,nein,me,In Progress,example-org/web,security;ops,y
+SEC-003,Remove the old tokens,10,,,erledigt,,,z
+"""
+
+
+def test_import(real: RealHub, tmp_path: Path) -> None:
+    ada, org, wg, topic = _setup(real)
+    _fields(ada, org, topic)
+    bob = _invite(real, ada, org, wg, "Bob")
+    run_ok(ada.tool, "label", "create", "--org", org, "--name", "security")
+    path = tmp_path / "tasks.csv"
+    path.write_text(CSV, encoding="utf-8")
+    base: tuple[str, ...] = (
+        "task",
+        "import",
+        "--wg",
+        wg,
+        "--topic",
+        topic,
+        "--file",
+        str(path),
+        "--repo-owner",
+        "example-org",
+    )
+    assert _error(ada, *base) == ("invalid_argument", "column_unknown")
+    base = (*base, "--ignore-column", "notes")
+    dry = run_ok(ada.tool, *base)
+    assert (dry["dry_run"], dry["applied"], dry["key"]) == (True, False, "ID")
+    assert [(row["action"], row["errors"]) for row in dry["rows"]] == [
+        ("create", []),
+        ("error", [{"column": "labels", "reason": "label_unknown"}]),
+        ("create", []),
+    ]
+    assert run_ok(ada.tool, *base, "--apply")["applied"] is False  # a row with an error: nothing is written
+    assert run_ok(ada.tool, "task", "list", "--wg", wg)["tasks"] == []
+    applied = run_ok(ada.tool, *base, "--apply", "--create-labels")
+    assert (applied["applied"], applied["counts"]) == (True, {"create": 3, "update": 0, "unchanged": 0, "error": 0})
+    created = {row["key"]: row["task_id"] for row in applied["rows"]}
+    first = run_ok(ada.tool, "task", "show", "--task", created["SEC-001"])["task"]
+    assert (first["status"], first["assignee_id"], first["github_repo"], first["topic_id"]) == (
+        "todo",
+        ada.id,
+        "example-org/app",
+        topic,
+    )
+    assert {row["name"]: row["value"] for row in first["fields"]} == {
+        "ID": "SEC-001",
+        "Dringlichkeit": 3,
+        "Aktiv": True,
+        "Phase": None,
+    }
+    third = run_ok(ada.tool, "task", "show", "--task", created["SEC-003"])["task"]
+    assert (third["status"], third["state"]) == ("completed", "closed")
+    second = run_ok(ada.tool, "task", "show", "--task", created["SEC-002"])["task"]
+    assert (second["status"], sorted(label["name"] for label in second["labels"])) == (
+        "inProgress",
+        ["ops", "security"],
+    )
+    history = run_ok(ada.tool, "task", "history", "--task", created["SEC-001"])["entries"]
+    assert history[0]["new"] == "imported"
+    # re-running the same file changes nothing
+    again = run_ok(ada.tool, *base, "--apply", "--create-labels")
+    assert again["counts"] == {"create": 0, "update": 0, "unchanged": 3, "error": 0}
+    # a changed row updates only what differs; Bob by his exact name; a new label is created
+    text = CSV.replace("SEC-001,Rotate keys,3,ja,Ada", "SEC-001,Rotate all keys,4,ja,Bob").replace("ops,y", "infra,y")
+    path.write_text(text, encoding="utf-8")
+    changed = run_ok(ada.tool, *base, "--apply", "--create-labels")
+    assert [(row["action"], row["changes"]) for row in changed["rows"]] == [
+        ("update", ["title", "assignee_id", "Dringlichkeit"]),
+        ("update", ["labels"]),
+        ("unchanged", []),
+    ]
+    now = run_ok(ada.tool, "task", "show", "--task", created["SEC-001"])["task"]
+    assert (now["title"], now["assignee_id"], {r["name"]: r["value"] for r in now["fields"]}["Dringlichkeit"]) == (
+        "Rotate all keys",
+        bob.id,
+        4,
+    )
+    relabelled = run_ok(ada.tool, "task", "show", "--task", created["SEC-002"])["task"]
+    assert sorted(label["name"] for label in relabelled["labels"]) == ["infra", "security"]
+    _import_more(ada, (org, wg, topic), created["SEC-003"], tmp_path)
+    _import_errors(ada, (wg, topic), path, tmp_path)
+
+
+def _import_more(ada: Person, place: tuple[str, str, str], task: str, tmp_path: Path) -> None:
+    org, wg, topic = place
+    # a file without some columns: only its columns count; a row without a key creates a task
+    partial = tmp_path / "partial.json"
+    partial.write_text(json.dumps([{"ID": "SEC-003", "Dringlichkeit": "", "Aktiv": "yes"}, {"title": "No key"}]))
+    done = run_ok(ada.tool, "task", "import", "--wg", wg, "--topic", topic, "--file", str(partial), "--apply")
+    assert [(row["action"], row["changes"]) for row in done["rows"]] == [
+        ("update", ["Dringlichkeit", "Aktiv"]),
+        ("create", []),
+    ]
+    values = {r["name"]: r["value"] for r in run_ok(ada.tool, "task", "show", "--task", task)["task"]["fields"]}
+    assert (values["Dringlichkeit"], values["Aktiv"]) == (None, True)
+    # a key held by a task of another workgroup
+    elsewhere = str(run_ok(ada.tool, "wg", "create", "--org", org, "--name", "Elsewhere")["wg_id"])
+    run_ok(ada.tool, "task", "capture", "--wg", elsewhere, "--title", "Far", "--topic", topic, "--field", "ID=SEC-777")
+    far = tmp_path / "far.json"
+    far.write_text(json.dumps([{"ID": "sec-777", "title": "Near"}]))
+    report = run_ok(ada.tool, "task", "import", "--wg", wg, "--topic", topic, "--file", str(far))
+    assert report["rows"][0]["errors"] == [{"column": "ID", "reason": "key_other_workgroup"}]
+    # a topic without fields: no key, every row creates
+    plain = str(run_ok(ada.tool, "topic", "create", "--org", org, "--name", "Plain")["topic_id"])
+    simple = run_ok(
+        ada.tool, "task", "import", "--wg", wg, "--topic", plain, "--file", str(far), "--ignore-column", "ID"
+    )
+    assert (simple["key"], simple["counts"]["create"]) == (None, 1)
+
+
+def _import_errors(ada: Person, place: tuple[str, str], path: Path, tmp_path: Path) -> None:
+    wg, topic = place
+    # every error form of a row
+    broken = tmp_path / "broken.json"
+    rows: list[dict[str, Any]] = [
+        {"ID": "SEC-100", "title": " "},
+        {"ID": "SEC-109", "title": "two\nlines"},
+        {"ID": "SEC-101", "title": "x", "Dringlichkeit": 11},
+        {"ID": "SEC-102", "title": "x", "Aktiv": "maybe"},
+        {"ID": "SEC-103", "title": "x", "status": "done"},
+        {"ID": "SEC-104", "title": "x", "urgency": "critical"},
+        {"ID": "SEC-105", "title": "x", "assignee": "Nobody"},
+        {"ID": "SEC-106", "title": "x", "repo": "a/b/c"},
+        {"ID": "sec-106", "title": "x"},
+        {"ID": "SEC-107"},
+        {"ID": "SEC-108", "title": "x", "description": "y" * 5000, "assignee": ada.id},
+    ]
+    broken.write_text(json.dumps(rows), encoding="utf-8")
+    report = run_ok(ada.tool, "task", "import", "--wg", wg, "--topic", topic, "--file", str(broken))
+    assert [error["reason"] for row in report["rows"] for error in row["errors"]] == [
+        "title_missing",
+        "title_invalid",
+        "value_invalid",
+        "value_invalid",
+        "status_invalid",
+        "urgency_invalid",
+        "assignee_unknown",
+        "github_repo_invalid",
+        "unique_duplicate",
+        "title_missing",
+        "description_invalid",
+    ]
+    assert report["counts"]["error"] == len(rows)
+    for argv, reason in (
+        (("--file", str(tmp_path / "missing.csv")), "file_unreadable"),
+        (("--file", str(path), "--key", "Dringlichkeit"), "key_invalid"),
+        (("--file", str(path), "--repo-owner", "-bad"), "github_org_invalid"),
+    ):
+        assert _error(ada, "task", "import", "--wg", wg, "--topic", topic, "--ignore-column", "notes", *argv) == (
+            "invalid_argument",
+            reason,
+        ), argv
+    unknown_topic = "01930000-0000-7000-8000-000000000000"
+    assert _error(ada, "task", "import", "--wg", wg, "--topic", unknown_topic, "--file", str(path)) == (
+        "not_found",
+        "topic_unknown",
+    )

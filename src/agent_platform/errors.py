@@ -242,13 +242,18 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "The hub does not support this yet (custom fields, labels, saved views, links or the import of ADR-455); "
         "nothing was changed. Run the command again once the platform is updated."
     ),
+    ("not_found", "topic_unknown"): (
+        "The organization has no topic with this ID: find it with `agent-platform topic list --org <org_id>`, or "
+        "create one with `agent-platform topic create`."
+    ),
+    ("not_found", "link_unknown"): "The link is not known: list the task's links with `agent-platform task links`.",
     ("invalid_argument", "unique_taken"): (
         "Another task of the topic already holds this value of a unique field; choose another value, or find that task "
         "with `agent-platform task list --org <org_id> --topic <topic_id>`."
     ),
     ("invalid_argument", "fields_locked"): (
-        "The task's custom fields cannot be opened with the keys of this user, so they are not overwritten from here; "
-        "ask a member who can read them, or set them in the web client."
+        "The task's custom fields cannot be opened with the keys held here (a key of an older epoch is missing), so "
+        "they are not overwritten from here; a member who holds that key (or that member's agent) can change them."
     ),
     ("hub_refused", "mode_needs_instruction"): (
         "An agent inside a platform session cannot switch on a mode; ask the person, or use the operation task.mode "

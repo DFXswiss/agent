@@ -146,12 +146,13 @@ def test_refusals_and_malformed_answers(tool: Tool, hub: HubFake, account: User)
     assert tool.run("task", "list", "--wg", wg)[1]["tasks"] == []
     del hub.hooks[("GET", f"/v1/workgroups/{wg}/tasks")]
     # paging: the titles on a second page after `next_after`, then the chat's newest page (`next_before`), then the
-    # one page of the main agent's name (KOR-52)
+    # one page of the main agent's name (KOR-52), then the one page of the task's custom fields (ADR-455)
     pages = iter(
         [
             (200, {"events": [], "next_after": 5}),
             (200, {"events": [], "next_after": None}),
             (200, {"events": [], "next_after": None, "next_before": None}),
+            (200, {"events": [], "next_after": None}),
             (200, {"events": [], "next_after": None}),
         ]
     )
