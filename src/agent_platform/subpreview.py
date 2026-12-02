@@ -87,7 +87,9 @@ def changes(samples: list[dict[str, Any]], fable: bool, now: int) -> list[int]:
 def _mean(samples: list[dict[str, Any]], fable: bool, now: int, at: int) -> float | None:
     """The total of a category at `at` without further use: the mean of the figures of its subscriptions."""
     figures = [
-        found for sample in samples if (found := subhistory.figure(released(sample, fable, now, at), fable, at)) is not None
+        found
+        for sample in samples
+        if (found := subhistory.figure(released(sample, fable, now, at), fable, at)) is not None
     ]
     return sum(figures) / len(figures) if figures else None
 
