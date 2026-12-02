@@ -13,9 +13,9 @@ browser computes the figure for every point of the chart with the code of the pa
   `agent_hub.models.quotas`, the primary record with its latest limit; a limit without a known end keeps it used up
   for an unknown time, so its states name no release, as the list's do once the windows' resets have passed). Nothing
   without a record or a reading; a record of another owner or of the other kind (primary or not) gets no row.
-- `record_operator(connection, device, snapshot, at)`: after an `operator_quota` item (`agent_hub.models.outbox`) the
-  sample of every token file of the snapshot: its snapshot entry with its windows, at its `fetched_at` (the snapshot's
-  `at` for a file never read).
+- `record_operator(connection, device, snapshot, at)`: after an `operator_quota` item whose snapshot the hub keeps
+  (`agent_hub.models.outbox`; an older snapshot changes no sample) the sample of every token file of the snapshot: its
+  snapshot entry with its windows, at its `fetched_at` (the snapshot's `at` for a file never read).
 - One sample per subscription (token file: per device and label) and `SAMPLE_SECONDS` bucket of its measurement time:
   the newest measurement of the bucket wins. The devices measure every 15 minutes, so every measurement round is a
   sample; the bucket bounds the rows when a device reports more often (288 a day at most).

@@ -183,7 +183,8 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
    at the time of the request; a sample stored before as that entry is read back with its Fable part as the fuller of
    it and the general value, `fable_floor`: the general value with its reset, a Fable part that is fuller or equal with
    the later of the two resets; a sample stored before 2026-12-02 counted the week of Fable without the week) – written
-   with each `quota` and `operator_quota` item (`agent_hub.subscriptions.history`; the devices measure every 15
+   with each `quota` item and each `operator_quota` snapshot the hub keeps (an older snapshot changes no sample;
+   `agent_hub.subscriptions.history`; the devices measure every 15
    minutes, so every round is a sample; the bucket bounds the rows when a device reports more often) and kept 90 days,
    like the rollups of the monitoring (job `subscriptions.prune_history`; the newest sample of a subscription the page
    lists stays whatever its age, as the page counts its newest reading). `GET /v1/me/subscriptions/history` gives, of each own record and,
