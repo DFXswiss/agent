@@ -680,6 +680,79 @@ def test_import_of_a_list_kept_elsewhere(real: RealHub, tmp_path: Path, monkeypa
     assert run_ok(ada.tool, *base, "--apply")["counts"]["unchanged"] == 2
 
 
+def test_grouped_lists_and_views(real: RealHub) -> None:
+    """ADR-455 section 5a: `--group-by` of the lists and a grouped view with collapsed groups."""
+    ada, org, wg, topic = _setup(real)
+    _fields(ada, org, topic)
+    run_ok(ada.tool, "label", "create", "--org", org, "--name", "security")
+    run_ok(ada.tool, "label", "create", "--org", org, "--name", "ops")
+
+    def capture(title: str, *argv: str) -> str:
+        return str(run_ok(ada.tool, "task", "capture", "--wg", wg, "--title", title, *argv)["task_id"])
+
+    fix = capture("Fix", "--topic", topic, "--field", "Phase=Fix", "--label", "security", "--label", "ops")
+    analysis = capture("Analysis", "--topic", topic, "--field", "Phase=Analysis", "--urgency", "urgent")
+    loose = capture("Loose", "--topic", topic, "--assignee", "me", "--label", "ops")
+    plain = capture("Plain")
+
+    def grouped(*argv: str) -> list[tuple[str, int, list[str]]]:
+        found = run_ok(ada.tool, *argv)["groups"]
+        return [(group["name"], group["count"], [str(row["task_id"]) for row in group["rows"]]) for group in found]
+
+    by_topic = grouped("task", "list", "--wg", wg, "--group-by", "topic")
+    assert [(name, count) for name, count, _rows in by_topic] == [("Security", 3), ("No topic", 1)]
+    by_label = grouped("task", "list", "--wg", wg, "--group-by", "label")
+    assert [(name, count) for name, count, _rows in by_label] == [("ops", 2), ("security", 1), ("No label", 2)]
+    assert set(by_label[0][2]) == {fix, loose}
+    by_phase = grouped("task", "list", "--wg", wg, "--topic", topic, "--group-by", "field:Phase")
+    assert by_phase == [("Analysis", 1, [analysis]), ("Fix", 1, [fix]), ("No value", 1, [loose])]
+    by_urgency = grouped("task", "overview", "--org", org, "--group-by", "urgency")
+    assert [(name, count) for name, count, _rows in by_urgency] == [("urgent", 1), ("normal", 3)]
+    by_person = grouped("task", "list", "--org", org, "--group-by", "assignee")
+    assert by_person[0][:2] == ("Ada", 1)
+    assert by_person[-1][:2] == ("No person", 3)
+    by_status = grouped("task", "overview", "--group-by", "status")
+    assert {row for _name, _count, rows in by_status for row in rows} >= {plain}
+    wrong = (
+        ("--group-by", "field:Phase"),
+        ("--topic", topic, "--group-by", "field:Dringlichkeit"),
+        ("--group-by", "x"),
+    )
+    for argv in wrong:
+        assert _error(ada, "task", "list", "--wg", wg, *argv) == ("invalid_argument", "group_invalid"), argv
+    assert _error(ada, "task", "list", "--wg", wg, "--by-person", "--group-by", "topic")[0] == "invalid_argument"
+    saved = run_ok(
+        ada.tool,
+        "task",
+        "view",
+        "save",
+        "--org",
+        org,
+        "--name",
+        "Phases",
+        "--topic",
+        topic,
+        "--group-by",
+        "field:phase",
+        "--collapsed",
+        "none",
+        "--columns",
+        "title,status",
+    )
+    assert (saved["group_by"].startswith("field:"), saved["collapsed"]) == (True, ["none"])
+    applied = run_ok(ada.tool, "task", "view", "apply", "--org", org, "--view", "Phases")
+    assert (applied["collapsed"], applied["group_by"]) == (["none"], saved["group_by"])
+    assert [(group["name"], [row["title"] for row in group["rows"]]) for group in applied["groups"]] == [
+        ("Analysis", ["Analysis"]),
+        ("Fix", ["Fix"]),
+        ("No value", ["Loose"]),
+    ]
+    assert _error(ada, "task", "view", "save", "--org", org, "--name", "X", "--collapsed", "Open") == (
+        "invalid_argument",
+        "collapsed_invalid",
+    )
+
+
 def test_list_filters_on_fields_and_not_unique(real: RealHub, monkeypatch: pytest.MonkeyPatch) -> None:
     """`--field` of the lists (equal, at least, at most, no value) and "not unique": a key two tasks hold after a race
     of two writers is shown on `task show` and found by `--not-unique`."""

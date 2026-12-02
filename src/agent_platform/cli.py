@@ -26,6 +26,7 @@ from agent_platform import (
     attention,
     claude,
     diagnose,
+    grouping,
     lookup,
     mainagents,
     membership,
@@ -407,12 +408,19 @@ def cmd_task_list(account: Account, args: argparse.Namespace, context: Context) 
     query = _list_query(args)
     if args.org is not None and (args.state in attention.CATEGORIES or args.state in attention.OVERVIEWS):
         # the org's situation view by attention category (KOR-39), or one overview of its open tasks (HOME-COUNTS)
-        if args.by_person or query != tasks.ListQuery(state=args.state):
+        if args.by_person or args.group_by or query != tasks.ListQuery(state=args.state):
             raise PlatformError("invalid_argument")
         limit = attention.LIST_DEFAULT if args.limit is None else args.limit
         return attention.task_list(account, args.org, args.state, mine=args.mine, limit=limit)
-    if args.mine or (args.org is not None and args.by_person):
+    if args.mine or (args.by_person and (args.org is not None or args.group_by)):
         raise PlatformError("invalid_argument")
+    listed = _task_list(account, args, query)
+    how = grouping.grouping(account, [str(listed.get("org_id"))], args.group_by, args.topic)
+    return grouping.grouped(account, listed, how)
+
+
+def _task_list(account: Account, args: argparse.Namespace, query: tasks.ListQuery) -> dict[str, Any]:
+    """`task list --org` (the dashboard of one organization) or `task list --wg`."""
     if args.org is not None:
         # every readable workgroup of the org with the filters: the task dashboard of one org (ADR-108)
         dashboard = sessions.Dashboard(
@@ -816,6 +824,7 @@ def _filter_arguments(sub: Parser) -> None:
     sub.add_argument("--label", help="only tasks with this label (its name or ID, `label list`)")
     sub.add_argument("--field", action="append", metavar="NAME=VALUE", help=sessions.FIELD_FILTER_HELP)
     sub.add_argument("--not-unique", action="store_true", help=sessions.NOT_UNIQUE_HELP)
+    sub.add_argument("--group-by", metavar="GROUP", help=sessions.GROUP_HELP)
     sub.add_argument("--overview", choices=tickets.OVERVIEWS, help=sessions.OVERVIEW_HELP)
     sub.add_argument("--search", help="only tasks whose title contains this text (any case)")
     sub.add_argument("--order", choices=tickets.ORDERS, help="activity (default), created or urgency")

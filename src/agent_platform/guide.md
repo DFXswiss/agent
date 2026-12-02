@@ -365,6 +365,9 @@ agent-platform task capture --wg <wg_id> --title "…" --topic <topic_id> --fiel
 agent-platform task list --wg <wg_id> --label security             # also task overview --label
 agent-platform task list --wg <wg_id> --field "Severity>=3" --field "Active=ja"   # = equal (empty: no value), >= <=
 agent-platform task overview --not-unique   # a unique value two tasks of a topic hold (task show marks not_unique)
+agent-platform task list --wg <wg_id> --group-by topic   # groups: [{key, name, count, rows}], "No topic" last
+# also label (a task with several labels in each), status, urgency, assignee, or field:<name> with --topic <topic_id>
+agent-platform task overview --group-by status
 agent-platform task link --task <task_id> --to <other_task_id> --kind blocks
 # kinds: relates, blocks, blocked-by, duplicates, duplicated-by; shown on both tasks
 agent-platform task links --task <task_id>
@@ -397,7 +400,8 @@ agent-platform task view save --org <org_id> --name "Security" --shared --topic 
 # --columns number,title,status,urgency,assignee,topic,github_org,github_repo,labels,workgroup,created,activity
 # or field:<field_id>; --mode list|table, --width <column>=<pixels>, the filters of task overview (--wg and --label
 # repeatable, --filter-org), --field-filter "Severity=3..7" (also from..to, option;option, yes|no|empty, a text),
-# --view <own view> to replace one
+# --view <own view> to replace one; --group-by topic|label|status|urgency|assignee|field:<name> and --collapsed <key>
+# (repeatable: a code, an ID or none) keep the groups; task view apply answers groups and collapsed
 agent-platform task view list --org <org_id>
 agent-platform task view apply --org <org_id> --view Security    # the rows of the view's columns, in its sort
 agent-platform task view delete --org <org_id> --view Security

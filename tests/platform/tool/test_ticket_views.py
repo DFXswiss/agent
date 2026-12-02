@@ -40,7 +40,7 @@ VIEW: dict[str, Any] = {
 
 
 def test_stored_view() -> None:
-    assert taskviews.stored_view(VIEW) == {**VIEW, "widths": {}, "deleted": False}
+    assert taskviews.stored_view(VIEW) == {**VIEW, "widths": {}, "group_by": None, "collapsed": [], "deleted": False}
     widths = taskviews.stored_view({**VIEW, "widths": {"number": 80}, "deleted": True, "shared": "yes"})
     assert widths is not None
     assert (widths["widths"], widths["deleted"], widths["shared"]) == ({"number": 80}, True, False)

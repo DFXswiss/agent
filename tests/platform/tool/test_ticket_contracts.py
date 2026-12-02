@@ -13,11 +13,12 @@ from agent_platform import customfields, labels, taskviews
 from agent_runner.crypto.ids import uuid7
 from tests.platform.contracts.harness import Contracts
 
-ORG, WG, TOPIC, USER, F1, F2, F3, O1, L1 = (uuid7() for _ in range(9))
+ORG, WG, TOPIC, USER, F1, F2, F3, F4, O1, L1 = (uuid7() for _ in range(10))
 FIELDS: list[dict[str, Any]] = [
     {"id": F1, "name": "Severity", "type": "integer", "min": 1, "max": 10},
     {"id": F2, "name": "Phase", "type": "multi", "options": [{"id": O1, "label": "Fix"}]},
     {"id": F3, "name": "Active", "type": "bool"},
+    {"id": F4, "name": "Stage", "type": "single", "options": [{"id": O1, "label": "Fix"}]},
 ]
 
 
@@ -82,6 +83,12 @@ def test_saved_views_match_the_contract(contracts: Contracts, written: list[tupl
         widths=["title=20", "number=2000"],
     )
     plain = taskviews.view_save(_account(), ORG, "Plain", filters={"assignee": "none", "topic": "none"})
+    # grouped views (ADR-455 section 5a): `labels` for label, `field:<id>` for a single choice field of the topic
+    labelled = taskviews.view_save(_account(), ORG, "By label", group_by="label", collapsed=["none", L1, "todo"])
+    staged = taskviews.view_save(_account(), ORG, "By stage", filters={"topic": TOPIC}, group_by="field:stage")
+    assert (labelled["group_by"], labelled["collapsed"]) == ("labels", ["none", L1, "todo"])
+    assert staged["group_by"] == f"field:{F4}"
+    assert "collapsed" not in staged
     for kind, body in written:
         assert kind == "view.profile"
         contracts.validate("events/view.profile.json", body)
@@ -143,11 +150,14 @@ def test_a_view_of_the_web_client_is_read(contracts: Contracts) -> None:
         "columns": ["title", "assignee", "github_repo", "activity", f"field:{F1}"],
         "sort": {"column": "activity", "direction": "desc"},
         "widths": {"title": 20},
+        "group_by": f"field:{F4}",
+        "collapsed": ["none", O1],
     }
     contracts.validate("events/view.profile.json", body)
     stored = taskviews.stored_view(body)
     assert stored is not None
     assert (stored["filters"], stored["columns"], stored["widths"]) == (body["filters"], body["columns"], {"title": 20})
+    assert (stored["group_by"], stored["collapsed"]) == (f"field:{F4}", ["none", O1])
 
 
 def test_fields_labels_and_definitions_match_the_contract(contracts: Contracts, written: list[tuple[str, Any]]) -> None:

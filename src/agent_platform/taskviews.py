@@ -25,7 +25,7 @@ import re
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
-from agent_platform import customfields, labels, tickets
+from agent_platform import customfields, grouping, labels, tickets
 from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
 from agent_platform.customfields import folded, invalid, new_kind_events, posted
@@ -57,6 +57,9 @@ DEFAULT_COLUMNS = ("number", "title", "status", "urgency", "assignee", "topic")
 DEFAULT_SORT = {"column": "activity", "direction": "desc"}
 HUB_ORDERS = {"activity": "activity", "created": "created", "urgency": "urgency"}
 NAME_RE = re.compile("[^\r\n]{1,100}")
+UUID_PATTERN = "[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
+GROUP_RE = re.compile("(topic|labels|status|urgency|assignee|field:" + UUID_PATTERN + ")")
+"""`view_group_by` of the contract."""
 SEARCH_RE = re.compile("[^\r\n]{1,200}")
 WIDTH_MIN, WIDTH_MAX = 20, 2000
 FILTER_KEYS = (
@@ -113,7 +116,7 @@ def stored_view(body: Mapping[str, Any]) -> dict[str, Any] | None:
         return None
     if sort.get("direction") not in DIRECTIONS:
         return None
-    widths = body.get("widths", {})
+    widths, group_by, collapsed = body.get("widths", {}), body.get("group_by"), body.get("collapsed", [])
     return {
         "name": name,
         "shared": body.get("shared") is True,
@@ -122,6 +125,8 @@ def stored_view(body: Mapping[str, Any]) -> dict[str, Any] | None:
         "columns": found_columns,
         "sort": {"column": sort["column"], "direction": sort["direction"]},
         "widths": dict(widths) if isinstance(widths, dict) else {},
+        "group_by": group_by if isinstance(group_by, str) and GROUP_RE.fullmatch(group_by) else None,
+        "collapsed": [key for key in collapsed if isinstance(key, str)] if isinstance(collapsed, list) else [],
         "deleted": body.get("deleted") is True,
     }
 
@@ -177,7 +182,19 @@ def find_view(found: Mapping[str, dict[str, Any]], ref: str) -> str:
 
 
 def _row(view_id: str, view: Mapping[str, Any]) -> dict[str, Any]:
-    keys = ("name", "shared", "mode", "owner_id", "mine", "filters", "columns", "sort", "widths")
+    keys = (
+        "name",
+        "shared",
+        "mode",
+        "owner_id",
+        "mine",
+        "filters",
+        "columns",
+        "sort",
+        "widths",
+        "group_by",
+        "collapsed",
+    )
     return {"view_id": view_id, **{key: view[key] for key in keys}}
 
 
@@ -354,8 +371,11 @@ def view_save(
     columns: str | None = None,
     sort: str | None = None,
     widths: Iterable[str] = (),
+    group_by: str | None = None,
+    collapsed: Sequence[str] = (),
 ) -> dict[str, Any]:
-    """`task view save`: a new view, or (with `view`) a new version of one of the user's own views."""
+    """`task view save`: a new view, or (with `view`) a new version of one of the user's own views; `group_by` as
+    `--group-by` of the lists (a field of the view's topic filter), `collapsed` the keys of the groups shown closed."""
     text = name.strip()
     if NAME_RE.fullmatch(text) is None:
         raise invalid("view_name_invalid")
@@ -380,6 +400,11 @@ def view_save(
     width = parse_widths(widths)
     if width:
         body["widths"] = width
+    how = grouping.grouping(account, [org], group_by, body["filters"].get("topic"))
+    if how is not None:
+        body["group_by"] = how.stored()
+    if collapsed:
+        body["collapsed"] = grouping.checked_collapsed(collapsed)
     posted(account, seal(account, org, (ORG, org), VIEW_KIND, body, ref=ref))
     return {"org_id": org, "view_id": ref, **body}
 
@@ -505,14 +530,25 @@ def view_apply(account: Account, org: str, view: str) -> dict[str, Any]:
         "labels": labels.labels(account, org),
         "fields": {field["id"]: field for fields in defined.values() for field in fields},
     }
-    return {
+    shown = projected(rows, chosen, names)
+    answer = {
         "org_id": org,
         "view": _row(ref, chosen),
         "columns": chosen["columns"],
         "counts": result["counts"],
-        "rows": projected(rows, chosen, names),
+        "rows": shown,
         "ignored_filters": ignored,
+        "collapsed": chosen["collapsed"],
     }
+    how = grouping.grouping(account, result["organizations"], chosen["group_by"], chosen["filters"].get("topic"))
+    if how is None:
+        return answer
+    # the groups of the view's rows in its sort, each row as the view's columns
+    by_id = {row["task_id"]: row for row in rows}
+    items = {item["task_id"]: item for item in shown}
+    ordered = grouping.groups(account, [by_id[item["task_id"]] for item in shown], how)
+    groups = [{**group, "rows": [items[row["task_id"]] for row in group["rows"]]} for group in ordered]
+    return {**answer, "group_by": how.stored(), "groups": groups}
 
 
 # --- commands ---
@@ -549,6 +585,8 @@ def _save(account: Account, args: Any, context: Context) -> dict[str, Any]:
         columns=args.columns,
         sort=args.sort,
         widths=args.width or (),
+        group_by=args.group_by,
+        collapsed=args.collapsed or (),
     )
 
 
@@ -605,6 +643,17 @@ def register(tree: Tree) -> None:
     )
     sub.add_argument("--mine", action="store_true", help="only tasks the user created")
     sub.add_argument("--search", help="part of the title")
+    sub.add_argument(
+        "--group-by",
+        metavar="GROUP",
+        help="topic, label, status, urgency, assignee or field:<name> (a single choice field of --topic)",
+    )
+    sub.add_argument(
+        "--collapsed",
+        action="append",
+        metavar="KEY",
+        help="a group shown closed: a status or urgency code, a topic, label, person or option ID, or none; repeatable",
+    )
     sub = tree.command(
         group,
         "list",

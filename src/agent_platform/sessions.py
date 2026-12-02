@@ -35,7 +35,7 @@ from dataclasses import dataclass
 from typing import Any, cast
 from urllib.parse import parse_qsl, urlencode
 
-from agent_platform import customfields, identities, tickets
+from agent_platform import customfields, grouping, identities, tickets
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
@@ -336,6 +336,10 @@ FIELD_FILTER_HELP = (
     " integer or date field; repeatable"
 )
 NOT_UNIQUE_HELP = "only tasks whose unique field holds a value another task of its topic holds too"
+GROUP_HELP = (
+    "groups of the tasks: topic, label, status, urgency, assignee, or field:<name> (a single choice field of the"
+    " --topic); the answer's groups carry key, name, count and rows"
+)
 
 
 def _summed(found: list[dict[str, Any]]) -> dict[str, Any]:
@@ -420,7 +424,9 @@ def _overview(account: Account, args: Any, context: Context) -> dict[str, Any]:
         filters=dashboard_filters(args),
         order=args.order or "activity",
     )
-    return task_overview(account, query)
+    result = task_overview(account, query)
+    how = grouping.grouping(account, result["organizations"], args.group_by, args.topic)
+    return grouping.grouped(account, result, how)
 
 
 def _show(account: Account, args: Any, context: Context) -> dict[str, Any]:
@@ -498,6 +504,7 @@ def register(tree: Tree) -> None:
     sub.add_argument("--label", help="only tasks with this label (its name or ID, `label list`)")
     sub.add_argument("--field", action="append", metavar="NAME=VALUE", help=FIELD_FILTER_HELP)
     sub.add_argument("--not-unique", action="store_true", help=NOT_UNIQUE_HELP)
+    sub.add_argument("--group-by", metavar="GROUP", help=GROUP_HELP)
     sub.add_argument("--overview", choices=tickets.OVERVIEWS, help=OVERVIEW_HELP)
     sub.add_argument("--order", choices=tickets.ORDERS, help="activity (default), created or urgency")
     group = tree.group("session", "sessions of tasks")
