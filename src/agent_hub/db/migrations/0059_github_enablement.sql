@@ -1,4 +1,4 @@
--- 0053_github_enablement: a company GitHub account is enabled per workgroup (ADR-113; 02-data-model.md section 2.7).
+-- 0059_github_enablement: a company GitHub account is enabled per workgroup (ADR-113; 02-data-model.md section 2.7).
 --
 -- `github_enablement` names the workgroups in which a company record (a `github` record owned by an organization)
 -- may be chosen for a task, set as the workgroup's default and acts through the organization's default. An admin of

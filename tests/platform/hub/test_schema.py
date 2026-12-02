@@ -517,7 +517,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     ],
     # default GitHub identities of orgs and workgroups (KOR-47, migration 0022)
     "github_default": [("scope", T), ("scope_id", U), ("identity_id", U), ("set_by", U), ("set_at", TS)],
-    # the workgroups a company GitHub record is enabled for (ADR-113, migration 0053)
+    # the workgroups a company GitHub record is enabled for (ADR-113, migration 0059)
     "github_enablement": [("identity_id", U), ("wg_id", U), ("set_by", U), ("set_at", TS)],
     # own rights profiles of orgs and workgroups (KOR-51, migration 0036, ADR-094)
     "agent_profile": [
