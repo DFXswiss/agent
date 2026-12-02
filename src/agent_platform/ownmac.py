@@ -7,9 +7,9 @@
   the code into a 0600 request file in a private directory and runs the one administrator step
   (`agent_runner.install.admin`): macOS shows one dialog. Then it waits for the installation's public state, names the
   new device after this Mac's hardware while it has no label (`name`, for example "Mac Studio M5 Ultra";
-  `agent_runner.hardware`) and reports the device, its assignment, the golden image (`ready`; until it is, `next`
-  says that tasks wait for it and start by themselves; with `--wait` it waits up to `GOLDEN_WAIT_S` for it, KOR-67)
-  and the plaintext notice of A7.
+  `agent_runner.hardware`) and reports the device, its assignment, the golden image (`ready`; an own device builds
+  it only when a VM session is placed on it - `on_demand`, `agent_runner.vm.on_demand` -, `next` says so; with
+  `--wait` it waits up to `GOLDEN_WAIT_S` while the state is still pending, KOR-67) and the plaintext notice of A7.
 - `device remove --this-computer`: unpairs this Mac's device in its organization (`remove` with the rotations, as the
   device screen does), then runs the helper's removal in one dialog (cancelled: the maintenance daemon removes the
   installation itself after the verified `remove`); prints what was removed and what is left.
@@ -73,9 +73,12 @@ NEXT_GOLDEN_FAILED = (
     "assign`)."
 )
 NEXT_PREPARING = (
-    "This computer builds the image for its tasks now (a few minutes); tasks on it wait and then start by themselves. "
-    "`agent-platform device add --this-computer --wait` waits until it is ready."
+    "This computer builds the image for VM tasks only when a VM session is placed on it (that task waits a few minutes "
+    "and then starts by itself); until then it keeps no image and no VM. Local sessions (`agent-platform local "
+    "install`) need neither."
 )
+ON_DEMAND_GOLDEN = "on_demand"
+"""The golden state of an own device without demand (`agent_runner.vm.demand.ON_DEMAND`): nothing is built yet."""
 POLL_S = 2.0
 MAX_PACKAGE = 2 * 1024**3
 OPEN = "/usr/bin/open"
@@ -216,15 +219,34 @@ def wait_for(
         machine.sleep(POLL_S)
 
 
+def org_candidates(account: Account) -> list[str]:
+    """The organizations this Mac can be added to without naming one: the only one of the account, else those where the
+    person is an admin (only an admin creates a device invitation); `no_org` without any."""
+    items = account.me().get("orgs", [])
+    orgs = [str(item["org_id"]) for item in items]
+    if not orgs:
+        raise PlatformError("no_org")
+    if len(orgs) == 1:
+        return orgs
+    admin = [str(item["org_id"]) for item in items if item.get("role") == "admin"]
+    return admin or orgs
+
+
+def chosen_org(account: Account) -> str:
+    """The one candidate of `org_candidates`; with several `invalid_argument` `org_ambiguous` naming them (`orgs`), so
+    the caller can choose with `--org` (`agent-platform org list` shows their names)."""
+    candidates = org_candidates(account)
+    if len(candidates) != 1:
+        raise PlatformError("invalid_argument", reason="org_ambiguous", orgs=candidates)
+    return candidates[0]
+
+
 def _workgroups(account: Account, org: str | None, wgs: list[str]) -> tuple[str, list[str]]:
     if wgs:
         found = org or devices_org_of(account, wgs[0])
         return found, wgs
-    orgs = [str(item["org_id"]) for item in account.me().get("orgs", [])]
     if org is None:
-        if len(orgs) != 1:
-            raise PlatformError("no_org") if not orgs else PlatformError("invalid_argument", reason="org_ambiguous")
-        org = orgs[0]
+        org = chosen_org(account)
     return org, [account.org_log(org).state.default_wg]
 
 
@@ -343,7 +365,8 @@ def readiness(machine: Machine, state: dict[str, Any]) -> dict[str, Any]:
     """`device_id`, `golden` and `ready` of the public state, with the `next` step while it is not ready."""
     golden = str(state.get("golden", "unknown"))
     ready = golden in READY_GOLDEN
-    step = {} if ready else {"next": NEXT_PREPARING if golden in PENDING_GOLDEN else NEXT_GOLDEN_FAILED}
+    waiting = golden in PENDING_GOLDEN or golden == ON_DEMAND_GOLDEN
+    step = {} if ready else {"next": NEXT_PREPARING if waiting else NEXT_GOLDEN_FAILED}
     return {"device_id": state.get("device_id", ""), "golden": golden, "ready": ready, **step}
 
 

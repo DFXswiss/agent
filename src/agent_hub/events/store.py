@@ -178,6 +178,16 @@ def session_device(connection: Connection, header: Mapping[str, object]) -> str 
     return str(record[0])
 
 
+def session_starter(connection: Connection, header: Mapping[str, object]) -> str | None:
+    """E7 for the text log of a local session (ADR-308, second revision): the person who started the header's session
+    when it is a local session of the header's task and workgroup; None for every other session."""
+    record = connection.execute(
+        "SELECT triggered_by FROM hub.session WHERE id = %s AND task_id = %s AND wg_id = %s AND local_session",
+        (header["session"], header["task"], header["scope_id"]),
+    ).fetchone()
+    return None if record is None or record[0] is None else str(record[0])
+
+
 class _Logs:
     """The verified logs of the orgs one call touches (given by the caller or loaded `FOR SHARE`)."""
 
@@ -232,6 +242,7 @@ def _check(
     log, excluded = registry.log(_org_of(header))
     scope, scope_id = cast(str, header["scope"]), cast(str, header["scope_id"])
     device = session_device(connection, header) if header["kind"] in SESSION_KINDS else None
+    starter = session_starter(connection, header) if header["kind"] in SESSION_KINDS else None
     roster = support.roster(registry.platform())
     check_event_hub(
         event,
@@ -241,6 +252,7 @@ def _check(
         session_device=device,
         excluded=excluded,
         support=roster,
+        session_starter=starter,
     )
     author = cast(str, header["author"])
     readers = log.state.readers(scope, scope_id, excluded)

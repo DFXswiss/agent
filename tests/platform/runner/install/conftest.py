@@ -221,9 +221,11 @@ def status_doc(
     removed: str = "no",
     last_connect: str = "2026-11-24T11:00:00Z",
     sessions: Sequence[str] = (),
+    kind: str | None = None,
 ) -> str:
+    known = {"device_id": "dev-1", **({} if kind is None else {"kind": kind})} if enrolled else {}
     facts: list[dict[str, Any]] = [
-        {"fact": "runner.status.identity", "enrolled": enrolled, **({"device_id": "dev-1"} if enrolled else {})},
+        {"fact": "runner.status.identity", "enrolled": enrolled, **known},
         {"fact": "runner.status.hub", "last_connect": last_connect, "revoked": revoked, "removed": removed},
     ]
     facts += [{"fact": "runner.status.session", "state": state} for state in sessions]
