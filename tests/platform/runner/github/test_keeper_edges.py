@@ -377,7 +377,22 @@ def test_too_many_base_versions_cost_only_the_references(stage: Stage) -> None:
     assert stage.act()[:2] == (keeper.BEHIND, None)
 
 
-def test_renames_apply_refuses_leave_the_merge_commit_plain(stage: Stage) -> None:
+def test_a_merge_with_a_held_rename_says_the_platform_renamed_nothing(
+    stage: Stage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def two(*_args: Any) -> tuple[Series, ...]:
+        return (Series("db", "db"), Series("hub", "hub"))
+
+    monkeypatch.setattr(keeper_migrations, "declared", two)
+    stage.head["hub/0002_mine.sql"] = mig(b"hub")  # the same old name in a second series: held
+    stage.result["hub/0002_mine.sql"] = stage.head["hub/0002_mine.sql"]
+    outcome, _sha, _paths, told = stage.act()
+    assert outcome == keeper.MERGED
+    assert "the platform renamed nothing because 0002_mine also names another migration" in told
+    assert stage.messages == [told]
+
+
+def test_renames_apply_refuses_still_leave_the_note_in_the_merge_commit(stage: Stage) -> None:
     stage.result["db/0003_mine.sql"] = mig(b"other")  # the target path exists already
     outcome, _sha, _paths, told = stage.act()
     assert outcome == keeper.MERGED

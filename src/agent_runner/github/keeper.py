@@ -21,7 +21,8 @@ credit or model pause holds it (the notice could not be handed over):
    its ref and the merge base (`merge_base._tip`, `merge_base._merge_base`); the merge base equal to the tip is up to
    date. A base tip the keeper already acted on for this session and pull request (`runner.branch_keeper`) is not acted
    on again - only its notice is handed over if that failed before, also once the keeper's own merge made the branch
-   up to date with it;
+   up to date with it (a conflict or behind notice the branch caught up with by itself is dropped). The notes of
+   merges of the keeper on older tips whose notices were never handed over come with the next notice;
 3. the merge as `github.merge_base` computes it (`merge3.merge_entries` on the three trees, the line merge of every
    file both sides changed), reading only the contents of those files (`GET /git/blobs`, at most
    `merge_base.MAX_BLOB_READS`);
@@ -420,25 +421,32 @@ async def act(
         except merge_base.TooManyBlobs:
             return BEHIND, None, [], told
     done: list[tuple[str, str]] = []
+    edited: list[str] = []
+    left: list[str] = []
     if plan.renames:
         found.result, edited, done, left = await asyncio.to_thread(
             keeper_migrations.apply, plan, found.result, found.b, found.store
         )
-        told = keeper_migrations.note(plan, pull.base_ref, merged=True, edited=edited, done=done, left=left)
+    told = keeper_migrations.note(plan, pull.base_ref, merged=True, edited=edited, done=done, left=left)
     sha = await merge_commit(client, item.repo, pull, found, told)
     files = merge_base.workspace_view(found.result)
     known = merge_prep.Known(merge_prep.digest(files.items()), sha, pull.branch)
     return (MERGED if await refresh(env, session, item.repo, found, known) else STALE), sha, [], told
 
 
+async def merge_note(client: GitHubClient, repo: str, merge_sha: str) -> str:
+    """The migration note the message of the keeper's merge commit `merge_sha` carries; "" without one."""
+    answer = await client.request("GET", f"/repos/{repo}/git/commits/{merge_sha}")
+    message = ops.obj(answer.data).get("message")
+    _, found, rest = (message if isinstance(message, str) else "").partition(f"\n\n{keeper_migrations.HEADING}")
+    return f"{keeper_migrations.HEADING}{rest}".strip() if found else ""
+
+
 async def recall(client: GitHubClient, item: Candidate, pull: Pull, row: Row) -> str:
     """The migration note of a notice handed over in a later round (module docstring): for a row the keeper merged the
     note its merge commit message carries ("" without one), otherwise from the trees."""
     if row.merge_sha is not None:
-        answer = await client.request("GET", f"/repos/{item.repo}/git/commits/{row.merge_sha}")
-        message = ops.obj(answer.data).get("message")
-        _, found, rest = (message if isinstance(message, str) else "").partition(f"\n\n{keeper_migrations.HEADING}")
-        return f"{keeper_migrations.HEADING}{rest}".strip() if found else ""
+        return await merge_note(client, item.repo, row.merge_sha)
     o = await merge_base.tree_files(client, item.repo, pull.merge_base_sha)
     head = await merge_base.tree_files(client, item.repo, pull.head_sha)
     base = await merge_base.tree_files(client, item.repo, pull.base_sha)
@@ -503,13 +511,39 @@ async def record(
     )
 
 
-async def _hand_over(deliverer: Any, item: Candidate, pull: Pull, row: Row, migrations: str) -> None:
+async def _told(env: SessionEnv, item: Candidate, pull: Pull) -> None:
+    async with env.transaction() as conn:
+        query = f"UPDATE runner.branch_keeper SET notified_at = now() WHERE {ROW_WHERE}"
+        await conn.execute(query, (*item.key(), pull.base_sha))
+
+
+UNTOLD = (
+    "SELECT merge_sha FROM runner.branch_keeper WHERE session_id = %s AND repo = %s AND number = %s AND base_sha <> %s"
+    " AND merge_sha IS NOT NULL AND notified_at IS NULL ORDER BY created_at"
+)
+
+
+async def _hand_over(
+    deliverer: Any, client: GitHubClient, item: Candidate, pull: Pull, row: Row, *, migrations: str
+) -> None:
+    """The notice of `row`; the notes of earlier merges of the keeper on older base tips whose notices were never
+    handed over come first, so a renumbering is told also when the base moved again in between."""
     env: SessionEnv = deliverer.env
+    async with env.transaction() as conn:
+        cur = await conn.execute(UNTOLD, (*item.key(), pull.base_sha))
+        untold = [str(found[0]) for found in await cur.fetchall()]
+    notes = [await merge_note(client, item.repo, sha) for sha in untold]
+    text = "\n\n".join(note for note in (*notes, migrations) if note)
     notice = prompt_id(item, pull.base_sha, row.created_at)
-    if await notify(deliverer, item.session_id, notice, notice_text(row, item, pull, migrations)):
-        async with env.transaction() as conn:
-            query = f"UPDATE runner.branch_keeper SET notified_at = now() WHERE {ROW_WHERE}"
-            await conn.execute(query, (*item.key(), pull.base_sha))
+    if await notify(deliverer, item.session_id, notice, notice_text(row, item, pull, text)):
+        await _told(env, item, pull)
+        if untold:
+            async with env.transaction() as conn:
+                await conn.execute(
+                    "UPDATE runner.branch_keeper SET notified_at = now() WHERE session_id = %s AND repo = %s"
+                    " AND number = %s AND merge_sha = ANY(%s) AND notified_at IS NULL",
+                    (*item.key(), untold),
+                )
 
 
 # -- the round -------------------------------------------------------------------------------------------------------
@@ -577,11 +611,14 @@ async def _keep(
         return None
     async with env.transaction() as conn:
         row = await stored(conn, item, pull.base_sha)
-    if row is not None and not row.notified:
+    if row is not None and not row.notified and row.merge_sha is None and pull.merge_base_sha == pull.base_sha:
+        # a conflict or behind notice the branch caught up with by itself meanwhile: nothing to tell any more
+        await _told(env, item, pull)
+    elif row is not None and not row.notified:
         # also after the keeper's own merge, when the branch is up to date with this tip; a session a credit or model
         # pause holds takes no notice, so its note is not read for nothing (HOT-52)
         if not credit.deferred(env, session):
-            await _hand_over(deliverer, item, pull, row, await recall(client, item, pull, row))
+            await _hand_over(deliverer, client, item, pull, row, migrations=await recall(client, item, pull, row))
         return None
     if row is not None or pull.merge_base_sha == pull.base_sha:
         # up to date, or acted on and told: nothing to do until the base moves again - one ref read per round (HOT-52)
@@ -599,7 +636,7 @@ async def _keep(
         await record(conn, item, pull, outcome=outcome, merge_sha=sha, paths=paths)
         row = await stored(conn, item, pull.base_sha)
     assert row is not None
-    await _hand_over(deliverer, item, pull, row, migrations)
+    await _hand_over(deliverer, client, item, pull, row, migrations=migrations)
     flag = "yes" if migrations else "no"
     _line(env, f"acted session_id={item.session_id} outcome={outcome} conflicts={len(paths)} migrations={flag}")
     return outcome
