@@ -198,11 +198,19 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
   'src/ui/screens/monitoring/EntityCharts.tsx': {
     count: 1,
-    reason: 'the charts of one entity kind (a closed list)',
+    reason: 'the charts of one entity kind (closed list)',
+  },
+  'src/ui/charts/RangeSwitch.tsx': {
+    count: 1,
+    reason: 'the fixed ranges of a time-series chart (a closed list of at most seven)',
   },
   'src/ui/screens/monitoring/parts.tsx': {
     count: 1,
-    reason: 'the options of a fixed choice: the chart ranges (seven), RAM | CPU of the device load (two)',
+    reason: 'the options of a fixed choice: RAM | CPU of the device load (two)',
+  },
+  'src/ui/charts/Sparkline.tsx': {
+    count: 1,
+    reason: 'the series of one chart (a closed list: the metrics of a chart or the providers of the platform)',
   },
   'src/ui/screens/monitoring/DeviceLoad.tsx': {
     count: 2,

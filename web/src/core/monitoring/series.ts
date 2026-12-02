@@ -181,7 +181,11 @@ export function counterRates(points: readonly Point[]): Point[] {
 }
 
 export interface ChartSeries {
-  readonly metric: Metric | JobSeries;
+  /**
+   * The metric of a monitoring chart; another chart names its series so (a provider of "My subscriptions", a
+   * `JobSeries` of a job's timeline).
+   */
+  readonly metric: string;
   readonly values: readonly (number | null)[];
 }
 

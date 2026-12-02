@@ -2,7 +2,8 @@
 // VM and writes the event `test.run` when the run starts (`running`) and when it ends.
 //
 // - `parseTestRun`: the decrypted body checked against `contracts/events/objects.json` (`body_test_run`: every field
-//   required, no other field); anything else is null and the chat shows a neutral row instead of content;
+//   required but the optional `resources` of ADR-390, no other field); anything else is null and the chat shows a
+//   neutral row instead of content;
 // - `parseTestRunResult`: the operation's result (`result_test_run` of `contracts/ops/objects.json`) for the card;
 // - `selectTestRuns`: the latest valid body per `run_id` of one session, newest start first (the session panel; the
 //   timeline keeps the latest item per run through `latestRuns` of `workvm.ts`);
@@ -21,11 +22,13 @@ import {
   nullable,
   oneOf,
   pattern,
+  resources,
   sortedEntries,
   text,
   time,
   uuid,
   integer,
+  type WorkvmResources,
 } from './shape';
 import type { ScopeEvents } from '../store/slices/events';
 import type { OperationRow } from '../store/slices/operations';
@@ -67,6 +70,8 @@ export interface TestRunResult {
   readonly log: LogRef | null;
   readonly tail: string;
   readonly reason: TestReason | null;
+  /** The declared need, the size and the reason (optional, ADR-390). */
+  readonly resources?: WorkvmResources;
 }
 
 /** `body_test_run`: the result fields plus the run's parameters and times. */
@@ -87,7 +92,7 @@ const SUMMARY_SHAPE: Readonly<Record<keyof TestSummary, Check>> = {
   errors: nullable(count),
 };
 
-const RESULT_SHAPE: Readonly<Record<keyof TestRunResult, Check>> = {
+const RESULT_SHAPE: Readonly<Record<Exclude<keyof TestRunResult, 'resources'>, Check>> = {
   run_id: pattern(/^tr-[0-9a-f]{12}$/),
   state: oneOf(...TEST_STATES),
   exit_code: nullable(integer(0, 255)),
@@ -99,7 +104,9 @@ const RESULT_SHAPE: Readonly<Record<keyof TestRunResult, Check>> = {
   reason: nullable(oneOf(...TEST_REASONS)),
 };
 
-const RUN_SHAPE: Readonly<Record<keyof TestRun, Check>> = {
+const OPTIONAL = { resources };
+
+const RUN_SHAPE: Readonly<Record<Exclude<keyof TestRun, 'resources'>, Check>> = {
   ...RESULT_SHAPE,
   operation_id: uuid,
   kind: oneOf(...TEST_KINDS),
@@ -112,11 +119,11 @@ const RUN_SHAPE: Readonly<Record<keyof TestRun, Check>> = {
 
 /** A `test.run` body, or null when it does not follow the contract. */
 export const parseTestRun = (body: unknown): TestRun | null =>
-  matches(body, RUN_SHAPE) ? (body as unknown as TestRun) : null;
+  matches(body, RUN_SHAPE, OPTIONAL) ? (body as unknown as TestRun) : null;
 
 /** A `test.run` operation result, or null when it does not follow the contract. */
 export const parseTestRunResult = (result: unknown): TestRunResult | null =>
-  matches(result, RESULT_SHAPE) ? (result as unknown as TestRunResult) : null;
+  matches(result, RESULT_SHAPE, OPTIONAL) ? (result as unknown as TestRunResult) : null;
 
 /** Whether the run ended red: anything but `running` and `passed`. */
 export const runFailed = (run: Pick<TestRunResult, 'state'>): boolean =>

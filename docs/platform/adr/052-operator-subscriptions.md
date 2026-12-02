@@ -15,7 +15,7 @@ accordingly.
   the owner and without the platform key (`OPENROUTER_KEY_FILE`) it fails with `model_access_unavailable`.
 - The operator of a platform device holds Claude subscriptions and wants the sessions of selected organizations to use
   them without any user connecting an account. The tokens are short-lived OAuth access tokens; a process outside the
-  runner renews them and replaces a file every few minutes.
+  runner renews them and replaces a file every few minutes. Token files on a device's disk: Contradicts [E-50](../KONZEPT.md#e-50) (everything stored centrally), open in [KONZEPT part D](../KONZEPT.md#d-offen).
 - The change must not need a new hub release, a contract change or a new golden image: the hub, the web client and the
   guest stay as they are.
 

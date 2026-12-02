@@ -457,6 +457,20 @@ class Estate:
                 " device_id) VALUES (%s, %s, 'token_expired', 'human_check', %s, %s, %s)",
                 (self.subscription, writer.id, now, now, device.id),
             ),
+            # a sample of the course of its readings (SUB-HISTORY, ADR-091 section 3c)
+            (
+                "INSERT INTO hub.subscription_sample (credential_id, owner_id, bucket, at, reading, state, fable_state)"
+                " VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                (
+                    self.subscription,
+                    writer.id,
+                    now,
+                    now,
+                    Jsonb({"unreadable": True, "windows": []}),
+                    Jsonb({"usable": True, "binding": None, "release": None}),
+                    Jsonb({"usable": True, "binding": None, "release": None}),
+                ),
+            ),
             # the tokens of a person on it (KOR-75, ADR-103)
             (
                 "INSERT INTO hub.subscription_usage (credential_id, owner_id, user_id, org_id, session_id, slot,"
@@ -483,6 +497,11 @@ class Estate:
             (
                 "INSERT INTO hub.operator_quota (device_id, at, snapshot, received_at) VALUES (%s, %s, %s, %s)",
                 (device.id, now, Jsonb([]), now),
+            ),
+            (
+                "INSERT INTO hub.operator_sample (device_id, label, bucket, at, entry)"
+                " VALUES (%s, 'seat-a', %s, %s, %s)",
+                (device.id, now, now, Jsonb({"label": "seat-a"})),
             ),
             ("INSERT INTO hub.dfx_issuer (device_id, announced_at) VALUES (%s, %s)", (device.id, now)),
             (

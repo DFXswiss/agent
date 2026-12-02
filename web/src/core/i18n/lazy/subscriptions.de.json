@@ -16,6 +16,8 @@
   "asking": "Handlung nötig: {n}",
   "free": "{p} frei",
   "net": "netto {p} frei",
+  "history.title": "Netto frei im Verlauf",
+  "history.title.fable": "Netto frei für Fable im Verlauf",
   "state.usable": "nutzbar",
   "state.unusable": "nicht nutzbar",
   "view-only": "nur Ansicht",

@@ -170,6 +170,47 @@ describe('chat item workvm.run', () => {
     expect(screen.queryByTestId('chat.item.time')).toBeNull();
   });
 
+  it.each([
+    [
+      { declared: null, size: 'standard', reason: 'not_declared' },
+      'No resource declaration – Standard',
+      'text-amber-800',
+    ],
+    [
+      {
+        declared: { cpus: 8, memory_mib: 16384, disk_gib: null, sources: ['ci.sh:2'] },
+        size: 'large',
+        reason: 'declared',
+      },
+      'Declared in ci.sh:2 (8 CPU, 16 GiB RAM) – Large',
+      'text-gray-600',
+    ],
+    [
+      {
+        declared: { cpus: 12, memory_mib: 1536, disk_gib: 150, sources: ['a.sh:1', 'Makefile:9'] },
+        size: 'xlarge',
+        reason: 'enlarged',
+      },
+      'Declared in a.sh:1, Makefile:9 (12 CPU, 1.5 GiB RAM, 150 GiB disk) – enlarged to Extra large',
+      'text-gray-600',
+    ],
+  ])('shows the size the job got and why (ADR-390): %o', (given, text, colour) => {
+    renderItem(runItem, job({ resources: { ...given, message: 'x' } }));
+    const line = screen.getByTestId('chat.workvm.resources');
+    expect(line.textContent).toBe(text);
+    expect(line).toHaveAttribute('data-reason', given.reason);
+    expect(line).toHaveAttribute('data-size', given.size);
+    expect(line.className).toContain(colour);
+  });
+
+  it('shows no size line for a job without resources and a neutral row for invalid ones', () => {
+    const { unmount } = renderItem(runItem, job());
+    expect(screen.queryByTestId('chat.workvm.resources')).toBeNull();
+    unmount();
+    renderItem(runItem, job({ resources: { declared: null, size: 'huge', reason: 'not_declared', message: 'x' } }));
+    expect(screen.getByTestId('chat.workvm.invalid')).toBeInTheDocument();
+  });
+
   it('shows a neutral row for a body that does not follow the contract', () => {
     renderItem(runItem, { ...job(), extra: 1 });
     expect(screen.getByTestId('chat.workvm.invalid')).toHaveTextContent('Unverifiable item (body_invalid)');
@@ -196,6 +237,7 @@ describe('chat item workvm.state', () => {
     ['task_closed', 'Work VM deleted (task closed)'],
     ['failed', 'Work VM deleted (failed)'],
     ['restart', 'Work VM deleted (restart)'],
+    ['resized', 'Work VM deleted (replaced by a larger one)'],
     [null, 'Work VM deleted'],
   ])('shows a deleted VM with reason %s and its runtime', (reason, title) => {
     renderItem(stateItem, vm({ state: 'deleted', reason, ended_at: '2026-11-21T12:04:00.000Z', runtime_ms: 240_000 }));

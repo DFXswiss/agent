@@ -1860,6 +1860,9 @@
         },
         "synced": {
           "$ref": "#/$defs/workvm_synced"
+        },
+        "resources": {
+          "$ref": "../ops/objects.json#/$defs/workvm_resources"
         }
       },
       "required": [
@@ -2115,6 +2118,9 @@
           "pattern": "^[ -~]+$",
           "minLength": 1,
           "maxLength": 1024
+        },
+        "resources": {
+          "$ref": "../ops/objects.json#/$defs/workvm_resources"
         }
       },
       "required": [

@@ -237,7 +237,7 @@ spend and change or remove the key. (A management key of a personal account is r
 operator needs one of an organization account.)
 - **Issuer**: a platform device whose runner has `AGENT_RUNNER_OPENROUTER_MANAGEMENT_KEY_FILE` (0600, platform devices
   only, never logged, never sent) announces itself with the item `dfx_key_state {issuer: true}`. The hub elects the
-  online issuer with the smallest device ID.
+  online issuer with the smallest device ID. A key file on a device's disk: Contradicts [E-50](../KONZEPT.md#e-50) (everything stored centrally), open in [KONZEPT part D](../KONZEPT.md#d-offen).
 - **Request**: only while billing is active (a price list in force, so the `platform` factor exists): for every
   active org device of an organization that is not exhausted, and without a key, the issuer's device state lists
   `dfx_keys.requests: [{request_id, org_id, device_id, device_kem}]` (`device_kem` from the hub's device registry).

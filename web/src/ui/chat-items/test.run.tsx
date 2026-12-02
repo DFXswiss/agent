@@ -1,6 +1,6 @@
 // Chat item `test.run` (ADR-080, 13-work-vm.md section 12): a test run of the session in its own fresh VM – kind,
 // a state badge (passed, failed, error, timed out, cancelled, running), exit code, duration, the time until the VM
-// was ready, the command, the summary ("Tests: 3 failed, 12 passed"), the reason of an error or cancellation (a run
+// was ready, the command, the size the run got and why (`resources`, ADR-390), the summary ("Tests: 3 failed, 12 passed"), the reason of an error or cancellation (a run
 // whose operation the hub ended with `device_failed` while its own event still says running is shown cancelled because
 // the device failed, `shownRun`, ADR-087 section 5), the
 // output tail in a collapsed block, "Open log" for the complete encrypted output (`ui/logs`) and, for an ended run,
@@ -26,7 +26,7 @@ import { useI18n } from '../i18n';
 import { EventLog } from '../logs/LogView';
 import { EventTime } from '../task-tabs/chat/EventTime';
 import { OpenJobMemory } from '../screens/monitoring/JobMemory';
-import { Invalid } from './workvm.run';
+import { Invalid, ResourcesLine } from './workvm.run';
 import '../../core/i18n/lazy/testrun';
 
 const BADGE: Record<TestState, string> = {
@@ -95,6 +95,7 @@ export function TestRunView({ run, at, log }: { readonly run: TestRun; readonly 
       <code className="break-all font-mono text-xs" data-testid="chat.test.run.command">
         {run.command}
       </code>
+      {run.resources !== undefined && <ResourcesLine resources={run.resources} />}
       {summary !== null && (
         <p className="font-medium" data-testid="chat.test.run.summary" data-failed={failed}>
           {summary}

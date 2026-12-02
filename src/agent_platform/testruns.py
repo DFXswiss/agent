@@ -2,10 +2,12 @@
 the runs of the work VM panel and its log viewer).
 
 - `parse_run`: a decrypted `test.run` body checked against `contracts/events/objects.json#/$defs/body_test_run`
-  (every field required, no other field); anything else is None and counted as `invalid`;
+  (every field required but the optional `resources` of ADR-390, no other field); anything else is None and counted
+  as `invalid`;
 - `test list --session|--task`: the runs, the latest `test.run` event per `run_id` (the final one replaces the
-  running one), newest start first, without their `tail`. The events are the task's `test.run` events of the
-  workgroup scope, opened and verified like the chat; an event of another task the hub slips in is left out;
+  running one), newest start first, without their `tail`, with their `resources` (ADR-390) when the event names
+  them. The events are the task's `test.run` events of the workgroup scope, opened and verified like the chat; an
+  event of another task the hub slips in is left out;
 - `test show RUN_ID`: one run with its `tail` and its log reference, and once it ended its memory timeline
   (`memory`, MEMORY-HEALTH: `GET /v1/monitoring/job`, every 5 s the job's bytes, the VM's available bytes and
   pressure, with a summary of peak, missed points and OOM kill; null when the hub has none, `run_memory`). A job ID
@@ -86,8 +88,9 @@ LIST_FIELDS = tuple(key for key in RUN_SHAPE if key != "tail")
 
 
 def parse_run(body: object) -> dict[str, Any] | None:
-    """A `test.run` body, or None when it does not follow the contract."""
-    return cast(dict[str, Any], body) if workvm._matches(body, RUN_SHAPE) else None
+    """A `test.run` body, or None when it does not follow the contract (`resources` is optional, ADR-390)."""
+    shape = workvm.optional(body, RUN_SHAPE, {"resources": workvm.RESOURCES})
+    return cast(dict[str, Any], body) if workvm._matches(body, shape) else None
 
 
 @dataclass
@@ -143,7 +146,9 @@ def _read(account: Account, session: str | None, task: str | None, jobs: bool = 
 
 
 def _row(event: Mapping[str, Any], body: Mapping[str, Any], names: tuple[str, ...]) -> dict[str, Any]:
-    return {"session_id": event["session"], **{name: body[name] for name in names}}
+    """The fields `names` of a run, with the size it got and why (`resources`, ADR-390) when its event names them."""
+    optional = {"resources": body["resources"]} if "resources" in body else {}
+    return {"session_id": event["session"], **{name: body[name] for name in names}, **optional}
 
 
 def _counts(found: Found) -> dict[str, Any]:

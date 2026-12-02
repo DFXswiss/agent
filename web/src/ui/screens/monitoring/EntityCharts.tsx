@@ -21,7 +21,7 @@ import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { Chart } from '../../charts/Chart';
-import { Choices } from './parts';
+import { RangeSwitch } from '../../charts/RangeSwitch';
 import { useUnits } from './units';
 
 function ChartOf(props: {
@@ -62,15 +62,6 @@ export function EntityCharts(props: { readonly kind: EntityKind; readonly id: st
   const units = useUnits();
   const [rangeId, setRangeId] = useState(DEFAULT_RANGE);
   const range = rangeOf(rangeId);
-  const options = useMemo(
-    () =>
-      RANGES.map((item) => ({
-        id: item.id,
-        label: t(`monitoring.range.${item.id}`),
-        testId: `monitoring.range.${item.id}`,
-      })),
-    [t],
-  );
   // the window is fixed when the panel opens or the range changes (a new window means new requests)
   const window = useMemo(() => seriesWindow(range, app.tasks.now()), [range, app]);
   const requests = useMemo(
@@ -88,7 +79,7 @@ export function EntityCharts(props: { readonly kind: EntityKind; readonly id: st
   }, [app, requests]);
   return (
     <div className="flex flex-col gap-3" data-testid="monitoring.charts" data-range={range.id}>
-      <Choices label={t('monitoring.range.label')} options={options} value={range.id} onChange={setRangeId} />
+      <RangeSwitch ranges={RANGES} value={range} onChange={setRangeId} testId="monitoring.range" />
       <p className="text-xs text-gray-600" data-testid="monitoring.range.source">
         {t(range.rollup ? 'monitoring.range.rollups' : 'monitoring.range.raw', { step: units.duration(range.step) })}
       </p>
