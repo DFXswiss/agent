@@ -330,8 +330,9 @@ def test_a_vm_with_an_older_guest_takes_no_child_deeper_than_2(rig: Rig) -> None
 
 
 def test_a_full_vm_never_refuses_a_child(rig: Rig) -> None:
-    """HOT-32: a child runs in the VM of its task and belongs to running work - it is never refused because that VM
-    is full (measured full here); the reserve for children is kept when new tasks are placed (`vm.room`)."""
+    """HOT-32: a child belongs to running work - it is never refused because a VM is full (measured full here); where
+    it is placed is `vm.lifecycle`'s (ADR-075 addendum 9), a reserve for children is kept when new tasks are placed
+    (`vm.room`)."""
 
     async def body(env: Any) -> None:
         found = await setup(env)

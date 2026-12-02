@@ -1,23 +1,38 @@
-// U-WEB-ui-subscriptions (SUB-HISTORY, ADR-091 section 3c): the course of "net free" at the very top of
-// `/subscriptions` – one line per provider (uPlot replaced here, drawn in the browser specs), the data table with the
-// exact values, the range switch (1 h, 5 h, 24 h, 7, 30, 90 days), the switch "Fable" of the page, loading, failure and reload,
-// the refresh, and answers that arrive after the page was left. The data come from the fake hub routes.
-import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+// U-WEB-ui-subscriptions (SUB-HISTORY, ADR-091 sections 3c and 3d): the course of "net free" at the very top of
+// `/subscriptions` – one line per category and provider (uPlot replaced here, drawn in the browser specs), the data
+// table with the exact values, the range switch (1 h, 5 h, 24 h, 7, 30, 90 days), the switch "Fable" of the page,
+// loading, failure and reload, the refresh, and answers that arrive after the page was left; the preview of the next 7
+// days with its switch, its sentence, its rows in the data table and its milestones. The data come from the fake hub
+// routes.
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createI18n } from '../../src/core/i18n';
 import { seriesWindow } from '../../src/core/monitoring/series';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setPhase } from '../../src/core/store/slices/session';
 import { historyRange, historyTarget } from '../../src/core/subscriptions/history';
+import { PREVIEW_MS } from '../../src/core/subscriptions/preview';
 import { KIND } from '../../src/core/subscriptions/subscriptions';
+import { I18nProvider } from '../../src/ui/i18n';
 import { SubscriptionsScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
+import { PreviewMilestones } from '../../src/ui/subscriptions/FreePreview';
 import { REFRESH_MS } from '../../src/ui/subscriptions/useSubscriptions';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
 import { T0 } from '../core/log/world';
 import { mount } from './chat-world';
 
 vi.mock('../../src/ui/charts/UPlotChart', () => ({
-  default: (props: { title: string; labels: readonly string[] }) => (
-    <p data-testid="uplot">{`${props.title}: ${props.labels.join(', ')}`}</p>
+  default: (props: {
+    title: string;
+    labels: readonly string[];
+    data: { x: readonly number[] };
+    preview?: { from: number; caption: string; short: string; now: string; mark: string; top: number };
+  }) => (
+    <p data-testid="uplot" data-points={props.data.x.length} data-from={props.preview?.from}>
+      {`${props.title}: ${props.labels.join(', ')}`}
+      {props.preview !== undefined &&
+        ` | ${[props.preview.caption, props.preview.short, props.preview.now, props.preview.mark, props.preview.top].join(' | ')}`}
+    </p>
   ),
 }));
 
@@ -30,40 +45,37 @@ const DAY = seriesWindow(historyRange('24h'), T0);
 /** In the step before the newest: it counts there and, half an hour at most, in the newest one too. */
 const MEASURED = DAY.to - 2 * DAY.step * 1000 + 60_000;
 
-const win = (name: string, used: number) => ({
+const win = (name: string, used: number, resets: number) => ({
   window: name,
   used_percent: used,
-  resets_at: iso(NOW + 3 * 3600_000),
+  resets_at: iso(resets),
   severity: null,
 });
 
-const course = () => ({
+/** The measurement of the subscription, its windows resetting at `resets`: in the course and, as its newest reading,
+ *  in the list of the page. */
+const measure = (resets = NOW + 3 * 3600_000) => ({
+  // 5 hours 40 % × week 10 % used: 54 % left; for Fable 5 hours × the fuller week (of Fable, 75 % used): 15 %
+  reading: {
+    fetched_at: iso(MEASURED),
+    device_id: SUB,
+    unreadable: false,
+    windows: [win('five_hour', 40, resets), win('seven_day', 10, resets), win('weekly:Fable', 75, resets)],
+  },
+  state: { usable: true, binding: 'five_hour', release: null },
+  fable_state: { usable: true, binding: 'weekly:Fable', release: null },
+});
+const measurement = measure();
+
+const course = (found = measurement) => ({
   since: iso(DAY.from),
   until: iso(DAY.to),
   step: DAY.step,
-  subscriptions: [
-    {
-      id: SUB,
-      samples: [
-        {
-          at: iso(MEASURED),
-          // 5 hours 40 % × week 10 % used: 54 % left; for Fable 5 hours × the fuller week (of Fable, 75 % used): 15 %
-          reading: {
-            fetched_at: iso(MEASURED),
-            device_id: SUB,
-            unreadable: false,
-            windows: [win('five_hour', 40), win('seven_day', 10), win('weekly:Fable', 75)],
-          },
-          state: { usable: true, binding: 'five_hour', release: null },
-          fable_state: { usable: true, binding: 'weekly:Fable', release: null },
-        },
-      ],
-    },
-  ],
+  subscriptions: [{ id: SUB, samples: [{ at: iso(MEASURED), ...found }] }],
   operator: [],
 });
 
-async function world(): Promise<CredWorld> {
+async function world(measured = true, found = measurement): Promise<CredWorld> {
   const t = await credWorld();
   setPhase(t.store, 'unlocked');
   t.client.on('GET /v1/me/subscriptions', () => ({
@@ -76,7 +88,7 @@ async function world(): Promise<CredWorld> {
         epoch: 1,
         created_at: iso(NOW),
         updated_at: iso(NOW),
-        reading: null,
+        ...(measured ? found : { reading: null }),
       },
     ],
   }));
@@ -98,7 +110,7 @@ afterEach(() => {
 });
 
 describe('the course of "net free"', () => {
-  it('stands at the top with a line per provider, its exact values, the ranges and the switch "Fable"', async () => {
+  it('stands at the top with a line per category and provider, its values, the ranges and "Fable"', async () => {
     const t = await world();
     t.client.on(HISTORY, () => course());
     page(t);
@@ -112,12 +124,15 @@ describe('the course of "net free"', () => {
       `/v1/me/subscriptions/history?since=${encodeURIComponent(iso(DAY.from))}` +
         `&until=${encodeURIComponent(iso(DAY.to))}&step=300`,
     );
+    // the course alone (the switch "Preview next 7 days" off): 288 steps
+    fireEvent.click(within(section).getByTestId('subscriptions.preview.switch'));
     fireEvent.click(within(section).getByTestId('monitoring.chart.table-toggle'));
     const rows = within(section).getAllByTestId('monitoring.chart.table.row');
     expect(rows).toHaveLength(288);
     // newest first: the newest two steps carry the measurement, the one before has none (a gap)
     expect(rows.slice(0, 3).map((row) => row.textContent!.endsWith('54%'))).toEqual([true, true, false]);
     expect(rows[2]).toHaveTextContent('–');
+    fireEvent.click(within(section).getByTestId('subscriptions.preview.switch'));
     // the range switch reads the week in half-hour steps
     fireEvent.click(within(section).getByTestId('subscriptions.history.range.7d'));
     expect(section).toHaveAttribute('data-range', '7d');
@@ -130,12 +145,125 @@ describe('the course of "net free"', () => {
     );
   });
 
+  it('previews the next 7 days: the recovery without further use, its milestones, and the switch', async () => {
+    const t = await world();
+    t.client.on(HISTORY, () => course());
+    page(t);
+    const section = await screen.findByTestId('subscriptions.history');
+    const chart = await within(section).findByTestId('uplot');
+    // on by default, next to the range switch, with its sentence above the chart
+    const toggle = within(section).getByTestId('subscriptions.preview.switch');
+    expect(toggle).toBeChecked();
+    expect(within(section).getByRole('checkbox', { name: 'Preview next 7 days' })).toBe(toggle);
+    expect(within(section).getByTestId('subscriptions.preview.note')).toHaveTextContent(
+      'Right of “now”: how net free recovers if nothing more is used from now on – every step is the reset of a window or a release.',
+    );
+    // the chart continues from the page's clock (10 minutes after the read at the app's clock, T0) with the preview's
+    // texts
+    expect(chart).toHaveAttribute('data-from', String(NOW / 1000));
+    expect(chart).toHaveTextContent('| Preview · without further use | Preview | now | preview | 100');
+    // the 288 steps before now, then now, the resets of the windows (all three in 3 h) and the end
+    expect(chart).toHaveAttribute('data-points', String(288 + 3));
+    fireEvent.click(within(section).getByTestId('monitoring.chart.table-toggle'));
+    const rows = within(section).getAllByTestId('monitoring.chart.table.row');
+    expect(rows.slice(0, 4).map((row) => row.getAttribute('data-kind'))).toEqual([
+      'preview',
+      'preview',
+      'now',
+      'measured',
+    ]);
+    expect(rows[0]).toHaveTextContent(/· preview100%$/);
+    expect(rows[1]).toHaveTextContent(/· preview100%$/);
+    // now: the figure the list shows
+    expect(rows[2]).toHaveTextContent(/· now54%$/);
+    expect(screen.getByTestId('subscriptions.section.free')).toHaveTextContent('net 54% free');
+    // the milestones of the line below the chart, written as the page writes a release
+    const milestones = within(section).getByTestId('subscriptions.preview.milestones');
+    expect(milestones).toHaveTextContent('When free again – without further use');
+    const line = within(milestones).getByTestId('subscriptions.preview.line');
+    expect(line).toHaveAttribute('data-line', 'workspace:claude');
+    expect(within(milestones).getByRole('table', { name: 'DFX Workspace · Claude' })).toBe(line);
+    const marks = within(line).getAllByTestId('subscriptions.preview.mark');
+    expect(marks.map((mark) => mark.getAttribute('data-mark'))).toEqual(['50', '75', '100']);
+    expect(marks[0]).toHaveTextContent('50% freealready now');
+    // the time to it from the page's clock, as the page writes a release
+    expect(marks[1]).toHaveTextContent(/^75% freefrom .+ \(in 3 h 0 min\)$/);
+    expect(marks[2]).toHaveTextContent(/^100% freefrom .+ \(in 3 h 0 min\)$/);
+    // "Fable" of the page: the preview of what is left for Fable (15 % now)
+    fireEvent.click(screen.getByTestId('subscriptions.fable'));
+    await waitFor(() =>
+      expect(within(section).getAllByTestId('subscriptions.preview.mark')[0]).toHaveTextContent(
+        /^50% freefrom .+ \(in 3 h 0 min\)$/,
+      ),
+    );
+    expect(within(section).getAllByTestId('monitoring.chart.table.row')[2]).toHaveTextContent(/· now15%$/);
+    // off: the chart is the course alone, without the sentence and the milestones
+    fireEvent.click(toggle);
+    expect(toggle).not.toBeChecked();
+    expect(within(section).queryByTestId('subscriptions.preview.note')).toBeNull();
+    expect(within(section).queryByTestId('subscriptions.preview.milestones')).toBeNull();
+    expect(within(section).getByTestId('uplot')).not.toHaveAttribute('data-from');
+    expect(within(section).getByTestId('uplot')).toHaveAttribute('data-points', '288');
+    expect(within(section).getAllByTestId('monitoring.chart.table.row')).toHaveLength(288);
+  });
+
+  it('names no milestones while no line has a figure now', async () => {
+    const t = await world(false);
+    t.client.on(HISTORY, () => course());
+    page(t);
+    const section = await screen.findByTestId('subscriptions.history');
+    expect(await within(section).findByTestId('uplot')).toHaveAttribute('data-from', String(NOW / 1000));
+    expect(within(section).getByTestId('subscriptions.preview.note')).toBeVisible();
+    expect(within(section).queryByTestId('subscriptions.preview.milestones')).toBeNull();
+  });
+
+  it('starts at the figure the list shows when a window reset between the read and the clock of the page', async () => {
+    // the windows reset 5 minutes after the read (the app's clock, T0) and 5 minutes before the page's clock (NOW)
+    const reset = measure(T0 + 5 * 60_000);
+    const t = await world(true, reset);
+    t.client.on(HISTORY, () => course(reset));
+    page(t);
+    const section = await screen.findByTestId('subscriptions.history');
+    expect(await within(section).findByTestId('uplot')).toHaveAttribute('data-from', String(NOW / 1000));
+    expect(screen.getByTestId('subscriptions.section.free')).toHaveTextContent('net 100% free');
+    fireEvent.click(within(section).getByTestId('monitoring.chart.table-toggle'));
+    const now = within(section)
+      .getAllByTestId('monitoring.chart.table.row')
+      .filter((row) => row.getAttribute('data-kind') === 'now');
+    expect(now).toHaveLength(1);
+    expect(now[0]).toHaveTextContent(/· now100%$/);
+    expect(within(section).getAllByTestId('subscriptions.preview.mark')[2]).toHaveTextContent('100% freealready now');
+  });
+
+  it('says "not within 7 days" for a mark a line does not reach', () => {
+    const ahead = {
+      from: T0,
+      to: T0 + PREVIEW_MS,
+      x: [T0, T0 + PREVIEW_MS],
+      lines: new Map([['view:claude', [0, 60]]]),
+    };
+    render(
+      <I18nProvider value={createI18n('de')}>
+        <PreviewMilestones preview={ahead} labels={['Nur Ansicht · Claude']} now={NOW} />
+      </I18nProvider>,
+    );
+    const marks = screen.getAllByTestId('subscriptions.preview.mark');
+    // from the page's clock, 10 minutes after the start of the preview
+    expect(marks[0]).toHaveTextContent(/^50% freiab .+ \(in 6 T 23 h\)$/);
+    expect(marks[1]).toHaveTextContent('75% freinicht innerhalb von 7 Tagen');
+    expect(screen.getByTestId('subscriptions.preview.milestones')).toHaveTextContent(
+      'Wann wieder frei – ohne weiteren Verbrauch',
+    );
+  });
+
   it('offers 1 and 5 hours in 5-minute steps before the four ranges, by click and by arrow key', async () => {
     const t = await world();
     t.client.on(HISTORY, () => course());
     page(t);
     const section = await screen.findByTestId('subscriptions.history');
     await within(section).findByTestId('uplot');
+    // the course alone (the switch "Preview next 7 days" off): the table holds the measured steps only
+    fireEvent.click(within(section).getByTestId('subscriptions.preview.switch'));
     const switcher = within(section).getByRole('radiogroup');
     expect(
       within(switcher)
