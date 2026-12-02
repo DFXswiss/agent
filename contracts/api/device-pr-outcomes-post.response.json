@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-pr-outcomes-post.response.json",
+  "title": "POST /v1/device/pr-outcomes response",
+  "description": "Body of a successful response to POST /v1/device/pr-outcomes (03-api.md section 6.1, HOT-53): per item in the order asked whether the hub found a link of the session for it and, when found, its task after the rule of the system's completion: completed (booked by this request), closed (already closed) or open with the step that did not hold (pulls_open, agent, reopened).",
+  "type": "object",
+  "properties": {
+    "items": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "type": "object",
+        "properties": {
+          "epoch": {
+            "$ref": "../common.json#/$defs/epoch"
+          },
+          "tag": {
+            "$ref": "../common.json#/$defs/b64u_32"
+          },
+          "found": {
+            "type": "boolean"
+          },
+          "task": {
+            "type": "object",
+            "properties": {
+              "task_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "completed",
+                  "closed",
+                  "open"
+                ]
+              },
+              "waiting": {
+                "type": "string",
+                "enum": [
+                  "pulls_open",
+                  "agent",
+                  "reopened"
+                ]
+              }
+            },
+            "required": [
+              "task_id",
+              "state"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "epoch",
+          "tag",
+          "found"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "items"
+  ],
+  "additionalProperties": false
+}

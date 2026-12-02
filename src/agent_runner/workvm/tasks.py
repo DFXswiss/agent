@@ -3,7 +3,8 @@ live VMs are taken first; the test runs still `running` end `error`, with the lo
 goes after its capture; then every VM taken goes, ADR-087 section 5), then every `INTERVAL` seconds (and at once after a
 pool entry was assigned) the boundary guard (every live VM and pool entry goes when the host filter check fails), the
 idle pass of the platform browser sessions (`browser_idle`) and of the work VMs (an idle VM is stopped and gives its
-slot back), the slot pass (the slots against the instances Lima lists and the sessions, ADR-059 addendum 4), the sweep
+slot back), the pressure pass (idle work VMs give way while the host's really free memory is below the reserve,
+ADR-364), the slot pass (the slots against the instances Lima lists and the sessions, ADR-059 addendum 4), the sweep
 of failed deletions and orphan instances, and the warm pool refill. A volume of the slot homes that does not hang at
 its mount point is logged at the start (`volume_missing`, HOT-25); no work VM is offered until it does. The task ends
 at once on a device without work VMs."""
@@ -42,6 +43,7 @@ async def run_workvm(context: Any) -> None:
         await workvms.guard_pass()
         await browsers.idle_pass()
         await workvms.idle_pass()
+        await workvms.pressure_pass()
         await workvms.slot_pass()
         await workvms.sweep()
         await workvms.pool_pass()
@@ -49,4 +51,20 @@ async def run_workvm(context: Any) -> None:
             await asyncio.wait_for(_either(context.stopping, workvms.pool_wanted), INTERVAL)
 
 
-TASKS = [TaskSpec("workvm", run_workvm)]
+HEALTH_INTERVAL = 30.0
+
+
+async def run_workvm_health(context: Any) -> None:
+    """Daemon task `workvm_health` (HOT-45): every `HEALTH_INTERVAL` seconds every running work VM is asked once
+    (`WorkVms.health_pass`); one silent for `UNRESPONSIVE_SECONDS` raises the alarm. A task of its own, so a slow pass
+    of the other task never delays the alarm."""
+    workvms = workvms_for(context)
+    if workvms is None:
+        return
+    while not context.stopping.is_set():
+        await workvms.health_pass()
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(context.stopping.wait(), HEALTH_INTERVAL)
+
+
+TASKS = [TaskSpec("workvm", run_workvm), TaskSpec("workvm_health", run_workvm_health)]

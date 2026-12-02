@@ -250,7 +250,7 @@ def test_a_main_session_waiting_for_model_quota() -> None:
     until = datetime(2026, 11, 21, 14, 5, tzinfo=UTC)
     waiting = {"main_state": "suspended", "main_reason": "model_quota_exhausted", "main_wait_until": until}
     choice = Attention("needs_decision", "quota_choice", "session", MAIN, until)
-    wait = Attention("working", "quota_wait", wait_until=until)
+    wait = Attention("blocked", "quota_wait", "session", MAIN, until)
     assert derive.derive(_inputs("idle", main_dfx_choice=True, **waiting)) == choice
     assert derive.derive(_inputs("idle", main_dfx_choice=True, model_consent=True, **waiting)) == wait
     assert derive.derive(_inputs("idle", main_dfx_choice=True, credit_exhausted=True, **waiting)) == wait

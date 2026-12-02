@@ -32,6 +32,12 @@ head_ref, head_sha, head_repo, base_ref, url, updated_at}` (`repo` as asked; `ti
 everything else (an answer outside the contract, `5xx`, rate limits, network errors) `upstream_error` for that pull
 request. The answer is `{step:"done", pulls}`; a failure `{step:"failed", code}` (both final). Log lines name the
 request, the count, the way the identity was chosen and the codes - never a repository or a number.
+
+**Migration numbers** (HOT-54, ADR-386 section 2): an open pull request whose base declares `.agent/migrations.json`
+gets `migrations` (`migration_numbers.body_of`): `blocked` when merging it would leave the base with a migration number
+twice, a gap or a changed migration, with the findings and the number each file has to take, its new migrations, and
+the other pull requests of this request on the same base that take one of its numbers (a hint). The reads use the same
+identity and its response cache; a read that fails leaves `migrations` out for that pull request (never the request).
 """
 
 from __future__ import annotations
@@ -40,7 +46,7 @@ import re
 from dataclasses import dataclass
 from typing import Any, cast
 
-from agent_runner.github import identity, ops, pulls
+from agent_runner.github import identity, migration_numbers, ops, pulls
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.github.device_flow import UUID_RE
 from agent_runner.operations import settings as workgroup_settings
@@ -230,6 +236,30 @@ async def _pull_state(client: GitHubClient, allowed: WorkgroupSettings, repo: st
         return {"repo": repo, "number": number, "found": False, "code": codes.get(error.kind, "upstream_error")}
 
 
+async def _migrations(client: GitHubClient, states: list[Any]) -> None:
+    """Adds `migrations` to the open pull requests whose base declares migration series (module docstring)."""
+    reader = migration_numbers.Reader(client)
+    checked: list[tuple[dict[str, Any], migration_numbers.Assessment]] = []
+    for item in states:
+        if not item["found"] or item["state"] != "open":
+            continue
+        try:
+            assessment = await reader.check(item["repo"], item["number"], item["base_ref"])
+        except (GitHubError, migration_numbers.SeriesError):
+            continue
+        if assessment is not None:
+            checked.append((item, assessment))
+    for item, assessment in checked:
+        others = [
+            (other["number"], found)
+            for other, found in checked
+            if other is not item
+            and other["repo"].lower() == item["repo"].lower()
+            and other["base_ref"] == item["base_ref"]
+        ]
+        item["migrations"] = migration_numbers.body_of(assessment, migration_numbers.overlaps(assessment, others))
+
+
 async def _read(flow: Flow, request: Request, found: identity.Resolved, allowed: WorkgroupSettings) -> list[Any]:
     operation = cast(Any, Reader(flow.user))
     states: list[Any] = []
@@ -237,6 +267,7 @@ async def _read(flow: Flow, request: Request, found: identity.Resolved, allowed:
         async with ops.identity_client(flow.context, operation, found.data()) as client:
             for repo, number in request.pulls:
                 states.append(await _pull_state(client, allowed, repo, number))
+            await _migrations(client, states)
     except ops.NotConnected:
         raise Failed("github_not_connected", "step=open reason=not_connected") from None
     except GitHubError:

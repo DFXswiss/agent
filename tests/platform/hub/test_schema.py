@@ -293,6 +293,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("assignee_id", U),
         ("topic_id", U),
         ("request_operation_id", U),  # ADR-351, migration 0054
+        ("completed_by", T),  # HOT-53, migration 0058: who booked a closed task as completed
     ],
     # 2.4.4 the numbering of an org's tasks (KOR-52, migration 0037)
     "task_counter": [("org_id", U), ("last", BI)],
@@ -353,6 +354,10 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("agent_profile", J),  # KOR-51, migration 0036 (ADR-094)
         ("agent_path", T),  # KOR-52, migration 0037 (ADR-095)
         ("local_session", BOOL),  # LCL-01, migration 0050 (ADR-308)
+        ("recovery_of", U),  # HOT-51, migration 0059 (ADR-371)
+        ("recovery_cause", T),
+        ("recovery_attempt", SI),
+        ("placed_at", TS),
     ],
     # 2.4.2 context checkpoints and pull-request links (KOR-33, ADR-072)
     "context_object": [
@@ -399,6 +404,9 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("created_at", TS),
         ("sealed", T),  # KOR-48, migration 0028: the AEAD body naming the pull request (04-crypto.md section 4.11a)
         ("linked_by", U),  # KOR-48, migration 0028: the user who linked it by its address
+        ("outcome", T),  # HOT-53, migration 0058: what became of it (merged, closed)
+        ("outcome_at", TS),
+        ("outcome_seen_at", TS),
     ],
     "session_transition": [
         ("session_id", U),

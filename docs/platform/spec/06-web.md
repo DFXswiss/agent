@@ -306,11 +306,7 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   its live channel, the others are loaded again after a reconnect and every 30 s. The navigation entry Home (sidebar,
   navigation row, phone bottom bar) carries the count of decisions on the user's own tasks
   (`needs_decision_mine`) as a badge.
-- **Subscriptions** below the composer: the organization's
-  subscriptions ("Subscriptions: n available · m used up – next release 14:05", `GET /v1/orgs/{org}/quotas`, refreshed
-  every minute, a link to the section of §8.2; hidden without any subscription to list or when the hub cannot answer;
-  KOR-50, [ADR-081](../adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md) §6).
-- **My subscriptions** (KOR-68, [ADR-091](../adr/091-subscriptions-at-a-glance.md), rule E-30): below them a
+- **My subscriptions** (KOR-68, [ADR-091](../adr/091-subscriptions-at-a-glance.md), rule E-30): below the composer a
   card with every subscription of the user, measured centrally, showing everywhere what is LEFT ("82% free": 100 %
   less the used share, at least 0 %, a window whose reset has passed free again – `freePercent` of
   `core/credentials/quotas.ts`, the same in the sections of §8.2 and "Model access and quotas") – in three levels
@@ -324,7 +320,10 @@ overview with the list of its chosen tile, the composer, the subscriptions.
      of N" and, when one waits for a known one, the next release ("next release 14:05 (in 1 h 30 min)"). A
      subscription only to look at (`viewOnly`: no own sessions, no pool, no organization) counts in none of these: not
      in the net free, not in X or N, not among the unreadable ones, not in the next release; the line names them apart
-     ("2 view only"), and a provider with only such subscriptions shows no "usable now";
+     ("2 view only"), and a provider with only such subscriptions shows no "usable now". This line is the ONE count of
+     the subscriptions on the platform (ADR-091 §3b): the counter "Subscriptions: n available · m used up" that stood
+     right above it counted only the own subscription and the token files (`summary` of `GET /v1/orgs/{org}/quotas`)
+     and is gone, with that `summary`;
   2. a click opens the list of its subscriptions, per subscription ONE line: its name (and address), "usable" or "not
      usable", when it is usable again (not usable: the hub's release) or its tightest counted window resets (usable),
      as time of day and "in x h y min", a bar and "net x% free" – the product of the shares left of the counted windows
@@ -433,8 +432,8 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   nulls) only for a task pinned to the failed computer, otherwise nothing (the task moves by itself); `quota_choice` ("Your subscription is used up until 14:05 – continue with DFX access?") offers
   "Continue with DFX access" (`POST /v1/tasks/{task}/model-consent`) and, to the task's owner only, "Always" (the
   setting `fallback.own_to_dfx` of §8.2), with the note that DFX access is charged and that the task otherwise
-  continues by itself; `quota_wait` names the time ("Waiting for model quota – continues at 14:05") and needs nobody
-  (ADR-081 §5); every entry offers "Open task". Users without write access see the entry without controls.
+  continues by itself; `quota_wait` (category `blocked`: counted under "No agent", never "Running") names the time ("Waiting for model
+  quota – continues at 14:05") and needs nobody (ADR-081 §5); every entry offers "Open task". Users without write access see the entry without controls.
 - **New task**: the composer of §4.1 follows the overview in a compact form (context line with the workgroup selector
   and the prompt field), so a new task is always one step away; its suggestion chips are shown while the
   organization's counters count no open task and none finished today, otherwise behind "Suggestions". Users without
@@ -1178,7 +1177,8 @@ newest `CK` after a rotation.
   no `fallback` (an older release).
 - **Model access of the organization** (section `model-quotas`, ADR-081 §6; titled "Model access and quotas" before
   KOR-68): `GET /v1/orgs/{org}/quotas` of the
-  active organization, named and chosen in place (below) – the summary ("Subscriptions: n available · m used up – next release 14:05"), the user's own
+  active organization, named and chosen in place (below) – first the card "My subscriptions" of the home page, whose
+  provider line is the one count of the subscriptions (ADR-091 §3b; the answer has no count of its own), the user's own
   subscription (its windows, or "Not readable" honestly, with the last observed limit time), the operator's
   subscriptions when the organization may use them (label, state, what is left of the binding window or "quota not
   readable", release or "used up until", last observed limit) and whether DFX access over OpenRouter is available.

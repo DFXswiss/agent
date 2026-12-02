@@ -16,8 +16,9 @@
 //   access anywhere sees a short note instead (controls the rights do not allow are not rendered, section 1). Next to
 //   it "Optimize processes" (ADR-097 section 6): an analysis of the organization, in the default workgroup unless
 //   chosen otherwise.
-// - Last the organization's subscriptions ("Subscriptions: n available · m used up – next release 14:05", ADR-081
-//   section 6), then the card "My subscriptions" with every subscription of the user (KOR-68, `ui/subscriptions/`).
+// - Last the card "My subscriptions" with every subscription of the user (KOR-68, `ui/subscriptions/`): its provider
+//   line is the one count of the subscriptions on the platform (ADR-091 section 3b); the counter "Subscriptions: n
+//   available · m used up" above it counted other subscriptions under the same name and is gone.
 // Live `attention` frames update the entries and the counters (batched in the store, counters at most once a second).
 import { useId, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
@@ -37,7 +38,6 @@ import '../../../core/i18n/lazy/mainagent';
 import { AttentionGroup } from './AttentionGroup';
 import { type GroupBy, Overview, useOrgs } from './Overview';
 import { PeopleView } from './people/PeopleView';
-import { QuotaCounter } from './QuotaCounter';
 import { SubscriptionsCard } from '../../subscriptions/SubscriptionsCard';
 import { SubscriptionRequests } from '../../subscriptions/SubscriptionRequests';
 import { useSubscriptions } from '../../subscriptions/useSubscriptions';
@@ -184,7 +184,6 @@ export function HomeScreen() {
           <Composer org={org} wg={wg} suggestions={empty || chips} />
         )}
       </section>
-      <QuotaCounter org={org} />
       <SubscriptionsCard state={subscriptions} />
     </main>
   );

@@ -12,6 +12,7 @@ import pytest
 from agent_runner.github import snapshot
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.store.migrate import migrate
+from agent_runner.vm.lima import START_ATTEMPTS, LimaError
 from agent_runner.workvm import records
 from agent_runner.workvm.jobs import WorkVmError
 from agent_runner.workvm.manager import NOT_STARTED, RESUME_KEEPS, WorkVms, not_started
@@ -60,7 +61,7 @@ def test_a_stopped_vm_whose_start_failed_under_load_keeps_its_disk(world: World)
     code, retryable, message = messages[0]
     assert (code, retryable) == ("upstream_error", True)
     assert "did not come up in time" in message
-    assert "(1 attempts)" in message
+    assert "(1 attempt)" in message  # the kit's Lima fails at once; the real `Lima.start` tries 3 times first
     assert "/var/lima" not in message  # Lima's own text (paths of the device) never reaches the session
     assert gone is None
     assert states(world) == ["deleted"]
@@ -106,3 +107,10 @@ def test_a_new_vm_that_did_not_start_names_the_reason(world: World) -> None:
 
 def test_a_failure_without_a_known_reason_keeps_the_plain_sentence() -> None:
     assert not_started(WorkVmError("ready_timeout")) == NOT_STARTED
+
+
+def test_the_sentence_names_the_attempts_of_lima() -> None:
+    """The real `Lima.start` tries a host agent failure `START_ATTEMPTS` times before it gives up."""
+    error = LimaError("lima_failed", "start", detail=SLOW)
+    error.attempts = START_ATTEMPTS
+    assert f"({START_ATTEMPTS} attempts)" in not_started(error)
