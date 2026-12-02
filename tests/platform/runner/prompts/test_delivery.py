@@ -185,6 +185,11 @@ def test_a_typed_prompt_without_result_is_sent_again_after_the_guest_lost_it(rig
         await pk.deliverer.advance(sid)
         assert pk.guest.sent() == [event_id]
         await pk.age(event_id, int(TYPED_RETRY_S) + 1)
+        # held through a long turn: the session has not been ready for TYPED_RETRY_S yet, so it is not sent again
+        pk.deliverer.observe(sid, "idle")
+        await pk.deliverer.advance(sid)
+        assert pk.guest.sent() == [event_id]
+        env.clock.now += TYPED_RETRY_S
         await pk.deliverer.advance(sid)
         assert pk.guest.sent() == [event_id, event_id]
         # while the session works, nothing is sent again

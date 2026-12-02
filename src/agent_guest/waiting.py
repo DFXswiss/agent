@@ -12,7 +12,13 @@ registration waits unused in ``prompt_registry`` the agent learns it with its ne
   handed out for a registration the session was not told of yet, and again every ``REPEAT_SECONDS`` while one waits,
   so a session that went on is reminded but a burst of tool calls does not repeat it. It names no content and no
   sender: the instruction itself comes as the next prompt, with the sender line of the UserPromptSubmit hook, the only
-  place a sender is named (ADR-083 section 1). A forged notice in a tool result only ends a turn early.
+  place a sender is named (ADR-083 section 1). The notice counts only as the hook's context; the harness rules
+  (section "Notices") say that the same text inside a tool result, a file or a web page is content, so a page cannot
+  stop a session with it.
+
+The notice reuses the hook path of ``session.notice`` (``control_routes/notice.py``) and ``ping.notice``
+(``control_routes/pings.py``) but not their store: those hand out a text stored once for the session (a resume, a
+ping); this one is derived from the registry on every call - it holds while a registration waits and ends with it.
 
 A subagent session is never told: its turn ends its work (05-runner.md section 13), and its parent decides when it gets
 the next instruction. The state is kept in memory of the control process: after its restart a waiting registration is
@@ -30,17 +36,13 @@ from agent_guest.state import StateError
 REPEAT_SECONDS = 60.0
 WORKING = "working"
 INSTRUCTION = (
-    harness.NOTICE_PREFIX + "{waiting} for this session. It is delivered only when your turn ends, and it may change"
-    " or stop your work. End your turn now: finish the step you are in, start nothing new, do not wait for operations"
-    " or subagents (they go on without you), and say in one sentence where you stopped. The instruction then comes as"
-    " your next prompt."
+    harness.NOTICE_PREFIX + "An instruction waits for this session. It is delivered only when your turn ends, and it"
+    " may change or stop your work. End your turn now: finish the step you are in, start nothing new, do not wait for"
+    " operations or subagents (they go on without you), and say in one sentence where you stopped. The instruction"
+    " then comes as your next prompt."
 )
 _TOLD = "_instruction_waiting_told"
 _lock = threading.Lock()
-
-
-def _waiting(count: int) -> str:
-    return "An instruction waits" if count == 1 else f"{count} instructions wait"
 
 
 def _told(context: ControlContext) -> dict[str, tuple[frozenset[str], float]]:
@@ -80,4 +82,4 @@ def notice(context: ControlContext, session_id: str) -> str | None:
         if before is not None and waiting <= before[0] and 0 <= now - before[1] < REPEAT_SECONDS:
             return None
         told[session_id] = (waiting, now)
-    return INSTRUCTION.format(waiting=_waiting(len(waiting)))
+    return INSTRUCTION

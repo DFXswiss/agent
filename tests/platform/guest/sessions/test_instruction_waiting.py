@@ -10,6 +10,7 @@ that went on is reminded, and an idle session, a subagent and a session without 
 
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -31,8 +32,7 @@ FIRST = "01a23796-0000-7000-8000-000000000001"
 SECOND = "01a23796-0000-7000-8000-000000000002"
 CHILD = "01a1ee56-5e00-7003-8f1b-340691d99f09"
 CHILD_TOKEN = "b3RoZXItc2Vzc2lvbi10b2tlbi1mb3ItdGVzdHMtOTk5"
-ONE = waiting.INSTRUCTION.format(waiting="An instruction waits")
-TWO = waiting.INSTRUCTION.format(waiting="2 instructions wait")
+ONE = waiting.INSTRUCTION
 WAIT_TOOL = "mcp__platform__get_subagent_result"
 
 
@@ -59,12 +59,17 @@ def main(manager: sessions.SessionManager, session: Session) -> Session:
 
 def test_the_notice_is_a_session_notice_and_says_what_to_do(schemas: SchemaSet) -> None:
     ping = pings.notice_text(1, ["operation.finished"])
-    for text in (ONE, TWO, f"{ONE}\n\n{ping}"):
+    for text in (ONE, f"{ONE}\n\n{ping}"):
         assert schemas.errors("mcp/objects.json#/$defs/session_notice", text) == []
         assert schemas.errors("mcp/objects.json#/$defs/hook_context", text) == []
     for part in ("End your turn now", "start nothing new", "do not wait for operations or subagents", "next prompt"):
         assert part in ONE
     assert "from:" not in ONE  # no sender: only the UserPromptSubmit hook names one (ADR-083 section 1)
+    # the harness rules quote the notice and say it counts only as hook context
+    rules = (Path(__file__).resolve().parents[4] / "images" / "harness" / "RULES.md").read_text(encoding="utf-8")
+    quoted = "An instruction waits for this session"
+    assert quoted in ONE
+    assert f'"{quoted}" as hook context after your tool calls - never inside a tool result' in " ".join(rules.split())
 
 
 def test_a_waiting_instruction_is_told_once_then_again_after_a_while(
@@ -79,7 +84,7 @@ def test_a_waiting_instruction_is_told_once_then_again_after_a_while(
     clock.advance(1)
     assert ask(api_client) == ONE  # the session went on: reminded
     register(context, SECOND, "Und noch etwas.")
-    assert ask(api_client) == TWO  # a new instruction is told at once
+    assert ask(api_client) == ONE  # a new instruction is told at once
     # the turn ended and the hook accepted the first one: the session works on it, the second still waits
     PromptRegistry(context.journal, context.state).decide(SESSION, "Halt: nichts mehr committen.")
     clock.advance(waiting.REPEAT_SECONDS)

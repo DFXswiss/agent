@@ -442,7 +442,9 @@ class Deliverer:
         if head.state != "pending":
             in_start = state in records.START_CHAIN
             ready = state in SENDABLE and not (in_start and head.channel == "start")
-            due = (head.state == "registered" and head.channel == "prompt") or head.age >= TYPED_RETRY_S
+            due = (head.state == "registered" and head.channel == "prompt") or (
+                head.age >= TYPED_RETRY_S and self._ready_for(session) >= TYPED_RETRY_S
+            )
             if ready and due:
                 await self._send(session, head)
             elif state == WORKING and head.state == "registered" and head.channel == "prompt":
@@ -472,6 +474,14 @@ class Deliverer:
             else:
                 await self._resume_then_send(session, head, opened)
         return False
+
+    def _ready_for(self, session: LocalSession) -> float:
+        """Seconds the session has been ready for a prompt: for `idle` since the journal reported it (counted from now
+        when not seen yet, as for the idle suspension), so a prompt the guest held through a long turn is not sent
+        again the moment that turn ends; for `prompt_delivering` the time is not known here and does not hold back."""
+        if session.state != "idle":
+            return TYPED_RETRY_S
+        return self.env.clock() - self.idle_since.setdefault(session.id, self.env.clock())
 
     async def _resume_then_send(
         self, session: LocalSession, head: queue.Delivery, opened: Opened | None = None

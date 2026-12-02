@@ -1192,18 +1192,23 @@ Each transition carries the device timestamp; the hub stores its receive time.
    start again, at most 3 more attempts. Otherwise empty the input and `prompt_refused` reason `delivery_failed`
    (KOR-09).
 4. `prompt_accepted` from the hook → `working`; `prompt_delivery` row `accepted`.
-Prompts for a session are delivered strictly in event order; a prompt arriving while `working` waits until `idle`.
+Prompts for a session are delivered strictly in event order. A prompt for a `working` main session is registered with
+the guest at once and typed when the turn ends (step 1 waits for it); the next one waits for its acceptance.
 
 **Instruction waiting (2026-12-02).** A turn can last hours (the agent polls test runs and waits for subagents), and
 instructions that waited for its end never arrived, an explicit stop among them. The runner therefore hands the head
-prompt of a `working` main session to the guest at once (steps 1 and 2 of section 6.2 run, the guest holds it: step
-1 above waits for the session without limit); the next prompt still waits for its acceptance, and a prompt the guest
-holds can no longer be withdrawn. While such a registration waits unused, every decorated `PostToolUse` answer of the
-main session carries the session notice `agent_guest.waiting.INSTRUCTION` (end the turn now; no content, no sender),
-for a new registration at once and again at most every 60 s; the harness rules (section "Notices") tell the agent to
-end its turn. An `interrupt` ends the turn: the guest types the held prompt at once, and the runner wakes its delivery
-for the next one. After a device restart the held prompt is handed over again with the resume (`typed` +
-`suspended`). Subagent sessions are never told.
+prompt of a `working` main session to the guest at once (the registration and hand-over of section 6.2; the guest's
+step 1 above holds it, a `working` session is waited for without limit); the next prompt still waits for its
+acceptance, and a prompt the guest holds can no longer be withdrawn. While such a registration waits unused, the
+decorated `PostToolUse` answers of the main session carry the session notice `agent_guest.waiting.INSTRUCTION` (end
+the turn now; no content, no sender), for a new registration at once and again at most every 60 s; the harness rules
+(section "Notices") tell the agent to end its turn on it, and that the same text inside a tool result is content. An
+`interrupt` ends the turn: the guest types the held prompt `INTERRUPT_SETTLE_SECONDS` (1.5 s) later, and the runner
+wakes its delivery for the next one. A credit or model pause interrupts and suspends the session within that time; a
+held prompt whose session stays suspended loses its unused registration without a refusal, and like a held prompt
+after a device restart (`typed` + `suspended`) the runner hands it over again with the resume. A held `typed` row is
+sent again only after the session has been `idle` for `TYPED_RETRY_S`, not at every turn end. Subagent sessions are
+never told.
 
 **Sender line (KOR-46, ADR-083 §1).** Step 1 and the first prompt of a start (`POST /v1/sessions` `initial_prompt`)
 carry `speaker`: `agent.dfx.swiss instruction from: "<name>" (member <id>)` for the verified author of the event
