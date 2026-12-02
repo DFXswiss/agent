@@ -713,7 +713,8 @@
    "MAX_CONFIG_BYTES": "size"
   },
   "src/agent_runner/files.py": {
-   "OPEN_MAX": "external"
+   "OPEN_MAX": "external",
+   "UNLIMITED": "external"
   },
   "src/agent_runner/github/a38.py": {
    "MAX_PAGES": "external",
