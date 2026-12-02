@@ -341,6 +341,18 @@ from the verified log) and uploads wraps it may create under W2 for: new members
 holds `WK` for, `OK` for org members/devices, and owners' `CK` for eligible devices. Rate: ≤ 200 wraps per
 reconcile.
 
+### 2.5a Joining every organization with platform access (ADR-471)
+
+A certified platform device that announced `log.platform_join` signs, in the reconcile step `platformjoin` (order 85,
+after the catch-up), its own `device_assign_org` for every organization of `platform_join` in `GET /v1/device/state`
+(at most 50 per run, each at the head the hub names) and sends it to `POST /v1/device/platform-join`. It signs only
+while its verified platform log certifies its keys, only with the `platform_seq` of that certification, and never for
+an organization it already acts in; a refusal (`seq_conflict`, `peer_outdated`, `platform_access_denied`, a log code)
+is logged (`runner.platform_join refused org=… code=…`) and the item skipped. The hub's `log` hint of each join starts
+the next run, which fetches and verifies the organization's log; the devices and clients that hold its keys wrap them
+for this device by their catch-up (§2.5), and the scheduler places nothing of a workgroup there before its key is
+there (`keys_pending`).
+
 ### 2.6 Credential cache
 
 Records are fetched on `credentials` hint or when a session needs them, cached encrypted (`credential_cache`),

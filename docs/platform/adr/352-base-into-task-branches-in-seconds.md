@@ -2,6 +2,9 @@
 
 Status: Accepted (2026-12-01); amended by [ADR-386](386-migration-numbers-of-parallel-pull-requests.md) section 3
 (2026-12-02): the keeper's merge commit may renumber the branch's own new migrations and update the references to them
+in the branch's own lines; amended by [ADR-497](497-a-moved-target-branch-is-never-a-reason-to-wait.md) (2026-12-02):
+the keeper no longer merges a clean base nor tells a session about it - only a conflict or a migration number the base
+took gives a merge or a notice - and §5 runs the tests a new head needs at once, never "once the base stands still".
 in the branch's own lines; amended by [ADR-491](491-guest-contract-changes-without-conflicts.md) (2026-12-02): section
 4 "Guest version" is replaced, each guest contract change is one file and the guest version is derived from them.
 
@@ -112,7 +115,8 @@ Findings of 2026-12-01 for #320 (task branch `ad5f2026-orchestrator-hosted`):
 
 After a merge of the base into a branch the lane runs `make platform-test-affected` (the tests of the areas the merge
 changed, `scripts/affected_tests.py`, plus the top-level tests; anything it cannot place selects all of
-`tests/platform`); the full `make platform-ci` runs once, before the merge into the base.
+`tests/platform`); the full `make platform-ci` runs once, on the finished change, before the merge into the base. A
+moved base is never a reason to defer it: "finished" is the state of the task's own change (ADR-497).
 
 ## Consequences
 
@@ -159,6 +163,21 @@ evening of 2026-12-01. Changed against the decision above:
 - **Tracked artefacts** (§1): the workspace digest leaves out only artefacts the compared tree does not track; the
   remembered state keeps the tracked ones (`workspace_state.artefacts`).
 
+## Amendment (2026-12-02, ADR-497)
+
+The owner's rule: a moved target branch is never a reason to wait. Every merge of a clean base was a new head that
+voided the tests, the local CI report and the reviews a session had finished, and with `develop` moving every few
+minutes sessions merged, waited and started over without end. Changed against the decision above:
+
+- **The keeper no longer keeps branches current** (Summary, §3 "Clean, and the workspace is exactly the branch head"
+  and "Clean, but the workspace holds work ...", Consequences "An idle task's branch follows its base by itself" are
+  withdrawn): a clean base without a finding of the branch's migration numbers gives no merge, no row and no notice,
+  and the workspace is not exported for it. The keeper merges a clean base only when it took migration numbers of the
+  branch (ADR-386 section 3), and tells a conflict at once - also one of the branch's own later commits with a base tip
+  it left alone.
+- **Every notice says exactly what to do** and what the new head needs, and that the session never waits for the
+  base to stop moving; the sender line names a conflict or a renumbering, not a movement.
+- **§5**: the tests a new head needs run at once; the full suite runs on the finished change.
 ## Amendment (2026-12-02, ADR-491)
 
 §4 "Guest version" and the consequence "A session that changes guest contracts runs `scripts/guest_version.py
