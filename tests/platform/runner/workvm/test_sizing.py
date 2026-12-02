@@ -27,7 +27,7 @@ from agent_runner.workvm.testrun import TestRuns as Runs
 from .kit import VM_ID, World, session
 
 DECLARED = b"#!/bin/bash\n# agent-resources: cpus=8 memory=16GiB\nset -e\n"
-LARGE_BODY = {
+LARGE_BODY: dict[str, Any] = {
     "declared": {"cpus": 8, "memory_mib": 16384, "disk_gib": None, "sources": ["ci.sh:2"]},
     "size": "large",
     "reason": "declared",
@@ -138,8 +138,8 @@ def test_a_guest_before_the_contract_gets_no_resources_but_the_job_records_them(
         (b"# agent-resources: cpus=8\n", "Invalid resource declaration in ci.sh:1: memory is missing"),
         (
             b"# agent-resources: cpus=16 memory=8GiB\n",
-            "The resource declaration ci.sh:1 (cpus=16 memory=8GiB) needs more than this device can give: its largest"
-            " work VM is large (8 CPU / 16 GiB / 100 GiB disk).",
+            "This work VM size is above the limit of the device. The resource declaration ci.sh:1 (cpus=16"
+            " memory=8GiB) needs more than its largest work VM, large (8 CPU / 16 GiB / 100 GiB disk).",
         ),
     ],
 )
@@ -172,7 +172,7 @@ def test_a_smaller_idle_vm_is_replaced_and_the_job_says_it_was_enlarged(world: W
     [vm] = live(world)
     assert vm.size == "large"
     assert ("deleted", "standard", "resized") in states(world)
-    assert any(line.startswith("runner.workvm resized") and "needed=large" in line for line in world.logs)
+    assert any(line.startswith("runner.workvm resizing") and "needed=large" in line for line in world.logs)
     # a larger VM serves a job that needs less: a VM never shrinks
     world.run(lambda vms: vms.call(None, session(), "workvm_exec", run("jest")))
     assert run_events(world)[-1]["resources"]["message"] == "No resource declaration - large 8 CPU / 16 GiB."
@@ -193,6 +193,63 @@ def test_a_smaller_vm_with_a_running_job_is_kept_and_the_call_says_why(world: Wo
     assert "is smaller and still in use" in failed.message
     assert "replaced by a large one." in failed.message
     assert [vm.size for vm in live(world)] == ["standard"]
+
+
+def test_a_smaller_vm_with_a_call_in_progress_stays_as_it_was(world: World) -> None:
+    """The check runs under the VM's lock after it is marked `deleting` (a call that begins then finds no running VM),
+    and a call in progress keeps it: the VM goes back to its state and nothing is deleted."""
+
+    async def body(vms: WorkVms) -> tuple[CallFailed, str]:
+        await guest(vms)
+        await vms.call(None, session(), "workvm_exec", run("jest"))
+        [small] = await records.live(vms.deps.db)
+        vms.calls[small.id] += 1  # another call of the scope is in progress
+        with pytest.raises(CallFailed) as caught:
+            await vms.call(None, session(), "workvm_exec", run("bash ci.sh"))
+        current = await records.get(vms.deps.db, small.id)
+        assert current is not None
+        return caught.value, current.state
+
+    failed, state = world.run(body)
+    assert (failed.error, state) == ("unavailable", "running")
+    assert "is smaller and still in use" in failed.message
+    assert [vm.size for vm in live(world)] == ["standard"]
+    assert ("deleted", "standard", "resized") not in states(world)
+
+
+def test_a_smaller_vm_that_is_starting_is_not_replaced(world: World) -> None:
+    async def body(vms: WorkVms) -> CallFailed:
+        await guest(vms)
+        small = (await vms.request(session(), {}))["workvm_id"]
+        await records.update(vms.deps.db, small, state="starting")  # started again by another call
+        with pytest.raises(CallFailed) as caught:
+            await vms.call(None, session(), "workvm_exec", run("bash ci.sh"))
+        return caught.value
+
+    failed = world.run(body)
+    assert failed.error == "unavailable"
+    assert "is smaller and still in use" in failed.message
+
+
+def test_nothing_is_deleted_before_the_larger_vm_may_start(world: World) -> None:
+    """Credit used up, or a size above the device's limit: the smaller VM stays with its disk."""
+
+    async def body(vms: WorkVms) -> tuple[CallFailed, OperationFailed]:
+        await guest(vms)
+        await vms.call(None, session(), "workvm_exec", run("jest"))
+        world.exhausted.add(session().org_id)
+        with pytest.raises(CallFailed) as call:
+            await vms.call(None, session(), "workvm_exec", run("bash ci.sh"))
+        world.exhausted.clear()
+        with pytest.raises(OperationFailed) as request:
+            await vms.request(session(), {"size": "xlarge"})
+        return call.value, request.value
+
+    call, request = world.run(body)
+    assert (call.error, call.message) == ("unavailable", manager_module.NO_CREDIT)
+    assert (request.code, request.message) == ("limit_exceeded", manager_module.SIZE_LIMIT)
+    assert [vm.size for vm in live(world)] == ["standard"]
+    assert ("deleted", "standard", "resized") not in states(world)
 
 
 def test_a_smaller_stopped_vm_is_replaced_without_starting_it_again(world: World) -> None:
@@ -251,6 +308,10 @@ def test_a_smaller_start_in_flight_is_started_again_larger(world: World, monkeyp
     [vm] = live(world)
     assert (vm.id, vm.size) == (answer["workvm_id"], "large")
     assert any(line.startswith("runner.workvm start_resized") for line in world.logs)
+    # the cancelled smaller start ends `resized`, not `failed`
+    assert ("deleted", "standard", "resized") in states(world)
+    assert ("deleted", "standard", "failed") not in states(world)
+    assert any(line.endswith("error=resized") for line in world.logs if "implicit_start_failed" in line)
 
 
 def test_the_starting_answer_of_an_older_guest_has_no_resources(world: World, monkeypatch: pytest.MonkeyPatch) -> None:

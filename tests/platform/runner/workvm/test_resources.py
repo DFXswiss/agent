@@ -215,6 +215,9 @@ def test_makefile_without_rules_or_declarations() -> None:
     # the header declaration sits directly above a rule: it is that rule's, not the file's
     attached = b"# agent-resources: cpus=16 memory=32GiB\ntest:\n\ttrue\nlint:\n\ttrue\n"
     assert resources.makefile("Makefile", attached, ["lint"]) is None
+    # a comment in the recipe of `build` is shell, not the block above `test`
+    recipe = b"build:\n\tmake deps\n\t# agent-resources: cpus=16 memory=32GiB\ntest:\n\tpytest\n"
+    assert resources.makefile("Makefile", recipe, ["test"]) is None
     with pytest.raises(DeclarationError, match=r"Makefile:2: a second declaration"):
         resources.makefile(
             "Makefile", b"# agent-resources: cpus=1 memory=1GiB\n# agent-resources: cpus=1 memory=1GiB\nt:\n", ["t"]
@@ -264,10 +267,18 @@ def test_a_script_named_by_its_interpreter_or_its_path() -> None:
         "bash -o pipefail ci.sh",
         "bash +x ci.sh",
         "bash --norc ci.sh",
+        "bash -eo pipefail ci.sh",
+        "bash -O extglob ci.sh",
         "./ci.sh",
     ):
         assert declared(command, files) == LARGE, command
     assert declared("python3 tools/run.py", files) == need(4, 8192, "tools/run.py:1")
+    # an interpreter's word without an extension or a `/` names a directory or a module: it is not read
+    workspace = Workspace({"app": b"", "tools/app": b"# agent-resources: cpus=2 memory=2GiB\n"})
+    assert asyncio.run(resources.declared("python app", "/workspace", workspace.read)) is None
+    assert asyncio.run(resources.declared("bash app", "/workspace", workspace.read)) is None
+    assert workspace.reads == []
+    assert declared("python tools/app", workspace.files) == need(2, 2048, "tools/app:1")
     assert declared("python -u -W ignore tools/run.py --flag", files) == need(4, 8192, "tools/run.py:1")
     assert declared("/workspace/tools/run.py", files, cwd="/workspace/x") == need(4, 8192, "tools/run.py:1")
 
@@ -329,6 +340,10 @@ def test_operators_cd_subshells_and_redirections() -> None:
     assert declared("pushd repo\nbash ci.sh", files) == need(8, 16384, "repo/ci.sh:2")
     assert declared("bash ci.sh < input", files, cwd="/tmp") is None
     assert declared("bash ci.sh)", files, cwd="/workspace/repo") == need(8, 16384, "repo/ci.sh:2")
+    # a brace group and a compound command keep the directory of the shell
+    assert declared("{ cd repo && bash ci.sh; }", files) == need(8, 16384, "repo/ci.sh:2")
+    assert declared("{ cd repo; } && bash ci.sh", files) == need(8, 16384, "repo/ci.sh:2")
+    assert declared("if true; then cd repo; fi; bash ci.sh", files) == need(8, 16384, "repo/ci.sh:2")
 
 
 def test_prefixes_are_skipped() -> None:
@@ -435,6 +450,24 @@ def test_pytest_configuration_files() -> None:
     assert declared("pytest", {"n/tox.ini": b"[tox]\n"}, cwd="/workspace/n") is None
 
 
+def test_pytest_starts_from_its_path_arguments_like_pytest() -> None:
+    files = {
+        "repos/x/pytest.ini": b"# agent-resources: cpus=4 memory=8GiB\n[pytest]\n",
+        "repos/y/pytest.ini": b"# agent-resources: cpus=2 memory=2GiB\n[pytest]\n",
+        "pytest.ini": b"# agent-resources: cpus=1 memory=1GiB\n[pytest]\n",
+    }
+    x = need(4, 8192, "repos/x/pytest.ini:1")
+    assert declared("pytest repos/x/tests", files) == x
+    assert declared("pytest -k slow -m 'not live' repos/x/tests/test_a.py::test_b", files) == x
+    assert declared("pytest -n 4 --tb short repos/x/tests repos/x/more", files) == x
+    assert declared("pytest repos/x repos/y", files) == need(1, 1024, "pytest.ini:1")  # their common ancestor
+    assert declared("pytest repos/x .", files) == need(1, 1024, "pytest.ini:1")
+    assert declared("pytest --rootdir repos/y repos/x", files) == need(2, 2048, "repos/y/pytest.ini:1")
+    assert declared("pytest --rootdir=repos/y", files) == need(2, 2048, "repos/y/pytest.ini:1")
+    assert declared("pytest --rootdir", files) is None
+    assert declared("pytest /tmp/tests", files) is None
+
+
 def test_one_read_per_wrapper_level() -> None:
     workspace = Workspace({"a/pytest.ini": b"[pytest]\n"})
     asyncio.run(resources.declared("pytest", "/workspace/a/b", workspace.read))
@@ -501,8 +534,8 @@ def test_a_declaration_larger_than_the_device_fails_loud() -> None:
     with pytest.raises(TooLarge) as caught:
         choose(need(16, 1024, "big.sh:2"), max_size="large")
     assert str(caught.value) == (
-        "The resource declaration big.sh:2 (cpus=16 memory=1GiB) needs more than this device can give: its largest"
-        " work VM is large (8 CPU / 16 GiB / 100 GiB disk)."
+        "The resource declaration big.sh:2 (cpus=16 memory=1GiB) needs more than its largest work VM,"
+        " large (8 CPU / 16 GiB / 100 GiB disk)."
     )
     with pytest.raises(TooLarge, match=r"\(cpus=64 memory=1000MiB disk=300GiB\)"):
         choose(need(64, 1000, "x:1", disk=300))

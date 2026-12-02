@@ -14,8 +14,9 @@ of `workvm_exec`, for `workvm.request` with a `command` and for `test.run`.
   come first. Lines further down are not read.
 - in a `package.json`: the top-level key `"agent-resources"`, an object from script name to the same text,
   `{"test": "cpus=8 memory=16GiB"}`.
-- in a Makefile: a comment line in the comment block directly above the target's rule line. A declaration in the first
-  `HEADER_LINES` lines whose comment block is not directly above a rule applies to every target without its own.
+- in a Makefile: a comment line in the comment block directly above the target's rule line (a recipe line, which
+  starts with a tab, is no part of it). A declaration in the first `HEADER_LINES` lines whose comment block is not
+  directly above a rule applies to every target without its own.
 
 `cpus` (1-256) and `memory` (`<n>MiB` or `<n>GiB`, at most 4 TiB) are required, `disk` (`<n>GiB`, at most 64 TiB) is
 optional; every key at most once, nothing else on the line. **Strict**: a declaration line that does not follow this
@@ -24,20 +25,23 @@ a text in this format is an error that names the file and the line (`Declaration
 
 **Resolution** (`declared`): the command of the job is split like the shell splits it (`shlex`, operators `;`, `&&`,
 `||`, `|`, `&`, sub-shells, redirections dropped); `cd` (and `pushd`) moves the working directory of the following
-commands (inside a sub-shell only until it closes). Prefixes are skipped (`VAR=value`, `sudo`, `env`, `time`, `nice`,
+commands (inside a sub-shell only until it closes; a brace group `{ ...; }` and the words of `if`/`while` keep it).
+Prefixes are skipped (`VAR=value`, `sudo`, `env`, `time`, `nice`,
 `nohup`, `exec`, `command`, `timeout`, `uv run`, `poetry run`, `pipenv run`, `pdm run`, `npx`). Then per simple
 command, as far as it can be resolved deterministically:
 
 - `bash|sh|zsh|dash|ksh FILE` and `python FILE`, `node|tsx|ts-node|bun|deno run|ruby|perl|php|Rscript|lua|pwsh FILE`:
-  the header of FILE; `bash -c TEXT` resolves TEXT;
+  the header of FILE when it has a file extension or a `/` (`python app` names a directory or module); `bash -c TEXT`
+  resolves TEXT, `bash -eo pipefail FILE` skips the option's name;
 - a command word with a `/` (`./run.sh`, `scripts/ci.py`): the header of that file;
 - `npm|yarn|pnpm run NAME` (also `npm test`, `npm start`, `yarn NAME`, `--prefix`/`-C`/`--dir`/`--cwd`): the
   `agent-resources` entry of NAME in `package.json`, else the script's own command, resolved the same way;
 - `make [TARGET...]` (`-C`, `-f`): the declaration above each target's rule, else the file's own; no target is the
   default goal (`.DEFAULT_GOAL`, else the first rule);
 - `pytest` and `python -m pytest`: the header of the `-c`/`--config-file` file, else of the configuration file pytest
-  finds from the working directory upwards (`pytest.ini`, `.pytest.ini`, `pyproject.toml` with
-  `[tool.pytest.ini_options]`, `tox.ini` with `[pytest]`, `setup.cfg` with `[tool:pytest]`).
+  finds upwards from `--rootdir`, else from the common ancestor of its path arguments, else from the working directory
+  (`pytest.ini`, `.pytest.ini`, `pyproject.toml` with `[tool.pytest.ini_options]`, `tox.ini` with `[pytest]`,
+  `setup.cfg` with `[tool:pytest]`).
 
 Anything else (a program on the PATH, inline code, a path outside `/workspace`) has no declaration. Several commands
 with declarations need the largest value of each (`Need.merge`). Files are read from the workspace (the work VM's
@@ -93,6 +97,9 @@ _INLINE = frozenset({"-e", "-p", "--eval", "--print", "-c", "-Command", "-comman
 _WITH_ARGUMENT = frozenset({"-r", "--require", "--import", "--loader", "-I", "-W", "-X"})
 _PREFIXES = frozenset({"sudo", "env", "time", "nice", "nohup", "exec", "command", "timeout", "npx", "pnpx"})
 _RUNNERS = frozenset({"uv", "poetry", "pipenv", "pdm"})
+_GROUPING = frozenset({"{", "}", "!", "if", "then", "else", "elif", "fi", "do", "done", "while", "until"})
+"""Words of a brace group or a compound command that run the command after them in the same directory."""
+_EXTENSION = re.compile(r"\.[A-Za-z0-9]{1,8}$")
 _ARGUMENTS: Mapping[str, frozenset[str]] = {
     "sudo": frozenset({"-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U"}),
     "env": frozenset({"-u", "-C", "-S", "--unset", "--chdir"}),
@@ -106,6 +113,11 @@ _NPM_LIFECYCLE = frozenset({"start", "stop", "restart"})
 _YARN_BUILTINS = frozenset(
     {"add", "remove", "install", "i", "ci", "upgrade", "up", "dlx", "exec", "create", "init", "info", "why", "link"}
 )
+_PYTEST_WITH_VALUE = frozenset(
+    {"-k", "-m", "-p", "-n", "-o", "-W", "-r", "--deselect", "--ignore", "--ignore-glob", "--maxfail", "--durations"}
+    | {"--tb", "--cov", "--cov-report", "--junitxml", "--basetemp", "--log-level", "--timeout", "--dist"}
+)
+"""Options of pytest whose value is the next word (it is no path argument)."""
 _PYTEST_CONFIGS = (
     ("pytest.ini", None),
     (".pytest.ini", None),
@@ -362,10 +374,11 @@ def makefile(path: str, data: bytes, targets: Sequence[str]) -> Need | None:
 
 
 def _block_above(lines: Sequence[str], index: int) -> list[tuple[int, str]]:
-    """The comment lines directly above line `index` (0-based), as `(number, text)`."""
+    """The comment lines directly above line `index` (0-based), as `(number, text)`; a recipe line (it starts with a
+    tab) ends the block: it is shell of the target before."""
     block: list[tuple[int, str]] = []
     cursor = index - 1
-    while cursor >= 0 and lines[cursor].lstrip().startswith("#"):
+    while cursor >= 0 and not lines[cursor].startswith("\t") and lines[cursor].lstrip().startswith("#"):
         block.insert(0, (cursor + 1, lines[cursor]))
         cursor -= 1
     return block
@@ -425,7 +438,7 @@ def _strip(words: list[str]) -> list[str]:
     """The words of a simple command without its prefixes (module docstring)."""
     while words:
         head = posixpath.basename(words[0])
-        if "=" in words[0] and not words[0].startswith(("=", "-")):
+        if words[0] in _GROUPING or ("=" in words[0] and not words[0].startswith(("=", "-"))):
             words = words[1:]
         elif head in _RUNNERS and len(words) > 1 and words[1] == "run":
             words = _options(words[2:], _ARGUMENTS["run"])
@@ -514,9 +527,12 @@ class _Resolver:
             return await self._file(words[0], cwd)
         return None
 
-    async def _file(self, path: str, cwd: str | None) -> Need | None:
+    async def _file(self, path: str, cwd: str | None, *, named: bool = False) -> Need | None:
+        """The header of the script `path`. A script an interpreter names (`named`) is read only when it has a file
+        extension or a `/` (`python app` and `node server` name a directory or a module: the guest would export a whole
+        directory for it)."""
         found = join(cwd, path)
-        if found is None:
+        if found is None or (named and "/" not in path and _EXTENSION.search(path) is None):
             return None
         data = (await self.files([found])).get(found)
         return None if data is None else header(found, data)
@@ -525,14 +541,15 @@ class _Resolver:
         index = 0
         while index < len(rest):
             word = rest[index]
-            if word in ("-o", "+o", "-O", "+O"):
-                index += 2
-            elif word.startswith("-") and not word.startswith("--") and "c" in word[1:]:
+            short = word.startswith(("-", "+")) and not word.startswith("--")
+            if short and "c" in word[1:]:
                 return await self.command(rest[index + 1], cwd, depth + 1) if index + 1 < len(rest) else None
+            if short and word[-1] in "oO":  # `-o pipefail`, `-eo pipefail`: the option's name follows
+                index += 2
             elif word.startswith(("-", "+")):
                 index += 1
             else:
-                return await self._file(word, cwd)
+                return await self._file(word, cwd, named=True)
         return None
 
     async def _python(self, rest: list[str], cwd: str | None, depth: int) -> Need | None:
@@ -545,7 +562,7 @@ class _Resolver:
             if word in ("-c", "-"):
                 return None
             if not word.startswith("-"):
-                return await self._file(word, cwd)
+                return await self._file(word, cwd, named=True)
             index += 2 if word in _WITH_ARGUMENT else 1
         return None
 
@@ -558,7 +575,7 @@ class _Resolver:
             if word in _INLINE:
                 return None
             if not word.startswith("-"):
-                return await self._file(word, cwd)
+                return await self._file(word, cwd, named=True)
             index += 2 if word in _WITH_ARGUMENT else 1
         return None
 
@@ -635,9 +652,10 @@ class _Resolver:
             if option in ("-c", "--config-file"):
                 value = value or (rest[index + 1] if index + 1 < len(rest) else "")
                 return await self._file(value, cwd) if value else None
-        if cwd is None:
+        start = _pytest_start(rest, cwd)
+        if start is None:
             return None
-        directories = [cwd]
+        directories = [start]
         while directories[-1]:
             directories.append(posixpath.dirname(directories[-1]))
         candidates = [
@@ -651,6 +669,32 @@ class _Resolver:
             if data is not None and (marker is None or any(line.strip() == marker for line in _lines(data))):
                 return header(path, data)
         return None
+
+
+def _pytest_start(rest: Sequence[str], cwd: str | None) -> str | None:
+    """Where pytest starts to look for its configuration: `--rootdir`, else the common ancestor of its path arguments
+    (a file stands for its directory, a node ID `path::test` for its path), else the working directory; None outside
+    the workspace."""
+    paths: list[str] = []
+    index = 0
+    while index < len(rest):
+        word = rest[index]
+        option, _, value = word.partition("=")
+        if option == "--rootdir":
+            return join(cwd, value or (rest[index + 1] if index + 1 < len(rest) else ""))
+        if word in _PYTEST_WITH_VALUE:
+            index += 2
+            continue
+        if not word.startswith("-"):
+            path = join(cwd, word.split("::", 1)[0])
+            if path is None:
+                return None
+            paths.append(posixpath.dirname(path) if _EXTENSION.search(path) else path)
+        index += 1
+    if not paths:
+        return cwd
+    common = posixpath.commonpath(paths) if all(paths) else ""
+    return "" if common == "." else common
 
 
 def _merged(first: Need | None, second: Need | None) -> Need | None:
@@ -696,8 +740,8 @@ def choose(
     if size is None:
         cpus, memory_mib, disk_gib = sizes[allowed[-1]]
         raise TooLarge(
-            f"The resource declaration {', '.join(need.sources)} ({need.text()}) needs more than this device can give:"
-            f" its largest work VM is {allowed[-1]} ({cpus} CPU / {_gib(memory_mib)} GiB / {disk_gib} GiB disk)."
+            f"The resource declaration {', '.join(need.sources)} ({need.text()}) needs more than its largest work VM,"
+            f" {allowed[-1]} ({cpus} CPU / {_gib(memory_mib)} GiB / {disk_gib} GiB disk)."
         )
     if order.index(base) > order.index(size):
         size = base

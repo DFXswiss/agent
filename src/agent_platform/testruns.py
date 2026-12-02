@@ -2,7 +2,8 @@
 the runs of the work VM panel and its log viewer).
 
 - `parse_run`: a decrypted `test.run` body checked against `contracts/events/objects.json#/$defs/body_test_run`
-  (every field required, no other field); anything else is None and counted as `invalid`;
+  (every field required but the optional `resources` of ADR-390, no other field); anything else is None and counted
+  as `invalid`;
 - `test list --session|--task`: the runs, the latest `test.run` event per `run_id` (the final one replaces the
   running one), newest start first, without their `tail`. The events are the task's `test.run` events of the
   workgroup scope, opened and verified like the chat; an event of another task the hub slips in is left out;
@@ -82,8 +83,9 @@ LIST_FIELDS = tuple(key for key in RUN_SHAPE if key != "tail")
 
 
 def parse_run(body: object) -> dict[str, Any] | None:
-    """A `test.run` body, or None when it does not follow the contract."""
-    return cast(dict[str, Any], body) if workvm._matches(body, RUN_SHAPE) else None
+    """A `test.run` body, or None when it does not follow the contract (`resources` is optional, ADR-390)."""
+    shape = workvm.optional(body, RUN_SHAPE, {"resources": workvm.RESOURCES})
+    return cast(dict[str, Any], body) if workvm._matches(body, shape) else None
 
 
 @dataclass

@@ -64,7 +64,7 @@ agent-resources: cpus=8 memory=16GiB disk=100GiB
 |---|---|
 | a script file (shell, Python, JS/TS, Ruby, …; also `pytest.ini`, `pyproject.toml`, `tox.ini`, `setup.cfg`) | a comment line in the first 20 lines: comment marker (`#`, `//`, `--`, `;`, `%`, `/*`, `*`, `<!--`, `'`, `rem`), then `agent-resources:`; a closing `*/` or `-->` is allowed; a shebang may come first |
 | `package.json` | top-level key `"agent-resources": {"<script name>": "cpus=8 memory=16GiB"}` next to `"scripts"` |
-| Makefile | a comment line in the comment block directly above the target's rule line; a declaration in the first 20 lines that is not directly above a rule (a `.PHONY` line does not count as one) applies to every target without its own |
+| Makefile | a comment line in the comment block directly above the target's rule line (a recipe line, which starts with a tab, is shell and no part of it); a declaration in the first 20 lines that is not directly above a rule (a `.PHONY` line does not count as one) applies to every target without its own |
 
 `cpus` (1–256) and `memory` (`<n>MiB` or `<n>GiB`, at most 4096 GiB) are required, `disk` (`<n>GiB`) is optional;
 every key at most once, nothing else. **Strict**: a line that starts like a declaration but does not follow the
@@ -97,16 +97,17 @@ test-all:
 ```
 
 **Which file** – the command is split like the shell splits it (`;`, `&&`, `||`, `|`, `&`, sub-shells, redirections);
-`cd`/`pushd` move the working directory (inside a sub-shell until it closes); prefixes are skipped (`VAR=value`,
+`cd`/`pushd` move the working directory (inside a sub-shell until it closes; a brace group `{ …; }` and the words of
+`if`/`while` keep it); prefixes are skipped (`VAR=value`,
 `sudo`, `env`, `time`, `nice`, `nohup`, `exec`, `command`, `timeout`, `uv`/`poetry`/`pipenv`/`pdm run`, `npx`). Per
 simple command:
 
 | Command | Declaration read |
 |---|---|
-| `bash\|sh\|zsh\|dash\|ksh FILE`, `python FILE`, `node\|tsx\|ts-node\|bun\|deno run\|ruby\|perl\|php\|Rscript\|lua\|pwsh FILE`, a path (`./ci.sh`) | the header of FILE; `bash -c TEXT` resolves TEXT |
+| `bash\|sh\|zsh\|dash\|ksh FILE`, `python FILE`, `node\|tsx\|ts-node\|bun\|deno run\|ruby\|perl\|php\|Rscript\|lua\|pwsh FILE`, a path (`./ci.sh`) | the header of FILE (an interpreter's FILE needs a file extension or a `/`: `python app` names a directory or a module); `bash -c TEXT` resolves TEXT; `bash -eo pipefail FILE` skips the option's name |
 | `npm\|yarn\|pnpm [run] NAME` (`npm test`, `--prefix`, `-C`, `--dir`, `--cwd`) | the `agent-resources` entry of NAME in that `package.json`, else NAME's own command resolved the same way (at most 4 levels) |
 | `make [TARGET…]` (`-C`, `-f`) | above each target's rule, else the file's own; no target: `.DEFAULT_GOAL`, else the first rule |
-| `pytest`, `python -m pytest` | the header of the `-c`/`--config-file` file, else of the first of `pytest.ini`, `.pytest.ini`, `pyproject.toml` with `[tool.pytest.ini_options]`, `tox.ini` with `[pytest]`, `setup.cfg` with `[tool:pytest]` from the working directory upwards |
+| `pytest`, `python -m pytest` | the header of the `-c`/`--config-file` file, else of the first of `pytest.ini`, `.pytest.ini`, `pyproject.toml` with `[tool.pytest.ini_options]`, `tox.ini` with `[pytest]`, `setup.cfg` with `[tool:pytest]` upwards from `--rootdir`, else from the common ancestor of the path arguments (a file stands for its directory, `path::test` for its path), else from the working directory |
 
 Anything else (a program on the PATH, inline code, a path outside `/workspace`, a `--workspace` of npm) has no
 declaration. Several declarations in one command need the largest value of each. The files are read from the
@@ -115,16 +116,21 @@ its own export).
 
 **Choice** – the smallest size of `standard`, `large`, `xlarge` that gives every declared value (at least the
 requested `size`). A declaration no size of the device can give fails: `params_invalid` of `workvm_exec`,
-`limit_exceeded` of `workvm.request` and `test.run`, with the sentence "The resource declaration <path:line>
-(<values>) needs more than this device can give: its largest work VM is …".
+`limit_exceeded` of `workvm.request` and `test.run`, with the sentence of a size above the limit followed by the
+declaration: "This work VM size is above the limit of the device. The resource declaration <path:line> (<values>)
+needs more than its largest work VM, …".
 
 - **Implicit start** (`workvm_exec` without a VM): the VM starts with the chosen size; an implicit start of the scope
-  in flight that is smaller is cancelled and started again with the larger size. `workvm_browse` runs no script and
-  starts `standard`.
+  in flight that is smaller is cancelled (what it left is deleted with reason `resized`, log `implicit_start_failed
+  error=resized`) and started again with the larger size. `workvm_browse` runs no script and starts `standard`; its
+  starting answer has no `resources`.
 - **Existing VM too small**: a running or stopped VM of the call's scope that is smaller is replaced (deleted, reason
-  `resized`; the next VM starts with the chosen size and gets a fresh mirror of the workspace). While a call or a job
-  is in progress in it, it is kept and the call fails `unavailable` with the sentence of the declaration, "…a VM never
-  shrinks or ends a running job. Let the job end or kill it, then call again".
+  `resized`; the next VM starts with the chosen size and gets a fresh mirror of the workspace). First the new VM must
+  be allowed (credit, size limit, work image: `check_new`); otherwise nothing is deleted and the call fails with that
+  reason. The check runs under the VM's lock after the VM is marked `deleting`, so a call that begins then starts
+  nothing in it: while a call or a job is in progress in it, or while it is starting or being removed, it is kept as
+  it was and the call fails `unavailable` with the sentence of the declaration, "…a VM never shrinks or ends a
+  running job. Let the job end or kill it, then call again".
 - **No declaration**: `standard`, never silent: recorded and shown as "No resource declaration - standard 4 CPU /
   8 GiB." (or the size of the VM the job runs on).
 

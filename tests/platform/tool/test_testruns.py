@@ -259,3 +259,30 @@ def test_contract_check_of_the_body() -> None:
     assert workvm.parse_run({**run_body(), "log": log}) is not None
     assert workvm.parse_run({**run_body(), "log": None}) is not None
     assert workvm.parse_run({**run_body(), "log": {**log, "bytes": 1}}) is None
+
+
+RESOURCES: dict[str, Any] = {
+    "declared": {"cpus": 8, "memory_mib": 16384, "disk_gib": None, "sources": ["ci.sh:2"]},
+    "size": "large",
+    "reason": "declared",
+    "message": "Resource declaration ci.sh:2: cpus=8 memory=16GiB - large 8 CPU / 16 GiB.",
+}
+
+
+def test_the_size_a_job_and_a_run_got_is_part_of_the_body() -> None:
+    """ADR-390: `resources` is optional in `workvm.run` and `test.run` and checked against `workvm_resources`."""
+    for value in (RESOURCES, {**RESOURCES, "declared": None, "size": "standard", "reason": "not_declared"}):
+        assert testruns.parse_run({**body(), "resources": value}) is not None
+        assert workvm.parse_run({**run_body(), "resources": value}) is not None
+    for bad in (
+        {**RESOURCES, "reason": "default"},
+        {**RESOURCES, "size": "huge"},
+        {**RESOURCES, "message": "Prüfung"},
+        {**RESOURCES, "gpus": 1},
+        {**RESOURCES, "declared": {**RESOURCES["declared"], "sources": ["ci.sh"]}},
+        {**RESOURCES, "declared": {**RESOURCES["declared"], "sources": []}},
+        {**RESOURCES, "declared": {**RESOURCES["declared"], "cpus": 0}},
+        None,
+    ):
+        assert testruns.parse_run({**body(), "resources": bad}) is None, bad
+        assert workvm.parse_run({**run_body(), "resources": bad}) is None, bad

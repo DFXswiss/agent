@@ -462,6 +462,8 @@ describe('subjectOf and factsOf', () => {
     expect(subjectOf('github.get_pull_request', { repo: 'a/b', number: 2 })).toBe('a/b#2');
     expect(subjectOf('workvm.request', {})).toBe('standard');
     expect(subjectOf('workvm.request', { size: 'large' })).toBe('large');
+    // ADR-390: the script decides the size of a request for a command
+    expect(subjectOf('workvm.request', { command: 'bash ci.sh', size: 'standard' })).toBe('bash ci.sh');
     expect(subjectOf('workvm.release', {})).toBe('task');
     expect(subjectOf('workvm.release', { scope: 'session' })).toBe('session');
     expect(subjectOf('test.run', { kind: 'unit', command: 'npm test' })).toBe('unit: npm test');
