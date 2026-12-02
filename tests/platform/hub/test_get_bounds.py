@@ -140,6 +140,7 @@ BOUNDS: dict[str, str] = {
     "/v1/tasks/{task}": "capped:100",
     "/v1/tasks/{task}/charges": "paged",
     "/v1/tasks/{task}/contexts": "capped:1000",
+    "/v1/tasks/{task}/links": "capped:1000",
     "/v1/tasks/{task}/operations": "paged",
     "/v1/tasks/{task}/queue": "capped:10000",
     "/v1/users/lookup": ONE,
