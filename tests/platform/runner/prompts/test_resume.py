@@ -141,8 +141,8 @@ def test_a_follow_up_prompt_resumes_a_suspended_session_with_resume(rig: Rig) ->
 
 
 def test_a_resume_on_the_own_vm_runs_the_amenders_that_hold_for_every_start(rig: Rig) -> None:
-    """E-48: the amenders marked `on_resume` (the rights profile) amend the request of a resume on the session's own
-    VM as well, the others (restore) only that of a moved session; before, the guest of a resumed session lost its
+    """ADR-320 §3: the amenders marked `on_resume` (the rights profile) amend the request of a resume on the session's
+    own VM as well, the others (restore) only that of a moved session; before, the guest of a resumed session lost its
     profile and with it the orchestrator's tool lock."""
 
     async def body(env: Any) -> None:

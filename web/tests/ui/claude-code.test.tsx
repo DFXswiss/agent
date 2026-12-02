@@ -57,7 +57,10 @@ describe('task tab "Claude Code" (KONZEPT E-43, E-46)', () => {
     expect(tab).toHaveClass('claude-protocol');
     expect(tab).toHaveStyle({ background: THEME.background, color: THEME.foreground });
     expect(tab.style.fontFamily).toContain('monospace');
-    expect(within(tab).getByTestId('task.terminal.protocol')).toContainElement(screen.getByTestId('chat.empty'));
+    // the full session as text (#363): the start of the main session is the protocol's first line
+    const protocol = within(tab).getByTestId('task.terminal.protocol');
+    expect(protocol).toContainElement(screen.getByTestId('chat.timeline'));
+    expect(within(protocol).getByTestId('countdown.summary')).toBeInTheDocument();
     expect(await screen.findByTestId('terminal.input')).toBeInTheDocument();
     expect(document.querySelectorAll('textarea')).toHaveLength(1);
     expect(screen.queryByTestId('terminal.start')).toBeNull();

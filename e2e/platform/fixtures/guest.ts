@@ -45,10 +45,6 @@ export const sessionVm = (orchestrator: Orchestrator, session: string) =>
 export const sessionClock = (orchestrator: Orchestrator, session: string) =>
   orchestrator.call<{ offset_ms: number; rtt_ms: number }>('GET', `/sessions/${uuid(session)}/clock`);
 
-/** The recorder's asciicast copy of the session's terminal. */
-export const sessionCast = async (orchestrator: Orchestrator, session: string) =>
-  (await orchestrator.call<{ cast: string }>('GET', `/sessions/${uuid(session)}/cast`)).cast;
-
 /** Types `text` straight into the session's tmux pane (test hook; the prompt-origin hook must refuse it). */
 export const typeIntoPane = (orchestrator: Orchestrator, session: string, text: string, enter = true) =>
   orchestrator.call<{ vm: string }>('POST', `/sessions/${uuid(session)}/type`, { text, enter });

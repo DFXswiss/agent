@@ -124,3 +124,9 @@ mypy_path = ["src", "scripts/probes", "deploy/monitoring"]
 explicit_package_bases = true
 warn_unreachable = true
 files = ["src/agent_hub", "src/agent_runner", "src/agent_guest", "src/agent_doubles", "src/agent_platform", "scripts/probes", "scripts/*.py", "deploy/monitoring/agent_monitoring", "tests/platform"]
+
+# The legacy packages are not platform files: the platform gate follows their imports for the types the platform
+# uses, but does not report errors inside them (they stay as they are, tests/platform/test_legacy_untouched.py).
+[[tool.mypy.overrides]]
+module = ["agent_cli.*", "agent_core.*"]
+ignore_errors = true
