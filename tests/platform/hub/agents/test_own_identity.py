@@ -416,6 +416,35 @@ def test_a_second_agent_joins_alongside_and_the_first_stays(world: World) -> Non
     assert world.rows("SELECT count(*) FROM hub.key_wrap WHERE recipient_id = %s", first.actor.id) != [(0,)]
 
 
+def test_an_agent_alongside_waits_for_every_device_of_the_organization(world: World) -> None:
+    """ADR-432 rollout: a batch that adds an agent `alongside` is `409 peer_outdated` while an active device of the
+    organization has not announced `log.agents_alongside` (an older runner would stop at the member); nothing is
+    stored and the user's other agents stay. Once the device announces it, the same pairing goes through."""
+    hub = world.hub
+    draft = world.public_org()
+    device = world.device()
+    world.join(draft, device)
+    user = draft.founder
+    with hub.pool.connection() as connection, connection.transaction():
+        connection.execute("UPDATE hub.device SET features = '{log.org_assign}' WHERE id = %s", (device.id,))
+    agent = paired(hub)
+    session = gesture_client(hub, user_uuid(user), agent.agent_id)
+    batch = add_batch(draft, user, agent)
+    draft.drop_pending()
+    body = {**handover(agent, user.id, user.identity).body, "batches": [batch]}
+    response = session.post("/v1/me/agents", json=body)
+    assert (response.status_code, response.json()) == (
+        409,
+        {"error": "peer_outdated", "detail": {"devices": [device.id]}},
+    )
+    row = agent_row(hub, agent.agent_id)
+    assert row is not None
+    assert row["state"] == "open"
+    with hub.pool.connection() as connection, connection.transaction():
+        connection.execute("UPDATE hub.device SET features = '{log.agents_alongside}' WHERE id = %s", (device.id,))
+    assert session.post("/v1/me/agents", json=body).status_code == 200
+
+
 def test_a_member_without_admin_right_revokes_one_of_its_agents_with_the_rotations_it_owes(world: World) -> None:
     """ADR-082 section 9.1 and `OrgState.agent_owed`: the scopes owed by removing one of its own agents are rotated by
     the user even without the admin role; the user's other agent stays and receives the new epochs (ADR-432)."""
@@ -559,7 +588,9 @@ def test_the_agent_founds_an_org_of_its_user_and_accepts_an_invitation_for_it(wo
         private=False,
         agent={key: value for key, value in member.items() if key != "alongside"},
     )
-    outdated = client.post("/v1/orgs", json={"genesis": older.entries[0], "wraps": [], "events": []})
+    outdated = client.post(
+        "/v1/orgs", json={"genesis": older.entries[0], "wraps": [], "events": []}, extensions=NO_CONTRACT
+    )
     assert (outdated.status_code, outdated.json()) == (409, {"error": "client_outdated"})
     draft = world.org(user)
     draft.add(
