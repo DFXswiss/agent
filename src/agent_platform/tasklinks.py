@@ -146,7 +146,7 @@ def register(tree: Tree) -> None:
     sub = tree.command(
         group,
         "link",
-        _link,
+        Account.reading(_link),
         "link two tasks: relates, blocks, blocked-by, duplicates or duplicated-by (shown on both tasks)",
         writes=True,
         example="agent-platform task link --task <task_id> --to <other_task_id> --kind blocks",
@@ -159,7 +159,7 @@ def register(tree: Tree) -> None:
     sub = tree.command(
         group,
         "unlink",
-        _unlink,
+        Account.reading(_unlink),
         "remove a link between two tasks",
         writes=True,
         example="agent-platform task unlink --task <task_id> --link <link_id>",
@@ -171,7 +171,7 @@ def register(tree: Tree) -> None:
     sub = tree.command(
         group,
         "links",
-        _links,
+        Account.reading(_links),
         "the links of a task in both directions",
         example="agent-platform task links --task <task_id>",
         words="verknüpfungen beziehungen blockiert von abhängigkeiten links relations blocked by dependencies",

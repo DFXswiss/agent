@@ -684,7 +684,7 @@ def _task_commands(tree: Tree) -> None:
     sub = tree.add(
         group,
         "list",
-        with_account(cmd_task_list),
+        with_account(Account.reading(cmd_task_list)),
         "tasks of a workgroup, or of an org by attention",
         example="agent-platform task list --wg <wg_id> [--state open|closed]",
         words=(
@@ -862,7 +862,7 @@ def _ticket_commands(tree: Tree, group: Any) -> None:
     sub = tree.add(
         group,
         "capture",
-        writing(cmd_task_capture),
+        writing(Account.reading(cmd_task_capture)),
         "capture a task like a ticket, without starting an agent",
         example='agent-platform task capture --wg <wg_id> --title "Look at topic xy" --assignee me --urgency high',
         words=(
@@ -876,7 +876,7 @@ def _ticket_commands(tree: Tree, group: Any) -> None:
     sub = tree.add(
         group,
         "edit",
-        writing(cmd_task_edit),
+        writing(Account.reading(cmd_task_edit)),
         "change a task's status, urgency, person, topic, title, description, GitHub organisation, repository, custom"
         " fields or labels",
         example="agent-platform task edit --task <task_id> --status completed",

@@ -304,7 +304,7 @@ def register(tree: Tree) -> None:
     sub = tree.command(
         group,
         "history",
-        _history,
+        Account.reading(_history),
         "the history of a task: who changed which field when, old and new value (audit rows and signed events)",
         example="agent-platform task history --task <task_id>",
         words="verlauf historie änderungen wer wann geändert protokoll versionierung history changes who when log",

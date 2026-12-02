@@ -182,7 +182,7 @@ def register(tree: Tree) -> None:
     sub = tree.command(
         group,
         "list",
-        _list,
+        Account.reading(_list),
         "the labels of an organization (archived ones marked)",
         example="agent-platform label list --org <org_id>",
         words="labels etiketten schlagworte markierung liste tags list",
@@ -192,7 +192,7 @@ def register(tree: Tree) -> None:
     sub = tree.command(
         group,
         "create",
-        _create,
+        Account.reading(_create),
         "a new label of an organization",
         writes=True,
         example='agent-platform label create --org <org_id> --name "security" --color red',
@@ -205,7 +205,7 @@ def register(tree: Tree) -> None:
     sub = tree.command(
         group,
         "edit",
-        _edit,
+        Account.reading(_edit),
         "rename a label, change its color, archive it or offer it again",
         writes=True,
         example="agent-platform label edit --org <org_id> --label security --color orange",

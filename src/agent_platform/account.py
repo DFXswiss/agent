@@ -36,7 +36,7 @@ from __future__ import annotations
 
 import contextlib
 import copy
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, cast
 from urllib.parse import urlencode
@@ -283,17 +283,30 @@ class Account:
         return found
 
     def call(self, method: str, path: str, body: object | None = None) -> dict[str, Any]:
-        if method != "GET" or self._reads is None:
+        if self._reads is None:
+            return self.client.call(method, path, body)
+        if method != "GET":
+            self._reads.clear()  # a read after a write must see it
             return self.client.call(method, path, body)
         if path not in self._reads:
             self._reads[path] = self.client.call(method, path, body)
         return copy.deepcopy(self._reads[path])
 
+    @staticmethod
+    def reading(work: Callable[[Account, Any, Any], dict[str, Any]]) -> Callable[[Account, Any, Any], dict[str, Any]]:
+        """A command's work (`commands.Work`) run within `cached_reads`."""
+
+        def run(account: Account, args: Any, context: Any) -> dict[str, Any]:
+            with account.cached_reads():
+                return work(account, args, context)
+
+        return run
+
     @contextlib.contextmanager
     def cached_reads(self) -> Iterator[None]:
-        """Within a command that only reads (`task view apply`): each `GET` goes to the hub once, a repetition is
-        answered from its first answer, so reading the same source for several workgroups or steps stays within the
-        hub's rate limit. Never around a write: a read after it must see it."""
+        """Within one command of the task lists and views: each `GET` goes to the hub once, a repetition is answered
+        from its first answer, so reading the same source for several workgroups or steps stays within the hub's rate
+        limit. A write empties the cache (a read after it must see it). Never around a command that polls."""
         outer = self._reads
         self._reads = {} if outer is None else outer
         try:

@@ -250,10 +250,17 @@ def test_a_reading_command_asks_each_source_once() -> None:
         with account.cached_reads():  # nested: the same cache
             assert account.call("GET", "/a") == {"rows": [1]}
         account.call("POST", "/a", {})
-        account.call("POST", "/a", {})
+        assert account.call("GET", "/a") == {"rows": [3]}  # a write empties the cache
     assert account._reads is None
     account.call("GET", "/a")
-    assert asked == [("GET", "/a"), ("POST", "/a"), ("POST", "/a"), ("GET", "/a")]
+    assert asked == [("GET", "/a"), ("POST", "/a"), ("GET", "/a"), ("GET", "/a")]
+
+    # a command's work run within the cache
+    def work(acc: Account, _args: Any, _context: Any) -> dict[str, Any]:
+        return {"same": acc.call("GET", "/b") == acc.call("GET", "/b")}
+
+    assert Account.reading(work)(account, None, None) == {"same": True}
+    assert asked.count(("GET", "/b")) == 1
 
 
 def test_checks_the_parser_guards(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -862,7 +862,7 @@ def register(tree: Tree) -> None:
     sub = tree.command(
         group,
         "list",
-        _list,
+        Account.reading(_list),
         "the custom fields of a topic with their types, bounds and options (archived ones marked)",
         example="agent-platform topic field list --org <org_id> --topic <topic_id>",
         words="felder eigene feld thema spalten definition custom fields columns jira definitions",
@@ -873,7 +873,7 @@ def register(tree: Tree) -> None:
     sub = tree.command(
         group,
         "add",
-        _add,
+        Account.reading(_add),
         "a new custom field of a topic: integer, single or multi choice, text (optionally unique), date or yes/no",
         writes=True,
         example='agent-platform topic field add --org <org_id> --topic <topic_id> --name "Severity" --type integer'
@@ -892,7 +892,7 @@ def register(tree: Tree) -> None:
     sub = tree.command(
         group,
         "edit",
-        _edit,
+        Account.reading(_edit),
         "change a custom field: rename it, change its bounds, add, rename or archive options, archive it",
         writes=True,
         example='agent-platform topic field edit --org <org_id> --topic <topic_id> --field "Phase" --add-option Review',

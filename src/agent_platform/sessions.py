@@ -479,7 +479,7 @@ def register(tree: Tree) -> None:
     sub = tree.command(
         group,
         "overview",
-        _overview,
+        Account.reading(_overview),
         "the task dashboard: every task the user reads in all organizations (or one), filtered, sorted, counted",
         example='agent-platform task overview [--org <org_id>] [--state working] [--mine] [--search "deploy"]',
         words=(

@@ -545,7 +545,7 @@ def register(tree: Tree) -> None:
     sub = tree.command(
         group,
         "import",
-        _import,
+        Account.reading(_import),
         "capture tasks in bulk from a CSV or JSON file (dry run by default; idempotent on a unique field)",
         writes=True,
         example="agent-platform task import --wg <wg_id> --topic <topic_id> --file tasks.csv",

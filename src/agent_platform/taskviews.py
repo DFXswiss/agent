@@ -743,7 +743,7 @@ def register(tree: Tree) -> None:
     sub = tree.command(
         group,
         "save",
-        _save,
+        Account.reading(_save),
         "save the dashboard's filters, columns and sort as a view (private, or shared with the organization)",
         writes=True,
         example='agent-platform task view save --org <org_id> --name "Security" --shared --topic <topic_id>'
@@ -793,7 +793,7 @@ def register(tree: Tree) -> None:
     sub = tree.command(
         group,
         "list",
-        _list,
+        Account.reading(_list),
         "the saved views listed for the user: its own and the shared ones",
         example="agent-platform task view list --org <org_id>",
         words="ansichten gespeichert liste geteilt views saved list shared",
@@ -815,7 +815,7 @@ def register(tree: Tree) -> None:
     sub = tree.command(
         group,
         "delete",
-        _delete,
+        Account.reading(_delete),
         "delete one of the user's own saved views",
         writes=True,
         example="agent-platform task view delete --org <org_id> --view Security",
@@ -827,7 +827,7 @@ def register(tree: Tree) -> None:
     sub = tree.command(
         group,
         "rename",
-        _rename,
+        Account.reading(_rename),
         "give one of the user's own saved views a new name (everything else stays)",
         writes=True,
         example='agent-platform task view rename --org <org_id> --view Security --name "Security list"',
@@ -840,7 +840,7 @@ def register(tree: Tree) -> None:
     sub = tree.command(
         group,
         "share",
-        _share,
+        Account.reading(_share),
         "list one of the user's own saved views for every member, or (--private) for the user only",
         writes=True,
         example="agent-platform task view share --org <org_id> --view Security",
