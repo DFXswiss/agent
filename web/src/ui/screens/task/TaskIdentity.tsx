@@ -2,7 +2,7 @@
 // "Automatic" the account that applies (the workgroup's or organization's company account when it is enabled for the
 // workgroup, else "the own account of the person who gives the instruction"); "another account" when the browser
 // cannot name it. A company account comes with the line that it commits and opens the pull requests and names the
-// person who gave the instruction as co-author; a private organization with the line that every GitHub action uses
+// person who gave the instruction as co-author (when that person has an own GitHub account); a private organization with the line that every GitHub action uses
 // that person's own account. Writers of the workgroup may "Change" it – the identities the task may use or
 // "Automatic" – saved with `PUT /v1/tasks/{task}/github-identity` (`409 peer_outdated` names the devices to update,
 // `403 identity_forbidden` is refused by the hub).
