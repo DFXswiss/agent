@@ -341,12 +341,15 @@ export function operationView(
   const type = row?.type ?? (params.status === 'verified' ? params.value.type : 'unknown');
   const state = row?.state ?? (result.status === 'verified' ? result.value.status : 'received');
   const succeeded = result.status === 'verified' && result.value.result !== null ? result.value.result : null;
+  const failure = result.status === 'verified' ? result.value.error : null;
+  const errorCode = row?.error_code ?? failure?.code ?? null;
   return {
     id: operation,
     type,
     state,
-    errorCode: row?.error_code ?? (result.status === 'verified' ? (result.value.error?.code ?? null) : null),
-    errorMessage: result.status === 'verified' ? (result.value.error?.message ?? null) : null,
+    errorCode,
+    // the sentence only of the failure the card names (the row's code may be newer than the result)
+    errorMessage: failure !== null && failure.code === errorCode ? failure.message : null,
     duplicateOf: row?.duplicate_of ?? null,
     sessionId: row?.session_id ?? null,
     createdAt: row?.created_at ?? null,
