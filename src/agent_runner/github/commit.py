@@ -51,7 +51,9 @@ of that account - the record's own or, as above (FIX-02), another record's of th
 user - the person who gave the instruction - is the first co-author, once, whether `co_authors` names that person or
 not (`Co-authored-by: <login> <noreply address>` of that person's own primary identity; without one
 `identity_unavailable`: the person connects an own account first). Further co-authors follow as above. The pull
-request of such a task is opened by the same company account (the acting identity of every `github.*` type).
+request of such a task is opened by the same company account (the acting identity of every `github.*` type). The
+operator's account used as the E-06 fallback (`identity.OPERATOR`, only for a person without an own account, never in
+a private organization) is no company account here: its commit follows the rules above as before ADR-113.
 
 Executor: `POST /repos/{r}/git/blobs` (base64) for every added or modified file - each blob read from the snapshot and
 checked against its SHA, each answer's SHA compared with the local one; `POST /repos/{r}/git/trees` with `base_tree` =
@@ -294,8 +296,9 @@ def _unavailable(message: str = UNAVAILABLE) -> CheckFailed:
 async def _person(
     request: PrecheckRequest, book: OrgBook, identity_id: object, resolved: identity.Resolved
 ) -> dict[str, Any]:
-    """`{name, email, signing, data}` of the identity `identity_id` (None: the acting identity)."""
-    data, version = resolved.data(), resolved.version
+    """`{name, email, signing, data, account, source}` of the identity `identity_id` (None: the acting identity);
+    `source` is why the acting user may use it (`identity.usable`: `own`, `task_org` or `operator`)."""
+    data, version, source = resolved.data(), resolved.version, resolved.source
     if identity_id is not None:
         try:
             found = await identities.meta(request.context, str(identity_id))
@@ -306,8 +309,10 @@ async def _person(
         if found is None:
             raise _unavailable()
         user = resolved.acting_user
-        if await identity.usable_in(request.context, book, found, user=user, session=request.session) is None:
+        usable = await identity.usable_in(request.context, book, found, user=user, session=request.session)
+        if usable is None:
             raise identity.forbidden()
+        source = usable
         data = {
             **data,
             "github_identity": found.id,
@@ -331,15 +336,21 @@ async def _person(
         "signing": key,
         "data": data,
         "account": named[0],
+        "source": source,
     }
+
+
+def _is_company(person: Mapping[str, Any]) -> bool:
+    """A company record of the task's organization (ADR-113): owned by an organization and not used as the operator's
+    account, the E-06 fallback of ADR-053, which commits as before (the person has no own account to name)."""
+    return bool(person["data"]["identity_kind"] == identities.ORG and person.get("source") != identity.OPERATOR)
 
 
 def _company(author: Mapping[str, Any], committer: Mapping[str, Any], choice: object) -> bool:
     """Whether the commit is one of a company account (ADR-113 section 3), checked: author and committer are the same
     company record and the commit is not left unsigned; `CheckFailed` otherwise. That a key of the account signs is
-    checked once the signer is known (`commit_identity`)."""
-    kinds = (author["data"]["identity_kind"], committer["data"]["identity_kind"])
-    if identities.ORG not in kinds:
+    checked once the signer is known (`commit_identity`). The operator's account is no company account here."""
+    if not (_is_company(author) or _is_company(committer)):
         return False
     if author["data"]["github_identity"] != committer["data"]["github_identity"]:
         raise CheckFailed("identity_forbidden", message=COMPANY_SAME)

@@ -19,9 +19,9 @@ from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.orgs.db import session
 from agent_runner.orgs.keys import store_scope_key
 
-from ..credentials.identity_kit import ORG_A, IdentityHub, deliver, identity_body, operation_of
+from ..credentials.identity_kit import ORG_A, IdentityHub, choose, deliver, identity_body, operation_of
 from ..credentials.kit import ALICE, BOB, ck, make_record, pid
-from ..operations.kit import TASK
+from ..operations.kit import TASK, WG
 from .conftest import OTHER_TOKEN, REPO, TOKEN, GitHub
 from .run10_kit import R10, refused, run10, world
 
@@ -174,6 +174,43 @@ def test_a_company_account_commits_signs_names_the_person_and_opens_the_pull_req
         found: Any = github.double.world.repo("octo-org", "hello")
         assert found.pulls[opened.result["number"]].user == "octo-bot"
         assert (r.ok.hub.requests[-1]["github_identity"], r.ok.hub.requests[-1]["triggered_by"]) == (bot, ALICE)
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_a_company_record_without_key_is_signed_by_another_record_of_the_account(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """ADR-113 section 3 with FIX-02: the enabled company record holds no key; another record of the same GitHub
+    account holds one and is not enabled for the workgroup - its key signs (the owner is checked, not the record's
+    enablement), and the commit stays the company's with the person as co-author."""
+    github = start_github(world=seeded())
+
+    async def body(r: R10) -> None:
+        kit = Kit(r)
+        await kit.key(ORG_A)
+        plain_bot = kit.hub.add(bot_body(), owner=ORG_A, kind="org")
+        keyed_bot = kit.hub.add(bot_body(signing_key=signing_key(BOT_SEED)), owner=ORG_A, kind="org")
+        sid = await r.session()
+        await choose(kit.env.pool, enabled=[(plain_bot, WG)], session_id=sid, task_id=TASK)
+        await kit.prompts(sid, ALICE)
+        await kit.checkout(sid)
+        kit.change(sid)
+        op = await r.run(sid, "github.commit", {**COMMIT, "github_identity": plain_bot})
+        assert op.state == "succeeded", op.answer
+        assert op.result is not None
+        assert op.checked is not None
+        sha = op.result["commit_sha"]
+        made = double_commit(github, sha)
+        assert (made.author.name, made.committer.name) == ("octo-bot", "octo-bot")
+        assert made.message == "Change.\n\nCo-authored-by: octo-user <101+octo-user@users.noreply.github.com>\n"
+        verification = github.double.world.repo("octo-org", "hello").verification(sha)
+        assert (verification.verified, verification.reason) == (True, "valid")
+        assert op.checked["data"]["commit"]["signer"]["github_identity"] == keyed_bot
+        # the record that is not enabled for the workgroup still cannot act itself
+        kit.change(sid)
+        refused_op = await r.run(sid, "github.commit", {**COMMIT, "github_identity": keyed_bot})
+        assert refused(refused_op) == "identity_forbidden"
 
     run10(store_dsn, github, tmp_path, body)
 
@@ -387,6 +424,29 @@ def test_a_company_account_without_any_key_is_refused(store_dsn: str, start_gith
 
 
 # --- the pieces -------------------------------------------------------------------------------------------------
+
+
+def _person(record: str, kind: str, source: str) -> dict[str, Any]:
+    return {"data": {"github_identity": record, "identity_kind": kind}, "source": source}
+
+
+def test_only_a_company_record_of_the_task_org_makes_a_company_commit() -> None:
+    """ADR-113 sections 2 and 3: a company record used as `task_org` makes a company commit (same record, signed); the
+    operator's account as the E-06 fallback (`operator`) does not - its person has no own account to name - and
+    neither does a personal record."""
+    company, operator = _person("c", "org", "task_org"), _person("o", "org", "operator")
+    own = _person("u", "user", "own")
+    assert commit._company(company, company, None) is True
+    assert commit._company(operator, operator, None) is False
+    assert commit._company(operator, operator, "none") is False  # its signing stays the committer's choice
+    assert commit._company(own, own, "none") is False
+    for author, committer in ((own, company), (company, operator), (operator, company)):
+        with pytest.raises(commit.CheckFailed) as mixed:
+            commit._company(author, committer, None)
+        assert mixed.value.message == commit.COMPANY_SAME
+    with pytest.raises(commit.CheckFailed) as unsigned:
+        commit._company(company, company, "none")
+    assert unsigned.value.message == commit.COMPANY_SIGNED
 
 
 @pytest.mark.parametrize(

@@ -154,8 +154,11 @@ def _default_json(row: Iterable[Any]) -> dict[str, Any]:
 def list_for(connection: Connection, user: UUID) -> dict[str, Any]:
     """`GET /v1/me/github-identities`: the own records and the company records of the user's organizations (newest
     change first, then ID descending), the defaults of those organizations and of their workgroups the user reads
-    (sorted by scope and scope ID) and the enablement of those company records (sorted by record and workgroup)."""
+    (sorted by scope and scope ID; a default naming a company record in a private organization is left out, it never
+    acts there, ADR-113) and the enablement of those company records for the workgroups the user reads - every
+    workgroup of an organization the user administers (sorted by record and workgroup)."""
     orgs = [row[0] for row in connection.execute(_MEMBER_ORGS, (user,))]
+    admin_orgs = [org for org in orgs if rights.can(connection, user, rights.ORG_ADMIN, org_id=org)]
     rows = connection.execute(
         f"SELECT {IDENTITY_COLUMNS} FROM hub.credential WHERE kind = 'github'"
         " AND ((owner_kind = 'user' AND owner_id = %s) OR (owner_kind = 'org' AND owner_id = ANY(%s::uuid[])))"
@@ -164,16 +167,23 @@ def list_for(connection: Connection, user: UUID) -> dict[str, Any]:
     ).fetchall()
     defaults = connection.execute(
         "SELECT g.scope, g.scope_id, g.identity_id, g.set_by, g.set_at FROM hub.github_default g"
-        " WHERE (g.scope = 'org' AND g.scope_id = ANY(%(orgs)s::uuid[])) OR (g.scope = 'wg' AND g.scope_id IN ("
+        " WHERE ((g.scope = 'org' AND g.scope_id = ANY(%(orgs)s::uuid[])) OR (g.scope = 'wg' AND g.scope_id IN ("
         " SELECT a.wg_id FROM hub.wg_access a JOIN hub.wg w ON w.id = a.wg_id"
-        " WHERE a.user_id = %(user)s AND a.revoked_seq IS NULL AND w.org_id = ANY(%(orgs)s::uuid[])))"
+        " WHERE a.user_id = %(user)s AND a.revoked_seq IS NULL AND w.org_id = ANY(%(orgs)s::uuid[]))))"
+        " AND NOT EXISTS (SELECT 1 FROM hub.credential c JOIN hub.org o ON o.private"
+        " AND o.id = CASE WHEN g.scope = 'org' THEN g.scope_id"
+        " ELSE (SELECT w2.org_id FROM hub.wg w2 WHERE w2.id = g.scope_id) END"
+        " WHERE c.id = g.identity_id AND c.owner_kind = 'org')"
         " ORDER BY g.scope, g.scope_id",
         {"orgs": orgs, "user": user},
     ).fetchall()
     enabled = connection.execute(
         "SELECT e.identity_id, e.wg_id FROM hub.github_enablement e JOIN hub.credential c ON c.id = e.identity_id"
-        " WHERE c.owner_kind = 'org' AND c.owner_id = ANY(%s::uuid[]) ORDER BY e.identity_id, e.wg_id",
-        (orgs,),
+        " WHERE c.owner_kind = 'org' AND c.owner_id = ANY(%(orgs)s::uuid[])"
+        " AND (c.owner_id = ANY(%(admin)s::uuid[]) OR e.wg_id IN ("
+        " SELECT a.wg_id FROM hub.wg_access a WHERE a.user_id = %(user)s AND a.revoked_seq IS NULL))"
+        " ORDER BY e.identity_id, e.wg_id",
+        {"orgs": orgs, "admin": admin_orgs, "user": user},
     ).fetchall()
     return {
         "identities": [identity_of(row).meta() for row in rows],

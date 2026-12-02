@@ -476,7 +476,9 @@ describe('which account writes (ADR-113)', () => {
     mount(t, [{ path: '/', element: <Composer org={t.org} wg={t.wg} /> }], '/');
     const select = await screen.findByTestId('composer.identity');
     expect(within(select).getAllByRole('option')).toHaveLength(2); // Automatic and the own account
-    expect(screen.getByTestId('composer.identity.private')).toHaveTextContent('always use your own GitHub account');
+    expect(screen.getByTestId('composer.identity.private')).toHaveTextContent(
+      'always use the own GitHub account of the person who gives the instruction',
+    );
   });
 
   it('says what a company account does and offers only the accounts enabled for the workgroup', async () => {
@@ -635,8 +637,22 @@ describe('the identity of a task', () => {
 
   it('says in a private organization that the own account always acts', async () => {
     await taskPage({ github_identity: null }, { private: true });
-    expect(await screen.findByTestId('task.identity.private')).toHaveTextContent('always use your own');
+    expect(await screen.findByTestId('task.identity.private')).toHaveTextContent('always use the own GitHub account');
     expect(screen.getByTestId('task.identity.own')).toBeVisible();
+  });
+
+  it('claims neither a private organization nor the own account while the log is not verified', async () => {
+    const { t } = await taskPage({ github_identity: null });
+    expect(await screen.findByTestId('task.identity.own')).toBeVisible();
+    act(() =>
+      t.store.update('orgs', (orgs) => ({
+        ...orgs,
+        byId: { ...orgs.byId, [t.org]: { ...orgs.byId[t.org]!, log: null } },
+      })),
+    );
+    await waitFor(() => expect(screen.queryByTestId('task.identity.own')).toBeNull());
+    expect(screen.queryByTestId('task.identity.private')).toBeNull();
+    expect(screen.getByTestId('task.identity.automatic')).toBeVisible();
   });
 });
 

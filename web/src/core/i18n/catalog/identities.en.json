@@ -57,7 +57,7 @@
   "task.label": "GitHub account",
   "task.automatic": "Automatic",
   "task.own": "the own GitHub account of the person who gives the instruction",
-  "task.private": "Private organization: commits, pushes, pull requests and comments always use your own GitHub account.",
+  "task.private": "Private organization: commits, pushes, pull requests and comments always use the own GitHub account of the person who gives the instruction.",
   "task.company": "The company account commits, signs and opens the pull requests; the person who gave the instruction is named as co-author.",
   "task.current": "GitHub account:",
   "task.change": "Change",

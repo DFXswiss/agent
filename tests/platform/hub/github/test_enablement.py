@@ -80,6 +80,41 @@ def test_refused_enablements(studio: Studio, case: str) -> None:
     assert studio.rows("SELECT count(*) FROM hub.github_enablement") == [(0,)]
 
 
+def test_an_archived_workgroup_is_refused_in_the_list(studio: Studio) -> None:
+    """03-api: the list names active workgroups of the record's organization; an archived one is `404`."""
+    admin = studio.scene.admin
+    studio.announce()
+    company = studio.created_company()["header"]["id"]
+    studio.execute("UPDATE hub.wg SET archived_seq = 1 WHERE id = %s", studio.scene.wg)
+    response = _enable(admin, company, [studio.scene.wg], extensions=NO_CONTRACT)
+    assert (response.status_code, response.json()["error"]) == (404, "not_found")
+    assert studio.rows("SELECT count(*) FROM hub.github_enablement") == [(0,)]
+
+
+def test_the_list_names_only_workgroups_the_caller_reads(studio: Studio) -> None:
+    """`GET /v1/me/github-identities`: a member sees the enablement of the workgroups it reads, an admin of the
+    organization every workgroup's; a default naming a company record in a private organization is left out."""
+    admin, writer = studio.scene.admin, studio.scene.writer
+    studio.announce()
+    company = studio.created_company()["header"]["id"]
+    assert _enable(admin, company, [studio.scene.wg]).status_code == 200
+    unread = new_id()  # a workgroup of the organization the writer has no access to
+    studio.execute(
+        "INSERT INTO hub.github_enablement (identity_id, wg_id, set_by, set_at) VALUES (%s, %s, %s, now())",
+        company,
+        unread,
+        admin.id,
+    )
+    seen = writer.browser.get("/v1/me/github-identities").json()["enablement"]
+    assert seen == [{"identity_id": company, "wg_id": studio.scene.wg}]
+    everything = admin.browser.get("/v1/me/github-identities").json()["enablement"]
+    assert sorted(item["wg_id"] for item in everything) == sorted([studio.scene.wg, unread])
+    assert admin.browser.put(f"/v1/github-defaults/org/{studio.org}", json={"identity_id": company}).status_code == 200
+    assert [item["scope"] for item in writer.browser.get("/v1/me/github-identities").json()["defaults"]] == ["org"]
+    studio.execute("UPDATE hub.org SET private = true WHERE id = %s", studio.org)
+    assert writer.browser.get("/v1/me/github-identities").json()["defaults"] == []
+
+
 def test_a_private_organization_never_uses_a_company_account(studio: Studio) -> None:
     admin, writer = studio.scene.admin, studio.scene.writer
     studio.announce()

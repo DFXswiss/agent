@@ -167,7 +167,11 @@ export function CompanyAccountsScreen() {
                       type="button"
                       className={BUTTON}
                       disabled={busy}
-                      onClick={() => setOpen({ kind: 'workgroups', id: identity.id, chosen: enabled ?? [] })}
+                      onClick={() =>
+                        // only active workgroups: an archived one keeps its row but has no checkbox, and the hub
+                        // refuses it in the list
+                        setOpen({ kind: 'workgroups', id: identity.id, chosen: named.map((wg) => wg.id) })
+                      }
                       data-testid="company-github.workgroups.edit"
                     >
                       {t('identities.company.workgroups.edit')}

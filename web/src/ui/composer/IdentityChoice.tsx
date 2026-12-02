@@ -38,7 +38,8 @@ export function IdentityChoice({
   const { state: log } = useOrgView(org);
   const { state } = useIdentities();
   const text = useIdentityText(state.knownLogins, orgName);
-  // an organization whose log is not verified yet offers nothing but the own accounts
+  // an organization whose log is not verified yet offers nothing but the own accounts, and says nothing about being
+  // private until the log is known
   const isPrivate = log === null || log.private;
   const usable = usableIdentities(state.identities, state.enablement, userId, { org, wg, private: isPrivate });
   if (usable.length === 0) return null;
@@ -63,7 +64,7 @@ export function IdentityChoice({
           </option>
         ))}
       </select>
-      {isPrivate && (
+      {log !== null && log.private && (
         <p className="text-xs text-gray-600" data-testid={`${testId}.private`}>
           {t('identities.task.private')}
         </p>

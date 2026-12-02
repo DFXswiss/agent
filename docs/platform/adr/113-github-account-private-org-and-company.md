@@ -62,16 +62,21 @@ An organization whose verified log the runner has not loaded counts as private (
 - **Who may use it.** Members of the organization in the enabled workgroups – as before, a member who may write in
   the workgroup; the runner checks membership from the verified log at every operation.
 - **The operator's account** (ADR-053, ADR-078 section 7) stays the last fallback in team organizations (E-06); it is
-  never used in a private organization.
+  never used in a private organization. Used as that fallback it is no company account in the sense of section 3:
+  it acts only for a person without an own GitHub account, who therefore cannot be named as co-author, so its commits
+  follow ADR-078 as before.
 - **Migration.** Every company record a workgroup default, an organization default or a task choice names today is
-  enabled for the workgroups it applies to, so nothing changes for an existing setup.
+  enabled for the workgroups it applies to, so these setups act as before. A company record named only per operation
+  (`github_identity` of an operation or of `subagent.request`) is not enabled by the migration (the hub does not keep
+  those choices); an admin enables it for the workgroup.
 
 ### 3. A commit of a company account
 When the author or the committer of `github.commit` is a company record:
 - author and committer are that same record (`identity_forbidden` otherwise) – the commit carries the account's login
   and its `<id>+<login>@users.noreply.github.com` address;
-- it is signed with the account's own key (the SSH signing key of ADR-078 section 5, created at the connect with
-  `signing_key: true`); `signing: "none"` is `identity_forbidden`, an account without key `identity_unavailable` –
+- it is signed with a key of the account (the SSH signing key of ADR-078 section 5, created at the connect with
+  `signing_key: true`) – the record's own or, with FIX-02, that of another record of the same GitHub account the
+  person may use; `signing: "none"` is `identity_forbidden`, an account without any key `identity_unavailable` –
   the admin connects it again with a signing key;
 - the person who gave the instruction is the first `Co-authored-by: <login> <noreply address>` trailer, always and
   once, with the login of that person's own primary identity (never a copy of the operator's account); without one
@@ -107,6 +112,8 @@ German and English.
 ## Consequences
 - In a private organization a person without an own GitHub connection can no longer write through the operator's
   account; the operation asks that person to connect (E-05).
+- A company record that a workgroup used only by naming it per operation, without a default or task choice, is
+  `identity_forbidden` there until an admin enables it for the workgroup.
 - A company account without a signing key can no longer commit; reconnecting it with `signing_key: true` creates and
   registers the key (it needs `write:ssh_signing_key`).
 - The key of a company account has the reach of its token: the organization's devices and, once, the storing admin.

@@ -63,10 +63,11 @@ export function TaskIdentity({
       <p className="flex flex-wrap items-center gap-2">
         <span>{t('identities.task.current')}</span>
         {chosen === null && <span data-testid="task.identity.automatic">{t('identities.task.automatic')}</span>}
-        {acting === null ? (
-          <span data-testid="task.identity.own">{t('identities.task.own')}</span>
-        ) : (
+        {acting !== null ? (
           <IdentityName id={acting} orgName={orgName} />
+        ) : (
+          // until the organization's log is known the browser cannot tell which account "Automatic" names
+          log !== null && <span data-testid="task.identity.own">{t('identities.task.own')}</span>
         )}
         {writer && !editing && (
           <button
@@ -82,7 +83,7 @@ export function TaskIdentity({
           </button>
         )}
       </p>
-      {isPrivate && (
+      {log !== null && log.private && (
         <p className="text-xs text-gray-600" data-testid="task.identity.private">
           {t('identities.task.private')}
         </p>
