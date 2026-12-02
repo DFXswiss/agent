@@ -315,7 +315,8 @@
         "model_quota_exhausted",
         "device_failed",
         "vm_set_aside",
-        "stalled"
+        "stalled",
+        "local_unreachable"
       ],
       "description": "enums/session-failure-reasons.json"
     },
@@ -578,7 +579,8 @@
         "claude_subscription",
         "mailbox",
         "dfx_debug",
-        "personal_rules"
+        "personal_rules",
+        "kas"
       ]
     },
     "request_kind": {
@@ -590,7 +592,8 @@
         "mailbox.check",
         "github.pull_status",
         "vnc.open",
-        "mac.restore"
+        "mac.restore",
+        "process.profile"
       ]
     },
     "request_state": {
@@ -658,6 +661,18 @@
         },
         "macs_erasing": {
           "$ref": "#/$defs/count"
+        },
+        "memory_free_mib": {
+          "$ref": "#/$defs/count",
+          "description": "the RAM a new VM may take now as far as the memory goes, whatever the CPU, at most vm_memory_budget_mib (contracts/changes/DEVICE-CPU.md)"
+        },
+        "cpu_load_pct": {
+          "$ref": "#/$defs/count",
+          "description": "the host's 1-minute load average per core in whole percent (100 = every core busy), rounded to the side of the admission's verdict"
+        },
+        "cpu_load_max_pct": {
+          "$ref": "#/$defs/count",
+          "description": "the admission's bound for cpu_load_pct in whole percent: over it no VM is admitted"
         }
       },
       "required": [

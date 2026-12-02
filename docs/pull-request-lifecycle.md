@@ -18,17 +18,23 @@ A draft plus local tests is still **not** Ready for review and **not** completed
 
 ## Draft publication
 
-As soon as the **first signed task commit** exists on the feature branch, **push** that commit and **open a draft pull request immediately** through the existing activity and scoped executor flow (`pr.open`, then `agent github pending` or the equivalent knock-driven scan).
+A task that will change a repository opens its draft pull request **before any code is written**. Its first step is: create the feature branch from the base, create **one signed initial commit** (an empty commit is allowed), **push** it, and **open a draft pull request**. Only then does the task write files in that checkout. A task that only reads or researches opens no pull request. That initial commit is the task's **first signed task commit**: where another document says the draft is published immediately after the first signed task commit (for example `AGENTS.md` and the agent-base line of `CONTRIBUTING.md`), it means this initial commit, made before any code.
+
+Waiting for the first commit is not enough: sessions that committed late wrote code for 30 to 60 minutes without a pull request (observed 2026-12-02), so the draft comes first. When a task nevertheless already holds a signed task commit, or has already written files, without a draft, it pushes and opens the draft immediately.
+
+Where the draft is opened:
+
+- **Task sessions of agent.dfx.swiss** follow the session rules (`images/harness/RULES.md`, section "A task that changes a repository"): `github.create_branch`, `github.commit` with `allow_empty: true`, `github.push`, `github.create_pull_request` with `draft: true`. The platform enforces it (contracts/changes/DRAFT-PR.md): the first time a session writes a file in a repository checkout (also with `workvm_sync` from the work VM), or requests a `github.commit` that changes files and is not refused (also one still pending), while no pull request of its task is known to the session for that repository, it gets the instruction to open the draft at once; ten minutes after that first change (`agent_hub.sessions.rows.NO_PR_AFTER`) the open task is marked "no PR" in the task list while it has no linked pull request of its own that is open or merged. Reading, research, the empty initial commit and refused, denied or failed operations never trigger it.
+- **The legacy executor flow** opens it with `pr.open`, then `agent github pending` or the equivalent knock-driven scan.
+- **The script-owned coordinator** creates the signed empty commit, pushes it and opens the draft before the first implementation lane for orders and for issue workers with `"draft_on_accept": true` (DESIGN.md §19, [issue-coordinator.md](issue-coordinator.md)). An issue worker without it keeps its documented behavior: its first commit is the implementation lane's output, published as a draft at once. Workers that change repositories should set `draft_on_accept`.
 
 - Reuse a matching open pull request for the same session, repository, and base; do not open a second one.
 - Do **not** wait for full local test suites, A38 author reports, live joins, or independent reviews before that first draft publication.
 - Before publication, perform only the **basic** secret, scope, and signature checks needed to publish safely. Those are not full test gates.
 - An explicit stop, or missing permission to publish, **blocks** draft publication and must be reported promptly. Do not invent a substitute path.
 
-An empty start commit is allowed only for `draft_on_accept` workers and orders
-of the script-owned coordinator. There the script creates one signed empty
-commit, pushes it and opens the draft before the first implementation lane.
-Everywhere else the first signed task commit carries a patch.
+The signed initial commit may be empty for every task; it carries no claim
+about tests or reviews.
 
 Early draft publication does **not** mark spine checklist keys such as `local_check_pass` or `pushed` as passed, and it does not claim tests, A38 evidence, or reviews are complete. `agent allow --action pr-create` already permits draft creation; no separate runtime switch is required for this rule.
 

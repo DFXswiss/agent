@@ -1166,8 +1166,8 @@ class Pipeline:
         if row is None:
             self.line(f"answer_unroutable operation_id={op.id} vm_id={op.vm_id}")
         sent = op.answer
-        if row is not None and not await guest_features.current_guest(self.env.db, op.vm_id, guest_features.FORKS):
-            sent = guest_features.older_answer(sent)  # a guest before HOT-33 (`guest_features`)
+        if row is not None:  # a guest before HOT-33 or ADR-390 gets the form it knows (`guest_features`)
+            sent = await guest_features.answer_for(self.env.db, op.vm_id, sent)
         for attempt in range(0 if row is None else ANSWER_ATTEMPTS):
             assert row is not None
             try:

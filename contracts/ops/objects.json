@@ -160,6 +160,10 @@
         "github_identity": {
           "$ref": "../common.json#/$defs/uuid",
           "description": "the GitHub identity to act with (ADR-078 section 3); must be usable by the human the session works for"
+        },
+        "brief": {
+          "type": "boolean",
+          "description": "true: only state, draft, head, base, url, mergeable and the state of the head's checks - no body, files or comments (HOT-52: the full answer of a large pull request is too long to read)"
         }
       },
       "required": [
@@ -275,6 +279,11 @@
             ],
             "additionalProperties": false
           }
+        },
+        "allow_empty": {
+          "type": "boolean",
+          "const": true,
+          "description": "a commit without a change keeps the parent's tree instead of failing with no_changes: the signed initial commit a task opens its draft pull request with before it writes code (docs/pull-request-lifecycle.md)"
         }
       },
       "required": [
@@ -483,6 +492,20 @@
       },
       "required": [
         "title"
+      ],
+      "additionalProperties": false
+    },
+    "params_task_complete": {
+      "type": "object",
+      "properties": {
+        "result": {
+          "type": "string",
+          "description": "the result in one sentence, 1-280 characters, single line (no control characters, no line or paragraph separator); stays sealed in operation.params",
+          "pattern": "^[^\u0000-\u001f  ]{1,280}$"
+        }
+      },
+      "required": [
+        "result"
       ],
       "additionalProperties": false
     },
@@ -742,6 +765,29 @@
         },
         "truncated": {
           "type": "boolean"
+        },
+        "brief": {
+          "const": true,
+          "description": "the answer of brief: true - body null, files and comments empty, truncated only for a cut title; checks set unless GitHub refused reading them"
+        },
+        "checks": {
+          "type": "object",
+          "description": "brief only: the state of the head's check runs and statuses as github.get_checks gives it; missing when GitHub refused reading them (the state is unknown)",
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "success",
+                "failure",
+                "pending",
+                "none"
+              ]
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -1040,6 +1086,9 @@
     "result_task_set_title": {
       "$ref": "../common.json#/$defs/empty"
     },
+    "result_task_complete": {
+      "$ref": "../common.json#/$defs/empty"
+    },
     "workvm_id": {
       "type": "string",
       "description": "ID of a work VM (13-work-vm.md section 1)",
@@ -1062,6 +1111,92 @@
       ],
       "description": "task: the VM of the task, shared by its sessions; session: a VM of the requesting session only"
     },
+    "workvm_need": {
+      "type": "object",
+      "description": "what the resource declarations of a job's scripts ask for (13-work-vm.md section 2.1, ADR-390): cores, memory in MiB, disk in GiB (null: not declared) and each declaration as path:line",
+      "properties": {
+        "cpus": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 256
+        },
+        "memory_mib": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4194304
+        },
+        "disk_gib": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65536
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 4200,
+            "pattern": "^[^\u0000-\u001f]+:[0-9]+$"
+          },
+          "minItems": 1,
+          "maxItems": 16
+        }
+      },
+      "required": [
+        "cpus",
+        "memory_mib",
+        "disk_gib",
+        "sources"
+      ],
+      "additionalProperties": false
+    },
+    "workvm_resources": {
+      "type": "object",
+      "description": "the size a work VM job got and why (13-work-vm.md section 2.1, ADR-390): the declared need (null: no declaration), the chosen size, the reason (declared: the declaration chose it; not_declared: no declaration, standard or the VM the job ran on; enlarged: a smaller VM or requested size was replaced) and the sentence shown for it",
+      "properties": {
+        "declared": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/workvm_need"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "size": {
+          "$ref": "#/$defs/workvm_size"
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "declared",
+            "not_declared",
+            "enlarged"
+          ]
+        },
+        "message": {
+          "type": "string",
+          "pattern": "^[ -~]+$",
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "required": [
+        "declared",
+        "size",
+        "reason",
+        "message"
+      ],
+      "additionalProperties": false
+    },
     "params_workvm_request": {
       "type": "object",
       "properties": {
@@ -1070,6 +1205,18 @@
         },
         "scope": {
           "$ref": "#/$defs/workvm_scope"
+        },
+        "command": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 65536,
+          "description": "the command the VM is for: the VM gets at least what the resource declaration of its script needs (ADR-390)"
+        },
+        "cwd": {
+          "type": "string",
+          "pattern": "^/[^\u0000]*$",
+          "maxLength": 4096,
+          "description": "the working directory of command in the VM (default /workspace)"
         }
       },
       "additionalProperties": false
@@ -1122,6 +1269,9 @@
         },
         "ready_ms": {
           "$ref": "../common.json#/$defs/count"
+        },
+        "resources": {
+          "$ref": "#/$defs/workvm_resources"
         }
       },
       "required": [
@@ -1494,6 +1644,9 @@
         },
         "reason": {
           "$ref": "#/$defs/test_run_reason"
+        },
+        "resources": {
+          "$ref": "#/$defs/workvm_resources"
         }
       },
       "required": [
@@ -1675,6 +1828,9 @@
         },
         {
           "$ref": "#/$defs/result_task_set_title"
+        },
+        {
+          "$ref": "#/$defs/result_task_complete"
         },
         {
           "$ref": "#/$defs/result_task_mode"

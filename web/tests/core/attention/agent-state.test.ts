@@ -39,6 +39,7 @@ const BY_RECORD: Readonly<Record<string, AgentState>> = {
   'needs_decision/device_missing': 'question',
   'needs_decision/quota_choice': 'question',
   'needs_decision/assigned': 'assigned',
+  'needs_decision/merge': 'merge',
   'blocked/session_failed': 'failed',
   'blocked/guest_error': 'failed',
   'blocked/device_unreachable': 'failed',
@@ -57,6 +58,7 @@ const BY_RECORD: Readonly<Record<string, AgentState>> = {
   'working/github_wait': 'working',
   'done/idle': 'result',
   'done/closed': 'closed',
+  'done/unstarted': 'none',
 };
 
 describe('the one state of a card', () => {
@@ -115,6 +117,36 @@ describe('the one state of a card', () => {
     expect(overviewHint(OVERVIEW, task('idle'))).toBeNull();
     expect(overviewHint('other', task('idle'))).toBeNull();
     expect(agentDetail(overviewHint('no_agent', task('failed')), 'failed')).toBe(false);
+  });
+
+  it('keeps a list row filtered by a situation (HOT-53) in the words of that tile', () => {
+    const row = (situation: string, state = 'idle', main: string | null = 'm') =>
+      agentState({ attention: overviewHint(situation, task(state, main)), task: task(state, main), session: null });
+    expect(row('answer')).toBe('question');
+    expect(row('decision')).toBe('question');
+    expect(row('person', 'idle', null)).toBe('assigned');
+    expect(row('merge')).toBe('merge');
+    expect(row('stuck', 'failed')).toBe('failed');
+    expect(row('paused', 'scheduling')).toBe('paused');
+    expect(row('result')).toBe('result');
+    expect(row('todo', 'idle', null)).toBe('none');
+    expect(row('working', 'starting')).toBe('starting');
+    expect(row('working', 'working')).toBe('working');
+  });
+
+  it('says "Waiting for the merge" and "No agent started" for the reasons of HOT-53', () => {
+    expect(agentState({ attention: record('needs_decision', 'merge'), task: task('idle'), session: 'idle' })).toBe(
+      'merge',
+    );
+    expect(agentState({ attention: record('done', 'unstarted'), task: task('idle', null), session: null })).toBe(
+      'none',
+    );
+    expect(SINCE.merge).toBe('needs_decision');
+    // the word says it all: no reason beside it
+    expect(agentDetail(record('needs_decision', 'merge'), 'merge')).toBe(false);
+    expect(agentDetail(record('done', 'unstarted'), 'none')).toBe(false);
+    expect(de['state.merge']).toBe('Wartet auf Merge');
+    expect(en['state.assigned.name']).toBe('Waiting for {name}');
   });
 
   it('lets an open row overtake a done/closed record (a reopened task before the next frame)', () => {

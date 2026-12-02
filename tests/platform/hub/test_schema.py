@@ -141,7 +141,15 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("offline_since", TS),  # KOR-58, migration 0031 (ADR-087)
         ("name_hint", T),  # migration 0049: the hardware name the runner proposes
     ],
-    "device_presence": [("device_id", U), ("hub_instance", T), ("connected_at", TS), ("last_heartbeat_at", TS)],
+    "device_presence": [
+        ("device_id", U),
+        ("hub_instance", T),
+        ("connected_at", TS),
+        ("last_heartbeat_at", TS),
+        ("inbox_drained", A),  # migration 0063_device_pull_epochs: the scopes the device's last pull drained
+    ],
+    # the newest VM start queue of a device (VM-QUEUE, migration 0064, 02-data-model.md section 2.8)
+    "device_vm_queue": [("device_id", U), ("ts", TS), ("counts", J), ("entries", J)],
     "device_enrollment": [("invite_id", T), ("device_id", U), ("request", J), ("created_at", TS), ("certified_at", TS)],
     "invite": [
         ("id", T),
@@ -358,7 +366,10 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("recovery_cause", T),
         ("recovery_attempt", SI),
         ("placed_at", TS),
-        ("github_wait_until", TS),  # HOT-52, migration 0061 (ADR-370)
+        ("local_seen_at", TS),  # migration 0065: the last call of a local session's starter's agent (ADR-308)
+        ("local_control", T),  # migration 0065: a control kept for that call
+        ("draft_missing_since", TS),  # DRAFT-PR, migration 0066_pr_missing: the "no PR" mark of the session's task
+        ("github_wait_until", TS),  # HOT-52, migration 0067 (ADR-370)
         ("github_wait_at", TS),
     ],
     # 2.4.2 context checkpoints and pull-request links (KOR-33, ADR-072)
@@ -653,6 +664,18 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("fetched_at", TS),
     ],
     "operator_quota": [("device_id", U), ("at", TS), ("snapshot", J), ("received_at", TS)],
+    # the course of the readings for the chart "net free" (SUB-HISTORY, migration 0062_subscription_history, ADR-091
+    # section 3c)
+    "subscription_sample": [
+        ("credential_id", U),
+        ("owner_id", U),
+        ("bucket", TS),
+        ("at", TS),
+        ("reading", J),
+        ("state", J),
+        ("fable_state", J),
+    ],
+    "operator_sample": [("device_id", U), ("label", T), ("bucket", TS), ("at", TS), ("entry", J)],
     "dfx_issuer": [("device_id", U), ("announced_at", TS)],
     "dfx_key": [
         ("request_id", U),
@@ -926,6 +949,8 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "dfx_key_cost": ("device_id", "session_id"),
     "charge_person_daily": ("org_id", "day", "user_id", "kind"),
     "subscription_usage": ("credential_id", "slot", "user_id", "session_id"),
+    "subscription_sample": ("credential_id", "bucket"),  # SUB-HISTORY, migration 0062_subscription_history
+    "operator_sample": ("device_id", "label", "bucket"),
     "context_chunk": ("object_id", "chunk_index"),
     "attachment_chunk": ("object_id", "chunk_index"),
     "pr_link": ("wg_id", "epoch", "tag"),
@@ -1093,6 +1118,10 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         ("subscription_need", "(owner_id)"),  # SUB-NEED, migration 0052
         ("subscription_usage", "(user_id, slot)"),  # KOR-75, migration 0042 (ADR-103)
         ("subscription_usage", "(owner_id)"),
+        # SUB-HISTORY, migration 0062_subscription_history (ADR-091 section 3c)
+        ("subscription_sample", "(owner_id, bucket)"),
+        ("subscription_sample", "(bucket)"),
+        ("operator_sample", "(bucket)"),
         ("credential", "(owner_id, updated_at DESC, id DESC) WHERE (kind = 'mailbox'::text)"),  # KOR-74, migration 0040
         ("mailbox_use", "USING gin (wgs)"),
         ("pr_link", '(wg_id, created_at DESC, epoch DESC, tag COLLATE "C" DESC)'),
@@ -1211,14 +1240,16 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
                 "github.pull_status",
                 "vnc.open",
                 "mac.restore",
+                "process.profile",
             ],
         ),
         ("device_request", "state", ["pending", "delivered", "answered", "failed", "expired"]),
-        # the change notices know every credential kind, the personal rules too (ADR-344, migration 0055)
+        # the change notices know every credential kind, the personal rules (ADR-344, migration 0055) and the KAS
+        # login (migration 0061) too
         (
             "credential_notice",
             "kind",
-            ["github", "anthropic_api_key", "claude_subscription", "mailbox", "dfx_debug", "personal_rules"],
+            ["github", "anthropic_api_key", "claude_subscription", "mailbox", "dfx_debug", "personal_rules", "kas"],
         ),
         ("github_default", "scope", ["org", "wg"]),
         ("metric_sample", "entity_kind", ["device", "vm", "session", "workvm"]),

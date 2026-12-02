@@ -42,6 +42,11 @@ describe('targets and times', () => {
     );
     // the list "No agent" of the overview: the open tasks of its categories, without a time window
     expect(groupTarget('o', 'no_agent', 'c', T0)).toBe('/v1/orgs/o/attention?overview=no_agent&before=c&limit=50');
+    // a situation and the closed tasks (HOT-53)
+    expect(groupTarget('o', 'situation:merge', null, T0)).toBe('/v1/orgs/o/attention?situation=merge&limit=50');
+    expect(groupTarget('o', 'closed', null, T0, { owner: null, after: '2026-12-01T23:00:00.000Z' })).toBe(
+      '/v1/orgs/o/attention?situation=closed&since=2026-12-01T23%3A00%3A00.000Z&limit=50',
+    );
   });
 
   it('asks a narrowed group for the own tasks and the records since its bound', () => {
@@ -190,6 +195,15 @@ describe('counters', () => {
     open_working: 3,
     open_waiting: 2,
     open_no_agent: 1,
+    closed_since: 1,
+    open_answer: 1,
+    open_person: 0,
+    open_merge: 1,
+    open_decision: 0,
+    open_stuck: 0,
+    open_paused: 0,
+    open_result: 1,
+    open_todo: 0,
   };
 
   it('load since local midnight; failures and malformed answers keep the old ones', async () => {

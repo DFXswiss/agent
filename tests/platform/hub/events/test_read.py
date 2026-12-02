@@ -7,6 +7,7 @@ from __future__ import annotations
 from typing import Any, cast
 from uuid import UUID
 
+import psycopg
 import pytest
 
 from agent_hub.crypto.encoding import format_time
@@ -261,6 +262,56 @@ def test_every_page_is_read_in_index_order(scene: Scene) -> None:
         assert "Seq Scan" not in plan, plan
     session_plans = [explaining.plans[2], explaining.plans[8]]
     assert all("event_session_seq" in plan for plan in session_plans), session_plans
+
+
+class ExplainingProbes(Explaining):
+    """`Explaining` that also records the plan of `first_seq`."""
+
+    def execute(self, query: str, params: Any = None) -> Any:
+        if query.startswith("SELECT min(f.scope_seq)"):
+            rows = self.connection.execute("EXPLAIN " + query, params).fetchall()
+            self.plans.append("\n".join(row[0] for row in rows))
+        return super().execute(query, params)
+
+
+OLD_EVENTS = (
+    "INSERT INTO hub.event (scope_id, scope_seq, id, scope, org_id, wg_id, author_id, author_kind, kind, ref, epoch,"
+    " ts, lh, header_text, ct, sig, size, received_at) SELECT %(scope)s, n, gen_random_uuid(), 'wg', %(org)s,"
+    " %(scope)s, %(org)s, 'device', 'session.output', '', 1, now(), 0, '{}', '\\x00', convert_to(repeat('z', 64),"
+    " 'UTF8'), 1, now() FROM generate_series(1, 20000) AS n"
+)
+"""Events of an older epoch in another scope: the statistics of a hub whose events are mostly of older epochs."""
+
+
+def test_the_first_page_of_a_held_epoch_is_read_in_index_order(scene: Scene, owner: psycopg.Connection[Any]) -> None:
+    """The device pull (`agent_hub.device.pull`): `first_seq` probes `event_scope_epoch` (migration
+    0063_device_pull_epochs) per epoch, and the page with `min_epoch` stays on the primary key in page order. With
+    these statistics a range of the new index looks cheap to the planner, which then reads every later event of the
+    held epochs and sorts them (the measurement of the pull request); `epoch + 0` keeps the page on the primary key."""
+    owner.execute(OLD_EVENTS, {"scope": new_id(), "org": new_id()})
+    owner.execute("ANALYZE hub.event")
+    _fill(scene)
+    scene.draft.add("rotate", scene.admin, scope="wg", scope_id=scene.wg, epoch=2)
+    readers = [scene.admin, scene.writer, scene.reader, scene.device, scene.other_device]
+    assert scene.draft.post(scene.admin, scene.draft.wraps(scene.admin, "wg", scene.wg, 2, readers)).status_code == 200
+    late = scene.wg_event(scene.writer)  # epoch 1, in the grace period after the rotation
+    held = [scene.wg_event(scene.writer, epoch=2) for _ in range(3)]
+    assert scene.post(scene.writer, held[0], late, *held[1:]).status_code == 200
+    wg = UUID(scene.wg)
+    with scene.world.hub.pool.connection() as connection, connection.transaction():
+        for setting in ("enable_seqscan", "enable_bitmapscan"):
+            connection.execute(f"SET LOCAL {setting} = off")
+        explaining = ExplainingProbes(connection)
+        start = read.first_seq(cast(Any, explaining), wg, after=0, min_epoch=2)
+        page = read.read_events(cast(Any, explaining), wg, after=cast(int, start) - 1, min_epoch=2)
+        assert read.first_seq(connection, wg, after=10, min_epoch=2) is None
+        assert read.first_seq(connection, wg, after=0, min_epoch=3) is None
+    assert (start, [item["scope_seq"] for item in page.events]) == (7, [7, 9, 10])
+    probe, scan = explaining.plans
+    assert "event_scope_epoch" in probe, probe
+    assert "event_pkey" in scan, scan
+    assert "Sort" not in scan, scan
+    assert "event_scope_epoch" not in scan, scan
 
 
 def test_event_pages_serialise_their_direction() -> None:

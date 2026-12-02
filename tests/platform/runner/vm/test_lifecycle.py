@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import shutil
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -25,6 +25,7 @@ from agent_runner.vm.records import GoldenRef
 from .guests import GOLDEN, NOW, ORG, PREFIX, SETTINGS, WG_A, WG_B, WG_C, Harness
 
 GOLDEN_REF = GoldenRef(version=GOLDEN, lima_name=f"{PREFIX}golden-{GOLDEN}")
+TASK_OF_START = "0193000a-0000-7000-8000-0000000000f1"
 
 
 def settings(**changes: Any) -> VmSettings:
@@ -298,6 +299,8 @@ def test_newer_golden_replaces_a_stopped_vm(harness: Harness) -> None:
 
 
 def test_suspended_session_keeps_the_old_golden(harness: Harness) -> None:
+    """A stopped VM of an older golden whose session may not move (suspended without a checkpoint) stays for that
+    session: a new task gets a VM of the newest golden, the session's own preference restarts the old VM."""
     harness.add_golden()
     harness.settings = settings(pool_size=0)
     stopped = stop_vm_of(harness)
@@ -305,7 +308,16 @@ def test_suspended_session_keeps_the_old_golden(harness: Harness) -> None:
     harness.sql("UPDATE runner.golden SET state = 'retired'")
     harness.add_golden("g2", minute=5)
 
-    row = harness.run(ensure())
+    new_task = harness.run(ensure())
+    assert new_task.id != stopped.id
+    assert new_task.golden_version == "g2"
+    assert {r["id"]: r["state"] for r in harness.live()} == {stopped.id: "stopped", new_task.id: "running"}
+    assert [f["passed_over"] for n, f in harness.logs if n == "vm.placement"][-1] == f"{stopped.id}:golden"
+
+    async def resume(manager: VmManager) -> Any:
+        return await manager.ensure_vm(ORG, WG_A, prefer=[stopped.id])
+
+    row = harness.run(resume)
     assert row.id == stopped.id
     assert row.golden_version == GOLDEN
 
@@ -401,10 +413,15 @@ def test_the_admission_refuses_a_workgroup_vm_without_cpu_or_disk_and_keeps_its_
         manager.env.admission.cpu_load_max = 0.85
         manager.env.disk_free_mib = lambda: disk
         with pytest.raises(RunnerError) as caught:
-            await manager.ensure_vm(ORG, WG_A)
-        return caught.value.name, dict(await manager.env.admission.waiting())
+            await manager.ensure_vm(ORG, WG_A, task_id=TASK_OF_START)
+        [entry] = manager.env.admission.report(datetime(2026, 12, 2, tzinfo=UTC))["entries"]
+        return caught.value.name, dict(await manager.env.admission.waiting()), entry
 
-    assert harness.run(body) == (reason, {"session": 1})
+    found_reason, waiting, entry = harness.run(body)
+    assert (found_reason, waiting) == (reason, {"session": 1})
+    # the hold names its task, its size and the reason of the refusal in the VM start queue (VM-QUEUE)
+    assert (entry["kind"], entry["task_id"], entry["reason"]) == ("session", TASK_OF_START, reason)
+    assert (entry["memory_mib"], entry["cpus"]) == (harness.settings.memory_mib, harness.settings.cpus)
 
 
 def test_a_waiting_work_vm_with_fewer_active_keeps_its_room_from_a_new_session(harness: Harness) -> None:

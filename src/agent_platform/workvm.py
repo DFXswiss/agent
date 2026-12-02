@@ -38,7 +38,8 @@ RUN_KIND = "workvm.run"
 STATE_KIND = "workvm.state"
 REQUEST_TYPE = "workvm.request"
 RUN_STATES = ("running", "exited", "killed", "timed_out", "lost")
-REASONS = ("released", "idle", "session_ended", "task_closed", "failed", "restart")
+REASONS = ("released", "idle", "session_ended", "task_closed", "failed", "restart", "resized")
+"""`resized`: the VM was replaced by a larger one for a job's resource declaration (ADR-390)."""
 FINAL_STATES = frozenset({"succeeded", "failed", "expired", "duplicate", "denied", "rejected"})
 START_TARGET_MS = 10_000
 MAX_SAFE_INTEGER = 2**53 - 1
@@ -102,6 +103,28 @@ def _log_ref(value: object) -> bool:
 
 
 LOG_REF: Check = _log_ref
+_SOURCE = _pattern(r"[^\x00-\x1f]{1,4190}:[0-9]{1,9}")
+_NEED_SHAPE: Mapping[str, Check] = {
+    "cpus": _integer(1, 256),
+    "memory_mib": _integer(1, 4194304),
+    "disk_gib": _nullable(_integer(1, 65536)),
+    "sources": lambda value: isinstance(value, list) and 1 <= len(value) <= 16 and all(_SOURCE(item) for item in value),
+}
+_RESOURCES_SHAPE: Mapping[str, Check] = {
+    "declared": lambda value: value is None or _matches(value, _NEED_SHAPE),
+    "size": _one_of("standard", "large", "xlarge"),
+    "reason": _one_of("declared", "not_declared", "enlarged"),
+    "message": _pattern(r"[ -~]{1,1024}"),
+}
+
+
+def _resources(value: object) -> bool:
+    """`workvm_resources` of `contracts/ops/objects.json`: the size a job or a test run got and why (ADR-390)."""
+    return _matches(value, _RESOURCES_SHAPE)
+
+
+RESOURCES: Check = _resources
+"""The optional `resources` of a `workvm.run` and a `test.run` body."""
 
 RUN_SHAPE: Mapping[str, Check] = {
     "workvm_id": _pattern(r"(wvm|mac)-[0-9a-f]{8}"),  # a command on a dedicated Mac names its mac_id (ADR-325)
@@ -137,9 +160,15 @@ def _matches(body: object, shape: Mapping[str, Check]) -> bool:
     return isinstance(body, dict) and set(body) == set(shape) and all(shape[key](body[key]) for key in shape)
 
 
+def optional(body: object, shape: Mapping[str, Check], extra: Mapping[str, Check]) -> Mapping[str, Check]:
+    """`shape` with each optional field of `extra` that `body` holds."""
+    present = {key: check for key, check in extra.items() if isinstance(body, dict) and key in body}
+    return {**shape, **present}
+
+
 def parse_run(body: object) -> dict[str, Any] | None:
-    """A `workvm.run` body, or None when it does not follow the contract (`log` is optional)."""
-    shape = {**RUN_SHAPE, "log": LOG_REF} if isinstance(body, dict) and "log" in body else RUN_SHAPE
+    """A `workvm.run` body, or None when it does not follow the contract (`log` and `resources` are optional)."""
+    shape = optional(body, RUN_SHAPE, {"log": LOG_REF, "resources": RESOURCES})
     return cast(dict[str, Any], body) if _matches(body, shape) else None
 
 

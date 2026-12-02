@@ -3,7 +3,8 @@ handlers claimed with `BASE_KINDS`, ADR-037).
 
 - `operator_quota` (platform devices only, else `403 forbidden`): the complete snapshot of the device's operator
   subscriptions replaces the stored one unless the stored one was taken later (`hub.operator_quota`, one row per
-  device; `GET /v1/orgs/{org}/quotas` reads it).
+  device; `GET /v1/orgs/{org}/quotas` reads it), and every token file of it keeps its sample for the course of "net
+  free" (`agent_hub.subscriptions.history.record_operator`, ADR-091 section 3c).
 - `dfx_key_state` (platform devices only): `issuer: true` enters the device in `hub.dfx_issuer`, `false` removes it
   (`agent_hub.models.dfx.issuer` elects among them).
 - `dfx_key_issued`, `dfx_key_usage` (platform devices only): `agent_hub.models.dfx.issued` and `usage_booked`.
@@ -36,6 +37,7 @@ from agent_hub.notifications import rules
 from agent_hub.outbox.base import Handler, ItemContext, moment, session_on_device
 from agent_hub.outbox.bodies import AuditBody, DfxKeyStateBody, OperatorQuotaBody, SessionWaitBody, UsageBody
 from agent_hub.sessions.taskstate import Actor, TaskRow, lock_task, refresh_task
+from agent_hub.subscriptions import history
 
 RENEWED = "renewed"
 GITHUB_QUOTA = "github_quota"
@@ -51,6 +53,7 @@ def operator_quota(item: ItemContext, body: OperatorQuotaBody) -> None:
     dfx.require_platform(item)
     snapshot = [entry.model_dump() for entry in body.subscriptions]
     item.connection.execute(UPSERT_SNAPSHOT, (item.device, moment(body.at), Jsonb(snapshot), item.now))
+    history.record_operator(item.connection, item.device, snapshot, moment(body.at))
 
 
 def dfx_key_state(item: ItemContext, body: DfxKeyStateBody) -> None:

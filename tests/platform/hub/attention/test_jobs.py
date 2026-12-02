@@ -111,3 +111,18 @@ def test_a_device_of_the_whole_organization_counts_as_assigned(situation: Situat
     )
     jobs.recheck(context)
     assert situation.kind(waiting) == ("working", "queued")
+
+
+def test_recheck_rederives_a_task_nobody_started_once(situation: Situation) -> None:
+    """HOT-53: a release before stage 2 derived `done/idle` for a task without a main session; the recheck makes it
+    `done/unstarted` ("Not started") and leaves it alone afterwards."""
+    wg, owner = situation.desk.wg, situation.scene.writer.id
+    task = situation.insert_task(wg, owner, state="idle")
+    context = situation.hub.app.state.hub
+    jobs.backfill(context)
+    situation.desk.execute("DELETE FROM hub.session WHERE task_id = %s", task)
+    situation.desk.execute("UPDATE hub.task_attention SET reason = 'idle' WHERE task_id = %s", task)
+    assert situation.kind(task) == ("done", "idle")
+    assert jobs.recheck(context) == 1
+    assert situation.kind(task) == ("done", "unstarted")
+    assert jobs.recheck(context) == 0

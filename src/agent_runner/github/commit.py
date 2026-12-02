@@ -29,7 +29,9 @@ Pre-check (before the dedupe tag, so the snapshot decides the dedupe fields):
    files, each changed file at most 10 MiB, together at most 50 MiB (`size_exceeded`); the deterministic secret patterns
    in every added or modified file (`secret_detected`; files that do not change are not scanned - a secret that is
    already in the parent is not added by this commit); a snapshot without any change is refused with `no_changes`
-   (KOR-10: an empty tree change would reach GitHub, which answers `422`);
+   (KOR-10: an empty tree change would reach GitHub, which answers `422`) unless `allow_empty` is true: then the commit
+   keeps the parent's tree (no tree is posted) - the signed initial commit a task opens its draft pull request with
+   before it writes code (docs/pull-request-lifecycle.md, "Draft publication");
 5. the export is deleted and only the blobs to upload are kept (`snapshot.trim`); plan and scan run in a worker
    thread, so a large repository never blocks the daemon;
 6. dedupe fields `parent_sha` and `tree_sha` (the local root tree SHA); the executor's data: parent, parent tree, tree
@@ -57,8 +59,11 @@ organization), author and committer must be the same record (`identity_forbidden
 of that account - the record's own or, as above (FIX-02), another record's of the same account (`signing:"none"` is
 `identity_forbidden`; without any such key `identity_unavailable`), and the acting
 user - the person who gave the instruction - is the first co-author, once, whether `co_authors` names that person or
-not (`Co-authored-by: <login> <noreply address>` of that person's own primary identity; without one
-`identity_unavailable`: the person connects an own account first). Further co-authors follow as above. The pull
+not (`Co-authored-by: <login> <noreply address>` of that person's own primary identity, `people.account`). A person
+without such an identity - none at all, only a copy of the operator's account, or one of the same GitHub account as
+the committer - is left out of the trailers, and the commit goes on: the commit is the company account's either way,
+and a missing own account of the person never blocks the tasks of a company account (Release 45). Further co-authors
+follow as above (a named co-author without an own identity stays `identity_unavailable`). The pull
 request of such a task is opened by the same company account (the acting identity of every `github.*` type). The
 operator's account used as the E-06 fallback (usable only as `identity.OPERATOR` and holding the operator's token,
 `source:"operator"`; only for a person without an own account, never in a private organization) is no company account
@@ -132,16 +137,15 @@ MAX_TOTAL = COMMIT_LIMITS["total_bytes"]
 SNAPSHOT_MISSING = "The workspace snapshot of the commit is missing."
 UNAVAILABLE = "A GitHub identity of the commit is not connected on this device."
 NOT_INSTRUCTING = "A co-author must be a human who instructed this task."
-NO_COAUTHOR = "A co-author has no own GitHub identity that can be named."
+NO_COAUTHOR = (
+    "A co-author has no own GitHub identity that can be named. Next step: commit without that co-author, or that"
+    " person connects an own GitHub account first."
+)
 NO_KEY = "The committer identity holds no signing key."
 COMPANY_SAME = "A commit of a company account has that account as author and committer."
 COMPANY_SIGNED = "A commit of a company account is signed with the key of that account."
 COMPANY_NO_KEY = (
     "The company account holds no signing key: an admin of the organization connects it again with a signing key."
-)
-COMPANY_NO_PERSON = (
-    "A commit of a company account names the person who gave the instruction as co-author: that person connects an"
-    " own GitHub account first."
 )
 OTHER_SIGNER = "The signing record names another GitHub account than the committer now."
 MERGE_PENDING = (
@@ -469,8 +473,13 @@ async def commit_identity(request: PrecheckRequest) -> dict[str, Any]:
         if human not in humans:  # the acting user is always one: the author of the turn's prompt
             raise CheckFailed("identity_forbidden", message=NOT_INSTRUCTING)
         found = await people.account(request.context, human)
-        if found is None:
-            raise _unavailable(COMPANY_NO_PERSON if company and human == resolved.acting_user else NO_COAUTHOR)
+        if company and human == resolved.acting_user:
+            # named when the person has an own account apart from the committing one; never a refusal (module
+            # docstring): the commit is the company account's either way
+            if found is None or found[0] == committer["account"]:
+                continue
+        elif found is None:
+            raise _unavailable(NO_COAUTHOR)
         co_authors.append({"name": found[1], "email": signing.noreply(*found)})
     signer: dict[str, Any] | None = committer["data"]
     if not committer["signing"] and params.get("signing") != "none":
@@ -557,7 +566,9 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
                 await _marked(github, repo, scratch, merged, prep=prep, sides=(base, theirs))
                 found = merged.plan
                 upload = sorted({merged.new[path][1] for path in merged.upload})
-            if found.files_changed == 0 and prep is None:
+            if found.files_changed == 0 and prep is None and request.params.get("allow_empty") is True:
+                found = Plan(parent_tree, [], 0)
+            elif found.files_changed == 0 and prep is None:
                 below = " below the listed paths" if request.params.get("paths") else ""
                 message = (
                     f"The workspace directory {checkout.directory(repo)} has no changes{below} against the branch."

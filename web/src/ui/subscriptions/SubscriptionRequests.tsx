@@ -4,7 +4,8 @@
 // it and since when (`NeedLine`). The entry stays as long as the hub names the need: it never expires by itself; one click
 // opens the login on "My subscriptions" at once, and a new login starts a new check when the provider's one ran out.
 import { ownerRequests, type SubscriptionRow } from '../../core/subscriptions/subscriptions';
-import { NeedLine, useTexts } from './ProviderList';
+import { NeedLine } from './ProviderList';
+import { useTexts } from './texts';
 
 export function SubscriptionRequests({
   rows,

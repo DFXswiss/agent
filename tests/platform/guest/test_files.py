@@ -325,6 +325,23 @@ def test_export_of_listed_paths(ws: Session, control_client: ControlClient, tmp_
         assert do_export(control_client, {"dir": "repo", "paths": bad}).json() == {"error": "path_invalid"}
 
 
+def test_export_with_head_sends_only_the_first_bytes(ws: Session, control_client: ControlClient) -> None:
+    """``head`` (ADR-390): each file only up to ``head`` bytes, the manifest's size and sha256 of the bytes sent."""
+    root = work(ws) / "repo"
+    root.mkdir()
+    (root / "big.bin").write_bytes(b"#!x\n" + b"\0" * 300_000)
+    (root / "small.sh").write_bytes(b"# a\n")
+    reply = do_export(control_client, {"dir": "repo", "paths": ["big.bin", "small.sh"], "head": 4})
+    manifest, contents, _ = unpack(reply.body)
+    assert contents == {"big.bin": b"#!x\n", "small.sh": b"# a\n"}
+    assert manifest["files"] == [
+        {"path": "big.bin", "size": 4, "sha256": hashlib.sha256(b"#!x\n").hexdigest(), "mode": "100644"},
+        {"path": "small.sh", "size": 4, "sha256": hashlib.sha256(b"# a\n").hexdigest(), "mode": "100644"},
+    ]
+    refused = do_export(control_client, {"dir": "repo", "head": 0}).json()
+    assert (refused["error"], refused["detail"]["pointers"]) == ("request_invalid", ["/head"])
+
+
 def test_export_of_the_whole_workspace(ws: Session, control_client: ControlClient, tmp_path: Path) -> None:
     """``dir`` exactly ``.`` exports the whole workspace (the work VM sync, KOR-29); ``.git`` directories, protected
     names, links and special files are still left out, and the import still refuses ``.``."""
