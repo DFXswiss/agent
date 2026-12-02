@@ -34,10 +34,11 @@ import {
 } from './load';
 import { Choices } from '../../charts/RangeSwitch';
 import { Age, Metric, Toggle } from './parts';
-import { StatusBadge } from './status';
+import { LevelBadge } from './status';
 import { useUnits } from './units';
 import { OverviewNotes, selectTitles, useMonitoringView } from './view';
 import '../../../core/i18n/lazy/deviceload';
+import '../../../core/i18n/lazy/identities';
 
 /** Rows shown at first, added per move, rendered at most. */
 export const LOAD_SIZE = 100;
@@ -212,7 +213,13 @@ function Job({ item, now }: { readonly item: MonitoredWorkvm; readonly now: numb
   );
 }
 
-function RamValues({ row }: { readonly row: LoadVmRow }) {
+/**
+ * The RAM cells of a VM row of the device load. Unlike the monitoring tree's `MemoryValues` (`memory.tsx`), which shows
+ * the newest sample as it is (greyed when stale) and leaves out what was not measured, every cell here is always
+ * present - what the VM holds on the device and what it was given beside the in-VM values - and reads "unavailable"
+ * without a fresh sample (`vmRam`), so the rows of one category line up.
+ */
+function LoadRamValues({ row }: { readonly row: LoadVmRow }) {
   const { t } = useI18n();
   const units = useUnits();
   const or = useOrUnavailable();
@@ -240,7 +247,9 @@ function RamValues({ row }: { readonly row: LoadVmRow }) {
   );
 }
 
-function CpuValues({ row }: { readonly row: LoadVmRow }) {
+/** The CPU cells of a VM row of the device load: always present, "unavailable" without a fresh sample (`vmCpu`), like
+ * `LoadRamValues` beside the tree's `CpuValues` (`memory.tsx`). */
+function LoadCpuValues({ row }: { readonly row: LoadVmRow }) {
   const { t } = useI18n();
   const units = useUnits();
   const or = useOrUnavailable();
@@ -282,11 +291,11 @@ function VmView({ row }: { readonly row: LoadVmRow }) {
         <span className="font-mono text-sm" data-testid="load.vm.name">
           {work === null ? id : <NoName t={t} text={t('monitoring.workvm')} id={id} showId />}
         </span>
-        <StatusBadge of={row.mode === 'ram' ? 'memory' : 'cpu'} level={level} testId="load.vm.status" />
+        <LevelBadge of={row.mode === 'ram' ? 'memory' : 'cpu'} level={level} testId="load.vm.status" />
         <Age item={row.item} testId="load.vm.age" />
       </div>
       <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-        {row.mode === 'ram' ? <RamValues row={row} /> : <CpuValues row={row} />}
+        {row.mode === 'ram' ? <LoadRamValues row={row} /> : <LoadCpuValues row={row} />}
         <Tasks row={row} />
         {work !== null && <Job item={work} now={row.now} />}
       </dl>
@@ -438,7 +447,7 @@ export function DeviceLoadPage({ org }: { readonly org: string }) {
       </h1>
       {state === null ? (
         <p className="text-gray-600" role="status" data-testid="load.checking">
-          {t('deviceload.checking')}
+          {t('identities.unverified')}
         </p>
       ) : admin ? (
         <>

@@ -2,7 +2,6 @@
   "title": "Device load",
   "intro": "What uses the RAM and the cores of each device, from the newest measured sample.",
   "back": "Back to monitoring",
-  "checking": "Checking your role in this organization…",
   "forbidden": "Only admins of the organization see the device load.",
   "empty": "No devices to show yet.",
   "mode.label": "Show",

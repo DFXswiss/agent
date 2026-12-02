@@ -2,7 +2,6 @@
   "title": "Gerätelast",
   "intro": "Was den Arbeitsspeicher und die Kerne jedes Geräts belegt, aus der neuesten Messung.",
   "back": "Zurück zum Monitoring",
-  "checking": "Ihre Rolle in dieser Organisation wird geprüft …",
   "forbidden": "Nur Admins der Organisation sehen die Gerätelast.",
   "empty": "Noch keine Geräte vorhanden.",
   "mode.label": "Anzeigen",

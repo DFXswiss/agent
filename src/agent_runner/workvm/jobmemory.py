@@ -44,6 +44,8 @@ MAX_INTERVAL_MS = 3_600_000
 MAX_STEP_MS = 2**31 - 1
 """The largest step the hub stores (`step_ms integer`, `bodies.Int4Positive`): a larger one would get the whole item
 refused there, so the runner refuses it first."""
+MAX_TIME_MS = 253_402_300_799_999
+"""9999-12-31T23:59:59.999Z, the latest time a `datetime` holds: the bound of the VM's start and end."""
 CLOCK_SLACK = timedelta(seconds=60)
 """How far the VM's clock may lie from the runner's for the job's own start and end to count (a work VM takes the
 host's time at boot; a larger difference means a clock the session changed, and the runner's window is used)."""
@@ -139,11 +141,20 @@ def parse(result: ShellResult) -> Timeline | str:  # noqa: PLR0911 - one return 
             _count(answer["peak_bytes"]),
             _count(answer["oom_kills"]),
             tuple(points),
-            _count(answer["started_at"]),
-            _count(answer["ended_at"]),
+            _time(answer["started_at"]),
+            _time(answer["ended_at"]),
         )
     except ValueError:
         return "invalid"
+
+
+def _time(value: object) -> int | None:
+    """A time of the VM's clock in milliseconds since the epoch that a `datetime` can hold (up to the end of year
+    9999); the VM's root is the session, so a larger one is refused, never turned into an exception later."""
+    found = _count(value)
+    if found is not None and found > MAX_TIME_MS:
+        raise ValueError("time")
+    return found
 
 
 async def fetch(shell: Shell, job_id: str) -> Timeline | str:
@@ -153,11 +164,15 @@ async def fetch(shell: Shell, job_id: str) -> Timeline | str:
 
 
 def _anchor(ms: int | None, low: datetime, high: datetime) -> datetime | None:
-    """A time the VM named, when it lies within `[low, high]` widened by `CLOCK_SLACK`; else None."""
+    """A time the VM named, when it lies within `[low, high]` widened by `CLOCK_SLACK`; else None (also for a time the
+    platform cannot turn into a date: the runner's window counts then)."""
     if ms is None:
         return None
-    moment = datetime.fromtimestamp(ms / 1000, UTC)
-    return moment if low - CLOCK_SLACK <= moment <= high + CLOCK_SLACK else None
+    try:
+        moment = datetime.fromtimestamp(ms / 1000, UTC)
+        return moment if low - CLOCK_SLACK <= moment <= high + CLOCK_SLACK else None
+    except (ValueError, OverflowError, OSError):
+        return None
 
 
 def item(

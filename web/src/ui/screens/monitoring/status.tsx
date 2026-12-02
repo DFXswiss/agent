@@ -15,8 +15,11 @@ const COLORS: Readonly<Record<StatusLevel | 'none', string>> = {
   none: 'bg-gray-100 text-gray-700',
 };
 
-/** One badge: "RAM: tight", "CPU: at the limit", or "unavailable" without a level. */
-export function StatusBadge(props: {
+/**
+ * One badge of a resource level: "RAM: tight", "CPU: at the limit", or "unavailable" without a level. (The task lists'
+ * `StatusBadge`, `screens/tasks/tickets.tsx`, shows the state of a captured task: another value, another list.)
+ */
+export function LevelBadge(props: {
   readonly of: 'memory' | 'cpu';
   readonly level: StatusLevel | null;
   readonly testId: string;
@@ -41,9 +44,9 @@ export function VmStatusBadges(props: { readonly status: VmStatus | null; readon
   return (
     <>
       {status.memory !== null && (
-        <StatusBadge of="memory" level={status.memory} testId={`${props.prefix}.status.memory`} />
+        <LevelBadge of="memory" level={status.memory} testId={`${props.prefix}.status.memory`} />
       )}
-      {status.cpu !== null && <StatusBadge of="cpu" level={status.cpu} testId={`${props.prefix}.status.cpu`} />}
+      {status.cpu !== null && <LevelBadge of="cpu" level={status.cpu} testId={`${props.prefix}.status.cpu`} />}
     </>
   );
 }

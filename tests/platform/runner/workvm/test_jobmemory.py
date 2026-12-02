@@ -114,6 +114,9 @@ def test_a_complete_answer() -> None:
         (result({**ANSWER, "samples": [[0, 1, 2, 0, 0, 0.5]]}), "invalid"),
         (result({**ANSWER, "peak_bytes": -1}), "invalid"),
         (result({**ANSWER, "started_at": "x"}), "invalid"),
+        # a time past year 9999 (the session is root in its VM): refused, never an exception at the teardown
+        (result({**ANSWER, "started_at": 2**53 - 1}), "invalid"),
+        (result({**ANSWER, "ended_at": jobmemory.MAX_TIME_MS + 1}), "invalid"),
     ],
 )
 def test_anything_else_is_no_timeline(answer: ShellResult, reason: str) -> None:
@@ -208,6 +211,30 @@ def test_the_job_s_own_times_anchor_the_timeline(
 
     remember(Shell(result(answer)), report, [])
     assert (sent[0]["started_at"][11:23], sent[0]["ended_at"][11:23]) == expected
+
+
+def test_a_time_the_platform_cannot_hold_falls_back_to_the_runner_s_window(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`_anchor` never raises: a time `datetime` cannot turn into a date (here: an epoch the platform refuses) leaves
+    the runner's window, so `remember` keeps its promise to never raise."""
+    timeline = jobmemory.parse(result({**ANSWER, "started_at": jobmemory.MAX_TIME_MS, "ended_at": None}))
+    assert not isinstance(timeline, str)
+
+    class Refusing(datetime):
+        @classmethod
+        def fromtimestamp(cls, *_args: Any, **_kwargs: Any) -> Any:
+            raise OverflowError("timestamp out of range for platform time_t")
+
+    monkeypatch.setattr(jobmemory, "datetime", Refusing)
+    body = jobmemory.item(
+        timeline,
+        job_id="j-0a1b2c3d4e5f",
+        run_id=None,
+        workvm_id="wvm-0a1b2c3d",
+        session_id="0193000a-0000-7000-8000-0000000000a2",
+        started_at=T0,
+        ended_at=T0 + timedelta(seconds=20),
+    )
+    assert (body["started_at"][11:23], body["ended_at"][11:23]) == ("12:00:00.000", "12:00:20.000")
 
 
 def test_remember_without_a_reporter_reads_nothing() -> None:

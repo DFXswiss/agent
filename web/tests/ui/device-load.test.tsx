@@ -229,7 +229,7 @@ describe('device load', () => {
 
   it('waits for the verified log of an organization', async () => {
     await setup({ path: () => '/o/01930000-0000-7000-8000-0000000000ff/monitoring?view=load' });
-    expect(screen.getByTestId('load.checking')).toHaveTextContent('Checking your role in this organization…');
+    expect(screen.getByTestId('load.checking')).toHaveTextContent('The organization is being checked…');
   });
 
   it('shows the RAM of every device with its categories, VMs and footnote', async () => {
