@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 from agent_platform import customfields, labels, sessions, taskhistory, taskimport, tasks, taskviews, tickets
+from agent_platform.account import Account
 from agent_platform.errors import PlatformError
 from agent_runner.crypto.ids import uuid7
 
@@ -227,6 +228,32 @@ def test_person_names_prefer_the_person_and_fall_back_to_its_agent() -> None:
             return self
 
     assert tickets.person_names(Directory(), ORG) == {"u1": "Ada", "u2": "Bob"}  # type: ignore[arg-type]
+
+
+def test_a_reading_command_asks_each_source_once() -> None:
+    """`Account.cached_reads`: a repeated `GET` is answered from its first answer (a copy), writes always go to the
+    hub, and outside it every request goes to the hub."""
+    asked: list[tuple[str, str]] = []
+
+    class Client:
+        def call(self, method: str, path: str, body: object | None = None) -> dict[str, Any]:
+            asked.append((method, path))
+            return {"rows": [len(asked)]}
+
+    account = object.__new__(Account)
+    account.client = Client()  # type: ignore[assignment]
+    account._reads = None
+    with account.cached_reads():
+        first = account.call("GET", "/a")
+        first["rows"].append("changed")
+        assert account.call("GET", "/a") == {"rows": [1]}
+        with account.cached_reads():  # nested: the same cache
+            assert account.call("GET", "/a") == {"rows": [1]}
+        account.call("POST", "/a", {})
+        account.call("POST", "/a", {})
+    assert account._reads is None
+    account.call("GET", "/a")
+    assert asked == [("GET", "/a"), ("POST", "/a"), ("POST", "/a"), ("GET", "/a")]
 
 
 def test_checks_the_parser_guards(monkeypatch: pytest.MonkeyPatch) -> None:

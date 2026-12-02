@@ -607,7 +607,13 @@ def not_unique(account: Account, rows: list[dict[str, Any]]) -> list[dict[str, A
 
 
 def view_apply(account: Account, org: str, view: str) -> dict[str, Any]:
-    """`task view apply` (module docstring)."""
+    """`task view apply` (module docstring): it only reads, so every source (the logs, names, definitions, labels,
+    the task pages and their `task.fields`) is asked once (`Account.cached_reads`)."""
+    with account.cached_reads():
+        return _applied(account, org, view)
+
+
+def _applied(account: Account, org: str, view: str) -> dict[str, Any]:
     found = listed(views(account, uuid_argument(org)))
     ref = find_view(found, view)
     chosen = found[ref]

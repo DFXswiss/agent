@@ -34,7 +34,9 @@ Everything the tool uses is verified like a browser verifies it:
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+import contextlib
+import copy
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, cast
 from urllib.parse import urlencode
@@ -168,6 +170,8 @@ class Account:
     _logs: dict[str, VerifiedLog] = field(default_factory=dict)
     _learned: KeyRing = field(default_factory=dict)
     _former: dict[str, bytes] | None = None
+    _reads: dict[str, dict[str, Any]] | None = None
+    """The answers of `GET` requests within `cached_reads` (None: every request goes to the hub)."""
 
     @classmethod
     def open(cls, home: Home, platform_root: str | None = None) -> Account:
@@ -279,7 +283,23 @@ class Account:
         return found
 
     def call(self, method: str, path: str, body: object | None = None) -> dict[str, Any]:
-        return self.client.call(method, path, body)
+        if method != "GET" or self._reads is None:
+            return self.client.call(method, path, body)
+        if path not in self._reads:
+            self._reads[path] = self.client.call(method, path, body)
+        return copy.deepcopy(self._reads[path])
+
+    @contextlib.contextmanager
+    def cached_reads(self) -> Iterator[None]:
+        """Within a command that only reads (`task view apply`): each `GET` goes to the hub once, a repetition is
+        answered from its first answer, so reading the same source for several workgroups or steps stays within the
+        hub's rate limit. Never around a write: a read after it must see it."""
+        outer = self._reads
+        self._reads = {} if outer is None else outer
+        try:
+            yield
+        finally:
+            self._reads = outer
 
     def upgrade(self, path: str) -> tuple[str, dict[str, str]]:
         """The WebSocket URL and signed upgrade headers of `path` (`AgentClient.upgrade`)."""
