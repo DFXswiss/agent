@@ -52,6 +52,8 @@ class FakeTmux:
     broken: set[str] = field(default_factory=set)
     loaded: list[str] = field(default_factory=list)
     """The texts of `load-buffer` (standard input)."""
+    unkillable: set[str] = field(default_factory=set)
+    """Sessions `kill-session` cannot end."""
 
     def add(self, session: str = SESSION, task: str = TASK, user: str = USER) -> None:
         self.sessions[f"s-{session}"] = {localhost.TASK_OPTION: task, localhost.USER_OPTION: user}
@@ -80,6 +82,8 @@ class FakeTmux:
         elif command == "show-environment":
             code = 0 if "-g" not in args and args[-1] in self.environment else 1
             out = f"{args[-1]}={self.environment.get(args[-1], '')}"
+        elif command == "kill-session" and name in self.unkillable:
+            code = 1  # tmux could not end it: the session stays
         elif command == "kill-session":
             self.sessions.pop(name, None)
         elif command == "load-buffer":
@@ -335,6 +339,28 @@ def test_a_session_closed_before_the_bridge_took_it_ends_on_the_computer(tmp_pat
     assert hub.reports == [(SESSION, {"state": "working"}), (SESSION, {"state": "stopped"})]
     assert found.followed == {}
     assert lines(found) == [f"stopped_before_adoption session_id={SESSION}"]
+
+
+def test_the_end_is_reported_only_once_the_tmux_session_is_gone(tmp_path: Path, hub: Hub) -> None:
+    """Follow-up to #399: a kill that fails reports nothing, so the hub keeps its stop and the next tick tries again."""
+    fake = FakeTmux()
+    fake.add()
+    fake.unkillable.add(NAME)
+    hub.add(state="stopped")
+    found = bridge(tmp_path, hub, fake)
+    hub.control = "stop"
+    found.tick()
+    assert NAME in fake.sessions
+    assert hub.reports == [(SESSION, {"state": "working"})]  # no end reported
+    assert found.refused == set()
+    assert found.followed == {}
+    assert lines(found) == [f"stop_failed session_id={SESSION}"]
+    fake.unkillable.clear()
+    hub.control = "stop"  # the hub still keeps it
+    found.tick()
+    assert NAME not in fake.sessions
+    assert hub.reports[-1] == (SESSION, {"state": "stopped"})
+    assert lines(found)[-1] == f"stopped_before_adoption session_id={SESSION}"
 
 
 def test_an_ended_session_is_asked_again_while_the_hub_is_away(tmp_path: Path, hub: Hub) -> None:

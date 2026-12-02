@@ -27,7 +27,7 @@ Every `TICK_S` the bridge
 - sends the heartbeat every `HEARTBEAT_S`; its answer carries a pending control: `interrupt` presses Escape, `stop`
   ends the tmux session (also for a session the hub ended because its task was closed: the hub answers its heartbeats
   with `stop` until the bridge reports the end, and a session closed before the bridge took it is asked once and
-  ended the same way);
+  ended the same way: its tmux session first, the report of the end only once it is gone);
 - ends a session whose tmux session is gone: the rest of its text log (`finish`: an open tool call as `interrupted`),
   then `stopped`. A session the hub ended otherwise (it refuses the heartbeat; the computer was away for
   `local_unreachable`) is no longer followed and nothing open is closed; its status line says so and that a new
@@ -152,14 +152,7 @@ class Bridge:
             self._not_adopted(session_id, name, "options_mismatch", report=bool(row.get("local_session")))
             return
         if row.get("state") not in LIVE:
-            stop = self._stop_kept(session_id)
-            if stop is None:
-                return  # unreachable: asked again at the next tick
-            if stop:  # its task was closed before the bridge took it: Claude Code ends on this computer too
-                self.terminal.kill_session(name)
-                self.line(f"stopped_before_adoption session_id={session_id}")
-                return
-            self._not_adopted(session_id, name, "session_ended", report=False)
+            self._ended_before_adoption(session_id, name)
             return
         wg = str(row["wg_id"])
         org = find_org(self.account, wg)
@@ -184,19 +177,37 @@ class Bridge:
         # a stop or interrupt sent while the session was still `requested` comes with this first answer
         self._control(followed, answer.get("control"))
 
-    def _stop_kept(self, session_id: str) -> bool | None:
-        """An ended session for which the hub keeps a `stop` (its task was closed): True when the hub answers the
-        report with it, False when it refuses the report (ended without one), None when it cannot be asked now."""
+    def _ended_before_adoption(self, session_id: str, name: str) -> None:
+        """A session the hub ended before the bridge took it: with a kept stop (its task was closed) Claude Code ends
+        on this computer too - the tmux session first, the report of the end only once it is gone (follow-up to
+        #399); without one it is not adopted; an unreachable hub is asked again at the next tick."""
+        stop = self._stop_kept(session_id)
+        if stop is None:
+            return
+        if not stop:
+            self._not_adopted(session_id, name, "session_ended", report=False)
+            return
+        if not self.terminal.kill_session(name) and self.terminal.has_session(name):
+            # still running: the hub keeps its stop, so the next tick asks and kills again
+            self.line(f"stop_failed session_id={session_id}")
+            return
+        with contextlib.suppress(PlatformError):  # the end: the hub's kept stop is done
+            self.account.call("POST", f"/v1/sessions/{segment(session_id)}/local", {"state": stop})
+        self.line(f"stopped_before_adoption session_id={session_id}")
+
+    def _stop_kept(self, session_id: str) -> str | None:
+        """An ended session for which the hub keeps a `stop` (its task was closed): its final state when the hub
+        answers the report with the stop, '' when it refuses the report (ended without one), None when it cannot be
+        asked now. The caller reports the end only after the tmux session is gone (follow-up to #399)."""
         path = f"/v1/sessions/{segment(session_id)}/local"
         try:
             answer = self.account.call("POST", path, {"state": "working"})
         except PlatformError as error:
-            return False if error.code == "hub_refused" else None
+            return "" if error.code == "hub_refused" else None
         if not (isinstance(answer, dict) and answer.get("control") == "stop"):
-            return False
-        with contextlib.suppress(PlatformError):
-            self.account.call("POST", path, {"state": "stopped"})  # the end: the hub's kept stop is done
-        return True
+            return ""
+        state = answer.get("state")
+        return state if state in ("stopped", "failed") else "stopped"
 
     def _not_adopted(self, session_id: str, name: str, cause: str, *, report: bool) -> None:
         """A session that did not take: its status line, its task (where the hub still takes it) and the log."""
