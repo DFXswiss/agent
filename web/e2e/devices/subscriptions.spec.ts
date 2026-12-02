@@ -5,7 +5,9 @@
 // and on both phones (layout, touch targets and accessibility). The pictures of the card and the page are kept in the
 // test output. "Who used how much" (KOR-75, ADR-103): the
 // device reports a session's tokens on that subscription; the page shows the person, the tokens and the estimated share
-// of the measured 5-hour window, then the week and a chosen span.
+// of the measured 5-hour window, then the week and a chosen span. The course of "net free" (SUB-HISTORY, ADR-091 §3c):
+// the measurement the hub kept is the chart's newest point at the top of the page – tooltip, data table, ranges and
+// "Fable" – checked as text only (E-46).
 import { expect, test } from '../fixtures/test.ts';
 import { answer, reportQuotas } from '../helpers/credentials.ts';
 import { mainSession, walk } from '../helpers/director.ts';
@@ -142,10 +144,6 @@ test('"net free" over time stands at the top: a line per provider, its exact val
     await page.mouse.move(box.x + box.width - 1, box.y + box.height / 2);
     await expect(history.getByTestId('monitoring.chart.tooltip')).toContainText('Claude: 10.6%');
   }
-  await page.screenshot({ path: info.outputPath('history.png'), fullPage: true });
-  await page.emulateMedia({ colorScheme: 'dark' });
-  await page.screenshot({ path: info.outputPath('history-dark.png'), fullPage: true });
-  await page.emulateMedia({ colorScheme: 'light' });
   // the exact values in the data table, newest step first; the steps before the measurement are gaps
   await history.getByTestId('monitoring.chart.table-toggle').click();
   const rows = history.getByTestId('monitoring.chart.table.row');

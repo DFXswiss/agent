@@ -133,7 +133,7 @@ describe('the course of "net free"', () => {
     let answer: () => unknown = () => new Promise(() => undefined);
     t.client.on(HISTORY, () => answer());
     page(t);
-    expect(await screen.findByTestId('subscriptions.history.loading')).toHaveTextContent('Loading the course…');
+    expect(await screen.findByTestId('subscriptions.history.loading')).toHaveTextContent('Loading chart…');
     answer = () => {
       throw new HubError('forbidden', 403);
     };
@@ -142,7 +142,7 @@ describe('the course of "net free"', () => {
     });
     const failed = await screen.findByTestId('subscriptions.history.failed');
     expect(failed).toHaveAttribute('data-code', 'forbidden');
-    expect(failed).toHaveTextContent('The course could not be loaded:');
+    expect(failed).toHaveTextContent('Net free over time: the series could not be loaded (forbidden).');
     expect(screen.queryByTestId('subscriptions.history.loading')).toBeNull();
     answer = () => course();
     fireEvent.click(screen.getByTestId('subscriptions.history.reload'));

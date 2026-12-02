@@ -11,15 +11,16 @@
 //   `core/monitoring/series.ts`: 24 h in 5-minute steps, 7 days in 30 minutes, 30 days in 2 hours, 90 days in 6 hours),
 //   the window aligned to the step (`seriesWindow`);
 // - per step, every row of the page as it was then: the row as listed now (provider, name, use – so "view only" and the
-//   provider follow the page) with the newest measurement up to the step's end (`sampleAt`) – the step's own, or an
-//   earlier one at most `STALE_MS` old; a subscription without one counts in no total, as on the page;
+//   provider follow the page) with its newest measurement up to the step's end (`sampleAt`, whatever its age, as the
+//   page counts the newest reading of every subscription; the hub also gives the newest one before the range); a
+//   subscription without one counts in no total, as on the page;
 // - a token file (only for the holder of the platform role `operator`, `operatorOrgs`) is a row of its own unless an own
 //   record carries its name: then it is that record (its reading when the record has none of its own), as on the page;
 // - the switch "Fable" (`forFable`) and the providers' totals (`providerGroups`) are the page's, at the step's end (now
 //   for the current step) – so the chart follows the switch exactly as the list does, and the hub stores no second
 //   series;
-// - a step in which no subscription of a provider has a measurement is null: a gap, never a line over missing
-//   measurements.
+// - a step in which no subscription of a provider was measured – none in the step and none at most `STALE_MS` before its
+//   end (`measuredProviders`) – is null: a gap, never a line over a time in which nothing was measured.
 //
 // One line per provider the page lists, in the page's order of providers.
 import { operatorSubscription, type OperatorSubscription } from '../credentials/orgQuotas';
@@ -49,9 +50,10 @@ export const historyRange = (id: string): Range =>
   HISTORY_RANGES.find((range) => range.id === id) ??
   HISTORY_RANGES.find((range) => range.id === DEFAULT_HISTORY_RANGE)!;
 
-/** How old a measurement may be at the end of a step and still count there: two measurement rounds (the devices
- *  measure every 15 minutes), so a round that ends just after a step boundary or one missed report leaves no gap, and
- *  a subscription that is no longer measured leaves the totals after half an hour. */
+/** How old the newest measurement of a provider may be at the end of a step for the step to have a point: two
+ *  measurement rounds (the devices measure every 15 minutes), so a round that ends just after a step boundary or one
+ *  missed report leaves no gap, and a time without any measurement is a gap after half an hour. A time window of its
+ *  own: `STALE_MS` of `core/monitoring/overview.ts` (60 s) marks a live monitoring value as stale. */
 export const STALE_MS = 30 * 60 * 1000;
 
 /** One measurement of a subscription record: its time, its reading and the hub's states at that time. */
@@ -158,20 +160,21 @@ export async function loadHistory(context: RequestsContext, range: Range, now: n
   return parseHistory(await context.client.request('GET', historyTarget(window)), window, operatorOrgs(context));
 }
 
-/** The newest sample up to `end` (exclusive) that is at most `STALE_MS` old there or lies in the step that ends at
- *  `end`; null without one. `samples` oldest first. */
-export function sampleAt<T extends { readonly at: number }>(
-  samples: readonly T[],
-  start: number,
-  end: number,
-): T | null {
+/** The newest sample before `end`, whatever its age (the page counts the newest reading of every subscription); null
+ *  without one. `samples` oldest first. */
+export function sampleAt<T extends { readonly at: number }>(samples: readonly T[], end: number): T | null {
   let found: T | null = null;
   for (const sample of samples) {
     if (sample.at >= end) break;
     found = sample;
   }
-  return found !== null && (found.at >= start || end - found.at <= STALE_MS) ? found : null;
+  return found;
 }
+
+/** A sample that lies in the step `[start, end)` or is at most `STALE_MS` old at its end: the subscription was being
+ *  measured then. */
+export const fresh = (sample: { readonly at: number } | null, start: number, end: number): boolean =>
+  sample !== null && (sample.at >= start || end - sample.at <= STALE_MS);
 
 /** A row as it was measured by `sample` (null: not measured then – it counts in no total). */
 function measured(row: SubscriptionRow, sample: RecordSample | FileSample | null): SubscriptionRow {
@@ -189,28 +192,35 @@ function measured(row: SubscriptionRow, sample: RecordSample | FileSample | null
   return { ...row, reading: sample.reading, usage: sample.usage, fableUsage: sample.fableUsage, fableWindows: null };
 }
 
-/** Every row of the page as it was measured in the step `[start, end)` (module comment). */
-export function rowsAt(
+/** The newest measurement of a row of the page before `end` (module comment). */
+function sampleOf(history: History, row: SubscriptionRow, end: number): RecordSample | FileSample | null {
+  if (row.source === 'operator') return sampleAt(history.files.get(row.key.slice('operator:'.length)) ?? [], end);
+  const own = sampleAt(history.records.get(row.key) ?? [], end);
+  // a token file named like the record is that subscription: its reading when the record has none of its own
+  return own ?? (row.name === null ? null : fileByName(history, row.name, end));
+}
+
+function fileByName(history: History, name: string, end: number): FileSample | null {
+  for (const [label, samples] of history.files) {
+    if (label.toLowerCase() === name.toLowerCase()) return sampleAt(samples, end);
+  }
+  return null;
+}
+
+/** Every row of the page as it was measured before `end`: with its newest measurement (module comment). */
+export function rowsAt(history: History, rows: readonly SubscriptionRow[], end: number): SubscriptionRow[] {
+  return rows.map((row) => measured(row, sampleOf(history, row, end)));
+}
+
+/** The providers with a subscription measured in the step `[start, end)` or at most `STALE_MS` before its end: the
+ *  others have a gap there. */
+export function measuredProviders(
   history: History,
   rows: readonly SubscriptionRow[],
   start: number,
   end: number,
-): SubscriptionRow[] {
-  const fileOf = (label: string) => sampleAt(history.files.get(label) ?? [], start, end);
-  return rows.map((row) => {
-    if (row.source === 'operator') return measured(row, fileOf(row.key.slice('operator:'.length)));
-    const own = sampleAt(history.records.get(row.key) ?? [], start, end);
-    // a token file named like the record is that subscription: its reading when the record has none of its own
-    const named = own === null && row.name !== null ? fileByName(history, row.name, start, end) : null;
-    return measured(row, own ?? named);
-  });
-}
-
-function fileByName(history: History, name: string, start: number, end: number): FileSample | null {
-  for (const [label, samples] of history.files) {
-    if (label.toLowerCase() === name.toLowerCase()) return sampleAt(samples, start, end);
-  }
-  return null;
+): Set<string> {
+  return new Set(rows.filter((row) => fresh(sampleOf(history, row, end), start, end)).map((row) => row.provider));
 }
 
 /** The chart data: per step (x: its start in Unix seconds) the total of every provider the page lists (`series`: one
@@ -228,13 +238,15 @@ export function historyChart(
   for (let start = from; start < to; start += step * 1000) {
     const end = start + step * 1000;
     const totals = new Map(
-      providerGroups(forFable(rowsAt(history, rows, start, end), fable), Math.min(end, now)).map((group) => [
+      providerGroups(forFable(rowsAt(history, rows, end), fable), Math.min(end, now)).map((group) => [
         group.provider,
         group.headline?.freePercent ?? null,
       ]),
     );
+    const measuring = measuredProviders(history, rows, start, end);
     x.push(start / 1000);
-    providers.forEach((provider, index) => values[index]!.push(totals.get(provider) ?? null));
+    // the totals name every provider of the rows (`providerGroups` over the same rows)
+    providers.forEach((provider, index) => values[index]!.push(measuring.has(provider) ? totals.get(provider)! : null));
   }
   return { x, series: providers.map((provider, index) => ({ metric: provider, values: values[index]! })) };
 }

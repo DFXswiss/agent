@@ -1,18 +1,20 @@
 // U-WEB-subscriptions (history, SUB-HISTORY, ADR-091 section 3c): the course of "net free" – the answer of
 // `GET /v1/me/subscriptions/history` checked item by item (token files only of granted organizations, the newest per
-// step), the measurement of a row in a step (its own, an older one at most half an hour old, a token file named like
-// it), and the chart computed with the page's own totals: one line per provider, the switch "Fable", gaps for steps
-// without a measurement.
+// step), the measurement of a row up to a step's end (its newest, whatever its age, or a token file named like it), and
+// the chart computed with the page's own totals: one line per provider, the switch "Fable", gaps for steps in which no
+// subscription of a provider was measured.
 import { describe, expect, it } from 'vitest';
 import { RANGES, seriesWindow, type SeriesWindow } from '../../../src/core/monitoring/series';
 import { HubError } from '../../../src/core/net/signedFetch';
 import {
   DEFAULT_HISTORY_RANGE,
+  fresh,
   HISTORY_RANGES,
   historyChart,
   historyRange,
   historyTarget,
   loadHistory,
+  measuredProviders,
   parseHistory,
   rowsAt,
   sampleAt,
@@ -194,13 +196,21 @@ describe('parseHistory', () => {
 
 describe('sampleAt', () => {
   const samples = [{ at: T - 50 * MIN }, { at: T - 12 * MIN }];
-  it('takes the newest sample before the end: its own step or at most half an hour old', () => {
-    expect(sampleAt(samples, T - 15 * MIN, T - 10 * MIN)).toEqual({ at: T - 12 * MIN });
-    expect(sampleAt(samples, T - 5 * MIN, T)).toEqual({ at: T - 12 * MIN });
-    expect(sampleAt(samples, T + 15 * MIN, T + 20 * MIN)).toBeNull(); // 32 minutes old
-    expect(sampleAt(samples, T - 15 * MIN - STALE_MS, T - 10 * MIN - STALE_MS)).toEqual({ at: T - 50 * MIN });
-    expect(sampleAt(samples, T - 60 * MIN, T - 55 * MIN)).toBeNull();
-    expect(sampleAt([], T, T + MIN)).toBeNull();
+  it('takes the newest sample before the end, whatever its age', () => {
+    expect(sampleAt(samples, T - 10 * MIN)).toEqual({ at: T - 12 * MIN });
+    expect(sampleAt(samples, T + 600 * MIN)).toEqual({ at: T - 12 * MIN });
+    expect(sampleAt(samples, T - 12 * MIN)).toEqual({ at: T - 50 * MIN });
+    expect(sampleAt(samples, T - 55 * MIN)).toBeNull();
+    expect(sampleAt([], T)).toBeNull();
+  });
+
+  it('calls a sample fresh in its step or at most half an hour before the end of the step', () => {
+    expect(fresh({ at: T - 12 * MIN }, T - 15 * MIN, T - 10 * MIN)).toBe(true);
+    expect(fresh({ at: T - 12 * MIN }, T - 5 * MIN, T)).toBe(true);
+    expect(fresh({ at: T - 12 * MIN }, T + 15 * MIN, T + 20 * MIN)).toBe(false); // 32 minutes old
+    expect(fresh({ at: T - 12 * MIN }, T + 13 * MIN, T + 18 * MIN)).toBe(true); // exactly 30 minutes
+    expect(STALE_MS).toBe(30 * MIN);
+    expect(fresh(null, T, T + MIN)).toBe(false);
   });
 });
 
@@ -240,7 +250,7 @@ describe('rowsAt and historyChart', () => {
   ];
 
   it('shows every row as it was measured in the step', () => {
-    const found = rowsAt(history, rows, T - 5 * MIN, T);
+    const found = rowsAt(history, rows, T);
     const byKey = new Map(found.map((item) => [item.key, item]));
     expect(byKey.get('own')!.reading!.windows).toHaveLength(3);
     expect(byKey.get('used')!.usage!.state).toBe('exhausted');
@@ -252,7 +262,28 @@ describe('rowsAt and historyChart', () => {
     expect(byKey.get('operator:seat-new')!.reading).toBeNull();
     expect(byKey.get('other')).toMatchObject({ reading: null, usage: null, fableUsage: null, fableWindows: null });
     // before every measurement: nothing
-    expect(rowsAt(history, rows, T - 30 * MIN, T - 25 * MIN).every((item) => item.reading === null)).toBe(true);
+    expect(rowsAt(history, rows, T - 25 * MIN).every((item) => item.reading === null)).toBe(true);
+    expect(measuredProviders(history, rows, T - 5 * MIN, T)).toEqual(new Set(['claude']));
+    expect(measuredProviders(history, rows, T - 30 * MIN, T - 25 * MIN)).toEqual(new Set());
+  });
+
+  it('counts an old reading as the page does while another subscription of the provider is measured', () => {
+    const old = parseHistory(
+      {
+        subscriptions: [
+          // exhausted, its device offline for two hours (the newest sample before the range)
+          { id: 'a', samples: [sample(T - 120 * MIN, [win('five_hour', 100)], false)] },
+          // measured now: 100 % left
+          { id: 'b', samples: [sample(T - 4 * MIN, [win('five_hour', 0)])] },
+        ],
+        operator: [],
+      },
+      WINDOW,
+      [],
+    );
+    const both = [row('a'), row('b')];
+    // the page shows (0 + 100) / 2 = 50 %; before b is measured nothing was measured recently: gaps
+    expect(historyChart(old, both, false, T).series[0]!.values).toEqual([null, null, null, null, null, 50]);
   });
 
   it('draws one line per provider with the totals of the page and gaps without a measurement', () => {

@@ -172,13 +172,15 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
    them at that time, a token file's entry as `GET /v1/orgs/{org}/quotas` gives it – written with each `quota` and
    `operator_quota` item (`agent_hub.subscriptions.history`; the devices measure every 15 minutes, so every round is a
    sample; the bucket bounds the rows when a device reports more often) and kept 90 days, like the rollups of the
-   monitoring (job `subscriptions.prune_history`). `GET /v1/me/subscriptions/history` gives per step of a span the
-   newest sample of each own record and, for the organizations the platform log grants them, of each token file. The
-   browser computes every point with the code of the page (`core/subscriptions/history.ts`): the rows as listed now
-   (provider, name, use – "view only" and the provider follow the page) with the newest measurement up to the step's
-   end that lies in the step or is at most 30 minutes old (two rounds), the switch "Fable" (`forFable`) and the
-   providers' totals (`providerGroups`) at the step's end. So the chart follows "Fable" without a second series, and a
-   step in which no subscription of a provider was measured is a gap, never a line over missing measurements. The
+   monitoring (job `subscriptions.prune_history`). `GET /v1/me/subscriptions/history` gives, of each own record and,
+   for the organizations the platform log grants them, of each token file, the newest sample before a span and the
+   newest sample of each of its steps. The browser computes every point with the code of the page
+   (`core/subscriptions/history.ts`): the rows as listed now (provider, name, use – "view only" and the provider follow
+   the page) with their newest measurement up to the step's end, whatever its age, as the page counts every
+   subscription's newest reading; the switch "Fable" (`forFable`) and the providers' totals (`providerGroups`) at the
+   step's end. So the chart follows "Fable" without a second series and shows the page's figure. A step in which no
+   subscription of a provider was measured – none in the step and none in the 30 minutes (two rounds) before its end –
+   is a gap, never a line over a time in which nothing was measured. The
    ranges and steps are those of the monitoring charts (24 h in 5 minutes, 7 days in 30 minutes, 30 days in 2 hours,
    90 days in 6 hours); the chart is the monitoring's (uPlot on wide screens with legend and tooltip, a sparkline of
    every line on a phone, the data table). Parity: `agent-platform subscriptions history --range --fable`.

@@ -509,6 +509,9 @@
    "MAX_LIST_ITEMS": "page",
    "MAX_SAFE_INTEGER": "integer"
   },
+  "src/agent_hub/subscriptions/history.py": {
+   "MAX_POINTS": "page"
+  },
   "src/agent_hub/subscriptions/routes.py": {
    "MAX_SAFE_INTEGER": "integer"
   },
@@ -1702,6 +1705,14 @@
   },
   "contracts/api/subscriptions-list.response.json": {
    "/properties/subscriptions/maxItems": "open"
+  },
+  "contracts/api/subscriptions-history.response.json": {
+   "/properties/operator/items/properties/subscriptions/items/properties/samples/maxItems": "page",
+   "/properties/operator/items/properties/subscriptions/maxItems": "answer",
+   "/properties/operator/maxItems": "answer",
+   "/properties/step/maximum": "integer",
+   "/properties/subscriptions/items/properties/samples/maxItems": "page",
+   "/properties/subscriptions/maxItems": "answer"
   },
   "contracts/api/subscriptions-usage.response.json": {
    "/$defs/count/maximum": "integer",

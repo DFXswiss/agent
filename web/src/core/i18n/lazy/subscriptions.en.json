@@ -18,8 +18,6 @@
   "net": "net {p} free",
   "history.title": "Net free over time",
   "history.title.fable": "Net free for Fable over time",
-  "history.loading": "Loading the course…",
-  "history.failed": "The course could not be loaded: {reason}",
   "state.usable": "usable",
   "state.unusable": "not usable",
   "view-only": "view only",

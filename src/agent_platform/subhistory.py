@@ -7,11 +7,13 @@ the step that holds now) and computes, as the web does, per step and provider th
 subscriptions listed by `subscriptions list` (`net` of the page: per subscription the product of the shares left of its
 counted windows - 5 hours and week, with `--fable` 5 hours and week of Fable -, 0 % while the hub's state counts it as
 not usable; one only to look at, one without a measurement and an unreadable one count in no total). A subscription
-counts in a step with its newest measurement up to the step's end that lies in the step or is at most `STALE_MS` old;
-a step without any is `null` (a gap). The token files of the organizations the verified platform log grants the
-operator's subscriptions count for the holder of the platform role `operator` (a file named like an own subscription is
-that subscription, as on the page). The answer: the range, its span and step, and per provider its points
-`{at, free_percent}` (the start of the step). A malformed answer of the hub is `response_invalid`.
+counts in a step with its newest measurement up to the step's end, whatever its age, as on the page (the hub also gives
+the newest one before the range); a step in which no subscription was measured - none in the step and none at most
+`STALE_MS` before its end - is `null` (a gap). The token files of the organizations the verified platform log grants
+the operator's subscriptions count for the holder of the platform role `operator` (a file named like an own
+subscription - its record's own name, the primary one's sealed name - is that subscription, as on the page). The
+answer: the range, its span and step, and per provider its points `{at, free_percent}` (the start of the step). A
+malformed answer of the hub is `response_invalid`.
 """
 
 from __future__ import annotations
@@ -32,7 +34,7 @@ RANGES = {"24h": (86_400, 300), "7d": (604_800, 1_800), "30d": (2_592_000, 7_200
 """Per range its length and step in seconds: those of the web (`RANGES` of `web/src/core/monitoring/series.ts`)."""
 DEFAULT_RANGE = "24h"
 STALE_MS = 30 * 60 * 1000
-"""How old a measurement may be at the end of a step and still count there (two measurement rounds of 15 minutes)."""
+"""How old the newest measurement may be at the end of a step for the step to have a point (two rounds of 15 min)."""
 OPERATOR = "operator"
 WHOLE = ("five_hour", "seven_day", "fullest")
 PROVIDER = ("claude", "Claude")
@@ -150,14 +152,26 @@ def figure(sample: dict[str, Any] | None, fable: bool, now: int) -> float | None
     return product * 100
 
 
-def sample_at(samples: list[dict[str, Any]], start: int, end: int) -> dict[str, Any] | None:
-    """The newest sample before `end` that lies in the step or is at most `STALE_MS` old there."""
+def sample_at(samples: list[dict[str, Any]], end: int) -> dict[str, Any] | None:
+    """The newest sample before `end`, whatever its age (the page counts the newest reading of every subscription)."""
     found = None
     for sample in samples:
         if sample["at"] >= end:
             break
         found = sample
-    return found if found is not None and (found["at"] >= start or end - found["at"] <= STALE_MS) else None
+    return found
+
+
+def fresh(sample: dict[str, Any] | None, start: int, end: int) -> bool:
+    """A sample in the step or at most `STALE_MS` old at its end: the subscription was being measured then."""
+    return sample is not None and (sample["at"] >= start or end - sample["at"] <= STALE_MS)
+
+
+def _record_name(entry: dict[str, Any]) -> str | None:
+    """The name a token file is matched by, as the web names the row: the record's own (the primary one's sealed name,
+    not `own sessions`); None for a record that does not open or has none."""
+    name = entry.get("record_name") if entry.get("primary") else entry.get("name")
+    return name if isinstance(name, str) else None
 
 
 def _view_only(entry: dict[str, Any]) -> bool:
@@ -214,22 +228,25 @@ def history(account: Account, range_id: str, fable: bool) -> dict[str, Any]:
     files = _files(account, answer, step, since)
     entries = overview(account)["subscriptions"] if records or files else []
     by_name = {label.lower(): samples for label, samples in files.items()}
-    names = {str(entry.get("name")).lower() for entry in entries}
-    rows = [(entry, records.get(entry["id"], []), by_name.get(str(entry.get("name")).lower(), [])) for entry in entries]
+    names = {name.lower() for entry in entries if (name := _record_name(entry)) is not None}
+    rows = []
+    for entry in entries:
+        name = _record_name(entry)
+        rows.append((entry, records.get(entry["id"], []), [] if name is None else by_name.get(name.lower(), [])))
     pool: dict[str, Any] = {"use": {"pool": True, "orgs": []}}
     rows += [(pool, samples, []) for label, samples in files.items() if label.lower() not in names]
     points = []
     for start in range(since, until, step * 1000):
         end = start + step * 1000
-        counted = []
+        counted, measuring = [], False
         for entry, own, named in rows:
-            if _view_only(entry):
-                continue
-            sample = sample_at(own, start, end) or sample_at(named, start, end)
-            found = None if sample is None else figure(sample, fable, min(end, now))
+            sample = sample_at(own, end) or sample_at(named, end)
+            measuring = measuring or fresh(sample, start, end)
+            found = None if sample is None or _view_only(entry) else figure(sample, fable, min(end, now))
             if found is not None:
                 counted.append(found)
-        points.append({"at": _text(start), "free_percent": sum(counted) / len(counted) if counted else None})
+        value = sum(counted) / len(counted) if counted and measuring else None
+        points.append({"at": _text(start), "free_percent": value})
     providers = [{"provider": PROVIDER[0], "name": PROVIDER[1], "points": points}] if rows else []
     span = {"since": _text(since), "until": _text(until), "step": step}
     return {"range": range_id, **span, "fable": fable, "providers": providers}

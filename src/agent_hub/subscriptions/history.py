@@ -23,12 +23,14 @@ browser computes the figure for every point of the chart with the code of the pa
 - `answer(connection, user, query, platform)`: `GET /v1/me/subscriptions/history?since&until&step`. The span is that
   of `agent_hub.analysis.reads.period` (`since` required, `until` default now, at most 92 days); `step` in seconds,
   at least `SAMPLE_SECONDS`, at most `MAX_POINTS` steps; else `400 request_invalid` with the pointer. The span is cut
-  into steps from `since`; per subscription the newest sample of each step with a measurement (`at` in the span), oldest
-  first. `subscriptions`: the caller's own records (rights and scope of `GET /v1/me/subscriptions`), by ID. `operator`:
-  per organization the caller is an active member of (`org:member`) and the verified platform log grants the
-  operator's subscriptions, the token files of its active platform devices (the scope of `GET /v1/orgs/{org}/quotas`)
-  per label, the newest of its devices per step; organizations by ID, labels by name. A step without a sample is
-  missing: the browser shows it as a gap.
+  into steps from `since`; per subscription first its newest sample before the span (when there is one: the page counts
+  every subscription with its newest reading, also an older one), then the newest sample of each step with a
+  measurement (`at` in the span), oldest first. `subscriptions`: the caller's own records (rights and scope of `GET
+  /v1/me/subscriptions`), by ID. `operator`: per organization the caller is an active member of
+  (`agent_hub.orgs.logs.member_orgs`) and the verified platform log grants the operator's subscriptions, the token files
+  of its active platform devices (the scope of `GET /v1/orgs/{org}/quotas`) per label, the newest of its devices per
+  step; organizations by ID, labels by name. The browser decides gaps (a step in which no subscription of a provider
+  was measured recently).
 """
 
 from __future__ import annotations
@@ -49,6 +51,7 @@ from agent_hub.errors import HubError
 from agent_hub.log.platform import PlatformState
 from agent_hub.models.quotas import OPERATOR_DEVICES, operator_entry, own_usage, subscription_usage
 from agent_hub.monitoring.rollup import BUCKET_SECONDS, ROLLUP_RETENTION, bucket_start
+from agent_hub.orgs.logs import member_orgs
 from agent_hub.subscriptions.store import reading_of
 
 Connection = psycopg.Connection[Any]
@@ -85,9 +88,17 @@ OPERATOR_SAMPLES = (
     f" WHERE o.device_id IN ({OPERATOR_DEVICES.replace('%s', '%(org)s')}) AND{IN_SPAN.format(table='o')}"
     f" ORDER BY o.label, {STEP_OF.format(table='o')}, o.at DESC"
 )
-MEMBER_ORGS = (
-    "SELECT org_id FROM hub.org_member WHERE principal_id = %s AND removed_seq IS NULL AND role IN ('admin', 'member')"
-    " ORDER BY org_id"
+OWN_BEFORE = (
+    "SELECT c.id, b.at, b.reading, b.state, b.fable_state FROM hub.credential c CROSS JOIN LATERAL ("
+    "SELECT s.at, s.reading, s.state, s.fable_state FROM hub.subscription_sample s WHERE s.credential_id = c.id"
+    " AND s.bucket <= %(since)s AND s.at < %(since)s ORDER BY s.bucket DESC LIMIT 1) b"
+    " WHERE c.owner_id = %(user)s AND c.kind = 'claude_subscription' ORDER BY c.id"
+)
+"""Per own record its newest sample before the span (through the primary key, one row each)."""
+OPERATOR_BEFORE = (
+    f"SELECT DISTINCT ON (o.label) o.label, o.at, o.entry FROM hub.operator_sample o"
+    f" WHERE o.device_id IN ({OPERATOR_DEVICES.replace('%s', '%(org)s')}) AND o.at < %(since)s"
+    " ORDER BY o.label, o.at DESC"
 )
 
 
@@ -168,22 +179,26 @@ def _params(query: Query, **more: Any) -> dict[str, Any]:
 
 def _own(connection: Connection, user: UUID, query: Query) -> list[dict[str, Any]]:
     found: dict[str, list[dict[str, Any]]] = {}
-    for record, at, reading, state, fable in connection.execute(OWN_SAMPLES, _params(query, user=user)):
-        sample = {"at": format_time(at), "reading": reading, "state": state, "fable_state": fable}
-        found.setdefault(str(record), []).append(sample)
-    return [{"id": record, "samples": samples} for record, samples in found.items()]
+    params = _params(query, user=user)
+    for statement in (OWN_BEFORE, OWN_SAMPLES):
+        for record, at, reading, state, fable in connection.execute(statement, params):
+            sample = {"at": format_time(at), "reading": reading, "state": state, "fable_state": fable}
+            found.setdefault(str(record), []).append(sample)
+    return [{"id": record, "samples": found[record]} for record in sorted(found)]
 
 
 def _operator(connection: Connection, org: UUID, query: Query) -> list[dict[str, Any]]:
     found: dict[str, list[dict[str, Any]]] = {}
-    for label, at, entry in connection.execute(OPERATOR_SAMPLES, _params(query, org=org)):
-        found.setdefault(str(label), []).append({"at": format_time(at), "entry": entry})
-    return [{"label": label, "samples": samples} for label, samples in found.items()]
+    params = _params(query, org=org)
+    for statement in (OPERATOR_BEFORE, OPERATOR_SAMPLES):
+        for label, at, entry in connection.execute(statement, params):
+            found.setdefault(str(label), []).append({"at": format_time(at), "entry": entry})
+    return [{"label": label, "samples": found[label]} for label in sorted(found)]
 
 
 def answer(connection: Connection, user: UUID, query: Query, platform: PlatformState | None) -> dict[str, Any]:
     """`GET /v1/me/subscriptions/history` (module docstring)."""
-    orgs = [UUID(str(row[0])) for row in connection.execute(MEMBER_ORGS, (user,))]
+    orgs = [org.id for org in member_orgs(connection, user)]
     granted = [org for org in orgs if platform is not None and platform.operator_subscribed(str(org))]
     return {
         "since": format_time(query.since),

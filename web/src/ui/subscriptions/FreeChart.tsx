@@ -17,7 +17,6 @@ import {
 import { providerName, type SubscriptionRow } from '../../core/subscriptions/subscriptions';
 import { Chart } from '../charts/Chart';
 import { RangeSwitch } from '../charts/RangeSwitch';
-import { useReason } from '../settings/sections/github/reason';
 import { useAppEnv } from '../shell/context';
 import { useUnits } from '../screens/monitoring/units';
 import { percent, useTexts } from './ProviderList';
@@ -64,7 +63,6 @@ function useHistory(rangeId: string) {
 
 export function FreeChart({ rows, fable }: { readonly rows: readonly SubscriptionRow[]; readonly fable: boolean }) {
   const { t } = useTexts();
-  const reason = useReason();
   const units = useUnits();
   const [rangeId, setRangeId] = useState(DEFAULT_HISTORY_RANGE);
   const range = historyRange(rangeId);
@@ -74,12 +72,14 @@ export function FreeChart({ rows, fable }: { readonly rows: readonly Subscriptio
     () => (read === null ? null : historyChart(read.history, rows, fable, read.at)),
     [read, rows, fable],
   );
+  const title = t(fable ? 'subscriptions.history.title.fable' : 'subscriptions.history.title');
   return (
     <section className="flex flex-col gap-2" data-testid="subscriptions.history" data-range={range.id}>
       <RangeSwitch ranges={HISTORY_RANGES} value={range} onChange={setRangeId} testId="subscriptions.history.range" />
       {error !== null && (
+        // the failure and loading texts of the monitoring charts (`EntityCharts`)
         <p role="alert" className="text-sm text-red-800" data-testid="subscriptions.history.failed" data-code={error}>
-          {t('subscriptions.history.failed', { reason: reason(error) })}{' '}
+          {t('monitoring.chart.failed', { title, code: error })}{' '}
           <button
             type="button"
             className="min-h-11 underline"
@@ -93,13 +93,13 @@ export function FreeChart({ rows, fable }: { readonly rows: readonly Subscriptio
       {data === null ? (
         error === null && (
           <p className="text-sm text-gray-600" data-testid="subscriptions.history.loading">
-            {t('subscriptions.history.loading')}
+            {t('monitoring.chart.loading')}
           </p>
         )
       ) : (
         <Chart
           id="subscriptions-free"
-          title={t(fable ? 'subscriptions.history.title.fable' : 'subscriptions.history.title')}
+          title={title}
           data={data}
           labels={data.series.map((series) => providerName(series.metric))}
           format={percent}

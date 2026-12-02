@@ -272,7 +272,7 @@ def test_the_history_lists_the_own_records_and_the_granted_token_files(keys: Key
         _reading(meter, writer, further, format_time(moment), window("seven_day", moment.minute))
         _reading(meter, reader, theirs, format_time(moment), window("seven_day", 1))
     assert meter.quota(writer.id, window("five_hour", 7), fetched=format_time(times[0])) == ("ok", None)
-    for moment in times:
+    for moment in [since - timedelta(minutes=50), since - timedelta(minutes=10), *times]:
         _snapshot(keys, format_time(moment), _subscription("seat-a", "usable", fetched_at=format_time(moment)))
     query = {"since": format_time(since), "until": format_time(since + timedelta(hours=1)), "step": "1800"}
     response = _history(writer, **query)
@@ -281,12 +281,19 @@ def test_the_history_lists_the_own_records_and_the_granted_token_files(keys: Key
     assert (found["since"], found["until"], found["step"]) == (query["since"], query["until"], 1800)
     by_id = {item["id"]: item["samples"] for item in found["subscriptions"]}
     assert set(by_id) == {primary, further}  # never another person's record
-    assert [sample["at"] for sample in by_id[further]] == [format_time(times[1]), format_time(times[2])]
+    # first the newest sample before the span (the page counts the newest reading, also an older one), then per step
+    before = since - timedelta(minutes=5)
+    assert [sample["at"] for sample in by_id[further]] == [
+        format_time(before),
+        format_time(times[1]),
+        format_time(times[2]),
+    ]
     assert [sample["reading"]["windows"][0]["used_percent"] for sample in by_id[further]] == [
+        before.minute,
         times[1].minute,
         times[2].minute,
     ]
-    assert by_id[further][0]["state"] == {"usable": True, "binding": "seven_day", "release": None}
+    assert by_id[further][1]["state"] == {"usable": True, "binding": "seven_day", "release": None}
     assert [sample["at"] for sample in by_id[primary]] == [format_time(times[0])]
     assert [item["id"] for item in found["subscriptions"]] == sorted(by_id)
     # the token files only for an organization the platform log grants them
@@ -297,7 +304,11 @@ def test_the_history_lists_the_own_records_and_the_granted_token_files(keys: Key
     assert org["org_id"] == keys.org
     [seat] = org["subscriptions"]
     assert seat["label"] == "seat-a"
-    assert [sample["at"] for sample in seat["samples"]] == [format_time(times[1]), format_time(times[2])]
+    assert [sample["at"] for sample in seat["samples"]] == [
+        format_time(since - timedelta(minutes=10)),
+        format_time(times[1]),
+        format_time(times[2]),
+    ]
     assert seat["samples"][0]["entry"]["state"] == "usable"
     # a device that left the organization is no longer counted
     keys.execute(

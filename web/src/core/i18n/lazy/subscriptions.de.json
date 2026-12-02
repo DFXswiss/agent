@@ -18,8 +18,6 @@
   "net": "netto {p} frei",
   "history.title": "Netto frei im Verlauf",
   "history.title.fable": "Netto frei für Fable im Verlauf",
-  "history.loading": "Verlauf wird geladen…",
-  "history.failed": "Der Verlauf konnte nicht geladen werden: {reason}",
   "state.usable": "nutzbar",
   "state.unusable": "nicht nutzbar",
   "view-only": "nur Ansicht",

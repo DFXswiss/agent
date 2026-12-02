@@ -15,7 +15,8 @@ measure only). The token is created on the device and never printed here.
   `login_needed`, `check_needed` (a check for humans) or `renewing` (the platform logs it in itself), with `need`
   `{cause, blocker}` and `since`; a refused token without a need (an older hub) is `login_needed` since the refusal;
   `unverifiable` with its code), `use`, `login` (the kind: `oauth_login`, `setup_token`, `login_token`),
-  `expires_at` of the access token, `plan` (`type`, `tier`) when the login reported it, the last reading
+  `expires_at` of the access token, `plan` (`type`, `tier`) when the login reported it, for the primary record its
+  own sealed name as `record_name` when it has one (`name` stays `own sessions`), the last reading
   (`week_percent`, `week_resets_at`, `window_percent`, `window_resets_at`, `measured_at`, `device_id`) and, for a
   further subscription that is not logged in or needs a login or a check, `next` with the command that logs it in.
   An own subscription whose account is already a subscription of one of the user's organizations (the hub's
@@ -328,6 +329,9 @@ def _entry(account: Account, meta: dict[str, Any], keys: dict[int, bytes]) -> di
         plan=_plan(body),
         mailbox=body["mailbox"]["email"] if "mailbox" in body else None,
     )
+    if meta["primary"] and isinstance(body.get("name"), str):
+        # the primary record's own name, by which a token file named like it is that subscription (as on the page)
+        entry["record_name"] = body["name"]
     if status not in ("logged_in", "renewing") and not meta["primary"]:
         entry["next"] = f"agent-platform subscriptions login --id {meta['id']}"
     if meta.get("duplicate") is True:

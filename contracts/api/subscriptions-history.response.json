@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/subscriptions-history.response.json",
   "title": "GET /v1/me/subscriptions/history response",
-  "description": "The course of the readings the chart \"net free\" of \"My subscriptions\" is computed from (03-api.md section 4.8, ADR-091 section 3c): per own subscription record and per token file of a granted organization the newest sample of each step of the span that has one, oldest first. A missing step is a gap.",
+  "description": "The course of the readings the chart \"net free\" of \"My subscriptions\" is computed from (03-api.md section 4.8, ADR-091 section 3c): per own subscription record and per token file of a granted organization first its newest sample before the span (when there is one), then the newest sample of each step of the span that has one, oldest first. The browser decides gaps.",
   "type": "object",
   "properties": {
     "since": {
@@ -31,7 +31,7 @@
               "$ref": "#/$defs/sample"
             },
             "minItems": 1,
-            "maxItems": 400
+            "maxItems": 401
           }
         },
         "required": ["id", "samples"],

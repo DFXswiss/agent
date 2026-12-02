@@ -89,8 +89,8 @@ def points(found: Json) -> dict[str, Any]:
 
 
 def seed(hub: HubFake, account: User) -> tuple[str, str, str]:
-    """The primary record, a further one the pool uses (named "Team") and one only to look at."""
-    primary = sealed(hub, account, body())
+    """The primary record (its own name "Main"), a further one the pool uses (named "Team") and one only to look at."""
+    primary = sealed(hub, account, body(name="Main"))
     hub.credentials[(account.id, KIND)] = {"record": primary, "version": 1}
     team = add(hub, account.id, sealed(hub, account, body(name="Team", use={"pool": True, "orgs": []})))
     look = add(hub, account.id, sealed(hub, account, body(name="Look", use={"pool": False, "orgs": []})))
@@ -140,20 +140,26 @@ def test_old_and_unreadable_measurements_and_passed_resets(tool: Tool, hub: HubF
     old = sample(at(-40), win("five_hour", 90))
     fresh = sample(at(1), win("five_hour", 90, at(3)), win("seven_day", 50))
     # unreadable, then only a week of a model (no counted window): in no total
-    unreadable = sample(at(-31), win("five_hour", 1), unreadable=True)
+    unreadable = sample(at(-39), win("five_hour", 1), unreadable=True)
     model_week = sample(at(-1), win("weekly:opus", 5))
     state_of(hub).history = answer(
         [{"id": primary, "samples": [old, fresh]}, {"id": team, "samples": [unreadable, model_week]}]
     )
     shown = points(tool.run("subscriptions", "history")[1])
-    # the reading of 11:20 counts until 11:50 (half an hour), not in the step that ends at 11:55
-    assert shown["11:40"] == pytest.approx(10.0)
+    # nothing measured before 11:20: a gap; the reading of 11:20 counts while something is measured
+    assert shown["11:10"] is None
+    assert shown["11:45"] == pytest.approx(10.0)
+    # 11:50-11:55: the newest measurements (11:20, 11:21) are older than half an hour: a gap, not the old figure
     assert shown["11:50"] is None
+    # 11:55-12:00: the week of a model at 11:59 is a measurement, so the reading of 11:20 counts again, as on the page
+    assert shown["11:55"] == pytest.approx(10.0)
     assert shown["12:00"] == pytest.approx(50.0)
 
 
 def test_token_files_count_for_the_operator_of_a_granted_organization(tool: Tool, hub: HubFake, account: User) -> None:
     _primary, team, _look = seed(hub, account)
+    # a record that does not open (another epoch): no name, so no token file is matched to it
+    add(hub, account.id, sealed(hub, account, body(name="none"), epoch=7))
     seat = entry("seat-a", used=20)
     # named like the own subscription "Team": that subscription while it has no measurement of its own
     named_old, named = entry("TEAM", used=60), entry("TEAM", used=50)
@@ -163,6 +169,10 @@ def test_token_files_count_for_the_operator_of_a_granted_organization(tool: Tool
         file("TEAM", (2, named), (1, named_old)),
         file("never", (1, entry("never", fetched_at=None))),
         file("blocked", (1, entry("blocked", state="blocked"))),
+        # named like the primary record's own name: that subscription
+        file("main", (1, entry("main", used=10))),
+        # a file "none" is a subscription of its own, never the record without a name
+        file("none", (1, entry("none", used=30))),
     ]
     elsewhere = [file("seat-z", (1, entry("seat-z", used=0)))]
     operator = [{"org_id": ORG, "subscriptions": files}, {"org_id": OTHER, "subscriptions": elsewhere}]
@@ -172,12 +182,13 @@ def test_token_files_count_for_the_operator_of_a_granted_organization(tool: Tool
     grant_inviter(hub, account.id, "operator")
     platform_entry(hub, type="org_operator_subscriptions", org=ORG, granted=True)
     shown = points(tool.run("subscriptions", "history")[1])
-    # seat-a 80 %, "Team" by its file 50 %, the blocked file 0 %; the file never read and the other org's do not count
-    assert shown["12:00"] == pytest.approx((80 + 50 + 0) / 3)
+    # the primary record by "main" 90 %, "Team" by its file 50 %, seat-a 80 %, the blocked file 0 %, "none" 70 %; the
+    # file never read and the other org's do not count
+    assert shown["12:00"] == pytest.approx((90 + 50 + 80 + 0 + 70) / 5)
     # for Fable: a file whose Fable figures the hub did not give counts in no total; a released one is used up
     seat["fable"] = None
     named["fable"] = {"used_percent": 50, "resets_at": None, "release": text(at(60))}
-    assert points(tool.run("subscriptions", "history", "--fable")[1])["12:00"] == pytest.approx(0.0)
+    assert points(tool.run("subscriptions", "history", "--fable")[1])["12:00"] == pytest.approx((90 + 0 + 0 + 70) / 4)
 
 
 def test_nothing_measured_and_malformed_answers(tool: Tool, hub: HubFake, account: User) -> None:
