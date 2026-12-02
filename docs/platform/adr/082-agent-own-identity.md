@@ -288,12 +288,14 @@ ADR-071 §3; the recovering agent then holds the identity again.
       revocation: "Disconnect" or `agents revoke` once their clean-up landed, the agent leaving by itself) ended A in
       any log before that; a `remove` adds no agent at its `seq`, a clean-up removal after the replacement (§4) does not
       count against A, and a removal with its user (the user left one org) or by an admin is no revocation. The chain
-      A → B → … must end at an agent of U that `revoked_agents` does not name. The hub must also list A as revoked for
+      A → B → … must end at an agent of U that `revoked_agents` does not name, or at one the hub revoked only because
+      its orchestrator session ended (`revoked_reason` `session_ended`: the end of a `pair --session` agent is no
+      decision of the person about it, while a "Disconnect" is). The hub must also list A as revoked for
       being replaced (`GET /v1/me/agents`, `revoked_reason` `replaced`): "Disconnect" and the end of an orchestrator
       session revoke at the hub first and in the logs later, and a clean-up that has not landed must not let a later
       pairing make A look replaced; the hub can only narrow the rule (no answer: nobody). The rule is judged only over
       the logs of every org of the user: a log the hub holds back could hide A's revocation, so then nobody counts. A
-      replaced in several logs counts only when every chain of successors ends at an agent that is not revoked, so the
+      replaced in several logs counts only when every chain of successors ends so, so the
       order in which the hub lists the orgs never changes the verdict. A's history ends at the
       signed `ts` of the earliest entry that replaced A, with the clock margin between two signers (`SKEW`, 300 s, the
       margin `credkey` uses for losses); a record of A signed later is not re-signed. A signs that `ts` itself, so the
@@ -331,8 +333,8 @@ ADR-071 §3; the recovering agent then holds the identity again.
       client: no browser and no agent can open them. The devices refuse one whose newest version a revoked agent wrote
       (`agent_runner/credentials/identities._author_key`, unchanged), so `github accounts` lists it with `code`
       `author_not_writer` and the reconnect into the same record as `next` (`github connect --org --identity`).
-    - **Unverifiable is never usable.** The web keeps nothing of the hub's plaintext for a record it cannot open (no
-      state, no need): it is "nicht prüfbar" with its code and why, in no count of the provider ("jetzt nutzbar", the
+    - **Unverifiable is never usable.** The web keeps nothing of the hub's plaintext for a record that does not verify
+      (no state, no need; one it only cannot load now - the hub or its own keys do not answer - keeps the hub's view): it is "nicht prüfbar" with its code and why, in no count of the provider ("jetzt nutzbar", the
       mean, the next release; counted apart), and the tool lists it without name or use. Further mailboxes and GitHub
       accounts that do not open say "nicht prüfbar" with the error catalog's text of the code the same way. The runner refuses such a
       record before it caches it (`credentials/cache.author_key`), so no session is offered it and no device re-seals

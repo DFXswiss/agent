@@ -18,11 +18,13 @@ the journal of this computer's replacements that lets the automatic steps act st
   clean-up removal after the replacement (a stale entry of another log) does not count against it. A removal with its
   user (the user left one org) or by an admin is no revocation and does not end its history. Every chain of
   successors - one per log that replaced it, so the order of the logs never matters - must end at an agent
-  `revoked_agents` does not name. The agent's history ends at the signed `ts` of the earliest entry that replaced it.
+  `revoked_agents` does not name, or at one the hub revoked only because its orchestrator session ended
+  (`revoked_reason` `session_ended`: the end of a `pair --session` agent is no decision of the person about it, a
+  "Disconnect" is). The agent's history ends at the signed `ts` of the earliest entry that replaced it.
 - `Resigner.replaced`: judged only over the logs of every org of the user (`Account.all_user_logs`): a log the hub
   holds back could hide the revocation of the agent, so then nobody counts. Of those, the agents that the hub also
-  lists as revoked for being replaced (`GET /v1/me/agents`, `revoked_reason` `replaced`, as `revoke.cleanup` reads
-  the hub's revocations): a "Disconnect" or the end of an
+  lists as revoked for being replaced (`hub_revoked`, `GET /v1/me/agents`, `revoked_reason` `replaced`, as
+  `revoke.cleanup` reads the hub's revocations; one request, only when needed): a "Disconnect" or the end of an
   orchestrator session revokes at the hub first and in the logs afterwards, and a clean-up that has not landed yet must
   not make the disconnected agent look replaced. The hub can only narrow this (no answer: nobody). With `only`, just
   the agents named there: the automatic steps (`credkey`) pass the agents a pairing on this computer replaced
@@ -39,7 +41,7 @@ the journal of this computer's replacements that lets the automatic steps act st
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -73,9 +75,12 @@ class Replaced:
     ended: datetime
 
 
-def replaced_agents(logs: Sequence[VerifiedLog], user: str) -> dict[str, Replaced]:
+def replaced_agents(
+    logs: Sequence[VerifiedLog], user: str, session_ended: Callable[[], frozenset[str]] = frozenset
+) -> dict[str, Replaced]:
     """Agent ID -> `Replaced` for every agent of `user` replaced by its successor in the user's own chain (module
-    docstring)."""
+    docstring). `session_ended`: the agents the hub revoked only because their orchestrator session ended (asked only
+    when a chain ends at a revoked agent)."""
     revoked = revoked_agents([log.state for log in logs])
     successors: dict[str, set[str]] = {}
     replaced_at: dict[str, datetime] = {}
@@ -101,10 +106,13 @@ def replaced_agents(logs: Sequence[VerifiedLog], user: str) -> dict[str, Replace
                     earliest(replaced_at, agent.id, at)
 
     def ends_active(agent: str) -> bool:
-        # every way along the successors - one per log that replaced it - must end at an agent that is not revoked,
-        # whatever order the logs come in; generations only grow along a way, so each one ends
+        # every way along the successors - one per log that replaced it - must end at an agent that is not revoked, or
+        # that the hub revoked only because its orchestrator session ended (the end of a `pair --session` agent is no
+        # decision of the person about it), whatever order the logs come in; generations only grow along a way
         follows = successors.get(agent)
-        return agent not in revoked if follows is None else all(ends_active(other) for other in follows)
+        if follows is None:
+            return agent not in revoked or agent in session_ended()
+        return all(ends_active(other) for other in follows)
 
     found: dict[str, Replaced] = {}
     for replaced, follows in successors.items():
@@ -116,19 +124,17 @@ def replaced_agents(logs: Sequence[VerifiedLog], user: str) -> dict[str, Replace
     return found
 
 
-def hub_replaced(account: Account) -> frozenset[str]:
-    """The user's agents the hub revoked for being replaced (`GET /v1/me/agents`); none when it does not answer."""
+def hub_revoked(account: Account) -> dict[str, str]:
+    """The user's agents the hub revoked, with the reason (`GET /v1/me/agents`); none when it does not answer."""
     try:
         rows = rows_of(account.call("GET", "/v1/me/agents"), "agents")
     except PlatformError:
-        return frozenset()
-    return frozenset(
-        str(row["agent_id"])
+        return {}
+    return {
+        str(row["agent_id"]): str(row.get("revoked_reason"))
         for row in rows
-        if row.get("state") == "revoked"
-        and row.get("revoked_reason") == "replaced"
-        and isinstance(row.get("agent_id"), str)
-    )
+        if row.get("state") == "revoked" and isinstance(row.get("agent_id"), str)
+    }
 
 
 @dataclass
@@ -144,11 +150,21 @@ class Resigner:
         if self._found is None:
             # a log the hub holds back could hide a revocation: no verdict without every log of the user's orgs
             logs = self.account.all_user_logs()
-            found = {} if logs is None else replaced_agents(logs, self.account.user_id)
+            asked: list[dict[str, str]] = []
+
+            def revocations() -> dict[str, str]:  # the hub is asked once, and only when needed
+                if not asked:
+                    asked.append(hub_revoked(self.account))
+                return asked[0]
+
+            def ended() -> frozenset[str]:
+                return frozenset(agent for agent, why in revocations().items() if why == "session_ended")
+
+            found = {} if logs is None else replaced_agents(logs, self.account.user_id, ended)
             if self.only is not None:
                 found = {agent: item for agent, item in found.items() if agent in self.only}
-            confirmed = hub_replaced(self.account) if found else frozenset()
-            self._found = {agent: item for agent, item in found.items() if agent in confirmed}
+            replaced = {agent for agent, why in revocations().items() if why == "replaced"} if found else set()
+            self._found = {agent: item for agent, item in found.items() if agent in replaced}
         return self._found
 
     def key(self, author: object, ts: object) -> bytes | None:

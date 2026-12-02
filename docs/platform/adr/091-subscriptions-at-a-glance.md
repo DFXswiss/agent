@@ -83,8 +83,9 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
      totals: not in the net free, not in "usable now: X of N" (neither X nor N), not among the unreadable ones, not in
      the next release; the line names them apart ("2 view only"), and a provider with only such subscriptions shows no
      "usable now".
-   - **Not verifiable** (ADR-082 §9.14, 2026-12-02): a subscription whose record does not verify or open (`unverifiable`
-     with its code, e.g. `author_not_writer`) has no name, no use, no hub state and no need in the browser. It is listed
+   - **Not verifiable** (ADR-082 §9.14, 2026-12-02): a subscription whose record does not verify (`unverifiable` with
+     its code, e.g. `author_not_writer`) has no name, no use, no hub state and no need in the browser; one that only
+     cannot be loaded now (§1) keeps the hub's view and is not this. It is listed
      as "Subscription (not verifiable)" with "not verifiable (code)", why it is never usable and offered to no session,
      and the error catalog's text of the code. Like one only to look at, it counts in none of the provider's totals (net
      free, X and N of "usable now", the unreadable ones, the headline, the next release); the line names them apart

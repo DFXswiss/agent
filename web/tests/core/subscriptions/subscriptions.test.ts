@@ -507,19 +507,26 @@ describe('loadSubscriptions (review KOR-68)', () => {
     const t = await credWorld();
     const need = { cause: 'token_refused', blocker: 'manual', since: AT };
     t.client.on('GET /v1/me/subscriptions', () => ({
-      subscriptions: [item(1, { reading: measured([win('seven_day', 40)]) }), item(2, { need })],
+      subscriptions: [
+        item(1, { reading: measured([win('seven_day', 40)]) }),
+        item(2, { need }),
+        item(3, { primary: true }),
+      ],
     }));
     await serveRecord(t, 1, SUBSCRIPTION);
     await serveRecord(t, 2, SUBSCRIPTION);
+    await serveRecord(t, 3, SUBSCRIPTION, {}, true);
     t.client.on('GET /v1/wraps', () => {
       throw new HubError('unavailable', 503);
     });
     const rows = await loadSubscriptions(t.context);
-    expect(rows.map((row) => [row.status, row.code, row.reading?.windows.length ?? 0])).toEqual([
-      ['measured', 'epoch_stale', 1],
-      ['login_needed', 'epoch_stale', 0],
+    // the primary first; it stays the one of the own sessions
+    expect(rows.map((row) => [row.key, row.status, row.code, row.use, row.reading?.windows.length ?? 0])).toEqual([
+      [id(3), 'measured', 'epoch_stale', 'own', 0],
+      [id(1), 'measured', 'epoch_stale', null, 1],
+      [id(2), 'login_needed', 'epoch_stale', null, 0],
     ]);
-    expect(rows[1]!.need).not.toBeNull();
+    expect(rows[2]!.need).not.toBeNull();
   });
 
   it('leaves out an organization whose quotas cannot be read, never the others', async () => {

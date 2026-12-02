@@ -109,6 +109,35 @@ def test_a_chain_that_ends_at_a_revoked_agent_counts_for_nothing() -> None:
     assert replaced_agents([verified(log)], ALICE) == {}
 
 
+def test_a_chain_may_end_at_an_agent_whose_session_ended() -> None:
+    """A session pairing (`pair --session`) replaces the laptop's agent, and the hub revokes the session's agent when
+    its session ends (`session_ended`; the clean-up then removes it from the logs): no decision of the person about
+    it, so the agents it replaced stay replaced and repairable - a "Disconnect" of the newest agent still ends them."""
+    log = chain()
+    log.add("remove", "alice", subject=v.pid("bot3"))  # the session's agent bot3 leaves the logs once its session ended
+    asked: list[str] = []
+
+    def ended() -> frozenset[str]:
+        asked.append("ended")
+        return frozenset({v.pid("bot3")})
+
+    assert set(replaced_agents([verified(log)], ALICE, ended)) == {v.pid("bot"), v.pid("bot2")}
+    assert asked  # asked because a chain ends at a revoked agent
+    assert replaced_agents([verified(chain())], ALICE, lambda: pytest.fail("no chain ends at a revoked agent"))
+    reasons: dict[str, str | None] = {"bot": "replaced", "bot2": "replaced", "bot3": "session_ended"}
+    calls: list[str] = []
+    answer = hub_rows(reasons)
+
+    def counted(method: str, path: str) -> dict[str, Any]:
+        calls.append(path)
+        return answer(method, path)
+
+    account: Any = SimpleNamespace(user_id=ALICE, all_user_logs=lambda: [verified(log)], call=counted)
+    assert set(Resigner(account).replaced()) == {v.pid("bot"), v.pid("bot2")}
+    assert calls == ["/v1/me/agents"]  # the hub is asked once
+    assert resigner(verified(log), reasons={**reasons, "bot3": "revoked"}).replaced() == {}  # a "Disconnect"
+
+
 def test_an_agent_removed_by_its_user_is_no_part_of_a_chain() -> None:
     log = v.LogBuilder()
     log.genesis(agent="bot")  # seq 0

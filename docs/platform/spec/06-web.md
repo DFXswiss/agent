@@ -337,8 +337,9 @@ overview with the list of its chosen tile, the composer, the subscriptions.
      subscription only to look at (`viewOnly`: no own sessions, no pool, no organization) counts in none of these: not
      in the net free, not in X or N, not among the unreadable ones, not in the next release; the line names them apart
      ("2 view only"), and a provider with only such subscriptions shows no "usable now". A subscription whose record
-     does not verify or open (`unverifiable`, ADR-082 §9.14) counts in none of these either – it has no hub state and
-     no need in the browser – and the line names them apart ("1 not verifiable"). This line is the ONE count of
+     does not verify (`unverifiable`, ADR-082 §9.14) counts in none of these either – it has no hub state and no need
+     in the browser – and the line names them apart ("1 not verifiable"); one the browser only cannot load now (the hub
+     or the own keys do not answer) keeps the hub's view of it (ADR-091 §1). This line is the ONE count of
      the subscriptions on the platform (ADR-091 §3b): the counter "Subscriptions: n available · m used up" that stood
      right above it counted only the own subscription and the token files (`summary` of `GET /v1/orgs/{org}/quotas`)
      and is gone, with that `summary`;
