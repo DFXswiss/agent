@@ -182,30 +182,52 @@ export function capacityUse(capacity: Capacity): { readonly used: number; readon
   return { used: Math.round(used / 1024), total: Math.round(budget / 1024), share: budget === 0 ? 0 : used / budget };
 }
 
-/** The CPU of a device as its runner reports it (contracts/changes/DEVICE-CPU.md). */
-export interface CpuUse {
+/** The CPU load of a device as its runner reports it (contracts/changes/DEVICE-CPU.md). */
+export interface CpuLoad {
+  /** The 1-minute load per core and the admission's bound for it, in whole percent. */
+  readonly loadPct: number;
+  readonly boundPct: number;
+  /** The load is over the bound: the device admits no VM now (the runner's and the hub's rule). */
+  readonly short: boolean;
+}
+
+/** The reported load and bound, over the bound exactly when `cpu_load_pct > cpu_load_max_pct` (the hub's
+ *  `Capacity.cpu_short`, which needs no cores); null while the runner does not report both. */
+export function cpuLoad(capacity: Capacity): CpuLoad | null {
+  const { cpu_load_pct: loadPct, cpu_load_max_pct: boundPct } = capacity;
+  if (!count(loadPct) || !count(boundPct)) return null;
+  return { loadPct, boundPct, short: loadPct > boundPct };
+}
+
+/** The CPU load in cores, as the CPU bar shows it. */
+export interface CpuUse extends CpuLoad {
   /** The 1-minute load and the admission's bound for it, in cores. */
   readonly load: number;
   readonly bound: number;
   readonly cores: number;
   /** The busy share of the cores (at most 1). */
   readonly share: number;
-  /** The load is over the bound: the device admits no VM now (the runner's and the hub's rule). */
-  readonly short: boolean;
+  /** The decimals both figures are shown with (`cpuDigits`). */
+  readonly digits: number;
 }
 
-/** The device's CPU load and the admission's bound in cores, null while the runner does not report both and its
- *  cores. Over the bound exactly when `cpu_load_pct > cpu_load_max_pct` (the hub's `Capacity.cpu_short`). */
+/** The decimals of the load and the bound in cores: none from a load of 10 cores on, else one, and more (at most two)
+ *  while two different figures would print alike – "load 34 of 36 cores · limit 34" in red would not say why. */
+export function cpuDigits(load: number, bound: number): number {
+  let digits = load >= 10 ? 0 : 1;
+  const shown = (value: number) => Math.round(value * 10 ** digits);
+  while (digits < 2 && load !== bound && shown(load) === shown(bound)) digits += 1;
+  return digits;
+}
+
+/** The device's CPU load and the admission's bound in cores (`cpuLoad` with the reported cores); null without them. */
 export function cpuUse(capacity: Capacity): CpuUse | null {
-  const { cpus: cores, cpu_load_pct: load, cpu_load_max_pct: bound } = capacity;
-  if (!count(cores) || cores === 0 || !count(load) || !count(bound)) return null;
-  return {
-    load: (load * cores) / 100,
-    bound: (bound * cores) / 100,
-    cores,
-    share: Math.min(load / 100, 1),
-    short: load > bound,
-  };
+  const found = cpuLoad(capacity);
+  const cores = capacity.cpus;
+  if (found === null || !count(cores) || cores === 0) return null;
+  const load = (found.loadPct * cores) / 100;
+  const bound = (found.boundPct * cores) / 100;
+  return { ...found, load, bound, cores, share: Math.min(found.loadPct / 100, 1), digits: cpuDigits(load, bound) };
 }
 
 /** The share of the RAM above the reserve under which the memory is short (the runner's `LOW_FRACTION`). */
@@ -227,7 +249,7 @@ export type LowReason = 'cpu' | 'memory';
  *  the CPU first, then the memory; empty for a runner that reports neither (the hub then judges by its VM slots). */
 export function lowReasons(capacity: Capacity): LowReason[] {
   return [
-    ...(cpuUse(capacity)?.short === true ? (['cpu'] as const) : []),
+    ...(cpuLoad(capacity)?.short === true ? (['cpu'] as const) : []),
     ...(memoryShort(capacity) === true ? (['memory'] as const) : []),
   ];
 }

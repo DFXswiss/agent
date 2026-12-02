@@ -16,6 +16,8 @@ import {
   capacityDetails,
   capacityUse,
   type Capacity,
+  cpuDigits,
+  cpuLoad,
   cpuUse,
   deviceLabel,
   deviceRows,
@@ -193,8 +195,31 @@ describe('labels, the command and capacity', () => {
       cpu_load_pct: 167,
       cpu_load_max_pct: 94,
     };
-    expect(cpuUse(busy)).toEqual({ load: 60.12, bound: 33.84, cores: 36, share: 1, short: true });
+    expect(cpuUse(busy)).toEqual({
+      loadPct: 167,
+      boundPct: 94,
+      short: true,
+      load: 60.12,
+      bound: 33.84,
+      cores: 36,
+      share: 1,
+      digits: 0,
+    });
     expect(cpuUse({ ...busy, cpu_load_pct: 94 })).toMatchObject({ share: 0.94, short: false });
+    // one percent over the bound: whole cores would print "34 of 36 cores · limit 34", so one decimal
+    expect(cpuUse({ ...busy, cpu_load_pct: 95 })).toMatchObject({ load: 34.2, short: true, digits: 1 });
+    expect(cpuDigits(0.48, 7.04)).toBe(1);
+    expect(cpuDigits(3.04, 3)).toBe(2);
+    expect(cpuDigits(1.001, 1)).toBe(2); // at most two decimals
+    expect(cpuDigits(5, 5)).toBe(1);
+    // the CPU verdict needs no cores (the hub's `Capacity.cpu_short`): the reason stays, only the bar needs them
+    expect(cpuLoad({ ...busy, cpus: undefined } as unknown as Capacity)).toEqual({
+      loadPct: 167,
+      boundPct: 94,
+      short: true,
+    });
+    expect(lowReasons({ ...busy, cpus: undefined } as unknown as Capacity)).toEqual(['cpu']);
+    expect(cpuLoad(CAPACITY)).toBeNull();
     expect(memoryShort(busy)).toBe(false);
     expect(lowReasons(busy)).toEqual(['cpu']);
     // the tenth of the RAM above the reserve in exact integers: 49 971.2 MiB

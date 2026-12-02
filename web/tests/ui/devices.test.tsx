@@ -793,6 +793,36 @@ describe('the memory and CPU bars and the reason of the warning (DEVICE-CPU)', (
     );
   });
 
+  it('shows a decimal when a load just over the bound would print as the bound', async () => {
+    const row = await shown({ ...BUSY, cpu_load_pct: 95 });
+    expect(within(row).getByTestId('devices.item.cpu')).toHaveTextContent('CPU load 34.2 of 36 cores · limit 33.8');
+    fireEvent.click(within(row).getByTestId('devices.item.capacity-low.why'));
+    expect(screen.getByTestId('devices.capacity-low.why.cpu')).toHaveTextContent(
+      'CPU: load 34.2 of 36 cores, over the limit 33.8 – low.',
+    );
+  });
+
+  it('names the CPU without the cores: no CPU bar, the load per core in the (i)', async () => {
+    const { cpus: _cores, ...noCores } = BUSY;
+    const row = await shown(noCores);
+    expect(within(row).queryByTestId('devices.item.cpu')).toBeNull();
+    expect(within(row).getByTestId('devices.item.capacity-low')).toHaveTextContent('Capacity low: CPU');
+    fireEvent.click(within(row).getByTestId('devices.item.capacity-low.why'));
+    expect(screen.getByTestId('devices.capacity-low.why.cpu')).toHaveTextContent(
+      'CPU: load 167 % per core, over the limit 94 % – low.',
+    );
+  });
+
+  it('says the load per core is within its bound when only the memory is short and the cores are unknown', async () => {
+    const { cpus: _cores, ...noCores } = BUSY;
+    const row = await shown({ ...noCores, cpu_load_pct: 50, memory_free_mib: 0 });
+    expect(within(row).getByTestId('devices.item.capacity-low')).toHaveTextContent('Capacity low: memory');
+    fireEvent.click(within(row).getByTestId('devices.item.capacity-low.why'));
+    expect(screen.getByTestId('devices.capacity-low.why.cpu')).toHaveTextContent(
+      'CPU: load 50 % per core, within the limit 94 % – not low.',
+    );
+  });
+
   it('names both when both are short', async () => {
     const row = await shown({ ...BUSY, memory_free_mib: 0 });
     const badge = within(row).getByTestId('devices.item.capacity-low');

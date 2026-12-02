@@ -145,7 +145,9 @@ the words "VM-Plätze" and the old warning are gone. `agent-runner` keeps `promi
   Done in part (DEVICE-CPU, 2026-12-02): `memory_free_mib`, `cpu_load_pct` and its bound `cpu_load_max_pct` are on
   the wire (the guest validates no part of `$defs/capacity`, so neither its version nor the golden changed), the hub's
   `capacity_low` follows the runner's rule on them, and the device card shows a memory and a CPU bar with the reason of
-  the warning. Open: `memory_promised_mib`, ranking and fitting by bytes in the scheduler, dropping the slot counters.
+  the warning. The runner's own `capacity_low` verdict is not put on the wire: the hub applies the same rule to these
+  three inputs, which also tells which input is short (one verdict would not). Open: `memory_promised_mib`, ranking and
+  fitting by bytes in the scheduler, dropping the slot counters.
 - **F2 - free sizes for work VMs.** `workvm.request` and the implicit start take `cpus`, `memory_mib` and `disk_gib`
   independently (each with a minimum, no maximum but the host); `standard`, `large`, `xlarge` stay as shorthands.
   Runner: `SIZES` becomes the shorthand table, rows already carry `cpus`/`memory_mib`/`disk_gib`; the pool serves a

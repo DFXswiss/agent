@@ -7,7 +7,9 @@ import '../../../core/i18n/lazy/capacity';
 import { useI18n } from '../../i18n';
 import {
   capacityUse,
+  cpuLoad,
   cpuUse,
+  type CpuUse,
   type HubDevice,
   LOW_DIVISOR,
   type LowReason,
@@ -46,16 +48,17 @@ function Bar(props: {
   );
 }
 
-/** A number of cores as the card shows it: whole from 10 on, else with one decimal ("0.5 of 8 cores"). */
+/** The load and the bound of `cpu` in cores, with the decimals `cpuDigits` chose ("0.5 of 8 cores"). */
 function useCores() {
   const { locale } = useI18n();
-  const whole = new Intl.NumberFormat(locale, { maximumFractionDigits: 0 });
-  const tenth = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
-  return (value: number) => (value >= 10 ? whole : tenth).format(value);
+  return (cpu: CpuUse) => {
+    const format = new Intl.NumberFormat(locale, { maximumFractionDigits: cpu.digits });
+    return { load: format.format(cpu.load), cores: cpu.cores, bound: format.format(cpu.bound) };
+  };
 }
 
-/** The memory bar and, when the runner reports its load, the CPU bar. A runner that does not report its free memory
- *  colours the memory bar by the hub's warning, as before. */
+/** The memory bar and, when the runner reports its load and cores, the CPU bar. A runner that does not report its free
+ *  memory colours the memory bar by the hub's warning, as before. */
 export function CapacityBars({ hub }: { readonly hub: HubDevice }) {
   const { t } = useI18n();
   const cores = useCores();
@@ -74,7 +77,7 @@ export function CapacityBars({ hub }: { readonly hub: HubDevice }) {
       {cpu !== null && (
         <Bar
           testId="devices.item.cpu"
-          text={t('capacity.cpu', { load: cores(cpu.load), cores: cpu.cores, bound: cores(cpu.bound) })}
+          text={t('capacity.cpu', cores(cpu))}
           share={cpu.share}
           short={cpu.short}
           now={Math.min(cpu.load, cpu.cores)}
@@ -99,6 +102,7 @@ export function CapacityLow({ hub }: { readonly hub: HubDevice }) {
   const gib = (mib: number) => new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(mib / 1024);
   const reasons: readonly LowReason[] = lowReasons(hub.capacity);
   const badge = t(BADGE[reasons.join(' ')] ?? 'devices.capacity-low');
+  const load = cpuLoad(hub.capacity);
   const cpu = cpuUse(hub.capacity);
   const short = memoryShort(hub.capacity);
   const budget = hub.capacity.vm_memory_budget_mib;
@@ -118,13 +122,15 @@ export function CapacityLow({ hub }: { readonly hub: HubDevice }) {
         testId="devices.item.capacity-low.why"
       >
         <p>{t('capacity.why.rule')}</p>
-        {cpu !== null && (
+        {load !== null && (
           <p className="tabular-nums" data-testid="devices.capacity-low.why.cpu">
-            {t(cpu.short ? 'capacity.why.cpu.short' : 'capacity.why.cpu.ok', {
-              load: cores(cpu.load),
-              cores: cpu.cores,
-              bound: cores(cpu.bound),
-            })}
+            {cpu !== null
+              ? t(cpu.short ? 'capacity.why.cpu.short' : 'capacity.why.cpu.ok', cores(cpu))
+              : // without the cores: the load per core in percent, as the runner reports it
+                t(load.short ? 'capacity.why.cpu.short.percent' : 'capacity.why.cpu.ok.percent', {
+                  load: load.loadPct,
+                  bound: load.boundPct,
+                })}
           </p>
         )}
         {short !== null && (
@@ -137,7 +143,7 @@ export function CapacityLow({ hub }: { readonly hub: HubDevice }) {
             })}
           </p>
         )}
-        {cpu === null && short === null && (
+        {load === null && short === null && (
           <p data-testid="devices.capacity-low.why.unknown">{t('capacity.why.unknown')}</p>
         )}
       </Explain>

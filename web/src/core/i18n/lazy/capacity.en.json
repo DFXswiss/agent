@@ -9,6 +9,8 @@
   "why.rule": "A device's capacity is low when its CPU load is over the limit up to which it starts new VMs, or when less than 10 % of its memory for VMs is free.",
   "why.cpu.short": "CPU: load {load} of {cores} cores, over the limit {bound} – low.",
   "why.cpu.ok": "CPU: load {load} of {cores} cores, within the limit {bound} – not low.",
+  "why.cpu.short.percent": "CPU: load {load} % per core, over the limit {bound} % – low.",
+  "why.cpu.ok.percent": "CPU: load {load} % per core, within the limit {bound} % – not low.",
   "why.memory.short": "Memory: {free} of {total} GiB free for new VMs, less than 10 % ({threshold} GiB) – low.",
   "why.memory.ok": "Memory: {free} of {total} GiB free for new VMs, at least 10 % ({threshold} GiB) – not low.",
   "why.unknown": "The device does not report its CPU load and free memory yet (an older runner version). The hub sees less than 10 % of its room for new VMs free."
