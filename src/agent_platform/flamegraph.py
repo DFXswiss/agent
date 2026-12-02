@@ -1,12 +1,13 @@
 """A speedscope profile of py-spy as a flame graph and a list of the hottest frames (05-runner.md section 5.6).
 
 `agent-platform device profile` writes py-spy's speedscope JSON as it came and, next to it, an SVG flame graph made
-here (`svg`), so an operator needs no other tool; https://www.speedscope.app opens the JSON. `top` lists the frames
-with the most self time (samples in which the frame was the innermost one), over all threads.
+here (`svg`), so an operator needs no other tool; https://www.speedscope.app opens the JSON. `top` lists the functions
+with the most self time (samples in which the function was the innermost frame), over all threads.
 
 speedscope (https://github.com/jlfwong/speedscope, `file-format-schema.json`): `shared.frames` holds `{name, file?,
 line?}`; every profile of `type` `sampled` holds `samples` (frame indices, outermost first) and `weights`. py-spy
-writes one profile per thread. Anything else in the file is ignored; a file that is not such a document is `ValueError`.
+writes one profile per thread and one frame per line; here a frame is its function (`name (file)`), so the lines of a
+function add up. Anything else in the file is ignored; a file that is not such a document is `ValueError`.
 """
 
 from __future__ import annotations
@@ -41,9 +42,7 @@ def _frames(document: Mapping[str, Any]) -> list[str]:
         if not isinstance(frame, dict) or not isinstance(frame.get("name"), str):
             raise ValueError("frame")
         where = frame.get("file")
-        line = frame.get("line")
-        place = f" ({where}:{line})" if isinstance(where, str) and type(line) is int else ""
-        names.append(f"{frame['name']}{place}")
+        names.append(f"{frame['name']} ({where})" if isinstance(where, str) and where else frame["name"])
     return names
 
 
@@ -92,7 +91,8 @@ def tree(document: Mapping[str, Any]) -> Node:
 
 
 def top(document: Mapping[str, Any], count: int = TOP) -> list[dict[str, Any]]:
-    """The `count` frames with the most self time: `{frame, self, share}` (share of all samples, percent)."""
+    """The `count` functions with the most self time: `{frame, self, share}` - `self` in the profile's unit (py-spy:
+    seconds of samples), `share` the percent of all samples."""
     own: dict[str, float] = {}
     total = 0.0
     for _thread, stack, weight in samples(document):
@@ -101,7 +101,7 @@ def top(document: Mapping[str, Any], count: int = TOP) -> list[dict[str, Any]]:
             own[stack[-1]] = own.get(stack[-1], 0.0) + weight
     ranked = sorted(own.items(), key=lambda item: (-item[1], item[0]))[:count]
     return [
-        {"frame": name, "self": weight, "share": round(100.0 * weight / total, 2) if total else 0.0}
+        {"frame": name, "self": round(weight, 3), "share": round(100.0 * weight / total, 2) if total else 0.0}
         for name, weight in ranked
     ]
 
