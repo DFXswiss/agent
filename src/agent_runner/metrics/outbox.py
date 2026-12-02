@@ -6,7 +6,8 @@
 
 - device: CPU from `top`, memory from `vm_stat`/`hw.memsize`, disk from `df`, network from `netstat -ib`, uptime
   from the boot time; `reachable` true, `state` `active` (`sync_fatal` while pushing is stopped); free VM slots and
-  free VM memory budget from the capacity.
+  free VM memory budget from the capacity; `vm_queue`, the VM start queue of the device's admission (VM-QUEUE), when the
+  snapshot has it.
 - vm: CPU (guest delta or VZ `%cpu`), host RSS / configured memory, disk file blocks / disk size, hostagent bytes,
   VZ elapsed time; `reachable` = the guest answered; `state` = the VM state.
 - workvm (KOR-29): like a VM, plus `session_id` (the session the work VM belongs to); `uptime_seconds` is the runtime
@@ -107,6 +108,7 @@ def samples_of(snapshot: Snapshot, device_id: str, sessions: Iterable[SessionEnt
             state="sync_fatal" if device.sync_fatal else "active",
             free_vm_slots=capacity.slots_free,
             free_mem_bytes=max(capacity.budget_mib - capacity.used_mib, 0) * MIB,
+            **({} if snapshot.vm_queue is None else {"vm_queue": snapshot.vm_queue}),
         )
     ]
     for vm in snapshot.vms:

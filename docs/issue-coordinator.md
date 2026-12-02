@@ -210,7 +210,9 @@ and can serve such a repository.
 
 Eight optional worker keys control orders and scheduling. `orders` enables
 orders and defaults to `false`. `draft_on_accept` opens the immediate draft for
-issue tasks and defaults to `false`. `park_poll_seconds` is an integer at least
+issue tasks and defaults to `false`; set it so that issue tasks open their draft
+before any code, as the [pull request lifecycle](pull-request-lifecycle.md)
+asks. `park_poll_seconds` is an integer at least
 zero and defaults to 120. `lane_retries` is an integer at least zero and
 defaults to 2. `max_rounds` is an optional positive worker-wide limit.
 `max_rounds_by_model` maps model identifiers to positive limits and defaults to
@@ -587,8 +589,9 @@ pair.
    only after that commit succeeds.
 5. **Draft** as soon as the first signed task commit exists (`pr.open` on the
    **target** repo), before full tests/reviews. Each new signed head is pushed
-   to the existing PR before later stages. An empty start commit is allowed only
-   for `draft_on_accept` and orders. Without them there is no pull request
+   to the existing PR before later stages. The script makes the empty start
+   commit - the lifecycle's first step before any code - for `draft_on_accept`
+   and orders. Without them there is no pull request
    before the first patch, and a `no-change` result on the start commit closes
    the draft and ends the task as failed with kind `no-change`. In phase
    `start_draft`, between checkout and implement, the script

@@ -1,7 +1,8 @@
 """Daemon tasks of the GitHub area (ADR-027 section 4 `<area>/tasks.py:TASKS`): the audit of the operator's approved
 users at each start (`github.operator_audit`, KOR-47; it ends after one run) and the branch keeper (`github.keeper`,
-HOT-43): every `keeper.TICK_S` one round over the open pull requests of the tasks; nothing while the device is not
-enrolled (no deliverer); a failing round is logged and the loop goes on."""
+HOT-43): each tick waits `keeper.TICK_S` after the previous tick ended (the first after the start), then runs one round
+over the open pull requests of the tasks; nothing while the device is not enrolled (no deliverer); a failing round is
+logged and the loop goes on."""
 
 from __future__ import annotations
 
