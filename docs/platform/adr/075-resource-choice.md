@@ -181,6 +181,23 @@ counts as "no limit" (the behaviour before this ADR).
 > all VMs stays within twice the RAM above the reserve; idle VMs give way first. The base need and the host share per VM
 > of addendum 4 stay. Decision, the list of every fixed number that goes and the follow-ups: ADR-364.
 
+> **Addendum 8 (2026-12-02): a VM of an older golden takes no new task.** Finding on 2026-12-02 in the DFX workgroup:
+> `github.bundle` was refused with `unknown_type` for some tasks and executed for others on the same device, all day.
+> The guest checks an operation type against the contracts of its own golden, so a VM cloned before the type existed
+> refuses it. A busy workgroup VM of an older golden still took every new task with room (step 3 of §4 checked the
+> size, not the golden), so its sessions were never all paused and the switch to the newest golden (ADR-093) never
+> moved it; each task placed there kept it for its later sessions and subagents through its preference.
+>
+> - Steps 3 and 4 of §4 pass over a VM whose golden is not the newest ready one (`passed_over=<vm>:golden`, counted
+>   as `agent_runner_vm_room_checks_total{result="golden"}`), like a VM of an older size: a running one keeps its
+>   sessions and drains; a stopped one whose sessions may not move is left for them (their preference restarts it), one
+>   whose sessions may move is replaced as before.
+> - Only when no VM of the newest golden can be made (`capacity_exhausted`) does a running VM of an older golden with
+>   room take the new task: nothing that was placed before is refused now.
+> - Preferences (steps 1 and 2) are unchanged: the user's choice, a subagent's parent VM and a resume go to their VM.
+> - Not chosen: letting the runner overrule the guest's `unknown_type` (the guest has answered the session already and
+>   its contracts would refuse the result), and raising the minimum guest of HOT-38 for every new operation type.
+
 ### 2. Capacity report (runner → hub, additive)
 The `capacity` object of the heartbeat gains optional counters: `cpus`, `memory_total_mib`, `disk_free_mib`,
 `vms_running`, `sessions_active`, `work_vms_running` (the work VMs of the runner's other areas, reported through the
