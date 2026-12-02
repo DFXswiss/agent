@@ -407,7 +407,7 @@ def register(tree: Tree) -> None:
         _install,
         "put the DFX Agent icon on the desktop for local sessions of a workgroup (installs tmux when needed)",
         writes=True,
-        example="agent-platform local install [--org <org_id>] [--wg <wg_id>]",
+        example="agent-platform local install",
         words=WORDS + " installieren install organisation organization auswählen choose",
     )
     sub.add_argument("--org", help="the organization (default: the only one, else asked)")
@@ -418,7 +418,7 @@ def register(tree: Tree) -> None:
         _start,
         "start Claude Code in a new local tmux session, registered as a task on agent.dfx.swiss",
         writes=True,
-        example="agent-platform local start --attach --wg <wg_id>",
+        example="agent-platform local start --attach",
         words=WORDS + " starten start neu new",
         then="agent-platform local open <session_id>",
     )
@@ -431,7 +431,9 @@ def register(tree: Tree) -> None:
         "carry this computer's local sessions to agent.dfx.swiss until the last one ends (started by local start)",
         writes=True,
         example="agent-platform local bridge",
-        words=WORDS + " brücke bridge verbindung connection",
+        # Own words, not WORDS: `local start` runs the bridge, and the user-facing local commands stay the five
+        # hits of a search for local sessions.
+        words="brücke bridge verbindung connection hintergrund background textprotokoll transcript",
     )
     tree.command(
         group,
