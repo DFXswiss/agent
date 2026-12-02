@@ -61,6 +61,7 @@ SPA_ROUTES = (
     "/subscriptions",
     "/subscriptions/usage",
     "/platform/invites",
+    "/platform/fleet",
     "/security",
 )
 

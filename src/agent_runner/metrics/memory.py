@@ -22,9 +22,11 @@ process, so the runner reads the same three files through `limactl shell` (`agen
 - `tight` ("knapp"): available below twice the reserve, or any `some` pressure in the last 60 s;
 - `ok` ("genug Reserve"): otherwise.
 
-The reserve is the RAM a VM always keeps free: `room.reserve_mib` of `MemTotal` inside the VM, the same value the
-placement keeps free when it decides whether one more task fits (05-runner.md section 3.3.1; HOT-50). A VM is never
-planned into that reserve, so falling below it means its tasks grew after they were placed.
+The reserve is the RAM a VM always keeps free: `reserve_mib` of `MemTotal` inside the VM, the same value the
+placement (`vm.room`) keeps free when it decides whether one more task fits (05-runner.md section 3.3.1; HOT-50). A VM
+is never planned into that reserve, so falling below it means its tasks grew after they were placed. The rule lives
+here, without imports of the runner, because the guest answer's parser (`parsers`) builds `VmMemory` and the agent
+tool reads that parser too.
 
 `alarm` names why a VM needs attention (the alerts of 08-monitoring.md section 5): `reserve` (available below the
 reserve), `pressure` (`full` pressure in the last 60 s: every task waited for memory) and `oom` (a process ended for
@@ -44,6 +46,8 @@ OOM_WINDOW_S = 15 * 60
 """How long a process ended for lack of memory keeps a VM `full` (the alert window of 08-monitoring.md section 5)."""
 TIGHT_FACTOR = 2
 """Below this multiple of the reserve a VM is `tight`."""
+VM_FREE_FRACTION = 0.1
+"""RAM of the VM that stays free for the guest itself and short peaks."""
 STATES = ("ok", "tight", "full")
 ALARMS = ("reserve", "pressure", "oom")
 _PSI_RE = re.compile(
@@ -139,11 +143,15 @@ def parse_proc(text: str) -> VmMemory | None:
     )
 
 
+def reserve_mib(total_mib: int) -> int:
+    """The reserve of a VM of `total_mib`: `VM_FREE_FRACTION` of its RAM, rounded up. A new task is placed only while
+    this stays free (`vm.room.judge`), and the memory light is `full` below it."""
+    return -(-total_mib * round(VM_FREE_FRACTION * 1000) // 1000)
+
+
 def reserve_bytes(total_bytes: int) -> int:
     """The RAM a VM of `total_bytes` keeps free (module docstring)."""
-    from agent_runner.vm import room  # noqa: PLC0415 - `room` reads the guest answer through `parsers`, which uses this
-
-    return room.reserve_mib(total_bytes // MIB) * MIB
+    return reserve_mib(total_bytes // MIB) * MIB
 
 
 def judge(memory: VmMemory, oom_recent: bool) -> Judged:

@@ -9,7 +9,8 @@ in the VM of their task and are never refused for room, `subagents.limits`):
 
 - RAM: `MemAvailable` of the VM (`mem_total_bytes - mem_used_bytes`) less what the largest task uses now (the sum of
   `memory.current` of its sessions that have not ended; sessions grouped by their task, `tasks`) still leaves
-  `VM_FREE_FRACTION` of the VM's RAM for the guest itself. A VM without a measured session needs only that share.
+  the reserve of the VM's RAM for the guest itself (`metrics.memory.reserve_mib`, 10 %). A VM without a measured
+  session needs only that share.
 - CPU: the VM's 1-minute load plus the share of the largest task (the load per open session times its sessions - the
   guest reports no CPU rate per session, so the load is shared evenly), per vCPU of the VM's **own** vCPUs
   (`runner.vm.cpus`), at most `VM_LOAD_MAX_PERCENT` (default 85 %). The finding of 2026-11-27 - 11 sessions, load 4.3
@@ -41,19 +42,11 @@ from typing import Any
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError
 from agent_runner.metrics import parsers
+from agent_runner.metrics.memory import reserve_mib
 from agent_runner.metrics.parsers import GuestMetrics, ProbeError
 from agent_runner.vm.records import VmRow
 
 MIB = 1024 * 1024
-VM_FREE_FRACTION = 0.1
-"""RAM of the VM that stays free for the guest itself and short peaks."""
-
-
-def reserve_mib(total_mib: int) -> int:
-    """The reserve of a VM of `total_mib`: `VM_FREE_FRACTION` of its RAM, rounded up. A new task is placed only while
-    this stays free (`judge`), and the memory light of the monitoring is `full` below it (`metrics.memory`)."""
-    return -(-total_mib * round(VM_FREE_FRACTION * 1000) // 1000)
-
 
 PENDING_MIB = 512
 """RAM reserved at least for a session placed on the VM that its guest does not report yet (a session of the DFX
