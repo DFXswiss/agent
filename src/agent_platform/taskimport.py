@@ -10,14 +10,19 @@ closes the task as usual) and `task.fields` (custom field values and labels).
   `urgent`), `assignee` (a user ID, `me` or a member's exact name), `repo` (`owner/name`, or `name` with
   `--repo-owner`), `labels` (names separated by `;`; one the organization lacks is created with `--create-labels`) and
   one column per custom field of the topic (by its name, parsed as `task edit --field`; empty clears; an empty title
-  keeps the task's title, and a new task needs one). An unknown column
-  is refused (`column_unknown` with its position), unless `--ignore-column` names it.
+  keeps the task's title, and a new task needs one). Headers are compared in any case and with `ä` equal to `ae`; the
+  headers of a list kept elsewhere are read as well (`Name` is the title, `Zuständig` the person, `ALIASES`), and
+  `--map COLUMN=TARGET` reads any column as a standard column or a field. An unknown column is refused
+  (`column_unknown` with its position), unless `--ignore-column` names it; two columns of one target, also two equal
+  headers of a CSV file, are `column_duplicate`.
 - **Dry run by default**: every row is checked (types, ranges, options, persons, labels, uniqueness within the file and
   in the topic) and reported as `create`, `update`, `unchanged` or `error` with its reasons; `--apply` writes, and only
   when no row has an error (`applied` false otherwise).
 - **Idempotent on a unique field** (`--key <field name>`, default the topic's only unique text field): a row whose key a
   task of the topic holds updates that task - only the columns of the file, only where they differ - instead of
-  creating one; re-running the same file changes nothing. Without a key every row creates a task.
+  creating one; re-running the same file changes nothing. A row without a key value is an error (`key_empty`). A new
+  task gets its values (the key among them) right after it is created and before its status, so a run that fails in
+  between finds it again. Without a key field every row creates a task.
 """
 
 from __future__ import annotations
@@ -63,6 +68,8 @@ def _cell(value: object) -> str:
         return ""
     if isinstance(value, bool):
         return "yes" if value else "no"
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))  # 5.0 of a spreadsheet is the integer 5
     if isinstance(value, int | float | str):
         return str(value)
     if isinstance(value, list) and all(isinstance(item, str) for item in value):
@@ -82,6 +89,10 @@ def parse_file(name: str, text: str) -> list[dict[str, str]]:
         rows = [{str(key): _cell(value) for key, value in item.items()} for item in data]
     else:
         reader = csv.DictReader(io.StringIO(text))
+        header = list(reader.fieldnames or [])
+        for position, column in enumerate(header, start=1):
+            if column in header[: position - 1]:  # a second column of one name would hide the first
+                raise PlatformError("invalid_argument", reason="column_duplicate", column=position)
         rows = []
         for item in reader:
             if None in item:
@@ -114,26 +125,50 @@ class Options:
     repo_owner: str | None = None
     create_labels: bool = False
     ignore: tuple[str, ...] = ()
+    mapping: tuple[str, ...] = ()
+    """`--map COLUMN=TARGET`: a column of the file read as a standard column or a custom field (its name or ID)."""
 
 
-def mapped_columns(
-    columns: Sequence[str], fields: Sequence[Mapping[str, Any]], ignore: Sequence[str]
-) -> dict[str, str]:
-    """Column -> a standard name or `field:<id>` (ignored columns left out); `column_unknown` (with its position) or
-    `column_duplicate` otherwise."""
-    skipped = {folded(name) for name in ignore}
+UMLAUTS = str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "ß": "ss"})
+ALIASES = {"name": "title", "titel": "title", "beschreibung": "description", "zustaendig": "assignee"}
+"""Headers of lists kept elsewhere, read as standard columns (`Name` is the title, `Zuständig` the person)."""
+
+
+def header(text: str) -> str:
+    """The form headers are compared in: trimmed, any case, `ä`/`ae` alike."""
+    return folded(text).translate(UMLAUTS)
+
+
+def _target(name: str, fields: Sequence[Mapping[str, Any]]) -> str | None:
+    """`name` (a header) as a standard column, a custom field (`field:<id>`) or an alias, None when it is none."""
+    if name in STANDARD:
+        return name
+    matches = [item for item in fields if header(item["name"]) == name or item["id"] == name]
+    if matches:
+        return f"field:{matches[0]['id']}"
+    return ALIASES.get(name)
+
+
+def mapped_columns(columns: Sequence[str], fields: Sequence[Mapping[str, Any]], options: Options) -> dict[str, str]:
+    """Column -> a standard name or `field:<id>` (`--map` first, then the standard names, the topic's fields by name
+    and the aliases; `--ignore-column` left out); `column_unknown` (with its position), `column_duplicate` or
+    `map_invalid` otherwise."""
+    skipped = {header(name) for name in options.ignore}
+    chosen: dict[str, str] = {}
+    for item in options.mapping:
+        column, sep, wanted = item.partition("=")
+        mapped = _target(header(wanted), fields) if sep and column.strip() else None
+        if mapped is None:
+            raise invalid("map_invalid")
+        chosen[header(column)] = mapped
     found: dict[str, str] = {}
     for position, column in enumerate(columns, start=1):
-        name = folded(column)
+        name = header(column)
         if name in skipped:
             continue
-        if name in STANDARD:
-            target = name
-        else:
-            matches = [item for item in fields if folded(item["name"]) == name]
-            if not matches:
-                raise PlatformError("invalid_argument", reason="column_unknown", column=position)
-            target = f"field:{matches[0]['id']}"
+        target = chosen.get(name) or _target(name, fields)
+        if target is None:
+            raise PlatformError("invalid_argument", reason="column_unknown", column=position)
         if target in found.values():
             raise PlatformError("invalid_argument", reason="column_duplicate", column=position)
         found[column] = target
@@ -352,6 +387,8 @@ def plan(
                 del texts[field_id]
             seen.add((field_id, text))
         held = None
+        if key is not None and key in item.values and item.values[key] is None:
+            item.fail(context.by_id[key]["name"], "key_empty")  # it would create a new task on every run
         if key is not None and key in texts:
             found = holders(context, key, texts[key])
             if len(found) > 1:
@@ -396,15 +433,19 @@ def _create(context: Known, item: Planned, names: Mapping[str, str]) -> str:
         plain["assignee_id"] = item.plain["assignee_id"]
     meta = {name: value for name, value in item.meta.items() if value != ""}
     tickets.capture_request(account, (org, wg, task), meta, plain, True)
-    if item.plain.get("status", "todo") != "todo":
-        tickets.answered_task(
-            account.call("PUT", f"/v1/tasks/{segment(task)}/fields", {"status": item.plain["status"]}), task
-        )
+    # the key first: a run that fails after this point finds the task again and updates it instead of a duplicate
     values = {key: value for key, value in item.values.items() if value is not None}
     found = [names[folded(name)] for name in item.labels or []]
     if values or found:
         customfields.write(account, (org, wg, task), values, list(dict.fromkeys(found)))
+    if item.plain.get("status", "todo") != "todo":
+        set_status(account, task, item.plain["status"])
     return task
+
+
+def set_status(account: Account, task: str, status: str) -> None:
+    """`PUT /v1/tasks/{task}/fields` with the status of an imported row (`completed` closes the task)."""
+    tickets.answered_task(account.call("PUT", f"/v1/tasks/{segment(task)}/fields", {"status": status}), task)
 
 
 def _update(context: Known, item: Planned, names: Mapping[str, str]) -> None:
@@ -451,7 +492,7 @@ def task_import(account: Account, wg: str, topic: str, path: str, options: Optio
     if options.repo_owner is not None and tickets.GITHUB_ORG_RE.fullmatch(options.repo_owner) is None:
         raise invalid("github_org_invalid")
     context = Known(account, org, wg, topic)
-    mapped = mapped_columns(columns_of(rows), context.fields, options.ignore)
+    mapped = mapped_columns(columns_of(rows), context.fields, options)
     key = key_field(context.fields, options.key, mapped)
     planned = plan(context, rows, mapped, options, key)
     counts = {action: sum(1 for item in planned if item.action == action) for action in ACTIONS}
@@ -486,6 +527,7 @@ def _import(account: Account, args: Any, context: Context) -> dict[str, Any]:
         repo_owner=args.repo_owner,
         create_labels=args.create_labels,
         ignore=tuple(args.ignore_column or ()),
+        mapping=tuple(args.map or ()),
     )
     return task_import(account, args.wg, args.topic, args.file, options)
 
@@ -514,3 +556,10 @@ def register(tree: Tree) -> None:
     sub.add_argument("--repo-owner", help="the owner of a repo column that names only the repository")
     sub.add_argument("--create-labels", action="store_true", help="create the labels the file names that are missing")
     sub.add_argument("--ignore-column", action="append", metavar="NAME", help="a column to leave out, repeatable")
+    sub.add_argument(
+        "--map",
+        action="append",
+        metavar="COLUMN=TARGET",
+        help="read a column as title, description, status, urgency, assignee, repo, labels or a custom field (its"
+        " name), repeatable",
+    )

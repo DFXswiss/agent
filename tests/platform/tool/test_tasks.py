@@ -153,7 +153,7 @@ def test_refusals_and_malformed_answers(tool: Tool, hub: HubFake, account: User)
             (200, {"events": [], "next_after": None}),
             (200, {"events": [], "next_after": None, "next_before": None}),
             (200, {"events": [], "next_after": None}),
-            (200, {"events": [], "next_after": None}),
+            (200, {"events": [], "next_after": None, "next_before": None}),
         ]
     )
     hub.hooks[("GET", f"/v1/scopes/{wg}/events")] = lambda body, request: next(pages)

@@ -288,12 +288,8 @@ def field_filters(account: Account, org: str, topic: str | None, given: Sequence
     fields = defined.get(topic, []) if topic not in (None, tickets.NONE) else [f for fs in defined.values() for f in fs]
     found: dict[str, dict[str, Any]] = {}
     for name, spec in customfields.assignments(given):
-        matches = [field for field in fields if field["id"] == name or folded(field["name"]) == folded(name)]
-        if len(matches) > 1:
-            raise invalid("field_ambiguous")
-        if not matches:
-            raise invalid("field_unknown")
-        found[matches[0]["id"]] = field_filter(matches[0], spec)
+        field = customfields.field_named(fields, name)
+        found[field["id"]] = field_filter(field, spec)
     return found
 
 
@@ -431,23 +427,8 @@ def dashboard(org: str, view: Mapping[str, Any]) -> tuple[Dashboard, list[str]]:
     return query, ignored
 
 
-def value_matches(rule: Mapping[str, Any], value: object) -> bool:
-    """Whether a custom field value passes a `view_field_filter` (every key of it)."""
-    checks: list[bool] = []
-    if "bool" in rule:
-        checks.append(value is None if rule["bool"] == "empty" else value is (rule["bool"] == "yes"))
-    if "min" in rule or "max" in rule:
-        number = value if customfields.fits({"type": "integer"}, value) else None
-        checks.append(number is not None and rule.get("min", number) <= number <= rule.get("max", number))
-    if "from" in rule or "to" in rule:
-        day = value if isinstance(value, str) and customfields.fits({"type": "date"}, value) else None
-        checks.append(day is not None and rule.get("from", day) <= day <= rule.get("to", day))
-    if "options" in rule:
-        held = set(value) if isinstance(value, list) else {value}
-        checks.append(bool(held & set(rule["options"])))
-    if "text" in rule:
-        checks.append(isinstance(value, str) and folded(rule["text"]) in folded(value))
-    return all(checks)
+value_matches = customfields.matches_rule
+"""Whether a custom field value passes a `view_field_filter` (every key of it)."""
 
 
 def row_matches(row: Mapping[str, Any], filters: Mapping[str, Any]) -> bool:

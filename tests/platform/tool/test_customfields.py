@@ -4,6 +4,7 @@ and the refusal of an older hub."""
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -11,6 +12,7 @@ import pytest
 from agent_platform import customfields as cf
 from agent_platform import labels
 from agent_platform.errors import PlatformError
+from agent_platform.reader import Tail
 from agent_runner.crypto.ids import uuid7
 
 F1, F2, F3, O1, O2, L1, L2 = (uuid7() for _ in range(7))
@@ -105,22 +107,84 @@ def test_newest_definitions_and_values() -> None:
         {"ref": topic, "body": {"fields": [SEVERITY, KEY]}},
     ]
     assert cf.newest_definitions(events) == {topic: [SEVERITY, KEY]}
-    task, other = uuid7(), uuid7()
-    stored = [
-        {"task": task, "body": {"values": {F1: 3}, "labels": [L1]}},
-        None,
-        {"task": task, "body": {"values": {"x": 1}}},
-        {"task": task, "body": {"values": [], "labels": []}},
-        {"task": other, "locked": True},
-        {"task": task, "body": {"values": {}, "labels": ["no"]}},
-    ]
-    assert cf.newest_values(stored) == {task: cf.Stored({F1: 3}, [L1]), other: cf.Stored({}, [], locked=True)}
+    assert cf.stored_values({"values": {F1: 3}, "labels": [L1]}) == cf.Stored({F1: 3}, [L1])
+    assert cf.stored_values({"values": {"x": 1}, "labels": []}) is None
+    assert cf.stored_values({"values": {}, "labels": ["no"]}) is None
+    assert cf.stored_values({"values": [], "labels": []}) is None
     assert cf.stored_values({"values": {}, "labels": []}) == cf.EMPTY
     # both keys are required (`body_task_fields`)
     assert cf.stored_values({"values": {}}) is None
     assert cf.stored_values({"labels": []}) is None
     too_many = {uuid7(): 1 for _ in range(cf.VALUES_MAX + 1)}
     _refused("values_too_many", cf.write, None, ("o", "w", "t"), too_many, [])
+
+
+TA, TB, TC, TD = (uuid7() for _ in range(4))
+STORED_EVENTS: list[dict[str, Any]] = [
+    {"scope_seq": 1, "task": TA, "body": {"values": {F1: 1}, "labels": []}},
+    {"scope_seq": 2, "task": TB, "body": {"values": {F1: 2}, "labels": [L1]}},
+    {"scope_seq": 3, "task": TA, "body": {"values": {F1: 3}, "labels": []}},
+    {"scope_seq": 4, "task": TC, "locked": True},
+    {"scope_seq": 5, "task": TB, "bad": True},  # does not verify
+    {"scope_seq": 6, "task": TD, "body": {"values": {}}},  # does not fit
+]
+
+
+def _values_hub(monkeypatch: pytest.MonkeyPatch, reads: list[tuple[object, object]]) -> cf.Values:
+    """`Values` over `STORED_EVENTS`, newest first a page of `VALUES_PAGE` at a time, as `reader.newest_events`."""
+
+    def newest(_account: Any, _wg: str, query: dict[str, str], count: int, before: int | None = None) -> Tail:
+        reads.append((query.get("task"), before))
+        cursor = 10**9 if before is None else before
+        matching = [e for e in STORED_EVENTS if e["scope_seq"] < cursor and query.get("task") in (None, e["task"])]
+        page = matching[-count:]
+        return Tail(page, page[0]["scope_seq"] if len(matching) > len(page) else None)
+
+    monkeypatch.setattr(cf, "newest_events", newest)
+    monkeypatch.setattr(cf, "open_item", lambda _a, _o, _s, item, ring: None if item.get("bad") else item)
+    monkeypatch.setattr(cf, "VALUES_PAGE", 1)
+    return cf.Values(SimpleNamespace(keys=lambda _org: {}), "org", "wg")  # type: ignore[arg-type]
+
+
+def test_values_are_read_only_as_far_as_needed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-086: a few tasks are read each on its own, newest first; more are read from the newest event of the
+    workgroup back until every asked task has its newest one; the bound ends with `scan_incomplete`."""
+    reads: list[tuple[object, object]] = []
+    values = _values_hub(monkeypatch, reads)
+    assert values.of([TA, TB, TD]) == {TA: cf.Stored({F1: 3}, []), TB: cf.Stored({F1: 2}, [L1]), TD: cf.EMPTY}
+    # A: its newest at once; B: the newest does not verify, the next older one is read
+    assert reads == [(TA, None), (TB, None), (TB, 5), (TD, None)]
+    monkeypatch.setattr(cf, "PER_TASK", 1)
+    scanned = _values_hub(monkeypatch, [])
+    found = scanned.of([TA, TB, TC, "other"])
+    assert found == {
+        TA: cf.Stored({F1: 3}, []),
+        TB: cf.Stored({F1: 2}, [L1]),
+        TC: cf.Stored({}, [], True),
+        "other": cf.EMPTY,
+    }
+    assert (scanned.done, scanned.read) == (True, 6)
+    assert scanned.of(["later"]) == {"later": cf.EMPTY}  # read to the start already: nothing more to read
+    assert scanned.read == 6
+    monkeypatch.setattr(cf, "READ_MAX", 2)
+    with pytest.raises(PlatformError) as error:
+        _values_hub(monkeypatch, []).of([TA, TB, "other"])
+    assert (error.value.code, error.value.fields) == ("scan_incomplete", {"read": 2})
+
+    def older(*_args: Any, **_kwargs: Any) -> Tail:
+        raise PlatformError("hub_refused", hub_error="request_invalid", status=400)
+
+    monkeypatch.setattr(cf, "newest_events", older)
+    old = cf.Values(SimpleNamespace(keys=lambda _org: {}), "org", "wg")  # type: ignore[arg-type]
+    assert old.of([TA]) == {TA: cf.EMPTY}
+    assert old.of([TA, TB, TC]) == {TA: cf.EMPTY, TB: cf.EMPTY, TC: cf.EMPTY}
+
+    def failing(*_args: Any, **_kwargs: Any) -> Tail:
+        raise PlatformError("hub_unreachable")
+
+    monkeypatch.setattr(cf, "newest_events", failing)
+    with pytest.raises(PlatformError):
+        cf.Values(SimpleNamespace(keys=lambda _org: {}), "org", "wg").of([TA])  # type: ignore[arg-type]
 
 
 def test_find_field_and_option() -> None:
@@ -198,8 +262,16 @@ def test_parse_value_of_every_type() -> None:
         (flag, "maybe", "value_invalid"),
         (KEY, "x" * 1001, "value_invalid"),
         ({**KEY, "archived": True}, "SEC-1", "field_archived"),
+        (SEVERITY, "3.5", "value_invalid"),
     ):
         _refused(reason, cf.parse_value, field, text)
+    # an archived field may be cleared (only a new value is refused); `;` alone clears a multiple choice
+    assert cf.parse_value({**KEY, "archived": True}, " ") is None
+    assert cf.parse_value({**multi, "archived": True}, ";") is None
+    assert cf.parse_value(multi, " ; ") is None
+    # a spreadsheet's 5.0 is the integer 5
+    assert cf.parse_value(SEVERITY, "5.0") == 5
+    assert cf.integer_of(" -3 ") == -3
 
 
 def test_fits_and_display() -> None:
@@ -247,10 +319,75 @@ def test_view_of_a_task() -> None:
         ("ID", "SEC-1", True, True),
         (None, 1, False, True),
     ]
+    assert [row["not_unique"] for row in shown] == [False] * 4
+    assert [row["not_unique"] for row in cf.view(defined, None, stored, {F2})] == [False, True, False]
     assert cf.view(defined, None, cf.EMPTY) == []
     assert cf.view(defined, topic, cf.Stored({}, [], locked=True)) == [
         {"field_id": None, "name": None, "value": "locked", "locked": True}
     ]
+
+
+def _held(task: str, values: dict[str, Any]) -> tuple[str, dict[str, Any], cf.Stored]:
+    return "wg", {"task_id": task}, cf.Stored(values, [])
+
+
+def test_unique_texts_among_the_tasks_of_a_topic() -> None:
+    tasks = [_held("a", {F2: "SEC-1"}), _held("b", {F2: " sec-1"}), _held("c", {F2: "SEC-2"}), _held("d", {})]
+    assert cf.taken(tasks, [KEY], ("a", {F2: "SEC-1"})) == {F2}
+    assert cf.taken(tasks, [KEY], ("c", {F2: "SEC-2"})) == set()
+    assert cf.taken(tasks, [KEY], ("d", {})) == set()
+    assert cf.duplicated(tasks, [KEY, SEVERITY]) == {"a", "b"}
+    # check_unique asks the hub only when a unique text is written
+    cf.check_unique(None, "org", "topic", [KEY, SEVERITY], ("a", {F1: 3}))  # type: ignore[arg-type]
+
+
+def test_filters_on_field_values() -> None:
+    date = {"id": F3, "name": "Due", "type": "date"}
+    flag = {"id": F3, "name": "Active", "type": "bool"}
+    match = cf.matches_rule
+    assert match({"min": 1, "max": 3}, 3)
+    assert not match({"min": 4}, 3)
+    assert not match({"max": 3}, "3")
+    assert match({"from": "2026-01-01", "to": "2026-12-31"}, "2026-06-01")
+    assert not match({"from": "2026-01-01"}, "2025-12-31")
+    assert not match({"to": "2026-01-01"}, 3)
+    assert match({"options": [O1]}, [O2, O1])
+    assert not match({"options": [O1]}, None)
+    assert match({"bool": "empty"}, None)
+    assert not match({"bool": "empty"}, False)
+    assert match({"bool": "no"}, False)
+    assert match({"text": "SEC"}, "sec-001")
+    assert not match({"text": "x"}, 3)
+    assert match({"is": "sec-1"}, "SEC-1")
+    assert not match({"is": "sec"}, "SEC-1")
+    assert match({"absent": True}, None)
+    assert not match({"absent": True}, 0)
+    assert cf.field_named([SEVERITY, KEY], "severity")["id"] == F1
+    _refused("field_unknown", cf.field_named, [SEVERITY], "Nope")
+    _refused("field_ambiguous", cf.field_named, [SEVERITY, {**SEVERITY, "id": F3}], "Severity")
+    assert cf.list_rules([SEVERITY, KEY, PHASE], ["Severity>=3", "severity<=5", "ID=sec-1", "Phase=Fix"]) == {
+        F1: {"min": 3, "max": 5},
+        F2: {"is": "sec-1"},
+        F3: {"options": [O2]},
+    }
+    assert cf.list_rules([SEVERITY], ["Severity=4"]) == {F1: {"min": 4, "max": 4}}
+    assert cf.list_rules([SEVERITY], ["Severity="]) == {F1: {"absent": True}}
+    bounds = cf.list_rules([date], ["Due>=2026-01-01", "Due<=2026-02-01"])
+    assert bounds == {F3: {"from": "2026-01-01", "to": "2026-02-01"}}
+    assert cf.list_rules([date], ["Due=2026-01-01"]) == {F3: {"from": "2026-01-01", "to": "2026-01-01"}}
+    assert cf.list_rules([flag], ["Active=ja"]) == {F3: {"bool": "yes"}}
+    assert cf.list_rules([flag], ["Active=nein"]) == {F3: {"bool": "no"}}
+    for given, fields_of, reason in (
+        (["Severity"], [SEVERITY], "field_filter_invalid"),
+        ([" =3"], [SEVERITY], "field_filter_invalid"),
+        (["ID>=a"], [KEY], "field_filter_invalid"),
+        (["Severity>="], [SEVERITY], "field_filter_invalid"),
+        (["Severity=x"], [SEVERITY], "value_invalid"),
+        (["Due=soon"], [date], "field_filter_invalid"),
+        (["Active=maybe"], [flag], "field_filter_invalid"),
+        (["Phase=Other"], [PHASE], "option_unknown"),
+    ):
+        _refused(reason, cf.list_rules, fields_of, given)
 
 
 def test_an_older_hub_refuses_the_new_kinds(monkeypatch: pytest.MonkeyPatch) -> None:

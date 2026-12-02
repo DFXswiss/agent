@@ -35,7 +35,7 @@ from dataclasses import dataclass
 from typing import Any, cast
 from urllib.parse import parse_qsl, urlencode
 
-from agent_platform import customfields, identities, labels, tickets
+from agent_platform import customfields, identities, tickets
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
@@ -189,15 +189,23 @@ def search_text(text: str) -> str:
     return unicodedata.normalize("NFKC", text).lower().strip()
 
 
-def wg_tasks(account: Account, wg: str, state: str | None, extra: dict[str, str] | None = None) -> list[dict[str, Any]]:
-    """The rows of a workgroup's list, page by page (at most `OVERVIEW_PAGES`); `extra` the order and the hub's
-    ticket filters (default newest activity first)."""
+def wg_tasks(
+    account: Account,
+    wg: str,
+    state: str | None,
+    extra: dict[str, str] | None = None,
+    pages: int | None = OVERVIEW_PAGES,
+) -> list[dict[str, Any]]:
+    """The rows of a workgroup's list, page by page (at most `pages`, None: to the end); `extra` the order and the
+    hub's ticket filters (default newest activity first)."""
     rows: list[dict[str, Any]] = []
     before: str | None = None
-    for _page in range(OVERVIEW_PAGES):
+    read = 0
+    while pages is None or read < pages:
         query = {"limit": TASK_PAGE, "order": "activity", **({"state": state} if state else {}), **(extra or {})}
         answer = account.call("GET", f"/v1/workgroups/{segment(wg)}/tasks?{urlencode({**query, **_cursor(before)})}")
         rows += [row for row in rows_of(answer, "tasks") if row.get("wg_id") == wg]
+        read += 1
         following = answer.get("next_before")
         if not isinstance(following, str):
             break
@@ -264,30 +272,26 @@ def _org_rows(account: Account, org: str, wgs: list[str], query: Dashboard) -> l
     hub = dict(parse_qsl(tickets.list_query(account, org, query.filters).lstrip("&")))
     sealed = query.filters is not None and query.filters.sealed()
     names = account.names(org).workgroups
-    label = None
-    if query.filters is not None and query.filters.label is not None:
-        # over several organizations: one without that label has no task with it
-        label = labels.find(labels.labels(account, org), query.filters.label)
-        if label is None:
-            return []
+    # over several organizations a label or field another one lacks matches nothing here
+    custom = tickets.row_filter(account, org, query.filters, strict=False)
     rows: list[dict[str, Any]] = []
     for wg in wgs:
         metas_of = metas(account, org, wg)
         ticket_meta = tickets.ticket_meta(account, org, wg) if sealed or query.details else {}
-        stored = customfields.task_values(account, org, wg) if label is not None or query.details else {}
+        values = customfields.Values(account, org, wg)
         state = None if query.state == OPEN else query.state
         listed = [
             row
             for row in wg_tasks(account, wg, state, {**hub, "order": query.order})
             if query.state != OPEN or row.get("state") != "closed"
         ]
+        if custom is not None:
+            listed = custom.keep(account, org, listed, values)
+        stored = values.of(str(row.get("task_id")) for row in listed) if query.details else {}
         topics = tickets.topics(account, org) if any(row.get("topic_id") for row in listed) else {}
         for row in listed:
             task = str(row.get("task_id"))
             if sealed and not cast(tickets.Filters, query.filters).matches(ticket_meta.get(task, {})):
-                continue
-            values = stored.get(task, customfields.EMPTY)
-            if label is not None and label not in values.labels:
                 continue
             title, owner = metas_of.get(task, (None, None))
             found = {
@@ -306,7 +310,8 @@ def _org_rows(account: Account, org: str, wgs: list[str], query: Dashboard) -> l
             if query.details:
                 meta = ticket_meta.get(task, {})
                 found.update({name: meta.get(name) or None for name in ("github_org", "github_repo")})
-                found.update({"values": values.values, "labels": values.labels, "fields_locked": values.locked})
+                held = stored[task]
+                found.update({"values": held.values, "labels": held.labels, "fields_locked": held.locked})
             rows.append(found)
     return rows
 
@@ -326,6 +331,11 @@ def _counts(account: Account, org: str, query: Dashboard) -> dict[str, Any]:
 
 OVERVIEW_KEYS = ("working", "waiting", "no_agent")
 OVERVIEW_HELP = "only open tasks: in progress (working), waiting for a question (waiting), without an agent (no-agent)"
+FIELD_FILTER_HELP = (
+    "only tasks whose custom field has this value: NAME=VALUE (empty: no value), NAME>=VALUE or NAME<=VALUE for an"
+    " integer or date field; repeatable"
+)
+NOT_UNIQUE_HELP = "only tasks whose unique field holds a value another task of its topic holds too"
 
 
 def _summed(found: list[dict[str, Any]]) -> dict[str, Any]:
@@ -394,6 +404,8 @@ def dashboard_filters(args: Any) -> tickets.Filters | None:
         github_repo=args.repo,
         overview=args.overview,
         label=args.label,
+        fields=tuple(args.field or ()),
+        not_unique=args.not_unique,
     )
     return None if found == tickets.Filters() else found
 
@@ -484,6 +496,8 @@ def register(tree: Tree) -> None:
     sub.add_argument("--github-org", help="only tasks of this GitHub organisation")
     sub.add_argument("--repo", help="only tasks of this repository (owner/name)")
     sub.add_argument("--label", help="only tasks with this label (its name or ID, `label list`)")
+    sub.add_argument("--field", action="append", metavar="NAME=VALUE", help=FIELD_FILTER_HELP)
+    sub.add_argument("--not-unique", action="store_true", help=NOT_UNIQUE_HELP)
     sub.add_argument("--overview", choices=tickets.OVERVIEWS, help=OVERVIEW_HELP)
     sub.add_argument("--order", choices=tickets.ORDERS, help="activity (default), created or urgency")
     group = tree.group("session", "sessions of tasks")

@@ -28,6 +28,7 @@ from urllib.parse import urlencode
 from agent_platform import customfields, labels, tickets
 from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
+from agent_platform.errors import PlatformError
 from agent_platform.eventio import open_item, rows_of, uuid_argument
 from agent_platform.hub import segment
 from agent_platform.inbox import audit_row
@@ -41,6 +42,8 @@ from agent_runner.crypto.log.state import AGENT, WG
 PAGE = 200
 PAGES = 20
 NOT_RECORDED = "not recorded"
+UNREADABLE = "unreadable"
+"""The other task of a link this user cannot read: never its ID."""
 LOCKED = customfields.LOCKED
 AGENT_ACTORS = ("main_agent", "subagent")
 PLAIN = {"status": "status", "urgency": "urgency", "assignee_id": "person", "topic_id": "topic"}
@@ -67,6 +70,8 @@ class Join:
     """Builds the entries (module docstring) with the names of one organization."""
 
     def __init__(self, account: Account, org: str) -> None:
+        self.account = account
+        self.reads: dict[str, bool] = {}
         self.state = account.org_log(org).state
         self.people = tickets.person_names(account, org)
         self.topics = tickets.topics(account, org)
@@ -126,7 +131,9 @@ class Join:
 
     def audit(self, rows: list[dict[str, Any]]) -> None:
         current: dict[str, object] = dict.fromkeys(PLAIN, NOT_RECORDED)
-        for row in rows:
+        # a status set to completed and the close it causes are written at one moment: the status first
+        ordered = sorted(rows, key=lambda row: (parse_time(row["at"]), row["action"] == "task.close"))
+        for row in ordered:
             actor, detail, action = self.audit_actor(row), row["detail"], row["action"]
             at = row["at"]
             if action == "task.create":
@@ -140,19 +147,44 @@ class Join:
                         initial = (None, self.plain(key, current[key]))
                         self.add(at, actor, name, initial, source="audit", creation=True)
             elif action == "task.fields":
-                for key, name in PLAIN.items():
-                    if key in detail:
-                        old = current[key]
-                        self.add(at, actor, name, (self.plain(key, old), self.plain(key, detail[key])), source="audit")
-                        current[key] = detail[key]
+                self.fields_row(at, actor, detail, current)
             elif action == "task.close":
                 self.add(at, actor, "state", ("open", "closed"), source="audit")
+                current["status"] = "completed"  # closing completes the task
             elif action in ("task.link", "task.unlink"):
-                kind, direction = detail.get("kind"), detail.get("direction")
-                relation = SEEN_IN.get(str(kind), kind) if direction == "in" else kind
-                link = {"link_id": detail.get("link_id"), "relation": relation, "task_id": detail.get("other_task_id")}
-                change = (None, link) if action == "task.link" else (link, None)
-                self.add(at, actor, "link", change, source="audit")
+                self.link_row(at, actor, detail, action == "task.link")
+
+    def fields_row(
+        self, at: object, actor: dict[str, Any], detail: Mapping[str, Any], current: dict[str, object]
+    ) -> None:
+        """A `task.fields` row: each changed code with its old value; a status that leaves `completed` reopens."""
+        for key, name in PLAIN.items():
+            if key in detail and detail[key] != current[key]:
+                old = current[key]
+                self.add(at, actor, name, (self.plain(key, old), self.plain(key, detail[key])), source="audit")
+                if key == "status" and old == "completed" and detail[key] != "completed":
+                    self.add(at, actor, "state", ("closed", "open"), source="audit")
+                current[key] = detail[key]
+
+    def link_row(self, at: object, actor: dict[str, Any], detail: Mapping[str, Any], linked: bool) -> None:
+        """A `task.link`/`task.unlink` row, the other task `unreadable` when this user cannot read it."""
+        kind, direction, other = detail.get("kind"), detail.get("direction"), detail.get("other_task_id")
+        relation = SEEN_IN.get(str(kind), kind) if direction == "in" else kind
+        shown = other if isinstance(other, str) and self.readable(other) else UNREADABLE
+        link = {"link_id": detail.get("link_id"), "relation": relation, "task_id": shown}
+        self.add(at, actor, "link", (None, link) if linked else (link, None), source="audit")
+
+    def readable(self, task: str) -> bool:
+        """Whether this user reads the task (`GET /v1/tasks/{task}`; a `404` means no), asked once per task."""
+        if task not in self.reads:
+            try:
+                task_row(self.account, task)
+                self.reads[task] = True
+            except PlatformError as error:
+                if error.fields.get("hub_error") != "not_found":
+                    raise
+                self.reads[task] = False
+        return self.reads[task]
 
     # --- the signed events ---
 

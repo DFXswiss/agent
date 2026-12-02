@@ -235,10 +235,14 @@ def test_parse_file() -> None:
         {"title": "Second", "Severity": "", "labels": ""},
     ]
     assert taskimport.parse_file("x.csv", "title,b\nshort\n") == [{"title": "short", "b": ""}]
-    json_text = '[{"title": "T", "n": 3, "f": 1.5, "ok": true, "no": false, "none": null, "tags": ["a", "b"]}]'
+    json_text = '[{"title": "T", "n": 3, "f": 1.5, "i": 5.0, "ok": true, "no": false, "none": null, "tags": ["a","b"]}]'
     assert taskimport.parse_file("x.json", json_text) == [
-        {"title": "T", "n": "3", "f": "1.5", "ok": "yes", "no": "no", "none": "", "tags": "a;b"}
+        {"title": "T", "n": "3", "f": "1.5", "i": "5", "ok": "yes", "no": "no", "none": "", "tags": "a;b"}
     ]
+    # two equal headers of a CSV file: the second would hide the first
+    with pytest.raises(PlatformError) as error:
+        taskimport.parse_file("x.csv", "ID,Name,ID\n1,a,2\n")
+    assert error.value.fields == {"reason": "column_duplicate", "column": 3}
     for name, text in (
         ("x.csv", "title\nA,B\n"),
         ("x.json", "{"),
@@ -268,14 +272,35 @@ FIELDS: list[dict[str, Any]] = [
 
 
 def test_columns_and_key() -> None:
-    mapped = taskimport.mapped_columns(["Title", "id", "Severity", "Notes"], FIELDS, ["notes"])
+    ignore = taskimport.Options(ignore=("notes",))
+    mapped = taskimport.mapped_columns(["Title", "id", "Severity", "Notes"], FIELDS, ignore)
     assert mapped == {"Title": "title", "id": f"field:{F1}", "Severity": f"field:{F2}"}
     with pytest.raises(PlatformError) as error:
-        taskimport.mapped_columns(["title", "Other"], FIELDS, [])
+        taskimport.mapped_columns(["title", "Other"], FIELDS, taskimport.Options())
     assert error.value.fields == {"reason": "column_unknown", "column": 2}
     with pytest.raises(PlatformError) as error:
-        taskimport.mapped_columns(["title", "TITLE"], FIELDS, [])
+        taskimport.mapped_columns(["title", "TITLE"], FIELDS, taskimport.Options())
     assert error.value.fields == {"reason": "column_duplicate", "column": 2}
+    # the headers of a list kept elsewhere: Name is the title, Zuständig/Zustaendig the person (any case)
+    seven = ["ID", "Repo", "Name", "Severity", "Zuständig", "Status", "Notes"]
+    assert taskimport.mapped_columns(seven, FIELDS, ignore) == {
+        "ID": f"field:{F1}",
+        "Repo": "repo",
+        "Name": "title",
+        "Severity": f"field:{F2}",
+        "Zuständig": "assignee",
+        "Status": "status",
+    }
+    assert taskimport.mapped_columns(["ZUSTAENDIG"], FIELDS, taskimport.Options())["ZUSTAENDIG"] == "assignee"
+    # --map reads any column as a standard column or a field (its name or ID)
+    mapping = taskimport.Options(mapping=("Kürzel=id", "Thema=Title", f"Grad={F2}"))
+    assert taskimport.mapped_columns(["Kürzel", "Thema", "Grad"], FIELDS, mapping) == {
+        "Kürzel": f"field:{F1}",
+        "Thema": "title",
+        "Grad": f"field:{F2}",
+    }
+    for wrong in ("Kürzel", "Kürzel=nothing", "=title"):
+        _refused("map_invalid", taskimport.mapped_columns, ["Kürzel"], FIELDS, taskimport.Options(mapping=(wrong,)))
     assert taskimport.key_field(FIELDS, None, mapped) == F1
     assert taskimport.key_field(FIELDS, "id", mapped) == F1
     assert taskimport.key_field(FIELDS, None, {"Title": "title"}) is None
@@ -368,6 +393,18 @@ def test_links_on_an_older_hub_and_their_answers() -> None:
     with pytest.raises(PlatformError) as error:
         tasklinks.task_link(refused, A, B, "relates")  # type: ignore[arg-type]
     assert error.value.fields["hub_error"] == "id_conflict"
+    # a 409 (the same link, or `relates` the other way round) and the hub's limit of links: their next steps
+    for hub_error, status, reason in (
+        ("id_conflict", 409, "link_exists"),
+        ("quota_exceeded", 403, "link_limit"),
+        ("forbidden", 429, "link_limit"),
+    ):
+        refusal = PlatformError("hub_refused", hub_error=hub_error, status=status)
+        answers = {**_tasks(A, B), ("POST", f"/v1/tasks/{A}/links"): refusal}
+        with pytest.raises(PlatformError) as error:
+            tasklinks.task_link(Hub(answers), A, B, "relates")  # type: ignore[arg-type]
+        assert (_reason(error), error.value.fields["status"]) == (reason, status)
+        assert "task links" in str(error.value.to_json()["next"]) or "unlink" in str(error.value.to_json()["next"])
     gone = Hub(
         {
             **_tasks(A),
@@ -419,6 +456,8 @@ def _join() -> taskhistory.Join:
     join.defined = {}
     join.labels = {L1: {"name": "security", "color": None, "archived": False}}
     join.entries = []
+    join.account = Hub({**_tasks(B), ("GET", f"/v1/tasks/{C}"): _missing()})  # type: ignore[assignment]
+    join.reads = {}
     return join
 
 
@@ -435,8 +474,9 @@ def test_history_from_the_audit_rows() -> None:
                 "task.create",
                 {"origin": "browser", "imported": True, "urgency": "high", "assignee_id": "u1", "topic_id": A},
             ),
-            _row("2026-12-01T11:00:00.000Z", "task.fields", {"status": "completed", "assignee_id": None}, agent_id="x"),
+            # the close the status causes, at the same moment (listed first): the status comes first
             _row("2026-12-01T11:00:00.000Z", "task.close", {"by": "user"}),
+            _row("2026-12-01T11:00:00.000Z", "task.fields", {"status": "completed", "assignee_id": None}, agent_id="x"),
             _row(
                 "2026-12-01T12:00:00.000Z",
                 "task.link",
@@ -450,6 +490,11 @@ def test_history_from_the_audit_rows() -> None:
                 on_behalf_of="u1",
             ),
             _row("2026-12-01T13:30:00.000Z", "event.append", {"kind": "task.meta"}),
+            # a link to a task this user cannot read: never its ID
+            _row("2026-12-01T13:40:00.000Z", "task.link", {"link_id": A, "kind": "relates", "other_task_id": C}),
+            _row("2026-12-01T13:41:00.000Z", "task.unlink", {"link_id": A, "kind": "relates", "other_task_id": C}),
+            # reopened: the status leaves completed
+            _row("2026-12-01T14:00:00.000Z", "task.fields", {"status": "todo"}),
         ]
     )
     entries = join.sorted()
@@ -464,9 +509,34 @@ def test_history_from_the_audit_rows() -> None:
         ("state", "open", "closed"),
         ("link", None, {"link_id": C, "relation": "blocked-by", "task_id": B}),
         ("link", {"link_id": C, "relation": "relates", "task_id": B}, None),
+        ("link", None, {"link_id": A, "relation": "relates", "task_id": "unreadable"}),
+        ("link", {"link_id": A, "relation": "relates", "task_id": "unreadable"}, None),
+        ("status", "completed", "todo"),
+        ("state", "closed", "open"),
     ]
-    assert [e["by_agent"] for e in entries][5:] == [True, True, False, False, True]
-    assert entries[-1]["actor"] == "Ada"
+    assert [e["by_agent"] for e in entries][5:10] == [True, True, False, False, True]
+    assert entries[9]["actor"] == "Ada"
+    # each other task is asked once
+    assert [call[1] for call in join.account.calls] == [f"/v1/tasks/{B}", f"/v1/tasks/{C}"]  # type: ignore[attr-defined]
+    closed = _join()
+    closed.audit(
+        [
+            _row("2026-12-01T10:00:00.000Z", "task.create", {"origin": "browser", "captured": True, "urgency": "low"}),
+            _row("2026-12-01T11:00:00.000Z", "task.close", {"by": "user"}),
+            _row("2026-12-01T11:30:00.000Z", "task.fields", {"status": "completed"}),  # unchanged: no entry
+            _row("2026-12-01T12:00:00.000Z", "task.fields", {"status": "inProgress"}),
+        ]
+    )
+    assert [(e["field"], e["old"], e["new"]) for e in closed.sorted()][-3:] == [
+        ("state", "open", "closed"),
+        ("status", "completed", "inProgress"),
+        ("state", "closed", "open"),
+    ]
+    failing = _join()
+    forbidden = PlatformError("hub_refused", hub_error="forbidden")
+    failing.account = Hub({("GET", f"/v1/tasks/{C}"): forbidden})  # type: ignore[assignment]
+    with pytest.raises(PlatformError):
+        failing.readable(C)
     older = _join()
     older.audit(
         [

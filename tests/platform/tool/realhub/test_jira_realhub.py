@@ -8,6 +8,11 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
+
+from agent_platform import customfields, taskimport
+from agent_platform.errors import PlatformError
+
 from ..test_mcp import INIT, call, stdio
 from .support import Person, RealHub, pair, person, run_ok
 
@@ -228,6 +233,7 @@ def test_links_and_history(real: RealHub) -> None:
     run_ok(ada.tool, "task", "edit", "--task", one, "--title", "One, renamed", "--repo", "example-org/app")
     run_ok(ada.tool, "task", "edit", "--task", one, "--topic", topic, "--field", "ID=SEC-007", "--assignee", "me")
     run_ok(ada.tool, "task", "edit", "--task", one, "--field", "Phase=Fix", "--status", "completed")
+    run_ok(ada.tool, "task", "edit", "--task", one, "--status", "inProgress")
     history = run_ok(ada.tool, "task", "history", "--task", one)
     assert (history["complete"], history["read_back_to"], history["unverified"]) == (True, None, 0)
     changes = [(e["field"], e["old"], e["new"], e["source"]) for e in history["entries"]]
@@ -243,6 +249,8 @@ def test_links_and_history(real: RealHub) -> None:
         ("Phase", None, "Fix", "event"),
         ("status", "todo", "completed", "audit"),
         ("state", "open", "closed", "audit"),
+        ("status", "completed", "inProgress", "audit"),
+        ("state", "closed", "open", "audit"),
     ):
         assert change in changes, change
     links = [e for e in history["entries"] if e["field"] == "link"]
@@ -260,6 +268,15 @@ def test_links_and_history(real: RealHub) -> None:
     replies, _stderr, code = stdio(ada.tool.env, [INIT, call(2, "run", {"args": ["task", "history", "--task", one]})])
     assert code == 0
     assert replies[1]["result"]["structuredContent"]["entries"] == history["entries"]
+
+
+def _unreadable_link(ada: Person, bob: Person, task: str, unseen: str) -> None:
+    """A link to a task Bob cannot read: his history names no ID of it, Ada's does."""
+    run_ok(ada.tool, "task", "link", "--task", task, "--to", unseen, "--kind", "relates")
+    seen = run_ok(bob.tool, "task", "history", "--task", task)["entries"]
+    assert [entry["new"]["task_id"] for entry in seen if entry["field"] == "link"] == ["unreadable"]
+    mine = run_ok(ada.tool, "task", "history", "--task", task)["entries"]
+    assert [entry["new"]["task_id"] for entry in mine if entry["field"] == "link"] == [unseen]
 
 
 def test_saved_views(real: RealHub) -> None:
@@ -285,10 +302,13 @@ def test_saved_views(real: RealHub) -> None:
             "--label",
             "security",
         )
-    run_ok(ada.tool, "task", "capture", "--wg", wg, "--title", "Elsewhere")
+    elsewhere = str(run_ok(ada.tool, "task", "capture", "--wg", wg, "--title", "Elsewhere")["task_id"])
     # Bob reads only the first workgroup: his uniqueness check skips the second one
     hidden = str(run_ok(ada.tool, "wg", "create", "--org", org, "--name", "Hidden")["wg_id"])
-    run_ok(ada.tool, "task", "capture", "--wg", hidden, "--title", "Hidden", "--topic", topic, "--field", "ID=SEC-900")
+    unseen = run_ok(
+        ada.tool, "task", "capture", "--wg", hidden, "--title", "Hidden", "--topic", topic, "--field", "ID=SEC-900"
+    )
+    _unreadable_link(ada, bob, elsewhere, str(unseen["task_id"]))
     bobs = run_ok(
         bob.tool, "task", "capture", "--wg", wg, "--title", "Bob's", "--topic", topic, "--field", "ID=SEC-900"
     )
@@ -531,11 +551,12 @@ def _import_more(ada: Person, place: tuple[str, str, str], task: str, tmp_path: 
     partial = tmp_path / "partial.json"
     rows = [{"ID": "SEC-003", "Dringlichkeit": "", "Aktiv": "yes"}, {"title": "No key", "urgency": "High"}]
     partial.write_text(json.dumps(rows), encoding="utf-8")
+    # a row without a key would create a task on every run: an error, nothing is written
+    refused = run_ok(ada.tool, "task", "import", "--wg", wg, "--topic", topic, "--file", str(partial), "--apply")
+    assert (refused["applied"], refused["rows"][1]["errors"]) == (False, [{"column": "ID", "reason": "key_empty"}])
+    partial.write_text(json.dumps(rows[:1]), encoding="utf-8")
     done = run_ok(ada.tool, "task", "import", "--wg", wg, "--topic", topic, "--file", str(partial), "--apply")
-    assert [(row["action"], row["changes"]) for row in done["rows"]] == [
-        ("update", ["Dringlichkeit", "Aktiv"]),
-        ("create", []),
-    ]
+    assert [(row["action"], row["changes"]) for row in done["rows"]] == [("update", ["Dringlichkeit", "Aktiv"])]
     values = {r["name"]: r["value"] for r in run_ok(ada.tool, "task", "show", "--task", task)["task"]["fields"]}
     assert (values["Dringlichkeit"], values["Aktiv"]) == (None, True)
     # only the title differs: no new custom fields
@@ -557,6 +578,11 @@ def _import_more(ada: Person, place: tuple[str, str, str], task: str, tmp_path: 
         ada.tool, "task", "import", "--wg", wg, "--topic", plain, "--file", str(far), "--ignore-column", "ID"
     )
     assert (simple["key"], simple["counts"]["create"]) == (None, 1)
+    keyless = tmp_path / "keyless.json"
+    keyless.write_text(json.dumps([{"title": "No key", "urgency": "High"}]), encoding="utf-8")
+    made = run_ok(ada.tool, "task", "import", "--wg", wg, "--topic", plain, "--file", str(keyless), "--apply")
+    created = run_ok(ada.tool, "task", "show", "--task", made["rows"][0]["task_id"])["task"]
+    assert (created["urgency"], created["topic_id"]) == ("high", plain)
 
 
 def _import_errors(ada: Person, place: tuple[str, str], path: Path, tmp_path: Path) -> None:
@@ -606,3 +632,88 @@ def _import_errors(ada: Person, place: tuple[str, str], path: Path, tmp_path: Pa
         "not_found",
         "topic_unknown",
     )
+
+
+SEVEN = """ID,Repo,Name,Dringlichkeit,Zuständig,Status,Aktiv
+SEC-001,app,Rotate the keys,3,Ada,offen,ja
+SEC-002,web,Pin the base images,,,erledigt,nein
+"""
+
+
+def test_import_of_a_list_kept_elsewhere(real: RealHub, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The seven headers of a list kept as a Markdown table, imported as they are; a run that fails after a task was
+    created (before its status) and the re-run, which finds that task by its key instead of creating it twice."""
+    ada, org, wg, topic = _setup(real)
+    _fields(ada, org, topic)
+    path = tmp_path / "security.csv"
+    path.write_text(SEVEN, encoding="utf-8")
+    base = ("task", "import", "--wg", wg, "--topic", topic, "--file", str(path), "--repo-owner", "example-org")
+    dry = run_ok(ada.tool, *base)
+    assert (dry["key"], [row["action"] for row in dry["rows"]]) == ("ID", ["create", "create"])
+    failed: list[str] = []
+
+    def fail(_account: Any, task: str, _status: str) -> None:
+        failed.append(task)
+        raise PlatformError("hub_unreachable")
+
+    monkeypatch.setattr(taskimport, "set_status", fail)
+    assert ada.tool.run(*base, "--apply")[1]["error"] == "hub_unreachable"
+    monkeypatch.undo()
+    again = run_ok(ada.tool, *base, "--apply")
+    assert [(row["action"], row["changes"], row["task_id"]) for row in again["rows"]][1] == (
+        "update",
+        ["status"],
+        failed[0],
+    )
+    assert again["rows"][0]["action"] == "unchanged"
+    assert len(run_ok(ada.tool, "task", "list", "--wg", wg)["tasks"]) == 2
+    shown = run_ok(ada.tool, "task", "show", "--task", failed[0])
+    task = shown["task"]
+    assert (shown["title"], task["status"], task["github_repo"], task["assignee_id"]) == (
+        "Pin the base images",
+        "completed",
+        "example-org/web",
+        None,
+    )
+    first = run_ok(ada.tool, "task", "show", "--task", str(again["rows"][0]["task_id"]))["task"]
+    assert (first["assignee_id"], {row["name"]: row["value"] for row in first["fields"]}["Aktiv"]) == (ada.id, True)
+    assert run_ok(ada.tool, *base, "--apply")["counts"]["unchanged"] == 2
+
+
+def test_list_filters_on_fields_and_not_unique(real: RealHub, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`--field` of the lists (equal, at least, at most, no value) and "not unique": a key two tasks hold after a race
+    of two writers is shown on `task show` and found by `--not-unique`."""
+    ada, org, wg, topic = _setup(real)
+    _fields(ada, org, topic)
+
+    def capture(*fields: str) -> str:
+        argv = [item for field in fields for item in ("--field", field)]
+        made = run_ok(ada.tool, "task", "capture", "--wg", wg, "--title", "T", "--topic", topic, *argv)
+        return str(made["task_id"])
+
+    first = capture("ID=SEC-1", "Dringlichkeit=3", "Aktiv=ja")
+    second = capture("ID=SEC-2", "Dringlichkeit=7")
+    run_ok(ada.tool, "task", "capture", "--wg", wg, "--title", "Without topic")
+    # two writers at the same second: the check of the one did not see the other
+    monkeypatch.setattr(customfields, "check_unique", lambda *_args: None)
+    twin = capture("ID=sec-1")
+    monkeypatch.undo()
+    shown = run_ok(ada.tool, "task", "show", "--task", twin)["task"]["fields"]
+    doubled = {row["name"]: row["not_unique"] for row in shown}
+    assert doubled == {"ID": True, "Dringlichkeit": False, "Aktiv": False, "Phase": False}
+    single = run_ok(ada.tool, "task", "show", "--task", second)["task"]["fields"]
+    assert not any(row["not_unique"] for row in single)
+
+    def ids(*argv: str) -> set[str]:
+        return {str(row["task_id"]) for row in run_ok(ada.tool, *argv)["tasks"]}
+
+    assert ids("task", "list", "--wg", wg, "--not-unique") == {first, twin}
+    assert ids("task", "overview", "--not-unique") == {first, twin}
+    assert ids("task", "list", "--wg", wg, "--field", "Dringlichkeit>=5") == {second}
+    assert ids("task", "list", "--wg", wg, "--field", "Dringlichkeit<=5", "--field", "Aktiv=ja") == {first}
+    assert ids("task", "list", "--wg", wg, "--topic", topic, "--field", "Dringlichkeit=") == {twin}
+    assert ids("task", "list", "--org", org, "--field", "ID=SEC-2") == {second}
+    # over every organization: one without the field has no task with it
+    assert ids("task", "overview", "--field", "Dringlichkeit>=5") == {second}
+    assert _error(ada, "task", "list", "--wg", wg, "--field", "Nope=1") == ("invalid_argument", "field_unknown")
+    assert _error(ada, "task", "overview", "--field", "Dringlichkeit>=x") == ("invalid_argument", "value_invalid")

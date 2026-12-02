@@ -333,22 +333,89 @@ def _check_unique(account: Account, org: str, topic: str | None, task: str, cust
 
 
 def custom_view(account: Account, org: str, wg: str, task: str, topic: str | None) -> dict[str, Any]:
-    """The task's custom fields (`customfields.view`) and labels, as `task show` prints them."""
-    stored = customfields.task_values(account, org, wg, task).get(task, customfields.EMPTY)
+    """The task's custom fields (`customfields.view`, a unique text another task of the topic holds marked
+    `not_unique`) and labels, as `task show` prints them."""
+    stored = customfields.task_values(account, org, wg, [task])[task]
     defined = customfields.definitions(account, org) if topic is not None or stored.values else {}
     known = labels.labels(account, org) if stored.labels else {}
+    own = defined.get(topic, []) if topic is not None else []
+    doubled: set[str] = set()
+    if customfields.unique_values(own, stored.values):
+        doubled = customfields.taken(customfields.topic_tasks(account, org, str(topic)), own, (task, stored.values))
     return {
-        "fields": customfields.view(defined, topic, stored),
+        "fields": customfields.view(defined, topic, stored, doubled),
         "labels": labels.named(known, stored.labels),
         "fields_locked": stored.locked,
     }
 
 
-def label_of(account: Account, org: str, filters: Filters | None) -> str | None:
-    """The label ID of a `--label` filter (None without one; `label_unknown` for a name the org does not have)."""
-    if filters is None or filters.label is None:
+class RowFilter:
+    """The filters of the lists applied here to the opened `task.fields` of the rows (ADR-455): a label, custom field
+    values (`customfields.matches_rule`; a row whose values are locked passes none) and "not unique"."""
+
+    def __init__(self, label: str | None, rules: Mapping[str, Mapping[str, Any]], not_unique: bool) -> None:
+        self.label, self.rules, self.not_unique = label, rules, not_unique
+        self.doubled: dict[str, set[str]] = {}
+
+    def _doubled(self, account: Account, org: str, topics: Iterable[str]) -> set[str]:
+        """The tasks of these topics whose unique text another task of the topic holds (each topic read once)."""
+        for topic in topics:
+            if topic not in self.doubled:
+                fields = customfields.definitions(account, org, topic).get(topic, [])
+                unique = any(field.get("unique") for field in fields)
+                tasks = customfields.topic_tasks(account, org, topic) if unique else []
+                self.doubled[topic] = customfields.duplicated(tasks, fields)
+        return {task for topic in topics for task in self.doubled[topic]}
+
+    def matches(self, stored: customfields.Stored, doubled: bool) -> bool:
+        if self.label is not None and self.label not in stored.labels:
+            return False
+        if self.rules and stored.locked:
+            return False
+        if not all(customfields.matches_rule(rule, stored.values.get(f)) for f, rule in self.rules.items()):
+            return False
+        return doubled or not self.not_unique
+
+    def keep(
+        self, account: Account, org: str, rows: list[dict[str, Any]], values: customfields.Values
+    ) -> list[dict[str, Any]]:
+        """The rows (of one workgroup, `values` its reader) that pass."""
+        stored = values.of(str(row.get("task_id")) for row in rows)
+        topics = {str(row["topic_id"]) for row in rows if row.get("topic_id")} if self.not_unique else set()
+        doubled = self._doubled(account, org, topics)
+        return [row for row in rows if self.matches(stored[str(row.get("task_id"))], row.get("task_id") in doubled)]
+
+
+class Nothing(RowFilter):
+    """A filter on a label or field the organization does not have: no row passes."""
+
+    def __init__(self) -> None:
+        super().__init__(None, {}, False)
+
+    def keep(
+        self, account: Account, org: str, rows: list[dict[str, Any]], values: customfields.Values
+    ) -> list[dict[str, Any]]:
+        return []
+
+
+def row_filter(account: Account, org: str, filters: Filters | None, *, strict: bool) -> RowFilter | None:
+    """The `RowFilter` of the list filters (None without one). A label or field the organization does not have is
+    `label_unknown`/`field_unknown` when `strict` (one organization), else it matches nothing there."""
+    if filters is None or not filters.custom():
         return None
-    return labels.resolve(labels.labels(account, org), filters.label)
+    try:
+        label = None if filters.label is None else labels.resolve(labels.labels(account, org), filters.label)
+        rules: dict[str, dict[str, Any]] = {}
+        if filters.fields:
+            defined = customfields.definitions(account, org)
+            every = [field for fields in defined.values() for field in fields]
+            own = defined.get(str(filters.topic), []) if filters.topic not in (None, NONE) else every
+            rules = customfields.list_rules(own, filters.fields)
+    except PlatformError as error:
+        if strict or error.fields.get("reason") not in ("label_unknown", "field_unknown"):
+            raise
+        return Nothing()
+    return RowFilter(label, rules, filters.not_unique)
 
 
 def captured_meta(ticket: Ticket) -> dict[str, str]:
@@ -442,7 +509,7 @@ def task_edit(account: Account, task: str, ticket: Ticket) -> dict[str, Any]:
     custom = None
     topic = plain["topic_id"] if "topic_id" in plain else row.get("topic_id")
     if ticket.custom():
-        current = customfields.task_values(account, org, wg, task).get(task, customfields.EMPTY)
+        current = customfields.task_values(account, org, wg, [task])[task]
         custom = custom_changes(account, org, topic, current, ticket)
         _check_unique(account, org, topic, task, custom)
     if sealed:
@@ -577,6 +644,14 @@ class Filters:
     overview: str | None = None
     label: str | None = None
     """A label's name or ID (ADR-455 section 3): applied here to the opened `task.fields`, never sent to the hub."""
+    fields: tuple[str, ...] = ()
+    """`--field` filters on custom field values (`customfields.list_rules`), applied here as the label."""
+    not_unique: bool = False
+    """Only tasks whose unique field's text another task of the topic holds too, found here."""
+
+    def custom(self) -> bool:
+        """It filters on the opened `task.fields`."""
+        return self.label is not None or bool(self.fields) or self.not_unique
 
     def query(self, account: Account, org: str) -> dict[str, str]:
         """The hub's filters (`status`, `urgency`, `assignee`, `topic`, `overview`)."""

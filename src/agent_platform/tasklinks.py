@@ -34,8 +34,22 @@ DIRECTIONS = ("out", "in")
 LINK_FIELDS = ("link_id", "from_task_id", "to_task_id", "kind", "created_by", "created_at", "direction")
 
 
+LIMIT_CODES = ("limit_exceeded", "quota_exceeded", "size_exceeded", "rate_limited")
+
+
 def _missing_route(error: PlatformError) -> bool:
     return error.fields.get("hub_error") == "not_found"
+
+
+def refused_link(error: PlatformError) -> PlatformError:
+    """A refused new link with the reason its next step names: `link_exists` for a `409` (the same pair and kind, or
+    `relates` the other way round), `link_limit` when the hub's limit of links is reached; any other refusal as it
+    came."""
+    code, status = error.fields.get("hub_error"), error.fields.get("status")
+    reason = "link_exists" if status == 409 else "link_limit" if code in LIMIT_CODES or status in (413, 429) else None
+    if reason is None:
+        return error
+    return PlatformError("hub_refused", hub_error=code, status=status, reason=reason)
 
 
 def link_row(row: dict[str, Any], task: str) -> dict[str, Any] | None:
@@ -84,7 +98,7 @@ def task_link(account: Account, task: str, other: str, kind: str) -> dict[str, A
     except PlatformError as error:
         if _missing_route(error):
             raise outdated() from None
-        raise
+        raise refused_link(error) from None
     link = answer.get("link")
     found = link_row({**link, "direction": "out"}, source) if isinstance(link, dict) else None
     if found is None or found["link_id"] != body["link_id"] or found["to_task_id"] != target:

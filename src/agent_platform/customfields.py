@@ -34,7 +34,7 @@ from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import open_item, post_event, seal, uuid_argument
-from agent_platform.reader import scope_events
+from agent_platform.reader import Tail, newest_events, scope_events
 from agent_runner.crypto.ids import is_uuid7, uuid7
 from agent_runner.crypto.log.state import ORG, WG
 
@@ -50,6 +50,11 @@ OPTIONS_MAX = 100
 LABELS_MAX = 20
 VALUES_MAX = 100
 """At most this many values in one `task.fields` (a task keeps the values of the topics it moved through)."""
+PER_TASK = 10
+"""Up to this many tasks the values are read task by task (`Values`)."""
+VALUES_PAGE = 200
+READ_MAX = 20_000
+"""The most `task.fields` events one scan reads before it stops with `scan_incomplete` (ADR-086)."""
 INTEGER_MAX = 2**53 - 1
 YES = ("yes", "ja", "true")
 NO = ("no", "nein", "false")
@@ -392,28 +397,83 @@ def stored_values(body: Mapping[str, Any]) -> Stored | None:
     return Stored(dict(values), list(labels))
 
 
-def newest_values(events: Iterable[Mapping[str, Any] | None]) -> dict[str, Stored]:
-    """Task ID -> its newest `task.fields` from opened events in scope order (a locked one is `locked`; one that did
-    not verify or does not fit is skipped)."""
-    found: dict[str, Stored] = {}
-    for opened in events:
+class Values:
+    """The newest `task.fields` of tasks of one workgroup, read only as far as needed (the bounded scan of ADR-086).
+
+    For at most `PER_TASK` tasks each task is read on its own (hub filter `task`, newest first, until one event opens
+    or fits). For more, the workgroup's `task.fields` are read newest first, a page of `VALUES_PAGE` at a time, until
+    every asked task has its newest one or the start is reached; the first event of a task seen is its newest. Beyond
+    `READ_MAX` events read it stops with `scan_incomplete` instead of answering with values it did not see. What was
+    read is kept for the next question (`read` counts the events). An older hub that refuses the kind has none."""
+
+    def __init__(self, account: Account, org: str, wg: str) -> None:
+        self.account, self.org, self.wg = account, org, wg
+        self.ring = account.keys(org)
+        self.found: dict[str, Stored] = {}
+        self.before: int | None = None
+        self.done = False
+        self.read = 0
+
+    def _open(self, item: object) -> tuple[str, Stored] | None:
+        opened = open_item(self.account, self.org, (WG, self.wg), item, ring=self.ring)
         if opened is None:
-            continue
+            return None
         if opened.get("locked"):
-            found[str(opened["task"])] = Stored({}, [], locked=True)
-            continue
+            return str(opened["task"]), Stored({}, [], locked=True)
         stored = stored_values(_body(opened))
-        if stored is not None:
-            found[str(opened["task"])] = stored
-    return found
+        return None if stored is None else (str(opened["task"]), stored)
+
+    def _page(self, query: dict[str, str], before: int | None) -> Tail:
+        try:
+            return newest_events(self.account, self.wg, query, VALUES_PAGE, before)
+        except PlatformError as error:
+            if error.fields.get("hub_error") == "request_invalid":  # an older hub: no such kind
+                return Tail([], None)
+            raise
+
+    def _one(self, task: str) -> Stored:
+        before: int | None = None
+        while True:
+            tail = self._page({"kinds": VALUES_KIND, "task": task}, before)
+            self.read += len(tail.items)
+            for item in reversed(tail.items):
+                found = self._open(item)
+                if found is not None and found[0] == task:
+                    return found[1]
+            if tail.next_before is None:
+                return EMPTY
+            before = tail.next_before
+
+    def _scan(self, wanted: Sequence[str]) -> None:
+        missing = [task for task in wanted if task not in self.found]
+        while missing and not self.done:
+            if self.read >= READ_MAX:
+                raise PlatformError("scan_incomplete", read=self.read)
+            tail = self._page({"kinds": VALUES_KIND}, self.before)
+            self.read += len(tail.items)
+            for item in reversed(tail.items):
+                found = self._open(item)
+                if found is not None and found[0] not in self.found:
+                    self.found[found[0]] = found[1]
+            self.done = tail.next_before is None
+            self.before = tail.next_before
+            missing = [task for task in missing if task not in self.found]
+
+    def of(self, tasks: Iterable[str]) -> dict[str, Stored]:
+        """Task ID -> its newest `task.fields` (`EMPTY` without one) for `tasks`."""
+        wanted = list(dict.fromkeys(tasks))
+        if len(wanted) <= PER_TASK:
+            for task in wanted:
+                if task not in self.found and not self.done:
+                    self.found[task] = self._one(task)
+        else:
+            self._scan(wanted)
+        return {task: self.found.get(task, EMPTY) for task in wanted}
 
 
-def task_values(account: Account, org: str, wg: str, task: str | None = None) -> dict[str, Stored]:
-    """Task ID -> the newest `task.fields` of the workgroup's tasks (of `task` alone when given)."""
-    query = {"kinds": VALUES_KIND, **({"task": task} if task is not None else {})}
-    ring = account.keys(org)
-    items = new_kind_events(account, wg, query)
-    return newest_values(open_item(account, org, (WG, wg), item, ring=ring) for item in items)
+def task_values(account: Account, org: str, wg: str, tasks: Iterable[str]) -> dict[str, Stored]:
+    """Task ID -> the newest `task.fields` of these tasks of the workgroup (`Values`)."""
+    return Values(account, org, wg).of(tasks)
 
 
 def fits(field: Mapping[str, Any], value: object) -> bool:
@@ -457,23 +517,37 @@ def _choice(field: Mapping[str, Any], ref: str) -> str:
     return str(option["id"])
 
 
+def integer_of(text: str) -> int:
+    """An integer of a text (`5`, also `5.0` as a spreadsheet writes it); `value_invalid` otherwise."""
+    word = text.strip()
+    try:
+        return int(word)
+    except ValueError:
+        pass
+    try:
+        number = float(word)
+    except ValueError:
+        raise invalid("value_invalid") from None
+    if not number.is_integer():
+        raise invalid("value_invalid")
+    return int(number)
+
+
 def parse_value(field: Mapping[str, Any], text: str) -> object | None:
-    """The value of `text` for the field (module docstring); None clears it."""
+    """The value of `text` for the field (module docstring); None clears it (also an archived field: only a new value is
+    refused there; `;` alone clears a multiple choice)."""
+    parts = [part for part in text.split(MULTI_SEPARATOR) if part.strip()]
+    if not text.strip() or (field["type"] == "multi" and not parts):
+        return None
     if field.get("archived"):
         raise invalid("field_archived")
-    if not text.strip():
-        return None
     kind = field["type"]
     value: object
     if kind == "integer":
-        try:
-            value = int(text.strip())
-        except ValueError:
-            raise invalid("value_invalid") from None
+        value = integer_of(text)
     elif kind == "single":
         value = _choice(field, text)
     elif kind == "multi":
-        parts = [part for part in text.split(MULTI_SEPARATOR) if part.strip()]
         value = list(dict.fromkeys(_choice(field, part) for part in parts))
     elif kind == "date":
         value = text.strip()
@@ -548,8 +622,9 @@ def unique_values(fields: Sequence[Mapping[str, Any]], values: Mapping[str, Any]
 
 
 def topic_tasks(account: Account, org: str, topic: str) -> list[tuple[str, dict[str, Any], Stored]]:
-    """`(wg, task row, stored values)` of every task of the topic in the workgroups the user reads (the hub filter
-    `topic`, the bounded scan of the dashboard)."""
+    """`(wg, task row, stored values)` of every task of the topic in the workgroups the user reads: the hub filter
+    `topic`, paged to the end (no cut-off: a uniqueness check that stopped early would be wrong), the values read only
+    for these tasks (`Values`)."""
     from agent_platform.sessions import wg_tasks  # noqa: PLC0415 - sessions imports tickets, which imports this
 
     state = account.org_log(org).state
@@ -557,11 +632,27 @@ def topic_tasks(account: Account, org: str, topic: str) -> list[tuple[str, dict[
     for wg in sorted(state.workgroups):
         if not state.can_read(account.user_id, WG, wg):
             continue
-        rows = wg_tasks(account, wg, None, {"topic": topic})
+        rows = wg_tasks(account, wg, None, {"topic": topic}, pages=None)
         if not rows:
             continue
-        stored = task_values(account, org, wg)
-        found += [(wg, row, stored.get(str(row.get("task_id")), EMPTY)) for row in rows]
+        stored = task_values(account, org, wg, [str(row.get("task_id")) for row in rows])
+        found += [(wg, row, stored[str(row.get("task_id"))]) for row in rows]
+    return found
+
+
+def taken(
+    tasks: Iterable[tuple[str, Mapping[str, Any], Stored]],
+    fields: Sequence[Mapping[str, Any]],
+    place: tuple[str, Mapping[str, Any]],
+) -> set[str]:
+    """The unique fields whose text in `place` = (task, its values) another of `tasks` holds."""
+    task, values = place
+    wanted = unique_values(fields, values)
+    found: set[str] = set()
+    for _wg, row, stored in tasks if wanted else ():
+        if row.get("task_id") != task:
+            held = unique_values(fields, stored.values)
+            found |= {field for field, text in wanted.items() if held.get(field) == text}
     return found
 
 
@@ -569,25 +660,112 @@ def check_unique(
     account: Account, org: str, topic: str, fields: Sequence[Mapping[str, Any]], place: tuple[str, Mapping[str, Any]]
 ) -> None:
     """Refuses (`unique_taken`) a unique text another task of the topic holds; `place` = (task, its new values)."""
-    task, values = place
-    wanted = unique_values(fields, values)
-    if not wanted:
-        return
-    for _wg, row, stored in topic_tasks(account, org, topic):
-        if row.get("task_id") == task:
-            continue
-        held = unique_values(fields, stored.values)
-        if any(held.get(field) == text for field, text in wanted.items()):
-            raise invalid("unique_taken")
+    if unique_values(fields, place[1]) and taken(topic_tasks(account, org, topic), fields, place):
+        raise invalid("unique_taken")
+
+
+def duplicated(
+    tasks: Iterable[tuple[str, Mapping[str, Any], Stored]], fields: Sequence[Mapping[str, Any]]
+) -> set[str]:
+    """The tasks among `tasks` whose value of a unique field another of them holds too ("not unique")."""
+    holders: dict[tuple[str, str], list[str]] = {}
+    for _wg, row, stored in tasks:
+        for field, text in unique_values(fields, stored.values).items():
+            holders.setdefault((field, text), []).append(str(row.get("task_id")))
+    return {task for found in holders.values() if len(found) > 1 for task in found}
+
+
+# --- filters on custom field values (`view_field_filter`, and `--field` of the lists) ---
+
+FILTER_RE = re.compile(r"(.+?)(>=|<=|=)(.*)", re.DOTALL)
+
+
+def matches_rule(rule: Mapping[str, Any], value: object) -> bool:
+    """Whether a value passes a filter on its field (every key of it): `min`/`max` (an integer), `from`/`to` (a date),
+    `options` (any of them), `bool` (yes, no or empty), `text` (contained, any case); the lists' own `is` (equal, any
+    case) and `absent` (no value)."""
+    checks: list[bool] = []
+    if "bool" in rule:
+        checks.append(value is None if rule["bool"] == "empty" else value is (rule["bool"] == "yes"))
+    if "min" in rule or "max" in rule:
+        number = value if _integer(value) else None
+        checks.append(number is not None and rule.get("min", number) <= number <= rule.get("max", number))
+    if "from" in rule or "to" in rule:
+        day = value if isinstance(value, str) and _date(value) is not None else None
+        checks.append(day is not None and rule.get("from", day) <= day <= rule.get("to", day))
+    if "options" in rule:
+        held = set(value) if isinstance(value, list) else {value}
+        checks.append(bool(held & set(rule["options"])))
+    if "text" in rule:
+        checks.append(isinstance(value, str) and folded(rule["text"]) in folded(value))
+    if "is" in rule:
+        checks.append(isinstance(value, str) and folded(rule["is"]) == folded(value))
+    if "absent" in rule:
+        checks.append(value is None)
+    return all(checks)
+
+
+def field_named(fields: Sequence[Mapping[str, Any]], name: str) -> dict[str, Any]:
+    """The one field named `name` (its ID or name, any case) among `fields`, which may come from several topics:
+    `field_unknown`, or `field_ambiguous` when two of them share the name."""
+    matches = [field for field in fields if field["id"] == name or folded(field["name"]) == folded(name)]
+    if len(matches) > 1:
+        raise invalid("field_ambiguous")
+    if not matches:
+        raise invalid("field_unknown")
+    return dict(matches[0])
+
+
+def list_rule(field: Mapping[str, Any], op: str, text: str) -> dict[str, Any]:
+    """The filter of `--field "<name><op><value>"` of the lists: `=` an equal value (empty: no value), `>=`/`<=` a
+    bound of an integer or date field."""
+    kind = field["type"]
+    if op != "=" and kind not in ("integer", "date"):
+        raise invalid("field_filter_invalid")
+    if not text.strip():
+        if op != "=":
+            raise invalid("field_filter_invalid")
+        return {"absent": True}
+    if kind == "integer":
+        number = integer_of(text)
+        return {"min": number} if op == ">=" else {"max": number} if op == "<=" else {"min": number, "max": number}
+    if kind == "date":
+        day = text.strip()
+        if _date(day) is None:
+            raise invalid("field_filter_invalid")
+        return {"from": day} if op == ">=" else {"to": day} if op == "<=" else {"from": day, "to": day}
+    if kind in CHOICES:
+        return {"options": [find_option(field, text)["id"]]}
+    if kind == "bool":
+        flag = yes_no(text)
+        if flag is None:
+            raise invalid("field_filter_invalid")
+        return {"bool": "yes" if flag else "no"}
+    return {"is": text.strip()}
+
+
+def list_rules(fields: Sequence[Mapping[str, Any]], given: Iterable[str]) -> dict[str, dict[str, Any]]:
+    """Field ID -> filter of every `--field` of the lists (`list_rule`; the same field twice: both bounds)."""
+    found: dict[str, dict[str, Any]] = {}
+    for item in given:
+        parsed = FILTER_RE.fullmatch(item)
+        if parsed is None or not parsed.group(1).strip():
+            raise invalid("field_filter_invalid")
+        field = field_named(fields, parsed.group(1).strip())
+        found.setdefault(field["id"], {}).update(list_rule(field, parsed.group(2), parsed.group(3)))
+    return found
 
 
 def view(
     defined: Mapping[str, list[dict[str, Any]]],
     topic: str | None,
     stored: Stored,
+    not_unique: Iterable[str] = (),
 ) -> list[dict[str, Any]]:
     """The fields of a task for `task show`: every field of its topic (archived ones only with a value) with its value,
-    then the values of fields of another topic (`other_topic`); `fits` false for a value that no longer fits."""
+    then the values of fields of another topic (`other_topic`); `fits` false for a value that no longer fits,
+    `not_unique` true for a unique field whose text another task of the topic holds too."""
+    doubled = set(not_unique)
     if stored.locked:
         return [{"field_id": None, "name": None, "value": LOCKED, "locked": True}]
     own = defined.get(topic, []) if topic is not None else []
@@ -604,6 +782,7 @@ def view(
             "fits": value is None or (field is not None and fits(field, value)),
             "archived": bool(field and field.get("archived")),
             "other_topic": other,
+            "not_unique": field_id in doubled,
         }
 
     for field in own:

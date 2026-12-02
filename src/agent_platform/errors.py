@@ -100,6 +100,11 @@ NEXT: dict[str, str] = {
         "session's relay and cannot pair, register, recover or log in here. Use the other commands."
     ),
     "invalid_argument": "Check the command line (`agent-platform <command> --help`).",
+    "scan_incomplete": (
+        "The tool reads at most a bounded number of task events at once and stopped before it had seen all it needs "
+        "(see `read`), so it changed and answered nothing: narrow the command (a workgroup, a topic, a status) and run "
+        "it again."
+    ),
     "state_damaged": ("The state directory has a wrong mode, owner or a symlink; fix it or remove it and pair again."),
     "internal": "An unexpected error happened; run the command again.",
     "mac_unsupported": (
@@ -247,6 +252,18 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "create one with `agent-platform topic create`."
     ),
     ("not_found", "link_unknown"): "The link is not known: list the task's links with `agent-platform task links`.",
+    ("hub_refused", "link_exists"): (
+        "The two tasks are linked like this already (for `relates` also the other way round): see "
+        "`agent-platform task links --task <task_id>`; nothing was changed."
+    ),
+    ("hub_refused", "link_limit"): (
+        "The task has as many links as the platform allows: remove one it no longer needs with "
+        "`agent-platform task unlink --task <task_id> --link <link_id>`, then link again."
+    ),
+    ("invalid_argument", "key_empty"): (
+        "A row of the import has no value in the key column, so it could not be matched to a task and would create a "
+        "new one on every run: fill in the key (or choose another key with `--key`), then run the import again."
+    ),
     ("invalid_argument", "unique_taken"): (
         "Another task of the topic already holds this value of a unique field; choose another value, or find that task "
         "with `agent-platform task list --org <org_id> --topic <topic_id>`."

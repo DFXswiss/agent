@@ -363,6 +363,8 @@ agent-platform task edit --task <task_id> --field "Severity=7" --field "Phase=Fi
 # an empty value clears a field (--field "Severity="); --unlabel <name> removes a label; yes/no takes ja/nein too
 agent-platform task capture --wg <wg_id> --title "…" --topic <topic_id> --field "ID=SEC-042" --label security
 agent-platform task list --wg <wg_id> --label security             # also task overview --label
+agent-platform task list --wg <wg_id> --field "Severity>=3" --field "Active=ja"   # = equal (empty: no value), >= <=
+agent-platform task overview --not-unique   # a unique value two tasks of a topic hold (task show marks not_unique)
 agent-platform task link --task <task_id> --to <other_task_id> --kind blocks
 # kinds: relates, blocks, blocked-by, duplicates, duplicated-by; shown on both tasks
 agent-platform task links --task <task_id>
@@ -383,7 +385,9 @@ agent-platform task import --wg <wg_id> --topic <topic_id> --file tasks.csv
 # columns: title, description, status (todo/inProgress/completed, offen/in progress/erledigt), urgency, assignee
 # (user ID, me or a member's exact name), repo, labels (a;b) and the topic's fields by name
 agent-platform task import --wg <wg_id> --topic <topic_id> --file tasks.csv --apply --create-labels
-# --key <field> (default the topic's only unique field), --repo-owner <owner>, --ignore-column <name>
+# --key <field> (default the topic's only unique field), --repo-owner <owner>, --ignore-column <name>; the headers of
+# the list may stay as they are (Name is the title, Zuständig the person), or --map "Kürzel=ID" names a column's target
+# a row without a key value is an error (key_empty); a run that failed half way is completed by running it again
 ```
 
 Saved views keep the dashboard's filters, columns and sort on the hub (private, or `--shared` with the organization):

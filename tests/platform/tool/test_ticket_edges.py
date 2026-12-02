@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from agent_platform import customfields, labels, taskhistory, taskimport, taskviews, tickets
+from agent_platform import customfields, labels, sessions, taskhistory, taskimport, taskviews, tickets
 from agent_platform.errors import PlatformError
 from agent_runner.crypto.ids import uuid7
 
@@ -148,6 +148,48 @@ def test_import_people_and_labels() -> None:
     with pytest.raises(PlatformError) as error:
         taskimport.label_names(known, ";".join(f"l{n}" for n in range(21)), True)  # type: ignore[arg-type]
     assert _reason(error) == "labels_too_many"
+
+
+def test_row_filters_of_the_lists(monkeypatch: pytest.MonkeyPatch) -> None:
+    rule = tickets.RowFilter(L1, {F1: {"min": 1}}, True)
+    stored = customfields.Stored
+    assert not rule.matches(stored({F1: 2}, []), True)  # without the label
+    assert not rule.matches(stored({}, [L1], locked=True), True)  # values this user cannot open pass no field filter
+    assert not rule.matches(stored({F1: 0}, [L1]), True)
+    assert not rule.matches(stored({F1: 2}, [L1]), False)  # not "not unique"
+    assert rule.matches(stored({F1: 2}, [L1]), True)
+    asked: list[object] = []
+    unique = [{"id": F1, "name": "ID", "type": "text", "unique": True}]
+
+    def definitions(_account: Any, _org: str, topic: str | None = None) -> dict[str, Any]:
+        asked.append(topic)
+        return {str(topic): unique if topic == TOPIC else []}
+
+    held = [("w", {"task_id": "x"}, stored({F1: "a"}, [])), ("w", {"task_id": "y"}, stored({F1: " A"}, []))]
+    monkeypatch.setattr(customfields, "definitions", definitions)
+    monkeypatch.setattr(customfields, "topic_tasks", lambda _a, _o, topic: held if topic == TOPIC else [])
+    assert rule._doubled(None, ORG, [TOPIC, T2]) == {"x", "y"}  # type: ignore[arg-type]
+    assert rule._doubled(None, ORG, [TOPIC]) == {"x", "y"}  # type: ignore[arg-type]
+    assert asked == [TOPIC, T2]  # each topic read once
+
+
+def test_the_topic_scan_pages_to_the_end() -> None:
+    """The uniqueness check reads every task of the topic: no cut-off after `OVERVIEW_PAGES` pages, as the dashboard
+    has; the dashboard keeps its bound."""
+    pages = 25
+
+    def answer(_method: str, path: str, _body: object) -> dict[str, Any]:
+        page = len(hub.calls)
+        rows = [{"task_id": f"t{page}", "wg_id": WG}, {"task_id": "foreign", "wg_id": T2}]
+        return {"tasks": rows, "next_before": str(page) if page < pages else None}
+
+    hub = Hub(answer)
+    rows = sessions.wg_tasks(hub, WG, None, {"topic": TOPIC}, pages=None)  # type: ignore[arg-type]
+    assert (len(hub.calls), len(rows)) == (pages, pages)
+    assert "topic=" in hub.calls[0][1]
+    assert "before=24" in hub.calls[-1][1]
+    hub = Hub(answer)
+    assert len(sessions.wg_tasks(hub, WG, None)) == sessions.OVERVIEW_PAGES  # type: ignore[arg-type]
 
 
 def test_person_names_prefer_the_person_and_fall_back_to_its_agent() -> None:

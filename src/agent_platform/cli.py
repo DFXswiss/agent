@@ -814,6 +814,8 @@ def _filter_arguments(sub: Parser) -> None:
     sub.add_argument("--github-org", help="only tasks of this GitHub organisation")
     sub.add_argument("--repo", help="only tasks of this repository (owner/name)")
     sub.add_argument("--label", help="only tasks with this label (its name or ID, `label list`)")
+    sub.add_argument("--field", action="append", metavar="NAME=VALUE", help=sessions.FIELD_FILTER_HELP)
+    sub.add_argument("--not-unique", action="store_true", help=sessions.NOT_UNIQUE_HELP)
     sub.add_argument("--overview", choices=tickets.OVERVIEWS, help=sessions.OVERVIEW_HELP)
     sub.add_argument("--search", help="only tasks whose title contains this text (any case)")
     sub.add_argument("--order", choices=tickets.ORDERS, help="activity (default), created or urgency")
