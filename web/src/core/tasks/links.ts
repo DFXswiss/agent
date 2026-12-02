@@ -57,15 +57,13 @@ export function linkSide(link: Pick<TaskLink, 'kind' | 'direction'>): LinkChoice
 /** The links of a task, or `unsupported` from an older hub. */
 export type Links = { readonly supported: true; readonly links: readonly TaskLink[] } | { readonly supported: false };
 
-const linksPath = (task: string) => `/v1/tasks/${encodeURIComponent(task)}/links`;
-
 const unsupported = (error: unknown): boolean => error instanceof HubError && error.status === 404;
 
 /** The links of `task` (malformed ones left out), or `{supported: false}` from a hub without the route. */
 export async function loadLinks(context: TasksContext, task: string): Promise<Links> {
   let body: unknown;
   try {
-    body = await context.client.request('GET', linksPath(task));
+    body = await context.client.request('GET', `/v1/tasks/${encodeURIComponent(task)}/links`);
   } catch (error) {
     if (unsupported(error)) return { supported: false };
     throw error;
@@ -106,7 +104,9 @@ const linkQuota = (error: unknown): boolean =>
 export async function addLink(context: TasksContext, request: LinkRequest): Promise<void> {
   let answer: unknown;
   try {
-    answer = await context.client.request('POST', linksPath(request.from), { body: request.body });
+    answer = await context.client.request('POST', `/v1/tasks/${encodeURIComponent(request.from)}/links`, {
+      body: request.body,
+    });
   } catch (error) {
     if (linkQuota(error)) throw new SendError('link_quota');
     throw error;
@@ -118,5 +118,5 @@ export async function addLink(context: TasksContext, request: LinkRequest): Prom
 
 /** Removes a link. */
 export async function removeLink(context: TasksContext, task: string, link: string): Promise<void> {
-  await context.client.request('DELETE', `${linksPath(task)}/${encodeURIComponent(link)}`);
+  await context.client.request('DELETE', `/v1/tasks/${encodeURIComponent(task)}/links/${encodeURIComponent(link)}`);
 }
