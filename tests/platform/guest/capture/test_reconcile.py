@@ -341,21 +341,27 @@ def test_hints_taken_when_the_session_ends_are_checked_by_its_last_pass(
     before = kept.stat()
     kept.write_text("KEPT\n")  # same size
     os.utime(kept, ns=(before.st_atime_ns, before.st_mtime_ns))  # same mtime
-    popped = threading.Event()
+    reached = threading.Event()  # agent_ended waits for the hint check, or (without that wait) its last pass is done
 
-    class Sessions(dict[str, SessionCapture]):
-        def pop(self, *args: Any) -> Any:
-            try:
-                return super().pop(*args)
-            finally:
-                popped.set()
+    class Hinted(threading.Condition):
+        def wait_for(self, predicate: Callable[[], Any], timeout: float | None = None) -> Any:
+            if not predicate():
+                reached.set()
+            return super().wait_for(predicate, timeout)
 
-    created.sessions = Sessions(created.sessions)
+    created._hinted = Hinted()
+    last_pass = created.scan
+
+    def scan(session: Session, scanner: WorkspaceScanner) -> None:
+        last_pass(session, scanner)
+        reached.set()
+
+    created.scan = scan  # type: ignore[method-assign]
     ender = threading.Thread(target=created.agent_ended, args=(A,))  # the event's own thread
 
     def ending(rels: list[str]) -> bool:
         ender.start()
-        assert popped.wait(5)  # agent_ended took the capture while the hint job holds the taken hints
+        assert reached.wait(5)  # agent_ended took the capture while the hint job holds the taken hints
         return False  # its last pass holds the scanner
 
     monkeypatch.setattr(held.scanner, "check_hints", ending)
