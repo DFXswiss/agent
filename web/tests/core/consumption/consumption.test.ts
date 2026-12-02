@@ -113,9 +113,17 @@ describe('the figures of a task list', () => {
     putTasks(t.store, [frame as TaskRow]);
     expect(t.store.getState().tasks.tasks.a!.consumption).toEqual(a.consumption);
     expect(taskList(t.store.getState().tasks, t.wg, key).ids).toEqual(['b', 'a']);
-    // a stale row changes nothing
-    putTasks(t.store, [{ ...b, last_activity_at: '2000-01-01T00:00:00.000Z' }]);
+    // a stale row without figures changes nothing
+    const { consumption: _figures, ...bare } = b;
+    putTasks(t.store, [{ ...bare, last_activity_at: '2000-01-01T00:00:00.000Z' }]);
     expect(t.store.getState().tasks.tasks.b).toBe(b);
+    // a frame overtook the page: the stored row is newer, but the page's figures are the hub's order and count
+    putTasks(t.store, [{ ...c, last_activity_at: '2026-11-21T14:00:00.000Z' }]);
+    const late = { ...c, consumption: { ...figures, tokens: 50 } } as TaskRow;
+    listPage(t.store, { wg: t.wg, state: key, rows: [late, b, a], nextBefore: null, first: true });
+    const stored = t.store.getState().tasks.tasks.c!;
+    expect([stored.consumption, stored.last_activity_at]).toEqual([late.consumption, '2026-11-21T14:00:00.000Z']);
+    expect(taskList(t.store.getState().tasks, t.wg, key).ids).toEqual(['c', 'b', 'a']);
   });
 });
 

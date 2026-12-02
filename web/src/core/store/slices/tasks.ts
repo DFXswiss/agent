@@ -269,11 +269,19 @@ function keepFigures(known: TaskRow | undefined, row: TaskRow): TaskRow {
     : row;
 }
 
+/**
+ * The rows to store: a fresh row (with the stored figures when it carries none); a row older than the stored one only
+ * for its figures - the stored row stays, with the figures of a page ordered by them (a frame overtook the page, but
+ * the page's figures are the hub's order).
+ */
 function withRows(state: TasksState, rows: readonly TaskRow[]): Readonly<Record<string, TaskRow>> {
-  const fresh = rows.filter((row) => !staleTask(state.tasks[row.task_id], row));
-  if (fresh.length === 0) return state.tasks;
-  const kept = fresh.map((row) => keepFigures(state.tasks[row.task_id], row));
-  return { ...state.tasks, ...Object.fromEntries(kept.map((row) => [row.task_id, row])) };
+  const applied = rows.flatMap((row): TaskRow[] => {
+    const known = state.tasks[row.task_id];
+    if (!staleTask(known, row)) return [keepFigures(known, row)];
+    return row.consumption === undefined ? [] : [{ ...known!, consumption: row.consumption }];
+  });
+  if (applied.length === 0) return state.tasks;
+  return { ...state.tasks, ...Object.fromEntries(applied.map((row) => [row.task_id, row])) };
 }
 
 /** Places a changed task row into every loaded list of its workgroup whose filter it matches (and out of the rest). */
