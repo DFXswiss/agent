@@ -46,7 +46,7 @@ from pathlib import Path
 from types import FrameType
 from typing import Any
 
-from agent_guest import __version__, registry
+from agent_guest import __version__, memory, registry
 from agent_guest.apisock import ApiSockServer
 from agent_guest.authguard import AuthGuard
 from agent_guest.clock import Clock, SystemClock
@@ -300,6 +300,7 @@ class ControlService:
         self.stopped = threading.Event()
         self._threads: list[threading.Thread] = []
         self._servers: list[socketserver.BaseServer] = []
+        self._trimmer: memory.Trimmer | None = None
         self.context: ControlContext | None = None
 
     def start(self) -> ControlContext:
@@ -337,6 +338,8 @@ class ControlService:
             journal.close()
             raise
         self.context = context
+        # freed heap of the threads goes back to the kernel (memory.py, HOT-55)
+        self._trimmer = memory.start_trimmer()
         for name, target in (
             ("control", lambda: control.serve_forever(POLL_SECONDS)),
             ("api", lambda: api.serve_forever(POLL_SECONDS)),
@@ -380,6 +383,8 @@ class ControlService:
                 self.context.journal.close(flush=True)
             except JournalError as error:
                 sys.stderr.write(f"agent-guest-control: hook summaries at stop failed: {error.code}\n")
+        if self._trimmer is not None:
+            self._trimmer.stop()
         for thread in self._threads:
             thread.join(5)
         self._close_servers()

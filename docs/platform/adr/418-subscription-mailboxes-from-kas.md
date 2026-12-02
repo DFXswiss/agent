@@ -43,21 +43,36 @@ Builds on [ADR-100](100-parallel-subscription-logins.md) §1 (an own mailbox per
   reason (`primary`, `unverifiable`, `no_email`, `mailbox_present`).
 - `get_mailaccounts` once; a candidate's address is compared with every address of every mail account, exactly and
   ignoring case. No match is `unchanged` `no_match`, two mail accounts with the address are `unchanged` `ambiguous`.
+- A mail account that already carries the address of a stored own mailbox (of another subscription, or a mailbox
+  record of `mailbox list`) is `unchanged` `in_use`: its new password would lock that mailbox out. A mail account that
+  two of the named subscriptions match is `unchanged` `shared` for both: setting its password twice would leave the
+  first subscription with a mailbox that no longer opens while its result said `set_checked`. One of them can be named
+  with `--id`; the others then see the mail account `in_use`. When a subscription or mailbox record of the user does not
+  open on this computer, its mailbox is unknown and no mail account is known to be free: every match is `unchanged`
+  `records_unverifiable`, and the answer names those records (`unverifiable`) to repair or remove first. A mail account
+  whose `webmail_autologin` the list does not name (`Y` or `N`) is `unchanged` `autologin_unknown`: a password set
+  without that switch would set it to `Y`, a change of another setting.
 - `--dry-run` ends here: each match is `planned` with the mail account's login and the IMAP host. Nothing is written.
 - Otherwise a device that checks mailboxes (`subscriptions.parallel`) is chosen before anything changes (none:
-  `no_device`, nothing changed). Then one subscription at a time: a new password of 32 random letters and digits
+  `no_device`, nothing changed). Then one subscription at a time: a new password of 30 random letters and digits
   (`secrets`), `update_mailaccount` with `mail_login`, `mail_new_password` and the mail account's own
   `webmail_autologin` as read (the provider resets that switch to `Y` when a call that sets a password leaves it out),
   nothing else; the own mailbox stored through `subscriptions.change` (IMAP host `<KAS login>.kasserver.com`, the host
   the provider names for its mail accounts, port 993, the mail account's login as IMAP user, the subscription's
-  address); then `mailbox.check` on that device.
-- Each result is `set_checked`, or `failed` with its reason: `kas_<code>` (the provider refused the password, nothing
-  changed), `store_failed` (the password was replaced but not stored: `password_replaced`; running the command again
-  for the subscription sets a new one), `check_failed` or `check_unfinished`. A failure never stops the next
-  subscription. Any `failed` ends the command with `kas_incomplete` (exit code 1) and the full list; a refused KAS login
-  is `kas_refused` with the provider's code before anything changed.
-- The flood delay: every call waits the `KasFloodDelay` of the call before (at most 60 s); `flood_protection` waits 2 s
-  and asks again, at most twice; an expired session (`kas_session_invalid`) is opened again once.
+  address); then `mailbox.check` on that device. A call succeeded when its `Response` names `ReturnString` `TRUE`
+  (a write such as `update_mailaccount` answers no `ReturnInfo`).
+- Each result is `set_checked`, or `failed` with its reason: `kas_<code>` with `password_replaced` false (the
+  provider answered with one of its documented faults: it refused the password, nothing changed) or `"unknown"`
+  (`kas_unreachable`, `kas_response_invalid`, `kas_fault`: the call was sent but its answer did not arrive, did not
+  read or was a fault this tool does not know, so the provider may have replaced the password; running the command
+  again for the subscription sets a known one), `store_failed` (the password was replaced but not stored:
+  `password_replaced` true; running the command again for the subscription sets a new one), `check_failed` or
+  `check_unfinished`. A failure never stops the next subscription. Any `failed` ends the command with `kas_incomplete`
+  (exit code 1) and the full list; a refused KAS login is `kas_refused` with the provider's code before anything
+  changed.
+- The flood delay: every call waits the `KasFloodDelay` of the call before (at most 60 s); `flood_protection` (of
+  `KasApi`, or of `KasAuth` while a call opens its session) waits 2 s and asks again, at most twice; an expired session
+  (`kas_session_invalid`) is opened again once.
 - Order of the writes: the provider first, then the record. A failure between them leaves a mail account whose new
   password nobody knows, but the subscription still has no own mailbox, so the next run sets a new one; the other
   order could leave a record with a password the provider never accepted.

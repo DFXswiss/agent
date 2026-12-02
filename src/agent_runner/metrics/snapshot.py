@@ -4,11 +4,12 @@ sinks (`textfile`, `outbox`)."""
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 
 from agent_runner.github.quota import Sample
 from agent_runner.metrics.device import DeviceValues
+from agent_runner.metrics.parsers import GuestService
 from agent_runner.metrics.session import SessionEntry
 from agent_runner.metrics.workvm import WorkvmEntry
 from agent_runner.sessions.gate import QueueState
@@ -67,6 +68,8 @@ class VmEntry:
     net_rx_bytes: int | None
     net_tx_bytes: int | None
     sessions: Mapping[str, int]
+    guest_services: Mapping[str, GuestService] = field(default_factory=dict)
+    """Resident memory and threads of the guest services, as the guest reported them (HOT-55); empty without."""
 
 
 @dataclass(frozen=True)
