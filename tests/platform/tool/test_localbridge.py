@@ -102,7 +102,7 @@ class Hub:
 
     sessions: dict[str, dict[str, Any]] = field(default_factory=dict)
     events: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
-    local: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
+    reports: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
     inputs: list[dict[str, Any]] = field(default_factory=list)
     control: str | None = None
     refuse_local: bool = False
@@ -141,7 +141,7 @@ class Hub:
             return {"session": self.sessions[session]}
         if self.refuse_local:
             raise PlatformError("hub_refused", hub_error="request_invalid")
-        self.local.append((session, body))
+        self.reports.append((session, body))
         self.sessions.setdefault(session, {})["state"] = body["state"]
         control, self.control = self.control, None
         return {"state": body["state"], "control": control}
@@ -256,7 +256,7 @@ def test_the_persons_session_is_adopted_and_its_text_log_sent(tmp_path: Path, hu
     clock = Clock()
     found = bridge(tmp_path, hub, fake, clock)
     assert found.tick() is True
-    assert hub.local == [(SESSION, {"state": "working"})]
+    assert hub.reports == [(SESSION, {"state": "working"})]
     assert fake.sessions[NAME][localhost.STATE_OPTION] == localhost.STATE_ADOPTED
     assert localhost.STATE_OPTION not in fake.sessions[f"s-{SESSION2}"]
     assert lines(found) == [f"adopted session_id={SESSION}"]
@@ -286,7 +286,7 @@ def test_a_session_that_does_not_take_says_so_in_the_task_and_the_status_line(tm
     found.tick()  # not asked again while its tmux session lives
     details = {"local": "not_adopted", "cause": "options_mismatch"}
     assert hub.events == [("session.status", {"state": "failed", "reason": "agent_start_failed", "details": details})]
-    assert hub.local == [(SESSION, {"state": "failed", "reason": "agent_start_failed"})]
+    assert hub.reports == [(SESSION, {"state": "failed", "reason": "agent_start_failed"})]
     assert fake.sessions[NAME][localhost.STATE_OPTION] == localhost.STATE_NOT_ADOPTED.format(cause="options_mismatch")
     assert lines(found) == [f"not_adopted session_id={SESSION} cause=options_mismatch"]
     fake.sessions.clear()
@@ -307,7 +307,7 @@ def test_other_sessions_that_do_not_take(tmp_path: Path, hub: Hub, setup: str, c
         hub.add(local_session=False)
     found = bridge(tmp_path, hub, fake)
     found.tick()
-    assert hub.local == []  # nothing is reported for a session that is not the person's local one
+    assert hub.reports == []  # nothing is reported for a session that is not the person's local one
     assert fake.sessions[NAME][localhost.STATE_OPTION] == localhost.STATE_NOT_ADOPTED.format(cause=cause)
 
 
@@ -349,7 +349,7 @@ def test_an_unreachable_first_report_is_made_with_the_next_heartbeat(tmp_path: P
     assert SESSION in found.followed
     found.clock = Clock(localbridge.HEARTBEAT_S)
     found.tick()
-    assert hub.local == [(SESSION, {"state": "working"})]
+    assert hub.reports == [(SESSION, {"state": "working"})]
 
 
 def test_a_refused_first_report_is_not_followed(tmp_path: Path, hub: Hub) -> None:
@@ -386,7 +386,7 @@ def test_the_heartbeat_carries_the_control(tmp_path: Path, hub: Hub) -> None:
     found.tick()
     assert NAME not in fake.sessions
     found.tick()  # gone: the end of its log, then stopped
-    assert hub.local[-1] == (SESSION, {"state": "stopped"})
+    assert hub.reports[-1] == (SESSION, {"state": "stopped"})
     assert f"stopped session_id={SESSION}" in lines(found)
 
 
@@ -710,7 +710,7 @@ def test_with_a_real_tmux_start_adopt_type_and_stop(
         wall=time.time,
     )
     found.tick()
-    assert hub.local == [(SESSION, {"state": "working"})]
+    assert hub.reports == [(SESSION, {"state": "working"})]
     shown = terminal.command("show-options", "-v", "-t", localhost.target(NAME), localhost.STATE_OPTION)
     assert shown.stdout.strip() == localhost.STATE_ADOPTED
     hub.inputs = [{**message(1), "ts": stamp(time.time())}]
@@ -722,7 +722,7 @@ def test_with_a_real_tmux_start_adopt_type_and_stop(
     found.tick()
     assert not terminal.has_session(NAME)
     found.tick()
-    assert hub.local[-1] == (SESSION, {"state": "stopped"})
+    assert hub.reports[-1] == (SESSION, {"state": "stopped"})
 
 
 def local_task(terminal: tmux.Tmux) -> str:

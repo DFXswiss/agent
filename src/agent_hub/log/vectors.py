@@ -2978,18 +2978,18 @@ def build_events() -> Json:
             "kind_not_allowed",
         ),
         neg(
-            "E3_output_by_user",
+            "E3_hook_by_user",
             "check_event",
             _main_args(
                 full,
                 event=ev(
                     "alice",
-                    "session.output",
+                    "session.hook",
                     "wg",
                     W1,
                     2,
                     lh=26,
-                    label="user-output",
+                    label="user-hook",
                     wg=W1,
                     task=TASK,
                     session=SESSION,
@@ -3255,12 +3255,12 @@ def _agent_events_part(ctx: Context) -> tuple[Json, list[Json]]:
             "author_not_writer",
         ),
         neg(
-            "agent_writes_session_output",
+            "agent_writes_session_hook",
             "check_event",
             _agents_args(
                 AGENTS_COUNT,
                 event=ev(
-                    "bot", "session.output", "wg", W1, 2, lh=8, label="agent-output", wg=W1, task=TASK, session=SESSION
+                    "bot", "session.hook", "wg", W1, 2, lh=8, label="agent-hook", wg=W1, task=TASK, session=SESSION
                 ),
             ),
             "kind_not_allowed",
