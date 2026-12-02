@@ -112,6 +112,13 @@ class Resolved:
 
 CURRENT: ContextVar[Resolved] = ContextVar("github_identity")
 """The identity resolved for the pre-check that is running (`resolved`)."""
+KEY_ABSENT: ContextVar[bool] = ContextVar("github_key_absent", default=False)
+"""The acting user's own record exists but this device holds no `CK` to open it (the resolution that is running)."""
+KEY_MISSING = (
+    "The GitHub connection of the person who gave this instruction exists, but this device has not received that"
+    " person's credential key yet. Platform devices receive it through the platform key as soon as a platform device"
+    " that holds it has run once; the operation waits for it and continues by itself."
+)
 
 
 class Held(Exception):
@@ -227,13 +234,16 @@ async def _default(
 
 
 async def primary(context: Any, operation: Any) -> Resolved | None:
-    """The acting user's own primary record when it opens with a token."""
+    """The acting user's own primary record when it opens with a token. A record this device cannot open for want of
+    the user's `CK` is remembered for the message (`KEY_MISSING`, ADR-470 §6 d)."""
     try:
         async with acting.opened(context, operation, "github") as body:
             if not valid_token(body):
                 return None
             account = body.get("user_id")
-    except (CredentialUnavailable, HubRefusal):
+    except (CredentialUnavailable, HubRefusal) as unavailable:
+        if isinstance(unavailable, CredentialUnavailable) and unavailable.reason == "key_missing":
+            KEY_ABSENT.set(True)
         return None
     async with store_session(context.pool) as conn:
         record_id = await acting.primary_record_id(conn, operation)
@@ -279,9 +289,10 @@ async def resolve(request: PrecheckRequest) -> Resolved:
                 return found
     except Held:
         raise not_connected() from None
+    KEY_ABSENT.set(False)
     found = await primary(context, operation) or await _operator(context, book, request, user)
     if found is None:
-        raise not_connected()
+        raise CheckFailed("github_not_connected", message=KEY_MISSING) if KEY_ABSENT.get() else not_connected()
     return found
 
 

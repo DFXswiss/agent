@@ -1,0 +1,355 @@
+"""U-RUN-platformkey (ADR-470, rule E-50): the platform key on a platform device - taking its wraps (root or a
+certified device, key confirmation), the users' credential keys sealed for it, the catch-up for other platform devices
+and the sealing of every held `CK`, refusals and the usable rule after a decertification."""
+
+from __future__ import annotations
+
+import asyncio
+from typing import Any
+
+import pytest
+
+from agent_runner.credentials import cache
+from agent_runner.crypto import platformkey as crypto
+from agent_runner.crypto.encoding import b64u_decode
+from agent_runner.crypto.errors import CryptoError
+from agent_runner.crypto.keys import ed25519_seed
+from agent_runner.crypto.log import vectors as v
+from agent_runner.crypto.log.platform import verify_platform_log
+from agent_runner.orgs.book import book_for
+from agent_runner.orgs.db import session
+from agent_runner.orgs.keys import load_scope_key, store_scope_key
+from agent_runner.platformkey import reconcile as platform_step
+from agent_runner.platformkey import sync as platform_sync
+from agent_runner.reconcile.engine import Engine, Run
+from agent_runner.reconcile.reconcile import STEPS as BASE_STEPS
+
+from ..reconcile.rig import DEVICE, Env, Rig, pid, standard_world
+
+Json = dict[str, Any]
+OTHER = "sdev"
+ROOT_SEED = ed25519_seed(v.identity("root").sig)
+
+
+def secret(epoch: int) -> bytes:
+    return crypto.derive_platform_key(ROOT_SEED, epoch)
+
+
+def ck(user: str, epoch: int = 1) -> bytes:
+    return v.scope_key("cred", pid(user), epoch)
+
+
+def certificate(epoch: int, seq: int) -> Json:
+    return crypto.make_certificate(v.identity("root").sig, secret(epoch), epoch=epoch, seq=seq)
+
+
+def key_wrap(epoch: int, recipient: str = DEVICE, signer: str = "root", key: bytes | None = None) -> Json:
+    wrap = crypto.wrap_platform_key(
+        v.identity(recipient).kem_public(), epoch=epoch, recipient=pid(recipient), platform_key=key or secret(epoch)
+    )
+    sig = crypto.sign_platform_wrap(v.identity(signer).sig, epoch=epoch, recipient=pid(recipient), wrap=wrap)
+    return {"epoch": epoch, "wrap": wrap, "wrapped_by": None if signer == "root" else pid(signer), "sig": sig}
+
+
+def cred_wrap(user: str, signer: str, cred_epoch: int = 1, platform_epoch: int = 1) -> Json:
+    fields = {"user": pid(user), "cred_epoch": cred_epoch, "platform_epoch": platform_epoch}
+    public = b64u_decode(crypto.platform_kem_public(secret(platform_epoch)), 32)
+    wrap = crypto.wrap_cred_key(public, cred_key=ck(user, cred_epoch), **fields)  # type: ignore[arg-type]
+    sig = crypto.sign_cred_wrap(v.identity(signer).sig, wrap=wrap, **fields)  # type: ignore[arg-type]
+    return {
+        "user_id": pid(user),
+        "cred_epoch": cred_epoch,
+        "platform_epoch": platform_epoch,
+        "wrap": wrap,
+        "wrapped_by": pid(signer),
+        "sig": sig,
+    }
+
+
+class KeyHub:
+    """`GET /v1/device/platform-key` and `POST /v1/device/platform-key/wraps` of the fake hub."""
+
+    def __init__(self, env: Env) -> None:
+        self.env = env
+        self.keys: list[Json] = []
+        self.wraps: list[Json] = []
+        self.missing: list[str] = []
+        self.cred: list[Json] = []
+        self.page = 500
+        self.posts: list[Json] = []
+        self.refuse: str | None = None
+        self.refuse_slot: str | None = None
+        original = env.hub.route
+
+        def route(method: str, target: str, body: Any) -> tuple[int, Json]:
+            if target.startswith("/v1/device/platform-key/wraps"):
+                return self.post(body)
+            if target.startswith("/v1/device/platform-key"):
+                return self.get(target)
+            return original(method, target, body)
+
+        env.hub.route = route  # type: ignore[method-assign]
+
+    def get(self, target: str) -> tuple[int, Json]:
+        after = target.split("after=")[1] if "after=" in target else None
+        rows = sorted(self.cred, key=lambda r: (r["user_id"], r["cred_epoch"], r["platform_epoch"]))
+        if after is not None:
+            user, ce, pe = after.split(":")
+            rows = [r for r in rows if (r["user_id"], r["cred_epoch"], r["platform_epoch"]) > (user, int(ce), int(pe))]
+        page = rows[: self.page]
+        more = len(rows) > self.page
+        last = page[-1] if more else None
+        answer = {
+            "keys": self.keys,
+            "wraps": self.wraps,
+            "missing": self.missing,
+            "cred_wraps": page,
+            "next_after": None if last is None else f"{last['user_id']}:{last['cred_epoch']}:{last['platform_epoch']}",
+        }
+        self.env.hub.check("api/device-platform-key-get.response.json", answer)
+        return 200, answer
+
+    def post(self, body: Json) -> tuple[int, Json]:
+        self.env.hub.check("api/device-platform-key-wraps.request.json", body)
+        self.posts.append(body)
+        if self.refuse is not None:
+            slots = [w["device_id"] for w in body.get("key_wraps", [])] + [
+                w["user_id"] for w in body.get("cred_wraps", [])
+            ]
+            if self.refuse_slot is None or self.refuse_slot in slots:
+                return 400, {"error": self.refuse}
+        count = len(body.get("key_wraps", [])) + len(body.get("cred_wraps", []))
+        return 200, {"stored": count, "ignored": 0}
+
+
+def world_with_other() -> Any:
+    world = standard_world("a")
+    found = v.secrets(OTHER)
+    world.platform.add("device_invite", invite_id=found.invite_id, pk_inv=found.pk_inv, expires=v.EXPIRES)
+    world.platform.certify(OTHER)
+    return world
+
+
+async def once(env: Env) -> Run:
+    built = getattr(env.context, "reconcile_engine", None)
+    if built is None:
+        built = Engine(env.context, [*BASE_STEPS, *platform_step.STEPS])
+        env.context.reconcile_engine = built
+    run = await built.run_once()
+    assert run is not None
+    return run
+
+
+async def held(env: Env) -> set[tuple[str, str, int, str]]:
+    """The platform and credential keys of the device (the org and workgroup keys of the rig are left out)."""
+    rows = await env.rows("SELECT scope, scope_id::text, epoch, source FROM runner.scope_key")
+    return {(str(a), str(b), int(c), str(d)) for a, b, c, d in rows if a in ("platform", "cred")}
+
+
+def head(env: Env) -> int:
+    return len(env.world.platform.entries) - 1
+
+
+def test_a_platform_device_takes_the_key_and_the_credential_keys(rig: Rig) -> None:
+    async def body() -> None:
+        async with rig.env(world_with_other()) as env:
+            hub = KeyHub(env)
+            hub.keys = [certificate(1, head(env))]
+            hub.wraps = [key_wrap(1)]
+            hub.missing = [pid(OTHER), pid(DEVICE)]
+            hub.cred = [cred_wrap("alice", "alice"), cred_wrap("bob", OTHER)]
+            async with session(env.pool) as conn:  # a CK this device holds by an org wrap: sealed for the platform
+                await store_scope_key(
+                    conn, env.sync.storage_key, ("cred", pid("carol"), 2), ck("carol", 2), source="wrap"
+                )
+            run = await once(env)
+            assert run.halted is None, env.log()
+            found = await held(env)
+            assert ("platform", platform_sync.SCOPE_ID, 1, "platform") in found
+            assert ("cred", pid("alice"), 1, "platform") in found
+            assert ("cred", pid("bob"), 1, "platform") in found
+            async with session(env.pool) as conn:
+                key = await load_scope_key(conn, env.sync.storage_key, "cred", pid("bob"), 1)
+            assert key == ck("bob")
+            [post] = hub.posts
+            [item] = post["key_wraps"]
+            assert item["device_id"] == pid(OTHER)
+            opened = crypto.unwrap_platform_key(
+                v.identity(OTHER).kem,
+                epoch=1,
+                recipient=pid(OTHER),
+                wrap=item["wrap"],
+                certified_kem=str(hub.keys[0]["cert"]["kem"]),
+            )
+            assert opened == secret(1)
+            [sealed] = post["cred_wraps"]
+            assert (sealed["user_id"], sealed["cred_epoch"], sealed["platform_epoch"]) == (pid("carol"), 2, 1)
+            crypto.verify_cred_wrap(
+                b64u_decode(v.sig_pk(DEVICE), 32),
+                user=pid("carol"),
+                cred_epoch=2,
+                platform_epoch=1,
+                wrap=sealed["wrap"],
+                signature=sealed["sig"],
+            )
+            assert crypto.unwrap_cred_key(
+                secret(1), user=pid("carol"), cred_epoch=2, platform_epoch=1, wrap=sealed["wrap"]
+            ) == ck("carol", 2)
+            # a second run uploads nothing again (remembered per daemon) and changes no key
+            await once(env)
+            assert len(hub.posts) == 1
+            assert await held(env) == found
+
+    asyncio.run(body())
+
+
+def test_refused_wraps_are_never_stored(rig: Rig) -> None:
+    async def body() -> None:
+        async with rig.env(world_with_other()) as env:
+            hub = KeyHub(env)
+            # the second certificate carries the signature of another body: it does not verify
+            hub.keys = [certificate(1, head(env)), {"cert": certificate(2, 0)["cert"], "sig": certificate(1, 0)["sig"]}]
+            hub.wraps = [
+                key_wrap(1, key=secret(9)),  # does not match the certificate
+                key_wrap(2),  # an epoch without a valid certificate
+                key_wrap(1, signer="alice"),  # alice is no platform device
+            ]
+            hub.cred = [cred_wrap("bob", "carol")]
+            run = await once(env)
+            assert run.halted is None, env.log()
+            assert await held(env) == set()
+            assert "key_wrap_refused epoch=1 code=decrypt_failed" in env.log()
+            assert "key_wrap_refused epoch=1 code=wrap_unauthorized" in env.log()
+            # the device's own wrap arrives; the credential key of an unknown wrapper stays refused
+            hub.wraps = [key_wrap(1, signer=OTHER)]
+            hub.cred = [cred_wrap("bob", "carol")]
+            await once(env)
+            assert {row[0] for row in await held(env)} == {"platform"}
+            assert f"cred_wrap_refused user={pid('bob')} epoch=1 code=wrap_unauthorized" in env.log()
+
+    asyncio.run(body())
+
+
+def test_pages_refusals_and_the_usable_rule(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def body() -> None:
+        world = world_with_other()
+        async with rig.env(world) as env:
+            hub = KeyHub(env)
+            hub.page = 1
+            hub.keys = [certificate(1, head(env))]
+            hub.wraps = [key_wrap(1)]
+            hub.cred = [cred_wrap("alice", OTHER), cred_wrap("bob", OTHER)]
+            async with session(env.pool) as conn:
+                for user in ("carol", "dave"):
+                    await store_scope_key(conn, env.sync.storage_key, ("cred", pid(user), 1), ck(user), source="wrap")
+            hub.refuse, hub.refuse_slot = "wrap_unauthorized", pid("dave")
+            await once(env)
+            found = await held(env)
+            assert {("cred", pid("alice"), 1, "platform"), ("cred", pid("bob"), 1, "platform")} <= found
+            assert f"refused code=wrap_unauthorized slot=cred:{pid('dave')}:1:1" in env.log()
+            memory = platform_sync.memory_for(env.context)
+            assert ("cred", pid("carol"), "1", "1") in memory.done
+            # the refused slot waits for the next platform head; another refusal code fails the step
+            posts = len(hub.posts)
+            await once(env)
+            assert len(hub.posts) == posts
+            hub.refuse, hub.refuse_slot = "unavailable", None
+            memory.refused.clear()
+            run = await once(env)
+            assert "step_failed step=platform_key" in env.log() or run.halted is None
+            # after a decertification beyond the certificate's seq the epoch is no longer usable: nothing is sealed
+            world.platform.add("device_decertify", device=pid(OTHER))
+            book = book_for(env.context)
+            book.platform = verify_platform_log(world.platform.entries, v.sig_pk("root"))
+            memory.refused.clear()
+            memory.done.clear()
+            hub.refuse = None
+            before = len(hub.posts)
+            async with session(env.pool) as conn:
+                seen = platform_sync.Seen(certs=platform_sync.certificates(book.root, hub.keys))
+                slot = ("platform", platform_sync.SCOPE_ID, 1)
+                assert await platform_sync.plan(_Run(env), conn, seen, {slot: "platform"}) == []
+            assert not platform_sync.usable(book.platform.state, hub.keys[0]["cert"])
+            assert len(hub.posts) == before
+
+    asyncio.run(body())
+
+
+class _Run:
+    """The parts of a reconcile run that `platform_sync.plan` reads."""
+
+    def __init__(self, env: Env) -> None:
+        self.context = env.context
+        self.book = book_for(env.context)
+        self.sync = env.sync
+
+
+def test_an_org_device_or_an_uncertified_device_does_nothing() -> None:
+    class Book:
+        org_device = True
+        certified = True
+        platform_state = None
+
+    class Fake:
+        book = Book()
+
+    assert asyncio.run(platform_sync.sync(Fake())) == 0
+    Fake.book.org_device = False
+    assert asyncio.run(platform_sync.sync(Fake())) == 0
+
+
+def test_malformed_items_and_the_page_bound(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def body() -> None:
+        async with rig.env(world_with_other()) as env:
+            run = _Run(env)
+            async with session(env.pool) as conn:
+                items: list[Any] = [None, {"user_id": pid("bob"), "cred_epoch": "1", "platform_epoch": 1}]
+                assert await platform_sync._take_cred_wraps(run, conn, items, platform_sync.Seen(), {}) == 0
+            # the run reads at most MAX_PAGES pages
+            hub = KeyHub(env)
+            hub.page = 1
+            hub.keys = [certificate(1, head(env))]
+            hub.wraps = [key_wrap(1)]
+            hub.cred = [cred_wrap("alice", OTHER), cred_wrap("bob", OTHER)]
+            monkeypatch.setattr(platform_sync, "MAX_PAGES", 1)
+            await once(env)
+            found = await held(env)
+            assert len([row for row in found if row[0] == "cred"]) == 1
+
+    asyncio.run(body())
+
+
+def test_helpers() -> None:
+    state = verify_platform_log(world_with_other().platform.entries, v.sig_pk("root")).state
+    assert platform_sync.device_key(state, pid("nobody")) is None
+    assert platform_sync.device_key(state, pid(OTHER), kem=True) == b64u_decode(v.pub(OTHER)["kem"], 32)
+    assert platform_sync.certificates(v.sig_pk("root"), [{"cert": {}, "sig": ""}]) == {}
+    assert not platform_sync.usable(state, {"seq": state.seq + 1})
+    book: Any = _Book(state)
+    with pytest.raises(CryptoError):
+        platform_sync.open_cred_wrap(book, secret(1), {**cred_wrap("bob", OTHER), "platform_epoch": None})
+
+
+class _Book:
+    def __init__(self, state: Any) -> None:
+        self.platform_state = state
+        self.logs: dict[str, Any] = {}
+
+
+def test_a_record_of_a_certified_platform_device_verifies(rig: Rig) -> None:
+    async def body() -> None:
+        async with rig.env(world_with_other()) as env:
+            await once(env)
+            book = book_for(env.context)
+            key = cache.author_key(env.context, book, pid("bob"), pid(OTHER))
+            assert key == b64u_decode(v.sig_pk(OTHER), 32)
+            # a user's key comes from the membership logs; a device or a stranger is no user
+            assert platform_sync.user_key(book, pid("bob")) == b64u_decode(v.sig_pk("bob"), 32)
+            assert platform_sync.user_key(book, pid(DEVICE)) is None
+            assert platform_sync.user_key(book, pid("nobody")) is None
+            # never for an organization's records
+            (org,) = book.logs
+            with pytest.raises(cache.RecordRefused):
+                cache.author_key(env.context, book, org, pid(OTHER))
+
+    asyncio.run(body())

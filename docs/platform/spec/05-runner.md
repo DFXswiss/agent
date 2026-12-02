@@ -329,6 +329,19 @@ from the verified log) and uploads wraps it may create under W2 for: new members
 holds `WK` for, `OK` for org members/devices, and owners' `CK` for eligible devices. Rate: ≤ 200 wraps per
 reconcile.
 
+### 2.5a Platform key **(new, ADR-470)**
+
+Reconcile step 35 (`platformkey.reconcile`), on a certified platform device only: `GET /v1/device/platform-key` (page by
+page), the certificates verified under `AGENT_RUNNER_PLATFORM_ROOT_KEY`; the device's own wraps of the platform key
+are taken from the root or a platform device the verified platform log certifies now, with key confirmation against
+the certificate, and stored as scope `platform` (nil scope ID, source `platform`); every user's `CK` sealed for an
+epoch it holds is taken from a certified platform device or the user and stored as scope `cred` with source
+`platform`. Then the newest usable epoch (04-crypto.md §4.15) is wrapped for the platform devices the hub lists as
+missing (keys from the verified platform log) and every user `CK` the device holds is sealed for it
+(`POST /v1/device/platform-key/wraps`, at most 200 per run, each slot once per daemon; refused wraps are isolated by
+halving and wait for the next platform-log head). A record a platform device authored verifies with its key from the
+verified platform log (§2.6). A device of an organization never runs the step.
+
 ### 2.6 Credential cache
 
 Records are fetched on `credentials` hint or when a session needs them, cached encrypted (`credential_cache`),

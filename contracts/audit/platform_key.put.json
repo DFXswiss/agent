@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/platform_key.put.json",
+  "title": "audit detail platform_key.put",
+  "description": "detail of audit rows with action platform_key.put: the operator stored a new epoch of the platform key and/or root-signed wraps of it for platform devices (ADR-470): the newest epoch and how many wraps were stored. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "epoch": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "wraps": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1000
+    }
+  },
+  "required": [
+    "epoch",
+    "wraps"
+  ],
+  "additionalProperties": false
+}

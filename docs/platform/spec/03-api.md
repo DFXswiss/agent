@@ -566,6 +566,23 @@ The catalogue, the ways of choosing and the drivers are specified in [18-working
 transaction (ways as above). The task row carries `modes` (`task_mode` list) while at least one is on.
 `AGENT_HUB_MODES_TEST` (`0`/`1`, default `0`) is a hub setting of §2.
 
+### 4.16 Platform key **(new, ADR-470, rule E-50)**
+
+The platform key `PK` and the users' credential keys sealed for it (04-crypto.md §4.15). The hub stores certificates,
+wraps and signatures and never a key; every recipient checks them again against the platform log it verified itself.
+
+| Method and path | Auth, right | Answer |
+|---|---|---|
+| `GET /v1/platform/key` | root | `{keys: [certificate], wraps: [{epoch, device_id}]}`: the certificates oldest first and which platform device holds a wrap of which epoch (read resource `platform.key`) |
+| `POST /v1/platform/key` | root | body `{certificate?, wraps}` (a certificate of `current + 1` whose `seq` is not beyond the platform-log head, or `null`; root-signed wraps of a stored epoch for active platform devices) → `{stored, ignored}`; a different certificate for a stored epoch or a wrong epoch `400 params_invalid`, a wrap for anything but an active platform device or an unknown epoch `400 wrap_unauthorized`, a bad signature `401 signature_invalid` (all or nothing); audit `platform_key.put` with `{epoch, wraps}`; hint `wraps` to each recipient |
+| `GET /v1/device/platform-key` | device, `device` (active platform devices only, else `404 not_found`) | `{keys, wraps: [{epoch, wrap, wrapped_by, sig}], missing: [device_id], cred_wraps: [{user_id, cred_epoch, platform_epoch, wrap, wrapped_by, sig}], next_after}`: the certificates, the device's own wraps (`wrapped_by` null: the root), the active platform devices without a wrap of the newest epoch and one page (at most 500, `?after=<user>:<cred epoch>:<platform epoch>`, ascending) of the credential keys sealed for an epoch the device holds (read resource `device.platform_key`) |
+| `POST /v1/device/platform-key/wraps` | device, `device` (active platform devices only, else `403 forbidden`) | body `{key_wraps, cred_wraps}` (each at most 1000) → `{stored, ignored}`; a key wrap needs an epoch the device holds and an active platform device as recipient, a credential key a user whose current `CK` epoch is not below `cred_epoch` and a stored `platform_epoch` (else `400 wrap_unauthorized`); every signature under the device's key (`401 signature_invalid`); all or nothing; audit `platform_key.wraps` with `{stored, ignored}`; hint `wraps` to the recipients (a credential key: every other platform device) |
+
+An active platform device may also read every user's records with `GET /v1/device/credentials/{owner}/{kind}`,
+`GET /v1/device/github-identities` and the device reads of subscriptions (right `device_eligible`, ADR-470 §4); once a
+user's `CK` is sealed for the platform key, the platform devices get the user's credential-change notices like the
+eligible devices. Writes, device requests and `GET /v1/me/devices` keep the eligibility of §4.10.
+
 ## 5. Browser live channel
 
 `GET /v1/stream` (signed, read with `fetch` streaming; `Accept: text/event-stream`). Query: `org=<id>` (one

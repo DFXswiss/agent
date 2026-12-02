@@ -1279,6 +1279,19 @@
    "MAX_ENTRIES": "answer",
    "MAX_MANIFEST_BYTES": "size",
    "MAX_PATH": "size"
+  },
+  "src/agent_hub/crypto/platformkey.py": {
+   "MAX_EPOCH": "integer"
+  },
+  "src/agent_hub/platformkey/routes.py": {
+   "MAX_WRAPS": "answer"
+  },
+  "src/agent_runner/crypto/platformkey.py": {
+   "MAX_EPOCH": "integer"
+  },
+  "src/agent_runner/platformkey/sync.py": {
+   "MAX_PAGES": "page",
+   "MAX_UPLOAD": "answer"
   }
  },
  "slices": {
@@ -1613,7 +1626,8 @@
    "/$defs/price_list_body/properties/tokens/properties/factors/properties/platform/anyOf/0/maximum": "integer",
    "/$defs/price_list_token_amount/anyOf/0/maximum": "integer",
    "/$defs/subscription_reading/properties/windows/maxItems": "answer",
-   "/$defs/task_row/properties/number/maximum": "integer"
+   "/$defs/task_row/properties/number/maximum": "integer",
+   "/$defs/platform_epoch/maximum": "integer"
   },
   "contracts/api/operation-get.response.json": {
    "/properties/transitions/maxItems": "answer"
@@ -2208,6 +2222,31 @@
   },
   "contracts/ws/sse/query.json": {
    "/properties/browser/maxItems": "open"
+  },
+  "contracts/api/device-platform-key-get.response.json": {
+   "/properties/cred_wraps/maxItems": "answer",
+   "/properties/keys/maxItems": "answer",
+   "/properties/missing/maxItems": "answer",
+   "/properties/wraps/maxItems": "answer"
+  },
+  "contracts/api/device-platform-key-wraps.request.json": {
+   "/properties/cred_wraps/maxItems": "answer",
+   "/properties/key_wraps/maxItems": "answer"
+  },
+  "contracts/api/platform-key-get.response.json": {
+   "/properties/keys/maxItems": "answer",
+   "/properties/wraps/maxItems": "answer"
+  },
+  "contracts/api/platform-key-post.request.json": {
+   "/properties/wraps/maxItems": "answer"
+  },
+  "contracts/audit/platform_key.put.json": {
+   "/properties/epoch/maximum": "integer",
+   "/properties/wraps/maximum": "integer"
+  },
+  "contracts/audit/platform_key.wraps.json": {
+   "/properties/ignored/maximum": "integer",
+   "/properties/stored/maximum": "integer"
   }
  }
 }

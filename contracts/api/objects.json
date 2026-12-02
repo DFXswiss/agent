@@ -4,6 +4,80 @@
   "title": "Shared API objects",
   "description": "Rows and nested objects shared by several browser endpoints and the live channels.",
   "$defs": {
+    "platform_epoch": {
+      "type": "integer",
+      "description": "an epoch of the platform key or of a user's credential key (ADR-470)",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "platform_wrap": {
+      "type": "string",
+      "description": "b64u of an HPKE seal of a 32-byte key (enc 32 bytes, ciphertext and tag 48 bytes; 04-crypto.md section 4.15)",
+      "pattern": "^[A-Za-z0-9_-]{64,128}$"
+    },
+    "platform_key_certificate": {
+      "type": "object",
+      "description": "the root-signed certificate of an epoch of the platform key (04-crypto.md section 4.15, ADR-470)",
+      "properties": {
+        "cert": {
+          "type": "object",
+          "properties": {
+            "epoch": {
+              "$ref": "#/$defs/platform_epoch"
+            },
+            "kem": {
+              "$ref": "../common.json#/$defs/b64u_32"
+            },
+            "seq": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "v": {
+              "const": 1
+            }
+          },
+          "required": [
+            "epoch",
+            "kem",
+            "seq",
+            "v"
+          ],
+          "additionalProperties": false
+        },
+        "sig": {
+          "$ref": "../common.json#/$defs/b64u_64"
+        }
+      },
+      "required": [
+        "cert",
+        "sig"
+      ],
+      "additionalProperties": false
+    },
+    "platform_key_wrap_in": {
+      "type": "object",
+      "description": "an epoch of the platform key sealed to one platform device, signed by its wrapper (04-crypto.md section 4.15)",
+      "properties": {
+        "epoch": {
+          "$ref": "#/$defs/platform_epoch"
+        },
+        "device_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "wrap": {
+          "$ref": "#/$defs/platform_wrap"
+        },
+        "sig": {
+          "$ref": "../common.json#/$defs/b64u_64"
+        }
+      },
+      "required": [
+        "epoch",
+        "device_id",
+        "wrap",
+        "sig"
+      ],
+      "additionalProperties": false
+    },
     "settings": {
       "type": "object",
       "description": "plaintext user preferences (02-data-model.md section 2.1)",
