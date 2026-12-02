@@ -64,7 +64,7 @@ const who = () => screen.getAllByTestId('task.history.who').map((node) => node.t
 
 describe('the history tab', () => {
   it('is registered as a task tab', () => {
-    expect(tab).toMatchObject({ id: 'history', order: 17, labelKey: 'ticketing.history.tab', Component: HistoryTab });
+    expect(tab).toMatchObject({ id: 'history', order: 45, labelKey: 'ticketing.history.tab', Component: HistoryTab });
   });
 
   it('joins the audit rows and the sealed events with every kind of value and actor', async () => {
@@ -91,6 +91,8 @@ describe('the history tab', () => {
     expect(screen.getByTestId('task.history')).toHaveAttribute('aria-busy', 'true');
     await waitFor(() => expect(screen.getByTestId('task.history.list')).toBeInTheDocument());
     expect(screen.getByTestId('task.history')).toHaveAttribute('aria-busy', 'false');
+    // only the task's own audit actions are read
+    expect(t.client.of(`GET /v1/orgs/${t.org}/audit`)[0]!.target).toContain('action=task');
     expect(screen.queryByTestId('task.history.partial')).toBeNull();
     expect(screen.queryByTestId('task.history.empty')).toBeNull();
     expect(what()).toEqual([
