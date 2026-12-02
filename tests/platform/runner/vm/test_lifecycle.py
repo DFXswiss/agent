@@ -298,6 +298,8 @@ def test_newer_golden_replaces_a_stopped_vm(harness: Harness) -> None:
 
 
 def test_suspended_session_keeps_the_old_golden(harness: Harness) -> None:
+    """A stopped VM of an older golden whose session may not move (suspended without a checkpoint) stays for that
+    session: a new task gets a VM of the newest golden, the session's own preference restarts the old VM."""
     harness.add_golden()
     harness.settings = settings(pool_size=0)
     stopped = stop_vm_of(harness)
@@ -305,7 +307,16 @@ def test_suspended_session_keeps_the_old_golden(harness: Harness) -> None:
     harness.sql("UPDATE runner.golden SET state = 'retired'")
     harness.add_golden("g2", minute=5)
 
-    row = harness.run(ensure())
+    new_task = harness.run(ensure())
+    assert new_task.id != stopped.id
+    assert new_task.golden_version == "g2"
+    assert {r["id"]: r["state"] for r in harness.live()} == {stopped.id: "stopped", new_task.id: "running"}
+    assert [f["passed_over"] for n, f in harness.logs if n == "vm.placement"][-1] == f"{stopped.id}:golden"
+
+    async def resume(manager: VmManager) -> Any:
+        return await manager.ensure_vm(ORG, WG_A, prefer=[stopped.id])
+
+    row = harness.run(resume)
     assert row.id == stopped.id
     assert row.golden_version == GOLDEN
 

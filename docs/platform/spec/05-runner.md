@@ -434,8 +434,10 @@ point 9).
   device (§3.4, §3.8); only when that ends `capacity_exhausted` does a running VM of an older golden with room take
   the task, else `capacity_exhausted` and the hub places the next attempt, ADR-013, ADR-049;
   (4) a stopped VM of the workgroup of the current size (restart; replaced by a VM of the newest golden instead when
-  it may move, §3.6 – the new VM first, then the old one is deleted), in store order; then a stopped VM of an older
-  size whose sessions may move by the rule of §3.6: a new VM of the current size replaces it (`vm.size_replaced`);
+  it may move, §3.6 – the new VM first, then the old one is deleted; one of an older golden whose sessions may not
+  move is not restarted for a new task but left for them, passed over as `golden`), in store order; then a stopped
+  VM of an older size whose sessions may move by the rule of §3.6: a new VM of the current size replaces it
+  (`vm.size_replaced`);
   one whose sessions may not move is left for them (their preference restarts it); (5) a new VM of the current size
   from the pool, else a clone, when a slot is free (§3.4) – without a ready golden yet (a device just added still
   builds it) `capacity_exhausted` (`golden`), not `vm_start_failed` (KOR-67); (6) else the session fails

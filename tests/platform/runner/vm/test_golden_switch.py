@@ -459,7 +459,7 @@ def test_a_start_restarts_a_stopped_vm_whose_checkpoint_is_incomplete(harness: H
 
     async def body(manager: VmManager) -> VmRow:
         manager.retire = hook.retire()
-        return await manager.ensure_vm(ORG, WG_A)
+        return await manager.ensure_vm(ORG, WG_A, prefer=[old.id])  # the start of its own session
 
     assert harness.run(body).id == old.id
 
@@ -748,8 +748,8 @@ def test_a_vm_held_by_a_never_savable_session_stays_and_is_never_started_or_stop
     hook.times[paused] = None
     hot24_pass(harness, hook)
     assert "checkpoint_at" not in upgrades(harness, old.id)[-1]["holds"][0]
-    # a running VM with such a session (a start restarted it) is not stopped for the switch either
-    assert harness.run(lambda manager: manager.ensure_vm(ORG, WG_A)).id == old.id
+    # a running VM with such a session (a start of that session restarted it) is not stopped for the switch either
+    assert harness.run(lambda manager: manager.ensure_vm(ORG, WG_A, prefer=[old.id])).id == old.id
     assert hot24_pass(harness, hook) == []
     assert hook.flushed == []
     assert [item["state"] for item in harness.live()] == ["running"]

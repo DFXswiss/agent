@@ -28,7 +28,9 @@ workgroup for a session, in the deterministic order of ADR-075 section 4 (05-run
    `assigned` to this workgroup), unless its golden is not the newest ready one, no retire hook keeps it
    (`vm.extensions`: e.g. context checkpoints still due, KOR-33) and it may move (`golden_switch.judge`: every session
    on it is a paused main session with a complete checkpoint, ADR-093): then a new VM (pool or clone, as in 4.)
-   replaces it and only then it is deleted (a failed clone leaves it as it is). Then a stopped VM of an older size
+   replaces it and only then it is deleted (a failed clone leaves it as it is). A stopped VM of an older golden whose
+   sessions may not move is not restarted for a new task: it is passed over as `golden` and stays for its own
+   sessions (their preference restarts it, step 1). Then a stopped VM of an older size
    whose sessions may move by the same rule: a new VM of the current size replaces it (`vm.size_replaced`); one whose
    sessions may not move stays for them;
 4. a new VM (no fixed number of VMs per workgroup; an older hub's `vm_new_allowed` is read past, ADR-075 addendum 2):
@@ -517,12 +519,18 @@ class VmManager:
         placement: Placement,
         lost: int,
     ) -> VmRow:
-        """Steps 3 and 4: a stopped VM of the workgroup (restarted or replaced), else a new VM."""
+        """Steps 3 and 4: a stopped VM of the workgroup (restarted or replaced), else a new VM. A stopped VM of an older
+        golden whose sessions may not move is passed over as `golden` and left for its own sessions (their preference
+        restarts it), like a running one."""
         env = self.env
         settings = env.settings
         stopped = [row for row in live if row.state in STOPPED_STATES]
         for row in list(stopped):
             if settings.current_size(row):
+                if golden is not None and row.golden_version != golden.version and not await self._movable(row):
+                    placement.check(env, row.id, "golden")
+                    stopped.remove(row)
+                    continue
                 try:
                     chosen = await self._from_stopped(row, golden)
                 except RunnerError as exc:
@@ -685,9 +693,10 @@ class VmManager:
         return not verdict.blocking(await self.golden_switch.covered(row, verdict))
 
     async def _from_stopped(self, row: VmRow, golden: GoldenRef | None) -> VmRow:
-        """Step 4: restart the stopped VM, or replace it by a VM of the newest golden when it may move."""
+        """Step 3: restart the stopped VM, or replace it by a VM of the newest golden when it is of an older one (the
+        caller passed over such a VM whose sessions may not move)."""
         env = self.env
-        if golden is None or row.golden_version == golden.version or not await self._movable(row):
+        if golden is None or row.golden_version == golden.version:
             return await self._restart(row)
         env.log("vm.golden_replaced", {"vm_id": row.id, "golden_version": golden.version})
         try:
