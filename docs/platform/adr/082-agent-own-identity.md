@@ -334,7 +334,7 @@ ADR-071 §3; the recovering agent then holds the identity again.
       (`agent_runner/credentials/identities._author_key`, unchanged), so `github accounts` lists it with `code`
       `author_not_writer` and the reconnect into the same record as `next` (`github connect --org --identity`).
     - **Unverifiable is never usable.** The web keeps nothing of the hub's plaintext for a record that does not verify
-      (no state, no need; one it only cannot load now - the hub or its own keys do not answer - keeps the hub's view): it is "nicht prüfbar" with its code and why, in no count of the provider ("jetzt nutzbar", the
+      (no state, no need; one it only cannot load now - the hub, its own keys or a log does not answer - keeps the hub's view): it is "nicht prüfbar" with its code and why, in no count of the provider ("jetzt nutzbar", the
       mean, the next release; counted apart), and the tool lists it without name or use. Further mailboxes and GitHub
       accounts that do not open say "nicht prüfbar" with the error catalog's text of the code the same way. The runner refuses such a
       record before it caches it (`credentials/cache.author_key`), so no session is offered it and no device re-seals

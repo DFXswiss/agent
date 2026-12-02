@@ -53,6 +53,7 @@ import { authorKey } from '../github/connection';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { type RequestsContext, RequestError, requestErrorCode } from '../requests/client';
+import { orgEntry } from '../store/slices/orgs';
 
 export const KIND = 'claude_subscription';
 export const OPERATOR_ROLE = 'operator';
@@ -496,6 +497,15 @@ export async function loadSubscriptions(context: LoadContext): Promise<Subscript
     // the devices that log a subscription in write its record: their keys come from the verified logs
     for (const org of meOrgs(profile).map((item) => item.org_id))
       if (context.store.getState().orgs.byId[org]?.log == null) await context.refreshLog(org).catch(() => false);
+    // an author the logs do not know is a verdict only when every log of the user's orgs is there and not blocked and
+    // the platform log is (the keys of a device that wrote a record come from them); otherwise no verdict now
+    const { orgs } = context.store.getState();
+    const logsMissing =
+      orgs.platform === null ||
+      meOrgs(profile).some((item) => {
+        const entry = orgEntry(orgs, item.org_id);
+        return entry.log === null || entry.blocked !== null;
+      });
     // without the own keys (or a session) no record can be opened now: each keeps the hub's view, never nothing
     let keysLoaded = true;
     const keys =
@@ -521,8 +531,11 @@ export async function loadSubscriptions(context: LoadContext): Promise<Subscript
         rows.push(recordRow(item, await openSubscription(context, item.id, answer, keys), null));
       } catch (error) {
         const code = requestErrorCode(error);
-        // the record itself does not verify - unless only the session or the own keys were missing
-        const missing = code === 'unauthorized' || (code === 'epoch_stale' && !keysLoaded);
+        // the record itself does not verify - unless only the session, the own keys or the logs were missing
+        const missing =
+          code === 'unauthorized' ||
+          (code === 'epoch_stale' && !keysLoaded) ||
+          (code === 'author_not_writer' && logsMissing);
         rows.push(missing ? unloadedRow(item, code) : recordRow(item, null, code));
       }
     }

@@ -11,7 +11,7 @@ import type { OperatorSubscription } from '../../../src/core/credentials/orgQuot
 import { HubError } from '../../../src/core/net/signedFetch';
 import { createStore } from '../../../src/core/store';
 import { setIdentity, setProfile } from '../../../src/core/store/slices/me';
-import { setPlatform } from '../../../src/core/store/slices/orgs';
+import { blockOrg, setPlatform } from '../../../src/core/store/slices/orgs';
 import {
   accountFree,
   ageParts,
@@ -527,6 +527,29 @@ describe('loadSubscriptions (review KOR-68)', () => {
       [id(2), 'login_needed', 'epoch_stale', null, 0],
     ]);
     expect(rows[2]!.need).not.toBeNull();
+  });
+
+  it('gives no verdict on an author the logs do not know while a log is missing, blocked or the platform log', async () => {
+    // a device's keys come from the verified logs: without all of them an unknown author is no verdict on the record
+    // (ADR-082 section 9.14) - it keeps the hub's view; with all of them it is "not verifiable"
+    const scenarios = ['missing', 'blocked', 'platform', 'complete'] as const;
+    for (const scenario of scenarios) {
+      const t = await credWorld(scenario === 'platform' ? { noPlatform: true } : {});
+      t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [item(1)] }));
+      await serveRecord(t, 1, SUBSCRIPTION, { author: await actor('unknown writer') });
+      if (scenario === 'blocked') blockOrg(t.store, t.org, { code: 'log_fork', stored: null, served: null, lh: null });
+      if (scenario === 'missing') {
+        const other = await idOf('org not loaded');
+        setProfile(t.store, {
+          orgs: [t.org, other].map((org) => ({ org_id: org, role: 'admin', private: false, default_wg: t.wg })),
+        });
+      }
+      const [row] = await loadSubscriptions(t.context);
+      expect([row!.status, row!.code], scenario).toEqual([
+        scenario === 'complete' ? 'unverifiable' : 'measured',
+        'author_not_writer',
+      ]);
+    }
   });
 
   it('leaves out an organization whose quotas cannot be read, never the others', async () => {
