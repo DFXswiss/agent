@@ -40,9 +40,10 @@ Goal: every commit a task makes is signed and verified by GitHub, or the operati
 - Every path that creates a commit of a task goes through this check: `github.commit` (also `merge: true`, the merge
   and conflict resolution of ADR-084), `github.rebase` (its pre-check calls `commit_identity`; it has no `signing`
   parameter) and the **branch keeper** of HOT-43, whose merge commits on task branches were unsigned too: it now
-  attributes and signs them with `commit.commit_identity` and `commit.attributed`, and when the commit cannot be
-  signed it does not merge - the outcome is `behind`, the session merges itself and its `github.commit` names the
-  reason. The empty start commit of the open `allow_empty` change goes through `github.commit` as well, so it is
+  attributes and signs them with `commit.commit_identity` and `commit.attributed` and writes them with the token of
+  that same identity (one identity for the task's commits and the keeper's merges), and when the commit cannot be
+  signed or that identity does not open it does not merge - the outcome is `behind`, the session merges itself and
+  its `github.commit` names the reason. The empty start commit of the open `allow_empty` change goes through `github.commit` as well, so it is
   covered once it is merged; nothing of it is duplicated here.
 
 ## 3. Preferring an identity that signs (`identity._preferred`)
