@@ -1156,7 +1156,7 @@ Without a switch by hand the VM stays on its version; a switch continues the ses
   the admin holds, own `CK`); the dialog states plainly: "The device will run tasks of every workgroup, also of
   workgroups created later. To run them it receives the keys of every workgroup: whoever controls the device can read
   their tasks, chats and whiteboards and the access data of their members. To keep a workgroup off the device, assign
-  it to single workgroups instead." **Remove from the organization** (`device_unassign_org` + rotation batch).
+  it to single workgroups instead." **Remove from the organization** (`device_unassign_org` + rotation batch; not for a platform device that joined by itself, which would join again: for it "Unpair" alone, ADR-471).
 - **Default device of a workgroup** (`PUT /v1/workgroups/{wg}/placement`, writers): "Automatic" or a device and
   optionally a VM; shown in the workgroup list.
 - **Unassign** from a workgroup / **Unpair** (remove from org): confirmation ("the device loses access to new

@@ -288,6 +288,9 @@ export interface DeviceRow {
   readonly workgroups: readonly string[];
   /** Assigned to the whole organization by the verified log (ADR-075 section 5). */
   readonly org: boolean;
+  /** A platform device that joined the organization by itself (verified log, ADR-471): ending only its assignment
+   *  would not keep it out (it joins again), so the list offers it "Unpair" alone. */
+  readonly selfJoined: boolean;
   /** The explicit per-workgroup assignments (they remain after the organization assignment ends). */
   readonly explicit: readonly string[];
   /** What the hub reports (null while its list does not name the device). */
@@ -326,6 +329,7 @@ export function deviceRows(
       decertified: excluded.has(p.id),
       workgroups: order.filter((wg) => state.assigned(p.id, wg)),
       org: state.orgAssigned(p.id),
+      selfJoined: p.selfJoined === true,
       explicit: order.filter((wg) => state.assignments.has(pairKey(p.id, wg))),
       hub: byId.get(p.id) ?? null,
     }));

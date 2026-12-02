@@ -64,7 +64,9 @@ order of the devices) and ADR-079 §3 a (platform access no longer waits for an 
   only its assignment (`device_unassign_org`) takes it out for now - the admin client does exactly that when the
   organization loses platform access - and a device that had joined by itself joins again while the organization has
   platform access. An admin's own assignment of the device (to the organization or to workgroups) ends its own join
-  for good (`self_joined` false): it stays as the admin set it and never joins by itself again. An organization without platform access (`org_platform_access` `granted: false`, or the switch off
+  for good (`self_joined` false): it stays as the admin set it and never joins by itself again. So the device list
+  offers an admin "Remove from the organization" only for a device an admin assigned; for one that joined by itself
+  it offers "Unpair" alone, and the agent tool's `device unassign --org` answers `joins_again`. An organization without platform access (`org_platform_access` `granted: false`, or the switch off
   for a team organization without an entry) gets no platform device that joined by itself: the hub offers none and
   refuses the join, and every verifier excludes such a device (above). An admin's own assignment of a platform device
   stays as ADR-026 and ADR-079 §3 a describe it.

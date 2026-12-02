@@ -40,7 +40,7 @@ const hubRow = (id: string, extra: Partial<HubDevice> = {}): HubDevice => ({
 
 /** ada (admin) with workgroup `one`, bob (member), org devices dev1 (default, one) and dev2 (default); in private
  *  orgs the platform device pdev on the default workgroup. */
-async function deviceWorld(options: { as?: 'ada' | 'bob'; private?: boolean } = {}) {
+async function deviceWorld(options: { as?: 'ada' | 'bob'; private?: boolean; selfJoin?: boolean } = {}) {
   const one = await idOf('wg one');
   const w = await orgWorld({
     ...options,
@@ -52,6 +52,10 @@ async function deviceWorld(options: { as?: 'ada' | 'bob'; private?: boolean } = 
       await world.admitDevice(a.ada, a.dev2, [world.defaultWg]);
       if (options.private) {
         await world.batch(a.ada, [{ type: 'device_assign', device: a.pdev.id, wg: world.defaultWg, platform_seq: 2 }]);
+      }
+      if (options.selfJoin) {
+        // ADR-471: the platform device joins the organization by itself
+        await world.batch(a.pdev, [{ type: 'device_assign_org', device: a.pdev.id, platform_seq: 2 }]);
       }
     },
   });
@@ -937,6 +941,17 @@ describe('whom a platform device serves (ADR-471)', () => {
     const assigned = within(item(dev2.id)).getByTestId('devices.item.serves');
     expect(assigned).toHaveTextContent(/^Organizations served: 1$/);
     expect(within(assigned).queryByTestId('devices.item.serves.joined')).toBeNull();
+  });
+
+  it('offers an admin only "Unpair" for a device that joined by itself: it would join again after an unassignment', async () => {
+    const { w, devices, pdev } = await deviceWorld({ as: 'ada', selfJoin: true });
+    devices.push(
+      hubRow(pdev.id, { kind: 'platform', serves: { orgs: 1, joined_by_itself: true, sessions: 0, vms: 0 } }),
+    );
+    mount(w, at, `/o/${w.org}/devices`);
+    await waitFor(() => expect(within(item(pdev.id)).getByTestId('devices.item.unpair')).toBeVisible());
+    expect(within(item(pdev.id)).queryByTestId('devices.unassign-org')).toBeNull();
+    expect(within(item(pdev.id)).getByTestId('devices.item.serves.joined')).toBeVisible();
   });
 
   it('shows nothing of it for a device the hub reports no figures for', async () => {
