@@ -1,0 +1,240 @@
+// The course of "net x% free" of every provider on "My subscriptions" (ADR-091 section 3c; 2026-12-02: the figure of
+// each provider group as a chart over time, at the top of the page).
+//
+// The figure of a provider is the browser's (`providerGroups`: the mean of the one figure of its subscriptions,
+// `accountFree`; ADR-091 section 3b – only the browser knows which rows are listed and which are only to look at). So
+// the hub keeps no figure of its own but, per subscription and measurement, what it is computed from: the reading and
+// the hub's states at that time (`GET /v1/me/subscriptions/history`, kept 90 days like the monitoring's rollups). Every
+// point of the chart is computed here with the code of the page:
+//
+// - the ranges and steps are those of the monitoring charts read from the rollups (`RANGES` of
+//   `core/monitoring/series.ts`: 24 h in 5-minute steps, 7 days in 30 minutes, 30 days in 2 hours, 90 days in 6 hours),
+//   the window aligned to the step (`seriesWindow`);
+// - per step, every row of the page as it was then: the row as listed now (provider, name, use – so "view only" and the
+//   provider follow the page) with the newest measurement up to the step's end (`sampleAt`) – the step's own, or an
+//   earlier one at most `STALE_MS` old; a subscription without one counts in no total, as on the page;
+// - a token file (only for the holder of the platform role `operator`, `operatorOrgs`) is a row of its own unless an own
+//   record carries its name: then it is that record (its reading when the record has none of its own), as on the page;
+// - the switch "Fable" (`forFable`) and the providers' totals (`providerGroups`) are the page's, at the step's end (now
+//   for the current step) – so the chart follows the switch exactly as the list does, and the hub stores no second
+//   series;
+// - a step in which no subscription of a provider has a measurement is null: a gap, never a line over missing
+//   measurements.
+//
+// One line per provider the page lists, in the page's order of providers.
+import { operatorSubscription, type OperatorSubscription } from '../credentials/orgQuotas';
+import { formatTime } from '../encoding/time';
+import { type ChartData, type Range, RANGES, seriesWindow, type SeriesWindow } from '../monitoring/series';
+import { HubError } from '../net/signedFetch';
+import { isRecord } from '../registry';
+import type { RequestsContext } from '../requests/client';
+import {
+  forFable,
+  operatorOrgs,
+  operatorRow,
+  providerGroups,
+  type Reading,
+  reading,
+  type SubscriptionRow,
+  type Usage,
+  usage,
+} from './subscriptions';
+
+/** The ranges of the chart: those of the monitoring read from the rollups (24 h, 7, 30 and 90 days). */
+export const HISTORY_RANGES: readonly Range[] = RANGES.filter((range) => range.rollup);
+export const DEFAULT_HISTORY_RANGE = '24h';
+
+/** The range with `id` (the default range for an unknown one). */
+export const historyRange = (id: string): Range =>
+  HISTORY_RANGES.find((range) => range.id === id) ??
+  HISTORY_RANGES.find((range) => range.id === DEFAULT_HISTORY_RANGE)!;
+
+/** How old a measurement may be at the end of a step and still count there: two measurement rounds (the devices
+ *  measure every 15 minutes), so a round that ends just after a step boundary or one missed report leaves no gap, and
+ *  a subscription that is no longer measured leaves the totals after half an hour. */
+export const STALE_MS = 30 * 60 * 1000;
+
+/** One measurement of a subscription record: its time, its reading and the hub's states at that time. */
+export interface RecordSample {
+  readonly at: number;
+  readonly reading: Reading;
+  readonly usage: Usage;
+  readonly fableUsage: Usage;
+}
+
+/** One measurement of a token file. */
+export interface FileSample {
+  readonly at: number;
+  readonly sub: OperatorSubscription;
+}
+
+export interface History {
+  readonly window: SeriesWindow;
+  /** Per record ID its samples, oldest first. */
+  readonly records: ReadonlyMap<string, readonly RecordSample[]>;
+  /** Per label its samples (the newest of the granted organizations per step), oldest first. */
+  readonly files: ReadonlyMap<string, readonly FileSample[]>;
+}
+
+const time = (value: unknown): number | null => {
+  const parsed = typeof value === 'string' ? Date.parse(value) : NaN;
+  return Number.isFinite(parsed) ? parsed : null;
+};
+
+function recordSample(value: unknown): RecordSample | null {
+  if (!isRecord(value)) return null;
+  const at = time(value.at);
+  const read = reading(value.reading);
+  const state = usage(value.state);
+  const fable = usage(value.fable_state, true);
+  return at === null || read === null || state === null || fable === null
+    ? null
+    : { at, reading: read, usage: state, fableUsage: fable };
+}
+
+function fileSample(value: unknown): FileSample | null {
+  if (!isRecord(value)) return null;
+  const at = time(value.at);
+  const sub = operatorSubscription(value.entry);
+  return at === null || sub === null ? null : { at, sub };
+}
+
+const samplesOf = <T>(value: unknown, parse: (item: unknown) => T | null): T[] =>
+  Array.isArray(value) ? value.map(parse).filter((item) => item !== null) : [];
+
+const stepOf = (window: SeriesWindow, at: number): number => Math.floor((at - window.from) / (window.step * 1000));
+
+/**
+ * The answer of `GET /v1/me/subscriptions/history` (module comment): a malformed answer is `unavailable`, a malformed
+ * item or sample is left out. Token files only of `granted` organizations; per label and step the newest of them.
+ */
+export function parseHistory(body: unknown, window: SeriesWindow, granted: readonly string[]): History {
+  if (!isRecord(body) || !Array.isArray(body.subscriptions) || !Array.isArray(body.operator)) {
+    throw new HubError('unavailable', 200);
+  }
+  const records = new Map<string, RecordSample[]>();
+  for (const item of body.subscriptions) {
+    if (!isRecord(item) || typeof item.id !== 'string' || records.has(item.id)) continue;
+    records.set(
+      item.id,
+      samplesOf(item.samples, recordSample).sort((a, b) => a.at - b.at),
+    );
+  }
+  const newest = new Map<string, Map<number, FileSample>>();
+  for (const org of body.operator) {
+    if (!isRecord(org) || typeof org.org_id !== 'string' || !granted.includes(org.org_id)) continue;
+    for (const item of Array.isArray(org.subscriptions) ? org.subscriptions : []) {
+      if (!isRecord(item) || typeof item.label !== 'string') continue;
+      const steps = newest.get(item.label) ?? new Map<number, FileSample>();
+      newest.set(item.label, steps);
+      for (const sample of samplesOf(item.samples, fileSample)) {
+        const step = stepOf(window, sample.at);
+        if ((steps.get(step)?.at ?? -Infinity) < sample.at) steps.set(step, sample);
+      }
+    }
+  }
+  const files = new Map<string, FileSample[]>();
+  for (const [label, steps] of newest)
+    files.set(
+      label,
+      [...steps.values()].sort((a, b) => a.at - b.at),
+    );
+  return { window, records, files };
+}
+
+/** The target of the read of `window`. */
+export function historyTarget(window: SeriesWindow): string {
+  const query = new URLSearchParams({
+    since: formatTime(window.from),
+    until: formatTime(window.to),
+    step: String(window.step),
+  });
+  return `/v1/me/subscriptions/history?${query.toString()}`;
+}
+
+/** The course of `range` up to `now` (module comment). */
+export async function loadHistory(context: RequestsContext, range: Range, now: number): Promise<History> {
+  const window = seriesWindow(range, now);
+  return parseHistory(await context.client.request('GET', historyTarget(window)), window, operatorOrgs(context));
+}
+
+/** The newest sample up to `end` (exclusive) that is at most `STALE_MS` old there or lies in the step that ends at
+ *  `end`; null without one. `samples` oldest first. */
+export function sampleAt<T extends { readonly at: number }>(
+  samples: readonly T[],
+  start: number,
+  end: number,
+): T | null {
+  let found: T | null = null;
+  for (const sample of samples) {
+    if (sample.at >= end) break;
+    found = sample;
+  }
+  return found !== null && (found.at >= start || end - found.at <= STALE_MS) ? found : null;
+}
+
+/** A row as it was measured by `sample` (null: not measured then – it counts in no total). */
+function measured(row: SubscriptionRow, sample: RecordSample | FileSample | null): SubscriptionRow {
+  if (sample === null) return { ...row, reading: null, usage: null, fableUsage: null, fableWindows: null };
+  if ('sub' in sample) {
+    const file = operatorRow(sample.sub);
+    return {
+      ...row,
+      reading: file.reading,
+      usage: file.usage,
+      fableUsage: file.fableUsage,
+      fableWindows: file.fableWindows,
+    };
+  }
+  return { ...row, reading: sample.reading, usage: sample.usage, fableUsage: sample.fableUsage, fableWindows: null };
+}
+
+/** Every row of the page as it was measured in the step `[start, end)` (module comment). */
+export function rowsAt(
+  history: History,
+  rows: readonly SubscriptionRow[],
+  start: number,
+  end: number,
+): SubscriptionRow[] {
+  const fileOf = (label: string) => sampleAt(history.files.get(label) ?? [], start, end);
+  return rows.map((row) => {
+    if (row.source === 'operator') return measured(row, fileOf(row.key.slice('operator:'.length)));
+    const own = sampleAt(history.records.get(row.key) ?? [], start, end);
+    // a token file named like the record is that subscription: its reading when the record has none of its own
+    const named = own === null && row.name !== null ? fileByName(history, row.name, start, end) : null;
+    return measured(row, own ?? named);
+  });
+}
+
+function fileByName(history: History, name: string, start: number, end: number): FileSample | null {
+  for (const [label, samples] of history.files) {
+    if (label.toLowerCase() === name.toLowerCase()) return sampleAt(samples, start, end);
+  }
+  return null;
+}
+
+/** The chart data: per step (x: its start in Unix seconds) the total of every provider the page lists (`series`: one
+ *  per provider, `metric` its ID), null for a step without a measurement (module comment). */
+export function historyChart(
+  history: History,
+  rows: readonly SubscriptionRow[],
+  fable: boolean,
+  now: number,
+): ChartData {
+  const providers = providerGroups(rows, now).map((group) => group.provider);
+  const { from, to, step } = history.window;
+  const x: number[] = [];
+  const values = providers.map((): (number | null)[] => []);
+  for (let start = from; start < to; start += step * 1000) {
+    const end = start + step * 1000;
+    const totals = new Map(
+      providerGroups(forFable(rowsAt(history, rows, start, end), fable), Math.min(end, now)).map((group) => [
+        group.provider,
+        group.headline?.freePercent ?? null,
+      ]),
+    );
+    x.push(start / 1000);
+    providers.forEach((provider, index) => values[index]!.push(totals.get(provider) ?? null));
+  }
+  return { x, series: providers.map((provider, index) => ({ metric: provider, values: values[index]! })) };
+}

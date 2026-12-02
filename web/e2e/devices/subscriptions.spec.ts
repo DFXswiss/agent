@@ -84,6 +84,87 @@ test('who used how much: the person, the tokens and the estimated share per peri
   expect(await layoutProblems(page)).toEqual([]);
 });
 
+test('"net free" over time stands at the top: a line per provider, its exact values, ranges and "Fable"', async ({
+  page,
+  baseURL,
+}, info) => {
+  const user = await freshUser(page, baseURL!);
+  const api = await PageUser.open(page, user.recoveryCode);
+  await page.goto('/settings');
+  await page.getByTestId('login.submit').click();
+  await page.getByTestId('claude.connect').click();
+  await expect(page.getByTestId('claude.devices.select')).toHaveValue(user.device);
+  await page.getByTestId('claude.start').click();
+  await expect(page.getByTestId('claude.waiting')).toBeVisible();
+  await answer(user.device, [{ body: { step: 'authorize', url: 'https://claude.ai/oauth/authorize?code=true' } }]);
+  await expect(page.getByTestId('claude.authorize.open')).toBeVisible();
+  await page.getByTestId('claude.code').fill('the-code#state');
+  await page.getByTestId('claude.code.send').click();
+  await expect(page.getByTestId('claude.code.send')).toHaveText('Code sent');
+  await answer(user.device, [
+    {
+      body: { step: 'done', email: 'seat-3@example.com' },
+      final: true,
+      store: { kind: 'claude_subscription', email: 'seat-3@example.com' },
+    },
+  ]);
+  await expect(page.getByTestId('claude.connected')).toBeVisible();
+  // the measurement the hub keeps as a sample of the course: 5 hours 59 % × week 18 % left = net 10.6 %; for Fable
+  // 5 hours 59 % × week of Fable 50 % = 29.5 %
+  await reportQuotas(user.device, api.userId, [
+    { window: 'five_hour', used_percent: 41, resets_in_s: 3 * 3600 },
+    { window: 'seven_day', used_percent: 82, resets_in_s: 6 * 86400 },
+    { window: 'weekly:Fable', used_percent: 50, resets_in_s: 6 * 86400 },
+  ]);
+  await page.goto('/subscriptions');
+  await page.getByTestId('login.submit').click();
+  const history = page.getByTestId('subscriptions.history');
+  await expect(history).toBeVisible();
+  await expect(history.getByTestId('monitoring.chart')).toContainText('Net free over time');
+  // at the very top, above the list of the subscriptions, which follows unchanged
+  const above = await history.evaluate(
+    (chart) =>
+      chart.compareDocumentPosition(document.querySelector('[data-testid="subscriptions.providers"]')!) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  );
+  expect(above).toBeTruthy();
+  await expect(page.getByTestId('subscriptions.provider.free')).toHaveText('net 10.6% free');
+  const phone = info.project.name.startsWith('mobile');
+  if (phone) {
+    // a sparkline of every provider, labelled with its newest value
+    await expect(history.getByTestId('monitoring.chart.sparkline')).toHaveText('Claude: 10.6%');
+  } else {
+    // the uPlot chart: legend and the tooltip with the exact value and time under the cursor
+    const canvas = history.getByTestId('monitoring.chart.canvas');
+    await expect(canvas).toBeVisible();
+    const over = canvas.locator('.u-over');
+    const box = (await over.boundingBox())!;
+    await page.mouse.move(box.x + box.width - 1, box.y + box.height / 2);
+    await expect(history.getByTestId('monitoring.chart.tooltip')).toContainText('Claude: 10.6%');
+  }
+  await page.screenshot({ path: info.outputPath('history.png'), fullPage: true });
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.screenshot({ path: info.outputPath('history-dark.png'), fullPage: true });
+  await page.emulateMedia({ colorScheme: 'light' });
+  // the exact values in the data table, newest step first; the steps before the measurement are gaps
+  await history.getByTestId('monitoring.chart.table-toggle').click();
+  const rows = history.getByTestId('monitoring.chart.table.row');
+  await expect(rows).toHaveCount(288);
+  await expect(rows.first()).toContainText('10.6%');
+  await expect(rows.nth(20)).toContainText('–');
+  expect(await layoutProblems(page)).toEqual([]);
+  // the range switch: the week in half-hour steps
+  await history.getByTestId('subscriptions.history.range.7d').click();
+  await expect(history).toHaveAttribute('data-range', '7d');
+  await expect(rows).toHaveCount(336);
+  await expect(rows.first()).toContainText('10.6%');
+  // the switch "Fable" of the page: the course of what is left for Fable
+  await page.getByTestId('subscriptions.fable').check();
+  await expect(history.getByTestId('monitoring.chart')).toContainText('Net free for Fable over time');
+  await expect(history.getByTestId('monitoring.chart.table.row').first()).toContainText('29.5%');
+  expect(await layoutProblems(page)).toEqual([]);
+});
+
 test('"Fable": on all three levels only what is left for Fable, off no Fable information', async ({
   page,
   baseURL,

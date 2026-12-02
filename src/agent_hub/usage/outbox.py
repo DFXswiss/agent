@@ -26,6 +26,9 @@ With `subscription_id` (KOR-69, ADR-090 section 4) the reading belongs to that f
 it is kept in `hub.subscription_quota` (`agent_hub.subscriptions.store.store_reading`; the newer fetch wins, a record
 that is gone or primary drops it silently) and touches neither the owner's windows nor its limit.
 
+Either form then keeps the sample of the measured subscription - the further one, or the owner's primary record - for
+the course of "net free" (`agent_hub.subscriptions.history.record_reading`, ADR-091 section 3c).
+
 A windows report may carry `account_ref` (HOT-39, ADR-081 section 8): the account behind the measured token, kept for
 the further subscription or, without `subscription_id`, for the owner's primary record
 (`agent_hub.subscriptions.accounts.measured`; the newer naming wins), so a duplicate own subscription is recognised at
@@ -52,7 +55,7 @@ from agent_hub.notifications.rules import publish_rows
 from agent_hub.outbox.base import Handler, ItemContext, moment, session_on_device
 from agent_hub.outbox.bodies import QuotaBody, UsageBody
 from agent_hub.sessions import rows
-from agent_hub.subscriptions import accounts, need
+from agent_hub.subscriptions import accounts, history, need
 from agent_hub.subscriptions.store import store_reading
 from agent_hub.usage import binding
 from agent_hub.usage.budget import utc_day
@@ -166,6 +169,7 @@ def handle_quota(item: ItemContext, body: QuotaBody) -> None:
             fetched_at=fetched,
             device=item.device,
         )
+        history.record_reading(item.connection, UUID(body.owner_id), UUID(body.subscription_id))
         return
     limited = body.limited
     if limited is None:
@@ -178,6 +182,7 @@ def handle_quota(item: ItemContext, body: QuotaBody) -> None:
         item.connection.execute(DROP_QUOTA, (body.owner_id, fetched))
         # a late report after a newer successful read leaves no marker (review L5)
         item.connection.execute(MARK_UNREADABLE, (body.owner_id, fetched, item.device, body.owner_id, fetched))
+        history.record_reading(item.connection, UUID(body.owner_id), None)
         return
     item.connection.execute(CLEAR_UNREADABLE, (body.owner_id, fetched))
     values = [
@@ -194,6 +199,7 @@ def handle_quota(item: ItemContext, body: QuotaBody) -> None:
     ]
     with item.connection.cursor() as cursor:
         cursor.executemany(UPSERT_QUOTA, values)
+    history.record_reading(item.connection, UUID(body.owner_id), None)
 
 
 HANDLERS: Mapping[str, Handler] = {"usage": handle_usage, "quota": handle_quota}

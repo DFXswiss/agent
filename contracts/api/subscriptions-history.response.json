@@ -1,0 +1,122 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/subscriptions-history.response.json",
+  "title": "GET /v1/me/subscriptions/history response",
+  "description": "The course of the readings the chart \"net free\" of \"My subscriptions\" is computed from (03-api.md section 4.8, ADR-091 section 3c): per own subscription record and per token file of a granted organization the newest sample of each step of the span that has one, oldest first. A missing step is a gap.",
+  "type": "object",
+  "properties": {
+    "since": {
+      "$ref": "../common.json#/$defs/time"
+    },
+    "until": {
+      "$ref": "../common.json#/$defs/time"
+    },
+    "step": {
+      "type": "integer",
+      "minimum": 300,
+      "maximum": 99999999
+    },
+    "subscriptions": {
+      "type": "array",
+      "description": "the caller's own subscription records with samples in the span, by ID",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "samples": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/sample"
+            },
+            "minItems": 1,
+            "maxItems": 400
+          }
+        },
+        "required": ["id", "samples"],
+        "additionalProperties": false
+      },
+      "minItems": 0,
+      "maxItems": 40
+    },
+    "operator": {
+      "type": "array",
+      "description": "per organization the caller is an active member of and the platform log grants the operator's subscriptions (by ID): the token files of its active platform devices with samples in the span, by label",
+      "items": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "subscriptions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+                },
+                "samples": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/operator_sample"
+                  },
+                  "minItems": 1,
+                  "maxItems": 400
+                }
+              },
+              "required": ["label", "samples"],
+              "additionalProperties": false
+            },
+            "minItems": 0,
+            "maxItems": 1000
+          }
+        },
+        "required": ["org_id", "subscriptions"],
+        "additionalProperties": false
+      },
+      "minItems": 0,
+      "maxItems": 1000
+    }
+  },
+  "required": ["since", "until", "step", "subscriptions", "operator"],
+  "additionalProperties": false,
+  "$defs": {
+    "sample": {
+      "type": "object",
+      "description": "one measurement of a subscription record: its time, its reading and the hub's states at that time, as GET /v1/me/subscriptions gave them",
+      "properties": {
+        "at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "reading": {
+          "$ref": "objects.json#/$defs/subscription_reading"
+        },
+        "state": {
+          "$ref": "objects.json#/$defs/subscription_state"
+        },
+        "fable_state": {
+          "$ref": "objects.json#/$defs/subscription_fable_state"
+        }
+      },
+      "required": ["at", "reading", "state", "fable_state"],
+      "additionalProperties": false
+    },
+    "operator_sample": {
+      "type": "object",
+      "description": "one measurement of a token file: its time and its entry as GET /v1/orgs/{org}/quotas gave it at that time",
+      "properties": {
+        "at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "entry": {
+          "$ref": "objects.json#/$defs/operator_subscription"
+        }
+      },
+      "required": ["at", "entry"],
+      "additionalProperties": false
+    }
+  }
+}

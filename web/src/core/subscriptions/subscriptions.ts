@@ -359,16 +359,63 @@ export function fileFable(sub: OperatorSubscription): Pick<SubscriptionRow, 'fab
   };
 }
 
-/** The operator subscriptions of the token files, once per label (newest read), for the holder of the role. */
-async function operatorRows(context: RequestsContext): Promise<SubscriptionRow[]> {
+/** The row of one token file (an operator subscription, KOR-50): `GET /v1/orgs/{org}/quotas` and the samples of the
+ *  course of "net free" (`history.ts`) both show it so. */
+export function operatorRow(sub: OperatorSubscription): SubscriptionRow {
+  return {
+    key: `operator:${sub.label}`,
+    provider: 'claude',
+    source: 'operator',
+    primary: false,
+    name: sub.label,
+    note: null,
+    email: null,
+    // a token file that cannot be read is replaced by the operator: a login, never "not readable"
+    status: sub.readable ? 'measured' : 'login_needed',
+    code: null,
+    use: { pool: true, orgs: [] },
+    state: sub.state,
+    reading:
+      sub.fetchedAt === null
+        ? null
+        : {
+            fetchedAt: sub.fetchedAt,
+            deviceId: null,
+            unreadable: !sub.readable,
+            windows:
+              sub.usedPercent === null
+                ? []
+                : [{ window: FULLEST, usedPercent: sub.usedPercent, resetsAt: sub.resetsAt }],
+          },
+    // the hub's state of the file (ADR-081 section 6): `usable` and `exhausted` count, the others not
+    usage: {
+      state: sub.state === 'usable' || sub.state === 'exhausted' ? sub.state : 'other',
+      binding: sub.usedPercent === null ? null : FULLEST,
+      release: sub.state === 'exhausted' ? sub.until : null,
+    },
+    ...fileFable(sub),
+    changedAt: null,
+    need:
+      sub.readable || sub.fetchedAt === null ? null : { cause: 'unreadable', blocker: 'manual', since: sub.fetchedAt },
+    mailbox: false,
+  };
+}
+
+/** The organizations whose token files the user is shown: none without the platform role `operator`, else those of
+ *  the user's organizations the verified platform log grants the operator's subscriptions. */
+export function operatorOrgs(context: RequestsContext): string[] {
   const { userId, profile } = context.store.getState().me;
   const platform = context.store.getState().orgs.platform?.state ?? null;
   if (userId === null || platform === null || !platform.hasRole(userId, OPERATOR_ROLE)) return [];
-  const granted = meOrgs(profile)
+  return meOrgs(profile)
     .map((org) => org.org_id)
     .filter((org) => platform.operatorSubscribed(org));
+}
+
+/** The operator subscriptions of the token files, once per label (newest read), for the holder of the role. */
+async function operatorRows(context: RequestsContext): Promise<SubscriptionRow[]> {
   const newest = new Map<string, SubscriptionRow>();
-  for (const org of granted) {
+  for (const org of operatorOrgs(context)) {
     // an organization whose quotas cannot be read (refused, an older hub, a malformed answer) is left out: it never
     // hides the user's own subscriptions or those of the other organizations
     const answer = await context.client
@@ -378,45 +425,7 @@ async function operatorRows(context: RequestsContext): Promise<SubscriptionRow[]
     for (const sub of answer?.operator.subscriptions ?? []) {
       const known = newest.get(sub.label);
       if (known !== undefined && (known.reading?.fetchedAt ?? -1) >= (sub.fetchedAt ?? -1)) continue;
-      newest.set(sub.label, {
-        key: `operator:${sub.label}`,
-        provider: 'claude',
-        source: 'operator',
-        primary: false,
-        name: sub.label,
-        note: null,
-        email: null,
-        // a token file that cannot be read is replaced by the operator: a login, never "not readable"
-        status: sub.readable ? 'measured' : 'login_needed',
-        code: null,
-        use: { pool: true, orgs: [] },
-        state: sub.state,
-        reading:
-          sub.fetchedAt === null
-            ? null
-            : {
-                fetchedAt: sub.fetchedAt,
-                deviceId: null,
-                unreadable: !sub.readable,
-                windows:
-                  sub.usedPercent === null
-                    ? []
-                    : [{ window: FULLEST, usedPercent: sub.usedPercent, resetsAt: sub.resetsAt }],
-              },
-        // the hub's state of the file (ADR-081 section 6): `usable` and `exhausted` count, the others not
-        usage: {
-          state: sub.state === 'usable' || sub.state === 'exhausted' ? sub.state : 'other',
-          binding: sub.usedPercent === null ? null : FULLEST,
-          release: sub.state === 'exhausted' ? sub.until : null,
-        },
-        ...fileFable(sub),
-        changedAt: null,
-        need:
-          sub.readable || sub.fetchedAt === null
-            ? null
-            : { cause: 'unreadable', blocker: 'manual', since: sub.fetchedAt },
-        mailbox: false,
-      });
+      newest.set(sub.label, operatorRow(sub));
     }
   }
   return [...newest.values()].sort((a, b) => Number(a.key > b.key) - Number(a.key < b.key));

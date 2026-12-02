@@ -1,4 +1,6 @@
-// The page "My subscriptions" (`/subscriptions`, rule E-30, KOR-68): the subscriptions in three levels (`ProviderList`:
+// The page "My subscriptions" (`/subscriptions`, rule E-30, KOR-68): at the very top the course of "net x% free" of
+// every provider over time (`FreeChart`, ADR-091 section 3c, 2026-12-02; it follows the switch "Fable"); then the
+// subscriptions in three levels (`ProviderList`:
 // the total per provider, a click its subscriptions, a click on one its windows; the clicks replace the former switch "detailed"), "Fable" at the top (off by default; on,
 // every figure on all three levels is computed only on what is left for Fable – 5 hours and week of Fable –, off no
 // Fable information anywhere: `forFable`, ADR-091 section 3a), "least free first" puts the provider with the least left
@@ -32,6 +34,7 @@ import { useAppEnv } from '../../shell/context';
 import { loginTarget } from '../../shell/guard';
 import { AddSeveral } from '../../subscriptions/AddSeveral';
 import { AddSubscription } from '../../subscriptions/AddSubscription';
+import { FreeChart } from '../../subscriptions/FreeChart';
 import { useParallel } from '../../subscriptions/fields';
 import { SubscriptionLogin } from '../../subscriptions/SubscriptionLogin';
 import { useReason } from '../../settings/sections/github/reason';
@@ -265,6 +268,10 @@ export function SubscriptionsScreen() {
         <p className="text-gray-700" data-testid="subscriptions.empty">
           {t('subscriptions.empty')}
         </p>
+      )}
+      {rows !== null && rows.length > 0 && (
+        // at the very top, above the list: "net free" of every provider over time (ADR-091 section 3c, 2026-12-02)
+        <FreeChart rows={rows} fable={fable} />
       )}
       {shown !== null && shown.length > 0 && (
         <>

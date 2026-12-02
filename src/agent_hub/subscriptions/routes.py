@@ -4,6 +4,7 @@
 |---|---|
 | `GET /v1/me/subscriptions` | `user`: every own subscription with its newest reading and state (`store.rows_for`) |
 | `GET /v1/me/subscriptions/usage` | `user`: who used how much of the own subscriptions (`usage.answer`, ADR-103) |
+| `GET /v1/me/subscriptions/history` | `user`: the course of the readings of the own subscriptions and of the token files the caller's organizations are granted (`history.answer`, ADR-091 section 3c) |
 | `GET /v1/subscriptions/{id}` | `user`: an own subscription record |
 | `PUT /v1/subscriptions/{id}` | `user`: an own further subscription (never the primary record) |
 | `DELETE /v1/subscriptions/{id}` | `user`: an own subscription record (also the primary one) |
@@ -53,9 +54,10 @@ from agent_hub.errors import HubError
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.notifications.rules import Notification, publish_rows
+from agent_hub.orgs.logs import platform_state
 from agent_hub.orgs.routes import parse_id, user_id
 from agent_hub.requests.store import authorizes_write
-from agent_hub.subscriptions import store, usage
+from agent_hub.subscriptions import history, store, usage
 from agent_hub.usage import binding
 from agent_hub.usage.polling import polls_for
 from agent_hub.wraps.rules import cred_epoch
@@ -139,6 +141,25 @@ async def get_subscriptions_usage(
     user, now = user_id(principal), context.clock()
     name, fixed = usage.checked(period, since, until, now)
     return await _in_transaction(context, lambda c: usage.answer(c, user, name, fixed, now))
+
+
+@router.get("/v1/me/subscriptions/history", auth="browser", right="user", read_resource="me.subscriptions.history")
+async def get_subscriptions_history(
+    context: Context,
+    principal: CurrentPrincipal,
+    *,
+    since: str | None = None,
+    until: str | None = None,
+    step: str | None = None,
+) -> dict[str, Any]:
+    user, now = user_id(principal), context.clock()
+    query = history.checked(since, until, step, now)
+
+    def work(connection: Any) -> dict[str, Any]:
+        platform = platform_state(connection, context.config.platform_root_key)
+        return history.answer(connection, user, query, platform)
+
+    return await _in_transaction(context, work)
 
 
 @router.get("/v1/subscriptions/{id}", auth="browser", right="user", read_resource="subscription")
