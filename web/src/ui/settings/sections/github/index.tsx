@@ -21,8 +21,14 @@ const BUTTON = 'min-h-11 self-start rounded border border-gray-400 px-4';
 
 export function GithubSection() {
   const { app } = useAppEnv();
-  const { t } = useI18n();
+  const { t, error } = useI18n();
   const reason = useReason();
+  // a record whose author is no writer any more: the error catalog's text, which names the repair (ADR-082 §9.14) -
+  // disconnecting would lose what `credentials rotate --force` re-signs; any other code keeps the plain instruction
+  const unverifiable = (code: string): string =>
+    code === 'author_not_writer'
+      ? `${reason(code)} (${code}): ${error(code).body} ${error(code).action}`
+      : t('github.unverifiable', { code });
   const connection = useStore((state) => state.github, app.store);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
@@ -93,7 +99,7 @@ export function GithubSection() {
       {connection.status === 'disconnected' && <p data-testid="github.disconnected">{t('github.disconnected')}</p>}
       {connection.status === 'unverifiable' && (
         <p role="alert" data-testid="github.unverifiable">
-          {t('github.unverifiable', { code: connection.code })}
+          {unverifiable(connection.code)}
         </p>
       )}
       {disconnected === 'revoked' && (

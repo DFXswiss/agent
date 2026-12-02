@@ -26,7 +26,7 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
 1. **No new hub data** (but the samples of §3c). The web client reads `GET /v1/me/subscriptions` (records with their newest reading) and opens
    every record itself (`GET /v1/subscriptions/{id}`, checked like every own record) for name, note, address, token or
    none ("not logged in") and use – the hub never sees them. A record the browser cannot open keeps its reading and
-   shows "cannot be opened (code)". For the holder of the platform role `operator` in the verified platform log only,
+   shows "not verifiable (code)" ("nicht prüfbar", §3). For the holder of the platform role `operator` in the verified platform log only,
    the token-file subscriptions are read from `GET /v1/orgs/{org}/quotas` of the organizations the log grants them, once
    per label (the newest read wins; an organization whose answer fails is left out); the hub gives only their fullest
    window, shown as such. A token file whose name equals the name of an own record (ignoring case) is that
