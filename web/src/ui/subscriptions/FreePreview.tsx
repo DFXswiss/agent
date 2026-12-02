@@ -1,0 +1,114 @@
+// The chart "net free over time" with the preview of the next 7 days (ADR-091 section 3d, `FreeChart`): the course and,
+// while the switch "Preview next 7 days" is on, its continuation on the same time axis (`ChartPreview`: dashed steps on
+// a light background with the caption "Preview · without further use", the line "now", a dot where a line reaches
+// 100 %; tooltip, legend and data table mark the foreseen values) and below the chart the milestones of every line.
+//
+// The milestones (`PreviewMilestones`): per line of the chart (category and provider) when it reaches 50 %, 75 % and
+// 100 % free if nothing more is used from now on – the time as the page writes a release (the time of day, with the date
+// when it is not today, and the time to it: `release` of `texts.ts`), "already now" for a mark it holds now, "not within
+// 7 days" for one it does not reach in the preview (`milestones` of `core/subscriptions/preview.ts`). A line without a figure has none. Each line
+// is a small table named by the line, with the colour and the dashes of its line in the chart.
+import type { ChartData } from '../../core/monitoring/series';
+import { milestones, type Preview } from '../../core/subscriptions/preview';
+import { Chart } from '../charts/Chart';
+import { colorOf } from '../charts/types';
+import { useUnits } from '../screens/monitoring/units';
+import { percent, useTexts } from './texts';
+
+/** The top of the axis: a share in percent. */
+const TOP = 100;
+
+export function ChartWithPreview({
+  title,
+  data,
+  labels,
+  ahead,
+}: {
+  readonly title: string;
+  readonly data: ChartData;
+  /** The label of every line of the chart, in its order. */
+  readonly labels: readonly string[];
+  /** The preview `data` is continued by; null while the switch is off. */
+  readonly ahead: Preview | null;
+}) {
+  const { t } = useTexts();
+  const units = useUnits();
+  return (
+    <>
+      <Chart
+        id="subscriptions-free"
+        title={title}
+        data={data}
+        labels={labels}
+        format={percent}
+        formatTime={(seconds) => units.time(seconds * 1000)}
+        formatTick={units.tick}
+        yMax={TOP}
+        preview={
+          ahead === null
+            ? undefined
+            : {
+                from: ahead.from / 1000,
+                caption: t('subscriptions.preview.caption'),
+                short: t('subscriptions.preview.short'),
+                now: t('subscriptions.preview.now'),
+                mark: t('subscriptions.preview.mark'),
+                top: TOP,
+              }
+        }
+      />
+      {ahead !== null && <PreviewMilestones preview={ahead} labels={labels} />}
+    </>
+  );
+}
+
+export function PreviewMilestones({
+  preview,
+  labels,
+}: {
+  readonly preview: Preview;
+  /** The label of every line of the chart, in its order. */
+  readonly labels: readonly string[];
+}) {
+  const { t, release, freeText } = useTexts();
+  const shown = [...preview.lines.keys()].flatMap((line, index) => {
+    const found = milestones(preview, line);
+    return found === null ? [] : [{ line, index, found }];
+  });
+  if (shown.length === 0) return null;
+  return (
+    <section className="flex flex-col gap-2" data-testid="subscriptions.preview.milestones">
+      <h3 className="font-medium">{t('subscriptions.preview.title')}</h3>
+      <div className="flex flex-wrap gap-x-8 gap-y-2">
+        {shown.map(({ line, index, found }) => (
+          <table key={line} className="text-sm" data-testid="subscriptions.preview.line" data-line={line}>
+            <caption className="text-left font-medium">
+              <span
+                aria-hidden="true"
+                className="mr-2 inline-block w-5 border-t-2 border-dashed align-middle"
+                style={{ borderColor: colorOf(index) }}
+              />
+              {labels[index]}
+            </caption>
+            <tbody>
+              {found.map(({ mark, at }) => (
+                <tr key={mark} data-testid="subscriptions.preview.mark" data-mark={mark}>
+                  <th scope="row" className="pr-4 text-left font-normal tabular-nums">
+                    {freeText(mark)}
+                  </th>
+                  <td className="tabular-nums">
+                    {at === null
+                      ? t('subscriptions.preview.never')
+                      : at === preview.from
+                        ? t('subscriptions.preview.already')
+                        : release('subscriptions.preview.at', at, preview.from)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ))}
+      </div>
+    </section>
+  );
+}

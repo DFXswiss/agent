@@ -239,8 +239,9 @@ export function measuredLines(
   );
 }
 
-/** The totals of the page per line (`sections`: per category and provider) at `now`. */
-function lineTotals(rows: readonly SubscriptionRow[], now: number): Map<string, number | null> {
+/** The totals of the page per line (`sections`: per category and provider) at `now`; also the value of the preview
+ *  (`preview.ts`). */
+export function lineTotals(rows: readonly SubscriptionRow[], now: number): Map<string, number | null> {
   return new Map(
     sections(rows, now).flatMap((section) =>
       section.groups.map((group) => [lineOf(section.category, group.provider), group.headline?.freePercent ?? null]),

@@ -214,6 +214,136 @@ def test_token_files_count_for_the_operator_of_a_granted_organization(tool: Tool
     assert points(tool.run("subscriptions", "history", "--fable")[1])["12:00"] == pytest.approx((90 + 0 + 0 + 70) / 4)
 
 
+def exhausted(moment: datetime, *windows: Json, release: datetime | None, fable: datetime | None = None) -> Json:
+    """A sample of a subscription the hub counts as exhausted until `release` (for Fable until `fable`)."""
+    found = sample(moment, *windows, usable=False, fable=False)
+    found["state"]["release"] = None if release is None else text(release)
+    found["fable_state"]["release"] = None if fable is None else text(fable)
+    return found
+
+
+def foreseen(found: Json, category: str = "workspace") -> tuple[dict[str, Any], dict[int, str | None]]:
+    """The preview of the line of `category`: its points by time and its milestones by mark."""
+    [line] = [line for line in found["preview"]["lines"] if line["category"] == category]
+    assert (line["provider"], line["name"]) == ("claude", "Claude")
+    return (
+        {item["at"]: item["free_percent"] for item in line["points"]},
+        {item["mark"]: item["at"] for item in line["milestones"]},
+    )
+
+
+def test_the_preview_recovers_step_by_step_and_names_the_milestones(tool: Tool, hub: HubFake, account: User) -> None:
+    """ADR-091 section 3d: from the newest measurement of each subscription, the total at every reset and release of
+    the next 7 days, with the times it reaches 50, 75 and 100 % free."""
+    primary, team, look = seed(hub, account)
+    day = 1440
+    # 5 hours 40 % used until 15:00, week 10 % until in 3 days: 54 % now, 90 % from 15:00, 100 % in 3 days
+    own = sample(at(1), win("five_hour", 40, at(180)), win("seven_day", 10, at(3 * day)))
+    # exhausted until 13:00 (its 5 hours), week 20 % used until in 2 days: 0 %, then 80 %, then 100 %
+    used_up = exhausted(at(2), win("five_hour", 100, at(60)), win("seven_day", 20, at(2 * day)), release=at(60))
+    # only to look at, full: its 5 hours reset at 12:30 changes nothing
+    looked = sample(at(3), win("five_hour", 0, at(30)))
+    state_of(hub).history = answer(
+        [
+            # an older measurement of the primary one does not count: the newest does
+            {"id": primary, "samples": [sample(at(-30), win("five_hour", 99)), own]},
+            {"id": team, "samples": [used_up]},
+            {"id": look, "samples": [looked]},
+        ]
+    )
+    assert "preview" not in tool.run("subscriptions", "history")[1]
+    code, found = tool.run("subscriptions", "history", "--preview")
+    assert code == 0, found
+    end = NOW + timedelta(days=7)
+    assert (found["preview"]["from"], found["preview"]["until"]) == (text(NOW), text(end))
+    shown, marks = foreseen(found)
+    assert shown == {
+        text(NOW): pytest.approx(27.0),
+        text(at(60)): pytest.approx(67.0),
+        text(at(180)): pytest.approx(85.0),
+        text(at(2 * day)): pytest.approx(95.0),
+        text(at(3 * day)): pytest.approx(100.0),
+        text(end): pytest.approx(100.0),
+    }
+    # the value now is the newest figure of the course
+    assert points(found)["12:05"] == pytest.approx(27.0)
+    assert marks == {50: text(at(60)), 75: text(at(180)), 100: text(at(3 * day))}
+    viewed, view_marks = foreseen(found, "view")
+    assert viewed == {text(NOW): pytest.approx(100.0), text(end): pytest.approx(100.0)}
+    # every mark already now: the time of now
+    assert view_marks == {50: text(NOW), 75: text(NOW), 100: text(NOW)}
+
+
+def test_the_preview_keeps_what_has_no_known_release_and_follows_fable(
+    tool: Tool, hub: HubFake, account: User
+) -> None:
+    primary, team, look = seed(hub, account)
+    day = 1440
+    # exhausted without a known release, and one released only after the 7 days: 0 % for the whole preview; for Fable
+    # the first one is released at 14:00 (its week of Fable)
+    stuck = exhausted(
+        at(1),
+        win("five_hour", 0, None),
+        win("seven_day", 50, None),
+        win("weekly:Fable", 100, at(120)),
+        release=None,
+        fable=at(120),
+    )
+    late = exhausted(at(2), win("five_hour", 100, at(8 * day)), release=at(8 * day), fable=at(8 * day))
+    # only to look at: a week that resets exactly at the end of the preview
+    ending = sample(at(3), win("five_hour", 0, None), win("seven_day", 80, NOW + timedelta(days=7)))
+    state_of(hub).history = answer(
+        [{"id": primary, "samples": [stuck]}, {"id": team, "samples": [late]}, {"id": look, "samples": [ending]}]
+    )
+    found = tool.run("subscriptions", "history", "--preview")[1]
+    end = NOW + timedelta(days=7)
+    shown, marks = foreseen(found)
+    assert shown == {text(NOW): 0.0, text(end): 0.0}
+    assert marks == {50: None, 75: None, 100: None}
+    viewed, view_marks = foreseen(found, "view")
+    assert viewed == {text(NOW): pytest.approx(20.0), text(end): pytest.approx(100.0)}
+    assert view_marks == {50: text(end), 75: text(end), 100: text(end)}
+    # for Fable: released at 14:00 with 5 hours 100 % × the fuller week (50 %): (50 + 0) / 2
+    fable, fable_marks = foreseen(tool.run("subscriptions", "history", "--preview", "--fable")[1])
+    assert fable == {text(NOW): 0.0, text(at(120)): pytest.approx(25.0), text(end): pytest.approx(25.0)}
+    assert fable_marks == {50: None, 75: None, 100: None}
+
+
+def test_a_category_without_a_figure_has_points_but_no_milestones(tool: Tool, hub: HubFake, account: User) -> None:
+    primary, _team, _look = seed(hub, account)
+    # unreadable: counted in no total, now or later
+    state_of(hub).history = answer(
+        [{"id": primary, "samples": [sample(at(1), win("five_hour", 5, at(60)), unreadable=True)]}]
+    )
+    shown, marks = foreseen(tool.run("subscriptions", "history", "--preview")[1])
+    assert shown == {text(NOW): None, text(NOW + timedelta(days=7)): None}
+    assert marks == {}
+
+
+def test_the_releases_of_a_token_file() -> None:
+    """A token file's release (`operatorRow`) and its release for Fable (`fileFable`: the later of the file's own and
+    that of its used-up window)."""
+    fable = {"used_percent": 50, "resets_at": None, "release": text(at(120))}
+    both = subhistory.file_sample(
+        {"at": text(at(1)), "entry": entry("a", state="exhausted", until=text(at(60)), fable=fable)}
+    )
+    assert both is not None
+    assert (both["usage"], both["release"]) == ("exhausted", int(at(60).timestamp() * 1000))
+    assert (both["fable_usage"], both["fable_release"]) == ("exhausted", int(at(120).timestamp() * 1000))
+    window = subhistory.file_sample({"at": text(at(1)), "entry": entry("b", fable=fable)})
+    assert window is not None
+    assert (window["usage"], window["release"]) == ("usable", None)
+    assert (window["fable_usage"], window["fable_release"]) == ("exhausted", int(at(120).timestamp() * 1000))
+    unknown = subhistory.file_sample(
+        {"at": text(at(1)), "entry": entry("c", state="exhausted", fable={**fable, "release": None})}
+    )
+    assert unknown is not None
+    assert (unknown["release"], unknown["fable_usage"], unknown["fable_release"]) == (None, "exhausted", None)
+    blocked = subhistory.file_sample({"at": text(at(1)), "entry": entry("d", state="blocked", fable=fable)})
+    assert blocked is not None
+    assert (blocked["usage"], blocked["fable_usage"], blocked["fable_release"]) == ("other", "other", None)
+
+
 def test_nothing_measured_and_malformed_answers(tool: Tool, hub: HubFake, account: User) -> None:
     seed(hub, account)
     assert tool.run("subscriptions", "history")[1]["lines"] == []

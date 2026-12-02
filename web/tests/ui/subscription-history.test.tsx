@@ -1,23 +1,37 @@
-// U-WEB-ui-subscriptions (SUB-HISTORY, ADR-091 section 3c): the course of "net free" at the very top of
+// U-WEB-ui-subscriptions (SUB-HISTORY, ADR-091 sections 3c and 3d): the course of "net free" at the very top of
 // `/subscriptions` – one line per provider (uPlot replaced here, drawn in the browser specs), the data table with the
 // exact values, the range switch (24 h, 7, 30, 90 days), the switch "Fable" of the page, loading, failure and reload,
-// the refresh, and answers that arrive after the page was left. The data come from the fake hub routes.
-import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+// the refresh, and answers that arrive after the page was left; the preview of the next 7 days with its switch, its
+// sentence, its rows in the data table and its milestones. The data come from the fake hub routes.
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createI18n } from '../../src/core/i18n';
 import { seriesWindow } from '../../src/core/monitoring/series';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setPhase } from '../../src/core/store/slices/session';
 import { historyRange } from '../../src/core/subscriptions/history';
+import { PREVIEW_MS } from '../../src/core/subscriptions/preview';
 import { KIND } from '../../src/core/subscriptions/subscriptions';
+import { I18nProvider } from '../../src/ui/i18n';
 import { SubscriptionsScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
+import { PreviewMilestones } from '../../src/ui/subscriptions/FreePreview';
 import { REFRESH_MS } from '../../src/ui/subscriptions/useSubscriptions';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
 import { T0 } from '../core/log/world';
 import { mount } from './chat-world';
 
 vi.mock('../../src/ui/charts/UPlotChart', () => ({
-  default: (props: { title: string; labels: readonly string[] }) => (
-    <p data-testid="uplot">{`${props.title}: ${props.labels.join(', ')}`}</p>
+  default: (props: {
+    title: string;
+    labels: readonly string[];
+    data: { x: readonly number[] };
+    preview?: { from: number; caption: string; short: string; now: string; mark: string; top: number };
+  }) => (
+    <p data-testid="uplot" data-points={props.data.x.length} data-from={props.preview?.from}>
+      {`${props.title}: ${props.labels.join(', ')}`}
+      {props.preview !== undefined &&
+        ` | ${[props.preview.caption, props.preview.short, props.preview.now, props.preview.mark, props.preview.top].join(' | ')}`}
+    </p>
   ),
 }));
 
@@ -37,33 +51,28 @@ const win = (name: string, used: number) => ({
   severity: null,
 });
 
+/** The measurement of the subscription: in the course and, as its newest reading, in the list of the page. */
+const measurement = {
+  // 5 hours 40 % × week 10 % used: 54 % left; for Fable 5 hours × the fuller week (of Fable, 75 % used): 15 %
+  reading: {
+    fetched_at: iso(MEASURED),
+    device_id: SUB,
+    unreadable: false,
+    windows: [win('five_hour', 40), win('seven_day', 10), win('weekly:Fable', 75)],
+  },
+  state: { usable: true, binding: 'five_hour', release: null },
+  fable_state: { usable: true, binding: 'weekly:Fable', release: null },
+};
+
 const course = () => ({
   since: iso(DAY.from),
   until: iso(DAY.to),
   step: DAY.step,
-  subscriptions: [
-    {
-      id: SUB,
-      samples: [
-        {
-          at: iso(MEASURED),
-          // 5 hours 40 % × week 10 % used: 54 % left; for Fable 5 hours × the fuller week (of Fable, 75 % used): 15 %
-          reading: {
-            fetched_at: iso(MEASURED),
-            device_id: SUB,
-            unreadable: false,
-            windows: [win('five_hour', 40), win('seven_day', 10), win('weekly:Fable', 75)],
-          },
-          state: { usable: true, binding: 'five_hour', release: null },
-          fable_state: { usable: true, binding: 'weekly:Fable', release: null },
-        },
-      ],
-    },
-  ],
+  subscriptions: [{ id: SUB, samples: [{ at: iso(MEASURED), ...measurement }] }],
   operator: [],
 });
 
-async function world(): Promise<CredWorld> {
+async function world(measured = true): Promise<CredWorld> {
   const t = await credWorld();
   setPhase(t.store, 'unlocked');
   t.client.on('GET /v1/me/subscriptions', () => ({
@@ -76,7 +85,7 @@ async function world(): Promise<CredWorld> {
         epoch: 1,
         created_at: iso(NOW),
         updated_at: iso(NOW),
-        reading: null,
+        ...(measured ? measurement : { reading: null }),
       },
     ],
   }));
@@ -112,12 +121,15 @@ describe('the course of "net free"', () => {
       `/v1/me/subscriptions/history?since=${encodeURIComponent(iso(DAY.from))}` +
         `&until=${encodeURIComponent(iso(DAY.to))}&step=300`,
     );
+    // the course alone (the switch "Preview next 7 days" off): 288 steps
+    fireEvent.click(within(section).getByTestId('subscriptions.preview.switch'));
     fireEvent.click(within(section).getByTestId('monitoring.chart.table-toggle'));
     const rows = within(section).getAllByTestId('monitoring.chart.table.row');
     expect(rows).toHaveLength(288);
     // newest first: the newest two steps carry the measurement, the one before has none (a gap)
     expect(rows.slice(0, 3).map((row) => row.textContent!.endsWith('54%'))).toEqual([true, true, false]);
     expect(rows[2]).toHaveTextContent('–');
+    fireEvent.click(within(section).getByTestId('subscriptions.preview.switch'));
     // the range switch reads the week in half-hour steps
     fireEvent.click(within(section).getByTestId('subscriptions.history.range.7d'));
     expect(section).toHaveAttribute('data-range', '7d');
@@ -127,6 +139,96 @@ describe('the course of "net free"', () => {
     fireEvent.click(screen.getByTestId('subscriptions.fable'));
     expect(await within(section).findByTestId('uplot')).toHaveTextContent(
       'Net free for Fable over time: DFX Workspace · Claude',
+    );
+  });
+
+  it('previews the next 7 days: the recovery without further use, its milestones, and the switch', async () => {
+    const t = await world();
+    t.client.on(HISTORY, () => course());
+    page(t);
+    const section = await screen.findByTestId('subscriptions.history');
+    const chart = await within(section).findByTestId('uplot');
+    // on by default, next to the range switch, with its sentence above the chart
+    const toggle = within(section).getByTestId('subscriptions.preview.switch');
+    expect(toggle).toBeChecked();
+    expect(within(section).getByRole('checkbox', { name: 'Preview next 7 days' })).toBe(toggle);
+    expect(within(section).getByTestId('subscriptions.preview.note')).toHaveTextContent(
+      'Right of “now”: how net free recovers if nothing more is used from now on. Every step is the reset of a window.',
+    );
+    // the chart continues from the time of the read (the app's clock, T0) with the preview's texts
+    expect(chart).toHaveAttribute('data-from', String(T0 / 1000));
+    expect(chart).toHaveTextContent('| Preview · without further use | Preview | now | preview | 100');
+    // the steps before now, then now, the resets of the windows (all three in 3 h 10 min) and the end
+    expect(chart).toHaveAttribute('data-points', String(287 + 3));
+    fireEvent.click(within(section).getByTestId('monitoring.chart.table-toggle'));
+    const rows = within(section).getAllByTestId('monitoring.chart.table.row');
+    expect(rows.slice(0, 4).map((row) => row.getAttribute('data-kind'))).toEqual([
+      'preview',
+      'preview',
+      'now',
+      'measured',
+    ]);
+    expect(rows[0]).toHaveTextContent(/· preview100%$/);
+    expect(rows[1]).toHaveTextContent(/· preview100%$/);
+    // now: the figure the list shows
+    expect(rows[2]).toHaveTextContent(/· now54%$/);
+    expect(screen.getByTestId('subscriptions.section.free')).toHaveTextContent('net 54% free');
+    // the milestones of the line below the chart, written as the page writes a release
+    const milestones = within(section).getByTestId('subscriptions.preview.milestones');
+    expect(milestones).toHaveTextContent('When free again – without further use');
+    const line = within(milestones).getByTestId('subscriptions.preview.line');
+    expect(line).toHaveAttribute('data-line', 'workspace:claude');
+    expect(within(line).getByRole('table', { name: 'DFX Workspace · Claude' })).toBe(line);
+    const marks = within(line).getAllByTestId('subscriptions.preview.mark');
+    expect(marks.map((mark) => mark.getAttribute('data-mark'))).toEqual(['50', '75', '100']);
+    expect(marks[0]).toHaveTextContent('50% freealready now');
+    expect(marks[1]).toHaveTextContent(/^75% freefrom .+ \(in 3 h 10 min\)$/);
+    expect(marks[2]).toHaveTextContent(/^100% freefrom .+ \(in 3 h 10 min\)$/);
+    // "Fable" of the page: the preview of what is left for Fable (15 % now)
+    fireEvent.click(screen.getByTestId('subscriptions.fable'));
+    await waitFor(() =>
+      expect(within(section).getAllByTestId('subscriptions.preview.mark')[0]).toHaveTextContent(
+        /^50% freefrom .+ \(in 3 h 10 min\)$/,
+      ),
+    );
+    expect(within(section).getAllByTestId('monitoring.chart.table.row')[2]).toHaveTextContent(/· now15%$/);
+    // off: the chart is the course alone, without the sentence and the milestones
+    fireEvent.click(toggle);
+    expect(toggle).not.toBeChecked();
+    expect(within(section).queryByTestId('subscriptions.preview.note')).toBeNull();
+    expect(within(section).queryByTestId('subscriptions.preview.milestones')).toBeNull();
+    expect(within(section).getByTestId('uplot')).not.toHaveAttribute('data-from');
+    expect(within(section).getByTestId('uplot')).toHaveAttribute('data-points', '288');
+    expect(within(section).getAllByTestId('monitoring.chart.table.row')).toHaveLength(288);
+  });
+
+  it('names no milestones while no line has a figure now', async () => {
+    const t = await world(false);
+    t.client.on(HISTORY, () => course());
+    page(t);
+    const section = await screen.findByTestId('subscriptions.history');
+    expect(await within(section).findByTestId('uplot')).toHaveAttribute('data-from', String(T0 / 1000));
+    expect(within(section).getByTestId('subscriptions.preview.note')).toBeVisible();
+    expect(within(section).queryByTestId('subscriptions.preview.milestones')).toBeNull();
+  });
+
+  it('says "not within 7 days" for a mark a line does not reach', () => {
+    const ahead = {
+      from: T0,
+      to: T0 + PREVIEW_MS,
+      x: [T0, T0 + PREVIEW_MS],
+      lines: new Map([['view:claude', [0, 60]]]),
+    };
+    render(
+      <I18nProvider value={createI18n('de')}>
+        <PreviewMilestones preview={ahead} labels={['Nur Ansicht · Claude']} />
+      </I18nProvider>,
+    );
+    const marks = screen.getAllByTestId('subscriptions.preview.mark');
+    expect(marks[0]).toHaveTextContent(/^50% freiab .+ \(in 7 T 0 h\)$/);
+    expect(marks[1]).toHaveTextContent('75% freinicht innerhalb von 7 Tagen');
+    expect(screen.getByTestId('subscriptions.preview.milestones')).toHaveTextContent(
+      'Wann wieder frei – ohne weiteren Verbrauch',
     );
   });
 
