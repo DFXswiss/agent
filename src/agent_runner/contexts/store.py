@@ -3,8 +3,8 @@
 - `context_session`: one row per main session of this device that was ever due for a checkpoint (`mark_due`, `due`,
   `taken`, `postpone`, `drop_due`, `pending`, `mark_vm_due`, `due_on_vm`, `checkpoint_holds`: whether the newest
   checkpoint is complete, `checkpoint_state` of migration `0034_golden_switch`, ADR-093), plus the restore it started
-  with (`set_restored`, `take_restore_audit`, `mark_restore_started`, `mark_restore_failed`, `restore_failures`,
-  `restore_refused`).
+  with (`set_restored`, `take_restore_audit`, `mark_restore_started`, `unstarted_restore`, `mark_restore_failed`,
+  `restore_failures`, `restore_refused`).
 - `context_object`: the encrypted checkpoints of the local cache (`insert_object`, `get_object`, `objects_of_task`,
   `uploads`, `uploaded`, `finish_object`, `retry_upload`, `restart_upload`, `delete_object`, `cache_rows`), and the
   logs of test runs and work VM jobs (`kind` `log`, KOR-43, ADR-080 section 3; `objects_of_task` lists only
@@ -359,6 +359,17 @@ async def mark_restore_started(conn: AsyncConnection[Any], session_id: str) -> N
     )
 
 
+async def unstarted_restore(conn: AsyncConnection[Any], session_id: str) -> str | None:
+    """The checkpoint the session started from while its restored agent has not run yet (else None)."""
+    cur = await conn.execute(
+        "SELECT restored_object_id::text FROM runner.context_session WHERE session_id = %s"
+        " AND restored_object_id IS NOT NULL AND NOT restore_started",
+        (session_id,),
+    )
+    row = await cur.fetchone()
+    return None if row is None else str(row[0])
+
+
 async def mark_restore_failed(conn: AsyncConnection[Any], session_id: str) -> bool:
     """A session that started from a checkpoint failed inside its start window: that checkpoint does not resume."""
     cur = await conn.execute(
@@ -388,8 +399,9 @@ async def restore_failures(conn: AsyncConnection[Any], task_id: str, object_id: 
 async def restore_refused(conn: AsyncConnection[Any], task_id: str, object_id: str, session_id: str) -> bool:
     """Whether the start of main session `session_id` must not restore `object_id`: a start from it failed
     `RESTORE_FAILURES_MAX` times on this device (never again), or the previous start of the task on this device - the
-    newest other main session of the task - was such a failed start (the next start goes without it; when that one
-    fails too, the checkpoint was not the cause, and the start after it may try the checkpoint once more)."""
+    newest other main session of the task that got a VM (a start refused before, for lack of capacity for example,
+    never got to its restore and does not count) - was such a failed start (the next start goes without it; when that
+    one fails too, the checkpoint was not the cause, and the start after it may try the checkpoint once more)."""
     failures = await restore_failures(conn, task_id, object_id)
     if failures >= RESTORE_FAILURES_MAX:
         return True
@@ -398,7 +410,8 @@ async def restore_refused(conn: AsyncConnection[Any], task_id: str, object_id: s
     cur = await conn.execute(
         "SELECT c.restored_object_id::text, coalesce(c.restore_failed, false) FROM runner.session s"
         " LEFT JOIN runner.context_session c ON c.session_id = s.id"
-        " WHERE s.task_id = %s AND s.depth = 0 AND s.id <> %s ORDER BY s.created_at DESC, s.id DESC LIMIT 1",
+        " WHERE s.task_id = %s AND s.depth = 0 AND s.id <> %s AND s.vm_id IS NOT NULL"
+        " ORDER BY s.created_at DESC, s.id DESC LIMIT 1",
         (task_id, session_id),
     )
     row = await cur.fetchone()

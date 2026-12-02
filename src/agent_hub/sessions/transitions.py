@@ -293,12 +293,14 @@ def apply(
     model_id: str | None = None,
     wait: tuple[datetime | None, bool] = NO_WAIT,
     resync: bool = False,
+    restored_object: str | None = None,
 ) -> Applied:
     """Apply a reported transition in the caller's transaction (module docstring).
 
     `reported_by` is the reporting device (None only for a hub-internal caller); refusals raise `HubError`. `wait` is
     the reported `(wait_until, dfx_choice)` (KOR-50). `resync` marks the runner's full current state after a refused
     transition (HOT-44): it is taken from every state that has not begun to end (`derive.resync_step`).
+    `restored_object`: the checkpoint a failed start had restored (`agent_hub.contexts.start_failures`).
     """
     if state not in STATES:
         raise HubError("request_invalid")
@@ -324,8 +326,8 @@ def apply(
         return _rewait(connection, task, session, checked, wait=wait, at=at, received_at=received_at, actor=actor)
     applied = Applied(changed=True, state=state)
     if state == FAILED:
-        # before the failure is stored and the next attempt exists: the checkpoint this start was offered
-        start_failures.record(connection, session.id, checked, received_at)
+        # before the failure is stored and the next attempt exists: the checkpoint this failed start had restored
+        start_failures.record(connection, session.id, checked, restored_object, received_at)
     attempt, attempt_reason, (lost, author), plan = (
         _next(connection, task, session, checked, received_at) if state == FAILED else (None, "", (False, None), None)
     )

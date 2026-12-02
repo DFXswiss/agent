@@ -69,7 +69,7 @@ from agent_runner.prompts import speaker
 from agent_runner.sessions import failure, harness, profiles, records
 from agent_runner.sessions.desired import Desired, vm_choice
 from agent_runner.sessions.env import SessionEnv
-from agent_runner.sessions.events import fail
+from agent_runner.sessions.events import fail, reports_restore
 from agent_runner.sessions.extensions import InitialPrompt
 from agent_runner.sessions.stop import stop_guest
 from agent_runner.subagents import limits as subagent_limits
@@ -229,7 +229,15 @@ class Starter:
         self.env.line(f"start_failed session_id={session_id} reason={reason}{failure.log_text(details)}")
         try:
             async with self.env.transaction() as conn:
-                await fail(conn, self.env.outbox, session_id, reason, at=self.env.at(), details=details)
+                await fail(
+                    conn,
+                    self.env.outbox,
+                    session_id,
+                    reason,
+                    at=self.env.at(),
+                    details=details,
+                    report_restore=reports_restore(self.env),
+                )
         except Exception as exc:
             # store unavailable: the session stays in its start state; the next daemon run ends it (device_shutdown)
             self.env.line(f"start_fail_unrecorded session_id={session_id} error={type(exc).__name__}")

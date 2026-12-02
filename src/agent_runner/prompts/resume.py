@@ -65,7 +65,7 @@ from agent_runner.prompts import queue
 from agent_runner.sessions import failure, harness, records
 from agent_runner.sessions.desired import Desired, desired_sessions, vm_choice
 from agent_runner.sessions.env import SessionEnv
-from agent_runner.sessions.events import fail
+from agent_runner.sessions.events import fail, reports_restore
 from agent_runner.sessions.records import LocalSession
 from agent_runner.sessions.start import Starter, StartFailed
 from agent_runner.sessions.stop import stop_guest
@@ -280,7 +280,9 @@ class Resumer:
         env = self.env
         env.line(f"resume_failed session_id={session_id} reason={reason}{failure.log_text(details)}")
         async with env.transaction() as conn:
-            await fail(conn, env.outbox, session_id, reason, at=env.at(), details=details)
+            await fail(
+                conn, env.outbox, session_id, reason, at=env.at(), details=details, report_restore=reports_restore(env)
+            )
         with contextlib.suppress(Exception):
             await stop_guest(env, session_id)
         return reason

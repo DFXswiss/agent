@@ -10,7 +10,9 @@
   interrupted start, unreachable VM) uses it. A failed start (`contexts.store.START_FAILURES`) of a session that
   started from a checkpoint and never ran marks that checkpoint (`contexts.store.mark_restore_failed`), whichever path
   noticed it - also a guest that refused the request before it made a session, which writes no journal record: the
-  next start of the task takes the reported emergency path instead of the same checkpoint (`contexts.restore`).
+  next start of the task takes the reported emergency path instead of the same checkpoint (`contexts.restore`). To a
+  hub that reads it (`reports_restore`) the `failed` transition of such a start names that checkpoint
+  (`restored_object`), so the hub keeps the same rule on every device of the workgroup.
 """
 
 from __future__ import annotations
@@ -62,9 +64,16 @@ async def fail(
     at: str,
     fields: Mapping[str, object] | None = None,
     details: Mapping[str, object] | None = None,
+    report_restore: bool = False,
 ) -> LocalSession | None:
-    """`failed` with `reason` plus its `session.status` event; None when the session had already ended."""
-    moved = await records.advance(conn, outbox, session_id, "failed", at=at, reason=reason, fields=fields)
+    """`failed` with `reason` plus its `session.status` event; None when the session had already ended.
+    `report_restore` (`reports_restore`): the hub reads `restored_object` of the transition."""
+    extra: dict[str, object] = {}
+    if report_restore and reason in contexts.START_FAILURES:
+        restored = await contexts.unstarted_restore(conn, session_id)
+        if restored is not None:
+            extra["restored_object"] = restored
+    moved = await records.advance(conn, outbox, session_id, "failed", at=at, reason=reason, fields=fields, extra=extra)
     if moved is not None:
         status: dict[str, Any] = {"state": "failed", "reason": reason}
         if details:
@@ -73,3 +82,10 @@ async def fail(
         if reason in contexts.START_FAILURES and moved.depth == 0:
             await contexts.mark_restore_failed(conn, session_id)
     return moved
+
+
+def reports_restore(env: Any) -> bool:
+    """Whether the hub of the last desired state reads `restored_object` of a failed transition: a hub that sends
+    `restore_reports: true` does (`agent_hub.contexts.start_failures`); an older hub would refuse the field."""
+    desired = getattr(env, "desired", None)
+    return isinstance(desired, Mapping) and desired.get("restore_reports") is True

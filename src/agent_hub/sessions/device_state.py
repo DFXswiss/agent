@@ -1,4 +1,5 @@
-"""The sections `sessions`, `pending_prompts`, `delivered_prompt_event_ids` and `prompt_queue` of `GET /v1/device/state`
+"""The sections `sessions`, `pending_prompts`, `delivered_prompt_event_ids`, `prompt_queue` and `restore_reports` of
+`GET /v1/device/state`
 (03-api.md section 6.1, ADR-027 section 4: `<area>/device_state.py:SECTION`).
 
 - `sessions`: every session placed on the device that has not ended (`stopped`/`failed` are left out: the runner
@@ -33,6 +34,8 @@
   to withdraw them and whose withdrawal the device has not confirmed yet (the runner withdraws a prompt that has not
   reached the guest and reports `session.prompt_withdrawn`). Its presence tells a runner that this hub takes
   `triggered_by` and `session.prompt_withdrawn`.
+- `restore_reports: true`, always sent: this hub reads `restored_object` of a failed `session_transition`
+  (`agent_hub.contexts.start_failures`).
 """
 
 from __future__ import annotations
@@ -105,7 +108,9 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
             previous = _resume_from(request, item["task_id"], item["session_id"])
             if previous is not None:
                 item["resume_from"] = previous
-            checkpoint, refused = start_failures.offered(request.connection, item["task_id"], item["session_id"], row[17])
+            checkpoint, refused = start_failures.offered(
+                request.connection, item["task_id"], item["session_id"], row[17]
+            )
             if checkpoint is not None:
                 item["context"] = checkpoint
             elif refused is not None:
@@ -140,7 +145,17 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
             "via_agent": [event for event in ids if event in agent],
             "withdrawn": [event for event in ids if event in withdrawn],
         },
+        start_failures.RESTORE_REPORTS: True,
     }
 
 
-SECTION = Section(fields=("sessions", "pending_prompts", "delivered_prompt_event_ids", "prompt_queue"), provide=provide)
+SECTION = Section(
+    fields=(
+        "sessions",
+        "pending_prompts",
+        "delivered_prompt_event_ids",
+        "prompt_queue",
+        start_failures.RESTORE_REPORTS,
+    ),
+    provide=provide,
+)

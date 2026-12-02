@@ -70,6 +70,7 @@ SECTION_FIELDS: Mapping[str, Callable[[], Any]] = {
     "agent_profiles": lambda: OMIT,
     "local_sessions": list,  # ADR-308: the local sessions on the device's owner's Mac
     "task_modes": lambda: OMIT,
+    "restore_reports": lambda: OMIT,  # always provided by the sessions area (`agent_hub.contexts.start_failures`)
 }
 """The fields sections provide, with the value of a field no area provides."""
 

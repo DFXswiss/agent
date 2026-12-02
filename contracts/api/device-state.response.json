@@ -907,6 +907,11 @@
           "minItems": 0,
           "maxItems": 1000
         },
+        "restore_reports": {
+          "type": "boolean",
+          "const": true,
+          "description": "this hub reads restored_object of a failed session_transition (the checkpoint a failed start had restored, agent_hub.contexts.start_failures); a runner sends that field only to a hub that sends this one"
+        },
         "agent_profiles": {
           "type": "object",
           "description": "rights profiles (ADR-094 section 3; KOR-51): the effective profile of every session of the device (null = every right) and what every profile name resolves to in each assigned workgroup; always sent by a hub of this release, optional in the schema for older hubs",

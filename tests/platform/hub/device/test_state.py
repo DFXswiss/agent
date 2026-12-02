@@ -49,6 +49,7 @@ EMPTY_SECTIONS: dict[str, Any] = {
     "agent_profiles": {"api": 1, "sessions": {}, "workgroups": {}},  # KOR-51
     "local_sessions": [],  # LCL-01 (ADR-308)
     "task_modes": {"api": 1, "tasks": {}},  # KOR-75
+    "restore_reports": True,  # agent_hub.contexts.start_failures
 }
 
 

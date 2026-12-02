@@ -135,6 +135,10 @@
               "type": "boolean",
               "const": true,
               "description": "HOT-44: the runner's full current state of the session after the hub refused one of its transitions"
+            },
+            "restored_object": {
+              "$ref": "../common.json#/$defs/uuid",
+              "description": "the checkpoint this failed start had restored, before the restored agent ran (reason sandbox_failed or agent_start_failed); only to a hub whose device state sends restore_reports (agent_hub.contexts.start_failures)"
             }
           },
           "required": [

@@ -42,8 +42,11 @@ decisions/KOR-33.md, review KOR-33 nos. 1, 3, 6, 10, 16-18, 20 and 22). Replaces
    restored agent ran, marked by `sessions.events.fail` - also when the guest refused the request itself) is not used
    by the next start of the task, and never again after `store.RESTORE_FAILURES_MAX` such failures
    (`store.restore_refused`, log `restore_skipped`): that start takes the reported emergency path (`restore_failed`),
-   with the workspace from the task's branch and its messages (`RESTORE_FAILED_LINE`), and the task shows the one
-   sentence of the web's `resume.reason.restore_failed`.
+   with the workspace from the task's branch and its messages (`RESTORE_FAILED_LINE`, also for the other
+   `restore_failed` cases), and the task shows the one sentence of the web's `resume.reason.restore_failed`. The hub
+   keeps the same rule for every device (`agent_hub.contexts.start_failures`): a desired entry that names
+   `context_refused` takes that emergency path at once, without waiting for a final checkpoint and without an older
+   one (`refused_object`).
 4. `compatible`: `agent_kind` must be Claude Code and the target VM's Claude Code at least the highest `version` of
    the transcript lines (spike KOR-33).
 5. **What git holds** (HOT-37, ADR-111 section 1): an archive with `git.json` is expanded first
@@ -126,20 +129,17 @@ WORK_VM_TEXT = " A work VM you used before does not exist any more: request a ne
 NOTE_MAX = 4096
 """The longest `restore.note` the guest accepts (`contracts/guest/sessions-create.request.json`)."""
 RESTORE_FAILED_LINE = (
-    "- The start from the saved state of the earlier session of this task failed, so this session starts without it:"
-    " your workspace is empty. When the task has a branch or pull request, check it out (github.checkout) and continue"
-    " from there and from the task's messages."
+    "- The saved state of the earlier session of this task could not be used (it could not be restored, or a start"
+    " from it failed), so this session starts without it: your workspace is empty. When the task has a branch or pull"
+    " request, check it out (github.checkout) and continue from there and from the task's messages."
 )
 """The harness line of the emergency path `restore_failed`, after `RESTART_LINE`."""
 
 
 class RestoreFailed(Exception):
-    """`reason` of the emergency path; `start_failed` when a start from the checkpoint failed before."""
-
-    def __init__(self, reason: str, *, start_failed: bool = False) -> None:
+    def __init__(self, reason: str) -> None:
         super().__init__(reason)
         self.reason = reason
-        self.start_failed = start_failed
 
 
 @dataclass(frozen=True)
@@ -351,15 +351,14 @@ class Restorer:
         if failover is not None and failover.from_session != source:
             failover = None
         refused = refused_object(entry)
-        stale = False
-        if source is not None and failover is None and refused is None:
-            ref, stale = await self.wait_final(session, source, ref)
-        found = await self.candidates(session, source, ref)
-        chosen = choose([item for item in found if item.object_id != refused])
-        if chosen is None and refused is not None:
-            # the hub refused the checkpoint after a failed start from it (on any device): no wait, no restore
+        if refused is not None:
+            # the hub refused the checkpoint after a failed start from it (on any device): no wait, no older one
             env.line(f"restore_skipped session_id={session.id} object_id={refused} reason=start_failed_at_hub")
-            return await self.fallback(session, request, "restore_failed", start_failed=True)
+            return await self.fallback(session, request, "restore_failed")
+        stale = False
+        if source is not None and failover is None:
+            ref, stale = await self.wait_final(session, source, ref)
+        chosen = choose(await self.candidates(session, source, ref))
         if chosen is None:
             earlier = session.state == "resuming" or await restarted(env.sessions, session, request)
             return await self.fallback(session, request, "context_missing") if earlier else None
@@ -367,7 +366,7 @@ class Restorer:
         try:
             restored = await self.restore_with_retry(session, chosen, ref)
         except RestoreFailed as failed:
-            return await self.fallback(session, request, failed.reason, start_failed=failed.start_failed)
+            return await self.fallback(session, request, failed.reason)
         request.pop("resume_claude_session_id", None)
         where = await self._where(session, restored)
         request["restore"] = {
@@ -412,14 +411,12 @@ class Restorer:
         harness = request["harness"]
         harness["context_markdown"] = str(harness["context_markdown"]).rstrip("\n") + "\n" + line
 
-    async def fallback(
-        self, session: LocalSession, request: dict[str, Any], reason: str, *, start_failed: bool = False
-    ) -> str:
-        """The reported emergency path: a fresh session told to read the task's messages - after a failed start from
-        the checkpoint also told to take the workspace from the task's branch (`RESTORE_FAILED_LINE`)."""
+    async def fallback(self, session: LocalSession, request: dict[str, Any], reason: str) -> str:
+        """The reported emergency path: a fresh session told to read the task's messages - when the checkpoint could
+        not be used (`restore_failed`) also to take the workspace from the task's branch (`RESTORE_FAILED_LINE`)."""
         env = self.env
         self._add_line(request, RESTART_LINE.format(task_id=session.task_id))
-        if start_failed:
+        if reason == "restore_failed":
             self._add_line(request, RESTORE_FAILED_LINE)
         body = audit_body(
             action=FALLBACK, result="failed", task_id=session.task_id, session_id=session.id, detail={"reason": reason}
@@ -525,7 +522,7 @@ class Restorer:
         async with env.sessions.transaction() as conn:
             if await store.restore_refused(conn, session.task_id, object_id, session.id):
                 self.env.line(f"restore_skipped session_id={session.id} object_id={object_id} reason=start_failed")
-                raise RestoreFailed("restore_failed", start_failed=True)
+                raise RestoreFailed("restore_failed")
         expanded: gitpart.Expanded | None = None
         scratch = Path(await bulkio.run(tempfile.mkdtemp, dir=env.scratch, prefix="ctx-"))
         try:

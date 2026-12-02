@@ -4,7 +4,7 @@
   "reason.context_invalid": "der gesicherte Kontext beschädigt oder nicht prüfbar war",
   "reason.context_unavailable": "der gesicherte Kontext nicht abgerufen werden konnte",
   "reason.version_incompatible": "der gesicherte Kontext zu einer nicht verträglichen Version gehört",
-  "reason.restore_failed": "der Start aus dem gespeicherten Stand scheiterte; sie arbeitet ohne ihn weiter, mit dem Branch der Aufgabe und ihrem Verlauf",
+  "reason.restore_failed": "der gespeicherte Stand nicht wiederhergestellt werden konnte oder ein Start daraus scheiterte; sie arbeitet ohne ihn weiter, mit dem Branch der Aufgabe und ihrem Verlauf",
   "reason.unknown": "der frühere Kontext nicht wiederhergestellt werden konnte",
   "restored": "Fortgesetzt mit vollem Kontext der ursprünglichen Sitzung",
   "restored.workspace_omitted": "Fortgesetzt mit dem vollständigen Gesprächsverlauf; der Arbeitsstand war zu groß und wurde nicht wiederhergestellt.",

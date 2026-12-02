@@ -12,9 +12,12 @@ import json
 from pathlib import Path
 from typing import Any
 
-from agent_guest.schema import SchemaSet
+import pytest
+
+from agent_guest.schema import SchemaSet, pointers
 from agent_runner.contexts import archive as archive_format
 from agent_runner.contexts import gitpart, store
+from agent_runner.contexts import restore as restore_module
 from agent_runner.contexts.restore import NOTE_MAX, RESTORE_FAILED_LINE, Restored, fit_note, refused_object
 from agent_runner.guestlink.errors import GuestError, GuestRefused, checked_pointers
 from agent_runner.sessions import failure
@@ -26,7 +29,7 @@ from ..reconcile.rig import Rig
 from ..sessions.kit import TASK, desired, session_id, wire
 from .kit import CKit, ckit, context_json
 from .test_checkpoint import observe
-from .test_restore import TS, fallback_reasons, forge, name_context, start
+from .test_restore import TS, checkpointed, fallback_reasons, forge, name_context, start
 
 SCHEMAS = SchemaSet(Path(__file__).resolve().parents[4] / "contracts")
 LINE = "agent.dfx.swiss instruction from: an unnamed member (member x)."
@@ -75,20 +78,56 @@ def with_sender_line(ck: CKit) -> None:
     ck.pk.kit.session_env.first_prompt = first_prompt
 
 
-def test_a_failed_restored_start_is_left_out_next_time_and_the_task_works_on(rig: Rig) -> None:
+def name_reporting(ck: CKit, n: int, object_id: str, **entry: Any) -> None:
+    """`name_context` from a hub that reads `restored_object` (`restore_reports`)."""
+    name_context(ck, n, object_id, **entry)
+    ck.pk.kit.session_env.desired = {**(ck.pk.kit.session_env.desired or {}), "restore_reports": True}
+
+
+def checking_guest(ck: CKit) -> None:
+    """The VM checks every session request against the guest's own contract, as `agent_guest.routing` does: a request
+    that fails it is refused `400 request_invalid` with the pointers of the failing fields."""
+    original = ck.guest.create_session
+
+    async def create(request: Any) -> Any:
+        violations = SCHEMAS.errors("guest/sessions-create.request.json", dict(request))
+        if violations:
+            ck.guest._call("create_session", dict(request))
+            raise GuestRefused("sessions", 400, "request_invalid", pointers(violations))
+        return await original(request)
+
+    ck.guest.create_session = create  # type: ignore[method-assign]
+
+
+def unbounded_notes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The note as release 45 wrote it for a workspace with many left-out directories: longer than the guest takes."""
+    monkeypatch.setattr(restore_module, "fit_note", lambda line, _restored: line + " node_modules," * 400)
+
+
+def test_a_failed_restored_start_is_left_out_next_time_and_the_task_works_on(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
     async def body(env: Any) -> None:
         ck = await ckit(env)
         with_sender_line(ck)
+        checking_guest(ck)
         object_id = forge(ck)
-        refuse_restores_of(ck, object_id)
-        # 1. the start restores the checkpoint, carries a sender line, and the VM refuses it at the note: the runner
-        # does not take that for an older guest, so there is no second request without the line
-        name_context(ck, 2, object_id)
+        # 1. the start restores the checkpoint with a note too long for the guest's contract and carries a sender
+        # line; the VM refuses it at the note. The runner does not take that for an older guest, so there is no
+        # second request without the line
+        unbounded_notes(monkeypatch)
+        name_reporting(ck, 2, object_id)
         await failed_start(ck, 2)
+        monkeypatch.undo()
         [refused] = creates(ck, 2)
         assert refused["restore"]["object_id"] == object_id
+        assert len(refused["restore"]["note"]) > NOTE_MAX
         assert refused["initial_prompt"]["speaker"] == LINE
         assert not any("speaker_unsupported" in line for line in ck.lines)
+        # the hub learns which checkpoint this failed start had restored
+        [failed] = [item for item in await ck.pk.kit.of_kind("session_transition") if item["state"] == "failed"]
+        assert failed["restored_object"] == object_id
+        assert SCHEMAS.errors("outbox/objects.json#/$defs/body_session_transition", failed) == []
         # the cause is in the log line and in the chat of the task, not only `sandbox_failed`
         expected = (
             f"start_failed session_id={session_id(2)} reason=sandbox_failed step=create_session"
@@ -146,19 +185,24 @@ def test_a_checkpoint_the_hub_refuses_is_left_out_on_another_device_at_once(rig:
     run(rig, body)
 
 
-def test_a_newer_checkpoint_than_the_refused_one_is_restored(rig: Rig) -> None:
+def test_a_refused_checkpoint_is_not_replaced_by_an_older_one(rig: Rig) -> None:
+    """`context_refused`: only the task's branch and messages, never an older checkpoint of the cache."""
+
     async def body(env: Any) -> None:
-        ck = await ckit(env)
+        ck, older = await checkpointed(env)
         refused = forge(ck)
-        newer = forge(ck)
-        name_context(ck, 2, newer, context_refused={"object_id": refused})
-        assert (await start(ck))["restore"]["object_id"] == newer
+        name_context(ck, 2, refused)
+        ck.pk.kit.session_env.desired = {"sessions": [{**wire(desired(2)), "context_refused": {"object_id": refused}}]}
+        request = await start(ck)
+        assert "restore" not in request
+        assert older != refused
+        assert await fallback_reasons(ck) == ["restore_failed"]
 
     run(rig, body)
 
 
-def test_other_emergency_paths_do_not_send_to_the_branch(rig: Rig) -> None:
-    """Only a failed start from the checkpoint adds the branch line; a refused stage is the plain emergency path."""
+def test_every_restore_failed_sends_to_the_branch(rig: Rig) -> None:
+    """A refused stage leaves the workspace empty as well: the same line and the same sentence at the task."""
 
     async def body(env: Any) -> None:
         ck = await ckit(env)
@@ -167,7 +211,57 @@ def test_other_emergency_paths_do_not_send_to_the_branch(rig: Rig) -> None:
         ck.guest.fail["stage_context"] = GuestRefused("context_stage", 413, "size_exceeded")
         request = await start(ck)
         assert await fallback_reasons(ck) == ["restore_failed"]
-        assert RESTORE_FAILED_LINE not in request["harness"]["context_markdown"]
+        assert request["harness"]["context_markdown"].endswith(RESTORE_FAILED_LINE)
+
+    run(rig, body)
+
+
+def test_the_hub_hears_only_of_a_checkpoint_that_was_restored(rig: Rig) -> None:
+    """`restored_object` only to a hub that reads it, and only when the failed start had restored the checkpoint: a
+    start that took the emergency path, or a failure the checkpoint cannot have caused, names none."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        object_id = forge(ck)
+        refuse_restores_of(ck, object_id)
+        name_context(ck, 2, object_id)  # an older hub: no `restore_reports`
+        await failed_start(ck, 2)
+        name_reporting(ck, 3, object_id)  # the next start goes without it and fails as well
+        ck.guest.fail["put_credential"] = GuestRefused("credential", 500, "sandbox_failed")
+        await failed_start(ck, 3)
+        assert "restore" not in creates(ck, 3)[0]
+        failed = [item for item in await ck.pk.kit.of_kind("session_transition") if item["state"] == "failed"]
+        assert [item.get("restored_object") for item in failed] == [None, None]
+        async with env.pool.connection() as conn:
+            assert await store.unstarted_restore(conn, session_id(3)) is None
+
+    run(rig, body)
+
+
+def test_a_start_refused_for_capacity_in_between_does_not_end_the_wait(rig: Rig) -> None:
+    """A start that never got a VM (refused for lack of capacity) never got to its restore: the start after it still
+    goes without the failed checkpoint."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        object_id = forge(ck)
+        refuse_restores_of(ck, object_id)
+        name_context(ck, 2, object_id)
+        await failed_start(ck, 2)
+        await ck.pk.add_session(3, state="failed")
+        async with env.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE runner.session SET vm_id = NULL, created_at = (SELECT max(created_at) FROM runner.session)"
+                " + interval '1 second' WHERE id = %s",
+                (session_id(3),),
+            )
+            assert await store.restore_refused(conn, TASK, object_id, session_id(4))
+            # with a VM it would have been a start that got to its restore: then the checkpoint may be tried again
+            await conn.execute("UPDATE runner.session SET vm_id = 'vm-0000ffff' WHERE id = %s", (session_id(3),))
+            assert not await store.restore_refused(conn, TASK, object_id, session_id(4))
+            await conn.execute("UPDATE runner.session SET vm_id = NULL WHERE id = %s", (session_id(3),))
+        name_context(ck, 4, object_id)
+        assert "restore" not in await start(ck, 4)
 
     run(rig, body)
 
@@ -216,8 +310,8 @@ def test_a_refusal_at_another_field_is_no_older_guest() -> None:
     request = {"session_id": "s", "initial_prompt": prompt}
     elsewhere = GuestRefused("sessions", 400, "request_invalid", ["/restore/note"])
     assert without_speaker(request, elsewhere) is None
-    for pointers in (None, [], ["/initial_prompt"], ["/initial_prompt/speaker", "/restore/note"]):
-        older = GuestRefused("sessions", 400, "request_invalid", pointers)
+    for named in (None, [], ["/initial_prompt"], ["/initial_prompt/speaker", "/restore/note"]):
+        older = GuestRefused("sessions", 400, "request_invalid", named)
         assert without_speaker(request, older) == {"session_id": "s", "initial_prompt": {"prompt_id": "p", "text": "t"}}
     assert InitialPrompt("p", "t", speaker=LINE).body()["speaker"] == LINE
 
