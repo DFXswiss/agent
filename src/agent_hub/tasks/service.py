@@ -583,8 +583,12 @@ def add_prompt(
         main = _main(connection, task_id)
         window = context.config.device_online_seconds
         if main is None or main.state in ENDING or task.state == "closed":
-            # an agent starts (a captured task's first, or a new one after the last ended): todo becomes inProgress
-            fields.start_progress(connection, task.id)
+            # an agent starts (a captured task's first, or a new one after the last ended): todo becomes inProgress, and
+            # a closed task reopens (completed becomes inProgress through the trigger `task_status`); either change is
+            # a row `task.fields` of the task's history (ADR-455 section 1)
+            reopen = task.state == "closed"
+            if fields.start_progress(connection, task.id) or reopen:
+                audit(connection, actor, "task.fields", task, now, detail={"status": fields.IN_PROGRESS})
             decision = load.decide(
                 connection,
                 task.wg_id,
@@ -602,7 +606,7 @@ def add_prompt(
                 now,
                 actor=actor,
                 effects=outcome.effects,
-                reopen=task.state == "closed",
+                reopen=reopen,
                 triggered_by=user,
             )
             session_id = str(new_id)

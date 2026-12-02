@@ -91,6 +91,7 @@ class LinkRequest(BaseModel):
     link_id: str
     to_task_id: str
     kind: str
+    direction: str = links.OUT
 
 
 class FieldsRequest(BaseModel):
@@ -229,7 +230,8 @@ async def post_link(context: Context, principal: CurrentPrincipal, task: str, bo
     task_id = path_id(task)
     link_id, to_task_id = body_id(body.link_id, "/link_id"), body_id(body.to_task_id, "/to_task_id")
     kind = fields.check_code(body.kind, links.KINDS, "/kind")
-    write = functools.partial(links.create, link_id=link_id, to_task_id=to_task_id, kind=kind)
+    direction = fields.check_code(body.direction, (links.OUT, links.IN), "/direction")
+    write = functools.partial(links.create, link_id=link_id, to_task_id=to_task_id, kind=kind, direction=direction)
     return await asyncio.to_thread(write, context, user, task_id)
 
 

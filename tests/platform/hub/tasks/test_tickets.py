@@ -51,8 +51,19 @@ def _second_wg(desk: Desk, *writers: Actor) -> str:
     return wg
 
 
-def _link(actor: Actor, task: str, to: str, kind: str = "blocks", link: str | None = None, **options: Any) -> Any:
+def _link(
+    actor: Actor,
+    task: str,
+    to: str,
+    kind: str = "blocks",
+    *,
+    link: str | None = None,
+    direction: str | None = None,
+    **options: Any,
+) -> Any:
     body = {"link_id": link or new_id(), "to_task_id": to, "kind": kind}
+    if direction is not None:
+        body["direction"] = direction
     return actor.browser.post(f"/v1/tasks/{task}/links", json=body, **options)
 
 
@@ -136,11 +147,26 @@ def test_a_link_shows_on_both_tasks(desk: Desk) -> None:
     assert _link(writer, second, first, "blocks", link=link).json() == {"error": "id_conflict"}
     conflict = _link(writer, first, second)
     assert (conflict.status_code, conflict.json()) == (409, {"error": "conflict"})
-    # the other direction and another kind are links of their own
-    assert _link(writer, second, first).status_code == 200
+    # mutual blocks or duplicates contradict each other; another kind is a link of its own
+    mutual = _link(writer, second, first)
+    assert (mutual.status_code, mutual.json()) == (409, {"error": "conflict"})
     assert _link(writer, first, second, "duplicates").status_code == 200
+    assert _link(writer, second, first, "duplicates").json() == {"error": "conflict"}
+    assert _link(writer, second, first, "blocks", direction="in").json() == {"error": "conflict"}
     listed = sorted((item["kind"], item["direction"]) for item in _links(reader, first).json()["links"])
-    assert listed == [("blocks", "in"), ("blocks", "out"), ("duplicates", "out")]
+    assert listed == [("blocks", "out"), ("duplicates", "out")]
+    # direction in: written from the task's side, stored from the other task ("third is blocked by first")
+    third = _capture(desk)
+    inward = _link(writer, third, first, "blocks", direction="in")
+    assert inward.status_code == 200, inward.text
+    stored_in = inward.json()["link"]
+    assert (stored_in["from_task_id"], stored_in["to_task_id"], stored_in["direction"]) == (first, third, "in")
+    assert _links(reader, third).json()["links"] == [stored_in]
+    assert {**stored_in, "direction": "out"} in _links(reader, first).json()["links"]
+    repeated = _link(writer, third, first, "blocks", link=stored_in["link_id"], direction="in")
+    assert (repeated.status_code, repeated.json()) == (200, {"link": stored_in})
+    other_way = _link(writer, third, first, "blocks", link=stored_in["link_id"])
+    assert other_way.json() == {"error": "id_conflict"}
     # relates reads the same from both tasks: the reverse pair is the same link
     assert _link(writer, first, second, "relates").status_code == 200
     reverse = _link(writer, second, first, "relates")
@@ -182,11 +208,17 @@ def test_a_link_needs_two_readable_tasks_of_one_organization(desk: Desk) -> None
     # the task itself: unknown or not writable
     assert _link(writer, new_id(), second).status_code == 404
     assert _link(reader, first, second).status_code == 403
-    assert _link(writer, hidden, first).status_code == 403  # a known task the caller may not write
+    assert _link(writer, hidden, first).status_code == 404  # a task the caller does not read
+    # write access to either task is enough when both are readable
+    shared = _capture(desk, admin, _second_wg(desk, reader))
+    either = _link(reader, first, shared, "relates")
+    assert either.status_code == 200, either.text
+    assert _link(reader, first, shared, "duplicates", direction="in").status_code == 200
     # the same task, an unknown kind, malformed IDs
     for body, pointer in (
         ({"to_task_id": first, "kind": "blocks"}, "/to_task_id"),
         ({"to_task_id": second, "kind": "blocked-by"}, "/kind"),
+        ({"to_task_id": second, "kind": "blocks", "direction": "both"}, "/direction"),
         ({"to_task_id": "task", "kind": "blocks"}, "/to_task_id"),
     ):
         response = writer.browser.post(
@@ -208,7 +240,8 @@ def test_a_link_needs_two_readable_tasks_of_one_organization(desk: Desk) -> None
     # the admin reads both workgroups: a link to the hidden task is listed for the admin only
     assert _link(admin, hidden, first, "relates").status_code == 200
     assert _link(admin, first, second, "relates").status_code == 200
-    assert sorted(item["from_task_id"] for item in _links(admin, first).json()["links"]) == sorted([hidden, first])
+    found = sorted(item["from_task_id"] for item in _links(admin, first).json()["links"])
+    assert found == sorted([hidden, first, first, shared])
     assert [item["to_task_id"] for item in _links(writer, first).json()["links"]] == [second]
     assert _links(writer, hidden).status_code == 404
     assert _links(writer, new_id()).status_code == 404
@@ -319,6 +352,32 @@ def test_the_checks_of_a_task_a_session_captures_for_a_person(desk: Desk) -> Non
                 effects=Effects(),
             )
         assert known.value.code == "id_conflict"
+
+
+def test_the_status_the_hub_changes_itself_reaches_the_history(desk: Desk) -> None:
+    """The first prompt of a captured task (todo -> inProgress) and a prompt that reopens a closed task (completed ->
+    inProgress) write `task.fields {status}` like a person's change (ADR-455 section 1); a prompt that changes no status
+    writes none."""
+    writer = desk.scene.writer
+    task = _capture(desk)
+
+    def statuses() -> list[Any]:
+        rows = desk.rows(
+            "SELECT actor_id::text, detail FROM hub.audit WHERE action = 'task.fields' AND task_id = %s ORDER BY seq",
+            task,
+        )
+        return [(actor, detail.get("status")) for actor, detail in rows]
+
+    assert desk.prompt(writer, task).status_code == 200
+    assert statuses() == [(writer.id, "inProgress")]
+    assert desk.task(task)["status"] == "inProgress"
+    assert desk.prompt(writer, task).status_code == 200
+    assert statuses() == [(writer.id, "inProgress")]
+    assert writer.browser.put(f"/v1/tasks/{task}/fields", json={"status": "completed"}).status_code == 200
+    assert desk.prompt(writer, task).status_code == 200
+    assert (desk.task(task)["state"], desk.task(task)["status"]) != ("closed", "completed")
+    assert statuses() == [(writer.id, "inProgress"), (writer.id, "completed"), (writer.id, "inProgress")]
+    assert len(audit_rows(desk, "task.fields")) == 3
 
 
 def test_the_history_of_a_task_through_the_org_audit(desk: Desk) -> None:

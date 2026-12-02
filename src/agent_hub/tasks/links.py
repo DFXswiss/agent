@@ -5,13 +5,16 @@ the time - so the hub keeps it and shows it on both tasks. `blocks` reads "is bl
 `duplicates` "is duplicated by"; `relates` reads the same from both. Seen from a task a link is `out` (the task is
 `from_task_id`) or `in` (it is `to_task_id`).
 
-- `create` (`POST /v1/tasks/{task}/links`, `task:write` on `task`): the other task must lie in the same organization
-  and be readable by the caller (`404 not_found` otherwise, also for an unknown task); the same task twice is
-  `400 request_invalid` (pointer `/to_task_id`), an unknown kind as well (pointer `/kind`, checked by the route). The
+- `create` (`POST /v1/tasks/{task}/links`, rights `task:read` + `task:write`): both tasks lie in one organization and
+  are readable by the caller (`404 not_found` otherwise, also for an unknown task), and the caller writes either of
+  them (`403 forbidden` otherwise). `direction` `out` (default) stores the link from `task` to `to_task_id`, `in` from
+  `to_task_id` to `task` ("task is blocked by X" written from the task's side). The same task twice is
+  `400 request_invalid` (pointer `/to_task_id`), an unknown kind or direction as well (checked by the route). The
   client chooses `link_id`: a repetition with the same ID and fields answers the stored link and changes nothing,
-  other fields under that ID are `409 id_conflict`, the same pair and kind under another ID `409 conflict` - for
-  `relates` also the reverse pair (the unique index `task_link_relates`). A task holds at most `LIST_MAX` links: a new
-  link to or from a task that has them is `413 quota_exceeded` with `detail.quota {scope: task, limit, used}`.
+  other fields under that ID are `409 id_conflict`, the same pair and kind under another ID `409 conflict` - either
+  way round (the unique index `task_link_pair`: `relates` reads the same from both tasks, mutual `blocks` or
+  `duplicates` contradict each other). A task holds at most `LIST_MAX` links: a new link to or from a task that has
+  them is `413 quota_exceeded` with `detail.quota {scope: task, limit, used}`, counted under the locks of both tasks.
 - `delete` (`DELETE /v1/tasks/{task}/links/{link}`, rights `task:read` + `task:write`): `task` must be one of the
   link's two tasks and readable by the caller (`404 not_found` otherwise, also for a link that is gone); the caller
   needs `task:write` on either of them (`403 forbidden` otherwise).
@@ -99,16 +102,22 @@ def _stored(connection: Connection, link_id: UUID, lock: str = "") -> tuple[Any,
 
 
 def create(
-    context: HubContext, user: UUID, task_id: UUID, *, link_id: UUID, to_task_id: UUID, kind: str
+    context: HubContext,
+    user: UUID,
+    task_id: UUID,
+    *,
+    link_id: UUID,
+    to_task_id: UUID,
+    kind: str,
+    direction: str = OUT,
 ) -> dict[str, Any]:
-    """`POST /v1/tasks/{task}/links` (module docstring); `kind` is one of `KINDS` (the route checked it)."""
-    from agent_hub.tasks.service import task_for_write  # noqa: PLC0415 - the service imports the tasks area
-
+    """`POST /v1/tasks/{task}/links` (module docstring); `kind` is one of `KINDS` and `direction` `out` or `in` (the
+    route checked both)."""
     if to_task_id == task_id:
         raise HubError("request_invalid", detail={"pointers": ["/to_task_id"]})
     now = context.clock()
     with context.pool.connection() as connection, connection.transaction():
-        task = task_for_write(connection, user, task_id)
+        task = _readable(connection, user, task_id)
         other = _task_row(connection, to_task_id)
         if (
             other is None
@@ -116,28 +125,33 @@ def create(
             or not rights.can(connection, user, rights.TASK_READ, wg_id=other.wg_id)
         ):
             raise HubError("not_found")
+        if not any(rights.can(connection, user, rights.TASK_WRITE, wg_id=row.wg_id) for row in (task, other)):
+            raise HubError("forbidden")
+        source, target = (task, other) if direction == OUT else (other, task)
         stored = _stored(connection, link_id)
         if stored is not None:
-            if (stored[2], stored[3], stored[4]) != (task_id, to_task_id, kind):
+            if (stored[2], stored[3], stored[4]) != (source.id, target.id, kind):
                 raise HubError("id_conflict")
             unchanged()
             return {"link": link_json(stored, task_id)}
         _check_room(connection, (task_id, to_task_id))
-        # the unique constraint and `task_link_relates` decide a link that exists under another ID (a concurrent create
-        # of this ID ends here as well; its repetition then answers the stored link)
+        # `task_link_pair` decides a link that exists under another ID, either way round (a concurrent create of this
+        # ID ends here as well; its repetition then answers the stored link)
         inserted = connection.execute(
             f"INSERT INTO hub.task_link ({_COLUMNS}) VALUES (%s, %s, %s, %s, %s, %s, %s)"
             f" ON CONFLICT DO NOTHING RETURNING {_COLUMNS}",
-            (link_id, task.org_id, task_id, to_task_id, kind, user, now),
+            (link_id, task.org_id, source.id, target.id, kind, user, now),
         ).fetchone()
         if inserted is None:
             raise HubError("conflict")
-        _audit_both(connection, "task.link", inserted, (task, other), user=user, now=now)
+        _audit_both(connection, "task.link", inserted, (source, target), user=user, now=now)
         return {"link": link_json(inserted, task_id)}
 
 
 def _check_room(connection: Connection, tasks: tuple[UUID, UUID]) -> None:
-    """Each task holds fewer than `LIST_MAX` links (`413 quota_exceeded` otherwise), so the list never cuts."""
+    """Each task holds fewer than `LIST_MAX` links (`413 quota_exceeded` otherwise), so the list never cuts. Both task
+    rows are locked first, in the order of their IDs, so concurrent links to the same task count one after the other."""
+    connection.execute("SELECT id FROM hub.task WHERE id = ANY(%s) ORDER BY id FOR UPDATE", (sorted(tasks),))
     for task in tasks:
         used = cast(
             tuple[int],

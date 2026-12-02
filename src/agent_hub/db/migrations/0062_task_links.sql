@@ -3,10 +3,11 @@
 --
 -- A link is plaintext metadata - two task IDs, a kind code, the user who made it and the time - so the hub keeps it and
 -- shows it on both tasks without a scan of sealed events. `blocks` reads "is blocked by" and `duplicates` "is duplicated
--- by" from the other task; `relates` reads the same from both, so it exists once per unordered pair
--- (`task_link_relates`). The same pair and kind exist once; a task never links
--- to itself. A deleted task deletes its links. `task_link_to` serves the links that point at a task; the unique
--- constraint serves those that start at it.
+-- by" from the other task; `relates` reads the same from both. One link of a kind exists per unordered pair
+-- (`task_link_pair`): `relates` both ways would be the same link, mutual `blocks` or `duplicates` contradict each
+-- other. A task never links to itself. A deleted task deletes its links. `task_link_from` and `task_link_to` serve the
+-- links of a task. Like `hub.task` (`org_id`, `owner_id`, `assignee_id`), the organization and the user are plain IDs
+-- without a foreign key: an export restores the rows in any order and a user's account may be deleted.
 
 CREATE TABLE hub.task_link (
   id            uuid        PRIMARY KEY,
@@ -16,14 +17,13 @@ CREATE TABLE hub.task_link (
   kind          text        NOT NULL CHECK (kind IN ('relates', 'blocks', 'duplicates')),
   created_by    uuid        NOT NULL,
   created_at    timestamptz NOT NULL,
-  UNIQUE (from_task_id, to_task_id, kind),
   CHECK (from_task_id <> to_task_id)
 );
 
+CREATE UNIQUE INDEX task_link_pair
+  ON hub.task_link (LEAST(from_task_id, to_task_id), GREATEST(from_task_id, to_task_id), kind);
+CREATE INDEX task_link_from ON hub.task_link (from_task_id);
 CREATE INDEX task_link_to ON hub.task_link (to_task_id);
--- `relates` reads the same from both tasks: one link per unordered pair
-CREATE UNIQUE INDEX task_link_relates ON hub.task_link (LEAST(from_task_id, to_task_id), GREATEST(from_task_id, to_task_id))
-  WHERE kind = 'relates';
 
 REVOKE ALL ON hub.task_link FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE, DELETE ON hub.task_link TO {writer};

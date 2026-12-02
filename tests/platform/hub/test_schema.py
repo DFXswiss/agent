@@ -1135,12 +1135,10 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         ("task", "(wg_id, status, last_activity_at DESC, id DESC)"),  # KOR-77, migration 0044 (ADR-107)
         ("task", "(wg_id, assignee_id, last_activity_at DESC, id DESC) WHERE (assignee_id IS NOT NULL)"),
         ("task", "(wg_id, topic_id, last_activity_at DESC, id DESC) WHERE (topic_id IS NOT NULL)"),
-        ("task_link", "(from_task_id, to_task_id, kind)"),  # ADR-455 section 4, migration 0062_task_links
+        # ADR-455 section 4, migration 0062_task_links: one link of a kind per unordered pair
+        ("task_link", "(LEAST(from_task_id, to_task_id), GREATEST(from_task_id, to_task_id), kind)"),
+        ("task_link", "(from_task_id)"),
         ("task_link", "(to_task_id)"),
-        (
-            "task_link",
-            "(LEAST(from_task_id, to_task_id), GREATEST(from_task_id, to_task_id)) WHERE (kind = 'relates'::text)",
-        ),
     ],
 )
 def test_named_indexes(owner: psycopg.Connection[Any], table: str, definition: str) -> None:
