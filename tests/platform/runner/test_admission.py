@@ -10,6 +10,8 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from types import SimpleNamespace
 from typing import Any
 
+import pytest
+
 from agent_runner import admission
 from agent_runner.admission import CI, MACOS_VMS_MAX, SESSION, WORK, Admission, Demand, Device, Ticket, Verdict
 
@@ -200,6 +202,30 @@ def test_the_cpu_is_judged_by_idle_cores_not_by_the_load_average() -> None:
     assert (asyncio.run(gate.cpu_ok(SESSION)), asyncio.run(gate.cpu_ok(WORK))) == (True, False)  # work VMs wait first
     gate.cpu_sample, gate.sample = measured(0.5), None
     assert asyncio.run(gate.cpu_ok(SESSION)) is False  # no core idle at all
+
+
+@pytest.mark.parametrize("percent", [100, 150, 400])
+def test_a_bound_of_100_percent_or_more_keeps_no_reserve_but_the_session_core(percent: int) -> None:
+    """`CPU_LOAD_MAX_PERCENT` above 100 (the host's workaround of Release 44) means no reserve - never a negative one,
+    which would admit work VMs on no idle core and take the core a session's start needs."""
+    gate = Admission(cpu_load_max=percent / 100, clock=lambda: 0.0, cpu_sample=measured(1.5))
+    assert asyncio.run(gate.cpu_numbers(WORK))["reserve_cores"] == admission.SESSION_CORES
+    assert (asyncio.run(gate.cpu_ok(SESSION)), asyncio.run(gate.cpu_ok(WORK))) == (True, False)
+
+
+def test_a_vm_no_request_waited_for_holds_its_boot_cores_too() -> None:
+    """A warm pool clone (`booting`) holds `START_CORES` like an admitted VM, and leaves the holds of sessions alone."""
+    gate = Admission(cpu_load_max=1.0, clock=lambda: 0.0, cpu_sample=measured(2.5))
+
+    async def body() -> tuple[bool, bool, int]:
+        await gate.refused(SESSION, VM)
+        before = await gate.cpu_ok(SESSION)
+        gate.booting()
+        gate.booting()
+        return before, await gate.cpu_ok(SESSION), len(gate.live())
+
+    assert asyncio.run(body()) == (True, False, 1)
+    assert gate.starting() == 2 * admission.START_CORES
 
 
 def test_waiting_requests_are_admitted_one_by_one_with_the_ones_just_started() -> None:

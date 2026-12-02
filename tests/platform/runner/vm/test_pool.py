@@ -321,6 +321,33 @@ def test_the_pool_waits_while_no_core_is_free_for_a_session(harness: Harness) ->
     assert harness.vms() == []
 
 
+def test_each_pool_clone_holds_its_boot_cores(harness: Harness) -> None:
+    """Review of Release 44: a pool clone boots like every other VM - the admission counts it (`booting`), and a second
+    clone of the same round starts only when the CPU still admits it with the first one booting."""
+    harness.add_golden()
+    harness.settings = VmSettings(**{**SETTINGS.__dict__, "pool_size": 3})
+    in_flight: list[int] = []
+
+    async def body(manager: VmManager) -> Any:
+        gate = manager.env.admission
+        original = manager.provisioner.create
+
+        async def one_core(kind: str = "session") -> bool:
+            return len(gate.starts) < 1  # room for the boot of one VM
+
+        async def create(*args: Any, **kwargs: Any) -> str:
+            in_flight.append(manager.pool.filling)
+            return await original(*args, **kwargs)
+
+        gate.cpu_ok = one_core  # type: ignore[method-assign]
+        manager.provisioner.create = create  # type: ignore[method-assign]
+        return await manager.refill(), len(gate.starts)
+
+    assert harness.run(body) == (1, 1)
+    assert in_flight == [1]
+    assert [row["state"] for row in harness.vms()] == ["pool"]
+
+
 def test_refill_fills_up_to_pool_size_two_in_parallel(harness: Harness) -> None:
     # A larger size than the runner ever uses (it is fixed at 1), only to see the two clones in flight.
     harness.add_golden()

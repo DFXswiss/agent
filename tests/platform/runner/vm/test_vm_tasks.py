@@ -306,7 +306,11 @@ def test_vm_state_goes_to_the_outbox_and_the_heartbeat(harness: Harness, fake_cl
             async def idle() -> float:  # the test machine's own load and disk do not decide here
                 return 0.0
 
+            async def all_idle() -> admission.CpuSample:  # nor its busy cores (the admission measures them, Release 44)
+                return admission.CpuSample(64.0, 64, "top")
+
             manager.env.admission.cpu_load = idle
+            manager.env.admission.cpu_sample = all_idle
             disk_free = manager.env.disk_free_mib
             manager.env.disk_free_mib = lambda: None if disk_free() is None else 1_000_000
             await manager.reconcile()

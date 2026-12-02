@@ -171,16 +171,17 @@ AGENT_UNIT_RE = re.compile(
 )
 # A session start never waits longer than this for the startup reconciliation (task `vm-pool`).
 RECONCILE_WAIT_S = 60.0
+PASSING = frozenset({"cpu", "disk", "turn"})
+"""Refusals of a slot that pass on their own within a minute (`ensure_vm`): a CPU peak such as a golden build or a
+burst of VMs booting (`admission.START_S`), disk freed by a finished build, the turn of a request of another kind.
+Memory is not among them: its refusal comes only after idle VMs were asked to give room back."""
+SLOT_WAIT_S = 60.0
+"""How long a session start waits for a passing refusal (`PASSING`) before it is refused `capacity_exhausted`: twice the
+boot of a VM (`admission.START_S`), and after a golden build the starts got through 32 s after the first refusal
+(Release 44)."""
+SLOT_WAIT_STEP_S = 2.0
 # A VM made for one task (ADR-112) is deleted at the earliest this long after its last use, so a resume that has made
 # it but not yet named it on the session row never loses it.
-PASSING = frozenset({"cpu", "disk", "turn"})
-"""Refusals of a slot that pass on their own within a minute (`_slot`): the CPU's 1-minute load average after a peak
-such as a golden build, disk freed by a finished build, the turn of a request of another kind. Memory is not among them:
-its refusal comes only after idle VMs were asked to give room back."""
-SLOT_WAIT_S = 60.0
-"""How long a session start waits for a passing refusal (`PASSING`) before it is refused `capacity_exhausted`: the
-1-minute load average falls below its bound within about a minute of the peak's end (Release 44: 32 s)."""
-SLOT_WAIT_STEP_S = 2.0
 DEDICATED_GRACE_S = 300.0
 
 Unreachable = Callable[[VmRow], Awaitable[None]]
@@ -368,26 +369,36 @@ class VmManager:
             await asyncio.wait_for(self._reconciled.wait(), RECONCILE_WAIT_S)
         except TimeoutError:
             raise RunnerError("vm_start_failed", "reconcile") from None
-        placement = Placement()
         logged = session_id if session_id is not None or bond is None or bond.vm_id is None else bond.session_id
         resume = session_id is None and bond is not None and bond.vm_id is not None
-        async with self.lock(wg_id):
-            if resume:
-                self._release(str(logged))  # a hold of an earlier attempt never counts against the session itself
-            try:
-                if dedicated is None:
-                    row = await self._choose(org_id, wg_id, prefer, placement, bond, avoid=frozenset(avoid))
+        waited = 0.0
+        while True:
+            placement = Placement()
+            async with self.lock(wg_id):
+                if resume:
+                    self._release(str(logged))  # a hold of an earlier attempt never counts against the session itself
+                try:
+                    if dedicated is None:
+                        row = await self._choose(org_id, wg_id, prefer, placement, bond, avoid=frozenset(avoid))
+                    else:
+                        row = await self._dedicated(org_id, wg_id, prefer, dedicated, placement)
+                except RunnerError as exc:
+                    if exc.code != "capacity_exhausted" or exc.name not in PASSING or waited >= SLOT_WAIT_S:
+                        self._placed(wg_id, logged, None, placement, code=exc.code, detail=exc.name)
+                        raise
+                    reason = str(exc.name)
                 else:
-                    row = await self._dedicated(org_id, wg_id, prefer, dedicated, placement)
-            except RunnerError as exc:
-                self._placed(wg_id, logged, None, placement, code=exc.code, detail=exc.name)
-                raise
-            if session_id is not None:
-                await records.assign_session(self.env.db, session_id, row.id)
-            elif resume:
-                self.env.held.setdefault(row.id, {})[str(logged)] = self.env.clock()
-            self._placed(wg_id, logged, row, placement)
-            return row
+                    if session_id is not None:
+                        await records.assign_session(self.env.db, session_id, row.id)
+                    elif resume:
+                        self.env.held.setdefault(row.id, {})[str(logged)] = self.env.clock()
+                    self._placed(wg_id, logged, row, placement)
+                    return row
+            # A slot refused for a passing peak (`PASSING`): wait outside the workgroup lock - the workgroup's resumes
+            # and starts that need no new slot go on meanwhile - and choose again with fresh measurements.
+            self.env.log("vm.slot_wait", {"wg_id": wg_id, "reason": reason, "waited_s": int(waited)})
+            await self.env.sleep(SLOT_WAIT_STEP_S)
+            waited += SLOT_WAIT_STEP_S
 
     def _release(self, session_id: str) -> None:
         """Drop the hold of `session_id` (`VmEnv.held`) and every hold older than `room.HOLD_S`, also on VMs no
@@ -719,8 +730,8 @@ class VmManager:
         except RunnerError as exc:
             env.log("vm.golden_replace_failed", {"vm_id": row.id, "code": exc.code, "reason": exc.name or "none"})
             if exc.code == "capacity_exhausted":
-                # the restart needs the same slot the replacement was refused (`_take_slot`, after its wait for a
-                # passing peak): a second check would only refuse again at once (Release 44)
+                # the restart needs the same slot the replacement was refused (`_take_slot`): a second check would only
+                # refuse again at once; a passing peak is waited for by `ensure_vm` (Release 44)
                 raise
             # a failed clone: the session goes on on the old golden; the switch tries again later
             return await self._restart(row)
@@ -917,24 +928,10 @@ class VmManager:
         its reservation to the end (a `stopping` row it restarts counts twice meanwhile, on the safe side).
         """
         # Check and claim under the pool's slot lock (the check awaits the store): a concurrent clone, restart or
-        # refill sees the slot as used. A session start (`evict`) refused for a passing peak - the CPU's 1-minute load,
-        # the disk, the turn of another kind - checks again outside the lock for up to `SLOT_WAIT_S` before it is
-        # refused (Release 44: the load of a golden build refused three starts for 30 s with the RAM two-thirds free).
-        waited = 0.0
-        while True:
-            try:
-                async with self.pool.slot_lock:
-                    await self._free_slot(wg_id, evict=evict)
-                    self.reserved += 1
-                break
-            except RunnerError as exc:
-                if not evict or exc.name not in PASSING or waited >= SLOT_WAIT_S:
-                    raise
-                self.env.log(
-                    "vm.slot_wait", {"wg_id": wg_id or "none", "reason": str(exc.name), "waited_s": int(waited)}
-                )
-                await self.env.sleep(SLOT_WAIT_STEP_S)
-                waited += SLOT_WAIT_STEP_S
+        # refill sees the slot as used. A refusal for a passing peak is waited for by `ensure_vm`, outside every lock.
+        async with self.pool.slot_lock:
+            await self._free_slot(wg_id, evict=evict)
+            self.reserved += 1
         held = True
 
         def release() -> None:

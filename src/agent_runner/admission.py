@@ -3,9 +3,9 @@
 Every VM a device starts passes this admission: workgroup VMs with their sessions (`SESSION`), work, browser and test
 VMs (`WORK`), and later the CI VMs of 16-ci-runners.md (`CI`), which plug into it without a second mechanism. It
 admits only what is physically free - RAM above the host's base need (4 GiB measured, or `MEMORY_RESERVE_MIB`), each
-VM with its host share (`vm.capacity.vm_footprint_mib`), the host's CPU load (about 1-2 cores stay free, or
-`CPU_LOAD_MAX_PERCENT`), disk, at most `MACOS_VMS_MAX` macOS VMs per Mac - in one transaction: `lock` is held from the
-check to the claim (the row in the store, or `pending` while a workgroup VM is being cloned), by every area.
+VM with its host share (`vm.capacity.vm_footprint_mib`), idle CPU cores (**CPU** below), disk, at most
+`MACOS_VMS_MAX` macOS VMs per Mac - in one transaction: `lock` is held from the check to the claim (the row in the
+store, or `pending` while a workgroup VM is being cloned), by every area.
 
 There is no fixed number and no fixed share for any kind, CI included (decision of the client, 2026-11-26: "wenn es
 nur ci runnerbedarf gibt, dann darf es auch 100% sein ... immer der von dem es am wenigsten aktive gibt"): a kind
@@ -236,12 +236,16 @@ class Admission:
 
     async def started(self, kind: str) -> None:
         """A VM of `kind` was admitted: it holds `START_CORES` while it boots, and a session's hold ends."""
-        self.starts.append(self.clock())
+        self.booting()
         self.refusals.pop(kind, None)
         found = self.hold(kind)
         if found is not None:
             self.tickets.remove(found)
             await self.mirror()
+
+    def booting(self) -> None:
+        """A VM starts that no request waited for (a warm pool clone): it holds `START_CORES` for `START_S`."""
+        self.starts.append(self.clock())
 
     async def mirror(self) -> None:
         """Mirror the holds in `runner.workvm_wait` (kind, since, until) for the status; failures are ignored."""
@@ -318,7 +322,7 @@ class Admission:
             load = await self.cpu_load()
             return {"load_pct": round(load * 100), "max_pct": round(self.cpu_load_max * 100), "source": "load"}
         sample = await self.cpu()
-        reserve = sample.cores * (1 - self.cpu_load_max)
+        reserve = max(sample.cores * (1 - self.cpu_load_max), 0.0)  # above 100 %: no reserve, never a negative one
         above = 0.0 if kind == SESSION else reserve + SESSION_CORES
         return {
             "idle_cores": sample.idle_cores,

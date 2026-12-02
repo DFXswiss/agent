@@ -558,6 +558,13 @@ class Pool:
                 count = await self.missing(golden)
                 if count == 0 or golden is None:
                     return added
+                # Each clone boots with `START_CORES` (admission, Release 44): a second one only when the CPU still
+                # admits it after the first, and the next admission sees both.
+                admission, taken = self.env.admission, 0
+                while taken < count and (taken == 0 or await admission.cpu_ok(SESSION)):
+                    admission.booting()
+                    taken += 1
+                count = taken
                 # Claimed under the slot lock, so a concurrent clone or restart sees them as used.
                 self.filling += count
             results = await asyncio.gather(

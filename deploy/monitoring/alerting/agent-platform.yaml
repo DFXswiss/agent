@@ -68,14 +68,14 @@
 # kernel reports memory pressure: agent_runner_vm_memory_state is low or
 # critical (ADR-364 addendum 1). The VM takes no new session meanwhile.
 #
+# agent-runner-vm-oom-kill (critical, 0m). The kernel of a VM ended a process
+# for lack of memory: agent_runner_vm_oom_kills_total rose within 10 minutes.
+#
 # agent-runner-admission-wait (warning, 0m). A request waited more than two
 # minutes in the device's admission: agent_runner_admission_wait_seconds of a
 # kind (session, work, ci) is over 120. The runner log line
 # runner.workvm admission_wait (or runner.vm.slot_refused) names the reason
 # and its numbers (Release 44).
-#
-# agent-runner-vm-oom-kill (critical, 0m). The kernel of a VM ended a process
-# for lack of memory: agent_runner_vm_oom_kills_total rose within 10 minutes.
 #
 # agent-hub-database-per-task (warning, 30m). The hub database is larger than
 # 50 MiB per active task (agent_hub_database_bytes_per_active_task of the hub's

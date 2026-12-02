@@ -348,7 +348,29 @@ def test_a_start_after_a_golden_build_waits_for_the_passing_cpu_peak(harness: Ha
     refused = [fields for name, fields in harness.logs if name == "vm.slot_refused"]
     assert refused == [{"wg_id": WG_A, "reason": "cpu", "load_pct": 137, "max_pct": 100, "source": "load"}] * 3
     assert [fields["waited_s"] for name, fields in harness.logs if name == "vm.slot_wait"] == [0, 2, 4]
-    assert not [fields for name, fields in harness.logs if name == "vm.golden_replace_failed"]
+    failed = [fields["reason"] for name, fields in harness.logs if name == "vm.golden_replace_failed"]
+    assert failed == ["cpu"] * 3  # each check is a new choice outside the lock; the stopped VM is never restarted
+    assert not [fields for name, fields in harness.logs if name == "vm.placement" and "code" in fields]  # no refusal
+
+
+def test_the_wait_for_a_passing_peak_leaves_the_workgroup_lock_free(harness: Harness) -> None:
+    """Review of Release 44: a start waiting for a passing CPU peak must not hold its workgroup's lock - the
+    workgroup's resumes and starts on a VM with room would wait behind it for up to `SLOT_WAIT_S` each."""
+    golden_just_ready(harness)
+
+    async def body(manager: VmManager) -> Any:
+        busy_cpu(manager, 2)
+        locked: list[bool] = []
+
+        async def sleep(seconds: float) -> None:
+            locked.append(manager.lock(WG_A).locked())
+
+        manager.env.sleep = sleep
+        row = await manager.ensure_vm(ORG, WG_A)
+        return row, locked
+
+    row, locked = harness.run(body)
+    assert (row.golden_version, locked) == ("g2", [False, False])
 
 
 def test_a_lasting_cpu_shortage_refuses_the_start_once_with_its_reason(harness: Harness) -> None:
