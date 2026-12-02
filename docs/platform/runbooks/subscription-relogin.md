@@ -36,15 +36,18 @@ signs in with the account of the first.
    agent-platform subscriptions login --id <subscription_id>
    ```
 
-   Open the link of `next` in that browser. Note `<request_id>` and the `code_challenge` of the link.
+   The tool prints the authorization link ("authorize the Claude login at: …") and opens it by itself in the
+   program of `AGENT_PLATFORM_BROWSER`, else in the system's default browser. If that is not the browser of step 1,
+   close the tab it opened and open the link in the browser of step 1; or set `AGENT_PLATFORM_BROWSER` to that browser
+   before the command. Note `<request_id>` and the `state` and `code_challenge` of the link.
 3. **Set the address yourself.** Clear the address field and type `<address>`, then read it back. The field may be
    filled from the record (login hint), and that value can be stale.
 4. **Continue with email.** The person clicks "Continue with email".
 5. **Magic link.** Take the newest mail of claude.ai from the subscription's mailbox (look in spam too) and open its
    link in the **same** browser. If a code is shown, enter it in the tab that waits for it.
-6. **Check before "Authorize".** The page says "Signed in as `<address>`", and its `state` (in the address bar) equals
-   the `code_challenge` of the link of step 2. If either differs, do not authorize: close the tab, sign out (step 1)
-   and start again at step 2.
+6. **Check before "Authorize".** The page says "Signed in as `<address>`", and the `state` and `code_challenge` in its
+   address bar equal those of the link of step 2: the page belongs to this request, not to an older one. If anything
+   differs, do not authorize: close the tab, sign out (step 1) and start again at step 2.
 7. **Send the code.** Authorize, copy the shown code and send it on stdin:
 
    ```sh
