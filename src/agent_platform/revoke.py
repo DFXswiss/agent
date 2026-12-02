@@ -1,10 +1,11 @@
 """Real revocation of an agent (ADR-082 sections 4 and 9; twin of the web client's revocation and its background
 clean-up).
 
-- `agents revoke --id <agent>` of another agent of the user (an old orchestrator): the hub refuses its key at once
-  (`DELETE /v1/me/agents/{id}`), then the agent is removed from every log of the user in which it is still active
-  (`remove{subject: agent}` with the rotation of its R and the wraps of the new epochs for every remaining reader,
-  `membership.submit`), then the user's `CK` is rotated and the user's records are re-encrypted
+- `agents revoke --id <agent>` of another agent of the user (an old orchestrator): the agent is removed from every log
+  of the user in which it is still active (`remove{subject: agent}` with the rotation of its R and the wraps of the new
+  epochs for every remaining reader, `membership.submit`), so the logs record the revocation by its owner (ADR-082
+  section 9.1 as amended), then the hub refuses its key (`DELETE /v1/me/agents/{id}`, also when a removal failed),
+  then the user's `CK` is rotated and the user's records are re-encrypted
   (`credkey.rotate_if_owed`: the agent was a credential reader and lost it). Nothing new is wrapped to its key.
 - `agents revoke --id <this agent>`: an agent with its own identity first leaves every log in which it is active
   (`remove{subject: self, by: self}`: its R becomes `pending` and is rotated by its user's other clients or the
@@ -120,8 +121,11 @@ def agents_revoke(account: Account, agent: str | None, every: bool) -> dict[str,
     result: dict[str, Any] = {}
     if agent is not None and not itself:
         target = uuid_argument(agent)
-        account.call("DELETE", f"/v1/me/agents/{segment(target)}")
-        result = {"revoked": 1, "agent_id": target, "removed": cleanup(account, {target})}
+        try:  # the logs record the revocation first (ADR-082 section 9.1 as amended); the key is refused in any case
+            removed = cleanup(account, {target})
+        finally:
+            account.call("DELETE", f"/v1/me/agents/{segment(target)}")
+        result = {"revoked": 1, "agent_id": target, "removed": removed}
     if every:
         result = {
             "removed": cleanup(account, {a for found in _others(account, _logs(account)).values() for a in found})

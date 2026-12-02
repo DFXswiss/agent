@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import {
   confirmationBatches,
   confirmPairing,
+  endedAgents,
   loopbackForm,
   lookupPairing,
   PAIRING_TTL_MS,
@@ -33,7 +34,8 @@ import { AGENT as AGENT_KIND, epochKey } from '../../../src/core/log/state';
 import { setProfile } from '../../../src/core/store/slices/me';
 import { blockOrg, orgEntry } from '../../../src/core/store/slices/orgs';
 import { actor, type Actor } from '../log/world';
-import type { AgentEntry } from '../../../src/core/store/slices/agents';
+import { type AgentEntry, setAgents } from '../../../src/core/store/slices/agents';
+import { noteDisconnected } from '../../../src/core/agents/disconnected';
 import { Identity } from '../../../src/core/crypto/keys';
 import { b64uDecode, b64uEncode } from '../../../src/core/encoding/b64u';
 import { HubError } from '../../../src/core/net/signedFetch';
@@ -69,6 +71,24 @@ const errorOf = async (run: () => Promise<unknown>) => {
   }
   return 'none';
 };
+
+const entry = (state: AgentEntry['state'], agentId = AGENT): AgentEntry => ({
+  agentId,
+  state,
+  label: null,
+  createdAt: 'x',
+  confirmedAt: 'x',
+  claimedAt: null,
+  lastUsedAt: null,
+  revokedAt: null,
+  replaces: null,
+  remote: true,
+  ownIdentity: true,
+  heldIdentity: false,
+  gen: 1,
+  revokedReason: null,
+  sessionId: null,
+});
 
 describe('lookupPairing', () => {
   it('returns the keys and times of an open pairing whose keys match the link', async () => {
@@ -273,6 +293,43 @@ describe('confirmPairing', () => {
     expect(entry.keys.has(epochKey('org', t.org, 2))).toBe(false);
   });
 
+  it('removes an active agent that was revoked otherwise before it adds the new one', async () => {
+    const t = await confirmWorld();
+    const [old, next] = [await actor('disconnected bot'), await actor('next bot')];
+    t.world.add(old, next);
+    await confirmPairing(t.context, await prepare(t, old, 1));
+    const types = async () =>
+      (await confirmationBatches(t.context, await prepare(t, next, 2))).batches[0]!.entries.map((entry) =>
+        String(entry.body.type),
+      );
+    expect((await types())[0]).toBe('agent_add'); // only replaced: the add replaces it
+    noteDisconnected(old.id);
+    expect((await types()).slice(0, 2)).toEqual(['remove', 'agent_add']);
+  });
+
+  it('names the agents revoked otherwise than by a replacement', async () => {
+    const t = await confirmWorld();
+    const listed = (agentId: string, state: AgentEntry['state'], revokedReason: string | null): AgentEntry => ({
+      ...entry(state, agentId),
+      revokedReason,
+    });
+    setAgents(t.store, [
+      listed('a-expired', 'expired', null),
+      listed('a-revoked', 'revoked', 'revoked'),
+      listed('a-replaced', 'revoked', 'replaced'),
+      listed('a-active', 'active', null),
+    ]);
+    const ended = endedAgents(t.store);
+    expect(['a-expired', 'a-revoked', 'a-replaced', 'a-active'].map((id) => ended.has(id))).toEqual([
+      true,
+      true,
+      false,
+      false,
+    ]);
+    setAgents(t.store, []);
+    expect(endedAgents(t.store).has('a-expired')).toBe(false);
+  });
+
   it('sends no batch and no CK wrap without an org, and refuses an org without a verified log', async () => {
     const t = await confirmWorld();
     const bot = await actor('first bot');
@@ -346,24 +403,6 @@ describe('a pairing from another computer (ADR-067)', () => {
 });
 
 describe('pairingOutcome', () => {
-  const entry = (state: AgentEntry['state'], agentId = AGENT): AgentEntry => ({
-    agentId,
-    state,
-    label: null,
-    createdAt: 'x',
-    confirmedAt: 'x',
-    claimedAt: null,
-    lastUsedAt: null,
-    revokedAt: null,
-    replaces: null,
-    remote: true,
-    ownIdentity: true,
-    heldIdentity: false,
-    gen: 1,
-    revokedReason: null,
-    sessionId: null,
-  });
-
   it('waits while confirmed, connects when active, fails otherwise', () => {
     expect(pairingOutcome(null, AGENT)).toBe('waiting');
     expect(pairingOutcome([entry('confirmed')], AGENT)).toBe('waiting');

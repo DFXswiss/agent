@@ -294,6 +294,35 @@ def test_revoking_another_agent_removes_it_and_rotates_the_credential_key(monkey
     assert rotations == ["x", "x"]
 
 
+def test_revoking_another_agent_refuses_its_key_also_when_the_removal_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    def refused(account: Any, only: set[str] | None = None) -> list[Json]:
+        raise PlatformError("hub_unreachable")
+
+    monkeypatch.setattr(revoke, "cleanup", refused)
+    stub = Stub({v.ORG: two_agents()}, v.pid("bot9"))
+    with pytest.raises(PlatformError):
+        revoke.agents_revoke(stub, v.pid("bot"), False)  # type: ignore[arg-type]
+    assert stub.calls == [("DELETE", f"/v1/me/agents/{v.pid('bot')}")]
+
+
+def test_agents_revoke_refuses_wrong_arguments_revokes_itself_and_rotates_only_after_a_removal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    removals(monkeypatch)
+    stub = Stub({v.ORG: two_agents()}, v.pid("bot9"), home=SimpleNamespace(delete=lambda *a: None))
+    for agent, every in ((None, False), (v.pid("bot"), True)):
+        with pytest.raises(PlatformError):
+            revoke.agents_revoke(stub, agent, every)  # type: ignore[arg-type]
+    itself = revoke.agents_revoke(stub, v.pid("bot9"), False)  # type: ignore[arg-type]
+    assert (itself["revoked"], itself["agent_id"], itself["this_agent_revoked"]) == (1, v.pid("bot9"), True)
+    assert stub.calls == [("DELETE", f"/v1/me/agents/{v.pid('bot9')}")]
+    # another agent that is active in no log: nothing is removed and the credential key is not rotated
+    other = Stub({v.ORG_B: superseding()}, v.pid("bot9"))
+    result = revoke.agents_revoke(other, v.pid("bot"), False)  # type: ignore[arg-type]
+    assert result["removed"] == []
+    assert "credentials" not in result
+
+
 def test_a_failing_cleanup_is_reported_and_a_removal_is_shown(monkeypatch: pytest.MonkeyPatch) -> None:
     def refused(account: Any) -> list[Json]:
         raise PlatformError("hub_refused", hub_error="unavailable")

@@ -232,9 +232,15 @@ ADR-071 §3; the recovering agent then holds the identity again.
    may have joined an org the user never wanted. The user restores the consent of such an org only by a deliberate
    act, a rejoin with an own invitation. Nothing else changes: a superseded agent cannot add itself again (generation
    rule), an `agent_add` needs the user's certificate and is signed by the user or the added agent only (no other
-   member can move the anchor), and a membership the user joined by its own key needs no anchor. Remaining risk: an
-   agent that is superseded by a re-pairing without being revoked keeps the orgs it joined consenting through the
-   successor; a user who suspects an agent revokes it (or disconnects it) rather than only pairing again. Until the
+   member can move the anchor), and a membership the user joined by its own key needs no anchor. A Disconnect (the
+   browser's `revokeAgent`, `agents revoke`) removes the agent from the logs **before** the hub revokes it, so the
+   revocation is a fact of the logs and not only of the hub's list; a pairing confirmation removes a user's active
+   agent that is revoked otherwise before it adds the new one. Remaining risk: an agent that is superseded by a
+   re-pairing without being revoked keeps the orgs it joined consenting through the successor, and once the successor
+   is added, a former agent is no principal of any log any more and can no longer be revoked there - only leaving such
+   an org (and joining again with an own invitation) withdraws its consent. A user who suspects an agent disconnects
+   it before pairing again. A hub that refuses the removal batch and also misreports the reason can still keep such an
+   org consenting through a later replacement in another browser; it can withhold log entries in any case. Until the
    successor is in the log the old rule holds; a credential rotation (`credentials rotate`) then wraps the user's `CK`
    for the devices that are readers again.
 2. **No dormancy.** `remove` of a user removes its active agent at the same `seq` ("with its user"). The same agent

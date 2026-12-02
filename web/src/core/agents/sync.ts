@@ -123,7 +123,7 @@ export function agentsPlanner(
     const state = log.state;
     const others = logs.filter((other) => other.state.org !== state.org);
     const states = [...others.map((other) => other.state), state];
-    const revoked = new Set([...revokedAgents(states), ...hub.revoked]);
+    const revoked = new Set([...revokedAgents(states), ...hub.revoked, ...disconnected]);
     const active = state.activeAgent(me);
     const add = wantedAdd(hub, revoked, [...others, log], state, me);
     if (active !== null && revoked.has(active.id)) {

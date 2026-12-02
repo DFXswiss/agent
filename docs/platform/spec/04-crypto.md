@@ -259,7 +259,7 @@ entry was signed by such an agent gives no consent – unless that agent was onl
 owner in any log) and a later `agent_add` of the user in that log anchored the membership anew: `anchor` is that
 entry's signer (the user, or the added agent; an anchor of the user's own key stays), and the consent is judged by it,
 the user or an agent that is not revoked (ADR-082 §9.1, amendment). A join agent removed by its owner never lets its
-org consent again.
+org consent again; once a successor anchored the membership, only leaving the org withdraws that consent.
 
 **Support (ADR-096):** a person of the **support roster** of the verifier's platform state (§4.8) reads every epoch
 of a workgroup with an active release (W2 recipient, §6.3; wrapped by a holder of the org, never by support) and, under

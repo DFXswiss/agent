@@ -5,8 +5,8 @@
 // "Disconnect all agents" after a dialog that says the agent loses all access at once and keeps what it has already
 // read, that it is removed from every organization with its keys replaced, and – for an agent that held a copy of the
 // user's identity (`held_identity`, paired before ADR-082) – that this copy keeps opening what is encrypted for the
-// user. The log clean-up runs right after the revocation (`revokeAgent`: the log job of every org, the job `agents`
-// removes the agent with its rotations, the credential key is rotated); the dialog stays open meanwhile.
+// user. The log clean-up runs right before the revocation at the hub (`revokeAgent`: the log job of every org, the job
+// `agents` removes the agent with its rotations, the credential key is rotated); the dialog stays open meanwhile.
 // `?agent=connected|failed` (the agent's redirect after a pairing) is only a hint above the list; the state shown is
 // always the hub's. Where the agent runs: "Runs on another computer" (ADR-067), "On DFX hardware, in a session of one of your tasks" for the
 // orchestrator session (ADR-082 section 6; revoked with the reason `session_ended` when the session ends) or, for

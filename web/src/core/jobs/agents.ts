@@ -8,7 +8,8 @@
 //    (never removed by its owner in a verified log, not revoked at the hub for another reason than `replaced`) is
 //    replaced by the `agent_add` of step 2 instead when that can be built: a removal counts as a revocation and ends
 //    the consent of an org the agent joined (ADR-082 section 9.1 as amended). An agent this browser disconnected
-//    (`agents/disconnected.ts`) is removed whatever the hub's reason says, so the hub still can never keep one;
+//    (`agents/disconnected.ts`) is removed whatever the hub's reason or list says (it is removed before the hub revokes
+//    it); a pairing confirmation removes an agent revoked otherwise before it adds the new one (`endedAgents`);
 // 2. otherwise the user's own-identity agent the hub lists as active is added where it is missing (an org the user
 //    joined later, a log where an earlier confirmation could not add it): `agent_add` by the user with the same
 //    generation and certificate as an `agent_add`/`agent` member of a verified log of the user (the certificate is the
