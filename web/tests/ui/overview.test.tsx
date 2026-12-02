@@ -213,6 +213,50 @@ describe('task overview', () => {
     expect(within(card).getByTestId('tasks.row.wg')).toHaveTextContent('Workgroup');
   });
 
+  it('keeps the handle when a List row deduplicates its automatic agent name against the task title', async () => {
+    const t = await taskWorld();
+    const task = 'automatic-name-handle';
+    putEvents(t.store, t.wg, [
+      event(t, t.wg, 1, { kind: 'task.meta', task, author: t.me.id }, { title: 'Review compact rows' }),
+    ]);
+    const row = taskRow(t, { task_id: task, number: 7 });
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => ({ tasks: [row], next_before: null }));
+
+    mount(t);
+    const listRow = await screen.findByTestId('tasks.row');
+    expect(within(listRow).getByTestId('tasks.row.agent')).toHaveTextContent('#7');
+    expect(within(listRow).queryByTestId('tasks.row.agent.name')).toBeNull();
+    expect(within(listRow).getByTestId('tasks.row.agent.handle')).toHaveTextContent('#7');
+  });
+
+  it('shows the to-do status in a List row that already has a main session', async () => {
+    const t = await taskWorld();
+    const task = 'todo-with-session';
+    putEvents(t.store, t.wg, [
+      event(t, t.wg, 1, { kind: 'task.meta', task, author: t.me.id }, { title: 'Keep the ticket status visible' }),
+    ]);
+    const row = taskRow(t, { task_id: task, status: 'todo' });
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => ({ tasks: [row], next_before: null }));
+
+    mount(t);
+    const listRow = await screen.findByTestId('tasks.row');
+    expect(within(listRow).getByTestId('tasks.row.status')).toHaveTextContent(/^Ticket: To do$/);
+  });
+
+  it('shows normal urgency in every List row', async () => {
+    const t = await taskWorld();
+    const task = 'normal-urgency';
+    putEvents(t.store, t.wg, [
+      event(t, t.wg, 1, { kind: 'task.meta', task, author: t.me.id }, { title: 'Keep normal urgency visible' }),
+    ]);
+    const row = taskRow(t, { task_id: task, urgency: 'normal' });
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => ({ tasks: [row], next_before: null }));
+
+    mount(t);
+    const listRow = await screen.findByTestId('tasks.row');
+    expect(within(listRow).getByTestId('tasks.row.urgency')).toHaveTextContent(/^Urgency: Normal$/);
+  });
+
   it('reloads the authoritative open board lists after a live attention change', async () => {
     const { t } = await world();
     mount(t, 'en', '?view=board');
