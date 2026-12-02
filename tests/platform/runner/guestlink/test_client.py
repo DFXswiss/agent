@@ -6,12 +6,15 @@ from __future__ import annotations
 
 import asyncio
 import json
+import ssl
+from collections import OrderedDict
 from collections.abc import Awaitable, Callable
 from typing import Any
 
 import httpx
 import pytest
 
+from agent_runner import httpshare
 from agent_runner.guestlink.client import GuestClient, Health, JournalPage
 from agent_runner.guestlink.errors import (
     GuestError,
@@ -69,6 +72,61 @@ def test_health_and_assign(guest: Guest) -> None:
         409,
         "already_assigned",
     )
+
+
+def test_many_clients_build_no_tls_context_and_share_the_socket_transport(
+    guest: Guest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """HOT-63: a client per call built a TLS context with the whole CA bundle (2 ms, 700 KiB) and a connection pool;
+    the runner grew by 14 MB/s. Now the clients of one socket share its transport and the process's one context; a
+    closed client leaves the shared transport working for the others, also while they run."""
+    built: list[object] = []
+    real = ssl.create_default_context
+
+    def counting(*args: Any, **kwargs: Any) -> ssl.SSLContext:
+        built.append(args or kwargs)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(ssl, "create_default_context", counting)
+    monkeypatch.setattr(httpshare, "_contexts", {})
+    monkeypatch.setattr(httpshare, "_guests", OrderedDict())
+
+    async def body() -> Any:
+        clients = [GuestClient(guest.socket, guest.token) for _ in range(300)]
+        clients += [GuestClient(f"{guest.socket}.{n}", guest.token) for n in range(3)]
+        first, second = clients[0], clients[1]
+        transports = {id(client._client._transport.inner) for client in clients[:300]}  # type: ignore[attr-defined]
+        running = asyncio.ensure_future(second.journal(0, wait=1))
+        await first.aclose()
+        health = await second.health()
+        await running
+        for client in clients[1:]:
+            await client.aclose()
+        async with GuestClient(guest.socket, guest.token) as again:
+            return transports, health, await again.health()
+
+    transports, health, again = run(body())
+    assert len(built) == 1  # the process's one context, built at the first client
+    assert len(transports) == 1
+    assert len(httpshare._guests) == 4
+    assert health.boot_id == again.boot_id == BOOT_ID
+
+
+def test_a_transport_handed_in_is_used(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ssl, "create_default_context", lambda *a, **k: pytest.fail("TLS context built"))
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.path)
+        return httpx.Response(401)
+
+    async def body() -> None:
+        async with GuestClient("/nonexistent.sock", "tok", transport=httpx.MockTransport(handler)) as client:
+            with pytest.raises(GuestUnauthorized):
+                await client.health()
+
+    run(body())
+    assert seen == ["/v1/health"]
 
 
 def test_wrong_token_and_missing_socket(guest: Guest) -> None:
