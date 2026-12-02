@@ -100,6 +100,7 @@ class Sampler:
         guest: GuestMetrics | None,
         clock: float,
         states: Mapping[str, int],
+        cordoned: bool = False,
     ) -> VmEntry:
         uptime = host.uptime_seconds if host is not None else None
         if uptime is None and guest is not None:
@@ -119,6 +120,7 @@ class Sampler:
             net_tx_bytes=host.net_tx_bytes if host is not None else None,
             sessions=dict(states),
             guest_services=dict(guest.services) if guest is not None else {},
+            cordoned=cordoned,
         )
 
     async def snapshot(self) -> Snapshot:
@@ -148,6 +150,7 @@ class Sampler:
         by_vm: dict[str, Counter[str]] = {}
         for entry in entries:
             by_vm.setdefault(entry.vm_id, Counter())[entry.state] += 1
+        closed = await vm_records.cordoned(reads)  # closed for new sessions (`vm cordon`, `vm replace`)
         vms = tuple(
             self._vm_entry(
                 row=row,
@@ -156,6 +159,7 @@ class Sampler:
                 guest=guests.get(row.id),
                 clock=clock,
                 states=by_vm.get(row.id, Counter()),
+                cordoned=row.id in closed,
             )
             for row in rows
         )
