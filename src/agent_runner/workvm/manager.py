@@ -575,6 +575,8 @@ class WorkVms:
             return self._result(vm, created=False, started=started, choice=self._ran(need, vm, None, command))
         vm = await self.obtain(session, scope=scope, size=choice.size, implicit=implicit, triggered_by=triggered_by)
         self.start_failed.pop(key, None)
+        if previous is not None:  # it replaced a smaller VM: its first job records `enlarged` and gets the workspace
+            self.enlarged[vm.id] = previous
         return self._result(vm, created=True, started=started, choice=self._ran(need, vm, previous, command))
 
     def size_for(self, need: Need | None, *, floor: str | None = None) -> Choice:
@@ -597,10 +599,21 @@ class WorkVms:
         """Delete the VM that is too small for `choice` (`resized`) so the scope gets one of the needed size; a VM in
         which a call or a job runs, or that is starting or being removed, is never ended (`delete(...,
         unless_busy=True)` decides under the VM's lock; else `CallFailed` `unavailable`: try again once it is done). A
-        deletion Lima did not finish leaves the row `deleting` for the sweep; the larger VM starts anyway."""
+        deletion Lima did not finish leaves the row `deleting` for the sweep and still holds the scope: `CallFailed`
+        `unavailable`, try again once the sweep removed it."""
         self.deps.log(f"runner.workvm resizing workvm_id={vm.id} size={vm.size} needed={choice.size}")
         try:
-            await self.delete(vm, reason="resized", unless_busy=True)
+            if not await self.delete(vm, reason="resized", unless_busy=True):
+                row = await records.get(self.deps.db, vm.id)
+                if row is not None and row.state != "deleted":
+                    raise CallFailed(
+                        "unavailable",
+                        _ascii(
+                            f"{choice.message()} The work VM {vm.id} ({vm.size}) could not be removed yet; it is"
+                            f" removed again shortly. Call again then: the work VM is then replaced by a"
+                            f" {choice.size} one."
+                        ),
+                    )
         except InUse:
             raise CallFailed(
                 "unavailable",
@@ -2202,6 +2215,8 @@ class WorkVms:
         size = POOL_SIZE if choice is None else choice.size
         while (start := self.starting.get(key)) is not None and resources.larger(size, start.vm.size, SIZE_ORDER):
             self.deps.log(f"runner.workvm start_resized workvm_id={start.vm.id} size={start.vm.size} needed={size}")
+            # a start that replaced a smaller VM hands its mark on: the larger start replaces that VM as well
+            previous = previous or self.enlarged.get(start.vm.id)
             start.resized = True
             await self._cancel_starts([key])
         if start is None:

@@ -185,6 +185,67 @@ def test_a_smaller_idle_vm_is_replaced_and_the_job_says_it_was_enlarged(world: W
     assert world.exports == ["."]  # a later job with `sync: none` is not mirrored
 
 
+def test_a_vm_a_request_replaced_mirrors_the_workspace_for_its_first_job(world: World) -> None:
+    """`workvm.request` replaces a smaller VM: the first job on the new VM says `enlarged` and gets the workspace
+    although it asks for `sync: none`; a later job does not."""
+
+    async def body(vms: WorkVms) -> list[dict[str, Any]]:
+        await guest(vms)
+        await vms.request(session(), {})
+        await vms.request(session(), {"size": "large"})
+        first = await vms.call(None, session(), "workvm_exec", run("jest"))
+        later = await vms.call(None, session(), "workvm_exec", run("jest"))
+        return [first, later]
+
+    first, later = world.run(body)
+    assert first["resources"]["reason"] == "enlarged"
+    assert "synced" in first
+    assert later["resources"]["reason"] == "not_declared"
+    assert "synced" not in later
+    assert world.exports == ["."]
+
+
+def test_a_smaller_vm_lima_did_not_delete_holds_the_scope_and_the_call_says_so(world: World) -> None:
+    """A deletion Lima did not finish leaves the row `deleting` for the sweep: no larger VM starts beside it."""
+
+    async def body(vms: WorkVms) -> CallFailed:
+        await guest(vms)
+        await vms.call(None, session(), "workvm_exec", run("jest"))
+        world.fail.add("delete")
+        with pytest.raises(CallFailed) as caught:
+            await vms.call(None, session(), "workvm_exec", run("bash ci.sh"))
+        return caught.value
+
+    failed = world.run(body)
+    assert failed.error == "unavailable"
+    assert failed.message.startswith(LARGE_BODY["message"] + " The work VM wvm-")
+    assert "could not be removed yet" in failed.message
+    assert [(vm.state, vm.size) for vm in live(world)] == [("deleting", "standard")]
+
+
+def test_a_larger_start_takes_the_mark_of_the_start_it_cancels(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The start that replaced a smaller VM is cancelled for a larger one: the larger start keeps `enlarged`."""
+    monkeypatch.setattr(manager_module, "START_JOIN_SECONDS", 0.05)
+    gate = Gate()
+
+    async def body(vms: WorkVms) -> tuple[dict[str, str], dict[str, Any]]:
+        await guest(vms)
+        vms.deps.base_for = gate.base_for
+        vms.deps.sleep = poll
+        browse = await vms.call(None, session(), "workvm_browse", {"url": "https://example.test/"})
+        vms.enlarged[browse["workvm_id"]] = "standard"  # as if this start replaced a smaller VM
+        answer = await vms.call(None, session(), "workvm_exec", run("bash ci.sh"))
+        marks = dict(vms.enlarged)
+        gate.event.set()
+        for start in list(vms.starting.values()):
+            await asyncio.wait({start.task})
+        return marks, answer
+
+    marks, answer = world.run(body)
+    assert marks == {answer["workvm_id"]: "standard"}
+    assert answer["resources"]["reason"] == "enlarged"
+
+
 def test_a_main_sessions_own_vm_is_replaced_by_an_own_vm(world: World) -> None:
     """A main session that works in its own session VM keeps working in its own one, not in the task VM."""
 
