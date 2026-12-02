@@ -169,7 +169,8 @@ and send reminders and frames twice (HUB-15, HUB-16; AUD-01 D-03). The hub is op
 | `PUT /v1/tasks/{task}/placement` | task:write | `{device_id:uuid|null,vm_id:string|null}` → task: changes the chosen device/VM (`null` = automatic) for the waiting and later main sessions; same checks as `POST /v1/tasks`; audit `task.placement` (ADR-075 §6) |
 | `PUT /v1/tasks/{task}/fields` **(new, KOR-77)** | task:write | `{status?,urgency?,assignee_id?:uuid\|null,topic_id?:uuid\|null}` (at least one) → `{task}`: the ticket fields of ADR-107 §5; `completed` closes the task as `POST /v1/tasks/{task}/close` (audit `task.close`), `todo`/`inProgress` on a closed task reopen it without an agent (state `idle`); a value outside its list, a user that is no active member of the organization or a topic without a `topic.profile` in its org scope is `400 request_invalid` with the pointer; audit `task.fields` with the changed values |
 | `POST /v1/sessions/{session}/control` | task:write | `{action:"interrupt"|"stop"}` → `{}` |
-| `POST /v1/sessions/{session}/input` **(new, LCL-01)** | task:write | `{event}` (kind `session.input`, the session's workgroup, task and session in the header) → `{scope_seq}`: a text message the starter of a local session wrote (ADR-308 §6); `403 input_forbidden` for a session that is not local or an author that is neither its `triggered_by` nor that person's own-identity agent (11-agent-access.md §6), `409 session_ended` when it has no device or ended; a replay answers the stored `scope_seq`; the device pulls the event after the `events` hint |
+| `POST /v1/sessions/{session}/input` **(new, LCL-01)** | task:write | `{event}` (kind `session.input`, the session's workgroup, task and session in the header) → `{scope_seq}`: a text message the starter of a local session wrote (ADR-308 §6); `403 input_forbidden` for a session that is not local or an author that is neither its `triggered_by` nor that person's own-identity agent (11-agent-access.md §6), `409 session_ended` when it ended; a replay answers the stored `scope_seq`; the starter's agent (`agent-platform local bridge`) reads the event with the task's events (ADR-308 second revision: no device) |
+| `POST /v1/sessions/{session}/local` **(new, ADR-308 second revision)** | task:write | `{state:"working"|"stopped"|"failed", reason?}` → `{state, control:"interrupt"|"stop"|null}`: the state of a local session from its starter's agent on the starter's own computer, which is no device; the current state again is the heartbeat; only for a local session and only by its `triggered_by` or that person's own-identity agent (`403 forbidden`), a step the state machine refuses is `400 request_invalid`; the answer carries the control `POST /v1/sessions/{session}/control` kept for it and clears it; a live local session without a call for 10 minutes fails with `local_unreachable` (job `localsessions.unreachable`) |
 | `POST /v1/sessions/{session}/orchestrator`, `GET` the same | owner (browser session of the task owner only) | the session as the user's main orchestrator on DFX hardware (KOR-57, ADR-082 §6): request → `{session_id,device_id,available,reason,requested_at,pairing}`, `409 orchestrator_unavailable`; `11-agent-access.md` §4 and §11 |
 | `GET /v1/sessions/{session}` | task:read | → session incl. transitions, usage, device, vm, parent, children |
 | `GET /v1/tasks/{task}/logs/{object}` / `GET /v1/tasks/{task}/logs/{object}/chunks/{index}` **(new, KOR-43)** | task:read | → `{manifest,sig,created_at,completed_at}` / `{ct}` of a **complete log** of the task (output of a `test.run` or a long work VM job, ADR-080 §3, `04-crypto.md` §4.12); read log `read.task.log` / `read.task.log.chunk`; a context object, an upload in progress, another task's log or a missing chunk is `404 not_found` |
@@ -215,14 +216,20 @@ waiting,no_agent}` (ignoring the `overview` filter). A captured task nobody star
 `…/attention`); the counts answer `by_situation {answer,person,merge,decision,stuck,result,todo,working}` (ignoring the
 `overview` and `situation` filters) - the same numbers as the start page's tiles and `task overview`.
 
-**Local sessions (LCL-01, ADR-308, E-47).** `POST /v1/tasks` with `local_session: true` takes only `events:[task.meta]` and
-`placement:{device_id}` without `vm_id` (else `400 request_invalid`, pointer `/local`): the device must pass the placement check
-(a candidate of the workgroup) and be an org device the caller enrolled (the creator of its enrollment invitation),
-else `403 placement_forbidden`. The main session is created `requested` with `local_session: true`, placed on that device without
-the scheduler (no placement is stored on the task), audit `task.create` with `local: true`; a repetition must name
-`local_session` and the same device. The device state lists it in `local_sessions` (§6.1), never in `sessions`. While the
-task's newest main session is local and has not ended, `POST /v1/tasks/{task}/prompts` answers `409 session_local`.
-Session rows carry `local_session`.
+**Local sessions (LCL-01, ADR-308 second revision, E-47).** `POST /v1/tasks` with `local_session: true` takes only
+`events:[task.meta]` and no `placement` (else `400 request_invalid`, pointer `/local`): a local session runs on its
+starter's own computer, which is no device. The main session is created `requested` with `local_session: true` and no
+device; the scheduler never places it (it is no waiting session of `agent_hub.scheduler.reschedule`), no device state
+lists it, and audit `task.create` carries `local: true`; a repetition must name `local_session` as well. The starter's
+agent (`agent-platform local bridge`) reports it with `POST /v1/sessions/{session}/local` and writes its text log
+(`session.output`, `session.tool`, `session.status`, right `local_session_starter`, 04-crypto.md §4.3); without a call
+for 10 minutes it fails with `local_unreachable` (a computer asleep that long: the bridge's status line then says that
+the session is no longer on the platform and that `local start` starts a new one). Closing the task stops a live
+local session and keeps a `stop` for it: the agent's next call, refused otherwise for an ended session, answers its
+final state with `control: "stop"` once, so Claude Code ends on the person's computer as well. A task in
+`scheduling` whose newest main session is local has the attention record `working/starting`, never
+`needs_decision/device_missing`. While the task's newest main session is local and has not ended,
+`POST /v1/tasks/{task}/prompts` answers `409 session_local`. Session rows carry `local_session`.
 
 Session rows (`GET /v1/tasks/{task}`, `GET /v1/sessions/{session}`, the `session` frame, the device API) carry `agent_path` (a subagent's
 place below its main agent, the handle `#<task number>.<agent_path>`; null for a main session; KOR-52, ADR-095 §1)
@@ -1045,7 +1052,7 @@ operation's result (decrypted from its `operation.result` event) with `status:"d
 | `task.meta` | `{title,description?,github_org?,github_repo?}` (`github_*`: the task's GitHub organisation and repository `owner/name`, `""` clears; readers take each field from the newest `task.meta` that carries it; KOR-77, ADR-107 §4); header `session=""`, `ref=""` |
 | `task.agent_name` | `{name}` (1–80 characters on one line, or null = automatic name); header `session=""`, `ref=""` (KOR-52, ADR-095 §2) |
 | `prompt` | `{text,attachments}`; `attachments` lists at most 10 files attached to the prompt as `{object,name,type,bytes,epoch,salt,digest}` (ATT-01, ADR-109, `04-crypto.md` §4.14; empty for a prompt of text only); header `session=""`, `ref=""` (prompts address the task) |
-| `session.input` | `{text}` (1–4096 characters): a text message the starter of a local session wrote in the browser (no keystrokes, KONZEPT E-46); header `task` and `session` set, `ref=""`; author a user (the session's `triggered_by`); written into the tmux session and sent with Enter by the runner of the starter's Mac (ADR-308, 05-runner.md §18) |
+| `session.input` | `{text}` (1–4096 characters): a text message the starter of a local session wrote in the browser (no keystrokes, KONZEPT E-46); header `task` and `session` set, `ref=""`; author a user (the session's `triggered_by`); written into the tmux session and sent with Enter by the starter's agent on the starter's own computer (`agent-platform local bridge`, ADR-308 second revision, 11-agent-access.md §8.4) |
 | `whiteboard.entry` | `{level,text}` (Markdown, ≤ 64 KiB) |
 | `whiteboard.edit` | `{text,base_event_id}` |
 | `whiteboard.delete` | `{base_event_id}` |
