@@ -114,10 +114,31 @@ def test_the_arguments_and_the_admin_right(tool: Tool, hub: HubFake, account: Us
     assert other.run("org", "skills", "show", "--org", team)[1]["admin"] is False
 
 
+def test_locked_events_and_other_kinds_are_left_out(monkeypatch: Any) -> None:
+    org = uuid7()
+    events = [
+        {"seq": 1, "kind": orgskills.KIND, "ref": org, "locked": True, "id": "a", "author": "u"},
+        {"seq": 2, "kind": "org.profile", "ref": org, "body": {"source": None}, "id": "b", "author": "u"},
+        {"seq": 3, "kind": orgskills.KIND, "ref": org, "body": {"source": SOURCE}, "id": "c", "author": "u"},
+    ]
+    monkeypatch.setattr(orgskills, "pull", lambda *_args: (events, 3))
+    monkeypatch.setattr(orgskills, "open_all", lambda *_args: (events, 1))
+    found, skipped = orgskills.settings(object(), org)  # type: ignore[arg-type]
+    assert (found, skipped) == ({org: {"status": "set", "seq": 3, "source": SOURCE, "author": "u", "setting": "c"}}, 1)
+
+
 def test_the_rules_of_a_body() -> None:
     assert orgskills.source_of({"source": SOURCE}) == SOURCE
     assert orgskills.source_of({"source": None}) is None
-    for body in (None, {}, {"source": "x"}, {"source": {**SOURCE, "repo": 7}}, {"source": {"repo": "a/b"}}):
+    for body in (
+        None,
+        {},
+        {"source": "x"},
+        {"source": {**SOURCE, "repo": 7}},
+        {"source": {**SOURCE, "manifest": None}},
+        {"source": {"repo": "a/b"}},
+        {"source": {**SOURCE, "repo": "no slash"}},
+    ):
         assert orgskills.source_of(body) is False
     assert orgskills.manifest_ok("a/b/skills.json") is True
     for path in ("", "a" * 256, "a//b", ".x", "a/CLAUDE.md", "a\\b"):

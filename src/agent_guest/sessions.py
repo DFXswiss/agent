@@ -543,7 +543,7 @@ class SessionManager:
             if staged is not None:
                 contexts.restore(staged, base, lambda path: self.system.chown(path, uid))
             forget_logins(base)
-            skills.install(base, data["harness"].get("skills"))
+            skills.install(base, data["harness"].get("skills"), lambda path: self.system.chown(path, uid))
             harness.write(self.paths.harness_file(session_id), text)
             undo.append(lambda: Path(self.paths.harness_file(session_id)).unlink(missing_ok=True))
             keys = notice_keys(
@@ -642,7 +642,7 @@ class SessionManager:
             if staged is not None:
                 contexts.restore(staged, base, lambda path: self.system.chown(path, existing.uid))
             forget_logins(base)
-            skills.install(base, data["harness"].get("skills"))
+            skills.install(base, data["harness"].get("skills"), lambda path: self.system.chown(path, existing.uid))
             harness.write(self.paths.harness_file(existing.id), text)
             meta = {
                 "request_sha256": digest,

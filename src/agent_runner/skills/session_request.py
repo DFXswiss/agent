@@ -32,7 +32,7 @@ from agent_runner.skills import fetch, settings
 from agent_runner.skills.settings import Setting, Unreadable
 from agent_runner.subagents.guest_features import current_guest
 
-SKILLS_GUEST = (0, 27, 0)
+SKILLS_GUEST = (0, 28, 0)
 """The first guest version that takes `harness.skills` (ADR-433 section 4)."""
 ACTION = "session.skills"
 REASON = "skills_unavailable"

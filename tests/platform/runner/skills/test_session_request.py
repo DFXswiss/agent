@@ -98,7 +98,7 @@ def prepared(
         return found
 
     async def current(_pool: object, vm: str | None, version: tuple[int, int, int]) -> bool:
-        assert (vm, version) == ("vm-00000001", (0, 27, 0))
+        assert (vm, version) == ("vm-00000001", (0, 28, 0))
         return guest
 
     async def load_set(_context: object, owner: str, source: Source) -> SkillSet:
@@ -168,7 +168,14 @@ def test_a_source_gives_the_pinned_set_and_records_it(monkeypatch: pytest.Monkey
                 "session_id": local().id,
                 "target_kind": "session",
                 "target_id": local().id,
-                "detail": {"outcome": "loaded", "origin": "wg", "sha": SHA, "setting": SETTING, "skills": 1, "error": None},
+                "detail": {
+                    "outcome": "loaded",
+                    "origin": "wg",
+                    "sha": SHA,
+                    "setting": SETTING,
+                    "skills": 1,
+                    "error": None,
+                },
             },
         )
     ]

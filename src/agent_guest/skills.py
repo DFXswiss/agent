@@ -10,7 +10,10 @@ The runner sends the skills it pinned, read and checked (`agent_runner.skills`);
 - every step works on directory descriptors opened without following a link (`O_NOFOLLOW`): `home` and `home/.claude`
   belong to the session user, who could have put a link there;
 - whatever is at `skills` (an earlier set, or anything the session left there) is removed first, so a session has
-  exactly the set of this start - and none when the request has none.
+  exactly the set of this start - and none when the request has none;
+- the session user owns `home` and may have removed `home/.claude`: without skills that is nothing to do (like
+  `sessions.forget_logins`), with skills `.claude` is made again (0700) and handed to the session user (`owner`), so
+  the session's own files stay its own and only `skills` below it is root's.
 
 `check` refuses (`ValueError`) two skills of one name, a path twice in a skill, a path whose segment is a protected
 name (`.claude`, `CLAUDE.md`, ...), content that is not canonical base64url, a file over `MAX_FILE_BYTES` and a set over
@@ -25,7 +28,7 @@ import contextlib
 import os
 import shutil
 import stat
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from agent_guest import policy
@@ -119,13 +122,26 @@ def _install_skill(skills_dir: int, name: str, files: Sequence[tuple[str, bytes]
             os.close(descriptor)
 
 
-def install(base: str, skills: Sequence[Mapping[str, Any]] | None) -> None:
+def _claude(home: int, path: str, owner: Callable[[str], None] | None) -> int:
+    """`home/.claude` opened; made again (0700, handed to `owner`) when the session user removed it."""
+    try:
+        return os.open(".claude", _OPEN_DIR, dir_fd=home)
+    except FileNotFoundError:
+        os.mkdir(".claude", 0o700, dir_fd=home)
+        if owner is not None:
+            owner(path)
+        return os.open(".claude", _OPEN_DIR, dir_fd=home)
+
+
+def install(base: str, skills: Sequence[Mapping[str, Any]] | None, owner: Callable[[str], None] | None = None) -> None:
     """Install the set of this start at `<base>/home/.claude/skills` (module docstring); `OSError` on failure."""
     decoded = check(skills)
     opened: list[int] = []
     try:
         opened.append(os.open(f"{base}/home", _OPEN_DIR))
-        opened.append(os.open(".claude", _OPEN_DIR, dir_fd=opened[0]))
+        if not decoded and not os.path.lexists(f"{base}/home/.claude"):
+            return
+        opened.append(_claude(opened[0], f"{base}/home/.claude", owner))
         claude = opened[1]
         _remove(claude, DIRECTORY)
         if not decoded:

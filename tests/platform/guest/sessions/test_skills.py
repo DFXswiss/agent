@@ -131,6 +131,28 @@ def test_a_linked_claude_directory_is_never_followed(tmp_path: Path) -> None:
     assert list(elsewhere.iterdir()) == []
 
 
+def test_a_removed_claude_directory_fails_no_start(tmp_path: Path) -> None:
+    """The session user owns `home` and may remove `.claude`: without skills nothing happens; with skills it is made
+    again (0700) for the session user and holds the root-owned set."""
+    base = tmp_path / "base"
+    (base / "home").mkdir(parents=True)
+    handed: list[str] = []
+    skills.install(str(base), None, handed.append)
+    skills.install(str(base), [], handed.append)
+    assert not (base / "home" / ".claude").exists()
+    assert handed == []
+    skills.install(str(base), [skill()], handed.append)
+    assert handed == [f"{base}/home/.claude"]
+    assert mode(base / "home" / ".claude") == 0o700
+    assert (base / "home" / ".claude" / "skills" / "review-rules" / "SKILL.md").read_bytes() == SKILL_MD
+    (base / "home" / ".claude" / "skills" / "review-rules" / "SKILL.md").chmod(0o644)
+    import shutil  # noqa: PLC0415
+
+    shutil.rmtree(base / "home" / ".claude")
+    skills.install(str(base), [skill()])  # without an owner the directory is still made
+    assert (base / "home" / ".claude" / "skills" / "review-rules").is_dir()
+
+
 @pytest.mark.parametrize(("text", "data"), [("", b""), ("AA", b"\x00"), ("_w", b"\xff"), ("aGk", b"hi")])
 def test_canonical_content(text: str, data: bytes) -> None:
     assert skills.decode(text) == data

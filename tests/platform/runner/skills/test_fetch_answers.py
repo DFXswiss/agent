@@ -51,7 +51,8 @@ def tree_of(files: dict[str, bytes]) -> list[dict[str, Any]]:
     dirs = sorted({"/".join(path.split("/")[:i]) for path in files for i in range(1, path.count("/") + 1)})
     entries += [{"path": d, "type": "tree", "mode": "040000", "sha": "d" * 40} for d in dirs]
     entries += [
-        {"path": p, "type": "blob", "mode": "100644", "sha": blob_sha(data), "size": len(data)} for p, data in files.items()
+        {"path": p, "type": "blob", "mode": "100644", "sha": blob_sha(data), "size": len(data)}
+        for p, data in files.items()
     ]
     return entries
 
@@ -182,7 +183,11 @@ def answer(hub: Hub, path: str, body: object, status: int = 200) -> None:
         (lambda hub: setattr(hub, "truncated", True), "tree_truncated", True),
         (lambda hub: setattr(hub, "tree", "not a list"), "source_unreachable", True),
         (lambda hub: setattr(hub, "tree", [*hub.tree, "x"]), "source_unreachable", True),
-        (lambda hub: setattr(hub, "tree", [e for e in hub.tree if e["path"] != "skills.json"]), "source_not_found", True),
+        (
+            lambda hub: setattr(hub, "tree", [e for e in hub.tree if e["path"] != "skills.json"]),
+            "source_not_found",
+            True,
+        ),
     ],
 )
 def test_answers_outside_their_shape(
@@ -209,7 +214,9 @@ def manifest_entry(hub: Hub, **values: object) -> None:
         ({"size": manifest.MAX_MANIFEST_BYTES + 1}, "size_exceeded"),
     ],
 )
-def test_the_manifest_entry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, values: dict[str, object], expected: str) -> None:
+def test_the_manifest_entry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, values: dict[str, object], expected: str
+) -> None:
     hub = Hub()
     manifest_entry(hub, **values)
     serve(monkeypatch, hub)

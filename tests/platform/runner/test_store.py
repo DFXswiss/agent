@@ -417,7 +417,7 @@ TABLES = {
     # 0055 (ADR-113): the workgroups each company GitHub record is enabled for, and whether a hub sent them
     "github_enablement": ["identity_id", "wg_id"],
     "github_enablement_known": ["id"],
-    # 0057 (ADR-433): the newest settings.skills event per organization and target
+    # 0058 (ADR-433): the newest settings.skills event per organization and target
     "skill_settings": ["org_id", "target_id", "event_id", "scope_seq", "author_sig", "sealed"],
     # 0026 (KOR-46, ADR-083): withdrawals this device carried out and reported
     "prompt_withdrawal": ["event_id", "withdrawn_at"],

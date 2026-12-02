@@ -141,7 +141,9 @@ def test_the_plan_reads_only_the_listed_directories() -> None:
 
 
 def test_directories_are_relative_to_the_manifest() -> None:
-    found = tree(("claude", "tree"), ("claude/team", "tree"), ("claude/team/a-b", "tree"), ("claude/team/a-b/SKILL.md", "blob"))
+    found = tree(
+        ("claude", "tree"), ("claude/team", "tree"), ("claude/team/a-b", "tree"), ("claude/team/a-b/SKILL.md", "blob")
+    )
     assert [p.directory for p in manifest.plan(found, "claude/skills.json", ["team/a-b"])] == ["claude/team/a-b"]
 
 
@@ -154,20 +156,38 @@ def test_directories_are_relative_to_the_manifest() -> None:
         (tree(("r", "tree"), ("r/SKILL.md", "blob"), ("r/.hidden", "blob")), ["r"], "path_invalid"),
         (tree(("r", "tree"), ("r/SKILL.md", "blob"), ("r/CLAUDE.md", "blob")), ["r"], "path_invalid"),
         (tree(("r", "tree"), ("r/SKILL.md", "blob"), ("r/x", "blob", -1)), ["r"], "path_invalid"),
-        ([{"path": "r", "type": "tree"}, {"path": "r/SKILL.md", "type": "blob", "size": 1, "sha": "x"}], ["r"], "path_invalid"),
+        (
+            [{"path": "r", "type": "tree"}, {"path": "r/SKILL.md", "type": "blob", "size": 1, "sha": "x"}],
+            ["r"],
+            "path_invalid",
+        ),
         (tree(("r", "tree"), ("r/SKILL.md", "blob", manifest.MAX_FILE_BYTES + 1)), ["r"], "size_exceeded"),
         (tree(("r", "tree"), ("r/notes.md", "blob")), ["r"], "skill_invalid"),
         (tree(("r", "blob")), ["r"], "skill_invalid"),
         ([], ["r"], "skill_invalid"),
         (tree(("Upper", "tree"), ("Upper/SKILL.md", "blob")), ["Upper"], "skill_invalid"),
         (
-            tree(("a", "tree"), ("a/r", "tree"), ("a/r/SKILL.md", "blob"), ("b", "tree"), ("b/r", "tree"), ("b/r/SKILL.md", "blob")),
+            tree(
+                ("a", "tree"),
+                ("a/r", "tree"),
+                ("a/r/SKILL.md", "blob"),
+                ("b", "tree"),
+                ("b/r", "tree"),
+                ("b/r/SKILL.md", "blob"),
+            ),
             ["a/r", "b/r"],
             "skill_invalid",
         ),
-        (tree(*[("r", "tree"), ("r/SKILL.md", "blob")], *[(f"r/f{i}", "blob") for i in range(64)]), ["r"], "size_exceeded"),
         (
-            tree(*[(f"s{i}", "tree") for i in range(5)], *[(f"s{i}/SKILL.md", "blob", manifest.MAX_FILE_BYTES) for i in range(5)]),
+            tree(*[("r", "tree"), ("r/SKILL.md", "blob")], *[(f"r/f{i}", "blob") for i in range(64)]),
+            ["r"],
+            "size_exceeded",
+        ),
+        (
+            tree(
+                *[(f"s{i}", "tree") for i in range(5)],
+                *[(f"s{i}/SKILL.md", "blob", manifest.MAX_FILE_BYTES) for i in range(5)],
+            ),
             [f"s{i}" for i in range(5)],
             "size_exceeded",
         ),
@@ -194,7 +214,16 @@ def test_frontmatter(text: str, keys: dict[str, str]) -> None:
 
 
 @pytest.mark.parametrize(
-    "text", ["", "name: a\n", "---\nname: a\n", "---\nname: a\nname: b\n---\n", "---\nnot a key\n---\n", "---\n:x\n---\n"]
+    "text",
+    [
+        "",
+        "name: a\n",
+        "---\nname: a",
+        "---\nname: a\n",
+        "---\nname: a\nname: b\n---\n",
+        "---\nnot a key\n---\n",
+        "---\n:x\n---\n",
+    ],
 )
 def test_a_frontmatter_outside_the_rules(text: str) -> None:
     assert code(manifest.frontmatter, text) == "skill_invalid"
@@ -225,7 +254,9 @@ def test_a_skill_outside_the_rules(text: bytes) -> None:
 
 
 def test_a_kept_set_reads_back_exactly() -> None:
-    found = SkillSet(SOURCE, SHA, (Skill("review-rules", (SkillFile("SKILL.md", GOOD_MD), SkillFile("a/b.bin", b"\xff"))),))
+    found = SkillSet(
+        SOURCE, SHA, (Skill("review-rules", (SkillFile("SKILL.md", GOOD_MD), SkillFile("a/b.bin", b"\xff"))),)
+    )
     assert found.names == ["review-rules"]
     assert found.body() == [
         {
@@ -247,8 +278,20 @@ def test_a_kept_set_reads_back_exactly() -> None:
         "{}",
         json.dumps({"source": {"repo": "a/b"}, "sha": SHA, "skills": []}),
         json.dumps({"source": SOURCE.body(), "sha": "short", "skills": []}),
-        json.dumps({"source": SOURCE.body(), "sha": SHA, "skills": [{"name": "a", "files": [{"path": "x", "content_b64u": "!"}]}]}),
+        json.dumps(
+            {
+                "source": SOURCE.body(),
+                "sha": SHA,
+                "skills": [{"name": "a", "files": [{"path": "x", "content_b64u": "!"}]}],
+            }
+        ),
     ],
 )
 def test_anything_else_does_not_read_back(text: str) -> None:
     assert SkillSet.from_json(text) is None
+
+
+def test_content_that_is_not_canonical_does_not_read_back() -> None:
+    kept = SkillSet(SOURCE, SHA, (Skill("a", (SkillFile("x", b"\xff"),)),)).to_json()
+    assert SkillSet.from_json(kept) is not None
+    assert SkillSet.from_json(kept.replace('"_w"', '"_x"')) is None
