@@ -1687,6 +1687,22 @@ describe('the (i) of every figure and the categories (2026-12-02)', () => {
     expect(fact(id(1), 'status')).toBe('not logged in');
   });
 
+  it('explains a record measured by a token file of its name that the hub counts as neither', async () => {
+    const t = await world();
+    t.client.on(LIST, () => ({ subscriptions: [item(1)] }));
+    await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'Ada', use: POOL });
+    await operator(t, [operatorSub('ada', 30, FRESH, 'blocked')]);
+    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    toggle(await screen.findByTestId('subscriptions.section'), true);
+    // the record takes the file's reading and state: 0 %, and its (i) names the file, never a state of "null"
+    expect(within(account(id(1))).getByTestId('subscriptions.account.free')).toHaveTextContent('net 0% free');
+    const why = explain(within(account(id(1))).getByTestId('subscriptions.account.why'));
+    expect(within(why).getByTestId('subscriptions.why.other')).toHaveTextContent(
+      'This subscription is measured by the token file of its name',
+    );
+    expect(why).not.toHaveTextContent('null');
+  });
+
   it('explains a used-up subscription whose release is unknown', async () => {
     const t = await world();
     t.client.on(LIST, () => ({

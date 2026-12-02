@@ -155,7 +155,12 @@ export function WhyAccount({
           </p>
         </>
       ) : (
-        <p data-testid="subscriptions.why.other">{t('subscriptions.why.other', { state: row.state! })}</p>
+        // a token file names its state; a record measured by a token file of its name has none of its own
+        <p data-testid="subscriptions.why.other">
+          {row.state === null
+            ? t('subscriptions.why.other.record')
+            : t('subscriptions.why.other', { state: row.state })}
+        </p>
       )}
       {state !== 'usable' && counted.length > 0 && <p>{t('subscriptions.why.windows')}</p>}
       {counted.length > 0 && (

@@ -94,7 +94,8 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
      of a model 75 % free looked partly green while it could not be used; then the figure was the smallest window, so
      5 hours 50 % and week 50 % read 50 % instead of 25 %; the provider line first showed totals per window and the
      mean of the binding windows.
-   - **Table.** Per subscription the one figure ("Free": share left and usable or not; "x% · view only" for one only
+   - **Table** (removed 2026-12-02, point 6: it showed the subscriptions a second time; its fields are on the third
+     level). Per subscription the one figure ("Free": share left and usable or not; "x% · view only" for one only
      to look at) and its time ("Reset"); "Log in now" for a further subscription that is not logged in or not
      readable.
    - "least free first" orders the providers by what is left of their headline. Nothing missing is shown as 0 %. A
@@ -113,7 +114,7 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
    first", off by default, kept like it while the page is open. The card of the home page has no switch and shows what
    the page shows with it off.
    - **Off:** no Fable information anywhere – the week of Fable (`weekly:<model>` whose model names Fable, e.g. "Week
-     Fable") is left out of every level and the table. Everything is counted on 5 hours × week by the hub's `state`
+     Fable") is left out of every level. Everything is counted on 5 hours × week by the hub's `state`
      (§3).
    - **On:** every figure on all three levels is computed only on what is left for Fable. **Corrected 2026-12-02**
      (the owner's report: the total jumped from "net 9.8% free" off to "net 47.3% free" on for the same 15
@@ -175,7 +176,7 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
 
 4. **Where.** A card on the home page (the situation view of the landing organization, which needs no choice since
    KOR-68 stage 0), the same three levels, with a link to the page `/subscriptions` (the switches, the
-   table) and from the settings. The card and the page load lazily; the first load of the app does not grow. Without
+   categories of point 6) and from the settings. The card and the page load lazily; the first load of the app does not grow. Without
    any subscription the card and the page say so and lead to "Add subscription"; a subscription that is not logged in
    offers "Log in now". These two are where the login dialogs of ADR-090 hang in; until then they name the agent
    tool's command.
