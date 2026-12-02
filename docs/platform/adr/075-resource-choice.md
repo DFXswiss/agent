@@ -226,14 +226,20 @@ counts as "no limit" (the behaviour before this ADR).
 >   is taken in that case before any other VM of an older golden (the fallback of addendum 8). The refused VM start
 >   leaves no hold in the device's VM start queue (VM-QUEUE): every placement that ends with a VM ends the task's hold,
 >   as no next attempt of the hub follows (also for a main session's stay of addendum 6 and the fallback of
->   addendum 8).
+>   addendum 8). *Changed by ADR-364 addendum 1: a VM below its memory reserve gets no start at all, so a new subagent
+>   that finds no other VM is refused with the code (`capacity_exhausted`, its parent learns the failed start; the hold
+>   in the start queue stays for the next attempt) instead of staying on its full parent VM; a parent's VM of an older
+>   golden or size is taken back only when it has room.*
 > - **Limit kept: a stalled start of a subagent is not set up again on another VM** (HOT-42, `Starter.restart`): its
 >   first instruction comes from the request that started it (`subagents.controller.amend`), which the runner keeps
 >   only for that start, so the child ends `agent_start_failed` as before and its parent may request a new one. The
 >   placement of its start follows this addendum; giving the second start the request again is a separate change.
+>   *Changed by ADR-364 addendum 1: the runner keeps the request until the child's agent started, so a stalled start
+>   of a new subagent is set up again on another VM like a main session's.*
 > - **A resumed child stays on its own VM** (`stay=subagent`): its conversation and workspace exist only there, as a
 >   child has no context checkpoint (ADR-072). This is the rule of every resume (it leaves its VM only with a complete
->   checkpoint), not an exception; giving children checkpoints is a separate decision.
+>   checkpoint), not an exception; giving children checkpoints is a separate decision. *Changed by ADR-364 addendum
+>   1: it resumes there only with room for itself, else it waits (`vm_full stay=subagent_resume`).*
 > - **The golden switch and `vm replace`** keep the hold `subagent` for a child on the VM that has not ended (it cannot
 >   move). Such a VM now drains: no new subagent is placed on it while another VM can be had, its children end with
 >   their turn, `subagent.stop`, their parent's end, the task's close or the runtime setting, and then the switch (or a

@@ -313,6 +313,12 @@ class Admission:
         self.booting()
         self.admitted.append((self.clock(), kind))
         self.refusals.pop(kind, None)
+        await self.placed(kind)
+
+    async def placed(self, kind: str) -> None:
+        """A request of `kind` for the task the current start names got its place without a new VM - a running VM,
+        or a VM whose start `started` counted already: its hold ends (VM-QUEUE), and nothing boots, so no core is held
+        and no admission is counted for the estimate."""
         found = self.hold(kind)
         if found is not None:
             self.tickets.remove(found)

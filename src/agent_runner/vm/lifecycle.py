@@ -217,6 +217,9 @@ class Placement:
     outdated: list[VmRow] = field(default_factory=list)
     """The preferred VMs a new subagent passed over as `golden` (ADR-075 addendum 9): first in the fallback of
     `capacity_exhausted`, before the other VMs of an older golden."""
+    sized: list[VmRow] = field(default_factory=list)
+    """The preferred VMs a new subagent passed over as `size` (not measured then): taken back in their order when no
+    other VM can be had and one has room (`VmManager._size_fallback`)."""
 
     def check(self, env: VmEnv, vm_id: str, result: str) -> None:
         """Count one room check (`room`, `full`, `unmeasured`, `size`, `golden`) and keep a VM passed over."""
@@ -443,8 +446,10 @@ class VmManager:
                         elif resume:
                             self.env.held.setdefault(row.id, {})[str(logged)] = self.env.clock()
                         # the task's session starts here: a hold a refused VM start left in the start queue ends
-                        # (develop's VM-QUEUE, ADR-075 addenda 8 and 9), as no next attempt of the hub follows
-                        await self.env.admission.started(SESSION)
+                        # (VM-QUEUE, ADR-075 addenda 8 and 9), as no next attempt of the hub follows - `placed`, not
+                        # `started`: a new VM's boot was counted where its slot was taken (`_free_slot`), a running VM
+                        # boots nothing and holds no core
+                        await self.env.admission.placed(SESSION)
                         self._placed(wg_id, logged, row, placement)
                         return row
                 # A slot refused for a passing peak (`PASSING`): wait outside the workgroup lock - the workgroup's
@@ -539,16 +544,18 @@ class VmManager:
                 raise RunnerError("vm_full", exc.code) from None
 
     async def _size_fallback(self, placement: Placement, bond: Bond | None, exc: RunnerError) -> VmRow | None:
-        """The parent's VM a new subagent passed over for its older size (`size`, not measured then), when no other VM
-        could be had (`capacity_exhausted`) and it has room now (ADR-075 addendum 9); None otherwise - a full VM never
-        gets a start (ADR-364 addendum 1)."""
-        if exc.code != "capacity_exhausted" or bond is None or not bond.new_child or placement.moved_from is None:
+        """The first preferred VM a new subagent passed over for its older size (`placement.sized`, not measured then)
+        that has room now, when no other VM could be had (`capacity_exhausted`, ADR-075 addendum 9); None otherwise - a
+        full VM never gets a start (ADR-364 addendum 1)."""
+        if exc.code != "capacity_exhausted" or bond is None or not bond.new_child:
             return None
-        row = placement.left.get(placement.moved_from)
-        if row is None or row.id in placement.rooms:
-            return None  # measured already: passed over for its room, not for its size
-        room = placement.rooms[row.id] = await self.env.session_room(row)
-        return await self._stay(placement, row, exc.code) if room.fits else None
+        for row in placement.sized:
+            room = placement.rooms.get(row.id)
+            if room is None:
+                room = placement.rooms[row.id] = await self.env.session_room(row)
+            if room.fits:
+                return await self._stay(placement, row, exc.code)
+        return None
 
     async def _stay(self, placement: Placement, row: VmRow, why: str) -> VmRow:
         """The session stays on the preferred VM `row` it had left for the reason `why` (HOT-48): without room, or -
@@ -729,6 +736,8 @@ class VmManager:
                         raise RunnerError("vm_full", why)
                 elif result == "golden":
                     placement.outdated.append(found)
+                elif result == "size":
+                    placement.sized.append(found)
                 placement.check(self.env, found.id, result)
                 placement.left[found.id] = found
                 placement.moved_from = placement.moved_from or found.id

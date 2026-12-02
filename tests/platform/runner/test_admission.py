@@ -167,6 +167,21 @@ def test_a_refused_session_keeps_its_age_until_it_starts_or_its_hold_ends() -> N
     found = asyncio.run(body())
     assert found == [True, 10.0, VM, {SESSION: (0, 1), WORK: (3, 0), CI: (0, 0)}, None, {}]
     assert [statement for statement, _params in store.statements].count("INSERT") == 3
+
+
+def test_a_placement_without_a_new_vm_ends_the_hold_and_boots_nothing() -> None:
+    """VM-QUEUE with Release 44: a session placed on a running VM ends its task's hold (`placed`), but holds no core
+    and counts no admission - only `started` (a VM that boots) does both."""
+    now = [10.0]
+    gate = gate_at(now, session=0, work=0)
+
+    async def body() -> tuple[Any, ...]:
+        await gate.refused(SESSION, VM)
+        held = gate.hold(SESSION) is not None
+        await gate.placed(SESSION)
+        return held, gate.hold(SESSION), gate.starting(), len(gate.admitted)
+
+    assert asyncio.run(body()) == (True, None, 0.0, 0)
     gate.store = Store(broken=True)
     asyncio.run(gate.refused(SESSION, VM))  # the mirror is for display only
     asyncio.run(Admission(cpu_load=idle).mirror())  # no store: nothing to mirror

@@ -16,6 +16,7 @@ from typing import Any
 
 import pytest
 
+from agent_runner import admission
 from agent_runner.errors import RunnerError
 from agent_runner.vm import records, room
 from agent_runner.vm.lifecycle import Bond, VmManager
@@ -134,6 +135,27 @@ def test_a_vm_with_room_the_new_session_lands_in_the_same_vm(harness: Harness) -
         "passed_over": "none",
     }
     assert (counted, checks) == ({"new_vm": 1, "room": 1}, {"room": 1})
+
+
+def test_a_placement_on_a_running_vm_holds_no_core_and_a_new_vm_counts_once(harness: Harness) -> None:
+    """Review of the merge with ADR-075 addendum 9: a placement ends the task's hold in the start queue (`placed`), but
+    only a VM that really boots holds `START_CORES` and counts for the wait estimate - the new VM once (where its slot
+    was taken), the second session on that running VM not at all."""
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+    first, second = new_session(harness), new_session(harness)
+
+    async def body(manager: VmManager) -> Any:
+        measured(manager, {})
+        gate = manager.env.admission
+        vm = await manager.ensure_vm(ORG, WG_A, session_id=first)
+        booted = (gate.starting(), len(gate.admitted))
+        again = await manager.ensure_vm(ORG, WG_A, session_id=second)
+        return vm.id, again.id, booted, (gate.starting(), len(gate.admitted))
+
+    vm, again, booted, after = harness.run(body)
+    assert again == vm
+    assert booted == after == (admission.START_CORES, 1)
 
 
 def test_a_new_subagent_leaves_its_parents_full_vm_for_a_new_one(harness: Harness) -> None:
