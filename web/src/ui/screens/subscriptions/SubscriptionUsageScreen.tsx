@@ -9,7 +9,7 @@ import { useNow } from '../../countdown/useNow';
 import { useStore } from '../../hooks/useStore';
 import { useAppEnv } from '../../shell/context';
 import { loginTarget } from '../../shell/guard';
-import { useReason } from '../../settings/sections/github/reason';
+import { SubscriptionsLoadState } from '../../subscriptions/LoadState';
 import { TICK_MS, useTexts } from '../../subscriptions/texts';
 import { UsageHeader, UsageOverview } from '../../subscriptions/UsageOverview';
 import { useSubscriptions } from '../../subscriptions/useSubscriptions';
@@ -17,7 +17,6 @@ import { useSubscriptions } from '../../subscriptions/useSubscriptions';
 export function SubscriptionUsageScreen() {
   const { app } = useAppEnv();
   const { t } = useTexts();
-  const reason = useReason();
   const location = useLocation();
   const unlocked = useStore((state) => state.session.phase === 'unlocked', app.store);
   const { rows, error, reload } = useSubscriptions();
@@ -33,15 +32,7 @@ export function SubscriptionUsageScreen() {
         {t('subscriptions.usage.back')}
       </Link>
       <UsageHeader />
-      {error !== null && (
-        <p role="alert" data-testid="subscriptions.load-failed" data-code={error}>
-          {t('subscriptions.load-failed', { reason: reason(error) })}{' '}
-          <button type="button" className="min-h-11 underline" onClick={reload} data-testid="subscriptions.reload">
-            {t('subscriptions.reload')}
-          </button>
-        </p>
-      )}
-      {rows === null && error === null && <p data-testid="subscriptions.loading">{t('subscriptions.loading')}</p>}
+      <SubscriptionsLoadState rows={rows} error={error} reload={reload} />
       {rows !== null && <UsageOverview rows={rows} now={now} />}
     </main>
   );

@@ -387,12 +387,12 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   rule as the page: the unlocked user, the overview once the user's subscriptions are read. Only the sub-page reads the
   usage, and only while it is open; it loads lazily. The period is the running 5-hour window, the running week or a
   span of days the user chooses (at most 92; an invalid span is refused before any request). Per subscription a
-  heading (an own one by its name as in the list, another person's as "Subscription of <name>"), the span, the measured use of the window
-  with its age or "no measurement", and a table (scrolling sideways on a phone): person (oneself "you", an agent as
-  "Agent of …"), input, output, cache read, cache write, tokens in total, sessions, share of the tokens and "share of
-  the quota (estimated)" (`≈ 30%`, "—" without a measurement), with a total line for an own subscription used by
-  several people. A note says that the share is an estimate (the provider measures per subscription only); for a chosen
-  span that the provider measures no quota for it. Another person's subscription shows the user's own row only. Below,
+  heading (an own one by its name as in the list, another person's as "Subscription of <name>"), the span, the
+  measured use of the window with its age or "no measurement", and a table (scrolling sideways on a phone): person
+  (oneself "you", an agent as "Agent of …"), input, output, cache read, cache write, tokens in total, sessions, share
+  of the tokens and "share of the quota (estimated)" (`≈ 30%`, "—" without a measurement), with a total line for an
+  own subscription used by several people. A note says that the share is an estimate (the provider measures per
+  subscription only); for a chosen span that the provider measures no quota for it. Another person's subscription shows the user's own row only. Below,
   the usage through DFX access per person of the active organization (the `people` of `GET /v1/orgs/{org}/billing`,
   ADR-083 §2) and a link to the settings section "Credit and usage". Data: `GET /v1/me/subscriptions/usage`, refreshed
   every minute.

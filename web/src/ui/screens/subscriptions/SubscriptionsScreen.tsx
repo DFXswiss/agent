@@ -31,7 +31,7 @@ import { AddSubscription } from '../../subscriptions/AddSubscription';
 import { FreeChart } from '../../subscriptions/FreeChart';
 import { useParallel } from '../../subscriptions/fields';
 import { SubscriptionLogin } from '../../subscriptions/SubscriptionLogin';
-import { useReason } from '../../settings/sections/github/reason';
+import { SubscriptionsLoadState } from '../../subscriptions/LoadState';
 import { type OnLogin, SectionList } from '../../subscriptions/ProviderList';
 import { TICK_MS, useTexts } from '../../subscriptions/texts';
 import { useSubscriptions } from '../../subscriptions/useSubscriptions';
@@ -40,7 +40,6 @@ import '../../../core/i18n/lazy/subscription-login';
 export function SubscriptionsScreen() {
   const { app } = useAppEnv();
   const { t, rowName } = useTexts();
-  const reason = useReason();
   const location = useLocation();
   const unlocked = useStore((state) => state.session.phase === 'unlocked', app.store);
   const { rows, error, reload } = useSubscriptions();
@@ -104,15 +103,7 @@ export function SubscriptionsScreen() {
           {t('subscriptions.usage.link')}
         </Link>
       </header>
-      {error !== null && (
-        <p role="alert" data-testid="subscriptions.load-failed" data-code={error}>
-          {t('subscriptions.load-failed', { reason: reason(error) })}{' '}
-          <button type="button" className="min-h-11 underline" onClick={reload} data-testid="subscriptions.reload">
-            {t('subscriptions.reload')}
-          </button>
-        </p>
-      )}
-      {rows === null && error === null && <p data-testid="subscriptions.loading">{t('subscriptions.loading')}</p>}
+      <SubscriptionsLoadState rows={rows} error={error} reload={reload} />
       {rows !== null && rows.length === 0 && (
         <p className="text-gray-700" data-testid="subscriptions.empty">
           {t('subscriptions.empty')}
