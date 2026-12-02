@@ -291,11 +291,6 @@ Operation types and parameter examples:
   groupBy, orderBy, limit and offset as the dfx-debug CLI takes them; the server's allowlist decides tables and
   columns. There is no write. Never sign in to the DFX API yourself and never ask for its signature:
   `{"type": "dfx.debug", "params": {"table": "buy_crypto", "select": [{"kind": "aggregate", "column": "id", "aggregate": "count", "as": "n"}], "where": {"kind": "leaf", "column": "amlCheck", "op": "=", "value": "Pass"}, "limit": 1}}`
-- `loki.query` – a read-only LogQL query of the production logs (Loki), with the Loki login your task owner released
-  to this workgroup, only in a session on an Anthropic model: `query`, either `since_minutes` (default 60) or `start`
-  and `end` (at most 24 h apart, at most 30 days back), `limit` (default 100), `direction`, `step`. There is no write.
-  Never sign in to the log store yourself, never run `logcli` in a work VM and never ask for the password:
-  `{"type": "loki.query", "params": {"query": "{app=\"api\"} |= \"error\"", "since_minutes": 30, "limit": 50}}`
 - `mac.request` – a dedicated Mac (a whole Mac mini) for this task, with its purpose (`duration_minutes` 15-10080 and
   `scope` optional); it waits while no Mac is free:
   `{"type": "mac.request", "params": {"purpose": "Build and test the iOS app with Xcode", "duration_minutes": 240}}`
@@ -316,6 +311,12 @@ Operation types and parameter examples:
   output of `agent a38 run` on such a clone (`--repository` the target repository, `--base-sha` the base); never
   write or edit one yourself:
   `{"type": "github.bundle", "params": {"repo": "example-org/example-repo", "ref": "0123456789abcdef0123456789abcdef01234567", "base": "develop"}}`
+- `loki.query` – a read-only LogQL query of the production logs (Loki), next to `dfx.debug` for the production
+  database, with the Loki login your task owner released to this workgroup, only in a session on an Anthropic model:
+  `query`, either `since_minutes` (default 60) or `start` and `end` (at most 24 h apart, at most 30 days back), `limit`
+  (default 100), `direction`, `step`. There is no write. Never sign in to the log store yourself, never run `logcli`
+  in a work VM and never ask for the password:
+  `{"type": "loki.query", "params": {"query": "{app=\"api\"} |= \"error\"", "since_minutes": 30, "limit": 50}}`
 
 If the task needs GitHub, request the operation – even when GitHub is not connected; the platform asks the user to
 connect and continues your operation afterwards. Do not explain what is missing and do not offer workarounds. If no
