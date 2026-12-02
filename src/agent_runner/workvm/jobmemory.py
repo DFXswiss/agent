@@ -8,8 +8,8 @@ nothing the runner does: the runner reads the finished timeline once, after the 
 `fetch`), never while it runs.
 
 `remember` reads it and hands the outbox item `job_memory` to `report` (the hub keeps it with the monitoring data, 90
-days): the job (`job_id`), the test run it belongs to (`run_id`, `tr-...`, else null), the work VM, the session, start
-and end on the runner's clock, `interval_ms`, `step_ms` (larger than the interval when the helper folded a long
+days): the job (`job_id`), the test run it belongs to (`run_id`, `tr-...`, else null), the work VM, the session, the
+job's own start and end (`item`: the helper's times when they fit the runner's window of the job), `interval_ms`, `step_ms` (larger than the interval when the helper folded a long
 timeline), `peak_bytes`, `oom_kills` and `samples` = `[offset_ms, job_bytes, available_bytes, psi_some_avg10,
 psi_full_avg10]` with null values for a missed point - never filled in, never 0. The VM's root is the session, so the
 answer is untrusted: anything outside that format (`parse`) is no timeline. A job of an older helper has none
@@ -24,7 +24,7 @@ import json
 import math
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from agent_runner.crypto.encoding import format_time
@@ -39,6 +39,9 @@ FETCH_LIMIT = 1024 * 1024
 """Answer bytes at most: `MAX_POINTS` points of five numbers stay below 400 KiB."""
 MAX_COUNT = 2**53 - 1
 MAX_INTERVAL_MS = 3_600_000
+CLOCK_SLACK = timedelta(seconds=60)
+"""How far the VM's clock may lie from the runner's for the job's own start and end to count (a work VM takes the
+host's time at boot; a larger difference means a clock the session changed, and the runner's window is used)."""
 KEYS = frozenset({"interval_ms", "step_ms", "started_at", "ended_at", "peak_bytes", "oom_kills", "samples"})
 
 Point = tuple[int, int | None, int | None, float | None, float | None]
@@ -55,6 +58,10 @@ class Timeline:
     peak_bytes: int | None
     oom_kills: int | None
     samples: tuple[Point, ...]
+    started_ms: int | None = None
+    """The job's start on the VM's clock (milliseconds since the epoch): the origin of the samples' offsets."""
+    ended_ms: int | None = None
+    """The job's end on the VM's clock; None for a job that did not end (`lost` at teardown)."""
 
 
 def memory_argv(job_id: str) -> list[str]:
@@ -114,7 +121,15 @@ def parse(result: ShellResult) -> Timeline | str:  # noqa: PLR0911 - one return 
         points: list[Point] = []
         for item in raw:
             points.append(_point(item, points[-1][0] if points else 0))
-        return Timeline(interval, step, _count(answer["peak_bytes"]), _count(answer["oom_kills"]), tuple(points))
+        return Timeline(
+            interval,
+            step,
+            _count(answer["peak_bytes"]),
+            _count(answer["oom_kills"]),
+            tuple(points),
+            _count(answer["started_at"]),
+            _count(answer["ended_at"]),
+        )
     except ValueError:
         return "invalid"
 
@@ -123,6 +138,14 @@ async def fetch(shell: Shell, job_id: str) -> Timeline | str:
     """The timeline of a job that ended (the VM still runs), or the reason why there is none."""
     result = await shell(memory_argv(job_id), stdin=None, timeout=FETCH_TIMEOUT, limit=FETCH_LIMIT)
     return parse(result)
+
+
+def _anchor(ms: int | None, low: datetime, high: datetime) -> datetime | None:
+    """A time the VM named, when it lies within `[low, high]` widened by `CLOCK_SLACK`; else None."""
+    if ms is None:
+        return None
+    moment = datetime.fromtimestamp(ms / 1000, UTC)
+    return moment if low - CLOCK_SLACK <= moment <= high + CLOCK_SLACK else None
 
 
 def item(
@@ -135,14 +158,19 @@ def item(
     started_at: datetime,
     ended_at: datetime,
 ) -> dict[str, Any]:
-    """The body of the outbox item `job_memory` (`contracts/outbox/objects.json#/$defs/body_job_memory`)."""
+    """The body of the outbox item `job_memory` (`contracts/outbox/objects.json#/$defs/body_job_memory`): start and end
+    are the job's own on the VM's clock - the origin of the samples' offsets - when they lie within the runner's window
+    of the job (`started_at` before the job started, `ended_at` after it ended, each with `CLOCK_SLACK`), else that
+    window."""
+    start = _anchor(timeline.started_ms, started_at, ended_at) or started_at
+    end = _anchor(timeline.ended_ms, start, ended_at) or ended_at
     return {
         "job_id": job_id,
         "run_id": run_id,
         "workvm_id": workvm_id,
         "session_id": session_id,
-        "started_at": format_time(started_at),
-        "ended_at": format_time(max(ended_at, started_at)),
+        "started_at": format_time(start),
+        "ended_at": format_time(max(end, start)),
         "interval_ms": timeline.interval_ms,
         "step_ms": timeline.step_ms,
         "peak_bytes": timeline.peak_bytes,

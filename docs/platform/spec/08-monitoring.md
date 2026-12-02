@@ -135,7 +135,7 @@ The runner reads the finished timeline once, after the job ended and before its 
 `agent_runner/workvm/jobmemory.py`, never while the job runs), and sends it as the outbox item `job_memory`; the hub
 keeps it in `job_memory` for 90 days like the rollups. A job of an older work image has no timeline (logged as
 `runner.workvm job_memory_missing`). Read it with `GET /v1/monitoring/job?id=<tr-…|j-…>` (03-api.md §4.11),
-`agent-platform test memory <id>` and the timeline of the test run card in the web.
+`agent-platform test show <run_id>` (its `memory`, with a summary) and the timeline of the test run card in the web.
 
 ## 5. Grafana assets (`agent`: `deploy/monitoring/`)
 

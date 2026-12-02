@@ -78,6 +78,8 @@ def test_a_complete_answer() -> None:
             (10000, None, None, None, None),
             (15004, 3221225472, 268435456, 0.4211, 0.1032),
         ),
+        1764590400000,
+        1764590420000,
     )
 
 
@@ -108,6 +110,7 @@ def test_a_complete_answer() -> None:
         (result({**ANSWER, "samples": [[0, 1, 2, 0, True]]}), "invalid"),
         (result({**ANSWER, "samples": [[0, 1, 2, 0, "0"]]}), "invalid"),
         (result({**ANSWER, "peak_bytes": -1}), "invalid"),
+        (result({**ANSWER, "started_at": "x"}), "invalid"),
     ],
 )
 def test_anything_else_is_no_timeline(answer: ShellResult, reason: str) -> None:
@@ -170,6 +173,38 @@ def test_remember_reports_the_item() -> None:
     sent.clear()
     remember(Shell(result(ANSWER)), report, lines, ended=T0 - timedelta(seconds=1))
     assert sent[0]["ended_at"] == sent[0]["started_at"]
+
+
+def ms(moment: datetime) -> int:
+    return int(moment.timestamp() * 1000)
+
+
+@pytest.mark.parametrize(
+    ("started", "ended", "expected"),
+    [
+        # the job's own times inside the runner's window: they anchor the offsets
+        (T0 + timedelta(seconds=3), T0 + timedelta(seconds=17), ("12:00:03.000", "12:00:17.000")),
+        # a VM clock a little behind the host's (within CLOCK_SLACK) still counts
+        (T0 - timedelta(seconds=30), T0 + timedelta(seconds=25), ("11:59:30.000", "12:00:25.000")),
+        # a job that did not end (lost at teardown): the runner's end
+        (T0 + timedelta(seconds=3), None, ("12:00:03.000", "12:00:20.000")),
+        # a clock the session moved: the runner's window
+        (T0 - timedelta(hours=2), T0 + timedelta(hours=2), ("12:00:00.000", "12:00:20.000")),
+        (None, None, ("12:00:00.000", "12:00:20.000")),
+    ],
+)
+def test_the_job_s_own_times_anchor_the_timeline(
+    started: datetime | None, ended: datetime | None, expected: tuple[str, str]
+) -> None:
+    answer = {**ANSWER, "started_at": None if started is None else ms(started), "ended_at": None}
+    answer["ended_at"] = None if ended is None else ms(ended)
+    sent: list[dict[str, Any]] = []
+
+    async def report(body: dict[str, Any]) -> None:
+        sent.append(body)
+
+    remember(Shell(result(answer)), report, [])
+    assert (sent[0]["started_at"][11:23], sent[0]["ended_at"][11:23]) == expected
 
 
 def test_remember_without_a_reporter_reads_nothing() -> None:

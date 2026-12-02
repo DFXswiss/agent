@@ -193,7 +193,23 @@ CHANGES: dict[str, Callable[[dict[str, Any]], None]] = {
     "float": _set("sessions.0.tasks_current", 1.5),
     "optional": _set("sessions.0.oom_kills", "1"),
     "limit-too-big": _set("sessions.0.mem_max_bytes", 2**60),
+    # MEMORY-HEALTH: the optional memory health of the VM follows the contract like every other field
+    "available-negative": _set("vm.mem_available_bytes", -1),
+    "oom-text": _set("vm.oom_kills_total", "1"),
+    "psi-above-one": _set("vm.mem_psi_some_avg10", 1.5),
+    "psi-bool": _set("vm.mem_psi_full_avg10", True),
 }
+
+
+def test_guest_memory_health_of_a_current_and_of_an_older_guest() -> None:
+    """MEMORY-HEALTH: a guest that sends the memory health gives a measured sample; an older guest (no such fields)
+    gives `unavailable`, never values derived from the old fields."""
+    current = parsers.parse_guest_metrics(guest_answer("memory-health.json")).memory
+    assert (current.probe, current.total_bytes, current.available_bytes, current.used_bytes) == ("ok", 2, 1, 1)
+    assert (current.psi_some_avg10, current.psi_full_total_usec, current.oom_kills_total) == (0.0123, 89, 1)
+    older = parsers.parse_guest_metrics(guest_answer("basic.json")).memory
+    assert older.probe == "unavailable"
+    assert older.used_bytes is None
 
 
 @pytest.mark.parametrize("change", sorted(CHANGES))

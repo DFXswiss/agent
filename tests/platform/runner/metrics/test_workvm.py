@@ -4,6 +4,7 @@ where the probes reach them, the runtime otherwise, and the `workvm` samples for
 
 from __future__ import annotations
 
+import asyncio
 import time
 from datetime import timedelta
 from pathlib import Path
@@ -13,7 +14,7 @@ from typing import Any
 import pytest
 
 from agent_guest.schema import SchemaSet
-from agent_runner.metrics import outbox
+from agent_runner.metrics import memory, outbox
 from agent_runner.metrics import vm as metrics_vm
 from agent_runner.metrics import workvm as workvm_metrics
 from agent_runner.metrics.vm import HostVm
@@ -21,10 +22,11 @@ from agent_runner.metrics.workvm import GIB, MIB, WorkvmEntry, entries
 from agent_runner.store.migrate import migrate
 from agent_runner.vm.lima import LimaError
 from agent_runner.workvm import records
+from agent_runner.workvm.jobs import ShellResult
 from agent_runner.workvm.manager import WorkVms
 from agent_runner.workvm.service import install
 
-from ..workvm.kit import CHILD, SESSION, START, World, session
+from ..workvm.kit import CHILD, PROC_TEXT, SESSION, START, World, session
 from .test_sinks import DEVICE_ID, snapshot
 
 REPO = Path(__file__).parents[4]
@@ -98,7 +100,11 @@ def test_entries_of_the_live_work_vms(world: World, monkeypatch: pytest.MonkeyPa
         uptime_seconds=120,
         net_rx_bytes=700,
         net_tx_bytes=800,
+        memory=memory.parse_proc(PROC_TEXT.decode()),
     )
+    # the memory is measured inside every running work VM, also where the host probes do not reach (slot accounts)
+    assert second.memory is not None
+    assert (second.memory.probe, second.memory.used_bytes) == ("ok", (8132508 - 7516304) * 1024)
     # the probes did not reach the second VM: sizes, state and runtime only
     assert (second.workvm_id, second.session_id, second.cpu_ratio, second.memory_bytes) == (
         own["workvm_id"],
@@ -138,6 +144,53 @@ def test_a_hanging_listing_does_not_hold_up_the_round(world: World, monkeypatch:
     assert lines == ["workvm_list_failed slot=0 code=timeout"]
 
 
+@pytest.mark.parametrize(
+    ("answer", "probe"),
+    [
+        (ShellResult(0, PROC_TEXT, False), "ok"),
+        (ShellResult(1, PROC_TEXT, False), "ok"),  # `cat` of a kernel without /proc/pressure/memory
+        (ShellResult(124, b"", False), "unavailable"),  # no answer within the probe's time
+        (ShellResult(255, b"", False), "unavailable"),  # the shell refused
+        (ShellResult(0, PROC_TEXT, True), "unavailable"),  # more than the probe reads
+        (ShellResult(0, b"garbage", False), "unavailable"),
+        (OSError("no limactl"), "unavailable"),
+    ],
+)
+def test_the_memory_probe_of_a_work_vm(answer: ShellResult | Exception, probe: str) -> None:
+    """MEMORY-HEALTH: one bounded `cat` over the VM's control channel; anything but an answer in the format is
+    `unavailable`, never 0 and never an older value."""
+    calls: list[tuple[list[str], float, int]] = []
+
+    async def shell(argv: Any, *, stdin: Any, timeout: float, limit: int, out: Any = None) -> ShellResult:
+        calls.append((list(argv), timeout, limit))
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    found = asyncio.run(workvm_metrics.guest_memory(shell))
+    assert found.probe == probe
+    if probe == "unavailable":
+        assert found == memory.MISSING
+    assert calls == [(list(memory.WORKVM_ARGV), memory.PROBE_TIMEOUT_S, memory.PROBE_LIMIT)]
+
+
+def test_a_starting_work_vm_has_no_memory_probe(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def host_values(_tools: Any, _instances: Any) -> dict[str, HostVm]:
+        return {}
+
+    monkeypatch.setattr(metrics_vm, "host_values", host_values)
+
+    async def body(vms: WorkVms) -> tuple[Any, ...]:
+        context = SimpleNamespace()
+        install(context, vms)
+        await vms.request(session(), {})
+        await records.update(vms.deps.db, (await records.live(vms.deps.db))[0].id, state="starting")
+        return await entries(context, None, START, lambda _: None)  # type: ignore[arg-type]
+
+    [entry] = world.run(body)
+    assert (entry.state, entry.memory) == ("starting", None)
+
+
 def test_a_deleted_work_vm_is_no_entry(world: World) -> None:
     async def body(vms: WorkVms) -> tuple[Any, ...]:
         context = SimpleNamespace()
@@ -160,3 +213,17 @@ def test_work_vm_samples_match_the_outbox_contract() -> None:
     assert (sample["entity_kind"], sample["entity_id"], sample["session_id"]) == ("workvm", "wvm-0a1b2c3d", SESSION)
     assert (sample["uptime_seconds"], sample["mem_limit_bytes"], sample["reachable"]) == (60, 8 * GIB, True)
     assert "session_id" not in samples[0]
+    assert (sample["mem_used_bytes"], sample["mem_probe"]) == (None, None)
+
+
+@pytest.mark.parametrize("health", [memory.parse_proc(PROC_TEXT.decode()), memory.MISSING])
+def test_work_vm_memory_health_matches_the_outbox_contract(health: memory.Memory) -> None:
+    entry = WorkvmEntry(
+        "wvm-0a1b2c3d", SESSION, "running", None, 7 * GIB, 8 * GIB, None, 50 * GIB, 60, None, None, health
+    )
+    samples = outbox.samples_of(snapshot(workvms=(entry,)), DEVICE_ID, [])
+    assert SchemaSet(str(REPO / "contracts")).errors("outbox/metrics.json", {"samples": samples}) == []
+    sample = samples[-1]
+    # the work VM's memory is what runs inside it, never the host's figure of the VM (`memory_bytes`)
+    assert {key: sample[key] for key in health.fields()} == health.fields()
+    assert sample["mem_used_bytes"] != 7 * GIB

@@ -208,16 +208,6 @@ children numbered by `created_at`, `id`); the partial index `task_open_owner` (`
 |---|---|---|
 | `metric_sample` | (`entity_kind`,`entity_id`,`ts`) PK; `entity_kind` CHECK in (`device`,`vm`,`session`); `device_id`; `cpu_ratio` real (1.0 = one core); `mem_used_bytes`, `mem_limit_bytes`, `disk_used_bytes`, `disk_limit_bytes`, `net_rx_bytes`, `net_tx_bytes` (counters), `uptime_seconds`, `reachable` bool, `state` text, `free_vm_slots` int NULL, `free_mem_bytes` bigint NULL | raw, kept 7 h (HOT-37, ADR-111 §3) |
 | `metric_rollup` | same key with `ts` = 5-minute bucket; avg and max columns for gauges, last value for counters | kept 90 days; built every 5 min |
-
-Memory health (MEMORY-HEALTH, migration `0058`): `metric_sample` also holds, for a workgroup VM and a work VM, what the
-runner measured inside the guest - `mem_total_bytes`, `mem_available_bytes`, `mem_psi_some_avg10` and
-`mem_psi_full_avg10` (real, ratio 0..1), `mem_psi_some_total_usec` and `mem_psi_full_total_usec` (counters),
-`oom_kills_total` (counter, reset by a restart of the VM) and `mem_probe` (`ok`, `unavailable`: no value at all; NULL
-for the other kinds and older runners); `mem_used_bytes` of these kinds is MemTotal - MemAvailable inside the guest.
-`metric_rollup` keeps the gauges as avg/max and the counters as the newest value. `job_memory` ((`device_id`,
-`job_id`) PK; `run_id` `tr-…` NULL, `workvm_id`, `session_id`, `started_at`, `ended_at`, `interval_ms`, `step_ms`,
-`peak_bytes` NULL, `oom_kills` NULL, `samples` jsonb `[[offset_ms, job_bytes, available_bytes, psi_some_avg10,
-psi_full_avg10]]`) is the memory timeline of one ended job of a work VM, kept 90 days (08-monitoring.md section 4.1).
 | `usage_counter` | `session_id` PK, `requests`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, `thinking_tokens`, `cost_micro_usd` bigint, `cost_basis` CHECK in (`provider`,`list_price`,`subscription_equivalent`), `context_used_tokens`, `context_window_tokens`, `last_provider` text NULL, `updated_at` | |
 | `quota_snapshot` | (`owner_id`,`window`) PK, `used_percent` real, `resets_at`, `severity` NULL, `fetched_at`, `device_id` | windows `five_hour`, `seven_day`, `weekly:<model>`; an `unavailable` report of the polling device deletes the owner's rows fetched at or before it (KOR-05) |
 | `subscription_use` | `credential_id` PK → `credential` ON DELETE CASCADE, `owner_id`, `pool` bool, `orgs` jsonb (array of organization IDs), `set_at` | the plaintext mirror of a further subscription's sealed use (KOR-69, hub migration 0034, ADR-090 §3), sent by the owner's client; it only decides which devices hear of the subscription (`device/state` `subscriptions.shared`), the runner acts on the sealed use |
@@ -232,6 +222,17 @@ psi_full_avg10]]`) is the memory timeline of one ended job of a work VM, kept 90
 | `dfx_key` | `request_id` PK, `org_id`, `device_id`, `requested_at`, `issuer_device_id` NULL, `key_ref` NULL UNIQUE, `envelope` NULL (ciphertext to the org device), `issued_at` NULL, `booked_micro_usd` bigint ≥ 0, `booked_at` NULL, `revoked_at` NULL, `closed_at` NULL | one live key per org device and organization; the highest cumulative provider spend booked (`12-billing.md` §3) |
 | `dfx_key_cost` | (`device_id`,`session_id`) PK, `org_id`, `cost_micro_usd` | provider cost the sessions of an org device reported on its key since the last booking (weights of the split) |
 | `ui_health_daily` | (`day` date,`version`,`view`) PK; `reports`, `blocks`, `blocked_ms` bigint; `max_bucket` smallint | anonymous UI health counters of the web clients (`POST /v1/telemetry/ui`, ADR-086 §5, KOR-35): per UTC day, client version and view type (closed list `contracts/enums/ui-views.json`); no user, org, device, address or object ID; only the version the hub serves by name, others count as `other`; kept 90 days (job `telemetry.ui_health_purge`); not exported with an org (hub-wide, `08-monitoring.md` §6.1) |
+
+Memory health (MEMORY-HEALTH, hub migration `0059`): `metric_sample` also holds, for a workgroup VM and a work VM, what
+the runner measured inside the guest - `mem_total_bytes`, `mem_available_bytes`, `mem_psi_some_avg10` and
+`mem_psi_full_avg10` (real, ratio 0..1), `mem_psi_some_total_usec` and `mem_psi_full_total_usec` (counters),
+`oom_kills_total` (counter, reset by a restart of the VM) and `mem_probe` (`ok`, `unavailable`: no value at all; NULL
+for the other kinds and older runners); `mem_used_bytes` of these kinds is MemTotal - MemAvailable inside the guest.
+`metric_rollup` keeps the gauges as avg/max and the counters as the newest value. `job_memory` ((`device_id`,
+`job_id`) PK; `run_id` `tr-…` NULL, `workvm_id`, `session_id`, `started_at`, `ended_at`, `interval_ms`, `step_ms`,
+`peak_bytes` NULL, `oom_kills` NULL, `samples` jsonb `[[offset_ms, job_bytes, available_bytes, psi_some_avg10,
+psi_full_avg10]]`, `received_at`) is the memory timeline of one ended job of a work VM, kept 90 days after its end
+(08-monitoring.md section 4.1).
 
 ### 2.9 Audit and read log
 

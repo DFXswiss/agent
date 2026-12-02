@@ -103,10 +103,10 @@ PRESSURE_SOME_RATIO = 0.01
 0.1 s of the last 10 s. A healthy VM shows 0; a value above 1 % means its programs are already slowed by reclaim."""
 OOM_WINDOW = timedelta(minutes=15)
 """Memory alert `oom_kill`: the kernel killed a process of the VM for memory within the last 15 minutes (the window of
-the session rule `agent-runner-session-oom`, 08-monitoring.md section 5). A counter that fell (the VM restarted)
-counts its new value as new kills, as Prometheus' `increase` does."""
-OOM_MARGIN = timedelta(minutes=1)
-"""How far before the window the previous count is read, so the first sample in the window has one to compare with."""
+the session rule `agent-runner-session-oom`, 08-monitoring.md section 5). A count is compared with the newest earlier
+count of the VM within the raw retention, however long the VM did not answer in between (a VM that thrashes under
+memory pressure often misses rounds); a counter that fell (the VM restarted) counts its new value as new kills, as
+Prometheus' `increase` does."""
 MEMORY_KINDS = ("vm", "workvm")
 USAGE_COLUMNS = (
     "requests",
@@ -175,7 +175,7 @@ def memory_alerts(
         " lag(oom_kills_total) OVER (PARTITION BY entity_id ORDER BY ts) AS before FROM hub.metric_sample"
         " WHERE entity_kind = %s AND entity_id = ANY(%s::text[]) AND ts > %s AND oom_kills_total IS NOT NULL) s"
         " WHERE ts > %s AND before IS NOT NULL AND (kills > before OR (kills < before AND kills > 0))",
-        (kind, sorted(found), now - OOM_WINDOW - OOM_MARGIN, now - OOM_WINDOW),
+        (kind, sorted(found), now - RAW_RETENTION, now - OOM_WINDOW),
     ).fetchall()
     for (entity_id,) in rows:
         found[str(entity_id)].append("oom_kill")

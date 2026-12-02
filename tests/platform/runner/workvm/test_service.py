@@ -539,6 +539,29 @@ def test_emit_writes_a_session_event_in_a_transaction(monkeypatch: pytest.Monkey
     assert local.created_at == datetime.fromtimestamp(0, UTC)
 
 
+class FakeOutbox:
+    def __init__(self) -> None:
+        self.items: list[tuple[object, str, dict[str, Any]]] = []
+
+    async def enqueue(self, conn: object, kind: str, body: dict[str, Any]) -> None:
+        self.items.append((conn, kind, body))
+
+
+def test_report_memory_enqueues_a_job_memory_item_in_a_transaction(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """MEMORY-HEALTH: the timeline of an ended job goes into the runner's outbox as the item `job_memory`."""
+    outbox = FakeOutbox()
+    env = FakeEnv(outbox=outbox)
+    monkeypatch.setattr(sessions_service, "service_for", lambda ctx: SimpleNamespace(env=env))
+    workvms = service.workvms_for(context(tmp_path))
+    assert workvms is not None
+    assert workvms.deps.report_memory is not None
+    asyncio.run(workvms.deps.report_memory({"job_id": "j-0a1b2c3d4e5f"}))
+    assert env.entered == ["begin", "commit"]
+    assert outbox.items == [(env.conn, "job_memory", {"job_id": "j-0a1b2c3d4e5f"})]
+
+
 # -- free memory against the store -------------------------------------------------------------------------------
 
 

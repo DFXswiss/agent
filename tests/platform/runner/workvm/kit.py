@@ -119,6 +119,12 @@ class Job:
     exit_code: int | None = None
 
 
+PROC_TEXT = (
+    b"MemTotal:        8132508 kB\nMemAvailable:    7516304 kB\n"
+    b"some avg10=1.25 avg60=0.40 avg300=0.08 total=123456\nfull avg10=0.50 avg60=0.10 avg300=0.02 total=4567\n"
+    b"nr_free_pages 1866243\noom_kill 1\n"
+)
+"""A work VM's `/proc/meminfo`, `/proc/pressure/memory` and `/proc/vmstat` (trimmed), as one `cat` prints them."""
 JPEG = b"\xff\xd8\xff\xe0fake-jpeg"
 PAGE_URL = "https://example.test/"
 
@@ -196,7 +202,7 @@ class FakeHelper:
         self.applied: list[tuple[str, bytes]] = []
         self.pack: bytes = b""
 
-    async def __call__(  # noqa: PLR0911 - one branch per helper command
+    async def __call__(  # noqa: PLR0911, PLR0912 - one branch per helper command
         self,
         vm: WorkVm,
         argv: Sequence[str],
@@ -208,6 +214,8 @@ class FakeHelper:
     ) -> ShellResult:
         if list(argv[:3]) in (["sudo", "-n", browser_helper.HELPER], ["sudo", "-n", "/bin/sh"]):
             return await self.world.browser(vm, argv, stdin=stdin)
+        if argv[0] == "cat":  # the memory probe of the monitoring (MEMORY-HEALTH)
+            return self.world.proc_answer
         assert list(argv[:3]) == ["sudo", "-n", jobs.HELPER]
         command, args = argv[3], list(argv[4:])
         self.world.shell_calls.append((vm.id, command))
@@ -423,6 +431,8 @@ class World:
     """VM paths `workvm-job packfile` brought out of a VM."""
     timelines: dict[str, Any] = field(default_factory=dict)
     """`workvm-job memory ID` answers per job, `*` for every job (MEMORY-HEALTH); else `not_found`."""
+    proc_answer: ShellResult = field(default_factory=lambda: ShellResult(0, PROC_TEXT, False))
+    """What `cat /proc/meminfo /proc/pressure/memory /proc/vmstat` prints in every fake VM (MEMORY-HEALTH)."""
     reported: list[dict[str, Any]] | None = None
     """The `job_memory` items handed to `Deps.report_memory`; None: no reporter (the default of `Deps`)."""
     helper: FakeHelper = field(init=False)
@@ -437,6 +447,7 @@ class World:
             reported.append(body)
 
         return report
+
     browser: FakeBrowser = field(init=False)
 
     def __post_init__(self) -> None:

@@ -577,6 +577,31 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("received_at", TS),
         # the session of a work VM sample (KOR-29, migration 0012)
         ("session_id", U),
+        # the memory health measured inside the guest (MEMORY-HEALTH, migration 0058)
+        ("mem_total_bytes", BI),
+        ("mem_available_bytes", BI),
+        ("mem_psi_some_avg10", R),
+        ("mem_psi_full_avg10", R),
+        ("mem_psi_some_total_usec", BI),
+        ("mem_psi_full_total_usec", BI),
+        ("oom_kills_total", BI),
+        ("mem_probe", T),
+    ],
+    # the memory timeline of one ended job of a work VM (MEMORY-HEALTH, migration 0058)
+    "job_memory": [
+        ("device_id", U),
+        ("job_id", T),
+        ("run_id", T),
+        ("workvm_id", T),
+        ("session_id", U),
+        ("started_at", TS),
+        ("ended_at", TS),
+        ("interval_ms", INT),
+        ("step_ms", INT),
+        ("peak_bytes", BI),
+        ("oom_kills", BI),
+        ("samples", J),
+        ("received_at", TS),
     ],
     # what the rollup job has seen (HUB-16, migration 0005)
     "metric_rollup_cursor": [("id", SI), ("received_through", TS)],
@@ -682,6 +707,18 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("uptime_seconds", BI),
         ("reachable", BOOL),
         ("state", T),
+        # MEMORY-HEALTH (migration 0058)
+        ("mem_total_bytes_avg", BI),
+        ("mem_total_bytes_max", BI),
+        ("mem_available_bytes_avg", BI),
+        ("mem_available_bytes_max", BI),
+        ("mem_psi_some_avg10_avg", R),
+        ("mem_psi_some_avg10_max", R),
+        ("mem_psi_full_avg10_avg", R),
+        ("mem_psi_full_avg10_max", R),
+        ("mem_psi_some_total_usec", BI),
+        ("mem_psi_full_total_usec", BI),
+        ("oom_kills_total", BI),
     ],
     "usage_counter": [
         ("session_id", U),
@@ -906,6 +943,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "task_mode": ("task_id", "mode"),
     "metric_sample": ("entity_kind", "entity_id", "ts"),
     "metric_rollup": ("entity_kind", "entity_id", "ts"),
+    "job_memory": ("device_id", "job_id"),
     "quota_snapshot": ("owner_id", "window"),
     "usage_daily": ("org_id", "day", "device_id"),
     "credit_entry": ("org_id", "n"),
@@ -1078,6 +1116,9 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         ("subscription_account", "(account_ref)"),  # HOT-39, migration 0047
         ("subscription_account", "(owner_id)"),
         ("subscription_need", "(owner_id)"),  # SUB-NEED, migration 0052
+        ("job_memory", "(job_id)"),  # MEMORY-HEALTH, migration 0058
+        ("job_memory", "(run_id) WHERE (run_id IS NOT NULL)"),
+        ("job_memory", "(ended_at)"),
         ("subscription_usage", "(user_id, slot)"),  # KOR-75, migration 0042 (ADR-103)
         ("subscription_usage", "(owner_id)"),
         ("credential", "(owner_id, updated_at DESC, id DESC) WHERE (kind = 'mailbox'::text)"),  # KOR-74, migration 0040
@@ -1209,6 +1250,7 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
         ),
         ("github_default", "scope", ["org", "wg"]),
         ("metric_sample", "entity_kind", ["device", "vm", "session", "workvm"]),
+        ("metric_sample", "mem_probe", ["ok", "unavailable"]),  # MEMORY-HEALTH, migration 0058
         ("usage_counter", "cost_basis", ["provider", "list_price", "subscription_equivalent"]),
         (
             "audit",

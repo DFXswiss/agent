@@ -126,7 +126,7 @@ def test_the_sampler_thread_starts_with_a_first_point_and_stops(helper: Any, tmp
     sampler.start()
     sampler.finish()
     found = lines(directory / helper.MEMORY_FILE)
-    assert found[0]["t"] == 0 and found[0]["job"] == 1048576
+    assert (found[0]["t"], found[0]["job"]) == (0, 1048576)
     assert found[-1]["peak"] == 3221225472
     assert not sampler.thread.is_alive()
 
@@ -195,12 +195,10 @@ def test_memory_timeline_of_a_finished_job(helper: Any) -> None:
     }
 
 
-def test_memory_timeline_of_a_running_job_and_of_a_job_without_one(helper: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_memory_timeline_of_a_running_job_and_of_one_without(helper: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(helper, "unit_active", lambda _job_id: True)
-    running = write_job(helper, "j-0a1b2c3d4e5f", '{"t": 0, "job": 1, "avail": 2, "some": null, "full": null}\n', {
-        "state": "running",
-        "started_at": 10,
-    })
+    point = '{"t": 0, "job": 1, "avail": 2, "some": null, "full": null}\n'
+    running = write_job(helper, "j-0a1b2c3d4e5f", point, {"state": "running", "started_at": 10})
     found = helper.memory_timeline(str(running))
     assert (found["ended_at"], found["peak_bytes"], found["samples"]) == (None, None, [[0, 1, 2, None, None]])
     older = write_job(helper, "j-0a1b2c3d4e5e", None, {"state": "exited", "started_at": 1, "ended_at": 2})

@@ -38,7 +38,7 @@ def alerts(found: dict[str, Any], key: str = "vms", ident: str = "vm_id") -> dic
 
 def test_the_overview_flags_low_memory_pressure_and_new_oom_kills(watch: Watch) -> None:
     default = watch.mine.default_wg
-    low, healthy, silent, reset, cleared, first, partial = (watch.vm(watch.own, default) for _ in range(7))
+    low, healthy, silent, reset, cleared, first, partial, gap = (watch.vm(watch.own, default) for _ in range(8))
     window = read.OOM_WINDOW.total_seconds()
     # MemAvailable 5 % of MemTotal and 2 % pressure
     watch.sample("vm", low, watch.own, **{**HEALTHY, "mem_available_bytes": 50, "mem_psi_some_avg10": 0.02})
@@ -58,6 +58,10 @@ def test_the_overview_flags_low_memory_pressure_and_new_oom_kills(watch: Watch) 
     watch.sample("vm", partial, watch.own, age=window + 300, **{**HEALTHY, "oom_kills_total": 0})
     watch.sample("vm", partial, watch.own, age=window + 120, **{**HEALTHY, "oom_kills_total": 1})
     watch.sample("vm", partial, watch.own, **{**HEALTHY, "mem_available_bytes": None, "oom_kills_total": 1})
+    # a VM that did not answer for long (thrashing): its first answer in the window is compared with the last count
+    watch.sample("vm", gap, watch.own, age=window + 3600, **{**HEALTHY, "oom_kills_total": 0})
+    watch.sample("vm", gap, watch.own, age=window + 60, mem_used_bytes=None, mem_probe="unavailable")
+    watch.sample("vm", gap, watch.own, age=30, **{**HEALTHY, "oom_kills_total": 2})
     found = overview(watch, watch.member)
     assert alerts(found) == {
         low: ["available_low", "pressure"],
@@ -67,6 +71,7 @@ def test_the_overview_flags_low_memory_pressure_and_new_oom_kills(watch: Watch) 
         cleared: [],
         first: [],
         partial: [],
+        gap: ["oom_kill"],
     }
     latest = next(item["latest"] for item in found["vms"] if item["vm_id"] == low)
     assert {key: latest[key] for key in HEALTHY} == {**HEALTHY, "mem_available_bytes": 50, "mem_psi_some_avg10": 0.02}
@@ -126,7 +131,9 @@ RUN = "tr-0a1b2c3d4e5f"
 SAMPLES = [[0, 1024, 8192, 0, 0], [5000, None, None, None, None], [10000, 4096, 512, 0.5, 0.25]]
 
 
-def insert_job(watch: Watch, session: str, job_id: str, *, run_id: str | None, oom_kills: int | None, age: float) -> None:
+def insert_job(
+    watch: Watch, session: str, job_id: str, *, run_id: str | None, oom_kills: int | None, age: float
+) -> None:
     ended = watch.now() - timedelta(seconds=age)
     with watch.hub.pool.connection() as connection, connection.transaction():
         connection.execute(

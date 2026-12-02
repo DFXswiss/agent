@@ -57,6 +57,7 @@ def test_the_overview_lists_the_work_vms_of_visible_sessions(watch: Watch) -> No
         "state": "running",
         "latest": found["latest"],
         "stale": False,
+        "memory_alerts": [],
     }
     assert found["latest"]["cpu_ratio"] == 3.5
     assert member["workvms"][2]["stale"] is True
