@@ -33,6 +33,7 @@ import {
   reading,
   type SubscriptionRow,
   untilParts,
+  unverifiable,
   usage,
   type Usage,
   viewOnly,
@@ -922,6 +923,25 @@ describe('providers', () => {
       const alone = providerGroups([used], NOW)[0]!;
       expect([alone.counted, alone.viewOnly, alone.usable, alone.headline]).toEqual([0, 1, 0, null]);
     });
+  });
+
+  it('never counts a subscription that does not verify, whatever the hub says (ADR-082 section 9.14)', () => {
+    // the incident of 2026-12-02: the hub counted the record usable from its plaintext mirror, the record did not open
+    const usable: Usage = { state: 'usable', binding: 'seven_day', release: null };
+    const broken: SubscriptionRow = {
+      ...rowOf('x', 'claude', [w('five_hour', 10), w('seven_day', 10)], NOW, usable),
+      status: 'unverifiable',
+      code: 'author_not_writer',
+    };
+    const fine = rowOf('a', 'claude', [w('five_hour', 50), w('seven_day', 50)], NOW, usable);
+    expect(unverifiable(broken)).toBe(true);
+    expect(unverifiable(fine)).toBe(false);
+    const group = providerGroups([broken, fine], NOW)[0]!;
+    expect([group.counted, group.usable, group.unverifiable, group.viewOnly]).toEqual([1, 1, 1, 0]);
+    expect(group.headline!.freePercent).toBeCloseTo(25, 10); // the one that verifies only
+    expect(group.rows.map((row) => row.key)).toEqual(['x', 'a']); // still listed
+    const alone = providerGroups([broken], NOW)[0]!;
+    expect([alone.counted, alone.usable, alone.unverifiable, alone.headline]).toEqual([0, 0, 1, null]);
   });
 
   it('counts a window whose reset has passed as free in the figure', () => {

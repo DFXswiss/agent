@@ -253,20 +253,27 @@ class Account:
         if self._former is not None:
             return self._former
         found: dict[str, bytes] = {}
-        try:
-            listed = self.me().get("orgs", [])
-        except PlatformError:
-            return found
-        for item in listed:
-            try:
-                log = self.org_log(str(item["org_id"]))
-            except (PlatformError, KeyError, TypeError):
-                continue
+        for log in self.user_logs():
             for principal in log.state.principals.values():
                 if principal.parent == self.user_id and principal.id != self.actor:
                     found[principal.id] = b64u_decode(principal.sig, 32)
         self._former = found
         return found
+
+    def user_logs(self) -> list[VerifiedLog]:
+        """The verified logs of the orgs `GET /v1/me` lists; an org whose log the hub refuses or that does not verify
+        is left out, and no log at all when the hub refuses `GET /v1/me`."""
+        try:
+            listed = self.me().get("orgs", [])
+        except PlatformError:
+            return []
+        logs: list[VerifiedLog] = []
+        for item in listed:
+            try:
+                logs.append(self.org_log(str(item["org_id"])))
+            except (PlatformError, KeyError, TypeError):
+                continue
+        return logs
 
     def author_key(self, principal: str) -> bytes:
         """The key of the user, the actor or a former agent of the user (records and wraps they made are opened, never

@@ -28,7 +28,9 @@ browser at any step.
   new agent needs (`pair --wait --return-code`). On an account with a passkey the hub refuses (`not_own_account`): there
   the person's passkey approval decides (concept idea 34).
 
-Secrets never leave as program arguments or in outputs, except the recovery code in its `secret_fields`.
+Secrets never leave as program arguments or in outputs, except the recovery code in its `secret_fields`. A state these
+commands replace is kept in `replacements.jsonl` with the command as its reason (ADR-082 section 9.14); unlike `pair`
+they need no `--replace`: `recover` replaces by its purpose, and `register --own-account` resumes from its own state.
 """
 
 from __future__ import annotations
@@ -36,6 +38,7 @@ from __future__ import annotations
 import os
 import secrets as random
 from collections.abc import Mapping
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
@@ -54,7 +57,7 @@ from agent_platform.state import Home
 from agent_runner.crypto import agent as agent_crypto
 from agent_runner.crypto import invite as invite_format
 from agent_runner.crypto.bundle import RECOVERY_SLOT, open_bundle, seal_bundle
-from agent_runner.crypto.encoding import b64u_decode, b64u_encode
+from agent_runner.crypto.encoding import b64u_decode, b64u_encode, format_time
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7, uuid7
 from agent_runner.crypto.kdf import kek_from_recovery_code
@@ -110,12 +113,22 @@ class Sealed:
         }
 
     def store(
-        self, home: Home, origin: str, hub_key: Mapping[str, str], root_key: str, extra: Mapping[str, str] = {}
+        self,
+        home: Home,
+        origin: str,
+        hub_key: Mapping[str, str],
+        root_key: str,
+        extra: Mapping[str, str] = {},
+        *,
+        reason: str | None = None,
     ) -> None:
-        """The state of this agent (a previous state is deleted first), as after a pairing."""
+        """The state of this agent (a previous state is deleted first and the replacement kept in
+        `replacements.jsonl` with `reason`, ADR-082 section 9.14), as after a pairing."""
         try:
             previous = home.load()
             home.delete(str(previous.get("agent_id")), previous.get("key_store"))
+            replaced = {"replaced": previous.get("agent_id"), "agent_id": self.agent_id, "reason": reason}
+            home.note_replacement({"at": format_time(datetime.now(UTC)), **replaced})
         except PlatformError:
             pass
         where = home.store_keys(self.agent_id, self.agent)
@@ -227,7 +240,8 @@ def register_own(
     answer = _send_once_more(origin, "/v1/agent-accounts", prepared["body"])
     if answer.get("user_id") != user_id or answer.get("agent_id") != sealed.agent_id:
         raise PlatformError("hub_refused", reason="response_invalid")
-    sealed.store(home, origin, hub_key, root, {OWN_INVITE: secrets.invite_id, OWN_SCOPE: str(scope)})
+    extra = {OWN_INVITE: secrets.invite_id, OWN_SCOPE: str(scope)}
+    sealed.store(home, origin, hub_key, root, extra, reason="register --own-account")
     return {
         "agent_id": sealed.agent_id,
         "user_id": user_id,
@@ -335,7 +349,7 @@ def recover(
         raise
     if answer.get("user_id") != user or answer.get("agent_id") != sealed.agent_id:
         raise PlatformError("hub_refused", reason="response_invalid")
-    sealed.store(home, origin, hub_key, root)
+    sealed.store(home, origin, hub_key, root, reason="recover")
     account = Account.open(home)
     try:
         fresh = recovery_new(account, {})

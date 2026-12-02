@@ -212,17 +212,16 @@ def eligible(context: Any, owner: str) -> bool:
 
 def author_key(context: Any, book: OrgBook, owner: str, author: str) -> bytes:
     """The Ed25519 key of a record's author: this device, or the owner, the owner's active agent that is not revoked or
-    an eligible device of an acting org."""
+    an eligible device of an acting org - the reader's rule of ADR-082 section 9.5. A record a removed or replaced agent
+    of the owner wrote is refused like any other author's until the owner's client re-signs it (section 9.14): a
+    session is never offered what the owner's own readers call unverifiable."""
     identity = context.identity
     if author == identity.device.device_id:
         return b64u_decode(identity.keys.sig_public)
     states = [log.state for org in book.acting_orgs() if (log := book.log(org)) is not None]
     excluded = {device for org in book.acting_orgs() for device in book.excluded(org)}
     if author not in cred_readers(states, owner, excluded):
-        former = next((p for state in states if (p := state.principals.get(author)) is not None), None)
-        if former is None or former.parent != owner:
-            raise RecordRefused("wrap_unauthorized")
-        return b64u_decode(former.sig)  # a former agent's record: opened, re-signed by the owed rotation
+        raise RecordRefused("wrap_unauthorized")
     for state in states:
         found = state.member(author)
         if found is not None:

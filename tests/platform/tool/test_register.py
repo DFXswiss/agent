@@ -20,7 +20,7 @@ from agent_platform import pairing
 from agent_platform.errors import PlatformError
 from agent_runner.crypto import invite as invite_format
 
-from .conftest import Tool, browser_confirms, post_form, wait_for
+from .conftest import Tool, browser_confirms, pair_user, post_form, wait_for
 from .hubfake import HubFake
 
 
@@ -32,12 +32,14 @@ def platform_invite(hub: HubFake, *, registered: bool = False) -> tuple[str, str
     return f"{hub.origin}/invite#{text}", text
 
 
-def start_register(tool: Tool, link: str, name: str = " Ada Lovelace ") -> tuple[threading.Thread, dict[str, Any]]:
+def start_register(
+    tool: Tool, link: str, name: str = " Ada Lovelace ", extra: tuple[str, ...] = ()
+) -> tuple[threading.Thread, dict[str, Any]]:
     result: dict[str, Any] = {}
 
     def target() -> None:
         code, document = tool.run(
-            "register", "--display-name", name, "--name", "Claude Code", "--host", "mac", stdin=link
+            "register", "--display-name", name, "--name", "Claude Code", "--host", "mac", *extra, stdin=link
         )
         result.update(document, rc=code)
 
@@ -46,9 +48,10 @@ def start_register(tool: Tool, link: str, name: str = " Ada Lovelace ") -> tuple
     return thread, result
 
 
-def opened_redirect(tool: Tool) -> tuple[Path, str]:
-    """The redirect file the browser was given (never the link itself) and the link it forwards to."""
-    opened = wait_for(lambda: tool.opened() and tool.opened()[0])
+def opened_redirect(tool: Tool, seen: int = 0) -> tuple[Path, str]:
+    """The redirect file the browser was given (never the link itself) and the link it forwards to; `seen`: how many
+    pages were opened before."""
+    opened = wait_for(lambda: tool.opened()[seen:] and tool.opened()[seen])
     assert opened.startswith("file://")
     path = Path(unquote(urlsplit(opened).path))
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
@@ -107,6 +110,38 @@ def test_register_puts_the_message_from_stdin_into_the_link(tool: Tool, hub: Hub
     _redirect, url = opened_redirect(tool)
     params = {key: values[0] for key, values in parse_qs(urlsplit(url).fragment.split("&", 1)[1]).items()}
     assert params["t"] == "Bitte <i>bestätigen</i>"
+    user = hub.add_user(display_name="Ada")
+    assert post_form(int(params["c"]), browser_confirms(hub, user, params))[0] == 303
+    thread.join(20)
+    assert result["ok"] is True, result
+
+
+def test_register_on_a_paired_computer_is_refused_unless_replaced_on_purpose(tool: Tool, hub: HubFake) -> None:
+    """ADR-082 section 9.14: `register` (also `--remote`) would replace this computer's pairing as `pair` would."""
+    first = pair_user(tool, hub, hub.add_user())
+    link, _ = platform_invite(hub)
+    for extra in ([], ["--remote"]):
+        code, document = tool.run("register", "--display-name", "Ada", *extra, stdin=link)
+        assert (code, document["error"], document["agent_id"]) == (1, "already_paired", first["agent_id"]), extra
+    for extra in (
+        ["--replace-pending"],
+        ["--own-account", "--replace", "--reason", "x"],
+        ["--own-account", "--reason", "x"],
+    ):
+        assert tool.run("register", "--display-name", "Ada", *extra, stdin=link)[1]["error"] == "invalid_argument"
+    started = tool.run(
+        "register", "--display-name", "Ada", "--remote", "--replace", "--reason", "a new account", stdin=link
+    )[1]
+    assert started["state"] == "waiting", started
+    pending = json.loads((tool.home / "pending.json").read_text())
+    assert (pending["kind"], pending["reason"]) == ("register", "a new account")
+    # the loopback form takes the reason into the message of the page
+    other, _ = platform_invite(hub)
+    seen = len(tool.opened())
+    thread, result = start_register(tool, other, extra=("--replace", "--reason", "a new account"))
+    _redirect, url = opened_redirect(tool, seen)
+    params = {key: values[0] for key, values in parse_qs(urlsplit(url).fragment.split("&", 1)[1]).items()}
+    assert params["t"] == "Replaces the agent paired on this computer: a new account"
     user = hub.add_user(display_name="Ada")
     assert post_form(int(params["c"]), browser_confirms(hub, user, params))[0] == 303
     thread.join(20)

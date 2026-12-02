@@ -25,7 +25,7 @@ import { receive } from '../../src/core/store/slices/notifications';
 import { notificationTarget } from '../../src/core/notifications/text';
 import { device, features, PARALLEL } from './device-requests';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
-import { seed, T0 } from '../core/log/world';
+import { actor, seed, T0 } from '../core/log/world';
 import { mount } from './chat-world';
 
 const IMAGE = { width: 960, height: 600, data: '/9j/4AAQSkZJRgABAQ==' };
@@ -234,9 +234,11 @@ describe('the card of the home page', () => {
     // level 1: seven records and two token files – the line stands for all of them
     expect(within(provider).getByTestId('subscriptions.provider.total')).toHaveTextContent('9 subscriptions');
     // the hub's states: Team, own sessions, Beta (not readable), Gamma and team-a are usable; the others have no state;
-    // Spare and Delta are only to look at ("measure only"): neither usable nor one of N, counted apart
-    expect(within(provider).getByTestId('subscriptions.provider.usable')).toHaveTextContent('usable now: 5 of 7');
+    // Spare and Delta are only to look at ("measure only"), the record that does not open is not verifiable (ADR-082
+    // section 9.14): neither usable nor one of N, counted apart
+    expect(within(provider).getByTestId('subscriptions.provider.usable')).toHaveTextContent('usable now: 5 of 6');
     expect(within(provider).getByTestId('subscriptions.provider.view-only')).toHaveTextContent('2 view only');
+    expect(within(provider).getByTestId('subscriptions.provider.unverifiable')).toHaveTextContent('1 not verifiable');
     // no account waits for a release
     expect(within(provider).queryByTestId('subscriptions.provider.release')).toBeNull();
     // the mean of the products 5 hours × week of the measured subscriptions: Team 5 (week only), own 80 × 50 = 40,
@@ -763,6 +765,46 @@ describe('the refresh', () => {
   });
 });
 
+describe('a subscription that does not verify (ADR-082 section 9.14, the incident of 2026-12-02)', () => {
+  it('is "not verifiable" with the step that re-signs it, never a nameless usable one, and in no count', async () => {
+    const t = await world();
+    const windows = [win('five_hour', 10, NOW + 3600_000), win('seven_day', 10, NOW + 86_400_000)];
+    // the hub counts both usable from its plaintext; the first was written last by an agent that was replaced since
+    t.client.on(LIST, () => ({
+      subscriptions: [
+        item(1, { reading: measured(windows), state: state(true, 'seven_day') }),
+        item(2, { reading: measured(windows), state: state(true, 'seven_day') }),
+      ],
+    }));
+    await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'Team', use: POOL }, { author: await actor('replaced agent') });
+    await serveRecord(t, 2, { ...SUBSCRIPTION, name: 'Spare', use: POOL });
+    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions', 'de');
+    const provider = await screen.findByTestId('subscriptions.provider');
+    expect(within(provider).getByTestId('subscriptions.provider.usable')).toHaveTextContent('jetzt nutzbar: 1 von 1');
+    expect(within(provider).getByTestId('subscriptions.provider.unverifiable')).toHaveTextContent('1 nicht prüfbar');
+    toggle(provider, true);
+    const broken = account(id(1));
+    expect(broken).toHaveAttribute('data-usable', 'unverifiable');
+    expect(broken).toHaveTextContent('Abo (nicht prüfbar)');
+    expect(broken).not.toHaveTextContent('Team');
+    expect(within(broken).queryByTestId('subscriptions.account.state')).toBeNull();
+    expect(within(broken).getByTestId('subscriptions.unverifiable.status')).toHaveTextContent(
+      'nicht prüfbar (author_not_writer)',
+    );
+    expect(within(broken).getByTestId('subscriptions.unverifiable.why')).toHaveTextContent(
+      'zählt nie als nutzbar und wird keiner Sitzung angeboten. Ein früherer, ersetzter Agent hat es zuletzt ' +
+        'geschrieben. Einmal neu signieren: agent-platform credentials rotate --force',
+    );
+    expect(account(id(2))).toHaveAttribute('data-usable', 'yes');
+    // the table says the same
+    expect(within(cells(1)[3]!).getByTestId('subscriptions.unverifiable')).toHaveAttribute(
+      'data-code',
+      'author_not_writer',
+    );
+    expect(cells(1)[2]).toHaveTextContent('Abo (nicht prüfbar)');
+  });
+});
+
 describe('the page', () => {
   it('is reached through its route', async () => {
     const t = await world();
@@ -885,10 +927,16 @@ describe('the page', () => {
     expect(within(account(id(3))).queryByTestId('subscriptions.account.age')).toBeNull();
     expect(account(id(3))).not.toHaveTextContent('@');
     expect(within(account(id(6))).getByTestId('subscriptions.account.none')).toHaveTextContent('not measured yet');
+    // not verifiable: so named, with its code and why, never usable (ADR-082 section 9.14)
     expect(within(account(id(7))).getByTestId('subscriptions.account.none')).toHaveTextContent(
-      'cannot be opened (forbidden)',
+      'not verifiable (forbidden)',
     );
-    expect(account(id(7))).toHaveTextContent('subscription');
+    expect(account(id(7))).toHaveTextContent('Subscription (not verifiable)');
+    expect(account(id(7))).toHaveAttribute('data-usable', 'unverifiable');
+    expect(within(account(id(7))).getByTestId('subscriptions.unverifiable')).toHaveAttribute('data-code', 'forbidden');
+    expect(within(account(id(7))).getByTestId('subscriptions.unverifiable.why')).toHaveTextContent(
+      'Not verifiable: never counts as usable and is offered to no session.',
+    );
     expect(within(account('operator:team-a')).getByTestId('subscriptions.account.free')).toHaveTextContent(
       'net 60% free',
     );
@@ -1092,8 +1140,8 @@ describe('the page', () => {
     expect(text(7)).toEqual([
       'Claude',
       '—',
-      'subscription',
-      'cannot be opened (forbidden)',
+      'Subscription (not verifiable)',
+      'not verifiable (forbidden)Not verifiable: never counts as usable and is offered to no session.',
       '—',
       '—',
       'listed',

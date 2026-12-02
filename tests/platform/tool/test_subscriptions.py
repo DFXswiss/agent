@@ -9,6 +9,10 @@ from typing import Any, cast
 import pytest
 
 from agent_platform import devicereq, subscriptions
+from agent_platform.account import Account
+from agent_platform.errors import PlatformError
+from agent_platform.resign import REPAIR
+from agent_platform.state import Home
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential
 from agent_runner.crypto.encoding import body_json, parse_json
 from agent_runner.crypto.ids import uuid7
@@ -219,6 +223,37 @@ def test_list_shows_status_use_and_reading_never_a_token(tool: Tool, hub: HubFak
     assert tool.run("subscriptions", "list")[1]["subscriptions"] == []
     state_of(hub).raw_list = {"subscriptions": [{"id": out}]}
     assert tool.run("subscriptions", "list")[1]["reason"] == "response_invalid"
+
+
+def test_the_re_seal_after_a_rotation_leaves_what_it_cannot_open(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-082 section 9.14 (`resign_replaced`; what it re-signs is in `realhub/test_replaced_agent_realhub.py`): the
+    primary record is the rotation's, a record that verifies is not written, one that does not open with the
+    re-signer's rule - a foreign author, a wrong key - or is gone is left as it is; other failures are the caller's."""
+    hub.credentials[(account.id, KIND)] = {"record": sealed(hub, account, body()), "version": 1}
+    add(hub, account.id, sealed(hub, account, body(name="Own")))
+    add(hub, account.id, sealed(hub, account, body(), author=uuid7()))
+    add(hub, account.id, sealed(hub, account, body(), key=b"w" * 32))
+    listed = tool.run("subscriptions", "list")[1]["subscriptions"]
+    assert [item.get("next") for item in listed if item.get("code") == "author_not_writer"] == [REPAIR]
+    opened = Account.open(Home.from_env(tool.env))
+    try:
+        assert subscriptions.resign_replaced(opened) == 0
+        assert state_of(hub).puts == []
+        meta = {"primary": False, "owner_id": account.id, "version": 1, "epoch": 1, "reading": None}
+        stamp = {"created_at": now_ms_text(), "updated_at": now_ms_text()}
+        state_of(hub).raw_list = {"subscriptions": [{"id": uuid7(), **meta, **stamp}]}
+        assert subscriptions.resign_replaced(opened) == 0  # gone between the list and its read
+
+        def unreachable(*_args: object) -> object:
+            raise PlatformError("hub_unreachable")
+
+        monkeypatch.setattr(subscriptions, "fetch", unreachable)
+        with pytest.raises(PlatformError, match="hub_unreachable"):
+            subscriptions.resign_replaced(opened)
+    finally:
+        opened.close()
 
 
 def test_rename_note_logout_and_remove_seal_the_record_again(tool: Tool, hub: HubFake, account: User) -> None:

@@ -330,7 +330,7 @@ def test_pair_session_options_and_session_mode(orch: Tool, hub: HubFake, tool: T
     assert tool.run("pair", "--handover", stdin=stdin)[1]["error"] == "invalid_argument"
     # outside session mode
     assert tool.run("pair", "--session", stdin=stdin)[1]["error"] == "invalid_argument"
-    for extra in (["--remote"], ["--message", "hi"]):
+    for extra in (["--remote"], ["--message", "hi"], ["--replace", "--reason", "x"]):
         # options of a pairing on a computer never go with --session
         assert tool.run("pair", "--session", *extra, stdin=stdin)[1]["error"] == "invalid_argument"
     assert tool.run("pair", "--session", "--handover", stdin=stdin)[1]["error"] == "invalid_argument"

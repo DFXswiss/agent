@@ -299,13 +299,14 @@ def _confirm(real: RealHub, who: Person, pairing_id: str, body: dict[str, Any]) 
     assert response.json() == {"agent_id": pairing_id}, response.text
 
 
-def pair(real: RealHub, who: Person) -> dict[str, Any]:
-    """`pair` on the person's computer, confirmed in its browser with the loopback handover."""
+def pair(real: RealHub, who: Person, *extra: str) -> dict[str, Any]:
+    """`pair` (with the options `extra`) on the person's computer, confirmed in its browser with the loopback
+    handover."""
     seen = len(who.tool.opened())
     run = PairRun(threading.Thread(target=lambda: None))
 
     def target() -> None:
-        code, document = who.tool.run("pair", "--hub", real.origin, "--name", "Claude Code", "--host", "mac")
+        code, document = who.tool.run("pair", "--hub", real.origin, "--name", "Claude Code", "--host", "mac", *extra)
         run.result.update(document, rc=code)
 
     run.thread = threading.Thread(target=target, daemon=True)

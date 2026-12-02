@@ -6,7 +6,8 @@
 //   record (owner, ID and kind of the header, author the user, the user's active agent or a device the verified logs
 //   entitle to the user's `CK`, signature, `CK` of the record's epoch) for what only the owner may read: name, note,
 //   address, whether it holds a token ("not logged in" without one) and its use. A record that does not open still
-//   shows its reading (`unverifiable` with the code).
+//   shows its reading (`unverifiable` with the code) but nothing the hub says about it: no state, no need – it is
+//   never usable, in no count and never asks for a login (ADR-082 section 9.14; `unverifiable`).
 // - For the holder of the platform role `operator` only: the operator subscriptions that platform devices still read
 //   from token files (KOR-50, ADR-081 section 6), from `GET /v1/orgs/{org}/quotas` of the organizations the verified
 //   platform log grants them, once per label (the newest read wins); an organization whose answer fails is left out.
@@ -302,29 +303,44 @@ const unreadableNeed = (reading: Reading): Need => ({
 });
 
 function recordRow(item: Listed, opened: Opened | null, code: string | null): SubscriptionRow {
-  // never "not readable" (2026-12-01): what is needed (the hub's need also of a record that does not open here), else
-  // whether it is logged in
-  const found =
-    item.need ?? (opened?.token === true && item.reading?.unreadable === true ? unreadableNeed(item.reading) : null);
-  const status: Status =
-    found !== null
-      ? needStatus(found)
-      : opened === null
-        ? 'unverifiable'
-        : !opened.token
-          ? 'not_logged_in'
-          : 'logged_in';
+  // a record that does not open here is "not verifiable" and nothing else (ADR-082 section 9.14): never usable, never
+  // counted, no login asked for – the hub's state and need come from plaintext no one signed for this owner
+  if (opened === null) {
+    return {
+      key: item.id,
+      provider: 'claude',
+      source: 'record',
+      primary: item.primary,
+      name: null,
+      note: null,
+      email: null,
+      status: 'unverifiable',
+      code,
+      use: null,
+      state: null,
+      reading: item.reading,
+      usage: null,
+      fableUsage: null,
+      fableWindows: null,
+      changedAt: item.updatedAt,
+      need: null,
+      mailbox: false,
+    };
+  }
+  // never "not readable" (2026-12-01): what is needed, else whether it is logged in
+  const found = item.need ?? (opened.token && item.reading?.unreadable === true ? unreadableNeed(item.reading) : null);
+  const status: Status = found !== null ? needStatus(found) : !opened.token ? 'not_logged_in' : 'logged_in';
   return {
     key: item.id,
     provider: 'claude',
     source: 'record',
     primary: item.primary,
-    name: opened?.name ?? null,
-    note: opened?.note ?? null,
-    email: opened?.email ?? null,
+    name: opened.name,
+    note: opened.note,
+    email: opened.email,
     status,
     code,
-    use: item.primary ? 'own' : (opened?.use ?? (opened === null ? null : { pool: false, orgs: [] })),
+    use: item.primary ? 'own' : (opened.use ?? { pool: false, orgs: [] }),
     state: null,
     reading: item.reading,
     usage: item.usage,
@@ -332,9 +348,13 @@ function recordRow(item: Listed, opened: Opened | null, code: string | null): Su
     fableWindows: null,
     changedAt: item.updatedAt,
     need: found,
-    mailbox: opened?.mailbox ?? false,
+    mailbox: opened.mailbox,
   };
 }
+
+/** A record that does not verify (ADR-082 section 9.14): shown as "not verifiable" with its reason, never usable, in
+ *  no count of the provider and never offered to a session (the runner refuses it before it caches it). */
+export const unverifiable = (row: SubscriptionRow): boolean => row.status === 'unverifiable';
 
 /**
  * A token file for using Fable only (ADR-091 section 3a): the hub's fullest of its factors – 5 hours and week of Fable,
@@ -620,8 +640,8 @@ export interface Headline {
 function headlineOf(rows: readonly SubscriptionRow[], now: number): Headline | null {
   const counted = rows.flatMap((row) => {
     // unreadable ones are left out and counted apart; a subscription without a reading has nothing to show; one only
-    // to look at is shown but not counted
-    if (row.reading === null || row.reading.unreadable || viewOnly(row)) return [];
+    // to look at and one that does not verify are shown but not counted
+    if (row.reading === null || row.reading.unreadable || viewOnly(row) || unverifiable(row)) return [];
     const found = accountFree(row, now);
     return found === null ? [] : [{ freePercent: found.freePercent, fetchedAt: row.reading.fetchedAt }];
   });
@@ -646,10 +666,13 @@ export interface ProviderGroup {
   readonly headlineAt: number | null;
   /** Every subscription of the provider, the ones only to look at included. */
   readonly rows: readonly SubscriptionRow[];
-  /** How many of its subscriptions count – every one but those only to look at (`viewOnly`). */
+  /** How many of its subscriptions count – every one but those only to look at (`viewOnly`) and those that do not
+   *  verify (`unverifiable`). */
   readonly counted: number;
   /** How many of its subscriptions are only to look at (`viewOnly`): shown, never counted. */
   readonly viewOnly: number;
+  /** How many of its subscriptions do not verify (`unverifiable`): shown as "not verifiable", never counted. */
+  readonly unverifiable: number;
   /** How many of its counted accounts the hub counts as usable now (`Usage`, ADR-081 section 6). */
   readonly usable: number;
   /** Unix ms of the next release: the earliest future release among its exhausted accounts; null when none waits for
@@ -663,8 +686,9 @@ export function providerGroups(rows: readonly SubscriptionRow[], now: number, so
   const groups = new Map<string, SubscriptionRow[]>();
   for (const row of rows) groups.set(row.provider, [...(groups.get(row.provider) ?? []), row]);
   const made = [...groups.entries()].map(([provider, members]): ProviderGroup => {
-    // the totals count every subscription but the ones only to look at; those are listed with the others
-    const counted = members.filter((row) => !viewOnly(row));
+    // the totals count every subscription but the ones only to look at and the ones that do not verify; those are
+    // listed with the others (an unverifiable one has no hub state either, so it is in no headline and no release)
+    const counted = members.filter((row) => !viewOnly(row) && !unverifiable(row));
     const headline = headlineOf(members, now);
     const releases = counted.flatMap((row) =>
       row.usage?.state === 'exhausted' && row.usage.release !== null && row.usage.release > now
@@ -680,7 +704,8 @@ export function providerGroups(rows: readonly SubscriptionRow[], now: number, so
       asking: members.filter((row) => asksOwner(row.status)).length,
       rows: members,
       counted: counted.length,
-      viewOnly: members.length - counted.length,
+      viewOnly: members.filter(viewOnly).length,
+      unverifiable: members.filter(unverifiable).length,
       usable: counted.filter((row) => row.usage?.state === 'usable').length,
       nextRelease: releases.length === 0 ? null : Math.min(...releases),
     };

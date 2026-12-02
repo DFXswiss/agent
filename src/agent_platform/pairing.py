@@ -25,6 +25,12 @@ state and answers `303` to
 `pairing_failed`). The origin comes from the tool's own state, never from the request. The wait ends after
 `PAIRING_TIMEOUT_S` (`pairing_timeout`).
 
+No silent replacement (ADR-082 section 9.14): `pair` and `register` (also `--remote`) on a computer whose state
+directory holds a pairing (`state.json`, also a damaged one) refuse with `already_paired` before anything reaches the
+hub, unless `--replace` comes with `--reason <text>` (`guard_existing`). The reason opens the request message the
+confirming page shows ("Replaces the agent paired on this computer: <reason>") and is kept, with the replaced and the
+new agent, in `replacements.jsonl` of the state directory once the new pairing is stored (`_store`).
+
 `register` (section 5.2) is the same pairing behind an invitation: the tool reads the invitation link (stdin or
 environment, never the command line), checks it at the hub, and opens `<origin>/invite#<code>&<pairing>&u=<display
 name>` in the user's browser. The user creates the passkey; the registration's sign-in is the pairing-tagged
@@ -50,6 +56,7 @@ import sys
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any
@@ -60,7 +67,7 @@ from agent_platform.hub import AgentClient, anon_request, refused
 from agent_platform.state import Home
 from agent_runner.crypto import agent as agent_crypto
 from agent_runner.crypto import invite as invite_format
-from agent_runner.crypto.encoding import b64u_decode, b64u_encode
+from agent_runner.crypto.encoding import b64u_decode, b64u_encode, format_time
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7, uuid7
 from agent_runner.crypto.keys import Identity
@@ -78,6 +85,7 @@ JS_TRIM = (
     "\u2028\u2029\u202f\u205f\u3000\ufeff"
 )
 LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "[::1]")
+REASON_MAX = 200
 OPEN_YOURSELF = "agent-platform: the browser could not be started; open the link yourself"
 
 
@@ -144,6 +152,38 @@ def hub_config(origin: str) -> tuple[dict[str, str], object]:
     return pinned, config.get("platform_root_key")
 
 
+def guard_existing(home: Home, replace: bool, reason: str | None) -> str | None:
+    """Before a new pairing (module docstring): `already_paired` (with the agent ID when the state names one) while this
+    computer holds a pairing - a `state.json`, also a damaged one - unless `--replace` comes with a `--reason` (one
+    line, 1-`REASON_MAX` characters; anything else, also either option alone, is `invalid_argument` `replace_reason`).
+    Returns the reason to log."""
+    if replace != (reason is not None) or (reason is not None and not valid_reason(reason)):
+        raise PlatformError("invalid_argument", reason="replace_reason")
+    try:
+        state = home.load()
+    except PlatformError as error:
+        if error.code == "not_paired":
+            return reason
+        state = {}
+    if not replace:
+        agent = state.get("agent_id")
+        raise PlatformError("already_paired", **({"agent_id": agent} if isinstance(agent, str) else {}))
+    return reason
+
+
+def valid_reason(text: str) -> bool:
+    """A reason of `--replace`: one line of 1-`REASON_MAX` characters without a control character."""
+    return 0 < len(text) <= REASON_MAX and all(ord(char) >= 0x20 and char != "\x7f" for char in text)
+
+
+def with_reason(message: str | None, reason: str | None) -> str | None:
+    """The request message the confirming page shows: the reason of a replacement first, then the agent's message."""
+    if reason is None:
+        return message
+    text = f"Replaces the agent paired on this computer: {reason}"
+    return text if message is None else f"{text} | {message}"
+
+
 class _WrongSecret(Exception):
     """The hub refused the claim (`claim_invalid`): a wrong `r`, treated like any bad request."""
 
@@ -152,12 +192,23 @@ class Pairing:
     """One pairing: keys, the hub's pinned key and the claim."""
 
     def __init__(
-        self, home: Home, hub: str, name: str, host: str, *, remote: bool = False, message: str | None = None
+        self,
+        home: Home,
+        hub: str,
+        name: str,
+        host: str,
+        *,
+        remote: bool = False,
+        message: str | None = None,
+        reason: str | None = None,
     ) -> None:
         try:
             self.origin = hub_origin(hub).base_url
         except ValueError:
             raise PlatformError("invalid_argument") from None
+        self.reason = reason
+        """The reason of `--replace` (`guard_existing`): on the confirming page and in `replacements.jsonl`."""
+        message = with_reason(message, reason)
         try:
             agent_crypto.check_label({"name": name, "host": host})
             if message is not None:
@@ -216,6 +267,8 @@ class Pairing:
             raise PlatformError("state_damaged") from None
         pairing.pairing_id = str(pending["pairing_id"])
         pairing.agent = agent
+        reason = pending.get("reason")
+        pairing.reason = reason if isinstance(reason, str) else None
         pairing.config_root = pending.get("platform_root_key")
         pairing.expires_at = str(pending.get("expires_at"))
         return pairing
@@ -337,6 +390,9 @@ class Pairing:
         try:
             previous = self.home.load()
             self.home.delete(str(previous.get("agent_id")), previous.get("key_store"))
+            # never silent (ADR-082 section 9.14): which agent this pairing replaced, and why
+            replaced = {"replaced": previous.get("agent_id"), "agent_id": self.pairing_id, "reason": self.reason}
+            self.home.note_replacement({"at": format_time(datetime.now(UTC)), **replaced})
         except PlatformError:
             pass
         where = self.home.store_keys(self.pairing_id, self.agent)
@@ -435,8 +491,9 @@ def pair(
     host: str,
     browser: bool,
     message: str | None = None,
+    reason: str | None = None,
 ) -> dict[str, Any]:
-    pairing = Pairing(home, hub, name, host, message=message)
+    pairing = Pairing(home, hub, name, host, message=message, reason=reason)
     pairing.register()
     opened: list[str] = []
 
@@ -480,6 +537,7 @@ def register(
     name: str,
     host: str,
     message: str | None = None,
+    reason: str | None = None,
 ) -> dict[str, Any]:
     """A new account through an invitation, with this agent paired (module comment, 11-agent-access.md section 5.2)."""
     origin, code = parse_invite(invite)
@@ -490,7 +548,7 @@ def register(
     lookup = anon_request(origin, "POST", "/v1/invites/lookup", {"invite_id": invite_id})
     if lookup.get("registered") is True:
         raise refused("invite_registered", 409)
-    pairing = Pairing(home, origin, name, host, message=message)
+    pairing = Pairing(home, origin, name, host, message=message, reason=reason)
     pairing.register()
     code_text = invite_format.format_code(code)
 

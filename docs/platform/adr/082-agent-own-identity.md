@@ -266,29 +266,42 @@ ADR-071 §3; the recovering agent then holds the identity again.
     (`author_not_writer`), every later write of generation 3 was refused, and the web counted the record as usable.
     Cause: the re-sign of §9.5 ran only over the primary records (`GET /v1/me/credentials`, the body of
     `POST /v1/me/credentials/rotate`); further records (`claude_subscription`, `mailbox`, `github`, ADR-078/090/099)
-    kept the replaced agent as author, and the readers rightly accept only the owner's active agent. Decided:
+    kept the replaced agent as author (the tool's `identities.rewrap_own` opened them with the reader's rule and
+    skipped them), and the readers rightly accept only the owner's active agent. The tool's writes open the current
+    version first, so they failed locally with `hub_refused` `author_not_writer`; the web took the hub's plaintext state
+    of a record it could not open. Decided:
     - **Readers stay as §9.5 says.** A record is verified when its author is the owner, the owner's active, not
-      revoked agent, or a device the verified logs entitle to the owner's `CK`. Nothing is widened for an agent that
-      was removed, for a foreign author or for a device that lost eligibility.
-    - **The re-sign covers every further record.** After each rotation the user's client re-seals, as the actor and
-      under the new epoch (same ID, `version + 1`), every further record of the user that it can open with the
-      re-signer's rule (`credkey`): the owner, the actor, a device entitled now, or an agent of the owner that its
-      own replacement chain superseded (below). A record that does not open that way is left alone and named.
-    - **Replacement chain.** An agent A of user U is *replaced* when, in a verified log, an `agent_add` (or the
-      `agent` member of `genesis`/`accept`) of a higher generation of U removed A at the same `seq` (verify.py
-      `_add_agent`), and A was not removed by its owner or with its user before that. The chain A → B → … must end
-      at an agent of U that `revoked_agents` does not name. A's history ends at the signed `ts` of the earliest entry
-      that removed A in any log; a record of A whose signed `ts` is later is not re-signed. An agent removed by
-      `remove` (a revocation of the person: "Disconnect", `agents revoke`, `session_ended`) has no successor at its
-      `seq` and is never part of a chain.
-    - **Repair of records already affected.** `agent-platform subscriptions repair --id <id>`, `mailbox repair --id
-      <id>` and `github rewrap` re-sign one own record (owner the user, never an organization) from the plaintext the
-      re-signer's rule opens; anything else stays `unverifiable` with its code. Writes that open the current version
-      first (`rename`, `note`, `use`, `logout`, `mailbox`, ...) stay strict and name the repair as `next`.
-    - **Unverifiable is never usable.** A record that does not verify is no subscription of any count ("jetzt
-      nutzbar", the mean, the next release), is shown as "nicht prüfbar" with its reason, and is never offered to a
-      session (the runner refuses it before it caches it). The same holds for mailboxes and GitHub identities.
-    - **No silent replacement by the tool.** `pair` and `register` on a computer that holds a pairing refuse with
-      `already_paired` unless `--replace --reason <text>` is given; the reason goes into the pairing's message (the
-      confirming page shows it) and into `replacements.jsonl` of the state directory, which a new pairing never
-      deletes.
+      revoked agent, or a device the verified logs entitle to the owner's `CK` - in the tool now also for
+      `credentials list` and `mailbox list`, which accepted every agent of the user in a verified log (also one the
+      person disconnected), like the web's `authorKey`. Nothing is widened for an agent that was removed, for a
+      foreign author or for a device that lost eligibility; writes that open the current version first (`rename`,
+      `note`, `use`, `logout`, `mailbox change`, ...) stay strict.
+    - **The re-signer's rule** (`agent_platform.resign`), used only to re-sign: an agent A of user U is *replaced*
+      when, in a verified log, an `agent_add` (or the `agent` member of `genesis`/`accept`) of a higher generation of
+      U removed A at the same `seq` (`verify._add_agent`); a `remove` (a revocation: "Disconnect", `agents revoke`,
+      `session_ended`, the removal of the user) adds no agent at its `seq`, so a revoked agent is never part of a
+      chain. The chain A → B → … must end at an agent of U that `revoked_agents` does not name. A's history ends at
+      the signed `ts` of the earliest entry that removed A in any log; a record of A signed later is not re-signed.
+    - **The re-sign covers every further record.** After each rotation of `CK` the tool re-seals, as the actor and
+      under the new epoch (same ID, `version + 1`), every further subscription and mailbox and every further GitHub
+      account of the user whose newest version a replaced agent wrote (`credkey.FURTHER`). Another client may have
+      rotated first (the browser rotates when it confirms the pairing): the checks around every writing command run
+      the same steps once for every replaced agent this pairing has not handled yet (`credkey.follow_replacements`,
+      `resigned_for` in `state.json`). A record that does not open that way is left alone and stays unverifiable.
+    - **Repair of records already affected**: `agent-platform credentials rotate --force` (the owner's client only:
+      the hub takes a rotation from the user or the user's active agent), and without it the next writing command of
+      the agent tool after the update (`follow_replacements`). Every `unverifiable` `author_not_writer` entry of
+      `subscriptions list`, `mailbox list`, `github accounts` and `credentials list` names it as `next`. No command of
+      its own: the rotation is the re-sign §9.5 already decided, and it repairs every kind at once.
+    - **Unverifiable is never usable.** The web keeps nothing of the hub's plaintext for a record it cannot open (no
+      state, no need): it is "nicht prüfbar" with its code and why, in no count of the provider ("jetzt nutzbar", the
+      mean, the next release; counted apart), and the tool lists it without name or use. The runner refuses such a
+      record before it caches it (`credentials/cache.verify_record`), so no session is offered it; a mailbox that does
+      not open is read for no session either.
+    - **No silent replacement by the tool.** `pair` and `register` (also `--remote`) on a computer that holds a
+      pairing refuse with `already_paired` unless `--replace --reason <text>` is given; the reason opens the pairing's
+      message (the confirming page shows it) and goes with the replaced and the new agent into `replacements.jsonl` of
+      the state directory, which a new pairing never deletes (`recover` and `register --own-account` record their
+      replacement there as well).
+    - **Not changed here:** the web's own rotation (job 5) still re-seals only the primary records and the further
+      GitHub accounts it can open with the reader's rule; the agent tool's step above follows it.

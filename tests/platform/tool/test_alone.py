@@ -5,6 +5,7 @@ fit the request, and failures that are passed on unchanged. The hub is replaced 
 from __future__ import annotations
 
 import io
+import json
 import secrets
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -153,9 +154,13 @@ def test_storing_a_new_agent_replaces_the_previous_state(home: Home) -> None:
     identity = alone.new_identity()
     first = alone.Sealed(uuid7(), identity, "Bot", "box")
     first.store(home, ORIGIN, HUB_KEY, ROOT)
+    assert not home.replacements_file.exists()  # nothing was replaced
     second = alone.Sealed(first.user_id, identity, "Bot", "box")
-    second.store(home, ORIGIN, HUB_KEY, ROOT)
+    second.store(home, ORIGIN, HUB_KEY, ROOT, reason="recover")
     assert home.load()["agent_id"] == second.agent_id
+    # never silent (ADR-082 section 9.14): the replaced agent and why, kept apart from the state
+    [line] = [json.loads(text) for text in home.replacements_file.read_text().splitlines()]
+    assert (line["replaced"], line["agent_id"], line["reason"]) == (first.agent_id, second.agent_id, "recover")
 
 
 # --- agents confirm ---

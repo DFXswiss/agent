@@ -16,6 +16,10 @@ A pending pairing from another computer (ADR-067, `agent_platform.remote`) keeps
 private keys in the keychain item `agent-platform` / `<pairing id>` where available, else in `pending.key` (`0600`);
 the paired state above stays untouched until the pairing completes.
 
+`replacements.jsonl` (`0600`, ADR-082 section 9.14) keeps one line per pairing that replaced the state of this
+computer: when, the agent replaced, the new agent and the reason given with `--replace --reason`. A new pairing and
+`delete` never remove it.
+
 The keychain is written with `security -i` and the command on standard input, so the private key never appears on a
 command line.
 """
@@ -41,6 +45,7 @@ STATE_FILE = "state.json"
 KEY_FILE = "agent.key"
 PENDING_FILE = "pending.json"
 PENDING_KEY_FILE = "pending.key"
+REPLACEMENTS_FILE = "replacements.jsonl"
 KEYCHAIN_SERVICE = "agent-platform"
 DEFAULT_SECURITY = "/usr/bin/security"
 SECURITY_TIMEOUT_S = 30.0
@@ -242,6 +247,19 @@ class Home:
         for path in (self.pending_key_file, self.pending_file):
             with contextlib.suppress(FileNotFoundError):
                 path.unlink()
+
+    # --- replacements.jsonl (ADR-082 section 9.14) ---
+
+    @property
+    def replacements_file(self) -> Path:
+        return self.path / REPLACEMENTS_FILE
+
+    def note_replacement(self, entry: Mapping[str, Any]) -> None:
+        """Append one replaced pairing to `replacements.jsonl` (`0600`); `delete` never removes it."""
+        self.ensure_dir()
+        descriptor = os.open(self.replacements_file, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        with os.fdopen(descriptor, "a", encoding="utf-8") as handle:
+            handle.write(json.dumps(dict(entry), sort_keys=True) + "\n")
 
     def delete(self, agent_id: str | None, where: object) -> None:
         """Remove the state and the private keys (after `key_revoked`, or before a new pairing)."""

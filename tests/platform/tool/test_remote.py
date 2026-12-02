@@ -172,7 +172,15 @@ def test_success_replaces_a_paired_state_and_keeps_files_in_file_mode(tool: Tool
     user = hub.add_user()
     (tool.root / "bin" / "security.fail").write_text("")
     first = pair_user(tool, hub, user)
-    start(tool, hub)
+    # never silent (ADR-082 section 9.14): the start is refused while this computer is paired, and `--wait` takes no
+    # `--replace` of its own (the reason belongs to the start)
+    refused = tool.run("pair", "--hub", hub.origin, "--remote")[1]
+    assert (refused["error"], refused["agent_id"]) == ("already_paired", first["agent_id"])
+    assert not (tool.home / "pending.json").exists()
+    for extra in (["--replace"], ["--reason", "x"]):
+        assert wait(tool, *extra)[1]["error"] == "invalid_argument", extra
+    start(tool, hub, "--replace", "--reason", "moved to the server")
+    assert pending(tool)["reason"] == "moved to the server"
     assert pending(tool)["key_store"] == "file"
     assert stat.S_IMODE((tool.home / "pending.key").stat().st_mode) == 0o600
     # the paired state stays in place while the pairing is pending
@@ -184,6 +192,10 @@ def test_success_replaces_a_paired_state_and_keeps_files_in_file_mode(tool: Tool
     assert code == 0, document
     assert not (tool.home / "pending.key").exists()
     assert json.loads((tool.home / "state.json").read_text())["agent_id"] == pairing_id
+    lines = [json.loads(line) for line in (tool.home / "replacements.jsonl").read_text().splitlines()]
+    assert [(line["replaced"], line["agent_id"], line["reason"]) for line in lines] == [
+        (first["agent_id"], pairing_id, "moved to the server")
+    ]
     (tool.root / "bin" / "security.fail").unlink()
     assert tool.run("status")[0] == 0
 

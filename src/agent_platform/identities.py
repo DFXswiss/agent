@@ -34,8 +34,11 @@ open).
   dropped afterwards. One retry after `version_conflict` or `epoch_stale` (another admin wrote meanwhile) with a fresh
   list; when the record's version did not change, the conflict was the epoch and the hub's `detail.expected` names it.
 - `rewrap_own` (`github rewrap`, and after every rotation of `CK`, `credkey`): own non-primary records under an epoch
-  older than the newest own `CK` are re-sealed under it (same ID, version + 1, author the actor); records that do not
-  open are left alone, a concurrent write (`version_conflict`, `epoch_stale`) waits for the next run.
+  older than the newest own `CK` are re-sealed under it (same ID, version + 1, author the actor), opened with the
+  re-signer's rule (`agent_platform.resign`: also a record an agent of the user wrote before its successor replaced it,
+  ADR-082 section 9.14); records that do not open are left alone, a concurrent write (`version_conflict`,
+  `epoch_stale`) waits for the next run. `github accounts` names the rotation of `CK` (`resign.REPAIR`) as `next` of
+  a record whose newest version such an agent wrote (`author_not_writer`).
 - `names`: how the operations of a task show their identity (`task operations`): the login of an own account, the
   organization of a company account, `other` for anything else.
 """
@@ -56,6 +59,7 @@ from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of, uuid_argument
 from agent_platform.hub import segment
 from agent_platform.reader import excluded
+from agent_platform.resign import REPAIR, Resigner
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential, verify_credential
 from agent_runner.crypto.encoding import b64u_decode, body_json, format_time, parse_json
 from agent_runner.crypto.errors import CryptoError
@@ -165,19 +169,30 @@ def fetch_identity(account: Account, identity: str) -> dict[str, Any] | None:
         raise
 
 
-def _author_key(account: Account, author: object) -> bytes:
+def _author_key(account: Account, header: dict[str, Any], resigner: Resigner | None) -> bytes:
+    """The key of the user or its own-identity agent (ADR-082 section 9.5) or an entitled device; with `resigner` also
+    of a replaced agent of the user within its history (`agent_platform.resign`); `author_not_writer` otherwise."""
+    author = header.get("author")
     if isinstance(author, str) and author in (account.user_id, account.actor):
-        return account.key_of(author)  # the user or its own-identity agent (ADR-082 section 9.5)
+        return account.key_of(author)
     found = device_keys(account, author) if isinstance(author, str) else None
-    if found is None:
+    if found is not None:
+        return found[1]
+    key = None if resigner is None else resigner.key(author, header.get("ts"))
+    if key is None:
         raise Unverifiable("author_not_writer")
-    return found[1]
+    return key
 
 
 def open_own(
-    account: Account, identity: str, answer: dict[str, Any], keys: dict[int, bytes]
+    account: Account,
+    identity: str,
+    answer: dict[str, Any],
+    keys: dict[int, bytes],
+    resigner: Resigner | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """The checked header and body of the own record `identity` (module docstring); `Unverifiable` otherwise."""
+    """The checked header and body of the own record `identity` (module docstring); `Unverifiable` otherwise. Only the
+    re-seal (`rewrap_own`) passes `resigner`."""
     record = answer.get("record")
     header = record.get("header") if isinstance(record, dict) else None
     if (
@@ -189,7 +204,7 @@ def open_own(
         or header.get("kind") != KIND
     ):
         raise Unverifiable("header_invalid")
-    key = _author_key(account, header.get("author"))
+    key = _author_key(account, header, resigner)
     try:
         checked = verify_credential(record, key)
         ck = keys.get(int(str(checked["epoch"])))
@@ -228,7 +243,9 @@ def _entry(account: Account, meta: Meta, keys: dict[int, bytes]) -> dict[str, An
     try:
         _header, body = open_own(account, meta.id, answer, keys)
     except Unverifiable as error:
-        return {**listed, "status": "unverifiable", "code": error.code, **times}
+        # a replaced agent of the user wrote it last: the rotation of `CK` re-signs it (ADR-082 section 9.14)
+        again = {"next": REPAIR} if error.code == "author_not_writer" else {}
+        return {**listed, "status": "unverifiable", "code": error.code, **again, **times}
     return {**listed, "status": "verified", **account_of(body), **times}
 
 
@@ -431,12 +448,12 @@ def store_company(account: Account, org: str, body: dict[str, Any], reconnect: s
 # --- re-sealing under the newest own key ---
 
 
-def _reseal(account: Account, meta: Meta, keys: dict[int, bytes], latest: int) -> bool:
+def _reseal(account: Account, meta: Meta, keys: dict[int, bytes], latest: int, resigner: Resigner) -> bool:
     answer = fetch_identity(account, meta.id)
     if answer is None:
         return False
     try:
-        header, body = open_own(account, meta.id, answer, keys)
+        header, body = open_own(account, meta.id, answer, keys, resigner)
     except Unverifiable:
         return False
     version = int(str(header["version"]))
@@ -468,8 +485,8 @@ def rewrap_own(account: Account) -> int:
     keys = account.cred_keys() if stale else {}
     if not keys:
         return 0
-    latest = max(keys)
-    return sum(1 for meta in stale if meta.epoch < latest and _reseal(account, meta, keys, latest))
+    latest, resigner = max(keys), Resigner(account)
+    return sum(1 for meta in stale if meta.epoch < latest and _reseal(account, meta, keys, latest, resigner))
 
 
 # --- the connect of a company account (`github connect --org`) ---

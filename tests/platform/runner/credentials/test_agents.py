@@ -1,7 +1,8 @@
-"""U-RUN-credentials: credential records and `CK` wraps of the owner's agents (ADR-082 section 9.5): a record of the
-owner's active agent verifies; a record or `CK` wrap of a former agent of the owner (removed or superseded) still
-opens, but the device never seals a new record under an epoch only a former agent wrapped; anybody else's stays
-refused."""
+"""U-RUN-credentials: credential records and `CK` wraps of the owner's agents (ADR-082 sections 9.5 and 9.14): a record
+of the owner's active agent verifies; a record of a former agent of the owner (removed or replaced) is refused like
+anybody else's until the owner's client re-signs it, so no session is offered what the owner's readers call
+unverifiable; a `CK` wrap of a former agent still opens, but the device never seals a new record under an epoch only a
+former agent wrapped."""
 
 from __future__ import annotations
 
@@ -49,19 +50,25 @@ def test_a_record_of_the_owners_active_agent_verifies_with_the_agents_key(store_
     ],
     ids=["removed", "replaced"],
 )
-def test_a_record_of_a_former_agent_of_the_owner_still_opens(
+def test_a_record_of_a_former_agent_of_the_owner_is_refused_until_it_is_re_signed(
     store_dsn: str, step: Callable[[v.LogBuilder], object]
 ) -> None:
-    """An agent that wrote a record before it was revoked: the record opens until the owed rotation re-signs it."""
+    """An agent that wrote a record before it was removed or replaced: the record is refused - never cached, never
+    used for a session - until the owner's client re-signs it (ADR-082 section 9.14)."""
 
     async def main() -> None:
         async with kit_env(store_dsn, agent_world(step)) as env:
             env.hub.records[(ALICE, "github")] = make_record(github_body(), author="bot")
             await env.add_ck()
+            with pytest.raises(RecordRefused) as refused:
+                await cache.fetch(env.context, ALICE, "github")
+            assert refused.value.code == "wrap_unauthorized"
+            # the owner re-signed it: it opens
+            env.hub.records[(ALICE, "github")] = make_record(github_body(), author="alice", version=2)
             async with cache.opened(env.context, ALICE, "github") as opened:
                 assert opened["login"] == "octo-user"
             # an author the verified logs do not know stays refused
-            env.hub.records[(ALICE, "github")] = make_record(github_body(), author="bot5", version=2)
+            env.hub.records[(ALICE, "github")] = make_record(github_body(), author="bot5", version=3)
             with pytest.raises(RecordRefused) as refused:
                 await cache.fetch(env.context, ALICE, "github")
             assert refused.value.code == "wrap_unauthorized"

@@ -37,24 +37,33 @@ that cannot be opened (signature, epoch, body as `contracts/credentials/<kind>.j
 nothing is deleted. A `409 version_conflict` is retried once from the start. The primary `github` record is one of
 these records; the user's further GitHub identities (ADR-078 section 1) are re-sealed right after the rotation
 (`identities.rewrap_own`, same ID, `version + 1`; the result names `github_resealed` when it re-sealed some and
-`github_rewrap_error` with the hub's code when it failed, which `github rewrap` or the next rotation repeats).
+`github_rewrap_error` with the hub's code when it failed, which `github rewrap` or the next rotation repeats). The
+further subscriptions (ADR-090) and mailboxes (ADR-099) that a replaced agent of the user wrote last follow the same
+way (`subscriptions.resign_replaced`, `mailboxes.resign_replaced`; `subscriptions_resealed`/`mailboxes_resealed`,
+`subscriptions_rewrap_error`/`mailboxes_rewrap_error`), so a new pairing never orphans what the replaced agent wrote
+(ADR-082 sections 9.5 and 9.14). Another client may have rotated first (the browser rotates when it confirms the
+pairing): `follow_replacements`, in the checks around every writing command, runs the same steps once for every
+replaced agent of the user (`resign.replaced_agents`) this pairing has not handled yet and keeps them in `state.json`
+(`resigned_for`; a rotation that re-sealed everything keeps them too). `credentials rotate --force` repeats it all on
+demand: the one-time repair of a record already affected.
 """
 
 from __future__ import annotations
 
 import argparse
 import secrets
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
-from agent_platform import identities
+from agent_platform import identities, mailboxes, subscriptions
 from agent_platform.account import Account, LogUnverifiable, unverified
 from agent_platform.batch import make_wrap
 from agent_platform.commands import Context, Tree
 from agent_platform.credentials import KINDS, valid_body
 from agent_platform.errors import PlatformError
+from agent_platform.resign import Resigner
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential, verify_credential
 from agent_runner.crypto.encoding import b64u_decode, body_json, format_time, parse_json, parse_time
 from agent_runner.crypto.errors import CryptoError, fail
@@ -65,6 +74,12 @@ from agent_runner.crypto.log.wraps import CRED, WrapSlot, cred_readers
 
 SKEW = timedelta(seconds=300)
 HANDLED_MAX = 256
+FURTHER: tuple[tuple[str, Callable[[Account], int]], ...] = (
+    ("github", identities.rewrap_own),
+    ("subscriptions", subscriptions.resign_replaced),
+    ("mailboxes", mailboxes.resign_replaced),
+)
+"""What follows a rotation, in this order: the further records of the user (module docstring)."""
 
 
 class BodyInvalid(Exception):
@@ -433,11 +448,54 @@ def rotate_credentials(account: Account, *, force: bool = False, former: Sequenc
         result = _attempt(account, force, former)
     if result["status"] != "rotated":
         return result
-    try:
-        resealed = identities.rewrap_own(account)
-    except PlatformError as error:
-        return {**result, "github_rewrap_error": error.fields.get("hub_error", error.code)}
-    return {**result, "github_resealed": resealed} if resealed else result
+    replaced = sorted(Resigner(account).replaced())
+    further = _further(account)
+    if not any(key.endswith("_rewrap_error") for key in further):
+        remember_resigned(account, replaced)
+    return {**result, **further}
+
+
+def _further(account: Account) -> dict[str, Any]:
+    """The further records of the user after a rotation (`FURTHER`): `<name>_resealed` with the count when some were
+    re-sealed, `<name>_rewrap_error` with the hub's code when one step failed (the next run repeats it)."""
+    result: dict[str, Any] = {}
+    for name, follow in FURTHER:
+        try:
+            resealed = follow(account)
+        except PlatformError as error:
+            result[f"{name}_rewrap_error"] = error.fields.get("hub_error", error.code)
+            continue
+        if resealed:
+            result[f"{name}_resealed"] = resealed
+    return result
+
+
+def resigned_for(account: Account) -> list[str]:
+    """The replaced agents whose further records this pairing re-signed already (`state.json`, `resigned_for`)."""
+    found = account.state.get("resigned_for")
+    return [agent for agent in found if isinstance(agent, str)] if isinstance(found, list) else []
+
+
+def remember_resigned(account: Account, agents: Iterable[str]) -> None:
+    """Keep the replaced agents handled (the newest `HANDLED_MAX`): later checks do not list the records again."""
+    known = resigned_for(account)
+    added = [agent for agent in agents if agent not in known]
+    account.state["resigned_for"] = [*known, *added][-HANDLED_MAX:]
+    account.home.save(account.state)
+
+
+def follow_replacements(account: Account) -> dict[str, Any]:
+    """Once per replaced agent of the user (ADR-082 section 9.14): the further records it wrote are re-signed even when
+    another client's rotation of `CK` came first and none is owed here any more (`_further`); empty when the verified
+    logs name no replaced agent this pairing has not handled. Handled once every step succeeded."""
+    replaced = sorted(Resigner(account).replaced())
+    known = resigned_for(account)
+    if all(agent in known for agent in replaced):
+        return {}
+    further = _further(account)
+    if not any(key.endswith("_rewrap_error") for key in further):
+        remember_resigned(account, replaced)
+    return {"agents": [agent for agent in replaced if agent not in known], **further}
 
 
 def rotate_if_owed(account: Account, former: Sequence[VerifiedLog] = ()) -> dict[str, Any]:

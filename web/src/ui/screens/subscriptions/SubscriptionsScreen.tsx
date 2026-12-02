@@ -24,6 +24,7 @@ import {
   providerGroups,
   providerName,
   type SubscriptionRow,
+  unverifiable,
   viewOnly,
 } from '../../../core/subscriptions/subscriptions';
 import { useNow } from '../../countdown/useNow';
@@ -41,6 +42,7 @@ import {
   ProviderList,
   percent,
   TICK_MS,
+  UnverifiableLine,
   useTexts,
   useWhen,
   ViewOnlyMark,
@@ -100,6 +102,8 @@ function Row({
         {/* never "not readable": what is to be done, with its button and since when (2026-12-01) */}
         {row.need !== null ? (
           <NeedLine row={row} now={now} onLogin={onLogin} />
+        ) : unverifiable(row) ? (
+          <UnverifiableLine row={row} />
         ) : (
           t(`subscriptions.status.${row.status}`, { code: row.code ?? '' })
         )}

@@ -197,6 +197,7 @@ def test_a_failing_cleanup_is_reported_and_a_removal_is_shown(monkeypatch: pytes
     monkeypatch.setattr(selfadd, "add_everywhere", lambda account: ([], []))
     monkeypatch.setattr(upkeep, "_orgs", lambda account, report: [])
     monkeypatch.setattr(credkey, "rotate_if_owed", lambda account: {"status": "not_owed"})
+    monkeypatch.setattr(credkey, "follow_replacements", lambda account: {})
     report: Json = {}
     upkeep.prepare(None, report)  # type: ignore[arg-type]
     assert report["errors"][0]["step"] == "agents"
@@ -313,6 +314,7 @@ def test_the_self_add_reports_refusals_and_skips_without_an_org_list(monkeypatch
     monkeypatch.setattr(selfadd, "add_everywhere", lambda account: ([], [(v.ORG, PlatformError("hub_unreachable"))]))
     monkeypatch.setattr(upkeep, "_orgs", lambda account, report: [])
     monkeypatch.setattr(credkey, "rotate_if_owed", lambda account: {"status": "not_owed"})
+    monkeypatch.setattr(credkey, "follow_replacements", lambda account: {})
     report: Json = {}
     upkeep.prepare(None, report)  # type: ignore[arg-type]
     assert [(item["step"], item["org_id"]) for item in report["errors"]] == [("agent_add", v.ORG)]

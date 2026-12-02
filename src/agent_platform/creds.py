@@ -2,9 +2,11 @@
 4.10; twins of `web/src/core/credentials/records.ts`, `credentials/login.ts` and `github/connection.ts`).
 
 - `credentials list`: `GET /v1/me/credentials`, every record opened and checked like the web (owner the user, kind
-  as listed, author the user or a device the verified logs entitle to the user's `CK`, signature, `CK` of the record's
-  epoch, body exactly as `contracts/credentials/<kind>.json` allows); only the non-secret summary is printed, never a
-  token, key or password. A record that fails is `unverifiable` with its code.
+  as listed, author the user, the actor or a device the verified logs entitle to the user's `CK`, signature, `CK` of
+  the record's epoch, body exactly as `contracts/credentials/<kind>.json` allows); only the non-secret summary is
+  printed, never a token, key or password. A record that fails is `unverifiable` with its code; one a replaced agent
+  of the user wrote last (`author_not_writer`) names as `next` the rotation of `CK`, which re-signs it (ADR-082
+  sections 9.5 and 9.14).
 - `credentials set-mailbox`: the mailbox of the login automation; the password comes from stdin; the name, purpose
   and release of the stored primary mailbox stay (ADR-099).
 - `credentials set-dfx-debug`: the debug sign-in of the DFX API (ADR-110): the signature from stdin (never on the
@@ -66,6 +68,7 @@ from agent_platform.credentials import (
 from agent_platform.devicereq import choose_device, finish, resume, show_in_browser, submit, wait
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of, uuid_argument
+from agent_platform.resign import REPAIR
 from agent_runner.crypto.credential import open_credential, verify_credential
 from agent_runner.crypto.encoding import parse_json
 from agent_runner.crypto.errors import CryptoError
@@ -109,8 +112,10 @@ class Unverifiable(Exception):
 
 
 def _author_key(account: Account, author: object) -> bytes:
-    if isinstance(author, str) and (author in (account.user_id, account.actor) or author in account.former_agents()):
-        return account.author_key(author)
+    """The reader's rule of ADR-082 section 9.5, as the web client's `authorKey`: the user, the actor (the active agent)
+    or an entitled device; a record of a replaced agent is re-signed by the rotation of `CK` (`credkey`)."""
+    if isinstance(author, str) and author in (account.user_id, account.actor):
+        return account.key_of(author)
     found = devicereq.device_keys(account, author) if isinstance(author, str) else None
     if found is None:
         raise Unverifiable("author_not_writer")
@@ -159,7 +164,10 @@ def credentials_list(account: Account) -> dict[str, Any]:
         try:
             entries.append({**listed, "status": "verified", **open_record(account, str(kind), record)})
         except Unverifiable as error:
-            entries.append({**listed, "status": "unverifiable", "code": error.code})
+            found = {**listed, "status": "unverifiable", "code": error.code}
+            if error.code == "author_not_writer":
+                found["next"] = REPAIR  # the rotation of `CK` re-signs what a replaced agent wrote (credkey)
+            entries.append(found)
     entries.sort(key=lambda entry: KINDS.index(entry["kind"]))
     return {"credentials": entries}
 

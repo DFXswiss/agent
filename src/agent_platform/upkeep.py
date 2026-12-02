@@ -12,7 +12,9 @@ every ten minutes. The tool has no background of its own besides `claude watch`,
   the unassignment of decertified platform devices; the rotation of every scope a member left by itself, `pending`,
   and of every released workgroup the hub flags after a person left support, ADR-096, for an admin or a writer of the
   workgroup) the pending-rotation job `membership.rotate_pending`; then the
-  credential-key check `credkey.rotate_if_owed`. Sealing never uses an epoch whose rotation is still owed
+  credential-key check `credkey.rotate_if_owed`, then `credkey.follow_replacements` (the further records of an agent of
+  the user that a new pairing replaced, re-signed once also when another client rotated first; ADR-082 section 9.14).
+  Sealing never uses an epoch whose rotation is still owed
   (`rotation_pending`, `orgs.seal_epoch`), so when the user may not rotate or the rotation fails, nothing new is
   written that a member who left could read.
 - `follow_up`, after such a command succeeded: catch-up wrapping (`keywraps.org_catch_up`) of every org of the user,
@@ -26,7 +28,8 @@ wraps; the platform log only for an admin of an org with platform devices or for
 A failing step never fails the command: the result gets `upkeep` only when a step did something or failed, with
 `removed_agents` (`{org_id, agent_id, changed, seq, rotated}`), `agent_added` (`{org_id, seq}`), `rotated` (`{org_id,
 scope, scope_id, epoch}`), `unassigned_devices`, `credentials` (the check's result when it rotated, is blocked or
-waits), `wrapped` and `errors` (`{step, org_id?, error, ...fields}`). `org rotate`, `org catch-up` and `credentials
+waits), `resigned` (`{agents, <name>_resealed?, <name>_rewrap_error?}` when replaced agents were handled), `wrapped` and
+`errors` (`{step, org_id?, error, ...fields}`). `org rotate`, `org catch-up` and `credentials
 rotate` are these jobs themselves and do not run them around.
 """
 
@@ -100,6 +103,9 @@ def prepare(account: Account, report: Report) -> None:
         return
     if checked["status"] != "not_owed" or "reason" in checked:
         report["credentials"] = checked
+    resigned = credkey.follow_replacements(account)  # every step reports its own failure
+    if resigned:
+        report["resigned"] = resigned
 
 
 def follow_up(account: Account, report: Report) -> None:

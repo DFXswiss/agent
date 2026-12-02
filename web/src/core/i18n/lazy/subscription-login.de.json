@@ -20,7 +20,7 @@
   "status.logged_in": "Angemeldet",
   "status.not_logged_in": "Nicht angemeldet",
   "status.login_needed": "Anmeldung nötig – der Anbieter nimmt die Anmeldung nicht mehr an",
-  "status.unverifiable": "Lässt sich nicht öffnen",
+  "status.unverifiable": "Nicht prüfbar – zählt nicht als nutzbar, keine Sitzung nutzt es",
   "login-now": "Jetzt anmelden",
   "login-again": "Erneut anmelden",
   "edit": "Bezeichnung und Notiz",
