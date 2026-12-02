@@ -442,10 +442,12 @@ point 9).
   not grow, ADR-075 addendum 3), so its fixed RAM and CPUs and its tasks' measured use decide how many tasks it takes.
   A running VM of an older golden than the newest ready one takes no new task either: its guest validates against
   older contracts (an operation type added later, e.g. `github.bundle`, is `unknown_type` there), and a VM that keeps
-  taking tasks never drains to move to the newest golden (§3.6); it keeps its sessions and their preferences (2).
+  taking tasks never drains to move to the newest golden (§3.6); it keeps its sessions and the preferences (2) of
+  resumes and main sessions - not of a new subagent, which passes it over like a new task (ADR-075 addendum 9).
   No VM with room: the order goes on - a stopped VM, then a further VM of the workgroup on a free slot of the
   device (§3.4, §3.8); only when that ends `capacity_exhausted` does a running VM of an older golden with room take
-  the task, else `capacity_exhausted` and the hub places the next attempt, ADR-013, ADR-049;
+  the task (for a new subagent its parent's VM first, where it stays with `stay=capacity_exhausted`), else
+  `capacity_exhausted` and the hub places the next attempt, ADR-013, ADR-049;
   (4) a stopped VM of the workgroup of the current size (restart; replaced by a VM of the newest golden instead when
   it may move, §3.6 – the new VM first, then the old one is deleted; one of an older golden whose sessions may not
   move is not restarted for a new task but left for them, passed over as `golden`), in store order; then a stopped
@@ -524,7 +526,8 @@ before HOT-48: a running session is never refused. Every stay on a VM without ro
 fits=no stay=`) and alerted (`runner.alert vm_placed_full`); a move is logged as `reason=moved from= via=`. New tasks
 and new subagents avoid a full VM by the rule above; a new subagent that stays on its parent's VM of an older golden
 or size for want of another VM is logged the same way (`passed_over=<vm>:golden|size stay=capacity_exhausted`, with
-the room measured then).
+the room measured then). A subagent whose start stalls is not set up again on another VM (slow starts, below): its
+first instruction comes from the request that started it, which the runner keeps only for that start.
 
 **Slow starts** (reconcile step 56, HOT-42): a session `agent_starting` is looked at every 120 s; while the CPU time of
 its sandbox grows (`cpu_usage_usec` of the guest) the start goes on (`agent_start_slow`), up to 1800 s. Without
@@ -563,7 +566,8 @@ A running VM never changes its size and no running session is ended for a new si
 start, ADR-075 addendum 3). After a change of the setting by an operator - the settings are read at the start of the runner, so a change takes
 effect with its restart, which itself ends no VM and no session (§1.1) -:
 
-- a running VM of an older size keeps its sessions and their preferences, takes no new session (`passed_over=…:size`)
+- a running VM of an older size keeps its sessions and the preferences of resumes and main sessions (not of a new
+  subagent, ADR-075 addendum 9), takes no new session (`passed_over=…:size`)
   and is stopped as soon as it has no session left that has not ended - neither active nor suspended -
   (`runner.vm.resized_stopped`, the `vm-idle` pass, at most a minute later);
 - a stopped VM of an older size is replaced by a new VM of the current size when its sessions may move (§3.6 rule),

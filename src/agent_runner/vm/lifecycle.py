@@ -17,7 +17,9 @@ workgroup for a session, in the deterministic order of ADR-075 section 4 (05-run
    whose move found no VM (the code, e.g. `capacity_exhausted`): a running session is never refused. A new subagent
    follows the rules of a new task (ADR-075 addendum 9, `_new_task_rule`): its parent's VM is only a preference,
    passed over before any room is measured when it is of an older size (`size`) or golden (`golden`) - a stopped one
-   is then left to steps 3 and 4 -, and left without room like any other;
+   is then left to steps 3 and 4 -, and left without room like any other. When no other VM can be had
+   (`capacity_exhausted`) it stays there with the code; a parent's VM of an older golden that has room is taken before
+   any other VM of an older golden (step 2's fallback);
 2. for a new task: a running VM of the workgroup of the current size (`VM_CPUS` / `VM_MEMORY_MIB`) whose room is
    measured before the placement and still takes one more task as large as its largest one, with its subagents
    (`env.session_room`, `vm.room`: the reserve for the subagents of the tasks already there; no fixed number of
@@ -191,6 +193,9 @@ class Placement:
     left: dict[str, VmRow] = field(default_factory=dict)
     """The preferred VMs left without room, with their room in `rooms` (not measured again)."""
     rooms: dict[str, Room] = field(default_factory=dict)
+    outdated: list[VmRow] = field(default_factory=list)
+    """The preferred VMs a new subagent passed over as `golden` (ADR-075 addendum 9): first in the fallback of
+    `capacity_exhausted`, before the other VMs of an older golden."""
 
     def check(self, env: VmEnv, vm_id: str, result: str) -> None:
         """Count one room check (`room`, `full`, `unmeasured`, `size`, `golden`) and keep a VM passed over."""
@@ -512,9 +517,14 @@ class VmManager:
             return await self._from_stopped_or_new(org_id, wg_id, live, golden=golden, placement=placement, lost=lost)
         except RunnerError as exc:
             # no slot for a VM of the newest golden: a running VM of an older golden with room takes the task rather
-            # than refusing it (it keeps the older guest until it drains)
+            # than refusing it (it keeps the older guest until it drains) - a new subagent's own preferred VM first,
+            # where it stays with the code (ADR-075 addendum 9)
             if exc.code != "capacity_exhausted":
                 raise
+            for row in placement.outdated:
+                room = placement.rooms[row.id] = await env.session_room(row)
+                if room.fits:
+                    return await self._stay(placement, row, exc.code)
             for row in outdated:
                 if await self._room_on(row, placement):
                     return row
@@ -613,6 +623,8 @@ class VmManager:
                         await self.touch(found.id)
                         return found, lost
                     result = "full" if room.measured else "unmeasured"
+                elif result == "golden":
+                    placement.outdated.append(found)
                 placement.check(self.env, found.id, result)
                 placement.left[found.id] = found
                 placement.moved_from = placement.moved_from or found.id

@@ -219,6 +219,91 @@ def test_without_another_vm_a_subagent_stays_on_its_parent_vm_of_an_older_golden
     assert alerts(harness) == []  # it has room: no alert
 
 
+def outdated_pair(harness: Harness, rooms: dict[str, Room]) -> tuple[str, str, str, str]:
+    """Two running VMs of golden `g1` - the parent's and one of another task -, `g2` the newest ready golden, no room on
+    the host for a further VM: `(parent_vm, other_vm, child, task)`."""
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+    parent, child, task = family(harness)
+
+    async def body(manager: VmManager) -> tuple[str, str]:
+        measured(manager, rooms)
+        vm = await manager.ensure_vm(ORG, WG_A, session_id=parent)
+        rooms[vm.id] = FULL
+        other = await manager.ensure_vm(ORG, WG_A, session_id=new_session(harness))
+        del rooms[vm.id]
+        return vm.id, other.id
+
+    parent_vm, other_vm = harness.run(body)
+    set_state(harness, parent, "working")
+    harness.add_golden("g2", minute=5)
+    harness.physical_mib = 32768 + 2 * 8400  # the two VMs: no slot for a VM of the newest golden
+    return parent_vm, other_vm, child, task
+
+
+def test_without_a_new_vm_a_subagent_takes_its_outdated_parent_vm_before_another_outdated_one(harness: Harness) -> None:
+    """Review of addendum 9: no VM of the newest golden can be had; both VMs of the older golden have room. The
+    subagent stays on its parent's VM (its preference) rather than on the other task's VM."""
+    rooms: dict[str, Room] = {}
+    parent_vm, other_vm, child, task = outdated_pair(harness, rooms)
+
+    async def body(manager: VmManager) -> Any:
+        seen = measured(manager, rooms)
+        return await start_child(manager, child, task, parent_vm), seen
+
+    placed, seen = harness.run(body)
+    assert placed.id == parent_vm
+    assert seen == [parent_vm]  # the other VM is not even measured
+    line = placements(harness)[-1]
+    assert (line["reason"], line["stay"], line["fits"], line["passed_over"]) == (
+        "preferred", "capacity_exhausted", "yes", f"{parent_vm}:golden,{other_vm}:golden",
+    )  # fmt: skip
+
+
+def test_without_a_new_vm_a_subagent_takes_another_outdated_vm_when_its_parent_vm_is_full(harness: Harness) -> None:
+    """The parent's outdated VM has no room either: the other VM of the older golden with room takes the subagent (the
+    fallback of addendum 8), logged as a move from the parent's VM."""
+    rooms: dict[str, Room] = {}
+    parent_vm, other_vm, child, task = outdated_pair(harness, rooms)
+    rooms[parent_vm] = FULL
+
+    async def body(manager: VmManager) -> Any:
+        seen = measured(manager, rooms)
+        return await start_child(manager, child, task, parent_vm), seen
+
+    placed, seen = harness.run(body)
+    assert placed.id == other_vm
+    assert seen == [parent_vm, other_vm]
+    line = placements(harness)[-1]
+    assert (line["reason"], line["from"], line["via"], line["passed_over"]) == (
+        "moved", parent_vm, "room", f"{parent_vm}:golden,{other_vm}:golden",
+    )  # fmt: skip
+
+
+def test_without_a_new_vm_a_subagent_stays_on_its_parent_vm_of_an_older_size(harness: Harness) -> None:
+    """A parent's VM passed over for its size is measured only for the stay, when no VM of the current size fits."""
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+    parent, child, task = family(harness)
+    old = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A, session_id=parent))
+    set_state(harness, parent, "working")
+    harness.settings = settings(pool_size=0, **LARGER)
+    harness.physical_mib = ONE_SLOT  # no room for a VM of the larger size
+
+    async def body(manager: VmManager) -> Any:
+        seen = measured(manager, {old.id: FULL})
+        return await start_child(manager, child, task, old.id), seen
+
+    placed, seen = harness.run(body)
+    assert placed.id == old.id
+    assert seen == [old.id]
+    line = placements(harness)[-1]
+    assert (line["reason"], line["stay"], line["fits"], line["passed_over"]) == (
+        "preferred", "capacity_exhausted", "no", f"{old.id}:size",
+    )  # fmt: skip
+    assert alerts(harness)[-1]["stay"] == "capacity_exhausted"
+
+
 def test_a_subagent_passes_over_its_parent_vm_of_an_older_size(harness: Harness) -> None:
     harness.add_golden()
     harness.settings = settings(pool_size=0)

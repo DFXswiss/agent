@@ -4,8 +4,9 @@ No fixed number of sessions per VM (decision of the client, 2026-11-26; the form
 ADR-075 addendum 2). Before a **new task** is placed on a running VM, the runner measures that VM (HOT-32), read from
 its guest (`GET /v1/metrics`, the same answer the monitoring samples, 08-monitoring.md section 2; 2 s). The new task
 fits while one more task as large as the largest task on the VM now - its main session **and its subagents**
-together, measured - still fits; that keeps the room the tasks already there need for their subagents (subagents run
-in the VM of their task and are never refused for room, `subagents.limits`):
+together, measured - still fits; that keeps the room the tasks already there need for their subagents (a new subagent
+starts on its parent's VM while it has room, else on another VM of the workgroup, ADR-075 addendum 9; no subagent is
+ever refused for room, `subagents.limits`):
 
 - RAM: `MemAvailable` of the VM (`mem_total_bytes - mem_used_bytes`) less what the largest task uses now (the sum of
   `memory.current` of its sessions that have not ended; sessions grouped by their task, `tasks`) still leaves

@@ -138,7 +138,8 @@ counts as "no limit" (the behaviour before this ADR).
 >   replaced). Their reserve is the "one more task as large as the largest" kept at the placement of new tasks.
 >   Preferred VMs (the user's choice, the parent's VM, the VM of `resume_from`) are taken without refusal even when
 >   full - the task's work lives there - and measured for the log (replaced by addendum 6: only where something live
->   ties the session there). Not chosen: a fixed number of subagents reserved per
+>   ties the session there). *Changed by addendum 9: subagents no longer run in the VM of their task by rule; a new
+>   subagent is placed like a new task.* Not chosen: a fixed number of subagents reserved per
 >   task, a second lower threshold for new tasks, refusing subagents above a hard bound.
 > - **One small size, more VMs** (05-runner.md §3.3.2): client, 2026-11-27: "die grösse der vm sollten wir zum start
 >   immer gleich halten für claude sachen und eher klein, lieber mehrere vm". Every session VM keeps `VM_CPUS` /
@@ -221,7 +222,12 @@ counts as "no limit" (the behaviour before this ADR).
 >   judged by those steps as for a new task.
 > - **Never refused (HOT-48).** When no other VM can be had (`capacity_exhausted`), the subagent stays on its parent's
 >   VM with that code (`stay=capacity_exhausted`; the room is measured then for the log), logged, counted as
->   `preferred` and alerted (`vm_placed_full`) when the VM has no room.
+>   `preferred` and alerted (`vm_placed_full`) when the VM has no room. A parent's VM of an older golden that has room
+>   is taken in that case before any other VM of an older golden (the fallback of addendum 8).
+> - **Limit kept: a stalled start of a subagent is not set up again on another VM** (HOT-42, `Starter.restart`): its
+>   first instruction comes from the request that started it (`subagents.controller.amend`), which the runner keeps
+>   only for that start, so the child ends `agent_start_failed` as before and its parent may request a new one. The
+>   placement of its start follows this addendum; giving the second start the request again is a separate change.
 > - **A resumed child stays on its own VM** (`stay=subagent`): its conversation and workspace exist only there, as a
 >   child has no context checkpoint (ADR-072). This is the rule of every resume (it leaves its VM only with a complete
 >   checkpoint), not an exception; giving children checkpoints is a separate decision.
