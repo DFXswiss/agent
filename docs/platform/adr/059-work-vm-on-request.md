@@ -184,7 +184,29 @@ login VMs, `OWNED_SCOPES`), starts and deletions the restart cut off (`starting`
 instance. Idea 44 ("Fehler/Neustart → Aufräumen") stays for those; for task and session VMs it is superseded
 (`spec-deviations.md`).
 
-### Addendum 6 (2026-12-02): the memory inside a work VM
+### Addendum 6 (2026-12-02, HOT-61): the disks of work VMs send no flush requests
+**Finding in operation (2026-12-02, runner host with 36 cores, 31 work VMs, 7 session VMs).** 74 of 109 stalls of the
+runner's event loop in one hour happened while writing a log line; when a hook decision took more than 10 s the guest
+ended the session. A 200-byte append of any host process took 7.14 ms on average and up to 3.1 s. The host ran about
+3 250 `fsync` per second, almost all from the VM processes. Counted in the guests (`/sys/block/vd*/stat`, flush
+requests): work VMs together 2 299 per second (nine with test runs, 65 to 449 each), session VMs together 37. With
+`vmType: vz` Lima attaches every disk image with `DiskImageSynchronizationModeFsync`, so each guest flush is an `fsync`
+of the image on the host. Switching the running work VMs to `write through` by hand: `fsync` 2 392/s → 44/s, the
+append 0.42 ms on average and at most 187 ms, the VM's own writes 985/s → 1 290/s, no kernel errors.
+
+**Decision.** The work image puts every virtio disk into write-through mode with a udev rule (boot and later disks,
+spec 13 §4); the image build stops and starts its VM before the smoke test, which fails while a disk reports `write back`. **Given up:** after
+a crash of the host the last writes of a work VM may be missing or its file system may need a repair. Work VMs are
+throwaway machines (decisions 8 and 11): a VM in doubt is replaced, whatever must survive goes back into the workspace.
+**Session VMs are not changed:** 37 flushes per second cost the host little, and their state must survive a power cut.
+
+**Alternatives.** At the level of the virtualization the same effect is `DiskImageSynchronizationModeNone` for the
+work VMs' disks: Lima 2.3.0 hard-codes `Fsync` in its vz driver (`pkg/driver/vz/vm_darwin.go`) and offers no template
+setting, so it would need a patched Lima on every device; the guest rule needs nothing on the host and keeps the
+choice per image. A mount option per file system (ext4 `barrier=0`) covers only the file systems the image mounts, not
+those a session creates (loop devices, docker); `eatmydata` covers single programs only.
+
+### Addendum 7 (2026-12-02): the memory inside a work VM
 **Finding.** The host value of a VM (the footprint of its VZ process) is full soon after the start and says nothing
 about whether the VM has room: three VMs that all showed "8.0 GB of 8 GB" on the host had 63 %, 65 % and 12 %
 available inside (2026-12-01). The owner asked for the memory inside every VM, work VMs included: MemAvailable,

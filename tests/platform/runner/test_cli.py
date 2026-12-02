@@ -416,8 +416,17 @@ def test_run_until_sigterm(
     store_tools: tuple[ClusterTools, list[str]],
     runner_dsn: str,
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     tools, calls = store_tools
+    restarted: list[Path] = []
+
+    def restart(pg_dir: Path, _tools: ClusterTools) -> bool:
+        restarted.append(pg_dir)
+        return True
+
+    # HOT-61: a cluster an older daemon left running is restarted before the store starts (here: reported so)
+    monkeypatch.setattr(lifecycle, "restart_inherited", restart)
     marker = tmp_path / "marker"
     (runner_home / "tmp").mkdir(parents=True, mode=0o700)
     os.chmod(runner_home, 0o700)
@@ -449,6 +458,14 @@ def test_run_until_sigterm(
     err = captured.stderr.getvalue()
     assert "runner.supervisor stop_requested" in err
     assert "runner.supervisor stopped" in err
+    # HOT-61: the limit of open files and the need, logged at start and stored for `doctor`
+    started = re.search(r"runner\.files limit=(\d+) need=(\d+) wanted=\d+", err)
+    assert started is not None
+    with psycopg.connect(runner_dsn) as conn:
+        row = conn.execute("SELECT value FROM runner.sync_state WHERE key = 'open_files'").fetchone()
+    assert row == (f"{started.group(1)} {started.group(2)}",)
+    assert restarted == [runner_home / "pg"]
+    assert err.index("runner.files limit=") < err.index("runner.store restarted reason=inherited")
 
 
 @pytest.mark.parametrize("left_over", ["0", "4"])
@@ -687,7 +704,9 @@ def test_run_failed_migration(
     captured = make_host(env_for(runner_home), cluster=tools)
     assert run_cli(["run"], captured.host) == 1
     assert captured.stdout.getvalue() == 'runner.migrate result="failed 0001_runner"\n'
-    assert captured.stderr.getvalue() == "runner.error code=migration_failed name=0001_runner\n"
+    first, last = captured.stderr.getvalue().splitlines()
+    assert re.fullmatch(r"ts=\S+ runner\.files limit=\d+ need=\d+ wanted=\d+", first)  # HOT-61, before the store
+    assert last == "runner.error code=migration_failed name=0001_runner"
     assert calls[-1] == "stop pg"
 
 
