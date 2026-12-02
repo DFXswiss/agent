@@ -50,9 +50,11 @@ GITHUB_ORG_RE = re.compile("[A-Za-z0-9][A-Za-z0-9-]{0,38}")
 GITHUB_REPO_RE = re.compile("([A-Za-z0-9][A-Za-z0-9-]{0,38})/[A-Za-z0-9_.-]{1,100}")
 NONE = "none"
 ME = "me"
-ORDERS = ("activity", "created", "urgency")
+FIGURES = ("tokens", "value", "core_time", "memory_peak", "runtime")
+"""The consumption figures a task list orders by (ADR-477 section 4): the largest first, each row with `consumption`."""
+ORDERS = ("activity", "created", "urgency", *FIGURES)
 """The orders of `task list` and `task overview` (ADR-108 section 2): latest activity (default), newest
-creation, most urgent first."""
+creation, most urgent first, or the largest consumption figure first (ADR-477)."""
 OVERVIEWS = ("working", "waiting", "no-agent")
 """The overview of the open tasks (the start page's three groups: in progress, waiting for a question, no agent; the
 hub's `working`, `waiting`, `no_agent`, read from the tasks' attention records)."""
@@ -68,7 +70,16 @@ def sort_key(order: str) -> Callable[[Mapping[str, Any]], tuple[Any, ...]]:
             str(row.get("last_activity_at")),
             str(row.get("task_id")),
         )
+    if order in FIGURES:
+        return lambda row: (figure(row, order), str(row.get("task_id")))
     return lambda row: (str(row.get("last_activity_at")), str(row.get("task_id")))
+
+
+def figure(row: Mapping[str, Any], name: str) -> int:
+    """A consumption figure of a listed task (-1 when the row carries none, so it sorts last)."""
+    figures = row.get("consumption")
+    value = figures.get(name) if isinstance(figures, Mapping) else None
+    return value if type(value) is int else -1
 
 
 def _invalid(reason: str) -> PlatformError:

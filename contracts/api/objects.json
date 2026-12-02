@@ -214,6 +214,10 @@
             "agent"
           ],
           "description": "who booked a closed task as completed (HOT-53): a person, the system after its pull requests ended, or its own agent; absent while the task is open and for a task closed before the hub recorded it"
+        },
+        "consumption": {
+          "$ref": "#/$defs/task_consumption_figures",
+          "description": "the task's consumption figures (ADR-477 section 4); only in a task list ordered by one of them"
         }
       },
       "required": [
@@ -229,6 +233,35 @@
         "closed_at",
         "main_session_id",
         "title_event_id"
+      ],
+      "additionalProperties": false
+    },
+    "task_consumption_figures": {
+      "type": "object",
+      "description": "the figures a task list orders by (ADR-477 section 4), each an integer: tokens (input + output + cache read + cache write), value (the comparison value of the usage counters in micro-USD, never money charged), core_time (CPU core milliseconds), memory_peak (bytes), runtime (milliseconds of the sessions)",
+      "properties": {
+        "tokens": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "value": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "core_time": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "memory_peak": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "runtime": {
+          "$ref": "../common.json#/$defs/count"
+        }
+      },
+      "required": [
+        "tokens",
+        "value",
+        "core_time",
+        "memory_peak",
+        "runtime"
       ],
       "additionalProperties": false
     },

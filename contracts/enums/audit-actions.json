@@ -738,6 +738,10 @@
       "group": "read"
     },
     {
+      "action": "read.task.consumption",
+      "group": "read"
+    },
+    {
       "action": "read.task.operations",
       "group": "read"
     },

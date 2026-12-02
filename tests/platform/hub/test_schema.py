@@ -595,7 +595,37 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("session_id", U),
     ],
     # what the rollup job has seen (HUB-16, migration 0005)
-    "metric_rollup_cursor": [("id", SI), ("received_through", TS)],
+    # `folded_through`: how far the totals of the tasks are folded (ADR-477, migration 0064_task_consumption)
+    "metric_rollup_cursor": [("id", SI), ("received_through", TS), ("folded_through", TS)],
+    # the folded CPU and memory of every session and work VM (ADR-477, migration 0064_task_consumption)
+    "metric_total": [
+        ("entity_kind", T),
+        ("entity_id", T),
+        ("session_id", U),
+        ("task_id", U),
+        ("samples", BI),
+        ("measured_seconds", BI),
+        ("cpu_seconds", BI),
+        ("cpu_core_seconds", "double precision"),
+        ("cpu_peak", R),
+        ("mem_seconds", BI),
+        ("mem_byte_seconds", "double precision"),
+        ("mem_peak_bytes", BI),
+        ("first_at", TS),
+        ("last_at", TS),
+    ],
+    # the usage counters per session and model (ADR-477, migration 0064_task_consumption)
+    "usage_model_counter": [
+        ("session_id", U),
+        ("model_id", T),
+        ("requests", BI),
+        ("input_tokens", BI),
+        ("output_tokens", BI),
+        ("cache_read_tokens", BI),
+        ("cache_write_tokens", BI),
+        ("thinking_tokens", BI),
+        ("cost_micro_usd", BI),
+    ],
     # how far the audit job summarised the session's own events per scope (KOR-40, migration 0015, ADR-063)
     "event_audit_cover": [("scope_id", U), ("covered_seq", BI)],
     # what the terminal cleanup removed per scope (HOT-37, migration 0051, ADR-111 section 2)
@@ -935,6 +965,8 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "task_mode": ("task_id", "mode"),
     "metric_sample": ("entity_kind", "entity_id", "ts"),
     "metric_rollup": ("entity_kind", "entity_id", "ts"),
+    "metric_total": ("entity_kind", "entity_id"),  # ADR-477, migration 0064_task_consumption
+    "usage_model_counter": ("session_id", "model_id"),  # ADR-477, migration 0064_task_consumption
     "quota_snapshot": ("owner_id", "window"),
     "usage_daily": ("org_id", "day", "device_id"),
     "credit_entry": ("org_id", "n"),

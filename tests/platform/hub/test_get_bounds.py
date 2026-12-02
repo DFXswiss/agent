@@ -139,6 +139,8 @@ BOUNDS: dict[str, str] = {
     "/v1/stream": "structural: the live channel, bounded per connection (4 096 frames / 8 MiB, then resync)",
     "/v1/tasks/{task}": "capped:100",
     "/v1/tasks/{task}/charges": "paged",
+    # ADR-477: the breakdown holds at most 1000 sessions and 1000 work VMs; the summary covers all
+    "/v1/tasks/{task}/consumption": "capped:1000",
     "/v1/tasks/{task}/contexts": "capped:1000",
     "/v1/tasks/{task}/operations": "paged",
     "/v1/tasks/{task}/queue": "capped:10000",

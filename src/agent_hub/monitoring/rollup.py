@@ -18,6 +18,12 @@ short steps) and rollups older than 90 days. Recomputing is
 idempotent; after an outage the pass catches up with everything received meanwhile. A bucket that already has a rollup
 is only replaced while all its raw samples are still kept (bucket start within the raw retention): a late sample of an
 older bucket would otherwise replace the complete rollup by one built from that sample alone.
+
+The totals of a task (ADR-477 section 2): in the same transaction the pass folds the rollups of sessions and work VMs
+that became final - buckets that start before the start of the bucket at the raw retention's edge - into
+`metric_total` (`fold`, from `metric_rollup_cursor.folded_through` on) and prunes the raw samples only up to that same
+bucket start, so every bucket not yet folded keeps the raw samples that name a work VM's session. Folding exactly once
+per bucket keeps the totals of a task after the rollups are gone (90 days).
 """
 
 from __future__ import annotations
@@ -91,13 +97,83 @@ ROLLUP = (
 )
 
 
+SAMPLE_SECONDS = 15
+"""The sampling interval of the runner (08-monitoring.md section 1): one sample stands for this many seconds."""
+TOTAL_KINDS = ("session", "workvm")
+"""The entities whose consumption counts for a task (ADR-477): its sessions and their work VMs."""
+_COVERED = f"least(r.samples * {SAMPLE_SECONDS}, {BUCKET_SECONDS})"
+FIGURES = (
+    ("samples", "sum(r.samples)"),
+    ("measured_seconds", f"sum({_COVERED})"),
+    ("cpu_seconds", f"coalesce(sum({_COVERED}) FILTER (WHERE r.cpu_ratio_avg IS NOT NULL), 0)"),
+    ("cpu_core_seconds", f"sum(r.cpu_ratio_avg::float8 * {_COVERED})"),
+    ("cpu_peak", "max(r.cpu_ratio_max)"),
+    ("mem_seconds", f"coalesce(sum({_COVERED}) FILTER (WHERE r.mem_used_bytes_avg IS NOT NULL), 0)"),
+    ("mem_byte_seconds", f"sum(r.mem_used_bytes_avg::float8 * {_COVERED})"),
+    ("mem_peak_bytes", "max(r.mem_used_bytes_max)"),
+    ("first_at", "min(r.ts)"),
+    ("last_at", "max(r.ts)"),
+)
+"""The consumption of the rollup rows `r` of one entity (ADR-477 section 2): per bucket its samples cover 15 s each, at
+most the bucket; the integrals are the bucket's average times the seconds it covers (an unmeasured value adds nothing
+and no seconds; no value at all is NULL, never 0)."""
+FIGURE_NAMES = tuple(name for name, _ in FIGURES)
+FIGURES_SQL = ", ".join(f"{value} AS {name}" for name, value in FIGURES)
+_ADDED = ("samples", "measured_seconds", "cpu_seconds", "mem_seconds")
+_NULLABLE_SUMS = ("cpu_core_seconds", "mem_byte_seconds")
+
+
+def _merge(name: str) -> str:
+    old, new = f"hub.metric_total.{name}", f"EXCLUDED.{name}"
+    if name in _ADDED:
+        return f"{name} = {old} + {new}"
+    if name in _NULLABLE_SUMS:
+        return f"{name} = CASE WHEN {old} IS NULL THEN {new} ELSE {old} + coalesce({new}, 0) END"
+    return f"{name} = {'least' if name == 'first_at' else 'greatest'}({old}, {new})"
+
+
+FOLD = (
+    f"WITH e AS (SELECT r.entity_kind, r.entity_id, {FIGURES_SQL} FROM hub.metric_rollup r"
+    " WHERE r.entity_kind = ANY(%(kinds)s) AND r.ts >= %(since)s AND r.ts < %(through)s"
+    " GROUP BY r.entity_kind, r.entity_id),"
+    " linked AS (SELECT e.*, s.id AS session_id, s.task_id FROM e JOIN hub.session s"
+    " ON e.entity_kind = 'session' AND s.id::text = e.entity_id"
+    " UNION ALL SELECT e.*, s.id, s.task_id FROM e LEFT JOIN LATERAL (SELECT m.session_id FROM hub.metric_sample m"
+    " WHERE m.entity_kind = 'workvm' AND m.entity_id = e.entity_id ORDER BY m.ts DESC LIMIT 1) w ON true"
+    " LEFT JOIN hub.metric_total k ON k.entity_kind = 'workvm' AND k.entity_id = e.entity_id"
+    " JOIN hub.session s ON s.id = coalesce(w.session_id, k.session_id) WHERE e.entity_kind = 'workvm')"
+    f" INSERT INTO hub.metric_total (entity_kind, entity_id, session_id, task_id, {', '.join(FIGURE_NAMES)})"
+    f" SELECT entity_kind, entity_id, session_id, task_id, {', '.join(FIGURE_NAMES)} FROM linked"
+    " ON CONFLICT (entity_kind, entity_id) DO UPDATE SET session_id = EXCLUDED.session_id,"
+    f" task_id = EXCLUDED.task_id, {', '.join(_merge(name) for name in FIGURE_NAMES)}"
+)
+"""Fold the final rollups of `[since, through)` into `metric_total` (ADR-477 section 2): a session is its own, a work
+VM belongs to the session of its newest raw sample; an entity without a session row (or a work VM without a raw sample
+left) is not attributable and is skipped."""
+NEVER = datetime(1970, 1, 1, tzinfo=UTC)
+
+
 @dataclass(frozen=True)
 class RollupPass:
-    """What one pass did: rollup rows written, raw rows and rollups pruned."""
+    """What one pass did: rollup rows written, raw rows and rollups pruned, entities folded into the totals."""
 
     rolled_up: int
     samples_pruned: int
     rollups_pruned: int
+    folded: int = 0
+
+
+def fold(connection: Connection, through: datetime) -> int:
+    """Fold the final rollups since the cursor's `folded_through` up to `through` into `metric_total` and move the
+    cursor (the caller holds the cursor row); how many entities."""
+    found = connection.execute("SELECT folded_through FROM hub.metric_rollup_cursor WHERE id = 1").fetchone()
+    assert found is not None  # `roll_up` inserted the row
+    since = found[0] or NEVER
+    if since >= through:
+        return 0
+    folded = connection.execute(FOLD, {"kinds": list(TOTAL_KINDS), "since": since, "through": through}).rowcount
+    connection.execute("UPDATE hub.metric_rollup_cursor SET folded_through = %s WHERE id = 1", (through,))
+    return int(folded)
 
 
 def prune_samples(connection: Connection, before: datetime, batch: int) -> int:
@@ -124,6 +200,10 @@ def roll_up(connection: Connection, now: datetime) -> RollupPass:
         complete = now - RAW_RETENTION
         rolled = connection.execute(ROLLUP, {"late": LATE_COMMIT_SECONDS, "complete": complete}).rowcount
         connection.execute("UPDATE hub.metric_rollup_cursor SET received_through = %s WHERE id = 1", started)
-        samples = prune_samples(connection, complete, PRUNE_BATCH)
+        # the totals take the final buckets; the prune keeps the raw samples of every bucket not yet folded, which
+        # name a work VM's session
+        final = bucket_start(complete)
+        folded = fold(connection, final)
+        samples = prune_samples(connection, final, PRUNE_BATCH)
         rollups = connection.execute("DELETE FROM hub.metric_rollup WHERE ts < %s", (now - ROLLUP_RETENTION,)).rowcount
-    return RollupPass(rolled_up=rolled, samples_pruned=samples, rollups_pruned=rollups)
+    return RollupPass(rolled_up=rolled, samples_pruned=samples, rollups_pruned=rollups, folded=folded)

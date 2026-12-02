@@ -236,6 +236,7 @@ AUDIT_ACTIONS = frozenset(
         "read.stream.terminal",
         "read.task",
         "read.task.charges",
+        "read.task.consumption",
         "read.task.contexts",
         "read.task.log",
         "read.task.log.chunk",

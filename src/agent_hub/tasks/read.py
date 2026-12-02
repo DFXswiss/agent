@@ -8,6 +8,8 @@
   the lists of several workgroups by activity and pages each with its own cursor). The ticket filters of ADR-107
   (`status`, `urgency`, `assignee`, `topic`; `none` for tasks without a person or topic) combine with the state.
   `order="urgency"` (ADR-108) puts the most urgent first, then the latest activity; its cursor adds the rank.
+  `order` = a consumption figure (`tokens`, `value`, `core_time`, `memory_peak`, `runtime`; ADR-477 section 4) puts
+  the largest first, then the ID; every row then carries `consumption`, the five figures, and the cursor the figure.
   `overview` (`working`, `waiting`, `no_agent`) keeps the open tasks of one overview of the start page: their
   attention record (`agent_hub.attention.derive.OVERVIEW`, the one rule of the three numbers) belongs to it;
   `situation` (HOT-53: `answer`, `person`, `merge`, `decision`, `stuck`, `paused`, `result`, `todo`, `working`) the
@@ -36,6 +38,7 @@ import psycopg
 from agent_hub.attention.derive import CLOSED, DONE, OVERVIEW, SITUATIONS, overview_of, situation_of
 from agent_hub.attention.read import situation_clause
 from agent_hub.attention.store import row_json as attention_row_json
+from agent_hub.consumption import read as consumption
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.device.tasks import EPOCH, decode_cursor, encode_cursor
@@ -130,6 +133,24 @@ def decode_rank_cursor(text: str) -> tuple[int, datetime, UUID]:
     return rank, at, task
 
 
+def encode_figure_cursor(value: int, task: UUID) -> str:
+    """The cursor of an order by a consumption figure (ADR-477 section 4): the figure and the ID of a page's last
+    row."""
+    return b64u_encode(canonical({"id": str(task), "value": value}))
+
+
+def decode_figure_cursor(text: str) -> tuple[int, UUID]:
+    """`(value, id)` of a figure cursor; anything else is `400 request_invalid`."""
+    try:
+        data = json.loads(b64u_decode(text))
+        value, task = data["value"], UUID(data["id"])
+        if type(value) is not int or value < 0 or encode_figure_cursor(value, task) != text:
+            raise ValueError("not a cursor")
+    except (CryptoError, ValueError, TypeError, KeyError):
+        raise HubError("request_invalid", detail={"pointers": ["/before"]}) from None
+    return value, task
+
+
 def list_tasks(
     connection: Connection,
     wg: UUID,
@@ -139,6 +160,7 @@ def list_tasks(
     limit: int,
     order: str = "created",
     ticket: TicketFilter | None = None,
+    now: datetime = EPOCH,
 ) -> dict[str, Any]:
     """The tasks of a workgroup, newest first (module docstring); the caller checked `wg:read`."""
     clauses = ["t.wg_id = %s"]
@@ -151,6 +173,8 @@ def list_tasks(
     params += values
     if order == URGENCY:
         return _by_urgency(connection, clauses, params, before=before, limit=limit)
+    if order in consumption.ORDERS:
+        return _by_figure(connection, clauses, params, order, before=before, limit=limit, now=now)
     column, at_index = ORDERS[order]
     if before is not None:
         at, task = decode_cursor(before)
@@ -182,6 +206,42 @@ def _by_urgency(
         "next_before": None
         if last is None
         else encode_rank_cursor(URGENCY_RANKS[last[_URGENCY_INDEX]], last[_ACTIVITY_INDEX], last[0]),
+    }
+
+
+def _by_figure(
+    connection: Connection,
+    clauses: list[str],
+    params: list[Any],
+    order: str,
+    *,
+    before: str | None,
+    limit: int,
+    now: datetime,
+) -> dict[str, Any]:
+    """An order by a consumption figure (ADR-477 section 4): the largest first, then the ID (both descending); every row
+    carries the task's `consumption` figures, so a merge of several lists keeps the order."""
+    figures = consumption.order_figures(now)
+    if before is not None:
+        value, task = decode_figure_cursor(before)
+        clauses.append(f"({figures[order]}, t.id) < (%s, %s)")
+        params.extend([value, task])
+    params.append(limit + 1)
+    found = rows.task_rows(connection, " AND ".join(clauses), params, figures[order])
+    page = found[:limit]
+    ids = [row[0] for row in page]
+    values = {
+        row[0]: dict(zip(consumption.ORDERS, (int(value) for value in row[1:]), strict=True))
+        for row in connection.execute(
+            f"SELECT t.id, {', '.join(figures[name] for name in consumption.ORDERS)} FROM hub.task t"
+            " WHERE t.id = ANY(%s)",
+            (ids,),
+        ).fetchall()
+    }
+    last = page[-1][0] if len(found) > limit else None
+    return {
+        "tasks": [{**rows.task_row_json(row), "consumption": values[row[0]]} for row in page],
+        "next_before": None if last is None else encode_figure_cursor(values[last][order], last),
     }
 
 

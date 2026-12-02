@@ -1,0 +1,27 @@
+{
+  "task_id": "01930028-0000-7000-8000-000000000020",
+  "at": "2026-12-02T11:00:00.000Z",
+  "measured_at": null,
+  "sample_seconds": 15,
+  "total": {
+    "sessions": 0,
+    "workvms": 0,
+    "requests": 0,
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "cache_read_tokens": 0,
+    "cache_write_tokens": 0,
+    "thinking_tokens": 0,
+    "tokens": 0,
+    "value_micro_usd": 0,
+    "value_bases": [],
+    "charged_micro_usd": 0,
+    "runtime_ms": 0,
+    "workvm_measured_ms": 0,
+    "cpu": null,
+    "memory": null
+  },
+  "models": [],
+  "sessions": [],
+  "workvms": []
+}
