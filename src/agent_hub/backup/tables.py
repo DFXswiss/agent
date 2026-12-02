@@ -165,6 +165,8 @@ RULES: tuple[TableRule, ...] = (
     # the tokens per person on each subscription of the org's users (ADR-103)
     TableRule("subscription_usage", "owner_id = ANY(%(users)s)"),
     TableRule("mailbox_use", "owner_id = ANY(%(users)s)"),  # KOR-74, ADR-099 section 3
+    # the browsers of the org's users that get push notifications (ADR-456)
+    TableRule("push_subscription", USER_ROWS),
     # model access with fallback (KOR-50, ADR-081): the limit of an owner, the snapshots and issuers of the devices,
     # the per-device DFX keys of the org (envelope ciphertext only) and the cost waiting for a key's booking
     TableRule("quota_limit", "owner_id = ANY(%(users)s)"),
@@ -212,6 +214,10 @@ EXCLUDED: Mapping[str, str] = {
     "browser_watch": "runtime state: watch leases end within 30 s and the open streams write them again (KOR-44)",
     "browser_live": "runtime state: the latest live frame of a watched browser, replaced by the next one (KOR-44)",
     "ui_health_daily": "anonymous hub-wide counters of the web clients (ADR-086 section 5): no org's data",
+    "push_key": (
+        "the hub's private push key never leaves the hub (ADR-456): a restored hub creates a new one on first use and"
+        " every app subscribes again with it at its next start"
+    ),
 }
 
 RULE_BY_TABLE: Mapping[str, TableRule] = {rule.table: rule for rule in RULES}
