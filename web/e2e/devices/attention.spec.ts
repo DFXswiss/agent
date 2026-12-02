@@ -136,7 +136,8 @@ test('a missing connection, a refused action and a failed session show under the
   );
   await walk(push, ['idle']);
   const build = await working(failing!);
-  await walk(build, ['failed'], { reason: 'agent_exited' });
+  // HOT-51 recovers platform failures automatically; OOM remains a terminal failure for manual retry.
+  await walk(build, ['failed'], { reason: 'oom' });
   await home(page);
   await show(page, 'decision');
   const connect = entryIn(page, 'decision', 'Open the pull request');
@@ -174,6 +175,9 @@ test('a running task shows its phase and opens its agent tree with the subagents
   await home(page);
   await show(page, 'working');
   const entry = entryIn(page, 'working', 'Review the repository');
+  const outerList = page.getByTestId('attention.group.working').getByTestId('attention.list');
+  await expect(outerList).toHaveCSS('display', 'grid');
+  await expect(outerList).toHaveCSS('padding', '0px 16px 16px');
   await expect(entry.getByTestId('attention.item.state')).toHaveText('Agent is working');
   await expect(entry.getByTestId('attention.item.since')).toContainText('Running for');
   await expect(entry.getByTestId('attention.tree')).toHaveCount(0);
