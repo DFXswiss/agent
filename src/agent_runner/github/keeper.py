@@ -12,10 +12,8 @@ notice and whose workspace is kept.
 handed over in between) acts only while that session is `idle` or `suspended` - never during a turn, and never while a
 credit or model pause holds it (the notice could not be handed over):
 
-1. the identity: the ADR-078 resolution of a write of the task to the pull request's repository
-   (`github.identity.resolve`, so the identity that signs and may write it is preferred as for the task's own writes,
-   FIX-03) whose acting user is the person of the session's last turn (`credentials.acting.turn_actor`, as for the
-   continuations of HOT-28);
+1. the identity: the ADR-078 resolution of an operation of the task (`github.identity.resolve`) whose acting user is
+   the person of the session's last turn (`credentials.acting.turn_actor`, as for the continuations of HOT-28);
    none, or no usable identity, is a round without action; the workgroup's repository list and protected branches
    apply (`operations.settings`);
 2. a base tip seen before for the pull request (`Seen`, in memory) is checked with one `GET /git/ref` only: unchanged
@@ -35,13 +33,14 @@ credit or model pause holds it (the notice could not be handed over):
    git's modes (`checkout.modes_kept`, HOT-62), their modes - the workspace protection of
    `github.merge_base`): the keeper merges itself - the new contents as blobs, `POST /git/trees` on the head's tree
    (GitHub's tree must equal the computed one), `POST /git/commits` with the parents `[head, base tip]` and the message
-   `MESSAGE`, attributed and signed as every task commit (FIX-03: `commit.commit_identity` and `commit.attributed`;
-   when it cannot be signed the keeper does not merge and the outcome is `behind`, so the session merges itself and
-   its `github.commit` names the reason), then `PATCH /git/refs/heads/<branch> {force: false}` (a branch that moved
-   meanwhile refuses it: the next round tries again). Then the workspace gets the merged files (one import as
-   `github.merge_base` does, the head's contents from the export) and the runner remembers it as clean at the merge
-   commit (`merge_prep.remember`): row and notice `merged`. An import that fails is `stale`: the notice asks to check
-   out the branch before the next commit;
+   `MESSAGE`, attributed and signed as every task commit (FIX-03, `Signer`: only now the identity of a write of the
+   task's branch is resolved - the one that signs and may write the repository is preferred, as for the task's own
+   commits - with `commit.commit_identity` and `commit.attributed`; when it cannot be signed the keeper does not merge
+   and the outcome is `behind`, so the session merges itself and its `github.commit` names the reason), then `PATCH
+   /git/refs/heads/<branch> {force: false}` (a branch that moved meanwhile refuses it: the next round tries again).
+   Then the workspace gets the merged files (one import as `github.merge_base` does, the head's contents from the
+   export) and the runner remembers it as clean at the merge commit (`merge_prep.remember`): row and notice `merged`.
+   An import that fails is `stale`: the notice asks to check out the branch before the next commit;
 6. **clean**, but the workspace holds work that is not on the branch, or the session is suspended: row and notice
    `behind` - the session merges with `github.merge_base` once its work is pushed.
 
@@ -365,17 +364,24 @@ def tree_entries(found: Computed) -> list[dict[str, Any]]:
 @dataclass(frozen=True)
 class Signer:
     """What the keeper's merge commit is attributed and signed with (FIX-03): the stand-in operation's pre-check
-    request (with the repository) and the identity the resolution picked."""
+    request with the pull request's repository. Resolved only when the keeper merges (`attribution`), so a round that
+    finds nothing to do costs what it cost before."""
 
     request: PrecheckRequest
-    resolved: identity.Resolved
     env: Any
 
     async def attribution(self) -> dict[str, Any] | None:
-        """`commit.commit_identity` for the resolved identity: author, committer, co-authors and the signer - signed
-        as every task commit (never unsigned: the workgroup's permission needs a request that asks for it); None when
-        the commit could not be signed (the session merges itself, and its `github.commit` names the reason)."""
-        token = identity.CURRENT.set(self.resolved)
+        """The identity of a write of the task's branch (`identity.resolve` of a push to the repository: the one that
+        signs and may write it is preferred, as for the task's own commits) and `commit.commit_identity` for it:
+        author, committer, co-authors and the signer - signed as every task commit (never unsigned: the workgroup's
+        permission needs a request that asks for it); None when the commit could not be signed (the session merges
+        itself, and its `github.commit` names the reason)."""
+        try:
+            resolved = await identity.resolve(self.request)
+        except (CheckFailed, HubTransportError):
+            _line(self.env, f"unsigned_refused session_id={self.request.session.id} code=identity")
+            return None
+        token = identity.CURRENT.set(resolved)
         try:
             return await commit.commit_identity(self.request)
         except CheckFailed as refused:
@@ -634,19 +640,19 @@ async def _hand_over(
 async def _client_data(
     env: SessionEnv, session: LocalSession, actor: str, repo: str
 ) -> tuple[Any, dict[str, Any], WorkgroupSettings, Signer]:
-    """The identity of the round (module docstring, step 1), resolved for a write to `repo` as the task's own writes
-    are (FIX-03: the identity that signs and may write the repository is preferred), and its `Signer`."""
+    """The identity of the round (module docstring, step 1) and the `Signer` of a merge commit in `repo` (resolved only
+    when the keeper merges, FIX-03)."""
     async with env.transaction() as conn:
         settings = await workgroup_settings.load(conn, env.storage_key, session.wg_id)
     operation = cast(Any, Stand(actor))
-    request = PrecheckRequest(env.context, operation, session, settings, {"repo": repo})
     try:
-        found = await identity.resolve(request)
+        found = await identity.resolve(PrecheckRequest(env.context, operation, session, settings, {}))
     except (CheckFailed, HubTransportError):
         raise Skip("identity") from None
     if found is None:
         raise Skip("identity")
-    return operation, found.data(), settings, Signer(request, found, env)
+    signer = Signer(PrecheckRequest(env.context, operation, session, settings, {"repo": repo}), env)
+    return operation, found.data(), settings, signer
 
 
 async def keep(deliverer: Any, item: Candidate) -> str | None:

@@ -189,6 +189,20 @@ class Signed:
 NEVER: Any = (Signed(), {})
 
 
+def test_a_merge_without_a_usable_identity_is_not_signed_and_not_made(monkeypatch: pytest.MonkeyPatch) -> None:
+    """FIX-03: the identity of the merge commit is resolved only when the keeper merges; when none can be used, there
+    is no attribution (the keeper does not merge) and the log says so."""
+
+    async def resolve(_request: Any) -> Any:
+        raise CheckFailed("github_not_connected")
+
+    monkeypatch.setattr(identity, "resolve", resolve)
+    env: Any = Env()
+    request: Any = type("Request", (), {"session": Session()})()
+    assert run(keeper.Signer(request, env).attribution()) is None
+    assert any("unsigned_refused" in line and "code=identity" in line for line in env.lines)
+
+
 def test_a_merge_commit_github_answers_differently_is_not_made(tmp_path: Path) -> None:
     new = {"README.md": ("100644", gitobj.blob_sha(b"new\n"))}
     blobs: Any = Client({"POST /repos/": {"sha": C}})

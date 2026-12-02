@@ -49,8 +49,9 @@ Goal: every commit a task makes is signed and verified by GitHub, or the operati
 
 The resolution order of ADR-078 section 3 gains one step after the defaults and before the human's primary record:
 for the types that write a task's branch or open its pull request (`identity.PREFERRING`: commit, push, rebase,
-create branch, create pull request, merge base - and the branch keeper's round, which resolves as a push to the pull
-request's repository), when the primary record does not sign (`identity.own_signs`: neither it nor a record of the
+create branch, create pull request, merge base - and the branch keeper's merge commit, resolved as a push to the pull
+request's repository only when the keeper merges, so its rounds that find nothing to do cost what they cost before),
+when the primary record does not sign (`identity.own_signs`: neither it nor a record of the
 same account the human may use holds a key whose token is that account's), the first record the human may act with
 that holds a key and may write the repository is taken. So the commits, the push, the pull request and the keeper's
 merges of a task act with one identity. Reads and comments keep the order of ADR-078 and pay nothing for it. An
@@ -134,7 +135,8 @@ slot waits of `github.commit` and `github.merge_base` log `runner.github heavy_w
 (`heavy.line_writer`). The next such delay names its phase. What signing costs: a committer whose record holds a key
 asks nothing more; a committer without one looks for a key of its account among the cached records first and lists
 the owners at the hub only when none holds one (FIX-02); the preference of section 3 runs only for the writes of a
-task's branch and only while the primary record does not sign, cached records first; the account check (`GET /user`)
+task's branch and only while the primary record does not sign, cached records first (for the branch keeper only when
+it merges, not on every round); the account check (`GET /user`)
 is asked once per record version and `GET /repos` is answered by the response cache.
 
 ## 7. The rules for sessions

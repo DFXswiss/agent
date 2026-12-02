@@ -914,8 +914,11 @@ by the runner inside the same operation: 3 attempts, delays 2 s, 8 s, 30 s (resp
 `failed` with `retryable:true`, which releases the dedupe slot.
 GitHub identity (KOR-47, ADR-078 §§2–4): every `github.*` type except `github.request_connection` takes
 `github_identity` (an identity record ID). Before the type's own checks the runner resolves the identity the operation
-acts with – the parameter, the session's, the task's, the workgroup's default, the organization's default, the own
-primary identity of the acting human, the operator's account – among the identities that human may use (own records,
+acts with – the parameter, the session's, the task's, the workgroup's default, the organization's default, for the
+writes of a task's branch (`github.commit`, `github.push`, `github.rebase`, `github.create_branch`,
+`github.create_pull_request`, `github.merge_base`) an identity that signs and may write the repository while the own
+primary identity does not sign (FIX-03), the own primary identity of the acting human, the operator's account – among
+the identities that human may use (own records,
 company records of the task's organization, the operator's account for members of its organization). An explicit
 choice (parameter, session, task) the human may not use is `identity_forbidden` (not held); one whose record is gone or
 does not open is `github_not_connected` and held below; without any usable identity the operation is held for the

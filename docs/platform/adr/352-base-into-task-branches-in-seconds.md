@@ -95,7 +95,7 @@ Findings of 2026-12-01 for #320 (task branch `ad5f2026-orchestrator-hosted`):
   `0048_branch_keeper`) like the continuations; a suspended session is resumed for it.
 - Every base tip is one action and one notice per session and pull request (`runner.branch_keeper`).
 - The keeper's merge commit is not signed: it carries the base's commits and no change of the task (beyond the
-  renumbering of the branch's own migrations of ADR-386 section 3).
+  renumbering of the branch's own migrations of ADR-386 section 3). Superseded by the addendum below (FIX-03).
 
 ### 4. Derived files without conflicts
 
@@ -123,3 +123,13 @@ changed, `scripts/affected_tests.py`, plus the top-level tests; anything it cann
 - A session that changes guest contracts runs `scripts/guest_version.py --bump` instead of editing a table.
 - Not covered: a conflict in content both sides changed still needs the session; the keeper does not act on a pull
   request of a fork, on a task without a live main session or while a turn runs.
+
+## Addendum (2026-12-02, FIX-03): the keeper's merge commit is signed
+
+Section 3: every commit a task makes is signed and verified by GitHub, or not made. The keeper's merge commit is
+attributed and signed as a commit of the task (`commit.commit_identity`, `commit.attributed`): when it merges, the
+keeper resolves the identity of a write of the task's branch (the one that signs and may write the repository is
+preferred, as for the task's own commits). When that commit cannot be signed, the keeper does not merge; the outcome
+is `behind`, the session merges itself and its `github.commit` names the reason. A round that finds nothing to do costs
+what it cost before: the signing identity is resolved only when the keeper merges. Decisions:
+[decisions/FIX-03.md](../decisions/FIX-03.md).
