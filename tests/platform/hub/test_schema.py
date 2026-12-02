@@ -358,8 +358,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("recovery_cause", T),
         ("recovery_attempt", SI),
         ("placed_at", TS),
-        ("local_seen_at", TS),  # migration 0061: the last call of a local session's starter's agent (ADR-308)
-        ("local_control", T),  # migration 0061: a control kept for that call
+        ("local_seen_at", TS),  # migration 0063: the last call of a local session's starter's agent (ADR-308)
+        ("local_control", T),  # migration 0063: a control kept for that call
     ],
     # 2.4.2 context checkpoints and pull-request links (KOR-33, ADR-072)
     "context_object": [

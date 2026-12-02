@@ -2,7 +2,7 @@
 placement - the starter's computer is no device -, `POST /v1/sessions/{session}/local` (state, heartbeat, control),
 the text log of a local session written by its starter or the starter's agent (E7 `session_starter`), the silence of a
 local session (`local_unreachable`), `POST /v1/sessions/{session}/input` and the prompts a live local session refuses;
-the migration that ends the local sessions of the first version (0061)."""
+the migration that ends the local sessions of the first version (0063)."""
 
 from __future__ import annotations
 
@@ -315,11 +315,11 @@ def test_a_local_session_takes_no_vm_slot_and_no_device(desk: Desk) -> None:
 
 
 def test_the_migration_ends_the_local_sessions_of_the_first_version(desk: Desk) -> None:
-    """0061: a local session of the first version ran on a device; no runner follows it any more."""
+    """0063: a local session of the first version ran on a device; no runner follows it any more."""
     _, old = _started(desk)
     _, new = _started(desk)
     desk.execute("UPDATE hub.session SET device_id = %s WHERE id = %s", desk.scene.device.id, old)
-    text = default_directory().joinpath("0061_local_sessions_without_device.sql").read_text(encoding="utf-8")
+    text = default_directory().joinpath("0063_local_sessions_without_device.sql").read_text(encoding="utf-8")
     for statement in text.split(";\n")[2:]:  # the columns exist already: only the ending of the old sessions
         if statement.strip():
             desk.execute(statement)
