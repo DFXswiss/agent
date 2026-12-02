@@ -49,7 +49,9 @@ Builds on [ADR-100](100-parallel-subscription-logins.md) §1 (an own mailbox per
   first subscription with a mailbox that no longer opens while its result said `set_checked`. One of them can be named
   with `--id`; the others then see the mail account `in_use`. When a subscription or mailbox record of the user does not
   open on this computer, its mailbox is unknown and no mail account is known to be free: every match is `unchanged`
-  `records_unverifiable`, and the answer names those records (`unverifiable`) to repair or remove first.
+  `records_unverifiable`, and the answer names those records (`unverifiable`) to repair or remove first. A mail account
+  whose `webmail_autologin` the list does not name (`Y` or `N`) is `unchanged` `autologin_unknown`: a password set
+  without that switch would set it to `Y`, a change of another setting.
 - `--dry-run` ends here: each match is `planned` with the mail account's login and the IMAP host. Nothing is written.
 - Otherwise a device that checks mailboxes (`subscriptions.parallel`) is chosen before anything changes (none:
   `no_device`, nothing changed). Then one subscription at a time: a new password of 30 random letters and digits
@@ -57,11 +59,12 @@ Builds on [ADR-100](100-parallel-subscription-logins.md) §1 (an own mailbox per
   `webmail_autologin` as read (the provider resets that switch to `Y` when a call that sets a password leaves it out),
   nothing else; the own mailbox stored through `subscriptions.change` (IMAP host `<KAS login>.kasserver.com`, the host
   the provider names for its mail accounts, port 993, the mail account's login as IMAP user, the subscription's
-  address); then `mailbox.check` on that device.
+  address); then `mailbox.check` on that device. A call succeeded when its `Response` names `ReturnString` `TRUE`
+  (a write such as `update_mailaccount` answers no `ReturnInfo`).
 - Each result is `set_checked`, or `failed` with its reason: `kas_<code>` with `password_replaced` false (the
-  provider answered with a fault: it refused the password, nothing changed) or `"unknown"` (`kas_unreachable`,
-  `kas_response_invalid`: the call was sent but its answer did not arrive or did not read, so the provider may have
-  replaced the password; running the command again for the subscription sets a known one), `store_failed` (the
+  provider answered with one of its documented faults: it refused the password, nothing changed) or `"unknown"`
+  (`kas_unreachable`, `kas_response_invalid`, `kas_fault`: the call was sent but its answer did not arrive, did not
+  read or was a fault this tool does not know, so the provider may have replaced the password; running the command again for the subscription sets a known one), `store_failed` (the
   password was replaced but not stored: `password_replaced` true; running the command again for the subscription sets
   a new one), `check_failed` or `check_unfinished`. A failure never stops the next subscription. Any `failed` ends the
   command with `kas_incomplete` (exit code 1) and the full list; a refused KAS login is `kas_refused` with the

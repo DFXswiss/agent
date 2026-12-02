@@ -3,9 +3,9 @@ SOAP 1.1 behind an `httpx.MockTransport`, so no test reaches the provider.
 
 - `KasAuth` answers the session token for the right login and password, else the fault `kas_password_incorrect`.
 - `KasApi` needs that token: `get_mailaccounts` answers `accounts`, `update_mailaccount` records the new password per
-  mail login in `passwords` (an unknown login is the fault `mail_login_not_found`, a password outside the provider's
-  10 to 30 characters `password_syntax_incorrect`). Every answer carries
-  `KasFloodDelay` `delay` in the provider's encoding (maps of `item`/`key`/`value`, arrays of `item`).
+  mail login in `passwords` and answers `ReturnString` `TRUE` with a nil `ReturnInfo` (an unknown login is the fault
+  `mail_login_not_found`, a password outside the provider's 10 to 30 characters `password_syntax_incorrect`). Every
+  answer carries `KasFloodDelay` `delay` in the provider's encoding (maps of `item`/`key`/`value`, arrays of `item`).
 - `faults` lets the next calls of an action fail with a fault string (in order); `raw` answers the next call of an
   action with exactly these bytes and status.
 - `calls` keeps every call as `(method, params)`, the JSON argument as the provider receives it.
@@ -146,7 +146,7 @@ class KasFake:
                 **kept,
             }, given
             self.passwords[given["mail_login"]] = given["mail_new_password"]
-            info = "TRUE"
+            info = None  # a write answers `ReturnString` TRUE and no `ReturnInfo` (nil), as the provider does
         else:
             return httpx.Response(500, content=fault("unknown_action"))
         result = {

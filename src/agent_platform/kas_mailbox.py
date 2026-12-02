@@ -15,6 +15,8 @@ one the command is `invalid_argument` with `reason: kas_missing`.
    (of another subscription, or a mailbox record of `mailbox list`) is `unchanged` (`in_use`): a new password would
    lock that mailbox out. A mail account that two named subscriptions match is `unchanged` for both (`shared`): its
    password would be replaced twice and the first subscription's mailbox would stop working within the same run.
+   A mail account whose `webmail_autologin` the list does not name (`Y` or `N`) is `unchanged` (`autologin_unknown`):
+   the provider switches it to `Y` when a password is set without it, and no other setting may change.
    When a subscription or mailbox record does not open here, its mailbox is unknown, so no mail account is known to be
    free: every match is then `unchanged` (`records_unverifiable`) and the answer names those records (`unverifiable`);
    the records are repaired or removed first. Nothing of an unmatched mail account is ever sent back to the provider.
@@ -25,10 +27,11 @@ one the command is `invalid_argument` with `reason: kas_missing`.
    read, `kas.Kas.set_password`), the subscription's own mailbox is stored (`subscriptions.change`: IMAP host
    `<KAS login>.kasserver.com`, port 993, the mail account's login as IMAP user, the address, the password sealed in
    the record) and the device checks it (`mailbox.check`). The result is `set_checked`, or `failed` with its reason:
-   `kas_<code>` with `password_replaced` - false when the provider answered with a fault (it refused the password, the
-   mail account is unchanged), `"unknown"` when the call was sent but its answer did not arrive or did not read
-   (`unreachable`, `response_invalid`: the provider may have replaced the password already; run the command again for
-   this subscription, which sets a new one) -, `store_failed` (the password was replaced at the provider but not
+   `kas_<code>` with `password_replaced` - false when the provider answered with one of its documented faults
+   (`kas.FAULTS`: it refused the password, the mail account is unchanged), `"unknown"` when the call was sent but its
+   answer did not arrive, did not read or was a fault the client does not know (`unreachable`, `response_invalid`,
+   `fault`: the provider may have replaced the password already; run the command again for this subscription, which
+   sets a new one) -, `store_failed` (the password was replaced at the provider but not
    stored: `password_replaced` true; run the command again for this subscription), `check_failed` (the device could
    not sign in: `valid` false, or the request's `failure`) or `check_unfinished` (no answer within `--wait`;
    `request_id` names the check). A failure never stops the next subscription.
@@ -60,7 +63,7 @@ IMAP_DOMAIN = "kasserver.com"
 PASSWORD_LENGTH = 30
 """The longest mailbox password the provider takes (10 to 30 characters); 30 letters and digits are about 178 bits."""
 ALPHABET = string.ascii_letters + string.digits
-UNKNOWN_OUTCOME = frozenset({"unreachable", "response_invalid"})
+UNKNOWN_OUTCOME = frozenset({"unreachable", "response_invalid", "fault"})
 """Failures of `update_mailaccount` after which the provider may have replaced the password (module docstring)."""
 
 
@@ -136,7 +139,9 @@ def _match(entry: dict[str, Any], accounts: list[MailAccount], used: set[str]) -
         return "no_match"
     if len(found) > 1:
         return "ambiguous"
-    return "in_use" if used.intersection(found[0].addresses) else found[0]
+    if used.intersection(found[0].addresses):
+        return "in_use"
+    return "autologin_unknown" if found[0].autologin is None else found[0]
 
 
 def _check(account: Account, target: tuple[str, Any], record_id: str, seconds: int) -> dict[str, Any]:

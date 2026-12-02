@@ -9,7 +9,8 @@
 - `Kas.call(action, params)`: one `KasApi` call. The provider answers every call with `KasFloodDelay`, the seconds to
   wait before the next call of the same login; the next call waits that long (at most `MAX_DELAY_S`). The refusal
   `flood_protection` carries no delay: the call waits `FLOOD_WAIT_S` and is sent again, at most `FLOOD_RETRIES` times;
-  the same holds when `KasAuth` refuses that way while the call opens its session.
+  the same holds when `KasAuth` refuses that way while the call opens its session. A call succeeded when its
+  `Response` names `ReturnString` `TRUE`; its payload is `ReturnInfo` (nil for a write such as `update_mailaccount`).
 - `Kas.mail_accounts()`: `get_mailaccounts`, every mail account with its login, its addresses and its
   `webmail_autologin`; nothing else of the answer is kept (it names further settings, and a password field).
 - `Kas.set_password(mail, password)`: `update_mailaccount` with `mail_login` and `mail_new_password`, and the mail
@@ -231,7 +232,8 @@ class Kas:
         self.token = token
 
     def call(self, action: str, request: dict[str, Any]) -> Any:
-        """One `KasApi` call after the flood delay of the one before (module docstring); its `ReturnInfo`."""
+        """One `KasApi` call after the flood delay of the one before (module docstring); its `ReturnInfo` (None when
+        the provider names none, as for a write)."""
         floods, renewed = 0, False
         while True:
             pause = self.next_at - monotonic()
@@ -258,15 +260,17 @@ class Kas:
                     raise
                 continue
             response = answer.get("Response") if isinstance(answer, dict) else None
-            if not isinstance(response, dict) or "ReturnInfo" not in response:
+            if not isinstance(response, dict):
                 raise KasError("response_invalid")
             self.next_at = monotonic() + _delay(response.get("KasFloodDelay"))
-            return response["ReturnInfo"]
+            if response.get("ReturnString") != "TRUE":
+                raise KasError("response_invalid")
+            return response.get("ReturnInfo")
 
     def mail_accounts(self) -> list[MailAccount]:
         """`get_mailaccounts`: every mail account of the KAS account (module docstring)."""
         found = self.call("get_mailaccounts", {})
-        if found == "":
+        if found is None or found == "":
             return []
         if not isinstance(found, list):
             raise KasError("response_invalid")
@@ -279,8 +283,6 @@ class Kas:
         if mail.autologin is not None:
             request["webmail_autologin"] = mail.autologin
         try:
-            answer = self.call("update_mailaccount", request)
+            self.call("update_mailaccount", request)
         finally:
             request.clear()
-        if answer != "TRUE":
-            raise KasError("response_invalid")

@@ -245,12 +245,15 @@ def test_each_match_gets_a_new_password_its_own_mailbox_and_a_check(
     store_kas(tool)
     kas_api.accounts = [
         mail_account("m0000001", "ada@example.org", autologin="N"),
-        mail_account("m0000002", "ben@example.org", autologin=None),
+        mail_account("m0000002", "ben@example.org", autologin="Y"),
+        mail_account("m0000003", "cy@example.org", autologin=None),
         mail_account("m0000009", "other@example.org"),
     ]
     ada = subscription(hub, account, "Ada@Example.org", 1.0, name="Ada", use={"pool": False, "orgs": [ORG]})
     ben = subscription(hub, account, "ben@example.org", 2.0, name="Ben")
     lost = subscription(hub, account, "lost@example.org", 3.0, name="Lost")
+    # the list names no webmail_autologin: a password set without it would switch it to Y, so nothing is sent
+    cy = subscription(hub, account, "cy@example.org", 4.0, name="Cy")
     relay(hub).script["mailbox.check"] = [[(DONE, True)], [(REFUSED, True)]]
     code, answer = tool.run(*TAKE, "--all-missing", "--wait", "5")
     assert code == 1
@@ -259,8 +262,11 @@ def test_each_match_gets_a_new_password_its_own_mailbox_and_a_check(
     assert rows[ada]["result"] == "set_checked"
     assert (rows[ben]["result"], rows[ben]["reason"], rows[ben]["valid"]) == ("failed", "check_failed", False)
     assert (rows[lost]["result"], rows[lost]["reason"]) == ("unchanged", "no_match")
-    # only the matched mail accounts got a new password; the other one was never sent
+    assert (rows[cy]["result"], rows[cy]["reason"]) == ("unchanged", "autologin_unknown")
+    assert "mailbox" not in stored(hub, account, cy)
+    # only the matched mail accounts got a new password; the others were never sent
     assert set(kas_api.passwords) == {"m0000001", "m0000002"}
+    assert "m0000003" not in json.dumps([params for _method, params in kas_api.calls])
     assert all(len(value) == kas_mailbox.PASSWORD_LENGTH for value in kas_api.passwords.values())
     assert kas_api.passwords["m0000001"] != kas_api.passwords["m0000002"]
     assert "m0000009" not in json.dumps([params for _method, params in kas_api.calls])
@@ -431,6 +437,10 @@ def test_an_answer_that_does_not_arrive_or_read_leaves_the_password_unknown(
     kas_api.faults["update_mailaccount"] = ["in_progress"]
     (row,) = tool.run(*TAKE, "--id", ada)[1]["subscriptions"]
     assert (row["reason"], row["password_replaced"]) == ("kas_in_progress", False)
+    # a fault the client does not know (free text, e.g. an error of the provider's server) may follow the change
+    kas_api.faults["update_mailaccount"] = ["Uncaught Error: Call to a member function on null"]
+    (row,) = tool.run(*TAKE, "--id", ada)[1]["subscriptions"]
+    assert (row["reason"], row["password_replaced"]) == ("kas_fault", "unknown")
     kas_api.raw["update_mailaccount"] = [(200, b"<not-soap/>")]
     code, answer = tool.run(*TAKE, "--id", ada)
     assert code == 1
