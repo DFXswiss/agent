@@ -18,7 +18,8 @@ The file work runs in a thread pool of its own instead:
 
 The pool grows with the load (review of HOT-43, the owner's rule "Warten auf Platz ist immer ein Fehler"): a step
 that finds no idle thread gets a new one, so no step waits for a free place, and idle threads are reused. `GROWTH` is
-the interpreter's ceiling of the executor, not a number of places anybody waits for. The steps never occupy the
+the interpreter's ceiling of the executor, not a number of places anybody waits for (under review: the daemon's
+threads grew without bound on 2026-12-02). The steps never occupy the
 default executor that short blocking calls of session requests use (`asyncio.to_thread`). They are system calls,
 `zlib` and `hashlib` (which release the interpreter lock), the archive walks of the work VM push and the whole-
 repository walks of the GitHub operations (tarball rewrite, merge, import tar). The archive walks of a checkpoint run
