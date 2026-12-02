@@ -5,6 +5,7 @@ section 4 `prompt_delivery`)."""
 from __future__ import annotations
 
 from typing import Any
+from unittest import mock
 
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
 from agent_runner.prompts import queue
@@ -127,6 +128,60 @@ def test_a_prompt_for_a_working_session_goes_to_the_guest_at_once(rig: Rig) -> N
         assert ("control", (sid, "interrupt")) in pk.guest.calls
         assert pk.deliverer.trigger.is_set()
         assert sid not in pk.deliverer.not_before
+
+    run(rig, body)
+
+
+def test_a_prompt_held_through_a_pause_is_handed_over_again_in_the_continuation_turn(rig: Rig) -> None:
+    """A credit or model pause interrupts and suspends the working session; the guest lets the held prompt go without
+    a refusal. The pause resumes the session itself and its continuation makes it `working`: the prompt is handed over
+    again then, not only after that whole turn."""
+    from agent_runner.billing import pause  # noqa: PLC0415
+
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        sid = await pk.add_session(state="working")
+        event_id = add_prompt(env, 1, "Halt.")
+        await pull(env)
+        await pk.route(sid, 1, event_id)
+        await pk.deliverer.advance(sid)
+        assert (await pk.row(event_id)).state == "typed"
+        await pk.set_state(sid, "suspended")  # the pause
+        with mock.patch.object(pause, "deferred", lambda _env, _session: True):
+            await pk.deliverer.advance(sid)
+        # nothing goes to a paused session, but the row is to be handed over again
+        assert pk.guest.sent() == [event_id]
+        assert (await pk.row(event_id)).state == "registered"
+        await pk.set_state(sid, "working")  # resumed by the pause, its continuation accepted
+        await pk.deliverer.advance(sid)
+        assert pk.guest.sent() == [event_id, event_id]
+        assert (await pk.row(event_id)).state == "typed"
+
+    run(rig, body)
+
+
+def test_an_older_guest_gets_the_prompt_of_a_working_session_when_the_turn_ends(rig: Rig) -> None:
+    """A guest before `INSTRUCTION_WAITING` neither tells the agent nor keeps a held prompt through a pause: it gets the
+    prompt as before, when the turn ends."""
+
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        sid = await pk.add_session(state="working")
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.golden SET guest_version = '0.31.0'")
+        event_id = add_prompt(env, 1, "p")
+        await pull(env)
+        await pk.route(sid, 1, event_id)
+        await pk.deliverer.advance(sid)
+        assert pk.guest.sent() == []
+        # a write-ahead row of a hand-over that failed before the turn began is not repeated into the turn either
+        async with env.pool.connection() as conn:
+            await queue.set_state(conn, event_id, "registered", channel="prompt")
+        await pk.deliverer.advance(sid)
+        assert pk.guest.sent() == []
+        await pk.journal(sid, state="idle", at=AT)
+        await pk.deliverer.advance(sid)
+        assert pk.guest.sent() == [event_id]
 
     run(rig, body)
 

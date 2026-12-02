@@ -35,8 +35,11 @@
     session is waited for) and meanwhile tells the agent in every tool answer that an instruction waits, so it ends
     its turn (`agent_guest.waiting`); an interrupt ends the turn at once and the guest types the prompt without a
     round trip through the runner. Only the head goes over: the next prompt still waits for its acceptance, and a
-    prompt held by the guest can no longer be withdrawn (`withdraw`). A row the guest held when its session was
-    suspended with the VM (device restart) is handed over again after the resume (`typed` and `RESUMABLE`);
+    prompt held by the guest can no longer be withdrawn (`withdraw`). Only a guest that knows this gets it
+    (`guest_features.INSTRUCTION_WAITING`); an older one gets the prompt when the turn ends, as before. A row the
+    guest held when its session was suspended (a credit or model pause, a device restart) goes back to `registered`
+    and is handed over again in whatever state the resumed session is - also `working` on the pause's own
+    continuation (`typed` and `RESUMABLE`);
   * `suspended`, `resuming`: `resume.Resumer` (`--resume`), then as above;
   * the start states before `prompt_delivering`: wait (woken by the next `session.state`);
   * `stopping`, `stopped`, `failed`: nothing; the rows move with the hub's next routing to a new session.
@@ -96,6 +99,7 @@ from agent_runner.sessions.extensions import InitialPrompt
 from agent_runner.sessions.failover import failover_of
 from agent_runner.sessions.records import LocalSession
 from agent_runner.sessions.stop import stop_guest
+from agent_runner.subagents import guest_features
 
 ATTRIBUTE = "prompt_deliverer"
 PERIOD_S = 5.0
@@ -448,12 +452,18 @@ class Deliverer:
             if ready and due:
                 await self._send(session, head)
             elif state == WORKING and head.state == "registered" and head.channel == "prompt":
-                await self._send(session, head)
+                if await self._holds_while_working(session):
+                    await self._send(session, head)
             elif state in RESUMABLE and head.channel == "prompt" and head.state in ("registered", "typed"):
-                # a prompt the guest held for a working session is gone with the guest's session (device restart)
+                if head.state == "typed":
+                    # the guest held it for a working session and let it go with the suspension (a credit or model
+                    # pause, a device restart): to be handed over again, whoever resumes the session and whatever
+                    # state it is in then - also `working` on the pause's own continuation
+                    async with self.env.transaction() as conn:
+                        await queue.set_state(conn, head.event_id, "registered", expected=("typed",))
                 await self._resume_then_send(session, head)
             return False
-        if state in SENDABLE or state in RESUMABLE or state == WORKING:
+        if state in SENDABLE or state in RESUMABLE or (state == WORKING and await self._holds_while_working(session)):
             async with self.env.transaction() as conn:
                 held = (
                     head.task_id is not None
@@ -474,6 +484,12 @@ class Deliverer:
             else:
                 await self._resume_then_send(session, head, opened)
         return False
+
+    async def _holds_while_working(self, session: LocalSession) -> bool:
+        """The guest of the session's VM holds a prompt for a working session, tells the agent and keeps it through a
+        pause (`guest_features.INSTRUCTION_WAITING`); an older guest gets the prompt when the turn ends, as before."""
+        async with self.env.transaction() as conn:
+            return await guest_features.current_guest(conn, session.vm_id, guest_features.INSTRUCTION_WAITING)
 
     def _ready_for(self, session: LocalSession) -> float:
         """Seconds the session has been ready for a prompt: for `idle` since the journal reported it (counted from now
