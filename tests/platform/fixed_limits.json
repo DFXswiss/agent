@@ -839,6 +839,9 @@
    "NAME_MAX": "size",
    "READ_MAX": "size"
   },
+  "src/agent_runner/httpshare.py": {
+   "GUEST_LIMITS": "rate"
+  },
   "src/agent_runner/inbox/pull.py": {
    "MAX_ROUNDS": "answer",
    "MAX_SEEN": "answer",
