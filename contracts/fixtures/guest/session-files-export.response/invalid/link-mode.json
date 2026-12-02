@@ -1,0 +1,11 @@
+{
+  "files": [
+    {
+      "path": "link",
+      "size": 2,
+      "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "mode": "120000"
+    }
+  ],
+  "skipped": []
+}

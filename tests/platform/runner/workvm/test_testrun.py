@@ -5,6 +5,7 @@ time limit, credit, cancellation and the restart."""
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -21,7 +22,7 @@ from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.store.migrate import migrate
 from agent_runner.workvm import jobs, records, testrun
 from agent_runner.workvm.jobs import ShellResult
-from agent_runner.workvm.manager import WorkVms
+from agent_runner.workvm.manager import WORKSPACE, WorkVms
 from agent_runner.workvm.records import WorkVm
 from agent_runner.workvm.testrun import Spool, Store, read_output, summarize
 from agent_runner.workvm.testrun import TestRuns as Runs
@@ -564,6 +565,40 @@ def test_the_same_run_on_the_same_state_while_it_runs_is_joined(world: World) ->
     assert c["run_id"] != a["run_id"]
     assert len(run_rows(world)) == 2
     assert any("joined" in line for line in world.logs)
+
+
+def test_a_change_of_the_execute_bit_alone_is_another_state(world: World) -> None:
+    """HOT-62: the duplicate key names each file's execute bit, so a run after a `chmod` never joins a run on the old
+    modes (tests that check permissions would see them), and a run on the same modes still does."""
+    world.scripts["b"] = (b"b\n", "exited", 0)
+    world.workspace["repos/o/r/run.sh"] = b"echo run\n"
+    world.executable = {"repos/o/r/run.sh"}
+
+    def key(executable: set[str]) -> tuple[str, ...]:
+        state = {
+            path: hashlib.sha256(data).hexdigest() + ("+x" if path in executable else "")
+            for path, data in world.workspace.items()
+        }
+        digest = hashlib.sha256(json.dumps(state, sort_keys=True).encode()).hexdigest()
+        return (SESSION, "unit", "b", WORKSPACE, "standard", str(testrun.DEFAULT_TIMEOUT), digest)
+
+    async def body(vms: WorkVms) -> tuple[str, str]:
+        runs = runs_for(vms)
+        loop = asyncio.get_running_loop()
+        before = testrun.Active("tr-0000000000a1", key(set()), SESSION, TASK, ORG, loop.create_future())
+        runs.active[before.run_id] = before
+        fresh = await runs.execute(ctx({"kind": "unit", "command": "b"}))
+        same = testrun.Active(
+            "tr-0000000000a2", key(world.executable or set()), SESSION, TASK, ORG, loop.create_future()
+        )
+        same.result.set_result({"run_id": same.run_id})
+        runs.active[same.run_id] = same
+        joined = await runs.execute(ctx({"kind": "unit", "command": "b"}, OP_B))
+        return fresh["run_id"], joined["run_id"]
+
+    fresh, joined = world.run(body)
+    assert fresh not in ("tr-0000000000a1", "tr-0000000000a2")
+    assert joined == "tr-0000000000a2"
 
 
 def test_a_failure_of_the_joined_run_reaches_the_duplicate(world: World) -> None:
