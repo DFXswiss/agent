@@ -23,10 +23,30 @@ function fail(code: string): never {
   throw new SendError(code);
 }
 
+/** The code that refuses a change of a `ref` whose newest event is locked, by kind (the agent tool's codes). */
+const LOCKED_CODE: Readonly<Record<string, string>> = {
+  'topic.fields': 'definitions_locked',
+  'label.profile': 'label_locked',
+  'view.profile': 'view_locked',
+};
+
+/** Whether the newest event of `kind` with `ref` in `scope` is locked (this browser holds no key for it). */
+export function refLocked(scope: ScopeEvents | undefined, kind: string, ref: string): boolean {
+  if (scope === undefined) return false;
+  let newest: EventEntry | null = null;
+  for (const entry of scope.entries.values()) {
+    if (entry.status !== 'verified' && entry.status !== 'locked') continue;
+    if (entry.header!.kind !== kind || entry.header!.ref !== ref) continue;
+    if (newest === null || entry.scopeSeq > newest.scopeSeq) newest = entry;
+  }
+  return newest?.status === 'locked';
+}
+
 /**
  * Seals `body` as an org-scope event of `kind` with `ref` (a new UUIDv7 when absent), sends it and reads it into the
  * store; returns the `ref`. Refuses without a signed-in identity (`unauthorized`), a usable log (the blocked code,
- * `log_empty`), membership (`forbidden`) or the org key (`epoch_stale`).
+ * `log_empty`), membership (`forbidden`) or the org key (`epoch_stale`), and a change of a `ref` whose newest event is
+ * locked – its current content is unknown (`definitions_locked`, `label_locked`, `view_locked`; else `locked`).
  */
 export async function writeOrgEvent(
   context: TasksContext,
@@ -41,6 +61,9 @@ export async function writeOrgEvent(
   if (entry.blocked !== null) fail(entry.blocked.code);
   const log = entry.log ?? fail('log_empty');
   if (log.state.member(userId) === null) fail('forbidden');
+  if (ref !== undefined && refLocked(context.store.getState().events[org], kind, ref)) {
+    fail(LOCKED_CODE[kind] ?? 'locked');
+  }
   const epoch = log.state.epoch(ORG, org);
   const key = entry.keys.get(epochKey(ORG, org, epoch)) ?? fail('epoch_stale');
   const now = context.now();

@@ -221,7 +221,7 @@ describe('definitions', () => {
       Array.from({ length: count }, (_, index) => ({ ...BOOL, id: `f${index}`, name: `F${index}` }));
     expect(checkDefs(many(FIELDS_MAX))).toHaveLength(FIELDS_MAX);
     const options = (count: number) =>
-      Array.from({ length: count }, (_, index) => ({ id: `o${index}`, label: 'Option' }));
+      Array.from({ length: count }, (_, index) => ({ id: `o${index}`, label: `Option ${index}` }));
     expect(checkDefs([{ ...MULTI, options: options(OPTIONS_MAX) }])[0]!.options).toHaveLength(OPTIONS_MAX);
     const invalid: (readonly FieldDef[])[] = [
       many(FIELDS_MAX + 1),
@@ -249,6 +249,16 @@ describe('definitions', () => {
         },
       ],
       [{ ...MULTI, options: options(OPTIONS_MAX + 1) }],
+      // two equal option labels in one field (any case, after trimming)
+      [
+        {
+          ...SINGLE,
+          options: [
+            { id: 'a', label: 'High' },
+            { id: 'b', label: ' high ' },
+          ],
+        },
+      ],
     ];
     for (const defs of invalid) expect(() => checkDefs(defs)).toThrow('request_invalid');
   });
@@ -656,6 +666,42 @@ describe('findHolders', () => {
     ]);
     expect(await findHolders(v.context, { ...query, wgs: [v.wg] })).toEqual({ tasks: ['t150'], complete: true });
     expect(count).toBe(150);
+  });
+
+  it("is incomplete when a holder's set is locked or its workgroup's sets could not be read", async () => {
+    const lockedSet = (t: TaskWorld, seq: number, task: string): EventEntry => ({
+      ...entry(t, t.wg, seq, {}, null),
+      status: 'locked',
+      code: 'key_missing',
+      header: { id: `${t.wg}-${seq}`, author: t.me.id, kind: 'task.fields', task },
+    });
+    const query = { topic: TOPIC, field: 'ref', value: 'x', task: 't0' };
+    const t = await taskWorld();
+    t.client
+      .on(`GET /v1/workgroups/${t.wg}/tasks`, () =>
+        page([row(t, { task_id: 't0', topic_id: TOPIC }), row(t, { task_id: 't1', topic_id: TOPIC })], null),
+      )
+      .on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null }));
+    putEvents(t.store, t.wg, [
+      entry(t, t.wg, 1, { kind: 'task.fields', task: 't1' }, { values: { ref: 'x' }, labels: [] }),
+      lockedSet(t, 2, 't1'),
+    ]);
+    // t1's newest set is locked: its value is unknown, so the check is not complete (the older 'x' no longer counts)
+    expect(await findHolders(t.context, { ...query, wgs: [t.wg] })).toEqual({ tasks: [], complete: false });
+    // the task itself may be locked: only the other tasks count
+    expect(await findHolders(t.context, { ...query, task: 't1', wgs: [t.wg] })).toEqual({ tasks: [], complete: true });
+
+    const u = await taskWorld();
+    u.client
+      .on(`GET /v1/workgroups/${u.wg}/tasks`, () => page([row(u, { task_id: 't1', topic_id: TOPIC })], null))
+      .on(`GET /v1/scopes/${u.wg}/events`, () => {
+        throw new HubError('unavailable', 503);
+      });
+    // the task.fields pages failed: t1's set is unknown
+    expect(await findHolders(u.context, { ...query, wgs: [u.wg] })).toEqual({ tasks: [], complete: false });
+    // read to the end without a set: t1 holds no value, the check is complete
+    u.client.on(`GET /v1/scopes/${u.wg}/events`, () => ({ events: [], next_before: null }));
+    expect(await findHolders(u.context, { ...query, wgs: [u.wg] })).toEqual({ tasks: [], complete: true });
   });
 
   it('refuses a held value and, when the scan could not finish, any value (checkUnique)', async () => {

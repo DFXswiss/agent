@@ -143,7 +143,11 @@ export function OverviewScreen() {
   // the table orders by its sort (the hub's order where it has one, else the browser's over the latest activity)
   const listOrder = mode === 'table' ? ((hubOrder(table.sort) as Order | null) ?? 'activity') : order;
   const key = hubKey(filter, tickets, listOrder);
-  const listFilters = useMemo(() => labelFilters(labels), [labels]);
+  // the list applies the labels and the filters of custom fields as well (a view's `fields`, ADR-455 section 6)
+  const listFilters = useMemo(
+    () => [...labelFilters(labels), ...table.filters.filter((item) => fieldOf(item.column) !== null)],
+    [labels, table.filters],
+  );
   const loaded = useTaskCounts(listOrgs, key, picked, wgs);
   // the grouping of the list and the table (ADR-455 section 5a)
   // a field grouping applies only by a single-choice field of the topic filter (a stored view's other one groups nothing)
@@ -228,8 +232,9 @@ export function OverviewScreen() {
     sort: mode === 'table' ? table.sort : { column: order, direction: 'desc' },
     widths: table.widths,
     titles: table.titles,
-    groupBy: applied.by,
-    collapsed: applied.collapsed,
+    // the chosen grouping, also while it does not apply (definitions not loaded yet): saving keeps a stored `group_by`
+    groupBy: grouping.by,
+    collapsed: grouping.collapsed,
   };
   const apply = (view: SavedView) => {
     const chosenFilters = view.filters;

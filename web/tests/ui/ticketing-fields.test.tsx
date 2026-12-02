@@ -24,6 +24,7 @@ import {
   useLabels,
   useLabelsOf,
   useTaskFieldSet,
+  valueError,
   valueHints,
   valueText,
 } from '../../src/ui/screens/tasks/fieldkit';
@@ -107,6 +108,14 @@ describe('the field kit', () => {
     expect(labelClass({ id: 'l', name: 'L', color: 'red', archived: false })).toContain('bg-red-100');
   });
 
+  it('names every locked refusal as locked', () => {
+    const title = (code: string) => `title of ${code}`;
+    for (const code of ['fields_locked', 'meta_locked', 'definitions_locked', 'label_locked', 'view_locked']) {
+      expect(valueError(tt, title, code)).toBe('ticketing.value.locked');
+    }
+    expect(valueError(tt, title, 'forbidden')).toBe('ticketing.value.failed {"reason":"title of forbidden"}');
+  });
+
   it('selects the labels of several organizations, the same map while nothing changed', async () => {
     const { t } = await ticketWorld();
     label(t, 10, 'l1', { name: 'Bug', color: 'red' });
@@ -145,11 +154,56 @@ describe('the field kit', () => {
       );
     }
     mount(t, <Probe />);
-    expect(screen.getByTestId('probe')).toHaveTextContent('1,0,2,1,1,0 {"values":{},"labels":[]}');
+    // the task's set is unknown until its own task.fields were read from the hub (`task=`)
+    expect(screen.getByTestId('probe')).toHaveTextContent('1,0,2,1,1,0 {"set":null,"code":null}');
+    await waitFor(() =>
+      expect(screen.getByTestId('probe')).toHaveTextContent('{"set":{"values":{},"labels":[]},"code":null}'),
+    );
+    expect(t.client.of(`GET /v1/scopes/${t.wg}/events`)[0]!.target).toContain(`task=${TASK}`);
     await waitFor(() => expect(t.client.of(`GET /v1/scopes/${STRANGER}/events`).length).toBeGreaterThan(0));
     await waitFor(() => expect(t.client.of(`GET /v1/scopes/${t.org}/events`).length).toBeGreaterThan(0));
     act(() => fieldSet(t, 30, TASK, { 'f-points': 3 }, ['l1']));
-    expect(screen.getByTestId('probe')).toHaveTextContent('{"values":{"f-points":3},"labels":["l1"]}');
+    expect(screen.getByTestId('probe')).toHaveTextContent(
+      '{"set":{"values":{"f-points":3},"labels":["l1"]},"code":null}',
+    );
+  });
+
+  it('reads the set of the task page from the hub: a newer set, a failed read, a locked set', async () => {
+    const { t } = await ticketWorld();
+    // the bounded workgroup pull had an older set; the hub's read of the task (`task=`) brings a newer one
+    fieldSet(t, 10, TASK, { 'f-points': 1 }, ['old']);
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, (_body, target) => {
+      if (target.includes(`task=${TASK}`)) fieldSet(t, 20, TASK, { 'f-points': 2 }, ['new']);
+      return { events: [], next_before: null };
+    });
+    const row = taskRow(t, { topic_id: TOPIC }) as TaskRow;
+    function Probe({ of }: { readonly of: TaskRow }) {
+      return <p data-testid="probe">{JSON.stringify(useTaskFieldSet(of))}</p>;
+    }
+    const first = mount(t, <Probe of={row} />);
+    expect(screen.getByTestId('probe')).toHaveTextContent('{"set":null,"code":null}');
+    await waitFor(() =>
+      expect(screen.getByTestId('probe')).toHaveTextContent('{"set":{"values":{"f-points":2},"labels":["new"]}'),
+    );
+    first.view.unmount();
+
+    // a failed read names its reason; nothing is shown as the task's values
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    const second = mount(t, <Probe of={row} />);
+    await waitFor(() => expect(screen.getByTestId('probe')).toHaveTextContent('{"set":null,"code":"unavailable"}'));
+    second.view.unmount();
+
+    // the newest set is locked
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null }));
+    act(() =>
+      putEvents(t.store, t.wg, [
+        { ...entry(t, t.wg, 40, { kind: 'task.fields', task: TASK }, null), status: 'locked', code: 'key_missing' },
+      ]),
+    );
+    mount(t, <Probe of={row} />);
+    await waitFor(() => expect(screen.getByTestId('probe')).toHaveTextContent('{"set":null,"code":"fields_locked"}'));
   });
 
   function Input({ def, held, initial }: { def: FieldDef; held?: FieldValue; initial: RawValue }) {
@@ -387,9 +441,12 @@ describe('the custom fields and labels of a task', () => {
     return { t, research, row };
   }
 
-  function panel(t: TaskWorld, row: TaskRow, writer = true) {
+  /** Mounts the panel and waits until the task's own set was read from the hub. */
+  async function panel(t: TaskWorld, row: TaskRow, writer = true) {
     act(() => putTasks(t.store, [row]));
-    return mount(t, <TaskCustomFields row={row} writer={writer} />);
+    const mounted = mount(t, <TaskCustomFields row={row} writer={writer} />);
+    await waitFor(() => expect(screen.queryByTestId('task.custom.loading')).toBeNull());
+    return mounted;
   }
 
   const line = (id: string) =>
@@ -410,7 +467,7 @@ describe('the custom fields and labels of a task', () => {
       'f-mystery': 'Z',
     });
     fieldSet(t, 31, OTHER, { 'f-code': ' c-1 ' });
-    panel(t, row);
+    await panel(t, row);
     expect(screen.getAllByTestId('task.custom.field').map((node) => node.getAttribute('data-field'))).toEqual([
       'f-points',
       'f-prio',
@@ -446,7 +503,7 @@ describe('the custom fields and labels of a task', () => {
       if (refuse) throw new HubError('forbidden', 403);
       return accept(t.wg)();
     });
-    panel(t, row);
+    await panel(t, row);
     const edit = (id: string) => fireEvent.click(within(line(id)).getByTestId('task.custom.edit'));
     const input = (id: string) => within(line(id)).getByTestId('task.custom.input');
     const save = (id: string) => fireEvent.click(within(line(id)).getByTestId('task.custom.save'));
@@ -509,7 +566,7 @@ describe('the custom fields and labels of a task', () => {
   it('clears the value of an archived field, which takes no new value', async () => {
     const { t, row } = await world({ 'f-old': 'kept', 'f-points': 3 });
     t.client.on('POST /v1/events', accept(t.wg));
-    panel(t, row);
+    await panel(t, row);
     expect(within(line('f-old')).queryByTestId('task.custom.edit')).toBeNull();
     const clear = within(line('f-old')).getByTestId('task.custom.clear');
     expect(clear).toHaveAccessibleName('Clear Old');
@@ -522,9 +579,9 @@ describe('the custom fields and labels of a task', () => {
   it('shows locked values, offers no edit and refuses a write when the newest set is locked', async () => {
     const { t, row } = await world({ 'f-points': 2 });
     t.client.on('POST /v1/events', accept(t.wg));
-    panel(t, row);
-    // an edit begun before the newest set arrived locked
-    fireEvent.click(within(line('f-points')).getByTestId('task.custom.edit'));
+    await panel(t, row);
+    expect(within(line('f-points')).getByTestId('task.custom.value')).toHaveTextContent('2');
+    // the newest set arrives locked (live): the values are unknown, nothing is shown as them and nothing can change
     act(() =>
       putEvents(t.store, t.wg, [
         {
@@ -536,19 +593,63 @@ describe('the custom fields and labels of a task', () => {
     );
     expect(screen.getByTestId('task.custom.locked')).toHaveTextContent('locked');
     expect(screen.queryByTestId('task.labels.edit')).toBeNull();
-    fireEvent.change(within(line('f-points')).getByTestId('task.custom.input'), { target: { value: '3' } });
-    fireEvent.click(within(line('f-points')).getByTestId('task.custom.save'));
-    const error = await within(line('f-points')).findByTestId('task.custom.error');
-    expect(error).toHaveAttribute('data-code', 'fields_locked');
-    expect(error).toHaveTextContent('sealed with a key this browser does not hold');
-    expect(t.client.of('POST /v1/events')).toHaveLength(0);
-    fireEvent.click(within(line('f-points')).getByTestId('task.custom.cancel'));
+    expect(screen.queryAllByTestId('task.custom.field')).toHaveLength(0);
     expect(screen.queryAllByTestId('task.custom.edit')).toHaveLength(0);
+    expect(screen.queryByTestId('task.custom.empty')).toBeNull();
+    expect(screen.queryByTestId('task.labels.empty')).toBeNull();
+    expect(t.client.of('POST /v1/events')).toHaveLength(0);
+  });
+
+  it('writes nothing when the set became locked at the hub between showing and saving', async () => {
+    const { t, row } = await world({ 'f-points': 2 });
+    t.client.on('POST /v1/events', accept(t.wg));
+    await panel(t, row);
+    fireEvent.click(within(line('f-points')).getByTestId('task.custom.edit'));
+    fireEvent.change(within(line('f-points')).getByTestId('task.custom.input'), { target: { value: '3' } });
+    // the read before the write brings a locked newest set
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => {
+      putEvents(t.store, t.wg, [
+        { ...entry(t, t.wg, 41, { kind: 'task.fields', task: TASK }, null), status: 'locked', code: 'key_missing' },
+      ]);
+      return { events: [], next_before: null };
+    });
+    fireEvent.click(within(line('f-points')).getByTestId('task.custom.save'));
+    expect(await screen.findByTestId('task.custom.locked')).toBeInTheDocument();
+    expect(t.client.of('POST /v1/events')).toHaveLength(0);
+  });
+
+  it('shows "Loading" until the set is read and names a failed read', async () => {
+    const { t, row } = await world({ 'f-points': 2 }, ['l1']);
+    let fail = true;
+    let release = () => undefined as void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, async () => {
+      await held;
+      if (fail) throw new HubError('unavailable', 503);
+      return { events: [], next_before: null };
+    });
+    act(() => putTasks(t.store, [row]));
+    const first = mount(t, <TaskCustomFields row={row} writer />);
+    // the bounded pull's values are not shown as the task's, and nothing can be edited yet
+    expect(screen.getByTestId('task.custom.loading')).toHaveTextContent('Loading');
+    expect(screen.queryAllByTestId('task.custom.field')).toHaveLength(0);
+    expect(screen.queryByTestId('task.labels.edit')).toBeNull();
+    expect(screen.queryByTestId('task.labels.chips')).toBeNull();
+    release();
+    const failed = await screen.findByTestId('task.custom.failed');
+    expect(failed).toHaveAttribute('data-code', 'unavailable');
+    expect(screen.queryByTestId('task.labels.edit')).toBeNull();
+    first.view.unmount();
+    fail = false;
+    await panel(t, row);
+    expect(screen.getByTestId('task.labels.edit')).toBeInTheDocument();
   });
 
   it('offers a reader no "Clear" of an archived field', async () => {
     const { t, row } = await world({ 'f-old': 'kept' });
-    panel(t, row, false);
+    await panel(t, row, false);
     expect(within(line('f-old')).queryByTestId('task.custom.clear')).toBeNull();
   });
 
@@ -557,7 +658,7 @@ describe('the custom fields and labels of a task', () => {
     t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => {
       throw new HubError('unavailable', 503);
     });
-    panel(t, row);
+    await panel(t, row);
     fireEvent.click(within(line('f-code')).getByTestId('task.custom.edit'));
     fireEvent.change(within(line('f-code')).getByTestId('task.custom.input'), { target: { value: 'C-2' } });
     fireEvent.click(within(line('f-code')).getByTestId('task.custom.save'));
@@ -574,7 +675,7 @@ describe('the custom fields and labels of a task', () => {
       if (refuse !== null) throw refuse;
       return accept(t.wg)();
     });
-    panel(t, row);
+    await panel(t, row);
     expect(screen.getAllByTestId('task.labels.chips.chip').map((node) => node.textContent)).toEqual(['Old (archived)']);
     fireEvent.click(screen.getByTestId('task.labels.edit'));
     expect(screen.queryByTestId('task.labels.chips')).toBeNull();
@@ -609,7 +710,7 @@ describe('the custom fields and labels of a task', () => {
   it('explains labels a task cannot take (a held text that no longer fits)', async () => {
     const { t, row } = await world({ 'f-legacy': 'two\nlines' }, []);
     t.client.on('POST /v1/events', accept(t.wg));
-    panel(t, row);
+    await panel(t, row);
     expect(screen.getByTestId('task.labels.empty')).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('task.labels.edit'));
     expect(screen.queryByTestId('task.labels.empty')).toBeNull();
@@ -621,7 +722,7 @@ describe('the custom fields and labels of a task', () => {
   it('is read-only to a reader and explains a task without a topic or without fields', async () => {
     const { t } = await world({});
     const loose = taskRow(t, { state: 'idle', main_session_id: null, topic_id: null }) as TaskRow;
-    const first = panel(t, loose, false);
+    const first = await panel(t, loose, false);
     expect(screen.getByTestId('task.custom.empty')).toHaveTextContent('Choose a topic');
     expect(screen.queryByTestId('task.custom.define')).toBeNull();
     expect(screen.queryByTestId('task.labels.edit')).toBeNull();
@@ -633,7 +734,7 @@ describe('the custom fields and labels of a task', () => {
       main_session_id: null,
       topic_id: '0190f000-0000-7000-8000-0000000000c9',
     }) as TaskRow;
-    panel(t, bare, false);
+    await panel(t, bare, false);
     expect(screen.getByTestId('task.custom.empty')).toHaveTextContent('This topic has no custom fields yet.');
     expect(screen.getByTestId('task.custom.define')).toBeInTheDocument();
   });
@@ -642,7 +743,7 @@ describe('the custom fields and labels of a task', () => {
     const { t } = await world({ 'f-code': 'C-1' });
     defs(t, 40, TOPIC, [CODE], STRANGER);
     const row = taskRow(t, { org_id: STRANGER, state: 'idle', main_session_id: null, topic_id: TOPIC }) as TaskRow;
-    const first = panel(t, row);
+    const first = await panel(t, row);
     expect(within(line('f-code')).getByTestId('task.custom.value')).toHaveTextContent('C-1');
     await act(async () => undefined);
     expect(t.client.of(`GET /v1/workgroups/${t.wg}/tasks`)).toHaveLength(0);
@@ -651,7 +752,7 @@ describe('the custom fields and labels of a task', () => {
     holders.fail = true;
     try {
       const own = taskRow(t, { state: 'idle', main_session_id: null, topic_id: TOPIC }) as TaskRow;
-      panel(t, own);
+      await panel(t, own);
       await act(async () => undefined);
       expect(hints('f-code')).toEqual([]);
       fireEvent.click(within(line('f-code')).getByTestId('task.custom.edit'));

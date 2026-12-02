@@ -1,20 +1,22 @@
 // Shared parts of the custom fields and labels (ADR-455 sections 2 and 3) for the task page, "Capture task" and the
 // table view: the hooks that pull and select definitions, values and labels, the input of one field by its type, the
 // shown text of a value with its hints (archived, does not fit the definition) and the label chips.
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   EMPTY_SET,
   type FieldDef,
   type FieldValue,
   loadFieldDefs,
-  loadTaskFields,
+  readTaskFields,
   selectDefsByTopic,
   selectFieldDefs,
+  selectFieldsLocked,
   selectTaskFields,
   type TaskFieldSet,
   valueFits,
 } from '../../../core/tasks/fields';
 import { type Label, loadLabels, selectLabels } from '../../../core/tasks/labels';
+import { sendErrorCode } from '../../../core/tasks/send';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import type { StoreState } from '../../../core/store/store';
 import { useStore } from '../../hooks/useStore';
@@ -76,14 +78,49 @@ export function useLabelsOf(orgs: readonly string[]): ReadonlyMap<string, readon
   return useStore(select, app.store);
 }
 
-/** The values and labels of a task (empty until read); reads its `task.fields` once. */
-export function useTaskFieldSet(row: TaskRow): TaskFieldSet {
+/** What the task page knows of a task's values and labels. */
+export interface TaskFieldState {
+  /** The set, null until the task's own newest `task.fields` was read (and while it is locked or failed). */
+  readonly set: TaskFieldSet | null;
+  /** The code of a failed read (`fields_locked` for a locked newest set), null while loading or read. */
+  readonly code: string | null;
+}
+
+/**
+ * The values and labels of a task, read from the hub: its own `task.fields` newest first (`readTaskFields`, never the
+ * bounded workgroup pull), so the page never shows or builds on an older set; later sets arrive over the live channel.
+ */
+export function useTaskFieldSet(row: TaskRow): TaskFieldState {
   const { app } = useAppEnv();
+  const [read, setRead] = useState<{ readonly key: string; readonly code: string | null } | null>(null);
+  const { org_id: org, wg_id: wg, task_id: task } = row;
+  const key = `${wg}/${task}`;
   useEffect(() => {
-    void loadTaskFields(app.tasks, [row]);
-  }, [app, row]);
-  const select = useMemo(() => selectTaskFields(row.wg_id, row.task_id), [row.wg_id, row.task_id]);
-  return useStore(select, app.store) ?? EMPTY_SET;
+    let live = true;
+    // read once per task (a newer row of the same task does not read again); the read needs only these IDs
+    readTaskFields(app.tasks, { org_id: org, wg_id: wg, task_id: task } as TaskRow).then(
+      () => live && setRead({ key, code: null }),
+      (failure: unknown) => live && setRead({ key, code: sendErrorCode(failure) }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [app, org, wg, task, key]);
+  const found = useStore(
+    useMemo(() => selectTaskFields(wg, task), [wg, task]),
+    app.store,
+  );
+  const locked = useStore(
+    useMemo(() => selectFieldsLocked(wg, task), [wg, task]),
+    app.store,
+  );
+  const done = read !== null && read.key === key ? read : null;
+  if (done === null) return { set: null, code: null };
+  // a newer locked set (also one that arrived later) leaves the values unknown
+  if (locked) return { set: null, code: 'fields_locked' };
+  if (done.code !== null) return { set: null, code: done.code };
+  // read: no `task.fields` at all is the empty set
+  return { set: found ?? EMPTY_SET, code: null };
 }
 
 /** The raw input of a value: a text, or the option IDs of a multiple choice ("" / [] for none). */
@@ -118,6 +155,9 @@ export function valueError(
       return t('ticketing.value.unchecked');
     case 'fields_locked':
     case 'meta_locked':
+    case 'definitions_locked':
+    case 'label_locked':
+    case 'view_locked':
       return t('ticketing.value.locked');
     case 'request_invalid':
       return t(keys.invalid);

@@ -8,7 +8,7 @@ import { openEvent } from '../../../src/core/crypto/event';
 import { epochKey, ORG } from '../../../src/core/log/state';
 import { type EventEntry, putEvents } from '../../../src/core/store/slices/events';
 import { blockOrg } from '../../../src/core/store/slices/orgs';
-import { newestByRef, refEntries, writeOrgEvent } from '../../../src/core/tasks/org-events';
+import { newestByRef, refEntries, refLocked, writeOrgEvent } from '../../../src/core/tasks/org-events';
 import { sendErrorCode } from '../../../src/core/tasks/send';
 import { type TaskWorld, taskWorld } from './world';
 
@@ -114,6 +114,44 @@ describe('writeOrgEvent', () => {
     t.store.update('me', (state) => ({ ...state, userId: me.userId, identity: null }));
     expect(await rejects(write())).toBe('unauthorized');
     expect(t.client.calls).toEqual([]);
+  });
+
+  it('refuses to change a ref whose newest event is locked, as the agent tool does', async () => {
+    const t = await taskWorld({ member: true });
+    t.client.on('POST /v1/events', () => ({ results: [{ id: 'x', scope_id: t.org, scope_seq: 40 }] }));
+    const lockedEntry = (seq: number, kind: string, ref: string): EventEntry => ({
+      ...entry(t, seq, {}, null),
+      status: 'locked',
+      code: 'key_missing',
+      header: { id: `e${seq}`, author: t.me.id, kind, ref },
+    });
+    const kinds = {
+      'topic.fields': 'definitions_locked',
+      'label.profile': 'label_locked',
+      'view.profile': 'view_locked',
+    };
+    let seq = 1;
+    for (const [kind, code] of Object.entries(kinds)) {
+      putEvents(t.store, t.org, [entry(t, seq, { kind, ref: REF }, { name: 'Old' }), lockedEntry(seq + 1, kind, REF)]);
+      seq += 2;
+      expect(await rejects(writeOrgEvent(t.context, t.org, kind, { name: 'New' }, REF))).toBe(code);
+    }
+    // another kind with a locked newest event is refused too
+    putEvents(t.store, t.org, [lockedEntry(seq, 'topic.profile', REF)]);
+    expect(await rejects(writeOrgEvent(t.context, t.org, 'topic.profile', {}, REF))).toBe('locked');
+    expect(t.client.calls).toEqual([]);
+    // a newer verified event opens the ref again; another ref and a new one are never locked
+    putEvents(t.store, t.org, [entry(t, 30, { kind: 'label.profile', ref: REF }, { name: 'Open' })]);
+    expect(await writeOrgEvent(t.context, t.org, 'label.profile', { name: 'New' }, REF)).toBe(REF);
+    expect(await writeOrgEvent(t.context, t.org, 'view.profile', { name: 'V' }, OTHER)).toBe(OTHER);
+    expect(await writeOrgEvent(t.context, t.org, 'view.profile', { name: 'W' })).not.toBe(REF);
+    // an unverifiable event (no header) does not count
+    putEvents(t.store, t.org, [entry(t, 50, { kind: 'view.profile', ref: OTHER }, null, 'unverifiable')]);
+    expect(await writeOrgEvent(t.context, t.org, 'view.profile', { name: 'V' }, OTHER)).toBe(OTHER);
+  });
+
+  it('knows no locked ref in an unknown scope', () => {
+    expect(refLocked(undefined, 'view.profile', REF)).toBe(false);
   });
 });
 

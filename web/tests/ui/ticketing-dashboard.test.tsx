@@ -216,6 +216,45 @@ describe('the dashboard of ADR-455', () => {
     });
   });
 
+  it('applies the field filters of a view in the list too and keeps a grouping that does not apply yet', async () => {
+    const { t } = await world();
+    const OWN = '0190f000-0000-7000-8000-0000000000d8';
+    putEvents(t.store, t.org, [
+      event(
+        t,
+        t.org,
+        { kind: 'view.profile', ref: OWN },
+        {
+          name: 'Keyed list',
+          shared: false,
+          mode: 'list',
+          // no topic filter: the field grouping does not apply here, the field filter does
+          filters: { fields: { [FIELD]: { text: 'sec-' } } },
+          columns: [],
+          sort: { column: 'activity', direction: 'desc' },
+          group_by: fieldColumn(FIELD),
+          collapsed: ['none'],
+        },
+      ),
+    ]);
+    mount(t);
+    await waitFor(() => expect(titles()).toEqual(['Audit logs', 'Rotate keys']));
+    fireEvent.change(screen.getByTestId('views.select'), { target: { value: OWN } });
+    expect(screen.getByTestId('tasks.overview')).toHaveAttribute('data-mode', 'list');
+    await waitFor(() => expect(titles()).toEqual(['Rotate keys']));
+    fireEvent.click(screen.getByTestId('views.save-as'));
+    fireEvent.change(screen.getByTestId('views.name'), { target: { value: 'Copy' } });
+    fireEvent.click(screen.getByTestId('views.submit'));
+    await waitFor(async () => expect(await written(t)).toHaveLength(1));
+    const [copy] = await written(t);
+    expect(copy).toMatchObject({
+      mode: 'list',
+      filters: { fields: { [FIELD]: { text: 'sec-' } } },
+      group_by: fieldColumn(FIELD),
+      collapsed: ['none'],
+    });
+  });
+
   it('manages the labels of the organization', async () => {
     const { t } = await world();
     mount(t);

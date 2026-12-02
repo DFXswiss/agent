@@ -52,6 +52,8 @@
   "value.unchecked": "Nicht alle Aufgaben dieses Themas konnten gelesen werden, darum ließ sich der Wert nicht auf Eindeutigkeit prüfen. Nichts wurde gespeichert; versuche es noch einmal.",
   "value.locked": "Die aktuellen Werte dieser Aufgabe sind mit einem Schlüssel versiegelt, den dieser Browser nicht hat; sie lassen sich hier nicht ändern.",
   "custom.locked": "Die Werte dieser Aufgabe sind gesperrt: Dieser Browser hat keinen Schlüssel für ihre neuesten Werte.",
+  "custom.loading": "Die Werte und Labels dieser Aufgabe werden geladen …",
+  "custom.failed": "Die Werte und Labels dieser Aufgabe konnten nicht gelesen werden: {reason}",
   "value.loading": "Wird geladen …",
   "value.clear": "Leeren",
   "value.clear-named": "{name} leeren",

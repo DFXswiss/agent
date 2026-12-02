@@ -4,7 +4,7 @@
 //   it, `org-events.ts`). The body is the full set `{fields: [...]}`; the newest verified event of a topic wins
 //   (`selectFieldDefs`). A field or option is never removed, only `archived`; IDs carry the meaning, so a rename keeps
 //   every value. `checkDefs` holds the limits: names 1–60 characters on one line, unique in the topic (any case), at
-//   most 50 fields and 100 options per field, option labels 1–60 characters, `min` ≤ `max`.
+//   most 50 fields and 100 options per field, option labels 1–60 characters and unique in the field (any case), `min` ≤ `max`.
 // - Values and labels of a task: the task-level kind `task.fields` (workgroup scope, the rule of `task.meta`). The body
 //   is the full current set `{values: {<field id>: value}, labels: [<label id>]}`; the newest one of a task wins
 //   (`selectTaskFields`; a locked newest one leaves the values unknown, `selectFieldsLocked`) and writers send the full
@@ -30,6 +30,7 @@ import type { StoreState } from '../store/store';
 import { filterKey } from './filters';
 import { loadTasks, pullMissing, type TitleTarget } from './list';
 import { newestByRef, writeOrgEvent } from './org-events';
+import { pagesKey } from './paged-list';
 import { pullOnce, type TasksContext } from './pull';
 import { sealWg, SendError } from './send';
 import { TOPIC_PAGES, writerState } from './tickets';
@@ -173,7 +174,13 @@ export function checkDefs(defs: readonly FieldDef[]): FieldDef[] {
     }
     if (def.type === 'single' || def.type === 'multi') {
       const options = (def.options ?? []).map(checkOption);
-      if (options.length > OPTIONS_MAX || new Set(options.map((option) => option.id)).size !== options.length)
+      // each option once by ID and by label (any case), as the agent tool holds it
+      const labels = new Set(options.map((option) => option.label.toLocaleLowerCase()));
+      if (
+        options.length > OPTIONS_MAX ||
+        new Set(options.map((option) => option.id)).size !== options.length ||
+        labels.size !== options.length
+      )
         invalid();
       return { ...base, options };
     }
@@ -448,9 +455,16 @@ export async function findHolders(
   }
   const rows = query.wgs.flatMap((wg) => taskList(state().tasks, wg, key).ids.map((id) => state().tasks.tasks[id]!));
   await loadTaskFields(context, rows, Number.MAX_SAFE_INTEGER);
+  const others = rows.filter((row) => row.task_id !== query.task);
+  // a holder's set that is locked, or unknown while its workgroup's `task.fields` were not read to the end (a page
+  // failed), leaves the check incomplete
+  const unknown = (row: TaskRow) =>
+    selectFieldsLocked(row.wg_id, row.task_id)(state()) ||
+    (selectTaskFields(row.wg_id, row.task_id)(state()) === null &&
+      state().pages[pagesKey(fieldsList(row.org_id, row.wg_id))]?.before !== null);
+  if (others.some(unknown)) complete = false;
   const wanted = uniqueText(query.value);
-  const tasks = rows
-    .filter((row) => row.task_id !== query.task)
+  const tasks = others
     .filter((row) => {
       const value = selectTaskFields(row.wg_id, row.task_id)(state())?.values[query.field];
       return typeof value === 'string' && uniqueText(value) === wanted;

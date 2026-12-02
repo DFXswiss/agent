@@ -10,6 +10,8 @@
 // - the values of fields the topic does not define (the task moved to another topic) under "Fields of another topic";
 // - "Fields of this topic" opens the definitions (`FieldsDialog.tsx`), any member;
 // - the labels as chips, "Edit labels" for writers and "Manage labels" (`LabelsDialog.tsx`).
+// The values and labels are the task's own newest `task.fields`, read from the hub (`useTaskFieldSet`): until it is
+// read the section says "Loading", a failed read says why, and nothing can be changed while the set is unknown.
 import { useEffect, useId, useMemo, useState } from 'react';
 import { readableWorkgroups } from '../../../core/tasks/overview';
 import {
@@ -17,16 +19,15 @@ import {
   type FieldValue,
   checkUnique,
   editTaskFields,
+  EMPTY_SET,
   findHolders,
   inputValue,
-  selectFieldsLocked,
   withLabels,
   withValue,
 } from '../../../core/tasks/fields';
 import { sendErrorCode } from '../../../core/tasks/send';
 import { taskTopic } from '../../../core/tasks/tickets';
 import type { TaskRow } from '../../../core/store/slices/tasks';
-import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { useOrgView } from '../tasks/hooks';
@@ -224,12 +225,14 @@ export function TaskCustomFields({ row, writer }: { readonly row: TaskRow; reado
   const topics = useTopics(org);
   const byTopic = useDefsByTopic(org);
   const labels = useLabels(org);
-  const set = useTaskFieldSet(row);
+  // the task's own newest set, read from the hub; until it is known nothing is shown as its values or changed
+  const read = useTaskFieldSet(row);
+  const set = read.set ?? EMPTY_SET;
+  const known = read.set !== null;
   // the newest values are sealed with a key this browser does not hold: shown as locked, not changed here
-  const locked = useStore(
-    useMemo(() => selectFieldsLocked(row.wg_id, row.task_id), [row.wg_id, row.task_id]),
-    app.store,
-  );
+  const locked = read.code === 'fields_locked';
+  const loading = !known && read.code === null;
+  const failed = !known && read.code !== null && !locked;
   const [dialog, setDialog] = useState<'fields' | 'labels' | null>(null);
   const [picking, setPicking] = useState<readonly string[] | null>(null);
   const [busy, setBusy] = useState(false);
@@ -280,12 +283,22 @@ export function TaskCustomFields({ row, writer }: { readonly row: TaskRow; reado
           {t('ticketing.custom.locked')}
         </p>
       )}
-      {shown.length === 0 && elsewhere.length === 0 && !locked && (
+      {loading && (
+        <p className="text-sm text-gray-700" role="status" data-testid="task.custom.loading">
+          {t('ticketing.custom.loading')}
+        </p>
+      )}
+      {failed && (
+        <p className="text-sm text-red-800" role="alert" data-testid="task.custom.failed" data-code={read.code}>
+          {t('ticketing.custom.failed', { reason: error(read.code!).title })}
+        </p>
+      )}
+      {known && shown.length === 0 && elsewhere.length === 0 && (
         <p className="text-sm text-gray-700" data-testid="task.custom.empty">
           {topic === null ? t('ticketing.custom.no-topic') : t('ticketing.custom.none')}
         </p>
       )}
-      {shown.length > 0 && (
+      {known && shown.length > 0 && (
         <dl className="grid grid-cols-1 gap-2 text-sm sm:grid-cols-2" aria-labelledby={`${id}-fields`}>
           {shown.map((def) => (
             <FieldLine
@@ -293,7 +306,7 @@ export function TaskCustomFields({ row, writer }: { readonly row: TaskRow; reado
               row={row}
               def={def}
               value={set.values[def.id]}
-              writer={writer && !locked}
+              writer={writer}
               onSave={async (value) => {
                 await editTaskFields(app.tasks, row, (current) => withValue(current, def.id, value));
               }}
@@ -317,13 +330,14 @@ export function TaskCustomFields({ row, writer }: { readonly row: TaskRow; reado
       <div className="flex flex-col gap-2" data-testid="task.labels">
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="text-sm font-semibold">{t('ticketing.labels.heading')}</h3>
-          {set.labels.length === 0 && picking === null && (
+          {known && set.labels.length === 0 && picking === null && (
             <span className="text-sm text-gray-700" data-testid="task.labels.empty">
               {t('ticketing.labels.task-none')}
             </span>
           )}
           {picking === null && <LabelChips ids={set.labels} labels={labels} testId="task.labels.chips" />}
-          {writer && !locked && picking === null && (
+          {/* the picker starts from the labels read from the hub, never from an unknown set */}
+          {writer && known && picking === null && (
             <button
               type="button"
               className={BUTTON}
