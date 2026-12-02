@@ -43,6 +43,7 @@ from agent_hub.events.routes import parse_count
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.orgs import rights
+from agent_hub.sessions.effects import Effects
 from agent_hub.workgroups.routes import path_id
 
 router = HubRouter()
@@ -217,6 +218,7 @@ async def get_chunk(context: Context, principal: ActiveDevice, object: str, inde
 @router.post("/v1/device/pr-links", auth="device", right="device:session")
 async def post_pr_link(context: Context, principal: ActiveDevice, body: PrLinkRequest) -> dict[str, Any]:
     now = context.clock()
+    effects = Effects()
     replayed = await _device_work(
         context,
         principal,
@@ -229,8 +231,10 @@ async def post_pr_link(context: Context, principal: ActiveDevice, body: PrLinkRe
             tag=body.tag,
             sealed=body.sealed,
             now=now,
+            effects=effects,
         ),
     )
+    effects.flush()
     return {"replayed": replayed}
 
 

@@ -4,7 +4,7 @@ Status: Accepted (2026-11-26)
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
-- Summary: Who used how much of my subscriptions: the runner names the subscription record of each `usage` item, the hub keeps tokens per subscription, person, session and five minutes; the page "My subscriptions" and `subscriptions usage` show tokens, sessions and an estimated share of the quota per person for the running 5-hour window, the week or a chosen span; the owner sees everybody, everybody else their own use
+- Summary: Who used how much of my subscriptions: the runner names the subscription record of each `usage` item, the hub keeps tokens per subscription, person, session and five minutes; the sub-page "Who used how much" of "My subscriptions" (`/subscriptions/usage`) and `subscriptions usage` show tokens, sessions and an estimated share of the quota per person for the running 5-hour window, the week or a chosen span; the owner sees everybody, everybody else their own use
 
 Builds on [ADR-090](090-every-subscription-logged-in-centrally.md) (subscriptions as records, `use.orgs`, the
 readings), [ADR-091](091-subscriptions-at-a-glance.md) (the page "My subscriptions") and
@@ -69,6 +69,8 @@ The provider measures the quota per subscription only; nobody measures it per pe
   per subscription a table person × tokens × sessions × share × estimated share, the measured value and its age, the
   total for own subscriptions. Below it, the usage through DFX access per person from the organization's billing
   (ADR-083 §2, the last 30 days) with a link to the settings section "Credit and usage" – reused, not rebuilt.
+  2026-12-02: the section moved to the sub-page `/subscriptions/usage` of "My subscriptions" (linked both ways,
+  06-web.md §4.0), unchanged; with many subscriptions it made the page too long.
 - Agent tool (E-04): `agent-platform subscriptions usage [--period five_hour|week|range] [--since] [--until]`, also
   reachable through the MCP server (`search`/`run`, KOR-63); own subscriptions carry the name and address as `list`
   shows them; `dfx_access` names `agent-platform billing --org`.
