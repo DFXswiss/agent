@@ -589,6 +589,11 @@ class MetricSample(Strict):
                 raise ValueError("only a VM or work VM sample has memory inside a VM")
             if any(value is None for value in memory) or self.mem_alarms is None:
                 raise ValueError("the memory inside a VM comes with its total, available, reserve, light and alarms")
+            if len(set(self.mem_alarms)) != len(self.mem_alarms):
+                raise ValueError("each memory alarm at most once")
+            available, total = self.guest_mem_available_bytes, self.guest_mem_total_bytes
+            if available is not None and total is not None and available > total:
+                raise ValueError("the memory available inside a VM is at most its total")
         elif self.mem_alarms is not None or any(
             value is not None
             for value in (

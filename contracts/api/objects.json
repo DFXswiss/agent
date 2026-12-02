@@ -1351,7 +1351,7 @@
             ]
           },
           "maxItems": 3,
-          "description": "why the VM needs attention: below the reserve, memory pressure, a process ended for lack of memory"
+          "description": "why the VM needs attention, each at most once: below the reserve, memory pressure, a process ended for lack of memory"
         }
       },
       "required": [

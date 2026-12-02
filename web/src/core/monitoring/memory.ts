@@ -6,6 +6,7 @@
 // (`agent_runner.metrics.memory`); the client only shows it and checks the shape. A sample without these fields (a
 // device or session, an older runner, a VM whose guest did not answer) has none.
 import type { MetricSample } from './overview';
+import { share } from './units';
 
 export const MEMORY_STATES = ['ok', 'tight', 'full'] as const;
 export type MemoryState = (typeof MEMORY_STATES)[number];
@@ -49,6 +50,7 @@ export function vmMemory(sample: MetricSample | null): VmMemory | null {
   const alarms = raw.mem_alarms;
   if (!count(total) || !count(available) || !count(reserve) || !Array.isArray(alarms)) return null;
   if (!alarms.every((item) => MEMORY_ALARMS.includes(item as MemoryAlarm))) return null;
+  if (new Set(alarms).size !== alarms.length) return null;
   const optional = [
     countOrNull(raw.swap_total_bytes),
     percentOrNull(raw.mem_psi_some_avg10),
@@ -80,9 +82,10 @@ export function formatPsi(percent: number, locale: string): string {
   return `${new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }).format(percent)} %`;
 }
 
-/** The available share of the VM's RAM (0…1), null without RAM. */
+/** The available share of `MemTotal` (0…1); null without RAM or when the values do not fit together (available above
+ * the total: no percentage, 08-monitoring.md section 1). */
 export function availableShare(memory: VmMemory): number | null {
-  return memory.totalBytes > 0 ? Math.min(memory.availableBytes / memory.totalBytes, 1) : null;
+  return share(memory.availableBytes, memory.totalBytes);
 }
 
 /** The entities of `items` whose newest memory raised an alarm (below the reserve, pressure, a process ended); a stale

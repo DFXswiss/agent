@@ -254,6 +254,19 @@ def test_each_vm_read_is_bounded(watch: Watch, monkeypatch: pytest.MonkeyPatch) 
     assert read(reader)["vms_truncated"] is True
 
 
+def test_the_vm_read_is_cut_in_the_order_of_the_answer(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A cut inside one device keeps its agent VMs before its pool VMs, as the answer orders them, also when a pool
+    VM has the smaller ID."""
+    agent, pool = "vm-ffffff01", "vm-00000001"
+    watch.desk.execute("UPDATE hub.vm SET id = %s WHERE id = %s", agent, watch.vm(watch.own, watch.mine.default_wg))
+    watch.desk.execute("UPDATE hub.vm SET id = %s WHERE id = %s", pool, watch.vm(watch.own, None, "pool"))
+    monkeypatch.setattr(fleet, "VMS_MAX", 1)
+    with watch.hub.pool.connection() as connection:
+        found, cut = fleet._vms(connection, [watch.own.id], watch.now())
+    assert ([vm["vm_id"] for vm in found], cut) == ([agent], True)
+    assert pool not in {vm["vm_id"] for vm in found}
+
+
 def test_the_combined_vms_are_cut(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
     reader = admin(watch)
     _, session = watch.session(watch.own, watch.mine.default_wg)

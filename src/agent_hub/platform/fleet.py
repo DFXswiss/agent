@@ -126,14 +126,15 @@ def _vms(connection: Connection, devices: list[str], now: datetime) -> tuple[lis
     """The workgroup, pool and work VMs of `devices` (module docstring), without samples, and whether a list was cut.
 
     Both reads are bounded (ADR-086 section 2): each returns at most `VMS_MAX + 1` rows in the order of the answer
-    (newest enrolment first, then the VM ID), so the VMs of the first devices are never the ones that are cut."""
+    (newest enrolment first, then agent VMs before pool VMs, then the VM ID), so what is cut is always the end of the
+    answer's own order."""
     found: list[dict[str, Any]] = []
     rows = connection.execute(
         "SELECT v.id, v.device_id, v.wg_id, w.org_id, v.state, v.cpus, v.memory_mib, v.disk_gib,"
         " (SELECT count(*) FROM hub.session s WHERE s.vm_id = v.id AND s.state = ANY(%s))"
         " FROM hub.vm v JOIN hub.device d ON d.id = v.device_id LEFT JOIN hub.wg w ON w.id = v.wg_id"
         " WHERE v.state <> 'deleted' AND v.device_id = ANY(%s::uuid[])"
-        " ORDER BY d.enrolled_at DESC, d.id DESC, v.id LIMIT %s",
+        " ORDER BY d.enrolled_at DESC, d.id DESC, (v.wg_id IS NULL), v.id LIMIT %s",
         (list(OCCUPYING), devices, VMS_MAX + 1),
     ).fetchall()
     cut = len(rows) > VMS_MAX

@@ -61,6 +61,7 @@ describe('memory inside a VM', () => {
       { mem_reserve_bytes: 'x' },
       { mem_alarms: 'pressure' },
       { mem_alarms: ['fire'] },
+      { mem_alarms: ['oom', 'oom'] },
       { swap_total_bytes: -1 },
       { mem_psi_some_avg60: 101 },
       { mem_psi_full_avg10: '0.1' },
@@ -72,7 +73,9 @@ describe('memory inside a VM', () => {
 
   it('gives the available share, the PSI text and the alarmed entities', () => {
     expect(availableShare(vmMemory(inside())!)).toBe(0.125);
-    expect(availableShare(vmMemory(inside({ guest_mem_available_bytes: 9 * GIB }))!)).toBe(1);
+    // values that do not fit together get no percentage
+    expect(availableShare(vmMemory(inside({ guest_mem_available_bytes: 9 * GIB }))!)).toBeNull();
+    expect(availableShare(vmMemory(inside({ guest_mem_available_bytes: 8 * GIB }))!)).toBe(1);
     expect(availableShare(vmMemory(inside({ guest_mem_total_bytes: 0 }))!)).toBeNull();
     expect(formatPsi(0.13, 'en')).toBe('0.13 %');
     expect(formatPsi(0.125, 'de')).toBe('0,13 %');

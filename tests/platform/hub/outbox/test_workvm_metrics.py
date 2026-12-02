@@ -142,6 +142,8 @@ def test_memory_inside_sample_shape(outbox: Outbox) -> None:
         sample("workvm", WVM, ts, session_id=session, **{**MEMORY, "mem_state": "red"}),
         sample("workvm", WVM, ts, session_id=session, **{**MEMORY, "mem_alarms": ["swap"]}),
         sample("workvm", WVM, ts, session_id=session, **{**MEMORY, "mem_alarms": ["oom"] * 4}),
+        sample("workvm", WVM, ts, session_id=session, **{**MEMORY, "mem_alarms": ["oom", "oom"]}),  # repeated
+        sample("workvm", WVM, ts, session_id=session, **{**MEMORY, "guest_mem_available_bytes": 9 * 2**30}),
         sample("workvm", WVM, ts, session_id=session, **{**MEMORY, "mem_psi_some_avg60": 100.5}),
         sample("workvm", WVM, ts, session_id=session, **{**MEMORY, "guest_mem_total_bytes": -1}),
     ]

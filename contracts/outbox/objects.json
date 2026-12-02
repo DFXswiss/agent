@@ -781,7 +781,8 @@
               "oom"
             ]
           },
-          "maxItems": 3
+          "maxItems": 3,
+          "description": "each alarm at most once (the hub refuses a repeated one)"
         }
       },
       "required": [
