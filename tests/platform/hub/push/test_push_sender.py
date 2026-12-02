@@ -192,6 +192,26 @@ def test_a_network_failure_is_logged_without_the_endpoint(
     assert _rows(hub, "SELECT count(*) FROM hub.push_subscription") == [(1,)]
 
 
+def test_a_failing_subscription_does_not_stop_the_others(
+    hub: HubHarness, user: Actor, requests: list[httpx.Request], caplog: Any
+) -> None:
+    other = World(hub).user()
+    Browser(hub, user, endpoint="https://fcm.googleapis.com/fcm/send/broken")
+    working = Browser(hub, other)
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/broken"):
+            raise UnicodeError("label empty or too long")
+        return httpx.Response(201)
+
+    rows = [_row(user.id, "task.failed"), _row(other.id, "task.failed")]
+    with _client(requests, answer) as client:
+        assert sender.send(hub.app.state.hub, rows, client) == 1
+    assert working.read(requests[-1])["variant"] == "failed"
+    assert "push_failed" in caplog.text
+    assert "UnicodeError" in caplog.text
+
+
 @pytest.fixture
 def bound(hub: HubHarness, requests: list[httpx.Request]) -> Iterator[None]:
     def handle(request: httpx.Request) -> httpx.Response:

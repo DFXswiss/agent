@@ -131,6 +131,27 @@ def test_the_oldest_gives_way_beyond_the_limit(hub: HubHarness, user: Actor) -> 
     assert [row["subscription_id"] for row in _list(user)] == ids[1:]
 
 
+def test_a_moved_browser_keeps_the_limit(hub: HubHarness, user: Actor, world: World) -> None:
+    other = world.user()
+    moved = _subscribe(other, _body(endpoint=f"{ENDPOINT}/moved"))
+    ids = []
+    for index in range(store.PER_USER):
+        hub.clock.advance(1)
+        ids.append(_subscribe(user, _body(endpoint=f"{ENDPOINT}/{index}")))
+    hub.clock.advance(1)
+    assert _subscribe(user, _body(endpoint=f"{ENDPOINT}/moved")) == moved
+    assert [row["subscription_id"] for row in _list(user)] == [moved, *ids[1:]]  # listed by creation
+    assert _list(other) == []
+
+
+def test_the_same_new_browser_twice_in_one_transaction(hub: HubHarness, user: Actor) -> None:
+    subscription = webpush.check_subscription(ENDPOINT, _p256dh(), AUTH)
+    with hub.pool.connection() as connection, connection.transaction():
+        first = store.save(connection, UUID(user.id), subscription, "de", hub.clock())
+        second = store.save(connection, UUID(user.id), subscription, "en", hub.clock())
+    assert (first[1], second) == (True, (first[0], False))
+
+
 @pytest.mark.parametrize(
     ("body", "pointer"),
     [

@@ -121,7 +121,7 @@ def _post(client: httpx.Client, target: store.Target, body: bytes, kind_variant:
     }
     try:
         return client.post(target.endpoint, content=body, headers=headers).status_code
-    except httpx.HTTPError as error:
+    except Exception as error:  # one subscription never stops the others (an address httpx refuses, a broken socket)
         LOG.warning("push_failed subscription=%s error=%s", target.id, type(error).__name__)
         return None
 

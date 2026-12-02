@@ -18,6 +18,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import time
 from dataclasses import dataclass
 from urllib.parse import urlsplit
@@ -29,9 +30,15 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 RECORD_SIZE = 4096
 """The record size of the one record of a message (RFC 8188 `rs`); a payload must fit it."""
-MAX_PAYLOAD = RECORD_SIZE - 16 - 1
-"""The most plaintext bytes one record carries: the record minus the GCM tag and the padding delimiter."""
+MAX_BODY = 4096
+"""The largest message body every push service must accept (RFC 8030 section 7.2, RFC 8291 section 4)."""
+MAX_PAYLOAD = MAX_BODY - 16 - 4 - 1 - 65 - 16 - 1
+"""The most plaintext bytes of a message: the body minus the header (salt, record size, key length, key), the GCM tag
+and the padding delimiter (3993 bytes)."""
 MAX_ENDPOINT = 2048
+MAX_HOST = 253
+HOST = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+")
+"""A host name of DNS labels (1-63 letters, digits and inner hyphens), lower case, without port or user."""
 JWT_SECONDS = 12 * 3600
 """Lifetime of a VAPID token (RFC 8292 section 2: at most 24 hours)."""
 SERVICES: tuple[tuple[str, str], ...] = (
@@ -78,16 +85,17 @@ _B64U = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz012345678
 
 
 def service_of(endpoint: str) -> str | None:
-    """The push service of an endpoint, None for an endpoint the hub does not send to."""
+    """The push service of an endpoint, None for an endpoint the hub does not send to. The host is the whole network
+    location (no user, no port, not even `:443`, so the VAPID audience is the origin) in lower case, made of DNS labels
+    of letters, digits and hyphens only and no IDNA label (`xn--`): a host an HTTP client sends to without failing."""
     if len(endpoint) > MAX_ENDPOINT or not endpoint.isascii() or any(char.isspace() for char in endpoint):
         return None
     try:
         parts = urlsplit(endpoint)
-        port = parts.port
     except ValueError:
         return None
-    host = (parts.hostname or "").lower()
-    if parts.scheme != "https" or port not in (None, 443) or parts.username is not None or parts.password is not None:
+    host = parts.netloc
+    if parts.scheme != "https" or HOST.fullmatch(host) is None or len(host) > MAX_HOST or "xn--" in host:
         return None
     if parts.fragment or not parts.path.startswith("/"):
         return None

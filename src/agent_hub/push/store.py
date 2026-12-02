@@ -4,7 +4,7 @@
   that start at once keep one pair) and every later call reads it.
 - `save`: stores a browser's subscription for a user, keyed by its endpoint: the same endpoint again updates keys and
   language (and moves the row to the user now signed in on that browser) and keeps the ID; at most `PER_USER`
-  subscriptions per user, a new one beyond that replaces the oldest.
+  subscriptions per user, beyond that the one stored least recently gives way.
 - `rows_for` / `remove`: the list of a user's subscriptions (never the endpoint itself: it is the address anybody could
   send to) and the removal of one of them.
 - `targets`, `used`, `gone`: what the sender reads and writes.
@@ -43,39 +43,33 @@ def key(connection: Any, now: datetime) -> tuple[bytes, bytes]:
 def save(
     connection: Any, user: UUID, subscription: webpush.Subscription, lang: str, now: datetime
 ) -> tuple[UUID, bool]:
-    """Store `subscription` for `user` (module docstring); `(ID, created)`."""
-    found = connection.execute(
-        "SELECT id FROM hub.push_subscription WHERE endpoint = %s FOR UPDATE", (subscription.endpoint,)
+    """Store `subscription` for `user` (module docstring); `(ID, created)`. One statement for a new and a known
+    endpoint, so two windows that post the same new subscription at once both succeed; then the user's rows beyond
+    `PER_USER` give way, those stored least recently first (also when a browser moved to this user)."""
+    stored = connection.execute(
+        "INSERT INTO hub.push_subscription (id, user_id, endpoint, service, p256dh, auth, lang, created_at, updated_at)"
+        " VALUES (%(id)s, %(user)s, %(endpoint)s, %(service)s, %(p256dh)s, %(auth)s, %(lang)s, %(now)s, %(now)s)"
+        " ON CONFLICT (endpoint) DO UPDATE SET user_id = EXCLUDED.user_id, service = EXCLUDED.service,"
+        " p256dh = EXCLUDED.p256dh, auth = EXCLUDED.auth, lang = EXCLUDED.lang,"
+        " updated_at = GREATEST(hub.push_subscription.created_at, EXCLUDED.updated_at)"
+        " RETURNING id, (xmax = 0)",
+        {
+            "id": UUID(uuid7(int(now.timestamp() * 1000))),
+            "user": user,
+            "endpoint": subscription.endpoint,
+            "service": subscription.service,
+            "p256dh": subscription.p256dh,
+            "auth": subscription.auth,
+            "lang": lang,
+            "now": now,
+        },
     ).fetchone()
-    if found is not None:
-        connection.execute(
-            "UPDATE hub.push_subscription SET user_id = %s, service = %s, p256dh = %s, auth = %s, lang = %s,"
-            " updated_at = GREATEST(created_at, %s) WHERE id = %s",
-            (user, subscription.service, subscription.p256dh, subscription.auth, lang, now, found[0]),
-        )
-        return found[0], False
     connection.execute(
         "DELETE FROM hub.push_subscription WHERE id IN (SELECT id FROM hub.push_subscription WHERE user_id = %s"
-        " ORDER BY created_at DESC, id DESC OFFSET %s)",
-        (user, PER_USER - 1),
+        " ORDER BY updated_at DESC, id DESC OFFSET %s)",
+        (user, PER_USER),
     )
-    subscription_id = UUID(uuid7(int(now.timestamp() * 1000)))
-    connection.execute(
-        "INSERT INTO hub.push_subscription (id, user_id, endpoint, service, p256dh, auth, lang, created_at, updated_at)"
-        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
-        (
-            subscription_id,
-            user,
-            subscription.endpoint,
-            subscription.service,
-            subscription.p256dh,
-            subscription.auth,
-            lang,
-            now,
-            now,
-        ),
-    )
-    return subscription_id, True
+    return stored[0], bool(stored[1])
 
 
 def rows_for(connection: Any, user: UUID) -> list[dict[str, Any]]:
