@@ -149,8 +149,11 @@ Operation types and parameter examples:
   back with `workvm_sync` direction `from_vm`). Where you need real Git - a clean
   checkout of a pull request's head with its base commit, as `agent a38 run` does for the local CI report - use
   `github.bundle` (below) instead.
-- `github.get_pull_request` – read a pull request with its files and comments:
+- `github.get_pull_request` – read a pull request with its files and comments; with `"brief": true` only its state,
+  draft, head, base, `mergeable` and the state of the head's checks (use it to read the head or whether it merges;
+  the full answer of a large pull request is too long to read):
   `{"type": "github.get_pull_request", "params": {"repo": "example-org/example-repo", "number": 42}}`
+  `{"type": "github.get_pull_request", "params": {"repo": "example-org/example-repo", "number": 42, "brief": true}}`
 - `github.create_branch` – create a branch from a branch, tag or commit:
   `{"type": "github.create_branch", "params": {"repo": "example-org/example-repo", "branch": "fix-typo", "from": "main"}}`
   When the GitHub account may only read the repository (the roles read or triage), `github.create_branch`,

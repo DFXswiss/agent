@@ -545,3 +545,27 @@ def test_the_modules_expose_their_executors() -> None:
         "github.comment": comments.execute,
     }.items() <= EXECUTORS.items()
     assert PRECHECKS["github.comment"].__wrapped__ is precheck.repo_access  # type: ignore[attr-defined]
+
+
+def test_a_brief_pull_request_holds_the_header_and_the_state_of_the_checks(store_dsn: str, github: GitHub) -> None:
+    """`brief: true` (HOT-52): no body, files or comments - the answer of any pull request stays small enough to
+    read - but the head, `mergeable` and the state of the head's checks."""
+
+    async def body(env: Env) -> None:
+        result = await execute(env, "github.get_pull_request", {"repo": REPO, "number": 1, "brief": True})
+        result_ok("github.get_pull_request", result)
+        assert (result["brief"], result["body"], result["files"], result["comments"]) == (True, None, [], [])
+        assert (result["number"], result["state"], result["draft"], result["head"]["ref"]) == (
+            1,
+            "open",
+            False,
+            "feature",
+        )
+        assert (result["mergeable"], result["mergeable_state"]) == (True, "clean")
+        assert result["checks"]["state"] in ("success", "failure", "pending", "none")
+        journal = github.journal()
+        assert not any("/files" in line or "/comments" in line for line in journal)
+        assert any("/check-runs" in line for line in journal)
+        assert any(line.endswith("/status") for line in journal)
+
+    with_env(store_dsn, github, body)

@@ -31,7 +31,7 @@ import re
 from typing import Any
 
 from agent_runner.crypto.encoding import body_json
-from agent_runner.github import ops
+from agent_runner.github import merge, ops
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.operations.rules import branch_valid
@@ -142,6 +142,8 @@ async def get_pull_request(ctx: OperationContext, client: GitHubClient) -> dict[
     pull = await read_pull(client, repo, number)
     result, truncated = _header(pull)
     result.update(mergeability(pull))
+    if ctx.params.get("brief") is True:
+        return await _brief(client, repo, result, truncated)
     files: list[tuple[dict[str, Any], str | None]] = []
     for item in await client.items(f"/repos/{repo}/pulls/{number}/files"):
         found = _file(item)
@@ -241,6 +243,14 @@ async def create_pull_request(ctx: OperationContext, client: GitHubClient) -> di
             raise OperationFailed("not_found", message="The head or base branch does not exist.") from None
         raise OperationFailed("upstream_error", message="GitHub refused to open the pull request.") from None
     return {**_created(answer.data, False), **forked}
+
+
+async def _brief(client: GitHubClient, repo: str, result: dict[str, Any], truncated: bool) -> dict[str, Any]:
+    """`brief: true` (HOT-52): the header without body, files and comments, and the state of the head's checks (two
+    requests, as `github.get_checks`) - small enough to read for any pull request."""
+    checks = await merge._checks(client, repo, str(result["head"]["sha"]))
+    result.update(body=None, files=[], comments=[], truncated=truncated, brief=True, checks={"state": checks["state"]})
+    return result
 
 
 execute_get = ops.executor(get_pull_request)
