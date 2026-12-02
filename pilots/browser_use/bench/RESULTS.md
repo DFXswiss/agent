@@ -265,7 +265,22 @@ Generated with `python3 pilots/browser_use/bench.py report pilots/browser_use/be
    - That session answered nothing and is not in the table. A second session ran the same prompt at 18:15, once
      capacity had returned.
 
-### Decision on the helpers
+## Finding: no GitHub CI run for the merged state
+
+- **No run exists.** GitHub reports no check runs and no statuses for the merge commit `9dbe455` of #425, nor for its
+  PR head `919e0f2` (`get_checks` state `none`, read 2026-12-02).
+- **None can be started.** `.github/workflows/test.yml` runs only on `pull_request` and on `push` to `develop` and
+  `main`. It has no `workflow_dispatch`, so no run can be started for that SHA afterwards without a new push.
+- **The draft is the same.** The draft head `5cec3b4` of this pull request also reports no checks so far.
+- **Evidence used instead.** The checks of `test.yml` were run in isolated work VMs of the platform on exactly these
+  commits:
+  - on `9dbe455`: 12007 passed, coverage 87.41 %
+  - on `103b6ae`: 12011 passed, coverage 87.41 %, timing 32 passed, pilot tests 48 passed
+
+  Every run used a clean tree of that exact commit. This is not a substitute for the required GitHub checks: they
+  stay pending, and no green CI is claimed.
+
+## Decision on the helpers
 
 - **Do not take the copy-paste helpers into production.**
   - Three measurements on the DFX runner, the last with the corrected helpers, show the same success and a model cost
