@@ -1,0 +1,25 @@
+{
+  "number": 7,
+  "title": "Fix",
+  "body": null,
+  "state": "open",
+  "draft": false,
+  "mergeable": true,
+  "mergeable_state": "clean",
+  "head": {
+    "ref": "fix",
+    "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "base": {
+    "ref": "main",
+    "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  "url": "https://github.example/example-org/example-repo/pull/7",
+  "files": [],
+  "comments": [],
+  "truncated": false,
+  "brief": true,
+  "checks": {
+    "state": "green"
+  }
+}

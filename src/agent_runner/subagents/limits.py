@@ -45,8 +45,8 @@ OLD_GUEST_MAX_TOTAL = 10
 @dataclass(frozen=True)
 class SubagentLimits:
     """The settings of the hub; 0 = no limit. There is no number of subagents running at once (ADR-075 addendum 2): an
-    older hub's `subagent_max_running` is read past, and no subagent is refused for the room of its task's VM (HOT-32:
-    the placement of new tasks keeps the reserve, `vm.room`)."""
+    older hub's `subagent_max_running` is read past, and no subagent is refused for the room of a VM (HOT-32: a new one
+    takes another VM of the workgroup, ADR-075 addendum 9; the placement of new tasks keeps a reserve, `vm.room`)."""
 
     max_depth: int
     max_total: int

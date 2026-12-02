@@ -208,7 +208,9 @@ class Resumer:
         prefer = [vm for vm in (session.vm_id, desired.vm_id_pref) if vm is not None]
         try:
             bond = Bond(session.id, session.task_id, session.depth, session.vm_id)  # leaves a full VM when safe
-            row = await env.vms.ensure_vm(session.org_id, session.wg_id, prefer=prefer, bond=bond, **vm_choice(desired))
+            row = await env.vms.ensure_vm(
+                session.org_id, session.wg_id, prefer=prefer, bond=bond, task_id=session.task_id, **vm_choice(desired)
+            )
         except RunnerError as exc:
             raise StartFailed(exc.code if exc.code in VM_REASONS else "vm_start_failed") from None
         moved = row.id != session.vm_id

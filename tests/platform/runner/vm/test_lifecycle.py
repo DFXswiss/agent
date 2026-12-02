@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import shutil
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -25,6 +25,7 @@ from agent_runner.vm.records import GoldenRef
 from .guests import GOLDEN, NOW, ORG, PREFIX, SETTINGS, WG_A, WG_B, WG_C, Harness
 
 GOLDEN_REF = GoldenRef(version=GOLDEN, lima_name=f"{PREFIX}golden-{GOLDEN}")
+TASK_OF_START = "0193000a-0000-7000-8000-0000000000f1"
 
 
 def settings(**changes: Any) -> VmSettings:
@@ -412,10 +413,15 @@ def test_the_admission_refuses_a_workgroup_vm_without_cpu_or_disk_and_keeps_its_
         manager.env.admission.cpu_load_max = 0.85
         manager.env.disk_free_mib = lambda: disk
         with pytest.raises(RunnerError) as caught:
-            await manager.ensure_vm(ORG, WG_A)
-        return caught.value.name, dict(await manager.env.admission.waiting())
+            await manager.ensure_vm(ORG, WG_A, task_id=TASK_OF_START)
+        [entry] = manager.env.admission.report(datetime(2026, 12, 2, tzinfo=UTC))["entries"]
+        return caught.value.name, dict(await manager.env.admission.waiting()), entry
 
-    assert harness.run(body) == (reason, {"session": 1})
+    found_reason, waiting, entry = harness.run(body)
+    assert (found_reason, waiting) == (reason, {"session": 1})
+    # the hold names its task, its size and the reason of the refusal in the VM start queue (VM-QUEUE)
+    assert (entry["kind"], entry["task_id"], entry["reason"]) == ("session", TASK_OF_START, reason)
+    assert (entry["memory_mib"], entry["cpus"]) == (harness.settings.memory_mib, harness.settings.cpus)
 
 
 def test_a_waiting_work_vm_with_fewer_active_keeps_its_room_from_a_new_session(harness: Harness) -> None:

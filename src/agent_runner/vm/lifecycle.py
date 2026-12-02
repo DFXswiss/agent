@@ -137,7 +137,7 @@ from datetime import timedelta
 from typing import NoReturn
 
 from agent_runner import registry
-from agent_runner.admission import SESSION, Demand
+from agent_runner.admission import SESSION, Demand, requesting
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink import cursor
 from agent_runner.guestlink.client import GuestClient, Health
@@ -375,30 +375,33 @@ class VmManager:
         dedicated: str | None = None,
         bond: Bond | None = None,
         avoid: Sequence[str] = (),
+        task_id: str | None = None,
     ) -> VmRow:
         """A running VM of the workgroup, booked for `session_id` (see the module docstring for the order); with
         `dedicated` (a task of a test workgroup, ADR-112) a VM made for that task only. `bond` says what ties the
         session to a preferred VM without room (HOT-48). The VMs of `avoid` are left out (HOT-42: the VM a start just
         failed on - its session starts again elsewhere). Every placement, also a refused one, is logged
-        (`vm.placement`) and counted (`placements`)."""
+        (`vm.placement`) and counted (`placements`). `task_id` is the session's task: a refusal for lack of capacity
+        names it in the device's VM start queue (`admission.requesting`, VM-QUEUE)."""
         try:
             await asyncio.wait_for(self._reconciled.wait(), RECONCILE_WAIT_S)
         except TimeoutError:
             raise RunnerError("vm_start_failed", "reconcile") from None
         placement = Placement()
-        async with self.lock(wg_id):
-            try:
-                if dedicated is None:
-                    row = await self._choose(org_id, wg_id, prefer, placement, bond, avoid=frozenset(avoid))
-                else:
-                    row = await self._dedicated(org_id, wg_id, prefer, dedicated, placement)
-            except RunnerError as exc:
-                self._placed(wg_id, session_id, None, placement, code=exc.code)
-                raise
-            if session_id is not None:
-                await records.assign_session(self.env.db, session_id, row.id)
-            self._placed(wg_id, session_id, row, placement)
-            return row
+        with requesting(task_id or dedicated):
+            async with self.lock(wg_id):
+                try:
+                    if dedicated is None:
+                        row = await self._choose(org_id, wg_id, prefer, placement, bond, avoid=frozenset(avoid))
+                    else:
+                        row = await self._dedicated(org_id, wg_id, prefer, dedicated, placement)
+                except RunnerError as exc:
+                    self._placed(wg_id, session_id, None, placement, code=exc.code)
+                    raise
+                if session_id is not None:
+                    await records.assign_session(self.env.db, session_id, row.id)
+                self._placed(wg_id, session_id, row, placement)
+                return row
 
     async def _dedicated(
         self, org_id: str, wg_id: str, prefer: Sequence[str], task_id: str, placement: Placement
@@ -982,8 +985,10 @@ class VmManager:
         the session's place (its age) while the hub places its next attempt, here or on another device."""
         try:
             await self._take_slot(wg_id, evict=evict)
-        except RunnerError:
-            await self.env.admission.refused(SESSION, self.env.settings.memory_mib)
+        except RunnerError as exc:
+            await self.env.admission.refused(
+                SESSION, self.env.settings.memory_mib, cpus=self.env.settings.cpus, reason=exc.name
+            )
             raise
         await self.env.admission.started(SESSION)
 
