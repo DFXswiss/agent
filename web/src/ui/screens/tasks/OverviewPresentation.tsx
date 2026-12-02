@@ -2,12 +2,13 @@
 // from TaskTable: no card reads a task or starts another request. The list keeps the shared WindowedList; every board
 // stage receives its authoritative server list and owns its paging while this component keeps only a bounded card
 // window. A title selects the desktop preview; on a phone, and for board cards, it opens the shared accessible Sheet.
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { mainHandle, taskNumber } from '../../../core/agents/name';
 import { selectQuestion } from '../../../core/attention/view';
+import { parseTime } from '../../../core/encoding/time';
 import type { ListId } from '../../../core/lists/ids';
-import { formatNumber } from '../../../core/i18n';
+import { formatEventTime, formatNumber, localTimeZone } from '../../../core/i18n';
 import type { AttentionRow } from '../../../core/store/slices/attention';
 import { PAGE_SIZE } from '../../../core/tasks/list';
 import { taskStatus, taskUrgency } from '../../../core/tasks/tickets';
@@ -30,6 +31,12 @@ const PHONE = '(max-width: 767px)';
 const PREVIEW_SHEET = '(max-width: 1179px)';
 const BOARD_WINDOW = 50;
 const LIST_WINDOW = 200;
+const BOARD_LIST_IDS: Readonly<Record<BoardStage, ListId>> = {
+  waiting: 'tasks.board.waiting',
+  working: 'tasks.board.working',
+  'no-agent': 'tasks.board.no-agent',
+  closed: 'tasks.board.closed',
+};
 
 function useMedia(query: string, onChange?: (matches: boolean) => void): boolean {
   const read = () => typeof window.matchMedia === 'function' && window.matchMedia(query).matches;
@@ -52,12 +59,23 @@ interface PreviewItem extends TaskItemData {
   readonly choose: (item: TaskItemData) => void;
 }
 
+interface BoardItem extends TaskItemData {
+  readonly choose: (item: TaskItemData) => void;
+}
+
 const samePreviewItem = (a: PreviewItem, b: PreviewItem): boolean =>
   a.selected === b.selected && a.choose === b.choose && sameTaskItem(a, b);
+
+const sameBoardItem = (a: BoardItem, b: BoardItem): boolean => a.choose === b.choose && sameTaskItem(a, b);
 
 const previewAttributes = (item: PreviewItem): RowAttributes => ({
   className: `border-b border-gray-100 ${item.selected ? 'bg-[var(--primary-soft)]' : ''}`,
   'data-testid': 'tasks.row',
+  'data-task': item.row.task_id,
+});
+
+const boardAttributes = (item: BoardItem): RowAttributes => ({
+  'data-testid': 'tasks.board.card',
   'data-task': item.row.task_id,
 });
 
@@ -166,9 +184,9 @@ function TaskQuestion({
   if (variant === 'preview')
     return (
       <section className="flex flex-col gap-1">
-        <h2 className="text-sm font-medium text-gray-800" data-testid="tasks.preview.question-heading">
+        <h3 className="text-sm font-medium text-gray-800" data-testid="tasks.preview.question-heading">
           {t('tasks.preview.question')}
-        </h2>
+        </h3>
         <p className="whitespace-pre-wrap text-sm text-gray-800" data-testid="tasks.preview.question">
           {question.text}
         </p>
@@ -185,7 +203,7 @@ function BoardSummary({ item, choose }: { readonly item: TaskItemData; readonly 
   const { t } = useI18n();
   const owner = item.owner ?? t('tasks.owner.unknown');
   return (
-    <article className="dw-task-card" data-testid="tasks.row" data-task={item.row.task_id}>
+    <article className="dw-task-card" data-testid="tasks.row">
       <div className="dw-task-title-cell">
         <button
           type="button"
@@ -224,26 +242,34 @@ function PreviewRow({ item }: RowProps<PreviewItem>) {
   return <Summary item={item} choose={() => item.choose(item)} />;
 }
 
-function Preview({ item }: { readonly item: TaskItemData }) {
-  const { t } = useI18n();
+function BoardRow({ item }: RowProps<BoardItem>) {
+  return <Summary item={item} choose={() => item.choose(item)} board />;
+}
+
+function Details({ item, variant }: { readonly item: TaskItemData; readonly variant: OverviewPresentation }) {
+  const { t, locale } = useI18n();
+  const created = parseTime(item.row.created_at);
   return (
     <div className="flex flex-col gap-4" data-testid="tasks.preview">
-      <TaskTitle title={item.title} testId="tasks.preview.title" />
+      {variant === 'list' && item.attention !== null && (
+        <TaskQuestion wg={item.row.wg_id} row={item.attention} variant="preview" />
+      )}
       <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-3 text-sm">
-        <dt className="text-gray-600">{t('tasks.preview.workgroup')}</dt>
-        <dd data-testid="tasks.preview.workgroup">{item.workgroup}</dd>
-        <dt className="text-gray-600">{t('tasks.preview.state')}</dt>
+        {variant === 'board' && (
+          <>
+            <dt className="text-gray-600">{t('tasks.preview.runner-state')}</dt>
+            <dd>
+              <TaskState item={item} testId="tasks.preview.state" />
+            </dd>
+          </>
+        )}
+        <dt className="text-gray-600">{t('tasks.preview.created')}</dt>
         <dd>
-          <TaskState item={item} testId="tasks.preview.state" />
-        </dd>
-        <dt className="text-gray-600">{t('tasks.preview.owner')}</dt>
-        <dd data-testid="tasks.preview.owner">{item.owner ?? t('tasks.owner.unknown')}</dd>
-        <dt className="text-gray-600">{t('tasks.preview.activity')}</dt>
-        <dd>
-          <TaskActivity item={item} testId="tasks.preview.activity" />
+          <time dateTime={item.row.created_at} data-testid="tasks.preview.created">
+            {formatEventTime(created, { locale, timeZone: localTimeZone(), now: item.now })}
+          </time>
         </dd>
       </dl>
-      {item.attention !== null && <TaskQuestion wg={item.row.wg_id} row={item.attention} variant="preview" />}
       <Link className="dw-btn dw-btn-primary min-h-11 self-start" to={taskHref(item)} data-testid="tasks.preview.open">
         {t('tasks.preview.open')}
       </Link>
@@ -283,11 +309,12 @@ export function OverviewPresentationView({
   onLoadMore,
 }: Props) {
   const { t, locale } = useI18n();
+  const previewHeading = useId();
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [modal, setModal] = useState(false);
+  const [modalId, setModalId] = useState<string | null>(null);
   const closeWideListPreview = useCallback(
     (matches: boolean) => {
-      if (!matches && presentation === 'list') setModal(false);
+      if (!matches && presentation === 'list') setModalId(null);
     },
     [presentation],
   );
@@ -298,17 +325,13 @@ export function OverviewPresentationView({
     readonly key: string | null;
     readonly manual: boolean;
   }>({ stage: 'waiting', key: null, manual: false });
-  const [windows, setWindows] = useState<Readonly<Record<BoardStage, number>>>(() => ({
-    waiting: 0,
-    working: 0,
-    'no-agent': 0,
-    closed: 0,
-  }));
   const selected = items.find((item) => item.row.task_id === selectedId) ?? items[0] ?? null;
+  const modalSelected = modalId === null ? null : (items.find((item) => item.row.task_id === modalId) ?? null);
+  if (modalId !== null && modalSelected === null) setModalId(null);
   const choose = useCallback(
     (item: TaskItemData) => {
       setSelectedId(item.row.task_id);
-      if (previewSheet || presentation === 'board') setModal(true);
+      if (previewSheet || presentation === 'board') setModalId(item.row.task_id);
     },
     [previewSheet, presentation],
   );
@@ -326,64 +349,56 @@ export function OverviewPresentationView({
     () => items.map((item): PreviewItem => ({ ...item, selected: item.row.task_id === selectedTaskId, choose })),
     [items, selectedTaskId, choose],
   );
+  const boardItems = useMemo<Readonly<Record<BoardStage, readonly BoardItem[]>>>(() => {
+    const itemsFor = (stage: BoardStage) => stages[stage].items.map((item): BoardItem => ({ ...item, choose }));
+    return {
+      waiting: itemsFor('waiting'),
+      working: itemsFor('working'),
+      'no-agent': itemsFor('no-agent'),
+      closed: itemsFor('closed'),
+    };
+  }, [choose, stages]);
   const renderStage = (stage: BoardStage) => {
     const data = stages[stage];
-    const all = data.items;
-    const lastWindow = Math.max(0, Math.floor((all.length - 1) / BOARD_WINDOW) * BOARD_WINDOW);
-    const start = Math.min(windows[stage], lastWindow);
-    const shown = all.slice(start, start + BOARD_WINDOW);
+    const all = boardItems[stage];
     return (
       <section className="dw-board-stage" data-testid={`tasks.board.stage.${stage}`}>
         <header>
           <h2>{t(`tasks.board.stage.${stage}`)}</h2>
           <span>{formatNumber(all.length, locale)}</span>
         </header>
-        <div className="dw-board-cards">
-          {shown.map((item) => (
-            <div key={taskKey(item)} data-testid="tasks.board.card">
-              <Summary item={item} choose={() => choose(item)} board />
-            </div>
-          ))}
-          {shown.length === 0 && <p className="p-4 text-sm text-gray-600">{t('tasks.board.empty')}</p>}
-        </div>
-        {(start > 0 || start + BOARD_WINDOW < all.length) && (
-          <div className="flex flex-wrap gap-2 p-2">
-            {start > 0 && (
-              <button
-                type="button"
-                className="dw-btn dw-btn-ghost min-h-11"
-                onClick={() => setWindows({ ...windows, [stage]: Math.max(0, start - BOARD_WINDOW) })}
-              >
-                {t('tasks.board.newer')}
-              </button>
-            )}
-            {start + BOARD_WINDOW < all.length && (
-              <button
-                type="button"
-                className="dw-btn dw-btn-ghost min-h-11"
-                onClick={() => setWindows({ ...windows, [stage]: start + BOARD_WINDOW })}
-              >
-                {t('tasks.board.older')}
-              </button>
-            )}
-          </div>
-        )}
-        {data.moreAvailable && (
+        <WindowedList
+          key={`${stage}:${selectionKey}`}
+          listId={BOARD_LIST_IDS[stage]}
+          items={all}
+          getKey={taskKey}
+          Row={BoardRow}
+          same={sameBoardItem}
+          newest="start"
+          size={BOARD_WINDOW}
+          page={BOARD_WINDOW}
+          maxRows={BOARD_WINDOW}
+          testId={`tasks.board.list.${stage}`}
+          testIds={{
+            older: `tasks.board.${stage}.older`,
+            newer: `tasks.board.${stage}.newer`,
+            newest: `tasks.board.${stage}.newest`,
+            loadMore: `tasks.board.${stage}.load-more`,
+            status: `tasks.board.${stage}.status`,
+          }}
+          labels={{ older: 'tasks.board.older', newer: 'tasks.board.newer' }}
+          className="dw-board-cards"
+          rowAttributes={boardAttributes}
+          rowHeight="lg"
+          hasMore={data.hasMore}
+          loading={data.loading}
+          onLoadMore={data.onLoadMore}
+          empty={<p className="p-4 text-sm text-gray-600">{t('tasks.board.empty')}</p>}
+        />
+        {data.moreAvailable && !data.hasMore && (
           <p className="p-2 text-sm text-gray-600" data-testid={`tasks.board.loaded.${stage}`}>
-            {t('tasks.board.loaded-more', { count: formatNumber(all.length, locale) })}
+            {t('tasks.board.more-available')}
           </p>
-        )}
-        {data.hasMore && (
-          <button
-            type="button"
-            className="m-2 min-h-11 self-start text-blue-800 underline disabled:text-gray-500"
-            onClick={data.onLoadMore}
-            disabled={data.loading}
-            aria-busy={data.loading}
-            data-testid={`tasks.more.${stage}`}
-          >
-            {t(data.loading ? 'lists.loading' : 'lists.load-more')}
-          </button>
         )}
       </section>
     );
@@ -418,8 +433,11 @@ export function OverviewPresentationView({
             />
           </div>
           {selected !== null && (
-            <aside className="dw-card dw-task-preview self-start p-5" aria-label={t('tasks.preview.heading')}>
-              <Preview item={selected} />
+            <aside className="dw-card dw-task-preview self-start p-5" aria-labelledby={previewHeading}>
+              <h2 id={previewHeading} className="mb-4 text-lg font-semibold">
+                {t('tasks.preview.heading')}
+              </h2>
+              <Details item={selected} variant="list" />
             </aside>
           )}
         </div>
@@ -455,13 +473,17 @@ export function OverviewPresentationView({
           )}
         </div>
       )}
-      {modal && selected !== null && (
-        <Sheet title={t('tasks.preview.heading')} testId="tasks.preview.modal" onClose={() => setModal(false)}>
-          <Preview item={selected} />
+      {modalSelected !== null && (
+        <Sheet
+          title={t(presentation === 'board' ? 'tasks.board.details' : 'tasks.preview.heading')}
+          testId="tasks.preview.modal"
+          onClose={() => setModalId(null)}
+        >
+          <Details item={modalSelected} variant={presentation} />
           <button
             type="button"
             className="dw-btn dw-btn-ghost min-h-11 self-start"
-            onClick={() => setModal(false)}
+            onClick={() => setModalId(null)}
             data-testid="tasks.preview.close"
           >
             {t('tasks.preview.close')}

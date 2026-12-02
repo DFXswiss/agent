@@ -24,11 +24,21 @@ test('the connection banner shows offline and reconnecting', async ({ page, cont
     route.fulfill({ status: 200, headers: { 'content-type': 'text/event-stream' }, body: ': hi\n\n' }),
   );
   await onboard(page, { origin: baseURL! });
-  await expect(page.getByTestId('shell.connection.reconnecting')).toBeVisible();
+  const reconnecting = page
+    .getByTestId('shell.connection.reconnecting')
+    .or(page.getByTestId('shell.sidebar.connection.reconnecting'));
+  await expect(reconnecting.filter({ visible: true })).toHaveCount(1);
+  await expect(page.getByTestId('shell.sidebar.connection.reconnecting')).toBeVisible();
+  await expect(page.getByTestId('shell.connection.reconnecting')).toBeHidden();
+  await expect(page.getByTestId('shell.connection.announce')).toHaveText('Connection lost, reconnecting');
   await context.setOffline(true);
-  await expect(page.getByTestId('shell.connection.offline')).toHaveText('Offline');
+  const offline = page.getByTestId('shell.connection.offline').or(page.getByTestId('shell.sidebar.connection.offline'));
+  await expect(offline.filter({ visible: true })).toHaveCount(1);
+  await expect(page.getByTestId('shell.sidebar.connection.offline')).toHaveText('Offline');
+  await expect(page.getByTestId('shell.connection.offline')).toBeHidden();
+  await expect(page.getByTestId('shell.connection.announce')).toHaveText('You are offline');
   await context.setOffline(false);
-  await expect(page.getByTestId('shell.connection.offline')).toHaveCount(0);
+  await expect(offline).toHaveCount(0);
 });
 
 test('an expired session offers to sign in again without leaving the page', async ({ page, baseURL }) => {
@@ -110,6 +120,29 @@ test('a browser that refuses localStorage still works, without the remembered pr
 
 test.describe('on a phone', () => {
   test.use(pixel7);
+
+  test('one connection status stays visible and announces each change', async ({ page, context, baseURL }) => {
+    await addAuthenticator(page);
+    await page.route('**/v1/stream**', (route) =>
+      route.fulfill({ status: 200, headers: { 'content-type': 'text/event-stream' }, body: ': hi\n\n' }),
+    );
+    await onboard(page, { origin: baseURL! });
+    await expect(page.getByTestId('shell.sidebar')).toHaveCount(0);
+    const reconnecting = page
+      .getByTestId('shell.connection.reconnecting')
+      .or(page.getByTestId('shell.sidebar.connection.reconnecting'));
+    await expect(reconnecting.filter({ visible: true })).toHaveCount(1);
+    await expect(page.getByTestId('shell.connection.announce')).toHaveText('Connection lost, reconnecting');
+    await context.setOffline(true);
+    const offline = page
+      .getByTestId('shell.connection.offline')
+      .or(page.getByTestId('shell.sidebar.connection.offline'));
+    await expect(offline.filter({ visible: true })).toHaveCount(1);
+    await expect(page.getByTestId('shell.connection.offline')).toHaveText('Offline');
+    await expect(page.getByTestId('shell.connection.announce')).toHaveText('You are offline');
+    await context.setOffline(false);
+    await expect(offline).toHaveCount(0);
+  });
 
   test('the whole onboarding works on a small screen', async ({ page, baseURL }) => {
     await addAuthenticator(page);

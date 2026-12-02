@@ -53,13 +53,14 @@ async function loadGraph() {
   return { renderApp, register, signIn, preparePrivateOrg, ORIGIN };
 }
 
-async function renderOnboarded(graph: Awaited<ReturnType<typeof loadGraph>>) {
+async function renderOnboarded(graph: Awaited<ReturnType<typeof loadGraph>>, organization = true) {
   const harness = await graph.renderApp('/settings', {}, async (made) => {
     const invite = made.hub.addInvite();
     const registration = await graph.register(made.app.anon, made.auth, invite);
     const login = await graph.signIn({ anon: made.app.anon, credentials: made.auth, origin: graph.ORIGIN });
     await made.app.begin(login);
     await made.app.unlock(registration.identity);
+    if (!organization) return;
     const prepared = await graph.preparePrivateOrg({
       userId: registration.userId,
       identity: registration.identity,
@@ -114,5 +115,21 @@ describe('layout lazy navigation imports', () => {
     expect(screen.queryByTestId('shell.navigation.sidebar.failed')).toBeNull();
     expect(screen.queryByTestId('shell.bottom')).toBeNull();
     expect(screen.queryByTestId('shell.sidebar')).toBeNull();
+  });
+
+  it('does not mount the failed bottom-navigation boundary without an active organization', async () => {
+    installViewport(412);
+    const bottom = vi.fn();
+    vi.doMock('../../src/ui/responsive/BottomNav', () => {
+      bottom();
+      throw new TypeError('Failed to fetch dynamically imported module: https://hub.example/assets/bottom.js');
+    });
+    const graph = await loadGraph();
+    const harness = await renderOnboarded(graph, false);
+
+    expect(await screen.findByTestId('settings.page')).toBeVisible();
+    expect(harness.app.store.getState().session.activeOrg).toBeNull();
+    expect(bottom).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('shell.navigation.bottom.failed')).toBeNull();
   });
 });

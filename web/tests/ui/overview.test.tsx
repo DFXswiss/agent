@@ -182,12 +182,26 @@ describe('task overview', () => {
     await waitFor(() => expect(titles()).toEqual(['Weekly report', 'Market report', 'Invoice check']));
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
     expect(screen.getByTestId('tasks.view.list')).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByTestId('tasks.preview.title')).toHaveTextContent('Weekly report');
-    fireEvent.click(screen.getAllByTestId('tasks.row.preview')[1]!);
-    expect(screen.getByTestId('tasks.preview.title')).toHaveTextContent('Market report');
-    expect(screen.getByTestId('tasks.preview.workgroup')).toHaveTextContent('Research');
-    expect(screen.getByTestId('tasks.preview.owner')).toHaveTextContent('Ada');
-    expect(screen.getByTestId('tasks.preview.open')).toHaveAttribute('href', `/o/${t.org}/t/r1?tab=details`);
+    expect(screen.getByTestId('tasks.preview.created')).toBeVisible();
+    const market = screen.getAllByTestId('tasks.row.preview')[1]!;
+    const marketRow = market.closest('li')!;
+    expect(within(marketRow).getByTestId('tasks.row.title')).toHaveTextContent('Market report');
+    expect(within(marketRow).getByTestId('tasks.row.wg')).toHaveTextContent('Research');
+    expect(within(marketRow).getByTestId('tasks.row.state')).toBeVisible();
+    expect(within(marketRow).getByTestId('tasks.row.owner')).toHaveTextContent('Ada');
+    expect(within(marketRow).getByTestId('tasks.row.activity')).toHaveAttribute('dateTime', at(3));
+    fireEvent.click(market);
+    const details = screen.getByTestId('tasks.preview');
+    expect(within(details).queryByText('Market report', { exact: true })).toBeNull();
+    expect(within(details).queryByText('Research', { exact: true })).toBeNull();
+    expect(within(details).queryByText('Ada', { exact: true })).toBeNull();
+    expect(within(details).queryByTestId('tasks.row.state')).toBeNull();
+    expect(within(details).queryByTestId('tasks.row.activity')).toBeNull();
+    expect(within(details).getByTestId('tasks.preview.created')).toHaveAttribute(
+      'dateTime',
+      '2026-11-21T12:00:00.000Z',
+    );
+    expect(within(details).getByTestId('tasks.preview.open')).toHaveAttribute('href', `/o/${t.org}/t/r1?tab=details`);
     fireEvent.change(screen.getByTestId('tasks.search'), { target: { value: 'REPORT' } });
 
     fireEvent.click(screen.getByTestId('tasks.view.board'));
@@ -201,10 +215,21 @@ describe('task overview', () => {
     for (const filter of ['overview=waiting', 'overview=working', 'overview=no_agent', 'state=closed'])
       expect(targets.some((target) => target.includes(filter))).toBe(true);
     const cardTitle = screen.getAllByTestId('tasks.board.card.title')[0]!;
+    const card = cardTitle.closest<HTMLElement>('[data-testid="tasks.board.card"]')!;
+    expect(within(card).getByTestId('tasks.row.wg')).toBeVisible();
+    expect(within(card).getByTestId('tasks.row.owner')).toBeVisible();
+    expect(within(card).getByTestId('tasks.row.activity')).toBeVisible();
     cardTitle.focus();
     fireEvent.click(cardTitle);
-    expect(screen.getByTestId('tasks.preview.modal')).toHaveAttribute('role', 'dialog');
-    fireEvent.keyDown(screen.getByTestId('tasks.preview.modal'), { key: 'Escape' });
+    const modal = screen.getByTestId('tasks.preview.modal');
+    expect(modal).toHaveAttribute('role', 'dialog');
+    expect(within(modal).getByTestId('tasks.preview.state')).toBeVisible();
+    expect(within(modal).getByTestId('tasks.preview.created')).toBeVisible();
+    expect(within(modal).queryByTestId('tasks.board.question')).toBeNull();
+    expect(within(modal).queryByTestId('tasks.row.wg')).toBeNull();
+    expect(within(modal).queryByTestId('tasks.row.owner')).toBeNull();
+    expect(within(modal).queryByTestId('tasks.row.activity')).toBeNull();
+    fireEvent.keyDown(modal, { key: 'Escape' });
     expect(screen.queryByTestId('tasks.preview.modal')).toBeNull();
     expect(cardTitle).toHaveFocus();
 
@@ -242,7 +267,16 @@ describe('task overview', () => {
       title.focus();
       fireEvent.click(title);
       const modal = screen.getByTestId('tasks.preview.modal');
-      expect(within(modal).getByTestId('tasks.preview.title')).toHaveTextContent('Weekly report');
+      expect(within(modal).getByTestId('tasks.preview.created')).toBeVisible();
+      expect(within(modal).queryByText('Weekly report', { exact: true })).toBeNull();
+      fireEvent.change(screen.getByTestId('tasks.search'), { target: { value: 'market' } });
+      await waitFor(() => expect(screen.queryByTestId('tasks.preview.modal')).toBeNull());
+      expect(document.activeElement).toBe(document.body);
+      fireEvent.change(screen.getByTestId('tasks.search'), { target: { value: '' } });
+      await waitFor(() => expect(titles()).toHaveLength(3));
+      expect(screen.queryByTestId('tasks.preview.modal')).toBeNull();
+      fireEvent.click(screen.getAllByTestId('tasks.row.preview')[0]!);
+      expect(screen.getByTestId('tasks.preview.modal')).toBeInTheDocument();
 
       act(() => {
         preview.matches = false;
@@ -365,9 +399,9 @@ describe('task overview', () => {
     expect(screen.getByTestId('tasks.row.wg')).toHaveTextContent('Workgroup');
     fireEvent.click(screen.getByTestId('tasks.view.board'));
     await waitFor(() => expect(screen.getAllByTestId('tasks.board.card')).toHaveLength(1));
-    fireEvent.click(screen.getByTestId('tasks.more.working'));
+    fireEvent.click(screen.getByTestId('tasks.board.working.load-more'));
     await waitFor(() => expect(screen.getAllByTestId('tasks.board.card')).toHaveLength(2));
-    expect(screen.queryByTestId('tasks.more.working')).toBeNull();
+    expect(screen.queryByTestId('tasks.board.working.load-more')).toBeNull();
   });
 
   it('loads older pages on its own (bounded) while the title search or "only mine" finds too few rows', async () => {

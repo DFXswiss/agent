@@ -65,6 +65,7 @@ export function Layout() {
   const keyboard = useKeyboardInset();
   const viewport = useShellViewport();
   const phase = useStore((state) => state.session.phase, app.store);
+  const activeOrg = useStore((state) => state.session.activeOrg, app.store);
   const org = matchPath('/o/:org/*', location.pathname)?.params.org ?? null;
   const block = useStore((state) => (org === null ? null : orgEntry(state.orgs, org).blocked), app.store);
   const unlocked = phase === 'unlocked';
@@ -179,7 +180,7 @@ export function Layout() {
           <Footer />
         </div>
       </div>
-      {docked && !viewport.medium && (
+      {docked && !viewport.medium && activeOrg !== null && (
         <ChunkBoundary fallback={<NavigationUnavailable placement="bottom" />}>
           <Suspense fallback={null}>
             <BottomNav />

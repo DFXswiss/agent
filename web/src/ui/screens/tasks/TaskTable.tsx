@@ -100,7 +100,6 @@ interface LoadedOverview {
   readonly enabled: boolean;
   readonly query: OverviewQuery;
   readonly view: Overview;
-  readonly scan: SearchScan;
 }
 
 /** One ordinary merged task query, shared by the list and each authoritative board stage. */
@@ -129,8 +128,7 @@ function useLoadedOverview(query: OverviewQuery, enabled: boolean): LoadedOvervi
   useLiveReload(app.store, () => {
     if (enabled) void loadOverview(app.tasks, wgs, state, true);
   });
-  const scan = useSearchScan(app.tasks, query, view, enabled && clientFiltered(query));
-  return { enabled, query, view, scan };
+  return { enabled, query, view };
 }
 
 export function TaskTable({
@@ -191,6 +189,12 @@ export function TaskTable({
     () => (board ? BOARD_STAGES.map((stage) => stageData[stage]).filter((item) => item.enabled) : [listData]),
     [board, stageData, listData],
   );
+  const boardScanQueries = useMemo(
+    () => BOARD_STAGES.flatMap((stage) => (stageKeys[stage] === undefined ? [] : [stageQueries[stage]])),
+    [stageKeys, stageQueries],
+  );
+  const listScanQueries = useMemo(() => [query], [query]);
+  const scanQueries = board ? boardScanQueries : listScanQueries;
   const rows = useMemo(
     () =>
       board
@@ -229,15 +233,11 @@ export function TaskTable({
   // the search and "only mine" need the titles and owners of every merged row, not only of the shown ones
   useTitles(merged);
   const filtering = clientFiltered(query);
-  const scan: SearchScan = useMemo(
-    () => ({
-      scanned: active.reduce((total, item) => total + item.scan.scanned, 0),
-      total: null,
-      hasMore: active.some((item) => item.scan.hasMore),
-      loading: active.some((item) => item.scan.loading),
-      searchFurther: () => active.filter((item) => item.scan.hasMore).forEach((item) => item.scan.searchFurther()),
-    }),
-    [active],
+  const scan: SearchScan = useSearchScan(
+    app.tasks,
+    scanQueries,
+    active.map((item) => item.view),
+    filtering,
   );
   const unnamed = t('tasks.wg.unnamed');
   const unnamedOrg = t('home.org.unnamed');

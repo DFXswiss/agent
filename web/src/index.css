@@ -53,6 +53,7 @@
     --sp-6: 24px;
     --sp-7: 32px;
     --sp-8: 40px;
+    --desktop-band-height: 64px;
     --r-sm: 6px;
     --r-md: 10px;
     --r-lg: 16px;
@@ -556,7 +557,7 @@
   .dw-brand {
     display: flex;
     box-sizing: border-box;
-    height: 64px;
+    height: var(--desktop-band-height);
     flex: none;
     align-items: center;
     gap: var(--sp-4);
@@ -570,7 +571,7 @@
     z-index: 10;
     top: 0;
     box-sizing: border-box;
-    height: 64px;
+    height: var(--desktop-band-height);
     flex: none;
     border-bottom: 1px solid var(--border);
     background: var(--surface);
@@ -967,7 +968,7 @@
 
     .dw-task-preview {
       position: sticky;
-      top: var(--sp-4);
+      top: calc(var(--desktop-band-height) + var(--sp-4));
       display: block;
     }
   }

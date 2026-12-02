@@ -149,6 +149,7 @@ FEATURES = (
     "log.trust",
     "vm.choice",
     "github.identities",
+    "github.enablement",
     "subscriptions",
     "subscriptions.parallel",
 )
