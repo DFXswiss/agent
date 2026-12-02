@@ -145,7 +145,7 @@ describe('monitoring screen', () => {
     expect(first.getByTestId('monitoring.device.name')).toHaveTextContent('Device without a name');
     expect(first.getByTestId('monitoring.device.reachable')).toHaveTextContent('Unreachable');
     expect(first.getByTestId('monitoring.device.uptime')).toHaveTextContent('–');
-    expect(first.getByTestId('monitoring.device.capacity')).toHaveTextContent('0 of 8 VM slots, – memory, 1 warm VMs');
+    expect(first.getByTestId('monitoring.device.capacity')).toHaveTextContent('– memory free, 1 warm VMs');
     expect(first.getByTestId('monitoring.device.network')).toHaveTextContent('↓ 1,000 B ↑ 500 B total');
     expect(first.getByTestId('monitoring.device.age')).toHaveTextContent(/Updated \d s ago/);
     const second = within(device(DEV2));

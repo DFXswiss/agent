@@ -23,9 +23,9 @@
    request (the rights profile, E-48: before, a resumed session's guest lost its profile, and with it the tool lock
    of the orchestrator after every pause).
 
-A resume waits for its turn in the daemon's queue of starts and resumes (`sessions.gate`, at most `STARTS_AT_ONCE` at
-once). A store that gives no connection in time (`PoolTimeout`, a peak) fails nothing: the resume answers `retry`
-(`resume_deferred ... reason=store_busy`, not counted as an attempt) and is tried again (HOT-42).
+A resume is counted in the daemon's queue of starts and resumes (`sessions.gate`; no bound, HOT-42). A store that
+gives no connection in time (`PoolTimeout`, a peak) fails nothing: the resume answers `retry` (`resume_deferred ...
+reason=store_busy`, not counted as an attempt) and is tried again (HOT-42).
 
 The prompt itself is delivered afterwards by `deliver.Deliverer` through `POST .../prompts`; the guest waits for the
 resumed TUI before it types (GST-06). A guest that cannot be reached (or is not healthy for the workgroup) leaves the

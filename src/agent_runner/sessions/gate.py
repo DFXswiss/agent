@@ -3,16 +3,22 @@
 A start (`sessions.start.Starter.start`) and a resume (`prompts.resume.Resumer.resume`) each take a VM, guest calls, the
 model choice and a dozen store transactions; when many come at once (a release that continues a dozen tasks, several
 reviews started together) they used to run all at the same time and starved the store pool and the Lima starts of the
-device. `StartGate` lets at most `STARTS_AT_ONCE` of them run at once; the others wait in arrival order (FIFO) and go
-as soon as one ends, however it ends. Nothing is refused and nothing fails for waiting: a peak becomes a queue that
-is worked off.
+device. Owner, 2026-12-01: "wir haben genug speicher und rechenkapazität, es gibt keine knappheit, wenn es irgendwo
+zu überlastungen kommt dann ist es ein bug" - a start never waits for a turn while the host has reserves. The causes
+are fixed where they were: the store's connections follow the host (`store.pool.session_connections`), a step never
+holds one connection while it waits for another (`store.pool.Lent`), Lima starts follow the host's CPUs
+(`vm.lima.starts_at_once`). So `StartGate` lets every start run at once (`at_once` None, the default) and only
+counts them. A number for `at_once` is a brake for the time until a cause is fixed, never the rule: the others then
+wait in arrival order (FIFO) and go as soon as one ends, however it ends; nothing is refused and nothing fails for
+waiting.
 
 The queue is visible:
 
 - `runner.session start_queued kind=start|resume session_id=<id> position=<n> running=<n>` when one has to wait, and
   `runner.session start_admitted kind=... session_id=<id> waited_ms=<ms>` when its turn came;
-- `waiting` and `running` (the gauges `agent_runner_session_starts{state="waiting"|"running"}`, `metrics.textfile`)
-  and `longest_wait_s` (the longest wait so far, `agent_runner_session_start_wait_seconds_max`).
+- `waiting` and `running` (the gauges `agent_runner_device_session_starts{state="waiting"|"running"}`,
+  `metrics.textfile`) and `longest_wait_s` (the longest wait so far,
+  `agent_runner_device_session_start_wait_seconds_max`).
 
 A waiter that is cancelled (its session was stopped meanwhile, the daemon stops) leaves the queue; a turn that was
 already handed to it is passed on to the next one.
@@ -26,9 +32,6 @@ import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
-
-STARTS_AT_ONCE = 4
-"""Starts and resumes that run at the same time; the next ones wait (module docstring)."""
 
 
 @dataclass(eq=False)
@@ -52,7 +55,8 @@ class QueueState:
 
 @dataclass
 class StartGate:
-    at_once: int = STARTS_AT_ONCE
+    at_once: int | None = None
+    """None: no bound (module docstring); a number only as a brake until a cause is fixed."""
     clock: Callable[[], float] = time.monotonic
     running: int = 0
     queue: list[_Waiter] = field(default_factory=list)
@@ -68,7 +72,7 @@ class StartGate:
     @asynccontextmanager
     async def turn(self, kind: str, session_id: str, line: Callable[[str], None] = _no_line) -> AsyncIterator[None]:
         """Run the block when it is the turn of this start or resume (module docstring)."""
-        if self.running < self.at_once and not self.queue:
+        if (self.at_once is None or self.running < self.at_once) and not self.queue:
             self.running += 1
         else:
             waiter = _Waiter(self.clock())

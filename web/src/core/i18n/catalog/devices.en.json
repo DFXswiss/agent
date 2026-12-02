@@ -15,7 +15,7 @@
   "version": "Version {version}",
   "workgroups": "Workgroups",
   "no-workgroups": "Not assigned to a workgroup",
-  "capacity": "{used} of {total} VM slots in use",
+  "capacity": "{used} of {total} GiB memory in use",
   "capacity-low": "Capacity low",
   "decertified": "No longer certified",
   "cancel": "Cancel",

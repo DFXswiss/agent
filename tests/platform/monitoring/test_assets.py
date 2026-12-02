@@ -163,10 +163,14 @@ SPEC_RULES = {
     "agent-runner-sync-fatal": "0m",
     "agent-runner-hub-disconnected": "10m",
     "agent-runner-vm-broken": "0m",  # HOT-34
+    "agent-runner-store-pool-timeouts": "0m",  # HOT-42
+    "agent-runner-vm-start-failed": "0m",  # HOT-42
+    "agent-runner-agent-start-timeout": "0m",  # HOT-42
     "agent-hub-database-per-task": "30m",  # HOT-37
     "agent-runner-reads-slow": "0m",  # HOT-46
     "agent-runner-outbox-rejected": "0m",  # HOT-44
     "agent-runner-subscription-unmeasurable": "0m",
+    "agent-runner-workvm-unresponsive": "0m",  # HOT-45: the runner counts the two minutes
     "agent-runner-github-quota-low": "0m",  # HOT-52
 }
 
@@ -317,6 +321,8 @@ def test_rule_expressions_follow_the_sketches_of_section_5() -> None:
     assert "increase(agent_runner_session_oom_kills_total[15m])" in expr("agent-runner-session-oom")
     assert "increase(agent_runner_device_outbox_rejected_total[15m])" in expr("agent-runner-outbox-rejected")
     assert evaluator("agent-runner-outbox-rejected") == {"type": "gt", "params": [0]}
+    assert expr("agent-runner-workvm-unresponsive") == "max by (server) (agent_runner_workvm_unresponsive)"
+    assert evaluator("agent-runner-workvm-unresponsive") == {"type": "gt", "params": [0]}
     assert evaluator("agent-runner-sync-fatal") == {"type": "gt", "params": [0]}
     assert evaluator("agent-runner-hub-disconnected") == {"type": "lt", "params": [1]}
     assert expr("agent-runner-subscription-unmeasurable") == (
@@ -383,8 +389,12 @@ def test_promtool_cases_check_the_end_of_every_for_window() -> None:
         "agent-runner-session-oom",
         "agent-runner-sync-fatal",
         "agent-runner-vm-broken",
+        "agent-runner-store-pool-timeouts",
+        "agent-runner-vm-start-failed",
+        "agent-runner-agent-start-timeout",
         "agent-runner-reads-slow",
         "agent-runner-outbox-rejected",
+        "agent-runner-workvm-unresponsive",
         "agent-runner-github-quota-low",
     }
     assert pairs == set(assets.RULE_UIDS) - without_for

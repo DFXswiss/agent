@@ -154,6 +154,11 @@ resources, not by a fixed number (points 7-9):
    the device reports its work VMs (`work_vms_running`), the hub keeps placing new sessions on the devices with room.
    Placing a work VM on another device than its session stays outside this ADR.
 
+Completed by ADR-364 (HOT-50, 2026-12-01): until then only the warm pool was reported as yielding, so idle task and
+session VMs held the room of a busy host (18 of 20 work VMs idle for more than ten minutes while sessions of another
+organization were refused). Now the idle ones yield as point 8 says, and they give way before a work VM request waits
+for RAM and while the host's really free memory is below its reserve.
+
 Specification: 05-runner.md §3.7 and §3.8, 13-work-vm.md §2, §6.1 and §7, 16-ci-runners.md §6.2 and §6.6. Not changed:
 the guest and the harness text (it still says "after 30 minutes without use"; the rule it gives - keep what must
 survive in the workspace - stays true).

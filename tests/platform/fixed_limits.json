@@ -1091,6 +1091,9 @@
   "src/agent_runner/sessions/service.py": {
    "BACKOFF_MAX_S": "time"
   },
+  "src/agent_runner/startguard/reconcile.py": {
+   "AGENT_START_MAX_S": "time"
+  },
   "src/agent_runner/store/pool.py": {
    "MAX_SIZE": "size"
   },

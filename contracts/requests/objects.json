@@ -125,8 +125,122 @@
       ],
       "additionalProperties": false
     },
+    "migration_check": {
+      "description": "the migration numbers of an open pull request against its base (HOT-54, ADR-386 section 2), present only when the base declares .agent/migrations.json: blocked when merging would leave a series with a number twice, a gap or a changed migration; each finding names the series, the code, the file and the number it has to take (null for changed); added lists the pull request's new migrations; overlaps names other pull requests of the same request and base that take one of these numbers (a hint)",
+      "type": "object",
+      "properties": {
+        "blocked": {
+          "type": "boolean"
+        },
+        "findings": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "object",
+            "properties": {
+              "series": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+              },
+              "code": {
+                "type": "string",
+                "enum": [
+                  "changed",
+                  "name",
+                  "taken",
+                  "duplicate",
+                  "gap"
+                ]
+              },
+              "file": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255
+              },
+              "free": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "series",
+              "code",
+              "file",
+              "free"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "added": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "object",
+            "properties": {
+              "series": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+              },
+              "version": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9999
+              }
+            },
+            "required": [
+              "series",
+              "version"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "overlaps": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "object",
+            "properties": {
+              "number": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              },
+              "series": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+              },
+              "version": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9999
+              }
+            },
+            "required": [
+              "number",
+              "series",
+              "version"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "blocked",
+        "findings",
+        "added",
+        "overlaps"
+      ],
+      "additionalProperties": false
+    },
     "pull_state": {
-      "description": "the state of one pull request read by github.pull_status (ADR-084 section 2): found with GitHub's fields (mergeable null while GitHub still computes it; a conflict is mergeable false; mergeable_state is display only; head_repo null when the head repository is gone), or not found with the reason",
+      "description": "the state of one pull request read by github.pull_status (ADR-084 section 2): found with GitHub's fields (mergeable null while GitHub still computes it; a conflict is mergeable false; mergeable_state is display only; head_repo null when the head repository is gone) and, optionally, the migration check (HOT-54), or not found with the reason",
       "oneOf": [
         {
           "type": "object",
@@ -199,6 +313,9 @@
             "updated_at": {
               "type": "string",
               "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?Z$"
+            },
+            "migrations": {
+              "$ref": "#/$defs/migration_check"
             }
           },
           "required": [
