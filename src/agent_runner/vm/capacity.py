@@ -106,8 +106,8 @@ class Capacity:
     cpu_short: bool = False
     """The host's CPU load is over the admission's bound (no VM is admitted now)."""
     memory_free_mib: int = 0
-    """`room_mib` whatever the CPU (the same before the CPU cut): the RAM a new VM may take as far as the memory goes,
-    the heartbeat's `memory_free_mib`."""
+    """`room_mib` whatever the CPU (the same before the CPU cut), at most `budget_mib`: the RAM a new VM may take as far
+    as the memory goes, the heartbeat's `memory_free_mib`."""
 
     @property
     def slots_free_now(self) -> int:
@@ -166,7 +166,8 @@ def compute(
     balance = min(real, promise_room)
     room_now = max(balance, 0)
     room = max(min(real + yielding, promise_room + yielding), 0)
-    memory_free = room
+    # what idle work VMs give back may count beyond what they really use: never more free than the RAM above the reserve
+    memory_free = min(room, budget)
     if cpu_short:
         room_now = room = 0
     free, now = room // size, room_now // size

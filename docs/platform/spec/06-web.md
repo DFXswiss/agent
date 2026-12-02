@@ -1108,8 +1108,9 @@ Without a switch by hand the VM stays on its version; a switch continues the ses
   VMs, in cores) – each red while that input is short by the runner's rule (DEVICE-CPU; the memory bar of a runner
   that does not report its free memory follows `capacity_low`), the **capacity-low badge** when `capacity_low`
   (`03-api.md` §4.6.2) with its reason ("Capacity low: CPU", "…: memory", "…: CPU and memory"; without a reason for a
-  runner that reports neither input) and its (i): the rule with the device's load, bound, free memory and threshold,
-  and the details CPUs (only while there is no CPU bar, which names the cores; §12.3b), memory, free disk, running
+  runner that reports neither input) and its (i): the rule with the device's load, bound, free memory and threshold
+  (the load per core in percent when the runner does not report its cores; an (i) still open when a poll ends the
+  warning stays and says that the warning has ended), and the details CPUs (only while there is no CPU bar, which names the cores; §12.3b), memory, free disk, running
   VMs, active sessions, the limits "sessions per VM" and "VMs" and, per VM, its workgroup and sessions ("vm-… ·
   Research · 3 of 16 sessions") (ADR-075). The rows come from the verified log, the presence from the hub's list (pages of
   200, newest enrolment first, §7.1): while older pages exist the list ends with the last device the loaded pages
