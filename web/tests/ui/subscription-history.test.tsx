@@ -47,7 +47,7 @@ const course = () => ({
       samples: [
         {
           at: iso(MEASURED),
-          // 5 hours 40 % × week 10 % used: 54 % left; for Fable 5 hours × week of Fable 75 % used: 15 %
+          // 5 hours 40 % × week 10 % used: 54 % left; for Fable 5 hours × the fuller week (of Fable, 75 % used): 15 %
           reading: {
             fetched_at: iso(MEASURED),
             device_id: SUB,

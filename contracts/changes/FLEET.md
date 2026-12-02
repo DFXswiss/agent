@@ -19,7 +19,7 @@ Additive changes (ADR-027 section 3). 03-api.md section 4.11, 08-monitoring.md s
   `oom_kills`, the light `mem_state` (`ok`, `tight`, `full`) and `mem_alarms` (`reserve`, `pressure`, `oom`). Total,
   available, reserve, light and alarms come together; the other parts only with them. In the API (overview,
   `metrics` frames, platform overview) the fields appear only on a sample that has them. Hub migration
-  `0061_sample_vm_values` stores them.
+  `0062_sample_vm_values` stores them.
 - `guest/objects.json` (`GET /v1/metrics`, 03-api.md section 7.1), guest version 0.26.0: optional `vm.mem_free_bytes`,
   `vm.swap_total_bytes`, `vm.mem_psi_{some,full}_avg{10,60}` and `vm.oom_kills`, each only when the guest's kernel has
   its source. An older runner ignores them. A newer runner reads an older guest's answer without them: it still judges

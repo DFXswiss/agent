@@ -1,7 +1,8 @@
 // Platform devices on the device screen (06-web.md section 7.3, 04-crypto.md section 5.9, ADR-026) against the real
 // hub and the device double: the admin of a private org assigns a certified platform device (candidate verified
 // against the compiled root key; the batch wraps WK and OK for it), the device shows kind, presence, capacity and the
-// capacity-low badge and is unassigned and unpaired with rotation; a non-private org shows the reason until the
+// capacity-low badge (the CPU bar and the badge's reason: e2e/devices/capacity.spec.ts) and is unassigned and unpaired
+// with rotation; a non-private org shows the reason until the
 // operator grants platform access, then assigns a platform device to its own workgroup, which shows as no longer
 // certified once the operator decertifies it.
 import { type Page } from '@playwright/test';
