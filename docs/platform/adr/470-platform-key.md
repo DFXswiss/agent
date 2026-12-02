@@ -61,7 +61,7 @@ for **platform devices**; it stays for devices of organizations.
    from a membership log.
    Nothing changes for org devices: their `CK` arrives as before (W2) and only with consent.
 4. **The hub stays blind.** It stores the certificates, the wraps and the signatures (`hub.platform_key`,
-   `hub.platform_key_wrap`, `hub.platform_cred_wrap`, migration `0067_platform_key`) and checks signatures with public
+   `hub.platform_key_wrap`, `hub.platform_cred_wrap`, migration `0068_platform_key`) and checks signatures with public
    keys; it never holds `PK` or `CK` (04-crypto.md §7 gains the rows' metadata: epochs, devices, users, wrappers). An
    active platform device may **read** the records of every user (`GET /v1/device/credentials`, the GitHub identities
    and subscription reads of a device), and gets a user's change notices once that user's `CK` is sealed for the
@@ -120,5 +120,5 @@ the three tables removes it completely.
 
 - Contracts: four endpoints (03-api.md §4.16), shared rows in `api/objects.json`, audit actions `platform_key.put`,
   `platform_key.wraps` and two read resources (`contracts/changes/ADR-470.md`).
-- Migrations `0067_platform_key` (hub) and `0058_platform_key` (runner: scope `platform`, source `platform`).
+- Migrations `0068_platform_key` (hub) and `0058_platform_key` (runner: scope `platform`, source `platform`).
 - Specs: 04-crypto.md §2, §3, §4.15, §6.3, §7, §9; 05-runner.md; 11-agent-access.md; [KONZEPT part D](../KONZEPT.md#d-offen).
