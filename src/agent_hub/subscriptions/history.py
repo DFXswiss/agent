@@ -197,19 +197,19 @@ def fable_floor(entry: dict[str, Any]) -> dict[str, Any]:
     """A stored token-file entry with its Fable value by today's rule (2026-12-02): the fullest of the 5 hours, the week
     and the week of Fable. A sample stored before counted the 5 hours and the week of Fable only, and the general value
     is the fuller of the 5 hours and the week, so today's Fable value is the fuller of the stored Fable value and the
-    general one, as `operator_entry` gives it now. On a tie the stored entry does not say which window won, so the one
-    whose reset comes later counts (no reset: never): a window counts as free once its reset has passed, and Fable
-    stays at least as full as the general value at every time, never freer. An entry without a Fable part (an older
-    hub) stays."""
+    general one, as `operator_entry` gives it now. Its reset is the later of the two (no reset: never): a sample keeps
+    one window, and a window counts as free once its reset has passed, so with the earlier reset Fable would read free
+    while the general value still binds. So Fable stays at least as full as the general value at every time, never
+    freer. An entry without a measurement or without a Fable part (an older hub) stays."""
     fable, used = entry.get("fable"), entry.get("used_percent")
     if not isinstance(fable, dict) or used is None:
         return entry
-    stored = fable.get("used_percent")
-    if stored is not None and (
-        stored > used or (stored == used and _not_earlier(fable.get("resets_at"), entry.get("resets_at")))
-    ):
+    stored, general = fable.get("used_percent"), entry.get("resets_at")
+    if stored is None or stored < used:
+        return {**entry, "fable": {**fable, "used_percent": used, "resets_at": general}}
+    if _not_earlier(fable.get("resets_at"), general):
         return entry
-    return {**entry, "fable": {**fable, "used_percent": used, "resets_at": entry.get("resets_at")}}
+    return {**entry, "fable": {**fable, "resets_at": general}}
 
 
 def _not_earlier(reset: str | None, other: str | None) -> bool:

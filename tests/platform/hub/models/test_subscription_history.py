@@ -274,18 +274,21 @@ def test_a_stored_token_file_sample_reads_with_the_fable_value_of_todays_rule() 
     assert floored == {"used_percent": 90, "resets_at": week, "release": None}
     # a file without a week of Fable stored no Fable value: the general one
     assert history.fable_floor(entry(60, stored(None)))["fable"]["used_percent"] == 60
-    # the stored Fable value fuller, or equal with a reset no earlier (none: never): unchanged
+    # the stored Fable value fuller or equal, with a reset no earlier (none: never): unchanged
     for fable in (stored(95), stored(90), {**stored(90), "resets_at": week}, {**stored(90), "resets_at": None}):
         assert history.fable_floor(entry(90, fable)) == entry(90, fable)
-    # a tie whose stored reset comes earlier - the old rule's 5 hours as full as the week: the week's reset, or Fable
-    # would read 100 % free after the 5 hours reset while the general view is still bound by the week
-    five_hours = {**stored(30), "resets_at": "2026-11-26T09:00:00.000Z"}
-    assert history.fable_floor(entry(30, five_hours))["fable"] == {
-        "used_percent": 30,
-        "resets_at": week,
+    # fuller or equal with an earlier reset - the old rule's 5 hours as full as the week, or a week of Fable that resets
+    # first: its value with the week's reset, or Fable would read 100 % free after it while the general view is still
+    # bound by the week
+    early = "2026-11-26T09:00:00.000Z"
+    for used in (30, 60):
+        floored = history.fable_floor(entry(30, {**stored(used), "resets_at": early}))["fable"]
+        assert floored == {"used_percent": used, "resets_at": week, "release": None}
+    assert history.fable_floor({**entry(30, {**stored(60), "resets_at": early}), "resets_at": None})["fable"] == {
+        "used_percent": 60,
+        "resets_at": None,
         "release": None,
     }
-    assert history.fable_floor({**entry(30, five_hours), "resets_at": None})["fable"]["resets_at"] is None
     # nothing measured, or an older hub without a Fable part: unchanged
     assert history.fable_floor(entry(None, stored(10))) == entry(None, stored(10))
     assert history.fable_floor(entry(90, None)) == entry(90, None)
