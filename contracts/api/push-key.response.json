@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/push-key.response.json",
+  "title": "GET /v1/push/key response",
+  "description": "Body of a successful response to GET /v1/push/key (03-api.md section 4.9): the hub's VAPID public key (RFC 8292), b64u of the 65-byte uncompressed P-256 point; the key is used for nothing but push.",
+  "type": "object",
+  "properties": {
+    "public_key": {
+      "type": "string",
+      "pattern": "^B[A-Za-z0-9_-]{86}$"
+    }
+  },
+  "required": [
+    "public_key"
+  ],
+  "additionalProperties": false
+}

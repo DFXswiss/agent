@@ -9,6 +9,7 @@ import { formatEventTime } from '../../../../core/i18n';
 import { useStore } from '../../../hooks/useStore';
 import { useNow } from '../../../countdown/useNow';
 import { useI18n } from '../../../i18n';
+import { pushSignOut } from '../../../push/start';
 import { Dialog } from '../../../screens/members/Dialog';
 import { useAppEnv } from '../../../shell/context';
 import { errorCode } from '../../../shell/errors';
@@ -28,6 +29,9 @@ export function PasskeyList() {
 
   const remove = async (row: PasskeyRow) => {
     setBusy(true);
+    // removing the passkey of this session ends the session at the hub: switch push off for this browser first, while
+    // the session can still delete its row (if the removal then fails, push stays off here)
+    if (row.credentialId === app.credentialId) await pushSignOut(app.client);
     try {
       await removePasskey((method, target) => app.client.request(method, target), row.credentialId);
     } catch (caught) {

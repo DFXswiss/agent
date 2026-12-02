@@ -134,8 +134,12 @@ def local_for(environ: Mapping[str, str]) -> Local:
     return Local(environ)
 
 
-def _ask_org(account: Account, local: Local, candidates: list[str]) -> str:
-    local.say("This account is in several organizations. Which one are local sessions of this computer for?\n")
+LOCAL_PURPOSE = "local sessions of this computer"
+"""What the organization is chosen for, in the question of `_ask_org` (`window install` asks for its own purpose)."""
+
+
+def _ask_org(account: Account, local: Local, candidates: list[str], purpose: str) -> str:
+    local.say(f"This account is in several organizations. Which one are {purpose} for?\n")
     for number, org in enumerate(candidates, start=1):
         try:
             name = account.names(org).org or org
@@ -148,8 +152,10 @@ def _ask_org(account: Account, local: Local, candidates: list[str]) -> str:
     return candidates[int(answer) - 1]
 
 
-def choose_workgroup(account: Account, local: Local, org: str | None, wg: str | None) -> tuple[str, str]:
-    """`(org, workgroup)` of local sessions (module docstring, `local install`)."""
+def choose_workgroup(
+    account: Account, local: Local, org: str | None, wg: str | None, purpose: str = LOCAL_PURPOSE
+) -> tuple[str, str]:
+    """`(org, workgroup)` of local sessions (module docstring, `local install`), or of what `purpose` names."""
     for given in (org, wg):
         if given is not None and not is_uuid7(given):
             raise PlatformError("invalid_argument")
@@ -165,7 +171,7 @@ def choose_workgroup(account: Account, local: Local, org: str | None, wg: str | 
         if len(candidates) == 1:
             org = candidates[0]
         elif local.isatty():
-            org = _ask_org(account, local, candidates)
+            org = _ask_org(account, local, candidates, purpose)
         else:
             raise PlatformError("invalid_argument", reason="org_ambiguous", orgs=candidates)
     return org, str(account.org_log(org).state.default_wg)

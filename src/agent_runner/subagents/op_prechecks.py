@@ -5,8 +5,8 @@
 Before the registration the runner checks the subagent limits of the platform (`limits.current`, the section `limits`
 of the last desired state; 0 = no limit) with what it knows: the depth of the requesting session, and the children of
 the task on this device in total - sessions with `depth` > 0 plus accepted requests whose child has not started yet.
-How many run at once is no fixed number (ADR-075 addendum 2), and a child is never refused because its task's VM is
-full (HOT-32: the placement of new tasks keeps the reserve, `vm.room`). Without the section (an older hub) the depth
+How many run at once is no fixed number (ADR-075 addendum 2), and a child is never refused because its parent's VM is
+full (HOT-32: it takes another VM of the workgroup, ADR-075 addendum 9). Without the section (an older hub) the depth
 and total checks are left to the hub. On a VM whose guest is older than ADR-088 (`guest_features`) a child deeper than
 2 is refused as well (that guest's contract). A request over a limit is refused locally with `limit_exceeded` and a
 sentence that names the limit, its value and the setting (registered as `rejected`, never executed). The hub decides
