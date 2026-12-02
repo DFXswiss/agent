@@ -352,12 +352,20 @@ describe('task overview', () => {
   it('drops an older-page Closed card after an authoritative reopen over reconnect', async () => {
     const t = await taskWorld();
     const task = 'reopened-past-first-closed-page';
-    const cursor = 'eyJzdGF0ZSI6ImNsb3NlZCIsInBhZ2UiOjJ9';
-    const firstPage = Array.from({ length: 50 }, (_, index) =>
+    const closedCursor = 'eyJzdGF0ZSI6ImNsb3NlZCIsInBhZ2UiOjJ9';
+    const workingCursor = 'eyJzdGF0ZSI6IndvcmtpbmciLCJwYWdlIjoyfQ';
+    const closedFirstPage = Array.from({ length: 50 }, (_, index) =>
       taskRow(t, {
         task_id: `closed-${String(index).padStart(2, '0')}`,
         state: 'closed',
         last_activity_at: at(9),
+      }),
+    );
+    const workingFirstPage = Array.from({ length: 50 }, (_, index) =>
+      taskRow(t, {
+        task_id: `working-${String(index).padStart(2, '0')}`,
+        state: 'working',
+        last_activity_at: at(11),
       }),
     );
     const closed = taskRow(t, { task_id: task, state: 'closed', last_activity_at: at(1) });
@@ -368,9 +376,13 @@ describe('task overview', () => {
       const params = new URL(target, 'https://hub.example').searchParams;
       const stage = params.get('state') === 'closed' ? 'closed' : params.get('overview');
       const before = params.get('before');
-      if (stage === 'closed' && before === null) return { tasks: firstPage, next_before: cursor };
-      if (stage === 'closed' && before === cursor) return { tasks: isReopened ? [] : [closed], next_before: null };
-      if (stage === 'working') return { tasks: isReopened ? [reopened] : [], next_before: null };
+      if (stage === 'closed' && before === null) return { tasks: closedFirstPage, next_before: closedCursor };
+      if (stage === 'closed' && before === closedCursor)
+        return { tasks: isReopened ? [] : [closed], next_before: null };
+      if (stage === 'working' && before === null)
+        return isReopened ? { tasks: workingFirstPage, next_before: workingCursor } : { tasks: [], next_before: null };
+      if (stage === 'working' && before === workingCursor)
+        return { tasks: isReopened ? [reopened] : [], next_before: null };
       if (stage === 'waiting' || stage === 'no_agent') return { tasks: [], next_before: null };
       throw new Error(`unexpected board request: ${target}`);
     });
@@ -397,7 +409,7 @@ describe('task overview', () => {
       ),
     );
     fireEvent.click(screen.getByTestId('tasks.board.closed.load-more'));
-    await waitFor(() => expect(calls('closed', cursor)).toBe(1));
+    await waitFor(() => expect(calls('closed', closedCursor)).toBe(1));
     await waitFor(() => expect(taskCards('closed')).toHaveLength(1));
 
     const closedReloads = calls('closed', null);
@@ -409,6 +421,17 @@ describe('task overview', () => {
 
     await waitFor(() => expect(calls('closed', null)).toBe(closedReloads + 1));
     await waitFor(() => expect(calls('working', null)).toBe(workingReloads + 1));
+    await waitFor(() =>
+      expect(within(screen.getByTestId('tasks.board.stage.working')).queryAllByTestId('tasks.board.card')).toHaveLength(
+        50,
+      ),
+    );
+    await waitFor(() => expect(taskCards('closed')).toHaveLength(0));
+    expect(taskCards('working')).toHaveLength(0);
+    expect(visibleTaskCards()).toHaveLength(0);
+
+    fireEvent.click(screen.getByTestId('tasks.board.working.load-more'));
+    await waitFor(() => expect(calls('working', workingCursor)).toBe(1));
     await waitFor(() => expect(taskCards('working')).toHaveLength(1));
     expect(taskCards('closed')).toHaveLength(0);
     expect(visibleTaskCards()).toHaveLength(1);
