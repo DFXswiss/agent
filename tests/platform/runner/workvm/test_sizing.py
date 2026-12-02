@@ -413,6 +413,202 @@ def test_every_tool_and_the_status_look_at_the_own_scope_until_the_task_vm_is_re
     assert (after["workvm"]["workvm_id"], after["workvm"]["scope"]) == (task_vm["workvm_id"], "task")
 
 
+def test_requesting_the_task_vm_cancels_the_own_replacement_in_flight(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #452: the task VM is requested while the own replacement still starts; that start is cancelled, so
+    it keeps no failure and the session works in the task VM at once."""
+    monkeypatch.setattr(manager_module, "START_JOIN_SECONDS", 0.05)
+    gate = Gate()
+
+    async def body(vms: WorkVms) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+        await guest(vms)
+        await vms.request(session(), {})
+        await vms.request(session(), {"scope": "session"})
+
+        async def broken(slot: int, image: str) -> str:
+            await gate.base_for(slot, image)
+            raise RuntimeError("clone failed")
+
+        vms.deps.base_for = broken
+        vms.deps.sleep = poll
+        assert (await vms.call(None, session(), "workvm_exec", run("bash ci.sh")))["state"] == "starting"
+        task_vm = await vms.request(session(), {})
+        gate.event.set()
+        assert vms.starting == {}
+        assert vms.start_failed == {}
+        status = await vms.call(None, session(), "workvm_status", {})
+        return task_vm, status, await vms.call(None, session(), "workvm_exec", run("jest"))
+
+    task_vm, status, job = world.run(body)
+    assert status["workvm"]["workvm_id"] == task_vm["workvm_id"]
+    assert job.get("exit_code") == 0  # the job ran (in the only live VM, the task VM)
+    assert [(vm.scope, vm.size) for vm in live(world)] == [("task", "standard")]
+    assert states(world)[-1] == ("deleted", "large", "released")  # the own start given up, not failed
+
+
+async def own_standard_start(vms: WorkVms, monkeypatch: pytest.MonkeyPatch) -> tuple[asyncio.Event, str]:
+    """After a failed own replacement (answered once), a standard own start in flight that never finishes its clone;
+    the teardown of a cancelled start waits for the returned event. Returns it and the start's ID."""
+    await fail_own_replacement(vms, Gate())
+    with pytest.raises(CallFailed):
+        await vms.call(None, session(), "workvm_exec", run("jest"))
+    vms.deps.base_for = Gate().base_for
+    hold = asyncio.Event()
+    end_start = vms._end_start
+
+    async def held(shape: Any, *, reason: str = "failed") -> None:
+        await hold.wait()
+        await end_start(shape, reason=reason)
+
+    monkeypatch.setattr(vms, "_end_start", held)
+    starting = await vms.call(None, session(), "workvm_exec", run("jest"))
+    assert (starting["state"], starting["resources"]["size"]) == ("starting", "standard")
+    return hold, starting["workvm_id"]
+
+
+async def until_cancelling(vms: WorkVms) -> None:
+    while not any(start.task.cancelling() for start in vms.starting.values()):
+        await asyncio.sleep(0.01)
+
+
+def test_a_larger_call_after_the_release_answers_the_cancellation(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #461: the own start is being released when a call needing a larger VM arrives; that call answers the
+    cancellation and starts no own VM again."""
+    monkeypatch.setattr(manager_module, "START_JOIN_SECONDS", 0.05)
+
+    async def body(vms: WorkVms) -> tuple[dict[str, Any], CallFailed, str]:
+        hold, standard = await own_standard_start(vms, monkeypatch)
+        releasing = asyncio.create_task(vms.release(session(), {"scope": "session"}))
+        await until_cancelling(vms)
+        larger = asyncio.create_task(vms.call(None, session(), "workvm_exec", run("bash ci.sh")))
+        await asyncio.sleep(0.05)
+        hold.set()
+        released = await releasing
+        with pytest.raises(CallFailed) as caught:
+            await larger
+        assert vms.starting == {}
+        assert vms.own_scope == set()
+        return released, caught.value, standard
+
+    released, failed, standard = world.run(body)
+    assert released == {"released": True, "workvm_id": standard}
+    assert (failed.error, failed.message) == ("unavailable", manager_module.START_CANCELLED)
+    assert [(vm.scope, vm.size) for vm in live(world)] == [("task", "standard")]
+    assert states(world)[-1] == ("deleted", "standard", "released")
+
+
+@pytest.mark.parametrize("ending", ["session_ended", "close_task"])
+def test_a_larger_call_after_the_session_or_task_ended_starts_nothing(
+    world: World, monkeypatch: pytest.MonkeyPatch, ending: str
+) -> None:
+    """Review 1 of #461 at 87e91dc6: a session end or task close is cancelling the own start when a call needing a
+    larger VM arrives; that call answers the cancellation and starts no VM for the ended session or closed task."""
+    monkeypatch.setattr(manager_module, "START_JOIN_SECONDS", 0.05)
+
+    async def body(vms: WorkVms) -> CallFailed:
+        hold, _ = await own_standard_start(vms, monkeypatch)
+        closing: asyncio.Task[Any]
+        if ending == "session_ended":
+            closing = asyncio.create_task(vms.session_ended(session()))
+        else:
+            closing = asyncio.create_task(vms.close_task(session().task_id))
+        await until_cancelling(vms)
+        larger = asyncio.create_task(vms.call(None, session(), "workvm_exec", run("bash ci.sh")))
+        await asyncio.sleep(0.05)
+        hold.set()
+        await closing
+        with pytest.raises(CallFailed) as caught:
+            await larger
+        assert vms.starting == {}
+        return caught.value
+
+    failed = world.run(body)
+    assert (failed.error, failed.message) == ("unavailable", manager_module.START_CANCELLED)
+    assert [vm for vm in live(world) if vm.scope == "session"] == []
+    assert ("created", "large", None) not in states(world)
+
+
+def test_cancelling_a_scope_without_a_start_cancels_nothing(world: World) -> None:
+    """`_cancel_starts` of a scope with no start in flight waits for nothing and names no start."""
+
+    async def body(vms: WorkVms) -> list[Any]:
+        return list(await vms._cancel_starts([("task", "no-such-task")]))
+
+    assert world.run(body) == []
+
+
+def test_a_release_during_a_resize_also_ends_the_larger_start(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #461: a call needing a larger VM is resizing the own start when the session releases its own VM;
+    the larger start the call begins goes as well (before its countdown began), the resized one keeps `resized`, and
+    release names the start it cancelled itself."""
+    monkeypatch.setattr(manager_module, "START_JOIN_SECONDS", 0.05)
+
+    async def body(vms: WorkVms) -> tuple[dict[str, Any], CallFailed, str]:
+        hold, standard = await own_standard_start(vms, monkeypatch)
+        larger = asyncio.create_task(vms.call(None, session(), "workvm_exec", run("bash ci.sh")))
+        await until_cancelling(vms)
+        releasing = asyncio.create_task(vms.release(session(), {"scope": "session"}))
+        await asyncio.sleep(0.05)
+        hold.set()
+        released = await releasing
+        with pytest.raises(CallFailed) as caught:
+            await larger
+        assert vms.starting == {}
+        assert vms.own_scope == set()
+        return released, caught.value, standard
+
+    released, failed, standard = world.run(body)
+    assert (failed.error, failed.message) == ("unavailable", manager_module.START_CANCELLED)
+    assert [(vm.scope, vm.size) for vm in live(world)] == [("task", "standard")]
+    assert states(world)[-1] == ("deleted", "standard", "resized")  # the larger start went before its countdown began
+    assert released["released"] is True
+    assert released["workvm_id"] != standard
+    larger = released["workvm_id"]
+    assert f"runner.workvm implicit_start_failed workvm_id={larger} scope=session error=cancelled" in world.logs
+
+
+def test_releasing_the_own_vm_while_it_starts_cancels_it_and_says_released(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #461: `workvm.release` of the own scope while its replacement still starts cancels that start (no
+    failure is kept), answers `released` with its ID, records the teardown as `released`, and the session works in the
+    task VM again."""
+    monkeypatch.setattr(manager_module, "START_JOIN_SECONDS", 0.05)
+    gate = Gate()
+
+    async def body(vms: WorkVms) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any], str]:
+        await guest(vms)
+        task_vm = await vms.request(session(), {})
+        await vms.request(session(), {"scope": "session"})
+
+        async def broken(slot: int, image: str) -> str:
+            await gate.base_for(slot, image)
+            raise RuntimeError("clone failed")
+
+        vms.deps.base_for = broken
+        vms.deps.sleep = poll
+        starting = await vms.call(None, session(), "workvm_exec", run("bash ci.sh"))
+        released = await vms.release(session(), {"scope": "session"})
+        gate.event.set()
+        assert vms.starting == {}
+        assert vms.start_failed == {}
+        assert vms.own_scope == set()
+        status = await vms.call(None, session(), "workvm_status", {})
+        job = await vms.call(None, session(), "workvm_exec", run("jest"))
+        return starting, released, status, job, task_vm["workvm_id"]
+
+    starting, released, status, job, task_vm_id = world.run(body)
+    assert starting["state"] == "starting"
+    assert released == {"released": True, "workvm_id": starting["workvm_id"]}
+    assert status["workvm"]["workvm_id"] == task_vm_id
+    assert job.get("exit_code") == 0
+    assert [(vm.scope, vm.size) for vm in live(world)] == [("task", "standard")]
+    assert states(world)[-1] == ("deleted", "large", "released")
+
+
 def test_an_own_scope_ends_with_its_session(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(manager_module, "START_JOIN_SECONDS", 0.05)
 

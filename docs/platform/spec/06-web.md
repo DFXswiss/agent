@@ -140,6 +140,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 | `/orchestrator` | the hosted orchestrator: progress while it is found, created and approved in the background, then its task page (ADR-320, 11-agent-access.md §11a) | user |
 | `/settings` | account: passkeys, recovery code, language, model access, credentials, GitHub, quotas, connected agents (§3.6, §8, §8.3) | user |
 | `/subscriptions` | every subscription of the user with its readings (§4.0 "My subscriptions", ADR-091) | user |
+| `/subscriptions/usage` | who used how much of the user's subscriptions (§4.0 "Who used how much", ADR-103) | user |
 | `/platform/invites` | platform invitations (§7.4) | platform:inviter |
 | `/security` | security page (§10.5) | anon |
 | `*` | not found | – |
@@ -398,19 +399,23 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   they are no task) as long as the hub names the need; a `subscription.attention`
   notification arriving live (the stream is opened with `account=1`) loads them again at once. The page has its own
   navigation entry "Subscriptions" ("Abos") for every signed-in user, right below Orchestrator in the sidebar and the
-  navigation row, on phones under "More" (`screens/subscriptions/nav.ts`); the settings keep their link to it.
-- **Who used how much** (KOR-75, [ADR-103](../adr/103-subscription-usage-per-person.md)): a section of the page
-  `/subscriptions` below the categories. The period is the running 5-hour window, the running week or a span of days the
-  user chooses (at most 92; an invalid span is refused before any request). Per subscription a heading (an own one by
-  its name as in the list, another person's as "Subscription of <name>"), the span, the measured use of the window
-  with its age or "no measurement", and a table (scrolling sideways on a phone): person (oneself "you", an agent as
-  "Agent of …"), input, output, cache read, cache write, tokens in total, sessions, share of the tokens and "share of
-  the quota (estimated)" (`≈ 30%`, "—" without a measurement), with a total line for an own subscription used by
-  several people. A note says that the share is an estimate (the provider measures per subscription only); for a chosen
-  span that the provider measures no quota for it. Another person's subscription shows the user's own row only. Below,
-  the usage through DFX access per person of the active organization (the `people` of `GET /v1/orgs/{org}/billing`,
-  ADR-083 §2) and a link to the settings section "Credit and usage". Data: `GET /v1/me/subscriptions/usage`, refreshed
-  every minute.
+  navigation row, on phones under "More" (`screens/subscriptions/nav.ts`), marked as the current page also on its
+  sub-page "Who used how much" (`nested`); the settings keep their link to it.
+- **Who used how much** (KOR-75, [ADR-103](../adr/103-subscription-usage-per-person.md)): the sub-page
+  `/subscriptions/usage` of the page `/subscriptions` (2026-12-02: the section below the categories made the page too
+  long), linked below the page's heading ("Who used how much"); a link "Back to My subscriptions" leads back. The same
+  rule as the page: the unlocked user, the overview once the user's subscriptions are read. Only the sub-page reads the
+  usage, and only while it is open; it loads lazily. The period is the running 5-hour window, the running week or a
+  span of days the user chooses (at most 92; an invalid span is refused before any request). Per subscription a
+  heading (an own one by its name as in the list, another person's as "Subscription of <name>"), the span, the
+  measured use of the window with its age or "no measurement", and a table (scrolling sideways on a phone): person
+  (oneself "you", an agent as "Agent of …"), input, output, cache read, cache write, tokens in total, sessions, share
+  of the tokens and "share of the quota (estimated)" (`≈ 30%`, "—" without a measurement), with a total line for an
+  own subscription used by several people. A note says that the share is an estimate (the provider measures per
+  subscription only); for a chosen span that the provider measures no quota for it. Another person's subscription
+  shows the user's own row only. Below, the usage through DFX access per person of the active organization (the
+  `people` of `GET /v1/orgs/{org}/billing`, ADR-083 §2) and a link to the settings section "Credit and usage". Data:
+  `GET /v1/me/subscriptions/usage`, refreshed every minute.
 - **The list of a tile**: "Needs a decision" longest waiting first, the others newest first. It is a windowed list
   paged by the hub (50 per page; at most 50 entries in the DOM, moved by 25, the window of the chat bundling, §5.2);
   an empty list shows one short line. It carries no number of its own: the tile does. The tile counts every
@@ -730,15 +735,20 @@ the look of Claude Code started locally.
 - Model access card and queue as in §5.2; readers see the protocol, no input, and a quiet "You have read access".
 
 **Local sessions ([E-47](../KONZEPT.md#e-47), [ADR-308](../adr/308-local-agent-desktop-launcher.md) §8).** When the
-main session row says `local_session: true`, the session runs on its starter's own Mac. The tab shows its text
+main session row says `local_session: true`, the session runs on its starter's own computer, which is no device (ADR-308
+second revision): the Sessions tab shows no device for it (`task.sessions.device.none`). The tab shows its text
 protocol like every other. While the session has not ended it takes no prompts; its starter writes text messages in
 the same input (`useComposer`: one `session.input` event per message, `core/sessions/input.ts`,
-`POST /v1/sessions/{id}/input`, at most 4096 characters, which the runner writes into the session with Enter) and sees
+`POST /v1/sessions/{id}/input`, at most 4096 characters, which the starter's agent - `agent-platform local bridge` -
+writes into the session with Enter) and sees
 `task.terminal.local-session.reopen` (`agent-platform local open <session>` reopens it locally); every other reader
 sees `task.terminal.local-session.read-only` and no input. The chat (§5.2) does the same with its composer
 (`chat.composer` with `data-local`, placeholder `task.chat.local-session.placeholder`, no files); every other reader
-sees `chat.local-session` instead of the composer. After the session ended the tabs are as for every task (a prompt
-starts a platform session).
+sees `chat.local-session` instead of the composer. A local session that was not taken over is never silent: its
+`session.status` `failed` with `details {local: "not_adopted", cause}` is the chat row `task.chat.status.local_not_adopted`
+(Claude Code may still run in the terminal of the computer; the row names the cause and says to end it there and start
+a new session), and one whose starter's agent was silent for 10 minutes fails with `local_unreachable`. After the
+session ended the tabs are as for every task (a prompt starts a platform session).
 
 ### 5.2b Details (`/o/:org/t/:task?tab=details`, tab Details)
 
