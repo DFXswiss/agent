@@ -2,15 +2,19 @@
 // inProgress, completed – completed closes the task, todo/inProgress reopen a closed one; `PUT /v1/tasks/{task}/fields`),
 // urgency, person, topic, GitHub organisation and repository and the description (sealed in `task.meta`). "Edit" opens
 // the ticket form (`TicketForm.tsx`): the hub fields that changed go to `PUT …/fields`, changed sealed fields as a new
-// `task.meta` with the full set. A task without a main session (a captured task) offers "Start agent": its first prompt,
-// preset with the title, a blank line and the description, editable. Below the fields the custom fields and labels
+// `task.meta` with the full set – over the task's own current sealed fields, read first (`editMeta`: a field left as
+// the form showed it when it opened keeps its current value; nothing is written while they are unknown or locked). A
+// task without a main session (a captured task) offers "Start agent": its first prompt, preset with the title, a blank
+// line and the description, editable. Below the fields the custom fields and labels
 // (`TaskCustomFields.tsx`) and the links (`TaskLinks.tsx`) of ADR-455.
 import { useCallback, useId, useMemo, useState } from 'react';
 import type { Store } from '../../../core/store/store';
 import { PROMPT_MAX, sendErrorCode } from '../../../core/tasks/send';
 import {
   changedFields,
+  editMeta,
   EMPTY_META,
+  keepUnchanged,
   metaBody,
   metaChanged,
   putFields,
@@ -19,11 +23,11 @@ import {
   startPrompt,
   STATUSES,
   type TaskStatus,
+  type TicketMeta,
   taskAssignee,
   taskStatus,
   taskTopic,
   taskUrgency,
-  writeMeta,
 } from '../../../core/tasks/tickets';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import { useStore } from '../../hooks/useStore';
@@ -31,6 +35,7 @@ import { useI18n } from '../../i18n';
 import { personName } from '../../names/names';
 import { useAppEnv } from '../../shell/context';
 import type { Directory } from '../../../core/tasks/directory';
+import { valueError } from '../tasks/fieldkit';
 import { topicLabel, UrgencyBadge, useTopics } from '../tasks/tickets';
 import { TicketForm, type TicketValues } from '../tasks/TicketForm';
 import { TaskCustomFields } from './TaskCustomFields';
@@ -90,6 +95,8 @@ export function TaskFields({
   const select = useMemo(() => selectMeta(wg, taskId), [wg, taskId]);
   const meta = useStore(select, app.store) ?? EMPTY_META;
   const [editing, setEditing] = useDraft<TicketValues>(app.store, `${taskId} edit`);
+  // the sealed fields as the form showed them when it opened
+  const [shown, setShown] = useDraft<TicketMeta>(app.store, `${taskId} shown`);
   const [busy, setBusy] = useState(false);
   const [code, setCode] = useState<{ readonly kind: 'status' | 'edit'; readonly code: string } | null>(null);
   const status = taskStatus(row);
@@ -119,12 +126,23 @@ export function TaskFields({
         assignee_id: values.assignee === '' ? null : values.assignee,
         topic_id: values.topic === '' ? null : values.topic,
       });
-      if (metaChanged(sealed, meta)) await writeMeta(app.tasks, row, values);
+      // the sealed fields: the task's own current ones are read first; a field left as the form showed it keeps its
+      // current value (the form may have opened before the fields were read), a changed one is written
+      // set together with `editing` (open)
+      const before = shown!;
+      if (metaChanged(sealed, before)) {
+        await editMeta(app.tasks, row, (current) => keepUnchanged(current, before, values));
+      }
       await putFields(app.tasks, row, fields);
     });
-    if (done) setEditing(null);
+    if (done) close();
   };
-  const open = () =>
+  const close = () => {
+    setEditing(null);
+    setShown(null);
+  };
+  const open = () => {
+    setShown(meta);
     setEditing({
       title: meta.title,
       description: meta.description,
@@ -134,6 +152,7 @@ export function TaskFields({
       githubRepo: meta.github_repo,
       urgency: taskUrgency(row),
     });
+  };
   return (
     <section
       className="flex flex-col gap-3 rounded border border-gray-200 p-3"
@@ -235,7 +254,7 @@ export function TaskFields({
               className={BUTTON}
               disabled={busy}
               onClick={() => {
-                setEditing(null);
+                close();
                 setCode(null);
               }}
               data-testid="task.fields.cancel"
@@ -247,9 +266,10 @@ export function TaskFields({
       )}
       {code?.kind === 'edit' && (
         <p className="text-sm text-red-800" role="alert" data-testid="task.fields.error" data-code={code.code}>
-          {code.code === 'request_invalid'
-            ? t('tickets.capture.invalid')
-            : t('tickets.panel.failed', { reason: error(code.code).title })}
+          {valueError(t, (failed) => error(failed).title, code.code, {
+            invalid: 'tickets.capture.invalid',
+            failed: 'tickets.panel.failed',
+          })}
         </p>
       )}
       <TaskCustomFields row={row} writer={writer} />

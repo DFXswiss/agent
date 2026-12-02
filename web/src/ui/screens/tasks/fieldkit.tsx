@@ -117,6 +117,7 @@ export function valueError(
     case 'unique_unchecked':
       return t('ticketing.value.unchecked');
     case 'fields_locked':
+    case 'meta_locked':
       return t('ticketing.value.locked');
     case 'request_invalid':
       return t(keys.invalid);

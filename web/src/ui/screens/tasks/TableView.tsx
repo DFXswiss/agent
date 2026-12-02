@@ -64,16 +64,7 @@ import {
   WIDTH_DEFAULT,
   withFilter,
 } from '../../../core/tasks/table';
-import {
-  putFields,
-  selectMeta,
-  STATUSES,
-  type TaskStatus,
-  type Urgency,
-  URGENCIES,
-  writeMeta,
-  EMPTY_META,
-} from '../../../core/tasks/tickets';
+import { editMeta, putFields, STATUSES, type TaskStatus, type Urgency, URGENCIES } from '../../../core/tasks/tickets';
 import { NONE } from '../../../core/tasks/filters';
 import { COLUMN_TITLE_MAX, columnTitle } from '../../../core/tasks/views';
 import type { TaskRow } from '../../../core/store/slices/tasks';
@@ -597,7 +588,6 @@ function CellEditor({
     setBusy(true);
     setCode(null);
     try {
-      const state = app.store.getState();
       // custom values and labels: the task's own current set is read first (`editTaskFields`), never assumed empty
       if (field !== null) {
         const next = inputValue(field, raw, value ?? undefined);
@@ -608,14 +598,14 @@ function CellEditor({
       } else if (column === 'labels') {
         await editTaskFields(app.tasks, row, (set) => withLabels(set, raw as readonly string[]));
       } else if (column === 'title' || column === 'github_repo') {
-        const meta = selectMeta(row.wg_id, row.task_id)(state) ?? EMPTY_META;
+        // the task's own current sealed fields are read first (`editMeta`): the others are kept, never assumed empty
         const text = raw as string;
-        await writeMeta(app.tasks, row, {
+        await editMeta(app.tasks, row, (meta) => ({
           title: column === 'title' ? text : meta.title,
           description: meta.description,
           githubOrg: meta.github_org,
           githubRepo: column === 'github_repo' ? text : meta.github_repo,
-        });
+        }));
       } else {
         const text = raw as string;
         const fields =

@@ -625,6 +625,21 @@ describe('inline edit', () => {
       ),
     );
     expect(within(cell(A, 'github_repo')).getByTestId('table.edit.error')).toHaveTextContent('does not fit');
+    fireEvent.click(within(cell(A, 'github_repo')).getByTestId('table.edit.cancel'));
+    // the newest task.meta of B is sealed with a key this browser does not hold: nothing is written over it
+    act(() =>
+      putEvents(t.store, t.wg, [{ ...event(t, t.wg, { kind: 'task.meta', task: B }, null), status: 'locked' }]),
+    );
+    fireEvent.click(within(cell(B, 'title')).getByTestId('table.edit.open'));
+    fireEvent.change(within(cell(B, 'title')).getByTestId('table.edit.input'), { target: { value: 'Audit' } });
+    fireEvent.click(within(cell(B, 'title')).getByTestId('table.edit.save'));
+    await waitFor(() =>
+      expect(within(cell(B, 'title')).getByTestId('table.edit.error')).toHaveAttribute('data-code', 'meta_locked'),
+    );
+    expect(within(cell(B, 'title')).getByTestId('table.edit.error')).toHaveTextContent(
+      'sealed with a key this browser does not hold',
+    );
+    expect(t.client.of('POST /v1/events')).toHaveLength(2);
   });
 
   it('edits labels and custom values as a new task.fields, a unique text checked first', async () => {

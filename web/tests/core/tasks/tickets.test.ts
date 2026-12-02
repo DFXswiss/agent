@@ -7,6 +7,7 @@ import { b64uDecode } from '../../../src/core/encoding/b64u';
 import { fromUtf8 } from '../../../src/core/encoding/bytes';
 import { openEvent } from '../../../src/core/crypto/event';
 import { epochKey, ORG, type OrgState, WG } from '../../../src/core/log/state';
+import { HubError } from '../../../src/core/net/signedFetch';
 import { type EventEntry, putEvents } from '../../../src/core/store/slices/events';
 import { blockOrg } from '../../../src/core/store/slices/orgs';
 import type { TaskRow } from '../../../src/core/store/slices/tasks';
@@ -15,13 +16,17 @@ import {
   assignablePeople,
   changedFields,
   createTopic,
+  editMeta,
   EMPTY_META,
+  keepUnchanged,
   loadTopics,
   metaBody,
   metaChanged,
   prepareCapture,
   putFields,
+  readMeta,
   selectMeta,
+  selectMetaLocked,
   selectTopics,
   sendCapture,
   startAgent,
@@ -290,6 +295,109 @@ describe('edit', () => {
       expect(await rejects(writeMeta(t.context, task, INPUT))).toBe('unavailable');
     }
     expect(await rejects(writeMeta(t.context, row(t, { wg_id: 'unknown' }), INPUT))).toBe('forbidden');
+  });
+
+  it("reads the task's own task.meta until every field is named, then writes over the fields it read", async () => {
+    const t = await taskWorld();
+    const task = row(t);
+    const targets: string[] = [];
+    t.client
+      .on(`GET /v1/scopes/${t.wg}/events`, (_body, target) => {
+        targets.push(target);
+        return { events: [], next_before: targets.length < 3 ? 10 - targets.length : null };
+      })
+      .on('POST /v1/events', () => ({ results: [{ id: 'm', scope_id: t.wg, scope_seq: 12 }] }))
+      .on(`GET /v1/tasks/${TASK}`, () => ({ task, sessions: [] }));
+    // a capture without the repository, then a device's title: the repository is never named, so the read goes to the
+    // start (three pages); a broken body names nothing
+    putEvents(t.store, t.wg, [
+      entry(
+        t,
+        t.wg,
+        1,
+        { kind: 'task.meta', task: TASK },
+        { title: 'Old', description: 'Keep me', github_org: 'acme' },
+      ),
+      entry(t, t.wg, 2, { kind: 'task.meta', task: TASK }, { title: 'Newer' }),
+      entry(t, t.wg, 3, { kind: 'task.meta', task: TASK }, 'broken'),
+    ]);
+    expect(await readMeta(t.context, task)).toEqual({
+      title: 'Newer',
+      description: 'Keep me',
+      github_org: 'acme',
+      github_repo: '',
+    });
+    expect(targets).toHaveLength(3);
+    expect(targets[0]).toContain(`task=${TASK}`);
+    expect(targets[0]).toContain('kinds=task.meta');
+    // every field named: one page is enough; the edit keeps the description it read
+    putEvents(t.store, t.wg, [entry(t, t.wg, 4, { kind: 'task.meta', task: TASK }, { github_repo: 'acme/web' })]);
+    targets.length = 0;
+    expect(
+      await editMeta(t.context, task, (meta) => ({
+        title: 'Renamed',
+        description: meta.description,
+        githubOrg: meta.github_org,
+        githubRepo: meta.github_repo,
+      })),
+    ).toBe(12);
+    expect(targets).toHaveLength(1);
+    const event = (t.client.of('POST /v1/events')[0]!.body as { events: { event: unknown }[] }).events[0]!.event;
+    const key = t.world.held.get(t.me.id)!.get(epochKey(WG, t.wg, 1))!;
+    expect(JSON.parse(fromUtf8(await openEvent(key, event, b64uDecode(t.me.identity.public().sig))))).toEqual({
+      title: 'Renamed',
+      description: 'Keep me',
+      github_org: 'acme',
+      github_repo: 'acme/web',
+    });
+    // nothing changed: nothing written
+    expect(
+      await editMeta(t.context, task, (meta) => ({
+        title: meta.title,
+        description: meta.description,
+        githubOrg: meta.github_org,
+        githubRepo: meta.github_repo,
+      })),
+    ).toBeNull();
+    expect(t.client.of('POST /v1/events')).toHaveLength(1);
+  });
+
+  it('starts from the empty fields of a task without task.meta, and writes nothing over unknown fields', async () => {
+    const t = await taskWorld();
+    const task = row(t);
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    const rename = (meta: { title: string; description: string; github_org: string; github_repo: string }) => ({
+      title: 'Renamed',
+      description: meta.description,
+      githubOrg: meta.github_org,
+      githubRepo: meta.github_repo,
+    });
+    // the read fails: nothing is written
+    expect(await rejects(editMeta(t.context, task, rename))).toBe('unavailable');
+    // no task.meta at all: the empty fields
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null }));
+    expect(await readMeta(t.context, task)).toBe(EMPTY_META);
+    expect(selectMetaLocked(task)(t.store.getState())).toBe(false);
+    // the newest task.meta is locked: its fields are unknown
+    putEvents(t.store, t.wg, [
+      entry(t, t.wg, 1, { kind: 'task.meta', task: TASK }, { title: 'Old', description: 'D' }),
+      { ...entry(t, t.wg, 2, {}, null, 'locked'), header: { id: 'e2', kind: 'task.meta', task: TASK } },
+    ]);
+    expect(selectMetaLocked(task)(t.store.getState())).toBe(true);
+    expect(await rejects(editMeta(t.context, task, rename))).toBe('meta_locked');
+    expect(await rejects(editMeta(t.context, row(t, { wg_id: 'unknown' }), rename))).toBe('forbidden');
+    expect(t.client.of('POST /v1/events')).toHaveLength(0);
+    expect(selectMetaLocked(row(t, { wg_id: 'unknown' }))(t.store.getState())).toBe(false);
+  });
+
+  it('keeps the current value of each field the form left as it showed it', () => {
+    const shown = { title: 'T', description: '', github_org: '', github_repo: '' };
+    const current = { title: 'T', description: 'Read later', github_org: 'acme', github_repo: 'acme/web' };
+    expect(
+      keepUnchanged(current, shown, { title: 'New', description: '', githubOrg: '', githubRepo: 'acme/app' }),
+    ).toEqual({ title: 'New', description: 'Read later', githubOrg: 'acme', githubRepo: 'acme/app' });
   });
 
   it('starts the agent with the first prompt and reloads the row', async () => {

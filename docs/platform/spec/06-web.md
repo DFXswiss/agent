@@ -633,7 +633,8 @@ may have no agent working on it), `completed` "Completed"; in German the words o
 "Offen", "In Arbeit", "Erledigt". The cards of the start page do not show it (§4.0). Both lists filter by person, topic, urgency and status at the hub
 (`assignee`, `topic`, `urgency`, `status`) and by GitHub organisation and repository in the browser with the bounded
 search above. The task page shows the fields with "Edit" (`PUT /v1/tasks/{task}/fields`; title, description,
-organisation and repository as a new sealed `task.meta`), the status as a choice (completed closes the task), and for a
+organisation and repository as a new sealed `task.meta` over the task's own newest one, read first; a field left as
+the form showed it keeps its current value), the status as a choice (completed closes the task), and for a
 task without a main session "Start agent" (its first prompt: title, blank line, description; editable).
 
 **Task dashboard (KOR-77, [ADR-108](../adr/108-task-dashboard.md)).** §5.1a is the dashboard of every task the
@@ -675,8 +676,10 @@ switch – a board – can sit beside):
   integer fields a numeric range, creation, last activity and date fields a range of days, yes/no fields yes, no or
   empty – in the browser over the opened values with the bounded search.
 - Inline edit where the user may write the task: status, urgency, person, topic (`PUT /v1/tasks/{task}/fields`), title
-  and repository (a new `task.meta`), labels and custom fields (a new `task.fields` written over the task's own newest
-  one, read first with `task=`; a unique text checked first).
+  and repository (a new `task.meta` with the full set, over the task's own newest sealed fields), labels and custom
+  fields (a new `task.fields` written over the task's own newest one); both are read first with `task=` (newest first,
+  until every field is named or the start is reached), and nothing is written while the read fails or the newest event
+  is locked (`meta_locked`, `fields_locked`); a unique text is checked first.
 - A unique text column marks the loaded rows whose value another loaded row holds too (two writers at the same moment)
   as "not unique", and its header offers "Only not unique" (`table.filter.duplicates`), which keeps just those rows.
 - The list of the owner – ID, Repo, Name, Dringlichkeit, Zuständig, Status, Aktiv – is this table with a topic whose
