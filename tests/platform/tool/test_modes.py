@@ -299,7 +299,11 @@ def test_set_task_mode_refuses_arguments_outside_its_schema() -> None:
         assert connector.tool_set_task_mode(arguments, {}) == bad, arguments
 
 
-def test_the_hosted_orchestrator_neither_lists_nor_switches_modes() -> None:
-    # ADR-320 section 3: in session mode the orchestrator only captures tasks and manages other sessions
-    assert relay.refused_in_session(["modes", "list"])
-    assert relay.refused_in_session(["task", "mode", "on", "--task", "x", "--mode", "test"])
+def test_the_hosted_orchestrator_lists_and_switches_modes_as_its_person() -> None:
+    """E-49: a person lists the modes and switches them in the web; the hosted orchestrator (ADR-320 section 3: it
+    captures tasks and manages other sessions) does the same through the tool and `set_task_mode`. The hub then judges
+    a switch as for every session agent (ADR-098 section 3: off is open, on needs the person's instruction)."""
+    assert not relay.refused_in_session(["modes", "list"])
+    for direction in ("on", "off"):
+        assert not relay.refused_in_session(["task", "mode", direction, "--task", "x", "--mode", "test"])
+    assert relay.refused_in_session(["modes", "list", "--output", "/tmp/x"])  # a path-writing option stays refused

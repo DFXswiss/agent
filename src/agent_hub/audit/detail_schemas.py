@@ -80,6 +80,13 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["scope", "profile", "reads", "operations"],
     },
+    "attachment.stored": {
+        "properties": {
+            "chunks": [{"type": "integer", "minimum": 1, "maximum": 32}],
+            "size": [{"type": "integer", "minimum": 29, "maximum": 33555328}],
+        },
+        "required": ["chunks", "size"],
+    },
     "audit.repeat": {
         "properties": {
             "action": [
@@ -1515,16 +1522,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.community.moderators": {"properties": {}, "required": []},
     "read.community.mutes": {"properties": {}, "required": []},
     "read.community.requests": {"properties": {}, "required": []},
-    "read.device.context.chunk": {"properties": {}, "required": []},
     "read.device.attachment.chunk": {"properties": {}, "required": []},
-    "read.workgroup.attachment.chunk": {"properties": {}, "required": []},
-    "attachment.stored": {
-        "properties": {
-            "chunks": [{"type": "integer", "minimum": 1, "maximum": 32}],
-            "size": [{"type": "integer", "minimum": 29, "maximum": 33555328}],
-        },
-        "required": ["chunks", "size"],
-    },
+    "read.device.context.chunk": {"properties": {}, "required": []},
     "read.device.context": {"properties": {}, "required": []},
     "read.device.credential": {"properties": {}, "required": []},
     "read.device.github_identities": {"properties": {}, "required": []},
@@ -1818,6 +1817,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.whiteboard.history": {"properties": {}, "required": []},
     "read.whiteboards": {"properties": {}, "required": []},
     "read.workgroup.agent_profiles": {"properties": {}, "required": []},
+    "read.workgroup.attachment.chunk": {"properties": {}, "required": []},
     "read.workgroup.charges": {"properties": {}, "required": []},
     "read.workgroup.device_candidates": {"properties": {}, "required": []},
     "read.workgroup": {"properties": {}, "required": []},
@@ -1982,6 +1982,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "model_quota_exhausted",
                         "device_failed",
                         "vm_set_aside",
+                        "stalled",
                     ],
                 }
             ],
@@ -2052,6 +2053,87 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["reason"],
     },
     "session.prompt_withdrawn": {"properties": {}, "required": []},
+    "session.recovered": {
+        "properties": {
+            "from_session": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "cause": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "model_access_unavailable",
+                        "vm_start_failed",
+                        "guest_unreachable",
+                        "sandbox_failed",
+                        "agent_start_failed",
+                        "agent_exited",
+                        "prompt_refused",
+                        "delivery_failed",
+                        "device_offline",
+                        "device_shutdown",
+                        "capacity_exhausted",
+                        "runtime_exceeded",
+                        "budget_exceeded",
+                        "credit_exhausted",
+                        "oom",
+                        "unassigned",
+                        "hook_unavailable",
+                        "model_quota_exhausted",
+                        "device_failed",
+                        "vm_set_aside",
+                        "stalled",
+                    ],
+                }
+            ],
+            "attempt": [{"type": "integer", "minimum": 1}],
+            "attempts": [{"type": "integer", "minimum": 1}],
+            "not_before": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])"
+                        "T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
+                }
+            ],
+        },
+        "required": ["from_session", "cause", "attempt", "attempts", "not_before"],
+    },
+    "session.recovery_exhausted": {
+        "properties": {
+            "cause": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "model_access_unavailable",
+                        "vm_start_failed",
+                        "guest_unreachable",
+                        "sandbox_failed",
+                        "agent_start_failed",
+                        "agent_exited",
+                        "prompt_refused",
+                        "delivery_failed",
+                        "device_offline",
+                        "device_shutdown",
+                        "capacity_exhausted",
+                        "runtime_exceeded",
+                        "budget_exceeded",
+                        "credit_exhausted",
+                        "oom",
+                        "unassigned",
+                        "hook_unavailable",
+                        "model_quota_exhausted",
+                        "device_failed",
+                        "vm_set_aside",
+                        "stalled",
+                    ],
+                }
+            ],
+            "attempts": [{"type": "integer", "minimum": 1}],
+        },
+        "required": ["cause", "attempts"],
+    },
     "session.requested": {
         "properties": {
             "reason": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"}, {"type": "null"}],

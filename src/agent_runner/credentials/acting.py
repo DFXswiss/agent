@@ -34,9 +34,11 @@ keeps it so).
   that person the acting user, exactly like the prompt of the turn it continues - once (`accepted_at`), only for the
   session it was written for; the sender line stays the platform's (`prompts.speaker`). `continued(...)` is its
   audit row `session.continued`, naming the person taken over (`triggered_by`). The continuation after a model rate
-  limit (`model.retry`, FIX-02, cause `retry`) has no pause row: it takes the session's `turn_actor` when it is handed
-  over (`turn_actor`; it stays after `idle`). Without this the continued turn had no acting user, and a GitHub
-  operation the person had asked for was refused with `NO_ACTOR`.
+  limit (`model.retry`, FIX-02, cause `retry`) and the renewal sentence after a refused model access
+  (`model.fallback`, HOT-26, cause `model`; HOT-51 point 7) have no pause row: they take the session's `turn_actor`
+  when they are handed over (`turn_actor`; it stays after `idle`). Without this the continued turn had no acting user,
+  and a GitHub operation the person had asked for was refused with `NO_ACTOR`. Every prompt the runner writes itself
+  goes through `continuation` (a structural test keeps it so).
 - `stamp(conn, session)`: the acting user at the receipt of an operation request (journal handler) and of a forwarded
   read (ADR-089): the turn's acting user of a main session; of a child session (`depth` > 0) the acting user of its
   turn once it accepted an instruction, before that (and for a child older than the instructions) the acting user of
