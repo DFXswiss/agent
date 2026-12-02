@@ -51,8 +51,8 @@ export const hubKey = (state: string | null, values: TicketFilterValues, order: 
     order: order === 'activity' ? null : order,
   });
 
-const SELECT = 'min-h-11 min-w-0 max-w-full flex-1 rounded border border-gray-300 px-2 sm:flex-none';
-const FIELD = 'flex w-full min-w-0 items-center gap-2 sm:w-auto';
+const SELECT = 'min-h-11 min-w-0 max-w-full flex-1 rounded border border-gray-300 px-2 sm:flex-initial';
+const FIELD = 'flex w-full min-w-0 max-w-full items-center gap-2 sm:w-auto';
 
 export function TicketFilters({
   org,
