@@ -104,7 +104,8 @@ export function HistoryTab({ orgId, taskId }: TaskTabProps) {
   };
   const fieldName = (field: string): string => {
     if (field.startsWith('field:')) return defs.get(field.slice(6))?.name ?? t('ticketing.field.unknown');
-    return t(FIELD_KEYS[field] ?? 'ticketing.field.unknown');
+    // every field `core/tasks/history.ts` names that is no event and no `field:` is a key of FIELD_KEYS
+    return t(FIELD_KEYS[field]!);
   };
   const value = (item: HistoryValue): string => {
     switch (item.type) {

@@ -678,7 +678,12 @@ switch – a board – can sit beside):
 `view.profile` on the hub, so the same in every browser, E-50) – choosing one applies its filters, mode, columns,
 order and widths; for the user's own view "Save view" (the dashboard as it is now), "Rename", "Share" / "Make private"
 and "Delete" (confirmed); "Save as …" saves the dashboard as a new view, private or shared (also a copy of a view of
-someone else). A view of another member is never changed: an event of another author on its `ref` is ignored.
+someone else). A view of another member is never changed: an event of another author on its `ref` is ignored (an
+agent of the owner writes for the owner). The body is `body_view_profile` of `contracts/events/objects.json`: only the
+set filters (organization and workgroup, state, open-task group, status, urgency, person, topic, GitHub organisation
+and repository, labels – every one of them –, the filters of custom fields, "only mine", the title search), the column
+keys of `view_column` and an order always (the list's order, or the table's sort; the latest activity first when none
+is chosen); the table's text filters of title, organisation and repository are no part of a view.
 
 ### 5.1b Resume notice (task page, KOR-33, ADR-072 §7)
 

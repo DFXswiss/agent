@@ -275,6 +275,18 @@
       "action": "Lade die Seite neu und versuche es noch einmal."
     }
   },
+  "conflict": {
+    "en": {
+      "title": "Already there",
+      "body": "These two tasks are already linked in this way.",
+      "action": "Reload the page to see the link."
+    },
+    "de": {
+      "title": "Schon vorhanden",
+      "body": "Diese beiden Aufgaben sind bereits so verknüpft.",
+      "action": "Lade die Seite neu, um die Verknüpfung zu sehen."
+    }
+  },
   "conflict_markers": {
     "en": {
       "title": "Markers left",

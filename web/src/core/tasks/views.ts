@@ -1,33 +1,39 @@
 // Saved views of the task dashboard (ADR-455 section 6): the org-scope kind `view.profile`, header `ref` = the view ID,
-// sealed under the org key, kept on the hub (E-50: the same views in every browser). Body `{name, shared, mode, filters,
-// columns, sort, widths?, deleted?}`.
+// sealed under the org key, kept on the hub (E-50: the same views in every browser). Body `body_view_profile` of
+// contracts/events/objects.json: `{name, shared, mode, filters, columns, sort, widths?, deleted?}`.
 //
-// - Owned by its author: the newest verified event of a `ref` written by the author of the `ref`'s first event wins;
-//   an event of another member on that `ref` is ignored. `deleted: true` removes the view from the lists.
+// - Owned by its author: the newest verified event of a `ref` written by the person of the author of the `ref`'s first
+//   event wins (an agent of that person writes for it); an event of another member is ignored. `deleted: true` removes
+//   the view from the lists.
 // - Private or shared: a private view is listed only for its author, a shared one for every member, who may apply it or
 //   save it as their own. Private means "not listed for others": the body is sealed under the org key.
+// - The filters are the contract's `view_filters`: only the set ones are written; a custom field's filter is
+//   `fields[<field id>]` (`min`/`max`, `from`/`to`, `options`, `bool` or `text`); the browser's text filters of the
+//   title, the organisation and the repository column are no filters of a view and stay out.
 import type { OrgState } from '../log/state';
 import { isRecord } from '../registry';
 import type { EventEntry } from '../store/slices/events';
 import { orgEntry } from '../store/slices/orgs';
 import type { StoreState } from '../store/store';
+import { isDate } from './fields';
 import { refEntries, writeOrgEvent } from './org-events';
 import { pullOnce, type TasksContext } from './pull';
 import { SendError } from './send';
-import { type ColumnFilter, isColumn, type TableSort } from './table';
-import { TOPIC_PAGES } from './tickets';
+import { type ColumnFilter, fieldColumn, fieldOf, isColumn, type TableSort } from './table';
+import { GITHUB_ORG_RE, GITHUB_REPO_RE, TOPIC_PAGES } from './tickets';
 
 export const VIEW_KIND = 'view.profile';
 export const VIEW_NAME_MAX = 100;
+export const SEARCH_MAX = 200;
 /** The order of a view without one of its own: the latest activity first (the hub's default order). */
-export const DEFAULT_SORT: TableSort = { column: 'last_activity', direction: 'desc' };
+export const DEFAULT_SORT: TableSort = { column: 'activity', direction: 'desc' };
 export const VIEW_MODES = ['list', 'table'] as const;
 export type ViewMode = (typeof VIEW_MODES)[number];
 
-/** The dashboard's filters as a view keeps them ("" = any). */
+/** The dashboard's filters as a view keeps them ("" and [] = any). */
 export interface ViewFilters {
-  readonly org: string;
-  readonly wg: string;
+  readonly orgs: readonly string[];
+  readonly workgroups: readonly string[];
   readonly state: string;
   readonly overview: string;
   readonly status: string;
@@ -35,18 +41,18 @@ export interface ViewFilters {
   readonly assignee: string;
   readonly topic: string;
   readonly github_org: string;
-  readonly repo: string;
+  readonly github_repo: string;
+  /** Tasks that carry every one of these labels. */
   readonly labels: readonly string[];
-  /** Filters of the other columns (labels, custom fields, texts). */
-  readonly columns: readonly ColumnFilter[];
+  /** The filters of custom fields as the table's column filters (`field:<id>` columns). */
+  readonly fields: readonly ColumnFilter[];
   readonly mine: boolean;
   readonly search: string;
-  readonly order: string;
 }
 
 export const NO_VIEW_FILTERS: ViewFilters = {
-  org: '',
-  wg: '',
+  orgs: [],
+  workgroups: [],
   state: '',
   overview: '',
   status: '',
@@ -54,12 +60,11 @@ export const NO_VIEW_FILTERS: ViewFilters = {
   assignee: '',
   topic: '',
   github_org: '',
-  repo: '',
+  github_repo: '',
   labels: [],
-  columns: [],
+  fields: [],
   mine: false,
   search: '',
-  order: 'activity',
 };
 
 export interface ViewBody {
@@ -68,71 +73,102 @@ export interface ViewBody {
   readonly mode: ViewMode;
   readonly filters: ViewFilters;
   readonly columns: readonly string[];
+  /** null: the default order (`DEFAULT_SORT`). */
   readonly sort: TableSort | null;
   readonly widths: Readonly<Record<string, number>>;
 }
 
 export interface SavedView extends ViewBody {
   readonly id: string;
+  /** The person who owns the view. */
   readonly author: string;
 }
 
-const TEXT_FILTERS = [
-  'org',
-  'wg',
-  'state',
-  'overview',
-  'status',
-  'urgency',
-  'assignee',
-  'topic',
-  'github_org',
-  'repo',
-  'search',
-  'order',
-] as const;
+const TEXTS = ['state', 'overview', 'status', 'urgency', 'assignee', 'topic', 'github_org', 'github_repo'] as const;
+const LISTS = ['orgs', 'workgroups', 'labels'] as const;
 
 const isText = (value: unknown): value is string => typeof value === 'string';
+const texts = (value: unknown): string[] => (Array.isArray(value) ? value.filter(isText) : []);
+const INTEGER_RE = /^[+-]?\d+$/;
 
-function parseColumnFilter(value: unknown): ColumnFilter | null {
-  if (!isRecord(value) || !isText(value.column) || !isColumn(value.column)) return null;
-  const { column } = value;
-  if (value.kind === 'text' && isText(value.text)) return { column, kind: 'text', text: value.text };
-  if (value.kind === 'options' && Array.isArray(value.values) && value.values.every(isText)) {
-    return { column, kind: 'options', values: value.values };
+/** The column filter of `fields[id]` of a body (null when it holds nothing the table knows). */
+function fieldFilter(id: string, value: unknown): ColumnFilter | null {
+  if (!isRecord(value)) return null;
+  const column = fieldColumn(id);
+  if (isText(value.text)) return { column, kind: 'text', text: value.text };
+  if (Array.isArray(value.options)) return { column, kind: 'options', values: texts(value.options) };
+  if (value.bool === 'yes' || value.bool === 'no' || value.bool === 'empty') {
+    return { column, kind: 'bool', value: value.bool };
   }
-  if (value.kind === 'range' && isText(value.min) && isText(value.max)) {
-    return { column, kind: 'range', min: value.min, max: value.max };
-  }
-  if (value.kind === 'bool' && (value.value === 'yes' || value.value === 'no' || value.value === 'empty')) {
-    return { column, kind: 'bool', value: value.value };
-  }
-  return null;
+  const bound = (item: unknown) => (Number.isSafeInteger(item) || isText(item) ? String(item) : '');
+  const [min, max] =
+    value.from !== undefined || value.to !== undefined ? [value.from, value.to] : [value.min, value.max];
+  const range = { column, kind: 'range' as const, min: bound(min), max: bound(max) };
+  return range.min === '' && range.max === '' ? null : range;
 }
 
 /** The filters of a body (unknown or malformed parts take their default). */
 export function parseFilters(value: unknown): ViewFilters {
   if (!isRecord(value)) return NO_VIEW_FILTERS;
-  const texts = Object.fromEntries(
-    TEXT_FILTERS.map((name) => [name, isText(value[name]) ? value[name] : NO_VIEW_FILTERS[name]]),
-  );
+  const fields = isRecord(value.fields)
+    ? Object.entries(value.fields).flatMap(([id, filter]) => fieldFilter(id, filter) ?? [])
+    : [];
   return {
-    ...(texts as Pick<ViewFilters, (typeof TEXT_FILTERS)[number]>),
-    // the agent tool writes the overview `no_agent` as `no-agent`
-    overview: (texts.overview as string).replace(/-/g, '_'),
-    labels: Array.isArray(value.labels) ? value.labels.filter(isText) : [],
-    columns: Array.isArray(value.columns) ? value.columns.map(parseColumnFilter).filter((f) => f !== null) : [],
+    ...NO_VIEW_FILTERS,
+    ...Object.fromEntries(TEXTS.flatMap((name) => (isText(value[name]) ? [[name, value[name]]] : []))),
+    ...Object.fromEntries(LISTS.map((name) => [name, texts(value[name])])),
+    fields,
     mine: value.mine === true,
+    search: isText(value.search) ? value.search : '',
   };
 }
 
-/** The filters as a view writes them: only the set ones (an unset filter is absent, as the agent tool writes it). */
-export function setFilters(filters: ViewFilters): Partial<ViewFilters> {
-  return Object.fromEntries(
-    Object.entries(filters).filter(
-      ([, value]) => value !== '' && value !== false && !(Array.isArray(value) && value.length === 0),
-    ),
+/** The `fields[<id>]` filter of a column filter of a custom field (null when it narrows nothing). */
+function fieldBody(filter: ColumnFilter): Record<string, unknown> | null {
+  switch (filter.kind) {
+    case 'text':
+      return filter.text.trim() === '' || /[\r\n]/.test(filter.text) ? null : { text: filter.text.trim() };
+    case 'options':
+      return filter.values.length === 0 ? null : { options: filter.values };
+    case 'bool':
+      return { bool: filter.value };
+    default: {
+      const [min, max] = [filter.min.trim(), filter.max.trim()];
+      if ([min, max].every((bound) => bound === '' || INTEGER_RE.test(bound))) {
+        const numbers = { ...(min !== '' && { min: Number(min) }), ...(max !== '' && { max: Number(max) }) };
+        return Object.keys(numbers).length === 0 ? null : numbers;
+      }
+      const dates = { ...(isDate(min) && { from: min }), ...(isDate(max) && { to: max }) };
+      return Object.keys(dates).length === 0 ? null : dates;
+    }
+  }
+}
+
+/** The filters as a view writes them (the contract's `view_filters`): only the set and well-formed ones. */
+export function filtersBody(filters: ViewFilters): Record<string, unknown> {
+  const fields = Object.fromEntries(
+    filters.fields.flatMap((filter): [string, unknown][] => {
+      const id = fieldOf(filter.column);
+      const body = id === null ? null : fieldBody(filter);
+      return body === null ? [] : [[id!, body]];
+    }),
   );
+  const search = filters.search.trim();
+  return {
+    ...Object.fromEntries(LISTS.flatMap((name) => (filters[name].length > 0 ? [[name, filters[name]]] : []))),
+    ...Object.fromEntries(
+      TEXTS.flatMap((name) => {
+        const value = filters[name];
+        if (value === '') return [];
+        if (name === 'github_org' && !GITHUB_ORG_RE.test(value)) return [];
+        if (name === 'github_repo' && !GITHUB_REPO_RE.test(value)) return [];
+        return [[name, value]];
+      }),
+    ),
+    ...(Object.keys(fields).length > 0 && { fields }),
+    ...(filters.mine && { mine: true }),
+    ...(search !== '' && search.length <= SEARCH_MAX && !/[\r\n]/.test(search) && { search }),
+  };
 }
 
 /** The order of a body (null: the default order, the latest activity first). */
@@ -157,14 +193,17 @@ export function parseView(body: unknown): ViewBody | null {
     shared: body.shared === true,
     mode: body.mode === 'table' ? 'table' : 'list',
     filters: parseFilters(body.filters),
-    columns: Array.isArray(body.columns) ? body.columns.filter((c): c is string => isText(c) && isColumn(c)) : [],
+    columns: texts(body.columns).filter(isColumn),
     sort: parseSort(body.sort),
     widths: widths as Record<string, number>,
   };
 }
 
 const NO_VIEWS: readonly SavedView[] = [];
-const listed = new WeakMap<object, Map<string, { readonly log: OrgState | null; readonly views: readonly SavedView[] }>>();
+const listed = new WeakMap<
+  object,
+  Map<string, { readonly log: OrgState | null; readonly views: readonly SavedView[] }>
+>();
 
 /**
  * The views `user` sees in `org` (own ones and shared ones), by name; the same array while unchanged. The owner of a
@@ -182,14 +221,14 @@ export const selectViews =
     listed.set(byRef, byUser);
     const known = byUser.get(user);
     if (known !== undefined && known.log === log) return known.views;
-    const person = (id: EventEntry['header']) => {
-      const author = id!.author as string;
+    const person = (entry: EventEntry) => {
+      const author = entry.header!.author as string;
       return log === null ? author : log.acting(author);
     };
     const views = [...byRef]
       .flatMap(([id, entries]): SavedView[] => {
-        const owner = person(entries[0]!.header);
-        const own = entries.filter((entry) => person(entry.header) === owner);
+        const owner = person(entries[0]!);
+        const own = entries.filter((entry) => person(entry) === owner);
         const body = parseView(own.at(-1)!.body);
         return body !== null && (owner === user || body.shared) ? [{ ...body, id, author: owner }] : [];
       })
@@ -216,12 +255,12 @@ export async function saveView(context: TasksContext, org: string, view: ViewBod
   return writeOrgEvent(context, org, VIEW_KIND, viewBody({ ...view, name }), id);
 }
 
-/** The body as written: the fields of `ViewBody`, only the set filters, and an order always (the default one). */
+/** The body as written: the fields of `ViewBody`, the contract's filters and an order always (the default one). */
 const viewBody = (view: ViewBody) => ({
   name: view.name,
   shared: view.shared,
   mode: view.mode,
-  filters: setFilters(view.filters),
+  filters: filtersBody(view.filters),
   columns: view.columns,
   sort: view.sort ?? DEFAULT_SORT,
   widths: view.widths,

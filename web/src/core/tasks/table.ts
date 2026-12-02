@@ -1,13 +1,15 @@
 // The table view of the task dashboard (ADR-455 section 5): the columns, the value of a cell, the filter per column and
 // the order of the loaded rows. No React; the screen (`ui/screens/tasks/TableView.tsx`) names the values.
 //
-// - Columns: the built-ins (`BUILTIN_COLUMNS`) and the custom fields of the chosen topic (`field:<id>`).
+// - Columns: the built-ins (`BUILTIN_COLUMNS`, the keys of `view_column` in contracts/events/objects.json: `assignee`
+//   is the person, `github_repo` the repository, `activity` the last activity) and the custom fields of the chosen
+//   topic (`field:<id>`).
 // - A cell's value (`cellValue`) comes from the row (codes and IDs of the hub), the sealed `task.meta` (title, GitHub
 //   organisation, repository) and the sealed `task.fields` (labels, custom values) – opened in the browser.
 // - Filters: status, urgency, person and topic are hub filters (the dashboard's ticket filters, `HUB_COLUMNS`); every
 //   other column filters the opened values in the browser (`matchesColumns`, applied by `overview.ts` with the bounded
-//   scan of ADR-086): a text (part of it, any case), options (any of them), a range (integers and dates) or yes / no /
-//   empty.
+//   scan of ADR-086): a text (part of it, any case), options (labels: every one of them; a choice field: any of them),
+//   a range (integers and dates) or yes / no / empty.
 // - Order: a hub order where it exists (`HUB_ORDERS`: activity, created, urgency – newest or most urgent first); every
 //   other order sorts the loaded rows here (`sortRows`, empty values last).
 // - The table's settings (`TableConfig`): the ordered columns, the order, the widths and the column filters; a saved
@@ -23,28 +25,28 @@ export const BUILTIN_COLUMNS = [
   'title',
   'status',
   'urgency',
-  'person',
+  'assignee',
   'topic',
   'github_org',
-  'repository',
+  'github_repo',
   'labels',
   'workgroup',
   'created',
-  'last_activity',
+  'activity',
 ] as const;
 export type BuiltinColumn = (typeof BUILTIN_COLUMNS)[number];
 /** The columns of a new table. */
-export const DEFAULT_COLUMNS: readonly string[] = ['number', 'title', 'status', 'urgency', 'person', 'last_activity'];
+export const DEFAULT_COLUMNS: readonly string[] = ['number', 'title', 'status', 'urgency', 'assignee', 'activity'];
 /** Columns filtered by the hub (the dashboard's ticket filters). */
-export const HUB_COLUMNS: ReadonlySet<string> = new Set(['status', 'urgency', 'person', 'topic']);
-/** Columns with a hub order (every order of the hub is descending; the column keys are the agent tool's too). */
+export const HUB_COLUMNS: ReadonlySet<string> = new Set(['status', 'urgency', 'assignee', 'topic']);
+/** Columns with a hub order (every order of the hub is descending). */
 export const HUB_ORDERS: Readonly<Record<string, string>> = {
-  last_activity: 'activity',
+  activity: 'activity',
   created: 'created',
   urgency: 'urgency',
 };
 /** Columns filtered by a text. */
-export const TEXT_COLUMNS: ReadonlySet<string> = new Set(['title', 'github_org', 'repository']);
+export const TEXT_COLUMNS: ReadonlySet<string> = new Set(['title', 'github_org', 'github_repo']);
 export const WIDTH_MIN = 60;
 export const WIDTH_MAX = 800;
 export const WIDTH_DEFAULT = 160;
@@ -74,13 +76,13 @@ export function cellValue(state: StoreState, row: TaskRow, column: string): Cell
       return taskStatus(row);
     case 'urgency':
       return taskUrgency(row);
-    case 'person':
+    case 'assignee':
       return taskAssignee(row);
     case 'topic':
       return taskTopic(row);
     case 'github_org':
       return selectMeta(row.wg_id, row.task_id)(state)?.github_org || null;
-    case 'repository':
+    case 'github_repo':
       return selectMeta(row.wg_id, row.task_id)(state)?.github_repo || null;
     case 'labels':
       return selectTaskFields(row.wg_id, row.task_id)(state)?.labels ?? [];
@@ -119,7 +121,9 @@ export function matchesFilter(filter: ColumnFilter, value: CellValue): boolean {
     case 'options': {
       if (filter.values.length === 0) return true;
       const held = Array.isArray(value) ? value : [value];
-      return filter.values.some((wanted) => held.includes(wanted));
+      // labels: every chosen one (as a view keeps them); a choice field: any chosen option
+      const wanted = (id: string) => held.includes(id);
+      return filter.column === 'labels' ? filter.values.every(wanted) : filter.values.some(wanted);
     }
     case 'range': {
       if (filter.min.trim() === '' && filter.max.trim() === '') return true;

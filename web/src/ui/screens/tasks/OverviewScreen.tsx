@@ -20,7 +20,7 @@ import { isSituation, type Situation, SITUATIONS, situationList } from '../../..
 import { NONE, ORDERS, type Order } from '../../../core/tasks/filters';
 import { readableWorkgroups } from '../../../core/tasks/overview';
 import { writableWorkgroups } from '../../../core/tasks/send';
-import { type ColumnFilter, DEFAULT_CONFIG, hubOrder, type TableConfig } from '../../../core/tasks/table';
+import { DEFAULT_CONFIG, fieldOf, hubOrder, type TableConfig } from '../../../core/tasks/table';
 import { type SavedView, type ViewBody, VIEW_MODES, type ViewMode } from '../../../core/tasks/views';
 import { useNow } from '../../countdown/useNow';
 import { useStore } from '../../hooks/useStore';
@@ -35,7 +35,7 @@ import { hubKey, NO_FILTERS, type TicketFilterValues, TicketFilters, ticketFilte
 import { selectLogs, useTopicsOf } from './tickets';
 import { useFieldDefs, useLabelsOf } from './fieldkit';
 import { LabelsDialog } from './LabelsDialog';
-import { TableView } from './TableView';
+import { labelFilters, TableView } from './TableView';
 import { ViewsBar } from './ViewsBar';
 import '../../../core/i18n/lazy/ticketing';
 
@@ -110,7 +110,7 @@ export function OverviewScreen() {
   const [tickets, setTickets] = useState<TicketFilterValues>(NO_FILTERS);
   const [order, setOrder] = useState<Order>('activity');
   const [mode, setMode] = useState<ViewMode>('list');
-  const [labelId, setLabelId] = useState('');
+  const [labels, setLabels] = useState<readonly string[]>([]);
   const [table, setTable] = useState<TableConfig>(DEFAULT_CONFIG);
   const [activeView, setActiveView] = useState<string | null>(null);
   const [dialog, setDialog] = useState(false);
@@ -136,10 +136,7 @@ export function OverviewScreen() {
   // the table orders by its sort (the hub's order where it has one, else the browser's over the latest activity)
   const listOrder = mode === 'table' ? ((hubOrder(table.sort) as Order | null) ?? 'activity') : order;
   const key = hubKey(filter, tickets, listOrder);
-  const labelFilters = useMemo(
-    (): ColumnFilter[] => (labelId === '' ? [] : [{ column: 'labels', kind: 'options', values: [labelId] }]),
-    [labelId],
-  );
+  const listFilters = useMemo(() => labelFilters(labels), [labels]);
   const loaded = useTaskCounts(listOrgs, key, place?.wg ?? null, wgs);
   // until the route's log is verified and the user is known (two checks, KOR-32: the merged coverage of Vitest and
   // the browser counts each condition on its own)
@@ -169,7 +166,7 @@ export function OverviewScreen() {
     place !== null ||
     mine ||
     search.trim() !== '' ||
-    labelId !== '' ||
+    labels.length > 0 ||
     table.filters.length > 0 ||
     ticketFiltered(tickets);
   const reset = () => {
@@ -179,15 +176,16 @@ export function OverviewScreen() {
     setMine(false);
     setSearch('');
     setTickets(NO_FILTERS);
-    setLabelId('');
+    setLabels([]);
     setTable({ ...table, filters: [] });
   };
-  // the dashboard as a saved view (ADR-455 section 6) and back
+  // the dashboard as a saved view (ADR-455 section 6) and back: the list keeps its order as the view's order, the table
+  // its sort; the table's filters of custom fields are the view's field filters
   const current: Omit<ViewBody, 'name' | 'shared'> = {
     mode,
     filters: {
-      org: chosenOrg,
-      wg: chosen,
+      orgs: chosenOrg === '' ? [] : [chosenOrg],
+      workgroups: chosen === '' ? [] : [chosen],
       state: filter ?? '',
       overview: tickets.overview,
       status: tickets.status,
@@ -195,23 +193,22 @@ export function OverviewScreen() {
       assignee: tickets.assignee,
       topic: tickets.topic,
       github_org: tickets.githubOrg,
-      repo: tickets.githubRepo,
-      labels: labelId === '' ? [] : [labelId],
-      columns: table.filters,
+      github_repo: tickets.githubRepo,
+      labels,
+      fields: table.filters.filter((item) => fieldOf(item.column) !== null),
       mine,
       search,
-      order,
     },
     columns: table.columns,
-    sort: table.sort,
+    sort: mode === 'table' ? table.sort : { column: order, direction: 'desc' },
     widths: table.widths,
   };
   const apply = (view: SavedView) => {
     const chosenFilters = view.filters;
     setActiveView(view.id);
     setMode(view.mode);
-    setChosenOrg(chosenFilters.org);
-    setChosen(chosenFilters.wg);
+    setChosenOrg(chosenFilters.orgs[0] ?? '');
+    setChosen(chosenFilters.workgroups[0] ?? '');
     setFilter(chosenFilters.state === '' ? null : chosenFilters.state);
     setTickets({
       overview: chosenFilters.overview,
@@ -220,17 +217,18 @@ export function OverviewScreen() {
       assignee: chosenFilters.assignee,
       topic: chosenFilters.topic,
       githubOrg: chosenFilters.github_org,
-      githubRepo: chosenFilters.repo,
+      githubRepo: chosenFilters.github_repo,
     });
-    setLabelId(chosenFilters.labels[0] ?? '');
+    setLabels(chosenFilters.labels);
     setMine(chosenFilters.mine);
     setSearch(chosenFilters.search);
-    setOrder((ORDERS as readonly string[]).includes(chosenFilters.order) ? (chosenFilters.order as Order) : 'activity');
+    // the list's order: the view's order where the hub has it, else the latest activity
+    setOrder((hubOrder(view.sort) as Order | null) ?? 'activity');
     setTable({
       columns: view.columns.length === 0 ? DEFAULT_CONFIG.columns : view.columns,
       sort: view.sort,
       widths: view.widths,
-      filters: chosenFilters.columns,
+      filters: chosenFilters.fields,
     });
   };
   const labelOptions = [...labelsBy.values()].flat().filter((item) => !item.archived);
@@ -398,8 +396,9 @@ export function OverviewScreen() {
             <select
               id={labelFilterId}
               className={SELECT}
-              value={labelId}
-              onChange={(event) => setLabelId(event.target.value)}
+              // one label here; the table's labels column chooses several (every one of them)
+              value={labels.length === 1 ? labels[0] : ''}
+              onChange={(event) => setLabels(event.target.value === '' ? [] : [event.target.value])}
               data-testid="tasks.filter.label"
             >
               <option value="">{t('tickets.filter.any')}</option>
@@ -446,7 +445,7 @@ export function OverviewScreen() {
           search={search}
           githubOrg={tickets.githubOrg}
           githubRepo={tickets.githubRepo}
-          columns={labelFilters}
+          columns={listFilters}
           showWorkgroup
           empty={empty}
         />
@@ -460,7 +459,8 @@ export function OverviewScreen() {
           search={search}
           githubOrg={tickets.githubOrg}
           githubRepo={tickets.githubRepo}
-          extraFilters={labelFilters}
+          labelFilter={labels}
+          onLabelFilter={setLabels}
           config={table}
           onConfig={setTable}
           tickets={tickets}

@@ -98,11 +98,11 @@ const BUTTON = 'min-h-11 rounded border border-gray-300 px-3 text-sm disabled:op
 const SMALL = 'min-h-11 min-w-11 rounded border border-gray-300 px-2 text-xs disabled:opacity-50';
 const INPUT = 'min-h-11 w-full min-w-0 rounded border border-gray-300 px-1 text-sm';
 /** Columns a person edits in a cell (with `field:` columns). */
-const EDITABLE = new Set(['title', 'status', 'urgency', 'person', 'topic', 'repository', 'labels']);
+const EDITABLE = new Set(['title', 'status', 'urgency', 'assignee', 'topic', 'github_repo', 'labels']);
 const TICKET_OF: Readonly<Record<string, keyof TicketFilterValues>> = {
   status: 'status',
   urgency: 'urgency',
-  person: 'assignee',
+  assignee: 'assignee',
   topic: 'topic',
 };
 
@@ -116,8 +116,9 @@ export interface TableViewProps {
   readonly search: string;
   readonly githubOrg: string;
   readonly githubRepo: string;
-  /** Browser filters of the dashboard outside the table (the label filter). */
-  readonly extraFilters: readonly ColumnFilter[];
+  /** The dashboard's label filter (tasks with every one of these labels), shown and set in the labels column. */
+  readonly labelFilter: readonly string[];
+  readonly onLabelFilter: (labels: readonly string[]) => void;
   readonly config: TableConfig;
   readonly onConfig: (config: TableConfig) => void;
   /** The hub filters, shown and set in the header of their columns. */
@@ -130,6 +131,10 @@ export interface TableViewProps {
   /** What an empty table says. */
   readonly empty: ReactNode;
 }
+
+/** The browser filter of a label filter (tasks with every one of the labels; none without labels). */
+export const labelFilters = (labels: readonly string[]): ColumnFilter[] =>
+  labels.length === 0 ? [] : [{ column: 'labels', kind: 'options', values: labels }];
 
 /** The cells of `rows` for `columns` (one selector; the same map while no cell changed). */
 function selectCells(
@@ -176,7 +181,7 @@ function cellText(t: (key: string) => string, names: Names, row: TaskRow, column
       return t(`tickets.status.${value as string}`);
     case 'urgency':
       return t(`tickets.urgency.${value as string}`);
-    case 'person':
+    case 'assignee':
       return names.person(row, value as string);
     case 'topic':
       return names.topic(row, value as string);
@@ -185,7 +190,7 @@ function cellText(t: (key: string) => string, names: Names, row: TaskRow, column
     case 'workgroup':
       return names.workgroup(row);
     case 'created':
-    case 'last_activity':
+    case 'activity':
       return names.time(value as string);
     default:
       return String(value);
@@ -198,7 +203,7 @@ function sortKey(t: (key: string) => string, names: Names, row: TaskRow, column:
   if (typeof value === 'number') return value;
   if (typeof value === 'boolean') return value ? 1 : 0;
   if (column === 'status' || column === 'urgency') return codeRank(column, value as string);
-  if (column === 'created' || column === 'last_activity') return value as string;
+  if (column === 'created' || column === 'activity') return value as string;
   const field = names.field(column);
   if (field?.type === 'date' || field?.type === 'text' || column === 'title') return value as string;
   return cellText(t, names, row, column, value).toLocaleLowerCase();
@@ -359,6 +364,8 @@ function ColumnFilterInput({
   people,
   topics,
   labels,
+  labelFilter,
+  onLabelFilter,
 }: {
   readonly column: string;
   readonly config: TableConfig;
@@ -369,6 +376,8 @@ function ColumnFilterInput({
   readonly people: readonly Person[];
   readonly topics: readonly { readonly id: string; readonly name: string }[];
   readonly labels: readonly Label[];
+  readonly labelFilter: readonly string[];
+  readonly onLabelFilter: (labels: readonly string[]) => void;
 }) {
   const { t } = useI18n();
   const name = names.column(column);
@@ -382,7 +391,7 @@ function ColumnFilterInput({
         ? STATUSES.map((value) => ({ value, label: t(`tickets.status.${value}`) }))
         : column === 'urgency'
           ? URGENCIES.map((value) => ({ value, label: t(`tickets.urgency.${value}`) }))
-          : column === 'person'
+          : column === 'assignee'
             ? [
                 { value: NONE, label: t('tickets.filter.none-person') },
                 ...people.map((p) => ({ value: p.id, label: p.name })),
@@ -409,15 +418,23 @@ function ColumnFilterInput({
     );
   }
   const field = names.field(column);
-  if (column === 'labels' || field?.type === 'single' || field?.type === 'multi') {
-    const options =
-      column === 'labels'
-        ? labels.map((label) => ({ id: label.id, label: label.name }))
-        : field!.options!.map((option) => ({ id: option.id, label: option.label }));
+  if (column === 'labels') {
+    // the dashboard's label filter (every chosen label), shared with the list
     return (
       <OptionsFilter
         label={name}
-        options={options}
+        options={labels.map((label) => ({ id: label.id, label: label.name }))}
+        values={labelFilter}
+        onChange={onLabelFilter}
+        testId={testId}
+      />
+    );
+  }
+  if (field?.type === 'single' || field?.type === 'multi') {
+    return (
+      <OptionsFilter
+        label={name}
+        options={field.options!.map((option) => ({ id: option.id, label: option.label }))}
         values={current?.kind === 'options' ? current.values : []}
         onChange={(values) => set({ column, kind: 'options', values })}
         testId={testId}
@@ -536,14 +553,14 @@ function CellEditor({
         await writeTaskFields(app.tasks, row, withValue(set, field.id, next));
       } else if (column === 'labels') {
         await writeTaskFields(app.tasks, row, withLabels(set, raw as readonly string[]));
-      } else if (column === 'title' || column === 'repository') {
+      } else if (column === 'title' || column === 'github_repo') {
         const meta = selectMeta(row.wg_id, row.task_id)(state) ?? EMPTY_META;
         const text = raw as string;
         await writeMeta(app.tasks, row, {
           title: column === 'title' ? text : meta.title,
           description: meta.description,
           githubOrg: meta.github_org,
-          githubRepo: column === 'repository' ? text : meta.github_repo,
+          githubRepo: column === 'github_repo' ? text : meta.github_repo,
         });
       } else {
         const text = raw as string;
@@ -552,7 +569,7 @@ function CellEditor({
             ? { status: text as TaskStatus }
             : column === 'urgency'
               ? { urgency: text as Urgency }
-              : column === 'person'
+              : column === 'assignee'
                 ? { assignee_id: text === '' ? null : text }
                 : { topic_id: text === '' ? null : text };
         await putFields(app.tasks, row, fields);
@@ -569,7 +586,7 @@ function CellEditor({
       ? STATUSES.map((item) => ({ id: item, label: t(`tickets.status.${item}`) }))
       : column === 'urgency'
         ? URGENCIES.map((item) => ({ id: item, label: t(`tickets.urgency.${item}`) }))
-        : column === 'person'
+        : column === 'assignee'
           ? [{ id: '', label: t('tickets.person.none') }, ...people.map((p) => ({ id: p.id, label: p.name }))]
           : column === 'topic'
             ? [{ id: '', label: t('tickets.topic.none') }, ...topics.map((p) => ({ id: p.id, label: p.name }))]
@@ -701,8 +718,8 @@ export function TableView(props: TableViewProps) {
   const now = useNow(true, 30_000);
   const [editing, setEditing] = useState<{ readonly task: string; readonly column: string } | null>(null);
   const filters = useMemo(
-    () => [...props.extraFilters, ...config.filters.filter((filter) => !HUB_COLUMNS.has(filter.column))],
-    [props.extraFilters, config.filters],
+    () => [...labelFilters(props.labelFilter), ...config.filters.filter((filter) => !HUB_COLUMNS.has(filter.column))],
+    [props.labelFilter, config.filters],
   );
   const filtersKey = JSON.stringify(filters);
   const wgsKey = JSON.stringify(wgs);
@@ -873,6 +890,8 @@ export function TableView(props: TableViewProps) {
                     people={people}
                     topics={[...topicsBy.values()].flat()}
                     labels={[...props.labels.values()].flat()}
+                    labelFilter={props.labelFilter}
+                    onLabelFilter={props.onLabelFilter}
                   />
                 </td>
               ))}

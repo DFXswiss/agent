@@ -114,6 +114,11 @@
     "body": "This browser has not joined the community yet.",
     "action": "Reload the page and try again."
   },
+  "conflict": {
+    "title": "Already there",
+    "body": "These two tasks are already linked in this way.",
+    "action": "Reload the page to see the link."
+  },
   "conflict_markers": {
     "title": "Markers left",
     "body": "A merged file has conflict markers.",

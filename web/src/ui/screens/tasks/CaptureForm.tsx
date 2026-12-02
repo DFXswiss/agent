@@ -163,6 +163,8 @@ export function CaptureForm({
     <form
       className="flex flex-col gap-3 rounded border border-gray-300 p-3"
       aria-labelledby={`${wgId}-heading`}
+      // the fields' own check says why a value does not fit (the browser's would block silently)
+      noValidate
       onSubmit={(event) => {
         event.preventDefault();
         void submit();

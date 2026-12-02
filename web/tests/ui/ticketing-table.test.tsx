@@ -13,7 +13,7 @@ import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
 import type { TaskRow } from '../../src/core/store/slices/tasks';
 import type { FieldDef } from '../../src/core/tasks/fields';
 import type { Label } from '../../src/core/tasks/labels';
-import { type ColumnFilter, DEFAULT_CONFIG, fieldColumn, type TableConfig } from '../../src/core/tasks/table';
+import { DEFAULT_CONFIG, fieldColumn, type TableConfig } from '../../src/core/tasks/table';
 import { I18nProvider } from '../../src/ui/i18n';
 import { TableView } from '../../src/ui/screens/tasks/TableView';
 import { NO_FILTERS, type TicketFilterValues } from '../../src/ui/screens/tasks/TicketFilters';
@@ -169,14 +169,14 @@ const ALL: TableConfig = {
     'title',
     'status',
     'urgency',
-    'person',
+    'assignee',
     'topic',
     'github_org',
-    'repository',
+    'github_repo',
     'labels',
     'workgroup',
     'created',
-    'last_activity',
+    'activity',
     ...FIELDS.map((field) => fieldColumn(field.id)),
   ],
   sort: null,
@@ -187,6 +187,7 @@ const ALL: TableConfig = {
 interface Seen {
   config: TableConfig;
   tickets: TicketFilterValues;
+  labels: readonly string[];
 }
 
 function mount(
@@ -194,17 +195,19 @@ function mount(
   options: {
     readonly config?: TableConfig;
     readonly fields?: readonly FieldDef[];
-    readonly extra?: readonly ColumnFilter[];
+    readonly labelFilter?: readonly string[];
     readonly listKey?: string | null;
     readonly labels?: ReadonlyMap<string, readonly Label[]>;
   } = {},
 ): Seen {
-  const seen: Seen = { config: options.config ?? ALL, tickets: NO_FILTERS };
+  const seen: Seen = { config: options.config ?? ALL, tickets: NO_FILTERS, labels: options.labelFilter ?? [] };
   function Harness() {
     const [config, setConfig] = useState<TableConfig>(seen.config);
     const [tickets, setTickets] = useState<TicketFilterValues>(NO_FILTERS);
+    const [labels, setLabels] = useState<readonly string[]>(seen.labels);
     seen.config = config;
     seen.tickets = tickets;
+    seen.labels = labels;
     return (
       <TableView
         org={t.org}
@@ -215,7 +218,8 @@ function mount(
         search=""
         githubOrg=""
         githubRepo=""
-        extraFilters={options.extra ?? []}
+        labelFilter={labels}
+        onLabelFilter={setLabels}
         config={config}
         onConfig={setConfig}
         tickets={tickets}
@@ -283,10 +287,10 @@ describe('the table view', () => {
     expect(value(A, 'title')).toBe('Rotate keys');
     expect(value(A, 'status')).toBe('To do');
     expect(value(A, 'urgency')).toBe('High');
-    expect(value(A, 'person')).toBe('Ada');
+    expect(value(A, 'assignee')).toBe('Ada');
     expect(value(A, 'topic')).toBe('Security');
     expect(value(A, 'github_org')).toBe('acme');
-    expect(value(A, 'repository')).toBe('acme/vault');
+    expect(value(A, 'github_repo')).toBe('acme/vault');
     expect(value(A, 'labels')).toBe('Backend, Legacy, Label');
     expect(value(A, 'workgroup')).toBe('Default');
     expect(value(A, 'created')).toContain(':01:00');
@@ -296,10 +300,10 @@ describe('the table view', () => {
     expect(value(A, fieldColumn(F.tags))).toBe('Red, Blue');
     expect(value(A, fieldColumn(F.due))).toBe('2026-12-01');
     // empty values
-    expect(value(B, 'person')).toBe('–');
+    expect(value(B, 'assignee')).toBe('–');
     expect(value(B, 'topic')).toBe('–');
     expect(value(B, 'labels')).toBe('–');
-    expect(value(B, 'repository')).toBe('–');
+    expect(value(B, 'github_repo')).toBe('–');
     // hints of held values: 12 outside 1-10, an archived option
     expect(within(cell(A, fieldColumn(F.dring))).getByTestId('table.hint')).toHaveAttribute('data-hint', 'misfit');
     expect(within(cell(A, fieldColumn(F.phase))).getByTestId('table.hint')).toHaveAttribute(
@@ -403,7 +407,7 @@ describe('the table view', () => {
     fireEvent.change(filter('status'), { target: { value: 'todo' } });
     expect(seen.tickets.status).toBe('todo');
     fireEvent.change(filter('urgency'), { target: { value: 'high' } });
-    fireEvent.change(filter('person'), { target: { value: 'none' } });
+    fireEvent.change(filter('assignee'), { target: { value: 'none' } });
     fireEvent.change(filter('topic'), { target: { value: TOPIC } });
     expect(seen.tickets).toMatchObject({ urgency: 'high', assignee: 'none', topic: TOPIC });
     // text filters
@@ -439,6 +443,7 @@ describe('the table view', () => {
     fireEvent.click(option('labels', L1));
     await waitFor(() => expect(rows().map((row) => row.dataset.task)).toEqual([A]));
     expect(filter('labels')).toHaveTextContent('1 chosen');
+    expect(seen.labels).toEqual([L1]);
     fireEvent.click(option('labels', L1));
     await waitFor(() => expect(rows()).toHaveLength(2));
     fireEvent.click(filter('labels'));
@@ -453,7 +458,7 @@ describe('the table view', () => {
 
   it('applies the dashboard filters outside the table', async () => {
     const { t } = await world();
-    mount(t, { extra: [{ column: 'labels', kind: 'options', values: [L1] }] });
+    mount(t, { labelFilter: [L1] });
     await waitFor(() => expect(rows().map((row) => row.dataset.task)).toEqual([A]));
   });
 });
@@ -480,9 +485,9 @@ describe('inline edit', () => {
     };
     await edit(A, 'status', 'completed');
     await edit(A, 'urgency', 'urgent');
-    await edit(A, 'person', '');
+    await edit(A, 'assignee', '');
     await edit(A, 'topic', '');
-    await edit(B, 'person', t.me.id);
+    await edit(B, 'assignee', t.me.id);
     await edit(B, 'topic', TOPIC);
     expect(put).toEqual([
       { status: 'completed' },
@@ -519,21 +524,23 @@ describe('inline edit', () => {
     });
     fireEvent.click(within(cell(A, 'title')).getByTestId('table.edit.save'));
     await waitFor(() => expect(within(cell(A, 'title')).queryByTestId('table.edit')).toBeNull());
-    fireEvent.click(within(cell(B, 'repository')).getByTestId('table.edit.open'));
-    fireEvent.change(within(cell(B, 'repository')).getByTestId('table.edit.input'), { target: { value: 'acme/logs' } });
-    fireEvent.click(within(cell(B, 'repository')).getByTestId('table.edit.save'));
+    fireEvent.click(within(cell(B, 'github_repo')).getByTestId('table.edit.open'));
+    fireEvent.change(within(cell(B, 'github_repo')).getByTestId('table.edit.input'), {
+      target: { value: 'acme/logs' },
+    });
+    fireEvent.click(within(cell(B, 'github_repo')).getByTestId('table.edit.save'));
     await waitFor(() => expect(t.client.of('POST /v1/events')).toHaveLength(2));
     // a repository whose owner is not the organisation is refused
-    fireEvent.click(within(cell(A, 'repository')).getByTestId('table.edit.open'));
-    fireEvent.change(within(cell(A, 'repository')).getByTestId('table.edit.input'), { target: { value: 'other/x' } });
-    fireEvent.click(within(cell(A, 'repository')).getByTestId('table.edit.save'));
+    fireEvent.click(within(cell(A, 'github_repo')).getByTestId('table.edit.open'));
+    fireEvent.change(within(cell(A, 'github_repo')).getByTestId('table.edit.input'), { target: { value: 'other/x' } });
+    fireEvent.click(within(cell(A, 'github_repo')).getByTestId('table.edit.save'));
     await waitFor(() =>
-      expect(within(cell(A, 'repository')).getByTestId('table.edit.error')).toHaveAttribute(
+      expect(within(cell(A, 'github_repo')).getByTestId('table.edit.error')).toHaveAttribute(
         'data-code',
         'request_invalid',
       ),
     );
-    expect(within(cell(A, 'repository')).getByTestId('table.edit.error')).toHaveTextContent('does not fit');
+    expect(within(cell(A, 'github_repo')).getByTestId('table.edit.error')).toHaveTextContent('does not fit');
   });
 
   it('edits labels and custom values as a new task.fields, a unique text checked first', async () => {

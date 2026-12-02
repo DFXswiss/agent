@@ -114,6 +114,11 @@
     "body": "Dieser Browser ist der Community noch nicht beigetreten.",
     "action": "Lade die Seite neu und versuche es noch einmal."
   },
+  "conflict": {
+    "title": "Schon vorhanden",
+    "body": "Diese beiden Aufgaben sind bereits so verknüpft.",
+    "action": "Lade die Seite neu, um die Verknüpfung zu sehen."
+  },
   "conflict_markers": {
     "title": "Marker übrig",
     "body": "Eine Datei hat Konfliktmarker.",
