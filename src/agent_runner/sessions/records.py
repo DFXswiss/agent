@@ -51,6 +51,7 @@ FAILURE_REASONS = frozenset(
         "model_access_unavailable",
         "vm_start_failed",
         "vm_set_aside",
+        "local_unreachable",
         "guest_unreachable",
         "sandbox_failed",
         "agent_start_failed",

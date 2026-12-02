@@ -316,6 +316,7 @@
         "device_failed",
         "vm_set_aside",
         "stalled",
+        "local_unreachable",
         "skills_unavailable"
       ],
       "description": "enums/session-failure-reasons.json"

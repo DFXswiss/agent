@@ -95,6 +95,7 @@ SESSION_FAILURE_REASONS = frozenset(
         "device_failed",
         "vm_set_aside",
         "stalled",
+        "local_unreachable",
         "skills_unavailable",
     }
 )
