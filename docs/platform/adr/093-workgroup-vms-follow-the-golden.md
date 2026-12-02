@@ -333,7 +333,8 @@ kept its VM; a guest without the export route kept it until a member switched by
    task carries it out with the steps of section 2 also for a VM on the newest golden (`GoldenSwitch.replace`): idle
    sessions paused, final checkpoints at the stop, a fresh VM of the newest golden, then the old one deleted. The
    request waits while a session works or another hold applies, and ends once the VM is gone. No `upgrade` status is
-   sent for a VM on the newest golden.
+   sent for a VM on the newest golden. While the request waits the VM is closed for new sessions like after
+   `agent-runner vm cordon` (ADR-075 addendum 10), so the placement no longer keeps it busy.
 
 ### Consequences
 - After the next release every VM whose sessions rest moves within one pass; one on a guest below the minimum moves

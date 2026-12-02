@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from agent_guest import contract_version
 from agent_runner.github import keeper
 from agent_runner.operations import pipeline as pipeline_module
 from agent_runner.subagents import guest_features
@@ -25,15 +26,17 @@ FAILING = {"kind": "error", "status": 502, "times": 1}
 ROUTE = "GET /repos/{owner}/{repo}"
 
 
-async def guest_at(r: R10, version: str) -> None:
+async def guest_at(r: R10, version: str, changes: tuple[str, ...] = ()) -> None:
     async with r.ok.env.pool.connection() as conn:
-        await conn.execute("UPDATE runner.golden SET guest_version = %s", (version,))
+        await conn.execute(
+            "UPDATE runner.golden SET guest_version = %s, guest_changes = %s", (version, list(changes))
+        )
 
 
 def test_a_held_operation_tells_the_agent_why_and_until_when(store_dsn: str, github: GitHub, tmp_path: Any) -> None:
     async def body(r: R10) -> None:
         sid = await r.session()
-        await guest_at(r, "0.33.0")
+        await guest_at(r, contract_version.version(), (guest_features.WAITING.name,))
         pipeline = r.ok.pipeline
         github.faults({"route": ROUTE, **LIMITED})
         op = await r.run(sid, "github.checkout", {"repo": REPO})

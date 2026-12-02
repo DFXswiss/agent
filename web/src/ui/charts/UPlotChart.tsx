@@ -3,7 +3,9 @@
 // of this chunk (section 10.2, no runtime `<style>`). The legend is uPlot's (live values under the cursor); the tooltip
 // (an element of uPlot's cursor layer, so its position is the cursor's) follows the cursor with the bucket time and the
 // values; axis ticks use the active locale (24-hour times). The chart follows the width of its container and is built
-// again only when its data or labels change (the formatters are read from the newest props). With a preview
+// again only when its labels, its top or its preview's presence or texts change (the formatters are read from the newest
+// props); new points – a new read, or a preview that moves with the page's clock – are set into it (`setData`), so the
+// tooltip, the series hidden in the legend and the canvas stay. With a preview
 // (`ChartPreview`, ADR-091 section 3d) every series has a second, dashed and stepped part from now on (named with the
 // preview's mark in the legend), the preview's area its background, caption and the line "now".
 import { useEffect, useLayoutEffect, useRef } from 'react';
@@ -102,17 +104,30 @@ function previewPlugin(current: { readonly current: ChartProps }): uPlot.Plugin 
   };
 }
 
+/** The series of `props` as uPlot takes them: the times, then per series its values – with a preview its measured and
+ *  its foreseen part (`splitAt`). */
+function aligned({ data, preview }: ChartProps): uPlot.AlignedData {
+  const series = data.series.flatMap((item) => {
+    if (preview === undefined) return [item.values];
+    const parts = splitAt(data.x, item.values, preview.from);
+    return [parts.measured, parts.foreseen];
+  });
+  return [data.x, ...series] as uPlot.AlignedData;
+}
+
 export default function UPlotChart(props: ChartProps) {
   const host = useRef<HTMLDivElement>(null);
   const latest = useRef(props);
+  const built = useRef<uPlot | null>(null);
   useLayoutEffect(() => {
     latest.current = props;
   });
   const { data, yMax } = props;
   const labels = props.labels.join('\n');
-  // the chart is built again when the preview's start or one of its texts changes (a new language): the legend names
-  // the foreseen part when it is built, the canvas draws the caption and "now"
+  // the chart is built again when a preview comes or goes or one of its texts changes (a new language): the legend
+  // names the foreseen part when it is built, the canvas draws the caption and "now"; its start (`from`) is new data
   const from = props.preview?.from ?? null;
+  const ahead = from !== null;
   const texts = [props.preview?.mark, props.preview?.caption, props.preview?.short, props.preview?.now].join('\n');
   useEffect(() => {
     const element = host.current!;
@@ -132,7 +147,7 @@ export default function UPlotChart(props: ChartProps) {
         ...names.flatMap((label, index) => [
           { label, stroke: colorOf(index), width: 2, spanGaps: false, value },
           // the foreseen part: dashed, as steps (a value holds until the next point), named as the preview
-          ...(from === null
+          ...(!ahead
             ? []
             : [
                 {
@@ -163,17 +178,10 @@ export default function UPlotChart(props: ChartProps) {
       ],
       // from zero, with headroom (or up to the fixed top); at least one unit high (an all-zero series still gets an axis)
       scales: { y: { range: (_plot, _min, max) => [0, yMax ?? Math.max(max * 1.1, 1)] } },
-      plugins: [tooltipPlugin(latest, tooltip), ...(from === null ? [] : [previewPlugin(latest)])],
+      plugins: [tooltipPlugin(latest, tooltip), ...(ahead ? [previewPlugin(latest)] : [])],
     };
-    const aligned = [
-      data.x,
-      ...data.series.flatMap((series) => {
-        if (from === null) return [series.values];
-        const parts = splitAt(data.x, series.values, from);
-        return [parts.measured, parts.foreseen];
-      }),
-    ] as uPlot.AlignedData;
-    const plot = new uPlot(options, aligned, element);
+    const plot = new uPlot(options, aligned(latest.current), element);
+    built.current = plot;
     plot.over.append(tooltip);
     const observer = new ResizeObserver(() =>
       plot.setSize({ width: Math.max(element.clientWidth, 200), height: HEIGHT }),
@@ -182,8 +190,13 @@ export default function UPlotChart(props: ChartProps) {
     return () => {
       observer.disconnect();
       plot.destroy();
+      built.current = null;
     };
-  }, [data, labels, yMax, from, texts]);
+  }, [labels, yMax, ahead, texts]);
+  // new points or a new start of the preview: into the chart as it is (built just before when it was built again)
+  useEffect(() => {
+    built.current!.setData(aligned(latest.current));
+  }, [data, from]);
   return (
     <div data-testid="monitoring.chart.canvas">
       <div ref={host} aria-hidden="true" />

@@ -129,6 +129,7 @@ describe('organization lists at volume', () => {
       workgroups: wgs,
       explicit: wgs,
       org: false,
+      selfJoined: false,
       hub: null,
     }));
     show(<DeviceList rows={rows} admin={false} toOrg={false} names={names} onOpen={() => undefined} />);

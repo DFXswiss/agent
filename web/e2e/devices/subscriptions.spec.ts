@@ -168,7 +168,7 @@ test('"net free" over time stands at the top: a line per category and provider, 
     );
   const phone = info.project.name.startsWith('mobile');
   if (phone) {
-    // a sparkline of every line, labelled with its newest measured value as now (never a foreseen one) and the
+    // a sparkline of every line, labelled with its value at now (the list's figure, never a foreseen one) and the
     // preview's caption, with its dashed preview and the dot where the line reaches 100 %
     const spark = history.getByTestId('monitoring.chart.sparkline');
     await expect(spark).toHaveText('DFX Workspace · Claude: 29.5% (now) · Preview · without further use');
