@@ -292,16 +292,29 @@ overview with the list of its chosen tile, the composer, the subscriptions.
 
 - **One overview of all tasks** first, at the very top (`core/attention/tiles.ts`; the counting of
   contracts/changes/HOME-COUNTS.md): one set of tiles with one way of counting, summed over every organization of the
-  user (`…/attention/summary` of each org) – "Needs a decision" (`open_waiting`: `needs_decision`, a question, an
-  approval or a decision of a person), "No agent" (`open_no_agent`: `blocked` and `done` without `done/closed`, with
-  "of which n stuck" = `blocked`) and "Running" (`open_working`: `working`). Every task that is not closed counts in
-  exactly one of the three; their sum is shown as "n open". Beside them, apart and not part of the sum, "Finished
-  today" (`done_since`, `since` = local midnight; a finished task that is not closed also counts in "No agent"). There
-  is no second set of counters on the page. The head links the task dashboard (§5.1a).
+  user (`…/attention/summary` of each org) – one tile per situation instead of the collective tile "No agent"
+  (HOT-53, [ADR-387](../adr/387-tasks-the-system-books-as-completed.md) §3; the owner on 2026-12-01: „dann muss es
+  auch im system so gebucht und angezeigt werden“):
+
+  | Tile | English | Deutsch | Counter: records |
+  |---|---|---|---|
+  | `answer` | Waiting for an answer | Wartet auf Antwort | `open_answer`: `needs_decision/question`, `approval` |
+  | `person` | With a person | Bei einer Person | `open_person`: `needs_decision/assigned` (the entry names the person) |
+  | `merge` | Waiting for the merge | Wartet auf Merge | `open_merge`: `needs_decision/merge` (the entry names its pull requests, `PullLine`) |
+  | `decision` | Needs a decision | Braucht eine Entscheidung | `open_decision`: every other `needs_decision` (a connection, credit, a computer, model quota) and the user's subscriptions that need their owner |
+  | `stuck` | Stuck | Steckt fest | `open_stuck`: `blocked` (what somebody must push; its restart is HOT-51's) |
+  | `result` | Result ready | Ergebnis liegt vor | `open_result`: `done` without `done/closed` – the agent ended its turn and nobody booked the task done |
+  | `working` | Running | Läuft | `open_working`: `working` |
+
+  Every task that is not closed counts in exactly one of them; their sum is shown as "n open" (the same numbers as
+  the task dashboard, §5.1a, and `task overview`). Beside them, apart and not part of the sum, "Finished today"
+  (`closed_since`, `since` = local midnight: the tasks closed today, by a person, by the system after their pull
+  requests ended, or by their agent). There is no second set of counters on the page. The head links the task
+  dashboard (§5.1a).
 - **A tile is a switch**: right below the tiles the list of exactly its tasks of the shown organization
-  (`?show=waiting|no_agent|working|done`; "Needs a decision" while the address names none, so what needs a person
-  comes first): the lists `needs_decision`, `…/attention?overview=no_agent`, `working` and `done` with `since` = local
-  midnight (the latter with the link to the default workgroup's task list). Every other organization with tasks in
+  (`?show=answer|person|merge|decision|stuck|result|working|done`; "Waiting for an answer" while the address names
+  none, so what needs a person comes first): the lists `…/attention?situation=<tile>` and, for "Finished today",
+  `…/attention?situation=closed` with `since` = local midnight (with the link to the default workgroup's task list). Every other organization with tasks in
   the chosen tile is named with its number as a link to the same tile there. The shown organization's numbers follow
   its live channel, the others are loaded again after a reconnect and every 30 s. The navigation entry Home (sidebar,
   navigation row, phone bottom bar) carries the count of decisions on the user's own tasks
@@ -584,11 +597,11 @@ task without a main session "Start agent" (its first prompt: title, blank line, 
 **Task dashboard (KOR-77, [ADR-108](../adr/108-task-dashboard.md)).** §5.1a is the dashboard of every task the
 user reads: every organization of `GET /v1/me` with a verified log and every readable workgroup there, captured tasks
 and agent tasks in one list; with several organizations each row names "organization · workgroup", and the filters
-offer the organization and the workgroups of all of them. On top the counters of the start page's three groups of
-the open tasks ("In progress", "Waiting for a question", "No agent"; the hub's `overview`, a captured task that was
-never started has no agent), then per status and per urgency
+offer the organization and the workgroups of all of them. On top the counters of the start page's tiles of the open
+tasks (HOT-53: the situations, the hub's `by_situation` and filter `situation`; a captured task that was never started
+has no agent and counts as "Result ready" until a person or the system books it), then per status and per urgency
 (`GET /v1/orgs/{org}/tasks/counts` per organization shown, summed; under the hub filters of the list); a click on a
-counter sets that filter, a second click clears it (the three groups are also a filter of both task lists). They load
+counter sets that filter, a second click clears it (the tiles are also a filter of both task lists). They load
 again when a filter changes, when a row of the shown workgroups appears or changes its state, status or urgency, and
 after a reconnect; a list filtered by group loads again then too (a row frame does not carry the group); a failed request keeps
 the last numbers and says so. Sort: latest activity (default), newest, most urgent (`order=urgency`). Home links the

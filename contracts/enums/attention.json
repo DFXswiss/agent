@@ -11,7 +11,8 @@
         "credit_empty",
         "device_missing",
         "quota_choice",
-        "assigned"
+        "assigned",
+        "merge"
       ]
     },
     {

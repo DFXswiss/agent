@@ -14,16 +14,16 @@ export interface HubFilter {
   readonly urgency?: string | null;
   readonly assignee?: string | null;
   readonly topic?: string | null;
-  /** The overview of the open tasks (`working`, `waiting`, `no_agent`): the start page's three groups, read by the
-   * hub from the tasks' attention records (ADR-108). */
+  /** The situation of the open tasks (HOT-53: `answer`, `person`, `merge`, `decision`, `stuck`, `result`,
+   * `working`): the start page's tiles, read by the hub from the tasks' attention records (query `situation`). */
   readonly overview?: string | null;
   readonly order?: string | null;
 }
 
 const NAMES = ['state', 'status', 'urgency', 'assignee', 'topic', 'overview', 'order'] as const;
 
-/** The overview of the open tasks: in progress, waiting for a question, no agent. */
-export const OVERVIEWS = ['working', 'waiting', 'no_agent'] as const;
+/** The situations of the open tasks, the tiles of the start page (HOT-53, `agent_hub.attention.derive.SITUATIONS`). */
+export const OVERVIEWS = ['answer', 'person', 'merge', 'decision', 'stuck', 'result', 'working'] as const;
 export type Overview = (typeof OVERVIEWS)[number];
 
 /**
@@ -89,7 +89,8 @@ export function filterParams(key: string | null, params: URLSearchParams, withOr
   const filter = parseFilter(key);
   for (const name of NAMES) {
     const value = filter[name];
-    if (value != null && (withOrder || name !== 'order')) params.set(name, value);
+    // the situation of the open tasks is the hub's query parameter `situation` (HOT-53)
+    if (value != null && (withOrder || name !== 'order')) params.set(name === 'overview' ? 'situation' : name, value);
   }
 }
 

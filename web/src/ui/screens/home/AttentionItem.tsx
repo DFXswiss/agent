@@ -15,7 +15,7 @@ import { actionOf } from '../../../core/attention/view';
 import { parseTime } from '../../../core/encoding/time';
 import { formatEventTime, localTimeZone } from '../../../core/i18n';
 import { type OrgState, WG } from '../../../core/log/state';
-import type { Category, ListKind } from '../../../core/store/slices/attention';
+import { CATEGORIES, type Category, type ListKind } from '../../../core/store/slices/attention';
 import type { Directory } from '../../../core/tasks/directory';
 import { taskPlacement } from '../../../core/tasks/placement';
 import { useStore } from '../../hooks/useStore';
@@ -29,7 +29,7 @@ import { SessionTree } from './SessionTree';
 export interface AttentionItemProps {
   readonly org: string;
   readonly id: string;
-  /** The list the entry is shown in; an entry of the list `no_agent` reads as its record's own category. */
+  /** The list the entry is shown in; an entry of a list that is no category reads as its record's own category. */
   readonly category: ListKind;
   readonly state: OrgState;
   readonly userId: string;
@@ -41,7 +41,10 @@ function Item({ org, id, category: list, state, userId, directory, now }: Attent
   const { app } = useAppEnv();
   const { t, locale } = useI18n();
   const row = useStore((store) => store.attention.rows[id]!, app.store);
-  const category: Category = list === 'no_agent' ? (row.category as Category) : list;
+  // a list of an overview, a situation or the closed tasks reads as its record's own category
+  const category: Category = (CATEGORIES as readonly string[]).includes(list)
+    ? (list as Category)
+    : (row.category as Category);
   const task = useStore((store) => store.tasks.tasks[id], app.store);
   const main = task?.main_session_id ?? null;
   const agent = useStore(

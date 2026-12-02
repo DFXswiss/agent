@@ -229,7 +229,8 @@ SPEC_WAITING_REASONS = (
 SPEC_ATTENTION = {
     "needs_decision": (
         "since_asc",
-        "question approval connection_missing credit_empty device_missing quota_choice assigned",  # ADR-351
+        # ADR-351 (assigned), HOT-53 (merge)
+        "question approval connection_missing credit_empty device_missing quota_choice assigned merge",
     ),
     "blocked": (
         "since_desc",

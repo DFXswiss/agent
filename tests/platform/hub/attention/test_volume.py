@@ -156,6 +156,12 @@ def test_thousands_of_tasks_with_deep_subagent_trees(situation: Situation) -> No
         keys = [(item["attention"]["since"], item["attention"]["task_id"]) for item in no_agent]
         assert keys == sorted(keys, reverse=True)
         summary = actor.browser.get(f"/v1/orgs/{situation.desk.org}/attention/summary").json()
+        # the situations split the open tasks once more (HOT-53): stuck is `blocked`, the result the idle tasks
+        situations = ("answer", "person", "merge", "decision", "stuck", "result", "working")
+        assert sum(summary.pop(f"open_{name}") for name in situations[:-1]) + summary["open_working"] + closed == len(
+            seen
+        )
+        assert summary.pop("closed_since") <= summary["done_since"]
         assert summary == {
             "needs_decision": counts["needs_decision"],
             "needs_decision_mine": len(mine),

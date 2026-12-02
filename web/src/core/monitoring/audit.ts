@@ -121,6 +121,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'platform.user_decertify',
   'platform.user_invite',
   'pr.linked',
+  'pr.outcome',
   'pr.unlinked',
   'prompt.withdraw',
   'read.agent.handover',

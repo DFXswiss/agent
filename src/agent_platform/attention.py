@@ -36,6 +36,9 @@ OVERVIEW_CATEGORIES = {"working": ("working",), "waiting": ("needs_decision",), 
 OVERVIEW_KEYS = ("open_working", "open_waiting", "open_no_agent")
 """The summary counts of the overview and their names in the answer of `task overview`."""
 OVERVIEW_NAMES = {"open_working": "working", "open_waiting": "waiting", "open_no_agent": "no_agent"}
+SITUATIONS = ("answer", "person", "merge", "decision", "stuck", "result", "working")
+"""The situations of the open tasks, the start page's tiles (HOT-53, `agent_hub.attention.derive.SITUATIONS`); the
+summary counts them as `open_<situation>`."""
 ASKING = {"question": "human.question", "approval": "human.approval"}
 """Reason -> the operation type whose `operation.params` holds the question."""
 SUMMARY_KEYS = ("needs_decision", "needs_decision_mine", "blocked", "working", "done_since")
@@ -189,6 +192,13 @@ def _overview(answer: dict[str, Any]) -> dict[str, int] | None:
     return {OVERVIEW_NAMES[key]: answer[key] for key in OVERVIEW_KEYS}
 
 
+def _situations(answer: dict[str, Any]) -> dict[str, int] | None:
+    """The situations of the open tasks of a summary (HOT-53), None from a hub of an older release."""
+    if not all(type(answer.get(f"open_{name}")) is int for name in SITUATIONS):
+        return None
+    return {name: answer[f"open_{name}"] for name in SITUATIONS}
+
+
 def task_list(account: Account, org: str, state: str, *, mine: bool, limit: int) -> dict[str, Any]:
     """One category of the org's situation view, or one overview of its open tasks (`waiting`, `no-agent`), with titles
     (and the questions of `needs-decision` and `waiting`)."""
@@ -225,23 +235,36 @@ def _status_of(account: Account, org: str) -> dict[str, Any]:
 
 
 def overview(account: Account, org: str | None) -> dict[str, Any]:
-    """The start page's three numbers of the open tasks (`working`, `waiting`, `no_agent`): summed over every org of the
-    user (or one org), with the numbers of each org. The hub assigns every open task to exactly one of them."""
+    """The start page's three numbers of the open tasks (`working`, `waiting`, `no_agent`) and its tiles, the situations
+    (HOT-53: `situations`, while every org's hub counts them): summed over every org of the user (or one org), with the
+    numbers of each org. The hub assigns every open task to exactly one of the three and one situation."""
     if org is not None:
         orgs = [_org(account, org)]
     else:
         orgs = [str(item.get("org_id")) for item in account.me().get("orgs", [])]
     total = dict.fromkeys(OVERVIEW_CATEGORIES, 0)
+    situations: dict[str, int] | None = dict.fromkeys(SITUATIONS, 0)
     each = []
     for found in orgs:
         reader = Reader(account, found)
-        numbers = _overview(reader.counters())
+        counters = reader.counters()
+        numbers = _overview(counters)
         if numbers is None:
             raise PlatformError("hub_refused", reason="response_invalid")
         for name, count in numbers.items():
             total[name] += count
-        each.append({"org_id": found, "name": reader.names.org, **numbers})
-    return {"overview": total, "orgs": each}
+        entry: dict[str, Any] = {"org_id": found, "name": reader.names.org, **numbers}
+        split = _situations(counters)
+        if split is None or situations is None:
+            situations = None
+        else:
+            entry["situations"] = split
+            situations = {name: situations[name] + split[name] for name in SITUATIONS}
+        each.append(entry)
+    answer: dict[str, Any] = {"overview": total, "orgs": each}
+    if situations is not None:
+        answer["situations"] = situations
+    return answer
 
 
 def status(account: Account, org: str | None) -> dict[str, Any]:

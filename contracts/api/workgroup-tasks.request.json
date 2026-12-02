@@ -63,6 +63,19 @@
         "no_agent"
       ],
       "description": "only the open tasks of one overview of the start page, read from their attention record (agent_hub.attention.derive.OVERVIEW: working = category working, waiting = needs_decision, no_agent = blocked and done without done/closed; ADR-108 section 1)"
+    },
+    "situation": {
+      "type": "string",
+      "enum": [
+        "answer",
+        "person",
+        "merge",
+        "decision",
+        "stuck",
+        "result",
+        "working"
+      ],
+      "description": "only the open tasks of one situation of the start page, read from their attention record (agent_hub.attention.derive.SITUATIONS, HOT-53)"
     }
   },
   "additionalProperties": false

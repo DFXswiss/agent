@@ -2,12 +2,14 @@
 // tasks, then the composer, then the subscriptions.
 //
 // - First the overview (`Overview.tsx`, `core/attention/tiles.ts`): one set of tiles over every org and workgroup the
-//   user reads – "Needs a decision", "No agent", "Running" (every open task in exactly one, their sum "open") and
-//   "Finished today". A tile is a switch (`?show=waiting|no_agent|working|done`, "Needs a decision" while the address
-//   names none): right below it the list of exactly its tasks of this org, a windowed list paged by the hub
+//   user reads – one per situation of the open tasks (HOT-53: "Waiting for an answer", "With a person", "Waiting for
+//   the merge", "Needs a decision", "Stuck", "Result ready", "Running"; every open task in exactly one, their sum
+//   "open") and "Finished today". A tile is a switch (`?show=answer|person|merge|decision|stuck|result|working|done`,
+//   "Waiting for an answer" while the address names none): right below it the list of exactly its tasks of this org,
+//   a windowed list paged by the hub
 //   (`AttentionGroup.tsx`). The switch "By situation | By person" (section 4.0a, ADR-095 section 5; kept in the URL as
 //   `?by=person`) shows one row per person with their main agents instead of the list (`people/PeopleView.tsx`).
-// - The list of the tile "Needs a decision" starts with the user's subscriptions that need a login or a check for
+// - The list of the tile "Needs a decision" (`decision`) starts with the user's subscriptions that need a login or a check for
 //   humans (`SubscriptionRequests`, 2026-12-01), counted in the number of that tile (not in the sum of the open tasks:
 //   they are no task); they stay until the hub no longer names the need.
 // - Then a compact composer (section 4.1): the context line with the organization and the workgroup selector
@@ -119,7 +121,7 @@ export function HomeScreen() {
           directory={directory}
           now={now}
           {...(show === 'done' && { extra: allTasks })}
-          {...(show === 'waiting' && {
+          {...(show === 'decision' && {
             lead: <SubscriptionRequests rows={subscriptions.rows} now={now} />,
             leading: requests,
           })}

@@ -3,9 +3,23 @@ groups of the start page and the task dashboard, except a closed task."""
 
 from __future__ import annotations
 
+from dataclasses import replace
+from uuid import UUID
+
 import pytest
 
-from agent_hub.attention.derive import CATEGORIES, OVERVIEW, overview_of
+from agent_hub.attention.derive import (
+    CATEGORIES,
+    OVERVIEW,
+    SITUATION_OVERVIEW,
+    SITUATIONS,
+    Attention,
+    Inputs,
+    derive,
+    overview_of,
+    situation_of,
+    situation_reasons,
+)
 
 
 @pytest.mark.parametrize(
@@ -30,3 +44,51 @@ def test_one_overview_per_record(category: str, reason: str, expected: str | Non
 def test_every_category_is_in_one_overview() -> None:
     named = [category for categories in OVERVIEW.values() for category in categories]
     assert sorted(named) == sorted(CATEGORIES)
+
+
+@pytest.mark.parametrize(
+    ("category", "reason", "expected"),
+    [
+        ("needs_decision", "question", "answer"),
+        ("needs_decision", "approval", "answer"),
+        ("needs_decision", "assigned", "person"),
+        ("needs_decision", "merge", "merge"),
+        ("needs_decision", "credit_empty", "decision"),
+        # a reason a later release adds stays in its category's situation for every other reason
+        ("needs_decision", "later_reason", "decision"),
+        ("blocked", "quota_wait", "stuck"),
+        ("done", "idle", "result"),
+        ("done", "later_reason", "result"),
+        ("done", "closed", None),
+        ("working", "queued", "working"),
+        ("unknown", "x", None),
+    ],
+)
+def test_one_situation_per_record(category: str, reason: str, expected: str | None) -> None:
+    """HOT-53: the start page's tiles - one situation per record of an open task, none for a closed one."""
+    assert situation_of(category, reason) == expected
+
+
+def test_every_situation_lies_in_one_overview_and_covers_every_reason_once() -> None:
+    for category, (_order, reasons) in CATEGORIES.items():
+        for reason in reasons:
+            situation = situation_of(category, reason)
+            overview = overview_of(category, reason)
+            assert (situation is None) == (overview is None), (category, reason)
+            if situation is not None:
+                assert SITUATION_OVERVIEW[situation] == overview, (category, reason)
+                found, listed, negated = situation_reasons(situation)
+                assert found == category, (category, reason)
+                assert (reason in listed) != negated, (category, reason)
+    assert set(SITUATION_OVERVIEW) == set(SITUATIONS)
+
+
+def test_an_idle_task_with_an_open_pull_request_waits_for_the_merge() -> None:
+    idle = Inputs(task_state="idle", task_reason=None)
+    assert derive(idle) == Attention("done", "idle")
+    assert derive(replace(idle, pulls_open=True)) == Attention("needs_decision", "merge")
+    # an assignment to a person who has not begun comes first
+    person = UUID("0190f000-0000-7000-8000-0000000000a1")
+    assert derive(replace(idle, pulls_open=True, assigned_to=person)) == Attention(
+        "needs_decision", "assigned", "user", person
+    )

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/orgs-attention-summary.response.json",
   "title": "GET /v1/orgs/{org}/attention/summary response",
-  "description": "Body of a successful response to GET /v1/orgs/{org}/attention/summary (03-api.md section 4.6, KOR-39): counts over the readable workgroups; done_since counts done records with since at or after the parameter; open_working, open_waiting and open_no_agent are the overview of the open tasks (every task that is not closed in exactly one of them).",
+  "description": "Body of a successful response to GET /v1/orgs/{org}/attention/summary (03-api.md section 4.6, KOR-39): counts over the readable workgroups; done_since counts done records with since at or after the parameter; open_working, open_waiting and open_no_agent are the overview of the open tasks (every task that is not closed in exactly one of them). closed_since is the closed part of done_since; open_answer, open_person, open_merge, open_decision, open_stuck, open_result and open_working are the situations of the open tasks (HOT-53; every task that is not closed in exactly one of them).",
   "type": "object",
   "properties": {
     "needs_decision": {
@@ -31,6 +31,34 @@
     "open_no_agent": {
       "$ref": "../common.json#/$defs/count",
       "description": "open tasks no agent works on and nobody is asked about (category blocked, and done except done/closed)"
+    },
+    "closed_since": {
+      "$ref": "../common.json#/$defs/count",
+      "description": "the closed part of done_since: tasks closed since the parameter, by a person, the system or their agent (HOT-53, \"Finished today\")"
+    },
+    "open_answer": {
+      "$ref": "../common.json#/$defs/count",
+      "description": "open tasks whose question or approval waits for its person (needs_decision/question, approval)"
+    },
+    "open_person": {
+      "$ref": "../common.json#/$defs/count",
+      "description": "open tasks assigned to a person who has not begun (needs_decision/assigned)"
+    },
+    "open_merge": {
+      "$ref": "../common.json#/$defs/count",
+      "description": "open tasks whose own pull request waits for the merge (needs_decision/merge)"
+    },
+    "open_decision": {
+      "$ref": "../common.json#/$defs/count",
+      "description": "open tasks waiting for another decision of a person (every other needs_decision reason)"
+    },
+    "open_stuck": {
+      "$ref": "../common.json#/$defs/count",
+      "description": "open tasks that are stuck (category blocked)"
+    },
+    "open_result": {
+      "$ref": "../common.json#/$defs/count",
+      "description": "open tasks whose agent ended its turn, nothing open, nobody booked them done (done/idle)"
     }
   },
   "required": [
@@ -41,7 +69,14 @@
     "done_since",
     "open_working",
     "open_waiting",
-    "open_no_agent"
+    "open_no_agent",
+    "closed_since",
+    "open_answer",
+    "open_person",
+    "open_merge",
+    "open_decision",
+    "open_stuck",
+    "open_result"
   ],
   "additionalProperties": false
 }

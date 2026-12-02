@@ -340,8 +340,20 @@ def test_the_dashboard_counters(desk: Desk) -> None:
         # the agent task works; the open captured task of the reader waits for the reader (ADR-351), the other one has
         # no agent; the completed one is not open
         "by_overview": {"working": 1, "waiting": 1, "no_agent": 1},
+        # the same tasks by situation (HOT-53): it waits for the reader as a person, the other one's result is ready
+        "by_situation": {
+            "answer": 0,
+            "person": 1,
+            "merge": 0,
+            "decision": 0,
+            "stuck": 0,
+            "result": 1,
+            "working": 1,
+        },
         "total": 4,
     }
+    assert counted("situation=person")["total"] == 1
+    assert counted("situation=result")["by_status"] == {"todo": 1, "inProgress": 0, "completed": 0}
     no_agent = counted("overview=no_agent")
     assert (no_agent["by_overview"], no_agent["by_status"], no_agent["total"]) == (
         everything["by_overview"],

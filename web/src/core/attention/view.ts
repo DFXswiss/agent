@@ -30,6 +30,8 @@ export const REASONS: Readonly<Record<Category, readonly string[]>> = {
     'quota_choice',
     // a task captured for another person waits for that person (ADR-351); its next step is "Open task"
     'assigned',
+    // its own pull request waits for the merge (HOT-53); the entry names the pull request (`PullLine`)
+    'merge',
   ],
   blocked: [
     'session_failed',

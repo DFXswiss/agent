@@ -25,7 +25,9 @@
    `working/working`;
 6. task `idle` → a main session reason of `IDLE_REASONS` → its record (ref: the session); a task without a main session
    that waits as `todo` for another person than its owner (`Inputs.assigned_to`, ADR-351) → `needs_decision/assigned`
-   (ref: the user it is assigned to); otherwise `done/idle`.
+   (ref: the user it is assigned to); a task with a pull request of its own that is neither merged nor closed
+   (`Inputs.pulls_open`, HOT-53: `hub.pr_link` with a session and no `outcome`) → `needs_decision/merge` (no ref: the
+   entry names its pull requests itself); otherwise `done/idle`.
 
 The mappings are tables: a later package adds a reason by a row here and in `contracts/enums/attention.json` (the
 contract test compares `CATEGORIES` with the enum). Only `needs_decision` and `blocked` records carry a ref; a record
@@ -33,6 +35,13 @@ of `working` or `done` names no object (a phase change inside `working` is no ne
 
 The overview of the open tasks (`OVERVIEW`, `overview_of`) reads only these records: `working` is "In progress",
 `needs_decision` "Waiting for a person", `blocked` and `done/idle` "No agent"; `done/closed` is not open.
+
+The situation of an open task (`SITUATIONS`, `situation_of`; HOT-53, ADR-387 section 3) splits these overviews into what
+really is the matter, one situation per record: `answer` (a question or an approval waits for its person), `person` (a
+task assigned to a person who has not begun), `merge` (its pull request waits for the merge), `decision` (another
+decision of a person: a connection, credit, a device, model quota), `stuck` (every `blocked` record), `result`
+(`done/idle`: the agent ended its turn, nothing is open, nobody booked it done) and `working`. Each lies in exactly one
+overview, so the start page, the task overview and the tools count the same tasks.
 """
 
 from __future__ import annotations
@@ -57,6 +66,7 @@ CATEGORIES: Mapping[str, tuple[str, tuple[str, ...]]] = MappingProxyType(
                 "device_missing",
                 "quota_choice",
                 "assigned",
+                "merge",
             ),
         ),
         BLOCKED: (
@@ -152,6 +162,8 @@ IDLE_REASONS: Mapping[str, Outcome] = MappingProxyType(
 )
 ASSIGNED: Outcome = (NEEDS_DECISION, "assigned")
 """Rule 6 (ADR-351): a task captured for another person waits for that person (ref kind `user`)."""
+MERGE: Outcome = (NEEDS_DECISION, "merge")
+"""Rule 6 (HOT-53): an idle task whose own pull request is neither merged nor closed waits for the merge."""
 MODEL_QUOTA = "model_quota_exhausted"
 SUSPENDED = "suspended"
 ENDED = frozenset({"stopped", "failed"})
@@ -176,6 +188,34 @@ OVERVIEW: Mapping[str, tuple[str, ...]] = MappingProxyType(
 )
 """The overview of the open tasks (the start page's three numbers): overview → the categories it counts. Every record
 falls into exactly one overview except `done/closed` (a closed task is not open); see `overview_of`."""
+SITUATION_ANSWER, SITUATION_PERSON, SITUATION_MERGE, SITUATION_DECISION = "answer", "person", "merge", "decision"
+SITUATION_STUCK, SITUATION_RESULT, SITUATION_WORKING = "stuck", "result", "working"
+SITUATIONS: Mapping[str, tuple[str, tuple[str, ...] | None]] = MappingProxyType(
+    {
+        # in the order of the start page: what a person must do first
+        SITUATION_ANSWER: (NEEDS_DECISION, ("question", "approval")),
+        SITUATION_PERSON: (NEEDS_DECISION, (ASSIGNED[1],)),
+        SITUATION_MERGE: (NEEDS_DECISION, (MERGE[1],)),
+        SITUATION_DECISION: (NEEDS_DECISION, None),
+        SITUATION_STUCK: (BLOCKED, None),
+        SITUATION_RESULT: (DONE, None),
+        SITUATION_WORKING: (WORKING, None),
+    }
+)
+"""The situations of the open tasks (module docstring): situation → (category, its reasons; None: every other reason of
+the category). Every record of an open task has exactly one situation (`situation_of`)."""
+SITUATION_OVERVIEW: Mapping[str, str] = MappingProxyType(
+    {
+        SITUATION_ANSWER: OVERVIEW_WAITING,
+        SITUATION_PERSON: OVERVIEW_WAITING,
+        SITUATION_MERGE: OVERVIEW_WAITING,
+        SITUATION_DECISION: OVERVIEW_WAITING,
+        SITUATION_STUCK: OVERVIEW_NO_AGENT,
+        SITUATION_RESULT: OVERVIEW_NO_AGENT,
+        SITUATION_WORKING: OVERVIEW_WORKING,
+    }
+)
+"""The overview each situation lies in (a test proves it agrees with `OVERVIEW`)."""
 
 
 def overview_of(category: str, reason: str) -> str | None:
@@ -186,6 +226,38 @@ def overview_of(category: str, reason: str) -> str | None:
         if category in categories:
             return name
     return None
+
+
+def situation_reasons(situation: str) -> tuple[str, list[str], bool]:
+    """`(category, reasons, negated)` of a situation for a query: the record's reason is (negated: is not) one of
+    `reasons` - for a situation that takes every other reason of its category, the reasons of its siblings."""
+    category, reasons = SITUATIONS[situation]
+    if reasons is not None:
+        return category, list(reasons), False
+    taken = [
+        reason
+        for other, (other_category, other_reasons) in SITUATIONS.items()
+        if other != situation and other_category == category and other_reasons is not None
+        for reason in other_reasons
+    ]
+    if category == DONE:
+        taken.append(CLOSED)
+    return category, taken, True
+
+
+def situation_of(category: str, reason: str) -> str | None:
+    """The situation of a record (`SITUATIONS`), None for a closed task and an unknown category."""
+    if category == DONE and reason == CLOSED:
+        return None
+    fallback = None
+    for name, (situation_category, reasons) in SITUATIONS.items():
+        if situation_category != category:
+            continue
+        if reasons is None:
+            fallback = name
+        elif reason in reasons:
+            return name
+    return fallback
 
 
 @dataclass(frozen=True)
@@ -224,6 +296,8 @@ class Inputs:
     """The org's credit is exhausted (read only for a main session waiting for model quota)."""
     assigned_to: UUID | None = None
     """The person a task with status `todo` is assigned to when that is not its owner (ADR-351), else None."""
+    pulls_open: bool = False
+    """A pull request the task opened is neither merged nor closed (HOT-53, rule 6)."""
 
 
 @dataclass(frozen=True)
@@ -300,6 +374,8 @@ def _idle(inputs: Inputs) -> Attention:
         return _session(credit, inputs.main_id)
     if inputs.main_id is None and inputs.assigned_to is not None:
         return Attention(*ASSIGNED, "user", inputs.assigned_to)
+    if inputs.pulls_open:
+        return Attention(*MERGE)
     return Attention(DONE, "idle")
 
 

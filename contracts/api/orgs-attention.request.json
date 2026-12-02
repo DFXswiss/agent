@@ -18,6 +18,20 @@
       ],
       "description": "instead of category: the open tasks of one overview of the start page (working: category working; waiting: needs_decision, ordered like it; no_agent: blocked and done without done/closed, since DESC, task_id DESC)"
     },
+    "situation": {
+      "type": "string",
+      "enum": [
+        "answer",
+        "person",
+        "merge",
+        "decision",
+        "stuck",
+        "result",
+        "working",
+        "closed"
+      ],
+      "description": "instead of category or overview (HOT-53): the open tasks of one situation (agent_hub.attention.derive.SITUATIONS; ordered like its category), or closed: the closed tasks (done/closed, since DESC, task_id DESC; with since the tasks finished since then)"
+    },
     "mine": {
       "type": "string",
       "enum": [
@@ -64,6 +78,20 @@
       },
       "required": [
         "overview"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "description": "one situation of the open tasks, or the closed tasks (HOT-53; the parameters are checked by the properties above)",
+      "properties": {
+        "situation": {},
+        "mine": {},
+        "since": {},
+        "before": {},
+        "limit": {}
+      },
+      "required": [
+        "situation"
       ],
       "additionalProperties": false
     }

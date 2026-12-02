@@ -4,8 +4,9 @@
 Both need `org:member` (`404 not_found` for an unknown org, a malformed ID and a non-member alike) and answer only
 records of the workgroups the caller reads (`agent_hub.attention.read`). Query values outside their form are
 `400 request_invalid` with the pointer of the parameter. The list takes either `category` or `overview` (the open
-tasks of one overview of the start page, `working`, `waiting` or `no_agent`); both together are `request_invalid`
-with the pointer `/category`.
+tasks of one overview of the start page, `working`, `waiting` or `no_agent`) or `situation` (HOT-53: the open tasks of
+one situation, `answer`, `person`, `merge`, `decision`, `stuck`, `result` or `working`, or `closed`, the closed tasks);
+two of them together are `request_invalid` with the pointer `/category` (with `situation`: of the other one).
 """
 
 from __future__ import annotations
@@ -62,8 +63,14 @@ async def list_attention(
     before: str | None = None,
     limit: str | None = None,
     overview: str | None = None,
+    situation: str | None = None,
 ) -> dict[str, Any]:
-    if overview is not None:
+    if situation is not None:
+        if situation not in read.LIST_SITUATIONS:
+            raise _invalid("situation")
+        if category is not None or overview is not None:
+            raise _invalid("category" if category is not None else "overview")
+    elif overview is not None:
         if overview not in OVERVIEW:
             raise _invalid("overview")
         if category is not None:
@@ -79,6 +86,7 @@ async def list_attention(
     options = {
         "category": category,
         "overview": overview,
+        "situation": situation,
         "mine": MINE[mine],
         "since": parse_since(since),
         "before": before,

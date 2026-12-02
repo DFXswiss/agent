@@ -7,5 +7,12 @@
   "open_working": 5,
   "open_waiting": 3,
   "open_no_agent": 2,
-  "closed": 1
+  "closed": 1,
+  "closed_since": 0,
+  "open_answer": 0,
+  "open_person": 0,
+  "open_merge": 0,
+  "open_decision": 0,
+  "open_stuck": 0,
+  "open_result": 0
 }

@@ -30,6 +30,9 @@ import {
   overviewOf,
   OVERVIEWS,
   putSummary,
+  situationKind,
+  situationOf,
+  SITUATIONS,
   queueAttention,
   staleRow,
 } from '../../../src/core/store/slices/attention';
@@ -79,8 +82,16 @@ describe('validation', () => {
       open_working: 3,
       open_waiting: 1,
       open_no_agent: 5,
+      closed_since: 1,
+      open_answer: 1,
+      open_person: 0,
+      open_merge: 0,
+      open_decision: 0,
+      open_stuck: 2,
+      open_result: 3,
     };
     expect(isSummary(summary)).toBe(true);
+    expect(isSummary({ ...summary, open_merge: undefined })).toBe(false);
     expect(isSummary({ ...summary, working: -1 })).toBe(false);
     expect(isSummary({ ...summary, open_no_agent: undefined })).toBe(false);
     expect(isSummary({ ...summary, open_waiting: 1.5 })).toBe(false);
@@ -137,6 +148,13 @@ describe('groups', () => {
       open_working: 0,
       open_waiting: 1,
       open_no_agent: 0,
+      closed_since: 0,
+      open_answer: 0,
+      open_person: 0,
+      open_merge: 0,
+      open_decision: 0,
+      open_stuck: 0,
+      open_result: 0,
     };
     putSummary(store, 'o', summary);
     expect(store.getState().attention.summaries.o).toEqual(summary);
@@ -294,6 +312,66 @@ describe('the overview of the open tasks', () => {
     });
     expect(attentionGroup(store.getState().attention, 'o', 'no_agent', mine).ids).toEqual(['a']);
     expect(groupKey('o', 'no_agent')).not.toBe(groupKey('o', 'no_agent', mine));
+  });
+});
+
+describe('the situations of the open tasks (HOT-53)', () => {
+  it('lie each in one overview and cover every open record once', () => {
+    const overview = {
+      answer: 'waiting',
+      person: 'waiting',
+      merge: 'waiting',
+      decision: 'waiting',
+      stuck: 'no_agent',
+      result: 'no_agent',
+      working: 'working',
+    } as const;
+    for (const category of CATEGORIES)
+      for (const reason of [
+        'question',
+        'assigned',
+        'merge',
+        'credit_empty',
+        'session_failed',
+        'idle',
+        'queued',
+        'closed',
+      ]) {
+        const row = record('t', { category, reason });
+        const situation = situationOf(row);
+        if (overviewOf(row) === null) expect(situation).toBeNull();
+        else expect(overview[situation!]).toBe(overviewOf(row));
+        expect(SITUATIONS.filter((name) => inList(situationKind(name), row))).toEqual(
+          situation === null ? [] : [situation],
+        );
+      }
+  });
+
+  it('keep the order of their category and the closed list newest first', () => {
+    const a = record('a', { since: at(1) });
+    const b = record('b', { since: at(2) });
+    expect(before(situationKind('merge'), a, b)).toBe(true);
+    expect(before(situationKind('result'), a, b)).toBe(false);
+    expect(before('closed', a, b)).toBe(false);
+    expect(inList('closed', record('t', { category: 'done', reason: 'closed' }))).toBe(true);
+    expect(inList('closed', record('t', { category: 'done', reason: 'idle' }))).toBe(false);
+  });
+
+  it('move a record from "Waiting for the merge" to "Finished today" once the system booked it', () => {
+    vi.useFakeTimers();
+    const store = createStore();
+    setActiveOrg(store, 'o');
+    page(store, situationKind('merge'), [
+      record('m', { category: 'needs_decision', reason: 'merge', since: at(1) }),
+      record('q', { category: 'needs_decision', reason: 'question', since: at(2) }),
+    ]);
+    page(store, 'closed', []);
+    expect(ids(store, situationKind('merge'))).toEqual(['m']);
+    queueAttention(store, record('m', { category: 'done', reason: 'closed', since: at(5), updated_at: at(5) }));
+    vi.advanceTimersByTime(FRAME_MS);
+    expect(ids(store, situationKind('merge'))).toEqual([]);
+    expect(ids(store, 'closed')).toEqual(['m']);
+    vi.useRealTimers();
   });
 });
 

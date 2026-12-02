@@ -260,6 +260,13 @@ describe('selectors', () => {
       open_working: 0,
       open_waiting: 0,
       open_no_agent: 0,
+      closed_since: 0,
+      open_answer: 0,
+      open_person: 0,
+      open_merge: 0,
+      open_decision: 0,
+      open_stuck: 0,
+      open_result: 0,
     };
     putSummary(store, 'o', none);
     expect(empty(store.getState())).toBe(true);

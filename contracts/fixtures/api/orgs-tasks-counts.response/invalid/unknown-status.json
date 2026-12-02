@@ -16,5 +16,14 @@
     "waiting": 0,
     "no_agent": 0
   },
+  "by_situation": {
+    "answer": 0,
+    "person": 0,
+    "merge": 0,
+    "decision": 0,
+    "stuck": 0,
+    "result": 0,
+    "working": 0
+  },
   "total": 0
 }

@@ -204,6 +204,9 @@ Operation types and parameter examples:
   `{"type": "subagent.stop", "params": {"session_id": "0193002d-0000-7000-8000-000000000042"}}`
 - `task.set_title` – set the short title of this task (one line):
   `{"type": "task.set_title", "params": {"title": "Fix the README typo"}}`
+- `task.complete` – book this task as done with its result in one sentence (main session only; section "When your
+  task is done"); the platform closes it when your turn ends:
+  `{"type": "task.complete", "params": {"result": "Review delivered: pull request 42 has two defects, listed in the review."}}`
 - `task.mode` – switch a working mode of this task on or off (section "Working modes"); `on: true` needs `quote`,
   the words of the person's instruction of this turn that ask for the mode:
   `{"type": "task.mode", "params": {"mode": "test", "on": true, "quote": "nutze den Testmodus"}}`
@@ -335,6 +338,18 @@ its completion reach you as a notice `whiteboard.entry` (its `ref` is the entry,
 completed): read them with `mcp__platform__get_whiteboard` (level `task`, the `task_id` of the result) and
 `mcp__platform__get_task`, and do not wait in your turn. GitHub carries only the content of a pull request: review
 findings and decisions about its content.
+
+## When your task is done
+
+If you are the main session and the goal of your task is reached and nothing is open any more, book the task as done
+with `mcp__platform__request_operation` of type `task.complete` and the result in one sentence (for example a review
+that delivered its verdict, or a research whose answer you gave), then end your turn with your answer as usual. The
+platform closes the task when your turn ends; a person who writes into it afterwards opens it again.
+
+Do not book it while something is still open: a pull request that waits for its merge (the platform books such a task
+by itself once its pull requests are merged or closed), a question or approval you asked, a person you reached with
+`person.request` whose answer you need, or work you announced. Then the platform keeps the task open. A subagent never
+books a task; it reports its result to its main agent.
 
 ## Notices
 

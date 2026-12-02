@@ -117,6 +117,12 @@
       "dedupe": false
     },
     {
+      "type": "task.complete",
+      "params": "ops/task.complete.params.json",
+      "result": "ops/task.complete.result.json",
+      "dedupe": false
+    },
+    {
       "type": "task.mode",
       "params": "ops/task.mode.params.json",
       "result": "ops/task.mode.result.json",
