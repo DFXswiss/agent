@@ -57,7 +57,16 @@ TABLES = {
     "outbox": ["origin_seq", "item_kind", "body_ct", "sealed", "created_at", "pushed_at"],
     "sync_state": ["key", "value"],
     "inbox_cursor": ["scope_id", "scope_seq"],
-    "golden": ["version", "lima_name", "claude_version", "guest_version", "image_digest", "built_at", "state"],
+    "golden": [
+        "version",
+        "lima_name",
+        "claude_version",
+        "guest_version",
+        "image_digest",
+        "built_at",
+        "state",
+        "guest_changes",  # 0058 (ADR-491): the guest contract changes of the golden's guest
+    ],
     "vm": [
         "id",
         "lima_name",
