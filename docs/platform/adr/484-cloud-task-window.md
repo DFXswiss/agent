@@ -72,7 +72,9 @@ Decision for [E-51](../KONZEPT.md#e-51) (package CLD-01). (Numbered after its pu
    reachable (or what it refused, with the next step of `PlatformError` for the code and its reason), that the session
    goes on there and that the window tries again every 2 s (the poll interval of `task follow`), and then goes on with
    the log once the hub answers again. The prompt line says "Sent" (queued behind waiting prompts as every prompt is;
-   `task queue` lists them) or "NOT sent" with the reason; the text is kept, Enter on an empty line sends it again,
+   `task queue` lists them), "NOT sent" with the hub's refusal, or "NOT confirmed" when no answer came (the hub not
+   reachable, or Ctrl-C while sending: the prompt may have arrived, and the log above shows it when it did); the text
+   is kept, Enter on an empty line sends it again, a text piped in ends with the input,
    and a new text that is sent instead of it says that it replaces it. Ctrl-C (in either pane) and Ctrl-D (in the
    prompt line) are said in words and the pane goes on; a missing tmux or an unsafe private directory names
    `window install`, not the local session.

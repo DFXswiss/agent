@@ -146,7 +146,12 @@ def read_text(local: localcmd.Local, more: More = None) -> str:
     more = more or burst
     lines: list[str] = []
     while True:
-        line = local.ask(ASK_MORE if lines else ASK_FIRST)
+        try:
+            line = local.ask(ASK_MORE if lines else ASK_FIRST)
+        except EOFError:
+            if not lines:
+                raise
+            return "\n".join(lines)  # the input ended after a text (a pipe): the text counts, the next read ends
         if line.endswith("\\"):
             lines.append(line[:-1])
             continue
@@ -507,6 +512,11 @@ class Log:
 
 
 KEPT = "press Enter on an empty line to send it again, or write a new text instead."
+UNSURE = (
+    "NOT confirmed: {why} It may have arrived all the same - the log above shows it when it did, so look there before"
+    " you send it again. Your text is kept: "
+)
+"""A send whose answer did not come (no answer of the hub, or Ctrl-C while sending): it may have reached the hub."""
 QUEUED = (
     "The session takes it after the prompts that wait before it, as every prompt"
     " (agent-platform task queue --task {task} lists them)."
@@ -554,7 +564,14 @@ def window_input(account: Account, local: localcmd.Local, task: str, more: More 
             done = tasks.task_prompt(account, task, prompt)
         except PlatformError as error:
             pending = text
-            local.say(f"NOT sent: {problem(error)} Your text is kept: {KEPT}\n")
+            unsure = error.code == "hub_unreachable"
+            local.say(UNSURE.format(why=problem(error)) if unsure else f"NOT sent: {problem(error)} Your text is kept: ")
+            local.say(f"{KEPT}\n")
+            continue
+        except KeyboardInterrupt:
+            pending = text
+            local.say(UNSURE.format(why="Sending was interrupted with Ctrl-C."))
+            local.say(f"{KEPT}\n")
             continue
         pending = None
         sent += 1

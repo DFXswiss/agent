@@ -560,11 +560,59 @@ def test_input_keeps_a_prompt_that_was_not_sent(tool: Tool, hub: HubFake, accoun
     assert window.window_input(account_, mac.make(), task)["sent"] == 1  # ends when the terminal is gone
     text = mac.text()
     assert "Ctrl-C does not close this window" in text  # said in words, and the prompt line went on
-    assert text.count("NOT sent: agent.dfx.swiss is not reachable (network or hub). Your text is kept") == 3
+    # no answer of the hub: it may have arrived all the same, and the log above would show it
+    unsure = "NOT confirmed: agent.dfx.swiss is not reachable (network or hub). It may have arrived all the same"
+    assert text.count(unsure) == 3
+    assert text.count("Your text is kept: press Enter on an empty line to send it again") == 3
     # a new text that replaces the kept one says so; the same text again does not
     assert text.count("The text that was not sent is replaced by this one.") == 1
     assert "Ctrl-D does not close this window" in text
     assert chat(tool, task) == ["Kept", "Second"]  # sent with Enter on an empty line, once; "First" was replaced
+    # Ctrl-C while sending: not confirmed, kept, and the prompt line goes on
+    account_ = signed_in(tool)
+    real = account_.call
+    pressed = [True]
+
+    def interrupted(method: str, path: str, body: Any = None) -> dict[str, Any]:
+        if pressed and path.endswith("/prompts"):
+            pressed.clear()
+            raise KeyboardInterrupt
+        return real(method, path, body)
+
+    account_.call = interrupted  # type: ignore[method-assign]
+    mac = Mac(tmp_path, answers=["Third", ""], tty=False)
+    assert window.window_input(account_, mac.make(), task)["sent"] == 1
+    assert "NOT confirmed: Sending was interrupted with Ctrl-C. It may have arrived all the same" in mac.text()
+    assert chat(tool, task)[-1] == "Third"
+    # a refusal of the hub: not sent, with the hub's code and the next step
+    hub.hooks[("POST", f"/v1/tasks/{task}/prompts")] = lambda _body, _request: (403, {"error": "forbidden"})
+    mac = Mac(tmp_path, answers=["Refused"], tty=False)
+    assert window.window_input(signed_in(tool), mac.make(), task)["sent"] == 0
+    assert "NOT sent: agent.dfx.swiss refused it: hub_refused (forbidden)." in mac.text()
+    assert "Your text is kept: press Enter on an empty line" in mac.text()
+
+
+def test_piped_text_is_sent_when_the_input_ends(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:
+    """A text piped into the window (no terminal) ends with the input: the real check for a paste reports the end of a
+    pipe as readable, and the lines read until then are the text."""
+    wg = hub.orgs[next(iter(hub.orgs))].log.state.default_wg
+    reading, writing = os.pipe()
+    os.close(writing)
+    try:
+        assert BURST(reading) is True  # the end of a pipe is readable
+
+        def ended() -> bool:
+            return BURST(reading)
+
+        piped = Mac(tmp_path, answers=["Piped task", "with a second line"], tty=False)
+        created = window.window_new(signed_in(tool), piped.make(), wg, None, ended)
+        assert chat(tool, created["task_id"]) == ["Piped task\nwith a second line"]
+        assert created["opened"] == "none"  # no terminal and no Terminal app: the command is named
+        prompted = Mac(tmp_path, answers=["Piped prompt"], tty=False)
+        assert window.window_input(signed_in(tool), prompted.make(), created["task_id"], ended)["sent"] == 1
+        assert chat(tool, created["task_id"])[-1] == "Piped prompt"
+    finally:
+        os.close(reading)
 
 
 # --- the command line ---
