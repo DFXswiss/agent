@@ -188,7 +188,8 @@ class LimaWithGuests(FakeLimactl):
                 # Lima 2.x: a parameter no provisioning script uses is fatal before anything boots
                 return 1, "", f'level=fatal msg="field `param` key "{key}" is not used in any provision"\n'
             path.write_text(text.replace(declared.group(0), f'{declared.group(1)}"{setting}"'), encoding="utf-8")
-        root = re.search(r'^  AGENT_GUEST_OPERATOR_ROOT: "([^"\n]*)"$', path.read_text(encoding="utf-8"), re.MULTILINE)
+        text = path.read_text(encoding="utf-8")
+        root = re.search(r'^  AGENT_GUEST_OPERATOR_ROOT: "([^"\n]*)"$', text, re.MULTILINE)
         self.operator_root[name] = root.group(1) if root else ""
         self.starts.append(name)
         item["status"] = "Running"

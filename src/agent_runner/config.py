@@ -361,8 +361,9 @@ def load_config(
     """Validate `AGENT_RUNNER_*` from `env`.
 
     `device_kind` is the kind recorded in the device identity (None before enrollment); it selects the
-    `LOGIN_AUTOMATION` and `GUEST_OPERATOR_ROOT` defaults (`on` only for `platform`) and refuses `OPENROUTER_KEY_FILE` and `OPENROUTER_MANAGEMENT_KEY_FILE` on org
-    devices. `require` names the variables that must be set (default: the hub settings needed by the daemon).
+    `LOGIN_AUTOMATION` and `GUEST_OPERATOR_ROOT` defaults (`on` only for `platform`) and refuses `OPENROUTER_KEY_FILE`
+    and `OPENROUTER_MANAGEMENT_KEY_FILE` on org devices. `require` names the variables that must be set (default: the
+    hub settings needed by the daemon).
     """
     check_platform(platform)
     for key in sorted(env):
