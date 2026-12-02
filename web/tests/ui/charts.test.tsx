@@ -5,15 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
 import { Chart } from '../../src/ui/charts/Chart';
 import { DataTable, TABLE_ROWS } from '../../src/ui/charts/DataTable';
-import {
-  fitting,
-  nowValues,
-  pointKind,
-  pointTime,
-  splitAt,
-  stepIndex,
-  topPoints,
-} from '../../src/ui/charts/preview';
+import { fitting, nowValues, pointKind, pointTime, splitAt, stepIndex, topPoints } from '../../src/ui/charts/preview';
 import { Sparkline, sparkAhead, sparkMax, sparkPath } from '../../src/ui/charts/Sparkline';
 import { colorOf, PREVIEW_FILL, SERIES_COLORS } from '../../src/ui/charts/types';
 import { I18nProvider } from '../../src/ui/i18n';
