@@ -59,7 +59,7 @@ From the request until it is carried out the VM takes no new session, so new pla
 VM drain without replacing it (an overloaded guest, a VM you want to look at once it is empty), close it for new
 sessions with `agent-runner vm cordon <vm_id>`; the answer says how many sessions work, rest and are subagents there
 now. Nothing on the VM is stopped: new tasks go to other VMs, a resumed session leaves it when its checkpoint is
-complete, a subagent of a task on it still goes there while subagents stay with their parent, and a session that finds
+complete, a subagent of a task on it still goes there as long as subagents stay with their parent, and a session that finds
 no other VM stays there rather than failing (`cordoned=` in the `runner.vm.placement` line). `agent-runner status`
 shows `cordoned=` per VM and the gauge `agent_runner_vm_cordoned` follows it. `agent-runner vm uncordon <vm_id>` opens
 it again; the state ends by itself when the VM is deleted or replaced.

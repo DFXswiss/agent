@@ -1,5 +1,5 @@
 """`agent-runner vm cordon VM_ID` and `agent-runner vm uncordon VM_ID`: an operator closes one workgroup VM for new
-sessions and opens it again (05-runner.md section 3.3, ADR-075 addendum 9).
+sessions and opens it again (05-runner.md section 3.3, ADR-075 addendum 10).
 
 `cordon` stores the VM in the runner store (`runner.vm_cordon`; a VM closed already keeps the time it was closed) and
 returns; from then on the placement (`VmManager.ensure_vm`) gives it no new session in any step: a new task passes it

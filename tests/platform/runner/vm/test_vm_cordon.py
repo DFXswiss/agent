@@ -1,9 +1,9 @@
-"""U-RUN-vm cordon (05-runner.md section 3.3, ADR-075 addendum 9): an operator closes one workgroup VM for new sessions
-(`agent-runner vm cordon`) and opens it again (`vm uncordon`); a requested `vm replace` closes it the same way until it
-is carried out. A closed VM takes no new session in any step of the placement - not as a running VM with room, not as a
-stopped VM to restart, not as a preferred VM a session may leave (the rule of a full preferred VM, HOT-48) -, a session
-tied to it stays with the reason, and so does one whose move finds no other VM (the last resort). The sessions on it are
-not touched; the state survives a restart of the runner and ends with the VM.
+"""U-RUN-vm cordon (05-runner.md section 3.3, ADR-075 addendum 10): an operator closes one workgroup VM for new
+sessions (`agent-runner vm cordon`) and opens it again (`vm uncordon`); a requested `vm replace` closes it the same way
+until it is carried out. A closed VM takes no new session in any step of the placement - not as a running VM with
+room, not as a stopped VM to restart, not as a preferred VM a session may leave (the rule of a full preferred VM,
+HOT-48) -, a session tied to it stays with the reason, and so does one whose move finds no other VM (the last resort).
+The sessions on it are not touched; the state survives a restart of the runner and ends with the VM.
 
 Lima is the fake of `guests.py` with real guest control processes, the store a real PostgreSQL database; every
 `harness.run` builds a new `VmManager` over the same instances and store, as the daemon does after a restart. The
@@ -175,7 +175,9 @@ def test_a_resume_with_a_complete_checkpoint_leaves_a_closed_vm_and_one_without_
 def test_today_a_subagent_stays_with_its_parent_on_a_closed_vm(harness: Harness) -> None:
     """(b) A subagent follows the rule of a full preferred VM (`VmManager._stays`); today that rule keeps it in its
     parent's VM (`stay=subagent`), so a closed VM still takes the subagents of its own tasks - the placement names the
-    closed VM. A new session of a task with another session working there stays too (`task_active`)."""
+    closed VM. A new session of a task with another session working there stays too (`task_active`). Once a new
+    subagent may leave its parent's VM by that rule, it is passed over like the new task above and this test follows
+    the rule."""
     with_golden(harness)
     parent = new_session(harness)
     closed = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A, session_id=parent))

@@ -85,7 +85,7 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
 | `agent-runner image build [--claude-version V]` / `image list` / `image retire VERSION` | §3.1 |
 | `agent-runner pool status` | pool VMs and refill state |
 | `agent-runner vm replace VM_ID` | replace one workgroup VM on purpose: stores a request (`runner.vm_replace_request`) that the daemon carries out with the steps of §3.6 (idle sessions paused, final checkpoints, stop, a fresh VM of the newest golden) – never while a session on it works; answers `working`/`paused`; refused `vm_not_replaceable` for an unknown, deleted, pool or task VM (HOT-38, §3.5); from the request until it is carried out or ends the VM is closed for new sessions like `vm cordon` |
-| `agent-runner vm cordon VM_ID` / `agent-runner vm uncordon VM_ID` | close one workgroup VM for new sessions, or open it again: stores the VM in `runner.vm_cordon` (a VM closed already keeps its time) or removes it; the placement passes the VM over for every new session (§3.3 "Closed VMs"), the sessions on it are not touched and the VM drains; the state survives a restart of the runner and ends by itself once the VM is deleted or replaced; answers `runner.vm.cordon vm_id= state=cordoned` / `runner.vm.uncordon vm_id= state=open|replace` (`replace`: a requested replacement keeps it closed) with `working`, `resting` and `children` (the sessions on the VM now); refused like `vm replace` (`vm_id_invalid`, `vm_not_replaceable`, `store_unavailable`; ADR-075 addendum 9) |
+| `agent-runner vm cordon VM_ID` / `agent-runner vm uncordon VM_ID` | close one workgroup VM for new sessions, or open it again: stores the VM in `runner.vm_cordon` (a VM closed already keeps its time) or removes it; the placement passes the VM over for every new session (§3.3 "Closed VMs"), the sessions on it are not touched and the VM drains; the state survives a restart of the runner and ends by itself once the VM is deleted or replaced; answers `runner.vm.cordon vm_id= state=cordoned` / `runner.vm.uncordon vm_id= state=open|replace` (`replace`: a requested replacement keeps it closed) with `working`, `resting` and `children` (the sessions on the VM now); refused like `vm replace` (`vm_id_invalid`, `vm_not_replaceable`, `store_unavailable`; ADR-075 addendum 10) |
 | `agent-runner service install` / `service uninstall` | §1.1 |
 | `agent-runner uninstall [--keep-identity]` | stop service, delete VMs created by the runner, delete store; identity only without the flag |
 
@@ -524,7 +524,7 @@ before HOT-48: a running session is never refused. Every stay on a VM without ro
 fits=no stay=`) and alerted (`runner.alert vm_placed_full`); a move is logged as `reason=moved from= via=`. New tasks
 avoid a full VM by the rule above.
 
-**Closed VMs** (ADR-075 addendum 9). An operator closes one workgroup VM for new sessions with `agent-runner vm cordon
+**Closed VMs** (ADR-075 addendum 10). An operator closes one workgroup VM for new sessions with `agent-runner vm cordon
 VM_ID` (§1.2; `runner.vm_cordon`) and opens it again with `vm uncordon`; a requested `vm replace` closes its VM the same
 way from the request until it is carried out or ends, so new placements cannot keep it busy while the replacement
 waits for its sessions. A closed VM takes no new session in any step of §3.3: a new task passes over a running one
@@ -537,7 +537,7 @@ room, by the same rule (`VmManager._stays`) - nothing else ties it there:
 |---|---|---|
 | main session, new (`vm_id_pref`, `resume_from`) | yes, unless another session of its task works there (`stay=task_active`) | as for a full VM above |
 | main session, resumed, whose own VM is closed | yes, with a complete checkpoint; else it stays (`stay=checkpoint_due` …) | it continues from that checkpoint on the new VM; without one moving would lose work |
-| subagent | follows the rule of the table above: today it stays with its parent (`stay=subagent`), so a closed VM still takes the subagents of its own tasks | it lives in its parent's VM (§13); once subagents follow the general rules, a subagent leaves a closed VM like any other session |
+| subagent | follows the rule of the table above: today it stays with its parent (`stay=subagent`), so a closed VM still takes the subagents of its own tasks | it lives in its parent's VM (§13); once a new subagent follows the general rules, it leaves a closed VM like any other session, and a resumed child that keeps its own VM by that rule stays |
 
 A session that may leave but whose move finds no VM (`capacity_exhausted` and the like) stays on the closed VM as the
 last resort, a stopped one is restarted for it: a running session is never refused (`stay=<code>`). Every placement
@@ -548,7 +548,7 @@ is kept in the runner store, survives a restart of the runner and ends with `vm 
 deleted or replaced (the pool task's `replace_pass` removes it, `runner.vm.cordon_ended`; a closed VM moved by the
 golden switch is replaced and so opened). Shown in `agent-runner status` (`runner.status.vm … cordoned=`) and as the
 gauge `agent_runner_vm_cordoned{vm,wg}` (08-monitoring.md). The hub does not know the state: it may still choose this
-device for a session of the workgroup, and the runner then places it on another VM (ADR-075 addendum 9, open point).
+device for a session of the workgroup, and the runner then places it on another VM (ADR-075 addendum 10, open point).
 
 **Slow starts** (reconcile step 56, HOT-42): a session `agent_starting` is looked at every 120 s; while the CPU time of
 its sandbox grows (`cpu_usage_usec` of the guest) the start goes on (`agent_start_slow`), up to 1800 s. Without

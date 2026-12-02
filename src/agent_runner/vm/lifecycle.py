@@ -61,8 +61,8 @@ switch (restored from its checkpoint, `prompts.resume`). A VM whose instance tur
 (`InstanceLost`, HOT-38) is deleted and the choice starts over without it.
 
 A VM **closed for new sessions** by an operator (`agent-runner vm cordon VM_ID`, `runner.vm_cordon`; also while a
-requested `vm replace` waits, `runner.vm_replace_request`; `records.cordoned`, ADR-075 addendum 9) takes no new session
-in any step: steps 2 and 3 pass it over as `cordoned` (running or stopped, never restarted or replaced for a new
+requested `vm replace` waits, `runner.vm_replace_request`; `records.cordoned`, ADR-075 addendum 10) takes no new
+session in any step: steps 2 and 3 pass it over as `cordoned` (running or stopped, never restarted or replaced for a new
 session), and in step 1 it is left like a preferred VM without room when nothing live ties the session there
 (`_stays`: a resume only with a complete checkpoint). A session tied to it stays (`stay=`, e.g. `subagent`), and so
 does one whose move found no other VM - the last resort, a stopped one is restarted for it; the placement names the

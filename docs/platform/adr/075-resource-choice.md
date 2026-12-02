@@ -198,7 +198,7 @@ counts as "no limit" (the behaviour before this ADR).
 > - Not chosen: letting the runner overrule the guest's `unknown_type` (the guest has answered the session already and
 >   its contracts would refuse the result), and raising the minimum guest of HOT-38 for every new operation type.
 
-> **Addendum 9 (2026-12-02): an operator closes one workgroup VM for new sessions.** Finding on 2026-12-02 on a
+> **Addendum 10 (2026-12-02): an operator closes one workgroup VM for new sessions.** Finding on 2026-12-02 on a
 > production runner: four workgroup VMs of an older golden had an overloaded guest control service, and the operator
 > requested `agent-runner vm replace` for each of them. None ran: the replacement waits until no session on the VM
 > works and no child lives there, and the placement kept putting sessions on exactly these VMs. The exclusions that
@@ -219,9 +219,10 @@ counts as "no limit" (the behaviour before this ADR).
 >   golden switch, ADR-093); without one it stays (`stay=checkpoint_due` …), because moving would lose work. A new main
 >   session stays while another session of its task works there (`stay=task_active`).
 > - (b) A subagent whose parent lives on the closed VM follows the same rule. Today that rule keeps a subagent in its
->   parent's VM (`stay=subagent`), so a closed VM still takes the subagents of the tasks already on it; when subagents
->   follow the general placement rules, they leave a closed VM like any other session. The closed state adds no rule of
->   its own for subagents, so it holds under either rule.
+>   parent's VM (`stay=subagent`), so a closed VM still takes the subagents of the tasks already on it; once a new
+>   subagent follows the general placement rules (it may leave its parent's VM), it leaves a closed VM like any other
+>   session, while a resumed child that keeps its own VM by that rule stays. The closed state adds no rule of its own
+>   for subagents, so it holds under either rule.
 > - Nothing running is refused: a session that may leave but whose move finds no VM (`capacity_exhausted` and the like)
 >   stays on the closed VM as the last resort - a stopped one is restarted for it - and the placement says so
 >   (`stay=<code> cordoned=cordon|replace`). New tasks are refused instead (`capacity_exhausted`) and the hub places the
