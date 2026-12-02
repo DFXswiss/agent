@@ -130,10 +130,11 @@ download has the same trace-only cause as above.
 3. **Net time was longer with the helpers in all three scenarios:** 102 s against 37 s, 70 s against 12 s, and 24 s
    against 18 s. In the first measurement download was faster with the helpers. One run per arm cannot settle that.
 4. **Record coverage is better with the helpers, as before.**
-   - The 13 reported helper calls each start with their header.
+   - The runs reported 13 helper calls, each sent with its header.
    - The table helper run showed all 57 rows on screen (100 entries per page) before it read them with `tables`. The
      baseline read data that was never rendered.
-   - The encrypted `browser.action` events were not read here.
+   - In the first measurement the decrypted record confirms the markers: 16 in the helper sessions, none in the
+     baseline sessions. The repetition's events were counted but not decrypted (see "Record check" below).
 5. **Browser start is separate from runtime.** The `browser.open` waits ranged from 2 s to 212 s while the workgroup
    ran many other sessions; the work VM of this verification queued at capacity position 3 at the same time. The
    runtime column contains them; *Net s* does not.
@@ -150,6 +151,48 @@ download has the same trace-only cause as above.
 2. **A `tables` selector that names the table itself finds nothing** (table/helpers, seq 16).
    - `tables {"selector": "#example"}` returned no table, because the helper searches below the root element only.
    - With `{}` it worked (seq 17). This is a helper limit and is not documented in `SKILL.md`.
+
+### Record check: the `browser.action` events
+
+Two independent checks of the record, both after the runs:
+
+- **Content check of the first measurement.** A person with `task:read` decrypted the events of the six original
+  sessions with `agent-platform browser show`.
+- **Count check of both measurements.** The platform audit keeps one `event.append` row with `kind: browser.action`
+  per recorded browser call: session, time and size of the encrypted event, not its content. These rows were counted
+  with `list_audit` per session and compared with the highest `seq` of each run's trace. Seq 1 is the page load of
+  `browser.open`.
+
+**First measurement, content (`agent-platform browser show`):**
+
+- 82 valid `browser.action` entries across all six sessions: multipage 20 (baseline) / 22 (helpers), table 7 / 26,
+  download 3 / 4.
+- `invalid`, `locked` and `unverified`: 0 in every session.
+- 16 helper markers (`/*dfx-bu:<name>@<sha8>*/`): multipage 11, table 4, download 1. None in a baseline session.
+- The traces reported 15 helper calls (multipage 10, table 4, download 1). The one extra marker is seq 21 of
+  multipage/helpers (below).
+
+**Both measurements, count (audit):**
+
+| Run | Repetition (`9dbe455`): events / trace | First measurement: events (show) / audit / trace |
+|---|---|---|
+| multipage baseline | 20 / 20 | 20 / 20 / 20 |
+| multipage helpers | 21 / 21 | 22 / 22 / 22 (seq 21 without answer) |
+| table baseline | 2 / 2 | 7 / 7 / 7 |
+| table helpers | 17 / 17 | 26 / not counted / 26 |
+| download baseline | 3 / 3 | 3 / 3 / 3 |
+| download helpers | 4 / 4 | 4 / 4 / 4 |
+
+- **Every browser call has its recorded event, in both measurements.** No event is missing and none is extra. Every
+  audit row has `result: ok`.
+- **Seq 21 of the first multipage/helpers run was recorded.**
+  - Its event (11:43:37 UTC, 52634 bytes) lies between two `session.error` events (11:43:36 and 11:43:41 UTC).
+  - The repeated call seq 22 has the same size, 52634 bytes. So seq 21 is the same `items` call on page 10, with its
+    helper marker. It ran in the browser and was recorded, but its answer was lost with the dropped connection and did
+    not reach the session.
+  - That is the 16th marker. The traces count 15 because the session could not report a call without an answer.
+- **Limit for the repetition.** Its events were counted in the audit only. Their content, and so their helper markers,
+  was not decrypted.
 
 ### Decision on the helpers
 
