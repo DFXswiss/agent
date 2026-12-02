@@ -11,7 +11,18 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from agent_runner.github import checkout, commit, identity, listing, merge, merge_base, precheck, rebase, text_gate
+from agent_runner.github import (
+    bundle,
+    checkout,
+    commit,
+    identity,
+    listing,
+    merge,
+    merge_base,
+    precheck,
+    rebase,
+    text_gate,
+)
 
 PRECHECKS: dict[str, Callable[..., Any]] = {
     "github.list_repositories": identity.resolved(precheck.list_repositories),
@@ -35,4 +46,5 @@ PRECHECKS: dict[str, Callable[..., Any]] = {
     "github.get_checks": identity.resolved(precheck.repo_access),
     "github.merge": identity.resolved(merge.merge_check),
     "github.rebase": identity.resolved(rebase.check),
+    "github.bundle": identity.resolved(bundle.check),
 }

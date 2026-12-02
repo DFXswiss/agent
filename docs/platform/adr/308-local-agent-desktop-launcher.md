@@ -6,12 +6,7 @@ runs no runner, no service as root, builds no image and keeps no VM
 
 - [KONZEPT](../KONZEPT.md): [E-47](../KONZEPT.md#e-47), [E-46](../KONZEPT.md#e-46), [§6 Punkt 7](../KONZEPT.md#k-6-b7), [§3 Punkt 5](../KONZEPT.md#k-3-b5), [§10](../KONZEPT.md#k-10), [Idee 35](../KONZEPT.md#k-idee-35)
 - Deviates from DESIGN.md: no
-- Summary: Local agent from a desktop icon: `agent-platform local install` puts `DFX Agent.command` on the desktop;
-  each double click creates a task with a local main session and a new tmux session running the user's Claude Code,
-  opens Terminal and attaches. A small bridge process of the agent tool, running as the user only while local sessions
-  run, sends Claude Code's transcript as text (`session.output`, `session.tool`; never `session.terminal`, E-46),
-  signed by the user's own paired agent (ADR-082), and writes the starter's signed text messages (`session.input`) into
-  the session with Enter. No execution device, no runner, no image, no VM.
+- Summary: Local agent from a desktop icon: `agent-platform local install` puts `DFX Agent.command` on the desktop; each double click creates a task with a local main session and a new tmux session running the user's Claude Code, opens Terminal and attaches. A small bridge process of the agent tool, running as the user only while local sessions run, sends Claude Code's transcript as text (`session.output`, `session.tool`; never `session.terminal`, E-46), signed by the user's own paired agent (ADR-082), and writes the starter's signed text messages (`session.input`) into the session with Enter. No execution device, no runner, no image, no VM.
 
 Decision for [E-47](../KONZEPT.md#e-47) (packages LCL-01 and LCL-02), within [E-46](../KONZEPT.md#e-46): on
 agent.dfx.swiss a local session is text – its text log and a text input –, never a terminal recording or a keystroke
