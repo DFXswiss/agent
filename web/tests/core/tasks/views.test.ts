@@ -1,14 +1,17 @@
-// ADR-455 section 6 (saved views): the body reader (unknown or malformed parts take their default), the owner rule (the
-// newest event of the author of a ref's first event wins), private and shared listing, the pull, the name check, save
-// and delete.
+// ADR-455 section 6 (saved views): the body reader (unknown or malformed parts take their default, the default order
+// reads as none), the written filters (only the set ones), the owner rule (the person of the author of a ref's first
+// event; an agent of that person writes for it), private and shared listing, the pull, the name check, save and delete.
 import { describe, expect, it } from 'vitest';
 import { b64uDecode } from '../../../src/core/encoding/b64u';
 import { fromUtf8 } from '../../../src/core/encoding/bytes';
+import { signCert } from '../../../src/core/crypto/agent';
 import { openEvent } from '../../../src/core/crypto/event';
 import { epochKey, ORG } from '../../../src/core/log/state';
 import { type EventEntry, putEvents } from '../../../src/core/store/slices/events';
+import { setLog } from '../../../src/core/store/slices/orgs';
 import { sendErrorCode } from '../../../src/core/tasks/send';
 import {
+  DEFAULT_SORT,
   deleteView,
   loadViews,
   NO_VIEW_FILTERS,
@@ -16,10 +19,13 @@ import {
   parseView,
   saveView,
   selectViews,
+  setFilters,
   VIEW_KIND,
+  VIEW_NAME_MAX,
   type ViewBody,
   viewName,
 } from '../../../src/core/tasks/views';
+import { actor } from '../log/world';
 import { type TaskWorld, taskWorld } from './world';
 
 const V1 = '0190f000-0000-7000-8000-0000000000f1';
@@ -63,6 +69,9 @@ const BODY: ViewBody = {
   widths: { title: 300 },
 };
 
+/** BODY as written: only its set filters. */
+const WRITTEN = { ...BODY, filters: { status: 'todo', labels: ['l1'], mine: true, order: 'activity' } };
+
 describe('the view body', () => {
   it('reads the filters; unknown or malformed parts take their default', () => {
     expect(parseFilters('x')).toBe(NO_VIEW_FILTERS);
@@ -94,6 +103,7 @@ describe('the view body', () => {
         wg: 'w1',
         search: 'invoice',
         order: 'created',
+        repo: 'acme/web',
         labels: ['l1', 3],
         columns: [...columns, ...malformed],
         mine: true,
@@ -104,14 +114,28 @@ describe('the view body', () => {
       wg: 'w1',
       search: 'invoice',
       order: 'created',
+      repo: 'acme/web',
       labels: ['l1'],
       columns,
+      mine: true,
+    });
+    // the agent tool writes the overview `no_agent` as `no-agent`
+    expect(parseFilters({ overview: 'no-agent' }).overview).toBe('no_agent');
+    expect(parseFilters({ overview: 'waiting' }).overview).toBe('waiting');
+  });
+
+  it('writes only the set filters', () => {
+    expect(setFilters(NO_VIEW_FILTERS)).toEqual({ order: 'activity' });
+    expect(setFilters({ ...NO_VIEW_FILTERS, order: '', repo: 'acme/web', labels: ['l1'], mine: true })).toEqual({
+      repo: 'acme/web',
+      labels: ['l1'],
       mine: true,
     });
   });
 
   it('reads a view, and none without a name or when deleted', () => {
     expect(parseView(BODY)).toEqual(BODY);
+    expect(parseView(WRITTEN)).toEqual(BODY);
     expect(parseView('x')).toBeNull();
     expect(parseView({ ...BODY, name: 5 })).toBeNull();
     expect(parseView({ ...BODY, deleted: true })).toBeNull();
@@ -147,6 +171,12 @@ describe('the view body', () => {
         { column: 'title', direction: 'desc' },
         { column: 'title', direction: 'desc' },
       ],
+      // the default order reads as none
+      [DEFAULT_SORT, null],
+      [
+        { column: 'last_activity', direction: 'asc' },
+        { column: 'last_activity', direction: 'asc' },
+      ],
     ] as const;
     for (const [sort, expected] of sorts) expect(parseView({ ...BODY, sort })!.sort).toEqual(expected);
   });
@@ -154,7 +184,8 @@ describe('the view body', () => {
   it('checks view names', () => {
     expect(viewName('  Mine ')).toBe('Mine');
     expect(viewName('')).toBeNull();
-    expect(viewName('x'.repeat(61))).toBeNull();
+    expect(viewName('x'.repeat(VIEW_NAME_MAX))).toBe('x'.repeat(VIEW_NAME_MAX));
+    expect(viewName('x'.repeat(VIEW_NAME_MAX + 1))).toBeNull();
     expect(viewName('a\nb')).toBeNull();
   });
 });
@@ -188,6 +219,44 @@ describe('selectViews', () => {
     expect(selectViews('another org', me)(t.store.getState())).toEqual([]);
   });
 
+  it('counts an agent of the owner as the owner, and takes the author itself without a verified log', async () => {
+    const t = await taskWorld();
+    const me = t.me.id;
+    const bot = await actor('bot');
+    putEvents(t.store, t.org, [
+      entry(t, 1, V1, me, { ...BODY, name: 'Mine' }),
+      entry(t, 2, V1, bot.id, { ...BODY, name: 'Renamed by my agent' }),
+      entry(t, 3, V2, bot.id, { ...BODY, name: 'Made by my agent' }),
+    ]);
+    const names = () => selectViews(t.org, me)(t.store.getState()).map((view) => [view.id, view.name, view.author]);
+    // the agent is not in the verified log yet: it is a principal of its own
+    const before = selectViews(t.org, me)(t.store.getState());
+    expect(names()).toEqual([[V1, 'Mine', me]]);
+    const cert = await signCert(t.me.identity.sig.privateKey, {
+      agent: bot.id,
+      pub: bot.identity.public(),
+      user: me,
+      gen: 1,
+    });
+    t.world.add(bot);
+    await t.world.batch(t.me, [
+      { type: 'agent_add', subject: bot.id, user: me, pub: bot.identity.public(), gen: 1, cert },
+    ]);
+    setLog(t.store, t.org, t.world.log!);
+    // a new log state is read again: the agent writes for its user
+    expect(selectViews(t.org, me)(t.store.getState())).not.toBe(before);
+    expect(names()).toEqual([
+      [V2, 'Made by my agent', me],
+      [V1, 'Renamed by my agent', me],
+    ]);
+    t.store.update('orgs', (orgs) => ({
+      ...orgs,
+      byId: { ...orgs.byId, [t.org]: { ...orgs.byId[t.org]!, log: null } },
+    }));
+    expect(names()).toEqual([[V1, 'Mine', me]]);
+    expect(selectViews(t.org, bot.id)(t.store.getState()).map((view) => view.id)).toEqual([V2]);
+  });
+
   it('sorts views of the same name by ID either way round', async () => {
     const t = await taskWorld();
     putEvents(t.store, t.org, [
@@ -210,7 +279,7 @@ describe('loading, saving and deleting', () => {
     expect(calls[0]!.target).toContain('kinds=view.profile');
   });
 
-  it('saves exactly the fields of the view and deletes it with a newer version', async () => {
+  it('saves exactly the fields of the view with the set filters and an order, and deletes it', async () => {
     const t = await taskWorld({ member: true });
     t.client.on('POST /v1/events', () => ({ results: [{ id: 'x', scope_id: t.org, scope_seq: 2 }] }));
     const key = t.world.held.get(t.me.id)!.get(epochKey(ORG, t.org, t.world.state.epoch(ORG, t.org)))!;
@@ -221,11 +290,12 @@ describe('loading, saving and deleting', () => {
       return { ref: event.header.ref, body };
     };
     const id = await saveView(t.context, t.org, { ...BODY, name: '  Mine ', extra: 1 } as ViewBody);
-    expect(await sent(0)).toEqual({ ref: id, body: { ...BODY, name: 'Mine' } });
-    expect(await saveView(t.context, t.org, BODY, V1)).toBe(V1);
-    expect((await sent(1)).ref).toBe(V1);
+    expect(await sent(0)).toEqual({ ref: id, body: { ...WRITTEN, name: 'Mine' } });
+    // a view without an order of its own writes the default order
+    expect(await saveView(t.context, t.org, { ...BODY, sort: null }, V1)).toBe(V1);
+    expect(await sent(1)).toEqual({ ref: V1, body: { ...WRITTEN, sort: DEFAULT_SORT } });
     await deleteView(t.context, t.org, { ...BODY, id: V1, author: t.me.id });
-    expect(await sent(2)).toEqual({ ref: V1, body: { ...BODY, deleted: true } });
+    expect(await sent(2)).toEqual({ ref: V1, body: { ...WRITTEN, deleted: true } });
     expect(await rejects(() => saveView(t.context, t.org, { ...BODY, name: ' ' }))).toBe('request_invalid');
   });
 });

@@ -220,6 +220,7 @@ describe('order', () => {
     expect(hubOrder({ column: 'created', direction: 'asc' })).toBeNull();
     expect(hubOrder({ column: 'created', direction: 'desc' })).toBe('created');
     expect(hubOrder({ column: 'urgency', direction: 'desc' })).toBe('urgency');
+    expect(hubOrder({ column: 'last_activity', direction: 'desc' })).toBe('activity');
     expect(hubOrder({ column: 'title', direction: 'desc' })).toBeNull();
   });
 
