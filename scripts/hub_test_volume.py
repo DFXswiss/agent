@@ -222,6 +222,15 @@ def chunks[T](items: Sequence[T], size: int = BATCH) -> Iterator[Sequence[T]]:
         yield items[start : start + size]
 
 
+NEVER_SEEDED = {
+    "chat:session.input": (
+        "a session.input is stored only for a live local session of its starter (ADR-308); the volume data set has no"
+        " local session"
+    ),
+}
+"""Covered ids the data set never contains, with the reason (listed in `web/e2e/volume/gaps.ts` `UNSEEDABLE`)."""
+
+
 class Seeder:
     """Builds the volume data set once per hub and serves the follow-up routes (module docstring)."""
 
@@ -238,7 +247,7 @@ class Seeder:
         self.device: Actor | None = None
         self.live: list[tuple[str, str]] = []
         self.workvm: bool | None = None
-        self.unseedable: dict[str, str] = {}
+        self.unseedable: dict[str, str] = dict(NEVER_SEEDED)
         self.live_written = 0
         """Live events stored and announced so far (the spec relates what the page received to it)."""
         self.root_key = b""

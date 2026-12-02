@@ -69,8 +69,8 @@ export function ClaudeInput({ composer }: ClaudeInputProps) {
 
   return (
     <div
-      className="z-10 w-full overflow-hidden whitespace-pre"
-      style={{ ...font, background: THEME.background, color: THEME.foreground }}
+      className="z-10 overflow-hidden whitespace-pre"
+      style={{ ...font, width: '100%', background: THEME.background, color: THEME.foreground }}
       data-testid="terminal.input"
       data-rows={rows}
     >

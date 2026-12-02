@@ -1,26 +1,33 @@
 // One row of a task list (06-web.md sections 5.1, 12.4): the decrypted title (or the neutral "unverifiable" label
 // with its code) with the name and handle of the task's main agent below it (section 4.0a), the workgroup in lists of
-// several workgroups (KOR-32), the state badge, the owner's display name (the signed author of the task's first
-// user-written `task.meta`; the hub's `owner_id` is ignored, KOR-04) and the last activity as absolute local time with a
-// relative label as secondary text. An analysis task carries the badge
-// "Analysis" (ADR-097 section 6). The working modes of a task follow the agent label as small chips, only when it has
-// any (`ModeChips`, ADR-098 section 3) – in the task lists and the situation view alike. Below the title the ticket
-// fields of ADR-107: status, urgency, the person and the topic when set (their names come in the item).
+// several workgroups (KOR-32), the state badge in the words of the start page (`core/attention/agent-state.ts`:
+// "Result ready – waiting for you", never "Ready"), the owner's display name (the signed author of the task's first
+// user-written `task.meta`; the hub's `owner_id` is ignored, KOR-04) and the last activity as absolute local time with
+// a relative label as secondary text. An analysis task carries the badge "Analysis" (ADR-097 section 6). The working
+// modes of a task follow the agent label as small chips, only when it has any (`ModeChips`, ADR-098 section 3) – in
+// the task lists and the situation view alike. Below the title the ticket fields of ADR-107, each with its name:
+// "Ticket: Begun" (the status, a person's bookkeeping, never a state of the agent), urgency, the person and the topic
+// when set (their names come in the item).
 //
 // The row is the content of a `WindowedList` row (ADR-086 section 1): everything it shows comes in its item (the list
 // reads titles and owners with one selector), it is memoized with `sameTaskItem`, and the time formats are created
-// once per locale (module level), never per row; only the agent label reads the task's name itself (`AgentName`). The
+// once per locale (module level), never per row; only the agent label reads the task's name itself (`AgentName`) and
+// the state badge the task's attention record and main session (one selector each). The
 // situation view (KOR-39) extends the row: its entry (`TaskEntry`) reads the one task's title and owner and passes
 // `children` (the attention line, the actions, the agent tree); the row is then not one link but the same columns
-// followed by them.
+// followed by them, without the ticket status and the state badge (the card shows its one state in the attention line,
+// 06-web.md section 4.0).
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
+import { type AgentState, agentState, overviewHint } from '../../../core/attention/agent-state';
 import { parseTime } from '../../../core/encoding/time';
 import { formatEventTime, localTimeZone } from '../../../core/i18n';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import type { Directory, Title } from '../../../core/tasks/directory';
 import { AgentName, type AgentNameIds } from '../../agents/AgentName';
+import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
+import { useAppEnv } from '../../shell/context';
 import { AnalysisBadge } from '../../analysis/AnalysisBadge';
 import type { RowAttributes, RowProps } from '../../lists/WindowedList';
 import { ModeChips } from '../../modes/ModeChips';
@@ -28,8 +35,10 @@ import { knownPersonName } from '../../names/names';
 import { sameTitle, useOwner, useTitle } from './hooks';
 import { StatusBadge, UrgencyBadge } from './tickets';
 
-const BADGE: Readonly<Record<string, string>> = {
-  scheduling: 'bg-amber-100 text-amber-900',
+/** The colour of the state badge per state of the agent (`core/attention/agent-state.ts`). */
+const BADGE: Readonly<Partial<Record<AgentState, string>>> = {
+  question: 'bg-amber-100 text-amber-900',
+  assigned: 'bg-amber-100 text-amber-900',
   starting: 'bg-blue-100 text-blue-900',
   working: 'bg-green-100 text-green-900',
   failed: 'bg-red-100 text-red-900',
@@ -86,6 +95,8 @@ export interface TaskItemData {
   readonly assignee?: string | null;
   /** The name of the task's topic (ADR-107), null or absent: none. */
   readonly topic?: string | null;
+  /** The overview the list is filtered by (`waiting`, `working`, `no_agent`), null or absent: none. */
+  readonly overview?: string | null;
 }
 
 export const taskKey = (item: TaskItemData): string => item.row.task_id;
@@ -99,6 +110,7 @@ export const sameTaskItem = (a: TaskItemData, b: TaskItemData): boolean =>
   a.now === b.now &&
   a.assignee === b.assignee &&
   a.topic === b.topic &&
+  a.overview === b.overview &&
   sameTitle(a.title, b.title);
 
 export const taskRowAttributes = (item: TaskItemData): RowAttributes => ({
@@ -114,11 +126,32 @@ export const ROW_AGENT: AgentNameIds = {
   handle: 'tasks.row.agent.handle',
 };
 
-/** The columns of a row (`agentIds`: the test IDs of the agent label). */
-function Columns({ item, agentIds = ROW_AGENT }: { readonly item: TaskItemData; readonly agentIds?: AgentNameIds }) {
+/**
+ * The columns of a row (`agentIds`: the test IDs of the agent label). A card of the start page (`card`) leaves out the
+ * ticket status and the state badge: it shows its one state itself (`AgentStateLine`, 06-web.md section 4.0).
+ */
+function Columns({
+  item,
+  agentIds = ROW_AGENT,
+  card = false,
+}: {
+  readonly item: TaskItemData;
+  readonly agentIds?: AgentNameIds;
+  readonly card?: boolean;
+}) {
   const { t, locale } = useI18n();
-  const { row, title, owner, workgroup, now, assignee = null, topic = null } = item;
+  const { row, title, owner, workgroup, now, assignee = null, topic = null, overview = null } = item;
   const activity = parseTime(row.last_activity_at);
+  // the words of the start page: the task's record where the browser holds it, else what the list's overview filter
+  // says of it, with the main session's state (the same word as the card, 06-web.md section 4.0)
+  const { app } = useAppEnv();
+  const record = useStore((store) => store.attention.rows[row.task_id] ?? null, app.store);
+  const main = row.main_session_id;
+  const session = useStore(
+    (store) => (main === null ? null : (store.tasks.sessions[main]?.row.state ?? null)),
+    app.store,
+  );
+  const agent = agentState({ attention: record ?? overviewHint(overview, row), task: row, session });
   return (
     <>
       <span className="flex flex-1 flex-col">
@@ -132,7 +165,7 @@ function Columns({ item, agentIds = ROW_AGENT }: { readonly item: TaskItemData; 
         <AgentName row={row} ids={agentIds} className="text-sm text-gray-700" />
         <ModeChips row={row} testId="tasks.row.modes" />
         <span className="flex flex-wrap items-center gap-x-2 gap-y-1" data-testid="tasks.row.ticket">
-          <StatusBadge row={row} testId="tasks.row.status" />
+          {!card && <StatusBadge row={row} testId="tasks.row.status" />}
           <UrgencyBadge row={row} testId="tasks.row.urgency" />
           {assignee !== null && (
             <span className="text-xs text-gray-700" data-testid="tasks.row.person" data-person={row.assignee_id}>
@@ -152,13 +185,16 @@ function Columns({ item, agentIds = ROW_AGENT }: { readonly item: TaskItemData; 
           {workgroup}
         </span>
       )}
-      <span
-        className={`self-start rounded px-2 text-xs ${BADGE[row.state] ?? 'bg-gray-100 text-gray-800'}`}
-        data-testid="tasks.row.state"
-        data-state={row.state}
-      >
-        {t(`tasks.state.${row.state}`)}
-      </span>
+      {!card && (
+        <span
+          className={`self-start rounded px-2 text-xs ${BADGE[agent] ?? 'bg-gray-100 text-gray-800'}`}
+          data-testid="tasks.row.state"
+          data-state={row.state}
+          data-agent={agent}
+        >
+          {t(`attention.state.${agent}`)}
+        </span>
+      )}
       <span className="text-sm text-gray-700" data-testid="tasks.row.owner">
         {owner ?? t('tasks.owner.unknown')}
       </span>
@@ -225,7 +261,7 @@ export function TaskEntry({
   return (
     <li className="border-b border-gray-100" data-testid={testId} data-task={row.task_id}>
       <div className={ROW}>
-        <Columns item={item} agentIds={agentIds} />
+        <Columns item={item} agentIds={agentIds} card />
       </div>
       {children}
     </li>
