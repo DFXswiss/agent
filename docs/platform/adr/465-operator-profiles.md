@@ -50,8 +50,8 @@ no shell on the device.
    the host is therefore at once a silent, live compromise of every running session's secrets; before, it needed a
    visible stop of the VM or went through the journaled control API, which hands out no credentials. The protection
    now rests on the runner account on the host and on who controls it. That account has no general root there: its
-   only sudo rules are the work VM wrapper as the slot accounts, the read-only `pfctl` commands (ADR-059) and the
-   profile wrapper of decision 2; its `limactl shell` key stays in its private home. Sessions themselves gain nothing.
+   only sudo rules are the work VM wrapper as the slot accounts, the read-only `pfctl` commands (ADR-059), on a
+   controller of dedicated Macs `macvdmtool dfu` (ADR-325) and the profile wrapper of decision 2; its `limactl shell` key stays in its private home. Sessions themselves gain nothing.
 
    *Who gets it:* the rule is in the golden, so it gives root to the runner account of **every** device that runs
    these goldens - also an organisation's own device (ADR-074). There, whoever controls that device's runner
