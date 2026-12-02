@@ -7,8 +7,11 @@ Two rules, in this order:
   access to Anthropic: the runner's record of the session's model access (`runner.session.model_access`, set when the
   session starts and on every switch) is one of the owner's own Anthropic accesses (`model.provision.CREDENTIAL_KINDS`:
   `api_key` and `subscription`, whose upstream is the Anthropic API). The platform access (OpenRouter) or an access
-  not yet known is refused with `rights_denied` before the login is opened. After a successful query the task's
-  sessions never move to such an access either (`loki.reads`, `model.access.walk`).
+  not yet known is refused with `rights_denied` before the login is opened. The lines may reach every session of
+  the task (an instruction to a subagent, a subagent's answer), so the read is refused the same way
+  (`TASK_NOT_ANTHROPIC`) while any session of the task that has not ended runs outside Anthropic or on an access not
+  yet known (`loki.reads.task_outside`). After a successful query the task's sessions never start on, resume on or
+  move to such an access either (`loki.reads.task_read`, `model.access.walk`).
 - the shared rules of a task owner's own released credential (`credentials.owner_access`): only the owner's own
   instructions, a record that opens on this device, a sealed release naming the session's workgroup with the owner's
   explicit access to it, a usable body (an `https` URL, a user, a printable password).
@@ -24,8 +27,10 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from agent_runner.credentials import owner_access
+from agent_runner.loki import reads
 from agent_runner.model.provision import CREDENTIAL_KINDS
 from agent_runner.operations.extensions import CheckFailed
+from agent_runner.orgs.db import session as store_session
 
 KIND = "loki"
 USER_RE = re.compile(r"[A-Za-z0-9._-]{1,64}")
@@ -37,6 +42,10 @@ STORE = "agent-platform credentials set-loki"
 NOT_ANTHROPIC = (
     "Production logs may only be read by sessions that run on an Anthropic model (personal-data exception of the log"
     " store)."
+)
+TASK_NOT_ANTHROPIC = (
+    "Production logs may only be read while every running session of this task runs on an Anthropic model"
+    " (personal-data exception of the log store)."
 )
 NOT_OWNER = (
     "Only the task owner's own instructions may use the task owner's Loki login. Ask the task owner to give this"
@@ -95,4 +104,8 @@ async def login_for(context: Any, operation: Any, session: Any) -> Login:
     """The login this operation may use (module docstring); `CheckFailed` otherwise."""
     if not anthropic(session):
         raise CheckFailed("rights_denied", message=NOT_ANTHROPIC)
+    async with store_session(context.pool) as conn:
+        outside = await reads.task_outside(conn, session.task_id, ANTHROPIC_ACCESS)
+    if outside:
+        raise CheckFailed("rights_denied", message=TASK_NOT_ANTHROPIC)
     return await owner_access.open_released(context, operation, session, KIND, parse=_login, texts=REFUSALS)

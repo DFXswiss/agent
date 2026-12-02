@@ -8,7 +8,8 @@ of that task to the platform access (OpenRouter), whatever the owner's fallback 
 - **resume**: a suspended session whose own access was removed fails `model_quota_exhausted` instead of resuming its
   transcript on the platform access;
 - **subagent**: a child that requires a model of the platform access is refused with the plain reason, and its start
-  fails `model_quota_exhausted` (towards an older hub `model_access_unavailable`);
+  fails `model_quota_exhausted` (towards an older hub `model_access_unavailable`); a new subagent that prefers the
+  platform access is never started there;
 - **unaffected**: a query of another task, or one that did not succeed, changes nothing.
 
 Real session starts and resumes against the fake guest over the credential hub and a real store."""
@@ -152,6 +153,29 @@ async def check_subagent(env: Env) -> None:
     assert f"model_logs_kept session_id={session_id(2)} to=-" in "\n".join(found.lines)
     # its main session still starts on the owner's own subscription
     assert (await access.resolve(senv, desired(1))).label == "subscription"
+
+
+def test_a_new_subagent_never_starts_outside_anthropic_after_a_read(store_dsn: str) -> None:
+    async def main() -> None:
+        async with model_env(store_dsn) as env:
+            store_record(env, "claude_subscription", subscription_body())
+            found = await model_kit(env)
+            senv = found.session_env
+            senv.desired = state(api=True)
+
+            def child(n: int, preference: str) -> Any:
+                return desired(n, depth=1, parent_session_id=session_id(1), model_access_pref=preference)
+
+            assert (await access.resolve(senv, child(2, "platform"))).label == "platform"  # before the read
+            await queried(env.pool)
+            with pytest.raises(AccessRefused) as refused:
+                await access.resolve(senv, child(3, "platform"))
+            assert refused.value.reason == "model_quota_exhausted"
+            assert f"model_logs_kept session_id={session_id(3)} to=-" in "\n".join(found.lines)
+            # a subagent that may run on Anthropic still starts there
+            assert (await access.resolve(senv, child(4, "auto"))).label == "subscription"
+
+    asyncio.run(main())
 
 
 def test_which_steps_run_anthropic_models() -> None:

@@ -238,7 +238,14 @@ def test_a_session_on_another_model_or_without_a_release_is_refused(
         assert (await _refused(env, wg=elsewhere)).code == "rights_denied"
         unknown = cast(
             Any,
-            SimpleNamespace(id=pid("s"), org_id=pid("z/org"), wg_id=WG, owner_id=ALICE, model_access="subscription"),
+            SimpleNamespace(
+                id=pid("s"),
+                task_id=pid("task/one"),
+                org_id=pid("z/org"),
+                wg_id=WG,
+                owner_id=ALICE,
+                model_access="subscription",
+            ),
         )
         with pytest.raises(CheckFailed) as foreign:
             await PRECHECKS["loki.query"](PrecheckRequest(env.context, operation(), unknown, DEFAULTS, QUERY))
@@ -247,6 +254,37 @@ def test_a_session_on_another_model_or_without_a_release_is_refused(
         assert (failed.code, failed.message, failed.retryable) == ("rights_denied", access.NOT_OWNER, False)
         assert logs.requests == []  # nothing reached the log store
         assert op_env.audits() == []
+
+    run(store_dsn, monkeypatch, body)
+
+
+async def _sibling(env: Env, n: int, state: str, model_access: str | None) -> None:
+    """Another session of the asking session's task (`kit.session`), in `state` on `model_access`."""
+    async with env.pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO runner.session (id, task_id, org_id, wg_id, parent_id, depth, state, model_access)"
+            " VALUES (%s, %s, %s, %s, %s, 1, %s, %s)",
+            (pid(f"session/{n}"), pid("task/one"), pid("a/org"), WG, pid("session/one"), state, model_access),
+        )
+
+
+def test_a_read_needs_every_session_of_the_task_that_has_not_ended_on_anthropic(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def body(env: Env, logs: LogStore, op_env: OpEnv) -> None:
+        store(env, login_body(wgs=[WG]))
+        await _sibling(env, 2, "stopped", "platform")  # ended sessions do not count
+        await _sibling(env, 3, "failed", None)
+        await _sibling(env, 4, "working", "api_key")
+        await PRECHECKS["loki.query"](PrecheckRequest(env.context, operation(), session(), DEFAULTS, QUERY))
+        await query(operation_context(env, op_env, QUERY))
+        await _sibling(env, 5, "idle", "platform")  # e.g. a subagent on a DeepSeek model of the platform access
+        refused = await _refused(env)
+        assert (refused.code, refused.message) == ("rights_denied", access.TASK_NOT_ANTHROPIC)
+        failed = await _fails(env, op_env)  # the executor checks again
+        assert (failed.code, failed.message, failed.retryable) == ("rights_denied", access.TASK_NOT_ANTHROPIC, False)
+        assert len(logs.requests) == 1
+        assert len(op_env.audits()) == 1
 
     run(store_dsn, monkeypatch, body)
 
@@ -304,6 +342,10 @@ def test_the_refusal_texts_name_the_remedy() -> None:
     assert access.NOT_ANTHROPIC == (
         "Production logs may only be read by sessions that run on an Anthropic model (personal-data exception of the"
         " log store)."
+    )
+    assert access.TASK_NOT_ANTHROPIC == (
+        "Production logs may only be read while every running session of this task runs on an Anthropic model"
+        " (personal-data exception of the log store)."
     )
     assert executors.LOGIN == (
         "The log store refused the task owner's login; the owner stores it again with agent-platform credentials"

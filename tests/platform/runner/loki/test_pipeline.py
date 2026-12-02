@@ -3,8 +3,9 @@ formal checks, pre-check, registration with the sealed `operation.params` event,
 `operation.result` event, the audit item and the answer to the guest.
 
 - the owner's session on an Anthropic model in a released workgroup gets the entries;
-- a session on the platform model, or one whose owner did not release the login to the workgroup, is rejected
-  (`rights_denied`) and the log store sees no request;
+- a session on the platform model, one whose owner did not release the login to the workgroup, or one of a task with
+  another session that has not ended and runs outside Anthropic (or on no known access yet), is rejected
+  (`rights_denied`) and the log store sees no request; a task whose running sessions are all on Anthropic reads;
 - the queries of one owner are bounded at once and per minute (the shared admission of `credentials.owner_bounds`,
   counted per type: `dfx.debug` queries do not count for `loki.query`);
 - the user and the password are in no event, outbox item, answer or log line of the device;
@@ -120,6 +121,7 @@ def test_another_model_or_a_missing_release_is_rejected_and_nothing_is_read(
         platform = await kit.session(model_access="platform")
         error = await _rejected(kit, platform, QUERY, "rights_denied")
         assert error["message"] == access.NOT_ANTHROPIC
+        await _sql(kit, "UPDATE runner.session SET state = 'stopped' WHERE id = %s", platform)
         release(served, [])
         own = await kit.session(2, model_access="api_key")
         error = await _rejected(kit, own, QUERY, "rights_denied")
@@ -130,6 +132,40 @@ def test_another_model_or_a_missing_release_is_rejected_and_nothing_is_read(
         kit.hub.decisions.append({"state": "rejected", "error_code": "unknown_type"})
         tail = await kit.run(own, "loki.tail", {"query": "q"})
         assert (tail.state, tail.answer and tail.answer["error"]["code"]) == ("rejected", "unknown_type")
+        assert logs.requests == []
+        assert [item for kind, item in await kit.outbox() if kind == "audit"] == []
+
+    with_kit(store_dsn, monkeypatch, body)
+
+
+@pytest.mark.parametrize(
+    ("other", "state", "allowed"),
+    [
+        pytest.param("platform", "working", False, id="subagent-on-the-platform"),
+        pytest.param("platform", "suspended", False, id="suspended-on-the-platform"),
+        pytest.param(None, "requested", False, id="access-not-known-yet"),
+        pytest.param("deepseek", "idle", False, id="another-access"),
+        pytest.param("api_key", "working", True, id="all-anthropic"),
+        pytest.param("subscription", "idle", True, id="all-on-the-subscription"),
+        pytest.param("platform", "stopped", True, id="stopped-on-the-platform"),
+        pytest.param("platform", "failed", True, id="failed-on-the-platform"),
+    ],
+)
+def test_a_read_needs_every_running_session_of_the_task_on_anthropic(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, other: str | None, state: str, *, allowed: bool
+) -> None:
+    async def body(kit: OKit, logs: LogStore, served: dict[str, Any]) -> None:
+        release(served, [WG])
+        sid = await kit.session(model_access="subscription")
+        sibling = await kit.session(2, depth=1, model_access=other)
+        await _sql(kit, "UPDATE runner.session SET state = %s WHERE id = %s", state, sibling)
+        if allowed:
+            op = await kit.run(sid, "loki.query", QUERY)
+            assert op.state == "succeeded", (op.error_code, op.answer)
+            assert len(logs.requests) == 1
+            return
+        error = await _rejected(kit, sid, QUERY, "rights_denied")
+        assert error["message"] == access.TASK_NOT_ANTHROPIC
         assert logs.requests == []
         assert [item for kind, item in await kit.outbox() if kind == "audit"] == []
 

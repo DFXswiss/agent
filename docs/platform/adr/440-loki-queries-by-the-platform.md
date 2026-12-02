@@ -53,19 +53,26 @@ Anthropic's models only. The access check therefore first refuses, with `rights_
 ("Production logs may only be read by sessions that run on an Anthropic model (personal-data exception of the log
 store)."), every session whose recorded model access (`runner.session.model_access`, set at the start and on every
 switch) is not one of the owner's Anthropic accesses (`api_key`, `subscription`, whose upstream is the Anthropic API;
-`model.provision.CREDENTIAL_KINDS`): the platform access (OpenRouter) and an access not known yet. The check runs in
-the pre-check and again at the execution, so a session switched to another model in between is refused too.
+`model.provision.CREDENTIAL_KINDS`): the platform access (OpenRouter) and an access not known yet. The lines can reach
+every other session of the task (an instruction to a subagent, a subagent's answer), so the check then refuses the
+same way ("Production logs may only be read while every running session of this task runs on an Anthropic model
+(personal-data exception of the log store).") while any session of the task that has not ended (`stopped`, `failed`)
+has a recorded model access outside these, or none yet (`agent_runner.loki.reads.task_outside`): for example a
+subagent on a platform model, or a main session already moved to `platform`. The check runs in the pre-check and again
+at the execution, so a session switched to another model in between is refused too.
 
 **After a read, the logs stay with Anthropic.** Log lines a session has read stay in its transcript and can reach the
-other sessions of its task (a subagent's answer, the context checkpoint a restarted session continues from). Once a
+other sessions of its task (a subagent's answer, an instruction to a subagent, the context checkpoint a restarted
+session continues from). Once a
 `loki.query` of a task succeeded - its row in `runner.operation` is the mark (`agent_runner.loki.reads`), **no runner
 migration** - the model access selection never moves a session of that task to an access outside Anthropic: the step
 `platform` is left out of every start, resume and fallback (`model.access.walk`), whatever the owner's fallback
 settings (`operator_to_platform`, `own_to_dfx`) or the task's consent allow. What is left decides as for any used-up
 access: a running main session waits with `model_quota_exhausted` until an Anthropic access is free again, a subagent
 ends with `model_quota_exhausted`, and a start or resume without any Anthropic access fails with
-`model_quota_exhausted`; a subagent that asks for a model of another access is refused with the plain reason
-("This task has read production logs …"). The mark is local to the device that ran the query.
+`model_quota_exhausted`; a new subagent, whatever model it asks for, never starts outside Anthropic, and one that
+requires a model of another access is refused with the plain reason ("This task has read production logs …"). The
+mark and the check of the task's sessions are local to the device that ran the query.
 
 ### 4. The query
 - Parameters (`contracts/ops/objects.json#/$defs/params_loki_query`): `query` (LogQL, printable, 1–2048 characters,
