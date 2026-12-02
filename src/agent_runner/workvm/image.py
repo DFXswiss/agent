@@ -71,7 +71,8 @@ WRITE_THROUGH_CHECK = "ls /sys/block/vd*/queue/write_cache && ! grep -l back /sy
 """HOT-61: the udev rule of the image puts every virtio disk into write-through mode (no flush requests to the host).
 The check runs after the build VM was stopped and started again (step `reboot`), so it sees the mode the rule set at
 boot, as in a clone; it fails when there is no virtio disk or one still reports `write back` (`grep -l` names it in
-the log). No quotes and no `$` in it: it travels through `limactl shell` and `sh -c`."""
+the log). No quotes and no `$` in this check itself; `SMOKE_SCRIPT` as a whole has both (HOT-60), which is fine:
+`limactl shell` quotes each argument before `sh -c` sees it."""
 SMOKE_SCRIPT = (
     f"python3 --version && node --version && {WRITE_THROUGH_CHECK} && /usr/local/sbin/workvm-job selftest"
     f' && [ "$(/usr/local/sbin/workvm-job version)" = {jobs.HELPER_VERSION} ]'

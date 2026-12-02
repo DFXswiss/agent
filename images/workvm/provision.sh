@@ -5,8 +5,7 @@
 #   sudo bash <bundle>/images/workvm/provision.sh
 # Installs a developer's Ubuntu: build tools, Git, Python, Node, a container runtime, a browser (Playwright with
 # Chromium), SSH over vsock for Lima, the job helper and the platform browser helper; no automatic package updates
-# (HOT-60). Nothing is restricted for
-# root; the session installs everything else itself. No credential is ever written into the image. Idempotent; the guard file ends it early.
+# (HOT-60). Nothing is restricted for root; the session installs everything else itself. No credential is ever written into the image. Idempotent; the guard file ends it early.
 set -euo pipefail
 umask 022
 

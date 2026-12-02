@@ -816,6 +816,76 @@ def test_a_repetition_that_joins_a_mirror_starts_its_command_on_it(
     assert [spec["command"] for spec in world.started] == ["make test"]
 
 
+@pytest.mark.parametrize(
+    ("second", "keep_seconds", "exports"),
+    [
+        ("make test", 120.0, 1),  # the repetition takes the mirror that ended
+        ("make lint", 120.0, 2),  # another command never runs on an older copy: a mirror of its own
+        ("make test", 0.0, 2),  # too old: a mirror of its own
+    ],
+)
+def test_only_a_recent_repetition_takes_a_mirror_that_ended(
+    world: World, monkeypatch: pytest.MonkeyPatch, second: str, keep_seconds: float, exports: int
+) -> None:
+    """Review 2 of HOT-60: any later `workvm_exec` took the ended mirror for 300 s and ran on files older than the
+    session's edits."""
+    monkeypatch.setattr(manager_module, "GUEST_MARGIN", 0.0)
+    monkeypatch.setattr(manager_module, "ANSWER_RESERVE", 0.0)
+    monkeypatch.setattr(manager_module, "UNCLAIMED_SECONDS", keep_seconds)
+
+    async def body(vms: WorkVms) -> tuple[int, int]:
+        await request(vms)
+        count: list[str] = []
+        release = asyncio.Event()
+
+        async def push(env: Any, vm: Any, local: Any, root: str) -> dict[str, int]:
+            count.append(root)
+            if len(count) == 1:
+                await release.wait()
+            await asyncio.sleep(0.01)
+            return {"files": len(count), "bytes": 1, "deleted": 0}
+
+        monkeypatch.setattr(vms, "push", push)
+        with pytest.raises(CallFailed):
+            await vms.call(None, session(), "workvm_exec", {"command": "make test", "wait_seconds": 0.2})
+        release.set()
+        while vms.mirrors.background:
+            await asyncio.sleep(0)
+        await asyncio.sleep(0.01)  # older than a keep time of 0
+        await vms.call(None, session(), "workvm_exec", {"command": second, "wait_seconds": 0.2})
+        return len(count), len(vms.mirrors.unclaimed)
+
+    assert world.run(body) == (exports, 0)  # a taken or expired result is gone either way
+
+
+def test_a_repetition_that_joins_a_running_mirror_drops_a_stale_result(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The join path removes an older unclaimed result, so no later call takes it."""
+    monkeypatch.setattr(manager_module, "GUEST_MARGIN", 0.0)
+    monkeypatch.setattr(manager_module, "ANSWER_RESERVE", 0.0)
+
+    async def body(vms: WorkVms) -> int:
+        created = await request(vms)
+        key = (created["workvm_id"], SESSION)
+        vms.mirrors.unclaimed[key] = ({"files": 9, "bytes": 9, "deleted": 0}, time.monotonic() - 1000)
+        gate = asyncio.Event()
+
+        async def push(env: Any, vm: Any, local: Any, root: str) -> dict[str, int]:
+            await gate.wait()
+            return {"files": 1, "bytes": 1, "deleted": 0}
+
+        monkeypatch.setattr(vms, "push", push)
+        with pytest.raises(CallFailed):
+            await vms.call(None, session(), "workvm_exec", {"command": "make test", "wait_seconds": 0.2})
+        vms.mirrors.unclaimed[key] = ({"files": 9, "bytes": 9, "deleted": 0}, time.monotonic())
+        asyncio.get_running_loop().call_later(0.05, gate.set)
+        await vms.call(None, session(), "workvm_exec", {"command": "make test", "wait_seconds": 0.2})
+        return len(vms.mirrors.unclaimed)
+
+    assert world.run(body) == 0
+
+
 def test_a_work_image_of_other_sources_raises_the_alarm_until_a_current_one_is_ready(world: World) -> None:
     """HOT-60: HOT-45 changed the image's sources, the work image of 2026-11-25 stayed in use, and nothing said so."""
     world.image = "wp-t-wimg-20261125-20f7d8"  # a name before HOT-60: no source tag

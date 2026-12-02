@@ -500,8 +500,11 @@ def cmd_kill(job_id: str, name: str) -> None:
     if state["state"] == "running":
         # The request is written first, then the state is read again (review of HOT-60): the supervisor writes its
         # `running` state with the process group and then reads this file, so at least one of the two sends it.
-        with open(os.path.join(directory, "kill"), "w", encoding="ascii") as handle:
+        # through a temporary name: the supervisor never reads an empty file (it would send SIGTERM, not `name`)
+        temporary = os.path.join(directory, "kill.tmp")
+        with open(temporary, "w", encoding="ascii") as handle:
             handle.write(name)
+        os.replace(temporary, os.path.join(directory, "kill"))
         state = state_of(directory)
         if state["state"] == "running" and state.get("pgid"):
             with contextlib.suppress(ProcessLookupError):

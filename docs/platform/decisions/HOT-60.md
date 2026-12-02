@@ -203,6 +203,14 @@ every other end must say why.
    supervisor named the group and looked for the kill file; now `kill` writes the file first and reads the state
    again, so one of the two sends it. (`test_sampling_goes_on_without_hub_textfile_or_lima` fails on develop as well,
    not only as root.)
-12. **Open, outside this change.** The work image must be rebuilt (`agent-runner workvm image build`) for 2.–4. to
+12. **Review 2 of `c42937d` (rejected; run tr-cc6bfe8152c9), findings fixed.** The ended mirror served any later
+   `workvm_exec` for 300 s, so another command could run on files older than the session's edits: now only a
+   repetition (the same command of the same session) joins a running mirror or takes an ended one (at most 120 s),
+   any other command gets a mirror of its own, and `MIRRORING` and spec 13 say that the repetition runs on the
+   workspace as it was at the first call. The kill request is written through a temporary name (the supervisor never
+   reads it empty and sends SIGTERM for KILL). Tests for the join path, the expiry and another command; the `IN_USE`
+   text names a mirror in progress; two comments corrected. Left as it is: `_used_by_others` sees the 50 newest jobs of
+   `workvm-job list` (an older job still running is not seen).
+13. **Open, outside this change.** The work image must be rebuilt (`agent-runner workvm image build`) for 2.–4. to
    reach the VMs, the golden image for the guest message and its masked units. A restart of the runner still leaves
    the final `workvm.run` event of a job that ran across it unwritten, and a test run still ends with it (`restart`).

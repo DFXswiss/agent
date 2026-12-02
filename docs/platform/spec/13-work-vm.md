@@ -99,7 +99,9 @@ transcript (input and result) and in the read-only terminal (Claude Code's own r
   it gets the tool error `unavailable` "The work VM is starting or being removed. Try again shortly.".
 - The mirror of `workvm_exec` (`sync: to_vm`) is waited for within the same budget (HOT-60). When it takes longer, the
   call answers the tool error `unavailable` ("... the command was not started. Call workvm_exec again ...") and starts
-  nothing; the mirror goes on, so the repetition finds it done or joins it. A call the runner does not answer at all
+  nothing; the mirror goes on. A repetition - the same command of the same session - joins it or takes its result
+  (ended at most 120 s before) and runs on the workspace as it was at the first call; any other command gets a mirror
+  of its own. A call the runner does not answer at all
   is the guest's `timeout`, whose sentence tells the session not to repeat at once but to look with `workvm_status`
   whether the command started.
 - `workvm_sync`: `to_vm` mirrors the workspace (or `path` below it) into `/workspace`: changed files only (SHA-256

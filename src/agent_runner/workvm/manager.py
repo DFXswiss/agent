@@ -139,15 +139,16 @@ SUBAGENT_RELEASE = (
     " own VM with scope session, or leave the task VM to the main session."
 )
 IN_USE = (
-    "The work VM of the task is in use by another session (a call or a job of it is running); it was not released."
-    " Wait until its work has ended, or release your own VM with scope session."
+    "The work VM of the task is in use (a call or a mirror in progress, or a job of another session running); it was"
+    " not released. Wait until that work has ended, or release your own VM with scope session."
 )
-UNCLAIMED_SECONDS = 300.0
+UNCLAIMED_SECONDS = 120.0
 """How long the result of a mirror whose call answered `MIRRORING` serves the repetition (`_push_within`)."""
 MIRRORING = (
     "The workspace is still being mirrored into the work VM (this mirror takes longer than the call may wait, for"
-    " example the first one of a large workspace); the command was not started. Call workvm_exec again: the mirror goes"
-    " on meanwhile, so the command then starts at once."
+    " example the first one of a large workspace); the command was not started. Call workvm_exec again with the same"
+    " command: the mirror goes on meanwhile, and the command then starts on the workspace as it was at this call (files"
+    " you change before that reach the VM with the next workvm_exec or workvm_sync)."
 )
 IMPLICIT_TOOLS = frozenset({"workvm_exec", "workvm_browse"})
 START_JOIN_SECONDS = 15.0
@@ -409,6 +410,8 @@ class ExecMirrors:
     """Mirrors whose call answered `MIRRORING` before they ended."""
     unclaimed: dict[tuple[str, str], tuple[dict[str, int], float]] = field(default_factory=dict)
     """Per (work VM, session): the result of such a mirror once it ended, and when (`time.monotonic`)."""
+    commands: dict[tuple[str, str], str] = field(default_factory=dict)
+    """Per (work VM, session): the command whose call began the last mirror (a repetition is the same command)."""
 
 
 _START: ContextVar[Starting | None] = ContextVar("workvm_start", default=None)
@@ -2204,7 +2207,9 @@ class WorkVms:
     ) -> dict[str, Any]:
         synced: dict[str, int] | None = None
         if arguments.get("sync", "to_vm") == "to_vm":
-            pushed = await self._push_within(env, vm, session, float(arguments.get("wait_seconds", 30)), begun)
+            pushed = await self._push_within(
+                env, vm, session, float(arguments.get("wait_seconds", 30)), begun, command=str(arguments["command"])
+            )
             synced = {"files": pushed["files"], "bytes": pushed["bytes"], "deleted": pushed["deleted"]}
         command = str(arguments["command"])
         job_id = await self._start_job(
@@ -2225,29 +2230,33 @@ class WorkVms:
         return result
 
     async def _push_within(
-        self, env: Any, vm: WorkVm, session: LocalSession, requested: float, begun: float
+        self, env: Any, vm: WorkVm, session: LocalSession, requested: float, begun: float, *, command: str
     ) -> dict[str, int]:
         """The mirror of a `workvm_exec`, waited for only within the guest's budget of the call (HOT-60). Before, a
         mirror that outlasted it (the first mirror of a large workspace, a start of the VM on the way) let the guest
         answer `timeout` and the command started later all the same, unseen: a repetition ran it twice. Now the call
-        answers `unavailable` (`MIRRORING`) in time and starts nothing; the mirror goes on (`background`), so the
-        repetition starts its command on that mirror (review of HOT-60): one still running for the VM and session is
-        waited for, and one that ended after its call answered and no call has used yet (`unclaimed`, at most
-        `UNCLAIMED_SECONDS` old) is taken as it is - never a new full export each time, which could outlast every
-        repetition. A file changed in the workspace in between reaches the VM with the next mirror. A mirror counts as a
-        call in progress of its VM until it ends, so no idle stop or release tears the VM down under it."""
+        answers `unavailable` (`MIRRORING`) in time and starts nothing; the mirror goes on (`background`).
+
+        A **repetition** - the same command of the same session - starts on that mirror (reviews of HOT-60): one still
+        running is waited for, and one that ended after its call answered (`unclaimed`, at most `UNCLAIMED_SECONDS`
+        old) is taken as it is - never a new full export each time, which could outlast every repetition. The command
+        then runs on the workspace as it was at the first call (said in `MIRRORING`). Any other command gets a mirror
+        of its own (after the running one, `push` holds the mirror lock), so it never runs on an outdated copy. A mirror
+        counts as a call in progress of its VM until it ends, so no idle stop or release tears the VM down under it."""
         key = (vm.id, session.id)
         mirrors = self.mirrors
         running = mirrors.pushing.get(key)
-        if running is not None and not running.done():
+        same = mirrors.commands.get(key) == command
+        if running is not None and not running.done() and same:
             done, _ = await asyncio.wait({running}, timeout=max(0.0, _budget(requested, begun, ANSWER_RESERVE)))
             if not done:
                 raise CallFailed("unavailable", MIRRORING)
             mirrors.unclaimed.pop(key, None)
             return running.result()  # a failed mirror raises here, as for a call of its own
         kept = mirrors.unclaimed.pop(key, None)
-        if kept is not None and time.monotonic() - kept[1] <= UNCLAIMED_SECONDS:
+        if kept is not None and same and time.monotonic() - kept[1] <= UNCLAIMED_SECONDS:
             return kept[0]
+        mirrors.commands[key] = command
         task = asyncio.ensure_future(self.push(env, vm, session, "."))
         mirrors.pushing[key] = task
         mirrors.background.add(task)
