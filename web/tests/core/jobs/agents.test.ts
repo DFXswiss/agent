@@ -6,7 +6,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Prefs } from '../../../src/core/account/prefs';
 import type { Row } from '../../../src/core/agents/list';
-import { signCert } from '../../../src/core/crypto/agent';
+import { CERT_VERSION, CERT_VERSION_REPLACING, signCert } from '../../../src/core/crypto/agent';
 import type { JobContext } from '../../../src/core/jobs';
 import { agentAddOf, agentsPlanner, hubAgents, syncAgents } from '../../../src/core/agents/sync';
 import { job } from '../../../src/core/jobs/agents';
@@ -23,10 +23,10 @@ import { actor, type Actor, idOf, TS, World } from '../log/world';
 
 const T = '2026-11-21T12:00:00.000Z';
 
-/** The `agent_add` fields of `agent` for `user`, certified by the user. */
-async function agentAdd(user: Actor, agent: Actor, gen = 1): Promise<LogFields> {
+/** The `agent_add` fields of `agent` for `user`, certified by the user (in the form of ADR-082 unless `version`). */
+async function agentAdd(user: Actor, agent: Actor, gen = 1, version = CERT_VERSION_REPLACING): Promise<LogFields> {
   const pub = agent.identity.public();
-  const cert = await signCert(user.identity.sig.privateKey, { agent: agent.id, pub, user: user.id, gen });
+  const cert = await signCert(user.identity.sig.privateKey, { agent: agent.id, pub, user: user.id, gen }, version);
   return { type: 'agent_add', subject: agent.id, user: user.id, pub, gen, cert };
 }
 
@@ -241,6 +241,34 @@ describe('the agents job', () => {
     expect(await syncAgents(context, runOf(t, other.org))).toBe(false);
   });
 
+  it('adds an older agent where a newer one added itself, which the older one may not do itself (ADR-432)', async () => {
+    const { t, rows, addOrg, sync } = await setup();
+    const [first, second] = [await actor('bot one'), await actor('bot two')];
+    t.world.add(first, second);
+    const other = await addOrg();
+    other.add(first, second);
+    const beside = async (agent: Actor, gen: number) =>
+      ({ ...(await agentAdd(t.me, agent, gen, CERT_VERSION)), alongside: true }) as LogFields;
+    await t.world.batch(t.me, [await beside(first, 1)]);
+    sync();
+    await other.batch(second, [await beside(second, 2)]); // the newer agent adds itself
+    sync(other);
+    // the older agent adding itself below its sibling is refused by the log rule
+    await expect(other.batch(first, [await beside(first, 1)])).rejects.toMatchObject({ code: 'log_agent' });
+    rows.push(row(second.id, 'active', { gen: 2 }), row(first.id, 'active', { gen: 1 }));
+    const context = jobContext(t);
+    expect(await syncAgents(context, runOf(t, other.org))).toBe(true);
+    expect(await syncAgents(context, runOf(t))).toBe(true);
+    for (const world of [t.world, other]) {
+      const state = orgEntry(t.store.getState().orgs, world.org).log!.state;
+      expect(state.activeAgents(t.me.id).map((agent) => agent.id)).toEqual([first.id, second.id]);
+    }
+    const added = t.client.of(`POST /v1/orgs/${other.org}/log`)[0]!.body as {
+      entries: { body: Record<string, unknown> }[];
+    };
+    expect(added.entries.map((entry) => [entry.body.by, entry.body.subject])).toEqual([[t.me.id, first.id]]);
+  });
+
   it("adds the hub's active agent no log names yet when its certificate verifies under the user's key", async () => {
     const { t, rows } = await setup();
     const [bot, mallory] = [await actor('bot one'), await actor('mallory')];
@@ -437,7 +465,8 @@ describe('agentsPlanner and agentAddOf', () => {
   it('reads the agent member of genesis and accept', async () => {
     const [user, bot] = [await actor('member user'), await actor('member bot')];
     const pub = bot.identity.public();
-    const cert = await signCert(user.identity.sig.privateKey, { agent: bot.id, pub, user: user.id, gen: 1 });
+    const certified = { agent: bot.id, pub, user: user.id, gen: 1 };
+    const cert = await signCert(user.identity.sig.privateKey, certified, CERT_VERSION_REPLACING);
     const org = await idOf('member org');
     const fields: LogFields = {
       type: 'genesis',

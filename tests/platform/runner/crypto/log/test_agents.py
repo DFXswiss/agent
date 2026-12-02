@@ -207,7 +207,7 @@ def test_agents_added_alongside_stay_next_to_each_other() -> None:
     final = log.state
     assert final.agent_owed == {(ORG, ORG_ID): bob, (WG, W0): bob}  # alice's were rotated; bot10 replaced bot2
     assert wraps.revoked_agents([final]) == {pid("bot8"), pid("bot2")}  # bot10 replaced bot2 in the old form
-    assert wraps.cred_readers([final], alice) == {alice, pid("bot"), pid("bot9")}
+    assert wraps.cred_readers([final], alice) == {alice, pid("bot"), pid("bot9"), pid("bot11")}
     assert wraps.cred_readers([final], bob) == {bob, pid("bot10")}
     flags = {
         str(m["principal_id"]): m.get("alongside") for m in cast(list[dict[str, object]], final.projection()["members"])
@@ -215,18 +215,53 @@ def test_agents_added_alongside_stay_next_to_each_other() -> None:
     assert (flags[pid("bot")], flags[pid("bot9")], flags[pid("bot10")]) == (None, True, None)
 
 
+def test_the_current_certificate_is_valid_only_where_the_agent_is_added_alongside() -> None:
+    """ADR-432: a `v: 2` certificate only in an entry with `alongside`; a `v: 1` certificate in both forms."""
+    entries = alongside_builder().entries[:9]
+    for alongside, version, valid in ((True, 2, True), (True, 1, True), (False, 1, True), (False, 2, False)):
+        log = LogBuilder(ORG_ID, list(entries))
+        log.agent_add("bob", "bot11", "bob", 4, alongside=alongside, cert={"version": version})
+        if valid:
+            assert _verify(log.entries).state.member(pid("bot11")) is not None
+        else:
+            with pytest.raises(CryptoError) as refused:
+                _verify(log.entries)
+            assert refused.value.code == "log_agent"
+
+
+def test_an_agent_adds_itself_only_above_every_agent_of_its_user() -> None:
+    """ADR-432: below a sibling (also one in this log that was removed) only the user adds the agent."""
+    entries = alongside_builder().entries[:9]
+    for by, gen, valid in (("bot11", 3, False), ("alice", 3, True), ("bot11", 5, True)):
+        log = LogBuilder(ORG_ID, list(entries))
+        log.agent_add(by, "bot11", "alice", gen, alongside=True)
+        if valid:
+            assert _verify(log.entries).state.member(pid("bot11")) is not None
+        else:
+            with pytest.raises(CryptoError) as refused:
+                _verify(log.entries)
+            assert refused.value.code == "log_agent"
+    removed = LogBuilder(ORG_ID, list(alongside_builder().entries[:3]))
+    removed.agent_add("alice", "bot9", "alice", 4, alongside=True)
+    removed.add("remove", "alice", subject=pid("bot9"))
+    removed.agent_add("bot11", "bot11", "alice", 3, alongside=True)
+    with pytest.raises(CryptoError) as below_removed:
+        _verify(removed.entries)
+    assert below_removed.value.code == "log_agent"
+
+
 def test_an_agent_added_alongside_supersedes_nobody_in_other_logs() -> None:
     first = _verify(alongside_builder().entries[:5]).state
     other = LogBuilder(pid("org/b"))
     other.genesis(default_wg=pid("wg/b"))
-    other.agent_add("alice", "bot11", "alice", 4, alongside=True)
+    other.agent_add("alice", "bot11", "alice", 5, alongside=True)
     second = _verify(other.entries).state
     assert wraps.revoked_agents([first, second]) == frozenset()
     readers = wraps.cred_readers([first, second], pid("alice"))
     assert readers == {pid("alice"), pid("bot"), pid("bot8"), pid("bot9"), pid("bot11")}
     replacing = LogBuilder(pid("org/b"))
     replacing.genesis(default_wg=pid("wg/b"))
-    replacing.agent_add("alice", "bot11", "alice", 4)  # the form before ADR-432 supersedes every lower generation
+    replacing.agent_add("alice", "bot11", "alice", 5)  # the form before ADR-432 supersedes every lower generation
     revoked = wraps.revoked_agents([first, _verify(replacing.entries).state])
     assert revoked == {pid("bot"), pid("bot8"), pid("bot9")}
 

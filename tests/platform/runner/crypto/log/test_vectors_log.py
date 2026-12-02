@@ -294,6 +294,9 @@ def test_alongside_log_valid_chain_projections_and_readers() -> None:
         assert sorted(wraps.cred_readers([log.state], user)) == readers
     active = [m for m in section["projections"][4]["members"] if m.get("parent") and m["removed_seq"] is None]
     assert len({m["parent"] for m in active}) < len(active)  # a user with several active agents
+    other = ctx.log({**section["other"], "founder": data["founder"]})  # a second org of the same user
+    assert [{"seq": s.seq, "hash": s.head} for s in other.states] == section["other"]["heads"]
+    assert sorted(wraps.revoked_agents([log.state, other.state])) == section["other"]["revoked_agents"]
 
 
 def test_agent_wrap_cases_cred_readers_and_catch_up() -> None:

@@ -479,20 +479,29 @@ def _raw(value: object) -> bytes | None:
 
 def check_own(connection: Connection, user: UUID, agent_id: UUID, pub: tuple[bytes, bytes], own: OwnIdentity) -> None:
     """The generation is the next one of the user (`409 agent_gen_mismatch` with it in `detail.expected`) and the
-    certificate verifies under the user's registered identity for exactly this agent, keys and generation
-    (`401 signature_invalid`). The caller holds the user's lock."""
+    certificate verifies under the user's registered identity for exactly this agent, keys and generation, in the
+    current form (`v: 2`, ADR-432: valid in a log only where the agent is added `alongside`; `401 signature_invalid`
+    otherwise). The caller holds the user's lock."""
     expected = next_gen(connection, user)
     if own.gen != expected:
         raise HubError("agent_gen_mismatch", detail={"expected": expected})
-    if not cert_valid(connection, user, agent_id, pub, gen=own.gen, cert=own.cert):
+    current = (agent_format.CERT_VERSION,)
+    if not cert_valid(connection, user, agent_id, pub, gen=own.gen, cert=own.cert, versions=current):
         raise HubError("signature_invalid")
 
 
 def cert_valid(
-    connection: Connection, user: UUID, agent_id: UUID, pub: tuple[bytes, bytes], *, gen: int, cert: bytes
+    connection: Connection,
+    user: UUID,
+    agent_id: UUID,
+    pub: tuple[bytes, bytes],
+    *,
+    gen: int,
+    cert: bytes,
+    versions: tuple[int, ...] = agent_format.CERT_VERSIONS,
 ) -> bool:
     """Whether `cert` is the user's certificate (under the registered identity) of the agent with these keys and
-    generation (ADR-082 sections 1 and 9.1)."""
+    generation (ADR-082 sections 1 and 9.1), in one of `versions` (by default either form)."""
     row = connection.execute("SELECT sig_pub FROM hub.user_identity WHERE user_id = %s", (user,)).fetchone()
     if row is None:
         return False
@@ -504,6 +513,7 @@ def cert_valid(
             pub=_public_json(pub),
             user_id=str(user),
             gen=gen,
+            versions=versions,
         )
     except CryptoError:
         return False

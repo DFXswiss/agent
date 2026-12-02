@@ -168,6 +168,7 @@ class Account:
     _logs: dict[str, VerifiedLog] = field(default_factory=dict)
     _learned: KeyRing = field(default_factory=dict)
     _former: dict[str, bytes] | None = None
+    _orgs: list[str] | None = None
 
     @classmethod
     def open(cls, home: Home, platform_root: str | None = None) -> Account:
@@ -268,6 +269,23 @@ class Account:
                     found[principal.id] = b64u_decode(principal.sig, 32)
         self._former = found
         return found
+
+    def user_states(self) -> list[OrgState]:
+        """The states of the verified logs of the user's orgs (`GET /v1/me`, the org list read once per run); an org
+        whose log the hub refuses or that does not verify is left out, an unreadable org list gives none."""
+        if self._orgs is None:
+            try:
+                listed = self.me().get("orgs", [])
+            except PlatformError:
+                return []
+            self._orgs = [str(item["org_id"]) for item in listed if isinstance(item, dict) and "org_id" in item]
+        states = []
+        for org in self._orgs:
+            try:
+                states.append(self.org_log(org).state)
+            except PlatformError:
+                continue
+        return states
 
     def author_key(self, principal: str) -> bytes:
         """The key of the user, the actor or a former agent of the user (records and wraps they made are opened, never

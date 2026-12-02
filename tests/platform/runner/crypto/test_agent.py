@@ -326,18 +326,31 @@ def test_a_proof_method_outside_the_list_and_short_keys_are_refused() -> None:
 
 
 def test_the_delegation_certificate_is_reproduced_with_independent_code() -> None:
-    """ADR-082 sections 1 and 9.1: the user signs the agent's ID, keys, generation and version."""
-    bot, user, case = DATA["agent"], DATA["user"], DATA["own_identity"]["cert"]
+    """ADR-082 sections 1 and 9.1: the user signs the agent's ID, keys, generation and version (ADR-432: `v: 2` now,
+    `v: 1` still verified)."""
+    bot, user, own = DATA["agent"], DATA["user"], DATA["own_identity"]
     pub = {"kem": bot["kem"], "sig": bot["sig"]}
-    certified = {"agent": bot["id"], "gen": 1, "pub": pub, "user": user["id"], "v": 1}
-    text = PREFIX + b"agent-cert\x00" + json.dumps(certified, sort_keys=True, separators=(",", ":")).encode()
-    assert b(case["text"]) == text
-    assert case["gen"] == 1
-    assert agent.cert_text(bot["id"], case["pub"], user["id"], 1) == text
-    Ed25519PublicKey.from_public_bytes(b(user["sig"])).verify(b(case["cert"]), text)
     alice = Ed25519PrivateKey.from_private_bytes(vectors.fixed("alice/sig"))
-    assert agent.sign_cert(alice, bot["id"], case["pub"], user["id"], 1) == case["cert"]
-    agent.verify_cert(b(user["sig"]), case["cert"], agent_id=bot["id"], pub=case["pub"], user_id=user["id"], gen=1)
+    fields = {"agent_id": bot["id"], "pub": pub, "user_id": user["id"], "gen": 1}
+    for case, version in ((own["cert"], 2), (own["cert_replacing"], 1)):
+        certified = {"agent": bot["id"], "gen": 1, "pub": pub, "user": user["id"], "v": version}
+        text = PREFIX + b"agent-cert\x00" + json.dumps(certified, sort_keys=True, separators=(",", ":")).encode()
+        assert b(case["text"]) == text
+        assert case["v"] == version
+        assert agent.cert_text(bot["id"], pub, user["id"], 1, version) == text
+        Ed25519PublicKey.from_public_bytes(b(user["sig"])).verify(b(case["cert"]), text)
+        assert agent.sign_cert(alice, bot["id"], pub, user["id"], 1, version=version) == case["cert"]
+        agent.verify_cert(b(user["sig"]), case["cert"], **fields)
+        assert agent.cert_version(b(user["sig"]), case["cert"], **fields) == version
+    assert own["cert"]["gen"] == 1
+    assert agent.cert_text(bot["id"], pub, user["id"], 1) == b(own["cert"]["text"])
+    with pytest.raises(CryptoError) as malformed:
+        agent.verify_cert(b(user["sig"]), "x", **fields)
+    assert malformed.value.code == "signature_invalid"
+    with pytest.raises(CryptoError) as unknown:
+        agent.cert_text(bot["id"], pub, user["id"], 1, 3)
+    assert unknown.value.code == "header_invalid"
+    case = own["cert"]
     for gen in (0, True, "1", 2**31):
         with pytest.raises(CryptoError) as refused:
             agent.cert_text(bot["id"], case["pub"], user["id"], gen)

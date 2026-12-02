@@ -17,7 +17,7 @@ import {
   searchText,
   selectOverview,
 } from '../../../src/core/tasks/overview';
-import { signCert } from '../../../src/core/crypto/agent';
+import { CERT_VERSION_REPLACING, signCert } from '../../../src/core/crypto/agent';
 import { actor, idOf } from '../log/world';
 import { taskRow, taskWorld, type TaskWorld } from './world';
 
@@ -162,7 +162,8 @@ describe('merge', () => {
     // a task of the user's agent is the user's own (ADR-082)
     const bot = await actor('overview bot');
     const pub = bot.identity.public();
-    const cert = await signCert(t.me.identity.sig.privateKey, { agent: bot.id, pub, user: t.me.id, gen: 1 });
+    const certified = { agent: bot.id, pub, user: t.me.id, gen: 1 };
+    const cert = await signCert(t.me.identity.sig.privateKey, certified, CERT_VERSION_REPLACING);
     t.world.add(bot);
     await t.world.batch(bot, [{ type: 'agent_add', subject: bot.id, user: t.me.id, pub, gen: 1, cert }], {
       keys: t.world.ring(t.ada.id),

@@ -3679,7 +3679,7 @@
     },
     "log_agent_member": {
       "type": "object",
-      "description": "optional agent member of genesis and accept (ADR-082): the entry also adds the user's agent and is signed by the agent's key; cert is the user's signature over P||'agent-cert\\0'||canonical({agent, gen, pub, user, v: 1}); alongside (ADR-432, only true): the agent joins the user's other agents instead of replacing them",
+      "description": "optional agent member of genesis and accept (ADR-082): the entry also adds the user's agent and is signed by the agent's key; cert is the user's signature over P||'agent-cert\\0'||canonical({agent, gen, pub, user, v}); alongside (ADR-432, only true): the agent joins the user's other agents instead of replacing them; a certificate with v: 2 is valid only with alongside, one with v: 1 in both forms; the agent member (written by the agent itself) needs a gen above that of every agent of the user in the log",
       "properties": {
         "id": {
           "$ref": "#/$defs/uuid"

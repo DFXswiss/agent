@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from agent_platform import convert, credentials, credkey, delegate, membership, revoke, selfadd, upkeep
+from agent_platform import convert, credentials, credkey, delegate, identities, membership, revoke, selfadd, upkeep
 from agent_platform.account import Account
 from agent_platform.batch import build_batch
 from agent_platform.errors import PlatformError
@@ -316,6 +316,84 @@ def test_the_self_add_reports_refusals_and_skips_without_an_org_list(monkeypatch
     report: Json = {}
     upkeep.prepare(None, report)  # type: ignore[arg-type]
     assert [(item["step"], item["org_id"]) for item in report["errors"]] == [("agent_add", v.ORG)]
+
+
+def test_an_agent_below_a_newer_sibling_leaves_the_log_to_its_user() -> None:
+    """ADR-432: an agent adds itself only above every agent of its user in the log; below, the tool does nothing (no
+    refusal) and the user's client adds it."""
+    log = v.LogBuilder()
+    log.genesis()
+    log.agent_add("bot9", "bot9", "alice", 4, alongside=True)
+
+    def account(agent: str, gen: int) -> SimpleNamespace:
+        return SimpleNamespace(
+            agent_id=v.pid(agent),
+            user_id=ALICE,
+            agent=v.identity(agent),
+            state={"gen": gen},
+            cert=v.certificate(agent, "alice", gen, version=agent_crypto.CERT_VERSION),
+            org_log=lambda org: verified(log),
+            keys=lambda org: {},
+        )
+
+    older = account("bot", 1)
+    assert selfadd.missing(older, verified(log)) is False  # type: ignore[arg-type]
+    assert selfadd.add(older, v.ORG) is None  # type: ignore[arg-type]
+    assert selfadd.missing(account("bot11", 5), verified(log)) is True  # type: ignore[arg-type]
+    assert selfadd.missing(account("bot9", 4), verified(log)) is False  # type: ignore[arg-type]
+    log.agent_add("alice", "bot", "alice", 1, alongside=True)  # the user's client adds the older agent
+    assert verified(log).state.member(v.pid("bot")) is not None
+
+
+def test_the_states_of_the_users_orgs_are_read_with_one_org_list(monkeypatch: pytest.MonkeyPatch) -> None:
+    account = own_account("bot9", {v.ORG: two_agents()})
+    lists: list[int] = []
+
+    def me() -> Json:
+        lists.append(1)
+        return {"orgs": [{"org_id": v.ORG}, {"org_id": "unreadable"}, {"no": "id"}, "x"]}
+
+    def org_log(org: str) -> VerifiedLog:
+        if org == "unreadable":
+            raise PlatformError("hub_refused", hub_error="forbidden")
+        return account._logs[org]
+
+    monkeypatch.setattr(account, "me", me)
+    monkeypatch.setattr(account, "org_log", org_log)
+    assert [state.org for state in account.user_states()] == [v.ORG]
+    assert [state.org for state in account.user_states()] == [v.ORG]
+    assert lists == [1]
+    silent = own_account("bot9")
+
+    def unlisted() -> Json:
+        raise PlatformError("hub_unreachable")
+
+    monkeypatch.setattr(silent, "me", unlisted)
+    assert silent.user_states() == []
+
+
+def test_a_company_record_of_an_agent_revoked_in_another_log_is_author_revoked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ADR-432: the tool judges the author of a company record over every log of the user, like the devices."""
+    main = v.LogBuilder()
+    main.genesis()
+    main.agent_add("alice", "bot", "alice", 1, alongside=True)
+    other = v.LogBuilder(v.ORG_B)
+    other.genesis(default_wg=v.WB)
+    other.agent_add("alice", "bot", "alice", 1, alongside=True)
+    other.add("remove", "alice", subject=v.pid("bot"))  # revoked by its user there
+    first, second = verified(main), verified(other)
+    header = new_header(id=uuid7(), owner=v.ORG, kind="github", version=1, epoch=1, author=v.pid("bot"), ts=v.ts(0))
+    record = seal_credential(bytes(32), header, body_json({"token": "x"}), v.identity("bot").sig)
+    monkeypatch.setattr(identities, "fetch_identity", lambda account, identity: {"record": record})
+    meta = SimpleNamespace(id=header["id"], owner_id=v.ORG)
+
+    def account(*states: VerifiedLog) -> SimpleNamespace:
+        return SimpleNamespace(org_log=lambda org: first, user_states=lambda: [log.state for log in states])
+
+    assert identities.company_code(account(first), meta) is None  # type: ignore[arg-type]
+    assert identities.company_code(account(first, second), meta) == identities.AUTHOR_REVOKED  # type: ignore[arg-type]
 
 
 def test_closing_a_client_twice_does_nothing() -> None:

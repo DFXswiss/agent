@@ -7,7 +7,8 @@
 // 2. `pairingGen`: the same request signed by the user's session after the passkey gesture also names `gen`, the
 //    generation the user's certificate must carry (the hub counts it per user).
 // 3. `preparePairing`: draws the handover secret `r` (32 bytes) and computes the fixed part of `POST /v1/me/agents` –
-//    the delegation certificate signed by the user's identity, the user's public keys and the certificate sealed to
+//    the delegation certificate signed by the user's identity (in the current form `v: 2`, ADR-432: valid in a log only
+//    where the agent is added `alongside`), the user's public keys and the certificate sealed to
 //    the agent under `k` (`user_ct`), the label sealed to the user's own identity key, the claim hash. The agent never
 //    receives the user's identity. The fixed part is computed once per screen: a retry after
 //    `pairing_gesture_required` (a new passkey gesture) sends the same values, so a confirmation that reached the hub

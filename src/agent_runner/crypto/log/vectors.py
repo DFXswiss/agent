@@ -143,8 +143,9 @@ class LogBuilder:
         alongside: bool = False,
     ) -> Json:
         """`agent_add` of `agent` for `user` by `by` (the user or the agent itself); `cert` changes the arguments of
-        the certificate (`signer`, `agent`, `pub`, `user`, `gen` as labels or values); `alongside` keeps the user's
-        other agents (ADR-432)."""
+        the certificate (`signer`, `agent`, `pub`, `user`, `gen` as labels or values, `version`); `alongside` keeps
+        the user's other agents (ADR-432) and certifies in the current form by default, without it in the form of
+        ADR-082."""
         return self.add(
             "agent_add",
             by,
@@ -153,7 +154,7 @@ class LogBuilder:
             user=uid(user),
             pub=pub(agent),
             gen=gen,
-            cert=certificate(agent, user, gen, **(cert or {})),
+            cert=certificate(agent, user, gen, **{"version": cert_version(alongside=alongside), **(cert or {})}),
             **({"alongside": True} if alongside else {}),
         )
 
@@ -257,21 +258,30 @@ def certificate(
     pub_of: str | None = None,
     user_of: str | None = None,
     gen_of: int | None = None,
+    version: int = agent_format.CERT_VERSION_REPLACING,
 ) -> str:
     """The delegation certificate of `agent` for `user` (ADR-082), signed by `signer` (default: the user); `pub_of`,
-    `user_of` and `gen_of` certify other keys, another user or another generation."""
+    `user_of` and `gen_of` certify other keys, another user or another generation; `version` the form (ADR-432)."""
     return agent_format.sign_cert(
         identity(signer or user).sig,
         pid(agent),
         pub(pub_of or agent),
         uid(user_of or user),
         gen if gen_of is None else gen_of,
+        version=version,
     )
+
+
+def cert_version(*, alongside: bool) -> int:
+    """The form of the certificate a client writes into an entry (ADR-432): the current one where the agent is added
+    `alongside`, the form of ADR-082 in the older entry."""
+    return agent_format.CERT_VERSION if alongside else agent_format.CERT_VERSION_REPLACING
 
 
 def agent_member(agent: str, user: str, gen: int, *, alongside: bool = False, **cert: Any) -> Json:
     """The `agent` member of `genesis`/`accept`: `{id, pub, gen, cert}`, plus `alongside: true` (ADR-432)."""
-    member = {"id": pid(agent), "pub": pub(agent), "gen": gen, "cert": certificate(agent, user, gen, **cert)}
+    certified = certificate(agent, user, gen, **{"version": cert_version(alongside=alongside), **cert})
+    member = {"id": pid(agent), "pub": pub(agent), "gen": gen, "cert": certified}
     return {**member, "alongside": True} if alongside else member
 
 
@@ -513,24 +523,38 @@ WB = pid("wg/b")
 
 
 def alongside_builder() -> LogBuilder:
-    """A log with several agents per user (ADR-432): alice founds the org through `bot` (the form before ADR-432),
-    bob joins through `bot2` added `alongside`; alice adds `bot8` and `bot9` adds itself next to `bot`, all three
-    active; alice revokes `bot8` alone (`bot` and `bot9` stay), the owed rotations follow by `bot9` and `bot`; bob's
-    `bot10` without `alongside` still replaces `bot2`."""
+    """A log with several agents per user (ADR-432): alice founds the org through `bot` (the form before ADR-432,
+    certificate `v: 1`), bob joins through `bot2` added `alongside` (`v: 2`); alice adds `bot8` (a `v: 1` certificate
+    in the new form) and `bot9` adds itself above every agent of alice, all three active; alice revokes `bot8` alone
+    (`bot` and `bot9` stay), the owed rotations follow by `bot9` and `bot`; bob's `bot10` without `alongside` still
+    replaces `bot2`; alice adds `bot11`, older than `bot9` (only the user may add it below a sibling)."""
     log = LogBuilder()
     log.genesis(agent="bot")  # 0 (bot gen 1, replacing form)
     log.invite_user("alice", "bob")  # 1
     log.accept("bob", agent=agent_member("bot2", "bob", 1, alongside=True))  # 2
-    log.agent_add("alice", "bot8", "alice", 2, alongside=True)  # 3 (bot stays)
-    log.agent_add("bot9", "bot9", "alice", 3, alongside=True)  # 4 (the agent adds itself; bot and bot8 stay)
+    log.agent_add("alice", "bot8", "alice", 2, alongside=True, cert={"version": 1})  # 3 (bot stays)
+    log.agent_add("bot9", "bot9", "alice", 4, alongside=True)  # 4 (the agent adds itself; bot and bot8 stay)
     log.add("remove", "alice", subject=pid("bot8"))  # 5 (revoked alone)
     log.add("rotate", "bot9", scope="org", scope_id=ORG, epoch=2)  # 6
     log.add("rotate", "bot", scope="wg", scope_id=W0, epoch=2)  # 7
     log.agent_add("bob", "bot10", "bob", 3)  # 8 (replaces bot2)
+    log.agent_add("alice", "bot11", "alice", 3, alongside=True)  # 9 (below bot9, added by its user)
     return log
 
 
-ALONGSIDE_COUNT = 9
+ALONGSIDE_COUNT = 10
+
+
+def alongside_other_builder() -> LogBuilder:
+    """A second org of alice (ADR-432): `bot9` adds itself, then alice adds the older `bot` next to it."""
+    log = LogBuilder(ORG_B)
+    log.genesis(default_wg=WB)  # 0
+    log.agent_add("bot9", "bot9", "alice", 4, alongside=True)  # 1
+    log.agent_add("alice", "bot", "alice", 1, alongside=True, cert={"version": 1})  # 2
+    return log
+
+
+ALONGSIDE_OTHER_COUNT = 3
 
 
 def other_org_builder() -> LogBuilder:
@@ -1179,9 +1203,10 @@ def build_log() -> Json:
     invalid += agents_invalid
     support_valid, support_invalid = _support_log_part(ctx)
     invalid += support_invalid
-    alongside = alongside_builder()
+    alongside, alongside_other = alongside_builder(), alongside_other_builder()
     ctx.logs["alongside"] = alongside.entries
-    alongside_valid, alongside_invalid = _alongside_log_part(ctx, alongside)
+    ctx.logs["alongside_other"] = alongside_other.entries
+    alongside_valid, alongside_invalid = _alongside_log_part(ctx, alongside, alongside_other)
     invalid += alongside_invalid
     return {
         "about": "Membership log of 04-crypto.md section 4.7: a valid chain with every entry type, its states, and "
@@ -1199,6 +1224,7 @@ def build_log() -> Json:
             "agents": agents.entries,
             "support": support_builder().entries,
             "alongside": alongside.entries,
+            "alongside_other": alongside_other.entries,
         },
         "excluded": [
             {"platform": _platform_ref(), "log": _ref("main", 27), "excluded": []},
@@ -1239,16 +1265,18 @@ def _agents_args(count: int, name: str = "agents", **extra: object) -> Json:
     return {"log": _ref(name, count), "founder": sig_pk("alice"), **extra}
 
 
-def _alongside_log_part(ctx: Context, alongside: LogBuilder) -> tuple[Json, list[Json]]:
+def _alongside_log_part(ctx: Context, alongside: LogBuilder, other: LogBuilder) -> tuple[Json, list[Json]]:
     """log.json, ADR-432: the valid log with several agents per user (heads, projections, the revoked agents and the
-    credential readers of its final state) and the negatives of the `alongside` rule."""
+    credential readers of its final state), a second org of the same user, and the negatives of the `alongside`
+    rule, of the certificate forms and of an agent adding itself below a sibling."""
     verified = verify.verify_log(alongside.entries, sig_pk("alice"))
+    verified_other = verify.verify_log(other.entries, sig_pk("alice"))
     neg = ctx.negative
 
-    def broken(count: int, build: Callable[[LogBuilder], object]) -> Json:
-        prefix = LogBuilder(ORG, alongside.entries[:count])
+    def broken(count: int, build: Callable[[LogBuilder], object], name: str = "alongside") -> Json:
+        prefix = LogBuilder(ORG if name == "alongside" else ORG_B, ctx.logs[name][:count])
         build(prefix)
-        return _agents_args(count, "alongside", entries=prefix.entries[count:])
+        return _agents_args(count, name, entries=prefix.entries[count:])
 
     def raw_add(value: object) -> Callable[[LogBuilder], object]:
         return lambda b: b.add(
@@ -1295,14 +1323,46 @@ def _alongside_log_part(ctx: Context, alongside: LogBuilder) -> tuple[Json, list
             broken(2, lambda b: b.accept("bob", agent={**agent_member("bot2", "bob", 1), "alongside": "yes"})),
             "header_invalid",
         ),
+        # the current certificate form is valid only where the agent is added alongside
+        neg(
+            "alongside_current_cert_in_replacing_add",
+            "verify_log",
+            broken(9, lambda b: b.agent_add("bob", "bot11", "bob", 4, cert={"version": 2})),
+            "log_agent",
+        ),
+        neg(
+            "alongside_current_cert_in_replacing_member",
+            "verify_log",
+            broken(2, lambda b: b.accept("bob", agent=agent_member("bot2", "bob", 1, version=2))),
+            "log_agent",
+        ),
+        # an agent adds itself only above every agent of its user in the log
+        neg(
+            "alongside_self_add_below_sibling",
+            "verify_log",
+            broken(9, lambda b: b.agent_add("bot11", "bot11", "alice", 3, alongside=True)),
+            "log_agent",
+        ),
+        neg(
+            "alongside_removed_agent_self_adds_in_other_log",
+            "verify_log",
+            broken(2, lambda b: b.agent_add("bot8", "bot8", "alice", 2, alongside=True), "alongside_other"),
+            "log_agent",
+        ),
     ]
     states = [verified.state]
+    both = [verified.state, verified_other.state]
     section = {
         "log": _ref("alongside", ALONGSIDE_COUNT),
         "heads": [{"seq": s.seq, "hash": s.head} for s in verified.states],
         "projections": [s.projection() for s in verified.states],
         "revoked_agents": sorted(wraps.revoked_agents(states)),
         "cred_readers": {pid(label): sorted(wraps.cred_readers(states, pid(label))) for label in ("alice", "bob")},
+        "other": {
+            "log": _ref("alongside_other", ALONGSIDE_OTHER_COUNT),
+            "heads": [{"seq": s.seq, "hash": s.head} for s in verified_other.states],
+            "revoked_agents": sorted(wraps.revoked_agents(both)),
+        },
     }
     return section, invalid
 

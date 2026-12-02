@@ -2,7 +2,7 @@
 // itself, the `agent` member of `genesis`/`accept`, rights through `acting`, generations and replacement, removal with
 // and without its user, R in the batch or pending, events, credential readers, revoked agents and catch-up.
 import { beforeAll, describe, expect, it } from 'vitest';
-import { signCert } from '../../../src/core/crypto/agent';
+import { CERT_VERSION_REPLACING, signCert } from '../../../src/core/crypto/agent';
 import { CryptoError } from '../../../src/core/crypto/errors';
 import { buildEntries, type LogFields, signLogEntry, logBody } from '../../../src/core/log/entries';
 import { agentSlots, confirmedSlots, missingCredWraps, missingWraps } from '../../../src/core/log/catchup';
@@ -44,7 +44,8 @@ beforeAll(async () => {
 /** The `agent_add` fields of `agent` for `user` with a certificate signed by `signer` (default: the user). */
 async function agentAdd(user: Actor, agent: Actor, gen = 1, signer: Actor = user): Promise<LogFields> {
   const pub = agent.identity.public();
-  const cert = await signCert(signer.identity.sig.privateKey, { agent: agent.id, pub, user: user.id, gen });
+  const fields = { agent: agent.id, pub, user: user.id, gen };
+  const cert = await signCert(signer.identity.sig.privateKey, fields, CERT_VERSION_REPLACING);
   return { type: 'agent_add', subject: agent.id, user: user.id, pub, gen, cert };
 }
 
