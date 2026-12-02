@@ -260,9 +260,9 @@ export function WhyTotal({
   const left = (reason: LeftOut): HeadlinePart[] => parts.filter((part) => part.left === reason);
   const shown = netText(free);
   // which windows the figures combine: a reading's figure is a product, a token file's its one fullest window – each
-  // rule named only for the figures it made, and the reading's rule also when nothing is counted
+  // rule named only for the figures it made (a total stands only when it counts a figure, `headlineOf`)
   const files = counted.some((part) => byFile(part.row));
-  const readings = counted.length === 0 || counted.some((part) => !byFile(part.row));
+  const readings = counted.some((part) => !byFile(part.row));
   return (
     <Explain figure={shown} title={t('subscriptions.why.title', { figure: shown, name })} testId={testId}>
       {readings && (
