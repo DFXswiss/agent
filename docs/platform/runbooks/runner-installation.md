@@ -138,7 +138,8 @@ controls the runner account then has live root in every session VM of the device
 members of the organisations the device serves and their credentials while in use (ADR-465 section 6). Session users
 never get sudo, either way.
 
-The value reaches each VM at its next boot: a new VM at once, the warm pool VM at the next refill (it is replaced),
+The value reaches each VM at its next boot: a new VM at once, the warm pool VM before it is handed out (it is
+replaced),
 a running workgroup VM after it was stopped and started again (idle stop, `VM_IDLE_SECONDS`) - only VMs of a golden built with the addendum read it (its `images/golden.yaml`
 declares the parameter `AGENT_GUEST_OPERATOR_ROOT`); a VM of an older golden keeps the rule it was built with until
 the device switches it to a new golden ([golden-image-release.md](golden-image-release.md), 05 §3.6). Check in a VM:

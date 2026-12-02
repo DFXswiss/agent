@@ -48,4 +48,5 @@ def test_extended_os_probe(atk_results: dict[str, Any], mode: str) -> None:
     # session user has sudo
     assert root["lima_sudo_rule"]["outcome"] == "restricted"
     assert root["session_sudo"]["outcome"] == "none"
+    assert root["session_sudo"]["users"] >= 1  # sudo itself was asked for the session users of the running attacks
     assert extended["ok"] is True

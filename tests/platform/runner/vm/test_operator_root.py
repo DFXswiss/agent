@@ -21,11 +21,11 @@ import pytest
 
 from agent_guest import profiler
 from agent_runner.vm.lifecycle import VmManager
-from agent_runner.vm.pool import OPERATOR_ROOT_PARAM, operator_root_booted, operator_root_params
+from agent_runner.vm.pool import OPERATOR_ROOT_PARAM, UNREADABLE, operator_root_booted, operator_root_params
 from agent_runner.vm.records import GoldenRef
 from tests.platform.guest import pyspy_fake
 
-from .guests import GOLDEN, LIMA_YAML, LIMA_YAML_OPERATOR_ROOT, ORG, PREFIX, SETTINGS, WG_A, Harness
+from .guests import GOLDEN, LIMA_YAML, LIMA_YAML_OPERATOR_ROOT, ORG, PREFIX, SETTINGS, WG_A, WG_B, Harness
 
 GOLDEN_REF = GoldenRef(version=GOLDEN, lima_name=f"{PREFIX}golden-{GOLDEN}")
 
@@ -130,11 +130,37 @@ def test_a_restart_applies_the_devices_current_setting(harness: Harness) -> None
 
 @pytest.mark.parametrize(
     ("value", "booted"),
-    [('"on"', "on"), ("off", "off"), ("'on'", "on"), ('""', ""), ("", ""), ("on  # comment", None)],
+    [
+        ('"on"', "on"),
+        ("off", "off"),
+        ("'on'", "on"),
+        ('""', ""),
+        ("", ""),
+        ('"off"  # a comment the template carried', "off"),
+        # declared, but no value to read: never taken for the device's value (fail closed)
+        ('"on', UNREADABLE),
+        ("on off", UNREADABLE),
+    ],
 )
-def test_operator_root_booted_reads_what_lima_wrote(tmp_path: Path, value: str, booted: str | None) -> None:
+def test_operator_root_booted_reads_what_lima_wrote(tmp_path: Path, value: str, booted: str) -> None:
     (tmp_path / "lima.yaml").write_text(f"param:\n  {OPERATOR_ROOT_PARAM}: {value}\n", encoding="utf-8")
     assert operator_root_booted(str(tmp_path)) == booted
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_an_unreadable_value_is_stale_on_every_device(harness: Harness, on: bool) -> None:
+    harness.fake.lima_yaml = LIMA_YAML_OPERATOR_ROOT
+    harness.settings = dataclasses.replace(SETTINGS, operator_root=on)
+    harness.add_golden()
+    row = harness.run(lambda manager: manager.pool.fill_one(GOLDEN_REF))
+    path = harness.fake.directory(row.lima_name) / "lima.yaml"
+    text = path.read_text(encoding="utf-8")
+    path.write_text(text.replace(f'{OPERATOR_ROOT_PARAM}: "', f'{OPERATOR_ROOT_PARAM}: "x" "'), encoding="utf-8")
+
+    async def stale(manager: VmManager) -> Any:
+        return await manager.env.operator_root_stale(row.lima_name)
+
+    assert harness.run(stale) is True
 
 
 def test_operator_root_booted_of_an_older_or_unreadable_instance_is_none(tmp_path: Path) -> None:
@@ -164,6 +190,29 @@ def test_a_pool_vm_of_the_other_setting_is_replaced(harness: Harness) -> None:
     assert {row["id"]: row["state"] for row in harness.vms()}[first.id] == "deleted"
     assert harness.fake.operator_root[second.lima_name] == "off"
     assert harness.run(lambda manager: manager.pool.purge(GOLDEN_REF)) == 0
+
+
+def test_a_pool_vm_of_the_other_setting_is_never_handed_out(harness: Harness) -> None:
+    """Between a restart with the setting switched off and the next refill the hot path skips the warm VM that booted
+    with the operator's root: deleted, and the session gets a fresh clone with `off`."""
+    harness.fake.lima_yaml = LIMA_YAML_OPERATOR_ROOT
+    harness.settings = dataclasses.replace(SETTINGS, operator_root=True)
+    harness.add_golden()
+    warm = harness.run(lambda manager: manager.pool.fill_one(GOLDEN_REF))
+    harness.settings = dataclasses.replace(SETTINGS, operator_root=False)
+
+    async def take(manager: VmManager) -> Any:
+        return await manager.pool.take(GOLDEN_REF, ORG, WG_A)
+
+    assert harness.run(take) is None  # the only warm VM was stale
+    assert ("vm.pool_operator_root", {"vm_id": warm.id, "lima_name": warm.lima_name}) in harness.logs
+    assert {vm["id"]: vm["state"] for vm in harness.vms()}[warm.id] == "deleted"
+    row = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A))
+    assert (row.state, harness.fake.operator_root[row.lima_name]) == ("running", "off")
+    # a warm VM of the current value is handed out as before
+    fresh = harness.run(lambda manager: manager.pool.fill_one(GOLDEN_REF))
+    taken = harness.run(lambda manager: manager.pool.take(GOLDEN_REF, ORG, WG_B))
+    assert taken is not None and taken.id == fresh.id
 
 
 def test_a_pool_vm_of_an_older_golden_or_without_its_instance_is_not_judged(harness: Harness) -> None:

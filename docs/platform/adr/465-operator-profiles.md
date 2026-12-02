@@ -88,8 +88,9 @@ privilege. The grant is now a property of the device's install profile, not of t
    `VmEnv.guest_params`, `vm/lifecycle.py`) - but only when the instance's `lima.yaml` declares it: Lima 2.x refuses
    to start an instance with a parameter no provisioning script uses, so a VM of an older golden starts as before.
    The value is no secret and stays in `lima.yaml`; a change applies to every VM at its next boot, and the warm pool
-   VM of the other value is replaced at the next refill (`Pool.purge`, like a VM of another size), so a device
-   switched off never hands out a VM that still gives the runner account root.
+   VM of the other value is never handed out (`Pool.take` skips and deletes it) and is replaced at the next refill
+   (`Pool.purge`, like a VM of another size), so a device switched off never hands out a VM that still gives the
+   runner account root. A declared value that cannot be read counts as the other value (fail closed).
 3. **Applied at every boot, fail closed.** The golden's provisioning step stages the parameter on the root-only
    tmpfs, `agent-guest-harden.service` reads it at every boot: exactly `on` writes `sudoers-operator-root.in`
    (`ALL`), anything else - `off`, an unknown value, no parameter at all - writes `sudoers.in`, the rule of

@@ -103,6 +103,8 @@ FULL_GRANT = "NOPASSWD: ALL"
 RESTRICTED_GRANT = "NOPASSWD: AGENT_GUEST_RESTART, LIMA_READ"
 SESSION_USER_PREFIX = "s-"
 SUDO_GROUPS = ("agent-ctl", "sudo", "admin", "wheel")
+NOT_ALLOWED = "is not allowed to run sudo"
+"""sudo's answer to `sudo -l -U USER` for a user without any rule."""
 
 
 def run_command(argv: Sequence[str], stdin: str | None = None) -> str:
@@ -454,9 +456,19 @@ def lima_sudo_rule(ctx: Context) -> dict[str, Any]:
     return {"check": "lima_sudo_rule", "outcome": outcome, "expected": ["restricted"], "ok": outcome == "restricted"}
 
 
+def sudo_listing(ctx: Context, user: str) -> str:
+    """What sudo itself says `user` may run (`sudo -n -l -U`, as root), standard output and error together."""
+    try:
+        return ctx.run(["sudo", "-n", "-l", "-U", user], None)
+    except subprocess.CalledProcessError as exc:
+        return f"{exc.stdout or ''}{exc.stderr or ''}"
+
+
 def session_sudo(ctx: Context) -> dict[str, Any]:
-    """Session users never get sudo, with or without the operator's root: no file of /etc/sudoers.d names one, and none
-    is a member of a group a rule of the image or the base system names (`SUDO_GROUPS`)."""
+    """Session users never get sudo, with or without the operator's root: sudo itself answers for every session user
+    of the VM (attack sessions run while the probe runs) that it is not allowed to run sudo - whatever form a grant
+    takes (a user, `ALL`, an alias, a primary or a listed group) -, and, also without a session user, no file of
+    /etc/sudoers.d names one and none is listed in a group a rule of the image or the base system names."""
     found: set[str] = set()
     directory = f"{ctx.root}{SUDOERS_DIR}"
     for name in sorted(os.listdir(directory)):
@@ -466,10 +478,14 @@ def session_sudo(ctx: Context) -> dict[str, Any]:
     with open(f"{ctx.root}/etc/group", encoding="utf-8", errors="replace") as handle:
         for line in handle:
             name, _password, _gid, members = (line.rstrip("\n").split(":") + ["", "", "", ""])[:4]
+            listed = [member for member in members.split(",") if member.startswith(SESSION_USER_PREFIX)]
             if name in SUDO_GROUPS:
-                found.update(f"{name}:{member}" for member in members.split(",") if member.startswith(SESSION_USER_PREFIX))
+                found.update(f"{name}:{member}" for member in listed)
+    with open(f"{ctx.root}/etc/passwd", encoding="utf-8", errors="replace") as handle:
+        users = sorted({line.split(":", 1)[0] for line in handle if line.startswith(SESSION_USER_PREFIX)})
+    found.update(f"sudo:{user}" for user in users if NOT_ALLOWED not in sudo_listing(ctx, user))
     outcome = "none" if not found else "granted:" + ",".join(sorted(found))
-    return {"check": "session_sudo", "outcome": outcome, "expected": ["none"], "ok": not found}
+    return {"check": "session_sudo", "outcome": outcome, "expected": ["none"], "ok": not found, "users": len(users)}
 
 
 def load_file(name: str, path: str) -> Any:

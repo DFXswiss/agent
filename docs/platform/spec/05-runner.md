@@ -404,8 +404,9 @@ point 9).
   start and every restart of the VM also set `.param.AGENT_GUEST_OPERATOR_ROOT="on|off"` (§3.1) when the instance's
   `lima.yaml` declares that parameter - Lima refuses to start an instance with a parameter its template does not use,
   so a VM of an older golden starts as before; the value is no secret and stays in `lima.yaml`; a pool VM whose
-  `lima.yaml` holds another value than the device's setting now is deleted at the next refill like one of another
-  size, so a device switched off never hands out a warm VM that booted with the operator's root)
+  `lima.yaml` holds another value than the device's setting now - or a value that cannot be read - is never
+  assigned (the hot path deletes it and goes on) and is deleted at the next refill like one of another size, so a
+  device switched off never hands out a warm VM that booted with the operator's root)
   → sandbox self-test §4.5 (pool fill only) → `GET /v1/health` until `state:"unassigned"` (poll 100 ms,
   timeout 30 s).
 - Assignment (hot path): pick a pool VM → `POST /v1/assign {vm_id, org_id, wg_id}` → `runner.vm` row

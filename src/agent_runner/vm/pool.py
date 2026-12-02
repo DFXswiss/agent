@@ -91,10 +91,15 @@ OPERATOR_ROOT_PARAM = "AGENT_GUEST_OPERATOR_ROOT"
 """The operator's root in the guest (`VmSettings.operator_root`, ADR-465 addendum): `on` or `off` at every start;
 `agent-guest-harden.service` writes the root rule only for `on`."""
 _OPERATOR_ROOT_DECLARED_RE = re.compile(r"^[ \t]+" + OPERATOR_ROOT_PARAM + r":", re.MULTILINE)
-# The value as Lima writes it into `lima.yaml`: quoted (`"on"`) or plain (`on`), empty when none was set.
+# The value as Lima writes it into `lima.yaml`: quoted (`"on"`) or plain (`on`), empty when none was set, a comment
+# after it allowed.
 _OPERATOR_ROOT_VALUE_RE = re.compile(
-    r"^[ \t]+" + OPERATOR_ROOT_PARAM + r":[ \t]*(?:\"([^\"\n]*)\"|'([^'\n]*)'|([^\s#\"']*))[ \t]*$", re.MULTILINE
+    r"^[ \t]+" + OPERATOR_ROOT_PARAM + r":[ \t]*(?:\"([^\"\n]*)\"|'([^'\n]*)'|([^\s#\"']*))[ \t]*(?:#[^\n]*)?$",
+    re.MULTILINE,
 )
+UNREADABLE = "?"
+"""`operator_root_booted` of a declared parameter whose value cannot be read: never the device's value, so the VM
+counts as stale (fail closed)."""
 
 # Runs as root at the first boot of a pool clone (Lima system provisioning; see the module docstring). The inner
 # program waits for the guest API (the self-test checks that port 7700 is reachable), runs the self-test and moves
@@ -451,14 +456,15 @@ def operator_root_params(instance_dir: str, on: bool) -> dict[str, str]:
 
 def operator_root_booted(instance_dir: str) -> str | None:
     """The `OPERATOR_ROOT_PARAM` value in the instance's `lima.yaml` - what its guest booted with at its last start
-    (`""` when none was set) - or None when the template does not declare it or the file is unreadable."""
+    (`""` when none was set; `UNREADABLE` for a declaration whose value cannot be read) - or None when the template
+    does not declare it or the file is unreadable."""
     try:
         text = (Path(instance_dir) / "lima.yaml").read_text(encoding="utf-8")
     except OSError:
         return None
     match = _OPERATOR_ROOT_VALUE_RE.search(text)
     if match is None:
-        return None
+        return UNREADABLE if _OPERATOR_ROOT_DECLARED_RE.search(text) else None
     return next(value for value in match.groups() if value is not None)
 
 
@@ -672,7 +678,8 @@ class Pool:
         """Hot path: assign the oldest pool VM of `golden` and of the current size to the workgroup; None when the pool
         has none.
 
-        A pool VM that refuses the assignment or does not answer is deleted and the next one is tried.
+        A pool VM that refuses the assignment or does not answer is deleted and the next one is tried, and so is one
+        that booted with another operator-root value than the device's now (`VmEnv.operator_root_stale`).
         """
         env = self.env
         while True:
@@ -680,6 +687,14 @@ class Pool:
             row = await records.take_pool(env.db, golden.version, org_id, wg_id, env.now(), size=size)
             if row is None:
                 return None
+            if await env.operator_root_stale(row.lima_name):
+                # booted with the other operator-root value (ADR-465 addendum; the setting changed with the daemon's
+                # restart and no refill purged it yet): never handed out, the refill replaces it
+                with contextlib.suppress(Exception):
+                    await env.delete(row)
+                self._changed()
+                env.log("vm.pool_operator_root", {"vm_id": row.id, "lima_name": row.lima_name})
+                continue
             try:
                 await env.emit(row)
                 async with await env.client(row) as client:
