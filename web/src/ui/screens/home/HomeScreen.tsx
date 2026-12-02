@@ -16,6 +16,7 @@ import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { FIRST_TILE, isTile, type Tile, tileList, tileSplit } from '../../../core/attention/tiles';
 import { selectNoTask } from '../../../core/attention/view';
 import { formatNumber } from '../../../core/i18n';
+import { canManage } from '../../../core/org/members';
 import { ownerRequests } from '../../../core/subscriptions/subscriptions';
 import { writableWorkgroups } from '../../../core/tasks/send';
 import { AnalysisButton } from '../../analysis/AnalysisButton';
@@ -213,80 +214,20 @@ export function HomeScreen() {
   );
 
   return (
-    <main className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4" data-testid="home.screen">
-      <Overview org={org} show={show} onShow={choose} by={by} onBy={group} requests={requests} />
-      {by === 'person' ? (
-        <PeopleView org={org} state={state} userId={userId} directory={directory} now={now} />
-      ) : (
-        <AttentionGroup
-          key={show}
-          org={org}
-          category={list.category}
-          filter={list.filter}
-          title={t(`attention.overview.list.${show}`)}
-          empty={t(`attention.overview.empty.${show}`)}
-          state={state}
-          userId={userId}
-          directory={directory}
-          now={now}
-          scope={scope}
-          {...(show === 'done' && { extra: allTasks })}
-          {...(show === 'decision' && {
-            lead: <SubscriptionRequests rows={subscriptions.rows} now={now} />,
-            leading: requests,
-          })}
-        />
-      )}
-      <section className="flex flex-col gap-2" data-testid="attention.compose">
-        <div className="flex flex-wrap items-center gap-2 text-sm" data-testid="home.context">
-          <span data-testid="home.org">{directory.orgName ?? t('home.org.unnamed')}</span>
-          <span aria-hidden="true">/</span>
-          {wg !== undefined && (
-            <>
-              <label htmlFor={selectId} className="sr-only">
-                {t('home.wg.label')}
-              </label>
-              <select
-                id={selectId}
-                className="min-h-11 rounded border border-gray-300 px-2"
-                value={wg}
-                onChange={(event) => setChosen(event.target.value)}
-                data-testid="home.wg"
-              >
-                {writable.map((id) => (
-                  <option key={id} value={id}>
-                    {wgName(id)}
-                  </option>
-                ))}
-              </select>
-              {!empty && (
-                <button
-                  type="button"
-                  className="min-h-11 px-2 text-blue-800 underline"
-                  aria-expanded={chips}
-                  onClick={() => setChips(!chips)}
-                  data-testid="home.suggestions"
-                >
-                  {writable.map((id) => (
-                    <option key={id} value={id}>
-                      {wgName(id)}
-                    </option>
-                  ))}
-                </select>
-                {!empty && (
-                  <button
-                    type="button"
-                    className="dw-btn dw-btn-ghost min-h-11"
-                    aria-expanded={chips}
-                    onClick={() => setChips(!chips)}
-                    data-testid="home.suggestions"
-                  >
-                    {t('attention.suggestions')}
-                  </button>
-                )}
-                <AnalysisButton org={org} scope="org" workgroups={writable} initial={writable[0]!} name={wgName} />
-              </>
-            )}
+    <main className="dw-start" data-testid="home.screen">
+      <header className="dw-page-head" data-testid="home.head">
+        <h1>{t('home.title')}</h1>
+        <div className="dw-tools">
+          <div className="dw-start-seg" data-testid="agents.switch" data-by={by}>
+            <Seg
+              label={t('mainagent.switch.label')}
+              value={by}
+              onChange={group}
+              options={[
+                { key: 'situation', label: t('mainagent.switch.situation'), testId: 'agents.switch.situation' },
+                { key: 'person', label: t('mainagent.switch.person'), testId: 'agents.switch.person' },
+              ]}
+            />
           </div>
         </div>
       </header>
@@ -307,6 +248,7 @@ export function HomeScreen() {
               userId={userId}
               directory={directory}
               now={now}
+              scope={scope}
               {...(show === 'done' && { extra: allTasks })}
               {...(show === 'waiting' && {
                 lead: <SubscriptionRequests rows={subscriptions.rows} now={now} />,

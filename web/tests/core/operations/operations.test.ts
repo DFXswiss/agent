@@ -475,7 +475,8 @@ describe('subjectOf and factsOf', () => {
     expect(subjectOf('workvm.request', { command: 'bash ci.sh', size: 'standard' })).toBe('bash ci.sh');
     expect(subjectOf('workvm.release', {})).toBe('task');
     expect(subjectOf('workvm.release', { scope: 'session' })).toBe('session');
-    expect(subjectOf('mac.request', { purpose: 'Build the iOS app' })).toBe('Build the iOS app');
+    expect(subjectOf('mac.request', { purpose: 'Run the iOS tests.' })).toBe('Run the iOS tests.');
+    expect(subjectOf('mac.request', {})).toBeNull();
     expect(subjectOf('mac.release', {})).toBe('task');
     expect(subjectOf('mac.release', { scope: 'session' })).toBe('session');
     expect(subjectOf('test.run', { kind: 'unit', command: 'npm test' })).toBe('unit: npm test');

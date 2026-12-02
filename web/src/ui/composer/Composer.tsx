@@ -214,6 +214,7 @@ export function Composer({ org, wg, suggestions = false, context, bar }: Compose
   const account = (
     <IdentityChoice
       org={org}
+      wg={wg}
       orgName={directory.orgName}
       value={identity}
       onChange={setIdentity}
@@ -282,54 +283,6 @@ export function Composer({ org, wg, suggestions = false, context, bar }: Compose
             </div>
           </>
         )}
-        <label htmlFor={label} className="sr-only">
-          {t('home.prompt.label')}
-        </label>
-        <textarea
-          id={label}
-          ref={field}
-          className="min-h-28 w-full rounded border border-gray-300 p-2"
-          placeholder={t('home.prompt.placeholder')}
-          value={text}
-          onChange={(event) => setText(event.target.value)}
-          onKeyDown={onKeyDown}
-          onPaste={handlers.onPaste}
-          disabled={sending}
-          data-testid="composer.prompt"
-        />
-        <AttachmentList attachments={attachments} disabled={sending} testId="composer.attachments" />
-        {devices !== null && devices.devices.length > 0 && (
-          <PlacementSelect
-            org={org}
-            devices={devices}
-            value={choice}
-            onChange={setChoice}
-            testId="home"
-            disabled={sending}
-          />
-        )}
-        <IdentityChoice
-          org={org}
-          wg={wg}
-          orgName={directory.orgName}
-          value={identity}
-          onChange={setIdentity}
-          disabled={sending}
-          testId="composer.identity"
-        />
-        <ModeChoice value={modes} onChange={setModes} disabled={sending} />
-        <div className="flex items-center gap-3">
-          <button
-            type="submit"
-            className="min-h-11 rounded bg-blue-700 px-4 text-white disabled:opacity-50"
-            disabled={disabled}
-            data-testid="composer.send"
-          >
-            {online ? t('home.send') : t('home.offline')}
-          </button>
-          <AttachButton attachments={attachments} disabled={sending} testId="composer.attach" />
-          <span className="hidden text-xs text-gray-600 md:inline">{t('home.send.shortcut')}</span>
-        </div>
         {status.kind === 'error' && (
           <div
             role="alert"

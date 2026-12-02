@@ -209,7 +209,7 @@ describe('startHosted', () => {
     const answer = hosted(s.t, running('idle'));
     s.answers.push({ orchestrator: { ...(answer.orchestrator as Answer), org_id: unread } });
     agentsSay(s.t, 'active');
-    await startHosted(s.env);
+    await expect(startHosted(s.env)).resolves.toEqual({ orgId: unread, taskId: TASK, sessionId: SESSION });
     expect(mocks.checkSessionPairing.mock.calls[0]![3]).toBeNull();
   });
 
