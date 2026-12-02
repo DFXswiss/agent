@@ -278,7 +278,7 @@ def _org_rows(account: Account, org: str, wgs: list[str], query: Dashboard) -> l
     for wg in wgs:
         metas_of = metas(account, org, wg)
         ticket_meta = tickets.ticket_meta(account, org, wg) if sealed or query.details else {}
-        values = customfields.Values(account, org, wg)
+        values = customfields.Values(account, org, wg, bulk=True)
         state = None if query.state == OPEN else query.state
         listed = [
             row

@@ -394,6 +394,13 @@ def checked_filters(account: Account, org: str, given: Mapping[str, Any]) -> dic
 
 OPTIONAL = ("widths", "group_by", "collapsed", "titles")
 """The keys of a view's body that are left out while empty."""
+CLEAR_FLAGS = {
+    "widths": "clear_widths",
+    "group_by": "no_group_by",
+    "collapsed": "clear_collapsed",
+    "titles": "clear_titles",
+}
+"""The key of `OPTIONAL` each `task view save` flag drops from the stored view."""
 
 
 def stored_body(view: Mapping[str, Any]) -> dict[str, Any]:
@@ -433,6 +440,9 @@ class ViewChange:
     group_by: str | None = None
     collapsed: tuple[str, ...] = ()
     titles: tuple[str, ...] = ()
+    cleared: frozenset[str] = frozenset()
+    """Of `OPTIONAL`: the stored values a new version drops (`--clear-widths`, `--no-group-by`, `--clear-collapsed`,
+    `--clear-titles`)."""
 
 
 def view_save(account: Account, org: str, name: str, change: ViewChange, view: str | None = None) -> dict[str, Any]:
@@ -445,7 +455,7 @@ def view_save(account: Account, org: str, name: str, change: ViewChange, view: s
         raise invalid("view_name_invalid")
     uuid_argument(org)
     ref, base = (uuid7(), {}) if view is None else own_view(account, org, view)
-    stored = stored_body(base) if base else {}
+    stored = {key: value for key, value in stored_body(base).items() if key not in change.cleared} if base else {}
     filters = change.filters or {}
     body: dict[str, Any] = {
         "name": text,
@@ -623,7 +633,7 @@ def view_apply(account: Account, org: str, view: str) -> dict[str, Any]:
         "collapsed": chosen["collapsed"],
         "titles": {column: chosen["titles"].get(column, column) for column in chosen["columns"]},
     }
-    how = grouping.grouping(account, result["organizations"], chosen["group_by"], chosen["filters"].get("topic"))
+    how = grouping.fitting(account, result["organizations"], chosen["group_by"], chosen["filters"].get("topic"))
     if how is None:
         return answer
     # the groups of the view's rows in its sort, each row as the view's columns
@@ -669,6 +679,7 @@ def _save(account: Account, args: Any, context: Context) -> dict[str, Any]:
         group_by=args.group_by,
         collapsed=tuple(args.collapsed or ()),
         titles=tuple(args.column_title or ()),
+        cleared=frozenset(key for key, flag in CLEAR_FLAGS.items() if getattr(args, flag)),
     )
     return view_save(account, args.org, args.name, change, args.view)
 
@@ -691,6 +702,33 @@ def _apply(account: Account, args: Any, context: Context) -> dict[str, Any]:
 
 def _delete(account: Account, args: Any, context: Context) -> dict[str, Any]:
     return view_delete(account, args.org, args.view)
+
+
+def _layout_arguments(sub: Any) -> None:
+    """The options of `task view save` for display names, grouping and closed groups, each with its clearing flag."""
+    titles = sub.add_mutually_exclusive_group()
+    titles.add_argument(
+        "--column-title",
+        action="append",
+        metavar="KEY=TEXT",
+        help="a column's display name (at most 60 characters), repeatable",
+    )
+    titles.add_argument("--clear-titles", action="store_true", help="drop the stored display names (with --view)")
+    group_by = sub.add_mutually_exclusive_group()
+    group_by.add_argument(
+        "--group-by",
+        metavar="GROUP",
+        help="topic, label, status, urgency, assignee or field:<name> (a single choice field of --topic)",
+    )
+    group_by.add_argument("--no-group-by", action="store_true", help="drop the stored grouping (with --view)")
+    collapsed = sub.add_mutually_exclusive_group()
+    collapsed.add_argument(
+        "--collapsed",
+        action="append",
+        metavar="KEY",
+        help="a group shown closed: a status or urgency code, a topic, label, person or option ID, or none; repeatable",
+    )
+    collapsed.add_argument("--clear-collapsed", action="store_true", help="drop the stored closed groups (with --view)")
 
 
 def register(tree: Tree) -> None:
@@ -717,7 +755,11 @@ def register(tree: Tree) -> None:
     sub.add_argument("--mode", choices=MODES, help="list or table (default table when --columns is given)")
     sub.add_argument("--columns", help=f"column keys, comma-separated: {', '.join(COLUMNS)}, field:<field_id>")
     sub.add_argument("--sort", help="column:asc or column:desc (default activity:desc)")
-    sub.add_argument("--width", action="append", metavar="COLUMN=PIXELS", help="a column's width (20-2000), repeatable")
+    widths = sub.add_mutually_exclusive_group()
+    widths.add_argument(
+        "--width", action="append", metavar="COLUMN=PIXELS", help="a column's width (20-2000), repeatable"
+    )
+    widths.add_argument("--clear-widths", action="store_true", help="drop the stored widths (with --view)")
     sub.add_argument("--filter-org", action="append", metavar="ORG_ID", help="only these organizations, repeatable")
     sub.add_argument("--wg", action="append", metavar="WG_ID", help="only these workgroups, repeatable")
     sub.add_argument("--state", choices=TASK_STATES)
@@ -741,23 +783,7 @@ def register(tree: Tree) -> None:
     sub.add_argument(
         "--not-unique", action="store_true", help="only tasks whose unique field's value another task holds too"
     )
-    sub.add_argument(
-        "--column-title",
-        action="append",
-        metavar="KEY=TEXT",
-        help="a column's display name (at most 60 characters), repeatable",
-    )
-    sub.add_argument(
-        "--group-by",
-        metavar="GROUP",
-        help="topic, label, status, urgency, assignee or field:<name> (a single choice field of --topic)",
-    )
-    sub.add_argument(
-        "--collapsed",
-        action="append",
-        metavar="KEY",
-        help="a group shown closed: a status or urgency code, a topic, label, person or option ID, or none; repeatable",
-    )
+    _layout_arguments(sub)
     sub = tree.command(
         group,
         "list",

@@ -154,6 +154,12 @@ def test_values_are_read_only_as_far_as_needed(monkeypatch: pytest.MonkeyPatch) 
     assert values.of([TA, TB, TD]) == {TA: cf.Stored({F1: 3}, []), TB: cf.Stored({F1: 2}, [L1]), TD: cf.EMPTY}
     # A: its newest at once; B: the newest does not verify, the next older one is read
     assert reads == [(TA, None), (TB, None), (TB, 5), (TD, None)]
+    # a list reads in bulk: pages of the workgroup, never a request per task
+    bulk_reads: list[tuple[object, object]] = []
+    bulk = _values_hub(monkeypatch, bulk_reads)
+    bulk.bulk = True
+    assert bulk.of([TA]) == {TA: cf.Stored({F1: 3}, [])}
+    assert {task for task, _before in bulk_reads} == {None}
     monkeypatch.setattr(cf, "PER_TASK", 1)
     scanned = _values_hub(monkeypatch, [])
     found = scanned.of([TA, TB, TC, "other"])
@@ -338,8 +344,23 @@ def test_unique_texts_among_the_tasks_of_a_topic() -> None:
     assert cf.taken(tasks, [KEY], ("c", {F2: "SEC-2"})) == set()
     assert cf.taken(tasks, [KEY], ("d", {})) == set()
     assert cf.duplicated(tasks, [KEY, SEVERITY]) == {"a", "b"}
-    # check_unique asks the hub only when a unique text is written
+
+
+def test_check_unique_asks_only_for_a_unique_text(monkeypatch: pytest.MonkeyPatch) -> None:
+    asked: list[str] = []
+
+    def scan(_account: Any, _org: str, topic: str) -> list[Any]:
+        asked.append(topic)
+        return [_held("b", {F2: "sec-1"})]
+
+    monkeypatch.setattr(cf, "topic_tasks", scan)
+    # no unique text written: the hub is not asked, nothing is refused
     cf.check_unique(None, "org", "topic", [KEY, SEVERITY], ("a", {F1: 3}))  # type: ignore[arg-type]
+    assert asked == []
+    # a unique text no other task holds: asked once, accepted
+    cf.check_unique(None, "org", "topic", [KEY], ("a", {F2: "SEC-2"}))  # type: ignore[arg-type]
+    assert asked == ["topic"]
+    _refused("unique_taken", cf.check_unique, None, "org", "topic", [KEY], ("a", {F2: "SEC-1"}))
 
 
 def test_filters_on_field_values() -> None:

@@ -553,7 +553,7 @@ def _listed(account: Account, org: str, wg: str, query: ListQuery) -> tuple[list
     extra = tickets.list_query(account, org, query.filters) + f"&order={query.order}"
     meta = tickets.ticket_meta(account, org, wg) if wanted.sealed() else None
     custom = tickets.row_filter(account, org, query.filters, strict=True)
-    values = customfields.Values(account, org, wg) if custom is not None else None
+    values = customfields.Values(account, org, wg, bulk=True) if custom is not None else None
     named = read_names(account, org, wg)
     needle = query.search.strip().casefold()
 

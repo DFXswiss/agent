@@ -401,7 +401,8 @@ agent-platform task view save --org <org_id> --name "Security" --shared --topic 
 # or field:<field_id>; --mode list|table, --width <column>=<pixels>, the filters of task overview (--wg and --label
 # repeatable, --filter-org), --field-filter "Severity=3..7" (also from..to, option;option, yes|no|empty, a text),
 # --title-filter <text>, --not-unique, --column-title <column>=<display name> (repeatable); --view <own view> changes
-# one and keeps everything not given (filters are replaced only when a filter is given);
+# one and keeps everything not given (filters are replaced only when a filter is given; --clear-widths,
+# --no-group-by, --clear-collapsed and --clear-titles drop what is stored);
 # --group-by topic|label|status|urgency|assignee|field:<name> and --collapsed <key> (repeatable: a code, an ID or
 # none) keep the groups; task view apply answers groups, collapsed and titles (column -> display name)
 agent-platform task view list --org <org_id>

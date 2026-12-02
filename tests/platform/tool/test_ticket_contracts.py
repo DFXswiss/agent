@@ -206,6 +206,11 @@ def test_new_versions_of_a_view_keep_its_body(
         {"title": "Titel"},
     )
     assert replaced["group_by"] == "status"
+    # the stored widths, grouping, closed groups and display names can be dropped
+    dropped = taskviews.ViewChange(cleared=frozenset(taskviews.OPTIONAL))
+    bare = taskviews.view_save(_account(), ORG, "Security", dropped, L1)
+    assert not set(taskviews.OPTIONAL) & set(bare)
+    assert (bare["columns"], bare["filters"]) == (STORED["columns"], STORED["filters"])
     renamed = taskviews.view_rename(_account(), ORG, "security", " Security list ")
     plain = {"name": "Security list", "shared": False, "mode": "table"}
     assert renamed == {"org_id": ORG, "view_id": L1, **plain, **kept}

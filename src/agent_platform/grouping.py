@@ -6,7 +6,8 @@
   list filters by (`--topic`; its name or ID; anything else is `invalid_argument`, reason `group_invalid`).
 - **The answer**: `groups: [{key, name, count, rows}]`. Status and urgency groups come in code order (todo, inProgress,
   completed; urgent, high, normal, low), topic, label, person and option groups by name; the group without a value
-  (`key` `none`: "No topic", "No label", "No person", "No value") comes last. Inside a group the rows keep the list's
+  (`key` `none`: "No topic", "No label", "No person", "No value") comes after them, and the rows whose labels and
+  values this user cannot open (`key` `unknown`, "Unknown") last. Inside a group the rows keep the list's
   order. A key is a code, a UUID or `none` (`view_group_key`), so a view's `collapsed` names groups the same way.
 - Labels and field values come from the opened `task.fields` of the rows (`customfields.Values`, read only for them).
 """
@@ -20,11 +21,14 @@ from typing import Any
 from agent_platform import customfields, labels, tickets
 from agent_platform.account import Account
 from agent_platform.customfields import folded, invalid
+from agent_platform.errors import PlatformError
 from agent_runner.crypto.ids import is_uuid7
 
 KINDS = ("topic", "labels", "status", "urgency", "assignee")
 FIELD = "field:"
 NONE = "none"
+UNKNOWN, UNKNOWN_NAME = "unknown", "Unknown"
+"""The group of the rows whose `task.fields` this user cannot open (labels and field values), as the web."""
 NO_VALUE = {
     "topic": "No topic",
     "labels": "No label",
@@ -66,6 +70,17 @@ def grouping(account: Account, orgs: Iterable[str], text: str | None, topic: str
     raise invalid("group_invalid")
 
 
+def fitting(account: Account, orgs: Iterable[str], text: str | None, topic: str | None) -> Grouping | None:
+    """The stored grouping of a view as it is applied: one that no longer fits (a field removed or of another type,
+    the topic filter gone) is ignored, as the web does, instead of failing the view."""
+    try:
+        return grouping(account, orgs, text, topic)
+    except PlatformError as error:
+        if error.fields.get("reason") != "group_invalid":
+            raise
+        return None
+
+
 def checked_collapsed(keys: Sequence[str]) -> list[str]:
     """The `collapsed` keys of a view: codes, UUIDs or `none`, each once, at most `COLLAPSED_MAX`."""
     codes = (*tickets.STATUSES, *tickets.URGENCIES, NONE)
@@ -98,14 +113,20 @@ def _keys(account: Account, rows: Sequence[Mapping[str, Any]], how: Grouping) ->
         names = {org: labels.labels(account, org) for org in orgs}
 
         def labelled(row: Mapping[str, Any]) -> list[tuple[str, str]]:
-            named = labels.named(names[str(row.get("org_id"))], stored[_id(row)].labels)
+            held = stored[_id(row)]
+            if held.locked:
+                return [(UNKNOWN, UNKNOWN_NAME)]
+            named = labels.named(names[str(row.get("org_id"))], held.labels)
             return [(item["label_id"], item["name"] or item["label_id"]) for item in named]
 
         return labelled
     field = dict(how.field or {})
 
     def option(row: Mapping[str, Any]) -> list[tuple[str, str]]:
-        value = stored[_id(row)].values.get(field["id"])
+        held = stored[_id(row)]
+        if held.locked:
+            return [(UNKNOWN, UNKNOWN_NAME)]
+        value = held.values.get(field["id"])
         return [(str(value), str(customfields.display(field, value)))] if isinstance(value, str) else []
 
     return option
@@ -126,11 +147,12 @@ def _stored(account: Account, rows: Sequence[Mapping[str, Any]]) -> dict[str, cu
     places: dict[tuple[str, str], list[str]] = {}
     for row in rows:
         if "labels" in row and "values" in row:
-            found[_id(row)] = customfields.Stored(dict(row["values"]), list(row["labels"]))
+            locked = row.get("fields_locked") is True
+            found[_id(row)] = customfields.Stored(dict(row["values"]), list(row["labels"]), locked=locked)
         else:
             places.setdefault((str(row.get("org_id")), str(row.get("wg_id"))), []).append(_id(row))
     for (org, wg), tasks in places.items():
-        found.update(customfields.task_values(account, org, wg, tasks))
+        found.update(customfields.task_values(account, org, wg, tasks, bulk=True))
     return found
 
 
@@ -146,7 +168,7 @@ def groups(account: Account, rows: Sequence[Mapping[str, Any]], how: Grouping) -
     def rank(group: dict[str, Any]) -> tuple[Any, ...]:
         if order is not None:
             return (order.index(group["key"]) if group["key"] in order else len(order), group["key"])
-        return (group["key"] == NONE, folded(group["name"]), group["key"])
+        return (group["key"] in (NONE, UNKNOWN), group["key"] == UNKNOWN, folded(group["name"]), group["key"])
 
     return [{**group, "count": len(group["rows"])} for group in sorted(found.values(), key=rank)]
 

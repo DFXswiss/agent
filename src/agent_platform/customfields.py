@@ -428,14 +428,16 @@ class Values:
     """The newest `task.fields` of tasks of one workgroup, read only as far as needed (the bounded scan of ADR-086).
 
     For at most `PER_TASK` tasks each task is read on its own (hub filter `task`, newest first, until one event opens
-    or fits). For more, the workgroup's `task.fields` are read newest first, a page of `VALUES_PAGE` at a time, until
-    every asked task has its newest one or the start is reached; the first event of a task seen is its newest. Beyond
+    or fits) - unless `bulk` (the lists, a view and the uniqueness scan: a few pages instead of a request per task,
+    which the hub's rate limit would refuse). For more, or with `bulk`, the workgroup's `task.fields` are read newest
+    first, a page of `VALUES_PAGE` at a time, until every asked task has its newest one or the start is reached; the
+    first event of a task seen is its newest. Beyond
     `READ_MAX` events read it stops (`invalid_argument`, reason `scan_incomplete`) instead of answering with values it
     did not see. What was read is kept for the next question (`read` counts the events). An older hub that refuses the
     kind has none."""
 
-    def __init__(self, account: Account, org: str, wg: str) -> None:
-        self.account, self.org, self.wg = account, org, wg
+    def __init__(self, account: Account, org: str, wg: str, bulk: bool = False) -> None:
+        self.account, self.org, self.wg, self.bulk = account, org, wg, bulk
         self.ring = account.keys(org)
         self.found: dict[str, Stored] = {}
         self.before: int | None = None
@@ -490,7 +492,7 @@ class Values:
     def of(self, tasks: Iterable[str]) -> dict[str, Stored]:
         """Task ID -> its newest `task.fields` (`EMPTY` without one) for `tasks`."""
         wanted = list(dict.fromkeys(tasks))
-        if len(wanted) <= PER_TASK:
+        if len(wanted) <= PER_TASK and not self.bulk:
             for task in wanted:
                 if task not in self.found and not self.done:
                     self.found[task] = self._one(task)
@@ -499,9 +501,9 @@ class Values:
         return {task: self.found.get(task, EMPTY) for task in wanted}
 
 
-def task_values(account: Account, org: str, wg: str, tasks: Iterable[str]) -> dict[str, Stored]:
+def task_values(account: Account, org: str, wg: str, tasks: Iterable[str], bulk: bool = False) -> dict[str, Stored]:
     """Task ID -> the newest `task.fields` of these tasks of the workgroup (`Values`)."""
-    return Values(account, org, wg).of(tasks)
+    return Values(account, org, wg, bulk).of(tasks)
 
 
 def fits(field: Mapping[str, Any], value: object) -> bool:
@@ -663,7 +665,7 @@ def topic_tasks(account: Account, org: str, topic: str) -> list[tuple[str, dict[
         rows = wg_tasks(account, wg, None, {"topic": topic}, pages=None)
         if not rows:
             continue
-        stored = task_values(account, org, wg, [str(row.get("task_id")) for row in rows])
+        stored = task_values(account, org, wg, [str(row.get("task_id")) for row in rows], bulk=True)
         found += [(wg, row, stored[str(row.get("task_id"))]) for row in rows]
     return found
 

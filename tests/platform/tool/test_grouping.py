@@ -46,6 +46,16 @@ def test_what_may_group(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     for text, topic in wrong:
         assert _reason(grouping.grouping, None, [ORG], text, topic) == "group_invalid", text
+        assert grouping.fitting(None, [ORG], text, topic) is None  # type: ignore[arg-type]
+    assert grouping.fitting(None, [ORG], "field:phase", TOPIC) == found  # type: ignore[arg-type]
+
+    def failing(_account: Any, _org: str, topic: str | None = None) -> dict[str, Any]:
+        raise PlatformError("hub_unreachable")
+
+    monkeypatch.setattr(customfields, "definitions", failing)
+    with pytest.raises(PlatformError) as error:
+        grouping.fitting(None, [ORG], "field:phase", TOPIC)  # type: ignore[arg-type]
+    assert error.value.code == "hub_unreachable"
 
 
 def test_collapsed_keys() -> None:
@@ -100,12 +110,22 @@ def test_groups_in_their_order(monkeypatch: pytest.MonkeyPatch) -> None:
     ]
     field = grouping.groups(None, rows, grouping.Grouping("field", PHASE))  # type: ignore[arg-type]
     assert _keys(field) == [(O2, "Analyse", 1, ["c"]), (O1, "Fix", 1, ["b"]), ("none", "No value", 2, ["a", "d"])]
+    # values this user cannot open: neither "No label" nor "No value", but their own group, last (as the web)
+    locked = [*rows, _row("e", labels=[], values={}, fields_locked=True)]
+    unknown = ("unknown", "Unknown", 1, ["e"])
+    assert _keys(grouping.groups(None, locked, grouping.Grouping("labels")))[-2:] == [  # type: ignore[arg-type]
+        ("none", "No label", 2, ["c", "d"]),
+        unknown,
+    ]
+    by_field = grouping.groups(None, locked, grouping.Grouping("field", PHASE))  # type: ignore[arg-type]
+    assert _keys(by_field)[-1] == unknown
 
 
 def test_rows_without_their_values_are_read(monkeypatch: pytest.MonkeyPatch) -> None:
     asked: list[tuple[str, str, list[str]]] = []
 
-    def values(_account: Any, org: str, wg: str, tasks: list[str]) -> dict[str, customfields.Stored]:
+    def values(_account: Any, org: str, wg: str, tasks: list[str], bulk: bool) -> dict[str, customfields.Stored]:
+        assert bulk  # a list's rows: pages of the workgroup, not a request per task
         asked.append((org, wg, tasks))
         return {task: customfields.Stored({}, [L1]) for task in tasks}
 
