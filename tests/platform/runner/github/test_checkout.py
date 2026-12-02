@@ -133,7 +133,8 @@ def test_checkout_precheck_refusals(store_dsn: str, start_github: Any, tmp_path:
         }
         github.faults({"route": "GET /repos/{owner}/{repo}/commits/{ref}", "kind": "error", "status": 502})
         failing = await r.run(sid, "github.checkout", {"repo": REPO})
-        assert refused(failing) == "upstream_error"
+        # GitHub failed: held and checked again (HOT-52), rejected only at the end of the wait
+        assert refused(await r.ok.gave_up(failing)) == "upstream_error"
         assert r.guest.imports == []
 
     run10(store_dsn, github, tmp_path, body, allowed=(REPO, "octo-org/hidden"))

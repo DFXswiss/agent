@@ -301,10 +301,11 @@ def test_precheck_refusals(store_dsn: str, start_github: Any, tmp_path: Path, mo
         r.guest.export_override = lambda write: "0" * 64
         assert refused(await r.run(sid, "github.commit", params)) == "upstream_error"
         r.guest.export_override = None
+        # GitHub failed: held and checked again (HOT-52), rejected only at the end of the wait
         github.faults({"route": "GET /repos/{owner}/{repo}", "kind": "error", "status": 502})
-        assert refused(await r.run(sid, "github.commit", params)) == "upstream_error"
+        assert refused(await r.ok.gave_up(await r.run(sid, "github.commit", params))) == "upstream_error"
         github.faults({"route": "GET /repos/{owner}/{repo}/git/ref/{ref}", "kind": "error", "status": 502})
-        assert refused(await r.run(sid, "github.commit", params)) == "upstream_error"
+        assert refused(await r.ok.gave_up(await r.run(sid, "github.commit", params))) == "upstream_error"
         hidden = await r.run(sid, "github.commit", {**params, "repo": "octo-org/hidden"})
         assert (hidden.state, hidden.held_reason) == ("received", "github_access")  # KOR-65: held with a next step
         delattr(r.ok.env.context, PIPELINE_ATTRIBUTE)
