@@ -748,7 +748,7 @@ class WorkVms:
                         # retryable for the caller, never retried inside the operation: a retry after more than 60 s
                         # ends the pipeline's retries at once (`operations.pipeline`), also for a short queue time
                         raise OperationFailed(
-                            "timeout", retryable=True, retry_after=self.deps.settings.queue_seconds + 60.0,
+                            "timeout", retryable=True, retry_after=self.deps.settings.queue_seconds + 61.0,
                             message=self._wait_text(waiter, (self.deps.now() - began).total_seconds()),
                         )  # fmt: skip
                     await self._pause(released)

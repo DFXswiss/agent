@@ -323,12 +323,29 @@ def test_a_task_keeps_its_place_over_a_time_out_and_a_new_request(world: World) 
 
     error, order, created, still, places = world.run(body)
     assert (error.code, error.retryable) == ("timeout", True)
+    assert error.retry_after > 60  # the pipeline never retries it inside the operation (`RETRY_AFTER_MAX_S`)
     assert "Place 1 of 1 in its queue" in error.message
     assert "The place is kept for 1 minute:" in error.message
     assert order == [("task", TASK_B), ("task", TASK_C)]  # the earlier place goes first
     assert created is True
     assert still == [("task", TASK_C)]
     assert places == []  # TASK_B got its VM, TASK_C's request was cancelled: no place is left
+
+
+def test_a_time_out_is_never_retried_inside_the_operation_also_without_a_queue_time(world: World) -> None:
+    """Review of 0e65ecde: with `WORKVM_QUEUE_SECONDS=0` the retry hint is still above the pipeline's 60 s, so the
+    operation answers at once instead of being retried three times."""
+    world.settings = dataclasses.replace(world.settings, slots=1, queue_seconds=0)
+
+    async def body(vms: WorkVms) -> float | None:
+        await vms.request(of(TASK), {})
+        with pytest.raises(OperationFailed) as caught:
+            await vms.request(of(TASK_B), {})
+        return caught.value.retry_after
+
+    retry_after = world.run(body)
+    assert retry_after is not None
+    assert retry_after > 60
 
 
 def test_parallel_requests_of_one_session_do_not_carry_their_first_age_forward(world: World) -> None:
