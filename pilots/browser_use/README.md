@@ -63,6 +63,30 @@ Reproduce: `python3 pilots/browser_use/bench.py prompts`, start one subagent per
 put each final text, `finished_at` and `get_usage` row into a runs file (see `bench/runs-*.json`) and run
 `python3 pilots/browser_use/bench.py report <runs file>`.
 
+## Results (2026-12-02)
+
+Full table, notes and conclusion: [`bench/RESULTS.md`](bench/RESULTS.md). In short, on the DFX runner with
+`claude-opus-5-5`:
+
+- **Success:** 6 of 6 runs correct, both arms.
+- **Model usage:** the helper arm cost 30–136 % more, because each helper is an expression of 1–2 KB that the model
+  repeats as output in every `browser_evaluate` call (output tokens 2.3–3.9× in multipage and table).
+- **Runtime:** no clear direction (download faster with helpers, multipage and table slower; table/helpers was hit by
+  two platform faults).
+- **Record coverage:** better with helpers: every helper call is named by its header in the record, and the helper run
+  of the table scenario read only visible rows, while the baseline read 47 rows from page memory that appear in no
+  picture of the record.
+- **Next step** (not in this pilot): offer the helpers by name (an init script of `workvm-browser` or a runner tool
+  `browser_helper {name, args}`), so the model sends a few tokens instead of the code.
+
+## Blockers and platform faults
+
+- The first attempt failed in both arms: the browser VM came up after 643 s while the runner's capacity queue was full
+  (`bench/runs-2026-12-02-attempt1.json`). The second attempt opens the browser explicitly and waits.
+- Browser actions with an element `target` never worked: the runner's journal dropped the key `target` of every tool
+  (the work VM machine selector of ADR-325). This pull request fixes it in `src/agent_runner/workvm/journal.py`
+  with regression tests; it reaches production only after a human merge and a release.
+
 ## Build and test
 
 ```sh
