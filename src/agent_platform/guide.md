@@ -903,8 +903,6 @@ agent-platform task model-consent --task <task_id>                       # quota
 session waits only while no subscription it may use is usable). `needs_decision/quota_choice`: the
 owner's own subscription is used up until `wait_until`; `task model-consent` lets this task continue on DFX access
 (charged) at once, `settings set --fallback on` does so for every task of your user ("always").
-`working/github_wait`: an operation of the task waits for the GitHub account's request quota and the platform goes on
-with it by itself at `wait_until`; nobody needs to act and GitHub is not broken.
 
 Answer or approve only what your user decided; never decide for them.
 

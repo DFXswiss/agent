@@ -176,3 +176,28 @@ def test_the_keeper_waits_while_operations_wait_for_github(monkeypatch: pytest.M
     assert keeper._github_waiting(context)
     found.waiting = False
     assert not keeper._github_waiting(context)
+
+
+def test_a_wait_of_an_operation_whose_session_is_gone_holds_nothing(
+    store_dsn: str, github: GitHub, tmp_path: Any
+) -> None:
+    """Review 1 of the merge of develop: an operation held for GitHub whose session the device no longer knows is
+    refused (`not_found`) and waits for GitHub no more, so the branch keeper does not skip its rounds until a
+    restart."""
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        pipeline = r.ok.pipeline
+        github.faults({"route": ROUTE, **LIMITED})
+        op = await r.run(sid, "github.checkout", {"repo": REPO})
+        assert op.held_reason == "github_quota"
+        assert pipeline.github_waiting()
+
+        async def unknown(_op: Any) -> None:
+            return None
+
+        setattr(pipeline, "_session", unknown)  # noqa: B010 - the device no longer knows the session
+        await pipeline.process(op.id)
+        assert not pipeline.github_waiting()
+
+    run10(store_dsn, github, tmp_path, body)

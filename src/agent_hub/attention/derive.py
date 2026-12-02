@@ -433,6 +433,6 @@ def derive(inputs: Inputs) -> Attention:
     asked = _last_turn(inputs)
     if asked is not None:
         return asked
-    if inputs.github_wait_until is not None and inputs.task_state in (WORKING, "idle"):
+    if inputs.github_wait_until is not None and inputs.task_state in ("working", "idle"):
         return Attention(*GITHUB_WAIT, wait_until=inputs.github_wait_until)
     return _by_state(inputs)
