@@ -410,7 +410,7 @@ TABLES = {
     "github_identity_cache": ["id", "owner_id", "owner_kind", "is_primary", "version", "record"],
     "github_selection": ["session_id", "task_id", "github_identity", "task_github_identity"],
     "github_default": ["scope", "scope_id", "identity_id"],
-    # 0056 (ADR-113): the workgroups each company GitHub record is enabled for, and whether a hub sent them
+    # 0055 (ADR-113): the workgroups each company GitHub record is enabled for, and whether a hub sent them
     "github_enablement": ["identity_id", "wg_id"],
     "github_enablement_known": ["id"],
     # 0026 (KOR-46, ADR-083): withdrawals this device carried out and reported
