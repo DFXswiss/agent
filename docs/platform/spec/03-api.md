@@ -29,7 +29,7 @@ this document for semantics. Both implementations validate inbound messages agai
 | Read log | Every authenticated `GET` appends an `audit` row `read.<resource>` before its answer leaves the hub (a read that cannot be recorded is `503 unavailable`); repeats of the same read key (actor, target, scope IDs, result, query) within 300 s are counted in one `audit.repeat` row at the end of the window; `GET /v1/stream` writes `read.stream` and `read.stream.terminal` per watched session (ADR-063 §3). |
 | Write audit | Every `POST`/`PUT`/`PATCH`/`DELETE` that reached its route leaves a committed audit row: the route's own, else `request.write` (generic routes, unchanged repeats); a refusal without an own refusal row gets `request.refused` in a transaction of its own, after the rollback; refusals before a principal is known and `429` are not audited per request (ADR-063 §1). |
 | Rate limits | Anonymous endpoints: 30/min per source address; recovery as in `04-crypto.md` §5.5; signed endpoints: 600/min per browser session key and 6000/min per device key (runners start an outbox push at most every 100 ms and send a late push once more at most every 2 s; the outbox paces each device on its own, §6.1, ADR-048, ADR-050). `429 rate_limited` with `Retry-After`. |
-| Security headers | `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; base-uri 'none'; form-action 'self' http://127.0.0.1:*; frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cross-Origin-Opener-Policy: same-origin`, `Permissions-Policy: publickey-credentials-get=(self), publickey-credentials-create=(self)`. |
+| Security headers | `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self' http://127.0.0.1:*; frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cross-Origin-Opener-Policy: same-origin`, `Permissions-Policy: publickey-credentials-get=(self), publickey-credentials-create=(self)`. |
 
 ## 2. Configuration of the hub (`AGENT_HUB_*`, fail-closed like `agent_core.config`)
 
@@ -465,6 +465,10 @@ For the kinds `github` and `claude_subscription` (KOR-69, ADR-090: further Claud
 | `GET /v1/whiteboards/{entry}/history` | same | → all events of the entry ascending (at most 10 000, `truncated`); `?before=<scope_seq>&limit=` (optional): one page newest first `{events,next_before}` |
 | `GET /v1/notifications` | user | `?before=` → newest first |
 | `POST /v1/notifications/read` | user | `{ids:[…]}` or `{all:true}` → `{}` |
+| `GET /v1/push/key` | user | → `{public_key}` (b64u of the hub's VAPID P-256 point, RFC 8292; created on first use, used for nothing but push) |
+| `GET /v1/me/push-subscriptions` | user | → `{subscriptions:[{subscription_id,service,created_at,last_used_at,endpoint_sha256}]}` oldest first; never the endpoint |
+| `POST /v1/me/push-subscriptions` | user | `{endpoint,keys:{p256dh,auth},lang}` → `{subscription_id}`; upsert by endpoint (the same browser keeps its ID and moves to the user signed in); `https` on a known push service only, keys a P-256 point and a 16-byte secret, else `400 request_invalid`; at most 20 per user, the one stored least recently gives way |
+| `DELETE /v1/me/push-subscriptions/{id}` | user | → `{}`; an unknown or foreign ID is `404 not_found` |
 
 Notification fan-out on `whiteboard.entry` with `notify:true`: recipients = all users with read right on the
 level (org level: org members; wg/task level: wg readers) except the author; each gets a `notification` row and
@@ -480,6 +484,17 @@ user's tasks that failed `model_access_unavailable` continue: the hub creates th
 over the undelivered prompts (`PUT /v1/me/credentials/{kind}`, `PUT /v1/device/credentials/{owner}/{kind}`).
 
 Other notification rules: `task.idle` to the task owner when the main session goes `working → idle` after at least 10 s of `working`, unless the task's attention record is `needs_decision` or `blocked`; `task.failed` to the owner when the task becomes `failed`, unless its attention record is `needs_decision` (then `task.attention` says more); `task.attention` (KOR-39) to the task owner when the task's attention record enters `needs_decision` or `blocked` (not for a `blocked` record of a failed task, which `task.failed` covers), once per occasion and, for a further occasion of the same task, only once the previous `task.attention` of that task was read (`ref` = `<category>:<reason>:<seq>`; workgroup-wide causes `device_missing`, `device_unreachable`, `no_capacity` once per owner, workgroup and reason while the previous one is unread, `ref` = `<category>:<reason>:wg`), while the owner reads the workgroup (for `needs_decision/assigned` to the person the task was captured for instead, ADR-351); `task.reply` (ADR-351) on a task assigned to another person than its owner: a new task-level whiteboard entry without `notify` (`ref` = the entry, in the storing transaction) and the close of the task (`ref` = `completed`) reach owner and assignee except the author or closer (the user of an agent), each while it reads the workgroup; `invite.accepted` to the inviting admin; `subscription.attention` (SUB-NEED, account level, `org_id` null) to the owner of a subscription whose measuring device reports a new `blocker` in `quota.need` – only a person can go on (a check for humans, a login in the subscription's own way, a mailbox) – `ref` = `<blocker>:<subscription record ID>:<cause>`, not again while the same one is unread; the web client opens the subscription's login with one click. `rotation.required` is no longer created (KOR-34, ADR-058: owed rotations run silently in the admins' browsers); existing rows stay valid and render neutrally.
+
+Push notifications (installable web app, extends ADR-020): after the commit, every published row of the kinds
+`task.idle`, `task.failed`, `task.attention` (categories `needs_decision` and `blocked`) and `task.reply` is also sent
+to each push subscription of its recipient (`agent_hub.push.sender`), as standard Web Push: payload encrypted for the
+browser (RFC 8291, `aes128gcm`), VAPID authorization with the hub's push key (RFC 8292), `TTL` one day, `Urgency` high
+for a task that waits for its person, failed or is blocked. The payload holds no content: `{v, kind, variant, url, tag,
+notification_id, lang, unread}` – `variant` one of `done`, `failed`, `answer`, `decision`, `assigned`, `blocked`,
+`reply`, which the service worker turns into a fixed sentence in `lang`; `url` the in-app path `/o/<org>/t/<task>`
+(else `/notifications`); `tag` `<kind>:<task>`; `unread` the recipient's unread count (app badge). A push service that
+answers 404 or 410 no longer knows the subscription: it is deleted. Other failures are logged with the subscription ID
+and status only and not retried; the notification stays in the app.
 
 ### 4.10 Device requests
 

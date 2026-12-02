@@ -12,8 +12,13 @@ describe('agents.md', () => {
     expect(copy.equals(source)).toBe(true);
   });
 
-  it('is the only file of public/ and Vite copies public/', () => {
-    expect(readdirSync(join(WEB_DIR, 'public'))).toEqual(['agents.md']);
+  it('sits in public/ next to the web app files only, and Vite copies public/', () => {
+    expect(readdirSync(join(WEB_DIR, 'public')).sort()).toEqual([
+      'agents.md',
+      'icons',
+      'manifest.webmanifest',
+      'sw.js',
+    ]);
     expect(readFileSync(join(WEB_DIR, 'vite.config.ts'), 'utf8')).toContain("publicDir: 'public'");
   });
 });
