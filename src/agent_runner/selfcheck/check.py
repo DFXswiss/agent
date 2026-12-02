@@ -20,9 +20,10 @@ after `CLEAR_ROUNDS` passing rounds in a row (`runner.selfcheck recovered failed
 ends now and then frees a place a single probe may catch, and the series must not end on it.
 
 Only the limits of the process itself are healed by a new process (`RESTART_REASONS`: `threads`, `open_files`). When
-such a limit is still refused `RESTART_AFTER_S` after its first refusal in the series (refusals of a limit outside the
-process never count towards that minute), the check writes `runner.alert
-self_restart reason=<reason> failed_s=<n>`; the task stores the restart (`runner.sync_state` key `STATE_KEY`, so
+such a limit is still refused `RESTART_AFTER_S` after its first refusal (a series of its own: refusals of a limit
+outside the process never count towards that minute, and `CLEAR_ROUNDS` rounds in a row without such a refusal end
+it), the check writes `runner.alert self_restart reason=<reason> failed_s=<n>`; the task stores the restart
+(`runner.sync_state` key `STATE_KEY`, so
 `agent_runner_device_self_restarts_total{reason}` counts every daemon's restarts and the alarm sees one even when the
 exhausted process could no longer write its metrics) and asks the supervisor to end the daemon with
 `supervisor.EXIT_RESTART` (`Supervisor.restart`); launchd's `KeepAlive` starts it again. A limit outside the process
@@ -156,6 +157,8 @@ class SelfCheck:
         """When the first refused probe of the current series was seen."""
         self.own_since: float | None = None
         """When the first refusal of a limit of the process itself (`RESTART_REASONS`) in this series was seen."""
+        self.own_clear = 0
+        """Rounds in a row without such a refusal; `CLEAR_ROUNDS` of them end that series on its own."""
         self.passes = 0
         """Passing rounds in a row within the current series."""
         self.held = False
@@ -170,6 +173,12 @@ class SelfCheck:
         """One round of probes; the refused resource or None."""
         reason = self.look_once()
         now = self.clock()
+        if reason in RESTART_REASONS:
+            self.own_clear = 0
+        else:  # passed, or refused by a limit outside the process: the restart's own series ends on its own
+            self.own_clear += 1
+            if self.own_clear >= CLEAR_ROUNDS:
+                self.own_since = None
         if reason is None:
             if self.since is not None:
                 self.passes += 1

@@ -216,6 +216,18 @@ def test_refusals_outside_the_process_never_count_towards_the_minute_of_a_restar
     ]
 
 
+def test_two_lone_refusals_of_the_process_far_apart_never_restart_it() -> None:
+    """An endless series outside the process keeps the alarm, but three rounds in a row without a refusal of the
+    process's own limits end the restart's series: two transient `threads` refusals an hour apart restart nothing."""
+    clock = Clock()
+    answers: list[str | None] = ["threads", *(["processes"] * 240), "threads"]
+    found = check.SelfCheck(io.StringIO(), clock, lambda: 0.0, look_once=lambda: answers.pop(0))
+    _seen, due = rounds(found, clock, [15 * index for index in range(242)])
+    assert due[-1] is None
+    assert found.own_since == 3615.0  # the second refusal begins a new series of its own
+    assert found.since == 0.0  # the alarm's series goes on
+
+
 def test_at_most_three_restarts_an_hour() -> None:
     """A cause that comes back at once never restarts the daemon in a loop: the fourth restart within an hour is held
     back (logged once per series); an hour after the oldest one a restart is possible again."""
