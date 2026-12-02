@@ -10,13 +10,14 @@
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef } from 'react';
 import { formatNumber } from '../../../core/i18n';
 import type { ListId } from '../../../core/lists/ids';
+import type { StoreState } from '../../../core/store/store';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import { TASK_STATES } from '../../../core/tasks/countdown';
-import { selectCountsSignature } from '../../../core/tasks/counts';
 import { byOverview, filterKey, parseFilter } from '../../../core/tasks/filters';
 import { PAGE_SIZE } from '../../../core/tasks/list';
 import {
   clientFiltered,
+  invalidateOverview,
   loadOverview,
   loadOverviewMore,
   type Overview,
@@ -112,19 +113,26 @@ function useLoadedOverview(query: OverviewQuery, enabled: boolean): LoadedOvervi
   useEffect(() => {
     if (enabled) void loadOverview(app.tasks, wgs, state);
   }, [app, enabled, wgs, state]);
-  const selectSignature = useMemo(
-    () => selectCountsSignature(enabled && byOverview(state) ? wgs.join(',') : ''),
-    [enabled, wgs, state],
+  const authoritative = enabled && byOverview(state);
+  // Page rows never change this signal: only accepted live frames invalidate server-authoritative membership.
+  const selectTaskChanges = useMemo(
+    () => (store: StoreState) => (authoritative ? wgs.map((wg) => store.tasks.liveChanges[wg] ?? 0).join(',') : ''),
+    [authoritative, wgs],
   );
-  const taskSignature = useStore(selectSignature, app.store);
-  const attentionChanges = useStore((store) => (enabled && byOverview(state) ? store.attention.changes : 0), app.store);
-  const signature = `${taskSignature}:${attentionChanges}`;
-  const seen = useRef(signature);
+  const taskChanges = useStore(selectTaskChanges, app.store);
+  const attentionChanges = useStore((store) => (authoritative ? store.attention.changes : 0), app.store);
+  const signature = `${taskChanges}:${attentionChanges}`;
+  const scope = authoritative ? `${JSON.stringify(wgs)}:${state}` : null;
+  const seen = useRef({ scope, signature });
   useEffect(() => {
-    if (!enabled || signature === seen.current) return;
-    seen.current = signature;
-    void loadOverview(app.tasks, wgs, state, true);
-  }, [app, enabled, wgs, state, signature]);
+    if (scope === null || scope !== seen.current.scope) {
+      seen.current = { scope, signature };
+      return;
+    }
+    if (signature === seen.current.signature) return;
+    seen.current = { scope, signature };
+    void invalidateOverview(app.tasks, wgs, state);
+  }, [app, scope, wgs, state, signature]);
   useLiveReload(app.store, () => {
     if (enabled) void loadOverview(app.tasks, wgs, state, true);
   });

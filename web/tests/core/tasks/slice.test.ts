@@ -7,6 +7,7 @@ import { createStore } from '../../../src/core/store';
 import {
   frames,
   inListOrder,
+  invalidateTaskLists,
   isSessionRow,
   isTaskRow,
   isTransition,
@@ -165,6 +166,31 @@ describe('lists', () => {
     putTasks(store, [row('c', '2026-11-21T12:00:10.000Z', { status: 'completed', state: 'closed' })]);
     expect(taskList(store.getState().tasks, 'w', `status=todo&${key}`).ids).toEqual([]);
   });
+
+  it('resets only the named server-authoritative lists and advances their request barrier', () => {
+    const store = createStore();
+    listPage(store, {
+      wg: 'w',
+      state: 'overview=working',
+      rows: [row('a', '2026-11-21T12:00:00.000Z')],
+      nextBefore: 'next',
+      first: true,
+    });
+    listPage(store, { wg: 'w', state: 'closed', rows: [], nextBefore: null, first: true });
+    invalidateTaskLists(store, ['w', 'new', 'w'], 'overview=working');
+    expect(taskList(store.getState().tasks, 'w', 'overview=working')).toMatchObject({
+      ids: [],
+      nextBefore: null,
+      status: 'idle',
+      code: null,
+      revision: 1,
+    });
+    expect(taskList(store.getState().tasks, 'w', 'closed').revision).toBe(0);
+    expect(taskList(store.getState().tasks, 'new', 'overview=working')).toMatchObject({ ids: [], revision: 1 });
+    const before = store.getState();
+    invalidateTaskLists(store, [], 'overview=working');
+    expect(store.getState()).toBe(before);
+  });
 });
 
 describe('stale rows', () => {
@@ -260,6 +286,11 @@ describe('frames', () => {
     frames.task!(store, taskRow(T), 0);
     frames.task!(store, { task_id: 1 }, 0);
     expect(Object.keys(store.getState().tasks.tasks)).toEqual([taskRow(T).task_id]);
+    expect(store.getState().tasks.liveChanges).toEqual({ [taskRow(T).wg_id as string]: 1 });
+    frames.task!(store, { ...taskRow(T), state: 'working' }, 0);
+    expect(store.getState().tasks.liveChanges).toEqual({ [taskRow(T).wg_id as string]: 2 });
+    frames.task!(store, { ...taskRow(T), state: 'idle', last_activity_at: '2026-11-20T12:00:00.000Z' }, 0);
+    expect(store.getState().tasks.liveChanges).toEqual({ [taskRow(T).wg_id as string]: 2 });
     const transition = { seq: 1, state: 'requested', reason: null, at: 'a', received_at: 'b' };
     frames.session!(store, { session: sessionRow(T), transition }, 7);
     frames.session!(store, { session: sessionRow(T, { session_id: 's2' }), transition: null }, 7);
