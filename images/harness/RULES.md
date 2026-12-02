@@ -306,6 +306,30 @@ pushes, one with `profile` `review` reads the pull request and gives `review.ver
 requests `github.merge`. A session works with the rights of its profile; when the platform refuses an operation for
 the profile, ask the session that started you or the person – never look for another way.
 
+## Migrations and references in parallel branches
+
+Many tasks change the same repository at once, and whichever pull request is merged first keeps a number. In a
+repository whose base branch declares `.agent/migrations.json`:
+
+- A new migration is `NNNN_<name>.sql` in the directory of its series. Each series (for example runner and hub) is
+  numbered on its own: your new migrations of one series take `free`, `free + 1`, ... in the order they must run, where
+  `free` is one above the highest number of that series on the current base branch. Refer to a migration everywhere by
+  its full stem, for example `0050_operation_quota`, never by the bare number, so a rename stays mechanical.
+- Never edit, rename or remove a migration that is on the base branch: databases have applied it and check its bytes.
+  A change is a new migration. If your branch already changed, renamed or removed one, restore its exact name and
+  bytes from the base branch and put the change into a new migration.
+- When the platform names a finding of your branch's migrations with the number to take - taken, used twice, a gap or
+  a name that is not `NNNN_<name>.sql`; in the status `agent/migrations` of the pull request, on the "Pull requests"
+  page or in a notice of the platform about the branch - rename that migration of your branch to that number, and
+  update only the references to it in files your branch adds or changes. When your branch has several new migrations
+  in that series, renumber all of them to `free`, `free + 1`, ... in the order they must run: that order wins over any
+  number the platform names (status, "Pull requests" page or notice). When a notice says the platform renumbered a
+  migration in a merge commit already, nothing is needed for that migration; follow the rest of the notice, for
+  example check out the branch again when it says so.
+- While renumbering or resolving a merge, never change a reference to a migration or to an ADR that is on the base
+  branch; change one only when your instruction asks for it. A new ADR takes the number of its pull request where the
+  repository says so.
+
 ## When the platform has no work VM for you
 
 If a work VM call or `workvm.request` answers `unavailable` or `workvm_unavailable`, the platform has not switched
