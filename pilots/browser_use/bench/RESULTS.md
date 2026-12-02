@@ -138,8 +138,8 @@ download has the same trace-only cause as above.
    - The runs reported 13 helper calls, each sent with its header.
    - The table helper run showed all 57 rows on screen (100 entries per page) before it read them with `tables`. The
      baseline read data that was never rendered.
-   - In the first measurement the decrypted record confirms the markers: 16 in the helper sessions, none in the
-     baseline sessions. The repetition's events were counted but not decrypted (see "Record check" below).
+   - The decrypted record confirms the markers in both measurements: 16 (first) and 13 (repetition) in the helper
+     sessions, none in the baseline sessions (see "Record check" below).
 5. **Browser start is separate from runtime.** The `browser.open` waits ranged from 2 s to 212 s while the workgroup
    ran many other sessions; the work VM of this verification queued at capacity position 3 at the same time. The
    runtime column contains them; *Net s* does not.
@@ -154,15 +154,17 @@ download has the same trace-only cause as above.
      `9dbe455` but did not run on the runner that served these sessions, which needs a release.
    - The run worked around it with a coordinate click on the page-length select and the keys End and Enter (seq 13–15).
 2. **A `tables` selector that names the table itself finds nothing** (table/helpers, seq 16).
-   - `tables {"selector": "#example"}` returned no table, because the helper searches below the root element only.
-   - With `{}` it worked (seq 17). This is a helper limit and is not documented in `SKILL.md`.
+   - `tables {"selector": "#example"}` returned no table, because the helper searched below the root element only.
+   - With `{}` it worked (seq 17).
+   - Fixed in `103b6ae`: the root counts when it is a table. The test is
+     `test_a_selector_that_names_the_table_reads_it`, and `SKILL.md` now documents it.
 
 ### Record check: the `browser.action` events
 
 Two independent checks of the record, both after the runs:
 
-- **Content check of the first measurement.** A person with `task:read` decrypted the events of the six original
-  sessions with `agent-platform browser show`.
+- **Content check of the first measurement and of the repetition.** A person with `task:read` decrypted the events of
+  the six original sessions and of the six repetition sessions with `agent-platform browser show`.
 - **Count check of both measurements.** The platform audit keeps one `event.append` row with `kind: browser.action`
   per recorded browser call: session, time and size of the encrypted event, not its content. These rows were counted
   with `list_audit` per session and compared with the highest `seq` of each run's trace. Seq 1 is the page load of
@@ -177,16 +179,26 @@ Two independent checks of the record, both after the runs:
 - The traces reported 15 helper calls (multipage 10, table 4, download 1). The one extra marker is seq 21 of
   multipage/helpers (below).
 
-**Both measurements, count (audit):**
+**Repetition (`9dbe455`), content (`agent-platform browser show`):**
 
-| Run | Repetition (`9dbe455`): events / trace | First measurement: events (show) / audit / trace |
+- 67 valid `browser.action` entries across the six sessions:
+  - multipage: 20 (baseline) / 21 (helpers)
+  - table: 2 / 17
+  - download: 3 / 4
+- `invalid`, `locked` and `unverified`: 0 in every session.
+- 13 helper markers: multipage 10, table 2, download 1. None in a baseline session.
+- The markers equal the 13 helper calls the traces reported (10 / 2 / 1).
+
+**Both measurements, events (show) / audit rows / highest trace seq:**
+
+| Run | Repetition (`9dbe455`) | First measurement |
 |---|---|---|
-| multipage baseline | 20 / 20 | 20 / 20 / 20 |
-| multipage helpers | 21 / 21 | 22 / 22 / 22 (seq 21 without answer) |
-| table baseline | 2 / 2 | 7 / 7 / 7 |
-| table helpers | 17 / 17 | 26 / not counted / 26 |
-| download baseline | 3 / 3 | 3 / 3 / 3 |
-| download helpers | 4 / 4 | 4 / 4 / 4 |
+| multipage baseline | 20 / 20 / 20 | 20 / 20 / 20 |
+| multipage helpers | 21 / 21 / 21 | 22 / 22 / 22 (seq 21 without answer) |
+| table baseline | 2 / 2 / 2 | 7 / 7 / 7 |
+| table helpers | 17 / 17 / 17 | 26 / not counted / 26 |
+| download baseline | 3 / 3 / 3 | 3 / 3 / 3 |
+| download helpers | 4 / 4 / 4 | 4 / 4 / 4 |
 
 - **Every browser call has its recorded event, in both measurements.** No event is missing and none is extra. Every
   audit row has `result: ok`.
@@ -196,8 +208,8 @@ Two independent checks of the record, both after the runs:
     helper marker. It ran in the browser and was recorded, but its answer was lost with the dropped connection and did
     not reach the session.
   - That is the 16th marker. The traces count 15 because the session could not report a call without an answer.
-- **Limit for the repetition.** Its events were counted in the audit only. Their content, and so their helper markers,
-  was not decrypted.
+- **Not covered.** The six sessions of the third measurement (`103b6ae`) were not decrypted. Their record is
+  documented by the traces only.
 
 ## Third measurement: the corrected helpers (`103b6ae`)
 
