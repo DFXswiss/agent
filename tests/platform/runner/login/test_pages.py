@@ -62,8 +62,7 @@ OPEN_BESIDE_AN_ANSWER = {
         '<input type="hidden" name="cf-turnstile-response" value="0.filled-elsewhere">'
     ),
     "bare frame beside a solved widget": (
-        WIDGETS["solved turnstile"]
-        + '<iframe src="https://newassets.hcaptcha.com/captcha/v1/static/hcaptcha.html" '
+        WIDGETS["solved turnstile"] + '<iframe src="https://newassets.hcaptcha.com/captcha/v1/static/hcaptcha.html" '
         'style="width:300px;height:65px;border:0"></iframe>'
     ),
 }
