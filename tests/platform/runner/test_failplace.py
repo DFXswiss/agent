@@ -41,6 +41,40 @@ def test_files_of_the_package_keep_their_path_below_the_package() -> None:
     assert failplace._file("/opt/other/thing.py") == "thing.py"
 
 
+def test_a_failure_deep_in_the_standard_library_still_names_our_place() -> None:
+    import json  # noqa: PLC0415
+
+    def parse() -> None:
+        json.loads("not json")
+
+    place = failplace.place(_caught(parse))
+    innermost, *ours = place.split("<")
+    assert innermost.startswith("decoder.py:")  # where it was raised
+    assert ours[0].startswith("test_failplace.py:")
+    assert ours[0].endswith(":parse")
+    assert all(not part.startswith(("decoder.py", "__init__.py")) for part in ours)
+
+
+def test_a_note_outside_a_pass_is_only_the_text() -> None:
+    assert failplace.note(ValueError("x")) == "error=ValueError at=-"
+
+
+def test_a_guarded_pass_without_alarm_reports_what_it_caught() -> None:
+    import asyncio  # noqa: PLC0415
+
+    lines: list[str] = []
+
+    async def catches() -> None:
+        failplace.note(OSError(24, "Too many open files"))
+
+    async def scenario() -> tuple[bool, bool]:
+        clean = await failplace.guarded(lines.append, "x", "p", asyncio.sleep(0))
+        return clean, await failplace.guarded(lines.append, "x", "p", catches())
+
+    assert asyncio.run(scenario()) == (True, False)
+    assert lines == []  # a failure the pass caught was logged by the pass itself
+
+
 def test_an_exception_without_traceback_and_the_frame_limit() -> None:
     assert failplace.describe(ValueError("x")) == "error=ValueError at=-"
 

@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable
 from typing import Any
 
 from agent_runner.failplace import guarded
@@ -32,10 +32,11 @@ async def _either(first: asyncio.Event, second: asyncio.Event) -> None:
             wait.cancel()
 
 
-async def _round(log: Callable[[str], None], name: str, work: Awaitable[Any]) -> None:
+async def _round(workvms: Any, name: str, work: Awaitable[Any]) -> None:
     """One pass of a round (HOT-59, `failplace.guarded`: `runner.workvm pass_failed`); the passes catch their failures
-    per VM and instance themselves, this is the net below them."""
-    await guarded(log, "workvm", name, work)
+    per VM and instance themselves, this is the net below them. Either raises the pass's alarm once
+    (`runner.alert pass_failing`, `WorkVms.alarm`), also a failure of the whole device such as `EMFILE`."""
+    await guarded(workvms.deps.log, "workvm", name, work, alarm=workvms.alarm)
 
 
 async def run_workvm(context: Any) -> None:
@@ -53,15 +54,16 @@ async def run_workvm(context: Any) -> None:
     if not workvms.reconciled:
         await workvms.reconcile(left)
     browsers = browsers_of(context, workvms)
-    log = workvms.deps.log
     while not context.stopping.is_set():
-        await _round(log, "guard_pass", workvms.guard_pass())
-        await _round(log, "browser_idle_pass", browsers.idle_pass())
-        await _round(log, "idle_pass", workvms.idle_pass())
-        await _round(log, "pressure_pass", workvms.pressure_pass())
-        await _round(log, "slot_pass", workvms.slot_pass())
-        await _round(log, "sweep", workvms.sweep())
-        await _round(log, "pool_pass", workvms.pool_pass())
+        if not workvms.reconciled:  # a leftover whose step failed is tried again (`WorkVms.reconcile`)
+            await _round(workvms, "reconcile", workvms.reconcile(await workvms.left_over()))
+        await _round(workvms, "guard_pass", workvms.guard_pass())
+        await _round(workvms, "browser_idle_pass", browsers.idle_pass())
+        await _round(workvms, "idle_pass", workvms.idle_pass())
+        await _round(workvms, "pressure_pass", workvms.pressure_pass())
+        await _round(workvms, "slot_pass", workvms.slot_pass())
+        await _round(workvms, "sweep", workvms.sweep())
+        await _round(workvms, "pool_pass", workvms.pool_pass())
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(_either(context.stopping, workvms.pool_wanted), INTERVAL)
 
@@ -77,7 +79,7 @@ async def run_workvm_health(context: Any) -> None:
     if workvms is None:
         return
     while not context.stopping.is_set():
-        await _round(workvms.deps.log, "health_pass", workvms.health_pass())
+        await _round(workvms, "health_pass", workvms.health_pass())
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(context.stopping.wait(), HEALTH_INTERVAL)
 

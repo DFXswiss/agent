@@ -43,10 +43,17 @@ manager never restarted it and the whole runner stood still until a person resta
   `guard_pass` and `health_pass` catch a failure per VM, pool entry and instance (`runner.workvm step_failed step=
   ... error= at=`), `run_workvm` and `run_workvm_health` per pass (`runner.workvm pass_failed`); `_remove` keeps the row
   `deleting` for the sweep on any failure, not only Lima's.
+- **An alarm per failing pass.** Since the passes catch every failure, the supervisor's alarm would never see one
+  that does not belong to a single VM (on 2026-12-02 `OSError` `EMFILE`, too many open files, in every listing of
+  `slot_pass` and every probe of `health_pass`). `failplace.guarded` therefore raises `runner.alert pass_failing area=
+  pass= error= errno= at=` once for the first failure of a pass - one it raised or one it caught per VM
+  (`failplace.note`) - and `pass_recovered` in the first round without one.
 - **Reconciliation once per daemon.** `left_over()` is taken once per `WorkVms`; the test-run and the VM
   reconciliation run once (`runs_reconciled`, `reconciled`); and the reconciliation never touches a VM this daemon
-  works on (`_busy_here`: a waiter or an implicit start of it, or its lock). A start removes its own leftover through
-  the remover above, so no `Broken` instance stays behind it.
+  works on (`_busy_here`: a waiter or an implicit start of it, or its lock). Each leftover is judged by its row as it
+  is then; one whose step failed stays the leftover and is tried again in the next round, so a real leftover of the
+  old daemon never stays. A start removes its own leftover through the remover above, so no `Broken` instance stays
+  behind it.
 - **The place of a failure.** `agent_runner.failplace.describe` names type, closed code (not the item name), errno name
   and the innermost six frames as `file:line:function` (file below the package, else its base name). The message is
   never logged. The supervisor and the work VM passes use it.
@@ -59,9 +66,14 @@ manager never restarted it and the whole runner stood still until a person resta
   path that left the process alive with a closed pool. The cost: a task broken for good costs one restart every 30 s
   and a log line; the alarm line names it. HOT-51 (silent failures) can read `task_failing` as one more signal; no
   separate detector is built here.
-- **The process always ends once it decided to.** After the supervisor returned, the daemon cancels every asyncio task
-  outside it (at most 1 s), then closes the pool; a daemon thread (`lifecycle.exit_watchdog`) stops the store and ends
-  the process with its code after 30 s whatever still runs.
+- **The process always ends once it decided to, within the 10 s of SIGTERM.** The supervisor gets 7 s (shutdown hooks:
+  the outbox flush, then the tasks). After it returned, the teardowns still running (a shielded VM deletion, an
+  implicit start's clean-up; `registry.TEARDOWN`) get 1 s to end on their own, then every asyncio task outside the
+  supervisor is cancelled (0.5 s) and the pool closed (1 s). A cancelled task's open transaction rolls back; nothing is
+  committed half way, and what was not committed the next daemon's reconciliation finds (a row left `deleting` keeps
+  its reason). The outbox items are rows: an item not pushed yet is pushed by the next daemon. A daemon thread
+  (`lifecycle.exit_watchdog`) stops the store and ends the process 10 s after the supervisor returned whatever still
+  runs (a `limactl` thread of `asyncio.to_thread`), before launchd's own kill 20 s after SIGTERM.
 
 ## Coordination
 

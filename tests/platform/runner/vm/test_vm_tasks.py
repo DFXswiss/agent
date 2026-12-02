@@ -148,6 +148,9 @@ def test_a_failing_pass_is_logged_and_the_round_goes_on(fake_clock: Any) -> None
     assert idle.count("health") == 2
     assert text.count("runner.vm pass_failed pass=replace_pass error=PermissionError errno=EACCES at=") == 2
     assert "runner.vm pass_failed pass=health_pass error=OSError at=" in text
+    assert text.count("runner.alert pass_failing area=vm pass=replace_pass error=PermissionError errno=EACCES") == 1
+    assert text.count("runner.alert pass_failing area=vm pass=health_pass") == 1
+    assert "runner.alert pass_recovered" not in text
     assert "/secret" not in text
 
 
