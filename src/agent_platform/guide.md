@@ -815,6 +815,9 @@ connect`) serves your user's own sessions. `status` per subscription: `logged_in
 `relogin` (the device could not renew the login: log it in again, `next`), `not_readable` (the provider refuses to show
 its quota - an older login with a setup token: log it in again, `next`) or `unverifiable`. A login made since KOR-71
 lists `expires_at` (its access token, renewed by the device well before) and `plan` (`type`, `tier`).
+When a subscription shows "Check needed", "Login needed" or "no data", the operator runbook
+`docs/platform/runbooks/subscription-relogin.md` of the repository `DFXswiss/agent` describes the login again step by
+step.
 
 **Own mailboxes from the KAS account.** A subscription logs in again by itself (`subscriptions login --automatic`) only
 with its own mailbox. When the subscriptions' addresses are mail accounts of one KAS account at the mail provider,
