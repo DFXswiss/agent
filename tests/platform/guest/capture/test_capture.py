@@ -166,7 +166,8 @@ def test_a_resumed_run_replaces_the_previous_one(
     capture.agent_starting(SID)
     assert capture.sessions[SID].follower is not first
     assert first is not None
-    assert first._stop.is_set()
+    assert first not in capture.follows._jobs  # the earlier follower's job ended
+    assert capture.follows._jobs.keys() == {capture.sessions[SID].follower}
     assert fake_tmux.subcommands() == []
 
 
@@ -276,7 +277,7 @@ def test_scan_failures_are_logged_and_the_loop_goes_on(
 def test_file_hints_of_the_hook_are_checked_by_the_scan(context: ControlContext, capture: Capture, base: Path) -> None:
     session = save(context, base, "working")
     entry = capture.ensure_scanner(SID)
-    entry.stop.set()
+    assert capture.scans.cancel(entry)
     (base / "work" / "hinted.txt").write_text("h")
     FILE_HINTS.add(SID, f"{base}/work/hinted.txt")
     capture.scan(session, entry.scanner)
@@ -292,8 +293,7 @@ def test_the_op_reports_a_written_file_at_once(
     save(context, base, "working")
     entry = capture.ensure_scanner(SID)
     # the periodic scan reports the same change on its own; stopped here, so the op is the one that reports it
-    entry.stop.set()
-    entry.thread.join(30)
+    assert capture.scans.cancel(entry, timeout=30)
     (base / "work" / "a.txt").write_text("a\n")
     reply = api_client.call("capture.file_written", {"session_id": SID, "path": f"{base}/work/a.txt", "op": "write"})
     assert reply == {"reported": True}
@@ -451,11 +451,14 @@ def test_the_capture_ends_with_the_control_process(
         emit(context, "agent_starting")
         running = created.sessions[SID]
         assert running.follower is not None
-        threads = [running.thread, running.follower._thread]
+        until(lambda: created.scans._thread is not None and created.follows._thread is not None)
+        threads = [created.scans._thread, created.follows._thread]
     finally:
         service.stop()
     assert created.sessions == {}
     assert not any(thread is not None and thread.is_alive() for thread in threads)
+    assert created.scans._jobs == {}
+    assert created.follows._jobs == {}
     # a closed capture attaches nothing any more: not for a late session event, an op or a restart hook
     emit(context, "agent_starting")
     created.attach_running()
