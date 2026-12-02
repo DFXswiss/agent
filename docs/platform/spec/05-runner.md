@@ -80,11 +80,12 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
 |---|---|
 | `agent-runner enroll --hub URL (--code CODE \| --code-file PATH) [--platform]` | §2.1; `--code-file` reads the code from a file (at most 4 KiB), so it never appears in an argv (§16) |
 | `agent-runner run` | foreground daemon (development, tests, launchd target) |
-| `agent-runner status [--json]` | identity, hub connection, outbox backlog, VMs, sessions, pool, capacity; per golden version `runner.status.golden` (guest version, state, VMs, `supported` against the runner's minimum guest stand, role `current`/`previous`/`unused`/`kept`, bytes of its instance) and the sum `runner.status.goldens` (count, bytes, unused, unused bytes, `min_guest`, `vms_unsupported`; HOT-38, §3.9) |
+| `agent-runner status [--json]` | identity, hub connection, outbox backlog, VMs (per VM `cordoned=no|cordon|replace|cordon,replace`: closed for new sessions, §3.3), sessions, pool, capacity; per golden version `runner.status.golden` (guest version, state, VMs, `supported` against the runner's minimum guest stand, role `current`/`previous`/`unused`/`kept`, bytes of its instance) and the sum `runner.status.goldens` (count, bytes, unused, unused bytes, `min_guest`, `vms_unsupported`; HOT-38, §3.9) |
 | `agent-runner doctor` | checks: Lima ≥ 2.3, vz available, golden ready, Landlock ABI in golden (from build record), PostgreSQL, the daemon's store connections (`store_connections`: ok `free`, warn `saturated` when every connection of its pool is busy, warn `outbox_lock_waits` when 4 or more wait for the outbox lock - its key only, no other advisory lock; value `busy=<n>/<size>,lock_waits=<n>`; HOT-40), login command on the host (`login_cli`: `LOGIN_ARGV[0]` resolved like §11.2; for the default command its `--version`, with a time limit and the login's allow-list env, equals the golden's Claude Code pin, else warn `version_mismatch`; missing or not executable: fail `login_cli_missing`; details in `runbooks/runner-installation.md` §4), hub reachability and pinned key, textfile dir writable, the operator's subscriptions (`operator_subscriptions`: ok `off`/`usable` with the count of usable token files, warn `files_ignored`/`none_usable`/`dir_unusable`; no file name or organization; ADR-052), clock skew < 5 s against hub time, the operator's GitHub token file (`operator_github`: ok `off`/`usable`, warn with the reason; §11.4), the volume of the work VM slot homes (`workvm_volume`: ok `off`/`self`/`mounted`, fail `not_mounted`, warn `fstab_missing`; `13-work-vm.md` §6.1, HOT-25), the launchd limits of the service (`service_throttle`: ok `interactive` or `no_service`, warn `throttled` with the `ProcessType` or `default` while the installed plist lacks `ProcessType=Interactive`; §1.1, HOT-61), the open files of the daemon (`open_files`: ok `enough`, fail `too_small` when the soft limit of its last start is below its need, warn `unknown`; value `limit=<n>,need=<n>`; §1.1, HOT-61), the guest stand of the VMs (`guest_stand`: ok `supported` with the VM count, warn `guest_unsupported` with the VMs below the minimum while the current golden reaches it) and the disk of the goldens (`golden_disk`: ok `measured` with the MiB of all golden instances, warn `unused` with the goldens the clean-up removes; HOT-38, §3.9) |
 | `agent-runner image build [--claude-version V]` / `image list` / `image retire VERSION` | §3.1 |
 | `agent-runner pool status` | pool VMs and refill state |
-| `agent-runner vm replace VM_ID` | replace one workgroup VM on purpose: stores a request (`runner.vm_replace_request`) that the daemon carries out with the steps of §3.6 (idle sessions paused, final checkpoints, stop, a fresh VM of the newest golden) – never while a session on it works; answers `working`/`paused`; refused `vm_not_replaceable` for an unknown, deleted, pool or task VM (HOT-38, §3.5) |
+| `agent-runner vm replace VM_ID` | replace one workgroup VM on purpose: stores a request (`runner.vm_replace_request`) that the daemon carries out with the steps of §3.6 (idle sessions paused, final checkpoints, stop, a fresh VM of the newest golden) – never while a session on it works; answers `working`/`paused`; refused `vm_not_replaceable` for an unknown, deleted, pool or task VM (HOT-38, §3.5); from the request until it is carried out or ends the VM is closed for new sessions like `vm cordon` |
+| `agent-runner vm cordon VM_ID` / `agent-runner vm uncordon VM_ID` | close one workgroup VM for new sessions, or open it again: stores the VM in `runner.vm_cordon` (a VM closed already keeps its time) or removes it; the placement passes the VM over for every new session (§3.3 "Closed VMs"), the sessions on it are not touched and the VM drains; the state survives a restart of the runner and ends by itself once the VM is deleted or replaced; answers `runner.vm.cordon vm_id= state=cordoned` / `runner.vm.uncordon vm_id= state=open|replace` (`replace`: a requested replacement keeps it closed) with `working`, `resting` and `children` (the sessions on the VM now); refused like `vm replace` (`vm_id_invalid`, `vm_not_replaceable`, `store_unavailable`; ADR-075 addendum 10) |
 | `agent-runner service install` / `service uninstall` | §1.1 |
 | `agent-runner uninstall [--keep-identity]` | stop service, delete VMs created by the runner, delete store; identity only without the flag |
 
@@ -340,6 +341,18 @@ from the verified log) and uploads wraps it may create under W2 for: new members
 holds `WK` for, `OK` for org members/devices, and owners' `CK` for eligible devices. Rate: ≤ 200 wraps per
 reconcile.
 
+### 2.5a Joining every organization with platform access (ADR-471)
+
+A certified platform device that announced `log.platform_join` signs, in the reconcile step `platformjoin` (order 85,
+after the catch-up), its own `device_assign_org` for every organization of `platform_join` in `GET /v1/device/state`
+(at most 50 per run, each at the head the hub names) and sends it to `POST /v1/device/platform-join`. It signs only
+while its verified platform log certifies its keys, only with the `platform_seq` of that certification, and never for
+an organization it already acts in; a refusal (`seq_conflict`, `peer_outdated`, `platform_access_denied`, a log code)
+is logged (`runner.platform_join refused org=… code=…`) and the item skipped. The hub's `log` hint of each join starts
+the next run, which fetches and verifies the organization's log; the devices and clients that hold its keys wrap them
+for this device by their catch-up (§2.5), and the scheduler places nothing of a workgroup there before its key is
+there (`keys_pending`).
+
 ### 2.6 Credential cache
 
 Records are fetched on `credentials` hint or when a session needs them, cached encrypted (`credential_cache`),
@@ -458,19 +471,21 @@ point 9).
   one whose sessions may not move is left for them (their preference restarts it); (5) a new VM of the current size
   from the pool, else a clone, when a slot is free (§3.4) – without a ready golden yet (a device just added still
   builds it) `capacity_exhausted` (`golden`), not `vm_start_failed` (KOR-67); (6) else the session fails
-  `capacity_exhausted`.
+  `capacity_exhausted`. A VM closed for new sessions by an operator (`agent-runner vm cordon`, or a requested
+  `vm replace` that waits) takes no new session in any of these steps (§3.3.1 "Closed VMs").
 - Every placement is logged and counted (HOT-32): `runner.vm.placement wg_id= vm_id= reason= cpus= memory_mib=
-  fits= available_mib= need_mib= load_pct= after_pct= passed_over= [from= via=] [stay=] [session_id=] [code=]` - the
-  chosen VM, its size, the room measured there, the VMs passed over with their result
-  (`<vm_id>:full|unmeasured|size|golden`, a preferred VM left without room included) and the reason `preferred`, `room`
+  fits= available_mib= need_mib= load_pct= after_pct= passed_over= [from= via=] [stay=] [cordoned=] [session_id=]
+  [code=]` - the chosen VM, its size, the room measured there, the VMs passed over with their result
+  (`<vm_id>:full|unmeasured|size|golden|cordoned`, a preferred VM left without room or closed included), `cordoned=`
+  when the chosen VM is closed for new sessions (a session tied to it, or the last resort) and the reason `preferred`, `room`
   (room measured on a running VM), `restart`, `replaced`, `new_vm` (pool or clone; the start's `start_step path=`
-  names which), `moved` (HOT-48: the session left the full preferred VM `from=`; `via=` names the step that found the
+  names which), `moved` (HOT-48: the session left the full or closed preferred VM `from=`; `via=` names the step that found the
   new one: `preferred`, `room`, `restart`, `replaced`, `new_vm`) or `refused`; each measurement also as
   `runner.vm.session_room vm_id= fits=yes|no|unknown …`. No session is placed on a VM without room (ADR-364
   addendum 1): a resume tied to such a VM is refused with `code=vm_full` and names why (`stay=`, §3.3.1), and the
   runner writes the alert line `runner.alert vm_full_wait vm_id= wg_id= stay= [session_id=] fits= …`. Metrics
   `agent_runner_vm_placements_total{reason}` and `agent_runner_vm_room_checks_total{result}` (`room`, `full`,
-  `unmeasured`, `size`, `golden`; 08-monitoring.md §3).
+  `unmeasured`, `size`, `golden`, `cordoned`; 08-monitoring.md §3).
 
 #### 3.3.1 Room of a running VM (HOT-32)
 
@@ -543,6 +558,34 @@ new subagent passes its parent's VM of an older golden or size over before its r
 placement that ends with a VM ends the task's hold in the device's VM start queue (§3.8, VM-QUEUE), as no next
 attempt of the hub follows. Sessions of a test
 workgroup on their task's own VM (ADR-112) are the one exception: that VM gets no room check yet.
+
+**Closed VMs** (ADR-075 addendum 10). An operator closes one workgroup VM for new sessions with `agent-runner vm cordon
+VM_ID` (§1.2; `runner.vm_cordon`) and opens it again with `vm uncordon`; a requested `vm replace` closes its VM the same
+way from the request until it is carried out or ends, so new placements cannot keep it busy while the replacement
+waits for its sessions. A closed VM takes no new session in any step of §3.3: a new task passes over a running one
+even with room and does not restart or replace a stopped one (`passed_over=<vm>:cordoned`, counted as
+`agent_runner_vm_room_checks_total{result="cordoned"}`); a running VM of an older golden that is closed is no fallback
+for `capacity_exhausted` either. A session that prefers a closed VM is treated like one whose preferred VM has no
+room, by the same rule (`VmManager._stays`) - nothing else ties it there:
+
+| Session | Leaves a closed preferred VM | Why |
+|---|---|---|
+| main session, new (`vm_id_pref`, `resume_from`) | yes, also while another session of its task works there | as for a full VM above: a new session has nothing on the VM (ADR-364 addendum 1) |
+| main session, resumed, whose own VM is closed | yes, with a complete checkpoint; else it stays (`stay=checkpoint_due`, `stay=task_active` …) with room for itself or for a new task, otherwise it waits (`code=vm_full`) | it continues from that checkpoint on the new VM; without one moving would lose work |
+| subagent, new (its parent's VM) | yes, also while its parent works there (ADR-075 addendum 9); the closed check comes first, so a closed parent VM of an older golden is never its `capacity_exhausted` fallback | it follows the rules of a new task |
+| subagent, resumed (its own VM) | no (`stay=subagent_resume`), with room for itself, otherwise it waits (`code=vm_full`) | its conversation and workspace are only on its VM (ADR-072) |
+
+A session that may leave but whose move finds no VM (`capacity_exhausted` and the like) stays on the closed VM as the
+last resort when the VM has room for a new task, a stopped one is restarted for it (`stay=<code>`); without room it is
+refused with `capacity_exhausted` (ADR-364 addendum 1: never a start on a VM below its reserve). Every placement
+on a closed VM names it (`cordoned=cordon|replace|cordon,replace`); a stay with room writes no `vm_placed_full`. The
+sessions that live on the VM are not touched - nothing is stopped, interrupted or failed -, so it drains; the idle stop
+(§3.5) stops it once no session was active there for `VM_IDLE_SECONDS`, and a stopped closed VM is restarted only for a session tied to it or as the last resort. The state
+is kept in the runner store, survives a restart of the runner and ends with `vm uncordon` or by itself once the VM is
+deleted or replaced (the pool task's `replace_pass` removes it, `runner.vm.cordon_ended`; a closed VM moved by the
+golden switch is replaced and so opened). Shown in `agent-runner status` (`runner.status.vm … cordoned=`) and as the
+gauge `agent_runner_vm_cordoned{vm,wg}` (08-monitoring.md). The hub does not know the state: it may still choose this
+device for a session of the workgroup, and the runner then places it on another VM (ADR-075 addendum 10, open point).
 
 **Slow starts** (reconcile step 56, HOT-42): a session `agent_starting` is looked at every 120 s; while the CPU time of
 its sandbox grows (`cpu_usage_usec` of the guest) the start goes on (`agent_start_slow`), up to 1800 s. Without
@@ -667,7 +710,9 @@ live channel announces `log.org_assign` and `vm.choice` (`Agent-Features`, ADR-0
   start or resume, §3.3) goes on with the next candidate or a fresh VM; the sessions continue from their checkpoints
   (§6.6). A VM made for one task (§3.10) is only deleted.
 - Replace by hand (HOT-38): `agent-runner vm replace VM_ID` (§1.2) – the steps of §3.6 also for a VM on the newest
-  golden; no `upgrade` status is reported for it.
+  golden; no `upgrade` status is reported for it. The VM is closed for new sessions while the request waits.
+- Close by hand: `agent-runner vm cordon VM_ID` (§1.2) – the VM takes no new session and drains (§3.3.1 "Closed
+  VMs"); `vm uncordon` opens it again.
 
 ### 3.6 Switch to the newest golden (ADR-093, KOR-70)
 

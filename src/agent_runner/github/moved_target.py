@@ -1,0 +1,493 @@
+"""A moved target branch is never a reason to wait (ADR-497): the platform answers a session that ends its turn with
+it as the reason.
+
+On 2026-12-02, with more than thirty open pull requests, `develop` moved every few minutes and sessions stopped for
+that reason: a finished change did not run its suite "until develop stops moving", others merged `develop` again at
+every move and went idle with "develop moved again, merged, not tested". The session rules (`images/harness/RULES.md`,
+"A moved target branch is never a reason to wait") forbid it; this check catches the case when it happens anyway.
+
+**Which sessions** (`run_once`, in the branch keeper's tick, `keeper.TICK_S`): the main sessions of the tasks with a
+pull request they opened on this device (`CANDIDATES`: the keeper's candidates and also pull requests from a fork).
+A turn end is named by the ID of the session's last assistant message. Its check is stored in `runner.moved_target`
+(runner migration `0058_moved_target`) and is final once its outcome is known - no excuse, legitimate, a conflict,
+nothing to work on, answered or exhausted - so a turn end is counted and answered once, also over a restart of the
+daemon. A check that is not final - GitHub cannot say yet, or the answer of a counted case could not be handed over -
+is repeated in the next tick; a counted case only retries the hand-over and reads nothing from GitHub again.
+
+**Detection** - structured signals first, the session's text only as narrow as possible:
+
+1. the session is `idle` or `suspended` and its last turn ended normally (`subagents.results.turn_end` is `Stop`; a
+   `StopFailure` is `model.retry`'s);
+2. its final text (`subagents.results.final_text`) has a sentence that names the target branch moving (or standing
+   still) together with waiting, deferring or not testing, or that waits for a "final state" (`reason`, the patterns
+   `MOVED`, `HOLD`, `STILL`, `FINAL`; English and German); a sentence whose negation is bound to the reason or the
+   waiting (`NEGATED`: "never a reason", "no reason to wait", "kein Grund", "never wait") states the rule and is no
+   excuse;
+3. the turn did not end for a legitimate reason: no `human.question`, `human.approval` or `person.request` (a real
+   question, a request to a colleague), no `task.complete`, `review.verdict` or passing test suite (`test.run` of a
+   kind in `SUITES`; lint and format are quick checks before it) (finished work)
+   since the start of its last turn (`LEGITIMATE`, `TURN_START`: its last accepted prompt of a person or of the
+   platform);
+4. GitHub reports no conflict for the session's open pull requests and at least one of them is still a draft
+   (`conflicted`): `mergeable` false or `mergeable_state` `dirty` is a conflict being resolved, every open pull
+   request out of draft is finished work, a closed or merged one (or one outside the workgroup's repositories, or one
+   GitHub refuses for good: `lasting`) is nothing to work on - all final and left alone. When GitHub cannot say
+   now - `mergeable` still unknown, no identity, a passing refusal, the account's quota below its reserve
+   (`client.low()`, HOT-52) - the check is repeated in the next tick.
+
+**What happens**: every case is counted once (`Counts.found`, metric `agent_runner_device_target_moved_idle_total`,
+since the daemon started) and reported as outbox audit `runner.alert` `{alert: "target_moved_idle", value: <answers
+in a row>}` with the task and the session, which the people of the workgroup see in its audit; the log line
+`runner.github moved_target found` names the session. The session then gets the platform's answer `ANSWER` (sender
+line `speaker.PLATFORM_RULE`, stored with the person of its last turn, `credentials.acting.continuation`, cause
+`branch`, one prompt ID per turn end, `answer_id`, so a repeated hand-over is the same prompt to the guest; a
+suspended session is resumed for it, as for the keeper's notice), under the deliverer's lock, only while no prompt of
+a person waits for it (that prompt starts the next turn anyway) and no credit or model pause holds it. A guest that
+refused the prompt has not registered it: its row goes; `state_conflict` means handed over only when the guest
+accepted this prompt (`platform_prompt.accepted_at`), else the session's guest session ended. At most
+`MAX_ANSWERS` answers in a row per session (reset by a turn end that is not such a case): after that the case is still
+counted and reported (`exhausted` in the log), so a session that does not follow the rule is shown to people instead
+of being woken forever.
+
+**Limits** (ADR-497): the text check reads only sentences that name the target branch, its moving or a final state;
+a session that stops for that reason without saying so, or says it in other words, is not caught. Subagent sessions
+are not checked (their parent reads their result and is checked when it ends its turn), nor pull requests opened by a
+person or on another device.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+from collections.abc import Iterable
+from contextlib import aclosing
+from dataclasses import dataclass
+from typing import Any
+
+from psycopg import AsyncConnection
+
+from agent_runner.billing import pause as credit
+from agent_runner.credentials import acting
+from agent_runner.crypto.ids import uuid7
+from agent_runner.errors import RunnerError
+from agent_runner.github import keeper, ops, pulls, quota
+from agent_runner.github.client import GitHubClient, GitHubError
+from agent_runner.guestlink.errors import GuestError, GuestRefused
+from agent_runner.prompts import queue, speaker
+from agent_runner.prompts.resume import RESUMED, vm_running
+from agent_runner.sessions import records
+from agent_runner.sessions.env import SessionEnv
+from agent_runner.sessions.records import LocalSession
+from agent_runner.subagents import results
+
+ALERT = "target_moved_idle"
+MAX_ANSWERS = 2
+COUNTS_ATTRIBUTE = "github_moved_target_counts"
+LINE = speaker.check(speaker.PLATFORM_RULE)
+CAUSE = "branch"
+"""The cause of its `runner.platform_prompt` row: an answer about the pull request's branch, as the keeper's notice."""
+LEGITIMATE = ("human.question", "human.approval", "person.request", "task.complete", "review.verdict")
+SUITES = ("unit", "integration", "custom")
+"""The kinds of a passing `test.run` that count as finished work: a test suite; lint, format and a security scan are
+quick checks before it."""
+FINAL_REFUSALS = frozenset({"not_found", "gone", "forbidden"})
+"""GitHub refusals of one pull request that last (it, or the access to it, is gone): that pull request is nothing to
+work on. A `forbidden` for single sign-on (`sso`) and an `unauthorized` token are fixed by a person: passing."""
+
+
+def lasting(exc: GitHubError) -> bool:
+    """Whether a refusal of one pull request lasts (`FINAL_REFUSALS`, never a single sign-on)."""
+    return exc.kind in FINAL_REFUSALS and not exc.sso
+
+
+CONFLICT, CLEAN, READY, NONE, UNKNOWN = "conflict", "clean", "ready", "none", "unknown"
+QUOTE_MAX = 300
+ANSWER = (
+    "Your last turn ended with the target branch of your pull request as the reason to wait, pause or leave work for"
+    ' later: "{quote}". That is never a reason. The rule: a moved target branch is never a reason to wait, to pause, to'
+    " defer tests or reviews or to leave work unfinished; merge the target into your branch only when GitHub reports a"
+    " conflict for your pull request, when the platform names a migration number your branch must change, or when the"
+    ' owner orders it; "final state" always means the state of your own change. GitHub reports no conflict for'
+    " {pulls}, so nothing is to be done about the target branch. Continue now with the next open step of your task on"
+    " the current head (tests, reviews, reports, whatever your task and the repository's rules still require), and"
+    " finish it."
+)
+
+# -- detection --------------------------------------------------------------------------------------------------------
+
+_TARGET = (
+    r"\b(?:develop|(?:main|master|base|target|ziel|basis)[\s-]?branch|the\s+(?:base|target)|der\s+basis|"
+    r"(?:main|master)(?=\s+(?:(?:has|had|just|again)\s+)*(?:moved|moves|changed|advanced|stops|stopped|stands|"
+    r"settles|is\s+stable)))"
+)
+"""The target branch: `develop`, a "base/target/main branch" (also German), "the base", "the target"; `main` and
+`master` alone only right before their moving, so "the main change" never counts."""
+MOVED = re.compile(
+    _TARGET + r"\W+(?:\w+\W+){0,4}?(?:moved|moves|moving|changed|changes|advanced|advances|bewegt|bewegen|"
+    r"weitergezogen|geändert)\b"
+)
+"""The target branch named next to its moving (a few words apart: "develop has moved again", "develop hat sich
+bewegt")."""
+STILL = re.compile(
+    _TARGET + r"\W+(?:\w+\W+){0,4}?(?:stops?\s+moving|stopped\s+moving|stands?\s+still|settles|is\s+stable|"
+    r"steht\s+still|stillsteht|zur\s+ruhe\s+kommt|nicht\s+mehr\s+bewegt|stabil\s+ist)"
+)
+"""The target branch standing still: waiting for that is the excuse itself."""
+HOLD = re.compile(
+    r"\b(?:wait|waits|waiting|waited|until|defer|defers|deferred|postpone|postponed|pause|paused|later|hold\s+off|"
+    r"not\s+(?:yet\s+)?(?:tested|run|reviewed)|untested|warte|warten|wartet|sobald|erst\s+wenn|später|pausier\w*|"
+    r"zurückgestellt|aufgeschoben|nicht\s+getestet|ungetestet)\b"
+)
+"""Waiting, deferring or leaving tests undone."""
+FINAL = re.compile(
+    r"\b(?:wait|waits|waiting|until|warte|warten|wartet|erst)\b\W+(?:\w+\W+){0,4}?(?:final\s+state|final\s+head|"
+    r"endstand|endzustand|fertigen\s+stand)"
+)
+"""Waiting for a "final state" (the session's own change decides it, never the target branch)."""
+NEGATED = re.compile(
+    r"\b(?:never|no|not\s+a|kein|keinen)\s+(?:\w+\s+){0,2}?(?:reason|excuse|grund|ausrede)\b"
+    r"|\bnever\s+(?:\w+\s+){0,2}?wait|\bnie\s+(?:\w+\s+){0,2}?warte"
+)
+"""A negation bound to the reason or the waiting: the sentence states the rule ("develop moved, which is never a
+reason to wait"); a negation elsewhere ("develop never stops moving, so I wait") does not count."""
+_SENTENCES = re.compile(r"(?<=[.!?])\s+|\n+")
+
+
+def reason(text: str) -> str | None:
+    """The first sentence of `text` that names a moved target branch as the reason to wait (module docstring, item 2),
+    as written; None when there is none."""
+    for raw in _SENTENCES.split(text):
+        sentence = " ".join(raw.split())
+        folded = sentence.casefold()
+        if NEGATED.search(folded):
+            continue
+        if STILL.search(folded) or FINAL.search(folded) or (MOVED.search(folded) and HOLD.search(folded)):
+            return sentence
+    return None
+
+
+def quote(sentence: str) -> str:
+    """The sentence for the answer: double quotes become single ones, at most `QUOTE_MAX` characters."""
+    text = sentence.replace('"', "'")
+    return text if len(text) <= QUOTE_MAX else text[: QUOTE_MAX - 1].rstrip() + "…"
+
+
+# -- counts and the stored checks --------------------------------------------------------------------------------------
+
+
+@dataclass
+class Counts:
+    """The cases found and the answers handed over since the daemon started (the metric reads `found`)."""
+
+    found: int = 0
+    answered: int = 0
+
+
+def counts(context: Any) -> Counts:
+    found = getattr(context, COUNTS_ATTRIBUTE, None)
+    if not isinstance(found, Counts):
+        found = Counts()
+        setattr(context, COUNTS_ATTRIBUTE, found)
+    return found
+
+
+def found_total(context: Any, _dropped: int) -> int:
+    """The metric `agent_runner_device_target_moved_idle_total` (`metrics.counters`)."""
+    return counts(context).found
+
+
+@dataclass(frozen=True)
+class Stored:
+    """The row of `runner.moved_target` (module docstring, "Which sessions")."""
+
+    message_id: str
+    final: bool
+    answers: int
+    pulls: str
+
+
+async def stored(conn: AsyncConnection[Any], session_id: str) -> Stored | None:
+    cur = await conn.execute(
+        "SELECT message_id, final, answers, pulls FROM runner.moved_target WHERE session_id = %s", (session_id,)
+    )
+    row = await cur.fetchone()
+    return None if row is None else Stored(str(row[0]), bool(row[1]), int(row[2]), str(row[3]))
+
+
+async def store(env: SessionEnv, session_id: str, found: Stored) -> None:
+    async with env.transaction() as conn:
+        await conn.execute(
+            "INSERT INTO runner.moved_target (session_id, message_id, final, answers, pulls)"
+            " VALUES (%s, %s, %s, %s, %s) ON CONFLICT (session_id) DO UPDATE SET message_id = EXCLUDED.message_id,"
+            " final = EXCLUDED.final, answers = EXCLUDED.answers, pulls = EXCLUDED.pulls, updated_at = now()",
+            (session_id, found.message_id, found.final, found.answers, found.pulls),
+        )
+
+
+# -- the structured signals --------------------------------------------------------------------------------------------
+
+TURN_START = (
+    "GREATEST(COALESCE(s.last_prompt_at, s.created_at),"
+    " COALESCE((SELECT max(p.accepted_at) FROM runner.platform_prompt p WHERE p.session_id = s.id), s.created_at))"
+)
+"""The start of the session's last turn: its last accepted prompt of a person or of the platform."""
+
+
+async def legitimate(env: SessionEnv, session_id: str) -> bool:
+    """Whether the session asked a person or finished work in its last turn (item 3)."""
+    async with env.transaction() as conn:
+        cur = await conn.execute(
+            "SELECT 1 FROM runner.operation o JOIN runner.session s ON s.id = o.session_id WHERE o.session_id = %s"
+            " AND (o.type = ANY(%s) OR (o.type = 'test.run' AND o.params->>'kind' = ANY(%s)"
+            " AND o.result->>'state' = 'passed'))"
+            f" AND o.created_at >= {TURN_START} LIMIT 1",
+            (session_id, list(LEGITIMATE), list(SUITES)),
+        )
+        return await cur.fetchone() is not None
+
+
+def state_of(pull: dict[str, Any]) -> str:
+    """What GitHub says of one pull request (item 4): `NONE` (closed or merged), `CONFLICT`, `CLEAN` or `UNKNOWN`
+    (GitHub does not know yet)."""
+    if pull.get("state") != "open" or pull.get("merged") is True:
+        return NONE
+    if pull.get("mergeable") is False or pull.get("mergeable_state") == "dirty":
+        return CONFLICT
+    return CLEAN if pull.get("mergeable") is True else UNKNOWN
+
+
+async def conflicted(client: GitHubClient, items: Iterable[keeper.Candidate]) -> tuple[str, str]:
+    """`(state, the pull requests without a conflict)` of the session's pull requests (item 4): `CONFLICT` when one
+    conflicts; `UNKNOWN` when GitHub does not know one yet; `NONE` without an open one (a pull request GitHub refuses
+    for good counts as none, `lasting`; a passing refusal is raised); `READY` when every open one is out of draft;
+    `CLEAN` otherwise, with their names."""
+    clean: list[str] = []
+    ready, unknown = True, False
+    for item in items:
+        try:
+            pull = await pulls.read_pull(client, item.repo, item.number)
+        except GitHubError as exc:
+            if not lasting(exc):
+                raise
+            continue  # this pull request, or the access to it, is gone: nothing to work on
+        found = state_of(pull)
+        if found == CONFLICT:
+            return CONFLICT, ""
+        unknown = unknown or found == UNKNOWN
+        if found == CLEAN:
+            clean.append(f"pull request #{item.number} ({item.repo})")
+            ready = ready and pull.get("draft") is False
+    if unknown:
+        return UNKNOWN, ""
+    if not clean:
+        return NONE, ""
+    return (READY, "") if ready else (CLEAN, ", ".join(clean))
+
+
+async def _github(deliverer: Any, session: LocalSession, items: list[keeper.Candidate]) -> tuple[str, str]:
+    """`conflicted` with the identity the keeper uses for the session; `UNKNOWN` when it cannot be asked now."""
+    env: SessionEnv = deliverer.env
+    async with env.transaction() as conn:
+        actor = await acting.turn_actor(conn, session.id)
+    if actor is None:
+        return UNKNOWN, ""
+    caller = quota.CALLER.set(("keeper", session.id))
+    try:
+        operation, data, settings = await keeper._client_data(env, session, actor)
+        allowed = [item for item in items if settings.allows(item.repo)]
+        async with ops.identity_client(env.context, operation, data) as client:
+            if client.low():
+                return UNKNOWN, ""  # background work leaves a low quota to the steps people wait for (HOT-52)
+            return await conflicted(client, allowed)
+    except (keeper.Skip, ops.NotConnected, GitHubError):
+        return UNKNOWN, ""
+    finally:
+        quota.CALLER.reset(caller)
+
+
+# -- one session -------------------------------------------------------------------------------------------------------
+
+
+def answer_id(session: LocalSession, message_id: str) -> str:
+    """The prompt ID of the answer to one turn end: the same for every hand-over of it."""
+    seed = hashlib.sha256(f"moved_target:{session.id}:{message_id}".encode()).digest()[:10]
+    return uuid7(int(session.created_at.timestamp() * 1000), seed)
+
+
+def _line(env: Any, text: str) -> None:
+    env.log(f"runner.github moved_target {text}")
+
+
+async def _turn(env: SessionEnv, session: LocalSession) -> tuple[str, str] | None:
+    """`(message ID, final text)` of a turn that ended normally (items 1 and 2), else None."""
+    async with env.transaction() as conn:
+        if await results.turn_end(conn, env.storage_key, session) != "Stop":
+            return None
+        message: str | None = None
+        async with aclosing(results.drafts(conn, env.storage_key, session)) as items:
+            async for kind, body in items:
+                if kind == "session.output":
+                    message = str(body.get("message_id", ""))
+                    break
+        if not message:
+            return None
+        return message, await results.final_text(conn, env.storage_key, session)
+
+
+async def check(deliverer: Any, session_id: str, items: list[keeper.Candidate]) -> str | None:
+    """One session (module docstring): `found` (answered), `waiting` (counted, the answer follows in a later tick),
+    `exhausted`, `legitimate`, `conflict`, `ready`, `none`, `unknown` (asked again in a later tick), or None when its
+    turn end was checked already or names no moved target branch."""
+    env: SessionEnv = deliverer.env
+    async with env.transaction() as conn:
+        session = await records.get(conn, session_id)
+        before = await stored(conn, session_id)
+    if session is None or session.state not in keeper.ACTIVE:
+        return None
+    turn = await _turn(env, session)
+    if turn is None or (before is not None and before.message_id == turn[0] and before.final):
+        return None
+    message, text = turn
+    sentence = reason(text)
+    if sentence is None:
+        await store(env, session_id, Stored(message, True, 0, ""))
+        return None
+    if before is None or before.message_id != message:
+        found = await _new_case(deliverer, session, message, items, 0 if before is None else before.answers)
+        if found is not None:
+            return found
+        async with env.transaction() as conn:
+            before = await stored(conn, session_id)
+    assert before is not None  # the case is stored by `_new_case`
+    answer = ANSWER.format(quote=quote(sentence), pulls=before.pulls)
+    if not await _answer(deliverer, session, answer_id(session, message), answer):
+        _line(env, f"waiting session_id={session_id} answer={before.answers}")
+        return "waiting"
+    await store(env, session_id, Stored(message, True, before.answers, before.pulls))
+    counts(env.context).answered += 1
+    _line(env, f"found session_id={session_id} answer={before.answers}")
+    return "found"
+
+
+async def _new_case(
+    deliverer: Any, session: LocalSession, message: str, items: list[keeper.Candidate], answers: int
+) -> str | None:
+    """Items 3 and 4 for a turn end not checked before: the final outcome (stored), `unknown` (not stored), or None for
+    a case - counted, reported and stored for its answer (`exhausted` when there are enough answers in a row)."""
+    env: SessionEnv = deliverer.env
+    if await legitimate(env, session.id):
+        await store(env, session.id, Stored(message, True, 0, ""))
+        return "legitimate"
+    state, names = await _github(deliverer, session, items)
+    if state != CLEAN:
+        _line(env, f"left session_id={session.id} github={state}")
+        if state != UNKNOWN:  # not final: the next tick asks GitHub again
+            await store(env, session.id, Stored(message, True, 0, ""))
+        return state
+    answers += 1
+    counts(env.context).found += 1
+    await _report(env, session, answers)
+    await store(env, session.id, Stored(message, answers > MAX_ANSWERS, answers, names))
+    if answers > MAX_ANSWERS:
+        _line(env, f"exhausted session_id={session.id} answers={answers - 1}")
+        return "exhausted"
+    return None
+
+
+async def _report(env: SessionEnv, session: LocalSession, answers: int) -> None:
+    alert = {
+        "action": "runner.alert",
+        "result": "ok",
+        "task_id": session.task_id,
+        "session_id": session.id,
+        "target_kind": "session",
+        "target_id": session.id,
+        "detail": {"alert": ALERT, "value": answers},
+    }
+    async with env.transaction() as conn:
+        await env.outbox.enqueue(conn, "audit", alert)
+
+
+async def _free(deliverer: Any, session_id: str) -> LocalSession | None:
+    """The session when the answer may be handed over now: idle or suspended, no prompt of a person waiting for it
+    (that prompt starts the next turn anyway) and no credit or model pause holding it."""
+    env: SessionEnv = deliverer.env
+    async with env.transaction() as conn:
+        current = await records.get(conn, session_id)
+        waiting = await queue.open_rows(conn, session_id)
+    if current is None or current.state not in keeper.ACTIVE or waiting or session_id in deliverer.wanted:
+        return None
+    return None if credit.deferred(env, current) else current
+
+
+async def _answer(deliverer: Any, session: LocalSession, answer: str, text: str) -> bool:
+    """Hand the answer to the session (module docstring, "What happens"); a suspended session is resumed for it first,
+    without its lock, as for the keeper's notice. False when it was not handed over."""
+    env: SessionEnv = deliverer.env
+    current = await _free(deliverer, session.id)
+    if current is None:
+        return False
+    if current.state == "suspended" and await deliverer.resumer.resume(current) != RESUMED:
+        return False
+    async with deliverer.lock(session.id):
+        current = await _free(deliverer, session.id)
+        row = None if current is None else await vm_running(env, current)
+        return row is not None and await _register(env, row, session.id, answer, text)
+
+
+async def _register(env: SessionEnv, row: Any, session_id: str, answer: str, text: str) -> bool:
+    """The answer stored with the person of the last turn and registered with the guest (under the session's lock)."""
+    async with env.transaction() as conn:
+        actor = await acting.turn_actor(conn, session_id)
+        await acting.continuation(conn, session_id=session_id, prompt_id=answer, actor_id=actor, cause=CAUSE)
+    try:
+        async with await env.client(row) as guest:
+            await speaker.register(
+                env, guest, vm_id=row.id, session_id=session_id, prompt_id=answer, text=text, line=LINE
+            )
+    except GuestRefused as refused:
+        if refused.error == "state_conflict" and await _accepted(env, answer):
+            return True  # the guest accepted this prompt already (a repeated hand-over)
+        if refused.error == "state_conflict":  # or its session is stopped: the next tick sees the session's state
+            _line(env, f"answer_failed session_id={session_id} code={refused.code}")
+            return False
+        async with env.transaction() as conn:  # refused: never registered, its row goes
+            await conn.execute("DELETE FROM runner.platform_prompt WHERE prompt_id = %s", (answer,))
+        _line(env, f"answer_failed session_id={session_id} code={refused.code}")
+        return False
+    except (GuestError, RunnerError) as exc:
+        # the guest may hold it: the row stays, and the next hand-over registers the same prompt again
+        _line(env, f"answer_failed session_id={session_id} code={exc.code}")
+        return False
+    return True
+
+
+async def _accepted(env: SessionEnv, answer: str) -> bool:
+    """Whether the guest accepted the answer (`runner.platform_prompt.accepted_at`)."""
+    async with env.transaction() as conn:
+        cur = await conn.execute(
+            "SELECT 1 FROM runner.platform_prompt WHERE prompt_id = %s AND accepted_at IS NOT NULL", (answer,)
+        )
+        return await cur.fetchone() is not None
+
+
+CANDIDATES = keeper.CANDIDATES.replace(" AND NOT o.result ? 'fork'", "")
+"""The keeper's candidates (`keeper.CANDIDATES`) and also the pull requests a task opened from a fork: the keeper never
+merges into a fork, but the check only reads what GitHub says of the pull request in the original repository."""
+
+
+async def run_once(deliverer: Any) -> None:
+    """Every candidate session once (module docstring); a failure ends only that session's check, which the next tick
+    repeats."""
+    env: SessionEnv = deliverer.env
+    async with env.transaction() as conn:
+        cur = await conn.execute(CANDIDATES)
+        found = [keeper.Candidate(str(row[0]), str(row[1]), int(row[2])) for row in await cur.fetchall()]
+    by_session: dict[str, list[keeper.Candidate]] = {}
+    for item in found:
+        by_session.setdefault(item.session_id, []).append(item)
+    for session_id, items in by_session.items():
+        try:
+            await check(deliverer, session_id, items)
+        except Exception as exc:  # any failure: this session only, the others go on
+            _line(env, f"failed session_id={session_id} error={type(exc).__name__}")

@@ -9,7 +9,8 @@ afterwards, `vm.cli.existing_store`); it makes no hub request. Facts, one per li
     runner.status.outbox position=known|unknown last_origin_seq=<n> next_origin_seq=<n> pushed_origin_seq=<n>
         backlog=<n>
     runner.status.keys orgs=<verified org logs> scope_keys=<n>
-    runner.status.vm vm_id=… lima_name=… state=… wg_id=<id|none> golden_version=…      (per VM, not deleted)
+    runner.status.vm vm_id=… lima_name=… state=… wg_id=<id|none> golden_version=…
+        cordoned=no|cordon|replace|cordon,replace      (per VM, not deleted; closed for new sessions, `vm cordon`)
     runner.status.session session_id=… state=… wg_id=… vm_id=<id|none> depth=<n>        (per session not ended)
     runner.status.golden version=… guest_version=<v|unknown> state=ready|retired|building|unknown vms=<n>
         supported=yes|no role=current|previous|unused|kept bytes=<n|unknown>       (per golden version, HOT-38)
@@ -57,6 +58,7 @@ from agent_runner.sessions.records import FINAL
 from agent_runner.vm import capacity as capacity_module
 from agent_runner.vm import cli as store_cli
 from agent_runner.vm import guest_stand, lima
+from agent_runner.vm import records as vm_records
 from agent_runner.workvm import accounts, firewall
 from agent_runner.workvm.records import SLOT_STATES
 
@@ -136,8 +138,9 @@ def _rows(dsn: str | None, lima: Path) -> dict[str, Any]:
                 "SELECT (SELECT COUNT(*) FROM runner.log_head), (SELECT COUNT(*) FROM runner.scope_key)"
             ).fetchone()
             vms = conn.execute(
-                "SELECT id, lima_name, state, wg_id::text, golden_version, memory_mib FROM runner.vm"
-                " WHERE state <> 'deleted' ORDER BY created_at, id"
+                "SELECT v.id, v.lima_name, v.state, v.wg_id::text, v.golden_version, v.memory_mib,"
+                " COALESCE(c.why, 'no') FROM runner.vm v LEFT JOIN (" + vm_records.CORDONED + ") AS c"
+                " ON c.vm_id = v.id WHERE v.state <> 'deleted' ORDER BY v.created_at, v.id"
             ).fetchall()
             sessions = conn.execute(
                 "SELECT id::text, state, wg_id::text, vm_id, depth FROM runner.session WHERE state <> ALL(%s)"
@@ -210,10 +213,17 @@ def cmd_status(_args: argparse.Namespace, ctx: Any) -> int:
         },
     )
     out.fact("status.keys", {"orgs": found["orgs"], "scope_keys": found["keys"]})
-    for vm_id, name, vm_state, wg, golden, _memory in found["vms"]:
+    for vm_id, name, vm_state, wg, golden, _memory, cordoned in found["vms"]:
         out.fact(
             "status.vm",
-            {"vm_id": vm_id, "lima_name": name, "state": vm_state, "wg_id": wg or "none", "golden_version": golden},
+            {
+                "vm_id": vm_id,
+                "lima_name": name,
+                "state": vm_state,
+                "wg_id": wg or "none",
+                "golden_version": golden,
+                "cordoned": cordoned,
+            },
         )
     for sid, session_state, wg, vm_id, depth in found["sessions"]:
         out.fact(

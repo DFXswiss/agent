@@ -1,0 +1,6 @@
+{
+  "summary": "The guest reports the memory health of its VM in GET /v1/metrics: memory pressure (PSI), OOM kills and swap, each optional.",
+  "parts": [
+    "contracts/guest/objects.json"
+  ]
+}

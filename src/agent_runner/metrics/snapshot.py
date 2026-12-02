@@ -73,6 +73,9 @@ class VmEntry:
     """The memory inside the VM as its guest sees it (ADR-364 addendum 1); None: the guest did not answer."""
     guest_services: Mapping[str, GuestService] = field(default_factory=dict)
     """Resident memory and threads of the guest services, as the guest reported them (HOT-55); empty without."""
+    cordoned: bool = False
+    """Closed for new sessions by an operator (`agent-runner vm cordon`, a requested `vm replace`;
+    `records.cordoned`)."""
 
 
 @dataclass(frozen=True)

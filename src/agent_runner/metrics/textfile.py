@@ -336,6 +336,9 @@ def _vms(snapshot: Snapshot) -> list[Metric]:
         "disk": _gauge("agent_runner_vm_disk_used_bytes", "Allocated bytes of the VM disk file."),
         "disk_limit": _gauge("agent_runner_vm_disk_limit_bytes", "Size of the VM disk."),
         "uptime": _gauge("agent_runner_vm_uptime_seconds", "Seconds since the VM process started."),
+        "cordoned": _gauge(
+            "agent_runner_vm_cordoned", "1 while the workgroup VM is closed for new sessions (vm cordon, vm replace)."
+        ),
         "rx": Metric("agent_runner_vm_network_receive_bytes_total", "counter", "Bytes received by the VM."),
         "tx": Metric("agent_runner_vm_network_transmit_bytes_total", "counter", "Bytes sent by the VM."),
         "sessions": _gauge("agent_runner_vm_sessions", "Sessions of the VM by state."),
@@ -368,6 +371,7 @@ def _vms(snapshot: Snapshot) -> list[Metric]:
         gauges["disk"].add(labels, vm.disk_used_bytes)
         gauges["disk_limit"].add(labels, vm.disk_limit_bytes)
         gauges["uptime"].add(labels, vm.uptime_seconds)
+        gauges["cordoned"].add(labels, vm.cordoned)
         gauges["rx"].add(labels, vm.net_rx_bytes)
         gauges["tx"].add(labels, vm.net_tx_bytes)
         for state in SESSION_STATES:
