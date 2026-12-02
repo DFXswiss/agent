@@ -41,6 +41,13 @@ Support (ADR-096): `support_grant {wg, access}` by an active admin or a user wit
 active release; `support_revoke {wg}` by the same principals while a release is active (archived workgroups
 included). Both `log_rights` otherwise. The revocation owes the rotation of the workgroup (`rotation.lost`).
 
+Platform devices (ADR-471, E-50): a `device_assign_org` with `by == device` by a device that was never a principal of
+the org, or that joined it by itself and has lost that assignment since (`device_unassign_org`, also the one an admin
+client sends when the org lost platform access; an admin's `remove` keeps it out for good, an admin's assignment ends
+`self_joined`), is the device joining by itself (`platform_join`): L4 under the signing key of the certification its
+`platform_seq` names in the verifier's platform state (`log_signature` without one); at the hub also platform access
+and a still valid certification (`log_rights`). Every other `device_assign_org` stays an admin entry.
+
 `now` (hub receipt time) switches on the checks that only the hub can make at append time: invitation expiry and,
 for `device_assign` of a platform device, that the org has platform access (ADR-026, the hub answers
 `platform_access_denied` before; here `log_rights` as backstop) and that the certification named by `platform_seq`
@@ -355,7 +362,8 @@ def _platform_device(state: OrgState, body: Body, seq: int, ctx: _Context) -> Pr
     found = state.member(device)
     if found is not None:
         _rights(found.platform_seq == cert.seq)
-        return found
+        # an admin's assignment: the device no longer serves the org only by its own join (ADR-471)
+        return replace(found, self_joined=False)
     return Principal(device, DEVICE, DEVICE, cert.kem, cert.sig, seq, platform_seq=cert.seq)
 
 
@@ -456,6 +464,46 @@ def _rotate(state: OrgState, body: Body) -> OrgState:
     )
 
 
+def platform_join(state: OrgState, body: Body) -> bool:
+    """A platform device assigns itself to the organization (ADR-471): `device_assign_org` with `by == device` by a
+    device that was never a principal of the org, or that joined it by itself and is no longer assigned to it (an
+    admin's `remove` keeps it out for good, an admin's assignment ends `self_joined`)."""
+    by = body.get("by")
+    if body["type"] != "device_assign_org" or by != body.get("device"):
+        return False
+    found = state.principals.get(str(by))
+    return found is None or (found.self_joined and found.active and found.id not in state.org_assignments)
+
+
+def _join(state: OrgState, body: Body, entry: Body, seq: int, ctx: _Context) -> OrgState:
+    """`platform_join`: L4 under the signing key of the device's certification named by `platform_seq` in the
+    verifier's platform state (`log_signature` without one), at the hub also platform access and a still valid
+    certification (`log_rights`); the device becomes a principal assigned to the whole organization (a device joining
+    again stays the principal it was, and only under the certification it joined with, `log_rights` otherwise)."""
+    device = cast(str, body["device"])
+    platform_seq = body.get("platform_seq")
+    cert = None if ctx.platform is None or platform_seq is None else ctx.platform.certification(cast(int, platform_seq))
+    if (
+        cert is None
+        or cert.device != device
+        or not signature_valid(b64u_decode(cert.sig), entry["sig"], log_text(body))
+    ):
+        fail("log_signature")
+    _rights(ctx.now is None or (ctx.platform_access and cast(PlatformState, ctx.platform).valid(cert.seq)))
+    found = state.principals.get(device)
+    # joining again only under the certification it joined with: a recertification never makes the old keys valid
+    # again (`agent_hub.log.platform`), as for an admin's assignment (`_platform_device`)
+    _rights(found is None or found.platform_seq == cert.seq)
+    principal = found or Principal(
+        device, DEVICE, DEVICE, cert.kem, cert.sig, seq, platform_seq=cert.seq, self_joined=True
+    )
+    return replace(
+        state,
+        principals={**state.principals, device: principal},
+        org_assignments={**state.org_assignments, device: seq},
+    )
+
+
 def _agent_add(state: OrgState, body: Body, entry: Body, seq: int) -> OrgState:
     """`agent_add`: L4 under the user's key (`by == user`) or the agent's own key from the body (`by == subject`, the
     agent is no principal yet), L8 for an author that is a principal, then the agent rule (`log_agent`)."""
@@ -532,6 +580,8 @@ def apply(
         after = _accept(state, body, data, seq, now)
     elif body["type"] == "agent_add":
         after = _agent_add(state, body, data, seq)
+    elif platform_join(state, body):
+        after = _join(state, body, data, seq, _Context(platform, now, platform_access))
     else:
         author = state.principals.get(cast(str, body["by"]))
         if author is None or not signature_valid(b64u_decode(author.sig), data["sig"], log_text(body)):
