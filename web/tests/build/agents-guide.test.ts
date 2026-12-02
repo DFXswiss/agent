@@ -46,7 +46,9 @@ describe('agents.md', () => {
     const { default: config } = await import('../../vite.config.ts');
     const resolved = (config as (env: object) => UserConfig)({ command: 'build', mode: 'production' });
     expect(resolved.publicDir).toBe(false);
-    const names = (resolved.plugins!.flat(Infinity) as Plugin[]).map((plugin) => plugin.name);
+    const flat = (items: readonly unknown[]): unknown[] =>
+      items.flatMap((item) => (Array.isArray(item) ? flat(item) : [item]));
+    const names = (flat(resolved.plugins ?? []) as Plugin[]).map((plugin) => plugin.name);
     expect(names.filter((name) => name === 'agent-platform-guide')).toHaveLength(1);
   });
 });

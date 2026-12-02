@@ -22,7 +22,7 @@ repaired the state with ordinary git.
 Consumers of the copies before this change: the web build (`publicDir: 'public'`), the web test
 `agents-guide.test.ts`, the Python tests `test_cli.py`, `test_lookup.py`, `test_agent_parity.py` and
 `test_install_block.py` (they read the documentation copy), `scripts/guest-ci.sh` (it packed the documentation copy),
-and documentation links and paths (KONZEPT, ADR-056, ADR-095, ADR-110, ADR-320, ADR-351, `11-agent-access.md`).
+and documentation links and paths (`KONZEPT.md`, ADR-056, ADR-095, ADR-110, ADR-320, ADR-351, `11-agent-access.md`).
 The hub route reads `agents.md` from the build output (`AGENT_HUB_STATIC_DIR`); the hub image holds only `agent_hub`
 and `agent_core` (`test_import_boundaries.py`), so it cannot read the tool's package data at run time.
 
@@ -37,7 +37,7 @@ and `agent_core` (`test_import_boundaries.py`), so it cannot read the tool's pac
    security page shows) would no longer describe what the hub serves at `/agents.md`.
 3. **Generate the copies by a script before committing.** Keeps files named `agents.md` committed, so a platform
    session still cannot run it to the end; the cause stays.
-4. **Rename the copies to a non-protected name (for example `docs/platform/agent-guide.md`) and keep a byte test.**
+4. **Rename the copies to a non-protected name (for example `docs/platform/<other-name>.md`) and keep a byte test.**
    A session could maintain them, but every guide change would still have to touch three files, and a forgotten copy
    still fails only in CI. A copy that nothing needs is not worth a test.
 5. **Weaken the protected-name rule for these two paths.** Excluded: ADR-045 protects every `agents.md` because
