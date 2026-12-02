@@ -8,7 +8,6 @@ import pytest
 
 from agent_runner.metrics import memory
 from agent_runner.metrics.memory import MIB, VmMemory, judge, parse_proc
-from agent_runner.vm import room
 
 GIB = 1024 * MIB
 TOTAL = 8 * GIB
@@ -65,8 +64,8 @@ def vm(available_gib: float, **values: float | int | None) -> VmMemory:
 
 
 def test_the_reserve_is_the_placements() -> None:
-    assert memory.reserve_bytes(TOTAL) == room.reserve_mib(8192) * MIB == 820 * MIB
-    assert room.reserve_mib(0) == 0
+    assert memory.reserve_bytes(TOTAL) == memory.reserve_mib(8192) * MIB == 820 * MIB
+    assert memory.reserve_mib(0) == 0
 
 
 @pytest.mark.parametrize(
