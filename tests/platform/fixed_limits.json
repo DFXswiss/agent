@@ -815,6 +815,10 @@
    "MAX_TITLE": "size",
    "PATCH_LIMIT": "page"
   },
+  "src/agent_runner/github/push.py": {
+   "MAX_BROUGHT": "answer",
+   "MAX_PULL_COMMITS": "external"
+  },
   "src/agent_runner/github/rebase.py": {
    "MAX_BLOB_READS": "answer",
    "MAX_COMMITS": "answer",
@@ -2109,6 +2113,9 @@
    "/$defs/result_dfx_debug/properties/rows/maxItems": "answer",
    "/$defs/result_dfx_debug/properties/rows_total/maximum": "page",
    "/$defs/result_github_get_checks/properties/check_runs/maxItems": "page",
+   "/$defs/result_github_list_commits/properties/commits/maxItems": "external",
+   "/$defs/result_github_push/properties/commits/maxItems": "answer",
+   "/$defs/result_github_rebase/properties/written/maxItems": "answer",
    "/$defs/workvm_need/properties/cpus/maximum": "integer",
    "/$defs/workvm_need/properties/disk_gib/anyOf/0/maximum": "integer",
    "/$defs/workvm_need/properties/memory_mib/maximum": "integer",
