@@ -98,6 +98,12 @@ Full table, notes and conclusion: [`bench/RESULTS.md`](bench/RESULTS.md). In sho
   rows from the page's in-memory data that were never rendered.
 - **Next step** (not in this pilot): offer the helpers by name (an init script of `workvm-browser` or a runner tool
   `browser_helper {name, args}`), so the model sends a few tokens instead of the code.
+- **Repetition on the merged state `9dbe455`** (`bench/runs-2026-12-02-merge-9dbe455.json`):
+  - The helpers and prompts were the merged ones, and the runs were strictly sequential.
+  - Success: 6 of 6 runs correct again.
+  - Cost of the helper arm: +20 to +406 % (total +155 %). Net time was longer in all three scenarios.
+  - Element targets were still refused, because the `journal.py` fix needs a release.
+  - Decision: the copy-paste helpers are not taken into production (see `bench/RESULTS.md`).
 
 ## Blockers and platform faults
 

@@ -1,5 +1,9 @@
 # Results of the comparison (2026-12-02, DFX runner)
 
+The first part below is the measurement recorded with the pull request (#425, helpers of commit `7cdf730`). The
+section [Repetition on the merged state `9dbe455`](#repetition-on-the-merged-state-9dbe455) repeats it with the
+helpers and prompts as merged; the first measurement stays as it was recorded.
+
 Generated with `python3 pilots/browser_use/bench.py report pilots/browser_use/bench/runs-2026-12-02.json`; the runs
 file holds the session IDs, the `get_usage` rows and each run's answer and trace. One run per scenario and arm, so the
 figures show a direction, not a statistic.
@@ -85,3 +89,79 @@ Notes on the columns:
    probe cannot tell.
 3. One `browser_evaluate` refused by a hook before it ran, one dropped connection, and one lost browser VM
    (`vm_lost` restart) during attempt 2; all recovered by repeating the call.
+
+## Repetition on the merged state `9dbe455`
+
+Generated with `python3 pilots/browser_use/bench.py report pilots/browser_use/bench/runs-2026-12-02-merge-9dbe455.json`
+(runs of 2026-12-02, 15:37–15:53 UTC). What is the same as above: scenarios, scoring and model (`claude-opus-5-5`).
+What changed:
+
+- **Helpers and prompts as merged.** At `9dbe455`, `build.py --check` is clean and `bench.py prompts` writes no
+  change. The helpers are `downloads@70c21dc9`, `items@38e3e969`, `links@b6a59016`, `page_info@514cc745`,
+  `pager@711e1efb`, `tables@d03529c3`, `text@8bca0add` and `wait_for@0daea481`.
+- **Truth fetched again.** `bench.py truth` at 15:37 UTC returned `bench/truth.json` unchanged.
+- **One subagent session per run.** Each prompt of `bench/prompts/` was its first instruction.
+- **Strictly sequential runs.** One browser VM at a time. Every run opened the browser explicitly with `browser.open`
+  and waited for the operation result.
+
+| Scenario | Arm | Success | Fields | Runtime s | VM start s | Net s | Requests | Input tok | Output tok | Cache read tok | Cache write tok | Cost USD | Browser calls | Evaluate (helper) | Pages recorded | Seq gaps |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| multipage | baseline | yes | 3/3 | 39.30 | 2.03 | 37.30 | 7 | 14 | 4029 | 306000 | 27601 | 0.28 | 19 | 10 (0) | 10/10 | 1 |
+| multipage | helpers | yes | 3/3 | 117.70 | 15.73 | 102.00 | 14 | 28 | 12932 | 790174 | 43783 | 0.64 | 20 | 10 (10) | 10/10 | 1 |
+| table | baseline | yes | 3/3 | 15.30 | 3.15 | 12.10 | 4 | 8 | 798 | 158879 | 20981 | 0.15 | 1 | 1 (0) | 1/1 | 1 |
+| table | helpers | yes | 3/3 | 282.50 | 212.41 | 70.10 | 24 | 48 | 7269 | 1561120 | 62894 | 0.77 | 16 | 2 (2) | 1/1 | 1 |
+| download | baseline | yes | 2/2 | 165.80 | 147.86 | 17.90 | 10 | 20 | 1632 | 429127 | 21633 | 0.23 | 2 | 1 (0) | 0/2 | 1 |
+| download | helpers | yes | 2/2 | 90.00 | 66.28 | 23.70 | 8 | 16 | 2245 | 392174 | 29653 | 0.27 | 3 | 1 (1) | 0/2 | 1 |
+
+The columns mean the same as above. Seq gap 1 is the page load of `browser.open` in every run. Pages recorded 0/2 in
+download has the same trace-only cause as above.
+
+### What the repetition says
+
+1. **Success is equal again: 6 of 6 runs are correct.**
+2. **The helpers cost more, and by more than in the first measurement.**
+   - Cost per scenario: +127 % (multipage), +406 % (table), +20 % (download).
+   - All three runs together: 0.66 USD (baseline) against 1.68 USD (helpers), +155 %.
+   - Output tokens: 3.2× (multipage), 9.1× (table), 1.4× (download).
+   - The cause is the same transport cost as in the first measurement. Each `items` call repeats a helper expression
+     of about 2 KB, and the helper prompt carries about 18 KB of skill and code.
+   - The table baseline needed one call. It read all 57 rows from the page's DataTables data in memory, so 47 of them
+     were never rendered. That makes the gap there extreme.
+3. **Net time was longer with the helpers in all three scenarios:** 102 s against 37 s, 70 s against 12 s, and 24 s
+   against 18 s. In the first measurement download was faster with the helpers. One run per arm cannot settle that.
+4. **Record coverage is better with the helpers, as before.**
+   - The 13 reported helper calls each start with their header.
+   - The table helper run showed all 57 rows on screen (100 entries per page) before it read them with `tables`. The
+     baseline read data that was never rendered.
+   - The encrypted `browser.action` events were not read here.
+5. **Browser start is separate from runtime.** The `browser.open` waits ranged from 2 s to 212 s while the workgroup
+   ran many other sessions; the work VM of this verification queued at capacity position 3 at the same time. The
+   runtime column contains them; *Net s* does not.
+
+### Platform faults during the repetition
+
+1. **Element targets were still refused** (table/helpers, seq 3–8).
+   - Every `browser_type`, `browser_select` and `browser_click` with a `target` was refused, both for refs of the
+     latest snapshot (`e50`, `e51`) and for CSS selectors. The error was `target must be a ref of the last snapshot
+     (e12) or a Playwright selector`.
+   - This is fault 1 above, which #425 fixes in `src/agent_runner/workvm/journal.py`. The fix is on `develop` from
+     `9dbe455` but did not run on the runner that served these sessions, which needs a release.
+   - The run worked around it with a coordinate click on the page-length select and the keys End and Enter (seq 13–15).
+2. **A `tables` selector that names the table itself finds nothing** (table/helpers, seq 16).
+   - `tables {"selector": "#example"}` returned no table, because the helper searches below the root element only.
+   - With `{}` it worked (seq 17). This is a helper limit and is not documented in `SKILL.md`.
+
+### Decision on the helpers
+
+- **Do not take the copy-paste helpers into production.**
+  - Two measurements on the DFX runner show the same success and a model cost 20–406 % higher.
+  - Net time is not better.
+  - The cost lies in the transport: every call repeats the code.
+- **Keep them as a pilot artifact.** That is: the helpers, the build with the record header, the comparison and the
+  tests.
+- **Their benefit does not need the copy-paste form.** The benefit is that the record identifies each reading call
+  and that only rendered content is read. The rule "read what is rendered, open every page with `browser_navigate`"
+  stays worth adopting on its own.
+- **Offering them by name would be a runner and image change** (ADR-085 section 5). This verification does not
+  propose one. Reconsider it only together with the review findings on the helpers (URL parsing, negative limits, the
+  disabled pager, a root selector that names the table).
