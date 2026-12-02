@@ -135,12 +135,12 @@ def _row(writer: psycopg.Connection[Any], table: str, **columns: Any) -> None:
 
 
 def test_the_migration_enables_what_defaults_and_choices_name(hub_db: HubDatabase, tmp_path: Path) -> None:
-    """MIG-01 for migration 0059: nothing changes for an existing setup - every company record a workgroup default, an
+    """MIG-01 for migration 0060: nothing changes for an existing setup - every company record a workgroup default, an
     organization default or a task choice names is enabled for the workgroups it applies to, never in a private
     organization; a row goes away with its record."""
     previous = tmp_path / "previous"
     previous.mkdir()
-    files = [path for path in sorted(MIGRATIONS.glob("*.sql")) if path.name < "0059"]
+    files = [path for path in sorted(MIGRATIONS.glob("*.sql")) if path.name < "0060"]
     for path in files:
         shutil.copy(path, previous / path.name)
     assert run_migrate(hub_db.migrate_env(), directory=previous) == (f"applied {len(files)}", 0)
