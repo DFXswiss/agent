@@ -1,15 +1,20 @@
-// U-WEB-ui-subscriptions (KOR-75, ADR-103): the overview "Who used how much" of the page `/subscriptions` – the people
-// of each own subscription with tokens, sessions, share of the tokens and the estimated share of the quota (always
-// marked as estimated), the total, another person's subscription with the own row only, the 5-hour window, the week
-// and a chosen span (an invalid span is refused before any request), loading, failure and reload, the empty state, and
-// the usage through DFX access per person with the link to "Credit and usage". The data come from the fake hub routes.
+// U-WEB-ui-subscriptions (KOR-75, ADR-103): "Who used how much", the sub-page `/subscriptions/usage` of "My
+// subscriptions" – the people of each own subscription with tokens, sessions, share of the tokens and the estimated
+// share of the quota (always marked as estimated), the total, another person's subscription with the own row only, the
+// 5-hour window, the week and a chosen span (an invalid span is refused before any request), loading, failure and
+// reload, the empty state, and the usage through DFX access per person with the link to "Credit and usage". The
+// sub-page itself (2026-12-02): reached through its lazy route also directly, linked from "My subscriptions" and back,
+// read only while it is open (`/subscriptions` reads no usage), the same guard and the subscriptions' own loading and
+// failure. The data come from the fake hub routes.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setPhase, setActiveOrg } from '../../src/core/store/slices/session';
 import { KIND } from '../../src/core/subscriptions/subscriptions';
 import { dayOf } from '../../src/core/subscriptions/usage';
+import { routes } from '../../src/ui/screens/subscriptions/routes';
 import { SubscriptionsScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
+import { SubscriptionUsageScreen } from '../../src/ui/screens/subscriptions/SubscriptionUsageScreen';
 import { REFRESH_MS } from '../../src/ui/subscriptions/useSubscriptions';
 import { BILLING } from '../core/billing/world';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
@@ -77,6 +82,14 @@ async function world(): Promise<CredWorld> {
 
 const blocks = () => screen.getAllByTestId('subusage.subscription');
 
+const PAGES = [
+  { path: '/subscriptions', element: <SubscriptionsScreen /> },
+  { path: '/subscriptions/usage', element: <SubscriptionUsageScreen /> },
+];
+
+/** The sub-page opened directly (a deep link). */
+const open = (t: CredWorld) => mount(t, PAGES, '/subscriptions/usage');
+
 beforeEach(() => {
   vi.useFakeTimers({ now: NOW, toFake: ['Date'] });
 });
@@ -98,12 +111,12 @@ describe('who used how much', () => {
       people: [person(t.me.id, 950, 0.5, null)],
     });
     t.client.on(USAGE, () => ({ period: 'five_hour', subscriptions: [entry(t), foreign] }));
-    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    open(t);
     await waitFor(() => expect(blocks()).toHaveLength(2));
     expect(t.client.of(USAGE)[0]!.target).toBe('/v1/me/subscriptions/usage?period=five_hour');
     const [own, theirs] = blocks();
     expect(own).toHaveAttribute('data-own', 'yes');
-    expect(within(own!).getByRole('heading', { level: 3 })).toHaveTextContent('Team');
+    expect(within(own!).getByRole('heading', { level: 2 })).toHaveTextContent('Team');
     expect(within(own!).getByTestId('subusage.measured')).toHaveTextContent('Measured: 40% used (5 min ago)');
     const rows = within(own!).getAllByTestId('subusage.person');
     expect(rows.map((row) => row.dataset.user)).toEqual([t.me.id, ADA]);
@@ -117,7 +130,7 @@ describe('who used how much', () => {
     expect(screen.getByTestId('subusage.estimate-note')).toHaveTextContent('an estimate');
     // another person's subscription: the own row only, no total, no estimate without a measurement
     expect(theirs).toHaveAttribute('data-own', 'no');
-    expect(within(theirs!).getByRole('heading', { level: 3 })).toHaveTextContent('Subscription of');
+    expect(within(theirs!).getByRole('heading', { level: 2 })).toHaveTextContent('Subscription of');
     expect(theirs).toHaveTextContent('you see your own use only');
     expect(within(theirs!).getByTestId('subusage.measured')).toHaveTextContent('No measurement of this window');
     expect(within(theirs!).queryByTestId('subusage.total')).toBeNull();
@@ -130,7 +143,7 @@ describe('who used how much', () => {
       const period = new URL(String(target), 'https://hub.example').searchParams.get('period');
       return { period, subscriptions: [entry(t, { people: [], measured: null })] };
     });
-    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    open(t);
     expect(await screen.findByTestId('subusage.none')).toHaveTextContent('No use in this period.');
     fireEvent.click(screen.getByTestId('subusage.period.week'));
     await waitFor(() => expect(t.client.of(USAGE).at(-1)!.target).toContain('period=week'));
@@ -155,7 +168,7 @@ describe('who used how much', () => {
       throw new HubError('not_found', 404);
     };
     t.client.on(USAGE, () => answer());
-    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    open(t);
     expect(await screen.findByTestId('subusage.load-failed')).toHaveAttribute('data-code', 'not_found');
     answer = () => ({ period: 'five_hour', subscriptions: [] });
     fireEvent.click(screen.getByTestId('subusage.reload'));
@@ -176,11 +189,11 @@ describe('who used how much', () => {
     const t = await world();
     let release: (value: unknown) => void = () => undefined;
     t.client.on(USAGE, () => new Promise((resolve) => (release = resolve)));
-    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    open(t);
     expect(await screen.findByTestId('subusage.loading')).toHaveTextContent('Loading usage');
     const alone = entry(t, { subscription_id: OTHER, people: [person(t.me.id, 10, 1, 40)] });
     await act(async () => release({ period: 'five_hour', subscriptions: [alone] }));
-    expect(within(blocks()[0]!).getByRole('heading', { level: 3 })).toHaveTextContent(/^subscription$/);
+    expect(within(blocks()[0]!).getByRole('heading', { level: 2 })).toHaveTextContent(/^subscription$/);
     // one person: no total line
     expect(screen.queryByTestId('subusage.total')).toBeNull();
   });
@@ -195,7 +208,7 @@ describe('who used how much', () => {
       throw new HubError('forbidden', 403);
     };
     t.client.on(route, () => billing());
-    const { router } = mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    const { router } = open(t);
     expect(await screen.findByTestId('subusage.dfx')).toHaveTextContent('No organization chosen.');
     act(() => setActiveOrg(t.store, t.org));
     await waitFor(() => expect(t.client.of(route)).toHaveLength(1));
@@ -218,7 +231,7 @@ describe('who used how much', () => {
     let billing: (value: unknown) => void = () => undefined;
     t.client.on(USAGE, () => new Promise((resolve) => (usage = resolve)));
     t.client.on(`GET /v1/orgs/${t.org}/billing`, () => new Promise((resolve) => (billing = resolve)));
-    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    open(t);
     expect(await screen.findByTestId('subusage.loading')).toBeVisible();
     fireEvent.click(screen.getByTestId('subusage.period.week'));
     await waitFor(() => expect(t.client.of(USAGE)).toHaveLength(2));
@@ -238,7 +251,7 @@ describe('who used how much', () => {
   it('marks the total of a chosen span without an estimate', async () => {
     const t = await world();
     t.client.on(USAGE, () => ({ period: 'range', subscriptions: [entry(t, { measured: null })] }));
-    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    open(t);
     const total = await screen.findByTestId('subusage.total');
     expect(total).toHaveTextContent('Total16K');
     expect(within(total).getAllByRole('cell').at(-1)).toHaveTextContent('—');
@@ -248,5 +261,90 @@ describe('who used how much', () => {
     fireEvent.change(screen.getByTestId('subusage.to'), { target: { value: dayOf(NOW + 2 * 86_400_000) } });
     await waitFor(() => expect(t.client.of(USAGE).length).toBeGreaterThan(calls));
     expect(t.client.of(USAGE).at(-1)!.target).toContain('period=range');
+  });
+});
+
+describe('the sub-page of "My subscriptions"', () => {
+  it('opens directly through its lazy route, with its own heading', async () => {
+    const t = await world();
+    t.client.on(USAGE, () => ({ period: 'five_hour', subscriptions: [entry(t)] }));
+    mount(t, routes as never, '/subscriptions/usage');
+    const page = await screen.findByTestId('subscriptions.usage.page');
+    expect(within(page).getByRole('heading', { level: 1 })).toHaveTextContent('Who used how much');
+    await waitFor(() => expect(blocks()).toHaveLength(1));
+    expect(t.client.of(USAGE)).toHaveLength(1);
+  });
+
+  it('is linked from "My subscriptions", which reads no usage, and links back', async () => {
+    const t = await world();
+    t.client.on(USAGE, () => ({ period: 'five_hour', subscriptions: [entry(t)] }));
+    const { router } = mount(t, PAGES, '/subscriptions');
+    // the subscriptions are read and shown: the page has everything it shows, and still no usage request
+    expect(await screen.findByTestId('subscriptions.add')).toBeVisible();
+    expect(screen.queryByTestId('subusage.section')).toBeNull();
+    expect(t.client.of(USAGE)).toHaveLength(0);
+    const link = screen.getByTestId('subscriptions.usage.link');
+    expect(link).toHaveTextContent('Who used how much');
+    expect(link).toHaveAttribute('href', '/subscriptions/usage');
+    fireEvent.click(link);
+    expect(router.state.location.pathname).toBe('/subscriptions/usage');
+    await waitFor(() => expect(blocks()).toHaveLength(1));
+    expect(t.client.of(USAGE)).toHaveLength(1);
+    const back = screen.getByTestId('subscriptions.usage.back');
+    expect(back).toHaveTextContent('Back to My subscriptions');
+    expect(back).toHaveAttribute('href', '/subscriptions');
+    fireEvent.click(back);
+    expect(router.state.location.pathname).toBe('/subscriptions');
+    expect(await screen.findByTestId('subscriptions.page')).toBeVisible();
+    expect(screen.queryByTestId('subusage.section')).toBeNull();
+    expect(t.client.of(USAGE)).toHaveLength(1);
+  });
+
+  it('names both links in German', async () => {
+    const t = await world();
+    t.client.on(USAGE, () => ({ period: 'five_hour', subscriptions: [] }));
+    mount(t, PAGES, '/subscriptions', 'de');
+    expect(await screen.findByTestId('subscriptions.usage.link')).toHaveTextContent('Wer hat wie viel verbraucht');
+    fireEvent.click(screen.getByTestId('subscriptions.usage.link'));
+    expect(await screen.findByTestId('subscriptions.usage.back')).toHaveTextContent('Zurück zu Meine Abos');
+    expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent('Wer hat wie viel verbraucht');
+  });
+
+  it('sends a locked user to the sign-in and back, without reading the usage', async () => {
+    const t = await world();
+    setPhase(t.store, 'locked');
+    t.client.on(USAGE, () => ({ period: 'five_hour', subscriptions: [] }));
+    const { router } = open(t);
+    await waitFor(() => expect(router.state.location.pathname).toBe('/login'));
+    expect(router.state.location.search).toBe('?next=%2Fsubscriptions%2Fusage');
+    expect(screen.queryByTestId('subscriptions.usage.page')).toBeNull();
+    expect(t.client.of(USAGE)).toHaveLength(0);
+  });
+
+  it('shows the overview only once the subscriptions are read: loading, failure and reload', async () => {
+    const t = await world();
+    t.client.on(USAGE, () => ({ period: 'five_hour', subscriptions: [] }));
+    let list: () => unknown = () => new Promise(() => undefined);
+    t.client.on('GET /v1/me/subscriptions', () => list());
+    open(t);
+    expect(await screen.findByTestId('subscriptions.loading')).toHaveTextContent('Loading the subscriptions…');
+    // the heading and the explanation stand at once
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Who used how much');
+    expect(screen.getByText(/Tokens and sessions per person/)).toBeVisible();
+    expect(screen.queryByTestId('subusage.section')).toBeNull();
+    cleanup();
+    list = () => {
+      throw new HubError('unavailable', 503);
+    };
+    open(t);
+    const failed = await screen.findByTestId('subscriptions.load-failed');
+    expect(failed).toHaveAttribute('data-code', 'unavailable');
+    expect(screen.queryByTestId('subscriptions.loading')).toBeNull();
+    expect(screen.queryByTestId('subusage.section')).toBeNull();
+    expect(t.client.of(USAGE)).toHaveLength(0);
+    list = () => ({ subscriptions: [] });
+    fireEvent.click(screen.getByTestId('subscriptions.reload'));
+    expect(await screen.findByTestId('subusage.empty')).toBeVisible();
+    expect(screen.queryByTestId('subscriptions.load-failed')).toBeNull();
   });
 });

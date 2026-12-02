@@ -2,7 +2,8 @@
 // the active org; entries that need an org are hidden while none is active. Layout of 06-web.md section 12.1: below
 // `md` the bottom navigation (`ui/responsive/BottomNav.tsx`) replaces it; from `md` it is a row under the header; from
 // `lg` a left sidebar with the entries first (Home and Tasks on top, KOR-32) and the workgroups of the active org
-// below them. An entry is marked as the current page only on its own path (Home is not current on every org page).
+// below them. An entry is marked as the current page only on its own path (Home is not current on every org page), an
+// entry with `nested` also on the pages below it ("Subscriptions" on its sub-page "Who used how much").
 // Entries may hide themselves or show a badge (`NavEntry.hidden`/`badge`, e.g. the community's unread count).
 import { NavLink } from 'react-router-dom';
 import { badgeText, type NavEntry, navEntries, useNavState } from '../nav';
@@ -24,7 +25,9 @@ export function Nav({ entries = navEntries() }: { readonly entries?: readonly Na
   const { visible, badges } = useNavState(entries, app.store);
   const links = visible.flatMap((entry) => {
     const to = navTarget(entry, org);
-    return to === null ? [] : [{ id: entry.id, to, label: t(entry.labelKey), Badge: entry.Badge }];
+    return to === null
+      ? []
+      : [{ id: entry.id, to, label: t(entry.labelKey), Badge: entry.Badge, end: entry.nested !== true }];
   });
   if (links.length === 0) return null;
   return (
@@ -39,7 +42,7 @@ export function Nav({ entries = navEntries() }: { readonly entries?: readonly Na
             <NavLink
               className="flex min-h-11 min-w-11 items-center rounded px-2 font-medium text-gray-600 hover:text-gray-900 aria-[current=page]:text-blue-800 lg:px-4 lg:aria-[current=page]:bg-blue-50"
               to={link.to}
-              end
+              end={link.end}
               data-testid={`shell.nav.${link.id}`}
             >
               {link.label}

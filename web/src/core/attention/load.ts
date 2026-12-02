@@ -27,6 +27,7 @@ import {
   groupPage,
   isAttentionRow,
   isSummary,
+  kindSituation,
   type ListKind,
   NO_FILTER,
   putSummary,
@@ -59,9 +60,19 @@ export function groupTarget(
   now: number,
   filter: GroupFilter = NO_FILTER,
 ): string {
-  const params = new URLSearchParams(category === 'no_agent' ? { overview: category } : { category });
+  const situation = kindSituation(category);
+  const params = new URLSearchParams(
+    category === 'no_agent'
+      ? { overview: category }
+      : category === 'closed'
+        ? { situation: 'closed' }
+        : situation !== null
+          ? { situation }
+          : { category },
+  );
   if (filter.owner !== null) params.set('mine', '1');
-  const since = filter.after ?? (category === 'done' ? formatTime(now - DONE_DAYS * DAY_MS) : null);
+  const recent = category === 'done' || category === 'closed';
+  const since = filter.after ?? (recent ? formatTime(now - DONE_DAYS * DAY_MS) : null);
   if (since !== null) params.set('since', since);
   if (before !== null) params.set('before', before);
   params.set('limit', String(PAGE_SIZE));
