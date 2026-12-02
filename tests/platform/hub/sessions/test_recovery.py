@@ -1,0 +1,316 @@
+"""U-HUB-sessions (HOT-51 point 1, ADR-371): a main session that fails for a reason the platform is responsible for is
+started again by the hub - with the instruction it had not finished, after a wait that grows, with a visible note -
+and only after `recovery.MAX_ATTEMPTS` attempts in a row does the task count as stuck.
+
+The cases of 2026-12-01: six tasks failed `agent_start_failed` while the runner was disturbed (the instruction never
+reached the agent), one `model_access_unavailable` with a model sign-in the platform could not use, and sessions that
+failed `guest_unreachable` while they worked. Each was restarted by a person; now the hub does it."""
+
+from __future__ import annotations
+
+import secrets
+from datetime import timedelta
+from typing import Any
+from uuid import UUID
+
+import pytest
+
+from agent_hub.crypto.encoding import format_time
+from agent_hub.scheduler.reschedule import reschedule
+from agent_hub.sessions import prompts, recovery
+from agent_hub.stream.publish import MemoryPublisher
+from tests.platform.hub.device.support import Fleet, org_device_scene
+from tests.platform.hub.failover.test_sweep import context_object
+from tests.platform.hub.orgs.support import Actor, World, new_id
+from tests.platform.hub.tasks.support import Desk, audit_rows, frames, hints
+
+FIELDS = "id, state, state_reason, device_id, recovery_of, recovery_cause, recovery_attempt, failover_of, not_before"
+
+
+def mains(desk: Desk, task: str) -> list[dict[str, Any]]:
+    """The task's main sessions, oldest first, with the first transition's reason."""
+    names = [name.strip() for name in FIELDS.split(",")] + ["first_reason"]
+    rows = desk.rows(
+        f"SELECT {FIELDS}, (SELECT t.reason FROM hub.session_transition t WHERE t.session_id = s.id AND t.seq = 1)"
+        " FROM hub.session s WHERE s.task_id = %s AND s.depth = 0 ORDER BY s.created_at, s.id",
+        task,
+    )
+    ids = {"id", "device_id", "recovery_of", "failover_of"}
+    return [
+        {
+            name: str(value) if value is not None and name in ids else value
+            for name, value in zip(names, row, strict=True)
+        }
+        for row in rows
+    ]
+
+
+def pending(desk: Desk, task: str, session: str) -> list[str]:
+    with desk.hub.pool.connection() as connection:
+        return [prompt.event_id for prompt in prompts.routing(connection, [task])[session].pending]
+
+
+def prompt_ids(desk: Desk, task: str) -> list[str]:
+    return [
+        str(row[0])
+        for row in desk.rows("SELECT id FROM hub.event WHERE task_id = %s AND kind = 'prompt' ORDER BY scope_seq", task)
+    ]
+
+
+def place(desk: Desk) -> int:
+    """One run of the scheduler's job over the workgroup."""
+    return reschedule(desk.hub.app.state.hub, [UUID(desk.wg)])
+
+
+def task_state(desk: Desk, task: str) -> tuple[str, str | None]:
+    found = desk.task(task)
+    return found["state"], found["state_reason"]
+
+
+def test_a_start_the_runner_could_not_make_is_made_again(
+    world: World, fleet: Fleet, published: MemoryPublisher
+) -> None:
+    """`agent_start_failed` during the runner's outage: the instruction never reached the agent. The hub creates the
+    next attempt at once, with the instruction, and holds it back `BACKOFF_SECONDS[0]`; then the scheduler places it
+    and the device gets it with the prompt pending. The task never shows `failed` meanwhile."""
+    desk = Desk(org_device_scene(world))
+    device = desk.scene.device
+    desk.online(device)
+    task, first = desk.started()
+    desk.walk(first, "vm_assigning", "vm_ready", "sandbox_ready", "agent_starting")
+    published.clear()
+    desk.transition(first, "failed", "agent_start_failed")
+    lost, attempt = mains(desk, task)
+    assert (lost["state"], lost["state_reason"]) == ("failed", "agent_start_failed")
+    assert attempt["state"] == "requested"
+    assert attempt["device_id"] is None
+    assert attempt["first_reason"] == "platform_recovery"
+    assert (attempt["recovery_of"], attempt["recovery_cause"], attempt["recovery_attempt"]) == (
+        first,
+        "agent_start_failed",
+        1,
+    )
+    assert attempt["failover_of"] is None  # nothing was delivered: nothing to deliver again
+    assert attempt["not_before"] - desk.hub.clock() == timedelta(seconds=recovery.BACKOFF_SECONDS[0], microseconds=1)
+    assert task_state(desk, task) == ("scheduling", "recovering")
+    assert desk.rows("SELECT category, reason FROM hub.task_attention WHERE task_id = %s", task) == [
+        ("working", "starting")
+    ]
+    assert desk.rows("SELECT state FROM hub.task_transition WHERE task_id = %s ORDER BY seq", task)[-1] == (
+        "scheduling",
+    )
+    assert pending(desk, task, attempt["id"]) == prompt_ids(desk, task)
+    assert hints(published, kind="session.start") == []
+    # the visible note: the session row names it, the audit says why and which attempt
+    row = desk.session(attempt["id"])
+    assert (row["recovery_of"], row["recovery_cause"], row["recovery_attempt"]) == (first, "agent_start_failed", 1)
+    shown = [item for item in frames(published, "session") if item["session"]["session_id"] == attempt["id"]]
+    assert shown[-1]["session"]["recovery_attempt"] == 1
+    [audit] = audit_rows(desk, "session.recovered")
+    assert (audit[0], audit[2]) == ("hub", attempt["id"])
+    assert audit[3] == {
+        "from_session": first,
+        "cause": "agent_start_failed",
+        "attempt": 1,
+        "attempts": recovery.MAX_ATTEMPTS,
+        "not_before": format_time(attempt["not_before"]),
+    }
+    # before its time the scheduler leaves it waiting, then places it
+    assert place(desk) == 0
+    desk.hub.clock.advance(recovery.BACKOFF_SECONDS[0] + 1)
+    desk.online(device)
+    assert place(desk) == 1
+    assert desk.session(attempt["id"])["device_id"] == device.id
+    assert task_state(desk, task) == ("starting", None)
+    listed = fleet.client(device).get("/v1/device/state").json()
+    assert [item["session_id"] for item in listed["sessions"]] == [attempt["id"]]
+    assert [item["event_id"] for item in listed["pending_prompts"]] == prompt_ids(desk, task)
+
+
+def test_a_working_session_whose_vm_went_away_repeats_its_instruction(desk: Desk) -> None:
+    """`guest_unreachable` while the turn runs: the interrupted instruction goes to the attempt again, first (stored as
+    `redeliver_event_id` of the failed session, the attempt continues it as `failover_of` so the runner hands the
+    accepted prompt over once more)."""
+    task, first = desk.started()
+    desk.walk(first, "vm_assigning", "prompt_delivering", "working")
+    desk.hub.clock.advance(1)
+    follow = desk.prompt_event(desk.scene.writer, task)
+    desk.prompt(desk.scene.writer, task, follow)
+    checkpoint = context_object(desk, task, first)
+    desk.transition(first, "failed", "guest_unreachable")
+    _lost, attempt = mains(desk, task)
+    ids = prompt_ids(desk, task)
+    assert pending(desk, task, attempt["id"]) == ids
+    assert attempt["failover_of"] == first
+    assert desk.rows("SELECT redeliver_event_id::text FROM hub.session WHERE id = %s", first) == [(ids[0],)]
+    # the newest checkpoint is pinned: a late upload of the failed session never changes what the attempt restores
+    assert desk.rows("SELECT restore_object::text FROM hub.session WHERE id = %s", attempt["id"]) == [(checkpoint,)]
+    assert desk.session(attempt["id"])["triggered_by"] == desk.scene.writer.id
+
+
+def online(desk: Desk) -> None:
+    """Both devices report again (their heartbeats after a jump of the clock)."""
+    desk.online(desk.scene.device)
+    desk.online(desk.scene.other_device)
+
+
+def placed(desk: Desk, session: str) -> Actor:
+    """The device the scheduler placed the session on."""
+    device = desk.session(session)["device_id"]
+    return desk.scene.device if device == desk.scene.device.id else desk.scene.other_device
+
+
+def fail_again(desk: Desk, session: str, reason: str = "agent_start_failed") -> None:
+    """The attempt is placed after its wait and fails again the same way."""
+    desk.hub.clock.advance(max(recovery.BACKOFF_SECONDS) + 1)
+    online(desk)
+    assert place(desk) == 1
+    device = placed(desk, session)
+    desk.walk(session, "vm_assigning", device=device)
+    desk.transition(session, "failed", reason, device=device)
+
+
+def test_after_the_limit_the_task_is_stuck(desk: Desk) -> None:
+    """Attempts 1 to `MAX_ATTEMPTS` with growing waits; when the last one fails too, the hub gives up: audit
+    `session.recovery_exhausted`, the task `failed` with the reason (attention `blocked`) - now a person must act."""
+    task, first = desk.started()
+    desk.transition(first, "failed", "vm_start_failed")
+    for number in range(1, recovery.MAX_ATTEMPTS + 1):
+        attempt = mains(desk, task)[-1]
+        assert attempt["recovery_attempt"] == number
+        assert attempt["not_before"] - attempt_created(desk, attempt["id"]) == timedelta(
+            seconds=recovery.BACKOFF_SECONDS[number - 1]
+        )
+        fail_again(desk, attempt["id"])
+    found = mains(desk, task)
+    assert len(found) == recovery.MAX_ATTEMPTS + 1
+    assert task_state(desk, task) == ("failed", "agent_start_failed")
+    assert desk.rows("SELECT category FROM hub.task_attention WHERE task_id = %s", task) == [("blocked",)]
+    [given_up] = audit_rows(desk, "session.recovery_exhausted")
+    assert (given_up[0], given_up[2]) == ("hub", found[-1]["id"])
+    assert given_up[3] == {"cause": "agent_start_failed", "attempts": recovery.MAX_ATTEMPTS}
+    # a person writes: a new main session, and the row of automatic attempts starts again
+    desk.hub.clock.advance(1)
+    desk.online(desk.scene.device)
+    desk.online(desk.scene.other_device)
+    session = desk.prompt(desk.scene.writer, task).json()["session_id"]
+    desk.transition(session, "failed", "agent_start_failed", device=placed(desk, session))
+    assert mains(desk, task)[-1]["recovery_attempt"] == 1
+
+
+def attempt_created(desk: Desk, session: str) -> Any:
+    return desk.rows("SELECT created_at FROM hub.session WHERE id = %s", session)[0][0]
+
+
+def test_the_hubs_other_attempts_neither_count_nor_break_the_row(desk: Desk) -> None:
+    """An attempt the device refused for lack of capacity gets the capacity attempt (KOR-14); when that one fails for
+    a reason of the platform, the row goes on with the next number."""
+    task, first = desk.started()
+    desk.transition(first, "failed", "agent_start_failed")
+    attempt = mains(desk, task)[-1]
+    desk.hub.clock.advance(recovery.BACKOFF_SECONDS[0] + 1)
+    online(desk)
+    assert place(desk) == 1
+    device = placed(desk, attempt["id"])
+    desk.walk(attempt["id"], "vm_assigning", device=device)
+    desk.transition(attempt["id"], "failed", "capacity_exhausted", device=device)
+    capacity = mains(desk, task)[-1]
+    assert capacity["first_reason"] == "capacity_exhausted"
+    assert pending(desk, task, capacity["id"]) == prompt_ids(desk, task)
+    desk.hub.clock.advance(1)
+    desk.online(desk.scene.device)
+    desk.online(desk.scene.other_device)
+    place(desk)
+    device = placed(desk, capacity["id"])
+    desk.walk(capacity["id"], "vm_assigning", device=device)
+    desk.transition(capacity["id"], "failed", "sandbox_failed", device=device)
+    assert mains(desk, task)[-1]["recovery_attempt"] == 2
+    with desk.hub.pool.connection() as connection:
+        assert recovery.attempt_number(connection, UUID(new_id())) == 1  # a task without sessions
+
+
+def test_a_person_who_writes_ends_the_wait(desk: Desk) -> None:
+    task, first = desk.started()
+    desk.transition(first, "failed", "delivery_failed")
+    attempt = mains(desk, task)[-1]
+    desk.hub.clock.advance(1)
+    follow = desk.prompt_event(desk.scene.writer, task)
+    assert desk.prompt(desk.scene.writer, task, follow).json()["session_id"] == attempt["id"]
+    assert mains(desk, task)[-1]["not_before"] is None
+    assert place(desk) == 1
+    assert pending(desk, task, attempt["id"]) == prompt_ids(desk, task)
+
+
+def store_model_credential(desk: Desk) -> None:
+    now = desk.hub.clock()
+    desk.execute(
+        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, created_at,"
+        " is_primary) VALUES (%s, %s, 'claude_subscription', 1, 1, '{}', %s, %s, %s, %s, true)",
+        new_id(),
+        desk.scene.writer.id,
+        secrets.token_bytes(40),
+        secrets.token_bytes(64),
+        now - timedelta(hours=1),
+        now - timedelta(hours=1),
+    )
+
+
+def test_a_model_sign_in_the_platform_could_not_use(desk: Desk) -> None:
+    """`model_access_unavailable` although the owner holds a model credential: the platform could not use it (a lost
+    or unreadable sign-in) - started again. Without any credential the owner must connect one first (ADR-079)."""
+    task, first = desk.started()
+    desk.transition(first, "failed", "model_access_unavailable")
+    assert len(mains(desk, task)) == 1
+    assert task_state(desk, task) == ("failed", "model_access_unavailable")
+    store_model_credential(desk)
+    other, second = desk.started()
+    desk.transition(second, "failed", "model_access_unavailable")
+    assert mains(desk, other)[-1]["recovery_cause"] == "model_access_unavailable"
+
+
+@pytest.mark.parametrize(
+    "case", ["stopped_by_user", "stopping", "closed", "child", "older", "interrupted", "nothing", "local"]
+)
+def test_what_is_not_started_again(desk: Desk, case: str) -> None:
+    """A user's stop, a session that was ending, a closed task, a child session, a main session a follow-up replaced,
+    a turn a user interrupted with nothing waiting, an idle session with nothing waiting, and a local session on its
+    starter's Mac."""
+    task, first = desk.started()
+    session = first
+    if case == "stopping":
+        desk.walk(first, "vm_assigning", "prompt_delivering", "working", "stopping")
+    elif case == "stopped_by_user":
+        desk.walk(first, "vm_assigning", "prompt_delivering", "working")
+        response = desk.scene.writer.browser.post(f"/v1/sessions/{first}/control", json={"action": "stop"})
+        assert response.status_code == 200, response.text
+    elif case == "closed":
+        desk.walk(first, "vm_assigning", "prompt_delivering", "working")
+        assert desk.scene.writer.browser.post(f"/v1/tasks/{task}/close", json={}).status_code == 200
+    elif case == "child":
+        desk.walk(first, "vm_assigning", "prompt_delivering", "working")
+        session = new_id()
+        desk.execute(
+            "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, parent_session_id, depth,"
+            " state, agent_kind, created_at) SELECT %s, task_id, org_id, wg_id, owner_id, device_id, id, 1,"
+            " 'vm_assigning', agent_kind, created_at FROM hub.session WHERE id = %s",
+            session,
+            first,
+        )
+    elif case == "older":
+        # the device began to end the session, a follow-up started the next main session meanwhile
+        desk.walk(first, "vm_assigning", "prompt_delivering", "working", "stopping")
+        desk.hub.clock.advance(1)
+        assert desk.prompt(desk.scene.writer, task).json()["session_id"] != first
+    elif case == "interrupted":
+        desk.walk(first, "vm_assigning", "prompt_delivering", "working")
+        desk.hub.clock.advance(1)
+        response = desk.scene.writer.browser.post(f"/v1/sessions/{first}/control", json={"action": "interrupt"})
+        assert response.status_code == 200, response.text
+    elif case == "nothing":
+        desk.walk(first, "vm_assigning", "prompt_delivering", "working", "idle")
+    else:
+        desk.execute("UPDATE hub.session SET local_session = true WHERE id = %s", first)
+    before = len(mains(desk, task))
+    desk.transition(session, "failed", "agent_exited")
+    assert len(mains(desk, task)) == before
+    assert audit_rows(desk, "session.recovered") == []
