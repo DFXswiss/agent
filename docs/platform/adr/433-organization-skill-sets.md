@@ -2,16 +2,16 @@
 
 Status: Accepted (2026-12-02)
 
-- [KONZEPT](../KONZEPT.md): [E-51](../KONZEPT.md#e-51), [§10 Punkt 1](../KONZEPT.md#k-10-b1), [§5 Punkt 2](../KONZEPT.md#k-5-b2), [§5 Punkt 4](../KONZEPT.md#k-5-b4), [§9 Punkt 3](../KONZEPT.md#k-9-b3), [E-32](../KONZEPT.md#e-32)
+- [KONZEPT](../KONZEPT.md): [E-52](../KONZEPT.md#e-52), [§10 Punkt 1](../KONZEPT.md#k-10-b1), [§5 Punkt 2](../KONZEPT.md#k-5-b2), [§5 Punkt 4](../KONZEPT.md#k-5-b4), [§9 Punkt 3](../KONZEPT.md#k-9-b3), [E-32](../KONZEPT.md#e-32)
 - Deviates from DESIGN.md: no
 - Summary: An org admin names a skill source (GitHub repository, branch or commit, manifest path) for the organization, optionally overridden per workgroup, as a sealed `settings.skills` event; at every start and resume of a session the runner pins the source to a commit with the task owner's own GitHub connection, reads only the listed skill directories, validates and keeps them per commit, and the guest installs them root-owned and read-only into the session's user-level skills directory (guest 0.32.0); the SHA is recorded in a sealed session status and the audit `session.skills`; a source that cannot be used fails the session `skills_unavailable` and notifies the admins
 
-Implements rule [E-51](../KONZEPT.md#e-51) (all development on agent.dfx.swiss, the team's rules in every session) for
+Implements rule [E-52](../KONZEPT.md#e-52) (all development on agent.dfx.swiss, the team's rules in every session) for
 the rules and knowledge a team keeps as Claude Code skills, and extends the standardised harness of every session
 ([§10 Punkt 1](../KONZEPT.md#k-10-b1)).
 
 ## Context
-[E-51](../KONZEPT.md#e-51): every employee works on the platform only, so without this ADR every person would copy
+[E-52](../KONZEPT.md#e-52): every employee works on the platform only, so without this ADR every person would copy
 rules into prompts or lose them. Teams keep those rules as Claude Code skills (a directory per skill with `SKILL.md`) in
 an own repository - often a private one. A platform session gets a fresh home at every start, and the harness keeps
 `.claude/` and `CLAUDE.md` away from the session itself ([ADR-045](045-final-attack-gate-hardening.md)); personal rules
@@ -119,7 +119,7 @@ Added: the event kind `settings.skills`, `contracts/skills/manifest.json`, the g
 `0058_skill_settings`, the session failure and attention reason `skills_unavailable`, the outbox audit action
 `session.skills`, the notification kind `skills.failed` (`src/agent_hub/notifications/skills.py`, `outbox.py`, hub
 migration `0067_skill_sets`), `src/agent_platform/orgskills.py`, `web/src/core/org-skills/skills.ts` and
-`web/src/ui/settings/sections/org-skills/index.tsx`, the `RULES.md` section, KONZEPT E-51.
+`web/src/ui/settings/sections/org-skills/index.tsx`, the `RULES.md` section, KONZEPT E-52.
 
 **Not used, with their different job:** `github.checkout` (`src/agent_runner/github/archives.py`) reads a whole
 repository into a session's workspace and skips links and protected names silently; a skill set must refuse them, read
@@ -160,6 +160,6 @@ is a separate change (no issue is opened by this ADR):
   structure and the progressive loading of skills.
 - **A fetch by the guest or the session itself.** Rejected: the session would need a GitHub token in the VM and could
   change what it reads; the runner reads with the owner's connection outside the sandbox.
-- **A silent start without skills, or an older kept set, when the source is unreachable.** Rejected by E-51: the team's
+- **A silent start without skills, or an older kept set, when the source is unreachable.** Rejected by E-52: the team's
   rules must hold in every session, so a failure is loud and stops the start.
 - **A default source of the platform.** Rejected: the platform stays generic; nothing happens without an admin.

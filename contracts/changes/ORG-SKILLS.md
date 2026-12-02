@@ -1,7 +1,7 @@
 # ORG-SKILLS – contract changes
 
 ADR-027 section 3 (additive: every message that was valid stays valid). Decision: ADR-433 (organization skill sets,
-rule E-51). This record replaces the placeholder that #422 left on `develop`.
+rule E-52). This record replaces the placeholder that #422 left on `develop`.
 
 ## Common (`common.json`)
 - `event_kind` and the header kinds add `settings.skills`.

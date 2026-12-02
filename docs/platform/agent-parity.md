@@ -185,6 +185,7 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | session-terminal | screens/session (terminal) | (E-46: text only, the terminal is never recorded; a session's work is read as text with `task follow`) | n/a |
 | session-control | screens/session | `session stop\|interrupt --session` | done |
 | local-session-input | screens/task (Claude Code of a local session: its starter's keys and paste into the screen, E-47, ADR-308 §8) | `local input` (a text message from anywhere, as the starter's agent too: 11-agent-access.md §6), `local open` (on the session's Mac the keys go straight into its terminal, as the line below the web's screen says) | done |
+| task-window | screens/home, screens/task (chat and composer of a task as text in a tmux window of the person's computer, the task running on the platform; E-51, ADR-484) | `window new --wg --text`, `window open`, `window log`, `window input`, `window install --org --wg`, `window list` | done |
 | session-follow | screens/task, screens/session (live stream) | `task follow` | done |
 | operations | screens/task (tabs) | `task operations --task --operation --before` | done |
 | operations-identity | screens/task (Operations tab: the GitHub identity an operation acted with and the human who triggered it, ADR-078 section 6) | `task operations --task --operation` | done |

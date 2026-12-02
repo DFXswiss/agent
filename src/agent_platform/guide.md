@@ -404,6 +404,12 @@ agent-platform local bridge                      # follows this account's local 
 agent-platform local list                        # the local sessions of this Mac
 agent-platform local open <session_id>           # attach a terminal to a local session again
 agent-platform local input <session_id> "Run the tests again."   # a text message to a live local session, from anywhere
+agent-platform window install                    # this Mac: tmux and the "DFX Cloud Task" program on the desktop
+agent-platform window new --text "Fix the login bug."   # a normal task that runs on the platform, in a tmux window here
+agent-platform window open <task_id>             # the tmux window of any task you may read, again or on another Mac
+agent-platform window list                       # the task windows open on this computer
+agent-platform window log <task_id>              # the text log of a task, live (the upper pane of a window)
+agent-platform window input <task_id>            # write prompts line by line (the lower pane of a window)
 agent-platform test list --session <session_id>               # its test runs (or --task <task_id>), newest first
 agent-platform test show <run_id> --session <session_id>      # one run: state, summary, end of the output, log
 agent-platform test log <run_id> --session <session_id> [--offset 0] [--limit 65536]   # the full output, decrypted
@@ -413,6 +419,16 @@ agent-platform browser show --session <session_id> [--browser <browser_id>] [--l
 agent-platform browser frames --session <session_id> --output pictures                     # the recorded pictures
 agent-platform browser frames --session <session_id> --output live --follow [--kbps 1000] [--seconds 60]   # watch live
 ```
+
+**A cloud task in a tmux window** (KONZEPT E-51, ADR-484): `window install` puts the program "DFX Cloud Task" on your
+user's desktop. A double click asks for a text; that text is the new task and its first prompt, exactly as with `task
+create`, and the task runs on the platform like every other. The window is a tmux session on this computer with two
+panes: the task's text log from its beginning and live (above) and a prompt line (below; Enter sends, a line ending in
+`\` goes on, `/approve` and `/decline` answer an approval). It says in words when the hub is not reachable, when the
+task waits for a place to run and why, and when the session works, waits for an answer, finished its turn, failed or
+the task closed. Closing the window, sleep or a switched-off computer do not touch the task; `window open <task_id>`
+shows it again, also for a task created elsewhere. `local …` is the other way: your user's own Claude Code on this
+computer (ADR-308).
 
 **Working modes** (the field "Arbeitsweisen" of the task form and the chips of the task page, ADR-098): a mode adds a
 way of working to a task (for example `a38`). None is ever on by itself; choose one only when your user asks for it.
@@ -681,7 +697,7 @@ agent-platform org skills set --org <org_id> [--wg <wg_id>] --repo example-org/t
 agent-platform org skills clear --org <org_id> [--wg <wg_id>]    # admins; --wg removes only that workgroup's override
 ```
 
-Organization skills (ADR-433, rule E-51): an admin names a GitHub repository of the team's Claude Code skills, a branch
+Organization skills (ADR-433, rule E-52): an admin names a GitHub repository of the team's Claude Code skills, a branch
 or a full commit SHA and the path of its manifest `{"version": 1, "skills": ["<dir>", ...]}`; `--wg` sets an override
 for one workgroup. There is no default: without a setting no session gets skills. Every session of the organization -
 main session, subagent, a session started again - pins the source to a commit at its start, with the task owner's own

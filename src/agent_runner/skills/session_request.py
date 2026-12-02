@@ -1,4 +1,4 @@
-"""Request amender of the skills area (`sessions.extensions`, ADR-433 sections 4 and 5, rule E-51): every session of an
+"""Request amender of the skills area (`sessions.extensions`, ADR-433 sections 4 and 5, rule E-52): every session of an
 organization with a skill source starts with the organization's skills, pinned to one commit.
 
 `amend` runs for every start - a main session, a subagent, a session started again or moved - and, being `on_resume`,

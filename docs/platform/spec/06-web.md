@@ -1345,7 +1345,7 @@ the record. A record that does not open or holds a body outside the contract is 
 saving new rules replaces it. Every new session of the user reads the rules; running sessions keep theirs. The list of
 stored credentials (§8.2) shows the record with its length.
 
-### 8.2b Organization skills (ADR-433, rule E-51)
+### 8.2b Organization skills (ADR-433, rule E-52)
 
 Settings section "Organization skills" (`settings/org-skills`, after the personal rules) of the active organization
 (`ActiveOrg`): the organization's source of the team's Claude Code skills (repository, branch or commit, manifest
