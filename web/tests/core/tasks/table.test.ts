@@ -1,0 +1,249 @@
+// ADR-455 section 5 (table view): the columns, the value of each cell, the column filters (also applied by the overview),
+// the order of the loaded rows and the table settings.
+import { describe, expect, it } from 'vitest';
+import { type EventEntry, putEvents } from '../../../src/core/store/slices/events';
+import { listPage, type TaskRow } from '../../../src/core/store/slices/tasks';
+import { filterKey } from '../../../src/core/tasks/filters';
+import { listTarget } from '../../../src/core/tasks/list';
+import { clientFiltered, overview, type OverviewQuery } from '../../../src/core/tasks/overview';
+import {
+  BUILTIN_COLUMNS,
+  cellValue,
+  clampWidth,
+  codeRank,
+  type ColumnFilter,
+  DEFAULT_CONFIG,
+  DEFAULT_COLUMNS,
+  fieldColumn,
+  fieldOf,
+  filterSet,
+  hubOrder,
+  isColumn,
+  matchesColumns,
+  matchesFilter,
+  moveColumn,
+  searchText,
+  sortRows,
+  toggleColumn,
+  WIDTH_DEFAULT,
+  WIDTH_MAX,
+  WIDTH_MIN,
+  withFilter,
+} from '../../../src/core/tasks/table';
+import { taskRow, type TaskWorld, taskWorld } from './world';
+
+const TOPIC = '0190f000-0000-7000-8000-0000000000c1';
+const PERSON = '0190f000-0000-7000-8000-0000000000aa';
+
+function entry(t: TaskWorld, seq: number, kind: string, task: string, body: unknown): EventEntry {
+  return {
+    org: t.org,
+    scopeId: t.wg,
+    scopeSeq: seq,
+    receivedAt: null,
+    event: { header: { id: `e${seq}` } },
+    status: 'verified',
+    code: null,
+    header: { id: `e${seq}`, author: t.me.id, kind, task, ts: '2026-11-21T12:00:00.000Z' },
+    body,
+  };
+}
+
+const row = (t: TaskWorld, overrides: Record<string, unknown> = {}) =>
+  taskRow(t, { state: 'idle', main_session_id: null, ...overrides }) as TaskRow;
+
+describe('columns', () => {
+  it('names the built-in and custom field columns', () => {
+    expect(fieldColumn('f1')).toBe('field:f1');
+    expect(fieldOf('field:f1')).toBe('f1');
+    expect(fieldOf('title')).toBeNull();
+    expect(BUILTIN_COLUMNS.every(isColumn)).toBe(true);
+    expect(isColumn('field:f1')).toBe(true);
+    expect(isColumn('field:')).toBe(false);
+    expect(isColumn('nope')).toBe(false);
+    expect(DEFAULT_COLUMNS.every(isColumn)).toBe(true);
+  });
+});
+
+describe('cellValue', () => {
+  it('reads each column from the row, the sealed task.meta and the sealed task.fields', async () => {
+    const t = await taskWorld();
+    const full = row(t, {
+      task_id: 't1',
+      number: 7,
+      status: 'todo',
+      urgency: 'high',
+      assignee_id: PERSON,
+      topic_id: TOPIC,
+      last_activity_at: '2026-11-22T12:00:00.000Z',
+    });
+    const bare = row(t, { task_id: 't2' });
+    putEvents(t.store, t.wg, [
+      entry(t, 1, 'task.meta', 't1', { title: 'Invoices', github_org: 'acme', github_repo: 'acme/web' }),
+      entry(t, 2, 'task.fields', 't1', { values: { f1: 3, f2: ['o1'] }, labels: ['l1'] }),
+      entry(t, 3, 'task.meta', 't3', { title: 'Without GitHub' }),
+    ]);
+    const cell = (task: TaskRow, column: string) => cellValue(t.store.getState(), task, column);
+    expect(BUILTIN_COLUMNS.map((column) => cell(full, column))).toEqual([
+      7,
+      'Invoices',
+      'todo',
+      'high',
+      PERSON,
+      TOPIC,
+      'acme',
+      'acme/web',
+      ['l1'],
+      t.wg,
+      '2026-11-21T12:00:00.000Z',
+      '2026-11-22T12:00:00.000Z',
+    ]);
+    expect(cell(full, 'field:f1')).toBe(3);
+    expect(cell(full, 'field:f2')).toEqual(['o1']);
+    expect(cell(full, 'field:f9')).toBeNull();
+    expect(BUILTIN_COLUMNS.slice(0, 9).map((column) => cell(bare, column))).toEqual([
+      null,
+      null,
+      'inProgress',
+      'normal',
+      null,
+      null,
+      null,
+      null,
+      [],
+    ]);
+    expect(cell(bare, 'field:f1')).toBeNull();
+    const plain = row(t, { task_id: 't3' });
+    expect([cell(plain, 'github_org'), cell(plain, 'repository')]).toEqual([null, null]);
+  });
+});
+
+describe('filters', () => {
+  const text = (value: string): ColumnFilter => ({ column: 'title', kind: 'text', text: value });
+  const options = (...values: string[]): ColumnFilter => ({ column: 'labels', kind: 'options', values });
+  const range = (min: string, max: string): ColumnFilter => ({ column: 'field:f1', kind: 'range', min, max });
+  const bool = (value: 'yes' | 'no' | 'empty'): ColumnFilter => ({ column: 'field:f2', kind: 'bool', value });
+
+  it('matches texts, options, ranges and yes / no / empty', () => {
+    expect(searchText('  ＡＢＣ ')).toBe('abc');
+    expect(matchesFilter(text(' '), null)).toBe(true);
+    expect(matchesFilter(text('VOICE'), 'Invoices')).toBe(true);
+    expect(matchesFilter(text('x'), 'Invoices')).toBe(false);
+    expect(matchesFilter(text('x'), 5)).toBe(false);
+    expect(matchesFilter(options(), null)).toBe(true);
+    expect(matchesFilter(options('l2', 'l3'), ['l1', 'l3'])).toBe(true);
+    expect(matchesFilter(options('l2'), ['l1'])).toBe(false);
+    expect(matchesFilter(options('o1'), 'o1')).toBe(true);
+    expect(matchesFilter(options('o1'), null)).toBe(false);
+    expect(matchesFilter(range(' ', ''), null)).toBe(true);
+    expect(matchesFilter(range('1', ''), null)).toBe(false);
+    expect(matchesFilter(range('1', ''), true)).toBe(false);
+    expect(matchesFilter(range('1', ''), ['a'])).toBe(false);
+    expect(matchesFilter(range('1', '5'), 3)).toBe(true);
+    expect(matchesFilter(range('1', '5'), 0)).toBe(false);
+    expect(matchesFilter(range('1', '5'), 6)).toBe(false);
+    expect(matchesFilter(range('', '5'), -4)).toBe(true);
+    expect(matchesFilter(range(' 2026-01-01 ', ''), '2026-03-01')).toBe(true);
+    expect(matchesFilter(range('', '2026-01-31'), '2026-03-01')).toBe(false);
+    expect(matchesFilter(bool('yes'), true)).toBe(true);
+    expect(matchesFilter(bool('yes'), false)).toBe(false);
+    expect(matchesFilter(bool('no'), false)).toBe(true);
+    expect(matchesFilter(bool('no'), null)).toBe(false);
+    expect(matchesFilter(bool('empty'), null)).toBe(true);
+    expect(matchesFilter(bool('empty'), false)).toBe(false);
+  });
+
+  it('knows which filters narrow anything and keeps one filter per column', () => {
+    expect([text(' '), text('a')].map(filterSet)).toEqual([false, true]);
+    expect([options(), options('a')].map(filterSet)).toEqual([false, true]);
+    expect([range(' ', ' '), range('1', ''), range('', '1')].map(filterSet)).toEqual([false, true, true]);
+    expect(filterSet(bool('empty'))).toBe(true);
+    const first = withFilter([], text('a'));
+    expect(first).toEqual([text('a')]);
+    const both = withFilter(first, options('l1'));
+    expect(withFilter(both, text('b'))).toEqual([options('l1'), text('b')]);
+    expect(withFilter(both, text(''))).toEqual([options('l1')]);
+  });
+
+  it('matches a row against every column filter, also in the overview', async () => {
+    const t = await taskWorld();
+    const rows = [row(t, { task_id: 't1' }), row(t, { task_id: 't2' })];
+    listPage(t.store, { wg: t.wg, state: null, rows, nextBefore: null, first: true });
+    putEvents(t.store, t.wg, [entry(t, 1, 'task.fields', 't1', { values: { f1: 3, f2: true }, labels: ['l1'] })]);
+    const state = t.store.getState();
+    expect(matchesColumns(state, rows[0]!, [])).toBe(true);
+    expect(matchesColumns(state, rows[0]!, [options('l1'), range('1', '3'), bool('yes')])).toBe(true);
+    expect(matchesColumns(state, rows[1]!, [options('l1')])).toBe(false);
+    const query: OverviewQuery = { org: t.org, wgs: [t.wg], state: null, mine: null, search: '' };
+    const shown = (columns: readonly ColumnFilter[]) =>
+      overview(state, { ...query, columns }).rows.map((item) => item.task_id);
+    expect(shown([options('l1')])).toEqual(['t1']);
+    expect(shown([bool('empty')])).toEqual(['t2']);
+    expect(shown([])).toEqual(['t2', 't1']);
+    expect(clientFiltered({ ...query, columns: [] })).toBe(false);
+    expect(clientFiltered({ ...query, columns: [options('l1')] })).toBe(true);
+  });
+});
+
+describe('order', () => {
+  it('ranks statuses and urgencies by their order', () => {
+    expect(['todo', 'inProgress', 'completed'].map((value) => codeRank('status', value))).toEqual([0, 1, 2]);
+    expect(['low', 'normal', 'high', 'urgent'].map((value) => codeRank('urgency', value))).toEqual([0, 1, 2, 3]);
+    expect(codeRank('urgency', 'todo')).toBe(-1);
+  });
+
+  it('sorts numbers and texts in both directions, stable, empty keys last', () => {
+    const items = [
+      { id: 'a', key: 3 },
+      { id: 'b', key: null },
+      { id: 'c', key: 1 },
+      { id: 'd', key: 3 },
+      { id: 'e', key: null },
+      { id: 'f', key: 2 },
+    ];
+    const ids = (sorted: { id: string }[]) => sorted.map((item) => item.id).join('');
+    expect(ids(sortRows(items, (item) => item.key, 'asc'))).toBe('cfadbe');
+    expect(ids(sortRows(items, (item) => item.key, 'desc'))).toBe('adfcbe');
+    const words = [
+      { id: 'a', key: 'beta' },
+      { id: 'b', key: 'Alpha' },
+      { id: 'c', key: 'beta' },
+      { id: 'd', key: 10 },
+    ];
+    expect(ids(sortRows(words, (item) => item.key, 'asc'))).toBe('dbac');
+    expect(ids(sortRows(words, (item) => item.key, 'desc'))).toBe('acbd');
+    expect(sortRows([], () => null, 'asc')).toEqual([]);
+  });
+
+  it('uses a hub order only where the hub has one, descending', () => {
+    expect(hubOrder(null)).toBeNull();
+    expect(hubOrder({ column: 'created', direction: 'asc' })).toBeNull();
+    expect(hubOrder({ column: 'created', direction: 'desc' })).toBe('created');
+    expect(hubOrder({ column: 'urgency', direction: 'desc' })).toBe('urgency');
+    expect(hubOrder({ column: 'title', direction: 'desc' })).toBeNull();
+  });
+
+  it('sends a hub order with the list request instead of the latest activity', () => {
+    const order = hubOrder({ column: 'created', direction: 'desc' })!;
+    const target = new URL(listTarget('w', filterKey({ order }), null), 'https://hub.example');
+    expect(target.searchParams.getAll('order')).toEqual(['created']);
+    expect(new URL(listTarget('w', null, null), 'https://hub.example').searchParams.get('order')).toBe('activity');
+  });
+});
+
+describe('settings', () => {
+  it('shows, hides and moves columns and keeps widths in range', () => {
+    expect(DEFAULT_CONFIG).toEqual({ columns: DEFAULT_COLUMNS, sort: null, widths: {}, filters: [] });
+    expect(toggleColumn(['a', 'b'], 'a')).toEqual(['b']);
+    expect(toggleColumn(['a', 'b'], 'c')).toEqual(['a', 'b', 'c']);
+    expect(moveColumn(['a', 'b', 'c'], 'x', 1)).toEqual(['a', 'b', 'c']);
+    expect(moveColumn(['a', 'b', 'c'], 'a', 1)).toEqual(['b', 'a', 'c']);
+    expect(moveColumn(['a', 'b', 'c'], 'a', 9)).toEqual(['b', 'c', 'a']);
+    expect(moveColumn(['a', 'b', 'c'], 'c', -9)).toEqual(['c', 'a', 'b']);
+    expect(clampWidth(200.4)).toBe(200);
+    expect(clampWidth(1)).toBe(WIDTH_MIN);
+    expect(clampWidth(10_000)).toBe(WIDTH_MAX);
+    expect(clampWidth(Number.NaN)).toBe(WIDTH_DEFAULT);
+    expect(clampWidth(Number.POSITIVE_INFINITY)).toBe(WIDTH_DEFAULT);
+  });
+});

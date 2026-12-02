@@ -1,0 +1,537 @@
+// ADR-455 sections 2 and 3 (custom fields and the values of a task): the definitions reader and checks, the newest
+// `topic.fields` per topic, the values reader and the newest `task.fields` per task, the fit of a value, the form
+// input, the set helpers, the write of a full set, the bounded read of listed rows and the uniqueness check.
+import { describe, expect, it } from 'vitest';
+import { b64uDecode } from '../../../src/core/encoding/b64u';
+import { fromUtf8 } from '../../../src/core/encoding/bytes';
+import { openEvent } from '../../../src/core/crypto/event';
+import { epochKey, ORG, WG } from '../../../src/core/log/state';
+import { eventsTarget, NEWEST, PAGE_MAX } from '../../../src/core/net/pages';
+import { HubError } from '../../../src/core/net/signedFetch';
+import { type EventEntry, putEvents } from '../../../src/core/store/slices/events';
+import { taskList, type TaskRow } from '../../../src/core/store/slices/tasks';
+import {
+  checkDefs,
+  EMPTY_SET,
+  type FieldDef,
+  FIELDS_MAX,
+  fieldsList,
+  findHolders,
+  inputValue,
+  isDate,
+  LABELS_PER_TASK,
+  loadFieldDefs,
+  loadTaskFields,
+  newField,
+  newOption,
+  OPTIONS_MAX,
+  parseDefs,
+  parseField,
+  parseSet,
+  sameSet,
+  selectDefsByTopic,
+  selectFieldDefs,
+  selectTaskFields,
+  type TaskFieldSet,
+  uniqueText,
+  UNIQUE_PAGES,
+  valueFits,
+  withLabels,
+  withValue,
+  writeFieldDefs,
+  writeTaskFields,
+} from '../../../src/core/tasks/fields';
+import { filterKey } from '../../../src/core/tasks/filters';
+import { sendErrorCode } from '../../../src/core/tasks/send';
+import { T0 } from '../log/world';
+import { taskRow, type TaskWorld, taskWorld } from './world';
+
+const TOPIC = '0190f000-0000-7000-8000-0000000000c1';
+const TOPIC2 = '0190f000-0000-7000-8000-0000000000c2';
+
+async function rejects(promise: Promise<unknown>): Promise<string> {
+  try {
+    await promise;
+  } catch (error) {
+    return sendErrorCode(error);
+  }
+  throw new Error('expected a rejection');
+}
+
+function entry(
+  t: TaskWorld,
+  scope: string,
+  seq: number,
+  header: Record<string, unknown>,
+  body: unknown,
+  status: EventEntry['status'] = 'verified',
+): EventEntry {
+  return {
+    org: t.org,
+    scopeId: scope,
+    scopeSeq: seq,
+    receivedAt: null,
+    event: { header: { id: `${scope}-${seq}` } },
+    status,
+    code: status === 'verified' ? null : 'signature_invalid',
+    header: status === 'verified' ? { id: `${scope}-${seq}`, author: t.me.id, ...header } : null,
+    body: status === 'verified' ? body : null,
+  };
+}
+
+const row = (t: TaskWorld, overrides: Record<string, unknown> = {}) =>
+  taskRow(t, { state: 'idle', main_session_id: null, ...overrides }) as TaskRow;
+
+const opts = (...ids: string[]) => ids.map((id) => ({ id, label: id.toUpperCase() }));
+
+const INT: FieldDef = { id: 'f-int', name: 'Points', type: 'integer', min: 1, max: 10 };
+const SINGLE: FieldDef = {
+  id: 'f-single',
+  name: 'Size',
+  type: 'single',
+  options: [...opts('s', 'm'), { id: 'xl', label: 'XL', archived: true }],
+};
+const MULTI: FieldDef = {
+  id: 'f-multi',
+  name: 'Areas',
+  type: 'multi',
+  options: [...opts('a', 'b'), { id: 'z', label: 'Z', archived: true }],
+};
+const TEXT: FieldDef = { id: 'f-text', name: 'Reference', type: 'text', unique: true };
+const DATE: FieldDef = { id: 'f-date', name: 'Due', type: 'date' };
+const BOOL: FieldDef = { id: 'f-bool', name: 'Billable', type: 'bool' };
+
+describe('definitions', () => {
+  it('reads field definitions and leaves malformed ones out', () => {
+    expect(parseField(INT)).toEqual(INT);
+    expect(parseField({ ...INT, min: undefined, max: undefined })).toEqual({
+      id: 'f-int',
+      name: 'Points',
+      type: 'integer',
+    });
+    expect(parseField({ ...DATE, min: 1, max: 2, unique: true, options: [] })).toEqual(DATE);
+    expect(parseField(TEXT)).toEqual(TEXT);
+    expect(parseField({ ...TEXT, unique: false })).toEqual({ id: 'f-text', name: 'Reference', type: 'text' });
+    expect(parseField({ ...BOOL, archived: true })).toEqual({ ...BOOL, archived: true });
+    expect(parseField({ ...BOOL, archived: false })).toEqual(BOOL);
+    expect(
+      parseField({
+        ...MULTI,
+        options: [
+          { id: 'a', label: 'A', archived: false },
+          { id: 'z', label: 'Z', archived: true },
+          'x',
+          { id: 1, label: 'B' },
+          { id: 'c', label: 2 },
+          { id: 'd', label: 'D', archived: 'no' },
+        ],
+      }),
+    ).toEqual({
+      ...MULTI,
+      options: [
+        { id: 'a', label: 'A' },
+        { id: 'z', label: 'Z', archived: true },
+      ],
+    });
+    const bad = [
+      'x',
+      { ...INT, id: 1 },
+      { ...INT, name: null },
+      { ...INT, type: 'float' },
+      { ...INT, min: 1.5 },
+      { ...INT, max: '3' },
+      { ...TEXT, unique: 'yes' },
+      { ...BOOL, archived: 1 },
+      { ...SINGLE, options: undefined },
+      { ...MULTI, options: 'a' },
+    ];
+    for (const value of bad) expect(parseField(value)).toBeNull();
+    expect(parseDefs('x')).toEqual([]);
+    expect(parseDefs({ fields: 'x' })).toEqual([]);
+    expect(parseDefs({ fields: [INT, 'x', DATE] })).toEqual([INT, DATE]);
+  });
+
+  it('takes the definitions of each topic from its newest verified topic.fields', async () => {
+    const t = await taskWorld();
+    expect(selectDefsByTopic(t.org)(t.store.getState()).size).toBe(0);
+    expect(selectFieldDefs(t.org, TOPIC)(t.store.getState())).toEqual([]);
+    putEvents(t.store, t.org, [
+      entry(t, t.org, 1, { kind: 'topic.fields', ref: TOPIC }, { fields: [INT] }),
+      entry(t, t.org, 2, { kind: 'topic.fields', ref: TOPIC }, { fields: [INT, DATE] }),
+      entry(t, t.org, 3, { kind: 'topic.fields', ref: TOPIC2 }, 'broken'),
+      entry(t, t.org, 4, { kind: 'topic.fields', ref: TOPIC2 }, null, 'unverifiable'),
+    ]);
+    const state = t.store.getState();
+    expect(selectFieldDefs(t.org, TOPIC)(state)).toEqual([INT, DATE]);
+    expect(selectFieldDefs(t.org, TOPIC2)(state)).toEqual([]);
+    expect(selectFieldDefs(t.org, 'unknown')(state)).toEqual([]);
+    expect(selectDefsByTopic(t.org)(state)).toBe(selectDefsByTopic(t.org)(state));
+  });
+
+  it('pulls the definitions of the org once', async () => {
+    const t = await taskWorld();
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_before: null }));
+    await loadFieldDefs(t.context, t.org);
+    await loadFieldDefs(t.context, t.org);
+    const calls = t.client.of(`GET /v1/scopes/${t.org}/events`);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.target).toContain('kinds=topic.fields');
+  });
+
+  it('checks and trims the definitions as written', () => {
+    expect(
+      checkDefs([
+        { ...INT, name: ' Points ', options: opts('x') } as FieldDef,
+        { id: 'f-int2', name: 'Count', type: 'integer' },
+        {
+          ...SINGLE,
+          options: [
+            { id: 's', label: ' Small ', archived: false },
+            { id: 'xl', label: 'XL', archived: true },
+          ],
+        },
+        { id: 'f-multi', name: 'Areas', type: 'multi' },
+        TEXT,
+        { id: 'f-text2', name: 'Note', type: 'text', unique: false, min: 3 } as FieldDef,
+        { ...DATE, archived: true },
+        { ...BOOL, unique: true },
+      ]),
+    ).toEqual([
+      INT,
+      { id: 'f-int2', name: 'Count', type: 'integer' },
+      {
+        ...SINGLE,
+        options: [
+          { id: 's', label: 'Small' },
+          { id: 'xl', label: 'XL', archived: true },
+        ],
+      },
+      { id: 'f-multi', name: 'Areas', type: 'multi', options: [] },
+      TEXT,
+      { id: 'f-text2', name: 'Note', type: 'text' },
+      { ...DATE, archived: true },
+      BOOL,
+    ]);
+    expect(checkDefs([{ ...INT, min: 5, max: 5 }])).toEqual([{ ...INT, min: 5, max: 5 }]);
+    const many = (count: number) =>
+      Array.from({ length: count }, (_, index) => ({ ...BOOL, id: `f${index}`, name: `F${index}` }));
+    expect(checkDefs(many(FIELDS_MAX))).toHaveLength(FIELDS_MAX);
+    const options = (count: number) =>
+      Array.from({ length: count }, (_, index) => ({ id: `o${index}`, label: 'Option' }));
+    expect(checkDefs([{ ...MULTI, options: options(OPTIONS_MAX) }])[0]!.options).toHaveLength(OPTIONS_MAX);
+    const invalid: (readonly FieldDef[])[] = [
+      many(FIELDS_MAX + 1),
+      [{ ...BOOL, id: '' }],
+      [BOOL, { ...DATE, id: BOOL.id }],
+      [{ ...BOOL, name: '  ' }],
+      [{ ...BOOL, name: 'x'.repeat(61) }],
+      [{ ...BOOL, name: 'a\nb' }],
+      [BOOL, { ...DATE, name: ' billable ' }],
+      [{ ...BOOL, type: 'float' as never }],
+      [{ ...INT, min: 1.5 }],
+      [{ ...INT, max: Number.NaN }],
+      [{ ...INT, min: 6, max: 5 }],
+      [{ ...SINGLE, options: [{ id: '', label: 'A' }] }],
+      [{ ...SINGLE, options: [{ id: 'a', label: ' ' }] }],
+      [{ ...SINGLE, options: [{ id: 'a', label: 'x'.repeat(61) }] }],
+      [{ ...SINGLE, options: [{ id: 'a', label: 'A\rB' }] }],
+      [
+        {
+          ...SINGLE,
+          options: [
+            { id: 'a', label: 'A' },
+            { id: 'a', label: 'B' },
+          ],
+        },
+      ],
+      [{ ...MULTI, options: options(OPTIONS_MAX + 1) }],
+    ];
+    for (const defs of invalid) expect(() => checkDefs(defs)).toThrow('request_invalid');
+  });
+
+  it('writes the full set of definitions of a topic as any member', async () => {
+    const t = await taskWorld({ member: true });
+    t.client.on('POST /v1/events', () => ({ results: [{ id: 'x', scope_id: t.org, scope_seq: 5 }] }));
+    await writeFieldDefs(t.context, t.org, TOPIC, [{ ...INT, name: ' Points ' }, BOOL]);
+    const event = (t.client.of('POST /v1/events')[0]!.body as { events: { event: unknown }[] }).events[0]!.event as {
+      header: Record<string, unknown>;
+    };
+    expect(event.header).toMatchObject({ kind: 'topic.fields', ref: TOPIC, scope: ORG });
+    const key = t.world.held.get(t.me.id)!.get(epochKey(ORG, t.org, t.world.state.epoch(ORG, t.org)))!;
+    expect(JSON.parse(fromUtf8(await openEvent(key, event, b64uDecode(t.me.identity.public().sig))))).toEqual({
+      fields: [INT, BOOL],
+    });
+    expect(await rejects(writeFieldDefs(t.context, t.org, TOPIC, [{ ...INT, name: '' }]))).toBe('request_invalid');
+    expect(t.client.of('POST /v1/events')).toHaveLength(1);
+  });
+
+  it('creates new fields and options with new IDs', () => {
+    expect(newField(T0, 'Size', 'single')).toMatchObject({ name: 'Size', type: 'single', options: [] });
+    expect(newField(T0, 'Areas', 'multi').options).toEqual([]);
+    const plain = newField(T0, 'Due', 'date');
+    expect(plain).toEqual({ id: plain.id, name: 'Due', type: 'date' });
+    expect(plain.id).toMatch(/^[0-9a-f-]{36}$/);
+    const option = newOption(T0, 'Small');
+    expect(option).toEqual({ id: option.id, label: 'Small' });
+  });
+});
+
+describe('values', () => {
+  it('reads the set of a task.fields body and leaves malformed parts out', () => {
+    expect(parseSet('x')).toBe(EMPTY_SET);
+    expect(parseSet({})).toEqual(EMPTY_SET);
+    expect(parseSet({ values: 'x', labels: 'x' })).toEqual(EMPTY_SET);
+    expect(
+      parseSet({
+        values: { a: 1, b: 'x', c: true, d: ['o1'], e: 1.5, f: [1], g: {}, h: null },
+        labels: ['l1', 2],
+      }),
+    ).toEqual({ values: { a: 1, b: 'x', c: true, d: ['o1'] }, labels: ['l1'] });
+  });
+
+  it('takes the set of each task from its newest verified task.fields', async () => {
+    const t = await taskWorld();
+    expect(selectTaskFields(t.wg, 't1')(t.store.getState())).toBeNull();
+    putEvents(t.store, t.wg, [
+      entry(t, t.wg, 2, { kind: 'task.fields', task: 't1' }, { values: { a: 2 }, labels: [] }),
+      entry(t, t.wg, 1, { kind: 'task.fields', task: 't1' }, { values: { a: 1 }, labels: ['l1'] }),
+      entry(t, t.wg, 3, { kind: 'task.fields', task: 't1' }, null, 'unverifiable'),
+      entry(t, t.wg, 4, { kind: 'task.meta', task: 't2' }, { title: 'x' }),
+    ]);
+    expect(selectTaskFields(t.wg, 't1')(t.store.getState())).toEqual({ values: { a: 2 }, labels: [] });
+    expect(selectTaskFields(t.wg, 't2')(t.store.getState())).toBeNull();
+  });
+
+  it('checks calendar dates', () => {
+    expect(isDate('2026-02-28')).toBe(true);
+    expect(isDate('2028-02-29')).toBe(true);
+    expect(isDate('2026-02-29')).toBe(false);
+    expect(isDate('2026-13-01')).toBe(false);
+    expect(isDate('0050-01-01')).toBe(false);
+    expect(isDate('2026-1-01')).toBe(false);
+    expect(isDate('tomorrow')).toBe(false);
+  });
+
+  it('knows whether a value fits its definition', () => {
+    const fits = [
+      [INT, 5, true],
+      [INT, 0, false],
+      [INT, 11, false],
+      [INT, 2.5, false],
+      [INT, '5', false],
+      [{ id: 'i', name: 'I', type: 'integer' }, -1e9, true],
+      [SINGLE, 's', true],
+      [SINGLE, 'xl', true],
+      [SINGLE, 'q', false],
+      [SINGLE, ['s'], false],
+      [{ id: 's', name: 'S', type: 'single' }, 's', false],
+      [MULTI, ['a', 'z'], true],
+      [MULTI, ['a', 'a'], false],
+      [MULTI, ['q'], false],
+      [MULTI, 'a', false],
+      [TEXT, 'Ref 1', true],
+      [TEXT, 'x'.repeat(1001), false],
+      [TEXT, 'a\nb', false],
+      [TEXT, 1, false],
+      [DATE, '2026-12-01', true],
+      [DATE, '2026-12-32', false],
+      [DATE, true, false],
+      [BOOL, false, true],
+      [BOOL, 'true', false],
+    ] as const;
+    for (const [def, value, expected] of fits)
+      expect([def.id, value, valueFits(def as FieldDef, value)]).toEqual([def.id, value, expected]);
+  });
+
+  it('reads the form input of each type', () => {
+    expect(inputValue(INT, ' +7 ')).toBe(7);
+    expect(inputValue({ id: 'i', name: 'I', type: 'integer' }, '-12')).toBe(-12);
+    expect(inputValue(INT, ' ')).toBeNull();
+    expect(inputValue(SINGLE, 'm')).toBe('m');
+    expect(inputValue(MULTI, ['b', 'a'])).toEqual(['b', 'a']);
+    expect(inputValue(MULTI, [])).toBeNull();
+    expect(inputValue(TEXT, ' Ref 1 ')).toBe('Ref 1');
+    expect(inputValue(DATE, '2026-12-01')).toBe('2026-12-01');
+    expect(inputValue(BOOL, 'true')).toBe(true);
+    expect(inputValue(BOOL, 'false')).toBe(false);
+    // an archived option only stays where the task already holds it
+    expect(inputValue(SINGLE, 'xl', 'xl')).toBe('xl');
+    expect(inputValue(MULTI, ['a', 'z'], ['z'])).toEqual(['a', 'z']);
+    const invalid: [FieldDef, string | readonly string[], (string | readonly string[])?][] = [
+      [INT, '5.5'],
+      [INT, 'five'],
+      [INT, '11'],
+      [BOOL, 'yes'],
+      [SINGLE, 'q'],
+      [SINGLE, 'xl'],
+      [SINGLE, 'xl', 's'],
+      [SINGLE, ['s']],
+      [MULTI, 'a'],
+      [MULTI, ['a', 'a']],
+      [MULTI, ['q']],
+      [MULTI, ['z']],
+      [MULTI, ['z'], ['a']],
+      [{ id: 'm', name: 'M', type: 'multi' }, ['a']],
+      [TEXT, 'x'.repeat(1001)],
+      [DATE, '2026-02-30'],
+    ];
+    for (const [def, raw, previous] of invalid) {
+      expect(() => inputValue(def, raw, previous)).toThrow('request_invalid');
+    }
+    // a multi field keeps an archived option held as a single value as well
+    expect(inputValue(MULTI, ['z'], 'z')).toEqual(['z']);
+  });
+
+  it('replaces values and labels and compares sets', () => {
+    const set: TaskFieldSet = { values: { a: 1, b: ['x'] }, labels: ['l1'] };
+    expect(withValue(set, 'a', 2)).toEqual({ values: { b: ['x'], a: 2 }, labels: ['l1'] });
+    expect(withValue(set, 'a', null)).toEqual({ values: { b: ['x'] }, labels: ['l1'] });
+    expect(withLabels(set, ['l2', 'l1', 'l2'])).toEqual({ values: set.values, labels: ['l2', 'l1'] });
+    expect(sameSet(set, { values: { b: ['x'], a: 1 }, labels: ['l1'] })).toBe(true);
+    expect(sameSet(set, { values: { a: 1 }, labels: ['l1'] })).toBe(false);
+    expect(sameSet(set, { values: { a: 1, b: ['y'] }, labels: ['l1'] })).toBe(false);
+    expect(sameSet(set, { values: { a: 1, b: ['x'] }, labels: ['l1', 'l2'] })).toBe(false);
+    expect(uniqueText('  Ref A ')).toBe('ref a');
+  });
+});
+
+describe('writeTaskFields', () => {
+  it('seals the full set as a task.fields of the task and reads it into the store', async () => {
+    const t = await taskWorld();
+    const task = row(t);
+    t.client.on('POST /v1/events', () => ({ results: [{ id: 'x', scope_id: t.wg, scope_seq: 21 }] }));
+    const set: TaskFieldSet = { values: { a: 3, b: 'Ref', c: ['o1'] }, labels: ['l1'] };
+    expect(await writeTaskFields(t.context, task, set)).toBe(21);
+    const event = (t.client.of('POST /v1/events')[0]!.body as { events: { event: unknown }[] }).events[0]!.event as {
+      header: Record<string, unknown>;
+    };
+    expect(event.header).toMatchObject({ kind: 'task.fields', task: task.task_id, scope: WG, scope_id: t.wg });
+    const key = t.world.held.get(t.me.id)!.get(epochKey(WG, t.wg, 1))!;
+    expect(JSON.parse(fromUtf8(await openEvent(key, event, b64uDecode(t.me.identity.public().sig))))).toEqual(set);
+    expect(t.ingested).toEqual([{ org: t.org, scope: t.wg, items: [{ scope_seq: 21, received_at: null, event }] }]);
+  });
+
+  it('refuses without rights, invalid sets and malformed answers', async () => {
+    const t = await taskWorld();
+    const task = row(t);
+    const labels = Array.from({ length: LABELS_PER_TASK }, (_, index) => `l${index}`);
+    t.client.on('POST /v1/events', () => ({ results: [{ id: 'x', scope_id: t.wg, scope_seq: 1 }] }));
+    expect(await writeTaskFields(t.context, task, { values: {}, labels })).toBe(1);
+    expect(await rejects(writeTaskFields(t.context, row(t, { wg_id: 'unknown' }), EMPTY_SET))).toBe('forbidden');
+    const invalid: TaskFieldSet[] = [
+      { values: {}, labels: [...labels, 'one more'] },
+      { values: {}, labels: ['l1', 'l1'] },
+      { values: { a: '' }, labels: [] },
+      { values: { a: 'x'.repeat(1001) }, labels: [] },
+    ];
+    for (const set of invalid) expect(await rejects(writeTaskFields(t.context, task, set))).toBe('request_invalid');
+    for (const bad of [
+      'x',
+      { results: 'x' },
+      { results: [] },
+      { results: [{ scope_id: 'other', scope_seq: 1 }] },
+      { results: [{ scope_id: t.wg, scope_seq: 'x' }] },
+    ]) {
+      t.client.on('POST /v1/events', () => bad);
+      expect(await rejects(writeTaskFields(t.context, task, EMPTY_SET))).toBe('unavailable');
+    }
+  });
+});
+
+describe('loadTaskFields', () => {
+  it('reads the task.fields pages of rows without a set, bounded per call', async () => {
+    const t = await taskWorld();
+    expect(fieldsList(t.org, t.wg)).toEqual({ org: t.org, scope: t.wg, query: { kinds: ['task.fields'] } });
+    const targets: string[] = [];
+    let before = 100;
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, (_body, target) => {
+      targets.push(target);
+      before -= 1;
+      return { events: [], next_before: before };
+    });
+    const rows = [row(t, { task_id: 't1' }), row(t, { task_id: 't2' })];
+    putEvents(t.store, t.wg, [entry(t, t.wg, 1, { kind: 'task.fields', task: 't1' }, { values: {}, labels: [] })]);
+    await loadTaskFields(t.context, rows);
+    expect(targets).toHaveLength(10);
+    expect(targets[0]).toBe(eventsTarget(t.wg, { kinds: ['task.fields'] }, { before: NEWEST }, PAGE_MAX));
+    targets.length = 0;
+    await loadTaskFields(t.context, rows, 2);
+    expect(targets).toEqual([
+      eventsTarget(t.wg, { kinds: ['task.fields'] }, { before: 90 }, PAGE_MAX),
+      eventsTarget(t.wg, { kinds: ['task.fields'] }, { before: 89 }, PAGE_MAX),
+    ]);
+    targets.length = 0;
+    await loadTaskFields(t.context, [rows[0]!]);
+    expect(targets).toEqual([]);
+  });
+});
+
+describe('findHolders', () => {
+  const page = (rows: unknown[], next: string | null) => ({ tasks: rows, next_before: next });
+
+  it('finds the tasks of the topic holding the value in every readable workgroup, except the task itself', async () => {
+    const t = await taskWorld();
+    const wg2 = '0190f000-0000-7000-8000-0000000000d2';
+    const key = filterKey({ topic: TOPIC });
+    const rows = {
+      t1: row(t, { task_id: 't1', topic_id: TOPIC }),
+      t2: row(t, { task_id: 't2', topic_id: TOPIC }),
+      t3: row(t, { task_id: 't3', topic_id: TOPIC }),
+      t4: row(t, { task_id: 't4', topic_id: TOPIC, wg_id: wg2 }),
+    };
+    t.client
+      .on(`GET /v1/workgroups/${t.wg}/tasks`, (_body, target) => {
+        expect(target).toContain(`topic=${TOPIC}`);
+        return target.includes('before=') ? page([rows.t3], null) : page([rows.t1, rows.t2], 'c1');
+      })
+      .on(`GET /v1/workgroups/${wg2}/tasks`, () => page([rows.t4], null))
+      .on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null }))
+      .on(`GET /v1/scopes/${wg2}/events`, () => ({ events: [], next_before: null }));
+    putEvents(t.store, t.wg, [
+      entry(t, t.wg, 1, { kind: 'task.fields', task: 't1' }, { values: { ref: ' ABC-1 ' }, labels: [] }),
+      entry(t, t.wg, 2, { kind: 'task.fields', task: 't2' }, { values: { ref: 'abc-1' }, labels: [] }),
+      entry(t, t.wg, 3, { kind: 'task.fields', task: 't3' }, { values: { ref: 5 }, labels: [] }),
+    ]);
+    putEvents(t.store, wg2, [
+      entry(t, wg2, 1, { kind: 'task.fields', task: 't4' }, { values: { ref: 'Abc-1' }, labels: [] }),
+    ]);
+    const query = { wgs: [t.wg, wg2], topic: TOPIC, field: 'ref', value: 'abc-1 ', task: 't2' };
+    expect(await findHolders(t.context, query)).toEqual({ tasks: ['t1', 't4'], complete: true });
+    expect([...taskList(t.store.getState().tasks, t.wg, key).ids].sort()).toEqual(['t1', 't2', 't3']);
+    // the lists are read already: no new task pages
+    const calls = t.client.calls.length;
+    expect(await findHolders(t.context, { ...query, task: null, value: 'other' })).toEqual({
+      tasks: [],
+      complete: true,
+    });
+    expect(t.client.calls.slice(calls).filter((call) => call.target.includes('/tasks'))).toEqual([]);
+  });
+
+  it('is incomplete when a list fails, stops early or has more than the bounded pages', async () => {
+    const t = await taskWorld();
+    const query = { wgs: [t.wg], topic: TOPIC, field: 'ref', value: 'x', task: null };
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    expect(await findHolders(t.context, query)).toEqual({ tasks: [], complete: false });
+
+    const u = await taskWorld();
+    // a further page that brings no rows ends the reading
+    u.client.on(`GET /v1/workgroups/${u.wg}/tasks`, (_body, target) =>
+      target.includes('before=') ? page([], 'c2') : page([row(u, { task_id: 't1' })], 'c1'),
+    );
+    u.client.on(`GET /v1/scopes/${u.wg}/events`, () => ({ events: [], next_before: null }));
+    expect(await findHolders(u.context, { ...query, wgs: [u.wg] })).toEqual({ tasks: [], complete: false });
+    expect(u.client.of(`GET /v1/workgroups/${u.wg}/tasks`)).toHaveLength(2);
+
+    const v = await taskWorld();
+    let count = 0;
+    v.client.on(`GET /v1/workgroups/${v.wg}/tasks`, () => {
+      count += 1;
+      return page([row(v, { task_id: `t${count}` })], `c${count}`);
+    });
+    v.client.on(`GET /v1/scopes/${v.wg}/events`, () => ({ events: [], next_before: null }));
+    expect(await findHolders(v.context, { ...query, wgs: [v.wg] })).toEqual({ tasks: [], complete: false });
+    expect(count).toBe(UNIQUE_PAGES + 1);
+  });
+});
