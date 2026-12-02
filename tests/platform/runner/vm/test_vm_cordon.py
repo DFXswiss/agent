@@ -294,15 +294,17 @@ def test_a_requested_replacement_closes_the_vm_until_it_is_carried_out(harness: 
     async def placed(manager: VmManager) -> Any:
         measured(manager, {})
         new = await manager.ensure_vm(ORG, WG_A)
-        child = await manager.ensure_vm(ORG, WG_A, prefer=[old.id], bond=Bond(str(uuid.uuid4()), task, 1))
-        return new.id, child.id, await records.cordoned(manager.env.db)
+        # a new session of the task whose session works there stays with it (`task_active`, the same under every rule
+        # for subagents)
+        sibling = await manager.ensure_vm(ORG, WG_A, prefer=[old.id], bond=Bond(str(uuid.uuid4()), task))
+        return new.id, sibling.id, await records.cordoned(manager.env.db)
 
-    new, child, closed = harness.run(placed)
-    assert (new != old.id, child) == (True, old.id)
+    new, sibling, closed = harness.run(placed)
+    assert (new != old.id, sibling) == (True, old.id)
     assert closed == {old.id: "replace"}
     first, second = placements(harness)[-2:]
     assert first["passed_over"] == f"{old.id}:cordoned"
-    assert (second["stay"], second["cordoned"]) == ("subagent", "replace")
+    assert (second["stay"], second["cordoned"]) == ("task_active", "replace")
 
     cordon(harness, old.id)  # closed by hand as well
     assert harness.run(lambda manager: records.cordoned(manager.env.db)) == {old.id: "cordon,replace"}
