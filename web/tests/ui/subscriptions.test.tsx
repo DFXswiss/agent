@@ -170,9 +170,8 @@ async function fullWorld(): Promise<CredWorld> {
   await serveRecord(t, 4, { ...SUBSCRIPTION, email: null, name: 'Beta', use: { pool: true, orgs: [] } });
   await serveRecord(t, 5, { ...SUBSCRIPTION, name: 'Gamma', use: { pool: false, orgs: [t.org] } });
   await serveRecord(t, 6, { ...SUBSCRIPTION, name: 'Delta' });
-  t.client.on(`GET /v1/subscriptions/${id(7)}`, () => {
-    throw new HubError('forbidden', 403);
-  });
+  // a record that does not verify (an author that is no writer, ADR-082 section 9.14) - not one the hub merely refused
+  await serveRecord(t, 7, { ...SUBSCRIPTION, name: 'Ghost' }, { author: await actor('no writer') });
   await operator(t, [operatorSub('team-a', 40, FRESH), operatorSub('team-b', null, null, 'later')]);
   return t;
 }
@@ -1101,15 +1100,19 @@ describe('the page', () => {
     expect(within(account(id(6))).getByTestId('subscriptions.account.none')).toHaveTextContent('not measured yet');
     // not verifiable: so named, with its code and why, never usable (ADR-082 section 9.14)
     expect(within(account(id(7))).getByTestId('subscriptions.account.none')).toHaveTextContent(
-      'not verifiable (forbidden)',
+      'not verifiable (author_not_writer)',
     );
     expect(account(id(7))).toHaveTextContent('Subscription (not verifiable)');
+    expect(account(id(7))).not.toHaveTextContent('Ghost');
     expect(account(id(7))).toHaveAttribute('data-usable', 'unverifiable');
-    expect(within(account(id(7))).getByTestId('subscriptions.unverifiable')).toHaveAttribute('data-code', 'forbidden');
+    expect(within(account(id(7))).getByTestId('subscriptions.unverifiable')).toHaveAttribute(
+      'data-code',
+      'author_not_writer',
+    );
     expect(within(account(id(7))).getByTestId('subscriptions.unverifiable.why')).toHaveTextContent(
       // the reason is the error catalog's text of the code
-      'Not verifiable: never counts as usable and is offered to no session. You do not have the rights for this. ' +
-        'Ask an administrator for access.',
+      'Not verifiable: never counts as usable and is offered to no session. The entry was written by someone ' +
+        'without write access (or no longer with it) and is neither shown nor used.',
     );
     expect(within(account('operator:team-a')).getByTestId('subscriptions.account.free')).toHaveTextContent(
       'net 60% free',
@@ -1422,11 +1425,11 @@ describe('the page', () => {
     expect(facts(id(5))[2]).toEqual(['use', '1 org(s)']);
     // one that does not verify says so in place of a figure, with why (ADR-082 section 9.14): not again in its facts
     expect(within(account(id(7))).getByTestId('subscriptions.account.none')).toHaveTextContent(
-      'not verifiable (forbidden)',
+      'not verifiable (author_not_writer)',
     );
     expect(within(account(id(7))).getByTestId('subscriptions.unverifiable.why')).toHaveTextContent(
-      'Not verifiable: never counts as usable and is offered to no session. You do not have the rights for this. ' +
-        'Ask an administrator for access.',
+      'Not verifiable: never counts as usable and is offered to no session. The entry was written by someone ' +
+        'without write access (or no longer with it) and is neither shown nor used.',
     );
     expect(facts(id(7))).toEqual([
       ['note', '—'],
