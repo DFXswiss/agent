@@ -227,6 +227,7 @@ TYPES: Mapping[str, TypeRules] = {
             "signing": _one_of("none", "key"),
             "merge": lambda value: value is True,
             "decisions": _decisions,
+            "allow_empty": lambda value: value is True,
         },
         ("repo", "branch", "message"),
     ),

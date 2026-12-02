@@ -1,0 +1,11 @@
+-- 0061_pr_missing: a task that changes a repository without a pull request is marked "no PR" (contracts/changes/
+-- DRAFT-PR.md; docs/pull-request-lifecycle.md "Draft publication"; 02-data-model.md section 2.4).
+--
+-- `session.pr_missing_since` is the first change of a repository the session's task made without a pull request, as
+-- the device reported it ten minutes later with the outbox audit `session.pr_missing` (its detail `since`)
+-- (`agent_hub.contexts.outbox`; the first report of a session stays). A task row names the earliest of its sessions
+-- as `pr_missing_since` while the task has no linked pull request (`hub.pr_link`) that is open or merged (`outcome`
+-- not `closed`); such a link clears the mark without a write. NULL for every existing session: nothing changes for
+-- anybody by the migration.
+
+ALTER TABLE hub.session ADD COLUMN pr_missing_since timestamptz NULL;

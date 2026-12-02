@@ -1342,6 +1342,35 @@
             },
             "kind": {
               "type": "string",
+              "const": "session.pr_missing"
+            },
+            "body": {
+              "$ref": "#/$defs/body_session_pr_missing"
+            }
+          },
+          "required": [
+            "seq",
+            "ts",
+            "session_id",
+            "kind",
+            "body"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "seq": {
+              "$ref": "../../common.json#/$defs/positive"
+            },
+            "ts": {
+              "$ref": "../../common.json#/$defs/time"
+            },
+            "session_id": {
+              "$ref": "../../common.json#/$defs/uuid"
+            },
+            "kind": {
+              "type": "string",
               "const": "usage"
             },
             "body": {
@@ -2094,6 +2123,23 @@
       },
       "required": [
         "tools",
+        "at"
+      ],
+      "additionalProperties": false
+    },
+    "body_session_pr_missing": {
+      "type": "object",
+      "description": "a task changed a repository (files in its checkout directory, a github.commit or github.push) for LIMIT_SECONDS (ten minutes) without a pull request of the task for it (agent_guest.draftpr; contracts/changes/DRAFT-PR.md): since = the first such change; at most one per task and repository",
+      "properties": {
+        "since": {
+          "$ref": "../../common.json#/$defs/time"
+        },
+        "at": {
+          "$ref": "../../common.json#/$defs/time"
+        }
+      },
+      "required": [
+        "since",
         "at"
       ],
       "additionalProperties": false

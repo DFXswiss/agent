@@ -386,6 +386,10 @@
       "group": "runner"
     },
     {
+      "action": "session.pr_missing",
+      "group": "runner"
+    },
+    {
       "action": "session.context_saved",
       "group": "session"
     },

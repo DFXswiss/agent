@@ -127,6 +127,11 @@ all ended, or its own agent; NULL while it is open and for a task closed before 
 (`merged`, `closed`), `pr_link.outcome_at` (GitHub's time of it) and `pr_link.outcome_seen_at` (the hub's time of the
 device's report) record what became of a pull request a task opened (check `pr_link_outcome`: all three or none).
 
+The "no PR" mark (contracts/changes/DRAFT-PR.md, migration `0061_pr_missing`): `session.pr_missing_since` timestamptz
+NULL is the first change of a repository the session's task made without a pull request, as the device reported it
+ten minutes later (outbox audit `session.pr_missing {since}`; the first report of a session stays). The task row names
+the earliest of its sessions as `pr_missing_since` while the task has no `pr_link` whose `outcome` is not `closed`.
+
 Agreements with people ([ADR-351](../adr/351-agreements-with-people-on-the-platform.md), migration
 `0054_person_requests`): `task.request_operation_id` uuid NULL (the `person.request` that captured the task, unique
 where set; its session is pinged with the answers), `task_attention.ref_kind` also `user` (`needs_decision/assigned`:
@@ -333,8 +338,10 @@ only queries the bounds count) and added columns are listed in
 | `ping` | `id` PK, `session_id`, `kind` CHECK in (`whiteboard.entry`,`subagent.finished`,`operation.finished`), `level` NULL, `ref`, `created_at`, `noticed_at` NULL, `delivered_at` NULL | content-free notices; `noticed_at` when a hook answer carried the notice, `delivered_at` when `get_notifications` returned it (RUN-14) |
 
 Journal kinds: `session.state`, `session.output`, `session.tool`, `session.hook`, `session.file`,
-`session.terminal`, `session.tools_ready`, `usage`, `operation.request`, `platform.query`, `ping.delivered`, `platform.read`, `platform.refused`, `metrics`, `guest.error`.
-Bodies are defined in `03-api.md` §7.2.
+`session.terminal`, `session.tools_ready`, `session.pr_missing`, `usage`, `operation.request`, `platform.query`, `ping.delivered`, `platform.read`, `platform.refused`, `metrics`, `guest.error`.
+Bodies are defined in `03-api.md` §7.2. The draft pull request watch (`agent_guest.draftpr`, contracts/changes/DRAFT-PR.md)
+keeps its per-task state in `guest_meta` under the key `draft_pr:<task_id>` (`{repos: {<owner/name>: {first, flagged}},
+prs: [[<owner/name>, <head>]]}`), not in a table of its own.
 
 ## 6. Migrations
 

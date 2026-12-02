@@ -487,7 +487,10 @@ situation view – scope `org` –, the current one in the workgroup view – sc
 preset 7) and, for scope `org`, the sentence "Der Bericht ist für alle Mitglieder der Workgroup <name> sichtbar und
 kann Summen aller Workgroups enthalten, die du lesen kannst." "Starten" sends the task through the ordinary send
 sequence (§4.3) with the fixed title and prompt of `contracts/tasks/analysis.json` in the UI language and
-`analysis {scope, since, until}`, then opens it. `peer_outdated` names the devices to update. Analysis tasks carry the
+`analysis {scope, since, until}`, then opens it. `peer_outdated` names the devices to update. A task whose row names
+`pr_missing_since` (it changed a repository for ten minutes without a pull request and has none linked that is open
+or merged; contracts/changes/DRAFT-PR.md) carries the red badge "kein PR" / "No PR" in the task lists and the situation
+view, with the time of its first such change as tooltip. Analysis tasks carry the
 badge "Analyse" in lists and on the task page; the task's profile (`analysis`) is shown without the change button
 (with the sentence that an analysis only reads and a way to start an ordinary task). On every output of an analysis
 task the chat offers "Übernehmen": the person chooses the workgroup's or the organization's whiteboard (only where

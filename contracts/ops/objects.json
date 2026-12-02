@@ -275,6 +275,11 @@
             ],
             "additionalProperties": false
           }
+        },
+        "allow_empty": {
+          "type": "boolean",
+          "const": true,
+          "description": "a commit without a change keeps the parent's tree instead of failing with no_changes: the signed initial commit a task opens its draft pull request with before it writes code (docs/pull-request-lifecycle.md)"
         }
       },
       "required": [

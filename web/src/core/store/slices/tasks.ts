@@ -46,6 +46,11 @@ export interface TaskRow {
   readonly assignee_id?: string | null;
   /** The topic of the task (ADR-107 section 3); null or absent: none. */
   readonly topic_id?: string | null;
+  /**
+   * The task changed a repository for ten minutes without a pull request and has none linked: when its first such
+   * change was (contracts/changes/DRAFT-PR.md); absent otherwise and from an older hub. The task list shows "No PR".
+   */
+  readonly pr_missing_since?: string;
 }
 
 /** The fields of `session_row` the client uses (the row is kept as received). */

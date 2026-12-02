@@ -1043,6 +1043,17 @@ blank line); it is part of the decision, not an addon. A row without it gets no 
   notice of §8 once as `additionalContext` (`contracts/mcp/objects.json#/$defs/session_notice`), before a ping
   notice (joined by a blank line). Claude Code 2.1.330 sends no `SessionStart` hook (ADR-029), so the first decorated
   answer is the earliest point.
+- Draft pull request before the code (contracts/changes/DRAFT-PR.md, addon `hook_addons/draft_pr.py`,
+  `agent_guest.draftpr`): a `PostToolUse` of `Write`, `Edit`, `MultiEdit` or `NotebookEdit` below
+  `repos/<owner>/<name>/` of the workspace, or of `request_operation` with `github.commit` / `github.push`, is a
+  change of that repository. While no pull request of the session's task is known for it (a `github.create_pull_request`
+  of the task that `succeeded` or was a `duplicate`, recorded per task in `guest_meta`; for a commit or push one with
+  that head), the first change gets the instruction to open the draft now and a change `LIMIT_SECONDS` (600 s) or more
+  after it gets the note that the task is flagged, with the journal record `session.pr_missing {since, at}` once per
+  repository; both are session notices (`agent.dfx.swiss session notice: `) before the other notices. Reads and files
+  outside a checkout are no change. The runner turns the record into the outbox audit `session.pr_missing {since}`;
+  the hub shows the task as "no PR" (`task_row.pr_missing_since`) while it has no linked pull request that is open or
+  merged.
 
 ## 6. Session lifecycle
 

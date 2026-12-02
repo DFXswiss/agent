@@ -17,6 +17,15 @@ browsers (row and newest transition, as the other session frames) and, after the
 `COUNTS` (the hub has no Prometheus exposition; the durable record is the audit row). Other audit actions pass
 unchanged. The base handler already refused a session that is unknown or not the device's; both actions need
 `session_id` (`400 request_invalid` otherwise, the item is `rejected`).
+
+The "no PR" mark (contracts/changes/DRAFT-PR.md, docs/pull-request-lifecycle.md "Draft publication"): for
+`session.pr_missing {since}` - the session's task changed a repository for ten minutes without a pull request
+(`agent_guest.draftpr`) - it stores `since` on the session row (`pr_missing_since`; the first report stays) and records
+the `task` frame, so the task list shows the mark at once. The task row names the earliest mark of its sessions while
+the task has no linked pull request that is open or merged (`agent_hub.sessions.rows`; a link whose `outcome` is
+`closed` does not count): such a link clears it without a write here, and the
+browsers see that with the task's next frame. Like the restore outcomes it writes the session row after the audit row
+of the base handler and takes no task lock. The action needs `session_id` as well.
 """
 
 from __future__ import annotations
@@ -29,12 +38,13 @@ from typing import cast
 from uuid import UUID
 
 from agent_hub.errors import HubError
-from agent_hub.outbox.base import Handler, ItemContext
+from agent_hub.outbox.base import Handler, ItemContext, moment
 from agent_hub.outbox.bodies import AuditBody
 from agent_hub.sessions import rows
 
 LOG = logging.getLogger("agent_hub.contexts")
 METRIC = "agent_hub_session_context_total"
+PR_MISSING = "session.pr_missing"
 OUTCOMES = {"session.context_restored": "restored", "session.context_fallback": "fallback"}
 WORKSPACE_REASONS = {"partial": "workspace_partial", "omitted": "workspace_omitted"}
 """The `workspace` of a restore that the session row names as its `context_reason`."""
@@ -72,4 +82,25 @@ def restore_outcome(item: ItemContext, body: AuditBody) -> None:
     item.after.append(lambda: count(result, reason or "none"))
 
 
-HANDLERS: Mapping[str, Handler] = {"audit": restore_outcome}
+def pr_missing(item: ItemContext, body: AuditBody) -> None:
+    """Mark the session's task "no PR" (module docstring)."""
+    if body.action != PR_MISSING:
+        return
+    if body.session_id is None:
+        raise HubError("request_invalid")
+    row = item.connection.execute(
+        "UPDATE hub.session SET pr_missing_since = COALESCE(pr_missing_since, %s) WHERE id = %s"
+        " RETURNING org_id, task_id",
+        (moment(body.detail["since"]), body.session_id),
+    ).fetchone()
+    org_id, task_id = cast(tuple[UUID, UUID], row)
+    item.effects.org_frame(org_id, "task", rows.task_json(item.connection, task_id) or {})
+
+
+def audit(item: ItemContext, body: AuditBody) -> None:
+    """The audit actions of this area: the restore outcomes and the "no PR" mark."""
+    restore_outcome(item, body)
+    pr_missing(item, body)
+
+
+HANDLERS: Mapping[str, Handler] = {"audit": audit}

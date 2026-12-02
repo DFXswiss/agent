@@ -27,7 +27,9 @@ Pre-check (before the dedupe tag, so the snapshot decides the dedupe fields):
    files, each changed file at most 10 MiB, together at most 50 MiB (`size_exceeded`); the deterministic secret patterns
    in every added or modified file (`secret_detected`; files that do not change are not scanned - a secret that is
    already in the parent is not added by this commit); a snapshot without any change is refused with `no_changes`
-   (KOR-10: an empty tree change would reach GitHub, which answers `422`);
+   (KOR-10: an empty tree change would reach GitHub, which answers `422`) unless `allow_empty` is true: then the commit
+   keeps the parent's tree (no tree is posted) - the signed initial commit a task opens its draft pull request with
+   before it writes code (docs/pull-request-lifecycle.md, "Draft publication");
 5. the export is deleted and only the blobs to upload are kept (`snapshot.trim`); plan and scan run in a worker
    thread, so a large repository never blocks the daemon;
 6. dedupe fields `parent_sha` and `tree_sha` (the local root tree SHA); the executor's data: parent, parent tree, tree
@@ -556,7 +558,9 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
                 await _marked(github, repo, scratch, merged, prep=prep, sides=(base, theirs))
                 found = merged.plan
                 upload = sorted({merged.new[path][1] for path in merged.upload})
-            if found.files_changed == 0 and prep is None:
+            if found.files_changed == 0 and prep is None and request.params.get("allow_empty") is True:
+                found = Plan(parent_tree, [], 0)
+            elif found.files_changed == 0 and prep is None:
                 below = " below the listed paths" if request.params.get("paths") else ""
                 message = (
                     f"The workspace directory {checkout.directory(repo)} has no changes{below} against the branch."

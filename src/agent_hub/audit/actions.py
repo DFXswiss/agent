@@ -262,6 +262,7 @@ AUDIT_ACTIONS = frozenset(
         "session.agent_starting",
         "session.control",
         "session.context_fallback",
+        "session.pr_missing",
         "session.context_refused",
         "session.pr_linked",
         "session.context_restored",

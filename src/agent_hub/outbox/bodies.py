@@ -75,6 +75,7 @@ OUTBOX_AUDIT_ACTIONS = (
     "dfx.read",
     "session.continued",
     "ci.job",
+    "session.pr_missing",
 )
 """A copy of `contracts/enums/outbox-audit-actions.json` (a test compares them)."""
 OPERATION_ERROR_CODES = (
@@ -713,6 +714,13 @@ class CiJob(Strict):
     workvm_id: Annotated[str, StringConstraints(pattern=r"^wvm-[0-9a-f]{8}$")] | None
 
 
+class PrMissing(Strict):
+    """`session.pr_missing` (contracts/changes/DRAFT-PR.md): the task changed a repository for ten minutes without a
+    pull request; when its first such change was - never a repository, branch or path."""
+
+    since: Time
+
+
 AUDIT_DETAILS: dict[str, type[Strict]] = {
     "hook.denied": HookDenied,
     **{action: ReadCount for action in OUTBOX_AUDIT_ACTIONS if action.startswith("read.session.")},
@@ -732,6 +740,7 @@ AUDIT_DETAILS: dict[str, type[Strict]] = {
     "dfx.read": DfxRead,
     "session.continued": Continued,
     "ci.job": CiJob,
+    "session.pr_missing": PrMissing,
 }
 
 
@@ -771,6 +780,7 @@ class AuditBody(Strict):
         "dfx.read",
         "session.continued",
         "ci.job",
+        "session.pr_missing",
     ]
     result: Literal["ok", "denied", "rejected", "duplicate", "failed"]
     task_id: Uuid7 | None = None

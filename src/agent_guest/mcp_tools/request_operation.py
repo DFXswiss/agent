@@ -16,6 +16,9 @@ local_error?}`` (pending call of kind
   (the runner pings ``operation.finished`` later; ``get_operation`` reads the result). ``mail.find`` waits for a mail
   on the device (ADR-099 section 5), so the tool waits ``WAIT_SECONDS`` plus its ``wait_seconds`` (at most
   ``MAIL_WAIT_SECONDS``, in steps of at most ``STEP_SECONDS`` of the control socket) - the session does not poll
+* a ``github.create_pull_request`` answered ``succeeded`` or ``duplicate`` also tells the control process that the
+  task's pull request for that repository and head exists (``pull_opened``, api.sock op ``draft_pr.opened``; the draft
+  pull request before the code, ``agent_guest.draftpr``)
 
 Tool arguments that do not match ``mcp/tools/request_operation.input.json`` are refused by the MCP server
 (``params_invalid``) before this handler runs: without a valid ``type`` and ``params`` object there is no
@@ -25,6 +28,7 @@ Tool arguments that do not match ``mcp/tools/request_operation.input.json`` are 
 from __future__ import annotations
 
 import json
+import sys
 import threading
 import time
 from typing import Any
@@ -39,6 +43,7 @@ MAIL_WAIT_SECONDS = 320.0
 STEP_SECONDS = 25.0
 """One wait of the control socket (`journal.MAX_WAIT_SECONDS`)."""
 MAX_POINTER_LENGTH = 256
+PULL_TYPE = "github.create_pull_request"
 clock: Clock = SystemClock()
 
 _types: dict[str, frozenset[str]] = {}
@@ -108,7 +113,27 @@ def request_operation(call: ToolCall) -> Any:
     answer = ask(call, body)
     if answer is None:
         return {"operation_id": operation_id, "status": "pending"}
-    return _forward.outcome(call, answer, operation_id=operation_id)
+    result = _forward.outcome(call, answer, operation_id=operation_id)
+    pull_opened(call, body, result)
+    return result
+
+
+OPENED_STATUSES = frozenset({"succeeded", "duplicate"})
+
+
+def pull_opened(call: ToolCall, body: dict[str, Any], result: Any) -> None:
+    """After a ``github.create_pull_request`` that succeeded (or was a duplicate of one), the guest knows the task's
+    pull request for that repository and head (api.sock op ``draft_pr.opened``, ``agent_guest.draftpr``). A failure
+    of that op is only written to stderr: the session already has its pull request and gets its answer."""
+    if body["type"] != PULL_TYPE or result.get("status") not in OPENED_STATUSES:  # a result is a checked object
+        return
+    params = body["params"]
+    try:
+        call.control.call(
+            "draft_pr.opened", {"session_id": call.session_id, "repo": params["repo"], "head": params["head"]}
+        )
+    except Exception as exc:  # the answer of the operation matters more than the guest's note of it
+        sys.stderr.write(f"agent-guest-api: draft_pr.opened failed: {type(exc).__name__}\n")
 
 
 TOOL = Tool(

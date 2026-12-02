@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/session.pr_missing.json",
+  "title": "audit detail session.pr_missing",
+  "description": "detail of audit rows with action session.pr_missing: the session's task changed a repository for ten minutes without a pull request (contracts/changes/DRAFT-PR.md); since = the first such change. The hub marks the task \"no PR\" (task_row.pr_missing_since) while it has no linked pull request. Metadata only (02-data-model.md section 2.9): no repository, branch or path; every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "since": {
+      "$ref": "../common.json#/$defs/time"
+    }
+  },
+  "required": [
+    "since"
+  ],
+  "additionalProperties": false
+}
