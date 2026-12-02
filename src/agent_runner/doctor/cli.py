@@ -57,7 +57,7 @@ from agent_runner.sessions.records import FINAL
 from agent_runner.vm import capacity as capacity_module
 from agent_runner.vm import cli as store_cli
 from agent_runner.vm import guest_stand, lima
-from agent_runner.workvm import accounts
+from agent_runner.workvm import accounts, firewall
 from agent_runner.workvm.records import SLOT_STATES
 
 EXIT_OK = 0
@@ -387,10 +387,25 @@ def cmd_doctor(args: argparse.Namespace, ctx: Any) -> int:
         checks.check_operator_subscriptions(config),
         checks.check_operator_github(config),
         checks.check_test_mode(config.test_mode),
-        checks.check_workvm_volume(config, workvm_slots(config), options.volume, options.fstab),
-        checks.check_workvm_image(facts, workvm_slots(config), own_work_tag(config)),
+    ]
+    slots = workvm_slots(config)
+    boundary = options.boundary or read_boundary
+    found += [
+        checks.check_workvm_volume(config, slots, options.volume, options.fstab),
+        checks.check_workvm_image(facts, slots, own_work_tag(config)),
+        checks.check_workvm_boundary(config, slots, options.watcher_state, lambda: boundary(config)),
         checks.check_service_throttle(service.read_plist(service.plist_path(config, ctx.host))),
         checks.check_open_files(facts),
         *checks.check_sync(facts),
     ]
     return _report(ctx, found)
+
+
+def read_boundary(config: Config) -> firewall.Status | None:
+    """The boundary check of the installed slot accounts as the daemon runs it (`workvm.service.boundary_status`,
+    through `sudo -n`), HOT-57."""
+    from agent_runner.workvm import service as workvm_service  # noqa: PLC0415 - the daemon's area, only here
+
+    count = accounts.slot_count(capacity_module.physical_memory_mib(), config.memory_reserve_mib)
+    planned = accounts.slot_accounts(config.vm_prefix, count, config.workvm_ssh_port_base)
+    return workvm_service.boundary_status(workvm_service.installed_slots(planned))

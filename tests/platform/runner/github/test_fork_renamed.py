@@ -94,7 +94,14 @@ def test_every_write_goes_through_a_renamed_fork_and_the_commit_is_signed(
         assert ok(pushed, "github.push")["url"] == f"{PUBLIC}/{FORK}/tree/work"
         assert refs(github, FORK)["refs/heads/work"] == commit["commit_sha"]
 
-        params = {"repo": REPO, "head": "work", "base": "main", "title": "Change from the renamed fork"}
+        # a new pull request carries a text that keeps the comment rules (ADR-382)
+        params = {
+            "repo": REPO,
+            "head": "work",
+            "base": "main",
+            "title": "Change from the renamed fork",
+            "body": "Changes the file in the renamed fork.",
+        }
         pull = ok(await r.run(sid, "github.create_pull_request", params), "github.create_pull_request")
         assert pull["fork"] == FORK
         found = github.double.world.repo("octo-org", "hello")

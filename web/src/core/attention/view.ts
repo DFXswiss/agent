@@ -30,6 +30,8 @@ export const REASONS: Readonly<Record<Category, readonly string[]>> = {
     'quota_choice',
     // a task captured for another person waits for that person (ADR-351); its next step is "Open task"
     'assigned',
+    // its own pull request waits for the merge (HOT-53); the entry names the pull request (`PullLine`)
+    'merge',
   ],
   blocked: [
     'session_failed',
@@ -45,7 +47,8 @@ export const REASONS: Readonly<Record<Category, readonly string[]>> = {
     'quota_wait',
   ],
   working: ['queued', 'starting', 'working', 'operation', 'subagents'],
-  done: ['idle', 'closed'],
+  // `unstarted`: nobody started an agent on the task (HOT-53)
+  done: ['idle', 'closed', 'unstarted'],
 };
 
 /** The message key of a reason's plain words (`attention` catalog). */

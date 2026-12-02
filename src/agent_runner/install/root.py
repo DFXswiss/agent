@@ -16,6 +16,7 @@ Values are codes, versions, IDs and paths of the installation; the enrollment co
 from __future__ import annotations
 
 import argparse
+import fcntl
 import json
 import os
 import shutil
@@ -29,7 +30,14 @@ from typing import Any, NoReturn
 
 from agent_runner.errors import RunnerError
 from agent_runner.install import daemons, hosttools, owner, release, runnerctl, update
-from agent_runner.install.layout import MAINTENANCE_LABEL, PACKAGE_ID, RUNNER_LABEL, VM_PREFIX, Layout
+from agent_runner.install.layout import (
+    MAINTENANCE_LABEL,
+    PACKAGE_ID,
+    RUNNER_LABEL,
+    VM_PREFIX,
+    WATCHER_LABEL,
+    Layout,
+)
 from agent_runner.install.release import Manifest
 from agent_runner.install.state import Maintenance, read_json, write_state
 from agent_runner.install.system import System
@@ -55,6 +63,9 @@ LIMA_CONFIG = ".lima"
 LIMA_CACHE = "Library/Caches/lima"
 UNLOAD_POLLS = 30
 UNLOAD_POLL_S = 1.0
+# The same wait for the watcher of the work VMs' boundary when the maintenance daemon loads it again (HOT-57).
+WATCHER_POLLS = 30
+WATCHER_POLL_S = 1.0
 # Right after an enrollment the runner is loaded but its store still starts, so its status cannot be read yet: the
 # maintenance run that `postinstall` starts at once asks again, at most STATUS_POLLS times STATUS_POLL_S, so the golden
 # of a new device is built at once and not by the next run 15 minutes later (KOR-67).
@@ -479,6 +490,47 @@ def detach_bootout(label: str) -> None:
     )
 
 
+def ensure_watcher(system: System, sleep: Callable[[float], None] = time.sleep) -> str:
+    """HOT-57: the watcher of the work VMs' network boundary runs whenever `agent-runner workvm install` installed its
+    LaunchDaemon. `absent` without that plist, `running` when launchd runs it, `busy` while `workvm install|uninstall`
+    holds the watcher's lock (`Layout.watcher_lock`: it changes the watcher right now); otherwise - holding that lock
+    itself - it is booted out, launchd is given up to `WATCHER_POLLS` polls to forget it, it is bootstrapped and given
+    as long to run: `repaired`, or `repair_failed` (the runner's `doctor`, metric and alarm keep reporting it). Never
+    raises."""
+    plist = system.layout.watcher_plist
+    if not plist.is_file():
+        return "absent"
+    if daemons.state(system, WATCHER_LABEL) == "running":
+        return "running"
+    try:
+        system.layout.watcher_lock.parent.mkdir(parents=True, exist_ok=True)
+        lock = os.open(system.layout.watcher_lock, os.O_RDWR | os.O_CREAT, 0o600)
+    except OSError:
+        return "repair_failed"
+    try:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return "busy"
+        return _repair_watcher(system, plist, sleep)
+    finally:
+        os.close(lock)
+
+
+def _repair_watcher(system: System, plist: Path, sleep: Callable[[float], None]) -> str:
+    system.run([daemons.LAUNCHCTL, "bootout", f"{daemons.DOMAIN}/{WATCHER_LABEL}"])
+    for _ in range(WATCHER_POLLS):
+        if not daemons.loaded(system, WATCHER_LABEL):
+            break
+        sleep(WATCHER_POLL_S)
+    system.run([daemons.LAUNCHCTL, "bootstrap", daemons.DOMAIN, str(plist)])
+    for _ in range(WATCHER_POLLS):
+        if daemons.state(system, WATCHER_LABEL) == "running":
+            return "repaired"
+        sleep(WATCHER_POLL_S)
+    return "repair_failed"
+
+
 def maintain(
     system: System,
     keys: Sequence[str],
@@ -505,6 +557,7 @@ def maintain(
     except RunnerError as error:
         tools = error.code
     exclude_vms(ctx)
+    watcher = ensure_watcher(system, sleep)
     golden_state = "not_enrolled"
     work_image_state = "not_enrolled"
     outcome = update.Outcome("not_enrolled")
@@ -540,6 +593,7 @@ def maintain(
         "work_image": work_image_state,
         "host_tools": tools,
         "update": outcome.result,
+        "workvm_watcher": watcher,
     }
 
 

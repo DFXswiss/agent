@@ -179,7 +179,7 @@ def test_a_healthy_device_only_warns_about_the_test_mode(case: Case) -> None:
     assert list(found) == [
         "os", "lima", "vz", "postgresql", "store_connections", "golden", "guest_stand", "golden_disk", "landlock",
         "login_cli", "hub", "clock", "textfile", "operator_subscriptions", "operator_github", "test_mode",
-        "workvm_volume", "workvm_image", "service_throttle", "open_files", "sync",
+        "workvm_volume", "workvm_image", "workvm_boundary", "service_throttle", "open_files", "sync",
     ]  # fmt: skip
     assert found["os"] == [("ok", "supported", "darwin")]
     assert found["lima"] == [("ok", "version", "2.3.1")]
@@ -199,6 +199,7 @@ def test_a_healthy_device_only_warns_about_the_test_mode(case: Case) -> None:
     assert found["operator_github"] == [("ok", "off", None)]
     assert found["workvm_volume"] == [("ok", "off", None)]
     assert found["workvm_image"] == [("ok", "off", None)]  # HOT-60; a device without work VM slots
+    assert found["workvm_boundary"] == [("ok", "off", None)]
     assert found["service_throttle"] == [("ok", "no_service", None)]
     assert found["open_files"] == [("warn", "unknown", None)]  # no daemon start in this test
     assert found["sync"] == [("ok", "clear", None)]
@@ -1022,6 +1023,77 @@ def test_the_volume_of_the_work_vm_slots_must_hang_at_its_mount_point() -> None:
         with pytest.raises(RunnerError, match="workvm_volume"):
             options.volume()
     assert isinstance(options.fstab(), str | None)
+
+
+def test_the_boundary_of_the_work_vms_fails_without_a_running_watcher() -> None:
+    """HOT-57: after the update the watcher's LaunchDaemon was not loaded and `doctor` said nothing. Now the check
+    fails when no watcher runs (no fresh state), when the watcher reports a problem, and when the live filter does not
+    match the rendered anchor."""
+    from types import SimpleNamespace  # noqa: PLC0415
+    from typing import cast  # noqa: PLC0415
+
+    from agent_runner.config import Config  # noqa: PLC0415
+    from agent_runner.workvm.firewall import Status  # noqa: PLC0415
+
+    def config(self_mode: bool = False) -> Config:
+        return cast(Config, SimpleNamespace(workvm_slots_self=self_mode))
+
+    asked: list[str] = []
+
+    def check(state: str | None, status: Status | None, slots: int = 2, self_mode: bool = False) -> tuple[Any, ...]:
+        def boundary() -> Status | None:
+            asked.append("boundary")
+            return status
+
+        done = checks.check_workvm_boundary(config(self_mode), slots, lambda: state, boundary)
+        assert done.name == "workvm_boundary"
+        return done.result, done.detail, done.value
+
+    holds = Status((), "utun4")
+    assert check(None, holds, slots=0) == ("ok", "off", None)
+    assert check(None, holds, self_mode=True) == ("ok", "self", None)
+    assert asked == []
+    assert check(None, holds) == ("fail", "watcher_down", None)  # the incident
+    assert check("unhooked", holds) == ("fail", "watcher_unhooked", None)
+    assert asked == []  # the watcher is read first
+    assert check("ok utun4", None) == ("fail", "unreadable", None)
+    assert check("ok -", Status(("anchor_mismatch", "table_stale"), None)) == (
+        "fail",
+        "anchor_mismatch",
+        "anchor_mismatch,table_stale",
+    )
+    assert check("ok -", Status((), None)) == ("warn", "no_internet", None)
+    assert check("ok utun4", holds) == ("ok", "internet", "utun4")
+    options = checks.DoctorOptions()
+    assert options.boundary is None
+    assert isinstance(options.watcher_state(), str | None)
+
+
+def test_doctor_reads_the_boundary_of_the_installed_slots(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace  # noqa: PLC0415
+    from typing import cast  # noqa: PLC0415
+
+    from agent_runner.config import Config  # noqa: PLC0415
+    from agent_runner.doctor import cli as doctor_cli  # noqa: PLC0415
+    from agent_runner.vm import capacity as capacity_module  # noqa: PLC0415
+    from agent_runner.workvm import service as workvm_service  # noqa: PLC0415
+    from agent_runner.workvm.firewall import Status  # noqa: PLC0415
+
+    config = cast(
+        Config,
+        SimpleNamespace(workvm_slots_self=False, memory_reserve_mib=None, vm_prefix="dfx-", workvm_ssh_port_base=47200),
+    )
+    seen: list[Any] = []
+    monkeypatch.setattr(capacity_module, "physical_memory_mib", lambda: 4096 + 3 * 8400)
+    monkeypatch.setattr(workvm_service, "installed_slots", lambda slots: slots[:2])
+
+    def boundary_status(slots: Any) -> Status:
+        seen.append(slots)
+        return Status((), None)
+
+    monkeypatch.setattr(workvm_service, "boundary_status", boundary_status)
+    assert doctor_cli.read_boundary(config) == Status((), None)
+    assert seen == [[(0, "dfx-wvm00", 47200), (1, "dfx-wvm01", 47201)]]
 
 
 def test_the_fstab_reads_as_empty_when_missing_and_as_none_when_unreadable(
