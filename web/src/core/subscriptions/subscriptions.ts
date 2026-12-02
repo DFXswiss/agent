@@ -19,8 +19,9 @@
 //   `fable_state`) of each record in `GET /v1/me/subscriptions`, the state and release (`until`, `fable.release`) of a
 //   token file (`usage`, ADR-091 sections 3 and 3a).
 // - Every subscription has ONE figure (`accountFree`, ADR-091 section 3): the product of the shares left of its counted
-//   windows (5 hours × week; with "Fable" 5 hours × week of Fable, `forFable`), 0 % while the hub counts it as not
-//   usable, and when it is usable again (the hub's release) or its tightest counted window resets (`tightestReset`).
+//   windows (5 hours × week; with "Fable" 5 hours × the fuller of the week and the week of Fable, `forFable`,
+//   `factors`), 0 % while the hub counts it as not usable, and when it is usable again (the hub's release) or its
+//   tightest counted window resets (`tightestReset`).
 // - `providerGroups` groups the rows by provider (`PROVIDERS`; an unknown provider ID shows itself, so a further
 //   provider needs no change here); its total – the first level of the page – is the mean of those figures over the
 //   usable and the not usable subscriptions, never the product of window totals (unreadable ones are left out and
@@ -30,6 +31,12 @@
 //   hub gives no count of its own and no view shows another one. One only to look at (`viewOnly`,
 //   "measure only") counts in none of these totals; it is listed and marked "view only". The second level is every
 //   subscription with its figure, the third its counted windows (`countedWindows`).
+// - The page splits the subscriptions into two categories by their use (`sections`, 2026-12-02): "DFX Workspace" (the
+//   ones sessions may use) and "View only" (`viewOnly`); each has its own totals, so one only to look at never counts in
+//   the headline or "usable now" of the workspace, and the headline of "View only" is the mean of its own figures.
+// - The (i) of every figure shows its computation from the same functions: `factors` (the counted windows of a
+//   subscription, each `freePercent`, multiplied by `windowProduct`) and `headlineParts` (the figures in the mean of a
+//   headline, and why a subscription is left out).
 //
 // The readings carry the used share; the view shows what is left (`freePercent` of `credentials/quotas.ts`, shared
 // with the settings sections: 100 % less the used share, at least 0 %, a window whose reset has passed free again)
@@ -357,10 +364,11 @@ function recordRow(item: Listed, opened: Opened | null, code: string | null): Su
 export const unverifiable = (row: SubscriptionRow): boolean => row.status === 'unverifiable';
 
 /**
- * A token file for using Fable only (ADR-091 section 3a): the hub's fullest of its factors – 5 hours and week of Fable,
- * never the week of all models – as its one window, and its state – exhausted when the file is (a limit binds every
- * model) or one of its 5 hours, week or week of Fable is used up (`fable.release`: a used-up week blocks Fable),
- * released when the later of both ends; a state that counts as neither stays so. Nothing for Fable from an older hub.
+ * A token file for using Fable only (ADR-091 section 3a): the hub's fullest of its 5 hours, week and week of Fable
+ * (2026-12-02: the week of Fable is a cap inside the week) as its one window, and its state – exhausted when the
+ * file is (a limit binds every model) or one of its 5 hours, week or week of Fable is used up (`fable.release`: a
+ * used-up week blocks Fable), released when the later of both ends; a state that counts as neither stays so. Nothing
+ * for Fable from an older hub.
  */
 export function fileFable(sub: OperatorSubscription): Pick<SubscriptionRow, 'fableUsage' | 'fableWindows'> {
   const fable = sub.fable;
@@ -379,16 +387,63 @@ export function fileFable(sub: OperatorSubscription): Pick<SubscriptionRow, 'fab
   };
 }
 
-/** The operator subscriptions of the token files, once per label (newest read), for the holder of the role. */
-async function operatorRows(context: RequestsContext): Promise<SubscriptionRow[]> {
+/** The row of one token file (an operator subscription, KOR-50): `GET /v1/orgs/{org}/quotas` and the samples of the
+ *  course of "net free" (`history.ts`) both show it so. */
+export function operatorRow(sub: OperatorSubscription): SubscriptionRow {
+  return {
+    key: `operator:${sub.label}`,
+    provider: 'claude',
+    source: 'operator',
+    primary: false,
+    name: sub.label,
+    note: null,
+    email: null,
+    // a token file that cannot be read is replaced by the operator: a login, never "not readable"
+    status: sub.readable ? 'measured' : 'login_needed',
+    code: null,
+    use: { pool: true, orgs: [] },
+    state: sub.state,
+    reading:
+      sub.fetchedAt === null
+        ? null
+        : {
+            fetchedAt: sub.fetchedAt,
+            deviceId: null,
+            unreadable: !sub.readable,
+            windows:
+              sub.usedPercent === null
+                ? []
+                : [{ window: FULLEST, usedPercent: sub.usedPercent, resetsAt: sub.resetsAt }],
+          },
+    // the hub's state of the file (ADR-081 section 6): `usable` and `exhausted` count, the others not
+    usage: {
+      state: sub.state === 'usable' || sub.state === 'exhausted' ? sub.state : 'other',
+      binding: sub.usedPercent === null ? null : FULLEST,
+      release: sub.state === 'exhausted' ? sub.until : null,
+    },
+    ...fileFable(sub),
+    changedAt: null,
+    need:
+      sub.readable || sub.fetchedAt === null ? null : { cause: 'unreadable', blocker: 'manual', since: sub.fetchedAt },
+    mailbox: false,
+  };
+}
+
+/** The organizations whose token files the user is shown: none without the platform role `operator`, else those of
+ *  the user's organizations the verified platform log grants the operator's subscriptions. */
+export function operatorOrgs(context: RequestsContext): string[] {
   const { userId, profile } = context.store.getState().me;
   const platform = context.store.getState().orgs.platform?.state ?? null;
   if (userId === null || platform === null || !platform.hasRole(userId, OPERATOR_ROLE)) return [];
-  const granted = meOrgs(profile)
+  return meOrgs(profile)
     .map((org) => org.org_id)
     .filter((org) => platform.operatorSubscribed(org));
+}
+
+/** The operator subscriptions of the token files, once per label (newest read), for the holder of the role. */
+async function operatorRows(context: RequestsContext): Promise<SubscriptionRow[]> {
   const newest = new Map<string, SubscriptionRow>();
-  for (const org of granted) {
+  for (const org of operatorOrgs(context)) {
     // an organization whose quotas cannot be read (refused, an older hub, a malformed answer) is left out: it never
     // hides the user's own subscriptions or those of the other organizations
     const answer = await context.client
@@ -398,45 +453,7 @@ async function operatorRows(context: RequestsContext): Promise<SubscriptionRow[]
     for (const sub of answer?.operator.subscriptions ?? []) {
       const known = newest.get(sub.label);
       if (known !== undefined && (known.reading?.fetchedAt ?? -1) >= (sub.fetchedAt ?? -1)) continue;
-      newest.set(sub.label, {
-        key: `operator:${sub.label}`,
-        provider: 'claude',
-        source: 'operator',
-        primary: false,
-        name: sub.label,
-        note: null,
-        email: null,
-        // a token file that cannot be read is replaced by the operator: a login, never "not readable"
-        status: sub.readable ? 'measured' : 'login_needed',
-        code: null,
-        use: { pool: true, orgs: [] },
-        state: sub.state,
-        reading:
-          sub.fetchedAt === null
-            ? null
-            : {
-                fetchedAt: sub.fetchedAt,
-                deviceId: null,
-                unreadable: !sub.readable,
-                windows:
-                  sub.usedPercent === null
-                    ? []
-                    : [{ window: FULLEST, usedPercent: sub.usedPercent, resetsAt: sub.resetsAt }],
-              },
-        // the hub's state of the file (ADR-081 section 6): `usable` and `exhausted` count, the others not
-        usage: {
-          state: sub.state === 'usable' || sub.state === 'exhausted' ? sub.state : 'other',
-          binding: sub.usedPercent === null ? null : FULLEST,
-          release: sub.state === 'exhausted' ? sub.until : null,
-        },
-        ...fileFable(sub),
-        changedAt: null,
-        need:
-          sub.readable || sub.fetchedAt === null
-            ? null
-            : { cause: 'unreadable', blocker: 'manual', since: sub.fetchedAt },
-        mailbox: false,
-      });
+      newest.set(sub.label, operatorRow(sub));
     }
   }
   return [...newest.values()].sort((a, b) => Number(a.key > b.key) - Number(a.key < b.key));
@@ -507,28 +524,19 @@ const WHOLE = new Set(['five_hour', 'seven_day', FULLEST]);
  * left out of the readings and the hub's `state` counts (5 hours and week). On: everything computed only on what is
  * left for Fable (2026-11-30: "falls oben fable aktiviert ist, werden alle angeben ausschliesslich auf dem fable
  * restkontingent berechnet") – the hub's `fable_state` says usable or not and when (a used-up 5 hours, week or week of
- * Fable blocks Fable), and the readings keep the 5 hours and the week of Fable, the factors of the figure; the week of
- * all models stays only while it blocks Fable – the hub names it as the binding window of an exhausted `fable_state`,
- * or it is used up itself (also when the 5 hours are fuller and the release is the week's) –, so the third level shows
- * why; a week of another model goes. A token file: the hub's fullest of its 5 hours and week of Fable.
- * Everything after (`providerGroups`, the subscriptions, the table) counts the rows it is given, so free, usable now,
- * next release, the totals and the order follow the switch.
+ * Fable blocks Fable), and the readings keep every window Fable use counts in: the 5 hours, the week of all models and
+ * the week of Fable (2026-12-02: the week of Fable is a cap inside the week – the provider's `weekly_scoped` limit beside
+ * `seven_day`/`weekly_all`, `agent_runner/quota/parsers.py` –, so the week limits Fable as much as its own week, and the
+ * Fable figure is never freer than the general one); a week of another model goes. A token file: the hub's fullest of
+ * its 5 hours, week and week of Fable. Everything after (`providerGroups`, `sections`, the subscriptions) counts the
+ * rows it is given, so free, usable now, next release, the totals and the order follow the switch.
  */
 export function forFable(rows: readonly SubscriptionRow[], fable: boolean): SubscriptionRow[] {
   return rows.map((row) => {
     if (fable) {
-      const exhausted = row.fableUsage?.state === 'exhausted';
-      const blocks = (window: QuotaWindow) =>
-        exhausted && (row.fableUsage?.binding === 'seven_day' || window.usedPercent >= 100);
       const windows =
         row.fableWindows ??
-        row.reading?.windows.filter(
-          (window) =>
-            window.window === 'five_hour' ||
-            window.window === FULLEST ||
-            isFable(window.window) ||
-            (window.window === 'seven_day' && blocks(window)),
-        ) ??
+        row.reading?.windows.filter((window) => WHOLE.has(window.window) || isFable(window.window)) ??
         null;
       return {
         ...row,
@@ -554,9 +562,9 @@ export interface AccountFree {
   readonly at: number | null;
 }
 
-/** The windows whose shares left multiply into the figure of a subscription: the 5 hours and the week (a token file:
- *  its binding one); a week per model limits only its model (ADR-081 section 2) – with the switch "Fable" the readings
- *  `forFable` gives hold the 5 hours and the week of Fable instead of the week (ADR-091 §3a). */
+/** The windows whose shares left make the figure of a subscription: the 5 hours and the week (a token file: its
+ *  binding one); a week per model limits only its model (ADR-081 section 2) – with the switch "Fable" the readings
+ *  `forFable` gives hold the week of Fable beside the week (ADR-091 §3a, `factors`). */
 const counts = (window: string): boolean => WHOLE.has(window) || isFable(window);
 
 /** The windows that count, once each, ordered (5 hours, week, …): the factors of the figure and the breakdown of the
@@ -568,29 +576,59 @@ export function countedWindows(windows: readonly QuotaWindow[]): QuotaWindow[] {
   );
 }
 
-/** The product of the shares left of the counted windows in percent (each `freePercent`), null when the reading has
- *  none of them. */
+/** A counted window as a factor of the figure of its subscription: what was measured and what is left of it. */
+export interface Factor extends QuotaWindow {
+  /** What is left in percent (`freePercent`: 100 % less the used share, at least 0 %; 100 % once the reset passed). */
+  readonly free: number;
+  /** Its reset has passed since the reading: free again. */
+  readonly reset: boolean;
+  /** It is multiplied into the figure. Every window is, but of the week and the week of Fable (with the switch
+   *  "Fable": the same 7 days, the week of Fable a cap inside the week) only the fuller one – on a tie the week of
+   *  Fable, as the hub's binding window –, so the figure is what is left of the one that binds Fable. */
+  readonly binds: boolean;
+}
+
+/** A week of the whole subscription or of Fable: one period, so only the fuller of them binds (`Factor.binds`). */
+const isWeek = (window: string): boolean => window === 'seven_day' || isFable(window);
+
+/** The counted windows of a reading as factors (`countedWindows`, each `freePercent`): what the figure multiplies, and
+ *  what the (i) of the figure and of each window shows. */
+export function factors(windows: readonly QuotaWindow[], now: number): Factor[] {
+  const found = countedWindows(windows).map((window) => ({
+    ...window,
+    free: freePercent(window.usedPercent, window.resetsAt, now),
+    reset: window.resetsAt !== null && window.resetsAt <= now,
+  }));
+  let week: (typeof found)[number] | null = null;
+  // ordered week before the week of Fable (`orderedWindows`): on a tie the later one, the week of Fable, binds
+  for (const factor of found) if (isWeek(factor.window) && (week === null || factor.free <= week.free)) week = factor;
+  return found.map((factor) => ({ ...factor, binds: !isWeek(factor.window) || factor === week }));
+}
+
+/** The windows of a reading that are no factor of its figure (a week per model that limits only its model, ADR-081
+ *  section 2): the (i) of the figure names them as not counted. */
+export const uncountedWindows = (windows: readonly QuotaWindow[]): QuotaWindow[] =>
+  orderedWindows(windows.filter((window) => !counts(window.window)));
+
+/** The product of the shares left of the binding windows in percent (each `freePercent`, `Factor.binds`), null when
+ *  the reading has none of them. */
 export function windowProduct(windows: readonly QuotaWindow[], now: number): number | null {
-  const counted = countedWindows(windows);
+  const counted = factors(windows, now);
   if (counted.length === 0) return null;
-  return (
-    counted.reduce((product, window) => product * (freePercent(window.usedPercent, window.resetsAt, now) / 100), 1) *
-    100
-  );
+  return counted.reduce((product, factor) => (factor.binds ? product * (factor.free / 100) : product), 1) * 100;
 }
 
 /** Unix ms of the reset of the counted window with the least left (on a tie the later reset: the one that binds
  *  longer), null when it names none. */
 export function tightestReset(windows: readonly QuotaWindow[], now: number): number | null {
-  let found: { readonly free: number; readonly resetsAt: number | null } | null = null;
-  for (const window of countedWindows(windows)) {
-    const free = freePercent(window.usedPercent, window.resetsAt, now);
+  let found: Factor | null = null;
+  for (const factor of factors(windows, now)) {
     if (
       found === null ||
-      free < found.free ||
-      (free === found.free && (window.resetsAt ?? -1) > (found.resetsAt ?? -1))
+      factor.free < found.free ||
+      (factor.free === found.free && (factor.resetsAt ?? -1) > (found.resetsAt ?? -1))
     )
-      found = { free, resetsAt: window.resetsAt };
+      found = factor;
   }
   return found?.resetsAt ?? null;
 }
@@ -626,10 +664,17 @@ export function accountFree(row: SubscriptionRow, now: number): AccountFree | nu
 export const viewOnly = (row: SubscriptionRow): boolean =>
   row.use !== null && row.use !== 'own' && !row.use.pool && row.use.orgs.length === 0;
 
+/** The two categories of the page (2026-12-02), by the use alone (`viewOnly`), never by a flag of their own:
+ *  `workspace` – the subscriptions sessions may use (own sessions, the pool or organizations) – and `view` – the ones
+ *  only to look at ("measure only"). */
+export type Category = 'workspace' | 'view';
+export const CATEGORIES: readonly Category[] = ['workspace', 'view'];
+export const categoryOf = (row: SubscriptionRow): Category => (viewOnly(row) ? 'view' : 'workspace');
+
 /** The headline of a provider: the mean of the one figure of its subscriptions (`accountFree`). */
 export interface Headline {
   /** The mean share left over the usable and the not usable subscriptions, every one weighted equally (one not usable
-   *  counts 0 %); one only to look at (`viewOnly`) does not count. */
+   *  counts 0 %); one of the other category (on the card and in `workspace`: one only to look at) does not count. */
   readonly freePercent: number;
   /** How many subscriptions it counts (at least 1). */
   readonly accounts: number;
@@ -637,25 +682,46 @@ export interface Headline {
   readonly measuredAt: number;
 }
 
-function headlineOf(rows: readonly SubscriptionRow[], now: number): Headline | null {
-  const counted = rows.flatMap((row) => {
-    // unreadable ones are left out and counted apart; a subscription without a reading has nothing to show; one only
-    // to look at and one that does not verify are shown but not counted
-    if (row.reading === null || row.reading.unreadable || viewOnly(row) || unverifiable(row)) return [];
+/** Why a subscription is not counted in a headline: it belongs to the other category, it does not verify (ADR-082
+ *  section 9.14: never usable), it has no reading yet, its reading cannot be read, or it has no figure (no counted
+ *  window, no state of the hub). */
+export type LeftOut = 'category' | 'unverifiable' | 'unmeasured' | 'unreadable' | 'no-figure';
+
+/** One subscription in the mean of a headline: its figure, or why it is left out. */
+export type HeadlinePart =
+  | { readonly row: SubscriptionRow; readonly free: number; readonly fetchedAt: number; readonly left: null }
+  | { readonly row: SubscriptionRow; readonly left: LeftOut };
+
+/**
+ * Every subscription of a headline with its part in the mean (the computation of `headlineOf` and of its (i)): the
+ * figure (`accountFree`) of each subscription of the category (`view`: the ones only to look at; else every other one),
+ * or why it is left out – unreadable ones are left out and counted apart, one without a reading has nothing to show.
+ */
+export function headlineParts(rows: readonly SubscriptionRow[], now: number, view = false): HeadlinePart[] {
+  return rows.map((row): HeadlinePart => {
+    if (viewOnly(row) !== view) return { row, left: 'category' };
+    if (unverifiable(row)) return { row, left: 'unverifiable' };
+    if (row.reading === null) return { row, left: 'unmeasured' };
+    if (row.reading.unreadable) return { row, left: 'unreadable' };
     const found = accountFree(row, now);
-    return found === null ? [] : [{ freePercent: found.freePercent, fetchedAt: row.reading.fetchedAt }];
+    return found === null
+      ? { row, left: 'no-figure' }
+      : { row, free: found.freePercent, fetchedAt: row.reading.fetchedAt, left: null };
   });
+}
+
+function headlineOf(rows: readonly SubscriptionRow[], now: number, view = false): Headline | null {
+  const counted = headlineParts(rows, now, view).flatMap((part) => (part.left === null ? [part] : []));
   if (counted.length === 0) return null;
   return {
-    freePercent: counted.reduce((sum, item) => sum + item.freePercent, 0) / counted.length,
+    freePercent: counted.reduce((sum, part) => sum + part.free, 0) / counted.length,
     accounts: counted.length,
-    measuredAt: Math.min(...counted.map((item) => item.fetchedAt)),
+    measuredAt: Math.min(...counted.map((part) => part.fetchedAt)),
   };
 }
 
-export interface ProviderGroup {
-  readonly provider: string;
-  readonly name: string;
+/** The totals of a set of subscriptions: of a provider (`ProviderGroup`) or of a category (`Section`). */
+export interface Totals {
   /** The mean of the one figure of its subscriptions (`accountFree`); null when none counts. */
   readonly headline: Headline | null;
   /** How many of its counted subscriptions cannot be measured (they are left out of the headline). */
@@ -664,7 +730,7 @@ export interface ProviderGroup {
   readonly asking: number;
   /** Unix ms of the oldest reading the headline counts, null without a headline. */
   readonly headlineAt: number | null;
-  /** Every subscription of the provider, the ones only to look at included. */
+  /** Every subscription it holds, the ones only to look at included, in the order shown. */
   readonly rows: readonly SubscriptionRow[];
   /** How many of its subscriptions count – every one but those only to look at (`viewOnly`) and those that do not
    *  verify (`unverifiable`). */
@@ -680,40 +746,88 @@ export interface ProviderGroup {
   readonly nextRelease: number | null;
 }
 
+export interface ProviderGroup extends Totals {
+  readonly provider: string;
+  readonly name: string;
+}
+
+/** The totals of `members`; `view`: the headline is the mean of the ones only to look at (the category "View only"),
+ *  else of every other one. "Usable now", the unreadable ones and the next release never count one only to look at. */
+function totals(members: readonly SubscriptionRow[], now: number, view: boolean): Totals {
+  // one that does not verify has no hub state either: it is in no headline, no "usable now" and no release
+  const counted = members.filter((row) => !viewOnly(row) && !unverifiable(row));
+  const headline = headlineOf(members, now, view);
+  const releases = counted.flatMap((row) =>
+    row.usage?.state === 'exhausted' && row.usage.release !== null && row.usage.release > now
+      ? [row.usage.release]
+      : [],
+  );
+  return {
+    headline,
+    headlineAt: headline?.measuredAt ?? null,
+    unreadable: counted.filter((row) => row.reading?.unreadable === true).length,
+    asking: members.filter((row) => asksOwner(row.status)).length,
+    rows: members,
+    counted: counted.length,
+    viewOnly: members.filter(viewOnly).length,
+    unverifiable: members.filter(unverifiable).length,
+    usable: counted.filter((row) => row.usage?.state === 'usable').length,
+    nextRelease: releases.length === 0 ? null : Math.min(...releases),
+  };
+}
+
+/** What is left of a subscription for "least free first": its figure, unknown last. */
+const leftOf = (row: SubscriptionRow, now: number): number => accountFree(row, now)?.freePercent ?? Infinity;
+
 /** The rows grouped by provider with their totals; providers by ID, or with `sortByUsed` by the share left of the
- *  headline total (least left first, unknown last). */
-export function providerGroups(rows: readonly SubscriptionRow[], now: number, sortByUsed = false): ProviderGroup[] {
+ *  headline total (least left first, unknown last) and the subscriptions of each by their figure the same way (on a
+ *  tie in the order given). `view`: the totals of the category "View only" (`totals`). */
+export function providerGroups(
+  rows: readonly SubscriptionRow[],
+  now: number,
+  sortByUsed = false,
+  view = false,
+): ProviderGroup[] {
   const groups = new Map<string, SubscriptionRow[]>();
   for (const row of rows) groups.set(row.provider, [...(groups.get(row.provider) ?? []), row]);
-  const made = [...groups.entries()].map(([provider, members]): ProviderGroup => {
-    // the totals count every subscription but the ones only to look at and the ones that do not verify; those are
-    // listed with the others (an unverifiable one has no hub state either, so it is in no headline and no release)
-    const counted = members.filter((row) => !viewOnly(row) && !unverifiable(row));
-    const headline = headlineOf(members, now);
-    const releases = counted.flatMap((row) =>
-      row.usage?.state === 'exhausted' && row.usage.release !== null && row.usage.release > now
-        ? [row.usage.release]
-        : [],
-    );
-    return {
-      provider,
-      name: providerName(provider),
-      headline,
-      headlineAt: headline?.measuredAt ?? null,
-      unreadable: counted.filter((row) => row.reading?.unreadable === true).length,
-      asking: members.filter((row) => asksOwner(row.status)).length,
-      rows: members,
-      counted: counted.length,
-      viewOnly: members.filter(viewOnly).length,
-      unverifiable: members.filter(unverifiable).length,
-      usable: counted.filter((row) => row.usage?.state === 'usable').length,
-      nextRelease: releases.length === 0 ? null : Math.min(...releases),
-    };
-  });
+  const made = [...groups.entries()].map(([provider, members]): ProviderGroup => ({
+    provider,
+    name: providerName(provider),
+    ...totals(sortByUsed ? [...members].sort((a, b) => leftOf(a, now) - leftOf(b, now) || 0) : members, now, view),
+  }));
   const byId = (a: ProviderGroup, b: ProviderGroup) =>
     Number(a.provider > b.provider) - Number(a.provider < b.provider);
   const free = (group: ProviderGroup) => group.headline?.freePercent ?? Infinity;
   return made.sort(sortByUsed ? (a, b) => free(a) - free(b) || byId(a, b) : byId);
+}
+
+/** A category of the page (`Category`) with its own totals – its headline counts only its own subscriptions – and its
+ *  providers. */
+export interface Section extends Totals {
+  readonly category: Category;
+  readonly groups: readonly ProviderGroup[];
+}
+
+/** The categories that hold a subscription, `workspace` first, each with its providers (`providerGroups`, sorted as
+ *  they are) and its totals over the subscriptions in that order. */
+export function sections(rows: readonly SubscriptionRow[], now: number, sortByUsed = false): Section[] {
+  return CATEGORIES.flatMap((category): Section[] => {
+    const members = rows.filter((row) => categoryOf(row) === category);
+    if (members.length === 0) return [];
+    const view = category === 'view';
+    const groups = providerGroups(members, now, sortByUsed, view);
+    return [
+      {
+        category,
+        groups,
+        ...totals(
+          groups.flatMap((group) => group.rows),
+          now,
+          view,
+        ),
+      },
+    ];
+  });
 }
 
 /** The subscriptions that ask their owner to act ("Needs your decision" of the home page), the longest waiting

@@ -127,6 +127,8 @@ def test_control_unit() -> None:
     assert service["WorkingDirectory"] == ["/opt/agent-guest"]
     assert service["Restart"] == ["always"]
     assert service["NoNewPrivileges"] == ["yes"]
+    # two malloc arenas for all threads (agent_guest/memory.py, HOT-55)
+    assert service["Environment"] == ["MALLOC_ARENA_MAX=2"]
     assert "agent-guest-harden.service" in sections["Unit"]["After"][0].split()
     # A failed boot hardening keeps the guest services stopped (fail closed).
     assert sections["Unit"]["Requires"] == ["agent-guest-harden.service"]
@@ -151,6 +153,7 @@ def test_api_unit() -> None:
     assert not {"ReadWritePaths", "StateDirectory", "RuntimeDirectory", "LogsDirectory"} & set(service)
     # the transient unit files hold every session's environment (tokens): hidden from the API process too (A-19)
     assert service["InaccessiblePaths"] == ["-/run/systemd/transient"]
+    assert service["Environment"] == ["AGENT_GUEST_PEER_TABLE=/proc/net/tcp", "MALLOC_ARENA_MAX=2"]
     assert sections["Unit"]["After"] == ["agent-guest-control.service agent-guest-harden.service"]
     assert sections["Unit"]["Requires"] == ["agent-guest-harden.service"]
     assert sections["Install"]["WantedBy"] == ["cloud-init.target"]

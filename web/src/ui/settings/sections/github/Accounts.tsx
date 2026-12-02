@@ -17,6 +17,7 @@ import { useAppEnv } from '../../../shell/context';
 import { ConnectPanel } from './ConnectPanel';
 import { useDate, useIdentities, useIdentityText } from './identities';
 import { useReason } from './reason';
+import '../../../../core/i18n/lazy/identities';
 
 const BUTTON = 'min-h-11 rounded border border-gray-400 px-3 text-sm';
 

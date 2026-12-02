@@ -15,7 +15,8 @@ measure only). The token is created on the device and never printed here.
   `login_needed`, `check_needed` (a check for humans) or `renewing` (the platform logs it in itself), with `need`
   `{cause, blocker}` and `since`; a refused token without a need (an older hub) is `login_needed` since the refusal;
   `unverifiable` with its code), `use`, `login` (the kind: `oauth_login`, `setup_token`, `login_token`),
-  `expires_at` of the access token, `plan` (`type`, `tier`) when the login reported it, the last reading
+  `expires_at` of the access token, `plan` (`type`, `tier`) when the login reported it, for the primary record its
+  own sealed name as `record_name` when it has one (`name` stays `own sessions`), the last reading
   (`week_percent`, `week_resets_at`, `window_percent`, `window_resets_at`, `measured_at`, `device_id`) and, for a
   further subscription that is not logged in or needs a login or a check, `next` with the command that logs it in.
   An own subscription whose account is already a subscription of one of the user's organizations (the hub's
@@ -353,6 +354,9 @@ def _entry(account: Account, meta: dict[str, Any], keys: dict[int, bytes], resig
         plan=_plan(body),
         mailbox=body["mailbox"]["email"] if "mailbox" in body else None,
     )
+    if meta["primary"] and isinstance(body.get("name"), str):
+        # the primary record's own name, by which a token file named like it is that subscription (as on the page)
+        entry["record_name"] = body["name"]
     if status not in ("logged_in", "renewing") and not meta["primary"]:
         entry["next"] = f"agent-platform subscriptions login --id {meta['id']}"
     if meta.get("duplicate") is True:
@@ -775,8 +779,20 @@ def check(account: Account, args: Any, _context: Context) -> dict[str, Any]:
 
 
 def mailbox(account: Account, args: Any, context: Context) -> dict[str, Any]:
-    """Set, remove or check the own mailbox of a further subscription (ADR-100 sections 1 and 7)."""
+    """Set, remove or check the own mailbox of a further subscription (ADR-100 sections 1 and 7), or take it over
+    from the KAS account (`--from-kas`, `agent_platform.kas_mailbox`)."""
     _wait_option(args)
+    if args.from_kas:
+        given = (args.mailbox_host, args.mailbox_user, args.mailbox_email)
+        if args.clear or args.check or args.mailbox_password_stdin or any(value is not None for value in given):
+            raise PlatformError("invalid_argument", reason="kas_target")
+        from agent_platform import kas_mailbox  # noqa: PLC0415 - kas_mailbox builds on this module
+
+        return kas_mailbox.from_kas(account, args, context)
+    if args.all_missing or args.dry_run:
+        raise PlatformError("invalid_argument", reason="kas_target")
+    if args.id is None:
+        raise PlatformError("invalid_argument", reason="mailbox")
     found = _mailbox_option(args, context)
     if args.check:
         if args.clear or found is not None:
@@ -1010,6 +1026,34 @@ def _register_usage(tree: Tree, group: Any) -> None:
     sub.add_argument("--until", help="with --period range: end (default now)")
 
 
+def _register_mailbox(tree: Tree, group: Any) -> None:
+    """`subscriptions mailbox` (ADR-100 sections 1 and 7; `--from-kas`: `agent_platform.kas_mailbox`)."""
+    sub = tree.command(
+        group,
+        "mailbox",
+        mailbox,
+        "set or remove the own mailbox of a subscription (password on stdin), or take it over from the KAS account",
+        writes=True,
+        example="printf '%s' \"$PASSWORD\" | agent-platform subscriptions mailbox --id <subscription_id> "
+        "--mailbox-host imap.example.com --mailbox-user me --mailbox-email me@example.com --mailbox-password-stdin",
+        words="postfach eigenes abo imap passwort kas all-inkl übernehmen mailbox own subscription password take over",
+        then="agent-platform subscriptions mailbox --from-kas --all-missing --dry-run",
+    )
+    sub.add_argument("--id", help="the subscription (with --from-kas: instead of --all-missing)")
+    _mailbox_options(sub)
+    sub.add_argument("--clear", action="store_true", help="remove the own mailbox (the single mailbox is used again)")
+    sub.add_argument("--check", action="store_true", help="let a platform device sign in to the own mailbox")
+    sub.add_argument(
+        "--from-kas",
+        action="store_true",
+        help="take the mailbox over from the stored KAS account: REPLACES the mail account's password at the provider",
+    )
+    sub.add_argument("--all-missing", action="store_true", help="with --from-kas: every subscription without one")
+    sub.add_argument("--dry-run", action="store_true", help="with --from-kas: only list what would change")
+    sub.add_argument("--device", help="the platform device of the check (default: an online one that can do it)")
+    sub.add_argument("--wait", type=int, default=DEFAULT_WAIT_S, help="seconds to wait for the check (0-600)")
+
+
 def register(tree: Tree) -> None:
     group = tree.group("subscriptions", "Claude subscriptions logged in on a platform device")
     tree.command(
@@ -1072,22 +1116,7 @@ def register(tree: Tree) -> None:
     sub.add_argument("--click", help="X,Y: a person's click into the picture (fractions of width and height)")
     sub.add_argument("--relay", action="store_true", help="give the automation up: continue with link and code")
     sub.add_argument("--wait", type=int, default=10, help="seconds to wait for the next picture after a click")
-    sub = tree.command(
-        group,
-        "mailbox",
-        mailbox,
-        "set or remove the own mailbox of a subscription (password on stdin)",
-        writes=True,
-        example="printf '%s' \"$PASSWORD\" | agent-platform subscriptions mailbox --id <subscription_id> "
-        "--mailbox-host imap.example.com --mailbox-user me --mailbox-email me@example.com --mailbox-password-stdin",
-        words="postfach eigenes abo imap passwort mailbox own subscription password",
-    )
-    sub.add_argument("--id", required=True)
-    _mailbox_options(sub)
-    sub.add_argument("--clear", action="store_true", help="remove the own mailbox (the single mailbox is used again)")
-    sub.add_argument("--check", action="store_true", help="let a platform device sign in to the own mailbox")
-    sub.add_argument("--device", help="the platform device of --check (default: an online one that can do it)")
-    sub.add_argument("--wait", type=int, default=DEFAULT_WAIT_S, help="seconds to wait for the check (0-600)")
+    _register_mailbox(tree, group)
     sub = tree.command(
         group,
         "login",

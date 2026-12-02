@@ -63,6 +63,7 @@ from agent_platform.credentials import (
     revocable,
     valid_body,
     valid_dfx_debug,
+    valid_kas,
     valid_mailbox,
 )
 from agent_platform.devicereq import choose_device, finish, resume, show_in_browser, submit, wait
@@ -80,7 +81,7 @@ GH_HOST = "github.com"
 GH_TIMEOUT_S = 30
 
 
-def summary(kind: str, body: dict[str, Any]) -> dict[str, Any]:
+def summary(kind: str, body: dict[str, Any]) -> dict[str, Any]:  # noqa: PLR0911 - one return per kind
     """What of a checked body may be shown: never a token, key or password."""
     if kind == "github":
         return {
@@ -100,6 +101,8 @@ def summary(kind: str, body: dict[str, Any]) -> dict[str, Any]:
     if kind == "personal_rules":
         # the text itself: `agent-platform rules show` (ADR-344)
         return {"characters": len(body["text"])}
+    if kind == "kas":
+        return {"login": body["login"]}
     return {}
 
 
@@ -202,6 +205,20 @@ def set_mailbox(account: Account, args: Any, password: str) -> dict[str, Any]:
     if not valid_mailbox(body):
         raise PlatformError("invalid_argument")
     return {**put_record(account, "mailbox", body, keep_release), "kind": "mailbox"}
+
+
+def set_kas(account: Account, args: Any, password: str) -> dict[str, Any]:
+    """`credentials set-kas`: the login of the KAS account at the mail provider that holds the subscriptions'
+    mailboxes (`subscriptions mailbox --from-kas`). The password comes from standard input only, like the password of
+    `set-mailbox`; it is never printed."""
+    body = {"login": args.login.strip(), "password": password.removesuffix("\n")}
+    if not valid_kas(body):
+        body.clear()
+        raise PlatformError("invalid_argument", reason="kas")
+    result = put_record(account, "kas", body)
+    login = body["login"]
+    body.clear()
+    return {**result, "kind": "kas", "login": login}
 
 
 DFX_DEBUG = "dfx_debug"
@@ -400,6 +417,10 @@ def _mailbox_command(account: Account, args: Any, context: Context) -> dict[str,
     return set_mailbox(account, args, context.read_stdin())
 
 
+def _kas_command(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    return set_kas(account, args, context.read_stdin())
+
+
 def _dfx_debug_command(account: Account, args: Any, context: Context) -> dict[str, Any]:
     return set_dfx_debug(account, args, context.read_stdin())
 
@@ -459,6 +480,17 @@ def register(tree: Tree) -> None:
     sub.add_argument("--imap-port", type=int, default=993)
     sub.add_argument("--imap-user", required=True)
     sub.add_argument("--email", required=True)
+    sub = tree.command(
+        group,
+        "set-kas",
+        _kas_command,
+        "store the login of the KAS account that holds the subscriptions' mailboxes (password on stdin)",
+        writes=True,
+        example="printf '%s' \"$KAS_PASSWORD\" | agent-platform credentials set-kas --login w0000000",
+        words="kas all-inkl technische verwaltung postfächer mailanbieter zugang mail provider hosting login",
+        then="agent-platform subscriptions mailbox --from-kas --all-missing --dry-run",
+    )
+    sub.add_argument("--login", required=True, help="the KAS login of the account (not its password)")
     sub = tree.command(
         group,
         "set-dfx-debug",

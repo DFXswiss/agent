@@ -26,7 +26,7 @@ from http.server import ThreadingHTTPServer
 from types import FrameType
 from typing import Any
 
-from agent_guest import capacity, registry
+from agent_guest import capacity, memory, registry
 from agent_guest.apisock import ApiClient
 from agent_guest.config import ConfigError, GuestConfig, load_config
 from agent_guest.routing import Handler, Router
@@ -106,9 +106,12 @@ def main(argv: Sequence[str] | None = None, environ: Mapping[str, str] | None = 
         threading.Thread(target=server.shutdown, daemon=True).start()
 
     previous = {sig: signal.signal(sig, on_signal) for sig in (signal.SIGTERM, signal.SIGINT)}
+    # freed heap of the handler threads goes back to the kernel (memory.py, HOT-55)
+    trimmer = memory.start_trimmer()
     try:
         server.serve_forever(0.05)
     finally:
+        trimmer.stop()
         for sig, handler in previous.items():
             signal.signal(sig, handler)
         server.server_close()
