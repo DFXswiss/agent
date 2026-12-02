@@ -47,7 +47,6 @@ from agent_hub.orgs.append import (
     hub_error,
     members,
     persist_range,
-    require_alongside,
     store_batch_events,
 )
 
@@ -153,7 +152,6 @@ def create_org(
     if _existing(connection, org_id, default_wg, genesis, appender):
         unchanged()
         return Created(org_id, default_wg, replayed=True, result=None)
-    require_alongside([genesis])  # ADR-432: an agent member never supersedes the user's other agents
     identity = logs.identity_keys(connection, appender.actor_id)
     pub = cast(dict[str, str], body["pub"])
     if identity is None or identity != (pub["kem"], pub["sig"]):

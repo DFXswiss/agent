@@ -62,6 +62,9 @@ with warnings.catch_warnings():
     from starlette.testclient import TestClient
 
 TEST_POSTGRES = "AGENT_HUB_TEST_POSTGRES"
+CURRENT_RUNNER_FEATURES = ["log.agents_alongside"]
+"""What a device of the tests announces unless a test says otherwise: the runner of this release verifies agents added
+`alongside` (ADR-432), so an organization with devices accepts them."""
 MIN_SERVER_VERSION = 160000
 LOOPBACK_HOSTS = frozenset({"localhost", "::1"})
 ROLE_ATTRIBUTES = sql.SQL("LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS")
@@ -396,7 +399,8 @@ class KeyRing:
             )
             connection.execute(
                 "INSERT INTO hub.device (id, kind, kem_pub, sig_pub, owner_org, state, enrolled_at, agent_version, os,"
-                " arch, capacity, updated_at) VALUES (%s, %s, %s, %s, %s, %s, %s, '0.1.0', 'macos', 'arm64', %s, %s)",
+                " arch, capacity, updated_at, features)"
+                " VALUES (%s, %s, %s, %s, %s, %s, %s, '0.1.0', 'macos', 'arm64', %s, %s, %s)",
                 (
                     device,
                     kind,
@@ -407,6 +411,7 @@ class KeyRing:
                     now,
                     Jsonb({}),
                     now,
+                    CURRENT_RUNNER_FEATURES,
                 ),
             )
         principal = Principal(

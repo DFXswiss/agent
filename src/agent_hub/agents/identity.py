@@ -10,7 +10,7 @@
   member - no more, no fewer (`409 agent_batches_incomplete`, `detail.orgs`: the orgs missing or not expected) - each
   through the ordinary append path (`agent_hub.orgs.append.append_batch`: `check_batch`, W3 with `wrapped_by` = the
   user, storage, audit), each adding exactly this agent with exactly this generation and certificate (`agent_add` by
-  the user; an agent of the user with a lower generation is replaced by it, ADR-082 section 9.1), then the
+  the user with `alongside: true`, ADR-432: the user's other agents stay, the older form is `409 client_outdated`), then the
   `cred_wraps` (the user's `CK` wrapped to the agent; the current epoch is required while the user has one and is in
   an organization: else `agent_batches_incomplete` with the epoch in `detail.expected`). The verified logs after the
   batches are handed to the wrap check, so nothing is cached before the commit (E-19).
@@ -33,7 +33,7 @@ from agent_hub.auth.keys import Principal
 from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.errors import HubError
 from agent_hub.orgs import logs
-from agent_hub.orgs.append import AGENT_APPENDER, Appender, AppendResult, append_batch
+from agent_hub.orgs.append import AGENT_APPENDER, Appender, AppendResult, append_batch, require_alongside
 from agent_hub.stream.publish import Audience
 from agent_hub.wraps.rules import cred_epoch, store_wraps
 
@@ -124,6 +124,8 @@ def apply_batches(
     missing, unexpected = active - set(given), set(given) - active
     if missing or unexpected:
         raise HubError("agent_batches_incomplete", detail={"orgs": _orgs(missing | unexpected)})
+    for batch in batches:
+        require_alongside(batch.entries)  # ADR-432: the new agent joins the user's other agents
     appender = Appender(str(user), "user")
     public = {"kem": b64u_encode(pub[0]), "sig": b64u_encode(pub[1])}
     results = []

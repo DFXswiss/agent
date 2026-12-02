@@ -212,6 +212,7 @@ def test_a_batch_without_exactly_this_agent_by_another_principal_or_forged_is_re
         pub=agent.identity.public(),
         gen=1,
         cert=body["cert"],
+        alongside=True,
     )
     batch = {"org": draft.id, "expected_seq": 1, "entries": draft.pending(), "wraps": []}
     draft.drop_pending()
@@ -539,7 +540,27 @@ def test_the_agent_founds_an_org_of_its_user_and_accepts_an_invitation_for_it(wo
     own = own_agent(hub, user, [])
     agent = own.actor
     client = own.agent.client(hub)
-    member = {"id": agent.id, "pub": own.agent.identity.public(), "gen": 1, "cert": own.confirm.body["cert"]}
+    member = {
+        "id": agent.id,
+        "pub": own.agent.identity.public(),
+        "gen": 1,
+        "cert": own.confirm.body["cert"],
+        "alongside": True,
+    }
+    # ADR-432: the member in the older form, which would replace the user's other agents, is refused
+    older = world.org(user)
+    older.add(
+        "genesis",
+        user,
+        signer=own.agent.identity,
+        subject=user.id,
+        pub=user.pub,
+        default_wg=older.default_wg,
+        private=False,
+        agent={key: value for key, value in member.items() if key != "alongside"},
+    )
+    outdated = client.post("/v1/orgs", json={"genesis": older.entries[0], "wraps": [], "events": []})
+    assert (outdated.status_code, outdated.json()) == (409, {"error": "client_outdated"})
     draft = world.org(user)
     draft.add(
         "genesis",

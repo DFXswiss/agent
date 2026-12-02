@@ -340,8 +340,10 @@ def alongside(body: Body) -> bool:
 
 
 def require_alongside(entries: Sequence[object]) -> None:
-    """ADR-432: a new agent is always added `alongside` (`409 client_outdated` otherwise): the hub no longer revokes
-    a user's other agents when one is added, so an entry that would replace them in the log is refused."""
+    """ADR-432: a client adds a new agent only `alongside` (`409 client_outdated` otherwise): the hub no longer revokes
+    a user's other agents when one is added, so an entry that would replace them in the log is refused. Checked by the
+    routes that take entries from a client (`POST /v1/orgs`, `POST /v1/orgs/{org}/log`, the confirmation batches),
+    before the batch; the log rules themselves keep reading the older form."""
     for entry in entries:
         body = _body(entry)
         if body is None:
@@ -429,7 +431,6 @@ def append_batch(
     if org is None:
         raise HubError("not_found")
     require_authored(entries, appender)
-    require_alongside(entries)
     platform = logs.platform_state(connection, root_key)
     log = logs.verified_log(connection, org, platform)
     if expected_seq != org.head_seq + 1:
