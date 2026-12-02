@@ -91,6 +91,7 @@ than 48 h are dropped before push, counted in `agent_runner_device_metrics_dropp
 | `agent_runner_vm_cpu_ratio`, `agent_runner_vm_memory_bytes`, `agent_runner_vm_memory_limit_bytes`, `agent_runner_vm_disk_used_bytes`, `agent_runner_vm_disk_limit_bytes`, `agent_runner_vm_uptime_seconds` | gauge | `vm`, `wg` |
 | `agent_runner_vm_network_receive_bytes_total` / `_transmit_bytes_total` | counter | `vm`, `wg` |
 | `agent_runner_vm_sessions` | gauge | `vm`, `wg`, `state` |
+| `agent_runner_vm_guest_service_memory_bytes`, `agent_runner_vm_guest_service_threads` (resident memory and threads of `agent-guest-control` and `agent-guest-api` inside the VM, guest `GET /v1/metrics` `services`; HOT-55) | gauge | `vm`, `wg`, `service` (`control`, `api`) |
 | `agent_runner_session_cpu_ratio`, `agent_runner_session_memory_bytes`, `agent_runner_session_memory_limit_bytes`, `agent_runner_session_workspace_bytes`, `agent_runner_session_runtime_seconds` | gauge | `vm`, `session` |
 | `agent_runner_session_io_read_bytes_total` / `_write_bytes_total`, `agent_runner_session_oom_kills_total`, `agent_runner_session_hook_denies_total`, `agent_runner_session_hook_errors_total`, `agent_runner_session_sandbox_denials_total`, `agent_runner_session_egress_denied_total`, `agent_runner_session_model_tokens_total` (`direction`) | counter | `vm`, `session` |
 
@@ -139,6 +140,8 @@ Alert rules (all `severity` + `component="agent-platform"`):
 | `agent-runner-agent-start-timeout` (HOT-42) | `sum by (server)(increase(agent_runner_device_start_timeouts_total[15m])) > 0` (log line `runner.session agent_start_timeout` names the session) | 0m |
 | `agent-runner-outbox-rejected` | `increase(agent_runner_device_outbox_rejected_total[15m]) > 0` (log lines `runner.sync item_rejected` and `runner.alert session_transition_rejected` / `outbox_item_rejected` name kind, code and states; HOT-44) | 0m |
 | `agent-runner-subscription-unmeasurable` | `agent_runner_subscription_unmeasurable_seconds > 1800` (warning; the gauge is an age) | 0m |
+| `agent-runner-guest-memory-high` (HOT-55) | `sum by (server, vm)(agent_runner_vm_guest_service_memory_bytes) > 300 MB` (a fresh VM: about 50 MB; restart: `runbooks/guest-services-restart.md`) | 15m |
+| `agent-runner-guest-memory-growing` (HOT-55) | `min_over_time(sum by (server, vm)(…)[1h:1m]) - min_over_time(sum by (server, vm)(…)[1h:1m] offset 2h) > 100 MB` (the floor of the last hour rose; short peaks do not count) | 30m |
 
 Every line of the runner log (`runner.err.log`) starts with its time, `ts=<RFC 3339 UTC with milliseconds>`, as its
 first `key=value` field (HOT-42, `agent_runner.logstamp`), so a fact line can be placed in time and parsed.

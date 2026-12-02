@@ -485,3 +485,21 @@ def test_the_operator_subscriptions_are_listed_by_state_and_file_without_tokens(
     assert "agent_runner_operator_subscription_files" in text
     assert "agent_runner_operator_subscription_sessions{" not in text
     assert "agent_runner_operator_subscription_newest_change_age_seconds " not in text
+
+
+def test_the_guest_services_of_a_vm_are_gauges_for_the_alerts() -> None:
+    """HOT-55: `agent-runner-guest-memory-high` and `-growing` watch these gauges; a VM whose guest reports no
+    services has no series."""
+    from agent_runner.metrics.parsers import GuestService  # noqa: PLC0415
+
+    found = snapshot()
+    services = {"control": GuestService(31_000_000, 12), "api": GuestService(22_000_000, 5)}
+    found = replace(found, vms=(replace(found.vms[0], guest_services=services), *found.vms[1:]))
+    text = textfile.render(textfile.metrics_of(found))
+    labels = f'vm="vm-0a1b2c3d",wg="{WG}"'
+    assert f'agent_runner_vm_guest_service_memory_bytes{{{labels},service="api"}} 22000000' in text
+    assert f'agent_runner_vm_guest_service_memory_bytes{{{labels},service="control"}} 31000000' in text
+    assert f'agent_runner_vm_guest_service_threads{{{labels},service="control"}} 12' in text
+    assert "# TYPE agent_runner_vm_guest_service_memory_bytes gauge" in text
+    series = [line for line in text.splitlines() if line.startswith("agent_runner_vm_guest_service_memory_bytes{")]
+    assert len(series) == 2

@@ -24,7 +24,8 @@ lost for good. Names that are no UTF-8 are skipped (they could not be journaled)
 A record is ``session.file {path, op, sha256, size, patch?}`` and only written for a change not reported before. The
 patch is a unified diff against the last known content when both versions are UTF-8 text of at most
 ``TEXT_CACHE_FILE`` bytes (a new file is diffed against nothing) and the diff has at most ``PATCH_LIMIT`` bytes; the
-known contents of one session are kept in memory up to ``TEXT_CACHE_TOTAL`` bytes.
+known contents of one session are kept in memory up to ``TEXT_CACHE_TOTAL`` bytes, those of all sessions of the process
+up to ``TEXT_CACHE_BUDGET`` (``TextBudget``, HOT-55); ``release()`` gives a session's share back when its capture ends.
 
 Floods (HOT-06, ADR-057):
 
@@ -56,6 +57,7 @@ import sys
 import tempfile
 import threading
 import time
+import weakref
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -68,7 +70,12 @@ SCAN_SECONDS = 5.0
 HASH_LIMIT = 10 * 1024 * 1024
 PATCH_LIMIT = 64 * 1024
 TEXT_CACHE_FILE = 256 * 1024
-TEXT_CACHE_TOTAL = 16 * 1024 * 1024
+TEXT_CACHE_TOTAL = 4 * 1024 * 1024
+"""Known contents one session's scanner keeps for patches (HOT-55: was 16 MiB per session without a total, which held
+up to 224 MiB of file contents in the control process with 14 sessions)."""
+TEXT_CACHE_BUDGET = 32 * 1024 * 1024
+"""Known contents all scanners of the control process keep together (``TextBudget``); a file beyond it is reported
+without a patch on its next change, as one beyond ``TEXT_CACHE_FILE`` always was."""
 MAX_ENTRIES = 100_000
 MAX_DEPTH = 64
 MAX_REL_PATH = 4096
@@ -193,6 +200,36 @@ def make_patch(rel: str, old: bytes | None, new: bytes | None, created: bool = F
     return patch if len(patch.encode("utf-8")) <= PATCH_LIMIT else None
 
 
+class TextBudget:
+    """The bytes of known contents all scanners of a process may keep together (thread-safe)."""
+
+    def __init__(self, limit: int = TEXT_CACHE_BUDGET) -> None:
+        self.limit = limit
+        self.used = 0
+        self._lock = threading.Lock()
+
+    def take(self, size: int) -> bool:
+        """Reserve ``size`` bytes; False (nothing reserved) when they do not fit."""
+        with self._lock:
+            if self.used + size > self.limit:
+                return False
+            self.used += size
+            return True
+
+    def give(self, size: int) -> None:
+        """Return ``size`` bytes (a negative size takes them back unconditionally: a restored state)."""
+        with self._lock:
+            self.used = max(0, self.used - size)
+
+
+TEXT_BUDGET = TextBudget()
+
+
+def _give_back(budget: TextBudget, held: list[int]) -> None:
+    budget.give(held[0])
+    held[0] = 0
+
+
 @dataclass(frozen=True)
 class Known:
     mtime_ns: int
@@ -236,6 +273,7 @@ class WorkspaceScanner:
         *,
         limits: Limits = DEFAULT_LIMITS,
         monotonic: Callable[[], float] = time.monotonic,
+        budget: TextBudget | None = None,
     ) -> None:
         self.journal = journal
         self.session_id = session_id
@@ -243,9 +281,13 @@ class WorkspaceScanner:
         self.uid = uid
         self.limits = limits
         self.monotonic = monotonic
+        self.budget = TEXT_BUDGET if budget is None else budget
         self.known: dict[str, Known] = {}
         self._texts: dict[str, bytes] = {}
         self._text_bytes = 0
+        # The bytes this scanner holds of the budget; a scanner dropped without ``release`` gives them back.
+        self._held = [0]
+        weakref.finalize(self, _give_back, self.budget, self._held)
         self._window_start: float | None = None
         self._window_files = 0
         self._window_bytes = 0
@@ -494,10 +536,27 @@ class WorkspaceScanner:
     def _remember(self, rel: str, content: bytes | None) -> None:
         previous = self._texts.pop(rel, None)
         if previous is not None:
-            self._text_bytes -= len(previous)
-        if content is not None and self._text_bytes + len(content) <= TEXT_CACHE_TOTAL:
+            self._set_text_bytes(self._text_bytes - len(previous))
+        if (
+            content is not None
+            and self._text_bytes + len(content) <= TEXT_CACHE_TOTAL
+            and self.budget.take(len(content))
+        ):
             self._texts[rel] = content
             self._text_bytes += len(content)
+            self._held[0] = self._text_bytes
+
+    def _set_text_bytes(self, value: int) -> None:
+        """Set the cached bytes of this scanner and give the difference back to (or take it from) the budget."""
+        self.budget.give(self._text_bytes - value)
+        self._text_bytes = value
+        self._held[0] = value
+
+    def release(self) -> None:
+        """Drop the cached texts (the session's capture ended); their bytes go back to the process budget."""
+        with self._lock:
+            self._texts = {}
+            self._set_text_bytes(0)
 
     @contextmanager
     def _staged(self) -> Iterator[None]:
@@ -508,7 +567,9 @@ class WorkspaceScanner:
         try:
             yield
         except BaseException:
-            self.known, self._texts, self._text_bytes = known, texts, text_bytes
+            self.known, self._texts = known, texts
+            # The restored texts were held before: their bytes are taken back even beyond the budget (briefly).
+            self._set_text_bytes(text_bytes)
             self._window_start, self._window_files, self._window_bytes = window
             raise
 

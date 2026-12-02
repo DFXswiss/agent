@@ -21,6 +21,7 @@ from pathlib import Path
 
 from agent_runner.metrics import counters, textfile
 from agent_runner.metrics.device import DeviceValues
+from agent_runner.metrics.parsers import GuestService
 from agent_runner.metrics.session import SessionEntry
 from agent_runner.metrics.snapshot import DeviceEntry, Snapshot, VmEntry
 from agent_runner.quota.need import Need
@@ -90,8 +91,9 @@ def snapshot(wall: float, step: int = 0, capacity_low: bool = False) -> Snapshot
         net_rx_bytes=1000 + 4096 * step,
         net_tx_bytes=2000 + 2048 * step,
         sessions={"working": 1, "stopped": 1},
+        guest_services={"control": GuestService(60_000_000 + 1000 * step, 30), "api": GuestService(30_000_000, 6)},
     )
-    pool = replace(running, vm_id=POOL_VM, wg_id=None, state="pool", probe_ok=False, sessions={})
+    pool = replace(running, vm_id=POOL_VM, wg_id=None, state="pool", probe_ok=False, sessions={}, guest_services={})
     stopped = replace(
         running,
         vm_id=STOPPED_VM,

@@ -387,3 +387,17 @@ def test_the_sampler_scans_the_operator_subscriptions_when_they_are_configured(t
     summary = Sampler(SimpleNamespace(config=config, log=io.StringIO()), tools(FakeRun({}))).operator()
     assert summary is not None
     assert (summary.problem, summary.states["usable"], summary.sessions) == (None, 1, {"a": 0})
+
+
+def test_the_vm_entry_carries_the_guest_services() -> None:
+    """HOT-55: the memory of the guest services goes from the guest's answer into the VM entry (textfile gauges)."""
+    from agent_runner.metrics.parsers import GuestMetrics, GuestService  # noqa: PLC0415
+
+    row = VmRow("vm-0a1b2c3d", "wp-test-arp-1", "g1", WG_A, ORG, "running", "x", 4, 8192, NOW, NOW, NOW)
+    services = {"control": GuestService(30_000_000, 12), "api": GuestService(20_000_000, 5)}
+    guest = GuestMetrics({"cpu_usage_usec": 5, "uptime_seconds": 1}, 0.1, (), services)
+    sampler = Sampler(SimpleNamespace(), tools(FakeRun({})))
+    entry = sampler._vm_entry(row=row, instance=None, host=None, guest=guest, clock=1.0, states={})
+    assert entry.guest_services == services
+    unanswered = sampler._vm_entry(row=row, instance=None, host=None, guest=None, clock=1.0, states={})
+    assert unanswered.guest_services == {}

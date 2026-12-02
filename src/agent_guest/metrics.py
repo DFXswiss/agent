@@ -42,6 +42,9 @@ The control process (root) reads everything itself; nothing here runs inside a s
   session start never waits for ``nft``) and on every call, and removed once the session is no longer active.
   Without ``nft`` (or on any failure) the field is left out.
 
+``services`` (optional, HOT-55): resident memory and threads of ``agent-guest-control`` and ``agent-guest-api``
+(``memory.service_memory``: the processes of each unit's cgroup), left out when neither unit has a cgroup.
+
 Sessions are all cached active ones (state not ``stopped``/``failed``; no cap, ADR-088 section 3), sorted by ID; the
 runner keeps the last values of an ended session itself.
 """
@@ -59,6 +62,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from agent_guest import memory
 from agent_guest.control import ControlContext
 from agent_guest.routing import HttpError
 from agent_guest.sandbox.unit import UNIT_PREFIX
@@ -548,7 +552,11 @@ class Collector:
                 if egress is not None and session.id in egress:
                     values["egress_denied"] = egress[session.id]
                 listed.append(values)
-            return {"vm": vm, "sessions": listed}
+            answer: dict[str, Any] = {"vm": vm, "sessions": listed}
+            services = memory.service_memory(self.sources.cgroup_root, self.sources.proc_root)
+            if services:
+                answer["services"] = services
+            return answer
 
 
 _COLLECTOR = "_metrics_collector"

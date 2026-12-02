@@ -149,8 +149,25 @@ def _no_constant(name: str) -> object:
     raise ValueError(name)
 
 
+LARGE_JSON = 1024 * 1024
+"""Bodies above this size are parsed at most ``LARGE_PARSES`` at a time (HOT-55)."""
+LARGE_PARSES = 2
+_large_parses = threading.BoundedSemaphore(LARGE_PARSES)
+
+
 def parse_json(data: bytes) -> Any:
-    """Strict JSON: UTF-8, no duplicate keys, no ``NaN``/``Infinity``, bounded nesting; raises ``ValueError``."""
+    """Strict JSON: UTF-8, no duplicate keys, no ``NaN``/``Infinity``, bounded nesting; raises ``ValueError``.
+
+    Parsing needs several times the size of the text (the decoded string and one object per value): a body above
+    ``LARGE_JSON`` (model requests up to 32 MiB, hook bodies up to 16 MiB) waits until fewer than ``LARGE_PARSES`` are
+    parsed, so many parallel sessions cannot add up their peaks (HOT-55). Parsing takes milliseconds per MiB."""
+    if len(data) <= LARGE_JSON:
+        return _parse(data)
+    with _large_parses:
+        return _parse(data)
+
+
+def _parse(data: bytes) -> Any:
     try:
         return json.loads(data.decode("utf-8"), object_pairs_hook=_no_duplicates, parse_constant=_no_constant)
     except RecursionError:

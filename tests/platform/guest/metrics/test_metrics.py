@@ -562,3 +562,27 @@ def test_counts_of_ended_sessions_are_forgotten(context: ControlContext, tmp_pat
     context.state.save_session(replace(make_session(), uid=-1, state="stopped"))
     collector.collect(context)
     assert collector.journal.counts == {}
+
+
+def test_the_guest_services_are_reported_when_their_units_exist(
+    context: ControlContext, tmp_path: Path, schemas: SchemaSet
+) -> None:
+    """HOT-55: resident memory and threads of both guest services, from the processes of their unit cgroups."""
+    proc = copy_proc(tmp_path)
+    cgroup = tmp_path / "cgroup"
+    shutil.copytree(FIXTURES / "cgroup", cgroup)
+    for pid, rss_kb, threads in ((4100, 30000, 12), (4200, 20000, 5)):
+        (proc / str(pid)).mkdir()
+        (proc / str(pid) / "status").write_text(f"VmRSS:\t{rss_kb} kB\nThreads:\t{threads}\n", encoding="ascii")
+    for unit, pid in (("agent-guest-control.service", 4100), ("agent-guest-api.service", 4200)):
+        (cgroup / "system.slice" / unit).mkdir(parents=True)
+        (cgroup / "system.slice" / unit / "cgroup.procs").write_text(f"{pid}\n", encoding="ascii")
+    found = replace(sources(tmp_path), proc_root=str(proc), cgroup_root=str(cgroup))
+    collected = metrics.Collector(found).collect(context)
+    assert collected["services"] == {
+        "control": {"rss_bytes": 30000 * 1024, "threads": 12},
+        "api": {"rss_bytes": 20000 * 1024, "threads": 5},
+    }
+    assert schemas.errors("guest/metrics.response.json", collected) == []
+    # the fixture tree without the units (another init system): no `services` at all
+    assert "services" not in metrics.Collector(sources(tmp_path)).collect(context)

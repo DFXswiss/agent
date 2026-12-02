@@ -230,6 +230,7 @@ class Capture:
             capture.thread.join(5)
         self._stop_run(capture)
         _logged("workspace scan", lambda: self.scan(capture.session, capture.scanner))
+        capture.scanner.release()
 
     def close(self) -> None:
         """Stop every capture of this process and wait for its threads (the control process stops); the follower
