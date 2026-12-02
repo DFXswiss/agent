@@ -41,8 +41,12 @@ then the round does nothing for the candidate (`skipped reason=prompt_waiting`) 
    The base tip and the branch head are remembered (`Seen`, `quiet_heads`), so the next round costs two ref reads
    until one of them moves - the branch's own later commits may conflict with this base tip, and that conflict is
    told (log `quiet`). A merge of the keeper on an older tip whose notice was never handed over is still handed over
-   (`_untold_merge`). Steps 5 and 6 below act only for a branch whose migration numbers the base took: that branch
-   must change anyway;
+   (`_untold_merge`). Steps 5 and 6 below act only for a branch whose migration numbers the base took and that the
+   keeper can renumber: that branch must change anyway;
+4b. **clean, with findings the keeper renames nothing for** (a changed base migration, a name that is not
+   `NNNN_<name>.sql`, a rename held back): the row and notice `findings` without a merge - the session makes the
+   change itself; the same findings on a later base tip are not told again once their notice reached the session
+   (`findings_told`, in memory, written by `_hand_over`) and that round is quiet;
 5. **clean** and the session's workspace equals the branch head (the session is `idle`, no merge of the repository is
    prepared or committed and unpushed, and a fresh export has exactly the head's files - and, where the directory holds
    git's modes (`checkout.modes_kept`, HOT-62), their modes - the workspace protection of
@@ -149,6 +153,10 @@ STAND_IN_TYPE = "github.push"
 LINE = speaker.check(speaker.PLATFORM_BRANCH)
 CAUSE = "branch"
 MERGED, STALE, CONFLICT, BEHIND, MERGING = "merged", "stale", "conflict", "behind", "merging"
+FINDINGS = "findings"
+"""A clean base with a finding of the branch's migrations the keeper renames nothing for (step 4b): told, never merged
+(runner migration `0059_keeper_findings`)."""
+FINDINGS_ATTRIBUTE = "github_keeper_findings_told"
 QUIET = "quiet"
 """The outcome of a clean base without a finding of the branch's migration numbers (step 4a): never a row, never a
 notice."""
@@ -177,6 +185,12 @@ TEXTS = {
         " Conflicting files ({count}): {paths}. If this task still works on the pull request, fix them now, as part of"
         " your work: github.merge_base, resolve, github.commit with merge: true, github.push. Then run the checks your"
         " repository's rules require for the new head, and go on with your work; never wait for {base} to stop moving."
+    ),
+    FINDINGS: (
+        "The migrations of the branch {branch} of pull request #{number} ({repo}) need a change against {base} that the"
+        " platform does not make itself (below); {base} merges without conflicts, so no merge of it is needed. Make the"
+        " change in a commit of your own as part of your work, then run the checks your repository's rules require for"
+        " the new head, and go on with your work; never wait for {base} to stop moving."
     ),
     BEHIND: (
         "{base} took migration numbers of the branch {branch} of pull request #{number} ({repo}) (below); it merges"
@@ -536,6 +550,20 @@ async def _switch(deliverer: Any, session_id: str, marker: int | None) -> Any:
         yield
 
 
+def told_only(
+    found: Computed, plan: keeper_migrations.Plan, told: str
+) -> tuple[str, str | None, list[str], str] | None:
+    """Steps 4, 4a and 4b of the module docstring: the outcome of a round that never merges, None when the keeper
+    may merge (the base took migration numbers it renumbers)."""
+    if found.conflicts:
+        return CONFLICT, None, sorted(found.conflicts), told
+    if not told:
+        return QUIET, None, [], ""  # step 4a: a moved base alone never asks a session to do anything (ADR-497)
+    if not plan.renames:
+        return FINDINGS, None, [], told  # step 4b: nothing the keeper renames, so nothing to merge (ADR-497)
+    return None
+
+
 async def act(
     deliverer: Any,
     session: LocalSession,
@@ -547,7 +575,8 @@ async def act(
     signer: Signer | None,
 ) -> tuple[str, str | None, list[str], str]:
     """Steps 3 to 6 of the module docstring: `(outcome, merge sha, conflicting paths, migration note)`; a merged or
-    stale outcome has its row written already (`_merged`), a `QUIET` one (step 4a) gets none."""
+    stale outcome has its row written already (`_merged`), a `QUIET` one (step 4a) gets none, a `FINDINGS` one
+    (step 4b) is never merged."""
     env: SessionEnv = deliverer.env
     marker = await _marker(env, session.id)
     head = await merge_base.tree_files(client, item.repo, pull.head_sha)
@@ -555,10 +584,9 @@ async def act(
     series = await keeper_migrations.declared(client, item.repo, found.b)
     plan = keeper_migrations.check(series, found.o, head, found.b)
     told = keeper_migrations.note(plan, pull.base_ref, merged=False)
-    if found.conflicts:
-        return CONFLICT, None, sorted(found.conflicts), told
-    if not told:
-        return QUIET, None, [], ""  # step 4a: a moved base alone never asks a session to do anything (ADR-497)
+    unmerged = told_only(found, plan, told)
+    if unmerged is not None:
+        return unmerged
     # the workspace is exported only for a merge the keeper may make (ADR-497: never for a quiet round)
     clean = await workspace_is_head(env, session, item.repo, head, scratch)
     if not clean or signer is None:
@@ -576,13 +604,10 @@ async def act(
             await merge_base.fill(env.context, client, item.repo, (pull.base_sha,), wanted=wanted, store=found.store)
         except merge_base.TooManyBlobs:
             return BEHIND, None, [], told
-    done: list[tuple[str, str]] = []
-    edited: list[str] = []
-    left: list[str] = []
-    if plan.renames:
-        found.result, edited, done, left = await bulkio.run(
-            keeper_migrations.apply, plan, found.result, found.b, found.store
-        )
+    # a merge happens only with renames (`told_only`, step 4b)
+    found.result, edited, done, left = await bulkio.run(
+        keeper_migrations.apply, plan, found.result, found.b, found.store
+    )
     told = keeper_migrations.note(plan, pull.base_ref, merged=True, edited=edited, done=done, left=left)
     sha = await merge_commit(client, item.repo, pull, found, signer, migrations=told)
     outcome = await _merged(deliverer, session, item, client=client, pull=pull, found=found, sha=sha, marker=marker)
@@ -813,6 +838,8 @@ async def _hand_over(
     notice = prompt_id(item, pull.base_sha, row.created_at)
     if await notify(deliverer, item.session_id, notice, notice_text(row, item, pull, text)):
         await _told(env, item, pull)
+        if row.outcome == FINDINGS:  # step 4b: told only once it reached the session
+            findings_told(env.context)[item.key()] = migrations
         if untold:
             async with env.transaction() as conn:
                 await conn.execute(
@@ -862,6 +889,16 @@ async def keep(deliverer: Any, item: Candidate) -> str | None:
         raise Skip("not_connected") from None
     finally:
         quota.CALLER.reset(caller)
+
+
+def findings_told(context: Any) -> dict[tuple[str, str, int], str]:
+    """Candidate key -> the migration note of the findings told last (step 4b; in memory, so a restart of the daemon
+    tells them once more)."""
+    found: dict[tuple[str, str, int], str] | None = getattr(context, FINDINGS_ATTRIBUTE, None)
+    if found is None:
+        found = {}
+        setattr(context, FINDINGS_ATTRIBUTE, found)
+    return found
 
 
 HEADS_ATTRIBUTE = "github_keeper_quiet_heads"
@@ -1011,6 +1048,8 @@ async def _keep(
         )
     finally:
         await bulkio.run(snapshot.remove, env.context, name)
+    if outcome == FINDINGS and findings_told(env.context).get(item.key()) == migrations:
+        outcome = QUIET  # step 4b: the same findings were told for an earlier base tip - nothing new
     if outcome == QUIET:
         _line(env, f"quiet session_id={item.session_id}")
         if not await _untold_merge(deliverer, client, item, pull):

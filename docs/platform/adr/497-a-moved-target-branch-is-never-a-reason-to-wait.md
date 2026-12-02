@@ -58,7 +58,11 @@ is removed (`tests/platform/images/test_harness_rules.py`), and no sentence of t
   run the checks the repository's rules require for the new head and go on - never to wait for the base to stop.
 - **The base took migration numbers of the branch** (ADR-386 sections 1 and 3): the branch must change anyway, so the
   keeper still merges and renumbers when the workspace is the branch head (`merged`, `stale`), or names the numbers to
-  take (`behind`). Each notice says that the new head needs the checks the repository's rules require for a new head,
+  take (`behind`).
+- **A finding of the branch's migrations the keeper renames nothing for** (a changed base migration, a name that is
+  not `NNNN_<name>.sql`, a rename held back): no merge; the notice `findings` (runner migration `0059_keeper_findings`
+  adds the outcome) tells the session to make the change in a commit of its own, and the same finding on a later base
+  tip is not told again. Each notice says that the new head needs the checks the repository's rules require for a new head,
   to run them now, and never to wait for the target branch or merge it again without a conflict.
 - The sender line `PLATFORM_BRANCH` names a conflict or a migration renumbering, not a movement.
 - ADR-352 section 5 is amended: after a merge the tests the repository requires for the new head run at once; the
@@ -72,14 +76,17 @@ is not final (GitHub cannot say yet, the answer could not be handed over, a fail
 A case is:
 
 1. the session is `idle` or `suspended` and its last turn ended normally (`Stop`);
-2. its final text has a sentence that names the target branch moving (or standing still) together with waiting,
-   deferring or not testing, or that waits for a "final state" (narrow patterns, English and German, tested with the
-   observed sentences and with legitimate ones); a sentence whose negation is bound to the reason or the waiting
-   ("never a reason", "no reason to wait", "never wait") states the rule and is no excuse;
-3. the turn asked no person and finished nothing: no `human.question`, `human.approval`, `person.request`,
-   `task.complete`, `review.verdict` or passing test suite (`test.run` of kind `unit`, `integration` or `custom`; lint
-   and format are quick checks before it) since the start of its last turn (its last accepted prompt of a person or of
-   the platform);
+2. its final text has a clause that gives the target branch's moving as the reason to wait, stop or leave work for
+   later ("develop moved, so I wait", "since develop is a moving target I test at the end"), names it next to tests
+   or reviews left undone ("develop moved again, merged, not tested"), waits for it to stand still, or waits for a
+   "final state" (narrow patterns, English and German, tested with the observed sentences and with legitimate ones);
+   a clause whose negation is bound to the waiting ("never a reason to wait", "I did not wait for it", "won't wait",
+   "ich warte nicht") states the rule and is no excuse;
+3. the session waits for nobody and finished nothing: no `human.question`, `human.approval` or `person.request` since
+   the last prompt of a person (a person asked and not answered yet), no `task.complete` or `review.verdict` of the
+   task that succeeded in the last turn (also by a subagent), no `test.run` of the task still running and no
+   subagent at work; refused, denied, failed or expired operations count for nothing, and a passed test run is no
+   finished work (the reviews may still be deferred);
 4. GitHub reports no conflict for the session's open pull requests and at least one is still a draft (`mergeable`
    false or `mergeable_state` `dirty` is a conflict being resolved; every open one out of draft is finished work;
    a pull request that is closed, merged, outside the workgroup's repositories or refused for good (not found, gone,

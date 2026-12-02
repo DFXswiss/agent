@@ -191,6 +191,67 @@ def test_a_later_commit_of_the_branch_that_conflicts_with_a_quiet_base_is_told(
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
+def test_findings_the_keeper_renames_nothing_for_are_told_once_and_never_merged(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """ADR-497 step 4b: a migration name the keeper cannot fix is told without a merge, and a later move of the base
+    with the same finding tells nothing again."""
+    github = start_github(world=keyed_world(**{"db/mine.sql": "CREATE TABLE mine ();\n"}))
+    head = repo(github).refs["refs/heads/feature"]
+    advance(github, "main", THEIRS)
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await ready(r)
+        assert await keeper.keep(deliverer, item(sid)) == keeper.FINDINGS
+        [(_to, _id, text, line)] = files.prompts
+        assert line == keeper.LINE
+        assert "need a change against main that the platform does not make itself" in text
+        assert "mine.sql" in text
+        assert "never wait for main to stop moving" in text
+        advance(github, "main", {"docs/later.md": "later\n"})
+        assert await keeper.keep(deliverer, item(sid)) is None  # the same finding: nothing new
+        assert len(files.prompts) == 1
+        assert repo(github).refs["refs/heads/feature"] == head  # never merged
+        async with r.ok.env.pool.connection() as conn:
+            cur = await conn.execute("SELECT outcome FROM runner.branch_keeper")
+            assert await cur.fetchall() == [("findings",)]
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_a_findings_notice_that_could_not_be_handed_over_is_told_after_the_base_moved(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of ADR-497: the findings count as told only once their notice reached the session."""
+    github = start_github(world=keyed_world(**{"db/mine.sql": "CREATE TABLE mine ();\n"}))
+    advance(github, "main", THEIRS)
+    files = guest(tmp_path)
+    notify = keeper.notify
+    calls: list[Any] = []
+
+    async def flaky(*args: Any) -> bool:
+        calls.append(args)
+        return False if len(calls) == 1 else await notify(*args)
+
+    monkeypatch.setattr(keeper, "notify", flaky)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await ready(r)
+        assert await keeper.keep(deliverer, item(sid)) == keeper.FINDINGS
+        assert files.prompts == []  # a prompt of a person came first, say
+        assert keeper.findings_told(r.ok.kit.session_env.context) == {}
+        advance(github, "main", {"docs/later.md": "later\n"})  # the base moves before the notice is retried
+        assert await keeper.keep(deliverer, item(sid)) == keeper.FINDINGS
+        [(_to, _id, text, _line)] = files.prompts
+        assert "mine.sql" in text
+        advance(github, "main", {"docs/latest.md": "latest\n"})
+        assert await keeper.keep(deliverer, item(sid)) is None  # told now: nothing new
+        assert len(files.prompts) == 1
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
 def test_a_base_that_took_a_migration_number_is_merged_into_the_branch_and_the_workspace(
     store_dsn: str, start_github: Any, tmp_path: Path
 ) -> None:

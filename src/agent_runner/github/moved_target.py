@@ -12,22 +12,26 @@ A turn end is named by the ID of the session's last assistant message. Its check
 (runner migration `0058_moved_target`) and is final once its outcome is known - no excuse, legitimate, a conflict,
 nothing to work on, answered or exhausted - so a turn end is counted and answered once, also over a restart of the
 daemon. A check that is not final - GitHub cannot say yet, or the answer of a counted case could not be handed over -
-is repeated in the next tick; a counted case only retries the hand-over and reads nothing from GitHub again.
+is repeated in the next tick; a counted case only retries the hand-over and reads nothing from GitHub again. A
+session whose last check is final and that started no turn since (`settled`, `TURN_START`) costs one query per tick:
+its drafts are not read again.
 
 **Detection** - structured signals first, the session's text only as narrow as possible:
 
-1. the session is `idle` or `suspended` and its last turn ended normally (`subagents.results.turn_end` is `Stop`; a
-   `StopFailure` is `model.retry`'s);
-2. its final text (`subagents.results.final_text`) has a sentence that names the target branch moving (or standing
-   still) together with waiting, deferring or not testing, or that waits for a "final state" (`reason`, the patterns
-   `MOVED`, `HOLD`, `STILL`, `FINAL`; English and German); a sentence whose negation is bound to the reason or the
-   waiting (`NEGATED`: "never a reason", "no reason to wait", "kein Grund", "never wait") states the rule and is no
-   excuse;
-3. the turn did not end for a legitimate reason: no `human.question`, `human.approval` or `person.request` (a real
-   question, a request to a colleague), no `task.complete`, `review.verdict` or passing test suite (`test.run` of a
-   kind in `SUITES`; lint and format are quick checks before it) (finished work)
-   since the start of its last turn (`LEGITIMATE`, `TURN_START`: its last accepted prompt of a person or of the
-   platform);
+1. the session is `idle` or `suspended` and its last turn ended normally (its newest turn end in the session's drafts
+   is `Stop`; a `StopFailure` is `model.retry`'s);
+2. its final text (`subagents.results.final_text`) has a clause (a sentence, split at `;` and `:`) that gives the
+   target branch's moving as the reason to wait, stop or leave work for later (`CAUSES`: "develop moved, so I wait",
+   "since develop is a moving target I test at the end"), that names it next to tests or reviews left undone
+   ("develop moved again, merged, not tested"), that waits for it to stand still (`STILL`) or that waits for a "final
+   state" (`FINAL`); English and German. A clause whose negation is bound to the waiting (`NEGATED`: "never a reason
+   to wait", "I did not wait for it", "won't wait", "kein Grund zu warten", "ich warte nicht") states the rule and is
+   no excuse;
+3. the turn did not end for a legitimate reason (`LEGITIMATE`): a `human.question`, `human.approval` or
+   `person.request` of the session since the last prompt of a person (a person is asked and has not answered), a
+   `task.complete` or `review.verdict` of the task that succeeded in the last turn (`TURN_START`: the session's last
+   accepted prompt of a person or of the platform; finished work, also by a subagent), a `test.run` of the task still
+   running, or a subagent at work; operations that were refused, denied, failed or expired count for nothing;
 4. GitHub reports no conflict for the session's open pull requests and at least one of them is still a draft
    (`conflicted`): `mergeable` false or `mergeable_state` `dirty` is a conflict being resolved, every open pull
    request out of draft is finished work, a closed or merged one (or one outside the workgroup's repositories, or one
@@ -49,8 +53,9 @@ accepted this prompt (`platform_prompt.accepted_at`), else the session's guest s
 counted and reported (`exhausted` in the log), so a session that does not follow the rule is shown to people instead
 of being woken forever.
 
-**Limits** (ADR-497): the text check reads only sentences that name the target branch, its moving or a final state;
-a session that stops for that reason without saying so, or says it in other words, is not caught. Subagent sessions
+**Limits** (ADR-497): the text check reads only clauses that tie the target branch's moving to waiting or deferring,
+or wait for a standing target or a final state; a session that stops for that reason without saying so, or says it in
+other words, is not caught. Subagent sessions
 are not checked (their parent reads their result and is checked when it ends its turn), nor pull requests opened by a
 person or on another device.
 """
@@ -86,10 +91,16 @@ COUNTS_ATTRIBUTE = "github_moved_target_counts"
 LINE = speaker.check(speaker.PLATFORM_RULE)
 CAUSE = "branch"
 """The cause of its `runner.platform_prompt` row: an answer about the pull request's branch, as the keeper's notice."""
-LEGITIMATE = ("human.question", "human.approval", "person.request", "task.complete", "review.verdict")
-SUITES = ("unit", "integration", "custom")
-"""The kinds of a passing `test.run` that count as finished work: a test suite; lint, format and a security scan are
-quick checks before it."""
+ASKED = ("human.question", "human.approval", "person.request")
+"""A person was asked: open until the next prompt of a person."""
+FINISHED = ("task.complete", "review.verdict")
+"""Finished work, when done in the last turn (also by a subagent of the task)."""
+REFUSED = ("rejected", "denied", "failed", "expired")
+"""Operation states that did nothing: they ask nobody and finish nothing."""
+RUNNING = ("received", "accepted", "pending", "executing")
+"""States of a `test.run` the session waits for."""
+WORKING = (*records.START_CHAIN, "working", "resuming")
+"""States of a subagent the session waits for."""
 FINAL_REFUSALS = frozenset({"not_found", "gone", "forbidden"})
 """GitHub refusals of one pull request that last (it, or the access to it, is gone): that pull request is nothing to
 work on. A `forbidden` for single sign-on (`sso`) and an `unauthorized` token are fixed by a person: passing."""
@@ -122,47 +133,71 @@ _TARGET = (
 )
 """The target branch: `develop`, a "base/target/main branch" (also German), "the base", "the target"; `main` and
 `master` alone only right before their moving, so "the main change" never counts."""
-MOVED = re.compile(
+_MOVED = (
     _TARGET + r"\W+(?:\w+\W+){0,4}?(?:moved|moves|moving|changed|changes|advanced|advances|bewegt|bewegen|"
     r"weitergezogen|geändert)\b"
 )
-"""The target branch named next to its moving (a few words apart: "develop has moved again", "develop hat sich
-bewegt")."""
+"""The target branch named next to its moving (a few words apart: "develop has moved again", "develop is a moving
+target", "develop hat sich bewegt")."""
+_SO = r"\b(?:so|therefore|thus|hence|which\s+is\s+why|that\s+is\s+why|deshalb|daher|darum|also)\b"
+"""A consequence follows: the moving is given as the reason."""
+_SINCE = r"\b(?:since|because|da|weil)\b"
+"""A reason follows."""
+_WAIT = (
+    r"\b(?:wait|waits|waiting|until|later|pause|paused|hold\s+off|stop|stopping|pointless|at\s+the\s+end|warte\w*|"
+    r"später|pausier\w*|sinnlos|aufhören|am\s+ende)\b"
+)
+"""Waiting, stopping or leaving the work for later."""
+_DEFER = (
+    r"\b(?:not\s+(?:yet\s+)?(?:tested|run|reviewed)|untested|defer\w*|postpone\w*|nicht\s+getestet|ungetestet|"
+    r"zurückgestellt|aufgeschoben)\b"
+)
+"""Tests or reviews left undone or deferred: next to a moved target branch they need no connecting word."""
+
+
+def _gap(words: int) -> str:
+    """At most `words` words between two parts of a pattern (the parts stay one thought, never a whole clause apart)."""
+    return r"\W+(?:\w+\W+){0," + str(words) + "}?"
+
+
+CAUSES = (
+    re.compile(_MOVED + _gap(3) + _SO + _gap(6) + _WAIT),
+    re.compile(_SINCE + _gap(3) + _MOVED + _gap(6) + _WAIT),
+    re.compile(_MOVED + _gap(6) + _DEFER),
+    re.compile(_DEFER + _gap(3) + _SINCE + _gap(3) + _MOVED),
+)
+"""The moved target branch given as the reason to wait, stop or defer: the parts a few words apart in one clause."""
 STILL = re.compile(
     _TARGET + r"\W+(?:\w+\W+){0,4}?(?:stops?\s+moving|stopped\s+moving|stands?\s+still|settles|is\s+stable|"
     r"steht\s+still|stillsteht|zur\s+ruhe\s+kommt|nicht\s+mehr\s+bewegt|stabil\s+ist)"
 )
 """The target branch standing still: waiting for that is the excuse itself."""
-HOLD = re.compile(
-    r"\b(?:wait|waits|waiting|waited|until|defer|defers|deferred|postpone|postponed|pause|paused|later|hold\s+off|"
-    r"not\s+(?:yet\s+)?(?:tested|run|reviewed)|untested|warte|warten|wartet|sobald|erst\s+wenn|später|pausier\w*|"
-    r"zurückgestellt|aufgeschoben|nicht\s+getestet|ungetestet)\b"
-)
-"""Waiting, deferring or leaving tests undone."""
 FINAL = re.compile(
     r"\b(?:wait|waits|waiting|until|warte|warten|wartet|erst)\b\W+(?:\w+\W+){0,4}?(?:final\s+state|final\s+head|"
     r"endstand|endzustand|fertigen\s+stand)"
 )
 """Waiting for a "final state" (the session's own change decides it, never the target branch)."""
 NEGATED = re.compile(
-    r"\b(?:never|no|not\s+a|kein|keinen)\s+(?:\w+\s+){0,2}?(?:reason|excuse|grund|ausrede)\b"
-    r"|\bnever\s+(?:\w+\s+){0,2}?wait|\bnie\s+(?:\w+\s+){0,2}?warte"
+    r"(?:\bnever|\bno|\bnot|n't|\bnie|\bnicht|\bkein\w*)\s+(?:\w+\s+){0,3}?(?:wait\w*|warte\w*)\b"
+    r"|\bwarte\w*\s+(?:\w+\s+){0,2}?(?:nicht|nie)\b"
 )
-"""A negation bound to the reason or the waiting: the sentence states the rule ("develop moved, which is never a
-reason to wait"); a negation elsewhere ("develop never stops moving, so I wait") does not count."""
+"""A negation bound to the waiting: the clause states the rule ("never a reason to wait", "I did not wait for it",
+"won't wait", "kein Grund zu warten", "ich warte nicht"); a negation elsewhere ("develop never stops moving, so I
+wait", "no reason to continue: ... so I wait") does not count."""
 _SENTENCES = re.compile(r"(?<=[.!?])\s+|\n+")
+_CLAUSES = re.compile(r"[;:]")
 
 
 def reason(text: str) -> str | None:
-    """The first sentence of `text` that names a moved target branch as the reason to wait (module docstring, item 2),
-    as written; None when there is none."""
+    """The first sentence of `text` with a clause that names a moved target branch as the reason to wait, stop or
+    defer (module docstring, item 2), as written; None when there is none."""
     for raw in _SENTENCES.split(text):
         sentence = " ".join(raw.split())
-        folded = sentence.casefold()
-        if NEGATED.search(folded):
-            continue
-        if STILL.search(folded) or FINAL.search(folded) or (MOVED.search(folded) and HOLD.search(folded)):
-            return sentence
+        for clause in _CLAUSES.split(sentence.casefold()):
+            if NEGATED.search(clause):
+                continue
+            if STILL.search(clause) or FINAL.search(clause) or any(cause.search(clause) for cause in CAUSES):
+                return sentence
     return None
 
 
@@ -231,19 +266,47 @@ TURN_START = (
     " COALESCE((SELECT max(p.accepted_at) FROM runner.platform_prompt p WHERE p.session_id = s.id), s.created_at))"
 )
 """The start of the session's last turn: its last accepted prompt of a person or of the platform."""
+SETTLED = (
+    "SELECT m.final AND m.updated_at >= " + TURN_START + " FROM runner.moved_target m"
+    " JOIN runner.session s ON s.id = m.session_id WHERE m.session_id = %s"
+)
+"""Whether the last check of the session is final and no turn started since: its drafts need not be read again."""
+
+
+async def settled(conn: AsyncConnection[Any], session_id: str) -> bool:
+    cur = await conn.execute(SETTLED, (session_id,))
+    row = await cur.fetchone()
+    return row is not None and bool(row[0])
+
+
+LEGITIMATE = (
+    "SELECT EXISTS (SELECT 1 FROM runner.operation o WHERE o.task_id = s.task_id AND NOT o.state = ANY(%(refused)s)"
+    " AND ((o.session_id = s.id AND o.type = ANY(%(asked)s)"
+    " AND o.created_at >= COALESCE(s.last_prompt_at, s.created_at))"
+    f" OR (o.type = ANY(%(finished)s) AND o.state = 'succeeded' AND o.created_at >= {TURN_START})"
+    " OR (o.type = 'test.run' AND o.state = ANY(%(running)s))))"
+    " OR EXISTS (SELECT 1 FROM runner.session c WHERE c.parent_id = s.id AND c.ended_at IS NULL"
+    " AND c.state = ANY(%(working)s))"
+    " FROM runner.session s WHERE s.id = %(session)s"
+)
+"""Item 3: a person asked and not answered yet, finished work of the last turn (also by a subagent of the task), a
+test run the task waits for, or a subagent at work."""
 
 
 async def legitimate(env: SessionEnv, session_id: str) -> bool:
-    """Whether the session asked a person or finished work in its last turn (item 3)."""
+    """Whether the session waits for a person, a test run or a subagent, or finished work in its last turn (item 3)."""
+    values = {
+        "refused": list(REFUSED),
+        "asked": list(ASKED),
+        "finished": list(FINISHED),
+        "running": list(RUNNING),
+        "working": list(WORKING),
+        "session": session_id,
+    }
     async with env.transaction() as conn:
-        cur = await conn.execute(
-            "SELECT 1 FROM runner.operation o JOIN runner.session s ON s.id = o.session_id WHERE o.session_id = %s"
-            " AND (o.type = ANY(%s) OR (o.type = 'test.run' AND o.params->>'kind' = ANY(%s)"
-            " AND o.result->>'state' = 'passed'))"
-            f" AND o.created_at >= {TURN_START} LIMIT 1",
-            (session_id, list(LEGITIMATE), list(SUITES)),
-        )
-        return await cur.fetchone() is not None
+        cur = await conn.execute(LEGITIMATE, values)
+        row = await cur.fetchone()
+    return row is not None and bool(row[0])
 
 
 def state_of(pull: dict[str, Any]) -> str:
@@ -319,17 +382,20 @@ def _line(env: Any, text: str) -> None:
 
 
 async def _turn(env: SessionEnv, session: LocalSession) -> tuple[str, str] | None:
-    """`(message ID, final text)` of a turn that ended normally (items 1 and 2), else None."""
+    """`(message ID, final text)` of a turn that ended normally (items 1 and 2), else None; the turn end and the
+    message are read in one pass over the session's drafts."""
+    end: str | None = None
+    message: str | None = None
     async with env.transaction() as conn:
-        if await results.turn_end(conn, env.storage_key, session) != "Stop":
-            return None
-        message: str | None = None
         async with aclosing(results.drafts(conn, env.storage_key, session)) as items:
             async for kind, body in items:
-                if kind == "session.output":
+                if end is None and kind == "session.hook" and body.get("event") in results.TURN_ENDS:
+                    end = str(body["event"])
+                if message is None and kind == "session.output":
                     message = str(body.get("message_id", ""))
+                if end is not None and message is not None:
                     break
-        if not message:
+        if end != "Stop" or not message:
             return None
         return message, await results.final_text(conn, env.storage_key, session)
 
@@ -337,15 +403,21 @@ async def _turn(env: SessionEnv, session: LocalSession) -> tuple[str, str] | Non
 async def check(deliverer: Any, session_id: str, items: list[keeper.Candidate]) -> str | None:
     """One session (module docstring): `found` (answered), `waiting` (counted, the answer follows in a later tick),
     `exhausted`, `legitimate`, `conflict`, `ready`, `none`, `unknown` (asked again in a later tick), or None when its
-    turn end was checked already or names no moved target branch."""
+    turn end was checked already or names no moved target branch. A final check of the last turn (`settled`) reads
+    no drafts again."""
     env: SessionEnv = deliverer.env
     async with env.transaction() as conn:
         session = await records.get(conn, session_id)
         before = await stored(conn, session_id)
-    if session is None or session.state not in keeper.ACTIVE:
+        done = await settled(conn, session_id)
+    if session is None or session.state not in keeper.ACTIVE or done:
         return None
+    answers = 0 if before is None else before.answers
     turn = await _turn(env, session)
     if turn is None or (before is not None and before.message_id == turn[0] and before.final):
+        # nothing to check in this turn: settled until the next one starts
+        message = "" if turn is None else turn[0]
+        await store(env, session_id, Stored(message, True, answers, "" if before is None else before.pulls))
         return None
     message, text = turn
     sentence = reason(text)
@@ -353,7 +425,7 @@ async def check(deliverer: Any, session_id: str, items: list[keeper.Candidate]) 
         await store(env, session_id, Stored(message, True, 0, ""))
         return None
     if before is None or before.message_id != message:
-        found = await _new_case(deliverer, session, message, items, 0 if before is None else before.answers)
+        found = await _new_case(deliverer, session, message, items, answers)
         if found is not None:
             return found
         async with env.transaction() as conn:

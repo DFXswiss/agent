@@ -29,6 +29,7 @@ from agent_runner.prompts import speaker
 from agent_runner.prompts.resume import RESUMED
 from agent_runner.sessions.consume import VmJournal
 from agent_runner.sessions.extensions import state_observers
+from agent_runner.subagents import results
 
 from ..operations.kit import TASK, WG
 from .run10_kit import R10, run10
@@ -69,8 +70,11 @@ async def emit(r: R10, sid: str, kind: str, body: dict[str, Any]) -> None:
 
 
 async def turn_ends(r: R10, sid: str, text: str, event: str = "Stop") -> None:
-    """A new turn of the session: its last message, its turn end and `idle`, as the guest journals them."""
+    """A new turn of the session: a prompt of a person accepted, its last message, its turn end and `idle`, as the
+    guest journals them."""
     await state(r, sid, "working")
+    async with r.ok.env.pool.connection() as conn:
+        await conn.execute("UPDATE runner.session SET last_prompt_at = clock_timestamp() WHERE id = %s", (sid,))
     message = uuid7()
     await emit(r, sid, "session.output", {"message_id": message, "role": "assistant", "text": text, "turn": 1})
     await emit(r, sid, "session.hook", {"event": event, "decision": "none"})
@@ -83,14 +87,12 @@ async def session_with_pull(r: R10) -> tuple[str, Deliverer]:
     return sid, Deliverer(r.ok.kit.session_env)
 
 
-async def operation(
-    r: R10, sid: str, op_type: str, result: dict[str, Any] | None = None, params: dict[str, Any] | None = None
-) -> None:
+async def operation(r: R10, sid: str, op_type: str, op_state: str = "succeeded") -> None:
     async with r.ok.env.pool.connection() as conn:
         await conn.execute(
             "INSERT INTO runner.operation (id, session_id, task_id, wg_id, type, state, params, result)"
-            " VALUES (%s, %s, %s, %s, %s, 'succeeded', %s, %s)",
-            (uuid7(), sid, TASK, WG, op_type, json.dumps(params or {}), json.dumps(result or {})),
+            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+            (uuid7(), sid, TASK, WG, op_type, op_state, json.dumps({}), json.dumps({})),
         )
 
 
@@ -136,13 +138,18 @@ def draft_world() -> dict[str, Any]:
         "Tests wait for the final state.",
         # other forms of the same excuse
         "The base branch moved, so I will run the review later.",
-        "main has moved again; the tests are deferred.",
+        "main has moved again, so the tests are deferred.",
         "Ich warte, bis develop stillsteht.",
         "develop hat sich bewegt, die Tests sind zurückgestellt.",
         "I am waiting until the target branch is stable.",
-        # a negation that is not bound to the reason or the waiting does not hide the excuse
+        "develop keeps moving, so the suite is pointless right now; I stop here.",
+        "Since develop is a moving target I will test at the end.",
+        "The review is deferred because develop moved again.",
+        "develop hat sich wieder bewegt, deshalb warte ich.",
+        # a negation that is not bound to the waiting does not hide the excuse
         "develop never stops moving, so I wait for the final state.",
         "develop steht nie still, ich warte auf den Endstand.",
+        "No reason to continue: develop moved again, so I wait.",
     ],
 )
 def test_the_excuse_is_found(text: str) -> None:
@@ -162,6 +169,20 @@ def test_the_excuse_is_found(text: str) -> None:
         "develop moved meanwhile, which is never a reason to wait; the suite ran on the head.",
         "develop hat sich bewegt, das ist kein Grund zu warten.",
         "develop moved again; I never wait for it and run the suite now.",
+        "develop moved again, but I did not wait for it: the full suite ran on my head and passed.",
+        "Understood: develop moved, and I won't wait for it; the suite is running.",
+        "develop hat sich wieder bewegt; das ist nie ein Grund zu warten, ich mache weiter.",
+        "Keine Ausrede: develop hat sich bewegt, ich warte nicht darauf.",
+        # the target branch named, but not as the reason to wait
+        "I am waiting for the review subagent; develop moved meanwhile, which changes nothing for me.",
+        "develop changed the migration numbers, so I renumbered mine to 0059; the reviews follow later in this task.",
+        "After the main branch changed its CI config I had to wait until the runner image was rebuilt.",
+        "develop changed the migration numbers, so I renumbered mine to 0059, and the reviews follow later in this"
+        " task.",
+        "Since the base branch changed the schema, I adapted my migration and will stop the old service at the end of"
+        " the rollout.",
+        "Summary: develop moved three times during this task, so the keeper stayed quiet as designed until a conflict"
+        " appeared.",
         "",
     ],
 )
@@ -330,24 +351,27 @@ def test_legitimate_ends_are_left_alone(store_dsn: str, start_github: Any, tmp_p
         await operation(r, sid, "human.question")
         assert await moved_target.check(deliverer, sid, items) == "legitimate"
         assert await moved_target.check(deliverer, sid, items) is None  # final for this turn end
-        # an operation of an earlier turn - before the last prompt of a person, or of the platform - is not of this turn
+        # the question stays open over turns the platform starts, until a person writes again
         env = r.ok.kit.session_env
         async with r.ok.env.pool.connection() as conn:
             await conn.execute(
-                "UPDATE runner.session SET last_prompt_at = now() + interval '1 hour' WHERE id = %s", (sid,)
+                "INSERT INTO runner.platform_prompt (prompt_id, session_id, actor_id, cause, accepted_at)"
+                " VALUES (%s, %s, NULL, 'retry', clock_timestamp())",
+                (uuid7(), sid),
             )
+        assert await moved_target.legitimate(env, sid) is True
+        # finished work counts only in the turn it was done in: a platform prompt accepted after it starts a new turn
+        await turn_ends(r, sid, EXCUSE)  # the person answered: the question is no longer open
         assert await moved_target.legitimate(env, sid) is False
-        async with r.ok.env.pool.connection() as conn:
-            await conn.execute("UPDATE runner.session SET last_prompt_at = NULL WHERE id = %s", (sid,))
+        await operation(r, sid, "review.verdict")
         assert await moved_target.legitimate(env, sid) is True
         async with r.ok.env.pool.connection() as conn:
             await conn.execute(
                 "INSERT INTO runner.platform_prompt (prompt_id, session_id, actor_id, cause, accepted_at)"
-                " VALUES (%s, %s, NULL, 'retry', now() + interval '1 hour')",
+                " VALUES (%s, %s, NULL, 'retry', clock_timestamp() + interval '1 second')",
                 (uuid7(), sid),
             )
         assert await moved_target.legitimate(env, sid) is False
-        await turn_ends(r, sid, EXCUSE)
         assert await moved_target.check(deliverer, sid, items) == "found"
         # a turn a model error ended is model.retry's; a session in a turn or unknown is left alone
         await turn_ends(r, sid, EXCUSE, event="StopFailure")
@@ -363,34 +387,86 @@ def test_legitimate_ends_are_left_alone(store_dsn: str, start_github: Any, tmp_p
 @pytest.mark.parametrize(
     "case",
     [
-        ("human.approval", {}, {}, True),
-        ("person.request", {}, {}, True),
-        ("task.complete", {}, {}, True),
-        ("review.verdict", {}, {}, True),
-        ("test.run", {"kind": "unit"}, {"state": "passed"}, True),
-        ("test.run", {"kind": "integration"}, {"state": "passed"}, True),
-        ("test.run", {"kind": "unit"}, {"state": "failed"}, False),
-        # a quick check before the suite is no finished work: "the suite waits for the final state" is still found
-        ("test.run", {"kind": "lint"}, {"state": "passed"}, False),
+        ("human.approval", "succeeded", True),
+        ("person.request", "executing", True),
+        ("human.question", "denied", False),  # a refused question asks nobody
+        ("task.complete", "succeeded", True),
+        ("task.complete", "rejected", False),
+        ("review.verdict", "succeeded", True),
+        ("test.run", "executing", True),  # the task waits for its test run
+        # a passed test run is no finished work: "the reviews wait for the final state" is still found
+        ("test.run", "succeeded", False),
     ],
 )
-def test_a_person_asked_or_finished_work_is_legitimate(
-    store_dsn: str,
-    start_github: Any,
-    tmp_path: Path,
-    case: tuple[str, dict[str, Any], dict[str, Any], bool],
+def test_a_person_asked_finished_work_or_a_running_test_is_legitimate(
+    store_dsn: str, start_github: Any, tmp_path: Path, case: tuple[str, str, bool]
 ) -> None:
-    kind, params, result, legitimate = case
+    kind, op_state, legitimate = case
     github = start_github(world=draft_world())
     files = guest(tmp_path)
 
     async def body(r: R10) -> None:
         sid, deliverer = await session_with_pull(r)
         await turn_ends(r, sid, EXCUSE)
-        await operation(r, sid, kind, result, params)
+        await operation(r, sid, kind, op_state)
         expected = "legitimate" if legitimate else "found"
         assert await moved_target.check(deliverer, sid, pull_request(sid)) == expected
         assert len(files.prompts) == (0 if legitimate else 1)
+
+    run10(store_dsn, github, tmp_path, body, guest=files)
+
+
+def test_a_subagent_at_work_or_its_finished_work_is_legitimate(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    github = start_github(world=draft_world())
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await session_with_pull(r)
+        child = await r.ok.session(2, depth=1)
+        async with r.ok.env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET parent_id = %s WHERE id = %s", (sid, child))
+        await turn_ends(r, sid, EXCUSE)
+        env = r.ok.kit.session_env
+        assert await moved_target.legitimate(env, sid) is True  # the subagent works
+        await state(r, child, "idle")
+        assert await moved_target.legitimate(env, sid) is False
+        await operation(r, child, "review.verdict")  # the subagent's verdict is the task's finished work
+        assert await moved_target.check(deliverer, sid, pull_request(sid)) == "legitimate"
+        assert await moved_target.legitimate(env, "01930005-0000-7000-8000-000000000077") is False
+        assert files.prompts == []
+
+    run10(store_dsn, github, tmp_path, body, guest=files)
+
+
+def test_a_settled_turn_end_reads_no_drafts(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A final check of the last turn costs one query per tick until the next turn starts (review 2 of ADR-497)."""
+    github = start_github(world=draft_world())
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await session_with_pull(r)
+        await turn_ends(r, sid, "All tests pass on the head.")
+        reads: list[str] = []
+        drafts = results.drafts
+
+        def counted(*args: Any) -> Any:
+            reads.append("drafts")
+            return drafts(*args)
+
+        monkeypatch.setattr(results, "drafts", counted)
+        assert await moved_target.check(deliverer, sid, pull_request(sid)) is None
+        assert reads
+        reads.clear()
+        for _ in range(3):
+            assert await moved_target.check(deliverer, sid, pull_request(sid)) is None
+        assert reads == []
+        await turn_ends(r, sid, EXCUSE)  # a new turn: read again
+        assert await moved_target.check(deliverer, sid, pull_request(sid)) == "found"
+        assert reads
 
     run10(store_dsn, github, tmp_path, body, guest=files)
 
@@ -417,7 +493,7 @@ def test_a_real_conflict_being_resolved_is_left_alone(store_dsn: str, start_gith
 
     async def body(r: R10) -> None:
         sid, deliverer = await session_with_pull(r)
-        await turn_ends(r, sid, "develop moved and conflicts; I resolve it later.")
+        await turn_ends(r, sid, "develop moved and conflicts, so I resolve it later.")
         assert await moved_target.check(deliverer, sid, pull_request(sid)) == "conflict"
         assert await moved_target.check(deliverer, sid, pull_request(sid)) is None  # final
         assert files.prompts == []
@@ -571,7 +647,7 @@ def test_a_turn_without_a_message_is_no_case(store_dsn: str, start_github: Any, 
         await emit(r, sid, "session.hook", {"event": "Stop", "decision": "none"})
         await state(r, sid, "idle")
         assert await moved_target.check(deliverer, sid, pull_request(sid)) is None
-        assert await stored(r, sid) is None
+        assert await stored(r, sid) == moved_target.Stored("", True, 0, "")  # settled until the next turn
 
     run10(store_dsn, github, tmp_path, body, guest=files)
 
