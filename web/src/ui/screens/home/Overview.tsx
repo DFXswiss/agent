@@ -1,6 +1,6 @@
 // The one overview of the tasks at the top of the start page (06-web.md section 4.0, `core/attention/tiles.ts`): over
-// every organization of the user and every workgroup they read, one set of tiles with one way of counting – "Needs a
-// decision", "No agent" (of which stuck), "Running", their sum "open", and beside them "Finished today". A tile is a
+// every organization of the user and every workgroup they read, one set of tiles with one way of counting – one per
+// situation of the open tasks (HOT-53), their sum "open", and beside them "Finished today". A tile is a
 // switch: the list right below shows exactly its tasks of this org (`?show=`), and the other organizations whose tasks
 // it counts are named, each a link to the same tile there. In the head the link to the dashboard of all tasks and the
 // switch "By situation | By person" (section 4.0a) of the same overview. "Needs a decision" also counts the user's
@@ -149,10 +149,6 @@ export function Overview({ org, show, onShow, by, onBy, requests = 0 }: Overview
       return { org: other, count: by === 'person' ? openCount(summary) : summary[TILE_FIELD[show]] };
     })
     .filter((item) => item.count > 0);
-  const stuck =
-    counts !== null && counts.blocked > 0
-      ? t('attention.overview.stuck', { count: formatNumber(counts.blocked, locale) })
-      : undefined;
   const pressed = (name: Tile) => by === 'situation' && show === name;
   return (
     <section className="flex flex-col gap-3" aria-labelledby="home-overview-title" data-testid="overview">
@@ -178,7 +174,7 @@ export function Overview({ org, show, onShow, by, onBy, requests = 0 }: Overview
       </div>
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-4" data-testid="overview.counts">
         <ul
-          className="grid grid-cols-1 gap-2 sm:col-span-3 sm:grid-cols-3"
+          className="grid grid-cols-1 gap-2 sm:col-span-3 sm:grid-cols-2 lg:grid-cols-4"
           aria-label={t('attention.overview.open')}
           data-testid="overview.open"
         >
@@ -186,10 +182,9 @@ export function Overview({ org, show, onShow, by, onBy, requests = 0 }: Overview
             <li key={name} className="flex">
               <TileButton
                 name={name}
-                count={counts === null ? null : counts[name] + (name === 'waiting' ? requests : 0)}
+                count={counts === null ? null : counts[name] + (name === 'decision' ? requests : 0)}
                 pressed={pressed(name)}
                 onShow={onShow}
-                note={name === 'no_agent' ? stuck : undefined}
               />
             </li>
           ))}

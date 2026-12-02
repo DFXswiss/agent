@@ -18,8 +18,6 @@
   "field.status": "Ticket-Status",
   "field.overview": "Offene Tasks",
   "overview.working": "Läuft",
-  "overview.waiting": "Braucht eine Entscheidung",
-  "overview.no_agent": "Kein Agent",
   "field.workgroup": "Workgroup",
   "field.repo.placeholder": "owner/name",
   "person.none": "Niemand",
@@ -58,5 +56,13 @@
   "start.submit": "Agent starten",
   "start.cancel": "Abbrechen",
   "start.failed": "Der Agent konnte nicht gestartet werden: {reason}",
-  "start.none": "An diesem Task arbeitet noch kein Agent."
+  "start.none": "An diesem Task arbeitet noch kein Agent.",
+  "overview.answer": "Wartet auf Antwort",
+  "overview.person": "Bei einer Person",
+  "overview.merge": "Wartet auf Merge",
+  "overview.decision": "Braucht eine Entscheidung",
+  "overview.stuck": "Steckt fest",
+  "overview.result": "Ergebnis liegt vor",
+  "overview.todo": "Kein Agent gestartet",
+  "overview.paused": "Pausiert"
 }
