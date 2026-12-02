@@ -12,7 +12,7 @@ running. Both restarts are designed for and tested:
   again (KOR-09, golden scenario `kor-09-api-restart`).
 
 When to use it: a VM whose services have grown (alert `agent-runner-guest-memory-high` or
-`agent-runner-guest-memory-growing`, metric `agent_runner_vm_guest_service_memory_bytes`). From guest 0.23.0
+`agent-runner-guest-memory-growing`, metric `agent_runner_vm_guest_service_memory_bytes`). From guest 0.24.0
 on, the services stay bounded by themselves (HOT-55); the restart is for VMs that still run an older guest until the
 runner replaces them with the new golden image.
 
