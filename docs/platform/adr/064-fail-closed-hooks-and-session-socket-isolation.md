@@ -53,6 +53,46 @@ Status: Accepted (2026-11-24)
   `session.state failed {reason: "hook_unavailable"}`, unit stopped, pane closed. The runner records it like every
   guest failure (`session.status failed`, audit `session.failed`); the web shows the reason. `PreToolUse` and
   `UserPromptSubmit` keep their closed answers.
+- **Amended by HOT-51 stage 2 (ADR-371, 2026-12-02): a late decision gets the closed answer in time.** In the
+  incidents of 2026-12-01 and 2026-12-02 the control process answered late (IO pressure, several large file
+  transfers at once) and the late answer ended the sessions of the VM. Now a decision hook is decided in a worker and
+  answered within
+  `DECISION_SECONDS` (8 s): the decision, else the closed answer (`PreToolUse` `deny`, `UserPromptSubmit` `block`,
+  `{}` for a turn's end) - a late or failed decision is answered closed, and the tool does not run; the router sends
+  that closed answer too (`Route.on_timeout`) when the API
+  process itself stalls past the server's 10 s, when every handler slot is busy, or when the handler fails
+  unexpectedly; a request whose own thread overran 8.5 s (1.5 s before the router's time) answers closed as well and
+  treats a decision taken meanwhile as late. A worker that cannot be started answers closed and frees its slot. The
+  decision ops carry `answer_by`: a decision the control process takes after it is the closed one (the prompt stays unused and is delivered again, no `human.question` is asked, the
+  deny Claude Code got is journaled), and once the closed answer left no decision is asked for at all. The control
+  calls of a turn's end are tried again (1, 2, 4 s; its answer is `{}` anyway). The decision workers are bounded like
+  the server's handlers; when all are busy, a tool call or prompt is answered closed at once. Ending the session is
+  kept for what Claude Code may have acted on, or a state that contradicts what it got: the fault switch; a failing
+  decision of `UserPromptSubmit`; a failing decision or addon of `Stop`/`StopFailure` after its attempts; a prompt
+  accepted after Claude Code saw it blocked (rare now: only when the acceptance raced the deadline); an answer that
+  still left after `HOOK_TIMEOUT_SECONDS` (reported as soon as the session is known). A `PreToolUse` that failed or
+  came late got its `deny` - the tool never ran - and the session goes on; a late turn's end still runs its addon and
+  ends the turn. Each case is counted (`guest.error hook_handler_failed`). An end is visible and booked, and the hub
+  starts the session again (ADR-371 §1). The report of a prompt accepted too late is tried again (1, 2, 4, 8, 16 s; it
+  is idempotent), since the session would otherwise stay `working` without a turn; the control process checks
+  `answer_by` once more right before it writes an acceptance, and the deadlines count from the request's arrival.
+  A prompt check sent only after Claude Code got its `block` is the refusal (`prompt` null): it accepts nothing, so its
+  failure is only counted and the session goes on.
+  The control calls of a turn's end are repeated with waits of 1, 2, 4, 8 and 16 s (about half a minute, plus the
+  calls' own time: up to about two minutes when every call runs into the client's 15 s): the session lookup and
+  `session.turn_ended`
+  (idempotent) also after a call that was sent but not answered in time, the record `session.hook` only when it never
+  reached the control process (`apisock.SENT`); a record that still fails is only counted, the turn is still ended.
+  So a control process busy for a while - several large file transfers at once (checkout import, export for a work
+  VM, restore) - no longer ends the sessions of its VM at a turn's end.
+  Known limits (counted, follow-ups of HOT-51 stage 2): a session notice or ping batch an addon took from the control
+  process just before the deadline is lost with the late answer; `session.turn_ended` names no turn, so a late or
+  repeated `session.turn_ended` could mark a newer turn `idle`; a turn's end whose session could not even be named
+  after its retries, or whose `session.hook_failed` after its attempts also gets no answer, is lost (the session stays
+  `working`; the runner's checks of a working session take over); a Stop worker that keeps retrying holds its worker
+  slot meanwhile, so other decision hooks of the VM get the closed answer sooner; a request that took its decision
+  before 8.5 s and then stalled 1.5 s more, until the router's own 10 s, sends the router's closed answer while the
+  decision is recorded.
 - A failure of another hook (`PostToolUse`, `Notification`, ...) only journals `guest.error hook_handler_failed` (now a
   visible `session.error`, §5); it decides nothing.
 - Without the API process there is no gateway either, so no model request at all; prompts are refused
