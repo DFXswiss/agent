@@ -53,6 +53,17 @@ Status: Accepted (2026-11-24)
   `session.state failed {reason: "hook_unavailable"}`, unit stopped, pane closed. The runner records it like every
   guest failure (`session.status failed`, audit `session.failed`); the web shows the reason. `PreToolUse` and
   `UserPromptSubmit` keep their closed answers.
+- **Amended by HOT-51 stage 2 (ADR-371, 2026-12-02): a late decision gets the closed answer in time.** In the
+  incidents of 2026-12-01 the control process answered after more than 10 s (IO pressure); the API server then
+  answered `503` (`HANDLER_TIMEOUT`), which Claude Code takes as no decision and goes on - a tool call could run
+  unchecked - and the late answer ended the session. Now a decision hook is decided in a worker and answered within
+  `DECISION_SECONDS` (8 s): the decision, else the closed answer (`PreToolUse` `deny`, `UserPromptSubmit` `block`,
+  `{}` for a turn's end). Ending the session is kept for what Claude Code may have acted on, or a state that
+  contradicts what it got: the fault switch; a failing decision of `UserPromptSubmit`, `Stop` or `StopFailure`; a
+  prompt accepted after Claude Code saw it blocked; a failing addon of `Stop`/`StopFailure`; an answer that still left
+  after `HOOK_TIMEOUT_SECONDS`. A `PreToolUse` that failed or came late got its `deny` - the tool never ran - and the
+  session goes on; a late turn's end still runs its addon and ends the turn. Each case is counted (`guest.error
+  hook_handler_failed`). An end is visible and booked, and the hub starts the session again (ADR-371 §1).
 - A failure of another hook (`PostToolUse`, `Notification`, ...) only journals `guest.error hook_handler_failed` (now a
   visible `session.error`, §5); it decides nothing.
 - Without the API process there is no gateway either, so no model request at all; prompts are refused

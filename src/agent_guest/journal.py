@@ -115,7 +115,14 @@ class Journal:
         try:
             connection.execute("PRAGMA busy_timeout = 5000")
             connection.execute("PRAGMA journal_mode = WAL")
-            connection.execute("PRAGMA synchronous = FULL")
+            # NORMAL, not FULL (HOT-51 stage 2, ADR-022 addendum): in WAL mode a commit no longer waits for the disk.
+            # Every hook decision and every record of every session on the VM commits under the one lock of this
+            # connection; with FULL each commit waited for a flush, and under IO pressure of the host (2026-12-01,
+            # HOT-61) for seconds, so decisions missed their deadline. A crash of the control process or of the guest
+            # loses nothing (the operating system still holds the pages); only a crash of the VM's kernel may lose the
+            # last commits - such a VM is replaced, and a journal whose head fell below the runner's cursor is read
+            # again from its start (`runner.journal rewound`).
+            connection.execute("PRAGMA synchronous = NORMAL")
             version = connection.execute("PRAGMA user_version").fetchone()[0]
             if version == 0:
                 connection.executescript("BEGIN IMMEDIATE;\n" + SCHEMA_FILE.read_text(encoding="utf-8") + "\nCOMMIT;")

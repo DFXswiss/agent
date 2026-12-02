@@ -34,12 +34,19 @@ Every request:
    exactly as decided, and an addon must not consume anything it could not deliver. An addon that raises, returns
    text where it cannot be attached, or makes the answer violate its response schema is skipped (its text dropped),
    counted and journaled as ``guest.error hook_handler_failed``; the decision itself never changes.
-6. Fail closed (ADR-064 section 2): a decision hook (``DECISION_EVENTS``: ``UserPromptSubmit``, ``PreToolUse``,
-   ``Stop``, ``StopFailure``) that fails - the fault switch ``500``, a control call that failed, an unexpected
-   exception, a failing addon of ``Stop``/``StopFailure`` (it ends the turn), or an answer that took
-   ``HOOK_TIMEOUT_SECONDS`` or longer (Claude Code went on without it) - is reported to the control process
-   (``session.hook_failed``), which ends the session with ``hook_unavailable``. ``PreToolUse`` and
-   ``UserPromptSubmit`` still get their closed answers; the other events only journal ``guest.error``.
+6. Fail closed (ADR-064 section 2, ADR-371 stage 2): a decision hook (``DECISION_EVENTS``: ``UserPromptSubmit``,
+   ``PreToolUse``, ``Stop``, ``StopFailure``) is decided in a worker thread and answered within ``DECISION_SECONDS``
+   (below the server's ``HANDLER_TIMEOUT``, whose ``503`` Claude Code would take as no decision): the decided answer
+   (with the addon texts that are ready), else the closed answer - ``PreToolUse`` ``deny``, ``UserPromptSubmit``
+   ``block``, ``{}`` for ``Stop``/``StopFailure``. A decision that comes later is counted (``guest.error
+   hook_handler_failed``); it ends the session only when the guest's state now contradicts what Claude Code got (a
+   prompt accepted that Claude Code saw blocked). A turn's end is not lost: its addon still runs and ends the turn. An
+   addon of a decorated answer does not run once Claude Code has its answer (it would consume what it cannot deliver).
+   Reported to the control process (``session.hook_failed``), which ends the session with ``hook_unavailable``: the
+   fault switch ``500``; a failing decision of ``UserPromptSubmit``, ``Stop`` or ``StopFailure`` (a ``PreToolUse``
+   gets its ``deny``, the tool never runs); a failing addon of ``Stop``/``StopFailure`` (it ends the turn); an answer
+   that still left ``HOOK_TIMEOUT_SECONDS`` or longer after the request (this process itself was held up and Claude
+   Code went on without it). The other events only journal ``guest.error``.
 
 If the control process cannot be reached or an op fails, PreToolUse and UserPromptSubmit still fail closed (deny
 ``input_invalid`` / block, nothing journaled); every other event answers ``503`` (Claude Code then continues: layer
@@ -59,7 +66,7 @@ import traceback
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from email.message import Message
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 from agent_guest import peer, registry
 from agent_guest.apisock import ApiClient, ApiSockError, AuthLimited
@@ -355,12 +362,20 @@ LATE_MARGIN_SECONDS = 1.0
 
 
 def _decorate(
-    context: ApiContext, call: HookCall, answer: dict[str, Any], addons: Sequence[tuple[str, HookAddon]]
+    context: ApiContext,
+    call: HookCall,
+    answer: dict[str, Any],
+    addons: Sequence[tuple[str, HookAddon]],
+    due: Callable[[], bool] = lambda: True,
 ) -> dict[str, Any]:
+    """The answer with the addons' texts; `due` False: Claude Code already has its answer, so no further addon of a
+    decorated answer runs (it would consume what it cannot deliver) and a text that came too late is counted."""
     texts: list[str] = []
     for name, addon in addons:
         if call.event not in addon.events:
             continue
+        if call.decorate and not due():
+            break
         try:
             text = addon.handle(context, call)
         except Exception:
@@ -378,6 +393,9 @@ def _decorate(
         texts.append(text)
     if not texts:
         return answer
+    if not due():
+        _failure(context, call.session_id)  # Claude Code already has its answer: the text cannot reach it
+        return answer
     output = dict(answer.get("hookSpecificOutput", {"hookEventName": call.event}))
     decided = output.get("additionalContext")
     output["additionalContext"] = "\n\n".join([decided, *texts] if isinstance(decided, str) else texts)
@@ -388,7 +406,107 @@ def _decorate(
     return decorated
 
 
+DECISION_SECONDS = 8.0
+"""The deadline of a decision hook's answer (HOT-51 stage 2): below the server's `HANDLER_TIMEOUT` (10 s, after which
+it would answer `503`, which Claude Code takes as no decision and goes on) and well below Claude Code's own 15 s. What
+is not decided by then gets the closed answer in time (`_Answer`, module docstring step 6)."""
+
+
+class _Answer:
+    """The answer of one decision hook, shared by the request's thread and the worker that decides (HOT-51 stage 2):
+    the worker sets the decided answer, then the final one (with addon texts); the request takes what is there at the
+    deadline - the final answer, else the decided one without addon texts, else the closed answer - and from then on
+    the worker knows what Claude Code got (`sent`)."""
+
+    def __init__(self, fallback: Response) -> None:
+        self._cond = threading.Condition()
+        self._fallback = fallback
+        self._decided: Response | None = None
+        self._final: Response | HttpError | None = None
+        self.sent: Literal["final", "decided", "closed"] | None = None
+        self.session_id: str | None = None
+        """The hook's session once resolved (for the report of an answer that left too late)."""
+
+    def decided(self, response: Response) -> bool:
+        """Record the decided answer; False when Claude Code already got the closed answer."""
+        with self._cond:
+            if self.sent is None:
+                self._decided = response
+            return self.sent is None
+
+    def addons_due(self) -> bool:
+        """Whether addon texts can still reach Claude Code (nothing was sent yet)."""
+        with self._cond:
+            return self.sent is None
+
+    def finish(self, response: Response | HttpError) -> None:
+        """The final answer, or the error the request answers with (the router turns it into its response)."""
+        with self._cond:
+            self._final = response
+            self._cond.notify_all()
+
+    def take(self, timeout: float) -> Response | HttpError:
+        with self._cond:
+            self._cond.wait_for(lambda: self._final is not None, timeout)
+            if self._final is not None:
+                self.sent = "final"
+                return self._final
+            if self._decided is not None:
+                self.sent = "decided"
+                return self._decided
+            self.sent = "closed"
+            return self._fallback
+
+
 def handle(context: ApiContext, request: Request, event: str, addons: Sequence[tuple[str, HookAddon]]) -> Response:
+    """Answer one hook (module docstring); a decision hook within `DECISION_SECONDS` (`_Answer`)."""
+    if event not in DECISION_EVENTS:
+        return _handle(context, request, event, addons, None)
+    closed = closed_answer(event)
+    answer = _Answer(json_response({} if closed is None else closed))
+
+    def work() -> None:
+        response: Response | HttpError
+        try:
+            response = _handle(context, request, event, addons, answer)
+        except HttpError as error:
+            response = error
+        except Exception:  # never leave the request without an answer
+            sys.stderr.write(f"agent-guest-api: hook {event} failed\n")
+            traceback.print_exc(file=sys.stderr)
+            response = json_response({} if closed is None else closed)
+        answer.finish(response)
+
+    started = MONOTONIC()
+    threading.Thread(target=work, name="agent-guest-hook", daemon=True).start()
+    response = answer.take(DECISION_SECONDS)
+    if MONOTONIC() - started >= HOOK_TIMEOUT_SECONDS - LATE_MARGIN_SECONDS:
+        # this process itself was held up so long that Claude Code went on without the answer (ADR-064 section 2)
+        session_id = answer.session_id
+        if session_id is not None:
+            _failure(context, session_id)
+            _hook_failed(context, session_id, event)
+    if isinstance(response, HttpError):
+        raise response
+    return response
+
+
+def _late(context: ApiContext, session_id: str, event: str, decision: str) -> None:
+    """The decision came after Claude Code got the closed answer (HOT-51 stage 2): counted; the session ends only when
+    the guest's state now contradicts what Claude Code got - an accepted prompt that Claude Code saw blocked. A tool
+    call answered `deny` in time never ran, and a turn's end needs no decision (its addon still ends the turn)."""
+    _failure(context, session_id)
+    if event == "UserPromptSubmit" and decision == "allow":
+        _hook_failed(context, session_id, event)
+
+
+def _handle(
+    context: ApiContext,
+    request: Request,
+    event: str,
+    addons: Sequence[tuple[str, HookAddon]],
+    box: _Answer | None,
+) -> Response:
     started = MONOTONIC()
     token = bearer(request.headers)
     closed = closed_answer(event)
@@ -408,6 +526,8 @@ def handle(context: ApiContext, request: Request, event: str, addons: Sequence[t
         STATS.count("unauthorized")
         raise HttpError("unauthorized")
     session_id = session["id"]
+    if box is not None:
+        box.session_id = session_id
     if fault_active(context.config):
         STATS.count("faults")
         _note(context, "session.hook", {"event": event, "decision": "none", "reason": FAULT_REASON}, session_id)
@@ -415,6 +535,22 @@ def handle(context: ApiContext, request: Request, event: str, addons: Sequence[t
         _hook_failed(context, session_id, event)
         return json_response({"error": "unavailable"}, FAULT_STATUS)
     body = _read_body(context, event, request)
+    return _answer(context, event, session, body, addons=addons, box=box, started=started)
+
+
+def _answer(
+    context: ApiContext,
+    event: str,
+    session: Mapping[str, Any],
+    body: dict[str, Any] | None,
+    *,
+    addons: Sequence[tuple[str, HookAddon]],
+    box: _Answer | None,
+    started: float,
+) -> Response:
+    """The decision with the addons' texts (module docstring, steps 4 to 6)."""
+    session_id = session["id"]
+    closed = closed_answer(event)
     try:
         answer, decision = _decide(context, event, session, body)
     except Exception as error:
@@ -422,14 +558,20 @@ def handle(context: ApiContext, request: Request, event: str, addons: Sequence[t
             sys.stderr.write(f"agent-guest-api: hook {event} failed\n")
             traceback.print_exc(file=sys.stderr)
         _failure(context, session_id)
-        _hook_failed(context, session_id, event)
+        if event != "PreToolUse":
+            # a tool call gets its `deny` (it never runs); a prompt or a turn's end whose state is unknown ends
+            _hook_failed(context, session_id, event)
         if closed is not None:
             return json_response(closed)
         raise HttpError("unavailable") from None
+    if box is not None and not box.decided(json_response(answer)):
+        _late(context, session_id, event, decision)
     decorate = event in DECORATED_EVENTS and decision != "block"
+    if decorate and box is not None and not box.addons_due():
+        return json_response(answer)  # Claude Code has its answer: an addon must not consume what it cannot deliver
     call = HookCall(event=event, session_id=session_id, body=body, decision=decision, decorate=decorate)
-    answer = _decorate(context, call, answer, addons)
-    if MONOTONIC() - started >= HOOK_TIMEOUT_SECONDS - LATE_MARGIN_SECONDS:
+    answer = _decorate(context, call, answer, addons, box.addons_due if box is not None else lambda: True)
+    if box is None and MONOTONIC() - started >= HOOK_TIMEOUT_SECONDS - LATE_MARGIN_SECONDS:
         # Claude Code waited no longer and went on without this answer (ADR-064 section 2)
         _failure(context, session_id)
         _hook_failed(context, session_id, event)

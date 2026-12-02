@@ -14,8 +14,19 @@ KONZEPT §6: all relevant events are stored immediately and locally on the execu
 - Never shares data directories, ports or launchd labels with an existing `agent` installation.
 
 ## Consequences
-- An event is durable in the guest journal before the runner sees it and durable in the runner outbox before the hub sees it.
+- An event is durable in the guest journal before the runner sees it (since HOT-51 stage 2 short of a crash of the VM's
+  kernel, addendum below) and durable in the runner outbox before the hub sees it.
 - PostgreSQL is a host prerequisite of the runner (as for `agent`).
+
+## Addendum (HOT-51 stage 2, 2026-12-02): the guest journal commits without a flush
+- The guest journal runs in WAL mode with `synchronous = NORMAL` instead of `FULL`. Every hook decision of every
+  session on a VM commits under the journal's one lock; with `FULL` each commit waited for the disk, and under IO
+  pressure of the host (incidents of 2026-12-01, HOT-61) for seconds, so decisions missed Claude Code's hook time and
+  the guest ended the sessions. The owner's rule: a hook decision must not hang on a log line.
+- What changes in the consequence above: a record is durable against a crash of the control process or of the guest
+  (the operating system holds the written pages), no longer against a crash of the VM's kernel - then the last commits
+  may be lost. Such a VM is replaced (its sessions fail and are started again, ADR-371); a journal whose head fell
+  below the runner's cursor is read again from its start (`runner.journal rewound`, 05-runner.md section 6.4).
 
 ## Alternatives considered
 SQLite on the host (diverges from repository practice, weaker concurrency for the async daemon), PostgreSQL in the guest (boot time, image size).
