@@ -35,7 +35,8 @@ contract test compares `CATEGORIES` with the enum). Only `needs_decision` and `b
 of `working` or `done` names no object (a phase change inside `working` is no new occasion).
 
 The overview of the open tasks (`OVERVIEW`, `overview_of`) reads only these records: `working` is "In progress",
-`needs_decision` "Waiting for a person", `blocked` and `done/idle` "No agent"; `done/closed` is not open.
+`needs_decision` "Waiting for a person", `blocked`, `done/idle` and `done/unstarted` "No agent"; `done/closed` is not
+open.
 
 The situation of an open task (`SITUATIONS`, `situation_of`; HOT-53, ADR-387 section 4) splits these overviews into what
 really is the matter, one situation per record: `answer` (a question or an approval waits for its person), `person` (a

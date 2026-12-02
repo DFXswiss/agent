@@ -14,7 +14,7 @@ export interface HubFilter {
   readonly urgency?: string | null;
   readonly assignee?: string | null;
   readonly topic?: string | null;
-  /** The situation of the open tasks (HOT-53: `answer`, `person`, `merge`, `decision`, `stuck`, `result`,
+  /** The situation of the open tasks (HOT-53: `answer`, `person`, `merge`, `decision`, `stuck`, `result`, `todo`,
    * `working`): the start page's tiles, read by the hub from the tasks' attention records (query `situation`). */
   readonly overview?: string | null;
   readonly order?: string | null;

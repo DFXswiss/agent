@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from agent_hub.attention import jobs
 from agent_hub.crypto.encoding import format_time
 from tests.platform.hub.contexts.test_pr_links import TAG
 from tests.platform.hub.operations.support import Ops
@@ -186,3 +187,69 @@ def test_a_late_pull_request_link_shows_the_task_waiting_for_the_merge(ops: Ops)
     # the runner posts the link in the background, after the end of the turn: the record follows at once
     _link(ops, session)
     assert _attention(ops, task)[:2] == ("needs_decision", "merge")
+
+
+def _turn(ops: Ops, session: str) -> None:
+    """The next turn: the device delivers the waiting prompt (`working`) and the turn ends (`idle`)."""
+    seq = ops.outbox.position() + 1
+    statuses = ops.outbox.statuses(
+        ops.outbox.transition(seq, session, "working"), ops.outbox.transition(seq + 1, session, "idle")
+    )
+    assert all(status == "ok" for _seq, status, _error in statuses), statuses
+
+
+def test_a_report_of_an_earlier_turn_does_not_book_the_next_one(ops: Ops) -> None:
+    """Review of #404 (B1): the report answered the turn before the prompt; after the turn that answers the prompt the
+    task stays open until the agent reports again."""
+    task, session = ops.session()
+    ops.hub.clock.advance(1)
+    assert ops.desk.prompt(ops.scene.writer, task).status_code == 200
+    first, _answer = ops.decide(session, COMPLETE)
+    ops.finish(first)
+    _end_turn(ops, session)
+    ops.hub.clock.advance(1)
+    _turn(ops, session)
+    assert _task(ops, task)[0] == "idle"
+    assert _closes(ops, task) == []
+    # reported again in a new turn: booked
+    ops.hub.clock.advance(1)
+    seq = ops.outbox.position() + 1
+    assert ops.outbox.statuses(ops.outbox.transition(seq, session, "working"))[0][1] == "ok"
+    again, _answer = ops.decide(session, COMPLETE)
+    ops.finish(again)
+    _end_turn(ops, session)
+    assert _task(ops, task) == ("closed", "completed", "agent")
+
+
+def test_a_pull_request_whose_link_comes_late_keeps_the_task_open(ops: Ops) -> None:
+    """Review of #404 (B2): the runner registers the link after the end of the turn; until it arrives the task does
+    not close, and then it waits for the merge."""
+    task, session = ops.session()
+    created, _answer = ops.decide(session, "github.create_pull_request")
+    ops.finish(created)
+    done, _answer = ops.decide(session, COMPLETE)
+    ops.finish(done)
+    _end_turn(ops, session)
+    assert _task(ops, task)[0] == "idle"
+    ops.hub.clock.advance(1)
+    _link(ops, session)
+    assert _attention(ops, task)[:2] == ("needs_decision", "merge")
+    assert _task(ops, task)[0] == "idle"
+    assert _outcome(ops, session) == {"task_id": task, "state": "completed"}
+
+
+def test_the_recheck_books_a_report_once_the_captured_task_is_closed(ops: Ops) -> None:
+    """Review of #404 (M2): the person completes the captured task later; the minute job books the asking task."""
+    task, session = ops.session()
+    _person_request(ops, task, session, state="idle")
+    done, _answer = ops.decide(session, COMPLETE)
+    ops.finish(done)
+    _end_turn(ops, session)
+    assert _task(ops, task)[0] == "idle"
+    ops.desk.execute(
+        "UPDATE hub.task SET state = 'closed', closed_at = now() WHERE request_operation_id IN"
+        " (SELECT id FROM hub.operation WHERE task_id = %s AND type = 'person.request')",
+        task,
+    )
+    jobs.recheck(ops.hub.app.state.hub)
+    assert _task(ops, task) == ("closed", "completed", "agent")

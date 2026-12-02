@@ -592,6 +592,9 @@ def link_pr(
             (session.task_id, session.session_id, sealed, now, session.wg_id, epoch, tag),
         )
         _device_audit(connection, session, device, now=now, action=LINKED, tag=tag, epoch=epoch, replaced=True)
+        from agent_hub.attention import store as attention  # noqa: PLC0415 - the attention area reads this table
+
+        attention.refresh(connection, session.task_id, now, effects or Effects())
         return False
     if found[3] != session.task_id:
         raise HubError("id_conflict")

@@ -68,7 +68,10 @@ und nichts mehr offen; nicht, solange ein PR auf den Merge wartet oder eine Rüc
   for delivery (somebody who wrote into the task, during the turn or after it, is answered first), no pull request of
   the task is open, its attention record is `done/idle`, no session runs or starts, no question or approval was
   accepted since the last prompt, and no task it captured with `person.request` is still open (its answers come on
-  that task's whiteboard; its close ends the wait).
+  that task's whiteboard; its close ends the wait). Only a report of the turn that just ended counts, and a pull
+  request the task created whose link has not reached the hub yet (the runner registers links in the background)
+  keeps it open too. A report that waits is checked again by `attention.recheck` every minute, so it is booked once
+  the wait ends.
   Then it is closed like a person's close with the session as actor (`completed_by` `agent`) and audited
   `task.close {by: "agent", reason: "agent_done", operation}` (actor `main_agent`, on behalf of the person the agent
   acted for).

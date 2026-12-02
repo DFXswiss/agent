@@ -5,8 +5,9 @@ Both need `org:member` (`404 not_found` for an unknown org, a malformed ID and a
 records of the workgroups the caller reads (`agent_hub.attention.read`). Query values outside their form are
 `400 request_invalid` with the pointer of the parameter. The list takes either `category` or `overview` (the open
 tasks of one overview of the start page, `working`, `waiting` or `no_agent`) or `situation` (HOT-53: the open tasks of
-one situation, `answer`, `person`, `merge`, `decision`, `stuck`, `result` or `working`, or `closed`, the closed tasks);
-two of them together are `request_invalid` with the pointer `/category` (with `situation`: of the other one).
+one situation, `answer`, `person`, `merge`, `decision`, `stuck`, `result`, `todo` or `working`, or `closed`, the
+closed tasks); two of them together are `request_invalid` with the pointer `/category` (with `situation`: of the
+other one).
 """
 
 from __future__ import annotations

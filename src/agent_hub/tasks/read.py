@@ -10,8 +10,8 @@
   `order="urgency"` (ADR-108) puts the most urgent first, then the latest activity; its cursor adds the rank.
   `overview` (`working`, `waiting`, `no_agent`) keeps the open tasks of one overview of the start page: their
   attention record (`agent_hub.attention.derive.OVERVIEW`, the one rule of the three numbers) belongs to it;
-  `situation` (HOT-53: `answer`, `person`, `merge`, `decision`, `stuck`, `result`, `working`) the open tasks of one
-  situation (`agent_hub.attention.derive.SITUATIONS`, the start page's tiles).
+  `situation` (HOT-53: `answer`, `person`, `merge`, `decision`, `stuck`, `result`, `todo`, `working`) the open tasks
+  of one situation (`agent_hub.attention.derive.SITUATIONS`, the start page's tiles).
 - `count_tasks(wgs)`: the counters of the task dashboard per status, per urgency, per overview and per situation
   (ADR-108 section 1).
 - `get_task(task)`: the task row, its sessions as a tree order (depth, creation), each with its usage and its newest

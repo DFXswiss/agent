@@ -37,10 +37,13 @@ never in the middle of it (closing stops every live session, also the one still 
 1. the task is `idle`, its newest `task.complete` of a main session was accepted (`accepted`, `executing` or
    `succeeded`) after the newest prompt and no prompt waits for delivery (`agent_hub.sessions.prompts.routing`) -
    somebody who wrote into the task, during the turn or after it, is answered first;
-2. no pull request the task opened is open (a pull request waiting for the merge keeps it open - "waiting for the
-   merge" - and the rule above books it when the last one ended);
+2. no pull request the task opened is open, and none it created lacks its link (a pull request waiting for the merge
+   keeps it open - "waiting for the merge" - and the rule above books it when the last one ended);
 3. its attention record is `done/idle` and no session runs or starts, no question or approval was accepted after the
    newest prompt and no task it captured for another person (`person.request`) is still open: nobody is asked.
+
+A report that waits (a link, a captured task still open) is checked again by `attention.recheck` every minute
+(`pending_reports`, `recheck_reports`), so the task is booked once the wait ends, without another prompt.
 
 Then it is closed like `POST /v1/tasks/{task}/close` with the requesting session as actor (`completed_by` `agent`) and
 audited `task.close {by: "agent", reason: "agent_done", operation}`.
@@ -249,13 +252,18 @@ def complete_if_done(connection: Connection, task_id: UUID, now: datetime, effec
 
 def _reported(connection: Connection, task_id: UUID) -> tuple[UUID, UUID, UUID | None] | None:
     """`(operation, session, triggered_by)` of the task's newest `task.complete` of a main session accepted after its
-    newest prompt (`agent_done` step 1), None without one."""
+    newest prompt and requested in that session's last turn (after the end of its turn before: its newest `idle` before
+    its newest `working`, device clock, as `agent_hub.attention.store` reads a turn) - a report of an earlier turn does
+    not answer what came since (`agent_done` step 1); None without one."""
     found = connection.execute(
         "SELECT o.id, o.session_id, o.triggered_by FROM hub.operation o"
         " JOIN hub.session s ON s.id = o.session_id AND s.depth = 0"
         " WHERE o.task_id = %(task)s AND o.type = %(type)s AND o.state = ANY(%(states)s)"
         " AND COALESCE(o.decided_at, o.created_at) > COALESCE((SELECT max(e.received_at) FROM hub.event e"
         " WHERE e.task_id = %(task)s AND e.kind = 'prompt'), '-infinity'::timestamptz)"
+        " AND o.created_at > COALESCE((SELECT max(i.at) FROM hub.session_transition i WHERE i.session_id = s.id"
+        " AND i.state = 'idle' AND i.seq < (SELECT max(w.seq) FROM hub.session_transition w WHERE w.session_id = s.id"
+        " AND w.state = 'working')), '-infinity'::timestamptz)"
         " ORDER BY o.created_at DESC, o.id DESC LIMIT 1",
         {"task": task_id, "type": COMPLETE_TYPE, "states": list(REPORTED)},
     ).fetchone()
@@ -282,7 +290,22 @@ def _unanswered(connection: Connection, task_id: UUID) -> bool:
     """A prompt of the task is not delivered yet (`agent_hub.sessions.prompts.routing`): somebody wrote into the task
     while the agent worked; its report does not answer that prompt, so the task stays open for it (`agent_done` step
     1)."""
-    return any(item.pending for item in prompts.routing(connection, [task_id]).values())
+    routed = list(prompts.routing(connection, [task_id]).values())
+    # an ended session hands its undelivered prompts on: only the newest main session holds what is still open
+    return bool(routed) and bool(routed[-1].pending)
+
+
+def _link_pending(connection: Connection, task_id: UUID) -> bool:
+    """A session of the task created a pull request whose link has not reached the hub yet: the runner registers links
+    in the background (`agent_runner.contexts.prlinks`), so a link may arrive after the end of the turn. The task waits
+    for it (then "waiting for the merge"); fails safe - a link that never arrives keeps the task open for a person."""
+    found = connection.execute(
+        "SELECT 1 FROM hub.operation o WHERE o.task_id = %(task)s AND o.type = 'github.create_pull_request'"
+        " AND o.state = 'succeeded' AND o.created_at > COALESCE((SELECT max(l.created_at) FROM hub.pr_link l"
+        " WHERE l.task_id = %(task)s AND l.session_id IS NOT NULL), '-infinity'::timestamptz) LIMIT 1",
+        {"task": task_id},
+    ).fetchone()
+    return found is not None
 
 
 def agent_done(connection: Connection, task: TaskRow, now: datetime, effects: Effects) -> TaskRow | None:
@@ -293,7 +316,9 @@ def agent_done(connection: Connection, task: TaskRow, now: datetime, effects: Ef
     reported = _reported(connection, task.id)
     if reported is None:
         return None
-    if _unanswered(connection, task.id) or any(row[2] not in FINAL_OUTCOMES for row in _pulls(connection, task.id)):
+    if _unanswered(connection, task.id) or _link_pending(connection, task.id):
+        return None
+    if any(row[2] not in FINAL_OUTCOMES for row in _pulls(connection, task.id)):
         return None
     category = connection.execute(
         "SELECT category, reason FROM hub.task_attention WHERE task_id = %s", (task.id,)
@@ -335,3 +360,24 @@ def report(
             answer["task"] = verdicts[scope[2]].json(scope[2])
         answers.append(answer)
     return {"items": answers}
+
+
+def pending_reports(connection: Connection) -> list[UUID]:
+    """The idle tasks with a `task.complete` of a main session accepted after their newest prompt: the candidates of
+    `recheck_reports` (the steps of `agent_done` decide)."""
+    found = connection.execute(
+        "SELECT DISTINCT o.task_id FROM hub.operation o JOIN hub.task t ON t.id = o.task_id AND t.state = %(idle)s"
+        " WHERE o.type = %(type)s AND o.state = ANY(%(states)s) AND COALESCE(o.decided_at, o.created_at) >"
+        " COALESCE((SELECT max(e.received_at) FROM hub.event e WHERE e.task_id = o.task_id AND e.kind = 'prompt'),"
+        " '-infinity'::timestamptz) ORDER BY o.task_id",
+        {"idle": IDLE, "type": COMPLETE_TYPE, "states": list(REPORTED)},
+    ).fetchall()
+    return [cast(UUID, row[0]) for row in found]
+
+
+def recheck_reports(connection: Connection, task_id: UUID, now: datetime, effects: Effects) -> bool:
+    """Book one candidate of `pending_reports` when its steps hold now (its own transaction): whether it was booked."""
+    task = lock_task(connection, task_id)
+    if task is None:
+        return False
+    return agent_done(connection, task, now, effects) is not None

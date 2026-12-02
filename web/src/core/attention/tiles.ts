@@ -70,7 +70,8 @@ export function tileCounts(
 export const openCount = (summary: AttentionSummary): number =>
   OPEN_TILES.reduce((total, tile) => total + summary[TILE_FIELD[tile]], 0);
 
-/** The list of one org that shows exactly the tasks of `tile` at `now` (`userId`: the signed-in user). */
+/** The list of one org that shows exactly the tasks of `tile` at `now` (`_userId`: the signed-in user; no tile narrows
+ * by the user since HOT-53, the parameter stays for the callers and the situation filter's signature). */
 export function tileList(
   tile: Tile,
   _userId: string,

@@ -13,7 +13,9 @@ a record is never selected, and a refresh of the same state writes nothing. A ba
 announced like any refresh (frame, notification after the commit); an unchanged one writes nothing. Each task
 has its own short transaction (the refresh holds the global audit lock), and the backfill batches are small for the
 same reason. It also re-derives, once, the `done/idle` records of tasks that never had a session: a release before
-HOT-53 stage 2 derived `done/idle` for them, now `done/unstarted` (the select finds none once they are re-derived).
+HOT-53 stage 2 derived `done/idle` for them, now `done/unstarted` (the select finds none once they are re-derived). Last
+it books the tasks whose agent reported them done while something was still open, once nothing is
+(`agent_hub.tasks.completion.recheck_reports`, HOT-53): a late pull-request link, a captured task a person completed.
 """
 
 from __future__ import annotations
@@ -23,6 +25,7 @@ from typing import Any
 from agent_hub.attention import store
 from agent_hub.jobs import Job
 from agent_hub.sessions.effects import Effects
+from agent_hub.tasks import completion
 
 INTERVAL_SECONDS = 60.0
 BATCH = 20
@@ -65,7 +68,17 @@ def recheck(context: Any) -> int:
             with connection.transaction():
                 store.refresh(connection, task_id, context.clock(), effects)
             effects.flush()
-    return len(found)
+    reports = 0
+    with context.pool.connection() as connection:
+        with connection.transaction():
+            waiting = completion.pending_reports(connection)
+        for task_id in waiting:
+            effects = Effects()
+            with connection.transaction():
+                completion.recheck_reports(connection, task_id, context.clock(), effects)
+            effects.flush()
+            reports += 1
+    return len(found) + reports
 
 
 JOBS = (

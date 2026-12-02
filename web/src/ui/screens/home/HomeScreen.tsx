@@ -3,8 +3,9 @@
 //
 // - First the overview (`Overview.tsx`, `core/attention/tiles.ts`): one set of tiles over every org and workgroup the
 //   user reads – one per situation of the open tasks (HOT-53: "Waiting for an answer", "With a person", "Waiting for
-//   the merge", "Needs a decision", "Stuck", "Result ready", "Running"; every open task in exactly one, their sum
-//   "open") and "Finished today". A tile is a switch (`?show=answer|person|merge|decision|stuck|result|working|done`,
+//   the merge", "Needs a decision", "Stuck", "Result ready", "Not started", "Running"; every open task in exactly one,
+//   their sum "open") and "Finished today". A tile is a switch
+//   (`?show=answer|person|merge|decision|stuck|result|todo|working|done`,
 //   "Waiting for an answer" while the address names none): right below it the list of exactly its tasks of this org,
 //   a windowed list paged by the hub
 //   (`AttentionGroup.tsx`). The switch "By situation | By person" (section 4.0a, ADR-095 section 5; kept in the URL as
