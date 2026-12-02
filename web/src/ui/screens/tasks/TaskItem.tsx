@@ -4,9 +4,10 @@
 // "Result ready – waiting for you", never "Ready"), the owner's display name (the signed author of the task's first
 // user-written `task.meta`; the hub's `owner_id` is ignored, KOR-04) and the last activity as absolute local time with
 // a relative label as secondary text. An analysis task carries the badge "Analysis" (ADR-097 section 6). The working
-// modes of a task follow the agent label as small chips, only when it has any (`ModeChips`, ADR-098 section 3) – in the task lists and the situation view alike. Below the title the ticket
-// fields of ADR-107, each with its name: "Ticket: Begun" (the status, a person's bookkeeping, never a state of the
-// agent), urgency, the person and the topic when set (their names come in the item).
+// modes of a task follow the agent label as small chips, only when it has any (`ModeChips`, ADR-098 section 3) – in
+// the task lists and the situation view alike. Below the title the ticket fields of ADR-107, each with its name:
+// "Ticket: Begun" (the status, a person's bookkeeping, never a state of the agent), urgency, the person and the topic
+// when set (their names come in the item).
 //
 // The row is the content of a `WindowedList` row (ADR-086 section 1): everything it shows comes in its item (the list
 // reads titles and owners with one selector), it is memoized with `sameTaskItem`, and the time formats are created

@@ -97,6 +97,8 @@ describe('the one state of a card', () => {
     // a captured task of a person waits for that person
     expect(row('idle', null, 'p')).toBe('assigned');
     expect(row('idle', 'm', 'p')).toBe('question');
+    // a row of an older hub carries no person at all
+    expect(overviewHint('waiting', task('idle', null))).toEqual({ category: 'needs_decision', reason: '' });
     OVERVIEW = 'working';
     expect(row('working')).toBe('working');
     // still waiting for a computer or starting: "Starting", never "Agent is working"
