@@ -5,6 +5,7 @@ screen (`workvm-vnc connect`)."""
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import io
 from collections.abc import Sequence
 from pathlib import Path
@@ -48,7 +49,7 @@ def test_while_a_person_works_on_the_screen_no_picture_goes_out(monkeypatch: pyt
     pictures: list[int] = []
 
     async def classify(sandbox: Any) -> Any:
-        return SimpleNamespace(kind=next(kinds))
+        return dataclasses.replace(parse(""), kind=next(kinds))
 
     async def picture() -> None:
         pictures.append(1)
@@ -76,6 +77,7 @@ def test_while_a_person_works_on_the_screen_no_picture_goes_out(monkeypatch: pyt
     asyncio.run(check.wait(sandbox, parse(""), offer))
     assert pictures == [1]  # only the first look; the person sees the screen itself
     assert progress == ["verified"]
+    assert "runner.login verify_passed kind=email request_id=r1" in flow.context.log.getvalue()
 
 
 def test_a_login_vms_screen_runs_its_helper_over_the_slots_shell() -> None:

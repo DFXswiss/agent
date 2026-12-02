@@ -17,11 +17,40 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
   optional extra `agent-runner[login]` adds Playwright for Python (§11.3). macOS arm64 only (KONZEPT §3).
 - Runs as an unprivileged dedicated OS user that owns the Lima instances (`$LIMA_HOME` default of that user).
 - Service: system LaunchDaemon `/Library/LaunchDaemons/swiss.dfx.agent-runner.plist` with `UserName=<runner
-  user>`, `RunAtLoad`, `KeepAlive`, `EnvironmentVariables {AGENT_RUNNER_HOME, PATH}`, logs to
-  `$AGENT_RUNNER_HOME/log/runner.{out,err}.log`. Chosen over a LaunchAgent because execution devices are
+  user>`, `RunAtLoad`, `KeepAlive`, `ProcessType=Interactive`, `EnvironmentVariables {AGENT_RUNNER_HOME, PATH}`,
+  logs to `$AGENT_RUNNER_HOME/log/runner.{out,err}.log`. Chosen over a LaunchAgent because execution devices are
   headless servers without a GUI login. `agent-runner service install|uninstall` writes/removes the plist and
   runs `launchctl bootout`/`bootstrap system` (requires `sudo`); under pytest the plist is written into the test
-  home and launchctl is skipped (pattern of `agent_cli.daemon`).
+  home and launchctl is skipped (pattern of `agent_cli.daemon`). Both writers of the plist
+  (`service.plist_data`, `install.daemons.runner_plist`) set the same keys.
+- No launchd throttling (HOT-61): without `ProcessType` launchd "will apply light resource limits to the job,
+  throttling its CPU usage and I/O bandwidth" (launchd.plist(5)); the runner, its PostgreSQL and the Lima host agents
+  then ran clamped to `THREAD_QOS_UTILITY` (`taskinfo`: `qos clamp`), measured against an unclamped process: about
+  half the compute under load, a 3 ms sleep took about 15 ms, writes 2.4 times slower. `Interactive` runs "with the
+  same resource limitations as apps, that is to say, none". The maintenance daemon
+  (`swiss.dfx.agent-runner.maintenance`) keeps the default limits. Children inherit the clamp of the process that
+  started them and PostgreSQL detaches (it survives a restart of the runner), so the daemon restarts its own cluster
+  when it finds it running at its start, before `start_store` starts it as its child (`store.cluster.
+  restart_inherited`, log `runner.store restarted reason=inherited`): after an update, `agent-runner service install`
+  (also `--profile platform`), a start by hand and a launchd restart after a crash alike. A stop that fails ends the
+  start with `store_unavailable` (launchd's `KeepAlive` starts the daemon again). The Lima host agents of running VMs keep the clamp until
+  their VM starts again (a VM start by the new daemon). `agent-runner doctor` warns `service_throttle throttled`
+  while the installed plist lacks the key (§1.2).
+- Open files (HOT-61, `agent_runner.files`): launchd starts a daemon with 256 (soft; hard unlimited). The runner
+  reached that with 212-244 descriptors (118 store connections, 19 HTTPS, 33 Unix sockets, 16 pipes for 38 VMs) and
+  every task that started a subprocess failed with `EMFILE`. Need = 256 + the daemon's store connections
+  (`store_size`) + 16 per VM the host's memory could ever carry (`MEMORY_OVERCOMMIT` × memory in VMs of 2 GiB with
+  their host share); limit = 4 × need, at least 10 240, in steps of 1 024. Both plist writers set
+  `SoftResourceLimits.NumberOfFiles` (`files.plist_limit`: this host's memory and an upper bound of the default pool,
+  64 tasks + one connection per GiB + 32; the hard limit stays unlimited), and the daemon raises its soft limit itself at start, before PostgreSQL starts
+  (`files.start`; a refused value falls back to `OPEN_MAX` 10 240). The cluster inherits that limit; its
+  `max_files_per_process` is set to 256 (`store.cluster.ensure_files`, one restart), so 500+ backends cannot fill the
+  system's file table (PostgreSQL's default is 1000 per backend). Start line `runner.files limit= need= wanted=`,
+  stored as `open_files` in `runner.sync_state` for `doctor` (check `open_files`); below the need also `runner.alert
+  open_files_limit_low`. Task `files-watch`: every 30 s the count of `/dev/fd`, `runner.alert open_files_high open=
+  limit= percent=` once above 70 % (again after falling below 60 %). A task that fails with `EMFILE`/`ENFILE` (also as
+  a cause) logs `task_failed … errno=EMFILE` and `runner.alert open_files_exhausted task= errno= reason=
+  too_many_open_files open= limit=`. No code of the daemon waits with `select()` (kqueue, `poll`, asyncio).
 - Internal supervisor: the daemon runs named tasks (`sync`, `ws`, `reconcile`, `vm-pool`, `vm-idle`, `guestlink`
   per VM - the journal loop in order and beside it its priority lane, which hands the calls a session waits for
   (`operation.request`, `platform.query`, `workvm.call`, `hub.relay`) to their handlers at once, after the start of
@@ -52,7 +81,7 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
 | `agent-runner enroll --hub URL (--code CODE \| --code-file PATH) [--platform]` | §2.1; `--code-file` reads the code from a file (at most 4 KiB), so it never appears in an argv (§16) |
 | `agent-runner run` | foreground daemon (development, tests, launchd target) |
 | `agent-runner status [--json]` | identity, hub connection, outbox backlog, VMs, sessions, pool, capacity; per golden version `runner.status.golden` (guest version, state, VMs, `supported` against the runner's minimum guest stand, role `current`/`previous`/`unused`/`kept`, bytes of its instance) and the sum `runner.status.goldens` (count, bytes, unused, unused bytes, `min_guest`, `vms_unsupported`; HOT-38, §3.9) |
-| `agent-runner doctor` | checks: Lima ≥ 2.3, vz available, golden ready, Landlock ABI in golden (from build record), PostgreSQL, the daemon's store connections (`store_connections`: ok `free`, warn `saturated` when every connection of its pool is busy, warn `outbox_lock_waits` when 4 or more wait for the outbox lock - its key only, no other advisory lock; value `busy=<n>/<size>,lock_waits=<n>`; HOT-40), login command on the host (`login_cli`: `LOGIN_ARGV[0]` resolved like §11.2; for the default command its `--version`, with a time limit and the login's allow-list env, equals the golden's Claude Code pin, else warn `version_mismatch`; missing or not executable: fail `login_cli_missing`; details in `runbooks/runner-installation.md` §4), hub reachability and pinned key, textfile dir writable, the operator's subscriptions (`operator_subscriptions`: ok `off`/`usable` with the count of usable token files, warn `files_ignored`/`none_usable`/`dir_unusable`; no file name or organization; ADR-052), clock skew < 5 s against hub time, the operator's GitHub token file (`operator_github`: ok `off`/`usable`, warn with the reason; §11.4), the volume of the work VM slot homes (`workvm_volume`: ok `off`/`self`/`mounted`, fail `not_mounted`, warn `fstab_missing`; `13-work-vm.md` §6.1, HOT-25), the guest stand of the VMs (`guest_stand`: ok `supported` with the VM count, warn `guest_unsupported` with the VMs below the minimum while the current golden reaches it) and the disk of the goldens (`golden_disk`: ok `measured` with the MiB of all golden instances, warn `unused` with the goldens the clean-up removes; HOT-38, §3.9) |
+| `agent-runner doctor` | checks: Lima ≥ 2.3, vz available, golden ready, Landlock ABI in golden (from build record), PostgreSQL, the daemon's store connections (`store_connections`: ok `free`, warn `saturated` when every connection of its pool is busy, warn `outbox_lock_waits` when 4 or more wait for the outbox lock - its key only, no other advisory lock; value `busy=<n>/<size>,lock_waits=<n>`; HOT-40), login command on the host (`login_cli`: `LOGIN_ARGV[0]` resolved like §11.2; for the default command its `--version`, with a time limit and the login's allow-list env, equals the golden's Claude Code pin, else warn `version_mismatch`; missing or not executable: fail `login_cli_missing`; details in `runbooks/runner-installation.md` §4), hub reachability and pinned key, textfile dir writable, the operator's subscriptions (`operator_subscriptions`: ok `off`/`usable` with the count of usable token files, warn `files_ignored`/`none_usable`/`dir_unusable`; no file name or organization; ADR-052), clock skew < 5 s against hub time, the operator's GitHub token file (`operator_github`: ok `off`/`usable`, warn with the reason; §11.4), the volume of the work VM slot homes (`workvm_volume`: ok `off`/`self`/`mounted`, fail `not_mounted`, warn `fstab_missing`; `13-work-vm.md` §6.1, HOT-25), the launchd limits of the service (`service_throttle`: ok `interactive` or `no_service`, warn `throttled` with the `ProcessType` or `default` while the installed plist lacks `ProcessType=Interactive`; §1.1, HOT-61), the open files of the daemon (`open_files`: ok `enough`, fail `too_small` when the soft limit of its last start is below its need, warn `unknown`; value `limit=<n>,need=<n>`; §1.1, HOT-61), the guest stand of the VMs (`guest_stand`: ok `supported` with the VM count, warn `guest_unsupported` with the VMs below the minimum while the current golden reaches it) and the disk of the goldens (`golden_disk`: ok `measured` with the MiB of all golden instances, warn `unused` with the goldens the clean-up removes; HOT-38, §3.9) |
 | `agent-runner image build [--claude-version V]` / `image list` / `image retire VERSION` | §3.1 |
 | `agent-runner pool status` | pool VMs and refill state |
 | `agent-runner vm replace VM_ID` | replace one workgroup VM on purpose: stores a request (`runner.vm_replace_request`) that the daemon carries out with the steps of §3.6 (idle sessions paused, final checkpoints, stop, a fresh VM of the newest golden) – never while a session on it works; answers `working`/`paused`; refused `vm_not_replaceable` for an unknown, deleted, pool or task VM (HOT-38, §3.5) |
@@ -84,7 +113,7 @@ CPU and disk.
 | `SESSION_IDLE_SECONDS` / `VM_IDLE_SECONDS` | 1800 / 1800 | |
 | `TEXTFILE_DIR` | empty = textfile sink off | node_exporter textfile directory (08 §3) |
 | `MODEL_CATALOG` | packaged `model-catalog.json` | §10.5 |
-| `OPENROUTER_KEY_FILE` | empty | platform devices only; file 0600; refused on org devices (`config_invalid`) |
+| `OPENROUTER_KEY_FILE` | empty | platform devices only; file 0600; refused on org devices (`config_invalid`). This key, the operator's subscription directory and GitHub token file below live on one device's disk: Contradicts [E-50](../KONZEPT.md#e-50) (everything stored centrally), open in [KONZEPT part D](../KONZEPT.md#d-offen) |
 | `OPERATOR_SUBSCRIPTION_DIR` | empty | platform devices only (refused on org devices); directory 0700 of the runner account, not a symlink, holding the operator's subscription token files `<name>.token` (§10.1, ADR-052); alone valid since ADR-079 (the organizations come from the root-signed `org_operator_subscriptions` of the platform log) |
 | `OPERATOR_SUBSCRIPTION_ORGS` | empty = nobody | comma-separated organization IDs whose sessions may use the operator's subscriptions while the platform log has no `org_operator_subscriptions` of the organization (an entry of the log wins; kept for the move into the log, ADR-079 §3); needs `OPERATOR_SUBSCRIPTION_DIR` (the list without it: `config_invalid`) |
 | `OPERATOR_GITHUB_TOKEN_FILE` / `OPERATOR_GITHUB_USERS` | empty / empty | the operator's own GitHub token (absolute path) and the operator's user ID (exactly one UUID; more is `config_invalid` `OPERATOR_GITHUB_USERS:one_user_only`, HOT-14); both or neither, platform devices only, refused on org devices (`config_invalid`); the file is checked at each read (§11.4, KOR-27, ADR-053) |
@@ -262,7 +291,13 @@ Triggers: every WebSocket hint, every 30 s, after reconnect. Steps (each idempot
   may no longer read the scope, with audit `runner.alert {alert:"outbox_discarded",value:<items>}`; held items are not
   part of the outbox backlog.
 - Pull: one cursor per scope (`inbox_cursor`), `GET /v1/device/pull` until empty after each `events`/`prompt`
-  hint and every 30 s.
+  hint and every 30 s. The hub leaves out the events of a scope sealed with an epoch below the first one the device
+  held by the verified log (the epochs whose `epoch_holders` include it; lowered to the epochs of the keys of an
+  invitation package it accepted and to the oldest epoch of a wrap stored for it): the runner could only skip them (`key_missing`), while an event it opens or waits for (`key_waiting`) is
+  always returned. A newly assigned device therefore starts at the events of its own epochs, and its cursor moves past
+  the older ones with the first page. The hub records which scopes a pull in this form drained; the scheduler places
+  a new session on a device that is still catching up on the workgroup only when no other device has room
+  (03-api.md §4.6.2).
 - WebSocket: signed upgrade; heartbeat every 15 s with capacity, sessions, VMs; reconnect backoff 1 s doubling to
   30 s, ±20 % jitter, reset after 30 s stable. Order on reconnect: reconcile → push outbox → pull.
 - Hardware name (`agent_runner.hardware`, determined once per daemon on the first connect): on macOS the runner runs
@@ -542,8 +577,11 @@ The capacity report also carries (all optional for the hub, ADR-075): `cpus` and
 `disk_free_mib` of the volume holding `$LIMA_HOME`, `vms_running`, `sessions_active` (occupying sessions),
 `work_vms_running` (VMs of other runner areas, e.g. work VMs; areas report them through
 `<area>/capacity.py:USAGE`, which returns their VM count and the memory they hold, both counted against the
-budget). The former settings `sessions_per_vm` and `vms_max` are no longer reported (the hub treats their absence
-as no limit). The enrollment body keeps the five base counters. The
+budget), and both inputs of the capacity warning (`contracts/changes/DEVICE-CPU.md`): `memory_free_mib` (the room
+as far as the memory goes, whatever the CPU) and `cpu_load_pct` with `cpu_load_max_pct` (the 1-minute load per core
+and the admission's bound for it in whole percent, the load rounded to the side of the admission's verdict,
+`vm.capacity.cpu_percents`). The former settings `sessions_per_vm` and `vms_max` are no longer reported (the hub
+treats their absence as no limit). The enrollment body keeps the five base counters. The
 live channel announces `log.org_assign` and `vm.choice` (`Agent-Features`, ADR-075).
 
 ### 3.5 Lifecycle rules
@@ -1118,8 +1156,11 @@ the pool whose binding ended, and for any other access. Deltas of different subs
 - Transcript: control tails `…/home/.claude/projects/<cwd-key>/<claude_session_id>.jsonl` as root; `assistant`
   text blocks → `session.output` (one record per message), `tool_use`/`tool_result` pairs → `session.tool`.
   The transcript is display content only; usage comes from the gateway (§10.4).
-- Files: `PostToolUse` + a workspace scan every 5 s (mtime/size, sha256 for changed files ≤ 10 MiB) → `session.file`
-  for changes not already reported. A tree the platform imports (`files/import`: `github.checkout`, results of a
+- Files: `PostToolUse` + a workspace scan every 5 s while the agent works (mtime/size, sha256 for changed files
+  ≤ 10 MiB) → `session.file` for changes not already reported. A session that waits for a prompt (`idle`) is scanned
+  once after its turn and again only when its transcript grows, it works again or it ends (HOT-55); a file a
+  background job of the agent writes meanwhile is reported then. A walk of t seconds makes the next pass wait at
+  least 10 t. A tree the platform imports (`files/import`: `github.checkout`, results of a
   work VM) becomes the scanner's baseline and is never reported file by file (pending changes are reported before
   the move, under the scanner lock). Dependency, virtual-environment, build and cache directories (`node_modules`,
   `.venv`, `dist`, `target`, …) are not scanned. A pass with more than 100 changed files, and the part beyond 1 000
@@ -1690,7 +1731,9 @@ KOR-73, ADR-100. Same PTY start; instead of step 3 the runner drives the provide
   login's working directory. Without a sandbox: `no_sandbox`.
 - **Pages** are recognised by structure and address (`login/pages.py`, never the double's markers): `challenge`,
   `email`, `check_email` (link or code from the mail), `register`, `authorize`, `code`; each is handled once, then the
-  runner waits `page_timeout` for another page (`unknown_page` otherwise).
+  runner waits `page_timeout` for another page (`unknown_page` otherwise). Once the address was sent, a check widget
+  left in the page that is invisible or solved by its own answer blocks nothing: the page is `check_email`; a
+  challenge title, stage or heading and any visible unsolved widget stay `challenge`.
 - **Mail:** INBOX + spam folder, sender filter, ≤ 1 MiB, newest first, poll 5 s, ≤ 10 min; the sign-in link
   (`https://` only), else – when the page has a code input – the six-digit code of the mail.
 - **Registration:** `account {name, birth_date?, consents?}` of the root (never stored or logged): name and date of
@@ -1699,7 +1742,11 @@ KOR-73, ADR-100. Same PTY start; instead of step 3 the runner drives the provide
   requester – every 2 s when it changed and after each click, at most 80 per login; a follow-up `{click: {x, y}}`
   (fractions of the picture) of the user's own identity is clicked at that viewport point (an agent's click is
   ignored, `click_refused`); when the check is gone: progress `verified`; `{relay: true}`, no click within 180 s or
-  the pictures used up: `human_check`. Without `extended` in the root the check gives up at once.
+  the pictures used up: `human_check`. Without `extended` in the root the check gives up at once. The owner may send
+  the address from within the check, so while the mail is still awaited the mailbox's turn and the time of the mail
+  start with the check (a check after the mail was read takes no turn). The
+  runner log names how the check ended with the kind of the page seen last (`verify_passed kind=…`,
+  `verify_timeout kind=… why=…`, `verify_relayed`, `verify_frames_used`).
 - **VNC** (ADR-106, a root with `vnc: true`): the check first answers `{step:"needs_human", vnc_available}` and, when
   the sandbox has a screen (a login VM), offers it to the owner (`vnc/screens.py`) until the check is gone or given
   up; while a VNC connection is open no picture is sent and the 180 s start again at every look.
@@ -1935,6 +1982,17 @@ Pipeline for every `request_operation`:
    `identity_forbidden`; one whose record is missing or does not open is held like a missing connection. The
    executors open exactly the resolved record. The runner announces the feature `github.identities` on its live
    channel.
+   **Private organization and company accounts (ADR-113).** In a private organization (the `private` flag of its
+   verified genesis; an organization whose log is not loaded counts as private) only the acting human's own record is
+   usable: no company record, no default, no operator's account; without the person's connection the operation is held
+   for it. In a team organization a company record of the task's organization is usable only in the workgroups it is
+   enabled for (`github_enablement` of the desired state, kept in the store; while a hub never sent it, every company
+   record stays usable); the operator's account stays the last fallback there. A `github.commit` whose author or
+   committer is a company record has that record as both, is signed with its key (`signing:"none"` is
+   `identity_forbidden`, a record without key `identity_unavailable`) and names the acting human first as
+   `Co-authored-by` with the login of that human's own primary identity; a human without one (none, a copy of the
+   operator's account, or the committing account itself) gets no trailer and the commit goes on (ADR-113 section 3). The
+   runner announces the feature `github.enablement`.
 4. Dedupe tag (`04-crypto.md` §4.10) with the current WK epoch.
 5. Encrypted `operation.params` event; `POST /v1/device/operations` (with `triggered_by` = the acting human and, for
    `github.*` types, `github_identity` = the resolved identity; KOR-47) (retry with backoff while the hub is
@@ -1950,11 +2008,11 @@ Pipeline for every `request_operation`:
 | Type | Steps |
 |---|---|
 | `github.list_repositories` | `GET /user/installations` → `GET /user/installations/{id}/repositories` (paginated); a token without the GitHub App (`403` on `/user/installations`, ADR-053) lists `GET /user/repos` (paginated, same limits) instead - the same for a connection with an existing token (§11.4); mark `allowed` from settings (every entry when the workgroup sets no list, ADR-054) |
-| `github.checkout` | resolve ref (`GET /repos/{r}/commits/{ref}`) → `GET /repos/{r}/tarball/{sha}` streamed to scratch → safe extraction (regular files/dirs only; reject absolute, `..`, links, devices; strip the top directory; size limits) → re-tar → `files/import?dir=repos/<owner>/<name>&replace=true` (`<owner>/<name>` in lower case: GitHub names, the allow-list and the dedupe are case-insensitive; the result's `dir` names the path, KOR-10); remember base sha per (session, repo). The tree has no `.git` and every file is `0600`: for real Git and the commit's file modes a session uses `github.bundle` |
+| `github.checkout` | resolve ref (`GET /repos/{r}/commits/{ref}`) → `GET /repos/{r}/tarball/{sha}` streamed to scratch → safe extraction (regular files/dirs only; reject absolute, `..`, links, devices; strip the top directory; size limits) → re-tar (files `0600`, `0700` for `100755`: the execute bit survives, HOT-62) → `files/import?dir=repos/<owner>/<name>&replace=true` (`<owner>/<name>` in lower case: GitHub names, the allow-list and the dedupe are case-insensitive; the result's `dir` names the path, KOR-10); remember base sha per (session, repo). The tree has no `.git` (files `0600`, `0700` for `100755`, HOT-62): for real Git a session uses `github.bundle` |
 | `github.bundle` | HOT-58. Resolve `ref` (default branch when absent) and `base` (`GET /repos/{r}/commits/{ref}`) → one Git fetch over smart HTTP, protocol version 2 (`POST <web>/<r>.git/git-upload-pack`, `command=fetch` with every `want` and `done`, the token as HTTP Basic credential to the configured web host only, no redirect, the only exception to "REST only"; still no `git` binary) streamed to scratch (≤ 512 MiB, `size_exceeded`) → read as untrusted (`gitwire`: pkt-line framing, side bands, `ERR` → `not_found`, pack header and SHA-1 trailer; the objects are not parsed) → v2 bundle (`refs/heads/head`, `refs/heads/base` when the base differs, `HEAD`) → plain tar with the one file → `files/import?dir=bundles/<owner>/<name>&replace=true`. GitHub serves every commit reachable from a ref of `repo`, pull-request heads included, so the head of a pull request from a fork - whatever the fork is called (HOT-56) - comes from the target repository. In the work VM `git clone /workspace/bundles/<owner>/<name>/git.bundle /root/pr` (outside the mirrored `/workspace`) gives a clean checkout of `ref` with its file modes and the base commit: the input of `agent a38 run` (`docs/a38.md`). No credential reaches the workspace or the work VM; the protected names of a checkout stay packed in the bundle |
 | `github.get_pull_request` | `GET /repos/{r}/pulls/{n}` (an open pull request whose `mergeable` is `null` – GitHub computes it asynchronously – is read again after 1 s and 2 s, then `null` is passed on with `mergeable_state`; KOR-48), `/files` (paginated), `/issues/{n}/comments` |
 | `github.create_branch` | `GET /repos/{r}/git/ref/heads/{from}` (or commit sha) → `POST /repos/{r}/git/refs`; through the fork (HOT-33, below): `POST /repos/{r}/forks` when there is none yet → `POST /repos/{fork}/merge-upstream {branch: from}` (a `from` that names a branch) → `POST /repos/{fork}/git/refs` |
-| `github.commit` | uses the snapshot taken in step 3 (no second export) → parent = head of `branch` at GitHub at check time, or the checkout commit if the branch does not exist → compare with the parent tree (`GET /repos/{r}/git/trees/{parent_tree}?recursive=1`; blob and tree SHA-1 computed locally in git object format) → dedupe fields include the local tree SHA → after acceptance `POST /git/blobs` for changed files → `POST /git/trees` with `base_tree` (+ deletions) → verify returned tree SHA = local (`tree_mismatch`) → `POST /git/commits` (parent as determined) |
+| `github.commit` | uses the snapshot taken in step 3 (no second export) → parent = head of `branch` at GitHub at check time, or the checkout commit if the branch does not exist → compare with the parent tree (`GET /repos/{r}/git/trees/{parent_tree}?recursive=1`; blob and tree SHA-1 computed locally in git object format) → each file's mode from the snapshot (HOT-62: the workspace's `100644`/`100755` for new files, and for existing ones while the directory holds git's modes, `checkout.modes_kept`; a mode-only change is a change) → dedupe fields include the local tree SHA → after acceptance `POST /git/blobs` for changed files → `POST /git/trees` with `base_tree` (+ deletions) → verify returned tree SHA = local (`tree_mismatch`) → `POST /git/commits` (parent as determined) |
 | `github.push` | check fast-forward (`GET /repos/{r}/compare/{head}...{sha}` status `ahead`/`identical`) → `PATCH /repos/{r}/git/refs/heads/{branch}` `force:false` or `POST /git/refs` if missing; the push of a merge commit marks its preparation `pushed` (KOR-48) |
 | `github.merge_base` (KOR-48, ADR-084 §4) | pre-check: `GET /repos/{r}/pulls/{n}` (open, head in the same repository) → base tip `GET /git/ref/heads/{base}` → merge base `GET /compare/{tip}...{head}` (`up_to_date` when equal) → workspace protection (one export, compared with the head's tree and the stored digest; `workspace_dirty`) · executor: the trees of merge base, head and tip (`GET /git/commits`, `GET /git/trees?recursive=1`) → `merge3.merge_entries` → contents from the head's, then the base's tarball, each member checked against its blob SHA (`GET /git/blobs/{sha}` for the rest, ≤ 1000) → line merges (diff3 style) → one plain tar → `files/import?…&replace=true` → merged blobs of protected names `POST /git/blobs` → `runner.merge_prep` (migration `0027_merge_prep`) and `runner.workspace_state`; both pruned after 7 days by `retention` |
 | comment gate (ADR-382; pre-check of `github.comment`, `github.create_pull_request`, `github.update_pull_request` after the repository check, `github.text_gate`) | a comment's text (`body`) against the team rule (one English sentence visible, the rest in `<details>`), without a request; a pull request text against its repository's rule of the pull request text (labels also for one sentence): `GET /repos/{r}/pulls/{n}` (base branch; `404`: the default branch; a new pull request: `base`) → `GET /repos/{r}/contents/{.github/,,docs/}CONTRIBUTING.md?ref=<base>` until one exists → its `Visible summary:` rule, else the team rule; a comment first by its kind (`text_rules.shape`): report and review in one comment `review_mixed`, A38 review shape or review results (a result that belongs to the run named right before it, also in `<details>`) without machine block `review_unmarked`, local CI report block that `agent_cli.local_ci.parse_comment` refuses `local_ci_report_invalid`; an A38 review comment skips the visible rule, a valid report keeps the visible shape `agent a38 run` writes (`EN:`/`DE:`, a title and one sentence each) and review results in it are refused; a pull request text with a review block or review results is refused with `review_unmarked` (`text_rules.pull_shape`) before its visible rule. Refusal: `params_invalid`, pointer `/params/body`, message `comment_rules=<codes>: <rule and fix per code>`; a read failure `upstream_error` |

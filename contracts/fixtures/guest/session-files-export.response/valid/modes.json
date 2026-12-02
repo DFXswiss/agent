@@ -1,0 +1,17 @@
+{
+  "files": [
+    {
+      "path": "bin/run.sh",
+      "size": 20,
+      "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "mode": "100755"
+    },
+    {
+      "path": "README.md",
+      "size": 12,
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "mode": "100644"
+    }
+  ],
+  "skipped": []
+}

@@ -30,7 +30,7 @@ from agent_guest.control_routes import hooks as control_hooks
 from agent_guest.hooks import HookAddon, HookCall
 from agent_guest.journal import JournalError
 from agent_guest.policy import BLOCK_REASON, REASONS, TOOL_FORBIDDEN
-from agent_guest.routing import BodyReader, HttpError, Request, Response, Router
+from agent_guest.routing import BodyReader, Request, Response, Router
 from agent_guest.sandbox import settings
 from agent_guest.schema import SchemaSet
 from agent_guest.server import ApiContext, ApiHttpServer, create_server
@@ -763,14 +763,16 @@ def direct(
     ("fail", "body"),
     [("resolve", hook_body("Stop")), ("append", hook_body("Stop"))],
 )
-def test_unreachable_control_process_answers_503(
-    guest_config: GuestConfig, schemas: SchemaSet, fail: str, body: dict[str, Any]
+def test_unreachable_control_process_never_answers_a_turns_end_with_503(
+    guest_config: GuestConfig, schemas: SchemaSet, monkeypatch: pytest.MonkeyPatch, fail: str, body: dict[str, Any]
 ) -> None:
+    """HOT-51 stage 2: a turn's end has no decision, so it is answered `{}` after the attempts of `_again`; the
+    failure is counted."""
+    monkeypatch.setattr(hooks, "SLEEP", lambda seconds: None)
     control = FakeControl(fail)
     before = hooks.STATS.snapshot()["errors"]
-    with pytest.raises(HttpError) as error:
-        direct(guest_config, schemas, control, "Stop", body)
-    assert (error.value.code, error.value.status) == ("unavailable", 503)
+    response = cast(Response, direct(guest_config, schemas, control, "Stop", body))
+    assert (response.status, json.loads(cast(bytes, response.body))) == (200, {})
     assert control.appended == []
     assert hooks.STATS.snapshot()["errors"] == before + 1
 
@@ -898,10 +900,12 @@ def test_control_ops_report_an_unavailable_journal(guest_config: GuestConfig, mo
     def append(kind: str, body: dict[str, Any], session_id: str | None = None) -> int:
         raise JournalError("unavailable")
 
+    def transaction() -> Any:
+        raise JournalError("unavailable")  # a closed journal (`Journal.transaction`)
+
     session = make_session()
-    context = SimpleNamespace(
-        state=SimpleNamespace(session=lambda session_id: session), journal=SimpleNamespace(append=append)
-    )
+    journal = SimpleNamespace(append=append, transaction=transaction)
+    context = SimpleNamespace(state=SimpleNamespace(session=lambda session_id: session), journal=journal)
     with pytest.raises(JournalError) as error:
         control_hooks.pre_tool_use(
             cast(ControlContext, context), {"session_id": session.id, "tool_name": "Bash", "tool_input": {}}

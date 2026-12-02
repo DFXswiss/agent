@@ -142,6 +142,7 @@ event_pruned: events | scope_id:uuid events:number seq_xor:number bytes:number u
 agent_profile: profiles | scope:code scope_id:uuid org_id:uuid name:code operations:codes reads:code updated_by:uuid
   updated_at:time
 github_default: credentials | scope:code scope_id:uuid identity_id:uuid set_by:uuid set_at:time
+github_enablement: credentials | identity_id:uuid wg_id:uuid set_by:uuid set_at:time
 hosted_orchestrator: agents | user_id:uuid task_id:uuid created_at:time
 identity_bundle: ciphertext | user_id:uuid@ids slot:code@auth ct:bytes updated_at:time@auth
 invite: logs | id:code scope:code kind:code org_id:uuid log_seq:number created_by:uuid created_at:time
@@ -198,6 +199,9 @@ mailbox_use: credentials | credential_id:uuid owner_id:uuid wgs:json set_at:time
 quota_unreadable: metrics | owner_id:uuid since:time device_id:uuid
 quota_limit: metrics | owner_id:uuid at:time until:time readable:flag device_id:uuid fetched_at:time
 operator_quota: metrics | device_id:uuid at:time snapshot:json received_at:time
+subscription_sample: metrics | credential_id:uuid owner_id:uuid bucket:time at:time reading:json state:json
+  fable_state:json
+operator_sample: metrics | device_id:uuid label:operator bucket:time at:time entry:json
 dfx_issuer: billing | device_id:uuid announced_at:time
 dfx_key: billing | request_id:uuid org_id:uuid device_id:uuid requested_at:time issuer_device_id:uuid key_ref:code
   envelope:code@ciphertext issued_at:time booked_micro_usd:number booked_at:time revoked_at:time closed_at:time

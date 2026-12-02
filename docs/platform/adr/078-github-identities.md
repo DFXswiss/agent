@@ -1,6 +1,10 @@
 # ADR-078: GitHub identities – several accounts, choice per operation, session and task, defaults per organization and workgroup, author, committer, signature and co-authors
 
-Status: Accepted (2026-11-24)
+Status: Accepted (2026-11-24); amended by [ADR-113](113-github-account-private-org-and-company.md) (2026-12-01): in a
+private organization only the own record of the person who gave the instruction acts (no company record, no default,
+no operator's account); in a team organization a company record acts only in the workgroups an admin enabled it for;
+a commit of a company record has it as author and committer, is signed with its key and names that person as
+`Co-authored-by`.
 
 - [KONZEPT](../KONZEPT.md): [Idee 31](../KONZEPT.md#k-idee-31), [Idee 37](../KONZEPT.md#k-idee-37), [Idee 42](../KONZEPT.md#k-idee-42), [§16 Punkt 7](../KONZEPT.md#k-16-b7)
 - Deviates from DESIGN.md: yes (as ADR-015)
@@ -69,7 +73,7 @@ runner computes for the signed object (the byte-exact form of the signed commit)
   unchanged, `k_cred = HKDF(CK_e, salt, P‖"credential")` with the organization's credential key): its readers are
   **devices only** – every active device that is a member of the organization and assigned to one of its workgroups
   (key model KM-35: never every member, and not one user's `CK`, which would not survive that user). They are
-  **authored only by an admin** of the organization (browser or agent tool). An admin writes each version under a
+  **authored only by an admin** of the organization (browser or agent tool; a record that stops being usable when its author's agent is replaced: Contradicts [E-50](../KONZEPT.md#e-50) (everything stored centrally), open in [KONZEPT part D](../KONZEPT.md#d-offen)). An admin writes each version under a
   **fresh epoch**: it creates the key, wraps it for every reader device, seals the record and forgets the key, so it
   cannot read the record back; the hub stores epoch, wraps and record in one transaction (`PUT
   /v1/github-identities/{id}` with `key {epoch, wraps}`). Devices holding an epoch wrap it to devices assigned later

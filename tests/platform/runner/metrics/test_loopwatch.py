@@ -59,6 +59,69 @@ def test_a_healthy_loop_logs_nothing_and_the_task_is_registered() -> None:
     assert log.getvalue() == ""
 
 
+def test_memory_growth_raises_one_alert_per_episode() -> None:
+    """HOT-63: the daemon grew by 10 to 14 MB/s to 4 GB before its loop stalled; the thread of `loop-watch` reads the
+    peak resident memory every 5 s and alerts once when it grew by 256 MiB within 30 s."""
+    log = io.StringIO()
+    now, peak = [100.0], [200 * 2**20]
+    watch = loopwatch.LoopWatch(log, threading.get_ident(), clock=lambda: now[0])
+    memory = watch.memory
+    memory.read = lambda: peak[0]
+    assert (memory.every_s, memory.window_s, memory.growth_bytes) == (5.0, 30.0, 256 * 2**20)
+
+    def step(seconds: float, grow_mib: int) -> None:
+        now[0] += seconds
+        peak[0] += grow_mib * 2**20
+        memory.check()
+
+    memory.check()  # the first sample at once
+    step(1.0, 500)  # not due yet: nothing read
+    assert len(memory.samples) == 1
+    peak[0] -= 500 * 2**20
+    for _ in range(12):  # a steady daemon: 8 MiB per 5 s never alerts
+        step(5.0, 8)
+    assert log.getvalue() == ""
+    for _ in range(3):  # 14 MB/s: 70 MiB per 5 s, the window still holds the steady samples
+        step(5.0, 70)
+    assert log.getvalue() == ""
+    step(5.0, 70)
+    [alert] = log.getvalue().splitlines()
+    assert alert.startswith("runner.alert memory_growing rss_bytes=")
+    assert f"grown_bytes={296 * 2**20} " in alert
+    assert alert.endswith(" seconds=30")
+    step(5.0, 70)  # the same episode: no second alert
+    for _ in range(6):  # growth stops: the window empties of it
+        step(5.0, 0)
+    lines = log.getvalue().splitlines()
+    assert [line.split(" ", 2)[:2] for line in lines] == [
+        ["runner.alert", "memory_growing"],
+        ["runner.memory", "settled"],
+    ]
+    for _ in range(4):  # a new episode: a new alert
+        step(5.0, 90)
+    assert len([line for line in log.getvalue().splitlines() if line.startswith("runner.alert")]) == 2
+
+
+def test_the_peak_resident_memory_is_read_in_bytes() -> None:
+    assert loopwatch.peak_rss_bytes() > 1024 * 1024  # a Python process holds more than 1 MiB
+
+
+def test_a_failing_memory_check_never_ends_the_stall_watch() -> None:
+    log = io.StringIO()
+    now = [10.0]
+    watch = loopwatch.LoopWatch(log, threading.get_ident(), clock=lambda: now[0])
+
+    def unreadable() -> int:
+        raise OSError("usage unreadable")
+
+    watch.memory.read = unreadable
+    watch.check_memory()  # no exception
+    now[0] = 16.0
+    watch.memory.read = lambda: 1
+    watch.check_memory()  # the next sample is read again
+    assert [sample[1] for sample in watch.memory.samples] == [1]
+
+
 def test_a_stall_above_one_second_raises_one_alert_per_stall() -> None:
     """HOT-49: a beat older than one tick plus one second is a stall above 1 s: one `runner.alert loop_stalled` line
     per stall, before and beside the `runner.loop stalled` line of `STALL_S`."""

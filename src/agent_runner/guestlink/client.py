@@ -30,6 +30,10 @@ Transport: the Unix socket `<lima instance dir>/sock/agent-guest.sock` that Lima
 The tar answers go chunk by chunk to an awaitable `write`: the caller writes them outside the event loop's thread
 (`bulkio.FileSink`, HOT-49), never with a blocking call in it.
 
+A client is made per call (`async with await env.client(vm) as client:`); every client of one socket uses the
+socket's shared transport (`httpshare.guest_transport`, HOT-63), so a call builds no TLS context and no connection
+pool. A transport handed in (tests) is used instead.
+
 Failures raise the classes of `guestlink.errors`. Path segments (session and pending IDs) are checked before they
 are put into a URL. The token is only ever sent in the header, never logged and never part of an error.
 """
@@ -45,6 +49,7 @@ from typing import Any
 import httpx
 
 from agent_runner.guestlink.errors import GuestProtocolError, GuestRefused, GuestUnauthorized, GuestUnreachable
+from agent_runner.httpshare import guest_transport
 
 DEFAULT_TIMEOUT_S = 10.0
 # Long poll: the guest waits at most 25 s (03-api.md section 7.1); the read limit adds a margin for the answer.
@@ -167,11 +172,14 @@ class GuestClient:
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self.socket_path = socket_path
+        # The socket's shared transport (HOT-63, `httpshare`): a client per call builds no TLS context and no
+        # connection pool. No environment: no proxy transport (with a TLS context of its own) for a Unix socket.
         self._client = httpx.AsyncClient(
-            transport=transport if transport is not None else httpx.AsyncHTTPTransport(uds=socket_path),
+            transport=transport if transport is not None else guest_transport(socket_path),
             base_url=BASE_URL,
             headers={"Authorization": f"Bearer {token}"},
             timeout=timeout,
+            trust_env=False,
         )
 
     async def __aenter__(self) -> GuestClient:
@@ -293,15 +301,19 @@ class GuestClient:
         *,
         paths: Sequence[str] | None = None,
         known: Sequence[str] | None = None,
+        head: int | None = None,
     ) -> str:
         """Stream the tar answer chunk by chunk to `await write`; returns the `X-Manifest-Sha256` header. `known` are
-        the keys of files the caller already has (their content is left out, FIX-02)."""
+        the keys of files the caller already has (their content is left out, FIX-02); `head` sends only the first bytes
+        of each file (ADR-390)."""
         path = f"/v1/sessions/{_segment(session_id, 'files_export')}/files/export"
         body: dict[str, Any] = {"dir": directory}
         if paths is not None:
             body["paths"] = list(paths)
         if known is not None:
             body["known"] = list(known)
+        if head is not None:
+            body["head"] = head
         try:
             async with self._client.stream("POST", path, json=body, timeout=FILES_TIMEOUT_S) as response:
                 await self._check("files_export", response)

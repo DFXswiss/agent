@@ -76,7 +76,11 @@ def test_checkout_of_the_default_branch_fills_the_workspace(store_dsn: str, star
             "src/app.py",
         ]
         assert (root / "logo.bin").read_bytes() == BINARY
-        assert stat.S_IMODE((root / "run.sh").stat().st_mode) == 0o600
+        # HOT-62: the execute bit of a `100755` file survives the checkout, every other file stays `0600`
+        assert stat.S_IMODE((root / "run.sh").stat().st_mode) == 0o700
+        assert stat.S_IMODE((root / "README.md").stat().st_mode) == 0o600
+        assert stat.S_IMODE((root / "src" / "app.py").stat().st_mode) == 0o600
+        assert op.checked["data"]["modes"] is True  # the test VM's guest is the current one (`FILE_MODES`)
         assert stat.S_IMODE((root / "src").stat().st_mode) == 0o700
         assert r.guest.imports == [(sid, "repos/octo-org/hello", True)]
         assert r.scratch() == []
