@@ -37,7 +37,10 @@ stays waiting. ``agent_ended`` of the old run and ``agent_starting`` of the new 
 with ``--resume`` of its conversation and further MCP configurations (the main orchestrator's second server once its
 agent tool claimed), and the session notice of the resumed conversation carries the given sentence once.
 
-A watcher thread per started session reads the exit status of the pane command (``tmux.py``, one status file per run):
+A watcher per started session - a job on the one watchers' thread of the process (``ticker.py``, HOT-55), woken when
+the launch directory changes - reads the exit status of the pane command (``tmux.py``, one status file per run), and
+every ``TMUX_CHECK_SECONDS`` looks whether the pane is still there (one ``tmux list-sessions`` for all sessions, at
+most once every half check):
 status 126 (the launcher) fails the session with ``sandbox_failed``, any other end within ``START_WINDOW_SECONDS``
 with ``agent_start_failed``, a later one with ``agent_exited`` - unless the session is being stopped or suspended; a
 failed session's unit is stopped as well.
@@ -113,6 +116,7 @@ import time
 import traceback
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -124,6 +128,7 @@ from agent_guest.journal import canonical
 from agent_guest.prompts import PromptRegistry
 from agent_guest.sandbox import unit
 from agent_guest.state import Session, StateError
+from agent_guest.ticker import Ticker
 
 UID_RANGE = range(20000, 30000)
 NOLOGIN = "/usr/sbin/nologin"
@@ -344,11 +349,12 @@ class _Start:
     """The session's rights profile (ADR-094 section 3), None without."""
 
 
-@dataclass
+@dataclass(eq=False)
 class _Running:
     status_file: str
     started: float
-    thread: threading.Thread | None = None
+    checked: float = 0.0
+    """When the watcher last asked tmux whether the pane is still there (``monotonic``)."""
     started_at: float | None = None
     """Wall time of the run's start (``journalctl --since``); ``None`` when unknown."""
     stopped: bool = False
@@ -374,6 +380,10 @@ class SessionManager:
     _lock: threading.RLock = field(default_factory=threading.RLock, init=False)
     _closed: threading.Event = field(default_factory=threading.Event, init=False)
     _cleanup: threading.Thread | None = field(default=None, init=False)
+    _watcher: Ticker | None = field(default=None, init=False)
+    _ending: list[threading.Thread] = field(default_factory=list, init=False)
+    _listed: frozenset[str] | None = field(default=None, init=False)
+    _listed_at: float = field(default=float("-inf"), init=False)
     _starts: dict[str, _Start] = field(default_factory=dict, init=False)
     _running: dict[str, _Running] = field(default_factory=dict, init=False)
     _stopping: set[str] = field(default_factory=set, init=False)
@@ -752,10 +762,7 @@ class SessionManager:
         self._running[session_id] = running
         self._remember_run(session_id, status_file, deferred=self._deferred.get(session_id))
         running.started_at = self.context.journal.clock.now()
-        running.thread = threading.Thread(
-            target=self._watch, args=(session_id, running), name="agent-guest-session", daemon=True
-        )
-        running.thread.start()
+        self._start_watch(session_id, running)
         return True
 
     def restart(self, session_id: str) -> bool:
@@ -873,21 +880,57 @@ class SessionManager:
 
     # -- end of the agent ---------------------------------------------------------------------------------
 
-    def _watch(self, session_id: str, running: _Running) -> None:
-        name = tmux.session_name(session_id)
-        last_check = self.monotonic()
-        while True:
-            code = tmux.read_status(running.status_file)
-            if code is None and self.monotonic() - last_check >= self.tmux_check:
-                last_check = self.monotonic()
-                if not self.tmux.has_session(name):
-                    code = tmux.read_status(running.status_file)
-                    code = -1 if code is None else code
-            if code is not None:
-                break
-            if self._closed.wait(self.watch_interval):
-                return
-        self._ended(session_id, running, code, self.monotonic() - running.started)
+    def _start_watch(self, session_id: str, running: _Running) -> None:
+        """Watch a running agent: a job on the one watchers' thread of the process (``ticker.py``, HOT-55), woken
+        whenever a file of the launch directory changes (the status file of an ended run is moved there)."""
+        with self._lock:
+            if self._watcher is None:
+                self._watcher = Ticker("agent-guest-session")
+            watcher = self._watcher
+        running.checked = self.monotonic()
+        watcher.schedule(running, partial(self._watch_pass, session_id, running))
+        watcher.watch(running, self.paths.launch_dir)
+
+    def _watch_pass(self, session_id: str, running: _Running) -> float | None:
+        """One look at a running agent: its status file, and every ``tmux_check`` seconds whether its pane is still
+        there (``_pane_alive``). The next look comes after ``tmux_check`` seconds when the launch directory is watched
+        (a status file wakes the job at once), else after ``watch_interval``; ``None`` once the run ended."""
+        if self._closed.is_set():
+            return None
+        code = tmux.read_status(running.status_file)
+        if code is None and self.monotonic() - running.checked >= self.tmux_check:
+            running.checked = self.monotonic()
+            if not self._pane_alive(tmux.session_name(session_id)):
+                code = tmux.read_status(running.status_file)
+                code = -1 if code is None else code
+        if code is None:
+            assert self._watcher is not None
+            watched = self._watcher.watching(running)
+            return max(self.tmux_check, self.watch_interval) if watched else self.watch_interval
+        # The end in a thread of its own: stopping the unit, the capture's last read and scan take seconds, and the
+        # watchers of the other sessions must not wait for them.
+        ending = threading.Thread(
+            target=self._ended,
+            args=(session_id, running, code, self.monotonic() - running.started),
+            name="agent-guest-session-end",
+            daemon=True,
+        )
+        with self._lock:
+            self._ending = [thread for thread in self._ending if thread.is_alive()]
+            self._ending.append(ending)
+        ending.start()
+        return None
+
+    def _pane_alive(self, name: str) -> bool:
+        """Whether the tmux session ``name`` is still there. One ``list-sessions`` answers for every running agent for
+        half of ``tmux_check`` (one tmux call instead of one per session); a name it does not list - or a listing that
+        failed - is asked once more on its own (``has-session``), so only tmux itself decides that a pane is gone."""
+        now = self.monotonic()
+        # reused for half a check at most: a pane that ends without a status file is seen within 1.5 checks
+        if now - self._listed_at >= self.tmux_check / 2:
+            self._listed, self._listed_at = self.tmux.list_sessions(), now
+        listed = self._listed
+        return (listed is not None and name in listed) or self.tmux.has_session(name)
 
     def _ended(self, session_id: str, running: _Running, code: int, elapsed: float) -> None:
         failed = False
@@ -1092,10 +1135,7 @@ class SessionManager:
         started = started_at if isinstance(started_at, int | float) and elapsed else None
         running = _Running(status_file=status_file, started=self.monotonic() - elapsed, started_at=started)
         self._running[session.id] = running
-        running.thread = threading.Thread(
-            target=self._watch, args=(session.id, running), name="agent-guest-session", daemon=True
-        )
-        running.thread.start()
+        self._start_watch(session.id, running)
 
     # -- retention --------------------------------------------------------------------------------------
 
@@ -1132,10 +1172,14 @@ class SessionManager:
                 traceback.print_exc(file=sys.stderr)
 
     def close(self) -> None:
-        """Stop the watcher and cleanup threads and wait for them (units and tmux sessions keep running)."""
+        """Stop the watchers' and the cleanup thread and wait for them (units and tmux sessions keep running)."""
         self._closed.set()
         with self._lock:
-            threads = [running.thread for running in self._running.values() if running.thread is not None]
+            watcher = self._watcher
+        if watcher is not None:
+            watcher.close()
+        with self._lock:
+            threads = list(self._ending)
         if self._cleanup is not None:
             threads.append(self._cleanup)
         for thread in threads:

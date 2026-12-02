@@ -13,7 +13,7 @@ from typing import Any
 import httpx
 import pytest
 
-from agent_runner.github import precheck, pull_update
+from agent_runner.github import pull_update, text_gate
 from agent_runner.github.client import graphql_url
 from agent_runner.github.executors import EXECUTORS
 from agent_runner.github.op_prechecks import PRECHECKS
@@ -121,7 +121,7 @@ def test_prechecks_check_the_connection_and_the_repository(store_dsn: str, githu
     op_type = "github.update_pull_request"
 
     async def body(env: Env) -> None:
-        assert PRECHECKS[op_type].__wrapped__ is precheck.repo_access  # type: ignore[attr-defined]
+        assert PRECHECKS[op_type].__wrapped__ is text_gate.checked  # type: ignore[attr-defined]
         found = await PRECHECKS[op_type](precheck_request(env, op_type, {"repo": REPO}))
         assert (found.dedupe, found.data) == ({}, await own(env))
         # a repository the identity cannot reach and an owner without a connection
@@ -230,7 +230,16 @@ def test_through_the_pipeline_a_task_changes_title_and_text(store_dsn: str, gith
         assert op.answer["status"] == "succeeded"
         assert op.result is not None
         assert (op.result["title"], op.result["draft"]) == ("Fix the login", False)
-        assert github.paths() == ["GET /user", f"GET /repos/{REPO}", f"GET {PULL}", f"PATCH {PULL}", f"GET {PULL}"]
+        # the comment gate reads the base branch and the repository's rule of the text first (ADR-382)
+        gate = [f"GET {PULL}", *(f"GET /repos/{REPO}/contents/{path}" for path in text_gate.CONTRIBUTING)]
+        assert github.paths() == [
+            "GET /user",
+            f"GET /repos/{REPO}",
+            *gate,
+            f"GET {PULL}",
+            f"PATCH {PULL}",
+            f"GET {PULL}",
+        ]
         assert (pull_of(github)["title"], pull_of(github)["body"]) == ("Fix the login", "Closes #17.")
         # registered at the hub like every operation (audited there); no dedupe fields: setting values is idempotent
         assert kit.hub.requests[0]["dedupe"] is None
