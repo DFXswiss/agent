@@ -89,7 +89,7 @@ def pr_missing(item: ItemContext, body: AuditBody) -> None:
     if body.session_id is None:
         raise HubError("request_invalid")
     row = item.connection.execute(
-        "UPDATE hub.session SET pr_missing_since = COALESCE(pr_missing_since, %s) WHERE id = %s"
+        "UPDATE hub.session SET draft_missing_since = COALESCE(draft_missing_since, %s) WHERE id = %s"
         " RETURNING org_id, task_id",
         (moment(body.detail["since"]), body.session_id),
     ).fetchone()

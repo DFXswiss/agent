@@ -18,7 +18,7 @@ from tests.platform.guest.mcp_tools.test_tools import CHILD_ID, Runner, ok, tool
 
 TASK = "01a1ee56-5e00-7005-8f1b-340691d99f05"
 PULL = {"repo": "Example-Org/Example-Repo", "head": "feature/x", "base": "develop", "title": "T", "draft": True}
-RESULT = {"number": 7, "url": "https://github.com/example-org/example-repo/pull/7", "draft": True}
+RESULT = {"number": 7, "url": "https://github.com/example-org/example-repo/pull/7", "id": 9007, "draft": True}
 
 
 def prs(context: ControlContext) -> list[list[str]]:

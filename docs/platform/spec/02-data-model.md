@@ -127,7 +127,7 @@ all ended, or its own agent; NULL while it is open and for a task closed before 
 (`merged`, `closed`), `pr_link.outcome_at` (GitHub's time of it) and `pr_link.outcome_seen_at` (the hub's time of the
 device's report) record what became of a pull request a task opened (check `pr_link_outcome`: all three or none).
 
-The "no PR" mark (contracts/changes/DRAFT-PR.md, migration `0061_pr_missing`): `session.pr_missing_since` timestamptz
+The "no PR" mark (contracts/changes/DRAFT-PR.md, migration `0061_pr_missing`): `session.draft_missing_since` timestamptz
 NULL is the first change of a repository the session's task made without a pull request, as the device reported it
 ten minutes later (outbox audit `session.pr_missing {since}`; the first report of a session stays). The task row names
 the earliest of its sessions as `pr_missing_since` while the task has no `pr_link` whose `outcome` is not `closed`.

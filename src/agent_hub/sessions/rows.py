@@ -25,7 +25,7 @@ null without one); a captured task has no session, so its `main_session_id` is n
 that are on for a task (`task_mode`, by name; ADR-098 section 3) and is left out while none is on.
 A closed task names who booked it as completed (`completed_by`: `user`, `system` or `agent`, HOT-53),
 absent while it is open and for a task closed before the hub recorded it. `pr_missing_since` marks a task that changed
-a repository for ten minutes without a pull request (the earliest `session.pr_missing_since` of its sessions,
+a repository for ten minutes without a pull request (the earliest `session.draft_missing_since` of its sessions,
 contracts/changes/DRAFT-PR.md); it is left out while none is reported and while the task has a linked pull request
 that is open or merged (a `pr_link` whose `outcome` is not `closed`).
 """
@@ -79,7 +79,7 @@ TASK_COLUMNS = (
     " 'changed_at', to_char(m.changed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')) ORDER BY m.mode)"
     " FROM hub.task_mode m WHERE m.task_id = t.id AND m.state = 'on'),"
     " t.completed_by,"
-    " (SELECT min(s.pr_missing_since) FROM hub.session s WHERE s.task_id = t.id"
+    " (SELECT min(s.draft_missing_since) FROM hub.session s WHERE s.task_id = t.id"
     " AND NOT EXISTS (SELECT 1 FROM hub.pr_link l WHERE l.task_id = t.id AND l.outcome IS DISTINCT FROM 'closed'))"
 )
 """The task columns: `TASK_FIELDS`, then the chosen device and VM (ADR-075; `placement` only when one is chosen) and
