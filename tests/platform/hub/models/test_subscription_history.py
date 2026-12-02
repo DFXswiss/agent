@@ -206,6 +206,10 @@ def test_every_token_file_of_a_snapshot_keeps_its_sample(keys: Keys) -> None:
     assert keys.rows("SELECT entry->>'state' FROM hub.operator_sample WHERE label = 'seat-a'") == [("usable",)]
     _snapshot(keys, keys.bill.meter.time(), _subscription("seat-a", "exhausted", fetched_at=keys.bill.meter.time(-90)))
     assert keys.rows("SELECT entry->>'state' FROM hub.operator_sample WHERE label = 'seat-a'") == [("exhausted",)]
+    # a snapshot older than the stored one, with the same read, changes no sample (nor the stored snapshot)
+    late = _subscription("seat-a", "usable", fetched_at=keys.bill.meter.time(-90))
+    _snapshot(keys, keys.bill.meter.time(-30), late)
+    assert keys.rows("SELECT entry->>'state' FROM hub.operator_sample WHERE label = 'seat-a'") == [("exhausted",)]
 
 
 def test_a_token_file_sample_names_its_entry_after_each_later_reset() -> None:
