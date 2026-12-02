@@ -54,9 +54,9 @@ JOB_ID = "j-0123456789ab"
 PENDING_ID = "01a1ee56-5e00-7028-8f1b-340691d99f28"
 TIMEOUT = {
     "error": "timeout",
-    "message": "The work VM did not answer in time. Do not repeat the call yet: its command may still start or run "
-    "(HOT-60). Call workvm_status: a job with this command started - follow it with workvm_output; if none is listed a "
-    "minute later, nothing started and you may repeat the call.",
+    "message": "The work VM did not answer in time. Do not repeat the call yet: it may still be working (HOT-60). For "
+    "workvm_exec call workvm_status: a job with this command started - follow it with workvm_output; if none is "
+    "listed a minute later, nothing started and you may repeat the call. Another call may be repeated after a minute.",
 }
 UNAVAILABLE = {"error": "unavailable", "message": "The platform answered with an invalid result."}
 

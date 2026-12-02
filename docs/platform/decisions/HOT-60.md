@@ -187,6 +187,14 @@ every other end must say why.
      **skipped** (`unreadable`: another owner or a read error; a link; a directory too deep) was deleted in the VM as
      if gone; now it keeps its entry and is never deleted (`plan_push`). A guard against a workspace rewritten during
      an export belongs to the follow-up as well.
-10. **Open, outside this change.** The work image must be rebuilt (`agent-runner workvm image build`) for 2.–4. to
+10. **Review of `1e826d0` (passed; run tr-b221de67c820).** Fixed after it: the supervisor installs its signal
+   handlers before the command starts and forwards a SIGTERM that came meanwhile, and a `kill` that came before the
+   `running` state (no process group yet) is kept with its signal in the file `kill` and sent by the supervisor; the
+   mirror of `workvm_exec` counts as a call in progress of its VM until it ends (no idle stop or release under it),
+   and a repetition during it joins it instead of queueing another full export; the guest's timeout text speaks of
+   jobs only for `workvm_exec`. Left open, minor: a rebuild of a source tag already built the same day fails with
+   `workvm_image_exists`, and a failing work image build is retried by every maintenance run without backoff; a file
+   the workspace replaced by a symlink keeps its old copy in the VM (`plan_push` keeps skipped paths).
+11. **Open, outside this change.** The work image must be rebuilt (`agent-runner workvm image build`) for 2.–4. to
    reach the VMs, the golden image for the guest message and its masked units. A restart of the runner still leaves
    the final `workvm.run` event of a job that ran across it unwritten, and a test run still ends with it (`restart`).

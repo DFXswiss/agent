@@ -470,6 +470,8 @@ class WorkVms:
         """The `ready` work image when it is outdated and its alarm was logged (HOT-60, `image_check`), else None."""
         self.background: set[asyncio.Task[Any]] = set()
         """Mirrors that go on after the call that began them answered (`_exec`, HOT-60)."""
+        self.pushing: dict[tuple[str, str], asyncio.Task[Any]] = {}
+        """The mirror of `workvm_exec` in flight per (work VM, session): a repetition joins it (`_push_within`)."""
         deps.admission.counters[WORK] = self.active
         """The active work, browser and test VMs count for the order of the kinds in the device's admission."""
         deps.admission.counters[CI] = self.active_ci
@@ -2083,18 +2085,31 @@ class WorkVms:
         mirror that outlasted it (the first mirror of a large workspace, a start of the VM on the way) let the guest
         answer `timeout` and the command started later all the same, unseen: a repetition ran it twice. Now the call
         answers `unavailable` (`MIRRORING`) in time and starts nothing; the mirror goes on (`background`), so the
-        repetition finds it done or joins it (`push` runs the mirrors of a VM and session one after the other)."""
+        repetition joins it: a mirror still running for the VM and session is waited for, not queued again (review
+        of HOT-60), and then a new mirror sends what changed meanwhile. A mirror counts as a call in progress of its
+        VM until it ends, so no idle stop or release tears the VM down under it."""
+        key = (vm.id, session.id)
+        running = self.pushing.get(key)
+        if running is not None and not running.done():
+            done, _ = await asyncio.wait({running}, timeout=max(0.0, _budget(requested, begun, ANSWER_RESERVE)))
+            if not done:
+                raise CallFailed("unavailable", MIRRORING)
         task = asyncio.ensure_future(self.push(env, vm, session, "."))
+        self.pushing[key] = task
         self.background.add(task)
-        task.add_done_callback(self._background_done)
+        self.calls[vm.id] += 1
+        task.add_done_callback(partial(self._background_done, key, vm.id))
         done, _ = await asyncio.wait({task}, timeout=max(0.0, _budget(requested, begun, ANSWER_RESERVE)))
         if not done:
             self.deps.log(f"runner.workvm push_continues workvm_id={vm.id} session_id={session.id}")
             raise CallFailed("unavailable", MIRRORING)
         return task.result()
 
-    def _background_done(self, task: asyncio.Task[Any]) -> None:
+    def _background_done(self, key: tuple[str, str], workvm_id: str, task: asyncio.Task[Any]) -> None:
         self.background.discard(task)
+        if self.pushing.get(key) is task:
+            del self.pushing[key]
+        self.calls -= Counter({workvm_id: 1})
         if not task.cancelled() and (error := task.exception()) is not None:
             code = error.code if isinstance(error, RunnerError) else type(error).__name__
             self.deps.log(f"runner.workvm push_failed error={code}")

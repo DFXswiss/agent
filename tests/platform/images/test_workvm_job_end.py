@@ -38,6 +38,9 @@ def job(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     monkeypatch.setattr(module.signal, "signal", lambda *args: None)  # `_run` would replace pytest's handlers
     monkeypatch.setattr(module, "lower_own_oom", lambda: None)  # and lower pytest's own OOM score as root
     monkeypatch.setattr(module.time, "sleep", lambda seconds: None)
+    killed: list[tuple[int, int]] = []
+    monkeypatch.setattr(module.os, "killpg", lambda pgid, signum: killed.append((pgid, signum)))  # never a real group
+    module.killed = killed
     return module
 
 
@@ -204,6 +207,22 @@ def test_a_kill_through_the_helper_says_so(job: Any, monkeypatch: pytest.MonkeyP
     final = json.loads((directory / "state.json").read_text())
     assert (final["state"], final["exit_code"], final["reason"]) == ("killed", 143, "kill")
     assert (directory / "output").read_bytes() == f"working\n[workvm-job] {job.REASONS['kill']}\n".encode()
+
+
+def test_a_kill_before_the_running_state_is_sent_by_the_supervisor(job: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review of HOT-60: a `kill` that came while the command started (no `pgid` yet) did nothing."""
+    directory = job_dir(job, "j-00000000b005", None)
+    systemd(monkeypatch, job, returncode=0)
+    job.cmd_kill("j-00000000b005", "KILL")  # the state is `running` without a process group
+    assert (directory / "kill").read_text() == "KILL"
+    assert job.killed == []
+    (directory / "state.json").unlink(missing_ok=True)
+    monkeypatch.setattr(Child, "code", -signal.SIGKILL)
+    monkeypatch.setattr(job.subprocess, "Popen", Child)
+    job.cmd_run("j-00000000b005")
+    assert job.killed == [(Child.pid, signal.SIGKILL)]
+    final = json.loads((directory / "state.json").read_text())
+    assert (final["state"], final["reason"]) == ("killed", "kill")
 
 
 def test_a_job_runs_once_however_often_its_unit_starts(job: Any, monkeypatch: pytest.MonkeyPatch) -> None:

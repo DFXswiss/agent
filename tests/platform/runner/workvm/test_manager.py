@@ -748,12 +748,14 @@ def test_exec_whose_mirror_outlasts_the_call_starts_nothing_and_the_mirror_goes_
     monkeypatch.setattr(manager_module, "GUEST_MARGIN", 0.0)
     monkeypatch.setattr(manager_module, "ANSWER_RESERVE", 0.0)
 
-    async def body(vms: WorkVms) -> tuple[CallFailed, int, list[str], dict[str, Any]]:
-        await request(vms)
+    async def body(vms: WorkVms) -> tuple[CallFailed, int, int, int, list[str], dict[str, Any]]:
+        created = await request(vms)
         release = asyncio.Event()
         mirrored: list[str] = []
+        began: list[str] = []
 
         async def slow_push(env: Any, vm: Any, local: Any, root: str) -> dict[str, int]:
+            began.append(root)
             await release.wait()
             mirrored.append(root)
             return {"files": 3, "bytes": 30, "deleted": 0}
@@ -762,15 +764,19 @@ def test_exec_whose_mirror_outlasts_the_call_starts_nothing_and_the_mirror_goes_
         with pytest.raises(CallFailed) as caught:
             await vms.call(None, session(), "workvm_exec", {"command": "make test", "wait_seconds": 0.2})
         waiting = len(vms.background)
+        in_progress = vms.calls[created["workvm_id"]]  # the mirror keeps the VM from an idle stop or a release
+        with pytest.raises(CallFailed):  # a repetition during the mirror joins it, nothing is queued again
+            await vms.call(None, session(), "workvm_exec", {"command": "make test", "wait_seconds": 0.2})
+        started_mirrors = len(began)
         release.set()
         while vms.background:
             await asyncio.sleep(0)
         again = await vms.call(None, session(), "workvm_exec", {"command": "make test", "wait_seconds": 0.2})
-        return caught.value, waiting, mirrored, again
+        return caught.value, waiting, in_progress, started_mirrors, mirrored, again
 
-    failed, waiting, mirrored, again = world.run(body)
+    failed, waiting, in_progress, started_mirrors, mirrored, again = world.run(body)
     assert (failed.error, failed.message) == ("unavailable", manager_module.MIRRORING)
-    assert waiting == 1
+    assert (waiting, in_progress, started_mirrors) == (1, 1, 1)
     assert mirrored == [".", "."]
     assert [spec["command"] for spec in world.started] == ["make test"]  # only the repetition started it
     assert again["synced"] == {"files": 3, "bytes": 30, "deleted": 0}

@@ -132,9 +132,9 @@ def waiting_read(call: ToolCall, **identity: str) -> Any:
 
 
 WORKVM_NO_ANSWER = (
-    "The work VM did not answer in time. Do not repeat the call yet: its command may still start or run (HOT-60). "
-    "Call workvm_status: a job with this command started - follow it with workvm_output; if none is listed a minute "
-    "later, nothing started and you may repeat the call."
+    "The work VM did not answer in time. Do not repeat the call yet: it may still be working (HOT-60). For "
+    "workvm_exec call workvm_status: a job with this command started - follow it with workvm_output; if none is "
+    "listed a minute later, nothing started and you may repeat the call. Another call may be repeated after a minute."
 )
 """The `timeout` of a work VM tool: whether to repeat it (HOT-60). A runner from HOT-60 on answers a mirror that
 outlasts the call itself (`unavailable`, nothing started); this sentence remains for a VM or runner that did not answer
