@@ -37,8 +37,9 @@ wait for (`key_waiting`) is at or above `held_epoch` and always returned. The fi
 found by `agent_hub.events.read.first_seq`, so the first page after a skipped range costs one index probe per epoch
 however many events of older epochs the scope holds, and the runner's cursor moves past them with that page.
 
-`pull_page` also names the scopes of the request that are drained: no matching event is left after the returned ones
-(a scope after the one that ended the page is not). For a pull in the runner's form (cursors, no `kinds`) the route
+`pull_page` also names the scopes of the request that are drained: no matching event is left after the returned ones.
+A scope after the one that ended the page is only probed: it is drained when it has no matching event left; the first
+such scope that still has events, and every scope after it, is not. For a pull in the runner's form (cursors, no `kinds`) the route
 stores them with `record_drained` in `device_presence.inbox_drained` (in a transaction of its own, after the read);
 the scheduler prefers a device that drained the workgroup's scope (`agent_hub.scheduler.load`). A connect clears the
 list (`agent_hub.stream.presence.connect`).

@@ -264,8 +264,9 @@ def test_the_first_held_epoch_follows_the_holders_rule_of_the_runner(world: Worl
 
 
 def test_a_pull_records_the_drained_scopes(world: World, fleet: Fleet) -> None:
-    """Only a pull in the runner's form (cursors, no `kinds`) is recorded; a scope that left events behind and a scope
-    after the one that ended the page are not drained; a connect clears the record."""
+    """Only a pull in the runner's form (cursors, no `kinds`) is recorded; a scope that left events behind is not
+    drained, a later scope that is only probed is drained when nothing is left in it and not otherwise; a connect
+    clears the record."""
     found = Epochs(world, fleet)
     scene = found.scene
     device, wg, org = scene.device, scene.wg, scene.org
@@ -284,5 +285,9 @@ def test_a_pull_records_the_drained_scopes(world: World, fleet: Fleet) -> None:
     head = max(seqs(found.pull(device, f"{first}:0"), first))
     found.pull(device, f"{first}:{head}", f"{second}:0", limit="1")  # the first is drained, the second is not
     assert found.drained(device) == [first]
+    last = max(seqs(found.pull(device, f"{second}:0"), second))
+    # the first ends the page; the second is only probed and has nothing left
+    found.pull(device, f"{first}:0", f"{second}:{last}", limit="1")
+    assert found.drained(device) == [second]
     found.online(device)
     assert found.drained(device) is None
