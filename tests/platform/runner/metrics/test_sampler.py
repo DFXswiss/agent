@@ -190,11 +190,23 @@ def test_sample_writes_the_textfile_and_the_outbox(harness: Harness, tmp_path: P
         ctx = context_for(harness, manager, textfile_dir)
         sampler = Sampler(ctx, tools(host_run(directory)), wall=lambda: WALL)
         first = await sampler.tick()
+        # the stopped VM is set aside after a failed restart (HOT-34), and a VM the memory watch knew is gone
+        listed = manager.broken
+
+        async def broken() -> list[Any]:
+            return [*await listed(), SimpleNamespace(vm_id=stopped_row.id)]
+
+        manager.broken = broken  # type: ignore[method-assign]
+        sampler.memory.alarmed["vm-0000dead"] = ("reserve",)
         harness.clock.now += 15
         second = await sampler.tick()
-        return row, first, second, await outbox_items(manager.env.db), ctx
+        assert "vm-0000dead" not in sampler.memory.alarmed  # the watch forgets the VMs that are gone
+        return row, first, second, await outbox_items(manager.env.db), ctx, stopped_row
 
-    row, first, second, items, ctx = harness.run(body)
+    row, first, second, items, ctx, stopped_row = harness.run(body)
+    set_aside = next(entry for entry in second.vms if entry.vm_id == stopped_row.id)
+    assert (set_aside.broken, second.device.vms_broken) == (True, 1)
+    assert [s["state"] for s in items[1]["samples"] if s["entity_id"] == stopped_row.id] == ["broken"]
     vm_entry = next(entry for entry in second.vms if entry.vm_id == row.id)
     assert vm_entry.probe_ok is True
     assert vm_entry.cpu_ratio == 0.0  # guest delta of two answers (the fixture does not move)
