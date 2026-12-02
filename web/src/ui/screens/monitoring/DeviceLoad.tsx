@@ -32,7 +32,8 @@ import {
   partKey,
   sameLoadRow,
 } from './load';
-import { Age, Choices, Metric, Toggle } from './parts';
+import { Choices } from '../../charts/RangeSwitch';
+import { Age, Metric, Toggle } from './parts';
 import { StatusBadge } from './status';
 import { useUnits } from './units';
 import { OverviewNotes, selectTitles, useMonitoringView } from './view';

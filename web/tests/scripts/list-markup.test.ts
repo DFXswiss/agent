@@ -202,11 +202,9 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
   'src/ui/charts/RangeSwitch.tsx': {
     count: 1,
-    reason: 'the fixed ranges of a time-series chart (a closed list of at most seven)',
-  },
-  'src/ui/screens/monitoring/parts.tsx': {
-    count: 1,
-    reason: 'the options of a fixed choice: RAM | CPU of the device load (two)',
+    reason:
+      'the options of a fixed choice: the ranges of a time-series chart (at most seven), RAM | CPU of the device ' +
+      'load (two)',
   },
   'src/ui/charts/Sparkline.tsx': {
     count: 1,
