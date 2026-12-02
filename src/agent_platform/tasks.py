@@ -208,11 +208,14 @@ def task_create(
     title: str | None = None,
     analysis: dict[str, str] | None = None,
     modes: list[str] | None = None,
+    task: str | None = None,
 ) -> dict[str, Any]:
     """A new task with its first prompt in workgroup `wg` (on the chosen device and VM and with the chosen GitHub
     identity and working modes, if any; without a device choice an admin's workgroup without a device gets one first,
     `ensure_device`). `title` replaces the title derived from the prompt and `analysis` makes it an analysis task
-    (`agent_platform.optimize`, ADR-097 section 1)."""
+    (`agent_platform.optimize`, ADR-097 section 1). `task` is the task ID to use (a new one by default), so that a
+    caller can look the task up after a lost answer before it sends it again (`window new`, ADR-484); the hub refuses
+    a second, newly sealed creation under a known ID (`id_conflict`)."""
     org = find_org(account, _id(wg))
     prompt = _prompt(text)
     fixed = derive_title(prompt) if title is None else title
@@ -221,7 +224,7 @@ def task_create(
     if modes:
         chosen["modes"] = mode_names(modes)
     assigned = ensure_device(account, org, wg) if placement is None else None
-    task = uuid7()
+    task = uuid7() if task is None else _id(task)
     events = [
         _seal(account, (org, wg, task), "task.meta", {"title": fixed}),
         _seal(account, (org, wg, task), "prompt", {"attachments": [], "text": prompt}),
