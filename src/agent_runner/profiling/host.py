@@ -4,7 +4,8 @@ On macOS py-spy needs root to read another process, and the runner account has n
 (`profiling.install`, `agent-runner service install --profile platform`) gives it exactly one root command: the
 root-owned wrapper `WRAPPER` through `sudo -n` (sudoers rule `RULE_PATH`). The wrapper itself finds the PID of the
 runner's LaunchDaemon - the runner never names a process - accepts only the checked options below and runs the pinned
-py-spy with `--nonblocking`, never with local variables; it writes the profile to its standard output.
+py-spy with `--nonblocking` (except with `--native`, which py-spy supports only blocking), never with local variables;
+it writes the profile to its standard output.
 
 `command(options)` is the `sudo` command line (`profiler.checked`: never `--locals`); `capture(options)` runs it and
 returns the output, bounded by `profiler.MAX_OUTPUT_BYTES` and by the capture's duration plus the grace.

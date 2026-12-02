@@ -6,7 +6,8 @@ Lima's socket forward -, never ``api.sock`` or the API port, so no session can s
 
 Body (``guest/profile.request.json``): ``process`` (``control``: this process; ``server``: the API process, the main
 PID of ``agent-guest-api.service``) and the options of ``profiler.parse_options``. The capture runs as root with the
-pinned py-spy (``profiler.PY_SPY``), ``--nonblocking`` and never with local variables. Answers:
+pinned py-spy (``profiler.PY_SPY``), ``--nonblocking`` except with ``native`` (``profiler.argv``) and never with local
+variables. Answers:
 
 * ``200`` ``{process, mode, pid, format, bytes, sha256, data}`` (``profiler.pack``: gzip in base64);
 * ``409 state_conflict``: a capture of this process runs (one at a time per process);
