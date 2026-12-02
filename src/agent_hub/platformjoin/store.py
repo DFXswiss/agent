@@ -27,7 +27,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, cast
+from typing import Any
 from uuid import UUID
 
 import psycopg
@@ -158,4 +158,4 @@ def join(
         now=now,
         root_key=root_key,
     )
-    return Joined(cast(Head, result.head), result)
+    return Joined(result.head, result)

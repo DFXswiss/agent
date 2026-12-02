@@ -159,8 +159,8 @@ def test_an_org_without_platform_access_is_never_offered(world: World, fleet: Fl
     response = post(fleet, device, draft.id, join_entry(world, device, item))
     # the same answer as for an unknown organization (no oracle of which organizations exist)
     assert (response.status_code, response.json()["error"]) == (403, "forbidden")
-    other = {**item, "org_id": "01900000-0000-7000-8000-0000000000ff"}
-    unknown = post(fleet, device, other["org_id"], join_entry(world, device, other))
+    missing = "01900000-0000-7000-8000-0000000000ff"
+    unknown = post(fleet, device, missing, join_entry(world, device, {**item, "org_id": missing}))
     assert (unknown.status_code, unknown.json()["error"]) == (403, "forbidden")
 
 
