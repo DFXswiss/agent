@@ -19,6 +19,7 @@ import {
   isNotificationRow,
   markAllRead,
   markRead,
+  profileUnread,
   reconcileUnread,
   type NotificationRow,
   putPage,
@@ -32,6 +33,30 @@ import { sendErrorCode } from '../tasks/send';
 import { loadOrgSupport } from '../support/people';
 
 export const PAGE_SIZE = 50;
+
+type UnreadContext = Pick<TasksContext, 'store' | 'client'>;
+
+/** Refreshes the unread aggregate unless a newer profile, local mutation or signed-in generation wins the race. */
+export function refreshUnread(context: UnreadContext): void {
+  const generation = context.store.generation;
+  const state = context.store.getState();
+  const expected = state.notifications.unread;
+  const expectedProfileUnread = profileUnread(state);
+  void context.client
+    .request('GET', '/v1/me')
+    .then((profile) => {
+      const current = context.store.getState();
+      if (
+        context.store.generation === generation &&
+        current.notifications.unread === expected &&
+        profileUnread(current) === expectedProfileUnread &&
+        isRecord(profile)
+      ) {
+        reconcileUnread(context.store, profile.unread_notifications, expected);
+      }
+    })
+    .catch(() => undefined);
+}
 
 /** Loads the first page (or with `more` the next one). */
 export async function loadNotifications(context: TasksContext, more = false): Promise<void> {
@@ -60,21 +85,7 @@ export async function readNotification(context: TasksContext, id: string): Promi
   await context.client.request('POST', '/v1/notifications/read', { body: { ids: [id] } });
   if (context.store.generation !== generation) return;
   markRead(context.store, [id], formatTime(context.now()));
-  const state = context.store.getState();
-  const expected = state.notifications.unread;
-  const expectedProfile = state.me.profile;
-  void context.client
-    .request('GET', '/v1/me')
-    .then((profile) => {
-      if (
-        context.store.generation === generation &&
-        context.store.getState().me.profile === expectedProfile &&
-        isRecord(profile)
-      ) {
-        reconcileUnread(context.store, profile.unread_notifications, expected);
-      }
-    })
-    .catch(() => undefined);
+  refreshUnread(context);
 }
 
 /** Marks every notification read. */
