@@ -23,9 +23,12 @@ Claude Code writes its transcript to ``<session base>/home/.claude/projects/<cwd
 * ``claude_session_id`` is the ``sessionId`` of the entries (informational; the follower reports the file name).
 * an entry whose ``uuid`` was already fed is skipped (a file read again does not repeat records or turns).
 
-``TranscriptFollower`` (one per session, a thread of the control process) polls every ``POLL_SECONDS`` while the
-transcript is written to, and backs off to ``QUIET_POLL_SECONDS`` once the session waits for a prompt and
-``ACTIVE_SECONDS`` passed without new lines (``next_wait``): it opens the newest ``<uuid>.jsonl`` of the project
+``TranscriptFollower`` (one per session, a job on the followers' thread of the control process, ``ticker.py``) watches
+the project directory (inotify): a new line wakes it at once, at most every ``POLL_SECONDS``, and between turns it
+polls only every ``WATCHED_POLL_SECONDS`` (HOT-55: one thread for all sessions instead of one each, no wake-ups while
+nothing is written). Without a watch it polls every ``POLL_SECONDS`` while the transcript is written to, and backs off
+to ``QUIET_POLL_SECONDS`` once the session waits for a prompt and ``ACTIVE_SECONDS`` passed without new lines
+(``next_wait``). A poll opens the newest ``<uuid>.jsonl`` of the project
 directory (or the one of the known Claude session ID) through ``scanner.open_dir``/``open_file`` (no symlinks, owner
 the session user), reads the complete lines after its offset and keeps an unfinished last line for the next poll
 (``LineReader``); a file whose inode changed (replaced) or that became shorter (truncated) is read again from its
@@ -51,7 +54,6 @@ import json
 import os
 import re
 import sys
-import threading
 import time
 import traceback
 from collections.abc import Callable, Mapping
@@ -63,10 +65,14 @@ from agent_guest.clock import iso_ms
 from agent_guest.journal import Journal
 from agent_guest.scanner import open_dir, open_file
 from agent_guest.state import State
+from agent_guest.ticker import Ticker
 
 POLL_SECONDS = 0.2
 QUIET_POLL_SECONDS = 2.0
-"""The longest wait between two polls of a transcript nobody writes to (HOT-55)."""
+"""The longest wait between two polls of a transcript nobody writes to, without a watch (HOT-55)."""
+WATCHED_POLL_SECONDS = 30.0
+"""The longest wait between two polls of a watched project directory: every change wakes the follower at once, this
+poll only covers a change the kernel did not report."""
 QUIET_STATES = frozenset({"idle"})
 """States in which the agent waits for a prompt: the follower backs off and the workspace scanner pauses
 (``control_routes/capture.py``)."""
@@ -458,7 +464,9 @@ class TranscriptFollower:
         *,
         monotonic: Callable[[], float] = time.monotonic,
         poll: float = POLL_SECONDS,
+        ticker: Ticker | None = None,
     ) -> None:
+        """``ticker``: the shared thread of the followers (``capture.py``); without one ``start`` makes its own."""
         self.journal = journal
         self.state = state
         self.session_id = session_id
@@ -466,6 +474,8 @@ class TranscriptFollower:
         self.uid = uid
         self.monotonic = monotonic
         self.poll = poll
+        self.ticker = ticker
+        self._own_ticker = False
         self.parser = TranscriptParser()
         self.reader = LineReader()
         self.current: str | None = None
@@ -475,8 +485,8 @@ class TranscriptFollower:
         self.lines_read = 0
         """Complete lines read so far; it moves with every turn (``capture.py`` scans an idle session again)."""
         self._reported: str | None = None
-        self._stop = threading.Event()
-        self._thread: threading.Thread | None = None
+        self._wait = poll
+        self._started = False
 
     @property
     def project_parts(self) -> list[str]:
@@ -590,42 +600,89 @@ class TranscriptFollower:
                     self.journal.insert(db, record.kind, record.body, self.session_id)
         return len(fresh)
 
-    # -- thread -----------------------------------------------------------------------------------------------
+    # -- job of the followers' thread ------------------------------------------------------------------------------
 
     def start(self) -> None:
-        self._thread = threading.Thread(target=self._run, name="agent-guest-transcript", daemon=True)
-        self._thread.start()
+        """Poll on the followers' thread (``ticker``; a thread of its own without one)."""
+        if self.ticker is None:
+            self.ticker, self._own_ticker = Ticker("agent-guest-transcript"), True
+        self._started = True
+        self.ticker.schedule(self, self._tick, delay=self.poll, gap=self.poll)
+
+    def watched(self) -> bool:
+        """Whether a change of the project directory wakes this follower (``ticker.watch``)."""
+        return self.ticker is not None and self.ticker.watching(self)
 
     def next_wait(self, wait: float) -> float:
-        """The wait before the next poll: twice the last wait up to ``QUIET_POLL_SECONDS`` only while the session waits
-        for a prompt (``QUIET_STATES``) and nothing was read for ``ACTIVE_SECONDS``; else ``poll``. A working session
-        (its final message may come after a long silence, and the runner reads it 2 s after the turn ended), a record
-        waiting for its hook and a line read only in part keep the short poll (HOT-55: a session that waits for a
-        prompt costs almost nothing)."""
-        if self._deferred or self.reader.more or self.monotonic() - self._last_data < ACTIVE_SECONDS:
+        """The wait before the next poll.
+
+        Watched project directory: every new line wakes the follower at once (at most every ``poll``), so it waits
+        only for what needs time - the rest of a line read in part (``poll``), the hook of a waiting record (until its
+        deadline), the flush of a message ``QUIET_SECONDS`` after the last line - and else ``WATCHED_POLL_SECONDS``.
+
+        Without a watch (no inotify, the directory not there yet): twice the last wait up to ``QUIET_POLL_SECONDS``
+        only while the session waits for a prompt (``QUIET_STATES``) and nothing was read for ``ACTIVE_SECONDS``;
+        else ``poll``. A working session (its final message may come after a long silence, and the runner reads it 2 s
+        after the turn ended), a record waiting for its hook and a line read only in part keep the short poll."""
+        now = self.monotonic()
+        if self.reader.more:
+            return self.poll
+        if self.watched():
+            return self._watched_wait(now)
+        if self._deferred or now - self._last_data < ACTIVE_SECONDS:
             return self.poll
         session = self.state.session(self.session_id)
         if session is None or session.state not in QUIET_STATES:
             return self.poll
         return min(max(wait, self.poll) * 2, max(QUIET_POLL_SECONDS, self.poll))
 
-    def _run(self) -> None:
-        wait = self.poll
-        while not self._stop.wait(wait):
-            try:
-                self.step()
-            except Exception:
-                sys.stderr.write("agent-guest-control: transcript capture failed\n")
-                traceback.print_exc(file=sys.stderr)
-            wait = self.next_wait(wait)
+    def _watched_wait(self, now: float) -> float:
+        """``next_wait`` of a watched follower: the earliest of the hook deadline of a waiting record, the flush of a
+        message ``QUIET_SECONDS`` after the last line and ``WATCHED_POLL_SECONDS``; never below ``poll``. A final
+        message written right after a ``Write`` waits for its flush, not for that tool's hook (review of #424: the
+        runner reads a subagent's answer 2 s after its turn)."""
+        waits = [WATCHED_POLL_SECONDS]
+        if self._deferred:
+            waits.append(min(item.until for item in self._deferred) - now)
+        if now - self._last_data < QUIET_SECONDS:
+            waits.append(QUIET_SECONDS - (now - self._last_data))
+        return max(self.poll, min(waits))
+
+    def _watch(self) -> None:
+        """Watch the project directory once it exists, opened without following links (``open_dir``)."""
+        assert self.ticker is not None
+        if self.ticker.inotify is None:
+            return
+        try:
+            fd = open_dir(self.base, self.project_parts)
+        except OSError:
+            return
+        try:
+            self.ticker.watch(self, f"/proc/self/fd/{fd}")
+        finally:
+            os.close(fd)
+
+    def _tick(self) -> float:
+        """One poll on the followers' thread; the watch comes first, so a line written during the poll wakes it."""
+        if not self.watched():
+            self._watch()
+        try:
+            self.step()
+        except Exception:
+            sys.stderr.write("agent-guest-control: transcript capture failed\n")
+            traceback.print_exc(file=sys.stderr)
+        self._wait = self.next_wait(self._wait)
+        return self._wait
 
     def stop(self, final: bool = True) -> None:
-        self._stop.set()
-        if self._thread is not None:
-            self._thread.join(5)
-            if self._thread.is_alive():
+        if self._started:
+            assert self.ticker is not None
+            ended = self.ticker.cancel(self)
+            if not ended:
                 # Never read concurrently with a poll that is stuck; its records are written by that poll.
                 sys.stderr.write("agent-guest-control: transcript capture did not stop in time\n")
                 return
+            if self._own_ticker:
+                self.ticker.close()
         if final:
             self.finish()

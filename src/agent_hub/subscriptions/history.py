@@ -193,12 +193,38 @@ def _own(connection: Connection, user: UUID, query: Query) -> list[dict[str, Any
     return [{"id": record, "samples": found[record]} for record in sorted(found)]
 
 
+def fable_floor(entry: dict[str, Any]) -> dict[str, Any]:
+    """A stored token-file entry with its Fable value by today's rule (2026-12-02): the fullest of the 5 hours, the week
+    and the week of Fable. A sample stored before counted the 5 hours and the week of Fable only, and the general value
+    is the fuller of the 5 hours and the week, so today's Fable value is the fuller of the stored Fable value and the
+    general one, as `operator_entry` gives it now. A fuller general value comes with its reset; a stored Fable value
+    that is fuller or equal keeps the later of the two resets (no reset: never): a sample keeps one window, and a
+    window counts as free once its reset has passed, so with the earlier reset Fable would read free while the general
+    value still binds. So Fable stays at least as full as the general value at every time, never freer. An entry
+    without a measurement or without a Fable part (an older hub) stays."""
+    fable, used = entry.get("fable"), entry.get("used_percent")
+    if not isinstance(fable, dict) or used is None:
+        return entry
+    stored, general = fable.get("used_percent"), entry.get("resets_at")
+    if stored is None or stored < used:
+        return {**entry, "fable": {**fable, "used_percent": used, "resets_at": general}}
+    if _not_earlier(fable.get("resets_at"), general):
+        return entry
+    return {**entry, "fable": {**fable, "resets_at": general}}
+
+
+def _not_earlier(reset: str | None, other: str | None) -> bool:
+    """Whether `reset` comes no earlier than `other`; None (no reset) comes after every time."""
+    return reset is None or (other is not None and parse_time(reset) >= parse_time(other))
+
+
 def _operator(connection: Connection, org: UUID, query: Query) -> list[dict[str, Any]]:
     found: dict[str, list[dict[str, Any]]] = {}
     params = _params(query, org=org)
     for statement in (OPERATOR_BEFORE, OPERATOR_SAMPLES):
         for label, at, entry in connection.execute(statement, params):
-            found.setdefault(str(label), []).append({"at": format_time(at), "entry": entry})
+            # samples stored before 2026-12-02 carry the Fable value of the old rule
+            found.setdefault(str(label), []).append({"at": format_time(at), "entry": fable_floor(entry)})
     return [{"label": label, "samples": found[label]} for label in sorted(found)]
 
 

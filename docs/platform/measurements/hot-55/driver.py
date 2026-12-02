@@ -26,6 +26,9 @@ PAUSE = float(os.environ.get("REPRO_PAUSE", "0.5"))
 MODEL = "claude-opus-5-5"
 counts = {"model": 0, "hooks": 0, "errors": 0, "journal": 0}
 count_lock = threading.Lock()
+MODEL_CALLS = os.environ.get("REPRO_MODEL", "1") == "1"
+decisions: list[tuple[float, float]] = []
+"""``(wall time, seconds)`` of every PreToolUse decision (the hook's HTTP call through the API process and api.sock)."""
 stop = threading.Event()
 FILLER = "lorem ipsum dolor sit amet def return class import self " * 4000
 
@@ -172,7 +175,9 @@ def session_worker(sid: str, token: str, workspace: str, upstream: int, gone: th
             "messages": history or [{"role": "user", "content": "hi"}],
         }
         try:
-            if api("/model/v1/messages?beta=true", json.dumps(request).encode(), token) == 200:
+            if not MODEL_CALLS:
+                pass
+            elif api("/model/v1/messages?beta=true", json.dumps(request).encode(), token) == 200:
                 bump("model")
             else:
                 bump("errors")
@@ -187,7 +192,10 @@ def session_worker(sid: str, token: str, workspace: str, upstream: int, gone: th
                     "tool_input": {"file_path": path},
                     "tool_use_id": f"toolu_{n}",
                 }
+                began = time.monotonic()
                 api("/hooks/PreToolUse", json.dumps(pre).encode(), token)
+                with count_lock:
+                    decisions.append((time.time(), time.monotonic() - began))
                 response = FILLER[: local.choice((5000, 40000, 200000))]
                 if local.random() < 0.05:
                     response = response * 10
@@ -270,7 +278,8 @@ def main() -> int:
         out.write(
             "t_s,active,created,control_rss_mb,api_rss_mb,control_threads,api_threads,model,hooks,journal,errors\n"
         )
-        while time.monotonic() - started < SECONDS:
+        # the run ends after SECONDS or once <work>/stop exists (wakeups.sh ends it after its window)
+        while time.monotonic() - started < SECONDS and not (WORK / "stop").exists():
             try:
                 state = json.loads((WORK / "sessions.json").read_text())
             except (OSError, ValueError):
@@ -278,7 +287,7 @@ def main() -> int:
                 continue
             active = state["active"]
             for sid, meta in active.items():
-                if sid not in workers:
+                if sid not in workers and meta.get("working", True):
                     gone = threading.Event()
                     workers[sid] = gone
                     arguments = (sid, meta["token"], meta["workspace"], upstream, gone)
@@ -301,6 +310,9 @@ def main() -> int:
                 print(line, flush=True)
             time.sleep(0.5)
     stop.set()
+    with count_lock:
+        taken = list(decisions)
+    (WORK / "decisions.json").write_text(json.dumps(taken), encoding="utf-8")
     return 0
 
 

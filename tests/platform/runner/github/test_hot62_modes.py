@@ -381,9 +381,11 @@ def test_a_committed_chmod_not_pushed_yet_asks_for_the_push(store_dsn: str, star
 
 def test_the_digest_marks_executable_files() -> None:
     files = [("run.sh", "a" * 40), ("README.md", "b" * 40)]
-    assert merge_prep.digest(files) == merge_prep.digest(files, frozenset())
-    assert merge_prep.digest(files, {"run.sh"}) != merge_prep.digest(files)
-    assert merge_prep.digest(files, {"run.sh"}) == merge_prep.digest(list(reversed(files)), {"run.sh"})
+    assert merge_prep.digest(files) == merge_prep.digest(files, executable=frozenset())
+    assert merge_prep.digest(files, executable={"run.sh"}) != merge_prep.digest(files)
+    assert merge_prep.digest(files, executable={"run.sh"}) == merge_prep.digest(
+        list(reversed(files)), executable={"run.sh"}
+    )
 
 
 def test_mode_changes_and_executables_of_a_tree() -> None:
