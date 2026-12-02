@@ -565,7 +565,7 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
                 found = merged.plan
                 upload = sorted({merged.new[path][1] for path in merged.upload})
             if found.files_changed == 0 and prep is None and request.params.get("allow_empty") is True:
-                found = Plan(parent_tree, [], 0)  # the signed start commit: the parent's tree, nothing posted for it
+                found = Plan(parent_tree, [], 0)  # the start commit: the parent's tree, nothing posted for it
             elif found.files_changed == 0 and prep is None:
                 below = " below the listed paths" if request.params.get("paths") else ""
                 message = (
