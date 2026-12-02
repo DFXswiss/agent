@@ -2171,7 +2171,9 @@ class WorkVms:
         ADR-390; else standard); the other tools wait for no start. A VM smaller than `choice`, in whatever state, is
         `TooSmall` (the caller replaces it, or says it is in use) - except the implicit start in flight, which
         `_implicit` starts again larger. After a replacement (`scope`, ADR-390) only the VM of the replaced VM's scope
-        counts: a main session whose own VM was replaced does not fall back to the task VM (`_scoped_vm`)."""
+        counts: a main session whose own VM was replaced does not fall back to the task VM (`_own_scope`), and a new
+        start of it is begun in that scope."""
+        scope = self._own_scope(session, scope)
         vm = await self._scoped_vm(session, scope)
         if (
             choice is not None
@@ -2210,15 +2212,19 @@ class WorkVms:
             return await records.for_scope(self.deps.db, task_id=session.task_id, session_id=session.id)
         return await records.for_session(self.deps.db, task_id=session.task_id, session_id=session.id)
 
-    async def _scoped_vm(self, session: LocalSession, scope: str | None = None) -> WorkVm | None:
-        """The VM of a tool call or of `workvm_status`: `_vm_of`, or only the VM of `scope` (the scope of a VM replaced
-        in this call). A main session whose own VM was replaced (`own_scope`, ADR-390) stays in its own scope in every
-        later call and every tool - also while the start of its replacement is still in flight (it has no row before
-        the capacity queue grants a slot) or after it failed, answered or not: it never falls back to the task VM."""
+    def _own_scope(self, session: LocalSession, scope: str | None = None) -> str | None:
+        """The scope a call looks in: `scope` (of a VM replaced in this call), else `session` for a main session whose
+        own VM was replaced (`own_scope`, ADR-390) - also while the start of its replacement is still in flight (it has
+        no row before the capacity queue grants a slot) or after it failed, answered or not -, else None (`_vm_of`)."""
         own_key = _start_key(session, "session")
         if scope is None and session.parent_id is None:
             if session.id in self.own_scope or own_key in self.starting or own_key in self.start_failed:
-                scope = "session"
+                return "session"
+        return scope
+
+    async def _scoped_vm(self, session: LocalSession, scope: str | None = None) -> WorkVm | None:
+        """The VM of a tool call or of `workvm_status`: `_vm_of`, or only the VM of the scope `_own_scope` names - a
+        main session whose own VM was replaced never falls back to the task VM."""
         if scope is None:
             return await self._vm_of(session)
         own = session.id if scope == "session" else None
@@ -2534,8 +2540,8 @@ class WorkVms:
     async def _status(self, session: LocalSession) -> dict[str, Any]:
         """The session's VM and its jobs; an implicit start in flight is reported `starting` before its row exists,
         with `started_at` and `queue_position` for a guest from `START_ANSWER` (an older one refuses fields its
-        contracts do not know). It looks where the session's tool calls look (`_scoped_vm`)."""
-        vm = await self._scoped_vm(session)
+        contracts do not know). It looks where the session's tool calls look (`_own_scope`)."""
+        vm = await self._scoped_vm(session, self._own_scope(session))
         start = self._in_flight(session, vm)
         if vm is None:
             if start is None:
