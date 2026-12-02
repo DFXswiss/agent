@@ -34,6 +34,12 @@ Quality judges the diff against these files, read at the base revision. Logic ju
 
 A missed reuse is a defect unless the pull request names the element and the different job, as the deviation section says. A hard requirement, or a contradiction of `CONTRIBUTING.md`, stays a defect even when the pull request discusses it. Zero defects means no such violation remains.
 
+## One presentation per page (web client)
+
+A change to a page of the web client that shows the same information twice on that page is a defect: a second
+rendering of the same data, such as a card list and a table of the same rows. The rule is
+[06-web.md section 12.3b](docs/platform/spec/06-web.md#123b-one-presentation-per-piece-of-information).
+
 ## Text only (E-46)
 
 A change that records, transmits or stores screen, terminal or video content is a defect: a recorder, `tmux pipe-pane`, an asciicast or video file, a screencast or screenshot series, an event kind, journal kind or stream frame of such content, or a test setting that records video. `tests/platform/test_text_only.py` stays green, and its `ALLOWED` list gets an entry only for a path that deletes old recordings.

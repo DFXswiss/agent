@@ -1,0 +1,8 @@
+{
+  "dir": ".",
+  "paths": [
+    "ci.sh",
+    "web/package.json"
+  ],
+  "head": 1048576
+}
