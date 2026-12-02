@@ -33,6 +33,6 @@ CREATE TABLE hub.push_subscription (
 CREATE INDEX push_subscription_user ON hub.push_subscription (user_id, created_at);
 
 REVOKE ALL ON hub.push_key FROM PUBLIC;
-GRANT SELECT, INSERT ON hub.push_key TO {writer};
+GRANT SELECT, INSERT, UPDATE, DELETE ON hub.push_key TO {writer};
 REVOKE ALL ON hub.push_subscription FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE, DELETE ON hub.push_subscription TO {writer};
