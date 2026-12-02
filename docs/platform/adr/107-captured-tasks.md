@@ -159,8 +159,11 @@ None beyond ADR-001.
 
 ## Addendum (2026-12-02, draft): responsible by default
 
-Status: Proposed. Decision of the owner (2026-12-02): a query of tasks or pull requests shows by default only those
-the asking person is responsible for, and whoever creates a task is responsible for it unless a person is named.
+Status: Proposed. Decisions of the owner (2026-12-02): a query of tasks or pull requests shows by default only those
+the asking person is responsible for, and whoever creates a task is responsible for it unless a person is named
+(first); the start page of the web app filters by workgroup and person, shows everything by default, and "only my
+tasks" is a choice in the person's profile (second, the same day). Points 3 and 6 reconcile both under a reading that
+is still open (one setting turns it, point 3).
 
 ### Context
 - `assignee_id` exists since `0044_captured_tasks` but stays null unless `POST /v1/tasks` names it. Only the
@@ -182,30 +185,51 @@ the asking person is responsible for, and whoever creates a task is responsible 
    `assignee_id` wins. `assignee_id: null` stated explicitly keeps the task without a person. `person.request` is
    unchanged (it always names the person). A repetition of the request compares the stored value with the value the
    first request resolved to (`Ticket.stored`), so a retry stays a replay.
-3. **Lists show mine by default, at the hub.** The filter `assignee` of `GET /v1/workgroups/{wg}/tasks`,
-   `GET /v1/orgs/{org}/tasks/counts` and `GET /v1/orgs/{org}/attention` (where it is new) gains the value `all`. When it is absent, the hub filters
-   by the acting person (point 1). `none` and a user ID are as before. The default sits at the hub so that tools that are
-   already installed and every other path get it without an update. Rights do not change: `all` lists exactly what the
-   list showed before.
+3. **The default of a list, at the hub.** The filter `assignee` of `GET /v1/workgroups/{wg}/tasks`,
+   `GET /v1/orgs/{org}/tasks/counts`, `GET /v1/orgs/{org}/attention` and `GET /v1/orgs/{org}/attention/summary` (the
+   last two get it new) gains the value `all`; `none`, `me` and a user ID filter as before. When it is absent, the hub
+   applies the default of the caller's kind:
+   - **an agent** (the CLI, the hosted orchestrator, the MCP server; a principal of kind `agent`) and a **session**
+     (point 5): `me`, the acting person of point 1. This keeps orchestrators off the work of others.
+   - **a browser session** (the web app): the person's stored view (point 8), `all` while there is none.
+
+   Both defaults are one hub setting, `list_default` with `agent` and `browser` (`me` or `profile`/`all`), so that a
+   different decision of the owner is a change of configuration, not of code. The default sits at the hub so that tools
+   that are already installed and every other path get it without an update. Every answer names the filter it
+   applied (`"assignee": "me" | "all" | ...`), so that a short list cannot be mistaken for a small workgroup. Rights
+   do not change: `all` lists exactly what the list showed before.
 4. **Pull requests follow their task.** A pull request is the responsibility of the assignee of the task it is linked
    to. `GET /v1/workgroups/{wg}/pr-links` gains `assignee` (`all`, a user ID, `none`) with the same default (a join
    with `hub.task` on `task_id`; the link stays opaque). `pr list --task` names a task and filters by nothing else. A
    lookup of one pull request (`pr show`, `pr link`, `pr unlink`, `pr fix-conflicts`) is no list and is unchanged.
-5. **Devices and sessions.** `GET /v1/device/workgroups/{wg}/tasks` gains the same filter without a default: a device
-   acts for nobody. The session tool `list_tasks` gains `assignee` (`all`, a user ID, `none`) and by default sends the
-   person the session acts for (point 1). A process analysis (ADR-097) lists with `all`.
-6. **Clients.** CLI: `task list`, `task overview`, `pr list` and the dashboard take `--assignee all|<id>|me|none`.
-   Without it they show mine and say so in the answer (`"assignee": "me"`), so that an empty list cannot be mistaken
-   for an empty workgroup. `--mine` (owner) stays a filter of its own. Web: the person filter of the task lists, the
-   overview, the start page and the pull-request list is preset to "Me", with "Everyone" and "Nobody" as choices.
-   The capture form presets the person to the creator.
-7. **Existing tasks.** Migration `NNNN_task_assignee_owner` (number from the owner) sets
+5. **Devices and sessions.** `GET /v1/device/workgroups/{wg}/tasks` gains `assignee` and `for` (the person the
+   session acts for). Without `assignee` and with `for` the hub applies the agent default of point 3 for that person;
+   without either it lists all (a device acts for nobody). The session tool `list_tasks` gains `assignee` (`all`, a
+   user ID, `none`) and always sends `for` (point 1). A process analysis (ADR-097) lists with `all`.
+6. **Clients.** CLI: `task list`, `task overview`, `pr list` and the dashboard take `--assignee all|<id>|me|none`;
+   without it the hub's agent default applies (point 3) and the answer names it. `--mine` (owner) stays a filter of
+   its own. Web: the task lists, the overview, the start page and the pull-request list show the person filter with
+   "Everyone", "Me", "Nobody" and the members; without a choice they show the stored view (point 8). The capture form
+   presets the person to the creator.
+7. **Existing tasks.** Migration `NNNN_task_assignee_owner` (number from the owner; it also adds the two columns of
+   point 8) sets
    `assignee_id = owner_id` where `assignee_id IS NULL` and the owner is still an active member of the task's
    organization. A task of a former member keeps null and shows under "Nobody".
+8. **The start page filter and the stored view (KONZEPT E-50).** The start page ("All tasks – n open", the situation
+   tiles, "Done today" and the lists "By situation" / "By person") gets two filters, workgroup (one or several of the
+   readable workgroups, across organizations) and person (as point 6). They apply to everything on the page at once:
+   the headline count, every tile, "Done today" and both lists come from the same filtered hub queries (`wg` and
+   `assignee` on the counts and the attention routes). In the profile a person sets their view once:
+   `task_view_assignee` (`all` or `me`, default `all`) and `task_view_wgs` (workgroup IDs, empty = all), two new
+   columns of `hub.user_settings`, read and written with `GET`/`PUT /v1/me/settings` (`user` right; IDs and codes
+   only, nothing sealed is needed). The view is the default of every web list on every device and browser; a filter
+   chosen on a page changes only that page until it is left. A stored workgroup the person no longer reads is ignored.
+   The view filters, it never widens: rights stay as they are.
 
 ### Consequences
-- A person sees their own work first; the work of others needs one explicit choice (`--assignee all`, "Everyone").
+- Agents and the CLI see their person's work first; the work of others needs one explicit choice (`--assignee all`).
+- The web app shows everything until the person stores "only mine" in the profile, then only that on every device.
 - Tasks created without a person before this change become the owner's. A task meant for "anyone" must now be
   created with `assignee_id: null`.
-- The counters of the start page count the person's own tasks by default.
+- The counters of the start page follow the stored view (all by default).
 - The hub learns nothing new: the filter uses IDs it already holds.
