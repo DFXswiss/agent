@@ -65,24 +65,29 @@ is removed (`tests/platform/images/test_harness_rules.py`), and no sentence of t
 
 ### 3. Enforcement: the platform answers a session that stops for it (`github.moved_target`)
 
-In the branch keeper's tick, after its round, the runner checks every main session of a task with a pull request
-(the keeper's candidates) once per turn end. A case is:
+In the branch keeper's tick, after its round, the runner checks every main session of a task with a pull request it
+opened on this device (the keeper's candidates and also pull requests from a fork) once per turn end; an outcome that
+is not final (GitHub cannot say yet, the answer could not be handed over, a failure) is checked again in the next tick.
+A case is:
 
-1. the session is `idle` and its last turn ended normally (`Stop`);
+1. the session is `idle` or `suspended` and its last turn ended normally (`Stop`);
 2. its final text has a sentence that names the target branch moving (or standing still) together with waiting,
    deferring or not testing, or that waits for a "final state" (narrow patterns, English and German, tested with the
-   observed sentences and with legitimate ones);
+   observed sentences and with legitimate ones); a sentence with a negation ("never", "no reason") states the rule
+   and is no excuse;
 3. the turn asked no person and finished nothing: no `human.question`, `human.approval`, `person.request` or
-   `task.complete` since the last prompt of a person;
+   `task.complete` since the start of its last turn (its last accepted prompt of a person or of the platform);
 4. GitHub reports no conflict for the session's open pull requests (`mergeable` false or `mergeable_state` `dirty` is
-   a conflict being resolved; unknown, closed or merged leaves the session alone).
+   a conflict being resolved; closed or merged is nothing to work on; unknown, no identity, a refusal or the account's
+   quota below its reserve leave the session for the next tick).
 
-Each case is counted (metric `agent_runner_device_target_moved_idle_total`) and reported as audit `runner.alert`
-`{alert: target_moved_idle, value: <answers in a row>}` with the task and the session, which the people of the
-workgroup read in its audit. The session gets the platform's answer with the rule and the instruction to continue
-(sender line `speaker.PLATFORM_RULE`, acting for the person of its last turn, cause `branch`), only while it is idle
-and no prompt of a person waits. At most two answers in a row per session; after that the case is still counted and
-reported, so a session that ignores the rule is shown to people instead of being woken forever.
+Each case is counted once per turn end (metric `agent_runner_device_target_moved_idle_total`) and reported as audit
+`runner.alert` `{alert: target_moved_idle, value: <answers in a row>}` with the task and the session, which the people
+of the workgroup read in its audit. The session gets the platform's answer with the rule and the instruction to
+continue (sender line `speaker.PLATFORM_RULE`, acting for the person of its last turn, cause `branch`; a suspended
+session is resumed for it), only while no prompt of a person waits and no credit or model pause holds it. At most two
+answers in a row per session; after that the case is still counted and reported, so a session that ignores the rule is
+shown to people instead of being woken forever.
 
 Structured signals decide everything but item 2. A reliable check without reading the text would need the session to
 declare why it ends a turn (an operation or a structured end state) - a larger change of the guest and the harness
@@ -95,6 +100,20 @@ that this decision does not make; the text check is kept narrow and is only one 
 - A conflict or a renumbering is told at once, with exactly what to do and what the new head needs.
 - Pull requests are no longer kept current with their base by the platform: GitHub's own "Update branch" or a merge by
   the owner remains; the human who merges sees the state GitHub reports.
-- Not covered: a session that stops for this reason without saying it in a sentence the patterns know; subagent
-  sessions (their parent is checked); a session suspended before the next tick (it is not resumed for the answer);
-  the in-memory memory of checked turns and the answer limit start again after a restart of the daemon.
+- Not covered: a session that stops for this reason without saying it in a sentence the patterns know, or that
+  negates its excuse in the same sentence; subagent sessions (their parent is checked); pull requests opened by a
+  person or on another device; the in-memory memory of checked turns and the answer limit start again after a restart
+  of the daemon.
+
+## Open points for the owner
+
+- **"Require branches to be up to date before merging"** (ADR-386 section 1, a repository setting): with it, the
+  merge of a pull request whose base moved needs an update of the branch first - a new head that, under this
+  repository's review rules (CONTRIBUTING.md, Ready for review items 2, 4 and 7), voids both review runs and the local
+  CI report unless the update changes only Markdown. This decision does not weaken those rules; whether the update is
+  made at merge time by the person who merges, or the review rule learns that a merge commit bringing only the base
+  cleanly keeps a review, is the owner's decision.
+- **The legacy coordinator** (`agent_cli`, `docs/issue-coordinator.md`, A38 mode) binds its local-test and readiness
+  evidence to the base it measured (`coordinator_common.reopen_base_bound_checklist`) and measures again after a base
+  move. It reruns rather than waits, and its evidence binding is part of the A38 protection; it is left unchanged
+  here and named for the owner.

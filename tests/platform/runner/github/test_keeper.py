@@ -1,5 +1,6 @@
-"""U-RUN-github HOT-43: the branch keeper keeps the open pull requests of tasks current with their base
-(`agent_runner.github.keeper`), against the GitHub double and the real guest file code.
+"""U-RUN-github HOT-43, ADR-497: the branch keeper tells the open pull requests of tasks of a conflict with their base
+and merges a base that took migration numbers of the branch (`agent_runner.github.keeper`); a clean base alone changes
+nothing; against the GitHub double and the real guest file code.
 
 Red on the old state: there was no keeper - a pull request learned of a moved base only when someone looked
 (#320 on 2026-12-01: five pull requests landed on develop between its push and the next look).
@@ -161,6 +162,31 @@ def test_a_moved_base_without_a_conflict_changes_nothing_and_tells_nobody(
             memory = keeper.seen(r.ok.kit.session_env.context)
             assert memory[item(sid).key()] == ("main", repo(github).refs["refs/heads/main"])
             assert any(f"keeper quiet session_id={sid}" in line for line in r.ok.lines)
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_a_later_commit_of_the_branch_that_conflicts_with_a_quiet_base_is_told(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """The branch does not contain a base tip of a quiet round: its own later commit can conflict with it, and that
+    conflict is told although the base did not move again."""
+    github = start_github(world=keyed_world())
+    advance(github, "main", {"docs/new.md": "new\n"})
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await ready(r)
+        assert await keeper.keep(deliverer, item(sid)) is None
+        assert keeper.quiet_heads(r.ok.kit.session_env.context)[item(sid).key()] == (
+            "feature",
+            repo(github).refs["refs/heads/feature"],
+        )
+        assert await keeper.keep(deliverer, item(sid)) is None  # nothing moved: nothing read but the two refs
+        advance(github, "feature", {"docs/new.md": "mine\n"})
+        assert await keeper.keep(deliverer, item(sid)) == keeper.CONFLICT
+        [(_to, _id, text, _line)] = files.prompts
+        assert "Conflicting files (1): docs/new.md" in text
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 

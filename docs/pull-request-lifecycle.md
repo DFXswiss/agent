@@ -16,7 +16,7 @@ Use these terms only. Do not call an earlier stage finished, done, or completed.
 
 A draft plus local tests is still **not** Ready for review and **not** completed.
 
-The **final head** (also "final state") is the head of the finished change: its planned commits are made and the review findings are fixed. A moved target branch never changes that and is never a reason to wait, to pause, to defer tests or reviews, or to leave work unfinished; the target is merged in only when GitHub reports a conflict or the owner orders it ([CONTRIBUTING.md](../CONTRIBUTING.md), [ADR-497](platform/adr/497-a-moved-target-branch-is-never-a-reason-to-wait.md)).
+The **final head** (also "final state") is the head of the finished change: its planned commits are made and the review findings are fixed. A moved target branch never changes that and is never a reason to wait, to pause, to defer tests or reviews, or to leave work unfinished; merge the target into your branch only when GitHub reports a conflict for your pull request, when the platform names a migration number your branch must change, or when the owner orders it ([CONTRIBUTING.md](../CONTRIBUTING.md), [ADR-497](platform/adr/497-a-moved-target-branch-is-never-a-reason-to-wait.md)).
 
 ## Draft publication
 

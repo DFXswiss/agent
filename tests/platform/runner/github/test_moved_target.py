@@ -21,10 +21,12 @@ from agent_runner import registry
 from agent_runner.billing import pause as credit
 from agent_runner.crypto.ids import uuid7
 from agent_runner.github import keeper, moved_target, tasks
+from agent_runner.github.client import GitHubError
 from agent_runner.guestlink.client import JournalRecord
 from agent_runner.guestlink.errors import GuestUnreachable
 from agent_runner.metrics import counters
 from agent_runner.prompts import speaker
+from agent_runner.prompts.resume import RESUMED
 from agent_runner.sessions.consume import VmJournal
 from agent_runner.sessions.extensions import state_observers
 
@@ -123,6 +125,9 @@ def test_the_excuse_is_found(text: str) -> None:
         "Done: the suite passed on the final head and both reviews are posted.",
         "The database moves old rows to the archive later.",
         "A developer changed the parser; I test it now.",
+        # a sentence that states the rule is no excuse
+        "develop moved meanwhile, which is never a reason to wait; the suite ran on the head.",
+        "develop hat sich bewegt, das ist kein Grund zu warten.",
         "",
     ],
 )
@@ -236,11 +241,22 @@ def test_legitimate_ends_are_left_alone(store_dsn: str, start_github: Any, tmp_p
         await turn_ends(r, sid, EXCUSE)
         await operation(r, sid, "human.question")
         assert await moved_target.check(deliverer, sid, items) == "legitimate"
-        # an operation before the last prompt of a person is not of this turn
-        async with r.ok.env.pool.connection() as conn:
-            await conn.execute(
-                "UPDATE runner.session SET last_prompt_at = now() + interval '1 hour' WHERE id = %s", (sid,)
-            )
+        assert await moved_target.check(deliverer, sid, items) is None  # final for this turn end
+        # an operation of an earlier turn - before the last prompt of a person, or of the platform - is not of this turn
+        for update in (
+            "UPDATE runner.session SET last_prompt_at = now() + interval '1 hour' WHERE id = %s",
+            "UPDATE runner.session SET last_prompt_at = NULL WHERE id = %s",
+        ):
+            async with r.ok.env.pool.connection() as conn:
+                await conn.execute(update, (sid,))
+            if update.endswith("NULL WHERE id = %s"):
+                async with r.ok.env.pool.connection() as conn:
+                    await conn.execute(
+                        "INSERT INTO runner.platform_prompt (prompt_id, session_id, actor_id, cause, accepted_at)"
+                        " VALUES (%s, %s, NULL, 'retry', now() + interval '1 hour')",
+                        (uuid7(), sid),
+                    )
+            assert await moved_target.legitimate(r.ok.kit.session_env, sid) is False
         moved_target.checked(r.ok.kit.session_env.context).markers.clear()
         assert await moved_target.check(deliverer, sid, items) == "found"
         # a turn a model error ended is model.retry's; a session in a turn or unknown is left alone
@@ -290,32 +306,83 @@ def test_a_real_conflict_being_resolved_is_left_alone(store_dsn: str, start_gith
 
 
 def test_without_an_answer_from_github_the_session_is_left_alone(
-    store_dsn: str, start_github: Any, tmp_path: Path
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     github = start_github(world=world())
     files = guest(tmp_path)
 
     async def body(r: R10) -> None:
         sid, deliverer = await session_with_pull(r)
+        items = [keeper.Candidate(sid, "octo-org/hello", 1)]
         await turn_ends(r, sid, EXCUSE)
-        # a repository outside the workgroup's list: nothing GitHub could say
-        assert await moved_target.check(deliverer, sid, [keeper.Candidate(sid, "octo-org/second", 1)]) == "unknown"
+        # a repository outside the workgroup's list: nothing GitHub could say - asked again in the next tick
+        for _ in range(2):
+            assert await moved_target.check(deliverer, sid, [keeper.Candidate(sid, "octo-org/second", 1)]) == "unknown"
+        # an identity that cannot be used, and a refusal of GitHub
+        client_data, read_pull = keeper._client_data, moved_target.pulls.read_pull
+
+        async def no_identity(*_args: Any) -> Any:
+            raise keeper.Skip("identity")
+
+        async def refused(*_args: Any) -> Any:
+            raise GitHubError("server_error", status=502)
+
+        monkeypatch.setattr(keeper, "_client_data", no_identity)
+        assert await moved_target.check(deliverer, sid, items) == "unknown"
+        monkeypatch.setattr(keeper, "_client_data", client_data)
+        monkeypatch.setattr(moved_target.pulls, "read_pull", refused)
+        assert await moved_target.check(deliverer, sid, items) == "unknown"
+        monkeypatch.setattr(moved_target.pulls, "read_pull", read_pull)
+        # the account's quota below its reserve: background work waits (HOT-52)
+        assert await moved_target.check(deliverer, sid, items) == "found"  # GitHub's settings exist from here on
+        budget = r.ok.env.context.github_settings.gate("account:101").budget("core")
+        budget.limit, budget.remaining, budget.reset = 5000, 999, github.clock() + 3600
+        await state(r, sid, "working")
+        await turn_ends(r, sid, EXCUSE)
+        assert await moved_target.check(deliverer, sid, items) == "unknown"
         # no acting user of the last turn
-        moved_target.checked(r.ok.kit.session_env.context).markers.clear()
         async with r.ok.env.pool.connection() as conn:
             await conn.execute("UPDATE runner.session SET turn_actor = NULL WHERE id = %s", (sid,))
-        assert await moved_target.check(deliverer, sid, [keeper.Candidate(sid, "octo-org/hello", 1)]) == "unknown"
+        budget.remaining = 5000
+        assert await moved_target.check(deliverer, sid, items) == "unknown"
         assert any(f"moved_target left session_id={sid} conflict=unknown" in line for line in r.ok.lines)
-        assert files.prompts == []
+        assert len(files.prompts) == 1
 
     run10(store_dsn, github, tmp_path, body, guest=files)
+
+
+def test_closed_and_merged_pull_requests_are_nothing_to_work_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    answers = {
+        1: {"state": "closed"},
+        2: {"state": "open", "mergeable": True, "mergeable_state": "clean"},
+        3: {"state": "open", "mergeable": False},
+    }
+
+    async def read_pull(_client: Any, _repo: str, number: int) -> dict[str, Any]:
+        return answers[number]
+
+    monkeypatch.setattr(moved_target.pulls, "read_pull", read_pull)
+    client: Any = None
+
+    def ask(*numbers: int) -> tuple[bool | None, list[str]]:
+        return asyncio.run(moved_target.conflicted(client, [keeper.Candidate("s", "o/r", n) for n in numbers]))
+
+    assert ask(1) == (None, [])
+    assert ask(1, 2) == (False, ["pull request #2 (o/r)"])
+    assert ask(2, 3) == (True, [])
+    assert ask() == (None, [])
+
+
+def test_the_check_also_covers_pull_requests_from_a_fork() -> None:
+    assert moved_target.CANDIDATES != keeper.CANDIDATES
+    assert "'fork'" not in moved_target.CANDIDATES
 
 
 def test_an_answer_is_never_forced_on_a_session(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A prompt of a person waits, a credit pause holds the session, its VM is gone or its guest refuses: the case is
-    counted and reported, the answer is not handed over."""
+    """A prompt of a person waits, a credit pause holds the session, it cannot be resumed, its VM is gone or its guest
+    refuses: the case is counted and reported once, the answer follows in a later tick."""
     github = start_github(world=world())
     files = guest(tmp_path)
 
@@ -324,32 +391,45 @@ def test_an_answer_is_never_forced_on_a_session(
         items = [keeper.Candidate(sid, "octo-org/hello", 1)]
         context = r.ok.kit.session_env.context
 
-        async def again() -> str | None:
-            moved_target.checked(context).markers.clear()
-            moved_target.checked(context).answers.clear()
-            return await moved_target.check(deliverer, sid, items)
+        async def prompts() -> int:
+            async with r.ok.env.pool.connection() as conn:
+                cur = await conn.execute("SELECT count(*) FROM runner.platform_prompt")
+                row = await cur.fetchone()
+            assert row is not None
+            return int(row[0])
 
         await turn_ends(r, sid, EXCUSE)
         deliverer.wanted.add(sid)  # a prompt of a person waits for the lock
-        assert await again() == "found"
+        assert await moved_target.check(deliverer, sid, items) == "waiting"
         deliverer.wanted.clear()
         monkeypatch.setattr(credit, "deferred", lambda _env, _session: True)
-        assert await again() == "found"
+        assert await moved_target.check(deliverer, sid, items) == "waiting"
         monkeypatch.undo()
+        await state(r, sid, "suspended")
+        deliverer.answer = "not_resumed"
+        assert await moved_target.check(deliverer, sid, items) == "waiting"
+        assert deliverer.resumed == [sid]
+        deliverer.answer = RESUMED
         vm_running = moved_target.vm_running
 
         async def no_vm(*_args: Any) -> None:
             return None
 
         monkeypatch.setattr(moved_target, "vm_running", no_vm)
-        assert await again() == "found"
+        assert await moved_target.check(deliverer, sid, items) == "waiting"
         monkeypatch.setattr(moved_target, "vm_running", vm_running)
         files.unreachable = True
-        assert await again() == "found"
+        assert await moved_target.check(deliverer, sid, items) == "waiting"
         assert any(f"moved_target answer_failed session_id={sid}" in line for line in r.ok.lines)
+        assert await prompts() == 0  # nothing of the refused answer is left: the turn end stays the same
         assert files.prompts == []
         assert moved_target.counts(context).answered == 0
-        assert len(alerts(await r.ok.outbox())) == 4
+        files.unreachable = False
+        assert await moved_target.check(deliverer, sid, items) == "found"  # a suspended session, resumed for it
+        assert len(files.prompts) == 1
+        assert await prompts() == 1
+        assert moved_target.found_total(context, 0) == 1  # one turn end, counted once
+        assert [a["detail"]["value"] for a in alerts(await r.ok.outbox())] == [1]
 
     run10(store_dsn, github, tmp_path, body, guest=files)
 
@@ -382,7 +462,7 @@ def test_a_failing_session_ends_only_its_own_check(
 
     async def body(r: R10) -> None:
         sid, deliverer = await session_with_pull(r)
-        await opened(r, sid, 2)  # two pull requests of one session: one check
+        await opened(r, sid, 2, fork={"repo": "someone/hello"})  # two pull requests (one from a fork): one check
         seen: list[tuple[str, int]] = []
         check = moved_target.check
 

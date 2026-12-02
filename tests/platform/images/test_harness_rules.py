@@ -237,8 +237,9 @@ MANDATORY = [
     "## A moved target branch is never a reason to wait",
     "A moved target branch is never a reason to wait, to pause, to go idle, to defer tests or reviews, or to leave work"
     " unfinished - in every repository, whatever another rule says.",
-    "Merge the target into your branch only when GitHub reports a conflict for your pull request",
-    "or the owner orders it, and then go on with your work at once.",
+    "Merge the target into your branch only when GitHub reports a conflict for your pull request, when the platform"
+    " names a migration number your branch must change, or when the owner orders it, and then go on with your work at"
+    " once.",
     '"Final state", "final head" and "the end" always mean the state of your own change',
     "never a target branch that has stopped moving.",
     "When your change is finished, run its tests, reviews and reports now.",

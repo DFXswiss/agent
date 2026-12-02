@@ -160,3 +160,19 @@ evening of 2026-12-01. Changed against the decision above:
   without a signing key gets `behind` and the keeper does not merge.
 - **Tracked artefacts** (§1): the workspace digest leaves out only artefacts the compared tree does not track; the
   remembered state keeps the tracked ones (`workspace_state.artefacts`).
+
+## Amendment (2026-12-02, ADR-497)
+
+The owner's rule: a moved target branch is never a reason to wait. Every merge of a clean base was a new head that
+voided the tests, the local CI report and the reviews a session had finished, and with `develop` moving every few
+minutes sessions merged, waited and started over without end. Changed against the decision above:
+
+- **The keeper no longer keeps branches current** (Summary, §3 "Clean, and the workspace is exactly the branch head"
+  and "Clean, but the workspace holds work ...", Consequences "An idle task's branch follows its base by itself" are
+  withdrawn): a clean base without a finding of the branch's migration numbers gives no merge, no row and no notice,
+  and the workspace is not exported for it. The keeper merges a clean base only when it took migration numbers of the
+  branch (ADR-386 section 3), and tells a conflict at once - also one of the branch's own later commits with a base tip
+  it left alone.
+- **Every notice says exactly what to do** and what the new head needs, and that the session never waits for the
+  base to stop moving; the sender line names a conflict or a renumbering, not a movement.
+- **§5**: the tests a new head needs run at once; the full suite runs on the finished change.

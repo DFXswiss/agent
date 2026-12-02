@@ -10,6 +10,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -448,3 +449,8 @@ def test_a_base_ref_that_cannot_be_read_counts_as_changed(monkeypatch: pytest.Mo
     monkeypatch.setattr(merge_base, "_tip", tip)
     client: Any = None
     assert run(keeper._unchanged(client, ITEM, ("main", B))) is False
+    # the same for the branch of a quiet round (ADR-497); without one only the base decides
+    assert run(keeper._head_unchanged(client, ITEM, ("feature", B))) is False
+    assert run(keeper._head_unchanged(client, ITEM, None)) is True
+    context = SimpleNamespace()
+    assert keeper.quiet_heads(context) is keeper.quiet_heads(context)
