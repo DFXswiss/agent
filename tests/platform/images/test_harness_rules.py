@@ -74,6 +74,8 @@ SPEC_OPERATIONS: dict[str, tuple[set[str], set[str]]] = {
     "mac.release": (set(), {"scope"}),
     # FIX-02
     "github.rebase": ({"repo", "branch", "onto"}, {"upstream", "expected_sha"}),
+    # HOT-58
+    "github.bundle": ({"repo"}, {"ref", "base"}),
 }
 MANDATORY = [
     "agent.dfx.swiss",
@@ -213,6 +215,20 @@ MANDATORY = [
     "## Working mode: test",
     # ADR-110 section 5 (DBG-01): the debug endpoint only through the platform, read only
     "There is no write. Never sign in to the DFX API yourself and never ask for its signature",
+    # ADR-386 section 4 (HOT-54): migration numbers and references in parallel branches
+    "## Migrations and references in parallel branches",
+    "your new migrations of one series take `free`, `free + 1`, ... in the order they must run",
+    "Refer to a migration everywhere by its full stem",
+    "Never edit, rename or remove a migration that is on the base branch",
+    "restore its exact name and bytes from the base branch and put the change into a new migration",
+    "taken, used twice, a gap or a name that is not `NNNN_<name>.sql`",
+    "rename that migration of your branch to that number",
+    "update only the references to it in files your branch adds or changes",
+    "renumber all of them to `free`, `free + 1`, ... in the order they must run: that order wins over any number the"
+    ' platform names (status, "Pull requests" page or notice)',
+    "follow the rest of the notice, for example check out the branch again when it says so",
+    "While renumbering or resolving a merge, never change a reference to a migration or to an ADR that is on the base"
+    " branch; change one only when your instruction asks for it.",
 ]
 FORBIDDEN = [
     "say so in your answer",

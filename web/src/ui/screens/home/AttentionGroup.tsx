@@ -39,6 +39,8 @@ export interface AttentionGroupProps {
   readonly title: string;
   /** What the empty list says. */
   readonly empty: string;
+  /** Right below the heading: how the list's tasks relate to the tile's number (the start page, 06-web.md §4.0). */
+  readonly scope?: string | undefined;
   /** Entries before the tasks (the subscriptions that need their owner in "Needs a decision"). */
   readonly lead?: ReactNode;
   /** How many entries `lead` shows: the list is not empty while it shows any. */
@@ -56,6 +58,7 @@ export function AttentionGroup({
   filter: given,
   title,
   empty,
+  scope,
   lead,
   leading = 0,
 }: AttentionGroupProps) {
@@ -120,6 +123,11 @@ export function AttentionGroup({
         </h2>
         {extra}
       </div>
+      {scope !== undefined && (
+        <p className="text-sm text-gray-700" data-testid="attention.group.scope">
+          {scope}
+        </p>
+      )}
       {group.code !== null && (
         <div role="alert" className="flex flex-wrap items-center gap-2 text-red-800" data-testid="attention.error.load">
           <span>{error(group.code).title}</span>
@@ -152,16 +160,7 @@ export function AttentionGroup({
       {group.ids.length > 0 && (
         <ul className="flex flex-col" data-testid="attention.list" aria-busy={group.status === 'loading'}>
           {group.ids.slice(span.from, span.to).map((id) => (
-            <AttentionItem
-              key={id}
-              org={org}
-              id={id}
-              category={category}
-              state={state}
-              userId={userId}
-              directory={directory}
-              now={now}
-            />
+            <AttentionItem key={id} org={org} id={id} state={state} userId={userId} directory={directory} now={now} />
           ))}
           {later && <li ref={end} aria-hidden="true" data-testid="attention.end" />}
         </ul>

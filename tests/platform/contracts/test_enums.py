@@ -217,6 +217,8 @@ KOR76_AUDIT = "auth.session_renew"
 ATT01_AUDIT = "attachment.stored"
 # ADR-106 section 5: a VNC tunnel joined and ended (metadata only).
 ADR106_AUDIT = "vnc.connect vnc.close"
+# ADR-113 section 2 (contracts/changes/ADR-113.md): an admin set the workgroups of a company GitHub account.
+ADR113_AUDIT = "github.enablement"
 # spec 16 section 18.1 (CI-01): one step of the platform's own checks of a pull request head
 CI01_AUDIT = "ci.job"
 SPEC_TASK_STATES = "scheduling starting working idle failed closed"

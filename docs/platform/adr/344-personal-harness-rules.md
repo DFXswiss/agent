@@ -2,11 +2,11 @@
 
 Status: Accepted (2026-11-30)
 
-- KONZEPT: [E-48](../KONZEPT.md#e-48), [§10 Punkt 1](../KONZEPT.md#k-10-b1), [§5 Punkt 1](../KONZEPT.md#k-5-b1), [§5 Punkt 2](../KONZEPT.md#k-5-b2), [E-04](../KONZEPT.md#e-04)
+- [KONZEPT](../KONZEPT.md): E-48 (its entry in [part B](../KONZEPT.md#teil-b--regeln-und-entscheide-des-auftraggebers) is pending the owner's word), [§10 Punkt 1](../KONZEPT.md#k-10-b1), [§5 Punkt 1](../KONZEPT.md#k-5-b1), [§5 Punkt 2](../KONZEPT.md#k-5-b2), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
 - Summary: Personal harness rules: one `personal_rules` credential record per user (Markdown, sealed under the user's `CK`), edited in the settings and with `agent-platform rules`; the runner's amender gives them to every new session of the user (`harness.personal_rules`, guest 0.17.0, quoted in the context block for older guests), the guest renders them as the last block of the harness, `RULES.md` says they never lift a rule; `rules sync` writes them to `~/.claude/rules/` for the Claude Code sessions of the user's own computer
 
-Implements [E-48](../KONZEPT.md#e-48) and extends the standardised harness of every session
+Implements rule E-48 (no entry in KONZEPT.md yet) and extends the standardised harness of every session
 ([§10 Punkt 1](../KONZEPT.md#k-10-b1)); the rules are confidential content ([§5 Punkt 1](../KONZEPT.md#k-5-b1),
 [§5 Punkt 2](../KONZEPT.md#k-5-b2)) and agents manage them like people do ([E-04](../KONZEPT.md#e-04)).
 

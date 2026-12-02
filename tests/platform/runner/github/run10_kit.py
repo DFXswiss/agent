@@ -201,13 +201,15 @@ def run10(
     allowed: Sequence[str] | None = (REPO,),
     guest: FilesGuest | None = None,
     token: str = TOKEN,
+    private: bool = False,
     extra: Mapping[str, Any] | None = None,
 ) -> None:
-    """`extra`: more fields of the acting user's GitHub record (for example its `signing_key`)."""
+    """The org of the rig is a team organization unless `private` (ADR-113: company accounts act only there).
+    `extra`: more fields of the acting user's GitHub record (for example its `signing_key`)."""
     guest = guest or FilesGuest(root=root / "guest")
 
     async def main() -> None:
-        async with Rig(dsn).env(standard_world()) as env:
+        async with Rig(dsn).env(standard_world(private=private)) as env:
             config = env.context.config
             config.github_client_id = CLIENT_ID
             config.github_api_url = github.url
