@@ -7,9 +7,10 @@
 // the hub's states at that time (`GET /v1/me/subscriptions/history`, kept 90 days like the monitoring's rollups). Every
 // point of the chart is computed here with the code of the page:
 //
-// - the ranges and steps: 1 and 5 hours in 5-minute steps (the hub's samples), then those of the monitoring charts read
-//   from the rollups (`RANGES` of `core/monitoring/series.ts`: 24 h in 5-minute steps, 7 days in 30 minutes, 30 days in
-//   2 hours, 90 days in 6 hours), the window aligned to the step (`seriesWindow`);
+// - the ranges and steps: 1 and 5 hours in 5-minute steps (the step of the hub's samples), then those of the
+//   monitoring charts read from the rollups (`RANGES` of `core/monitoring/series.ts`: 24 h in 5-minute steps, 7 days
+//   in 30 minutes, 30 days in 2 hours, 90 days in 6 hours),
+//   the window aligned to the step (`seriesWindow`);
 // - per step, every row of the page as it was then: the row as listed now (provider, name, use – so the category and the
 //   provider follow the page) with its newest measurement up to the step's end (`sampleAt`, whatever its age, as the
 //   page counts the newest reading of every subscription; the hub also gives the newest one before the range); a

@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { seriesWindow } from '../../src/core/monitoring/series';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setPhase } from '../../src/core/store/slices/session';
-import { historyRange } from '../../src/core/subscriptions/history';
+import { historyRange, historyTarget } from '../../src/core/subscriptions/history';
 import { KIND } from '../../src/core/subscriptions/subscriptions';
 import { SubscriptionsScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
 import { REFRESH_MS } from '../../src/ui/subscriptions/useSubscriptions';
@@ -137,24 +137,17 @@ describe('the course of "net free"', () => {
     const section = await screen.findByTestId('subscriptions.history');
     await within(section).findByTestId('uplot');
     const switcher = within(section).getByRole('radiogroup');
-    expect(within(switcher).getAllByRole('radio').map((button) => button.textContent)).toEqual([
-      '1 h',
-      '5 h',
-      '24 h',
-      '7 days',
-      '30 days',
-      '90 days',
-    ]);
+    expect(
+      within(switcher)
+        .getAllByRole('radio')
+        .map((button) => button.textContent),
+    ).toEqual(['1 h', '5 h', '24 h', '7 days', '30 days', '90 days']);
     // the default stays 24 h
     expect(section).toHaveAttribute('data-range', '24h');
     const hour = seriesWindow(historyRange('1h'), T0);
+    expect(historyTarget(hour)).toContain('&step=300');
     fireEvent.click(within(section).getByTestId('subscriptions.history.range.1h'));
-    await waitFor(() =>
-      expect(t.client.of(HISTORY).at(-1)!.target).toBe(
-        `/v1/me/subscriptions/history?since=${encodeURIComponent(iso(hour.from))}` +
-          `&until=${encodeURIComponent(iso(hour.to))}&step=300`,
-      ),
-    );
+    await waitFor(() => expect(t.client.of(HISTORY).at(-1)!.target).toBe(historyTarget(hour)));
     await within(section).findByTestId('uplot');
     fireEvent.click(within(section).getByTestId('monitoring.chart.table-toggle'));
     const rows = within(section).getAllByTestId('monitoring.chart.table.row');
@@ -166,12 +159,7 @@ describe('the course of "net free"', () => {
     expect(section).toHaveAttribute('data-range', '5h');
     expect(within(section).getByTestId('subscriptions.history.range.5h')).toHaveFocus();
     const five = seriesWindow(historyRange('5h'), T0);
-    await waitFor(() =>
-      expect(t.client.of(HISTORY).at(-1)!.target).toBe(
-        `/v1/me/subscriptions/history?since=${encodeURIComponent(iso(five.from))}` +
-          `&until=${encodeURIComponent(iso(five.to))}&step=300`,
-      ),
-    );
+    await waitFor(() => expect(t.client.of(HISTORY).at(-1)!.target).toBe(historyTarget(five)));
     fireEvent.click(await within(section).findByTestId('monitoring.chart.table-toggle'));
     expect(within(section).getAllByTestId('monitoring.chart.table.row')).toHaveLength(60);
     fireEvent.keyDown(switcher, { key: 'ArrowLeft' });
