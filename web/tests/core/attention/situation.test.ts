@@ -21,8 +21,9 @@ describe('situations', () => {
     });
     expect(situationList('blocked', 'me', T0)).toEqual({ category: 'blocked', filter: NO_FILTER });
     expect(situationList('working', 'me', T0)).toEqual({ category: 'working', filter: NO_FILTER });
+    // "Finished today": the tasks closed since local midnight, by a person, the system or their agent (HOT-53)
     expect(situationList('done', 'me', T0)).toEqual({
-      category: 'done',
+      category: 'closed',
       filter: { owner: null, after: formatTime(localMidnight(T0)) },
     });
   });

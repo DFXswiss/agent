@@ -21,8 +21,8 @@ rebuilt state agree:
 `mark_rotation_pending` is an effect of a new decertification, not a projection (rebuild leaves `rotation_pending`
 alone): every org in which the device is assigned to a workgroup or a member gets the scopes the device could read
 (`wg` per assigned workgroup and the `org` scope) in `org.rotation_pending`; the next admin browser unassigns the device
-and rotates them (04-crypto.md section 4.7). `mark_lost_access` is the same effect of an entry that takes platform access
-from orgs (ADR-471): their platform devices that joined by themselves are excluded from then on.
+and rotates them (04-crypto.md section 4.7). `mark_lost_access` is the same effect of an entry that takes platform
+access from orgs (ADR-471): their platform devices that joined by themselves are excluded from then on.
 """
 
 from __future__ import annotations

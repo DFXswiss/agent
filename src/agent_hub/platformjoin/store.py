@@ -15,12 +15,12 @@ for an organization device, a device that has not announced the feature itself, 
 
 `join(connection, device, org, entry, now, root_key)` appends exactly one entry: `device_assign_org` with
 `by == device == body.device` and the device's current `platform_seq`, signed by the device (`request_invalid` with the
-pointer otherwise; then the format check of every log entry, `header_invalid`, `non_ascii`; then `forbidden` alike for an
-unknown organization, one without platform access and one the device already was a principal of, so the route tells a
-device nothing about organizations it may not join). The append is the
-normal one (`append_batch` with the device as appender, no wraps, no events): L1-L8 with `platform_join` at the hub (platform access, valid certification), the projections, the audit row
-`log.device_assign_org` and `peer_outdated`. A repeat of an entry already stored (same hash) answers the stored head
-(`replayed`), so a runner that lost the answer does not see `seq_conflict`.
+pointer otherwise; then the format check of every log entry, `header_invalid`, `non_ascii`; then `forbidden` alike for
+an unknown organization, one without platform access and one the device already was a principal of, so the route tells
+a device nothing about organizations it may not join). The append is the normal one (`append_batch` with the device as
+appender, no wraps, no events): L1-L8 with `platform_join` at the hub (platform access, valid certification), the
+projections, the audit row `log.device_assign_org` and `peer_outdated`. A repeat of an entry already stored (same
+hash) answers the stored head (`replayed`), so a runner that lost the answer does not see `seq_conflict`.
 """
 
 from __future__ import annotations

@@ -102,20 +102,21 @@ def test_a_reassignment_tells_the_new_person(board: Board, bound: None) -> None:
     scene = board.scene
     task = _capture(board, scene.writer, None)
     signals.wait()
-    assert board.rows(RECORD, task) == [("done", "idle", None, None)]
+    # captured for nobody: nobody started an agent on it (HOT-53, "Not started")
+    assert board.rows(RECORD, task) == [("done", "unstarted", None, None)]
     path = f"/v1/tasks/{task}/fields"
     assert scene.writer.browser.put(path, json={"assignee_id": scene.reader.id}).status_code == 200
     assert scene.writer.browser.put(path, json={"assignee_id": scene.admin.id}).status_code == 200
     signals.wait()
     assert board.rows(RECORD, task) == [("needs_decision", "assigned", "user", scene.admin.id)]
-    # the record's occasions: done/idle (1), assigned to the reader (2), assigned to the admin (3)
+    # the record's occasions: done/unstarted (1), assigned to the reader (2), assigned to the admin (3)
     assert [row["ref"] for row in _notes(board, scene.reader, "task.attention")] == ["needs_decision:assigned:2"]
     assert [row["ref"] for row in _notes(board, scene.admin, "task.attention")] == ["needs_decision:assigned:3"]
     # in progress (taken up by hand) or back to the owner, it waits for nobody
     assert scene.writer.browser.put(path, json={"status": "inProgress"}).status_code == 200
-    assert board.rows(RECORD, task) == [("done", "idle", None, None)]
+    assert board.rows(RECORD, task) == [("done", "unstarted", None, None)]
     assert scene.writer.browser.put(path, json={"status": "todo", "assignee_id": scene.writer.id}).status_code == 200
-    assert board.rows(RECORD, task) == [("done", "idle", None, None)]
+    assert board.rows(RECORD, task) == [("done", "unstarted", None, None)]
     # a task the owner keeps for itself tells nobody and answers nobody
     _reply(board, scene.writer, task)
     signals.wait()

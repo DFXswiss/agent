@@ -23,13 +23,14 @@ workgroup exists (the former `AGENT_HUB_VMS_PER_WG` is ignored): the free resour
 - The rest is ordered by the free room of the device first (ADR-471, rule E-50: sessions, and the work VMs that run
   beside them, go to the device with the most free room): a device without the capacity warning (`Capacity.low`)
   before one with it, then the free RAM of the real host measured from the device with the most of it, in whole
-  session VMs (`space_ranks`, `SPACE_STEP_MIB`: two devices within one VM of the best one rank alike, so the level
-  decides there; a runner that does not report `memory_free_mib` counts as having none), then (level, most free
+  session VMs (the sort key of `ranked`, `SPACE_STEP_MIB`: devices within one VM of the best one rank alike, so the
+  level decides there; a runner that does not report `memory_free_mib` counts as having none), then (level, most free
   slots, most free VM memory budget, smallest device ID); the first one wins. Before that order, a device whose inbox
   is still catching up on the workgroup's scope (`Candidate.catching_up`: its last pull did not drain the scope, so a
-  new prompt would wait behind older events) goes after every device with room (levels 1-3) and before the level-4 devices. It is still chosen when no other
-  device has room: no waiting reason is given for it, because the pull skips the epochs the device never held
-  (`agent_hub.device.pull`) and its catch-up is short, while a waiting task would only start later. Estimates:
+  new prompt would wait behind older events) goes after every device with room (levels 1-3) and before the level-4
+  devices. It is still chosen when no other device has room: no waiting reason is given for it, because the pull
+  skips the epochs the device never held (`agent_hub.device.pull`) and its catch-up is short, while a waiting task
+  would only start later. Estimates:
   level 1 2500 ms, level 2 6500 ms, level 3 3000 ms with `pool_ready > 0` and 8000 ms without.
 - Nothing usable: `capacity_exhausted`, or `keys_pending` when only devices without the key had room;
   `credit_exhausted` when an online device was skipped for the credit (the task waits and is placed once credit is

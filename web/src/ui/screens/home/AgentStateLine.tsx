@@ -19,6 +19,8 @@ export interface AgentStateLineProps {
   readonly now: number;
   /** The prefix of the test IDs (`<prefix>.state`, `<prefix>.reason`). */
   readonly testId: string;
+  /** The name of the person an assigned task waits for ("Waiting for Ada", HOT-53); absent: the generic words. */
+  readonly person?: string | undefined;
 }
 
 /** The one state of `task` (null while its row is not loaded) with its record and the state of its main session. */
@@ -35,7 +37,7 @@ export function useAgentState(
   return agentState({ attention, task: task ?? null, session });
 }
 
-export function AgentStateLine({ attention, task, now, testId }: AgentStateLineProps) {
+export function AgentStateLine({ attention, task, now, testId, person }: AgentStateLineProps) {
   const { t, locale } = useI18n();
   const state = useAgentState(attention, task);
   const detail = agentDetail(attention, state)
@@ -54,7 +56,9 @@ export function AgentStateLine({ attention, task, now, testId }: AgentStateLineP
       data-category={attention?.category ?? ''}
       data-reason={attention?.reason ?? ''}
     >
-      {t(`attention.state.${state}`)}
+      {state === 'assigned' && person !== undefined
+        ? t('attention.state.assigned.name', { name: person })
+        : t(`attention.state.${state}`)}
       {detail !== null && (
         <>
           {' · '}
