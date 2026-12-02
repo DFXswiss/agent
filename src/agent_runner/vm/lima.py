@@ -508,6 +508,8 @@ def remove_own_partial(instance: Instance, _timeout: float) -> bool:
     if not directory.exists():
         return False
     shutil.rmtree(directory)  # a failure raises (`OSError`, turned into `lima_failed` by `_remove_partial`)
+    if directory.exists():
+        raise LimaError("lima_failed", "delete", returncode=1, detail="partial clone: still there")
     return True
 
 
