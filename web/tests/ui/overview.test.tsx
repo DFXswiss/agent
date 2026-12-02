@@ -261,12 +261,12 @@ describe('task overview', () => {
     expect(screen.getByTestId('tasks.filter.situation')).toHaveValue('mine');
     expect(screen.queryByTestId('tasks.search')).toBeNull();
     expect(screen.queryByTestId('tasks.table')).toBeNull();
-    // "Finished today": the records finished since local midnight, with its own empty text
+    // "Finished today": the tasks closed since local midnight (HOT-53), with its own empty text
     fireEvent.change(screen.getByTestId('tasks.filter.situation'), { target: { value: 'done' } });
     expect(await screen.findByTestId('attention.empty')).toHaveTextContent('Nothing finished today.');
     expect(router.state.location.search).toBe('?situation=done');
     const done = asked.at(-1)!;
-    expect([done.get('category'), done.get('mine')]).toEqual(['done', null]);
+    expect([done.get('situation'), done.get('mine')]).toEqual(['closed', null]);
     expect(new Date(done.get('since')!).getHours()).toBe(0);
     fireEvent.change(screen.getByTestId('tasks.filter.situation'), { target: { value: 'blocked' } });
     expect(await screen.findByTestId('attention.group.blocked')).toHaveTextContent('Stuck');
