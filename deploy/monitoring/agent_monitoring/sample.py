@@ -19,6 +19,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
+from agent_runner.github.quota import Sample
 from agent_runner.metrics import counters, textfile
 from agent_runner.metrics.device import DeviceValues
 from agent_runner.metrics.session import SessionEntry
@@ -148,6 +149,12 @@ def snapshot(wall: float, step: int = 0, capacity_low: bool = False) -> Snapshot
         workvm_slots=slots,
         store=store,
         starts=QueueState(running=1 if step else 0, waiting=0, longest_wait_s=0.0),
+        # GitHub's quota of one account (HOT-52): requests of a task's operation and of the branch keeper
+        github=Sample(
+            calls=(("github.commit", "contents", "counted", 4 + step), ("keeper", "pulls", "not_modified", 9 + step)),
+            sessions=((WORKING, 4 + step),),
+            budgets=(("account:1001", "core", 5000, 4987 - step, wall + 1800.0),),
+        ),
     )
 
 

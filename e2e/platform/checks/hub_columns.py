@@ -138,6 +138,7 @@ event: events | scope_id:uuid scope_seq:number id:uuid scope:code org_id:uuid wg
   session_id:uuid author_id:uuid author_kind:code kind:code ref:code epoch:number ts:time lh:number header_text:json
   ct:bytes@ciphertext sig:bytes size:number origin_device_id:uuid origin_seq:number received_at:time
 event_audit_cover: audit | scope_id:uuid covered_seq:number
+event_pruned: events | scope_id:uuid events:number seq_xor:number bytes:number updated_at:time
 agent_profile: profiles | scope:code scope_id:uuid org_id:uuid name:code operations:codes reads:code updated_by:uuid
   updated_at:time
 github_default: credentials | scope:code scope_id:uuid identity_id:uuid set_by:uuid set_at:time
@@ -191,6 +192,8 @@ subscription_quota: metrics | credential_id:uuid owner_id:uuid windows:json unre
   device_id:uuid
 subscription_use: credentials | credential_id:uuid owner_id:uuid pool:flag orgs:json set_at:time
 subscription_account: credentials | credential_id:uuid owner_id:uuid account_ref:code seen_at:time source:code
+subscription_need: metrics | credential_id:uuid owner_id:uuid cause:code blocker:code since:time fetched_at:time
+  device_id:uuid
 mailbox_use: credentials | credential_id:uuid owner_id:uuid wgs:json set_at:time
 quota_unreadable: metrics | owner_id:uuid since:time device_id:uuid
 quota_limit: metrics | owner_id:uuid at:time until:time readable:flag device_id:uuid fetched_at:time
@@ -220,7 +223,7 @@ session_transition: tasks | session_id:uuid seq:number state:code reason:code at
 task: tasks | id:uuid org_id:uuid wg_id:uuid owner_id:uuid state:code state_reason:code created_at:time
   state_at:time last_activity_at:time closed_at:time placement_device_id:uuid placement_vm_id:code
   github_identity:uuid model_consent:flag agent_profile:json@profiles analysis:json
-  number:number@mainagents status:code urgency:code assignee_id:uuid topic_id:uuid
+  number:number@mainagents status:code urgency:code assignee_id:uuid topic_id:uuid request_operation_id:uuid
 task_mode: modes | task_id:uuid mode:code version:number state:code chosen_by:uuid way:code op_id:uuid
   origin_task:uuid changed_at:time changed_by:uuid reason:code driver_state:json settings_sealed:json@ciphertext
 task_attention: attention | task_id:uuid org_id:uuid wg_id:uuid owner_id:uuid category:code reason:code

@@ -78,6 +78,16 @@ ALLOWED: dict[tuple[str, str], str] = {
         "a screen that waits for a human (captcha, second factor) is taken over by the person only - the written"
         " exception for checks for humans"
     ),
+    (
+        "agent_runner/modes/quote.py",
+        "SQL: SELECT e.event_id::text FROM runner.prompt_event e JOIN runner.prompt_delivery d ON d.event_id ="
+        " e.event_id WHERE d.session_id = %s AND d.state = 'accepted' AND e.author_id = %s ORDER BY e.scope_seq DESC"
+        " LIMIT 1",
+    ): (
+        "binds the quoted prompt to the signed author of the current turn (`operation.actor_id` is"
+        " `session.turn_actor`, the author as signed, not mapped to a user): an agent's own instruction counts like"
+        " its user's (ADR-098 section 3)"
+    ),
 }
 """`(path below src, the comparison as `ast.unparse` writes it)` -> why it is no person check."""
 

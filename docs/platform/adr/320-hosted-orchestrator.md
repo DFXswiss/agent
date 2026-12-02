@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-11-30; §3 by the owner's decision of 2026-12-01)
 
-- KONZEPT: [Idee 34](../KONZEPT.md#k-idee-34), [E-04](../KONZEPT.md#e-04), [E-11](../KONZEPT.md#e-11)
+- [KONZEPT](../KONZEPT.md): [Idee 34](../KONZEPT.md#k-idee-34), [E-04](../KONZEPT.md#e-04), [E-11](../KONZEPT.md#e-11)
 - Deviates from DESIGN.md: no
 - Summary: The hosted orchestrator: the menu entry "Orchestrator" opens the user's one hosted orchestrator (a task with `orchestrator: true` in the private organization, `hub.hosted_orchestrator`), created and approved in the background without a dialog or a further passkey gesture (the owner's decision: the unlocked identity of the signed-in browser is the approval); the built-in profile `orchestrator` lets it only capture tasks and manage other sessions (no operation type, no file tools, no web search, only the orchestration routes at hub and runner, never changed); kept across a pause (no revocation at a suspend) and moved with a VM switch (its state sealed under the user's `CK`, kept only on the device)
 
@@ -75,7 +75,7 @@ of the orchestrator. So:
   stated: a script running in the signed-in, unlocked browser tab could now make the user's hosted session the main
   orchestrator without a gesture. Such a script can already sign anything as the user (the identity is unlocked in
   that tab), so the gesture protected nothing the unlocked tab does not already hold; it was a second confirmation of
-  intent, which the owner gives up for this one session kind. KONZEPT stays unchanged.
+  intent, which the owner gives up for this one session kind. [KONZEPT.md](../KONZEPT.md) stays unchanged.
 
 ### 3. It does nothing itself: it captures tasks and manages other sessions (decision of the owner, 2026-12-01)
 Owner's decision of 2026-12-01, verbatim: „der Orchestrator darf nichts selbst erledigen. er darf ausschliesslich
@@ -83,7 +83,7 @@ tasks erfassen und andere sessions managen. jegliche andere arbeit ist ihm verbo
 
 It replaces the broader profile of the first draft (GitHub writes, merges and releases through operations) and takes
 over the orchestrator mode of task 01a22cb8 (#324: the profile also after a resume, the hook refusing every withheld
-tool, no web search). KONZEPT stays unchanged.
+tool, no web search). [KONZEPT.md](../KONZEPT.md) stays unchanged.
 
 **Allowed, and only this** (as built):
 
@@ -132,7 +132,7 @@ Plus `guide`, `search` and `status` (its own connection, a read) of the agent to
 
 ### 3a. How it handles directives and decisions (directives of the owner, 2026-12-01)
 Two directives of the owner, part of the fixed instructions (the section "Hosted orchestrator" of the session rules and
-the harness brief), not of KONZEPT:
+the harness brief), not of [KONZEPT.md](../KONZEPT.md):
 
 1. A new directive of the owner becomes a task at once, captured on agent.dfx.swiss and instructed with the owner's
    words verbatim; a note alone is not enough, and a directive goes into a concept file only on the owner's explicit

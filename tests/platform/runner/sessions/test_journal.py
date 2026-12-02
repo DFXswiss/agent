@@ -35,6 +35,8 @@ OTHER_CLAUDE_ID = "11111111-2222-4333-8444-666666666666"
 OTHER_SESSION = "01a1ee56-6000-7003-8f1b-3406910000aa"
 CONTRACTS = Path(__file__).resolve().parents[4] / "contracts"
 AT = "2026-11-21T12:00:05.000Z"
+TERMINAL_TEXT = "frame-of-an-old-terminal-record"
+"""The output of a terminal record of an older guest: it must never leave the device (KONZEPT E-46)."""
 # the journal loop of a daemon sees the handlers of every area; `usage` belongs to the model area (RUN-12)
 HANDLERS = {**SESSION_HANDLERS, **MODEL_HANDLERS}
 
@@ -108,7 +110,8 @@ def emit_conversation(guest: Any, sid: str) -> None:
     )
     guest.emit(sid, "session.file", {"path": "a.txt", "op": "write", "sha256": "b" * 64, "size": 1})
     # an older guest image still journals its terminal recording (E-46): no handler, the cursor only
-    guest.emit(sid, "session.terminal", {"offset_ms_start": 0, "frames": [[0, "o", "hi"]], "cols": 160, "rows": 48})
+    terminal = {"offset_ms_start": 0, "frames": [[0, "o", TERMINAL_TEXT]], "cols": 160, "rows": 48}
+    guest.emit(sid, "session.terminal", terminal)
     guest.emit(
         sid,
         "usage",
@@ -224,7 +227,7 @@ def test_records_become_transitions_events_audit_and_usage_in_journal_order(rig:
         assert any("guest_error vm_id=vm-00000001 code=gateway_route" in line for line in found.lines)
         assert any("guest_error vm_id=vm-00000001 code=unknown" in line for line in found.lines)
         assert reader.handled == len(guest.records) - 2  # operation.request and session.terminal: no handler
-        assert "hi" not in str(await found.outbox())
+        assert TERMINAL_TEXT not in str(await found.outbox())
 
     run(rig, body)
 

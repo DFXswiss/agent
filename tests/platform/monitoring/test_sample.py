@@ -27,8 +27,9 @@ def test_writes_every_metric_like_the_runner(tmp_path: Path) -> None:
     # 43 + the work VM slots and their capacity (ADR-059 addendum 4) + the admission per kind (05 section 3.8)
     # + the six work VM start counters (13-work-vm.md section 7) + the session placements and room checks (HOT-32)
     # + the VMs set aside (HOT-34) + the store connections (HOT-40) + the failed work VM starts and the queue of
-    # session starts (HOT-42)
-    assert len(names) == 68
+    # session starts (HOT-42) + the session resyncs (HOT-44) + the subscriptions that cannot be measured (SUB-NEED)
+    # + the five series of GitHub's quota (HOT-52)
+    assert len(names) == 75
     assert 'agent_runner_vm_placements_total{reason="new_vm"} 2' in text
     assert 'agent_runner_vm_room_checks_total{result="full"} 1' in text
     assert values(text, "agent_runner_device_vms_broken") == [0]
