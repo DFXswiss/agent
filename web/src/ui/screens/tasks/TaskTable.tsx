@@ -12,7 +12,7 @@ import { formatNumber } from '../../../core/i18n';
 import type { ListId } from '../../../core/lists/ids';
 import { TASK_STATES } from '../../../core/tasks/countdown';
 import { selectCountsSignature } from '../../../core/tasks/counts';
-import { byOverview } from '../../../core/tasks/filters';
+import { byOverview, parseFilter } from '../../../core/tasks/filters';
 import { PAGE_SIZE } from '../../../core/tasks/list';
 import { clientFiltered, loadOverview, loadOverviewMore, selectOverview } from '../../../core/tasks/overview';
 import { taskAssignee, taskTopic } from '../../../core/tasks/tickets';
@@ -108,6 +108,8 @@ export function TaskTable({
   const scan = useSearchScan(app.tasks, query, view, filtering);
   const unnamed = t('tasks.wg.unnamed');
   const unnamedOrg = t('home.org.unnamed');
+  // the overview the list is filtered by: each row's state word stays in that counter's words (06-web.md section 4.0)
+  const overview = parseFilter(state).overview ?? null;
   const items = useMemo(
     () =>
       rows.map((row): TaskItemData => {
@@ -127,9 +129,10 @@ export function TaskTable({
           now,
           assignee: assignee === null ? null : personName(t, directory, assignee),
           topic: topic === null ? null : topicLabel(t, topicsBy.get(row.org_id)!, topic),
+          overview,
         };
       }),
-    [rows, info, directories, showWorkgroup, several, unnamed, unnamedOrg, now, t, topicsBy],
+    [rows, info, directories, showWorkgroup, several, unnamed, unnamedOrg, now, t, topicsBy, overview],
   );
   // "Load more" of the plain list; while filtering, "Search further" loads the next pages instead
   const paging = !filtering;

@@ -83,11 +83,12 @@ test('captures tasks without an agent, filters them, edits one and starts its ag
   const rows = page.getByTestId('tasks.row');
   await expect(rows.getByTestId('tasks.row.title')).toHaveText(['Plan the launch', 'Review the invoices']);
   const invoiceRow = rows.filter({ hasText: 'Review the invoices' });
-  await expect(invoiceRow.getByTestId('tasks.row.status')).toHaveText('To do');
+  await expect(invoiceRow.getByTestId('tasks.row.status')).toHaveText('Ticket: To do');
   await expect(invoiceRow.getByTestId('tasks.row.urgency')).toHaveText('Urgency: High');
   await expect(invoiceRow.getByTestId('tasks.row.person')).toHaveText('Person: Ada Lovelace');
   await expect(invoiceRow.getByTestId('tasks.row.topic')).toHaveText('Topic: Billing');
-  await expect(invoiceRow.getByTestId('tasks.row.state')).toHaveText('Idle');
+  // the one state of the start page: captured, no agent started (never "Idle" or "Ready")
+  await expect(invoiceRow.getByTestId('tasks.row.state')).toHaveText('No agent started');
   await expect(rows.filter({ hasText: 'Plan the launch' }).getByTestId('tasks.row.topic')).toHaveCount(0);
   // the form, the filters and the rows fit the screen with touch targets of 44 px (06-web.md section 12)
   await page.getByTestId('tickets.capture.open').click();
@@ -123,7 +124,7 @@ test('captures tasks without an agent, filters them, edits one and starts its ag
   // the task page opens on its tab "Details": the fields, "Edit", the status choice and "Start agent"
   await rows.filter({ hasText: 'Review the invoices' }).click();
   await expect(page).toHaveURL(new RegExp(`/t/${invoices}\\?tab=details$`));
-  await expect(page.getByTestId('task.details.agent')).toHaveAttribute('data-state', 'no_agent');
+  await expect(page.getByTestId('task.details.agent')).toHaveAttribute('data-state', 'none');
   await expect(page.getByTestId('task.details.title')).toHaveText('Review the invoices');
   await expect(page.getByTestId('task.details.created-by')).toHaveText('Ada Lovelace');
   await expect(page.getByTestId('task.details.charges.link')).toBeVisible();

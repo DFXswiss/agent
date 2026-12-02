@@ -31,7 +31,7 @@ export type Category = (typeof CATEGORIES)[number];
 
 /**
  * The overview of the open tasks on the start page (contracts/changes/HOME-COUNTS.md; the hub counts them,
- * `agent_hub.attention.derive.OVERVIEW`): "In progress" are the records of `working`, "Waiting for a person" those of
+ * `agent_hub.attention.derive.OVERVIEW`): "Running" are the records of `working`, "Needs a decision" those of
  * `needs_decision`, "No agent" those of `blocked` and `done` except `done/closed` (a closed task is not open).
  */
 export const OVERVIEWS = ['working', 'waiting', 'no_agent'] as const;
@@ -49,8 +49,8 @@ export function overviewOf(row: Pick<AttentionRow, 'category' | 'reason'>): Over
 }
 
 /**
- * A list of the view: one category, or `no_agent` (the open tasks of the overview "No agent"; "In progress" and
- * "Waiting for a person" are the lists of `working` and `needs_decision`, which hold exactly their tasks).
+ * A list of the view: one category, or `no_agent` (the open tasks of the overview "No agent"; "Running" and
+ * "Needs a decision" are the lists of `working` and `needs_decision`, which hold exactly their tasks).
  */
 export type ListKind = Category | 'no_agent';
 

@@ -20,6 +20,7 @@ from agent_runner.model import merge
 from agent_runner.model import usage as usage_module
 from agent_runner.model.journal import HANDLERS as MODEL_HANDLERS
 from agent_runner.sessions import journal as journal_module
+from agent_runner.sessions import records as records_module
 from agent_runner.sessions.consume import VmJournal
 from agent_runner.sessions.extensions import StateObserver
 from agent_runner.sessions.journal import HANDLERS as SESSION_HANDLERS
@@ -35,6 +36,8 @@ OTHER_CLAUDE_ID = "11111111-2222-4333-8444-666666666666"
 OTHER_SESSION = "01a1ee56-6000-7003-8f1b-3406910000aa"
 CONTRACTS = Path(__file__).resolve().parents[4] / "contracts"
 AT = "2026-11-21T12:00:05.000Z"
+TERMINAL_TEXT = "frame-of-an-old-terminal-record"
+"""The output of a terminal record of an older guest: it must never leave the device (KONZEPT E-46)."""
 # the journal loop of a daemon sees the handlers of every area; `usage` belongs to the model area (RUN-12)
 HANDLERS = {**SESSION_HANDLERS, **MODEL_HANDLERS}
 
@@ -108,7 +111,8 @@ def emit_conversation(guest: Any, sid: str) -> None:
     )
     guest.emit(sid, "session.file", {"path": "a.txt", "op": "write", "sha256": "b" * 64, "size": 1})
     # an older guest image still journals its terminal recording (E-46): no handler, the cursor only
-    guest.emit(sid, "session.terminal", {"offset_ms_start": 0, "frames": [[0, "o", "hi"]], "cols": 160, "rows": 48})
+    terminal = {"offset_ms_start": 0, "frames": [[0, "o", TERMINAL_TEXT]], "cols": 160, "rows": 48}
+    guest.emit(sid, "session.terminal", terminal)
     guest.emit(
         sid,
         "usage",
@@ -224,7 +228,7 @@ def test_records_become_transitions_events_audit_and_usage_in_journal_order(rig:
         assert any("guest_error vm_id=vm-00000001 code=gateway_route" in line for line in found.lines)
         assert any("guest_error vm_id=vm-00000001 code=unknown" in line for line in found.lines)
         assert reader.handled == len(guest.records) - 2  # operation.request and session.terminal: no handler
-        assert "hi" not in str(await found.outbox())
+        assert TERMINAL_TEXT not in str(await found.outbox())
 
     run(rig, body)
 
@@ -262,19 +266,45 @@ def test_prompt_refused_without_new_id_changes_nothing_else(rig: Rig) -> None:
     run(rig, body)
 
 
+UNREADABLE_STATES = [
+    {"state": "bogus", "at": AT},
+    {"state": "idle", "claude_session_id": "nope", "at": AT},
+    {"state": "idle", "reason": "Bad", "at": AT},
+    {"state": "idle", "reason": 3, "at": AT},
+    {"state": "failed", "reason": "made_up", "at": AT},
+    # reasons only the runner or the hub can know are refused from a guest
+    {"state": "failed", "reason": "capacity_exhausted", "at": AT},
+    {"state": "failed", "reason": "unassigned", "at": AT},
+    {"state": "prompt_refused", "prompt_id": TASK, "reason": "other", "at": AT},
+    {"state": "prompt_refused", "reason": "unregistered", "at": AT},
+]
+
+
+@pytest.mark.parametrize("body", UNREADABLE_STATES)
+def test_an_unreadable_state_report_ends_the_session_failed(rig: Rig, body: dict[str, Any]) -> None:
+    """HOT-51 (incident 2026-12-01): a guest's report on a session is never discarded - one the runner cannot read
+    or apply ends the session `failed` with `guest_unreachable`, so it never stays `working` without a sign of life;
+    the journal goes on."""
+
+    async def scenario(env: Any) -> None:
+        found, reader = await started(env)
+        sid = session_id()
+        found.guest.emit(sid, "session.state", body)
+        found.guest.emit(sid, "session.state", state("prompt_delivering"))  # nothing leaves failed
+        await consume(found, reader)
+        assert reader.skipped == 0
+        assert any(f"state_unreadable vm_id=vm-00000001 session_id={sid} seq=1" in line for line in found.lines)
+        assert (await found.transitions(sid))[-1] == ("failed", "guest_unreachable")
+        assert found.guest.acked == 2
+        events = await found.pushed_events()
+        assert events[-1][1] == {"state": "failed", "reason": "guest_unreachable"}
+
+    run(rig, scenario)
+
+
 @pytest.mark.parametrize(
     ("kind", "body"),
     [
-        ("session.state", {"state": "bogus", "at": AT}),
-        ("session.state", {"state": "idle", "claude_session_id": "nope", "at": AT}),
-        ("session.state", {"state": "idle", "reason": "Bad", "at": AT}),
-        ("session.state", {"state": "idle", "reason": 3, "at": AT}),
-        ("session.state", {"state": "failed", "reason": "made_up", "at": AT}),
-        # reasons only the runner or the hub can know are refused from a guest
-        ("session.state", {"state": "failed", "reason": "capacity_exhausted", "at": AT}),
-        ("session.state", {"state": "failed", "reason": "unassigned", "at": AT}),
-        ("session.state", {"state": "prompt_refused", "prompt_id": TASK, "reason": "other", "at": AT}),
-        ("session.state", {"state": "prompt_refused", "reason": "unregistered", "at": AT}),
         ("usage", {"model": "bad model"}),
         ("usage", {"model": "m", "provider": ""}),
         ("usage", {"model": "m", "input_tokens": -1}),
@@ -532,6 +562,34 @@ def test_the_guest_error_codes_are_those_of_the_contract() -> None:
 
 def test_a_hook_outage_is_a_failure_a_guest_may_report() -> None:
     assert "hook_unavailable" in journal_module.GUEST_FAILURES
+
+
+def test_the_runner_knows_every_failure_reason_of_the_contract() -> None:
+    """HOT-51: `hook_unavailable` was missing here, so `advance` refused the guest's report (`ValueError`), the record
+    was skipped and six sessions stayed `working` (incident of 2026-12-01, 20:53 UTC)."""
+    enum = json.loads((CONTRACTS / "enums" / "session-failure-reasons.json").read_text(encoding="utf-8"))
+    assert set(enum["reasons"]) == records_module.FAILURE_REASONS
+    assert journal_module.GUEST_FAILURES <= records_module.FAILURE_REASONS
+
+
+def test_a_hook_outage_during_a_turn_ends_the_session_failed(rig: Rig) -> None:
+    """The sequence of 20:53 UTC: the guest ends a working session because a decision hook failed (unit stopped,
+    status 143) and journals `failed` / `hook_unavailable`; the runner stores it (no `record_skipped`)."""
+
+    async def body(env: Any) -> None:
+        found, reader = await started(env)
+        sid = session_id()
+        found.guest.emit(sid, "session.state", state("prompt_delivering"))
+        found.guest.emit(sid, "session.state", {"state": "prompt_accepted", "prompt_id": TASK, "at": AT})
+        found.guest.emit(None, "guest.error", {"code": "hook_handler_failed"})
+        found.guest.emit(sid, "session.state", {"state": "failed", "reason": "hook_unavailable", "at": AT})
+        await consume(found, reader)
+        assert reader.skipped == 0, found.lines
+        assert not any("record_skipped" in line or "state_unreadable" in line for line in found.lines)
+        assert (await found.transitions(sid))[-2:] == [("working", None), ("failed", "hook_unavailable")]
+        assert (await found.stored(sid)).state == "failed"
+
+    run(rig, body)
 
 
 def test_the_tools_at_the_agent_are_a_measured_start_step(rig: Rig) -> None:

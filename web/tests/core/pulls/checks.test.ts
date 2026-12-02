@@ -71,6 +71,10 @@ describe('github.pull_status', () => {
     expect(isPullState(found)).toBe(true);
     expect(isPullState({ ...found, mergeable: false, head_repo: null, state: 'closed', merged: true })).toBe(true);
     expect(isPullState({ ...found, head_ref: 'zweig/ä', updated_at: '2026-11-24T12:00:00.123Z' })).toBe(true);
+    // who opened it (ADR-113): a GitHub login, null, or absent from a device of before
+    for (const opener of ['acme-bot', 'dependabot[bot]', null])
+      expect(isPullState({ ...found, opened_by: opener })).toBe(true);
+    for (const opener of ['not a login', 7]) expect(isPullState({ ...found, opened_by: opener })).toBe(false);
     for (const code of PULL_CODES) expect(isPullState({ repo: 'a/b', number: 2, found: false, code })).toBe(true);
     for (const bad of [
       null,

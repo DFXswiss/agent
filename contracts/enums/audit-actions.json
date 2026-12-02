@@ -950,6 +950,10 @@
       "group": "credential"
     },
     {
+      "action": "github.enablement",
+      "group": "credential"
+    },
+    {
       "action": "github.primary",
       "group": "credential"
     },

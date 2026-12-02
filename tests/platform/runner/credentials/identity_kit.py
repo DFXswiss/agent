@@ -144,9 +144,10 @@ class IdentityHub:
         return record_id
 
 
-def two_orgs() -> World:
-    """`world_with_users` plus org `b` (founder alice, the device on its default workgroup)."""
-    world = world_with_users()
+def two_orgs(private: bool = False) -> World:
+    """`world_with_users` with org `a` a team organization (ADR-113: company accounts act only there; `private=True`
+    for a private one) plus org `b` (founder alice, the device on its default workgroup, private)."""
+    world = world_with_users(private=private)
     spec = world.add_org(org_log("b"))
     assert world.listed is not None
     world.listed.append(spec.org)
@@ -213,11 +214,13 @@ async def choose(
     session_choice: str | None = None,
     task_choice: str | None = None,
     defaults: list[tuple[str, str, str]] | None = None,
+    enabled: list[tuple[str, str]] | None = None,
     session_id: str = SESSION,
     task_id: str = TASK,
 ) -> None:
-    """Store a desired state's choices and defaults as the reconcile step does."""
-    answer = {
+    """Store a desired state's choices and defaults as the reconcile step does; `enabled` (`(identity, wg)` pairs)
+    sends `github_enablement` (ADR-113), None leaves the field out (a hub before ADR-113)."""
+    answer: Json = {
         "sessions": [
             {
                 "session_id": session_id,
@@ -231,5 +234,7 @@ async def choose(
             for scope, scope_id, identity in defaults or []
         ],
     }
+    if enabled is not None:
+        answer["github_enablement"] = [{"identity_id": identity, "wg_id": wg} for identity, wg in enabled]
     async with pool.connection() as conn, conn.transaction():
         await selection.store(conn, answer)

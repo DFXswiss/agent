@@ -1,5 +1,6 @@
 // One linked pull request (KOR-48, ADR-084; the workgroup's "Pull requests" view and the task's panel): the pull
 // request (`owner/name#n` and its title, or "details unavailable" for a link whose body is missing or does not open),
+// which GitHub account opened it ("Opened by <login>": the person's own account or a company account, ADR-113),
 // its state (open, draft, merged, closed) and for an open one the conflict state ("Conflict", "Being checked" – never
 // "No conflict" before GitHub computed it – or "No conflict"), the link to GitHub (https only), the task it is linked
 // to, "Conflicts fixed, branch updated" with the merge commit, the migration check (HOT-54: "Not mergeable" with what
@@ -186,6 +187,11 @@ export function PullRow({
           </span>
         )}
       </div>
+      {display.kind === 'found' && display.openedBy !== null && (
+        <p className="break-all text-sm text-gray-700" data-testid="pulls.opened-by">
+          {t('pulls.opened-by', { login: display.openedBy })}
+        </p>
+      )}
       {pull === null && (
         <p className="text-sm text-gray-700" data-testid="pulls.unavailable" data-code={link.code!}>
           {t(link.code === 'legacy' ? 'pulls.unavailable.legacy' : 'pulls.unavailable.body')}

@@ -36,6 +36,9 @@ from typing import Any, Protocol
 from agent_runner.errors import RunnerError
 
 ROOT_PACKAGE = "agent_runner"
+TEARDOWN = "teardown:"
+"""Name prefix of an asyncio task that tears something down and must end on its own (a shielded VM deletion): at the
+daemon's stop it gets its own time before the remaining tasks are cancelled (`lifecycle`, HOT-59)."""
 _NAME_RE = re.compile(r"^[a-z][a-z0-9._-]{0,63}$")
 
 
