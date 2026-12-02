@@ -7,7 +7,8 @@ into a stopped Lima instance in the runner's own Lima home:
 2. `limactl create --name=<prefix>wimg-build-<8 hex>` from the template + `start`.
 3. `bundle`: the `images/` tree as a tar (root-owned entries, no hidden files or caches) copied in and extracted to
    `GUEST_BUNDLE_DIR`; `provision`: `sudo bash <bundle>/images/workvm/provision.sh`.
-4. `smoke`: `python3 --version`, `node --version`, `workvm-job selftest`; `seal`: bundle removed, `sync`.
+4. `smoke`: `python3 --version`, `node --version`, `workvm-job selftest` and `version` (= `jobs.HELPER_VERSION`), no
+   automatic package updates (`NO_AUTO_UPDATES_CHECK`, HOT-60), the platform browser; `seal`: bundle removed, `sync`.
 5. `stop`, the empty mode-000 `sock/` directory Lima leaves behind removed (it makes `limactl clone` fail),
    `rename` to the final name.
 6. `export` (slot accounts only, `export_dir` set): the instance's writable disk (`shell.disk_path`: `disk` with
@@ -43,7 +44,7 @@ from agent_runner.errors import RunnerError
 from agent_runner.store.pool import open_pool
 from agent_runner.vm import golden
 from agent_runner.vm.lima import Lima, LimaError
-from agent_runner.workvm import records
+from agent_runner.workvm import jobs, records
 from agent_runner.workvm.shell import disk_path
 
 GUEST_BUNDLE = "/tmp/agent-workvm.tar"
@@ -51,14 +52,18 @@ GUEST_BUNDLE_DIR = "/tmp/agent-workvm"
 PROVISION = "images/workvm/provision.sh"
 PROVISION_TIMEOUT_S = 3600.0
 SMOKE_TIMEOUT_S = 300.0
+NO_AUTO_UPDATES_CHECK = "images/no-auto-updates-check.sh"
 SMOKE_SCRIPT = (
     "python3 --version && node --version && /usr/local/sbin/workvm-job selftest"
+    f' && [ "$(/usr/local/sbin/workvm-job version)" = {jobs.HELPER_VERSION} ]'
+    f" && bash {GUEST_BUNDLE_DIR}/{NO_AUTO_UPDATES_CHECK}"
     " && /usr/local/bin/workvm-browser selftest"
     " && { systemctl stop workvm-browser.service || true; }"
     " && rm -rf /var/lib/workvm-browser /run/workvm-browser.sock"
 )
-"""The smoke test of a new work image: the toolchains, the job helper and the platform browser (KOR-44); the browser
-the selftest started is stopped and its profile removed, so no clone starts with a used profile."""
+"""The smoke test of a new work image: the toolchains, the job helper (its version is the runner's, HOT-60), no
+automatic package updates (HOT-60) and the platform browser (KOR-44); the browser the selftest started is stopped and
+its profile removed, so no clone starts with a used profile."""
 CHUNK = 1 << 20
 _NAME_RE = re.compile(r"^[0-9a-z]+(?:[.-][0-9a-z]+)*$")
 

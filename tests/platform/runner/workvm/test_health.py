@@ -112,9 +112,10 @@ def test_the_teardown_of_a_silent_vm_does_not_ask_it(world: World) -> None:
 def test_the_unresponsive_count_is_a_device_metric() -> None:
     from agent_runner.metrics import textfile  # noqa: PLC0415
 
-    state = manager.SlotState(total=7, held=7, free=0, stopped=0, waiting=2, unresponsive=1)
+    state = manager.SlotState(total=7, held=7, free=0, stopped=0, waiting=2, unresponsive=1, image_outdated=1)
     found = {metric.name: metric for metric in textfile._workvm_slots(_Snapshot(state))}  # type: ignore[arg-type]
     assert found["agent_runner_workvm_unresponsive"].samples == [((), 1)]
+    assert found["agent_runner_workvm_image_outdated"].samples == [((), 1)]  # HOT-60
 
 
 class _Snapshot:

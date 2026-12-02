@@ -160,6 +160,23 @@ def test_argv_builders() -> None:
     assert jobs.wait_argv(JOB, 7, 1, 0)[-3:] == ["7", "1", "0"]
     assert jobs.kill_argv(JOB, "KILL") == ["sudo", "-n", jobs.HELPER, "kill", JOB, "KILL"]
     assert jobs.list_argv() == ["sudo", "-n", jobs.HELPER, "list"]
+    assert jobs.version_argv() == ["sudo", "-n", jobs.HELPER, "version"]
+
+
+@pytest.mark.parametrize(
+    ("result", "version"),
+    [
+        (ShellResult(0, b"2\n", False), 2),
+        (ShellResult(0, b"17", False), 17),
+        (ShellResult(2, b"", False), None),  # a helper before version 2 refuses the command
+        (ShellResult(0, b"two\n", False), None),
+        (ShellResult(0, b"-1\n", False), None),
+        (ShellResult(0, b"9999999\n", False), None),
+        (ShellResult(0, b"2\n", True), None),
+    ],
+)
+def test_parse_version(result: ShellResult, version: int | None) -> None:
+    assert jobs.parse_version(result) == version
 
 
 @pytest.mark.parametrize("job_id", ["j-0123", "j-0123456789AB", "x-0123456789ab", "j-0123456789ab\n"])

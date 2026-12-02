@@ -8,6 +8,7 @@ The runner runs every command of a session through this helper as root over Lima
   workvm-job kill ID SIGNAL           TERM, INT, HUP or KILL to the job's process group
   workvm-job list                     the last 50 jobs as one JSON line
   workvm-job selftest                 start, wait and kill a job; prints "ok"
+  workvm-job version                  prints HELPER_VERSION (the runner compares it with its own, HOT-60)
   workvm-job apply ROOT               stdin: a push tar; applied below /workspace/ROOT; prints {files, bytes, deleted}
   workvm-job pack ROOT                stdout: a pack tar of /workspace/ROOT (`workvm_sync from_vm`)
   workvm-job _run ID                  internal: the job's supervisor, started by systemd-run
@@ -16,6 +17,21 @@ A job runs `/bin/bash -lc COMMAND` as root in its own process group inside the t
 (`KillMode=process`, so processes the command leaves in the background keep running after the job ended). stdout
 and stderr go into one output file. Nothing here restricts what the command does: the VM belongs to the session.
 The runner treats every answer of this helper as untrusted (it is a file in a VM whose root is the session).
+
+Lifetime and end (HOT-60): a job is a system unit of its own, so it does not depend on the runner's SSH connection,
+the login session of the slot account or its user manager; it ends only by itself, by `kill`, by its time limit or
+from outside the helper (a shutdown, a signal, the out-of-memory killer, a reboot). Its unit refuses a manual stop and
+so a restart (`RefuseManualStop`): `needrestart`, run by an automatic package update, restarted the units of running
+and finished jobs - the job was killed and its command ran again. A second start of a job's unit runs nothing (`_run`
+once per job, file `supervised`). Its supervisor writes the
+final state before it exits, and the answers decide from the state file and the liveness of that supervisor
+(`/proc/PID` with its start time, recorded in the state file) - never from one `systemctl` call: a job that ended
+between reading its state and asking systemd was answered `killed` without exit code (HOT-60), and a single missed
+answer of systemd did the same. A job that did not end by itself gets `reason` in its state file and one last line
+of output `[workvm-job] ...` that says why (`REASONS`), so the session and the log see it. A supervisor that is gone
+without a final state (VM reboot, its unit killed) is recorded `killed` with reason `supervisor_lost` once. The
+supervisor gives its own OOM score back (`SUPERVISOR_OOM`), so the kernel takes the command, never the process that
+records its end.
 
 Priority (HOT-45): the runner reaches the VM only through this helper over sshd (`workvm-control.slice`, CPU weight
 1000). A job runs in `workvm-jobs.slice` (CPU weight 10) with nice `JOB_NICE` and best-effort I/O of the lowest
@@ -74,6 +90,22 @@ BASE_ENV = {
     "DEBIAN_FRONTEND": "noninteractive",
 }
 KILL_GRACE = 10.0
+HELPER_VERSION = 2
+"""Raised with every change of this helper the runner depends on (`agent_runner.workvm.jobs.HELPER_VERSION`)."""
+SUPERVISOR_OOM = -900
+START_GRACE_MS = 60_000
+"""A job without a state file this long after its start whose unit is gone never started."""
+REASONS = {
+    "kill": "the job was ended by workvm_kill",
+    "timeout": "the job reached its time limit and was ended",
+    "stopped": "the job was ended from outside: its unit was stopped (SIGTERM to the job's supervisor, for example "
+    "systemctl stop or a shutdown of the VM)",
+    "out_of_memory": "the job was ended from outside: the kernel's out-of-memory killer ended a process of the job",
+    "signal": "the job was ended from outside by a signal",
+    "supervisor_lost": "the job's supervisor ended without a result (the VM was restarted or the job's unit was "
+    "killed); processes of the job may have ended with it",
+    "not_started": "the job did not start",
+}
 JOB_SLICE = "workvm-jobs.slice"
 JOB_NICE = 10
 WORKSPACE = "/workspace"
@@ -129,21 +161,111 @@ def now_ms() -> int:
 
 
 def state_of(directory: str) -> dict:
-    state = read_json(os.path.join(directory, "state.json"))
+    """The job's state (module docstring "Lifetime and end"). A `running` state whose supervisor is gone is read once
+    more - the supervisor writes its final state before it exits, so a job that ended meanwhile keeps its result - and
+    only then recorded lost (`supervisor_lost`)."""
+    path = os.path.join(directory, "state.json")
+    state = read_json(path)
     if not state:
         spec = read_json(os.path.join(directory, "spec.json"))
-        return {"state": "running", "exit_code": None, "started_at": spec.get("created_at", now_ms())}
-    if state.get("state") == "running" and not unit_active(os.path.basename(directory)):
-        # The supervisor is gone without a final state (VM reboot, unit killed from inside the VM).
-        state = {**state, "state": "killed", "exit_code": None, "ended_at": state.get("ended_at") or now_ms()}
-    return state
+        created = int(spec.get("created_at") or now_ms())
+        if now_ms() - created < START_GRACE_MS or unit_active(os.path.basename(directory)):
+            return {"state": "running", "exit_code": None, "started_at": created}
+        return read_json(path) or lost(directory, {"started_at": created}, "not_started")
+    if state.get("state") != "running" or supervisor_alive(state, directory):
+        return state
+    again = read_json(path)
+    if again.get("state") != "running":
+        return again
+    return lost(directory, again, "supervisor_lost")
 
 
 def unit_active(job_id: str) -> bool:
+    """Whether systemd runs the job's unit (only for a state file without its supervisor: one written before
+    `HELPER_VERSION` 2, or none yet)."""
     result = subprocess.run(
-        ["systemctl", "is-active", "--quiet", f"workvm-job-{job_id}.service"], check=False
+        ["systemctl", "is-active", "--quiet", f"workvm-job-{job_id}.service"],
+        check=False,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
     )
     return result.returncode == 0
+
+
+def process_start(pid: int) -> int | None:
+    """The start time of a process in clock ticks since boot (field 22 of `/proc/PID/stat`), None when it is gone."""
+    try:
+        with open(f"/proc/{pid}/stat", "rb") as handle:
+            fields = handle.read().rsplit(b")", 1)[1].split()
+        return int(fields[19])
+    except (OSError, IndexError, ValueError):
+        return None
+
+
+def supervisor_alive(state: dict, directory: str) -> bool:
+    """The job's supervisor still runs: its PID with the recorded start time (no systemd call); a state file without
+    them asks systemd."""
+    pid, start = state.get("supervisor"), state.get("supervisor_start")
+    if isinstance(pid, int) and isinstance(start, int):
+        return process_start(pid) == start
+    return unit_active(os.path.basename(directory))
+
+
+def note(directory: str, reason: str) -> None:
+    """Append the one line `[workvm-job] <sentence>` that says why the job ended (on a line of its own)."""
+    path = os.path.join(directory, "output")
+    with open(path, "ab+") as handle:
+        handle.seek(0, os.SEEK_END)
+        separator = b""
+        if handle.tell():
+            handle.seek(-1, os.SEEK_END)
+            separator = b"" if handle.read(1) == b"\n" else b"\n"
+        handle.write(separator + f"[workvm-job] {REASONS[reason]}\n".encode())
+
+
+def lost(directory: str, state: dict, reason: str) -> dict:
+    """Record a job that ended without its supervisor's result as `killed` with `reason`, once (the first reader
+    writes the note and the state; every later one reads them)."""
+    final = {
+        "state": "killed",
+        "exit_code": None,
+        "started_at": state.get("started_at") or now_ms(),
+        "ended_at": now_ms(),
+        "reason": reason,
+    }
+    try:
+        os.close(os.open(os.path.join(directory, "lost"), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+    except FileExistsError:
+        for _ in range(20):  # another reader records it right now
+            recorded = read_json(os.path.join(directory, "state.json"))
+            if recorded.get("state") in FINAL:
+                return recorded
+            time.sleep(0.05)
+        return final
+    note(directory, reason)
+    write_json(os.path.join(directory, "state.json"), final)
+    return final
+
+
+def oom_kills() -> int:
+    """How many processes of this unit's cgroup the out-of-memory killer ended (0 when unknown)."""
+    try:
+        with open("/proc/self/cgroup", encoding="utf-8") as handle:
+            relative = handle.read().strip().split("::", 1)[1]
+        with open(f"/sys/fs/cgroup{relative}/memory.events", encoding="utf-8") as handle:
+            for line in handle:
+                name, _, value = line.partition(" ")
+                if name == "oom_kill":
+                    return int(value)
+    except (OSError, IndexError, ValueError):
+        pass
+    return 0
+
+
+def lower_own_oom() -> None:
+    """The supervisor's own OOM score (`SUPERVISOR_OOM`): the command keeps the unit's score (500)."""
+    with contextlib.suppress(OSError), open("/proc/self/oom_score_adj", "w", encoding="ascii") as handle:
+        handle.write(str(SUPERVISOR_OOM))
 
 
 def job_workers() -> int:
@@ -197,6 +319,10 @@ def cmd_start(job_id: str, cwd: str, timeout: str) -> None:
             f"--slice={JOB_SLICE}",
             "--property=KillMode=process",
             "--property=Type=exec",
+            # HOT-60: nothing in the VM stops or restarts a job (needrestart after a package update did: the job was
+            # killed and its command ran again); `kill` signals the process group, a shutdown still stops it. A start
+            # cannot be refused (systemd-run's own start would be): `_run` runs a job once.
+            "--property=RefuseManualStop=yes",
             f"--property=Nice={JOB_NICE}",
             "--property=IOSchedulingClass=best-effort",
             "--property=IOSchedulingPriority=7",
@@ -223,6 +349,10 @@ def stdin_of(directory: str):
 
 def cmd_run(job_id: str) -> None:
     directory = job_dir(job_id)
+    try:  # a job's command runs once: a second start of its unit leaves its state and output alone (HOT-60)
+        os.close(os.open(os.path.join(directory, "supervised"), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+    except FileExistsError:
+        return
     spec = read_json(os.path.join(directory, "spec.json"))
     started = now_ms()
     env = {**job_env(), **spec.get("env", {})}
@@ -245,20 +375,32 @@ def cmd_run(job_id: str) -> None:
                 {"state": "exited", "exit_code": 127, "started_at": started, "ended_at": now_ms()},
             )
             return
+    me = os.getpid()
     write_json(
         os.path.join(directory, "state.json"),
-        {"state": "running", "exit_code": None, "pgid": child.pid, "started_at": started},
+        {
+            "state": "running",
+            "exit_code": None,
+            "pgid": child.pid,
+            "started_at": started,
+            "supervisor": me,
+            "supervisor_start": process_start(me),
+        },
     )
-    killed = {"value": False}
+    lower_own_oom()
+    stopped = {"signal": None}
 
     def forward(signum: int, _frame: object) -> None:
-        killed["value"] = True
+        stopped["signal"] = signum
         try:
             os.killpg(child.pid, signum)
         except ProcessLookupError:
             pass
 
     signal.signal(signal.SIGTERM, forward)
+    signal.signal(signal.SIGINT, forward)
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)  # no terminal: a stray hangup must not cost the job its result
+    oom_before = oom_kills()
     timeout = spec.get("timeout") or 0
     timed_out = False
     try:
@@ -271,21 +413,34 @@ def cmd_run(job_id: str) -> None:
         except subprocess.TimeoutExpired:
             os.killpg(child.pid, signal.SIGKILL)
             code = child.wait()
+    kill_file = os.path.exists(os.path.join(directory, "kill"))
+    state, reason = end_of(code, timed_out, kill_file, stopped["signal"], oom_kills() > oom_before)
+    if reason is not None:
+        note(directory, reason)
+    final = {
+        "state": state,
+        "exit_code": code if code >= 0 else 128 - code,
+        "started_at": started,
+        "ended_at": now_ms(),
+    }
+    if reason is not None:
+        final["reason"] = reason
+    write_json(os.path.join(directory, "state.json"), final)
+
+
+def end_of(code: int, timed_out: bool, kill_file: bool, stop_signal: int | None, oom: bool) -> tuple[str, str | None]:
+    """The final state and reason of a job whose command ended with `code` (negative: the signal that ended it);
+    `oom`: the out-of-memory killer ended a process of the job meanwhile."""
     if timed_out:
-        state = "timed_out"
-    elif code < 0 or killed["value"] or os.path.exists(os.path.join(directory, "kill")):
-        state = "killed" if code != 0 else "exited"
-    else:
-        state = "exited"
-    write_json(
-        os.path.join(directory, "state.json"),
-        {
-            "state": state,
-            "exit_code": code if code >= 0 else 128 - code,
-            "started_at": started,
-            "ended_at": now_ms(),
-        },
-    )
+        return "timed_out", "timeout"
+    if code == 0 or not (code < 0 or kill_file or stop_signal is not None):
+        # a process of the job taken by the kernel while the command reported the failure itself (exit 137, 1, ...)
+        return "exited", "out_of_memory" if code != 0 and oom else None
+    if kill_file:
+        return "killed", "kill"
+    if stop_signal is not None:
+        return "killed", "stopped"
+    return "killed", "out_of_memory" if oom else "signal"
 
 
 def cmd_wait(job_id: str, offset: str, limit: str, wait: str) -> None:
@@ -296,11 +451,13 @@ def cmd_wait(job_id: str, offset: str, limit: str, wait: str) -> None:
     start, size_limit, deadline = int(offset), max(0, int(limit)), time.monotonic() + max(0.0, float(wait))
     path = os.path.join(directory, "output")
     while True:
-        # the state file alone while waiting: no `systemctl` process every 100 ms (HOT-45)
-        recorded = read_json(os.path.join(directory, "state.json")).get("state")
+        # the state file and /proc alone while waiting: no `systemctl` process every 100 ms (HOT-45, HOT-60)
+        recorded = read_json(os.path.join(directory, "state.json"))
         size = os.path.getsize(path)
-        if recorded in FINAL or (start >= 0 and size > start) or time.monotonic() >= deadline:
+        if recorded.get("state") in FINAL or (start >= 0 and size > start) or time.monotonic() >= deadline:
             break
+        if recorded.get("supervisor") is not None and not supervisor_alive(recorded, directory):
+            break  # gone without a final state: `state_of` reads it once more, then records it lost
         time.sleep(0.1)
     state = state_of(directory)
     size = os.path.getsize(path)
@@ -374,6 +531,10 @@ def cmd_selftest() -> None:
         die("selftest: no output")
     cmd_kill(probe, "KILL")
     print("ok")
+
+
+def cmd_version() -> None:
+    print(HELPER_VERSION)
 
 
 # -- mirror (workvm_sync) ---------------------------------------------------------------------------------------------
@@ -768,12 +929,13 @@ def main(argv: list[str]) -> None:
         "kill": (cmd_kill, 2),
         "list": (cmd_list, 0),
         "selftest": (cmd_selftest, 0),
+        "version": (cmd_version, 0),
         "apply": (cmd_apply, 1),
         "pack": (cmd_pack, 1),
         "packfile": (cmd_packfile, 2),
     }
     if not argv or argv[0] not in commands or len(argv) - 1 != commands[argv[0]][1]:
-        die("usage: workvm-job start|wait|kill|list|selftest|apply|pack|packfile ...")
+        die("usage: workvm-job start|wait|kill|list|selftest|version|apply|pack|packfile ...")
     function, _count = commands[argv[0]]
     function(*argv[1:])
 

@@ -24,7 +24,7 @@ from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.store.migrate import migrate
 from agent_runner.vm.lima import LimaError
-from agent_runner.workvm import firewall, records
+from agent_runner.workvm import firewall, jobs, records
 from agent_runner.workvm import manager as manager_module
 from agent_runner.workvm.jobs import ShellResult, WorkVmError
 from agent_runner.workvm.manager import NO_LEASE, NO_VM, CallFailed, Waiter, WorkVms, sizes_fit
@@ -702,6 +702,67 @@ def test_calls_without_a_vm(world: World) -> None:
         with pytest.raises(CallFailed) as caught:
             world.run(partial(_call, tool=tool, arguments=arguments))
         assert (caught.value.error, caught.value.message) == ("not_found", NO_VM)
+
+
+def test_exec_whose_mirror_outlasts_the_call_starts_nothing_and_the_mirror_goes_on(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """HOT-60: the guest answered `timeout` while the mirror went on, and the command started afterwards unseen (a
+    repetition ran it twice). Now the call answers in time that nothing started, and the mirror finishes for the
+    next call."""
+    monkeypatch.setattr(manager_module, "GUEST_MARGIN", 0.0)
+    monkeypatch.setattr(manager_module, "ANSWER_RESERVE", 0.0)
+
+    async def body(vms: WorkVms) -> tuple[CallFailed, int, list[str], dict[str, Any]]:
+        await request(vms)
+        release = asyncio.Event()
+        mirrored: list[str] = []
+
+        async def slow_push(env: Any, vm: Any, local: Any, root: str) -> dict[str, int]:
+            await release.wait()
+            mirrored.append(root)
+            return {"files": 3, "bytes": 30, "deleted": 0}
+
+        monkeypatch.setattr(vms, "push", slow_push)
+        with pytest.raises(CallFailed) as caught:
+            await vms.call(None, session(), "workvm_exec", {"command": "make test", "wait_seconds": 0.2})
+        waiting = len(vms.background)
+        release.set()
+        while vms.background:
+            await asyncio.sleep(0)
+        again = await vms.call(None, session(), "workvm_exec", {"command": "make test", "wait_seconds": 0.2})
+        return caught.value, waiting, mirrored, again
+
+    failed, waiting, mirrored, again = world.run(body)
+    assert (failed.error, failed.message) == ("unavailable", manager_module.MIRRORING)
+    assert waiting == 1
+    assert mirrored == [".", "."]
+    assert [spec["command"] for spec in world.started] == ["make test"]  # only the repetition started it
+    assert again["synced"] == {"files": 3, "bytes": 30, "deleted": 0}
+    assert any(line.startswith("runner.workvm push_continues") for line in world.logs)
+
+
+def test_a_work_image_with_an_older_job_helper_raises_the_alarm(world: World) -> None:
+    """HOT-60: HOT-45 changed the helper, the work image was not rebuilt, and nothing said so."""
+    world.helper_version = ShellResult(2, b"", False)  # the helper before version 2 refuses `version`
+
+    async def body(vms: WorkVms) -> tuple[int, int]:
+        await request(vms)
+        await request(vms, {"scope": "session"}, session(CHILD))
+        outdated = (await vms.slot_state()).image_outdated
+        world.helper_version = ShellResult(0, f"{jobs.HELPER_VERSION}\n".encode(), False)
+        vm = await records.for_scope(vms.deps.db, task_id=TASK, session_id=None)
+        assert vm is not None
+        await vms._check_helper(vm, vms.deps.shell_for(vm))  # a VM of a rebuilt image became ready
+        return outdated, (await vms.slot_state()).image_outdated
+
+    outdated, current = world.run(body)
+    assert (outdated, current) == (1, 0)
+    alarms = [line for line in world.logs if line.startswith("runner.alert workvm_image_outdated")]
+    assert alarms == [
+        f"runner.alert workvm_image_outdated image={world.image} helper=unknown"
+        f" expected={jobs.HELPER_VERSION}: rebuild it with `agent-runner workvm image build`"
+    ]  # once per image, not per VM
 
 
 def test_exec_obtains_a_vm_implicitly(world: World) -> None:

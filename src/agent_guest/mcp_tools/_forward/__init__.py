@@ -18,7 +18,8 @@ A sub-package, so the tool registry (``registry.modules`` lists plain modules on
   ``wait_seconds`` (default ``WORKVM_WAIT_SECONDS``, 30) plus ``WORKVM_MARGIN_SECONDS`` (5 s), at most
   ``MAX_WAIT_SECONDS``; the tools without ``wait_seconds`` (``workvm_kill``, ``workvm_status``, ``workvm_sync``,
   ``workvm_browse``) so wait ``MAX_WAIT_SECONDS``. No answer in time is the tool error ``timeout``
-  (``WorkvmNoAnswer``, which points the session to ``workvm_status``: the command or sync may still be running)
+  (``WorkvmNoAnswer``, ``WORKVM_NO_ANSWER``: not to repeat at once, but to look with ``workvm_status`` whether the
+  command started, and to repeat only when it did not)
 * ``browser_tool(name, description)`` - a platform browser tool (13-work-vm.md section 13.4, KOR-44): forwarded
   exactly like a work VM tool (pending kind ``workvm``, journal ``workvm.call``, wait ``MAX_WAIT_SECONDS``); the
   description ends with ``BROWSER_ANSWER`` (the answer every browser tool shares) and no answer in time is
@@ -130,15 +131,21 @@ def waiting_read(call: ToolCall, **identity: str) -> Any:
     return checked_read(call, wait, **identity)
 
 
+WORKVM_NO_ANSWER = (
+    "The work VM did not answer in time. Do not repeat the call yet: its command may still start or run (HOT-60). "
+    "Call workvm_status: a job with this command started - follow it with workvm_output; if none is listed a minute "
+    "later, nothing started and you may repeat the call."
+)
+"""The `timeout` of a work VM tool: whether to repeat it (HOT-60). A runner from HOT-60 on answers a mirror that
+outlasts the call itself (`unavailable`, nothing started); this sentence remains for a VM or runner that did not answer
+at all."""
+
+
 class WorkvmNoAnswer(ToolError):
     """The runner did not answer a work VM call in time (tool error ``timeout``); the work may still go on."""
 
     def __init__(self) -> None:
-        super().__init__(
-            "timeout",
-            "The work VM did not answer in time; the command or sync may still be running. Check workvm_status, "
-            "then continue with workvm_output for a running job.",
-        )
+        super().__init__("timeout", WORKVM_NO_ANSWER)
 
 
 class BrowserNoAnswer(ToolError):

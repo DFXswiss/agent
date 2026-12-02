@@ -22,7 +22,7 @@ from agent_runner.errors import RunnerError
 from agent_runner.store.migrate import migrate
 from agent_runner.store.pool import open_pool
 from agent_runner.vm.lima import Lima, LimaError
-from agent_runner.workvm import image, records
+from agent_runner.workvm import image, jobs, records
 
 PREFIX = "wp-t-"
 DISK = b"head" + bytes(3 * image.CHUNK) + b"tail" + bytes(image.CHUNK)
@@ -367,8 +367,10 @@ def test_socket_dir_only_removed_when_a_real_directory(rig: Rig, sock: str) -> N
 
 def test_the_smoke_test_checks_the_job_helper_and_the_platform_browser() -> None:
     steps = image.SMOKE_SCRIPT.split(" && ")
-    assert steps[-4:] == [
+    assert steps[-6:] == [
         "/usr/local/sbin/workvm-job selftest",
+        f'[ "$(/usr/local/sbin/workvm-job version)" = {jobs.HELPER_VERSION} ]',  # HOT-60: the runner's helper
+        f"bash {image.GUEST_BUNDLE_DIR}/images/no-auto-updates-check.sh",  # HOT-60: no automatic package updates
         "/usr/local/bin/workvm-browser selftest",
         "{ systemctl stop workvm-browser.service || true; }",
         "rm -rf /var/lib/workvm-browser /run/workvm-browser.sock",

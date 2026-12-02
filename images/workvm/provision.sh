@@ -4,7 +4,8 @@
 # Runs once as root inside the image build VM, from a copy of this repository's `images/`:
 #   sudo bash <bundle>/images/workvm/provision.sh
 # Installs a developer's Ubuntu: build tools, Git, Python, Node, a container runtime, a browser (Playwright with
-# Chromium), SSH over vsock for Lima, the job helper and the platform browser helper. Nothing is restricted for
+# Chromium), SSH over vsock for Lima, the job helper and the platform browser helper; no automatic package updates
+# (HOT-60). Nothing is restricted for
 # root; the session installs everything else itself. No credential is ever written into the image. Idempotent; the guard file ends it early.
 set -euo pipefail
 umask 022
@@ -61,8 +62,40 @@ install -m 0755 "$FILES/usr/local/bin/workvm-vnc" /usr/local/bin/workvm-vnc
 install -d -m 0700 /var/lib/workvm/jobs
 install -d -m 0755 /workspace
 
-log "packages"
+log "no automatic package updates (HOT-60)"
 export DEBIAN_FRONTEND=noninteractive
+# The base image updates itself in the background (apt-daily, unattended-upgrades): in a work VM that installs
+# packages and restarts services in the middle of a test run. Stopped (a run in progress is waited for), masked so no
+# package the session installs turns them on again, and the package removed; images/no-auto-updates-check.sh checks
+# the built image at the smoke step.
+systemctl stop apt-daily.timer apt-daily-upgrade.timer apt-daily.service apt-daily-upgrade.service \
+  unattended-upgrades.service 2>/dev/null || true
+systemctl mask apt-daily.timer apt-daily-upgrade.timer apt-daily.service apt-daily-upgrade.service \
+  unattended-upgrades.service
+printf 'APT::Periodic::Update-Package-Lists "0";\nAPT::Periodic::Download-Upgradeable-Packages "0";\nAPT::Periodic::Unattended-Upgrade "0";\n' \
+  >/etc/apt/apt.conf.d/99-workvm-no-auto-updates
+# needrestart restarts the services and the units of jobs whose processes use an upgraded library after every
+# package install: it killed running jobs and ran finished ones again. Removed; should a session install it again,
+# it leaves the units of the work VM alone.
+purge=()
+for package in unattended-upgrades needrestart; do
+  if dpkg-query -W -f='${Status}' "$package" 2>/dev/null | grep -q '^install ok installed$'; then
+    purge+=("$package")
+  fi
+done
+if [ ${#purge[@]} -gt 0 ]; then
+  apt-get -o DPkg::Lock::Timeout=300 purge -y -q "${purge[@]}"
+fi
+install -d -m 0755 /etc/needrestart/conf.d
+cat >/etc/needrestart/conf.d/90-workvm.conf <<'NEEDRESTART'
+# The work VM (HOT-60): never restart a job, the control channel or the platform browser.
+$nrconf{override_rc}{qr(^workvm-job-)} = 0;
+$nrconf{override_rc}{qr(^sshd-vsock@)} = 0;
+$nrconf{override_rc}{qr(^lima-guestagent)} = 0;
+$nrconf{override_rc}{qr(^workvm-browser)} = 0;
+NEEDRESTART
+
+log "packages"
 # A build interrupted earlier may have left dpkg half-configured.
 dpkg --configure -a
 apt-get update -q
@@ -105,6 +138,7 @@ log "clean up"
 apt-get clean
 rm -rf "$CACHE"
 /usr/local/sbin/workvm-job selftest
+bash "$IMAGES/no-auto-updates-check.sh"
 # The platform browser (13-work-vm.md section 13.3): start the daemon once, then leave no profile in the image.
 /usr/local/bin/workvm-browser selftest
 # The screen of a check for humans (ADR-106): the VNC server and the virtual display are installed.

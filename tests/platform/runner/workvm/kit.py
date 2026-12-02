@@ -252,6 +252,8 @@ class FakeHelper:
                 "duration_ms": 7,
             }
             return ShellResult(0, json.dumps(header).encode() + b"\n" + body, False)
+        if command == "version":
+            return self.world.helper_version
         if command == "kill":
             job = self.jobs[args[0]]
             job.state, job.exit_code = "killed", 143
@@ -376,6 +378,10 @@ class World:
     """Lima's stderr tail of a failing operation (`LimaError.detail`)."""
     shell_calls: list[tuple[str, str]] = field(default_factory=list)
     helper_fail: dict[str, ShellResult] = field(default_factory=dict)
+    helper_version: ShellResult = field(
+        default_factory=lambda: ShellResult(0, f"{jobs.HELPER_VERSION}\n".encode(), False)
+    )
+    """The answer of `workvm-job version` (HOT-60; a helper before version 2 refuses the command)."""
     started: list[dict[str, Any]] = field(default_factory=list)
     scripts: dict[str, tuple[bytes, str, int | None]] = field(default_factory=dict)
     workspace: dict[str, bytes] = field(default_factory=dict)

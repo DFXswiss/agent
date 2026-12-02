@@ -97,6 +97,11 @@ transcript (input and result) and in the read-only terminal (Claude Code's own r
   reserve for its answer (`workvm_exec`: `wait_seconds` + 5 s, at most 33 s, minus 3 s; `workvm_browse`: 33 s minus
   8 s). A guest before 0.11.0 does not know this answer (nor `started_at` and `queue_position`, which it does not get):
   it gets the tool error `unavailable` "The work VM is starting or being removed. Try again shortly.".
+- The mirror of `workvm_exec` (`sync: to_vm`) is waited for within the same budget (HOT-60). When it takes longer, the
+  call answers the tool error `unavailable` ("... the command was not started. Call workvm_exec again ...") and starts
+  nothing; the mirror goes on, so the repetition finds it done or joins it. A call the runner does not answer at all
+  is the guest's `timeout`, whose sentence tells the session not to repeat at once but to look with `workvm_status`
+  whether the command started.
 - `workvm_sync`: `to_vm` mirrors the workspace (or `path` below it) into `/workspace`: changed files only (SHA-256
   manifest of the last mirror of this session), deletions applied, files the VM created and the workspace never had
   are kept (build outputs, `node_modules`). Only changed files cross the link from the session's VM to the runner
@@ -130,10 +135,15 @@ transcript (input and result) and in the read-only terminal (Claude Code's own r
   port 22 (`sshd-vsock.socket`), `build-essential git curl wget ca-certificates unzip zip jq python3 python3-venv
   python3-pip pipx docker.io docker-compose-v2 sqlite3 ripgrep fd-find tmux htop`, Node LTS from the pinned tarball,
   Playwright with Chromium and its system dependencies (stage c), the helper `/usr/local/sbin/workvm-job` (§5),
-  `/workspace` (root 0755). Nothing is restricted for root.
+  `/workspace` (root 0755). Nothing is restricted for root. No automatic package update (HOT-60): `apt-daily*` and
+  `unattended-upgrades.service` masked, `APT::Periodic` 0, `unattended-upgrades` and `needrestart` removed (a
+  `needrestart` the session installs leaves jobs, the control channel and the platform browser alone).
 - Build: `agent-runner workvm image build` (work account) → `limactl create` + `start` → provision → smoke (`docker
-  run --rm hello-world` skipped offline, `python3 --version`, `node --version`, `workvm-job selftest`) → stop →
-  rename `<prefix>wimg-<yyyymmdd>-<6 hex>`; record `runner.workvm_image` `ready`. Clones are APFS clones.
+  run --rm hello-world` skipped offline, `python3 --version`, `node --version`, `workvm-job selftest`, `workvm-job
+  version` = the runner's `HELPER_VERSION`, `images/no-auto-updates-check.sh`) → stop → rename
+  `<prefix>wimg-<yyyymmdd>-<6 hex>`; record `runner.workvm_image` `ready`. Clones are APFS clones. A VM whose helper
+  is not the runner's `HELPER_VERSION` raises `runner.alert workvm_image_outdated` and the gauge
+  `agent_runner_workvm_image_outdated` (HOT-60): the image must be rebuilt.
 
 ## 5. Jobs inside the VM (`workvm-job`)
 The runner runs every command over Lima's SSH (vsock) as `sudo /usr/local/sbin/workvm-job …`:
@@ -142,7 +152,13 @@ The runner runs every command over Lima's SSH (vsock) as `sudo /usr/local/sbin/w
   group, writes `/var/lib/workvm/jobs/ID/{output,state.json}`.
 - `wait ID OFFSET LIMIT WAIT` → one JSON line `{state, exit_code, output_bytes, output_start, duration_ms}` followed by
   the raw output bytes (blocks until new output, the end of the job or `WAIT`).
-- `kill ID SIGNAL`, `list`.
+- `kill ID SIGNAL`, `list`, `version`.
+Lifetime (HOT-60): a job is a system unit of its own, independent of the runner's SSH connection, the slot account's
+login session and its user manager. Its unit refuses a manual stop and restart (`RefuseManualStop`), and `_run` runs a
+job once. The answers decide from the state file and the supervisor's PID with its start time (recorded in the state
+file), never from one `systemctl` call; a supervisor gone without a final state is recorded `killed` once. An end that
+is not the job's own (`kill`, `timeout`, `stopped`, `out_of_memory`, `signal`, `supervisor_lost`, `not_started`) is
+`reason` in the state file and the last line of the output, `[workvm-job] <sentence>`.
 The VM is untrusted: the runner caps every answer it reads (header line ≤ 4 KiB, body ≤ `LIMIT`), validates the header
 against a closed schema and treats any other answer as `unavailable`.
 

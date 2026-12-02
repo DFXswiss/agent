@@ -1,0 +1,81 @@
+# HOT-60 – Decisions
+
+Jobs in work VMs ended from outside without the session stopping them: a Vitest run ended after 75 s with `state:
+killed` and no message, a second run started with `nohup` broke off with exit code 1, `workvm_exec` answered "The
+work VM did not answer in time" without a job, and test runs of other tasks broke off after release 43. The class:
+the end of a job (of `workvm_exec`, of a test run, of a detached process) must depend on nothing but the job, and
+every other end must say why.
+
+1. **Finding (reproduced 2026-12-02 in a work VM of the current work image, built 2026-11-25).**
+   - **The job does not depend on the connection or the login session.** Every job is a system unit of its own
+     (`workvm-job-ID.service`). Ending every session of the slot account (`loginctl terminate-user`), stopping its
+     user manager (`user@UID.service`), stopping every `sshd-vsock@` connection (what a restart of the runner does),
+     restarting `systemd-logind` and `daemon-reload`/`daemon-reexec` left a foreground job and a `nohup` job running
+     (heartbeat file every 0.5 s). The `Stopping user@….service` lines of the journal are the runner's SSH sessions
+     ending; they end no job.
+   - **Automatic package updates restarted the jobs.** The image keeps `apt-daily.timer`, `apt-daily-upgrade.timer`,
+     `unattended-upgrades` and `needrestart` from the Ubuntu base image, and its last run from the day of the build.
+     With `Persistent=true` every clone catches the missed run up soon after it starts: in the reproducing VM
+     `apt-daily-upgrade` ran 7 minutes after the start and upgraded about 50 packages (libc6, python3.12, perl, the
+     kernel, ...). After each package, `needrestart` restarted every service whose processes used an upgraded library -
+     30 times, `systemd-logind` 28 times - and with them the units of jobs:
+     `systemctl restart containerd.service ... systemd-journald.service ... workvm-job-j-….service`
+     (`/var/log/unattended-upgrades/unattended-upgrades-dpkg.log`). A restart of a running job's unit sends SIGTERM to
+     its supervisor: the job ends `killed` (exit 143) without a word, and the unit starts again, so the command runs a
+     second time. A finished job that left a background process (`nohup ... &`) is started again by every later
+     restart: its command ran again every 10 s while the first run's processes went on, and its state was overwritten.
+   - **A job that ended normally was answered `killed`.** `state_of` read `running` from the state file and then asked
+     `systemctl is-active`; a job whose supervisor wrote `exited` and left between the two was answered `killed` with
+     exit code `null` (reproduced: `sleep 25; tail ...` answered `killed` after 25.0 s, its state file `exited 0`).
+     A single failed `systemctl` call did the same to a running job. The image's helper (before HOT-45) asked
+     every 100 ms while it waited; HOT-45's helper asks once per answer - the race remains. `test.run` maps such an
+     answer to `cancelled` (reason `cancelled`): a run nobody cancelled.
+   - **HOT-45 never reached the VMs.** The work image is built by hand (`agent-runner workvm image build`); the image
+     in use predates HOT-45, so its job helper has no `workvm-jobs.slice`, no priority and the 100 ms `systemctl`
+     loop. Nothing compared the image with the runner.
+   - **`workvm_exec` "did not answer in time" without a job.** The guest waits `wait_seconds` + 5 s, at most 33 s. The
+     runner first mirrors the workspace, then starts the job. The first mirror of a large workspace (11,693 files)
+     after an implicit VM start, and a mirror with `wait_seconds: 0` (5 s), outlasted that budget: the guest answered
+     `timeout`, `workvm_status` showed no job - and the runner started the command afterwards all the same
+     (reproduced twice: the job appeared 15 s after the timeout). A repetition runs the command twice.
+   - **A restart of the runner** keeps the VMs of sessions and their jobs (HOT-42); the runner forgets which jobs it
+     had started, so their final `workvm.run` event is not written - their result stays readable with
+     `workvm_output`. Test runs end `error` with reason `restart` and their log (ADR-087 section 5; unchanged).
+2. **No automatic package update (both images).** The work image and the golden image stop and **mask**
+   `apt-daily.timer`, `apt-daily-upgrade.timer`, `apt-daily.service`, `apt-daily-upgrade.service` and
+   `unattended-upgrades.service`, set `APT::Periodic` to 0 and remove `unattended-upgrades` and `needrestart`
+   (the golden image removed both packages before; it now masks the units as well). Should a session install
+   `needrestart` again, `/etc/needrestart/conf.d/90-workvm.conf` keeps it away from jobs, the control channel and
+   the platform browser. `images/no-auto-updates-check.sh` checks the **built** image at the smoke step of both builds
+   (work image `SMOKE_SCRIPT`, golden step `updates`); a unit that is not masked or absent, an installed package or
+   `APT::Periodic` asking for updates fails the build.
+3. **A job ends by itself, by `workvm_kill`, by its time limit - or says why.**
+   - Its unit refuses a manual stop and so a restart (`RefuseManualStop=yes`); `workvm_kill` signals the process
+     group as before, a shutdown still stops it. A start cannot be refused (systemd-run's own start would be, checked
+     in a work VM), so the supervisor runs a job once (file `supervised`): a second start of its unit runs nothing.
+   - The answers decide from the state file and the supervisor's PID with its start time (`/proc/PID/stat`), recorded
+     in the state file - no `systemctl` call for a job of this helper. A `running` state whose supervisor is gone is
+     read once more (the supervisor writes its final state before it exits) and only then recorded `killed` with
+     reason `supervisor_lost`, once. A waiting `wait` sees a vanished supervisor at once.
+   - Every end that is not the job's own gets `reason` in the state file and one last line of output
+     `[workvm-job] ...`: `kill`, `timeout`, `stopped` (SIGTERM to the supervisor: `systemctl kill`, a shutdown),
+     `out_of_memory` (`oom_kill` of the job's cgroup rose; also for an exit code the command chose after losing a
+     worker), `signal`, `supervisor_lost`, `not_started`. The line reaches the session, `workvm_output`, the
+     `workvm.run` event and the test run's tail and log without a contract change (the answers' schemas are closed and
+     older guests validate them).
+   - The supervisor ignores SIGHUP and lowers its own OOM score to -900; the command keeps the unit's 500.
+4. **An outdated work image raises the alarm.** The helper has `HELPER_VERSION` (2) and the command `version`; the
+   runner asks every VM that becomes ready. Another version (or a helper without the command) logs
+   `runner.alert workvm_image_outdated image=... helper=... expected=...` once per image and sets the gauge
+   `agent_runner_workvm_image_outdated` until a VM of a current image becomes ready; the VM is used all the same. The
+   work image's smoke step checks the version. A change of the helper the runner depends on raises `HELPER_VERSION`
+   in both places (`tests/platform/images/test_workvm_job_end.py` compares them).
+5. **`workvm_exec` answers in time and says whether to repeat.** The mirror before the command is waited for only
+   within the guest's budget. When it takes longer, the call answers `unavailable` ("the command was not started.
+   Call workvm_exec again") in time and starts nothing; the mirror goes on in the background, so the repetition finds
+   it done or joins it (`push` runs the mirrors of a VM and session one after the other). For a call the runner does
+   not answer at all, the guest's `timeout` now says: do not repeat yet, look with `workvm_status` whether the command
+   started, repeat only when it did not (guest 0.21.0).
+6. **Open, outside this change.** The work image must be rebuilt (`agent-runner workvm image build`) for 2.–4. to
+   reach the VMs, the golden image for the guest message and its masked units. A restart of the runner still leaves
+   the final `workvm.run` event of a job that ran across it unwritten, and a test run still ends with it (`restart`).

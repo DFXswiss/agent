@@ -132,6 +132,11 @@ NOT_READY = (
     " state of the platform: tell the user, then request it again in a few minutes."
 )
 NO_VM = "No work VM: request one with request_operation type workvm.request."
+MIRRORING = (
+    "The workspace is still being mirrored into the work VM (this mirror takes longer than the call may wait, for"
+    " example the first one of a large workspace); the command was not started. Call workvm_exec again: the mirror goes"
+    " on meanwhile, so the command then starts at once."
+)
 IMPLICIT_TOOLS = frozenset({"workvm_exec", "workvm_browse"})
 START_JOIN_SECONDS = 15.0
 """How long an implicit-start call waits at most for the start it began or joined (less when the guest's budget is
@@ -273,6 +278,8 @@ class SlotState:
     """The device's admission: `{kind: (active instances, waiting requests)}` (05-runner.md section 3.8)."""
     unresponsive: int = 0
     """Running work VMs that have not answered for `UNRESPONSIVE_SECONDS` (the alarm, HOT-45)."""
+    image_outdated: int = 0
+    """1 when the last work VM that became ready has a job helper other than `jobs.HELPER_VERSION` (HOT-60)."""
 
 
 class _Gone(Exception):
@@ -449,6 +456,11 @@ class WorkVms:
         """The VMs whose alarm is raised (once per silence)."""
         self.resume_failures: dict[str, int] = {}
         """Failed starts in a row of a stopped VM that was kept with its disk (`_keep_stopped`, HOT-42)."""
+        self.outdated: str | None = None
+        """The work image of the last VM that became ready when its job helper is not `jobs.HELPER_VERSION` (HOT-60;
+        `_check_helper`), else None."""
+        self.background: set[asyncio.Task[Any]] = set()
+        """Mirrors that go on after the call that began them answered (`_exec`, HOT-60)."""
         deps.admission.counters[WORK] = self.active
         """The active work, browser and test VMs count for the order of the kinds in the device's admission."""
         deps.admission.counters[CI] = self.active_ci
@@ -806,6 +818,7 @@ class WorkVms:
             disk_used_gib=await records.disk_in_use(self.deps.db, SIZES[POOL_SIZE][2]),
             kinds=await self.deps.admission.summary(),
             unresponsive=self.unresponsive(),
+            image_outdated=int(self.outdated is not None),
         )
 
     def _row(
@@ -1051,10 +1064,27 @@ class WorkVms:
         while True:
             result = await shell(jobs.list_argv(), stdin=None, timeout=10.0, limit=jobs.LIST_LIMIT)
             if result.returncode == 0:
+                await self._check_helper(vm, shell)
                 return
             if self.deps.now() >= deadline:
                 raise WorkVmError("workvm_not_ready")
             await self.deps.sleep(0.5)
+
+    async def _check_helper(self, vm: WorkVm, shell: Shell) -> None:
+        """Compare the job helper of a VM that became ready with `jobs.HELPER_VERSION` (HOT-60): an image built from
+        older `images/` runs without the fixes of the VM side. The VM is used all the same (its helper still works);
+        the alarm is the log line `runner.alert workvm_image_outdated` (once per image) and the gauge
+        `agent_runner_workvm_image_outdated` until a VM of a current image became ready."""
+        found = jobs.parse_version(await shell(jobs.version_argv(), stdin=None, timeout=10.0, limit=64))
+        if found == jobs.HELPER_VERSION:
+            self.outdated = None
+            return
+        if self.outdated != vm.image:
+            self.deps.log(
+                f"runner.alert workvm_image_outdated image={vm.image} helper={found or 'unknown'}"
+                f" expected={jobs.HELPER_VERSION}: rebuild it with `agent-runner workvm image build`"
+            )
+        self.outdated = vm.image
 
     def _result(self, vm: WorkVm, *, created: bool, started: datetime) -> dict[str, Any]:
         ready_ms = max(0, int((self.deps.now() - started).total_seconds() * 1000))
@@ -1986,7 +2016,7 @@ class WorkVms:
     ) -> dict[str, Any]:
         synced: dict[str, int] | None = None
         if arguments.get("sync", "to_vm") == "to_vm":
-            pushed = await self.push(env, vm, session, ".")
+            pushed = await self._push_within(env, vm, session, float(arguments.get("wait_seconds", 30)), begun)
             synced = {"files": pushed["files"], "bytes": pushed["bytes"], "deleted": pushed["deleted"]}
         command = str(arguments["command"])
         job_id = await self._start_job(
@@ -2005,6 +2035,29 @@ class WorkVms:
         if synced is not None:
             result["synced"] = synced
         return result
+
+    async def _push_within(
+        self, env: Any, vm: WorkVm, session: LocalSession, requested: float, begun: float
+    ) -> dict[str, int]:
+        """The mirror of a `workvm_exec`, waited for only within the guest's budget of the call (HOT-60). Before, a
+        mirror that outlasted it (the first mirror of a large workspace, a start of the VM on the way) let the guest
+        answer `timeout` and the command started later all the same, unseen: a repetition ran it twice. Now the call
+        answers `unavailable` (`MIRRORING`) in time and starts nothing; the mirror goes on (`background`), so the
+        repetition finds it done or joins it (`push` runs the mirrors of a VM and session one after the other)."""
+        task = asyncio.ensure_future(self.push(env, vm, session, "."))
+        self.background.add(task)
+        task.add_done_callback(self._background_done)
+        done, _ = await asyncio.wait({task}, timeout=max(0.0, _budget(requested, begun, ANSWER_RESERVE)))
+        if not done:
+            self.deps.log(f"runner.workvm push_continues workvm_id={vm.id} session_id={session.id}")
+            raise CallFailed("unavailable", MIRRORING)
+        return task.result()
+
+    def _background_done(self, task: asyncio.Task[Any]) -> None:
+        self.background.discard(task)
+        if not task.cancelled() and (error := task.exception()) is not None:
+            code = error.code if isinstance(error, RunnerError) else type(error).__name__
+            self.deps.log(f"runner.workvm push_failed error={code}")
 
     async def _browse(
         self, env: Any, vm: WorkVm, session: LocalSession, arguments: Mapping[str, Any], begun: float

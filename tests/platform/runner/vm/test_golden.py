@@ -329,9 +329,11 @@ class TestBuild:
         assert seal[-2:] == [golden.TOKEN_FILE, golden.GUEST_BUNDLE_DIR]
         assert "/var/lib/agent-guest/journal.db" in seal[-4]
         assert fake_limactl.shell_steps == [
-            "extract", "install", "contracts", "inspect", "build_file", "token", "api", "claude", "selftest", "tui",
-            "build_file", "seal",
+            "extract", "install", "contracts", "inspect", "build_file", "token", "api", "claude", "updates", "selftest",
+            "tui", "build_file", "seal",
         ]  # fmt: skip
+        updates = next(argv for argv, _ in fake_limactl.calls if golden.NO_AUTO_UPDATES_CHECK in " ".join(argv))
+        assert updates[-3:] == ["sudo", "bash", f"{golden.GUEST_BUNDLE_DIR}/images/no-auto-updates-check.sh"]
         build_files = [argv for argv, _ in fake_limactl.calls if argv[0] == "shell" and "printf" in " ".join(argv)]
         assert json.loads(build_files[-1][-1]) == result.build_info
         assert "tui_start_ms" not in json.loads(build_files[0][-1])
@@ -343,8 +345,8 @@ class TestBuild:
         assert record["build"] == result.build_info
         assert record["lima_name"] == final
         assert set(record["steps"]) == {
-            "create", "start", "bundle", "install", "inspect", "services", "claude", "selftest", "tui", "stop",
-            "rename", "seal",
+            "create", "start", "bundle", "install", "inspect", "services", "claude", "updates", "selftest", "tui",
+            "stop", "rename", "seal",
         }  # fmt: skip
         assert oct(result.record.stat().st_mode & 0o777) == "0o600"
         assert [row["state"] for row in rows(store_dsn)] == ["ready"]
@@ -505,6 +507,11 @@ class TestBuildFailures:
             (_answer("api", (7, "", "")), "golden_smoke_failed", "api"),
             (_answer("api", (0, '{"state": "down"}', "")), "golden_smoke_failed", "api"),
             (_answer("claude", (0, "2.1.329 (Claude Code)\n", "")), "golden_smoke_failed", "claude_version"),
+            (
+                _answer("updates", (1, "", "no-auto-updates: apt-daily.timer is enabled")),
+                "golden_smoke_failed",
+                "updates",
+            ),
             (_answer("selftest", (0, json.dumps({"ok": False}), "")), "golden_smoke_failed", "selftest"),
             (_answer("selftest", (1, "", "Traceback")), "golden_smoke_failed", "selftest"),
             (_answer("selftest", (0, "not json\n", "")), "golden_smoke_failed", "selftest"),

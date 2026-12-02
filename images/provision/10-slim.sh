@@ -24,6 +24,12 @@ done
 if [ ${#purge[@]} -gt 0 ]; then
   apt-get -o DPkg::Lock::Timeout=300 purge -y "${purge[@]}"
 fi
+# No automatic package update ever (HOT-60): masked, so no package turns them on again, and APT::Periodic off;
+# images/no-auto-updates-check.sh checks the built image (golden smoke step `updates`).
+systemctl mask apt-daily.timer apt-daily-upgrade.timer apt-daily.service apt-daily-upgrade.service \
+  unattended-upgrades.service
+printf 'APT::Periodic::Update-Package-Lists "0";\nAPT::Periodic::Download-Upgradeable-Packages "0";\nAPT::Periodic::Unattended-Upgrade "0";\n' \
+  >/etc/apt/apt.conf.d/99-agent-no-auto-updates
 systemctl mask systemd-networkd-wait-online.service
 # Firmware metadata refresh (fwupd is part of the Ubuntu base image): its timer runs after the boot of every clone and
 # fetches from a CDN over HTTPS - an agent VM has no firmware to update and must not reach the internet on its own.

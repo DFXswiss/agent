@@ -15,7 +15,8 @@ section 4 `golden`; ADR-009; images/README.md build contract).
    -> `/opt/agent-guest/exec-paths.json`; Landlock ABI probe (< 4 fails the build) -> `/opt/agent-guest/build.json`
    `{claude_version, guest_version, landlock_abi, exec_paths_sha256, source_sha256, built_at}`.
 5. Smoke: guest services healthy through the forwarded control socket (`GET /v1/health`, state `unassigned`, the
-   versions and ABI of this build) and the API port, `claude --version`, sandbox self-test (section 4.5), Claude TUI
+   versions and ABI of this build) and the API port, `claude --version`, no automatic package updates (step
+   `updates`, `images/no-auto-updates-check.sh`, HOT-60), sandbox self-test (section 4.5), Claude TUI
    start time under Landlock (`tui_start_ms`, stored in `build.json`).
 6. Build-only state removed (services stopped, smoke token, journal, bundle), `limactl stop`, the empty mode-000
    `sock/` directory Lima leaves in the instance directory removed (it makes `limactl clone` fail), `limactl rename` to
@@ -65,6 +66,8 @@ GUEST_ROOT = "/opt/agent-guest"
 BUILD_FILE = f"{GUEST_ROOT}/build.json"
 EXEC_PATHS_FILE = f"{GUEST_ROOT}/exec-paths.json"
 TOKEN_FILE = "/etc/agent-guest/control-token"
+NO_AUTO_UPDATES_CHECK = "images/no-auto-updates-check.sh"
+"""The smoke step `updates` (HOT-60): no automatic package update is on in the built image."""
 SERVICES = ("agent-guest-control.service", "agent-guest-api.service")
 HEALTH_TIMEOUT_S = 30.0
 HEALTH_POLL_S = 0.1
@@ -680,6 +683,12 @@ class Builder:
             shown = self.lima.shell(name, ["/opt/claude/claude", "--version"]).stdout
             if not shown.startswith(f"{source.claude_version} "):
                 raise RunnerError("golden_smoke_failed", "claude_version")
+        with self._step("updates"):
+            checked = self.lima.shell(
+                name, ["sudo", "bash", f"{GUEST_BUNDLE_DIR}/{NO_AUTO_UPDATES_CHECK}"], check=False
+            )
+            if checked.returncode != 0:
+                raise RunnerError("golden_smoke_failed", "updates")
         with self._step("selftest"):
             result = self.lima.shell(
                 name,
