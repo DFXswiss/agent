@@ -64,8 +64,9 @@ the line, and `<!-->` / `<!--->` are empty comments that hide nothing, as GitHub
 inline code or a code block as GitHub renders it (a fence closed by one at least as long or open to the end of the
 text, an indented block after a blank line) is text, not a tag, and every line of a visible code block counts (a
 pasted log belongs into `<details>`). Each non-blank visible line counts as at least one sentence; a `.`, `!` or `?`
-before a space, a tag or the line end ends one, except after `e.g.`, `i.e.`, `etc.`, `vs.`, `z.B.`, `bzw.`, `usw.`
-and `no.` / `nr.` before a number. A comment that is one sentence needs no `<details>`. A repository rule needs
+(maybe closed by emphasis, a bracket or a quote) before a space, a tag or the line end ends one. No sentence ends
+after `e.g.`, `i.e.`, `etc.`, `vs.`, `z.B.`, `bzw.`, `usw.`, after `no.` / `nr.` before a number, or at the `1.` of an
+ordered list. A comment that is one sentence needs no `<details>`. A repository rule needs
 the labels for more, and for a pull request text always: `EN:` first, optionally `DE:`, each alone on its own line and
 once. The judged text is what the operation leaves on GitHub: the `body`, also an empty one, and the empty text of a
 new pull request without a `body`; an update without `body` leaves the text as it is and is not judged. A text with
@@ -141,5 +142,6 @@ listed in `text_gate.GATED`; a test compares that list with every `github.*` typ
 - The rule of a repository is read from one line of its `CONTRIBUTING.md`. A repository that words its rule otherwise
   is judged by the team rule, which is stricter; its refusal names the team rule as the source, so the session sees
   why.
-- Remaining risk: a visible text that wraps one sentence over several lines counts as several sentences; the summary
-  is meant to be short, and the refusal says how many it counted.
+- Remaining risk: a visible text that wraps one sentence over several lines counts as several sentences, and so does a
+  German ordinal or date (`am 1. Dezember`); the summary is meant to be short, and the refusal says how many it
+  counted.

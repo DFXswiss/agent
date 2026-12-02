@@ -8,9 +8,9 @@ registered. Every refusal names the broken rules as `CODES` and a sentence with 
 unless it is a short label (`LABEL_LIMIT`); `<br>` and `<p>` break the line. Code - inline, fenced or indented, as
 GitHub renders it (`without_code`) - is text, not markup, so a tag inside it is no tag, and every line of a visible
 code block counts. Each non-blank visible line is counted as at least one sentence, and every `.`, `!` or `?` followed
-by a space, a tag or the line end ends one, except after a common abbreviation (`_SENTENCE_END`, `sentences`). A
-comment that is one sentence needs no `<details>`. A text with nothing visible - also an empty text and a new pull
-request without one (`written`) - has no summary.
+by a space, a tag or the line end ends one, except after a common abbreviation or a list number (`_SENTENCE_END`,
+`sentences`). A comment that is one sentence needs no `<details>`. A text with nothing visible - also an empty text
+and a new pull request without one (`written`) - has no summary.
 
 **Rules** (`Rule`): the team rule (`TEAM`: one English sentence visible, everything else in `<details>`) binds a
 comment; a pull request text is bound by the rule its repository's `CONTRIBUTING.md` states for it in the line
@@ -81,12 +81,17 @@ _BREAK = re.compile(r"(?<!\\)(?:<br\s*/?>|</?p\b[^>]*>)", re.IGNORECASE)
 LABEL_LIMIT = 60
 """The longest `<summary>` text that is a label, not a sentence: it is always visible, but a short label without the
 end of a sentence (`Details`) is no part of the summary."""
+_CLOSERS = re.escape("*_)]\"'" + chr(0x2019) + chr(0x201D))
+"""What may close around the end of a sentence: emphasis, a bracket, a quote (also the typographic ones)."""
 _SENTENCE_END = re.compile(
-    r"(?<!\be\.g)(?<!\bi\.e)(?<!\betc)(?<!\bvs)(?<!\bz\.B)(?<!\bbzw)(?<!\busw)[.!?]+(?=\s|$|<)(?!(?<=\bn[or]\.)\s*\d)",
+    r"(?<!\be\.g)(?<!\bi\.e)(?<!\betc)(?<!\bvs)(?<!\bz\.B)(?<!\bbzw)(?<!\busw)"
+    rf"[.!?]+[{_CLOSERS}]*(?=\s|$|<)(?!(?<=\bn[or]\.)\s*\d)",
     re.IGNORECASE,
 )
-"""The end of a sentence: `.`, `!` or `?` before a space, a tag or the line end - not after `e.g.`, `i.e.`, `etc.`,
-`vs.`, `z.B.`, `bzw.`, `usw.`, nor `no.` / `nr.` before a number."""
+"""The end of a sentence: `.`, `!` or `?`, maybe closed by emphasis, a bracket or a quote, before a space, a tag or the
+line end - not after `e.g.`, `i.e.`, `etc.`, `vs.`, `z.B.`, `bzw.`, `usw.`, nor `no.` / `nr.` before a number."""
+_LIST_MARK = re.compile(r"^\s*\d{1,9}[.)]\s+")
+"""The marker of an ordered list item (`1.`, `2)`): no end of a sentence."""
 _ANY_TAG = re.compile(r"<[^>]*>")
 _LABELED = re.compile(r"^(EN|DE):")
 _REPO_RULE = re.compile(
@@ -273,9 +278,11 @@ def _label(summary: str) -> str:
 
 def sentences(lines: list[str]) -> int:
     """Sentences of the lines (module docstring)."""
-    return sum(
-        max(1, len([part for part in _SENTENCE_END.split(line) if _ANY_TAG.sub("", part).strip()])) for line in lines
-    )
+    count = 0
+    for line in lines:
+        parts = _SENTENCE_END.split(_LIST_MARK.sub("", line))
+        count += max(1, len([part for part in parts if _ANY_TAG.sub("", part).strip()]))
+    return count
 
 
 def _too_long(count: int, limit: int, language: str, rule: Rule) -> Broken:

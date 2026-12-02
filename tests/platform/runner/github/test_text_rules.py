@@ -121,6 +121,8 @@ def test_a_pull_request_text_carries_the_labels_of_the_repository_rule_also_for_
 
 def test_an_en_de_summary_with_details_follows_the_repository_rule() -> None:
     assert codes(EN_DE_SUMMARY, REPO_RULE) == []
+    assert codes("EN:\n1. Adds A.\n2. Adds B.\n3. Adds C.", REPO_RULE) == []
+    assert codes("**Done.** The retry now waits.") == ["summary_too_long"]
     # the team rule allows one English sentence and no German one
     assert codes(EN_DE_SUMMARY) == ["summary_too_long", "summary_too_long"]
 
@@ -294,6 +296,12 @@ def test_too_many_visible_sentences_are_refused(text: str, counted: list[tuple[s
         ("See no. 5 and Nr. 7 of the list.", 1),
         ("Behoben, z.B. die Wiederholung, bzw. der Abbruch, usw. und mehr.", 1),
         ("No. The other one.", 2),
+        ("**Done.** The retry now waits 5 s.", 2),
+        ("_Fixed._ Next.", 2),
+        ('"Done." Next.', 2),
+        ("(see below.) Next.", 2),
+        ("1. Adds the gate.", 1),
+        ("2) Fixes the count. Adds a test.", 2),
     ],
 )
 def test_sentences_end_at_a_mark_before_a_space(line: str, count: int) -> None:
