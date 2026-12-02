@@ -10,7 +10,7 @@ it did not go down when sessions ended.
 
 ## Reproduction
 
-A load harness (kept out of the repository; it is a one-off measurement tool, not product code) ran the real processes
+A load harness (`docs/platform/measurements/hot-55/`, a one-off measurement tool, not product code) ran the real processes
 of the guest (`ControlService` of `agent_guest.control`, `agent_guest.server.main`) on Ubuntu 24.04 with Python 3.12.3
 (the golden image's) in a work VM (4 vCPU, 8 GiB):
 

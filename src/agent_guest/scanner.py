@@ -223,16 +223,20 @@ class TextBudget:
         with self._lock:
             self.members = max(0, self.members - 1)
 
+    def _share(self) -> int:
+        """The most one member may hold (the caller holds the lock)."""
+        return self.limit // max(1, self.members)
+
     def share(self) -> int:
         """The most one member may hold."""
         with self._lock:
-            return self.limit // max(1, self.members)
+            return self._share()
 
     def take(self, size: int, held: int = 0) -> bool:
         """Reserve ``size`` bytes for a member that holds ``held`` already; False (nothing reserved) when they do not
         fit into the limit or the member's share."""
         with self._lock:
-            if self.used + size > self.limit or held + size > self.limit // max(1, self.members):
+            if self.used + size > self.limit or held + size > self._share():
                 return False
             self.used += size
             return True
