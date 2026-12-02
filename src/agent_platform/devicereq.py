@@ -212,7 +212,7 @@ def _mac_restore(body: dict[str, Any]) -> bool:
 
 PROFILE_KIND = "process.profile"
 PROFILE_TARGETS = ("control", "server", "runner")
-PROFILE_CHUNKS = 98
+PROFILE_CHUNKS = 24
 PROFILE_CHUNK_CHARS = 218456
 """Base64 of at most 160 KiB of the profile's gzip (`contracts/requests/process.profile.response.json`)."""
 PROFILE_VM_RE = re.compile(r"[a-z][a-z0-9-]{0,62}")

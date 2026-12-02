@@ -202,15 +202,15 @@ def done_body(**changes: Any) -> dict[str, Any]:
 def test_the_device_answers_follow_their_contract() -> None:
     good = [
         {"step": "chunk", "index": 0, "data": "AAAA"},
-        {"step": "chunk", "index": 97, "data": "A" * 218452 + "AA=="},
+        {"step": "chunk", "index": 23, "data": "A" * 218452 + "AA=="},
         done_body(),
-        done_body(target="runner", vm=None, mode="dump", format="text", chunks=98),
+        done_body(target="runner", vm=None, mode="dump", format="text", chunks=24),
         {"step": "failed", "code": "busy"},
     ]
     for body in good:
         assert devicereq.response_body("process.profile", body) == body, body
     bad = [
-        {"step": "chunk", "index": 98, "data": "AAAA"},
+        {"step": "chunk", "index": 24, "data": "AAAA"},
         {"step": "chunk", "index": True, "data": "AAAA"},
         {"step": "chunk", "index": 0, "data": "AA"},
         {"step": "chunk", "index": 0, "data": "!!!!"},
@@ -225,7 +225,7 @@ def test_the_device_answers_follow_their_contract() -> None:
         done_body(bytes="10"),
         done_body(sha256="A" * 64),
         done_body(chunks=0),
-        done_body(chunks=99),
+        done_body(chunks=25),
         {k: v for k, v in done_body().items() if k != "vm"},
         {"step": "progress"},
     ]

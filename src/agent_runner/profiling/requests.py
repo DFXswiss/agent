@@ -40,8 +40,10 @@ from agent_runner.vm.tasks import manager_for
 KIND = "process.profile"
 TARGETS = ("control", "server", "runner")
 CHUNK_BYTES = 160 * 1024
-MAX_CHUNKS = 98
-"""A request takes at most 100 responses (the hub's limit): the chunks, the final `done` and one to spare."""
+MAX_CHUNKS = 24
+"""The command line reads every response of a request in one hub answer of at most `sync.http.MAX_RESPONSE_BYTES`
+(8 MiB); a sealed full chunk is about 291 000 characters, so 24 chunks (3.75 MiB of gzip) and `done` stay below it
+(and far below the hub's 100 responses)."""
 _VM_RE = re.compile(r"^[a-z][a-z0-9-]{0,62}$")
 """A VM ID (`vm-<8 hex>`) or a Lima instance name (`arp-<8 hex>`): `process.profile.request.json` `vm`."""
 CAPTURES = profiler.Captures()

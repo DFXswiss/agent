@@ -14,7 +14,7 @@
         "index": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 97
+          "maximum": 23
         },
         "data": {
           "type": "string",
@@ -82,7 +82,7 @@
         "chunks": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 98
+          "maximum": 24
         }
       },
       "required": [

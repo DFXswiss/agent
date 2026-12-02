@@ -23,7 +23,8 @@ without a root shell and without weakening the session sandbox.
 3. **Never local variables.** One module (`agent_guest/profiler.py`) builds every py-spy command line and refuses one
    with `--locals`; the runner's wrapper takes only a closed list of flags.
 4. **No effect beyond sampling.** `--nonblocking`, one capture per process, bounded duration (300 s), rate (1000/s)
-   and output (64 MiB; 98 chunks of 160 KiB gzip in the answer).
+   and output (64 MiB; at most 24 chunks of 160 KiB gzip in the answer, so that every response of the request
+   together stays below the 8 MiB one hub answer may have for the command line).
 5. **Pinned.** py-spy 0.4.4 by wheel URL and sha256: in the golden (`images/versions.json`) and on the platform
    device's install path (`agent-runner service install --profile platform`); nothing is fetched at capture time.
 

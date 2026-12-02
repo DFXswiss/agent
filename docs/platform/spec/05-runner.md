@@ -1077,7 +1077,8 @@ A platform operator takes a profile of a platform process without a shell in the
   A profile holds function names, file names and line numbers only.
 - **The target runs on.** py-spy runs `--nonblocking` (it reads the target's memory without stopping it); at most
   one capture per process at a time (`busy`, guest `409 state_conflict`); py-spy is killed after the duration plus
-  30 s; the output is bounded (64 MiB before compression, at most 98 chunks of 160 KiB gzip in the answer).
+  30 s; the output is bounded (64 MiB before compression, at most 24 chunks of 160 KiB gzip in the answer: the command line reads every response in one hub answer
+  of at most 8 MiB, and a sealed full chunk is about 291 000 characters).
 - **Pinned binaries.** The guest image installs the binary of the pinned py-spy wheel (`images/versions.json`
   `py_spy*`, sha256) to `/opt/agent-guest/bin/py-spy` (root, 0700). On a platform device `agent-runner service install
   --profile platform` (root) installs the pinned macOS wheel's binary, the root-owned wrapper

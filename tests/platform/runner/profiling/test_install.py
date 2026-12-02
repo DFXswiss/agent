@@ -8,11 +8,14 @@ import hashlib
 import io
 import json
 import os
+import signal
 import stat
 import subprocess
+import time
 import zipfile
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -24,6 +27,7 @@ REPO = Path(__file__).resolve().parents[4]
 FAKE_PYSPY = """#!/bin/sh
 printf '%s\\n' "$*" >> "{log}"
 [ -z "${{FAKE_FAIL:-}}" ] || exit 4
+if [ -n "${{FAKE_SLEEP:-}}" ]; then echo $$ > "{log}.pid"; exec sleep 30; fi
 if [ "$1" = record ]; then
   while [ "$#" -gt 0 ]; do [ "$1" = --output ] && out=$2; shift; done
   printf '{{"profiles": []}}' > "$out"
@@ -166,6 +170,32 @@ def test_without_a_running_runner_or_with_a_failing_py_spy_nothing_is_written(wr
     assert (failed.returncode, failed.stdout, failed.stderr) == (1, "", "profile-runner: failed: py_spy\n")
 
 
+def test_sigterm_ends_the_wrappers_py_spy_and_removes_its_folder(wrapper: tuple[Path, Path]) -> None:
+    """`sudo` forwards the runner's SIGTERM to the wrapper: its py-spy ends with it, nothing keeps running as root."""
+    script, log = wrapper
+    started = subprocess.Popen(
+        ["/bin/sh", str(script), "record", "30", "100"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        env={**os.environ, "FAKE_SLEEP": "1"},
+    )
+    pid_file = Path(f"{log}.pid")
+    deadline = time.monotonic() + 10
+    while not pid_file.exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    started.send_signal(signal.SIGTERM)
+    assert started.wait(10) == 143
+    started.communicate()
+    spy = int(pid_file.read_text())
+    deadline = time.monotonic() + 5
+    while Path(f"/proc/{spy}").exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    with pytest.raises(ProcessLookupError):
+        os.kill(spy, 0)
+    folder = Path(log.read_text().split()[7]).parent
+    assert not folder.exists()
+
+
 # --- ensure and remove -----------------------------------------------------------------------------------------------
 
 
@@ -195,7 +225,7 @@ def test_ensure_installs_the_binary_the_wrapper_and_the_rule(tmp_path: Path, mon
     monkeypatch.setattr(install, "WHEEL_SHA256", hashlib.sha256(data).hexdigest())
     fetch, visudo = Fetch(data), Visudo()
     libexec, rule = tmp_path / "libexec" / "agent-runner-profile", tmp_path / "sudoers.d" / "agent-runner-profile"
-    found = install.ensure("runner", fetch=fetch, run_input=visudo, libexec=libexec, rule=rule)
+    found = install.ensure("runner", fetch=fetch, run_input=visudo, libexec=libexec, rule=rule, **mine(tmp_path))
     binary, wrapper = libexec / f"py-spy-{install.VERSION}", libexec / "profile-runner"
     assert found == {"py_spy": str(binary), "wrapper": str(wrapper), "rule": str(rule)}
     assert fetch.asked == [(install.WHEEL_URL, install.MAX_WHEEL)]
@@ -205,8 +235,42 @@ def test_ensure_installs_the_binary_the_wrapper_and_the_rule(tmp_path: Path, mon
     modes = {path.name: stat.S_IMODE(path.stat().st_mode) for path in (libexec, binary, wrapper, rule)}
     assert modes == {libexec.name: 0o755, binary.name: 0o755, wrapper.name: 0o755, rule.name: 0o440}
     # again: everything is replaced in place
-    install.ensure("runner", fetch=fetch, run_input=visudo, libexec=libexec, rule=rule)
+    install.ensure("runner", fetch=fetch, run_input=visudo, libexec=libexec, rule=rule, **mine(tmp_path))
     assert sorted(path.name for path in libexec.iterdir()) == ["profile-runner", binary.name]
+
+
+def mine(top: Path) -> dict[str, Any]:
+    """The test user stands in for root, below the test's own folder."""
+    return {"root_uid": os.getuid(), "top": top}
+
+
+def test_ensure_writes_nothing_into_a_folder_someone_else_could_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The sudoers rule lets the runner account run the wrapper as root: its folder and every one above it must be
+    root's alone - not another owner's, not group- or world-writable, not a link."""
+    data = wheel()
+    monkeypatch.setattr(install, "WHEEL_SHA256", hashlib.sha256(data).hexdigest())
+
+    def refused(libexec: Path, **given: Any) -> None:
+        with pytest.raises(RunnerError) as raised:
+            install.ensure(
+                "runner", fetch=Fetch(data), run_input=Visudo(), libexec=libexec, rule=tmp_path / "r", **given
+            )
+        assert raised.value.name == "unsafe_directory"
+        assert not (libexec / "profile-runner").exists()
+        assert not (tmp_path / "r").exists()
+
+    refused(tmp_path / "a" / "l", root_uid=os.getuid() + 1, top=tmp_path)  # another owner
+    shared = tmp_path / "shared"
+    shared.mkdir(mode=0o777)
+    shared.chmod(0o777)
+    refused(shared / "l", **mine(tmp_path))  # a writable folder above it
+    real = tmp_path / "real"
+    real.mkdir()
+    (tmp_path / "link").symlink_to(real)
+    refused(tmp_path / "link", **mine(tmp_path))  # the folder itself is a link
+    install.check_tree(real, **mine(tmp_path))
 
 
 def test_ensure_refuses_a_wheel_of_another_digest_and_a_rule_visudo_refuses(
@@ -214,12 +278,12 @@ def test_ensure_refuses_a_wheel_of_another_digest_and_a_rule_visudo_refuses(
 ) -> None:
     libexec, rule = tmp_path / "l", tmp_path / "r"
     with pytest.raises(RunnerError) as raised:
-        install.ensure("runner", fetch=Fetch(wheel()), run_input=Visudo(), libexec=libexec, rule=rule)
+        install.ensure("runner", fetch=Fetch(wheel()), run_input=Visudo(), libexec=libexec, rule=rule, **mine(tmp_path))
     assert raised.value.name == "digest"
     data = wheel()
     monkeypatch.setattr(install, "WHEEL_SHA256", hashlib.sha256(data).hexdigest())
     with pytest.raises(RunnerError) as raised:
-        install.ensure("runner", fetch=Fetch(data), run_input=Visudo(1), libexec=libexec, rule=rule)
+        install.ensure("runner", fetch=Fetch(data), run_input=Visudo(1), libexec=libexec, rule=rule, **mine(tmp_path))
     assert raised.value.name == "sudoers"
     assert not libexec.exists()
     assert not rule.exists()

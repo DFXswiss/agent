@@ -10,19 +10,26 @@ import asyncio
 import base64
 import gzip
 import hashlib
+import json
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import pytest
+from cryptography.hazmat.primitives.asymmetric import ed25519, x25519
 
 from agent_guest import profiler
 from agent_guest.schema import SchemaSet
+from agent_platform import devicereq
+from agent_runner.crypto import request as request_format
+from agent_runner.crypto.encoding import body_json
+from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log import vectors as v
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
 from agent_runner.profiling import requests
+from agent_runner.sync import http
 from agent_runner.vm import tasks as vm_tasks
 from agent_runner.vm.records import VmRow
 
@@ -116,6 +123,32 @@ def log_of(env: Env) -> str:
 
 def test_the_handler_is_registered() -> None:
     assert {"process.profile": requests.capture} == requests.HANDLERS
+
+
+def test_every_chunk_of_the_largest_answer_fits_one_read_of_the_command_line() -> None:
+    """The command line reads every response of a request in one hub answer (at most `MAX_RESPONSE_BYTES`): the
+    largest profile - `MAX_CHUNKS` full chunks, really sealed, and `done` - stays below it, and the command line
+    accepts exactly as many chunks as the device sends."""
+    data = "A" * 218452 + "AA=="
+    full = {"step": "chunk", "index": requests.MAX_CHUNKS - 1, "data": data}
+    assert len(base64.b64decode(data)) == requests.CHUNK_BYTES
+    header = {
+        "v": request_format.VERSION,
+        "id": uuid7(),
+        "user": OPERATOR,
+        "device": pid("device"),
+        "kind": "process.profile",
+        "in_reply_to": uuid7(),
+        "seq": requests.MAX_CHUNKS,
+        "final": False,
+        "ts": "2026-12-02T18:00:00.000Z",
+        "enc_alg": request_format.ENC_ALG,
+    }
+    kem = x25519.X25519PrivateKey.generate().public_key().public_bytes_raw()
+    sealed = request_format.seal_response(header, kem, body_json(full), ed25519.Ed25519PrivateKey.generate())
+    item = len(json.dumps({"seq": requests.MAX_CHUNKS, "envelope": sealed}))
+    assert (requests.MAX_CHUNKS + 1) * item < http.MAX_RESPONSE_BYTES
+    assert devicereq.PROFILE_CHUNKS == requests.MAX_CHUNKS
 
 
 def test_an_operator_profiles_the_runner(rig: Rig) -> None:

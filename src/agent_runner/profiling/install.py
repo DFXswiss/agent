@@ -9,7 +9,8 @@
    for a profile. It takes `record SECONDS RATE [--flag ...]` or `dump [--flag ...]` with the bounds and flags of
    `agent_guest.profiler` - nothing else, in particular never `--locals` - finds the PID of the runner's LaunchDaemon
    itself (`launchctl print system/<label>`), runs py-spy `--nonblocking` and writes the profile to its standard
-   output (a record through a private temporary file that it removes);
+   output (a record through a private temporary file that it removes; on SIGTERM, which `sudo` forwards from the
+   runner, it ends its py-spy and itself);
 3. the sudoers rule `RULE_PATH` (0440, checked with `visudo -c -f -` before it is written): `<runner account> ALL =
    (root) NOPASSWD: <wrapper>` with `env_reset`.
 
@@ -23,6 +24,7 @@ import io
 import os
 import re
 import shutil
+import stat
 import zipfile
 from pathlib import Path
 
@@ -114,9 +116,14 @@ if [ "$mode" = dump ]; then
   exec '{py_spy}' dump --pid "$pid" --nonblocking $flags
 fi
 dir=$(mktemp -d /tmp/agent-runner-profile.XXXXXX)
+spy=
 trap 'rm -rf "$dir"' EXIT
+# sudo forwards the runner's SIGTERM here: py-spy ends with the wrapper, nothing keeps running as root
+trap '[ -z "$spy" ] || kill "$spy" 2>/dev/null; exit 143' TERM INT
 '{py_spy}' record --pid "$pid" --nonblocking --format speedscope --output "$dir/profile.json" \\
-  --duration "$seconds" --rate "$rate" $flags >/dev/null 2>&1 || fail py_spy
+  --duration "$seconds" --rate "$rate" $flags >/dev/null 2>&1 &
+spy=$!
+wait "$spy" || fail py_spy
 cat "$dir/profile.json"
 """
 
@@ -144,6 +151,16 @@ def _write(path: Path, data: bytes, mode: int) -> None:
     os.replace(temporary, path)
 
 
+def check_tree(folder: Path, *, root_uid: int = 0, top: Path = Path("/")) -> None:
+    """`folder` and every directory above it up to `top` is a real directory owned by root and writable by nobody
+    else (as `install.root.check_ancestors` checks the payload): otherwise someone other than root could swap the
+    wrapper the sudoers rule lets the runner account run as root (`profile_install_failed unsafe_directory`)."""
+    for part in (folder, *(parent for parent in folder.parents if parent.is_relative_to(top))):
+        found = part.lstat()
+        if not stat.S_ISDIR(found.st_mode) or found.st_uid != root_uid or found.st_mode & 0o022:
+            raise _failed("unsafe_directory")
+
+
 def ensure(
     account: str,
     *,
@@ -152,8 +169,11 @@ def ensure(
     libexec: Path = Path(host.LIBEXEC),
     rule: Path = Path(RULE_PATH),
     launchctl: str = LAUNCHCTL,
+    root_uid: int = 0,
+    top: Path = Path("/"),
 ) -> dict[str, str]:
-    """Install the pinned py-spy, the wrapper and the sudoers rule for the runner account `account` (root)."""
+    """Install the pinned py-spy, the wrapper and the sudoers rule for the runner account `account` (root); the
+    folder of the wrapper and every one above it must be root's alone (`check_tree`) before anything is written."""
     wheel = fetch(WHEEL_URL, MAX_WHEEL)
     if hashlib.sha256(wheel).hexdigest() != WHEEL_SHA256:
         raise _failed("digest")
@@ -162,8 +182,12 @@ def ensure(
     text = sudoers(account, str(wrapper))
     if run_input([VISUDO, "-c", "-f", "-"], text).returncode != 0:
         raise _failed("sudoers")
-    libexec.mkdir(mode=0o755, parents=True, exist_ok=True)
-    libexec.chmod(0o755)
+    # every folder it creates gets 0755 whatever the caller's umask; one that exists is only checked
+    for part in (*reversed(libexec.parents), libexec):
+        if not part.exists():
+            part.mkdir(mode=0o755)
+            part.chmod(0o755)
+    check_tree(libexec, root_uid=root_uid, top=top)
     _write(binary, binary_from(wheel), 0o755)
     _write(wrapper, wrapper_script(str(binary), launchctl).encode("utf-8"), 0o755)
     rule.parent.mkdir(mode=0o755, parents=True, exist_ok=True)

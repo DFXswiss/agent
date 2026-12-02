@@ -23,6 +23,8 @@ SUDO = "/usr/bin/sudo"
 LIBEXEC = "/usr/local/libexec/agent-runner-profile"
 WRAPPER = f"{LIBEXEC}/profile-runner"
 READ_CHUNK = 64 * 1024
+STOP_SECONDS = 10.0
+"""How long `stop` waits after each signal for the wrapper to end."""
 
 Spawn = Callable[[Sequence[str]], Awaitable[Any]]
 
@@ -51,23 +53,45 @@ async def _read(stream: Any) -> bytes:
     return bytes(data)
 
 
+async def _output(process: Any) -> tuple[bytes, int]:
+    data = await _read(process.stdout)
+    return data, await process.wait()
+
+
+async def _drain(process: Any) -> None:
+    """Read and drop the rest of the output until the wrapper ends (a full pipe would keep its `cat` waiting)."""
+    while await process.stdout.read(READ_CHUNK):
+        pass
+    await process.wait()
+
+
+async def stop(process: Any) -> None:
+    """End a wrapper the runner no longer waits for, without ever blocking the handler: SIGTERM to `sudo`, which
+    forwards it to the root wrapper (the runner account cannot signal root's processes itself), then at most
+    `STOP_SECONDS` of draining; if it still runs, SIGKILL to `sudo` and the handler goes on (the wrapper's py-spy ends
+    with its own `--duration`)."""
+    for send in (process.terminate, process.kill):
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            send()
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(_drain(process), timeout=STOP_SECONDS)
+            return
+
+
 async def capture(options: profiler.Options, *, run: Spawn = spawn, wrapper: str = WRAPPER) -> bytes:
-    """Profile the runner (module docstring); `ProfileError` `failed`, `timeout` or `too_large`."""
+    """Profile the runner (module docstring); `ProfileError` `failed`, `timeout` or `too_large`. The wait is bounded
+    in every case (`stop`), so the handler always returns and frees its capture lock."""
     try:
         process = await run(command(options, wrapper))
     except OSError:
         raise profiler.ProfileError("failed") from None
     try:
-        data = await asyncio.wait_for(_read(process.stdout), timeout=profiler.timeout_of(options))
-        code = await process.wait()
+        data, code = await asyncio.wait_for(_output(process), timeout=profiler.timeout_of(options))
     except TimeoutError:
         raise profiler.ProfileError("timeout") from None
     finally:
         if process.returncode is None:
-            # sudo forwards the signal to the wrapper; one that cannot be sent (already gone) changes nothing
-            with contextlib.suppress(ProcessLookupError, PermissionError):
-                process.kill()
-            await process.wait()
+            await stop(process)
     if code != 0:
         raise profiler.ProfileError("failed")
     return data
