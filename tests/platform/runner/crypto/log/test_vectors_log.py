@@ -154,7 +154,7 @@ def test_orgwide_log_assigns_every_workgroup() -> None:
 
 
 def test_platform_device_joins_by_itself() -> None:
-    """ADR-XE50 (E-50): a certified platform device assigns itself to the organization with its own certified key and
+    """ADR-471 (E-50): a certified platform device assigns itself to the organization with its own certified key and
     reads every workgroup, also a later one; after an admin took it out it stays a principal without workgroups."""
     data = load("log")
     ctx = context(data)

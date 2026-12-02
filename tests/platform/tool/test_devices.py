@@ -82,7 +82,7 @@ def test_list_and_rename(tool: Tool, hub: HubFake, account: User) -> None:
 
 
 def test_list_shows_whom_a_platform_device_serves(tool: Tool, hub: HubFake, account: User) -> None:
-    """ADR-XE50: the hub's `serves` of a platform device (organizations, joined by itself, sessions, VMs) is shown."""
+    """ADR-471: the hub's `serves` of a platform device (organizations, joined by itself, sessions, VMs) is shown."""
     org = private_org(hub, account)
     wg = hub.orgs[org].log.state.default_wg
     device, _seq = assign(tool, hub, wg)

@@ -70,7 +70,7 @@ SECTION_FIELDS: Mapping[str, Callable[[], Any]] = {
     "agent_profiles": lambda: OMIT,
     "local_sessions": list,  # ADR-308: the local sessions on the device's owner's Mac
     "task_modes": lambda: OMIT,
-    "platform_join": lambda: OMIT,  # ADR-XE50: the organizations a platform device may still join
+    "platform_join": lambda: OMIT,  # ADR-471: the organizations a platform device may still join
 }
 """The fields sections provide, with the value of a field no area provides."""
 

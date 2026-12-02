@@ -28,7 +28,7 @@
    to an org that has such an assignment, only when every active device of the org after the batch reports the
    feature `log.org_assign` on its live channel (`409 peer_outdated`, ADR-075 §5: older runners cannot read the new
    entries);
-6b. a batch in which a platform device joins by itself (ADR-XE50), or that adds a device (other than by its own
+6b. a batch in which a platform device joins by itself (ADR-471), or that adds a device (other than by its own
    `accept`) to an org whose log holds such a join, only when every active device of the org after the batch reports
    `log.platform_join` (`409 peer_outdated`: older runners refuse the entry);
 7. the events of the batch through `agent_hub.events.store.append_events` (E1-E9 against the log after the batch,
@@ -314,7 +314,7 @@ def require_org_assign_feature(
 
 
 def _joins(log: VerifiedLog, first: int = 1) -> list[int]:
-    """The `seq` of every entry from `first` on that is a platform device joining by itself (ADR-XE50)."""
+    """The `seq` of every entry from `first` on that is a platform device joining by itself (ADR-471)."""
     return [
         seq
         for seq in range(max(first, 1), log.head.seq + 1)
@@ -323,7 +323,7 @@ def _joins(log: VerifiedLog, first: int = 1) -> list[int]:
 
 
 def require_platform_join_feature(connection: Connection, before: VerifiedLog, after: VerifiedLog) -> None:
-    """ADR-XE50: `409 peer_outdated` (with `detail.devices`) for a batch with a platform device's own join while an
+    """ADR-471: `409 peer_outdated` (with `detail.devices`) for a batch with a platform device's own join while an
     active device of the org (the joining one included) has not announced `log.platform_join`, and for a batch that
     adds a device (other than by its own `accept`) to an org whose log already holds such a join: an older runner
     would refuse the entry (`log_signature`)."""

@@ -136,7 +136,7 @@ export interface HubDevice {
   readonly vms?: readonly DeviceVm[];
   /** The hardware name the device's runner proposed (`name-hint.ts`), absent while none is known. */
   readonly name_hint?: string;
-  /** Platform devices (ADR-XE50, E-50): whom the device serves and how much runs on it (counts only). */
+  /** Platform devices (ADR-471, E-50): whom the device serves and how much runs on it (counts only). */
   readonly serves?: DeviceServes;
 }
 

@@ -1,4 +1,4 @@
-# ADR-XE50: A certified platform device serves every organization with platform access, without an assignment
+# ADR-471: A certified platform device serves every organization with platform access, without an assignment
 
 Status: Accepted (2026-12-02). Amends ADR-075 §3 and §5 (a platform device is no longer assigned only by an admin; the
 order of the devices) and ADR-079 §3 a (platform access no longer waits for an admin's assignment).

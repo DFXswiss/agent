@@ -1,4 +1,4 @@
-"""The field `platform_join` of `GET /v1/device/state` (ADR-XE50): the organizations a platform device may still join
+"""The field `platform_join` of `GET /v1/device/state` (ADR-471): the organizations a platform device may still join
 by itself (`agent_hub.platformjoin.store.joinable`), left out while there is none, so an organization device and a
 platform device that serves every organization get the answer they got before."""
 

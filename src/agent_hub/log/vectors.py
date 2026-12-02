@@ -473,7 +473,7 @@ ORGWIDE_COUNT = 15
 
 
 def platform_join_builder() -> LogBuilder:
-    """A platform device joins the organization by itself (ADR-XE50, E-50): `device_assign_org` signed by the device
+    """A platform device joins the organization by itself (ADR-471, E-50): `device_assign_org` signed by the device
     with the key of its certification; it reads every workgroup, also a later one, until an admin takes it out again
     (it stays a principal and cannot join by itself a second time)."""
     log = LogBuilder()
@@ -1640,7 +1640,7 @@ def _join_args(count: int, **extra: object) -> Json:
 
 
 def _platform_join_valid(joined: LogBuilder, plat: PlatformBuilder) -> Json:
-    """States of the log in which a platform device joins by itself (ADR-XE50): projections and, per state, the
+    """States of the log in which a platform device joins by itself (ADR-471): projections and, per state, the
     workgroups the device is assigned to."""
     verified = verify.verify_log(
         joined.entries, sig_pk("alice"), platform=platform.verify_platform_log(plat.entries, sig_pk("root")).state
@@ -1655,7 +1655,7 @@ def _platform_join_valid(joined: LogBuilder, plat: PlatformBuilder) -> Json:
 
 
 def _platform_join_negatives(ctx: Context, joined: LogBuilder) -> list[Json]:
-    """log.json, ADR-XE50: a platform device joining by itself needs the key of its own certification, at the hub
+    """log.json, ADR-471: a platform device joining by itself needs the key of its own certification, at the hub
     platform access and a valid certification, and never comes back by itself after an admin took it out."""
     neg = ctx.negative
 

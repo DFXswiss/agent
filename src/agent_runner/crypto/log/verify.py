@@ -43,7 +43,7 @@ Support (ADR-096): `support_grant {wg, access}` by an active admin or a user wit
 active release; `support_revoke {wg}` by the same principals while a release is active (archived workgroups
 included). Both `log_rights` otherwise. The revocation owes the rotation of the workgroup (`rotation.lost`).
 
-Platform devices (ADR-XE50, E-50): a `device_assign_org` with `by == device` by a device that was never a principal of
+Platform devices (ADR-471, E-50): a `device_assign_org` with `by == device` by a device that was never a principal of
 the org is the device joining by itself (`platform_join`): L4 under the signing key of the certification its
 `platform_seq` names in the verifier's platform state (`log_signature` without one); at the hub also platform access
 and a still valid certification (`log_rights`). Every other `device_assign_org` stays an admin entry.
@@ -464,7 +464,7 @@ def _rotate(state: OrgState, body: Body) -> OrgState:
 
 
 def platform_join(state: OrgState, body: Body) -> bool:
-    """A platform device assigns itself to the organization (ADR-XE50): `device_assign_org` with `by == device` by a
+    """A platform device assigns itself to the organization (ADR-471): `device_assign_org` with `by == device` by a
     device that was never a principal of the org (an admin's `remove` or `device_unassign_org` keeps it out)."""
     by = body.get("by")
     return body["type"] == "device_assign_org" and by == body.get("device") and state.principals.get(str(by)) is None

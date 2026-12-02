@@ -14,7 +14,7 @@ Differences that follow from the hub being the appender, not a reader:
 - genesis cases go through `POST /v1/orgs` semantics (`create_org`), where the founder key is the caller's registered
   identity; `log_empty`, `L3_founder_not_pinned` (a reader's pinned key) and the reader rules L9/L10 have no hub
   counterpart (the contract requires at least one entry; L10 at the hub is `header_invalid`, tested with events);
-- a platform device's own join (ADR-XE50) is checked against the hub's platform log, so the reader case without a
+- a platform device's own join (ADR-471) is checked against the hub's platform log, so the reader case without a
   platform state has no hub counterpart, and the case without platform access is `platform_access_denied`.
 
 The `admit_*` variants (ADR-060) are appended to their prefix of the vector log `admit` against the platform log with

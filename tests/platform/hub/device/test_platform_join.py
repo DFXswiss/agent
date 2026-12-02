@@ -1,4 +1,4 @@
-"""U-HUB-device-api (ADR-XE50, rule E-50): a certified platform device joins every organization with platform access by
+"""U-HUB-device-api (ADR-471, rule E-50): a certified platform device joins every organization with platform access by
 itself - `platform_join` of `GET /v1/device/state` names the organizations, `POST /v1/device/platform-join` appends
 the device's own `device_assign_org`, the device is assigned to every workgroup (a scheduling candidate) and the
 organization's device list says it joined by itself."""
@@ -95,6 +95,26 @@ def test_a_platform_device_joins_by_itself(world: World, fleet: Fleet) -> None:
     assert [(item["device_id"], item["assigned_org"], item["serves"]) for item in devices] == [
         (device.id, True, {"orgs": 1, "joined_by_itself": True, "sessions": 0, "vms": 0})
     ]
+
+
+def test_a_device_of_an_older_release_cannot_be_added_to_an_org_with_a_join(world: World, fleet: Fleet) -> None:
+    """An admin who adds a device to an organization whose log holds a platform device's own join needs a device that
+    reads such an entry (`log.platform_join`), else `409 peer_outdated`; one of this release is added."""
+    draft = world.private_org()
+    device, _seq = ready(world, fleet)
+    entry = join_entry(world, device, offered(fleet, device)[0])
+    assert post(fleet, device, draft.id, entry).status_code == 200
+    draft.entries.append(entry)
+    draft.submitted = len(draft.entries)
+    older, older_seq = fleet.platform_device()
+    announce(world, older, LOG_ORG_ASSIGN)
+    draft.add("device_assign", draft.founder, device=older.id, wg=draft.default_wg, platform_seq=older_seq)
+    refused = draft.post(draft.founder, draft.wraps(draft.founder, "wg", draft.default_wg, 1, [older]))
+    assert (refused.status_code, refused.json()["error"]) == (409, "peer_outdated")
+    assert refused.json()["detail"]["devices"] == [older.id]
+    announce(world, older, LOG_ORG_ASSIGN, LOG_PLATFORM_JOIN)
+    added = draft.post(draft.founder, draft.wraps(draft.founder, "wg", draft.default_wg, 1, [older]))
+    assert added.status_code == 200, added.text
 
 
 def test_nothing_is_offered_before_the_device_announced_the_feature(world: World, fleet: Fleet) -> None:
@@ -207,5 +227,8 @@ def test_a_device_whose_certification_names_another_device_is_not_certified(worl
     other, _other_seq = ready(world, fleet)
     with world.hub.pool.connection() as connection, connection.transaction():
         connection.execute("UPDATE hub.device SET certified_seq = %s WHERE id = %s", (seq, other.id))
+        assert store.certified_seq(connection, uuid.UUID(other.id), world.hub.config.platform_root_key) is None
+        # a stored seq that names no certification of the verified platform log
+        connection.execute("UPDATE hub.device SET certified_seq = 0 WHERE id = %s", (other.id,))
         assert store.certified_seq(connection, uuid.UUID(other.id), world.hub.config.platform_root_key) is None
         assert store.certified_seq(connection, uuid.UUID(device.id), world.hub.config.platform_root_key) == seq

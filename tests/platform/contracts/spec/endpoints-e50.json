@@ -1,5 +1,5 @@
 {
-  "description": "Endpoint added for rule E-50 (ADR-XE50): a certified platform device joins every organization with platform access by itself; 03-api.md section 6.1.",
+  "description": "Endpoint added for rule E-50 (ADR-471): a certified platform device joins every organization with platform access by itself; 03-api.md section 6.1.",
   "rights": [
     "device"
   ],

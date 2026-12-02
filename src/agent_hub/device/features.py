@@ -22,7 +22,7 @@ announced it (`agent_hub.github.identities.require_feature`, `409 peer_outdated`
 (`github_enablement` of the device state) and never in a private organization. The hub refuses to store a non-empty
 enablement while an active device assigned to a workgroup of the org has not announced it (`409 peer_outdated`).
 
-`log.platform_join` (ADR-XE50, E-50): the runner verifies the `device_assign_org` a platform device signs for itself
+`log.platform_join` (ADR-471, E-50): the runner verifies the `device_assign_org` a platform device signs for itself
 and, on a platform device, joins every organization of `platform_join` in `GET /v1/device/state`. The hub refuses a
 batch with such an entry, and a batch that adds a device to an org whose log holds one, while an active device of the
 org has not announced it (`409 peer_outdated`, `agent_hub.orgs.append`), and offers a device only organizations whose
@@ -64,7 +64,7 @@ LOG_ADMIT = "log.admit"
 LOG_ORG_ASSIGN = "log.org_assign"
 """The runner verifies `device_assign_org` / `device_unassign_org` (ADR-075 section 5)."""
 LOG_PLATFORM_JOIN = "log.platform_join"
-"""The runner verifies a platform device's own `device_assign_org` (ADR-XE50) and joins organizations by itself."""
+"""The runner verifies a platform device's own `device_assign_org` (ADR-471) and joins organizations by itself."""
 LOG_POLICY = "log.policy"
 """The runner verifies the platform log with `platform_policy`, `org_operator_subscriptions` and the role `operator`
 (ADR-079)."""

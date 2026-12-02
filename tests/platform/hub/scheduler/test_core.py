@@ -86,12 +86,12 @@ TABLE: list[tuple[str, list[Candidate], str, int | None]] = [
     ("tie between running VMs: smallest ID", [dev(B, vm="running"), dev(A, vm="running")], A, 2500),
     ("tie between stopped VMs: more free memory", [dev(A, vm="stopped", used=9), dev(B, vm="stopped")], B, 6500),
     ("no free slot and no VM: skipped", [dev(A, free=0, pool=2), dev(B, free=1)], B, 8000),
-    # ADR-XE50: a device with the capacity warning goes after every device without it, its VMs notwithstanding
+    # ADR-471: a device with the capacity warning goes after every device without it, its VMs notwithstanding
     ("no free slot but a running VM: the free device first", [dev(A, free=0, vm="running"), dev(B, free=8)], B, 8000),
     ("no free slot but a stopped VM: the free device first", [dev(A, free=0, vm="stopped"), dev(B, free=8)], B, 8000),
     ("no free slot but a running VM: kept when alone", [dev(A, free=0, vm="running")], A, 2500),
     ("no free slot but a stopped VM: kept when alone", [dev(A, free=0, vm="stopped")], A, 6500),
-    # ADR-XE50: the most free RAM of the real host comes before the level, in steps of one session VM (8 GiB)
+    # ADR-471: the most free RAM of the real host comes before the level, in steps of one session VM (8 GiB)
     (
         "more free host RAM beats a running VM",
         [dev(A, vm="running", host_free=20000), dev(B, host_free=40000)],

@@ -20,7 +20,7 @@ workgroup exists (the former `AGENT_HUB_VMS_PER_WG` is ignored): the free resour
   (`Candidate.keys` False) is skipped as well (it could not open the task).
 - A platform device of an org whose credit is used up (`Candidate.unpaid`, KOR-31, ADR-062) is never chosen; own
   devices of the org still are.
-- The rest is ordered by the free room of the device first (ADR-XE50, rule E-50: sessions, and the work VMs that run
+- The rest is ordered by the free room of the device first (ADR-471, rule E-50: sessions, and the work VMs that run
   beside them, go to the device with the most free room): a device without the capacity warning (`Capacity.low`)
   before one with it, then the most free RAM of the real host (`Capacity.space_rank`, in steps of one session VM,
   `SPACE_STEP_MIB`; a runner that does not report it ranks 0), then (level, most free slots, most free VM
@@ -151,7 +151,7 @@ class Capacity:
 
     @property
     def space_rank(self) -> int:
-        """The free room of the device in the order of the candidates (ADR-XE50, smaller first): minus the RAM the
+        """The free room of the device in the order of the candidates (ADR-471, smaller first): minus the RAM the
         real host has free beyond its reserve (`memory_free_mib`, ADR-364) in steps of `SPACE_STEP_MIB`; 0 for a runner
         that does not report it (its order stays the one of ADR-075 §3)."""
         free = self.optional.get("memory_free_mib")

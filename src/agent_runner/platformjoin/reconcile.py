@@ -1,4 +1,4 @@
-"""Reconcile step `platformjoin` (order 85; ADR-XE50, rule E-50): a certified platform device joins every
+"""Reconcile step `platformjoin` (order 85; ADR-471, rule E-50): a certified platform device joins every
 organization with platform access by itself.
 
 For every item `{org_id, platform_seq, log_head}` of `platform_join` in the desired state (at most `MAX_JOINS` per run)
@@ -10,7 +10,7 @@ the device signs `device_assign_org {device, platform_seq}` with `by` = its own 
 - for an organization in which it is not already an active member of its verified copies.
 
 The entry adds nothing but this device to the organization (the log rules allow it only for a device that was never a
-principal there, ADR-XE50), so a head the hub names wrongly only gets the entry refused. A refusal (`seq_conflict`
+principal there, ADR-471), so a head the hub names wrongly only gets the entry refused. A refusal (`seq_conflict`
 after a concurrent append, `peer_outdated` while a device of the organization runs an older release,
 `platform_access_denied`, a log code) is logged and the item skipped; the next state names it again while it is
 still joinable. Transport errors fail the step (logged by the engine; the next run tries again).

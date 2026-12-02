@@ -329,7 +329,7 @@ from the verified log) and uploads wraps it may create under W2 for: new members
 holds `WK` for, `OK` for org members/devices, and owners' `CK` for eligible devices. Rate: ≤ 200 wraps per
 reconcile.
 
-### 2.5a Joining every organization with platform access (ADR-XE50)
+### 2.5a Joining every organization with platform access (ADR-471)
 
 A certified platform device that announced `log.platform_join` signs, in the reconcile step `platformjoin` (order 85,
 after the catch-up), its own `device_assign_org` for every organization of `platform_join` in `GET /v1/device/state`

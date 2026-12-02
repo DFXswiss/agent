@@ -1,4 +1,4 @@
-"""A platform device joins every organization with platform access by itself (ADR-XE50, rule E-50).
+"""A platform device joins every organization with platform access by itself (ADR-471, rule E-50).
 
 `joinable(connection, device, root_key)` lists, for an active platform device with a valid certification in the
 verified platform log, at most `PAGE` organizations

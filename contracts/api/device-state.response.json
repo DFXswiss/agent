@@ -973,7 +973,7 @@
         },
         "platform_join": {
           "type": "array",
-          "description": "ADR-XE50 (E-50): the organizations with platform access a certified platform device may still join by itself (POST /v1/device/platform-join), oldest first, each with the head its entry must extend and the platform_seq of the device's valid certification; left out while there is none",
+          "description": "ADR-471 (E-50): the organizations with platform access a certified platform device may still join by itself (POST /v1/device/platform-join), oldest first, each with the head its entry must extend and the platform_seq of the device's valid certification; left out while there is none",
           "items": {
             "type": "object",
             "properties": {

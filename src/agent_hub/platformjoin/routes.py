@@ -1,4 +1,4 @@
-"""`POST /v1/device/platform-join` (03-api.md section 6.1, ADR-XE50): a platform device appends its own
+"""`POST /v1/device/platform-join` (03-api.md section 6.1, ADR-471): a platform device appends its own
 `device_assign_org` to an organization with platform access (`agent_hub.platformjoin.store.join`).
 
 Body `{org_id, entry}`; answer `{head: {seq, hash}}`. After the commit the append is published like every other

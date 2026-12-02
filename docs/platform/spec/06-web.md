@@ -1096,7 +1096,7 @@ Without a switch by hand the VM stays on its version; a switch continues the ses
   VMs, active sessions, the limits "sessions per VM" and "VMs" and, per VM, its workgroup and sessions ("vm-… ·
   Research · 3 of 16 sessions") (ADR-075); for a platform device the line "Serves 12 organizations with platform
   access · 5 sessions running in 3 VMs" and, when it joined this organization by itself, "Joined by itself, without an
-  assignment by an admin" (`serves` of the hub's list, ADR-XE50). The rows come from the verified log, the presence from the hub's list (pages of
+  assignment by an admin" (`serves` of the hub's list, ADR-471). The rows come from the verified log, the presence from the hub's list (pages of
   200, newest enrolment first, §7.1): while older pages exist the list ends with the last device the loaded pages
   name, and "Load more" reads the next page; once the hub's list is complete every device of the log is shown (one
   the hub did not send with "status unknown"). The presence poll (every 15 s while visible) and a log change read

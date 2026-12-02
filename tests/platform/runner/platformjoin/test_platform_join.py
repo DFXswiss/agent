@@ -1,4 +1,4 @@
-"""U-RUN-platformjoin (ADR-XE50, rule E-50): the reconcile step signs the device's own `device_assign_org` for every
+"""U-RUN-platformjoin (ADR-471, rule E-50): the reconcile step signs the device's own `device_assign_org` for every
 organization of `platform_join` in the desired state and sends it to the hub; it signs only on a certified platform
 device, only for its own certification, never twice for an organization it acts in, and skips a refusal."""
 

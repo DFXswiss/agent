@@ -176,7 +176,7 @@ def test_org_devices(world: World, fleet: Fleet) -> None:
                 "assigned_wgs": [draft.default_wg],
                 "assigned_org": False,
                 "vms": [],
-                # ADR-XE50: whom the platform device serves and how much runs on it (counts only)
+                # ADR-471: whom the platform device serves and how much runs on it (counts only)
                 "serves": {"orgs": 1, "joined_by_itself": False, "sessions": 0, "vms": 0},
             }
         ]

@@ -1217,7 +1217,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Organisation für alle Aufgaben unbrauchbar.
 - **Umsetzung:** teils – ein zertifiziertes Plattform-Gerät tritt jeder Organisation mit Plattformzugang von selbst
   bei, bekommt deren Schlüssel über den bestehenden Abgleich und nimmt Sitzungen nach freiem Platz auf, ohne
-  Zuweisung durch einen Admin ([ADR-XE50](adr/XE50-platform-devices-serve-every-organization.md)); jede Stelle, die
+  Zuweisung durch einen Admin ([ADR-471](adr/471-platform-devices-serve-every-organization.md)); jede Stelle, die
   heute noch widerspricht, steht unter [Offene Abweichungen](#d-offen).
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet

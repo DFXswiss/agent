@@ -1,4 +1,4 @@
-"""A certified platform device serves every organization with platform access (ADR-XE50, rule E-50).
+"""A certified platform device serves every organization with platform access (ADR-471, rule E-50).
 
 - `store`: which organizations a platform device may still join (`joinable`) and the join itself (`join`): the
   device's own signed `device_assign_org` (`agent_hub.log.verify.platform_join`) through the normal append

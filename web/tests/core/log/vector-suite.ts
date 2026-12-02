@@ -248,7 +248,7 @@ const POSITIVE: Record<string, (data: Any) => Promise<void>> = {
     same(created.canRead(device, 'wg', String(orgwide.entries[5]!.body.wg)), true, 'org device reads a later one');
     same(orgwide.states[6]!.orgAssigned(device), false, 'org assignment ended');
     same(orgwide.states[6]!.assigned(device, String(orgwide.entries[1]!.body.wg)), true, 'explicit stays');
-    // ADR-XE50 (E-50): a certified platform device joins the organization by itself, until an admin takes it out
+    // ADR-471 (E-50): a certified platform device joins the organization by itself, until an admin takes it out
     const joined = await ctx.log({ ...data.platform_join, founder: data.founder });
     same(
       joined.states.map((s) => ({ seq: s.seq, hash: s.head })),
@@ -262,9 +262,7 @@ const POSITIVE: Record<string, (data: Any) => Promise<void>> = {
     );
     same(
       joined.states.map((s, i) =>
-        Object.fromEntries(
-          Object.keys(data.platform_join.device_wgs[i]).map((dev) => [dev, s.deviceWgs(dev)]),
-        ),
+        Object.fromEntries(Object.keys(data.platform_join.device_wgs[i]).map((dev) => [dev, s.deviceWgs(dev)])),
       ),
       data.platform_join.device_wgs,
       'platform join device workgroups',

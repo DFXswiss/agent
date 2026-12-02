@@ -54,7 +54,7 @@
           },
           "serves": {
             "type": "object",
-            "description": "platform devices only (ADR-XE50, E-50): whom the device serves and how much runs on it. orgs: the organizations it is an active member of; joined_by_itself: it joined this organization by its own entry (no admin assigned it); sessions and vms: its occupying sessions and live VMs over every organization (counts only, no IDs of other organizations)",
+            "description": "platform devices only (ADR-471, E-50): whom the device serves and how much runs on it. orgs: the organizations it is an active member of; joined_by_itself: it joined this organization by its own entry (no admin assigned it); sessions and vms: its occupying sessions and live VMs over every organization (counts only, no IDs of other organizations)",
             "properties": {
               "orgs": {
                 "$ref": "../common.json#/$defs/count"

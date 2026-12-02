@@ -18,7 +18,7 @@
   state, presence (`last_seen_at` = the last heartbeat while connected), agent version, capacity, `capacity_low`, the
   workgroups it is assigned to, `assigned_org` (assigned to the whole organization) and `vms` (live VMs of the
   workgroups the user can read, with workgroup and occupying sessions, ordered by VM ID) and `name_hint` (as above);
-  newest enrolment first. A platform device also carries `serves` (ADR-XE50, rule E-50): the number of organizations
+  newest enrolment first. A platform device also carries `serves` (ADR-471, rule E-50): the number of organizations
   it serves (it joins every organization with platform access by itself), whether it joined this one by itself, and
   its occupying sessions and live VMs over every organization - counts only, nothing about other organizations.
 
@@ -251,7 +251,7 @@ def org_devices(
 
 
 def _serves(row: tuple[Any, ...]) -> dict[str, Any]:
-    """`serves` of a platform device of `org_devices` (ADR-XE50): the organizations it serves, whether it joined this
+    """`serves` of a platform device of `org_devices` (ADR-471): the organizations it serves, whether it joined this
     one by itself, and its occupying sessions and live VMs over every organization; left out for an org device."""
     if row[1] != "platform":
         return {}
