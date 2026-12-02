@@ -108,7 +108,7 @@ every other end must say why.
    Call workvm_exec again") in time and starts nothing; the mirror goes on in the background, so the repetition finds
    it done or joins it (`push` runs the mirrors of a VM and session one after the other). For a call the runner does
    not answer at all, the guest's `timeout` now says: do not repeat yet, look with `workvm_status` whether the command
-   started, repeat only when it did not (guest 0.21.0).
+   started, repeat only when it did not (guest 0.23.0).
 6. **`workvm_sync from_vm` times out by the size of the target directory (finding, not changed here).** Another task
    (2026-12-02, 01:19 and 01:20 MEZ) brought one new file back into a workspace directory of 7,380 files: twice
    `timeout`, the workspace unchanged; a small new directory came back at once. The return path copies the whole
@@ -136,6 +136,16 @@ every other end must say why.
    `to_vm` does not send them back; (4) `from_vm` under the mirror lock of the VM and session, waited for within the
    guest's budget like `workvm_exec`'s mirror here (answer in time that it goes on, the next call joins it).
    Until then: bring back a small directory (`path` of the new files only), not a large tree.
+   A second case (2026-12-02, 06:06-06:08 MEZ): 32 PNG files (1.05 MB; 24 changed, 8 new) into a directory of 7,380
+   files: `from_vm` of the directory timed out and nothing arrived; `from_vm` of one file as `path` answered
+   `unavailable` "did not answer as expected" twice; the same 32 files as a small directory came back at once (03:04).
+   The file path fails in the helper: `pack ROOT` opens ROOT as a directory (`open_root` -> `SyncError("root not a
+   directory")`, exit 2), the runner reads `workvm_sync_failed` and answers `unavailable`; and a file could not be
+   imported either, the guest import always installs a directory. Expected and part of the change of its own above:
+   only what differs crosses (7,380 files in seconds), a single file is a valid `path` in both directions, and a
+   `from_vm` that outlasts the call answers in time what has arrived so far and goes on. It lands in the follow-up of
+   this pull request (a guest and contract change), not here. The nesting the same task saw on the way there
+   (`baselines-new/baselines-new`) is point 7, fixed here.
 7. **Two defects found by other tasks (HOT-59, 2026-12-02).**
    - **Self-test jobs in the image.** Even the image rebuilt at 02:25 MEZ carried two `killed` jobs of its own build
      (`echo selftest-$((6*7)); sleep 30`): `workvm-job selftest` (run by the provisioning and again by the smoke step)
@@ -148,7 +158,35 @@ every other end must say why.
      `src/agent_runner/workvm/manager.py`; the same in `Macs.push`, `src/agent_runner/mac/manager.py`). The names are
      now relative to ROOT (prefix empty); the manager tests check the applied root and the member names. A `path`
      mirrored before this fix left its doubled copy in the VM; a later `to_vm` of the whole workspace does not remove
-     it (it is outside the mirror manifest of that path).
-8. **Open, outside this change.** The work image must be rebuilt (`agent-runner workvm image build`) for 2.–4. to
+     it (it is outside the mirror manifest of that path). Reproduced live (05:15 MEZ, a runner without this fix):
+     `workvm_sync to_vm path=repos/dfxswiss/agent/src/agent_runner/workvm` produced
+     `.../src/agent_runner/workvm/repos/dfxswiss/agent/src/agent_runner/workvm/...` in the VM.
+8. **A subagent released the task VM (HOT-58, 2026-12-02 03:24-03:27 MEZ).** Two review subagents requested
+   `workvm.release` at 03:24:20 and 03:25:24; the task VM went with the main session's running test, a new one
+   started at 03:27, and the second reviewer got `released: false`. `WorkVms.release` released the scope `task` by
+   default for every session, a subagent included, whatever ran in it. The answers fit this and not the reload of the
+   runner at 03:21: a restart keeps the VMs of sessions (HOT-42), and had it taken the VM the first release would have
+   found none either; the second `false` is the VM the first release had already deleted. The results of the other
+   task's operations and the runner log are not readable from here, so this rests on the code and those answers.
+   Now a subagent's release of the task VM is refused (`rights_denied`; it may release its own VM with scope
+   `session`), and the main session's only while no other session uses it - no tool call in progress and no running
+   job it did not start (a job from before a restart counts as another's, an unreadable VM as used).
+9. **The mirror in the first minutes of a VM, and a mirror that deleted everything (measured 2026-12-02, 05:10-05:19
+   MEZ in a fresh work VM, 12,092 files).**
+   - The VM answered at once, yet its first `workvm-job apply` arrived at 05:13:32, about two minutes after the first
+     call; three calls timed out meanwhile and none reached the VM. The time goes before the VM, in the full guest
+     export of a fresh VM (no `known`) and its checks on the runner. With this change the call says so in time and
+     the mirror goes on (point 5); making the first export faster belongs to the follow-up of point 6. Every call that
+     timed out started its command later all the same (four jobs, the old runner) - point 4, observed again.
+   - The `apply .` of 05:16:36 deleted every mirrored file (7,965 left, all made in the VM: `__pycache__`, `egg-info`);
+     a command that started at once found its sources missing; the next mirror (05:18:39) wrote them again. The
+     runner deletes what the last mirror had and the new export does not list (`sync.plan_push`). At that minute a
+     `github.merge_base` of this task rewrote the repository directory of the workspace: the export ran while the
+     directory was being replaced and listed almost nothing. Any platform operation that rewrites the workspace
+     (checkout, merge, from_vm import) during a mirror can do this. Found on the way and fixed: a path the guest
+     **skipped** (`unreadable`: another owner or a read error; a link; a directory too deep) was deleted in the VM as
+     if gone; now it keeps its entry and is never deleted (`plan_push`). A guard against a workspace rewritten during
+     an export belongs to the follow-up as well.
+10. **Open, outside this change.** The work image must be rebuilt (`agent-runner workvm image build`) for 2.–4. to
    reach the VMs, the golden image for the guest message and its masked units. A restart of the runner still leaves
    the final `workvm.run` event of a job that ran across it unwritten, and a test run still ends with it (`restart`).

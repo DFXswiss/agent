@@ -237,6 +237,35 @@ def test_release_deletes_the_vm_of_the_scope(world: World) -> None:
     assert session_release == {"released": False}
 
 
+def test_a_subagent_cannot_release_the_task_vm_and_nobody_releases_it_under_anothers_job(world: World) -> None:
+    """HOT-60: two review subagents released the task VM of their main session (`released: true`, then `false` for
+    the second one, the VM gone) together with the main session's running test."""
+    world.scripts["pytest -q"] = (b"running\n", "running", None)
+    reviewer = session(CHILD, parent_id=SESSION)
+
+    async def body(vms: WorkVms) -> tuple[list[tuple[str, bool]], tuple[str, bool], dict[str, Any]]:
+        await request(vms)
+        await vms.call(None, session(), "workvm_exec", {"command": "pytest -q", "sync": "none"})
+        refusals: list[tuple[str, bool]] = []
+        for params in ({}, {"scope": "task"}):
+            with pytest.raises(OperationFailed) as caught:
+                await vms.release(reviewer, params)
+            refusals.append((caught.value.code, caught.value.message == manager_module.SUBAGENT_RELEASE))
+        # a running job the main session did not start (another session's, or one from before a restart)
+        world.helper.jobs["j-111111111111"] = Job(command="npx vitest run")
+        with pytest.raises(OperationFailed) as busy:
+            await vms.release(session(), {})
+        del world.helper.jobs["j-111111111111"]
+        # its own running job does not keep the main session from releasing the VM
+        released = await vms.release(session(), {})
+        return refusals, (busy.value.code, busy.value.message == manager_module.IN_USE), released
+
+    refusals, busy, released = world.run(body)
+    assert refusals == [("rights_denied", True), ("rights_denied", True)]
+    assert busy == ("rights_denied", True)
+    assert released["released"] is True
+
+
 # -- lifecycle -------------------------------------------------------------------------------------------------
 
 

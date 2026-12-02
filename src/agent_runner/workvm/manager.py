@@ -132,6 +132,14 @@ NOT_READY = (
     " state of the platform: tell the user, then request it again in a few minutes."
 )
 NO_VM = "No work VM: request one with request_operation type workvm.request."
+SUBAGENT_RELEASE = (
+    "A subagent may not release the work VM of its task: the main session and other subagents work in it. Release your"
+    " own VM with scope session, or leave the task VM to the main session."
+)
+IN_USE = (
+    "The work VM of the task is in use by another session (a call or a job of it is running); it was not released."
+    " Wait until its work has ended, or release your own VM with scope session."
+)
 MIRRORING = (
     "The workspace is still being mirrored into the work VM (this mirror takes longer than the call may wait, for"
     " example the first one of a large workspace); the command was not started. Call workvm_exec again: the mirror goes"
@@ -1106,12 +1114,38 @@ class WorkVms:
         }
 
     async def release(self, session: LocalSession, params: Mapping[str, Any]) -> dict[str, Any]:
+        """Tear down the VM of the scope (`task` by default, `session`: the session's own VM). The task VM is shared
+        (HOT-60): a subagent may not release it (`rights_denied`, `SUBAGENT_RELEASE`: two review subagents released
+        the task VM of their main session with its running test), and the main session only while no other session
+        uses it - no tool call in progress and no running job the main session did not start (`rights_denied`,
+        `IN_USE`; a job started before a restart of the runner counts as another's)."""
         own = session.id if params.get("scope", "task") == "session" else None
         vm = await records.for_scope(self.deps.db, task_id=session.task_id, session_id=own)
         if vm is None:
             return {"released": False}
+        if own is None and session.parent_id is not None:
+            raise OperationFailed("rights_denied", message=SUBAGENT_RELEASE)
+        if own is None and await self._used_by_others(vm, session):
+            raise OperationFailed("rights_denied", message=IN_USE)
         await self.delete(vm, reason="released")
         return {"released": True, "workvm_id": vm.id}
+
+    async def _used_by_others(self, vm: WorkVm, session: LocalSession) -> bool:
+        """A tool call is in progress in the VM (the releasing session runs an operation, not a call) or a job runs
+        that this session did not start; an unreadable VM counts as used (nothing is torn down on a guess)."""
+        if self.calls[vm.id]:
+            return True
+        if vm.state != "running":
+            return False
+        try:
+            listed = await self._jobs(vm)
+        except WorkVmError:
+            return True
+        for job in listed:
+            run = self.runs.get(str(job["job_id"]))
+            if job["state"] == "running" and (run is None or run.identity.session_id != session.id):
+                return True
+        return False
 
     async def delete(self, vm: WorkVm, *, reason: str) -> None:
         """Tear the VM down (temporary VMs, ADR-059 decision 8): record its runs, keep their logs, delete it, record

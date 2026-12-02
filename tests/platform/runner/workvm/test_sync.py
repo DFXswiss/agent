@@ -360,6 +360,20 @@ def test_plan_push_against_nothing_and_against_a_mirror() -> None:
     assert later == sync.PushPlan(["b"], ["gone"], first.manifest)
 
 
+def test_plan_push_never_deletes_what_the_guest_skipped() -> None:
+    """HOT-60: a file the export skipped (unreadable for a moment, a link, below a skipped directory) is still in the
+    workspace; deleting it in the VM lost it there."""
+    export = sync.Export(
+        {"a": sync.FileEntry(1, sha(b"a"))},
+        [{"path": "busy.log", "reason": "unreadable"}, {"path": "deep", "reason": "unreadable"}],
+    )
+    before = {"a": sha(b"a"), "busy.log": sha(b"l"), "deep/x/y.txt": sha(b"y"), "gone": sha(b"g"), "deeper": sha(b"d")}
+    plan = sync.plan_push(before, export)
+    assert plan.changed == []
+    assert plan.deleted == ["deeper", "gone"]  # `deeper` is not below `deep`
+    assert plan.manifest == {"a": sha(b"a"), "busy.log": sha(b"l"), "deep/x/y.txt": sha(b"y")}
+
+
 def test_write_push_tar_writes_deletions_directories_and_changed_files(tmp_path: Path) -> None:
     files = {"top.txt": b"top", "src/lib/m.c": b"int m;", "same": b"s"}
     tar = write_export(tmp_path / "e.tar", files)
