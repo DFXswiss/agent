@@ -118,5 +118,6 @@
   "by.file": "token file",
   "by.device": "platform device",
   "old": "old ({age})",
+  "old.mark": "old",
   "unnamed": "subscription"
 }

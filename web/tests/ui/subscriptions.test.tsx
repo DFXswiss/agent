@@ -383,8 +383,8 @@ describe('the review of KOR-68', () => {
     toggle(provider, true);
     expect(within(account(id(1))).getByTestId('subscriptions.account.free')).toHaveTextContent('0% free');
     expect(within(account(id(1))).getByTestId('subscriptions.account.bar')).toHaveAttribute('aria-valuenow', '0');
-    // the old reading is marked on its line (level 2); source and age in its details (level 3)
-    expect(within(account(id(1))).getByTestId('subscriptions.account.old')).toHaveTextContent('old (2 h ago)');
+    // the old reading is marked on its line (level 2); source and age – once – in its details (level 3)
+    expect(within(account(id(1))).getByTestId('subscriptions.account.old')).toHaveTextContent(/^· old$/);
     expect(within(account(id(2))).queryByTestId('subscriptions.account.old')).toBeNull();
     for (const found of screen.getAllByTestId('subscriptions.account.details')) toggle(found, true);
     const ages = (await screen.findAllByTestId('subscriptions.account.age')).map((found) => found.textContent);
@@ -1335,7 +1335,8 @@ describe('the page', () => {
     // measure only without a reading: in "View only", its status in place of a figure, no mark of its own
     expect(account(id(3)).closest('[data-category]')).toHaveAttribute('data-category', 'view');
     expect(spare.queryByTestId('subscriptions.account.view-only')).toBeNull();
-    expect(spare.getByTestId('subscriptions.account.none')).toHaveTextContent('not logged inLog in now');
+    expect(spare.getByTestId('subscriptions.account.none')).toHaveTextContent(/^not logged in$/);
+    expect(spare.getByTestId('subscriptions.account.login')).toHaveTextContent('Log in now');
     // "Log in now" opens the login of KOR-69 for this record on the page; without a capable device it ends with a
     // message
     fireEvent.click(spare.getByTestId('subscriptions.account.login'));
@@ -1612,6 +1613,29 @@ describe('the (i) of every figure and the categories (2026-12-02)', () => {
     fireEvent.click(within(used).getByTestId('subscriptions.account.why.close'));
     // Bo has no figure: no (i)
     expect(within(account(id(2))).queryByTestId('subscriptions.account.why')).toBeNull();
+  });
+
+  it('names an unnamed subscription by its address once and offers "Log in now" also with a last measurement', async () => {
+    const t = await world();
+    t.client.on(LIST, () => ({
+      subscriptions: [
+        item(1, {
+          reading: measured([win('seven_day', 30, NOW + 86400_000)]),
+          state: state(true, 'seven_day'),
+        }),
+      ],
+    }));
+    // logged out in the settings: no token, its last reading and the hub's state stay
+    await serveRecord(t, 1, { kind: 'setup_token', email: 'seat-9@example.com', use: POOL });
+    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    toggle(await screen.findByTestId('subscriptions.section'), true);
+    const found = within(account(id(1)));
+    expect(found.getByTestId('subscriptions.account.toggle')).toHaveTextContent(/^▶seat-9@example\.com$/);
+    expect(found.getByTestId('subscriptions.account.free')).toHaveTextContent('net 70% free');
+    fireEvent.click(found.getByTestId('subscriptions.account.login'));
+    expect(await screen.findByTestId('subscriptions.login')).toHaveAttribute('data-key', id(1));
+    toggle(found.getByTestId('subscriptions.account.details'), true);
+    expect(fact(id(1), 'status')).toBe('not logged in');
   });
 
   it('explains a used-up subscription whose release is unknown', async () => {

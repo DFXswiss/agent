@@ -51,6 +51,8 @@ const TOGGLE = 'flex min-h-11 min-w-11 items-center gap-x-2 text-left';
 const NONE = 'text-sm text-gray-700 sm:col-span-2';
 const FREE = 'flex items-center justify-end gap-x-1 text-right text-sm whitespace-nowrap tabular-nums';
 const TRIANGLE = 'w-3 shrink-0 text-xs text-gray-600';
+/** What a subscription that needs something asks for, in its sentence: a full touch target (06-web.md section 12.1). */
+const ACTION = 'inline-flex min-h-11 items-center font-semibold text-blue-800 underline';
 
 /** Opens a login of a subscription where it is shown (the full page); without it the line links to it. */
 export type OnLogin = (row: SubscriptionRow) => void;
@@ -113,17 +115,13 @@ export function NeedLine({
           <>
             {' – '}
             {onLogin === undefined ? (
-              <Link
-                to={loginPath(row)}
-                className="font-semibold text-blue-800 underline"
-                data-testid="subscriptions.need.action"
-              >
+              <Link to={loginPath(row)} className={ACTION} data-testid="subscriptions.need.action">
                 {label}
               </Link>
             ) : (
               <button
                 type="button"
-                className="font-semibold text-blue-800 underline"
+                className={ACTION}
                 onClick={() => onLogin(row)}
                 data-testid="subscriptions.need.action"
               >
@@ -303,13 +301,15 @@ function Account({
                 <Triangle open={open} />
                 <span className="min-w-0">
                   <span className="font-medium">{name}</span>
-                  {row.email !== null && <span className="text-gray-600"> {row.email}</span>}
+                  {/* the address once: an unnamed subscription is named by it already */}
+                  {row.email !== null && row.email !== name && <span className="text-gray-600"> {row.email}</span>}
                 </span>
               </button>
               {only && !full && <ViewOnlyMark testId="subscriptions.account.view-only" />}
-              {old && read !== null && (
+              {/* the mark only: the age of the measurement is on the third level */}
+              {old && (
                 <span className="font-semibold text-red-800" data-testid="subscriptions.account.old">
-                  · {t('subscriptions.old', { age: age(read, now) })}
+                  · {t('subscriptions.old.mark')}
                 </span>
               )}
             </span>
@@ -336,6 +336,18 @@ function Account({
                 </span>
               )}
               <NeedLine row={row} now={now} {...(onLogin !== undefined && { onLogin })} />
+              {/* a further subscription without a token logs in again (on the page), also one that keeps its last
+                  measurement */}
+              {onLogin !== undefined && row.status === 'not_logged_in' && row.source === 'record' && !row.primary && (
+                <button
+                  type="button"
+                  className="inline-flex min-h-11 items-center self-start font-semibold text-blue-800 underline"
+                  onClick={() => onLogin(row)}
+                  data-testid="subscriptions.account.login"
+                >
+                  {t('subscriptions.login')}
+                </button>
+              )}
             </span>
           </span>
           {none !== null ? (
@@ -343,17 +355,6 @@ function Account({
               {none === 'status'
                 ? t(`subscriptions.status.${row.status}`, { code: row.code ?? '' })
                 : t(`subscriptions.${none}`)}
-              {/* a further subscription without a token logs in again (on the page) */}
-              {onLogin !== undefined && row.status === 'not_logged_in' && row.source === 'record' && !row.primary && (
-                <button
-                  type="button"
-                  className="ml-2 min-h-11 font-semibold text-blue-800 underline"
-                  onClick={() => onLogin(row)}
-                  data-testid="subscriptions.account.login"
-                >
-                  {t('subscriptions.login')}
-                </button>
-              )}
             </span>
           ) : (
             <>

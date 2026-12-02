@@ -118,5 +118,6 @@
   "by.file": "Token-Datei",
   "by.device": "Plattformgerät",
   "old": "alt ({age})",
+  "old.mark": "alt",
   "unnamed": "Abo"
 }
