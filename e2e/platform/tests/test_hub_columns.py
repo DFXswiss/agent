@@ -91,6 +91,17 @@ def test_values_sql_checks_only_text_like_columns() -> None:
     assert values_sql([Column("audit", "seq", "audit", "number")]) is None
 
 
+def test_a_uuid_list_fits_an_array_and_is_not_checked_as_text() -> None:
+    # `unnest` of a uuid[] yields uuids, which the token pattern of `codes` cannot compare (migration 0061)
+    entry = MAP[("device_presence", "inbox_drained")]
+    assert entry == Column("device_presence", "inbox_drained", "metrics", "uuids")
+    assert checked([{"table": "device_presence", "column": "inbox_drained", "type": "ARRAY"}]) == [entry]
+    assert values_sql([entry]) is None
+    assert report([{"table": "device_presence", "column": "inbox_drained", "type": "uuid"}], [])["problems"][0] == (
+        "device_presence.inbox_drained: type uuid does not hold uuids"
+    )
+
+
 def test_checked_skips_unknown_columns_and_wrong_types() -> None:
     columns = [
         {"table": "audit", "column": "detail", "type": "jsonb"},
