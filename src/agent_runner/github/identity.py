@@ -33,8 +33,11 @@ a hub cannot change them. `usable_in` reads the enablement for one record and ca
    operator's organization whose body has `source:"operator"`, among the cached records of that organization (listed
    at the hub first when none is cached, `identities.known`).
 
-Nothing usable is `github_not_connected` (held). A hub that cannot be reached while a record is needed is
-`upstream_error` (a pre-check is not retried; the session may ask again).
+Nothing usable is `github_not_connected` (held) - on a device that may hold H's credential key (`cache.eligible`:
+the verified logs make it a `cred` reader of H). On any other device H's connection never arrives, whatever H
+connects: that is `identity_unavailable` at once (`NOT_READER`, not held), naming why (ADR-060 admission without own
+join, or a join by an agent that was replaced since, ADR-082 section 9.1) and the repair. A hub that cannot be
+reached while a record is needed is `upstream_error` (a pre-check is not retried; the session may ask again).
 
 **Account check** (`resolved`, ADR-078 section 4): before the type's own pre-check, `GET /user` with the resolved
 identity's token must name the GitHub account the record says (`user_id`); another account, or a record without
@@ -61,7 +64,7 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
-from agent_runner.credentials import acting, identities
+from agent_runner.credentials import acting, cache, identities
 from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused
 from agent_runner.credentials.identities import ORG, USER, Identity
 from agent_runner.github import ops, selection
@@ -80,6 +83,13 @@ FORBIDDEN = (
 HUB_FAILED = "The GitHub identity could not be read from the hub."
 OTHER_ACCOUNT = "The GitHub identity's token belongs to another GitHub account than the identity; connect it again."
 ACCOUNT_FAILED = "The GitHub account of the identity could not be checked."
+NOT_READER = (
+    "Your own GitHub connection cannot reach this device: the verified membership log does not let the devices of this"
+    " organization hold your credentials. Either an admin admitted you without your own join (join again with your own"
+    " invitation), or the agent that joined for you was replaced and no agent of yours has been added to this"
+    " organization since. Then run `agent-platform credentials rotate --force` so this device receives your key."
+    " Until then a company account enabled for this workgroup can act (`github.list_identities`)."
+)
 OWN, TASK_ORG, OPERATOR = "own", "task_org", "operator"
 CHECKED = "github_identity_checked"
 
@@ -124,6 +134,10 @@ def not_connected() -> CheckFailed:
 
 def forbidden() -> CheckFailed:
     return CheckFailed("identity_forbidden", message=FORBIDDEN)
+
+
+def not_reader() -> CheckFailed:
+    return CheckFailed("identity_unavailable", message=NOT_READER)
 
 
 def operator_org(context: Any) -> str | None:
@@ -281,7 +295,8 @@ async def resolve(request: PrecheckRequest) -> Resolved:
         raise not_connected() from None
     found = await primary(context, operation) or await _operator(context, book, request, user)
     if found is None:
-        raise not_connected()
+        # waiting helps only a device that may hold H's credential key; any other never receives H's connection
+        raise not_connected() if cache.eligible(context, user) else not_reader()
     return found
 
 

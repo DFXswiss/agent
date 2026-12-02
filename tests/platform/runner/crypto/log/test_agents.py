@@ -168,6 +168,31 @@ def test_genesis_and_accept_record_the_agent_that_signed_them() -> None:
     assert set(agent_member("bot2", "bob", 1)) == {"id", "pub", "gen", "cert"}
 
 
+def test_a_later_agent_add_of_the_user_anchors_its_membership_anew() -> None:
+    """ADR-082 section 9.1 as amended: a re-pairing (the successor added by the user or by itself) never ends the
+    consent of an org the former agent joined; a membership the user joined by its own key stays anchored by it."""
+    log = _verify(agents_builder().entries)
+    bob, carol = pid("bob"), pid("carol")
+    assert log.state_at(12).principals[bob].join_agent == pid("bot2")
+    assert log.state_at(13).principals[bob].join_agent is None  # bob added bot5 with his own key
+    assert log.state_at(6).principals[carol].join_agent is None  # carol joined and added bot3 herself
+    assert log.state_at(12).principals[carol].join_agent is None  # bot4 adding itself changes no own join
+    assert log.state.principals[bob].join_agent == pid("bot5")  # the rejoin through bot5 is its own proof
+    # alice's successor adds itself to the org `bot` joined for her: the org's devices read her `CK` again
+    other = _verify(other_org_builder().entries).state
+    superseded = log.state
+    assert pid("device") not in wraps.cred_readers([superseded, other], pid("alice"))
+    reanchored = agents_builder()
+    reanchored.agent_add("bot6", "bot6", "alice", 2)  # 20, by the agent itself
+    state = _verify(reanchored.entries).state
+    assert state.principals[pid("alice")].join_agent == pid("bot6")
+    assert wraps.cred_readers([state, other], pid("alice")) == {pid("alice"), pid("bot6"), pid("device")}
+    # ...and once that agent is revoked too (superseded by generation 3 elsewhere), the consent waits for the next
+    newer = other_org_builder()
+    newer.agent_add("alice", "bot7", "alice", 3)
+    assert pid("device") not in wraps.cred_readers([state, _verify(newer.entries).state], pid("alice"))
+
+
 def test_the_agents_log_is_appended_at_the_hub() -> None:
     entries = agents_builder().entries
     log = verify.append_entries(None, entries, founder=ALICE, now=parse_time(ts(60)))

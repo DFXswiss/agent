@@ -2618,6 +2618,7 @@ def build_wraps() -> Json:
             "agents": agents.entries,
             "agents_other_org": other.entries,
             "edge_agent": agent_section.pop("edge_agent"),
+            "agents_reanchored": agent_section.pop("agents_reanchored"),
             **{name: log.entries for name, log in revocation_logs.items()},
             "support": support_builder().entries,
         },
@@ -2652,6 +2653,11 @@ def _agent_wraps_part(ctx: Context, agents: LogBuilder, edge: LogBuilder) -> tup
     founder = sig_pk("alice")
     agents_ref = {"log": _ref("agents", AGENTS_COUNT), "founder": founder}
     other_ref = {"log": _ref("agents_other_org", 2), "founder": founder}
+    # alice's successor `bot6` adds itself to the org `bot` joined for her: that org is anchored anew (section 9.1)
+    reanchored = agents.copy()
+    reanchored.agent_add("bot6", "bot6", "alice", 2)  # 20
+    ctx.logs["agents_reanchored"] = reanchored.entries
+    reanchored_ref = {"log": _ref("agents_reanchored", AGENTS_COUNT + 1), "founder": founder}
 
     def args(wrapper: str, scope: str, scope_id: str, epoch: int, recipient: str, **extra: object) -> Json:
         wrapped = make_wrap(wrapper, scope, scope_id, epoch, recipient)
@@ -2675,6 +2681,7 @@ def _agent_wraps_part(ctx: Context, agents: LogBuilder, edge: LogBuilder) -> tup
         ("cred_owner_for_its_agent", cred("alice", "bot", [agents_ref])),
         ("cred_agent_for_device", cred("bot", "device", [agents_ref])),
         ("cred_superseding_agent", cred("alice", "bot6", [agents_ref, other_ref])),
+        ("cred_device_of_org_anchored_anew_by_successor", cred("alice", "device", [reanchored_ref, other_ref])),
     ):
         ctx.run("check_cred_wrap", case)
         cred_valid.append({"name": name, "args": case})
@@ -2719,6 +2726,7 @@ def _agent_wraps_part(ctx: Context, agents: LogBuilder, edge: LogBuilder) -> tup
         for logs, owner in (
             ([agents_ref], "alice"),
             ([agents_ref, other_ref], "alice"),
+            ([reanchored_ref, other_ref], "alice"),
             ([agents_ref], "bob"),
             ([agents_ref], "carol"),
         )
@@ -2786,6 +2794,7 @@ def _agent_wraps_part(ctx: Context, agents: LogBuilder, edge: LogBuilder) -> tup
             ],
         },
         "edge_agent": edge_agent.entries,
+        "agents_reanchored": reanchored.entries,
     }
     return section, invalid
 

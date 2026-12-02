@@ -2390,7 +2390,6 @@
           },
           {
             "consented": true,
-            "join_agent": "01a1ee56-5e00-79e5-9de8-a33cd8e0b918",
             "joined_seq": 3,
             "kind": "user",
             "platform_seq": null,
@@ -2582,7 +2581,6 @@
           },
           {
             "consented": true,
-            "join_agent": "01a1ee56-5e00-79e5-9de8-a33cd8e0b918",
             "joined_seq": 3,
             "kind": "user",
             "platform_seq": null,
@@ -2777,7 +2775,6 @@
           },
           {
             "consented": true,
-            "join_agent": "01a1ee56-5e00-79e5-9de8-a33cd8e0b918",
             "joined_seq": 3,
             "kind": "user",
             "platform_seq": null,
