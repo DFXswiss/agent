@@ -1,4 +1,4 @@
--- 0063_device_pull_epochs: a newly assigned device does not replay the event history it can never open (03-api.md
+-- 0061_device_pull_epochs: a newly assigned device does not replay the event history it can never open (03-api.md
 -- section 6.1 `GET /v1/device/pull`, 05-runner.md section 2.3; 02-data-model.md sections 2.1 and 3).
 --
 -- `event_scope_epoch` lets the device pull find the first event of a scope sealed with an epoch the device held

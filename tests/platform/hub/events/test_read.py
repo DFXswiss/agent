@@ -284,10 +284,10 @@ OLD_EVENTS = (
 
 
 def test_the_first_page_of_a_held_epoch_is_read_in_index_order(scene: Scene, owner: psycopg.Connection[Any]) -> None:
-    """The device pull (`agent_hub.device.pull`): `first_seq` probes `event_scope_epoch` (migration 0063) per epoch,
-    and the page with `min_epoch` stays on the primary key in page order. With these statistics a range of the new
-    index looks cheap to the planner, which then reads every later event of the held epochs and sorts them (the
-    measurement of the pull request); `epoch + 0` keeps the page on the primary key."""
+    """The device pull (`agent_hub.device.pull`): `first_seq` probes `event_scope_epoch` (migration
+    0063_device_pull_epochs) per epoch, and the page with `min_epoch` stays on the primary key in page order. With
+    these statistics a range of the new index looks cheap to the planner, which then reads every later event of the
+    held epochs and sorts them (the measurement of the pull request); `epoch + 0` keeps the page on the primary key."""
     owner.execute(OLD_EVENTS, {"scope": new_id(), "org": new_id()})
     owner.execute("ANALYZE hub.event")
     _fill(scene)
