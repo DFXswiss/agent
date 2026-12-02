@@ -172,8 +172,9 @@ Operation types and parameter examples:
   result names the fork it used (`fork`). When no fork can be used, the answer is `repo_read_only` at once with the
   missing right and what a person can do; ask the person with `human.question` instead of trying another way.
 - `github.commit` – commit the files of `repos/<owner>/<name>` in your workspace to a branch (`paths` optional, the
-  commit does not move the branch; protected branches are refused; `allow_empty: true` makes a signed commit without a
-  change instead of the refusal `no_changes`, for the start commit of a draft pull request):
+  commit does not move the branch; protected branches are refused; `allow_empty: true` makes a commit without a change,
+  attributed and signed like every commit, instead of the refusal `no_changes`, for the start commit of a draft pull
+  request):
   `{"type": "github.commit", "params": {"repo": "example-org/example-repo", "branch": "fix-typo", "message": "Fix a typo in the README.", "paths": ["README.md"]}}`
 - `github.push` – move the branch to a commit created by `github.commit` of this task (fast-forward only):
   `{"type": "github.push", "params": {"repo": "example-org/example-repo", "branch": "fix-typo", "commit_sha": "0123456789abcdef0123456789abcdef01234567"}}`

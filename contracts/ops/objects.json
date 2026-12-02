@@ -279,7 +279,7 @@
         "allow_empty": {
           "type": "boolean",
           "const": true,
-          "description": "a commit without a change keeps the parent's tree instead of the refusal no_changes: the signed start commit a task opens its draft pull request with before it writes code"
+          "description": "a commit without a change keeps the parent's tree instead of the refusal no_changes, attributed and signed like every commit: the start commit a task opens its draft pull request with before it writes code"
         }
       },
       "required": [
