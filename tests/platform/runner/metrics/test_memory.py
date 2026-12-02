@@ -132,7 +132,13 @@ def test_oom_line(line: str, kills: int | None) -> None:
 
 def test_from_guest() -> None:
     assert memory.from_guest(None) is MISSING
-    assert memory.from_guest({"mem_total_bytes": 10, "mem_used_bytes": 4}) is MISSING  # an older guest
+    # a guest older than MEMORY-HEALTH (0.27.0): its mem_used_bytes is MemTotal - MemAvailable measured inside it
+    assert memory.from_guest({"mem_total_bytes": 10, "mem_used_bytes": 4}) == Memory("ok", 4, 10, 6)
+    assert memory.from_guest({"mem_total_bytes": 10, "mem_used_bytes": 11}) is MISSING  # not a measurement
+    assert memory.from_guest({"mem_total_bytes": 10}) is MISSING
+    assert memory.from_guest({"mem_used_bytes": 4}) is MISSING
+    # a new guest whose MemAvailable is broken is not measured, whatever its used bytes say
+    assert memory.from_guest({"mem_total_bytes": 10, "mem_used_bytes": 4, "mem_available_bytes": -1}) is MISSING
     vm: dict[str, Any] = {
         "mem_total_bytes": 100,
         "mem_available_bytes": 30,

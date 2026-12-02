@@ -208,13 +208,14 @@ CHANGES: dict[str, Callable[[dict[str, Any]], None]] = {
 
 def test_guest_memory_health_of_a_current_and_of_an_older_guest() -> None:
     """MEMORY-HEALTH: a guest that sends the memory health gives a measured sample; an older guest (no such fields)
-    gives `unavailable`, never values derived from the old fields."""
+    keeps the memory it measured inside the VM - its `mem_used_bytes` is MemTotal - MemAvailable - without pressure
+    and OOM kills, so a workgroup VM keeps its "Memory" cell until it is rebuilt."""
     current = parsers.parse_guest_metrics(guest_answer("memory-health.json")).memory
     assert (current.probe, current.total_bytes, current.available_bytes, current.used_bytes) == ("ok", 2, 1, 1)
     assert (current.psi_some_avg10, current.psi_full_total_usec, current.oom_kills_total) == (0.0123, 89, 1)
     older = parsers.parse_guest_metrics(guest_answer("basic.json")).memory
-    assert older.probe == "unavailable"
-    assert older.used_bytes is None
+    assert (older.probe, older.total_bytes, older.available_bytes, older.used_bytes) == ("ok", 2, 1, 1)
+    assert (older.psi_some_avg10, older.psi_full_total_usec, older.oom_kills_total) == (None, None, None)
 
 
 def test_guest_cpu_health_of_a_current_and_of_an_older_guest() -> None:

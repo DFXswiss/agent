@@ -72,8 +72,9 @@ VM_FIELDS = (
 )
 VM_MEMORY_COUNTS = ("mem_available_bytes", "mem_psi_some_total_usec", "mem_psi_full_total_usec", "oom_kills_total")
 VM_MEMORY_RATIOS = ("mem_psi_some_avg10", "mem_psi_full_avg10")
-"""The optional memory health of the guest's `vm` object (MEMORY-HEALTH): an older guest sends none of them, a value
-outside the contract refuses the whole answer like any other."""
+"""The optional memory health of the guest's `vm` object (MEMORY-HEALTH): an older guest sends none of them (its
+memory then comes from `mem_total_bytes` and `mem_used_bytes`, `memory.from_guest`), a value outside the contract
+refuses the whole answer like any other."""
 VM_CPU_COUNTS = ("cpu_total_usec", "cpu_psi_some_total_usec")
 VM_CPU_RATIOS = ("cpu_psi_some_avg10",)
 """The optional CPU health of the guest's `vm` object (CPU-HEALTH; `cpu_count` is checked by `cpu.vcpus`), checked like

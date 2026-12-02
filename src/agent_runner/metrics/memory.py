@@ -21,8 +21,8 @@ again, so the sampling round never waits longer). Every value a guest sends is u
 `MAX_COUNT`, a ratio within 0..1).
 
 `Memory.probe` names the outcome of a sample: `ok` (MemTotal and MemAvailable measured; PSI and the OOM counter may
-still be null where the kernel does not offer them) or `unavailable` (the VM did not answer in time, refused, answered
-outside the format, or is an older guest without these values). An unavailable sample carries no value at all: never
+still be null where the kernel does not offer them or the guest is older than MEMORY-HEALTH, `_available`) or
+`unavailable` (the VM did not answer in time, refused, or answered outside the format). An unavailable sample carries no value at all: never
 a 0 and never the value of an earlier round.
 """
 
@@ -102,13 +102,26 @@ def measured(total: int | None, available: int | None, **values: Any) -> Memory:
     return Memory(OK, used_bytes=max(total - available, 0), total_bytes=total, available_bytes=available, **values)
 
 
+def _available(vm: Mapping[str, Any], total: int | None) -> int | None:
+    """MemAvailable of a guest's answer. A guest older than MEMORY-HEALTH (0.27.0 and before; a workgroup VM keeps the
+    guest of the image it was built from) sends no `mem_available_bytes`, but its `mem_used_bytes` is already MemTotal -
+    MemAvailable measured inside it (`agent_guest.metrics`): MemAvailable is then their difference, so such a VM keeps
+    its measured memory until it is rebuilt (its pressure and OOM kills stay null)."""
+    available = count(vm.get("mem_available_bytes"))
+    if available is not None or "mem_available_bytes" in vm:
+        return available
+    used = count(vm.get("mem_used_bytes"))
+    return total - used if total is not None and used is not None and used <= total else None
+
+
 def from_guest(vm: Mapping[str, Any] | None) -> Memory:
     """The memory health of a session VM from the `vm` object of its guest's `GET /v1/metrics` (None: no answer)."""
     if vm is None:
         return MISSING
+    total = count(vm.get("mem_total_bytes"))
     return measured(
-        count(vm.get("mem_total_bytes")),
-        count(vm.get("mem_available_bytes")),
+        total,
+        _available(vm, total),
         psi_some_avg10=ratio(vm.get("mem_psi_some_avg10")),
         psi_full_avg10=ratio(vm.get("mem_psi_full_avg10")),
         psi_some_total_usec=count(vm.get("mem_psi_some_total_usec")),

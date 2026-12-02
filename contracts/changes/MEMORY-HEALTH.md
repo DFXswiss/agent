@@ -12,7 +12,9 @@ additive.
 `/proc/pressure/memory` as a ratio 0..1, the kernel's percent / 100), `mem_psi_some_total_usec` and
 `mem_psi_full_total_usec` (their cumulative stall time in microseconds) and `oom_kills_total` (`oom_kill` of
 `/proc/vmstat`, the OOM kills since the VM booted). A kernel without PSI or without the `oom_kill` line leaves those
-fields out. An older guest sends none of them; the runner then reports the VM's memory health as `unavailable`.
+fields out. An older guest sends none of them; the runner then takes MemAvailable as `mem_total_bytes` - `mem_used_bytes`
+(which every guest already measures inside the VM as MemTotal - MemAvailable) and reports pressure and OOM kills as
+null.
 
 ## Metric samples: memory health of VMs and work VMs (additive)
 
