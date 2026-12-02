@@ -174,14 +174,19 @@ def test_an_instruction_not_delivered_in_time_says_why(desk: Desk) -> None:
     def marks() -> list[tuple[str, Any]]:
         return [(entry["event_id"], entry.get("undelivered")) for entry in queue(desk, task)["prompts"]]
 
+    def later() -> None:
+        """The period passes; the device stays online (a fresh heartbeat)."""
+        desk.hub.clock.advance(task_queue.UNDELIVERED_AFTER.total_seconds())
+        desk.online(desk.scene.device)
+
     assert marks() == [(first, None)]  # within the period
-    desk.hub.clock.advance(task_queue.UNDELIVERED_AFTER.total_seconds())
+    later()
     received = desk.rows("SELECT received_at FROM hub.event WHERE id = %s", first)[0][0]
     since = format_time(received + task_queue.UNDELIVERED_AFTER)
     assert marks() == [(first, {"since": since, "reason": "session_starting"})]
     desk.walk(session, "prompt_delivering", "working", "idle")
     second = follow(desk, task)
-    desk.hub.clock.advance(task_queue.UNDELIVERED_AFTER.total_seconds())
+    later()
     assert [mark["reason"] for _event, mark in marks()] == ["not_taken"]  # idle
     reasons = {"suspended": "session_paused", "resuming": "session_paused", "working": "session_working"}
     for state, reason in reasons.items():
