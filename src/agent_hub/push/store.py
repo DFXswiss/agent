@@ -49,7 +49,8 @@ def save(
     way, those stored least recently first (also when a browser moved to this user)."""
     stored = connection.execute(
         "WITH previous AS (SELECT user_id FROM hub.push_subscription WHERE endpoint = %(endpoint)s)"
-        " INSERT INTO hub.push_subscription (id, user_id, endpoint, service, p256dh, auth, lang, created_at, updated_at)"
+        " INSERT INTO hub.push_subscription"
+        " (id, user_id, endpoint, service, p256dh, auth, lang, created_at, updated_at)"
         " VALUES (%(id)s, %(user)s, %(endpoint)s, %(service)s, %(p256dh)s, %(auth)s, %(lang)s, %(now)s, %(now)s)"
         " ON CONFLICT (endpoint) DO UPDATE SET user_id = EXCLUDED.user_id, service = EXCLUDED.service,"
         " p256dh = EXCLUDED.p256dh, auth = EXCLUDED.auth, lang = EXCLUDED.lang,"

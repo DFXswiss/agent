@@ -59,8 +59,11 @@ def variant(kind: str, ref: str | None) -> str | None:
     if kind == "task.reply" and ref == COMPLETED_REF:
         return "done"  # the close of an assigned task reaches the other party: the task is done (ADR-351)
     fixed = VARIANTS[kind]
-    if fixed is not None:
-        return fixed
+    return fixed if fixed is not None else _attention_variant(ref)
+
+
+def _attention_variant(ref: str | None) -> str | None:
+    """The variant of a `task.attention` row by its `ref` `<category>:<reason>:<seq or wg>`."""
     category, _, rest = (ref or "").partition(":")
     reason = rest.partition(":")[0]
     if category == BLOCKED:
