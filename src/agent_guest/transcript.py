@@ -637,15 +637,16 @@ class TranscriptFollower:
         return min(max(wait, self.poll) * 2, max(QUIET_POLL_SECONDS, self.poll))
 
     def _watched_wait(self, now: float) -> float:
-        """``next_wait`` of a watched follower: until the hook deadline of a waiting record, until the flush of a
-        message ``QUIET_SECONDS`` after the last line, else ``WATCHED_POLL_SECONDS``; never below ``poll``."""
+        """``next_wait`` of a watched follower: the earliest of the hook deadline of a waiting record, the flush of a
+        message ``QUIET_SECONDS`` after the last line and ``WATCHED_POLL_SECONDS``; never below ``poll``. A final
+        message written right after a ``Write`` waits for its flush, not for that tool's hook (review of #424: the
+        runner reads a subagent's answer 2 s after its turn)."""
+        waits = [WATCHED_POLL_SECONDS]
         if self._deferred:
-            wait = min(item.until for item in self._deferred) - now
-        elif now - self._last_data < QUIET_SECONDS:
-            wait = QUIET_SECONDS - (now - self._last_data)
-        else:
-            wait = WATCHED_POLL_SECONDS
-        return max(self.poll, wait)
+            waits.append(min(item.until for item in self._deferred) - now)
+        if now - self._last_data < QUIET_SECONDS:
+            waits.append(QUIET_SECONDS - (now - self._last_data))
+        return max(self.poll, min(waits))
 
     def _watch(self) -> None:
         """Watch the project directory once it exists, opened without following links (``open_dir``)."""

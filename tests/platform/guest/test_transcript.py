@@ -724,6 +724,30 @@ def test_a_watched_follower_is_woken_by_a_new_line_and_waits_long_between_turns(
         shared.close()
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="inotify is Linux only")
+def test_a_final_message_after_a_write_is_journaled_within_the_runners_window(
+    context: ControlContext, starting: Session, base: Path, project: Path
+) -> None:
+    """Review of #424: a Write's record waits up to 5 s for its hook; the final message after it must not wait with
+    it - the runner reads a subagent's answer 2 s after the turn ended."""
+    shared = Ticker("agent-guest-test")
+    follower = TranscriptFollower(context.journal, context.state, SID, str(base), os.getuid(), ticker=shared)
+    try:
+        follower.start()
+        until(follower.watched)
+        path = project / f"{CLAUDE}.jsonl"
+        written = tool_use("toolu_w", "Write", {"file_path": "/w/a.txt", "content": "x"})
+        write(path, prompt(), assistant("msg_1", written), result("toolu_w", "ok"))
+        until(lambda: follower._deferred)  # the Write's record waits for its hook
+        began = time.monotonic()
+        write(path, assistant("msg_2", text("done")))
+        until(lambda: any(r["body"].get("text") == "done" for r in journal(context, "session.output")))
+        assert time.monotonic() - began < 2.0
+    finally:
+        follower.stop(final=False)
+        shared.close()
+
+
 def test_the_waits_of_a_watched_follower(context: ControlContext, project: Path) -> None:
     now = [100.0]
     follower = TranscriptFollower(
@@ -737,6 +761,8 @@ def test_the_waits_of_a_watched_follower(context: ControlContext, project: Path)
     assert follower.next_wait(0.2) == transcript.WATCHED_POLL_SECONDS  # between turns: a line wakes it
     follower._deferred.append(transcript._Deferred(transcript.Record("session.tool", {}, "k", True), now[0] + 3.0))
     assert follower.next_wait(0.2) == pytest.approx(3.0)  # until the hook's deadline
+    follower._last_data = now[0] - 0.25  # a line read just now as well: its flush comes first (review of #424)
+    assert follower.next_wait(0.2) == pytest.approx(transcript.QUIET_SECONDS - 0.25)
     follower.reader.more = True
     assert follower.next_wait(0.2) == 0.2  # the rest of a long line at once
 

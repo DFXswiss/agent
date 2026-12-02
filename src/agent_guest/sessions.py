@@ -922,10 +922,11 @@ class SessionManager:
 
     def _pane_alive(self, name: str) -> bool:
         """Whether the tmux session ``name`` is still there. One ``list-sessions`` answers for every running agent for
-        ``tmux_check`` seconds (one tmux call instead of one per session); a name it does not list - or a listing that
+        half of ``tmux_check`` (one tmux call instead of one per session); a name it does not list - or a listing that
         failed - is asked once more on its own (``has-session``), so only tmux itself decides that a pane is gone."""
         now = self.monotonic()
-        if now - self._listed_at >= self.tmux_check:
+        # reused for half a check at most: a pane that ends without a status file is seen within 1.5 checks
+        if now - self._listed_at >= self.tmux_check / 2:
             self._listed, self._listed_at = self.tmux.list_sessions(), now
         listed = self._listed
         return (listed is not None and name in listed) or self.tmux.has_session(name)

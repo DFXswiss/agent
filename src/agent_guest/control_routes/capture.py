@@ -221,6 +221,10 @@ class Capture:
         read = self._lines_read(session.id)
         if current.state in QUIET_STATES and capture.quiet and read == capture.seen:
             return capture.wait
+        if capture.scanner.busy():
+            # an import holds this scanner (``materializing``) for seconds: the thread scans the other sessions
+            # meanwhile and comes back for this one
+            return self.scan_seconds
         started = self.cpu_time()
         _logged("workspace scan", lambda: self.scan(session, capture.scanner))
         capture.quiet, capture.seen = current.state in QUIET_STATES, read
