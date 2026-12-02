@@ -156,3 +156,56 @@ count only tasks with a main session – a captured task is no agent.
 
 ## Deviation from DESIGN.md
 None beyond ADR-001.
+
+## Addendum (2026-12-02, draft): responsible by default
+
+Status: Proposed. Decision of the owner (2026-12-02): a query of tasks or pull requests shows by default only those
+the asking person is responsible for, and whoever creates a task is responsible for it unless a person is named.
+
+### Context
+- `assignee_id` exists since `0044_captured_tasks` but stays null unless `POST /v1/tasks` names it. Only the
+  registration of `person.request` (ADR-351) always sets it.
+- Every list answers every task of the readable workgroups unless a filter is chosen: `task list`, `task overview`
+  (`--mine` filters by owner, in the client), `pr list --wg|--task|--org`, the web lists and the start page's counters,
+  and the session tool `list_tasks`. An orchestrator working from such a list acted on another person's tasks and pull
+  requests.
+
+### Decision
+1. **The acting person.** A request is the person's own (browser session), or comes from an agent of that person
+   (ADR-056/ADR-082: the principal is already the user, `agents.store.acting_user`). An account of an agent alone
+   (ADR-071) has no person behind it and counts as itself. A session acts for the person of its current instruction
+   (`triggered_by`, ADR-070 addendum HOT-28), and for the task owner when there is none (a continuation of the
+   platform).
+2. **Created means responsible.** `POST /v1/tasks` without `assignee_id` stores the acting person as `assignee_id`,
+   for a captured task and for a task with an agent alike, so the web, the CLI's `task create` and `task capture`, the
+   hosted orchestrator (ADR-320) and every later client get it from the hub, not from each client. A named
+   `assignee_id` wins. `assignee_id: null` stated explicitly keeps the task without a person. `person.request` is
+   unchanged (it always names the person). A repetition of the request compares the stored value with the value the
+   first request resolved to (`Ticket.stored`), so a retry stays a replay.
+3. **Lists show mine by default, at the hub.** The filter `assignee` of `GET /v1/workgroups/{wg}/tasks`,
+   `GET /v1/orgs/{org}/tasks/counts` and `GET /v1/orgs/{org}/attention` (where it is new) gains the value `all`. When it is absent, the hub filters
+   by the acting person (point 1). `none` and a user ID are as before. The default sits at the hub so that tools that are
+   already installed and every other path get it without an update. Rights do not change: `all` lists exactly what the
+   list showed before.
+4. **Pull requests follow their task.** A pull request is the responsibility of the assignee of the task it is linked
+   to. `GET /v1/workgroups/{wg}/pr-links` gains `assignee` (`all`, a user ID, `none`) with the same default (a join
+   with `hub.task` on `task_id`; the link stays opaque). `pr list --task` names a task and filters by nothing else. A
+   lookup of one pull request (`pr show`, `pr link`, `pr unlink`, `pr fix-conflicts`) is no list and is unchanged.
+5. **Devices and sessions.** `GET /v1/device/workgroups/{wg}/tasks` gains the same filter without a default: a device
+   acts for nobody. The session tool `list_tasks` gains `assignee` (`all`, a user ID, `none`) and by default sends the
+   person the session acts for (point 1). A process analysis (ADR-097) lists with `all`.
+6. **Clients.** CLI: `task list`, `task overview`, `pr list` and the dashboard take `--assignee all|<id>|me|none`.
+   Without it they show mine and say so in the answer (`"assignee": "me"`), so that an empty list cannot be mistaken
+   for an empty workgroup. `--mine` (owner) stays a filter of its own. Web: the person filter of the task lists, the
+   overview, the start page and the pull-request list is preset to "Me", with "Everyone" and "Nobody" as choices.
+   The capture form presets the person to the creator.
+7. **Existing tasks.** Migration `NNNN_task_assignee_owner` (number from the owner) sets
+   `assignee_id = owner_id` where `assignee_id IS NULL` and the owner is still an active member of the task's
+   organization. A task of a former member keeps null and shows under "Nobody".
+
+### Consequences
+- A person sees their own work first; the work of others needs one explicit choice (`--assignee all`, "Everyone").
+- Tasks created without a person before this change become the owner's. A task meant for "anyone" must now be
+  created with `assignee_id: null`.
+- The counters of the start page count the person's own tasks by default.
+- The hub learns nothing new: the filter uses IDs it already holds.
