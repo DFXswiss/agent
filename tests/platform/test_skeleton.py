@@ -61,6 +61,7 @@ AREAS: dict[ModuleType, list[str]] = {
         "placement",
         "platform",
         "profiles",
+        "push",
         "requests",
         "scheduler",
         "sessions",
