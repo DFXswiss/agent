@@ -33,6 +33,11 @@ then the round does nothing for the candidate (`skipped reason=prompt_waiting`) 
    `merge_base.MAX_BLOB_READS`);
 4. **conflicts**: the row `conflict` with the conflicting paths and the notice naming up to `NAMED_MAX` of them, at
    once;
+4a. **clean and nothing to fix** (no conflict and no finding of the branch's migration numbers, ADR-497): no merge,
+   no row and no notice - a moved base alone never asks a session to do anything, never wakes it and never gives its
+   branch a new head that would void the tests, reports and reviews it finished. The base tip is remembered (`Seen`),
+   so the next round costs one ref read (log `quiet`). Steps 5 and 6 below act only for a branch whose migration
+   numbers the base took: that branch must change anyway;
 5. **clean** and the session's workspace equals the branch head (the session is `idle`, no merge of the repository is
    prepared or committed and unpushed, and a fresh export has exactly the head's files - and, where the directory holds
    git's modes (`checkout.modes_kept`, HOT-62), their modes - the workspace protection of
@@ -139,28 +144,41 @@ STAND_IN_TYPE = "github.push"
 LINE = speaker.check(speaker.PLATFORM_BRANCH)
 CAUSE = "branch"
 MERGED, STALE, CONFLICT, BEHIND, MERGING = "merged", "stale", "conflict", "behind", "merging"
+QUIET = "quiet"
+"""The outcome of a clean base without a finding of the branch's migration numbers (step 4a): never a row, never a
+notice."""
 SEEN_ATTRIBUTE = "github_keeper_seen"
-MESSAGE = "Merge {base} into {branch}\n\nKept current by the platform: the base merged without conflicts."
+MESSAGE = "Merge {base} into {branch}\n\nKept current by the platform: the base took migration numbers of the branch."
+NEW_HEAD = (
+    " The branch has a new head: run the checks your repository's rules require for a new head of your change (its"
+    " tests, and the reports and reviews those rules bind to the head) now, as part of your work. A moved target"
+    " branch is never a reason to wait: never wait for it to stop moving, and never merge it again without a conflict."
+)
+"""Every notice of a merge says exactly what the new head needs and that nothing else is to be done (ADR-497)."""
 TEXTS = {
     MERGED: (
-        "The platform merged the new commits of {base} into the branch {branch} of pull request #{number} ({repo})"
-        " without conflicts: merge commit {sha}. Your workspace {dir} holds the merged state; nothing is needed from"
-        " you for it. Go on with your instruction if one is open."
+        "The platform merged {base} into the branch {branch} of pull request #{number} ({repo}) because {base} took"
+        " migration numbers of the branch (below): merge commit {sha}. Your workspace {dir} holds the merged state."
+        + NEW_HEAD
     ),
     STALE: (
-        "The platform merged the new commits of {base} into the branch {branch} of pull request #{number} ({repo})"
-        " without conflicts: merge commit {sha}. Your workspace {dir} could not be updated: check out the branch again"
-        " (github.checkout with ref {branch}) before your next commit, or that commit would undo the merge."
+        "The platform merged {base} into the branch {branch} of pull request #{number} ({repo}) because {base} took"
+        " migration numbers of the branch (below): merge commit {sha}. Your workspace {dir} could not be updated: check"
+        " out the branch again (github.checkout with ref {branch}) before your next commit, or that commit would undo"
+        " the merge." + NEW_HEAD
     ),
     CONFLICT: (
-        "{base} moved and no longer merges into the branch {branch} of pull request #{number} ({repo}) without"
-        " conflicts. Conflicting files ({count}): {paths}. If this task still works on the pull request, fix them now:"
-        " github.merge_base, resolve, github.commit with merge: true, github.push."
+        "{base} no longer merges into the branch {branch} of pull request #{number} ({repo}) without conflicts."
+        " Conflicting files ({count}): {paths}. If this task still works on the pull request, fix them now, as part of"
+        " your work: github.merge_base, resolve, github.commit with merge: true, github.push. Then run the checks your"
+        " repository's rules require for the new head, and go on with your work; never wait for {base} to stop moving."
     ),
     BEHIND: (
-        "{base} moved; it merges into the branch {branch} of pull request #{number} ({repo}) without conflicts, but"
-        " your workspace holds work that is not on the branch, so the platform did not merge. Push your work, then"
-        " github.merge_base, github.commit with merge: true and github.push."
+        "{base} took migration numbers of the branch {branch} of pull request #{number} ({repo}) (below); it merges"
+        " without conflicts, but your workspace holds work that is not on the branch, so the platform did not merge."
+        " Push your work, then github.merge_base, github.commit with merge: true and github.push, with the migrations"
+        " renumbered as named below. Then run the checks your repository's rules require for the new head, and go on"
+        " with your work; never wait for {base} to stop moving."
     ),
 }
 CANDIDATES = (
@@ -524,7 +542,7 @@ async def act(
     signer: Signer | None,
 ) -> tuple[str, str | None, list[str], str]:
     """Steps 3 to 6 of the module docstring: `(outcome, merge sha, conflicting paths, migration note)`; a merged or
-    stale outcome has its row written already (`_merged`)."""
+    stale outcome has its row written already (`_merged`), a `QUIET` one (step 4a) gets none."""
     env: SessionEnv = deliverer.env
     marker = await _marker(env, session.id)
     head = await merge_base.tree_files(client, item.repo, pull.head_sha)
@@ -535,6 +553,8 @@ async def act(
     told = keeper_migrations.note(plan, pull.base_ref, merged=False)
     if found.conflicts:
         return CONFLICT, None, sorted(found.conflicts), told
+    if not told:
+        return QUIET, None, [], ""  # step 4a: a moved base alone never asks a session to do anything (ADR-497)
     if not clean or signer is None:
         return BEHIND, None, [], told
     wanted = set(merge_base.workspace_view(found.result).values())
@@ -920,6 +940,21 @@ async def _settled(
     return False, None
 
 
+async def _untold_merge(deliverer: Any, client: GitHubClient, item: Candidate, pull: Pull) -> bool:
+    """A quiet round (step 4a) still hands over the notice of a merge of the keeper on an older base tip that was never
+    handed over (it would otherwise have come with this tip's notice, which a quiet round does not send); True when
+    there is one - handed over now, or left for the next round when it could not be."""
+    env: SessionEnv = deliverer.env
+    async with env.transaction() as conn:
+        waiting = await unnotified(conn, item)
+    if waiting is None or waiting[1].merge_sha is None:
+        return False
+    base_sha, row = waiting
+    older = Pull(pull.branch, pull.head_sha, pull.base_ref, base_sha, base_sha)
+    await _hand_over(deliverer, client, item, older, row, migrations=await recall(client, item, older, row))
+    return True
+
+
 async def _keep(
     deliverer: Any, session: LocalSession, item: Candidate, client: GitHubClient, about: Round
 ) -> str | None:
@@ -944,6 +979,11 @@ async def _keep(
         )
     finally:
         await bulkio.run(snapshot.remove, env.context, name)
+    if outcome == QUIET:
+        _line(env, f"quiet session_id={item.session_id}")
+        if not await _untold_merge(deliverer, client, item, pull):
+            memory[item.key()] = (pull.base_ref, pull.base_sha)  # step 4a: one ref read per round until the base moves
+        return None
     async with env.transaction() as conn:
         await record(conn, item, pull, outcome=outcome, merge_sha=sha, paths=paths)  # a merge's row is written
         row = await stored(conn, item, pull.base_sha)

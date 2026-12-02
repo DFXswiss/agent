@@ -233,6 +233,16 @@ MANDATORY = [
     "follow the rest of the notice, for example check out the branch again when it says so",
     "While renumbering or resolving a merge, never change a reference to a migration or to an ADR that is on the base"
     " branch; change one only when your instruction asks for it.",
+    # ADR-497: a moved target branch is never a reason to wait
+    "## A moved target branch is never a reason to wait",
+    "A moved target branch is never a reason to wait, to pause, to go idle, to defer tests or reviews, or to leave work"
+    " unfinished - in every repository, whatever another rule says.",
+    "Merge the target into your branch only when GitHub reports a conflict for your pull request",
+    "or the owner orders it, and then go on with your work at once.",
+    '"Final state", "final head" and "the end" always mean the state of your own change',
+    "never a target branch that has stopped moving.",
+    "When your change is finished, run its tests, reviews and reports now.",
+    "is counted, shown to the people of the workgroup and answered with this rule.",
 ]
 FORBIDDEN = [
     "say so in your answer",
@@ -240,6 +250,10 @@ FORBIDDEN = [
     "deleted with the task anyway",
     # 13-work-vm.md section 13.7: sessions with Anthropic access have a web search tool
     "the session has no web search tool of its own",
+    # ADR-497: no text may make a session wait for a target branch to stop moving
+    "stops moving",
+    "when develop",
+    "until develop",
 ]
 
 

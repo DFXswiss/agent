@@ -2,7 +2,9 @@
 
 Status: Accepted (2026-12-01); amended by [ADR-386](386-migration-numbers-of-parallel-pull-requests.md) section 3
 (2026-12-02): the keeper's merge commit may renumber the branch's own new migrations and update the references to them
-in the branch's own lines.
+in the branch's own lines; amended by [ADR-497](497-a-moved-target-branch-is-never-a-reason-to-wait.md) (2026-12-02):
+the keeper no longer merges a clean base nor tells a session about it - only a conflict or a migration number the base
+took gives a merge or a notice - and §5 runs the tests a new head needs at once, never "once the base stands still".
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-25](../KONZEPT.md#e-25)
 - Deviates from DESIGN.md: no
@@ -111,7 +113,8 @@ Findings of 2026-12-01 for #320 (task branch `ad5f2026-orchestrator-hosted`):
 
 After a merge of the base into a branch the lane runs `make platform-test-affected` (the tests of the areas the merge
 changed, `scripts/affected_tests.py`, plus the top-level tests; anything it cannot place selects all of
-`tests/platform`); the full `make platform-ci` runs once, before the merge into the base.
+`tests/platform`); the full `make platform-ci` runs once, on the finished change, before the merge into the base. A
+moved base is never a reason to defer it: "finished" is the state of the task's own change (ADR-497).
 
 ## Consequences
 

@@ -12,6 +12,7 @@ Device counters are read from the daemon at each sample; the areas that count th
 | `agent_runner_vm_placements_total{reason}` | `VmEnv.placements` of the shared VM manager (HOT-32), else 0 |
 | `agent_runner_vm_room_checks_total{result}` | `VmEnv.room_checks` of the shared VM manager (HOT-32), else 0 |
 | `agent_runner_device_reads_slow_total` | `sessions.readwatch.watch_for(context).slow` (HOT-46) |
+| `agent_runner_device_target_moved_idle_total` | `github.moved_target.counts(context).found` (ADR-497) |
 | `agent_runner_operator_github_connects_total` | `github.operator.state_for(context).connects` (KOR-27) |
 | `agent_runner_operator_github_connect_failures_total` | `github.operator.state_for(context).failures` (KOR-27) |
 | `agent_runner_workvm_starts_total` | `WorkVms.start_times.starts` (`metrics.workvm`) |
@@ -33,6 +34,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from agent_runner.github import moved_target
 from agent_runner.github import operator as operator_github
 from agent_runner.metrics import workvm
 from agent_runner.orgs import audit
@@ -180,6 +182,12 @@ DEVICE_COUNTERS = (
         "agent_runner_device_reads_slow_total",
         "Platform calls of sessions (reads, work VM calls, operation requests) taken or answered more than 30 s late.",
         _reads_slow,
+    ),
+    DeviceCounter(
+        "agent_runner_device_target_moved_idle_total",
+        "Turn ends of sessions that named a moved target branch as the reason to wait while GitHub reported no"
+        " conflict (ADR-497).",
+        moved_target.found_total,
     ),
     DeviceCounter(
         "agent_runner_workvm_starts_total",

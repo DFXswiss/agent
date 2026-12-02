@@ -16,6 +16,8 @@ Use these terms only. Do not call an earlier stage finished, done, or completed.
 
 A draft plus local tests is still **not** Ready for review and **not** completed.
 
+The **final head** (also "final state") is the head of the finished change: its planned commits are made and the review findings are fixed. A moved target branch never changes that and is never a reason to wait, to pause, to defer tests or reviews, or to leave work unfinished; the target is merged in only when GitHub reports a conflict or the owner orders it ([CONTRIBUTING.md](../CONTRIBUTING.md), [ADR-497](platform/adr/497-a-moved-target-branch-is-never-a-reason-to-wait.md)).
+
 ## Draft publication
 
 A task that will change a repository opens its draft pull request **before any code is written**. Its first step is: create the feature branch from the base, create **one signed initial commit** (an empty commit is allowed), **push** it, and **open a draft pull request**. Only then does the task write files in that checkout. A task that only reads or researches opens no pull request. That initial commit is the task's **first signed task commit**: where another document says the draft is published immediately after the first signed task commit (for example `AGENTS.md` and the agent-base line of `CONTRIBUTING.md`), it means this initial commit, made before any code.
