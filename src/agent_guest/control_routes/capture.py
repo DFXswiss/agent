@@ -55,19 +55,19 @@ from agent_guest.control_routes.hooks import FILE_HINTS
 from agent_guest.policy import JS_WHITESPACE, lexical
 from agent_guest.scanner import SCAN_SECONDS, Survey, WorkspaceScanner
 from agent_guest.state import Session, StateError
-from agent_guest.transcript import POLL_SECONDS, TranscriptFollower
+from agent_guest.transcript import POLL_SECONDS, QUIET_STATES, TranscriptFollower
 
 RUNNING_STATES = frozenset({"agent_starting", "prompt_delivering", "working", "idle"})
 # States in which a session's workspace may change; any other state ends its capture.
 CAPTURE_STATES = RUNNING_STATES | {"sandbox_ready", "resuming"}
-QUIET_STATES = frozenset({"idle"})
-"""States in which the agent waits for a prompt: the workspace is scanned once after the session entered one, then
-again only when the transcript grew (a turn between two wakes), the session works again or it ends (HOT-55: idle
-sessions cost the control process nothing). A background job the agent started may still write files meanwhile;
-they are reported at the next of these passes."""
+# QUIET_STATES (transcript.py): the workspace is scanned once after the session entered one, then again only when the
+# transcript grew (a turn between two wakes), the session works again or it ends (HOT-55: idle sessions cost the
+# control process nothing). A background job the agent started may still write files meanwhile; they are reported at
+# the next of these passes.
 SCAN_SHARE = 10
-"""A walk of the workspace takes at most one tenth of the time: after a walk of t seconds the next pass waits at least
-``SCAN_SHARE * t`` (a workspace of 100 000 files walks in seconds)."""
+"""A walk of the workspace takes at most one tenth of the time: after a walk that cost the scanner thread t seconds of
+CPU the next pass waits at least ``SCAN_SHARE * t`` (a workspace of 100 000 files walks in seconds). CPU time, not
+wall time: waiting for the scanner lock (an import) or for a busy CPU does not stretch the wait."""
 MAX_PATH = 4096
 RECORDING_FILES = ("terminal.cast",)
 """Files an older guest image recorded into a session directory (E-46); ``purge_recordings`` removes them."""
@@ -128,10 +128,12 @@ class Capture:
         monotonic: Callable[[], float] = time.monotonic,
         scan_seconds: float = SCAN_SECONDS,
         poll: float = POLL_SECONDS,
+        cpu_time: Callable[[], float] = time.thread_time,
     ) -> None:
         self.context = context
         self.terminal = terminal or tmux.Tmux()
         self.monotonic = monotonic
+        self.cpu_time = cpu_time
         self.scan_seconds = scan_seconds
         self.poll = poll
         self.sessions: dict[str, SessionCapture] = {}
@@ -215,10 +217,10 @@ class Capture:
             read = self._lines_read(session.id)
             if current.state in QUIET_STATES and quiet and read == seen:
                 continue
-            started = self.monotonic()
+            started = self.cpu_time()
             _logged("workspace scan", lambda: self.scan(session, scanner))
             quiet, seen = current.state in QUIET_STATES, read
-            wait = max(self.scan_seconds, SCAN_SHARE * (self.monotonic() - started))
+            wait = max(self.scan_seconds, SCAN_SHARE * (self.cpu_time() - started))
 
     def _lines_read(self, session_id: str) -> int:
         """The transcript lines the session's follower has read so far (0 without a follower)."""

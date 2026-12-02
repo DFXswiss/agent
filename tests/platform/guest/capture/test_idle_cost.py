@@ -31,6 +31,7 @@ from agent_guest.state import Session
 from tests.platform.guest.conftest import SESSION_TOKEN, FakeClock
 
 SID = "01a1ee56-5e00-7003-8f1b-340691d99f03"
+OTHER = "01a1ee56-5e00-7003-8f1b-340691d99f04"
 
 
 @pytest.fixture
@@ -74,7 +75,8 @@ def capture(context: ControlContext) -> Iterator[tuple[Capture, Clock, list[str]
     def run(*args: Any, **kwargs: Any) -> subprocess.CompletedProcess[str]:
         return subprocess.CompletedProcess([], 0, "", "")
 
-    created = Capture(context, tmux.Tmux(run=run, scope=False), monotonic=clock, scan_seconds=0.01)
+    tmux_double = tmux.Tmux(run=run, scope=False)
+    created = Capture(context, tmux_double, monotonic=clock, scan_seconds=0.01, cpu_time=clock)
     scans: list[str] = []
 
     def scan(session: Session, scanner: WorkspaceScanner) -> None:
@@ -202,12 +204,20 @@ def test_a_scan_records_the_bytes_it_walked(context: ControlContext, base: Path)
 
 
 def test_the_transcript_follower_backs_off_while_nobody_writes(context: ControlContext, base: Path) -> None:
+    session = save(context, base, "working")
     now = [100.0]
     follower = transcript.TranscriptFollower(
         context.journal, context.state, SID, str(base), os.getuid(), monotonic=lambda: now[0], poll=0.2
     )
     assert follower.next_wait(0.2) == 0.2  # written to just now
     now[0] += transcript.ACTIVE_SECONDS
+    # A working session keeps the short poll however long it was silent: its final message may come after a long
+    # silence, and the runner reads it 2 s after the turn ended.
+    assert follower.next_wait(2.0) == 0.2
+    context.state.save_session(replace(session, state="idle"))
+    follower.reader.more = True  # a long line read in part: the rest follows at once
+    assert follower.next_wait(2.0) == 0.2
+    follower.reader.more = False
     assert follower.next_wait(0.2) == 0.4
     assert follower.next_wait(0.0) == 0.4  # never below the poll before doubling
     assert follower.next_wait(1.6) == transcript.QUIET_POLL_SECONDS
@@ -220,9 +230,15 @@ def test_the_transcript_follower_backs_off_while_nobody_writes(context: ControlC
     now[0] += transcript.ACTIVE_SECONDS  # quiet: the backoff applies
     assert slow.next_wait(1.0) == 5.0  # a poll longer than the quiet wait stays as it is
     assert slow.next_wait(5.0) == 5.0
+    gone = transcript.TranscriptFollower(
+        context.journal, context.state, OTHER, str(base), os.getuid(), monotonic=lambda: now[0], poll=0.2
+    )
+    now[0] += transcript.ACTIVE_SECONDS
+    assert gone.next_wait(2.0) == 0.2  # no session state: no backoff
 
 
 def test_the_follower_thread_uses_the_backoff(context: ControlContext, base: Path) -> None:
+    save(context, base, "idle")
     follower = transcript.TranscriptFollower(context.journal, context.state, SID, str(base), os.getuid(), poll=0.01)
     waits: list[float] = []
     original = follower.next_wait

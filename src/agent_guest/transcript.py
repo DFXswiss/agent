@@ -24,8 +24,8 @@ Claude Code writes its transcript to ``<session base>/home/.claude/projects/<cwd
 * an entry whose ``uuid`` was already fed is skipped (a file read again does not repeat records or turns).
 
 ``TranscriptFollower`` (one per session, a thread of the control process) polls every ``POLL_SECONDS`` while the
-transcript is written to, and backs off to ``QUIET_POLL_SECONDS`` after ``ACTIVE_SECONDS`` without new lines: it
-opens the newest ``<uuid>.jsonl`` of the project directory (or the one of the known Claude session ID) through
+transcript is written to, and backs off to ``QUIET_POLL_SECONDS`` once the session waits for a prompt and
+``ACTIVE_SECONDS`` passed without new lines (``next_wait``): it opens the newest ``<uuid>.jsonl`` of the project directory (or the one of the known Claude session ID) through
 ``scanner.open_dir``/``open_file`` (no symlinks, owner the session user), reads the complete lines after its offset
 and keeps an unfinished last line for the next poll (``LineReader``); a file whose inode changed (replaced) or that
 became shorter (truncated) is read again from its start, a newer transcript file (``/clear``, a resume under a new
@@ -66,6 +66,9 @@ from agent_guest.state import State
 POLL_SECONDS = 0.2
 QUIET_POLL_SECONDS = 2.0
 """The longest wait between two polls of a transcript nobody writes to (HOT-55)."""
+QUIET_STATES = frozenset({"idle"})
+"""States in which the agent waits for a prompt: the follower backs off and the workspace scanner pauses
+(``control_routes/capture.py``)."""
 ACTIVE_SECONDS = 10.0
 """A transcript written to within this time is polled every ``POLL_SECONDS``."""
 QUIET_SECONDS = 1.0
@@ -593,10 +596,15 @@ class TranscriptFollower:
         self._thread.start()
 
     def next_wait(self, wait: float) -> float:
-        """The wait before the next poll: ``poll`` while the transcript was written to in the last ``ACTIVE_SECONDS``
-        or records wait for their hook, else twice the last wait up to ``QUIET_POLL_SECONDS`` (HOT-55: a session that
-        waits for a prompt costs almost nothing)."""
-        if self._deferred or self.monotonic() - self._last_data < ACTIVE_SECONDS:
+        """The wait before the next poll: twice the last wait up to ``QUIET_POLL_SECONDS`` only while the session waits
+        for a prompt (``QUIET_STATES``) and nothing was read for ``ACTIVE_SECONDS``; else ``poll``. A working session
+        (its final message may come after a long silence, and the runner reads it 2 s after the turn ended), a record
+        waiting for its hook and a line read only in part keep the short poll (HOT-55: a session that waits for a
+        prompt costs almost nothing)."""
+        if self._deferred or self.reader.more or self.monotonic() - self._last_data < ACTIVE_SECONDS:
+            return self.poll
+        session = self.state.session(self.session_id)
+        if session is None or session.state not in QUIET_STATES:
             return self.poll
         return min(max(wait, self.poll) * 2, max(QUIET_POLL_SECONDS, self.poll))
 
