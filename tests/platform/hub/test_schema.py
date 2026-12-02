@@ -600,9 +600,9 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("session_id", U),
     ],
     # what the rollup job has seen (HUB-16, migration 0005)
-    # `folded_through`: how far the totals of the tasks are folded (ADR-477, migration 0066_task_consumption)
+    # `folded_through`: how far the totals of the tasks are folded (ADR-477, migration 0067_task_consumption)
     "metric_rollup_cursor": [("id", SI), ("received_through", TS), ("folded_through", TS)],
-    # the folded CPU and memory of every session and work VM (ADR-477, migration 0066_task_consumption)
+    # the folded CPU and memory of every session and work VM (ADR-477, migration 0067_task_consumption)
     "metric_total": [
         ("entity_kind", T),
         ("entity_id", T),
@@ -619,7 +619,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("first_at", TS),
         ("last_at", TS),
     ],
-    # the usage counters per session and model (ADR-477, migration 0066_task_consumption)
+    # the usage counters per session and model (ADR-477, migration 0067_task_consumption)
     "usage_model_counter": [
         ("session_id", U),
         ("model_id", T),
@@ -970,8 +970,8 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "task_mode": ("task_id", "mode"),
     "metric_sample": ("entity_kind", "entity_id", "ts"),
     "metric_rollup": ("entity_kind", "entity_id", "ts"),
-    "metric_total": ("entity_kind", "entity_id"),  # ADR-477, migration 0066_task_consumption
-    "usage_model_counter": ("session_id", "model_id"),  # ADR-477, migration 0066_task_consumption
+    "metric_total": ("entity_kind", "entity_id"),  # ADR-477, migration 0067_task_consumption
+    "usage_model_counter": ("session_id", "model_id"),  # ADR-477, migration 0067_task_consumption
     "quota_snapshot": ("owner_id", "window"),
     "usage_daily": ("org_id", "day", "device_id"),
     "credit_entry": ("org_id", "n"),

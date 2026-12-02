@@ -1,4 +1,4 @@
--- 0066_task_consumption: what every task has consumed (ADR-477, 02-data-model.md section 2.8).
+-- 0067_task_consumption: what every task has consumed (ADR-477, 02-data-model.md section 2.8).
 --
 -- Only new tables and one new nullable column: an older hub ignores them.
 --

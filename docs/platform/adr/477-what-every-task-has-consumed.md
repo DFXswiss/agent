@@ -24,7 +24,7 @@ and Mac runtime per session from their sealed state events. Nothing summed a tas
 - **AI:** requests and input, output, cache-read, cache-write and thinking tokens of `usage_counter`. `tokens` is
   input + output + cache read + cache write, as the charges count them (`agent_hub.billing.routes`); thinking tokens
   are shown beside it. **Per model:** the outbox item `usage` adds its delta also to `usage_model_counter` (session,
-  model) - the item's `model`, else the session's `model_id`; migration `0066_task_consumption` takes the existing
+  model) - the item's `model`, else the session's `model_id`; migration `0067_task_consumption` takes the existing
   counters over with the session's model. What no model was reported for is one row with `model_id` null, so the rows
   always add up to the total.
 - **Work VMs:** a work VM's samples name the session that requested it (`metric_sample.session_id`, migration 0012);
