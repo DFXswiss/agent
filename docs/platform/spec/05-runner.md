@@ -335,7 +335,7 @@ Reconcile step 35 (`platformkey.reconcile`), on a certified platform device only
 page), the certificates verified under `AGENT_RUNNER_PLATFORM_ROOT_KEY`; the device's own wraps of the platform key
 are taken from the root or a platform device the verified platform log certifies now, with key confirmation against
 the certificate, and stored as scope `platform` (nil scope ID, source `platform`); every user's `CK` sealed for an
-epoch it holds is taken from a certified platform device or the user and stored as scope `cred` with source
+epoch it holds is taken only from a platform device the verified platform log certifies now and stored as scope `cred` with source
 `platform`. Then the newest usable epoch (04-crypto.md §4.15) is wrapped for the platform devices the hub lists as
 missing (keys from the verified platform log) and every user `CK` the device holds is sealed for it
 (`POST /v1/device/platform-key/wraps`, at most 200 per run, each slot once per daemon; refused wraps are isolated by

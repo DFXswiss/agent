@@ -179,6 +179,21 @@ def test_a_platform_device_reads_every_users_records(desk: Desk, two: tuple[Acto
         assert not store.readable_for_platform(connection, desk.scene.device.id, writer.id)
 
 
+def test_a_row_of_a_decertified_wrapper_is_replaced(desk: Desk, two: tuple[Actor, Actor]) -> None:
+    first, second = two
+    post_root(desk, {"certificate": certificate(desk, 1), "wraps": [key_wrap(first, 1), key_wrap(second, 1)]})
+    writer = desk.scene.writer
+    body = {"cred_wraps": [cred_wrap(desk, first, writer)]}
+    assert desk.client(first).post("/v1/device/platform-key/wraps", json=body).json()["stored"] == 1
+    # while the first device is active its row stays; after its decertification the second device's row replaces it
+    again = {"cred_wraps": [cred_wrap(desk, second, writer)]}
+    assert desk.client(second).post("/v1/device/platform-key/wraps", json=again).json() == {"stored": 0, "ignored": 1}
+    desk.fleet.platform.post({"type": "device_decertify", "device": first.id})
+    assert desk.client(second).post("/v1/device/platform-key/wraps", json=again).json() == {"stored": 1, "ignored": 0}
+    rows = desk.world.rows("SELECT wrapped_by::text FROM hub.platform_cred_wrap WHERE user_id = %s", writer.id)
+    assert rows == [(second.id,)]
+
+
 def test_a_wrap_needs_a_platform_device_as_sender(desk: Desk) -> None:
     with desk.hub.pool.connection() as connection, pytest.raises(Exception, match="forbidden"):
         store.put_device(

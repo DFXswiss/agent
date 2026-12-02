@@ -10,9 +10,12 @@ verified with its configured root key, never from the hub:
    certificate's `kem` (key confirmation); it is stored sealed with the storage key (`orgs.keys`, scope `platform`,
    source `platform`).
 2. The users' credential keys sealed for an epoch the device holds (the same answer, page by page): a wrap is taken
-   when its wrapper is a platform device certified now or the user itself (identity key from a verified membership
-   log), the signature verifies and the key opens; it is stored as the user's `CK` of that epoch (scope `cred`,
-   source `platform`). A slot the device already holds is left as it is.
+   when its wrapper is a platform device the verified log certifies now, the signature verifies and the key opens;
+   it is stored as the user's `CK` of that epoch (scope `cred`, source `platform`). A user's key from a membership log
+   is no wrapper: a key one organization's log names counts only inside that organization (the user as wrapper needs
+   the identity anchor of the platform log, ADR-470 section 6 b). A slot the device already holds is left as it is.
+   Only a row of a certified platform device counts as sealed; any other row is sealed anew (the hub replaces a row
+   whose wrapper is no active platform device any more).
 3. Catch-up: the newest epoch the device holds that is **usable** (the verified log reaches the certificate's `seq`
    and has no `device_decertify` after it) is wrapped for every platform device the hub lists as `missing` that the
    verified log certifies now (its X25519 key from the log), and every `CK` the device holds for a user (not for an
@@ -33,7 +36,6 @@ from agent_runner.crypto import platformkey as crypto
 from agent_runner.crypto.encoding import b64u_decode
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.log.platform import CERTIFIED, PlatformState
-from agent_runner.crypto.log.state import USER
 from agent_runner.crypto.log.wraps import CRED
 from agent_runner.orgs.book import OrgBook
 from agent_runner.orgs.db import session
@@ -115,15 +117,6 @@ def device_key(state: PlatformState, device: str, *, kem: bool = False) -> bytes
     return b64u_decode(found.kem if kem else found.sig, 32)
 
 
-def user_key(book: OrgBook, user: str) -> bytes | None:
-    """The identity key of a user from a verified membership log of this device."""
-    for log in book.logs.values():
-        principal = log.state.principals.get(user)
-        if principal is not None and principal.kind == USER:
-            return b64u_decode(principal.sig, 32)
-    return None
-
-
 def open_key_wrap(book: OrgBook, kem: Any, item: Mapping[str, Any], cert: Mapping[str, object]) -> bytes:
     """Verify and open one wrap of the platform key for this device (`CryptoError`)."""
     state = cast(PlatformState, book.platform_state)
@@ -147,7 +140,8 @@ def open_cred_wrap(book: OrgBook, platform_key: bytes, item: Mapping[str, Any]) 
     cred_epoch, platform_epoch = item.get("cred_epoch"), item.get("platform_epoch")
     if not isinstance(cred_epoch, int) or not isinstance(platform_epoch, int):
         raise CryptoError("header_invalid")
-    signer = user_key(book, user) if wrapped_by == user else device_key(state, wrapped_by)
+    # a certified platform device only: a user's key from a membership log is no anchor for every platform device
+    signer = device_key(state, wrapped_by)
     if signer is None:
         raise CryptoError("wrap_unauthorized")
     crypto.verify_cred_wrap(
@@ -201,7 +195,9 @@ async def _take_cred_wraps(run: Any, conn: Any, items: Iterable[object], seen: S
         user, cred_epoch, platform_epoch = str(item.get("user_id")), item.get("cred_epoch"), item.get("platform_epoch")
         if not isinstance(cred_epoch, int) or not isinstance(platform_epoch, int):
             continue
-        seen.sealed.add((user, cred_epoch, platform_epoch))
+        state = cast(PlatformState, run.book.platform_state)
+        if device_key(state, str(item.get("wrapped_by"))) is not None:  # a row of anybody else is sealed anew
+            seen.sealed.add((user, cred_epoch, platform_epoch))
         if (CRED, user, cred_epoch) in held or (SCOPE, SCOPE_ID, platform_epoch) not in held:
             continue
         platform_key = await load_scope_key(conn, run.sync.storage_key, SCOPE, SCOPE_ID, platform_epoch)

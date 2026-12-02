@@ -157,7 +157,7 @@ def test_a_platform_device_takes_the_key_and_the_credential_keys(rig: Rig) -> No
             hub.keys = [certificate(1, head(env))]
             hub.wraps = [key_wrap(1)]
             hub.missing = [pid(OTHER), pid(DEVICE)]
-            hub.cred = [cred_wrap("alice", "alice"), cred_wrap("bob", OTHER)]
+            hub.cred = [cred_wrap("alice", OTHER), cred_wrap("bob", OTHER)]
             async with session(env.pool) as conn:  # a CK this device holds by an org wrap: sealed for the platform
                 await store_scope_key(
                     conn, env.sync.storage_key, ("cred", pid("carol"), 2), ck("carol", 2), source="wrap"
@@ -220,12 +220,18 @@ def test_refused_wraps_are_never_stored(rig: Rig) -> None:
             assert await held(env) == set()
             assert "key_wrap_refused epoch=1 code=decrypt_failed" in env.log()
             assert "key_wrap_refused epoch=1 code=wrap_unauthorized" in env.log()
-            # the device's own wrap arrives; the credential key of an unknown wrapper stays refused
+            # the device's own wrap arrives; a credential key of an unknown wrapper or of the user itself (a key of a
+            # membership log is no anchor for every platform device) stays refused
             hub.wraps = [key_wrap(1, signer=OTHER)]
-            hub.cred = [cred_wrap("bob", "carol")]
+            hub.cred = [cred_wrap("bob", "carol"), cred_wrap("alice", "alice")]
+            async with session(env.pool) as conn:  # this device holds bob's CK: the refused row does not block it
+                await store_scope_key(conn, env.sync.storage_key, ("cred", pid("bob"), 1), ck("bob"), source="wrap")
             await once(env)
-            assert {row[0] for row in await held(env)} == {"platform"}
-            assert f"cred_wrap_refused user={pid('bob')} epoch=1 code=wrap_unauthorized" in env.log()
+            assert ("cred", pid("alice"), 1, "platform") not in await held(env)
+            assert f"cred_wrap_refused user={pid('bob')} epoch=1 code=wrap_unauthorized" not in env.log()
+            assert f"cred_wrap_refused user={pid('alice')} epoch=1 code=wrap_unauthorized" in env.log()
+            sealed = [(w["user_id"], w["cred_epoch"]) for post in hub.posts for w in post["cred_wraps"]]
+            assert (pid("bob"), 1) in sealed
 
     asyncio.run(body())
 
@@ -343,10 +349,9 @@ def test_a_record_of_a_certified_platform_device_verifies(rig: Rig) -> None:
             book = book_for(env.context)
             key = cache.author_key(env.context, book, pid("bob"), pid(OTHER))
             assert key == b64u_decode(v.sig_pk(OTHER), 32)
-            # a user's key comes from the membership logs; a device or a stranger is no user
-            assert platform_sync.user_key(book, pid("bob")) == b64u_decode(v.sig_pk("bob"), 32)
-            assert platform_sync.user_key(book, pid(DEVICE)) is None
-            assert platform_sync.user_key(book, pid("nobody")) is None
+            # an owner that is no user of a verified log (an unknown ID) never gets a platform device as author
+            with pytest.raises(cache.RecordRefused):
+                cache.author_key(env.context, book, pid("nobody"), pid(OTHER))
             # never for an organization's records
             (org,) = book.logs
             with pytest.raises(cache.RecordRefused):

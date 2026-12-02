@@ -20,10 +20,11 @@ A device (`POST /v1/device/platform-key/wraps`, `put_device`), which must be a p
   device, the signature verifies under the sending device's key;
 - `cred_wraps`: the user exists and `cred_epoch` is not beyond the user's current `CK` epoch, `platform_epoch` is
   stored, the signature verifies under the sending device's key. Who holds `CK` is not visible to the hub; the
-  recipients accept such a wrap only from a certified platform device or from the user (ADR-470 section 3).
+  recipients accept such a wrap only from a platform device their platform log certifies (ADR-470 section 3).
 
 A request is all or nothing (`400 wrap_unauthorized` for a rule, `401 signature_invalid` for a signature); a slot that
-holds a wrap already is ignored (insert-only) and counted in `ignored`.
+holds a wrap already is ignored and counted in `ignored` - except a credential key whose stored wrapper is no active
+platform device any more (decertified): the new wrap replaces it, so such a row never blocks the slot.
 
 `device_view` answers `GET /v1/device/platform-key`: the certificates, the device's own wraps, the platform devices
 without a wrap of the newest epoch (`missing`, which the device may wrap for) and one page of the credential wraps of
@@ -185,7 +186,10 @@ def _check_cred_wrap(connection: Connection, item: dict[str, Any], signer: bytes
 def _insert_cred_wrap(connection: Connection, item: dict[str, Any], *, wrapped_by: UUID, now: datetime) -> bool:
     cur = connection.execute(
         "INSERT INTO hub.platform_cred_wrap (user_id, cred_epoch, platform_epoch, wrap, wrapped_by, sig, created_at)"
-        " VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (user_id, cred_epoch, platform_epoch) DO NOTHING",
+        " VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (user_id, cred_epoch, platform_epoch) DO UPDATE"
+        " SET wrap = EXCLUDED.wrap, wrapped_by = EXCLUDED.wrapped_by, sig = EXCLUDED.sig,"
+        " created_at = EXCLUDED.created_at"
+        f" WHERE hub.platform_cred_wrap.wrapped_by NOT IN (SELECT id FROM ({_PLATFORM_DEVICES}) AS active)",
         (
             item["user_id"],
             item["cred_epoch"],

@@ -54,6 +54,7 @@ from agent_runner.crypto.encoding import b64u_decode, body_json, parse_json
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log.platform import CERTIFIED
+from agent_runner.crypto.log.state import USER
 from agent_runner.crypto.log.wraps import CRED, cred_readers
 from agent_runner.orgs import audit
 from agent_runner.orgs.book import OrgBook, book_for
@@ -221,7 +222,8 @@ def author_key(context: Any, book: OrgBook, owner: str, author: str) -> bytes:
     states = [log.state for org in book.acting_orgs() if (log := book.log(org)) is not None]
     excluded = {device for org in book.acting_orgs() for device in book.excluded(org)}
     platform = book.platform_state
-    if platform is not None and owner not in book.logs and platform.status(author) == CERTIFIED:
+    user = any((found := state.principals.get(owner)) is not None and found.kind == USER for state in states)
+    if platform is not None and user and platform.status(author) == CERTIFIED:
         # ADR-470: a platform device the verified platform log certifies now holds every user's `CK` through the
         # platform key; its key comes from that log (a user's records only, never an organization's)
         return b64u_decode(platform.certifications[platform.devices[author]].sig)

@@ -47,14 +47,18 @@ for **platform devices**; it stays for devices of organizations.
    give a device a key of its choice. Devices of an organization are never recipients (the hub refuses, the runner of
    an organization device never asks).
 3. **`CK` for the platform key.** A user's `CK_c` sealed by HPKE to the `kem` of epoch p
-   (`P‖"platform-cred\0"`, bound to user, `c` and `p`), signed by its wrapper. Wrappers accepted by the readers: a
-   platform device the verified platform log certifies now, or the user itself (identity key from a verified membership
-   log). Every platform device seals every `CK` it holds (from any organization) for the newest **usable** epoch (the
+   (`P‖"platform-cred\0"`, bound to user, `c` and `p`), signed by its wrapper. The only wrapper the readers accept is
+   a platform device the verified platform log certifies now. A user's key from a membership log is no wrapper: the
+   key one organization's log names counts only inside that organization, while a sealed `CK` reaches every platform
+   device. Only a row of such a device counts as sealed; the hub replaces a row whose wrapper is no active platform
+   device any more. Every platform device seals every `CK` it holds (from any organization) for the newest **usable** epoch (the
    verified log reaches the certificate's `seq` and has no decertification after it) - automatically, on its reconcile
    run, without anybody's step. Every platform device reads the sealed `CK` of every user and stores it like a wrapped
    one. The simplest secure way to reach the users whose `CK` no platform device holds yet (for example a person
    admitted with `admit` whose own organizations have no platform device): the person's own browser seals it on the
-   next unlock and the agent tool on its next start - the same rule, the user as wrapper (section 6, next step).
+   next unlock and the agent tool on its next start, as the user (section 6, next step); the readers then take the
+   user's key from the identity anchor of the platform log (`user_certify` or the invitation proof of ADR-060), never
+   from a membership log.
    Nothing changes for org devices: their `CK` arrives as before (W2) and only with consent.
 4. **The hub stays blind.** It stores the certificates, the wraps and the signatures (`hub.platform_key`,
    `hub.platform_key_wrap`, `hub.platform_cred_wrap`, migration `0064_platform_key`) and checks signatures with public
@@ -66,8 +70,11 @@ for **platform devices**; it stays for devices of organizations.
    never of an organization).
 5. **Revocation.** `decertify` ends the device at the hub at once (as before) and creates the next epoch without it;
    no new secret is sealed for an epoch a decertified device held (the usable rule of section 3). What the device read
-   or could open before stays read - as for every decertified device; a person's browser rotates `CK` as before when a
-   device it knows leaves (§5.10), the platform devices then seal the new epoch for the new platform epoch.
+   or could open before stays read - as for every decertified device. Stated plainly: a decertification rotates **no**
+   user's `CK`. A person's browser rotates `CK` only when a device it knows as a holder leaves (§5.10), and a `CK` that
+   reached a platform device through the platform key is not among them; the decertified device therefore keeps every
+   `CK` epoch it held, of every user, and only the hub's refusal stands between it and the records until each user's
+   next rotation (a rotation of the affected users after a decertification is a later step).
 6. **Steps.** (a) this decision with the platform key, the sealing of `CK` by platform devices and the reads of
    platform devices (first pull request); (b) the browser and the agent tool seal the person's `CK` for the platform
    key (`PUT /v1/me/platform-cred-wraps`); (c) the operator's secrets become records under the platform key, taken over
@@ -85,7 +92,8 @@ for **platform devices**; it stays for devices of organizations.
   - *Passive hub / database theft*: only ciphertext and public keys are added; `PK` and `CK` never reach the hub.
   - *Active hub*: it cannot certify an epoch (root signature), cannot give a device a key of its choice (key
     confirmation against the certificate), cannot add a recipient (device keys from the verified platform log), and
-    cannot inject a `CK` (wrappers are certified platform devices or the user, signatures checked by the readers). It
+    cannot inject a `CK` (the only wrappers are certified platform devices, their keys from the verified platform log,
+    signatures checked by the readers). It
     can withhold certificates or wraps (denial) and serve an older certificate list; withholding a newer epoch after a
     decertification does not let new secrets reach the decertified device, because a usable epoch needs a log with no
     decertification after its `seq` (a hub that also withholds the decertification from the readers is the residual
@@ -93,7 +101,10 @@ for **platform devices**; it stays for devices of organizations.
   - *Compromised platform device*: before, it held the credentials of the persons of the organizations assigned to it;
     now it can open the credentials of **every** person of the platform, as long as it is certified. That is the price
     of E-50 and is stated here plainly. Mitigation: decertification (ends hub access at once, next epoch without the
-    device), the hardening of the platform devices, and that org devices never hold the platform key.
+    device), the hardening of the platform devices, and that org devices never hold the platform key. A decertified
+    device keeps the `CK` epochs it held (section 5). A certified device that seals a wrong `CK` first can block that
+    user's slot for one epoch on the platform devices until it is decertified (its row is then replaced) or the user
+    rotates `CK`; there is no commitment to `CK` that would let a reader detect it earlier.
   - *Compromised operator root*: unchanged in kind - it could already certify a rogue device; it can now also derive
     every `PK_e`. The root stays offline.
 
