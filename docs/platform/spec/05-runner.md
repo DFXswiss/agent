@@ -2101,13 +2101,17 @@ A new need of sessions is checked against this rule before a VM tool is offered 
 - **Which model** (`loki.access`, pre-check and again at the execution): only a session whose recorded model access
   (`runner.session.model_access`) is one of the owner's Anthropic accesses (`api_key`, `subscription`;
   `model.provision.CREDENTIAL_KINDS`); the platform access or an unknown one is `rights_denied` ("Production logs may
-  only be read by sessions that run on an Anthropic model ...", the personal-data exception of the log store).
+  only be read by sessions that run on an Anthropic model ...", the personal-data exception of the log store); and only
+  while every session of the task that has not ended (`stopped`, `failed`) is on such an access too, else
+  `rights_denied` ("Production logs may only be read while every running session of this task runs on an Anthropic
+  model ...", `loki.reads.task_outside`: the lines can reach a subagent or the main session).
 - **Whose login**: the shared check of a task owner's released credential (`credentials.owner_access`, the same as
   12.3) on the record `loki` (the device route `/v1/device/credentials/{owner}/loki`); the refusals name
   `agent-platform credentials set-loki` and `release-loki`.
 - **Checks** (`loki.window`, formal step 1): `query` printable ASCII 1–2048; either `since_minutes` (1–1440, default
   60) or `start` and `end` (`end` ≤ now + 60 s, `end` > `start`, at most 24 h apart, `start` ≥ now − 30 days, a valid
-  calendar time); `limit` 1–1000 (default 100), `direction` `backward` (default) or `forward`, `step` 1–3600;
+  calendar time; the valid times, the order and the span are `queries.analysis_api.period` with these bounds);
+  `limit` 1–1000 (default 100), `direction` `backward` (default) or `forward`, `step` 1–3600;
   `params_invalid` with a pointer to every field concerned.
 - **Bounds** (`loki.limits` with `credentials.owner_bounds`, the admission of 12.3 counted per type): per task owner at
   most 2 admitted queries open at once and 20 admitted in the last 60 s; no runner migration (the column
