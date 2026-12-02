@@ -27,8 +27,10 @@ into this answer.
 (`operations.settings`, ADR-054), is `{repo, number, found:false, code:"repo_not_allowed"}` without a request; else
 `github.pulls.read_pull` (`GET /repos/{r}/pulls/{n}`, read again after 1 s and 2 s while an open pull request's
 `mergeable` is null) gives `{repo, number, found:true, title, state, draft, merged, mergeable, mergeable_state,
-head_ref, head_sha, head_repo, base_ref, url, updated_at}` (`repo` as asked; `title` cut to 1024 characters;
-`head_repo` the head's repository, null when it is gone); `404` is `not_found`, another `403` `repo_not_accessible`,
+head_ref, head_sha, head_repo, base_ref, url, updated_at, opened_by}` (`repo` as asked; `title` cut to 1024
+characters; `head_repo` the head's repository, null when it is gone; `opened_by` the login of GitHub's `user`, the
+account that opened the pull request - a person's or a company account, ADR-113 - null when GitHub names none or a
+login outside the contract); `404` is `not_found`, another `403` `repo_not_accessible`,
 everything else (an answer outside the contract, `5xx`, rate limits, network errors) `upstream_error` for that pull
 request. The answer is `{step:"done", pulls}`; a failure `{step:"failed", code}` (both final). Log lines name the
 request, the count, the way the identity was chosen and the codes - never a repository or a number.
@@ -68,6 +70,8 @@ READ_TYPE = "github.get_pull_request"
 TITLE_MAX = pulls.MAX_TITLE
 STATES = frozenset({"open", "closed"})
 TEXT_RE = re.compile(r"^.*$", re.S)
+LOGIN_RE = re.compile(r"^[A-Za-z0-9-]{1,39}(\[bot\])?$")
+"""`contracts/ops/objects.json` `github_login`."""
 
 
 class Failed(Exception):
@@ -221,7 +225,14 @@ def _state(pull: dict[str, Any]) -> dict[str, Any]:
         "base_ref": str(base["ref"]),
         "url": ops.text(pull.get("html_url"), ops.URL_RE),
         "updated_at": ops.text(pull.get("updated_at"), ops.TIME_RE),
+        "opened_by": _opener(pull.get("user")),
     }
+
+
+def _opener(user: object) -> str | None:
+    """The login of the account that opened the pull request (module docstring), None when it is not one."""
+    login = user.get("login") if isinstance(user, dict) else None
+    return login if isinstance(login, str) and LOGIN_RE.fullmatch(login) else None
 
 
 async def _pull_state(client: GitHubClient, allowed: WorkgroupSettings, repo: str, number: int) -> dict[str, Any]:

@@ -821,8 +821,10 @@ def test_image_build_then_list(image_cli: Any) -> None:
     assert lines[0].startswith("runner.workvm.image step=create name=wp-c-wimg-build-")
     assert [line.split()[1] for line in lines[:-1]] == [
         f"step={step}"
-        for step in ("create", "start", "bundle", "provision", "smoke", "seal", "stop", "rename", "export", "register")
-    ]
+        for step in (
+            "create", "start", "bundle", "provision", "reboot", "smoke", "seal", "stop", "rename", "export", "register"
+        )
+    ]  # fmt: skip
     assert re.fullmatch(r"runner\.workvm\.image name=wp-c-wimg-v1 state=ready seconds=\d+\.\d{3}", lines[-1])
     exported = image_cli.exports / "wp-c-wimg-v1.img"
     assert exported.stat().st_mode & 0o777 == 0o644

@@ -37,6 +37,8 @@ class FakeLimactl:
     instances: dict[str, str] = field(default_factory=dict)
     fail: dict[str, tuple[int, str]] = field(default_factory=dict)
     vanish_on: str | None = None
+    vanish_skip: int = 0
+    """Calls of `vanish_on` that pass before the instance vanishes (the build stops its VM twice: reboot, stop)."""
     sock: str = "dir"
     disk: str | None = "disk"
     """The disk file a new instance gets: `disk` (Lima 2.x), `diffdisk` (older Lima) or none."""
@@ -109,7 +111,10 @@ class FakeLimactl:
             return subprocess.CompletedProcess(args, code, "", stderr)
         code, out, err = self._act(op, args)
         if op == self.vanish_on:
-            self.instances.clear()
+            if self.vanish_skip:
+                self.vanish_skip -= 1
+            else:
+                self.instances.clear()
         return subprocess.CompletedProcess(args, code, out, err)
 
     def lima(self) -> Lima:
@@ -170,7 +175,7 @@ def rig(tmp_path: Path) -> Rig:
     )
 
 
-STEPS = ["create", "start", "bundle", "provision", "smoke", "seal", "stop", "rename"]
+STEPS = ["create", "start", "bundle", "provision", "reboot", "smoke", "seal", "stop", "rename"]
 BUILD = f"{PREFIX}wimg-build-abababab"
 
 
@@ -269,9 +274,10 @@ def test_lima_error_without_detail_is_not_logged(rig: Rig) -> None:
     assert rig.logs == []
 
 
-@pytest.mark.parametrize(("vanish_on", "step"), [("stop", "stop"), ("rename", "export")])
-def test_instance_gone(rig: Rig, vanish_on: str, step: str) -> None:
+@pytest.mark.parametrize(("vanish_on", "skip", "step"), [("stop", 1, "stop"), ("rename", 0, "export")])
+def test_instance_gone(rig: Rig, vanish_on: str, skip: int, step: str) -> None:
     rig.fake.vanish_on = vanish_on
+    rig.fake.vanish_skip = skip  # the stop of the reboot before the smoke test passes
     with pytest.raises(RunnerError) as caught:
         rig.builder(export=True).build()
     assert (caught.value.code, caught.value.name) == ("workvm_image_failed", step)
@@ -363,6 +369,24 @@ def test_socket_dir_only_removed_when_a_real_directory(rig: Rig, sock: str) -> N
     rig.fake.sock = sock
     built = rig.builder().build("v1")
     assert (rig.fake.home / built.name / "sock").is_symlink() == (sock == "link")
+
+
+def test_the_smoke_test_checks_the_write_through_disks_after_a_reboot(rig: Rig) -> None:
+    """HOT-61: the build VM is stopped and started before the smoke test, which checks the mode the boot left (no
+    trigger of its own) and fails without a virtio disk or with one still in `write back`."""
+    steps = image.SMOKE_SCRIPT.split(" && ")
+    check = ["ls /sys/block/vd*/queue/write_cache", "! grep -l back /sys/block/vd*/queue/write_cache"]
+    start = steps.index(check[0])
+    assert steps[start : start + 2] == check
+    assert start < steps.index("/usr/local/sbin/workvm-job selftest")
+    assert "udevadm" not in image.SMOKE_SCRIPT
+    rig.builder().build()
+    ops = [call[0] if call[0] != "shell" else " ".join(call[4:]) for call in rig.fake.calls]
+    provision = next(index for index, op in enumerate(ops) if "provision.sh" in op)
+    smoke = next(index for index, op in enumerate(ops) if "selftest" in op)
+    assert [op for op in ops[provision + 1 : smoke] if op in ("stop", "start")] == ["stop", "start"]
+    for character in ("'", '"', "$"):
+        assert character not in image.WRITE_THROUGH_CHECK
 
 
 def test_the_smoke_test_checks_the_job_helper_and_the_platform_browser() -> None:

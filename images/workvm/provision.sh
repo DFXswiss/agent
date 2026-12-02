@@ -54,6 +54,14 @@ install -m 0644 "$FILES/etc/systemd/system/lima-guestagent.service.d/workvm-cont
 systemctl daemon-reload
 systemctl enable --now sshd-vsock.socket
 
+# HOT-61: no flush requests to the virtual disks (write through; 13-work-vm.md section 4). Before the packages, so
+# the build itself runs without them; `image.SMOKE_SCRIPT` checks the mode on the built VM.
+log "virtual disks in write-through mode"
+install -m 0644 "$FILES/etc/udev/rules.d/60-workvm-write-through.rules" /etc/udev/rules.d/60-workvm-write-through.rules
+udevadm control --reload
+udevadm trigger --action=change --subsystem-match=block
+udevadm settle
+
 log "job helper"
 install -m 0755 "$FILES/usr/local/sbin/workvm-job" /usr/local/sbin/workvm-job
 install -m 0755 "$FILES/usr/local/bin/workvm-browse" /usr/local/bin/workvm-browse

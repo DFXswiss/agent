@@ -131,7 +131,7 @@ async def attribution(context: Any, session: Any, operation: Operation, params: 
     if record is None:
         raise CheckFailed("identity_unavailable", message="The GitHub identity is not connected.")
     book = await identity.loaded(context)
-    usable = identity.usable(context, book, record.owner, record.owner_kind, user=user, org_id=session.org_id)
+    usable = await identity.usable_in(context, book, record, user=user, session=session)
     if usable is None:
         raise identity.forbidden()
     return {"github_identity": record.id}

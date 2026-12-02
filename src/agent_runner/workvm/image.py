@@ -7,8 +7,10 @@ into a stopped Lima instance in the runner's own Lima home:
 2. `limactl create --name=<prefix>wimg-build-<8 hex>` from the template + `start`.
 3. `bundle`: the `images/` tree as a tar (root-owned entries, no hidden files or caches) copied in and extracted to
    `GUEST_BUNDLE_DIR`; `provision`: `sudo bash <bundle>/images/workvm/provision.sh`.
-4. `smoke`: `python3 --version`, `node --version`, `workvm-job selftest` and `version` (= `jobs.HELPER_VERSION`), no
-   automatic package updates (`NO_AUTO_UPDATES_CHECK`, HOT-60), the platform browser; `seal`: bundle removed, `sync`.
+4. `reboot`: stop and start the build VM; `smoke`: `python3 --version`, `node --version`, every virtio disk in
+   write-through mode as the boot left it (`WRITE_THROUGH_CHECK`, HOT-61), `workvm-job selftest` and `version`
+   (= `jobs.HELPER_VERSION`) and no job left from the build, no automatic package updates (`NO_AUTO_UPDATES_CHECK`,
+   HOT-60), the platform browser; `seal`: bundle removed, `sync`.
 5. `stop`, the empty mode-000 `sock/` directory Lima leaves behind removed (it makes `limactl clone` fail),
    `rename` to the final name.
 6. `export` (slot accounts only, `export_dir` set): the instance's writable disk (`shell.disk_path`: `disk` with
@@ -65,8 +67,13 @@ PROVISION = "images/workvm/provision.sh"
 PROVISION_TIMEOUT_S = 3600.0
 SMOKE_TIMEOUT_S = 300.0
 NO_AUTO_UPDATES_CHECK = "images/no-auto-updates-check.sh"
+WRITE_THROUGH_CHECK = "ls /sys/block/vd*/queue/write_cache && ! grep -l back /sys/block/vd*/queue/write_cache"
+"""HOT-61: the udev rule of the image puts every virtio disk into write-through mode (no flush requests to the host).
+The check runs after the build VM was stopped and started again (step `reboot`), so it sees the mode the rule set at
+boot, as in a clone; it fails when there is no virtio disk or one still reports `write back` (`grep -l` names it in
+the log). No quotes and no `$` in it: it travels through `limactl shell` and `sh -c`."""
 SMOKE_SCRIPT = (
-    "python3 --version && node --version && /usr/local/sbin/workvm-job selftest"
+    f"python3 --version && node --version && {WRITE_THROUGH_CHECK} && /usr/local/sbin/workvm-job selftest"
     f' && [ "$(/usr/local/sbin/workvm-job version)" = {jobs.HELPER_VERSION} ]'
     ' && [ "$(/usr/local/sbin/workvm-job list)" = "[]" ]'
     f" && bash {GUEST_BUNDLE_DIR}/{NO_AUTO_UPDATES_CHECK}"
@@ -74,10 +81,10 @@ SMOKE_SCRIPT = (
     " && { systemctl stop workvm-browser.service || true; }"
     " && rm -rf /var/lib/workvm-browser /run/workvm-browser.sock"
 )
-"""The smoke test of a new work image: the toolchains, the job helper (its version is the runner's, and no job is left
-from the build: a fresh VM knows no job, HOT-60), no
-automatic package updates (HOT-60) and the platform browser (KOR-44); the browser the selftest started is stopped and
-its profile removed, so no clone starts with a used profile."""
+"""The smoke test of a new work image: the toolchains, the write-through disks (HOT-61), the job helper (its version
+is the runner's, and no job is left from the build: a fresh VM knows no job, HOT-60), no automatic package updates
+(HOT-60) and the platform browser (KOR-44); the browser the selftest started is stopped and its profile removed, so
+no clone starts with a used profile."""
 CHUNK = 1 << 20
 _NAME_RE = re.compile(r"^[0-9a-z]+(?:[.-][0-9a-z]+)*$")
 
@@ -273,6 +280,9 @@ class Builder:
             )
         with self._step("provision", name):
             self.lima.shell(name, ["sudo", "bash", f"{GUEST_BUNDLE_DIR}/{PROVISION}"], timeout=PROVISION_TIMEOUT_S)
+        with self._step("reboot", name):  # the smoke test sees what a clone sees at boot (HOT-61: udev rules)
+            self.lima.stop(name)
+            self.lima.start(name)
         with self._step("smoke", name):
             self.lima.shell(name, ["sudo", "sh", "-c", SMOKE_SCRIPT], timeout=SMOKE_TIMEOUT_S)
         with self._step("seal", name):

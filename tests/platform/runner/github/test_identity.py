@@ -38,10 +38,10 @@ ORG_Z = pid("z/org")
 Body = Callable[[Env, IdentityHub], Awaitable[None]]
 
 
-def run(dsn: str, body: Body, github: GitHub | None = None) -> None:
+def run(dsn: str, body: Body, github: GitHub | None = None, *, private: bool = False) -> None:
     async def main() -> None:
         url = "http://127.0.0.1:9" if github is None else github.url
-        async with kit_env(dsn, two_orgs(), github_url=url) as env:
+        async with kit_env(dsn, two_orgs(private), github_url=url) as env:
             await body(env, IdentityHub(env.hub).install())
 
     asyncio.run(main())
@@ -77,12 +77,13 @@ def test_usable_own_task_org_and_operator_never_another_persons_or_orgs(store_ds
     async def body(env: Env, _hub: IdentityHub) -> None:
         book = await identity.loaded(env.context)
 
-        def use(owner: str, kind: str, user: str) -> str | None:
-            return identity.usable(env.context, book, owner, kind, user=user, org_id=ORG_A)
+        def use(owner: str, kind: str, user: str, org: str = ORG_A, enabled: bool = True) -> str | None:
+            return identity.usable(env.context, book, owner, kind, user=user, org_id=org, enabled=enabled)
 
         assert use(ALICE, "user", ALICE) == "own"
         assert use(BOB, "user", ALICE) is None
         assert use(ORG_A, "org", BOB) == "task_org"
+        assert use(ORG_A, "org", BOB, enabled=False) is None  # not enabled for the task's workgroup (ADR-113)
         assert use(ORG_A, "org", ZED) is None  # no member of the task's organization
         assert use(ORG_B, "org", ALICE) is None  # another organization
         assert use(ORG_Z, "org", ALICE) is None
@@ -90,6 +91,14 @@ def test_usable_own_task_org_and_operator_never_another_persons_or_orgs(store_ds
         assert use(ORG_B, "org", ALICE) == "operator"
         assert use(ORG_B, "org", ZED) is None
         assert use(ORG_Z, "org", ALICE) is None
+        # a task of a private organization: the person's own account only (ADR-113), whatever is enabled
+        assert use(ALICE, "user", ALICE, org=ORG_B) == "own"
+        assert use(ORG_B, "org", ALICE, org=ORG_B) is None
+        assert use(ORG_A, "org", ALICE, org=ORG_B) is None
+        assert identity.private(book, ORG_B) is True
+        assert identity.private(book, ORG_A) is False
+        assert identity.private(book, ORG_Z) is True  # a log this device does not hold counts as private
+        assert use(ALICE, "user", ALICE, org=ORG_Z) == "own"
         assert identity.member(book, ORG_Z, ZED) is False  # not an organization of this device
         assert identity.member(book, ORG_A, pid("rdev")) is False  # a device is no human
 
@@ -244,6 +253,66 @@ def test_the_operators_account_needs_membership_the_operator_source_and_is_the_n
         own_org = hub.add(identity_body(login="op-a", source="operator"), owner=ORG_A, kind="org")
         found = await resolve(env)
         assert (found.identity_id, found.source) == (own_org, "task_org")
+
+    run(store_dsn, body)
+
+
+def test_a_private_organization_acts_only_with_the_persons_own_account(store_dsn: str) -> None:
+    """ADR-113 section 1: no company account, no default and no operator's account in a private organization - never
+    chosen, never a fallback; without the person's own connection the operation waits for it."""
+
+    async def body(env: Env, hub: IdentityHub) -> None:
+        await env.add_ck(owner=ORG_A)
+        await env.add_ck(owner=ORG_B)
+        company = hub.add(identity_body(login="octo-org"), owner=ORG_A, kind="org")
+        operator = hub.add(identity_body(login="op-account", source="operator"), owner=ORG_B, kind="org")
+        env.context.config.operator_github_org = ORG_B
+        await identities.sync_owner(env.context, ORG_B)
+        assert operator in [found.id for found in await identities.known(env.context, ORG_B)]
+        everywhere = [(company, WG_A)]
+        await choose(env.pool, defaults=[("wg", WG_A, company), ("org", ORG_A, company)], enabled=everywhere)
+        assert await refused(env) == "github_not_connected"  # held for alice's own connection
+        for explicit in ({"github_identity": company}, {"github_identity": operator}):
+            assert await refused(env, explicit) == "identity_forbidden"
+        await choose(env.pool, task_choice=company, enabled=everywhere)
+        assert await refused(env) == "identity_forbidden"
+        await choose(env.pool, enabled=everywhere)
+        primary = await legacy(env)
+        found = await resolve(env)
+        assert (found.identity_id, found.source, found.primary) == (primary, "own", True)
+
+    run(store_dsn, body, private=True)
+
+
+def test_a_company_account_acts_only_in_the_workgroups_it_is_enabled_for(store_dsn: str) -> None:
+    """ADR-113 section 2: enablement per workgroup; without a field from the hub every company account of the task's
+    organization stays usable (ADR-078)."""
+
+    async def body(env: Env, hub: IdentityHub) -> None:
+        primary = await legacy(env)
+        await env.add_ck(owner=ORG_A)
+        company = hub.add(identity_body(login="octo-org"), owner=ORG_A, kind="org")
+        elsewhere = [(company, pid("a/wg/one"))]
+        await choose(env.pool, defaults=[("wg", WG_A, company)])  # a hub before ADR-113: no enablement known
+        assert (await resolve(env)).identity_id == company
+        for defaults in ([("wg", WG_A, company)], [("org", ORG_A, company)]):
+            await choose(env.pool, defaults=defaults, enabled=elsewhere)
+            assert (await resolve(env)).identity_id == primary, defaults  # skipped: the own account acts
+        assert await refused(env, {"github_identity": company}) == "identity_forbidden"
+        await choose(env.pool, task_choice=company, enabled=elsewhere)
+        assert await refused(env) == "identity_forbidden"
+        await choose(env.pool, task_choice=company, enabled=[(company, WG_A)])
+        found = await resolve(env)
+        assert (found.identity_id, found.source) == (company, "task_org")
+        # the operator's account of the task's own organization: E-06 fallback where it is not enabled
+        await cache.purge(env.context, ALICE, "github")
+        del env.hub.records[(ALICE, "github")]
+        operator = hub.add(identity_body(login="op-a", source="operator"), owner=ORG_A, kind="org")
+        env.context.config.operator_github_org = ORG_A
+        await choose(env.pool, enabled=[])
+        await identities.sync_owner(env.context, ORG_A)
+        found = await resolve(env)
+        assert (found.identity_id, found.source) == (operator, "operator")
 
     run(store_dsn, body)
 

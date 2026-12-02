@@ -502,6 +502,7 @@ def test_postinstall_installs_enrolls_and_publishes(kit: Kit, keys: Keys) -> Non
     assert [text for _, text in kit.run.inputs] == [CODE + "\n"]
     runner = plistlib.loads(layout.runner_plist.read_bytes())
     assert runner["UserName"] == "alice"
+    assert runner["ProcessType"] == "Interactive"  # HOT-61
     assert runner["EnvironmentVariables"]["AGENT_RUNNER_HOME"] == str(home)
     assert "AGENT_RUNNER_POOL_SIZE" not in runner["EnvironmentVariables"]
     assert "AGENT_RUNNER_MEMORY_RESERVE_MIB" not in runner["EnvironmentVariables"]  # the rule of every device

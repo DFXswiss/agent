@@ -163,7 +163,7 @@ describe('Pull requests screen', () => {
         : { items: [device, person], next_cursor: 'c1' },
     );
     statuses(t, [
-      [A, ready(A)],
+      [A, ready(A, { opened_by: 'acme-bot' })],
       [B, ready(B, { mergeable: true })],
     ]);
     mount(t, SCREEN, `/o/${t.org}/pulls`);
@@ -173,6 +173,9 @@ describe('Pull requests screen', () => {
     expect(first).toHaveAttribute('data-state', 'open');
     expect(first).toHaveAttribute('data-conflict', 'conflict');
     expect(within(first).getByTestId('pulls.title')).toHaveTextContent('Title of 7');
+    // which GitHub account opened it (ADR-113); a device of before names none
+    expect(within(first).getByTestId('pulls.opened-by')).toHaveTextContent('Opened by the GitHub account acme-bot');
+    expect(within(item(B)).queryByTestId('pulls.opened-by')).toBeNull();
     expect(within(first).getByTestId('pulls.github')).toHaveAttribute('href', 'https://github.com/Org/App/pull/7');
     expect(within(first).getByTestId('pulls.task')).toHaveTextContent('Task: Release notes');
     expect(within(first).queryByTestId('pulls.unlink')).toBeNull();
