@@ -172,12 +172,10 @@ def test_a_resume_with_a_complete_checkpoint_leaves_a_closed_vm_and_one_without_
     assert alerts(harness) == []  # it has room: no `vm_placed_full`
 
 
-def test_today_a_subagent_stays_with_its_parent_on_a_closed_vm(harness: Harness) -> None:
-    """(b) A subagent follows the rule of a full preferred VM (`VmManager._stays`); today that rule keeps it in its
-    parent's VM (`stay=subagent`), so a closed VM still takes the subagents of its own tasks - the placement names the
-    closed VM. A new session of a task with another session working there stays too (`task_active`). Once a new
-    subagent may leave its parent's VM by that rule, it is passed over like the new task above and this test follows
-    the rule."""
+def test_a_new_subagent_leaves_a_closed_vm_and_a_resumed_one_stays(harness: Harness) -> None:
+    """(b) A subagent follows the rule of every other session (`VmManager._stays`, ADR-075 addendum 9): a new one
+    leaves its parent's closed VM like a new task; a resumed child keeps its own VM (`stay=subagent`), and a new main
+    session of a task whose session works there stays too (`task_active`) - the placement names the closed VM."""
     with_golden(harness)
     parent = new_session(harness)
     closed = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A, session_id=parent))
@@ -188,14 +186,47 @@ def test_today_a_subagent_stays_with_its_parent_on_a_closed_vm(harness: Harness)
     async def body(manager: VmManager) -> Any:
         measured(manager, {})
         child = await manager.ensure_vm(ORG, WG_A, prefer=[closed.id], bond=Bond(str(uuid.uuid4()), task, 1))
+        resumed = await manager.ensure_vm(
+            ORG, WG_A, prefer=[closed.id], bond=Bond(str(uuid.uuid4()), task, 1, closed.id)
+        )
         sibling = await manager.ensure_vm(ORG, WG_A, prefer=[closed.id], bond=Bond(str(uuid.uuid4()), task))
-        return child.id, sibling.id
+        return child.id, resumed.id, sibling.id
 
-    assert harness.run(body) == (closed.id, closed.id)
-    assert [(line["stay"], line["cordoned"]) for line in placements(harness)[-2:]] == [
-        ("subagent", "cordon"),
-        ("task_active", "cordon"),
-    ]
+    child, resumed, sibling = harness.run(body)
+    assert child != closed.id
+    assert resumed == sibling == closed.id
+    moved, *stayed = placements(harness)[-3:]
+    assert (moved["reason"], moved["from"], moved["passed_over"]) == ("moved", closed.id, f"{closed.id}:cordoned")
+    assert [(line["stay"], line["cordoned"]) for line in stayed] == [("subagent", "cordon"), ("task_active", "cordon")]
+
+
+def test_a_closed_parent_vm_of_an_older_golden_is_passed_over_as_closed_and_only_the_last_resort(
+    harness: Harness,
+) -> None:
+    """The closed check comes before the new-task rule of a new subagent (ADR-075 addenda 9 and 10): its closed parent
+    VM of an older golden is passed over as `cordoned`, not `golden`, so it is no `capacity_exhausted` fallback ahead of
+    other VMs; when no other VM can be had the subagent stays there as the last resort."""
+    with_golden(harness)
+    parent = new_session(harness)
+    closed = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A, session_id=parent))
+    set_state(harness, parent, "working")
+    task = str(harness.sql("SELECT task_id FROM runner.session WHERE id = %s", (parent,))[0]["task_id"])
+    harness.add_golden("g2", minute=5)
+    harness.physical_mib = 32768 + 8400  # one slot, held by the closed VM: no VM of the newest golden can be made
+    cordon(harness, closed.id)
+
+    async def body(manager: VmManager) -> Any:
+        measured(manager, {})
+        placed = await manager.ensure_vm(ORG, WG_A, prefer=[closed.id], bond=Bond(str(uuid.uuid4()), task, 1))
+        return placed.id, dict(manager.env.room_checks)
+
+    placed, checks = harness.run(body)
+    assert placed == closed.id
+    line = placements(harness)[-1]
+    assert (line["reason"], line["stay"], line["cordoned"], line["passed_over"]) == (
+        "preferred", "capacity_exhausted", "cordon", f"{closed.id}:cordoned",
+    )  # fmt: skip
+    assert "golden" not in checks
 
 
 def test_a_move_that_finds_no_other_vm_stays_on_the_closed_vm_as_the_last_resort(harness: Harness) -> None:

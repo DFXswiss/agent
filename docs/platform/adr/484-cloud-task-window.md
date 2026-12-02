@@ -1,10 +1,10 @@
 # ADR-484: A desktop program starts a normal cloud task, operated from a local tmux window
 
 Status: Accepted (2026-12-02); the changes of [§6 Punkt 7](../KONZEPT.md#k-6-b7) (in the form of
-[E-43](../KONZEPT.md#e-43)) and of the sentence on platform VMs in [E-47](../KONZEPT.md#e-47) below are for the owner to
-confirm with the merge
+[E-43](../KONZEPT.md#e-43)) and of the sentence on platform VMs in [E-47](../KONZEPT.md#e-47), and the `via_agent` mark
+of a window prompt below are for the owner to confirm with the merge
 
-- [KONZEPT](../KONZEPT.md): [E-51](../KONZEPT.md#e-51), [E-43](../KONZEPT.md#e-43), [E-46](../KONZEPT.md#e-46), [E-47](../KONZEPT.md#e-47), [E-32](../KONZEPT.md#e-32), [E-50](../KONZEPT.md#e-50), [§6 Punkt 6](../KONZEPT.md#k-6-b6), [§6 Punkt 7](../KONZEPT.md#k-6-b7), [§10](../KONZEPT.md#k-10)
+- [KONZEPT](../KONZEPT.md): [E-51](../KONZEPT.md#e-51), [E-43](../KONZEPT.md#e-43), [E-49](../KONZEPT.md#e-49), [E-46](../KONZEPT.md#e-46), [E-47](../KONZEPT.md#e-47), [E-32](../KONZEPT.md#e-32), [E-50](../KONZEPT.md#e-50), [§6 Punkt 6](../KONZEPT.md#k-6-b6), [§6 Punkt 7](../KONZEPT.md#k-6-b7), [§10](../KONZEPT.md#k-10)
 - Deviates from DESIGN.md: no
 - Summary: `agent-platform window install` puts the program "DFX Cloud Task" on the desktop; a double click asks for a text, creates an ordinary platform task with it (`task create`: the text is the task and its first prompt) and opens a tmux window on the person's computer whose upper pane prints the task's text log from its beginning and live and whose lower pane sends each line as a prompt (`task prompt`). The task runs on the platform like every other; the computer runs only the window, and only while it is open. No hub, runner, guest or web change, no migration.
 
@@ -15,8 +15,8 @@ Decision for [E-51](../KONZEPT.md#e-51) (package CLD-01). (Numbered after its pu
   cloud, locally only a tmux window to read and prompt; the session goes on when the MacBook is down; every other rule
   as for a normally created task. Before: "ich will meinen mac freihalten [...] aber eben genau nicht auf meinem gerät".
 - The local session of [E-47](../KONZEPT.md#e-47) ([ADR-308](308-local-agent-desktop-launcher.md)) is the opposite:
-  the person's own Claude Code works on the person's computer. The task that asked for this ADR states that the owner
-  tried it on 2026-12-02 and that it is the opposite of what he asks for here.
+  the person's own Claude Code works on the person's computer, which is what the owner's words above exclude ("genau
+  nicht auf meinem gerät").
 - Everything the window needs exists already in the agent tool, with the same hub routes, permissions and checks as the
   web client ([agent-parity.md](../agent-parity.md), rows `task-create`, `task-prompt`, `session-follow`):
   `tasks.task_create` (`POST /v1/tasks` with the sealed `task.meta` and `prompt`), `tasks.task_prompt`
@@ -31,13 +31,15 @@ Decision for [E-51](../KONZEPT.md#e-51) (package CLD-01). (Numbered after its pu
    VM with the platform harness, hooks, model gateway, subscriptions, billing, GitHub operations, checkpoints, working
    modes (none on by itself), end and close. The hub cannot tell the task from one created with `task create` (both
    come from the agent tool), and a prompt from the window is the same `prompt` event on the same route as one from
-   the browser: signed by the person (or the person's agent, recorded as `via_agent` as for every tool prompt), queued
-   by the same queue. There is no other path into the session.
+   the browser: signed by the person, queued by the same queue, and marked `via_agent` by the hub as every prompt of
+   the person's agent tool (see "What this changes"). There is no other path into the session.
 2. **The program.** `window install [--org] [--wg]` writes `~/Desktop/DFX Cloud Task.command` (0755), which runs
    `agent-platform window new --wg <wg>` by its absolute path; the workgroup is chosen once as for `local install`.
    Without tmux it runs `brew install tmux`. Nothing else is installed: no device, no LaunchAgent, no service.
 3. **The text.** `window new` asks in the terminal ("What should the new task on agent.dfx.swiss do?"); Enter sends, a
-   line ending in `\` goes on in the next line (as in Claude Code). The text is sent once. The task ID is made before
+   line ending in `\` goes on in the next line (as in Claude Code), and the lines of a paste, which arrive in one burst
+   (the next line is there within 50 ms), stay one text; the terminal's line editor (`readline`, where Python has it)
+   takes lines longer than the terminal's own line limit. The text is sent once. The task ID is made before
    the request: after a lost answer (`hub_unreachable`) Enter looks the task up under that ID; found, the task is
    there and its window opens; only an answer `not_found` sends it again, and any other answer is said and asked
    again. So it is never created twice: the hub answers a known task ID only for byte-identical events, which a second
@@ -57,17 +59,25 @@ Decision for [E-51](../KONZEPT.md#e-51) (package CLD-01). (Numbered after its pu
    (waiting up to 10 s per read), prints prompts with their author ("You" or the member's name), Claude's answers,
    tool calls (with a failed result's first line), file changes, operations (a `human.question` or `human.approval`
    with its question), their results, work VM runs and states, session states and errors; hook records are left out.
-   Control characters are removed before printing: a session's output must not act on the person's terminal.
+   Control characters are removed before printing: a session's output must not act on the person's terminal. Every
+   time in the window is the computer's local time.
 6. **Plain words** (acceptance 7). After each read the window states the task's situation when it changed, from
-   `tasks.waiting_reason`, `diagnose.task_next`, `diagnose.start_stuck` and `tasks.agent_state`: waits for a place to
-   run (with the reason and its next step, for example `capacity_exhausted`), starting in its work VM, a start that is
-   stuck (with the step of `diagnose`), works, waits for an answer of a person, finished its turn, failed (reason, next
+   `tasks.waiting_reason`, `diagnose.task_next`, `diagnose.start_stuck` and the hub's attention record of the task
+   (its category and reason, the start page's situations): waits for a place to run (with the reason and its next
+   step, for example `capacity_exhausted`), starting in its work VM, a start that is stuck (with the step of
+   `diagnose`), works, waits for an answer to a question or an approval, its pull request waits for the merge, waits
+   for model quota (with the consent command where a person may choose), waits for the person it is assigned to, any
+   other decision or a stuck task (with the reason, the browser names it), finished its turn, failed (reason, next
    step, a prompt starts it again), closed (a prompt opens it again). A failed read says that agent.dfx.swiss is not
    reachable (or what it refused, with the next step of `PlatformError` for the code and its reason), that the session
    goes on there and that the window tries again every 2 s (the poll interval of `task follow`), and then goes on with
-   the log once the hub answers again. The prompt line says "Sent" with the prompt's position (queued behind waiting
-   prompts as every prompt is; `task queue` lists them) or "NOT sent" with the reason; the text is kept, Enter on an
-   empty line sends it again, and a new text that replaces it says so.
+   the log once the hub answers again. The prompt line says "Sent" (queued behind waiting prompts as every prompt is;
+   `task queue` lists them), "NOT sent" with the hub's refusal, or "NOT confirmed" when no answer came (the hub not
+   reachable, or Ctrl-C while sending: the prompt may have arrived, and the log above shows it when it did); the text
+   is kept, Enter on an empty line sends it again, a text piped in ends with the input,
+   and a new text that is sent instead of it says that it replaces it. Ctrl-C (in either pane) and Ctrl-D (in the
+   prompt line) are said in words and the pane goes on; a missing tmux or an unsafe private directory names
+   `window install`, not the local session.
 7. **Nothing stops the task from here.** The window has no stop, interrupt or close; closing it sends nothing. Ending
    the task is done as for every task (browser, `task close`, `session stop`).
 
@@ -84,6 +94,12 @@ Decision for [E-51](../KONZEPT.md#e-51) (package CLD-01). (Numbered after its pu
   prompts. The window has no Esc interrupt (the owner asked to read and to prompt); a turn is interrupted as before in
   the browser or with `session interrupt`. **For the owner to confirm with the merge**; if he reads §6 Punkt 7 as "the
   browser's input field only", the window would have to be read-only, which contradicts his words.
+- **The record of a window prompt** ([E-49](../KONZEPT.md#e-49)): the window is the person's agent tool, and the hub
+  marks every prompt that comes through the person's agent as `via_agent` (`agent_hub/tasks/service.py`,
+  `agent_hub/sessions/prompts.py`): the queue shows it, and the session's sender line says that the hub reports it came
+  through their agent. Author, rights, queue and effect are those of a browser prompt (E-49 allows showing that an
+  action came through the agent). **For the owner to confirm with the merge**; a window prompt without that mark
+  needs a change at the hub, which this decision does not make.
 - **[E-47](../KONZEPT.md#e-47)**'s sentence "Für Sessions in Plattform-VMs gelten §6 Punkt 7 und §10 unverändert"
   holds for §10, and for §6 Punkt 7 only with the widening above. **For the owner to confirm with the merge** together
   with the point above.
@@ -105,12 +121,12 @@ Decision for [E-51](../KONZEPT.md#e-51) (package CLD-01). (Numbered after its pu
 | Point | How | Test |
 |---|---|---|
 | 1. one program, one install command, asks for a text | `window install`, `DFX Cloud Task.command` runs `window new` | `test_install_puts_the_program_on_the_desktop`, `test_new_asks_for_the_text_and_creates_a_normal_task` |
-| 2. the text is task and first prompt, sent once | `tasks.task_create`, one task ID, lookup before a resend | `test_new_asks_for_the_text_and_creates_a_normal_task`, `test_a_lost_answer_is_looked_up_never_sent_twice` |
+| 2. the text is task and first prompt, sent once | `tasks.task_create`, one task ID, lookup before a resend, a paste is one text | `test_new_asks_for_the_text_and_creates_a_normal_task`, `test_a_lost_answer_is_looked_up_never_sent_twice`, `test_a_paste_is_one_text` |
 | 3. nothing runs locally but the window | no device, no service; the panes are the agent tool | `test_install_puts_the_program_on_the_desktop`, `test_with_a_real_tmux_the_task_goes_on_when_the_window_is_gone` |
 | 4. tmux window, live from the beginning, prompts; closing changes nothing | panes `log` and `input`, `destroy-unattached` | `test_log_shows_the_text_log_from_its_beginning_and_live`, `test_with_a_real_tmux_the_task_goes_on_when_the_window_is_gone` |
 | 5. reopen later, any task, other computer, several | `window open <task>` | `test_open_any_readable_task_and_several_side_by_side`, real tmux test |
 | 6. everything else as for a normal task | the same routes and events as `task create` / `task prompt` | `test_a_prompt_of_the_window_is_the_prompt_of_task_prompt` |
-| 7. plain words | `situation`, `problem`, "Sent"/"NOT sent" | `test_log_says_every_situation_in_words`, `test_log_says_when_the_hub_is_unreachable_and_back`, `test_input_keeps_a_prompt_that_was_not_sent` |
+| 7. plain words | `situation` with the attention record, `problem`, "Sent"/"NOT sent", Ctrl-C, local times, the window's own next steps | `test_log_says_every_situation_in_words`, `test_log_says_when_the_hub_is_unreachable_and_back`, `test_input_keeps_a_prompt_that_was_not_sent`, `test_times_are_the_local_time_of_this_computer`, `test_the_window_names_its_own_install_for_tmux_and_the_directory` |
 
 ## Rollout
 Only the agent tool changes: a new release of the tool (`agent-platform` on the person's Mac, then `window install`).

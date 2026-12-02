@@ -9,6 +9,7 @@ import { b64uEncode } from '../../src/core/encoding/b64u';
 import { FakeAuthenticator, giveRecoveryCode } from '../core/account/authenticator';
 import { HubFailure, SimHub } from '../core/account/hub';
 import { renderApp } from './harness';
+import { pushPage } from './push-page';
 
 async function recoverPage() {
   const hub = new SimHub();
@@ -121,6 +122,22 @@ describe('RecoverScreen', () => {
     hub.override.set(`DELETE /v1/passkeys/${id}`, new HubFailure(503, 'unavailable'));
     fireEvent.click(screen.getByTestId('recover.unlock'));
     expect(await screen.findByTestId('prf-required.not-removed')).toBeInTheDocument();
+  });
+
+  it('switches push off before the refused new passkey ends the session', async () => {
+    const { hub, auth, code } = await recoverPage();
+    const push = pushPage(hub);
+    try {
+      submitCode(code);
+      auth.prf = false;
+      fireEvent.click(await screen.findByTestId('recover.create-passkey'));
+      fireEvent.click(await screen.findByTestId('recover.unlock'));
+      await screen.findByTestId('prf-required');
+      expect(push.switchedOff()).toBe(true);
+      expect(push.deletedAt()).toBeLessThan(push.lastAt('DELETE /v1/passkeys/'));
+    } finally {
+      push.restore();
+    }
   });
 
   it('does not accept a new passkey without PRF: it is removed, and the same code begins again', async () => {
