@@ -435,8 +435,14 @@ async def act(
 
 
 async def merge_note(client: GitHubClient, repo: str, merge_sha: str) -> str:
-    """The migration note the message of the keeper's merge commit `merge_sha` carries; "" without one."""
-    answer = await client.request("GET", f"/repos/{repo}/git/commits/{merge_sha}")
+    """The migration note the message of the keeper's merge commit `merge_sha` carries; "" without one, and for a
+    commit GitHub no longer has (a force push dropped it) - another refusal is left to a later round."""
+    try:
+        answer = await client.request("GET", f"/repos/{repo}/git/commits/{merge_sha}")
+    except GitHubError as exc:
+        if exc.kind != "not_found":
+            raise
+        return ""
     message = ops.obj(answer.data).get("message")
     _, found, rest = (message if isinstance(message, str) else "").partition(f"\n\n{keeper_migrations.HEADING}")
     return f"{keeper_migrations.HEADING}{rest}".strip() if found else ""
@@ -518,8 +524,8 @@ async def _told(env: SessionEnv, item: Candidate, pull: Pull) -> None:
 
 
 UNTOLD = (
-    "SELECT merge_sha FROM runner.branch_keeper WHERE session_id = %s AND repo = %s AND number = %s AND base_sha <> %s"
-    " AND merge_sha IS NOT NULL AND notified_at IS NULL ORDER BY created_at"
+    "SELECT outcome, merge_sha, created_at FROM runner.branch_keeper WHERE session_id = %s AND repo = %s"
+    " AND number = %s AND base_sha <> %s AND merge_sha IS NOT NULL AND notified_at IS NULL ORDER BY created_at"
 )
 
 
@@ -527,12 +533,17 @@ async def _hand_over(
     deliverer: Any, client: GitHubClient, item: Candidate, pull: Pull, row: Row, *, migrations: str
 ) -> None:
     """The notice of `row`; the notes of earlier merges of the keeper on older base tips whose notices were never
-    handed over come first, so a renumbering is told also when the base moved again in between."""
+    handed over come first (of a merge that could not update the workspace with its notice, which asks to check out
+    the branch again), so a renumbering is told also when the base moved again in between."""
     env: SessionEnv = deliverer.env
     async with env.transaction() as conn:
         cur = await conn.execute(UNTOLD, (*item.key(), pull.base_sha))
-        untold = [str(found[0]) for found in await cur.fetchall()]
-    notes = [await merge_note(client, item.repo, sha) for sha in untold]
+        earlier = [Row(str(outcome), str(sha), [], created, False) for outcome, sha, created in await cur.fetchall()]
+    notes: list[str] = []
+    for old in earlier:
+        notes += [_outcome_text(old, item, pull)] if old.outcome == STALE else []
+        notes.append(await merge_note(client, item.repo, str(old.merge_sha)))
+    untold = [str(old.merge_sha) for old in earlier]
     text = "\n\n".join(note for note in (*notes, migrations) if note)
     notice = prompt_id(item, pull.base_sha, row.created_at)
     if await notify(deliverer, item.session_id, notice, notice_text(row, item, pull, text)):

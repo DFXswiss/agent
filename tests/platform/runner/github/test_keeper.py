@@ -22,6 +22,7 @@ import pytest
 from agent_runner.billing import pause as credit
 from agent_runner.crypto.ids import uuid7
 from agent_runner.github import keeper, merge_prep, tasks
+from agent_runner.github.client import GitHubError
 from agent_runner.prompts.resume import RESUMED
 
 from ..operations.kit import TASK, WG
@@ -430,6 +431,39 @@ def test_an_untold_merge_is_told_with_the_next_notice_when_the_base_moved_again(
     run10(store_dsn, github, tmp_path, body, guest=files)
 
 
+def test_an_untold_stale_merge_still_asks_to_check_out_the_branch(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    github = start_github(world=world(**{MINE: "mine\n"}))
+    advance(github, "main", THEIRS)
+    files = guest(tmp_path)
+    notify = keeper.notify
+    calls: list[Any] = []
+
+    async def flaky(*args: Any) -> bool:
+        calls.append(args)
+        return False if len(calls) == 1 else await notify(*args)
+
+    async def no_import(*_args: Any) -> bool:
+        return False
+
+    monkeypatch.setattr(keeper, "notify", flaky)
+    monkeypatch.setattr(keeper, "refresh", no_import)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await ready(r)
+        assert await keeper.keep(deliverer, item(sid)) == keeper.STALE
+        assert files.prompts == []
+        advance(github, "main", {"docs/later.md": "later\n"})
+        assert await keeper.keep(deliverer, item(sid)) == keeper.BEHIND  # the workspace is not the branch head
+        [(_to, _id, text, _line)] = files.prompts
+        assert "did not merge" in text
+        assert "could not be updated: check out the branch again (github.checkout with ref feature)" in text
+        assert "db/0002_mine.sql -> db/0003_mine.sql" in text
+
+    run10(store_dsn, github, tmp_path, body, guest=files)
+
+
 def test_a_notice_the_branch_caught_up_with_by_itself_is_not_handed_over(
     store_dsn: str, start_github: Any, tmp_path: Path
 ) -> None:
@@ -504,6 +538,19 @@ def test_a_merged_row_takes_its_note_from_the_merge_commit() -> None:
     for plain in (keeper.MESSAGE.format(base="develop", branch="feature"), None):
         other: Any = Commits(plain)
         assert asyncio.run(keeper.recall(other, found, pull, row)) == ""
+    gone: Any = Refusing(GitHubError("not_found", status=404))  # a force push dropped the merge commit
+    assert asyncio.run(keeper.recall(gone, found, pull, row)) == ""
+    limited: Any = Refusing(GitHubError("rate_limited", status=403, retryable=True))
+    with pytest.raises(GitHubError):  # left to a later round
+        asyncio.run(keeper.recall(limited, found, pull, row))
+
+
+@dataclass
+class Refusing:
+    error: GitHubError
+
+    async def request(self, method: str, path: str) -> Any:
+        raise self.error
 
 
 def test_the_notice_texts_and_ids() -> None:
