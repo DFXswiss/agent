@@ -28,11 +28,11 @@ the device's log). Then, on your own computer:
 
 ```sh
 # 30 s of the guest control process at 100 samples per second (defaults), per thread, with the GIL holder only:
-agent-platform device profile --device <device_id> --target control --vm arp-48c7da54 --threads --gil
+agent-platform device profile --device <device_id> --target control --vm <vm_id> --threads --gil
 # the guest API process, 60 s:
-agent-platform device profile --device <device_id> --target server --vm arp-48c7da54 --seconds 60
+agent-platform device profile --device <device_id> --target server --vm <vm_id> --seconds 60
 # all thread stacks of the control process once:
-agent-platform device profile --device <device_id> --target control --vm arp-48c7da54 --mode dump
+agent-platform device profile --device <device_id> --target control --vm <vm_id> --mode dump
 # the runner and its multiprocessing children:
 agent-platform device profile --device <device_id> --target runner --subprocesses --out ~/profiles
 ```

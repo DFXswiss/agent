@@ -1,14 +1,15 @@
 """Daemon tasks of the GitHub area (ADR-027 section 4 `<area>/tasks.py:TASKS`): the audit of the operator's approved
 users at each start (`github.operator_audit`, KOR-47; it ends after one run) and the branch keeper (`github.keeper`,
 HOT-43): each tick waits `keeper.TICK_S` after the previous tick ended (the first after the start), then runs one round
-over the open pull requests of the tasks; nothing while the device is not enrolled (no deliverer); a failing round is
-logged and the loop goes on."""
+over the open pull requests of the tasks and then the check of their sessions' turn ends (`github.moved_target`,
+ADR-497: a moved target branch is never a reason to wait); nothing while the device is not enrolled (no deliverer); a
+failing round or check is logged and the loop goes on."""
 
 from __future__ import annotations
 
 from typing import Any
 
-from agent_runner.github import keeper
+from agent_runner.github import keeper, moved_target
 from agent_runner.github.operator_audit import audit
 from agent_runner.prompts.deliver import deliverer_for
 from agent_runner.registry import TaskSpec
@@ -21,6 +22,7 @@ async def run_keeper(context: Any) -> None:
             deliverer = deliverer_for(context)
             if deliverer is not None:
                 await keeper.run_once(deliverer)
+                await moved_target.run_once(deliverer)
         except Exception as exc:
             context.log.write(f"runner.github keeper_tick_failed error={type(exc).__name__}\n")
             context.log.flush()

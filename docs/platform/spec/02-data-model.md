@@ -230,7 +230,7 @@ children numbered by `created_at`, `id`); the partial index `task_open_owner` (`
 |---|---|---|
 | `metric_sample` | (`entity_kind`,`entity_id`,`ts`) PK; `entity_kind` CHECK in (`device`,`vm`,`session`); `device_id`; `cpu_ratio` real (1.0 = one core); `mem_used_bytes`, `mem_limit_bytes`, `disk_used_bytes`, `disk_limit_bytes`, `net_rx_bytes`, `net_tx_bytes` (counters), `uptime_seconds`, `reachable` bool, `state` text (a VM set aside after a failed restart: `broken`), `free_vm_slots` int NULL, `free_mem_bytes` bigint NULL, `cpus` smallint NULL (configured vCPUs of a VM or work VM sample, platform overview `03-api.md` §4.11), the memory inside a VM or work VM (`guest_mem_total_bytes`, `guest_mem_available_bytes`, `mem_reserve_bytes`, `swap_total_bytes` bigint, `mem_psi_{some,full}_avg{10,60}` real, `oom_kills` bigint, `mem_state` text `ok`/`tight`/`full`, `mem_alarms` text[] of `reserve`/`pressure`/`oom`; `08-monitoring.md` §1.1), all NULL for other entities (migration 0070) | raw, kept 7 h (HOT-37, ADR-111 §3) |
 | `metric_rollup` | same key with `ts` = 5-minute bucket; avg and max columns for gauges, last value for counters | kept 90 days; built every 5 min |
-| `device_vm_queue` | `device_id` PK → `device` ON DELETE CASCADE, `ts`, `counts` jsonb (object), `entries` jsonb (array) | the newest VM start queue of each device (VM-QUEUE, hub migration 0064, `08-monitoring.md` §4.2): what its newest device sample with `vm_queue` reported – the waiting VM starts per kind and the oldest 100 with kind, task, requested size, since and reason; an older sample never replaces it; runtime state, not exported |
+| `device_vm_queue` | `device_id` PK → `device` ON DELETE CASCADE, `ts`, `counts` jsonb (object), `entries` jsonb (array) | the newest VM start queue of each device (VM-QUEUE, hub migration `0068_device_vm_queue`, `08-monitoring.md` §4.2): what its newest device sample with `vm_queue` reported – the waiting VM starts per kind and the oldest 100 with kind, task, requested size, since and reason; an older sample never replaces it; runtime state, not exported |
 | `usage_counter` | `session_id` PK, `requests`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, `thinking_tokens`, `cost_micro_usd` bigint, `cost_basis` CHECK in (`provider`,`list_price`,`subscription_equivalent`), `context_used_tokens`, `context_window_tokens`, `last_provider` text NULL, `updated_at` | |
 | `quota_snapshot` | (`owner_id`,`window`) PK, `used_percent` real, `resets_at`, `severity` NULL, `fetched_at`, `device_id` | windows `five_hour`, `seven_day`, `weekly:<model>`; an `unavailable` report of the polling device deletes the owner's rows fetched at or before it (KOR-05) |
 | `subscription_use` | `credential_id` PK → `credential` ON DELETE CASCADE, `owner_id`, `pool` bool, `orgs` jsonb (array of organization IDs), `set_at` | the plaintext mirror of a further subscription's sealed use (KOR-69, hub migration 0034, ADR-090 §3), sent by the owner's client; it only decides which devices hear of the subscription (`device/state` `subscriptions.shared`), the runner acts on the sealed use |
@@ -292,7 +292,7 @@ wipe never changes the identity (legacy rule).
 | `outbox` | `origin_seq` bigint PK (gapless, `pg_advisory_xact_lock(742180201)` + `MAX+1`), `item_kind` CHECK in (`event`,`session_transition`,`vm_state`,`operation_transition`,`usage`,`quota`,`metrics`,`audit`,`wrap`) (= `contracts/enums/outbox-item-kinds.json`), `body_ct` bytea (item body as plaintext JSON encrypted with the storage key), `sealed` jsonb NULL (for `event`: the sealed event, stored at the first push attempt and reused for every retry; replaced only after `status:"reseal"`), `created_at`, `pushed_at` NULL | operation registrations, credentials and device responses use their own endpoints (`03-api.md` §6.1), never the outbox; after a store wipe numbering continues at `last_origin_seq + 1` from `GET /v1/device/state`; acknowledged items older than 1 h are deleted (a prefix only, the newest item stays; KOR-03, `05-runner.md` §2.3); events that cannot be sealed yet wait in `outbox_held` (ADR-047) |
 | `sync_state` | `key` PK, `value` | `pushed_origin_seq`, `hub_ws_last_connect` |
 | `inbox_cursor` | `scope_id` PK, `scope_seq` | |
-| `golden` | `version` PK, `lima_name`, `claude_version`, `guest_version`, `image_digest`, `built_at`, `state` CHECK in (`building`,`ready`,`retired`) | |
+| `golden` | `version` PK, `lima_name`, `claude_version`, `guest_version`, `image_digest`, `built_at`, `state` CHECK in (`building`,`ready`,`retired`), `guest_changes` text[] default empty (runner migration `0058_golden_guest_changes`) | `guest_changes`: the names of the guest contract changes of the golden's guest (`src/agent_guest/contract_changes/`), which the gates after guest 0.32.0 ask for (ADR-491); empty for a golden of the former rule |
 | `vm` | `id` PK (`vm-<8 hex>`), `lima_name` UNIQUE, `golden_version`, `wg_id` NULL, `org_id` NULL, `state`, `control_token_hash`, `cpus`, `memory_mib`, `created_at`, `assigned_at`, `last_session_at` | several live VMs per workgroup and device (ADR-075 §4; the former partial UNIQUE index on `wg_id` is dropped by runner migration 0018); a VM belongs to one workgroup for its life |
 | `session` | `id` PK, `task_id`, `org_id`, `wg_id`, `vm_id`, `parent_id`, `depth`, `uid` int, `state`, `claude_session_id`, `model_access`, `model_id`, `credential_owner`, `created_at`, `ready_at`, `ended_at`, `last_prompt_at` | |
 | `prompt_delivery` | `event_id` PK, `session_id`, `state` CHECK in (`pending`,`registered`,`typed`,`accepted`,`refused`,`failed`,`withdrawn`), `via_agent` bool (the hub reported the author's agent, KOR-46), `updated_at` | `withdrawn`: final, never handed to a guest (ADR-083 §3) |
@@ -328,12 +328,19 @@ ADR-093; HOT-24: `golden_switch_attempt` – the switch's starts for fresh check
 `context_session.impossible_reason`/`impossible_turns` – a session that can never be checkpointed on its VM, ADR-093
 addendum HOT-24; HOT-38: the column `vm.dedicated_task_id` – the task a VM of a test workgroup was made for
 (migration 0044, ADR-112, `05-runner.md` §3.10) and `vm_replace_request` – the VMs an operator asked to replace with
-`agent-runner vm replace`, `(vm_id, requested_at)`, removed once the VM is gone (migration 0045, §3.5); ADR-110 §6
+`agent-runner vm replace`, `(vm_id, requested_at)`, removed once the VM is gone (migration 0045, §3.5), and
+`vm_cordon` – the workgroup VMs an operator closed for new sessions with `agent-runner vm cordon`, `(vm_id,
+cordoned_at)`, removed by `vm uncordon` or once the VM is deleted or replaced (migration `0058_vm_cordon`, ADR-075
+addendum 10, `05-runner.md` §3.3); ADR-110 §6
 (migration 0046): the column `operation.dfx_admitted_at` – when the runner's pre-check admitted a `dfx.debug` query, the
 only queries the bounds count; HOT-43 (migration 0048, ADR-352 §3): `branch_keeper` – one row per session, pull
 request and base tip the branch keeper acted on (`outcome` `merged`, `stale`, `conflict`, `behind`, and since migration
-0057 `merging` while it moves the branch), the merge commit, the conflicting paths and when the notice was handed over,
-and the cause `branch` of `platform_prompt`; review of HOT-43 (migration 0057): the column `workspace_state.artefacts` –
+0057 `merging` while it moves the branch; since ADR-497 a clean base without a finding of the branch's migration
+numbers gets no row), the merge commit, the conflicting paths and when the notice was handed over, and the cause
+`branch` of `platform_prompt` (also the answer of `github.moved_target`, ADR-497); ADR-497 (migration
+`0058_moved_target`): `moved_target` - per main session the last turn end checked for a moved target branch as its
+reason (the ID of its last assistant message), whether that check is final, the answers in a row and the pull requests
+named in the answer; review of HOT-43 (migration 0057): the column `workspace_state.artefacts` –
 the build artefacts the remembered tree tracks) and added columns are listed in
 [`../spec-deviations.md`](../spec-deviations.md#02-data-model).
 

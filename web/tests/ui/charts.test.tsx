@@ -159,7 +159,7 @@ describe('a chart with a preview', () => {
     const list = { matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() };
     window.matchMedia = vi.fn(() => list) as never;
     const view = render(wrap(<Chart id="free" {...props} data={data} labels={['A', 'B']} preview={preview} />));
-    // labelled with the newest measured value of each line (never a foreseen one) as now, and the preview's caption
+    // labelled with the value of each line at now (never an older or a foreseen one), and the preview's caption
     const spark = screen.getByTestId('monitoring.chart.sparkline');
     expect(spark).toHaveTextContent('A: 50 c · B: 20 c (now) · Preview · long');
     expect(spark.querySelector('svg')).toHaveAttribute('aria-label', 'A: 50 c · B: 20 c (now) · Preview · long');

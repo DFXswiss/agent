@@ -421,8 +421,9 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   figure the list shows. One sentence above the chart explains it; below the chart, per line, when it reaches 50 %,
   75 % and 100 % free ("from 14:05 (in 1 h 30 min)" as a release is written, "already now", "not within 7 days"). The
   tooltip, the legend and the data table mark the foreseen values ("· preview", now "· now"); a phone's sparkline draws
-  the preview the same way, labelled with the newest measured value as "now" and the caption. Off, the chart is the course alone. Computed in the browser (`core/subscriptions/preview.ts`), no
-  route of its own; the agent tool's `subscriptions history --preview` gives the same.
+  the preview the same way, labelled with each line's value at "now" (the figure the list shows) and the caption. Off,
+  the chart is the course alone. Computed in the browser (`core/subscriptions/preview.ts`), no route of its own; the
+  agent tool's `subscriptions history --preview` gives the same.
 - **Who used how much** (KOR-75, [ADR-103](../adr/103-subscription-usage-per-person.md)): the sub-page
   `/subscriptions/usage` of the page `/subscriptions` (2026-12-02: the section below the categories made the page too
   long), linked below the page's heading ("Who used how much"); a link "Back to My subscriptions" leads back. The same
@@ -1147,7 +1148,9 @@ Without a switch by hand the VM stays on its version; a switch continues the ses
   (the load per core in percent when the runner does not report its cores; an (i) still open when a poll ends the
   warning stays and says that the warning has ended), and the details CPUs (only while there is no CPU bar, which names the cores; §12.3b), memory, free disk, running
   VMs, active sessions, the limits "sessions per VM" and "VMs" and, per VM, its workgroup and sessions ("vm-… ·
-  Research · 3 of 16 sessions") (ADR-075). The rows come from the verified log, the presence from the hub's list (pages of
+  Research · 3 of 16 sessions") (ADR-075); for a platform device the line "Organizations served: 12" and, when it joined this
+  organization by itself, "Joined by itself, without an assignment by an admin" (`serves` of the hub's list, ADR-471;
+  its sessions and VMs are not repeated, the details above name them). The rows come from the verified log, the presence from the hub's list (pages of
   200, newest enrolment first, §7.1): while older pages exist the list ends with the last device the loaded pages
   name, and "Load more" reads the next page; once the hub's list is complete every device of the log is shown (one
   the hub did not send with "status unknown"). The presence poll (every 15 s while visible) and a log change read
@@ -1166,7 +1169,7 @@ Without a switch by hand the VM stays on its version; a switch continues the ses
   the admin holds, own `CK`); the dialog states plainly: "The device will run tasks of every workgroup, also of
   workgroups created later. To run them it receives the keys of every workgroup: whoever controls the device can read
   their tasks, chats and whiteboards and the access data of their members. To keep a workgroup off the device, assign
-  it to single workgroups instead." **Remove from the organization** (`device_unassign_org` + rotation batch).
+  it to single workgroups instead." **Remove from the organization** (`device_unassign_org` + rotation batch; not for a platform device that joined by itself, which would join again: for it "Unpair" alone, ADR-471).
 - **Default device of a workgroup** (`PUT /v1/workgroups/{wg}/placement`, writers): "Automatic" or a device and
   optionally a VM; shown in the workgroup list.
 - **Unassign** from a workgroup / **Unpair** (remove from org): confirmation ("the device loses access to new
@@ -1452,9 +1455,12 @@ stored credentials (§8.2) shows the record with its length.
 ### 10.1 Build output
 
 `npm run build` (Vite) writes to `src/agent_hub/static/`: `index.html`, `assets/<name>-<hash>.js|css`,
-fonts, icons, `build-manifest.json`. All asset names are content-hashed; `index.html` is the only unhashed file and is
-served with `Cache-Control: no-cache`; assets with `immutable, max-age=31536000`. The hub serves `index.html` for all
-SPA routes (§2.4) and `/assets/…` statically.
+fonts, icons, `build-manifest.json`, and `agents.md`, the exact bytes of the guide for AI agents read from its one
+source `src/agent_platform/guide.md` at build time (ADR-492; the build therefore needs `web/` together with that file,
+and fails without it; it is written after the copy of `public/`, which holds the files of §10.6). All asset names are
+content-hashed; `index.html`, `agents.md` and the files of §10.6 are unhashed; `index.html` and `agents.md` are served
+with `Cache-Control: no-cache`; assets with `immutable, max-age=31536000`. The hub serves `index.html` for all SPA
+routes (§2.4), `/assets/…` statically and `agents.md` as `/agents.md`.
 
 ### 10.2 CSP and SRI
 

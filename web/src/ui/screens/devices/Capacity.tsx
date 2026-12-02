@@ -85,6 +85,17 @@ export function CapacityBars({ hub }: { readonly hub: HubDevice }) {
           max={cpu.cores}
         />
       )}
+      {hub.serves !== undefined && (
+        <span className="text-sm text-gray-700" data-testid="devices.item.serves">
+          {/* only the organizations: its sessions and VMs are the details "Running VMs" and "Active sessions" */}
+          {t('devices.serves', { orgs: hub.serves.orgs })}
+          {hub.serves.joined_by_itself && (
+            <span className="block" data-testid="devices.item.serves.joined">
+              {t('devices.serves.joined')}
+            </span>
+          )}
+        </span>
+      )}
     </div>
   );
 }
