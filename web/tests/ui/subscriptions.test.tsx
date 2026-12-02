@@ -896,19 +896,18 @@ describe('a subscription that does not verify (ADR-082 section 9.14, the inciden
     expect(broken).toHaveTextContent('Abo (nicht prüfbar)');
     expect(broken).not.toHaveTextContent('Team');
     expect(within(broken).queryByTestId('subscriptions.account.state')).toBeNull();
-    expect(within(broken).getByTestId('subscriptions.unverifiable.status')).toHaveTextContent(
-      'nicht prüfbar (author_not_writer)',
-    );
+    expect(within(broken).getByTestId('subscriptions.unverifiable')).toHaveAttribute('data-code', 'author_not_writer');
     expect(within(broken).getByTestId('subscriptions.unverifiable.why')).toHaveTextContent(
       'zählt nie als nutzbar und wird keiner Sitzung angeboten. Der Eintrag stammt von jemandem ohne (oder nicht ' +
         'mehr mit) Schreibrecht und wird weder angezeigt noch verwendet. Hat ihn ein früherer, inzwischen ersetzter ' +
         'Agent von dir geschrieben, signiert agent-platform credentials rotate --force ihn neu.',
     );
     expect(account(id(2))).toHaveAttribute('data-usable', 'yes');
-    // in place of a figure it says so, not again in its facts
+    // in place of a figure it says so, and only there: one presentation per row
     expect(within(broken).getByTestId('subscriptions.account.none')).toHaveTextContent(
       'nicht prüfbar (author_not_writer)',
     );
+    expect(broken.textContent?.split('nicht prüfbar (author_not_writer)')).toHaveLength(2);
     // the (i) of the category's figure names it among the ones left out
     fireEvent.click(within(workspace).getByTestId('subscriptions.section.why'));
     expect(document.body).toHaveTextContent('Abo (nicht prüfbar) – nicht prüfbar: nie nutzbar');

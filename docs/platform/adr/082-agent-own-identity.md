@@ -313,8 +313,9 @@ ADR-071 §3; the recovering agent then holds the identity again.
       rotated first (the browser rotates when it confirms the pairing): the checks around every writing command run
       the same steps once for every replaced agent this pairing has not handled yet (`credkey.follow_replacements`,
       `resigned_for` in `state.json`, kept only when every step succeeded). A record that does not open that way, or
-      is gone, is left alone and stays unverifiable; a refusal of the hub or a concurrent write fails the step, which
-      runs again.
+      is gone, is left alone and stays unverifiable; a refusal of the hub or a concurrent write of a record re-signed
+      for a replaced agent fails the step, which runs again, after the step has tried every other record (a
+      concurrent write of any other record skips it, as a re-seal after a rotation always did).
     - **Repair of records already affected**: `agent-platform credentials rotate --force` (the owner's client only:
       the hub takes a rotation from the user or the user's active agent); when no rotation happens - not owed, or
       blocked by a primary record it cannot open - the command re-signs the further records all the same. Records

@@ -26,7 +26,7 @@ type Open = 'none' | 'login' | 'edit' | 'use' | 'mailbox' | 'remove';
 
 export function SubscriptionCard({ item, onChanged }: { readonly item: Subscription; readonly onChanged: () => void }) {
   const { app } = useAppEnv();
-  const { t } = useI18n();
+  const { t, error } = useI18n();
   const reason = useReason();
   const [open, setOpen] = useState<Open>('none');
   const current = { name: item.name ?? '', note: item.note ?? '' };
@@ -68,6 +68,12 @@ export function SubscriptionCard({ item, onChanged }: { readonly item: Subscript
       <p data-testid="subcard.status" data-status={item.status}>
         {t(`subscription-login.status.${item.status}`)}
       </p>
+      {item.status === 'unverifiable' && (
+        // the code and the error catalog's text of it (ADR-082 §9.14): for `author_not_writer` it names the repair
+        <p role="alert" data-testid="subcard.unverifiable" data-code={item.code}>
+          {reason(String(item.code))} ({item.code}): {error(String(item.code)).body} {error(String(item.code)).action}
+        </p>
+      )}
       {revoke && (
         <p role="status" data-testid="subcard.revoke">
           {t('subscription-login.revoke')}{' '}

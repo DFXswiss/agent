@@ -910,8 +910,10 @@ def _resign(account: Account, record_id: str, resigner: Resigner) -> bool:
 def resign_replaced(account: Account, resigner: Resigner) -> int:
     """After a rotation of `CK` (`credkey`): every further subscription whose newest version an agent of `resigner`
     wrote is sealed again by the actor (ADR-082 section 9.14); the count. A record that does not open that way or is
-    gone is left as it is (`resign.left`); a refusal of the hub fails the step, which runs again."""
+    gone is left as it is (`resign.left`); a refusal of the hub fails the step, which runs again - raised once every
+    other record was tried."""
     done = 0
+    failure: PlatformError | None = None
     for meta in listed(account):
         if meta["primary"]:
             continue  # re-signed by the rotation itself
@@ -919,7 +921,9 @@ def resign_replaced(account: Account, resigner: Resigner) -> int:
             done += _resign(account, meta["id"], resigner)
         except PlatformError as error:
             if not left(error):
-                raise
+                failure = failure or error
+    if failure is not None:
+        raise failure
     return done
 
 

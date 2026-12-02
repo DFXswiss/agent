@@ -259,6 +259,9 @@ describe('SubscriptionCard', () => {
     const broken = screen.getByTestId(`subcard.${other}`);
     expect(broken).toHaveTextContent('Subscription');
     expect(within(broken).getByTestId('subcard.status')).toHaveAttribute('data-status', 'unverifiable');
+    const why = within(broken).getByTestId('subcard.unverifiable'); // its code and the catalog's text of it
+    expect(why.getAttribute('data-code')).toBeTruthy();
+    expect(why).toHaveTextContent(`(${String(why.getAttribute('data-code'))}):`);
     fireEvent.click(within(broken).getByTestId('subcard.remove')); // a record that does not open can still go
     fireEvent.click(within(broken).getByTestId('subcard.remove.yes'));
     await waitFor(() => expect(screen.queryByTestId(`subcard.${other}`)).toBeNull());

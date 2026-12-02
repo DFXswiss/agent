@@ -491,16 +491,18 @@ def _reseal(
     answer = fetch_identity(account, meta.id)
     if answer is None:
         return False
-    if meta.epoch >= latest:  # current: re-sealed only when a replaced agent of `resigner` wrote it last
-        try:
-            open_own(account, meta.id, answer, keys)
-            return False
-        except Unverifiable as error:
-            if error.code != "author_not_writer":
-                return False
+    resigning = False  # a replaced agent of `resigner` wrote it last: only then does a concurrent write fail the step
     try:
-        header, body = open_own(account, meta.id, answer, keys, resigner)
-    except Unverifiable:
+        header, body = open_own(account, meta.id, answer, keys)
+    except Unverifiable as error:
+        if error.code != "author_not_writer":
+            return False
+        try:
+            header, body = open_own(account, meta.id, answer, keys, resigner)
+        except Unverifiable:
+            return False
+        resigning = True
+    if meta.epoch >= latest and not resigning:  # current and verified as it is: nothing to re-seal
         return False
     version = int(str(header["version"]))
     fields = new_header(
@@ -517,7 +519,7 @@ def _reseal(
     try:
         account.call("PUT", f"/v1/github-identities/{segment(meta.id)}", put)
     except PlatformError as error:
-        if error.fields.get("hub_error") in CONCURRENT and not strict:
+        if error.fields.get("hub_error") in CONCURRENT and not (strict and resigning):
             return False
         raise
     return True
@@ -526,7 +528,9 @@ def _reseal(
 def rewrap_own(account: Account, resigner: Resigner | None = None) -> int:
     """Own non-primary records under an older `CK` epoch, re-sealed under the newest (module docstring); the count.
     With `resigner` (after a rotation and for the repair, `credkey`) also a record of the current epoch an agent of
-    `resigner` wrote last, and a concurrent write fails the step (it runs again) instead of waiting."""
+    `resigner` wrote last, and a concurrent write of such a record fails the step (it runs again) instead of waiting;
+    a concurrent write of any other record skips it, as without `resigner`. A failing record never stops the others:
+    the first failure is raised once every record was tried."""
     identities, _defaults = list_identities(account)
     own = [meta for meta in identities if meta.owner_kind == USER and meta.owner_id == account.user_id]
     further = [meta for meta in own if not meta.primary]
@@ -536,11 +540,18 @@ def rewrap_own(account: Account, resigner: Resigner | None = None) -> int:
     latest, strict = max(keys), resigner is not None
     # `github rewrap` itself: only agents a pairing on this computer replaced (as the automatic steps, ADR-082 §9.14)
     chosen = resigner if resigner is not None else Resigner(account, only=account.home.replaced_here())
-    return sum(
-        1
-        for meta in further
-        if (strict or meta.epoch < latest) and _reseal(account, meta, keys, latest, chosen, strict=strict)
-    )
+    count = 0
+    failure: PlatformError | None = None
+    for meta in further:
+        if not (strict or meta.epoch < latest):
+            continue
+        try:
+            count += _reseal(account, meta, keys, latest, chosen, strict=strict)
+        except PlatformError as error:
+            failure = failure or error
+    if failure is not None:
+        raise failure
+    return count
 
 
 # --- the connect of a company account (`github connect --org`) ---

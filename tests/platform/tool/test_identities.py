@@ -576,6 +576,11 @@ def test_further_accounts_follow_a_rotation(tool: Tool, hub: HubFake, account: U
     hub.hooks[("GET", f"/v1/github-identities/{gone}")] = lambda body, request: (404, {"error": "not_found"})
     hub.hooks[("PUT", f"/v1/github-identities/{busy}")] = lambda body, request: (409, {"error": "version_conflict"})
     assert tool.run("github", "rewrap")[1]["resealed"] == 0
+    # a rotation (it passes the re-signer) skips an own record written meanwhile as well: no error, the others move on
+    rotated = tool.run("credentials", "rotate", "--force")[1]
+    assert rotated["status"] == "rotated", rotated
+    assert "github_rewrap_error" not in rotated, rotated
+    assert state_of(hub).records[moved]["epoch"] == 3
     hub.hooks[("PUT", f"/v1/github-identities/{busy}")] = lambda body, request: (500, {"error": "unavailable"})
     assert tool.run("github", "rewrap")[1]["hub_error"] == "unavailable"
     rotated = tool.run("credentials", "rotate", "--force")[1]
@@ -615,10 +620,12 @@ def test_the_repair_re_seals_a_current_record_a_replaced_agent_wrote(
         )
         assert (records[fine]["version"], records[broken]["version"]) == (1, 1)
         busy = by_replaced()
+        after = by_replaced()  # listed after the one that fails: it is re-sealed all the same
         hub.hooks[("PUT", f"/v1/github-identities/{busy}")] = refusing(409, "version_conflict")
         with pytest.raises(PlatformError) as caught:
             identities.rewrap_own(opened, Resigner(opened))
         assert caught.value.fields["hub_error"] == "version_conflict"
+        assert (records[busy]["version"], records[after]["version"]) == (1, 2)
         assert identities.rewrap_own(opened) == 0  # `github rewrap`: only older epochs, a conflict waits
     finally:
         opened.close()

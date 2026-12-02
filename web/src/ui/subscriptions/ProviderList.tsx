@@ -180,9 +180,10 @@ export function Bar({
 }
 
 /**
- * Why a subscription is "not verifiable" (ADR-082 section 9.14): its code, that it is never usable and offered to no
- * session, and what the error catalog (06-web.md section 2.5) says about that code – for `author_not_writer` the one
- * step that re-signs a record a replaced agent of the user wrote last. Nothing for any other subscription.
+ * Why a subscription is "not verifiable" (ADR-082 section 9.14): that it is never usable and offered to no session,
+ * and what the error catalog (06-web.md section 2.5) says about its code – for `author_not_writer` the one step that
+ * re-signs a record a replaced agent of the user wrote last. The status with the code stands once, in place of the
+ * figure (`subscriptions.account.none`). Nothing for any other subscription.
  */
 export function UnverifiableLine({ row }: { readonly row: SubscriptionRow }) {
   const { t, error } = useI18n();
@@ -191,9 +192,6 @@ export function UnverifiableLine({ row }: { readonly row: SubscriptionRow }) {
   const reason = error(code);
   return (
     <span className="flex min-w-0 flex-col" data-testid="subscriptions.unverifiable" data-code={code}>
-      <span className="font-semibold text-red-800" data-testid="subscriptions.unverifiable.status">
-        {t('subscriptions.status.unverifiable', { code })}
-      </span>
       <span className="text-xs text-gray-700" data-testid="subscriptions.unverifiable.why">
         {t('subscriptions.unverifiable.hint')} {reason.body} {reason.action}
       </span>

@@ -213,13 +213,18 @@ class Pairing:
             raise PlatformError("invalid_argument") from None
         self.reason = reason
         """The reason of `--replace` (`guard_existing`): on the confirming page and in `replacements.jsonl`."""
-        message = with_reason(message, reason)
         try:
             agent_crypto.check_label({"name": name, "host": host})
             if message is not None:
                 agent_crypto.check_message(message)
         except CryptoError:
             raise PlatformError("invalid_argument") from None
+        own, message = message, with_reason(message, reason)
+        if message is not None and message != own:
+            try:
+                agent_crypto.check_message(message)
+            except CryptoError:  # each fits, but the reason in front of the message makes it too long for the request
+                raise PlatformError("invalid_argument", reason="replace_reason") from None
         self.home, self.name, self.host, self.remote = home, name, host, remote
         self.message = message
         self.agent: Identity = agent_crypto.new_agent()

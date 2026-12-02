@@ -79,6 +79,8 @@ def test_pair_again_is_refused_unless_replaced_on_purpose_with_a_reason(tool: To
         ["--replace", "--reason", ""],
         ["--replace", "--reason", "two\nlines"],
         ["--replace", "--reason", "x" * (pairing.REASON_MAX + 1)],
+        # each fits on its own, but the reason in front of the message makes the request's message too long
+        ["--replace", "--reason", "r" * 150, "--message", "m" * 400],
     ):
         wrong = tool.run("pair", "--hub", hub.origin, *extra)[1]
         assert (wrong["error"], wrong["reason"]) == ("invalid_argument", "replace_reason"), extra

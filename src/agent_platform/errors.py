@@ -255,7 +255,9 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "does not serve now: list it again later, and remove and add the record only when it stays so."
     ),
     ("invalid_argument", "replace_reason"): (
-        '`--replace` and `--reason "<why>"` go together: the reason is one line of 1 to 200 characters.'
+        '`--replace` and `--reason "<why>"` go together: the reason is one line of 1 to 200 characters. With '
+        "`--message` the page shows the reason in front of the message, and both together must fit the 500 characters "
+        "of the request's message: shorten one of them."
     ),
     ("hub_refused", "mode_needs_instruction"): (
         "An agent inside a platform session cannot switch on a mode; ask the person, or use the operation task.mode "
