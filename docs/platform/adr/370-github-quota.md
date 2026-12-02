@@ -164,7 +164,7 @@ ended after the reset at 00:34:37 UTC). Three things were missing:
   means.
 - **The overview did not show it.** The runner reports the earliest end of a session's GitHub quota waits to the hub
   (item `session_wait` with `cause: github_quota`, only to a hub with `model_fallback.api` 3; hub migration
-  `0067_github_wait`); the task's attention record is then `working/github_wait` with `wait_until`, and the web client
+  `0068_github_wait`); the task's attention record is then `working/github_wait` with `wait_until`, and the web client
   says "Wartet auf GitHub-Kontingent – weiter um {time}" / "Waiting for GitHub quota – continues at {time}". It counts as
   "In progress": the platform goes on by itself, nobody is asked.
 - **The burst after the reset.** At the reset every held operation checks again at the same moment (reset + 2 s), and
