@@ -10,15 +10,17 @@ import { applyFrame, frameHandlers } from '../../src/core/net/frames';
 import { HubError } from '../../src/core/net/signedFetch';
 import { flushAttention, queueAttention } from '../../src/core/store/slices/attention';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
+import { putOperations } from '../../src/core/store/slices/operations';
 import { setActiveOrg } from '../../src/core/store/slices/session';
 import type { TaskRow } from '../../src/core/store/slices/tasks';
-import { setLog } from '../../src/core/store/slices/orgs';
+import { ensureOrg, setLog } from '../../src/core/store/slices/orgs';
 import { I18nProvider } from '../../src/ui/i18n';
 import { OverviewScreen } from '../../src/ui/screens/tasks/OverviewScreen';
 import { boardFilterKey } from '../../src/ui/screens/tasks/TaskTable';
+import { OTHER_ORGS_MS } from '../../src/ui/screens/home/Overview';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { record as attention } from '../core/attention/rows';
-import { idOf } from '../core/log/world';
+import { idOf, World } from '../core/log/world';
 import { taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 
 function mount(t: TaskWorld, locale: 'en' | 'de' = 'en', query = '') {
@@ -346,6 +348,102 @@ describe('task overview', () => {
       expect(visibleTaskCards()).toHaveLength(1);
     },
   );
+
+  it('refreshes stale Board stages for non-live organizations without polling the active organization', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const t = await taskWorld();
+      const other = new World(await idOf('overview fallback org'), await idOf('overview fallback wg'));
+      other.add(t.me);
+      await other.batch(t.me, [
+        { type: 'genesis', subject: t.me.id, pub: t.me.identity.public(), default_wg: other.defaultWg, private: false },
+      ]);
+      ensureOrg(t.store, other.org);
+      setLog(t.store, other.org, other.log!);
+      t.store.update('me', (me) => ({
+        ...me,
+        profile: {
+          orgs: [
+            { org_id: t.org, role: 'admin', private: true, default_wg: t.wg },
+            { org_id: other.org, role: 'admin', private: false, default_wg: other.defaultWg },
+          ],
+        },
+      }));
+      setActiveOrg(t.store, t.org);
+
+      const task = 'other-org-moved-past-first-page';
+      const cursor = 'eyJvcmdhbml6YXRpb24iOiJvdGhlciIsInBhZ2UiOjJ9';
+      const firstPage = Array.from({ length: 50 }, (_, index) =>
+        taskRow(t, {
+          task_id: `other-waiting-${String(index).padStart(2, '0')}`,
+          org_id: other.org,
+          wg_id: other.defaultWg,
+          last_activity_at: at(9),
+        }),
+      );
+      const older = (state: 'waiting' | 'working') =>
+        taskRow(t, {
+          task_id: task,
+          org_id: other.org,
+          wg_id: other.defaultWg,
+          state,
+          state_at: state === 'working' ? at(10) : at(1),
+          last_activity_at: state === 'working' ? at(10) : at(1),
+        });
+      let authoritativeStage: 'waiting' | 'working' = 'waiting';
+      const activeRoute = `GET /v1/workgroups/${t.wg}/tasks`;
+      const otherRoute = `GET /v1/workgroups/${other.defaultWg}/tasks`;
+      t.client.on(activeRoute, () => ({ tasks: [], next_before: null }));
+      t.client.on(otherRoute, (_body, target) => {
+        const params = new URL(target, 'https://hub.example').searchParams;
+        const stage = params.get('state') === 'closed' ? 'closed' : params.get('overview');
+        const before = params.get('before');
+        if (stage === 'waiting' && before === null) return { tasks: firstPage, next_before: cursor };
+        if (stage === 'waiting' && before === cursor)
+          return { tasks: authoritativeStage === 'waiting' ? [older('waiting')] : [], next_before: null };
+        if (stage === 'working')
+          return { tasks: authoritativeStage === 'working' ? [older('working')] : [], next_before: null };
+        if (stage === 'no_agent' || stage === 'closed') return { tasks: [], next_before: null };
+        throw new Error(`unexpected board request: ${target}`);
+      });
+      for (const scope of [t.org, t.wg, other.org, other.defaultWg])
+        t.client.on(`GET /v1/scopes/${scope}/events`, () => ({ events: [], next_before: null }));
+
+      const cards = (stage: 'waiting' | 'working') =>
+        within(screen.getByTestId(`tasks.board.stage.${stage}`))
+          .queryAllByTestId('tasks.board.card')
+          .filter((card) => card.getAttribute('data-task') === task);
+      const stageCalls = (route: string, stage: string) =>
+        t.client.of(route).filter((call) => {
+          const params = new URL(call.target, 'https://hub.example').searchParams;
+          return params.get('overview') === stage && params.get('before') === null;
+        }).length;
+
+      mount(t, 'en', '?view=board');
+      await waitFor(() => expect(screen.getAllByTestId('tasks.board.card')).toHaveLength(50));
+      fireEvent.click(screen.getByTestId('tasks.board.waiting.load-more'));
+      await waitFor(() => expect(cards('waiting')).toHaveLength(1));
+      const activeRequests = t.client.of(activeRoute).length;
+      const otherClosedRequests = t.client
+        .of(otherRoute)
+        .filter((call) => new URL(call.target, 'https://hub.example').searchParams.get('state') === 'closed').length;
+
+      authoritativeStage = 'working';
+      act(() => vi.advanceTimersByTime(OTHER_ORGS_MS));
+
+      await waitFor(() => expect(stageCalls(otherRoute, 'working')).toBe(2));
+      await waitFor(() => expect(cards('working')).toHaveLength(1));
+      expect(cards('waiting')).toHaveLength(0);
+      expect(t.client.of(activeRoute)).toHaveLength(activeRequests);
+      expect(
+        t.client
+          .of(otherRoute)
+          .filter((call) => new URL(call.target, 'https://hub.example').searchParams.get('state') === 'closed'),
+      ).toHaveLength(otherClosedRequests);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it('keeps List as the default, opens a real row preview, and puts the explicit Board choice in browser history', async () => {
     const { t } = await world();
@@ -808,5 +906,74 @@ describe('task overview', () => {
     expect(screen.getByTestId('tasks.table')).toHaveAttribute('aria-busy', 'true');
     await act(async () => answer({ tasks: [], next_before: null }));
     await waitFor(() => expect(screen.queryByTestId('tasks.list-loading')).toBeNull());
+  });
+});
+
+describe('board question adornment', () => {
+  it('shows a cached waiting question only in the authoritative Waiting stage', async () => {
+    const t = await taskWorld();
+    const waitingTask = 'waiting-question';
+    const workingTask = 'working-with-stale-question';
+    const waitingOperation = '0190f000-0000-7000-8000-0000000000b1';
+    const workingOperation = '0190f000-0000-7000-8000-0000000000b2';
+    const device = '0190f000-0000-7000-8000-0000000000d1';
+    const row = (task: string) => taskRow(t, { task_id: task, state: 'working' });
+    const operation = (task: string, operationId: string) => ({
+      operation_id: operationId,
+      org_id: t.org,
+      wg_id: t.wg,
+      task_id: task,
+      session_id: `session-${task}`,
+      device_id: device,
+      actor_id: device,
+      type: 'human.question',
+      state: 'succeeded',
+      error_code: null,
+      retryable: false,
+      duplicate_of: null,
+      attempt: 1,
+      params_event_id: null,
+      result_event_id: null,
+      created_at: at(0),
+      decided_at: null,
+      started_at: null,
+      finished_at: null,
+    });
+    const questionEvent = (task: string, operationId: string, seq: number): EventEntry =>
+      event(
+        t,
+        t.wg,
+        seq,
+        { kind: 'operation.params', task, ref: operationId, author: device },
+        { operation_id: operationId, type: 'human.question', params: { question: `Question for ${task}?` } },
+      );
+
+    putEvents(t.store, t.wg, [
+      questionEvent(waitingTask, waitingOperation, 1),
+      questionEvent(workingTask, workingOperation, 2),
+    ]);
+    putOperations(t.store, [operation(waitingTask, waitingOperation), operation(workingTask, workingOperation)]);
+    act(() => {
+      setActiveOrg(t.store, t.org);
+      queueAttention(t.store, attention(waitingTask, { ref_id: waitingOperation }));
+      queueAttention(t.store, attention(workingTask, { ref_id: workingOperation }));
+      flushAttention(t.store);
+    });
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, (_body, target) => {
+      const params = new URL(target, 'https://hub.example').searchParams;
+      const stage = params.get('state') === 'closed' ? 'closed' : params.get('overview');
+      if (stage === 'waiting') return { tasks: [row(waitingTask)], next_before: null };
+      if (stage === 'working') return { tasks: [row(workingTask)], next_before: null };
+      return { tasks: [], next_before: null };
+    });
+
+    mount(t, 'en', '?view=board');
+
+    const waitingStage = await screen.findByTestId('tasks.board.stage.waiting');
+    const workingStage = await screen.findByTestId('tasks.board.stage.working');
+    await waitFor(() => expect(within(waitingStage).getAllByTestId('tasks.board.card')).toHaveLength(1));
+    await waitFor(() => expect(within(workingStage).getAllByTestId('tasks.board.card')).toHaveLength(1));
+    expect(within(waitingStage).getByTestId('tasks.board.question')).toHaveTextContent(`Question for ${waitingTask}?`);
+    expect(within(workingStage).queryByTestId('tasks.board.question')).toBeNull();
   });
 });

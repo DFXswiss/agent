@@ -114,7 +114,11 @@ export function OverviewScreen() {
       : shown.flatMap((id) => readableWorkgroups(logs.get(id)!, userId).map((wg) => ({ org: id, wg })));
   // a workgroup that is no longer readable or shown (rights or the organization changed meanwhile) falls back to all
   const place = places.find((item) => item.wg === chosen) ?? null;
-  const wgs = place === null ? places.map((item) => item.wg) : [place.wg];
+  const visiblePlaces = place === null ? places : [place];
+  const wgs = visiblePlaces.map((item) => item.wg);
+  // The route organization owns the one live channel; visible workgroups of every other organization need the
+  // Board's bounded fallback refresh instead.
+  const fallbackWgs = visiblePlaces.filter((item) => item.org !== org).map((item) => item.wg);
   const listOrgs = place === null ? shown : [place.org];
   const key = hubKey(filter, tickets, order);
   const loaded = useTaskCounts(listOrgs, key, place?.wg ?? null, wgs);
@@ -330,6 +334,7 @@ export function OverviewScreen() {
         orgs={listOrgs}
         listId="tasks.overview"
         wgs={wgs}
+        fallbackWgs={fallbackWgs}
         state={key}
         mine={mine ? userId : null}
         search={search}

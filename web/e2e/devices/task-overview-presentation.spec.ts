@@ -120,7 +120,10 @@ test('the live task overview matches the list and board presentations', async ({
   ]);
   const row = page.getByTestId('tasks.row').filter({ hasText: title });
   await expect(row.getByText(title, { exact: true })).toHaveCount(1);
-  await expect(row.getByTestId('tasks.row.agent')).toHaveCount(0);
+  await expect(row.getByTestId('tasks.row.agent.name')).toHaveCount(0);
+  await expect(row.getByTestId('tasks.row.agent.handle')).toHaveText(/^#\d+$/);
+  await expect(row.getByTestId('tasks.row.status')).toBeVisible();
+  await expect(row.getByTestId('tasks.row.urgency')).toHaveText('Urgency: Normal');
   await expect(row.getByTestId('tasks.row.wg')).toBeVisible();
   await expect(row.getByTestId('tasks.row.state')).toBeVisible();
   await expect(row.getByTestId('tasks.row.activity')).toBeVisible();

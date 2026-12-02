@@ -8,7 +8,7 @@ import { selectQuestion } from '../../../core/attention/view';
 import { parseTime } from '../../../core/encoding/time';
 import type { ListId } from '../../../core/lists/ids';
 import { formatEventTime, formatNumber, localTimeZone } from '../../../core/i18n';
-import type { AttentionRow } from '../../../core/store/slices/attention';
+import { overviewOf, type AttentionRow } from '../../../core/store/slices/attention';
 import { PAGE_SIZE } from '../../../core/tasks/list';
 import { AnalysisBadge } from '../../analysis/AnalysisBadge';
 import { AgentName } from '../../agents/AgentName';
@@ -206,7 +206,9 @@ function BoardSummary({ item, choose }: { readonly item: TaskItemData; readonly 
         <span data-testid="tasks.row.owner">{owner}</span>
         <TaskActivity item={item} />
       </span>
-      {item.attention !== null && <TaskQuestion wg={item.row.wg_id} row={item.attention} variant="board" />}
+      {item.overview === 'waiting' && item.attention !== null && overviewOf(item.attention) === item.overview && (
+        <TaskQuestion wg={item.row.wg_id} row={item.attention} variant="board" />
+      )}
     </article>
   );
 }
