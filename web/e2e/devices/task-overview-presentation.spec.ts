@@ -1,13 +1,98 @@
 // Focused browser contract for the two approved task-overview presentations: the List is a framed, labelled table
 // view and the Board carries only purposeful task facts. The task and its automatic agent deliberately share a name;
 // the overview must not print that name twice, replace the real task with fixture data or cover its sticky preview.
-import { expect } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import { test } from '../fixtures/test.ts';
 import { mainSession, walk } from '../helpers/director.ts';
-import { layoutProblems } from '../helpers/layout-checks.ts';
+import { horizontalOverflow, layoutProblems } from '../helpers/layout-checks.ts';
 import { operation } from '../helpers/operations.ts';
 import { freshUser, sendPrompt, START_STEPS } from '../helpers/tasks.ts';
 import { PageUser } from '../helpers/user.ts';
+
+interface ChevronStyle {
+  appearance: string;
+  backgroundImage: string;
+  backgroundPosition: string;
+  backgroundRepeat: string;
+  backgroundSize: string;
+  paddingRight: string;
+}
+
+function chevronStyle(element: Element): ChevronStyle {
+  const style = getComputedStyle(element);
+  return {
+    appearance: style.appearance,
+    backgroundImage: style.backgroundImage,
+    backgroundPosition: style.backgroundPosition,
+    backgroundRepeat: style.backgroundRepeat,
+    backgroundSize: style.backgroundSize,
+    paddingRight: style.paddingRight,
+  };
+}
+
+async function taskSelectStyles(page: Page): Promise<ChevronStyle[]> {
+  const selects = page.getByTestId('tasks.overview').locator('select:visible');
+  const count = await selects.count();
+  return Promise.all(Array.from({ length: count }, (_, index) => selects.nth(index).evaluate(chevronStyle)));
+}
+
+test('task selects keep the established chevron inset without narrow-screen overflow', async ({ page, baseURL }) => {
+  const user = await freshUser(page, baseURL!);
+  const homeSelect = page.getByTestId('home.wg');
+  await expect(homeSelect).toBeVisible();
+  const homeStyle = await homeSelect.evaluate(chevronStyle);
+
+  const longOrg = 'Internationale Kundenbetreuung und operative Abstimmung';
+  const longWorkgroup = 'Cross-border Reconciliation and Regulatory Follow-up Workgroup';
+  const api = await PageUser.open(page, user.recoveryCode);
+  await page.goto(`/o/${user.org}/workgroups`);
+  await page.getByTestId('login.submit').click();
+  await page.getByTestId('workgroups.org-rename.open').click();
+  await page.getByTestId('workgroups.org-rename.name').fill(longOrg);
+  await page.getByTestId('workgroups.org-rename.confirm').click();
+  await expect(page.getByTestId('workgroups.org-rename')).toHaveCount(0);
+  await api.createWorkgroup(user.org, longWorkgroup, 'write', { assignDevices: true });
+
+  await page.goto(`/o/${user.org}/tasks`);
+  await page.getByTestId('login.submit').click();
+  await page.getByTestId('tasks.filters.more').click();
+  await page.getByTestId('tickets.capture.open').click();
+  await expect(page.getByTestId('tasks.filter.wg').locator('option')).toHaveText([
+    'All workgroups',
+    longOrg,
+    longWorkgroup,
+  ]);
+  const selects = page.getByTestId('tasks.overview').locator('select:visible');
+  expect(await selects.count()).toBeGreaterThan(3);
+  for (let index = 0; index < (await selects.count()); index += 1) {
+    expect((await selects.nth(index).boundingBox())?.height).toBeGreaterThanOrEqual(44);
+  }
+  for (const style of await taskSelectStyles(page)) expect(style).toEqual(homeStyle);
+
+  for (const width of [320, 390, 1024, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await horizontalOverflow(page)).toBeNull();
+  }
+
+  await page.getByTestId('tasks.view.board').click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  const stage = page.getByTestId('tasks.board.stage-select');
+  await expect(stage).toBeVisible();
+  expect(await stage.evaluate(chevronStyle)).toEqual(homeStyle);
+  await stage.selectOption('closed');
+  await expect(stage).toHaveValue('closed');
+  await expect(page.getByTestId('tasks.board.stage.closed')).toBeVisible();
+  await stage.focus();
+  await expect(stage).toBeFocused();
+  expect(await horizontalOverflow(page)).toBeNull();
+
+  await page.goto(`/o/${user.org}/tasks?situation=mine`);
+  await page.getByTestId('login.submit').click();
+  const situation = page.getByTestId('tasks.filter.situation');
+  await expect(situation).toBeVisible();
+  expect(await situation.evaluate(chevronStyle)).toEqual(homeStyle);
+  expect(await horizontalOverflow(page)).toBeNull();
+});
 
 test('the live task overview matches the list and board presentations', async ({ page, baseURL }) => {
   const user = await freshUser(page, baseURL!);

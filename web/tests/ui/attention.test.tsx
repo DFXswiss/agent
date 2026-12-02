@@ -190,6 +190,29 @@ async function sent(t: TaskWorld, task: string): Promise<string[]> {
 }
 
 describe('situation view', () => {
+  it('deduplicates only an automatic agent name equal to the verified card title', async () => {
+    const t = await world((w) => ({
+      needs_decision: [
+        item(w, 'automatic', { reason: 'question' }, { number: 1 }),
+        item(w, 'given', { reason: 'question' }, { name_event_id: 'e3', number: 2 }),
+      ],
+    }));
+    putEvents(t.store, t.wg, [
+      verified(t, 1, { kind: 'task.meta', task: 'automatic', author: t.me.id }, { title: 'Review the plan' }),
+      verified(t, 2, { kind: 'task.meta', task: 'given', author: t.me.id }, { title: 'Human reviewer' }),
+      verified(t, 3, { kind: 'task.agent_name', task: 'given', author: t.me.id }, { name: 'Human reviewer' }),
+    ]);
+    mount(t);
+    await waitFor(() => expect(screen.getAllByTestId('attention.item')).toHaveLength(2));
+
+    expect(within(entry('automatic')).getByTestId('tasks.row.title')).toHaveTextContent('Review the plan');
+    expect(within(entry('automatic')).queryByTestId('tasks.row.agent.name')).toBeNull();
+    expect(within(entry('automatic')).getByTestId('tasks.row.agent.handle')).toHaveTextContent('#1');
+    expect(within(entry('given')).getByTestId('tasks.row.title')).toHaveTextContent('Human reviewer');
+    expect(within(entry('given')).getByTestId('tasks.row.agent.name')).toHaveTextContent('Human reviewer');
+    expect(within(entry('given')).getByTestId('tasks.row.agent.handle')).toHaveTextContent('#2');
+  });
+
   it('waits while the signed-in user is not known yet', async () => {
     const t = await world(() => ({}));
     act(() => t.store.update('me', (me) => ({ ...me, userId: null })));

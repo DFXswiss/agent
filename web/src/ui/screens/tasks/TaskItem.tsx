@@ -215,10 +215,15 @@ export function TaskDetails({
   readonly card?: boolean;
 }) {
   const { t } = useI18n();
-  const { row, assignee = null, topic = null } = item;
+  const { row, title, assignee = null, topic = null } = item;
   return (
     <>
-      <AgentName row={row} ids={agentIds} className="text-sm text-gray-700" />
+      <AgentName
+        row={row}
+        ids={agentIds}
+        className="text-sm text-gray-700"
+        dedupeAutomaticAgainst={card && title.status === 'verified' ? title.text : undefined}
+      />
       <ModeChips row={row} testId="tasks.row.modes" />
       <span className="flex flex-wrap items-center gap-x-2 gap-y-1" data-testid="tasks.row.ticket">
         {!card && <StatusBadge row={row} testId="tasks.row.status" />}

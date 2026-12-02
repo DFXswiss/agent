@@ -35,8 +35,8 @@ import { hubKey, NO_FILTERS, type TicketFilterValues, TicketFilters, ticketFilte
 import { selectLogs } from './tickets';
 import type { OverviewPresentation } from './OverviewPresentation';
 
-const FIELD = 'flex w-full min-w-0 items-center gap-2 sm:w-auto';
-const SELECT = 'min-h-11 min-w-0 max-w-full flex-1 rounded border border-gray-300 px-2 sm:flex-none';
+const FIELD = 'flex w-full min-w-0 max-w-full items-center gap-2 sm:w-auto';
+const SELECT = 'min-h-11 min-w-0 max-w-full flex-1 rounded border border-gray-300 px-2 sm:flex-initial';
 
 interface Place {
   readonly org: string;
@@ -54,13 +54,13 @@ function SituationFilter({
   const { t } = useI18n();
   const id = useId();
   return (
-    <div className="flex w-full min-w-0 items-center gap-2 sm:w-auto">
+    <div className={FIELD}>
       <label htmlFor={id} className="text-sm">
         {t('tasks.filter.situation')}
       </label>
       <select
         id={id}
-        className="min-h-11 min-w-0 max-w-full flex-1 rounded border border-gray-300 px-2 sm:flex-none"
+        className={SELECT}
         value={value ?? ''}
         onChange={(event) => onChange(isSituation(event.target.value) ? event.target.value : null)}
         data-testid="tasks.filter.situation"
@@ -172,7 +172,10 @@ export function OverviewScreen() {
   if (situation !== null) {
     const list = situationList(situation, userId, now);
     return (
-      <main className="dw-simple-page mx-auto flex w-full max-w-3xl flex-col gap-4" data-testid="tasks.overview">
+      <main
+        className="dw-simple-page dw-tasks mx-auto flex w-full max-w-3xl flex-col gap-4"
+        data-testid="tasks.overview"
+      >
         <div className="flex flex-col gap-1">
           {title}
           <p className="text-sm text-gray-700">{t('tasks.overview.intro')}</p>
@@ -199,7 +202,7 @@ export function OverviewScreen() {
     (order === 'activity' ? 0 : 1) +
     Object.values(tickets).filter((value) => value.trim() !== '').length;
   return (
-    <main className="dw-simple-page mx-auto flex w-full max-w-7xl flex-col gap-4" data-testid="tasks.overview">
+    <main className="dw-simple-page dw-tasks mx-auto flex w-full max-w-7xl flex-col gap-4" data-testid="tasks.overview">
       <div className="flex flex-wrap items-center justify-between gap-3">
         {title}
         <div className="flex flex-wrap items-center gap-2">

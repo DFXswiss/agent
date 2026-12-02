@@ -758,11 +758,12 @@ still opens `?tab=details`. "Board" is an explicit alternative kept in `?view=bo
 the authoritative task lists `overview=waiting|working|no_agent` and `state=closed`, composed with the same compatible
 hub and encrypted browser filters as List. Every column has its own truthful loaded count, cursor and bounded card
 window; a cold direct load therefore does not depend on Home having populated per-task attention records, and live
-task or attention changes refresh the authoritative lists. A card's state word still comes from its real attention,
-task and main-session state, with the column's verified overview as the fallback; a raw queued or starting state never
-fabricates a question. On phones all four columns remain selectable and the chosen one is visible. On entry, or after
-a filter change that leaves the previous column empty, the first populated column is selected; a person may still
-select and inspect an empty column until the filters change. A card opens the accessible detail sheet. State,
+task or attention changes refresh the authoritative lists. A card uses its authoritative column for state. The detail
+sheet derives the precise state from the actual attention, task and main session, with the column as its fallback; a
+raw queued or starting state never fabricates a question. On phones all four columns remain selectable and the chosen
+one is visible. On entry, or after a filter change that leaves the previous column empty, the first populated column
+is selected; a person may still select and inspect an empty column until the filters change. A card opens the
+accessible detail sheet. State,
 workgroup, "only mine" and title search are immediate; counters and the remaining
 filters stay under one secondary control and truthfully name active selections. Empty state explains
 how to create a task. Details:
