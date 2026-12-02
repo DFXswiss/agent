@@ -307,7 +307,10 @@ class VmManager:
         load = await admission.cpu_load()
         # a CPU on which the admission would refuse a session admits no VM: the hub sees no room and the warning
         # is true (ADR-364); since Release 44 that is the idle cores' verdict, not the load average's
-        cpu_short = not await admission.cpu_ok(SESSION)
+        # (without a measurement the former rule on the load read above, so it is read once)
+        cpu_short = (
+            not admission.cpu_within(load) if admission.cpu_sample is None else not await admission.cpu_ok(SESSION)
+        )
         capacity = await env.capacity(self.pool.filling + self.reserved, cpu_short=cpu_short)
         vms, sessions = await records.load(env.db)
         free = capacity.heartbeat()

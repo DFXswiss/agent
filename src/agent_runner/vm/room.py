@@ -223,9 +223,9 @@ def judge(
     largest = max(memory, key=lambda task: (memory[task], count[task]), default=None)
     need = 0 if largest is None else memory[largest]
     share = 0.0 if largest is None else metrics.load1 / sum(count.values()) * count[largest]
-    held = pending * max(need, PENDING_MIB * MIB)
+    held_bytes = pending * max(need, PENDING_MIB * MIB)
     held_load = pending * max(share, PENDING_LOAD)
-    available = max(total - used - held, 0)
+    available = max(total - used - held_bytes, 0)
     vcpus = max(cpus, 1)
     load, after = (metrics.load1 + held_load) / vcpus, (metrics.load1 + held_load + share) / vcpus
     reserve = reserve_bytes(total)
