@@ -4,7 +4,7 @@ Status: Accepted (2026-12-02)
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-25](../KONZEPT.md#e-25)
 - Deviates from DESIGN.md: no
-- Summary: Every change of the guest's contracts is one file `src/agent_guest/contract_changes/<NAME>.json`, the guest version is derived from the number of these files, `scripts/guest_version.py` checks a pull request against its base instead of a stored digest, and a gate after 0.31.0 names its change, which the golden record holds; two pull requests that change guest contracts merge in either order without a conflict and without a step in between
+- Summary: Every change of the guest's contracts is one file `src/agent_guest/contract_changes/<NAME>.json`, the guest version is derived from the number of these files, `scripts/guest_version.py` checks a pull request against its base instead of a stored digest, and a gate after 0.32.0 names its change, which the golden record holds; two pull requests that change guest contracts merge in either order without a conflict and without a step in between
 
 Amends [ADR-352](352-base-into-task-branches-in-seconds.md) section 4 ("Guest version"); implements the owner's decision
 of 2026-12-02 on HOT-43's follow-up: "If `CONTRACTS_DIGEST` is not strictly needed, we remove it, or we build it so
@@ -44,7 +44,7 @@ that it produces no conflicts."
    name (two byte-identical files of the same name would merge and count once). A change of the guest the runner must
    tell apart without a contract change is a change file with no parts. A change file on `develop` is never changed or
    removed.
-2. **The version is derived.** `agent_guest.contract_version` reads `contract_changes/base.json` (`0.31.0`, the last
+2. **The version is derived.** `agent_guest.contract_version` reads `contract_changes/base.json` (`0.32.0`, the last
    version of the former rule) and raises its minor by the number of change files: `__version__` is no tracked line any
    more. Each change on `develop` adds a file, so every set of contracts on `develop` has its own version and the
    versions rise in the order of the merges. The golden build derives the same version from the tree
@@ -59,17 +59,21 @@ that it produces no conflicts."
    branch's merge base, and only the merge shows that the branch changes it; a branch that conflicts with develop is a
    finding. The branch enters that merge as its working tree is (a commit built with an index of its own, which no ref
    names; git-ignored files stay out, as they stay out of every commit), so a change file `--record` just wrote counts
-   before it is committed. On `develop` itself a merge commit is checked against the develop it was merged into
-   (`HEAD^1`); a squash merge would leave that check nothing to compare, so pull requests are merged with a merge
-   commit. Without the base it exits 2 and names what is missing, like `test_legacy_untouched.py`: no state passes
-   without the comparison.
-4. **Gates name the change.** The version gates of the former rule, all up to 0.31.0, stay and are closed
+   before it is committed. Develop's own history is checked as well: its newest 30 first-parent commits since the
+   change files began that touch the guest's contracts or the change files, each against the one before, whether it
+   is a squash merge or a merge commit. A change that reached develop without its change file - develop moved between
+   a pull request's last check and its merge - then fails every check while it is in that window, as the former
+   digest failed every later tree, until a new change file names the commit (`"covers": [<commit>]`, `--record <NAME>
+   --covers <commit>`) and moves the version. Nothing on GitHub runs the platform suite for `develop`, so the checks of
+   the pull requests are the ones that see it. Without the base it exits 2 and names what is missing, like
+   `test_legacy_untouched.py`: no state passes without the comparison.
+4. **Gates name the change.** The version gates of the former rule, all up to 0.32.0, stay and are closed
    (`guest_features.VERSION_GATES`). A gate of a later change is `guest_features.Change("<NAME>")`: a pull request does
    not pick a version for its gate, so the rule cannot collide between parallel pull requests, and the gate stays right
    whichever pull request is merged first. `Change` refuses a name without a change file of the runner's tree when the
    module is imported, and `guest_features.gate` refuses every other version as the first step of `knows`, `supports`
    and `current_guest`: a later number belongs to whichever change was merged first, an earlier one (such as 0.25.0
-   for a change of December 2026) also to every golden up to 0.31.0 without the change. Every comparison of a guest
+   for a change of December 2026) also to every golden up to 0.32.0 without the change. Every comparison of a guest
    version goes through `knows`, also `profiles.session_request.knows_profiles`.
 5. **The golden record holds its changes.** `runner.golden.guest_changes` (runner migration
    `0058_golden_guest_changes`) holds the names of the changes of the golden's guest, written by the build and by the
@@ -85,7 +89,9 @@ that it produces no conflicts."
 - A contract change cannot reach `develop` without the guest version moving, as long as the full test suite runs on
   the pull request with `origin/develop` as the pull request is merged into; the check is as strong as
   `test_legacy_untouched.py`. Develop moving between that run and the merge is the window every pre-merge check has;
-  the check of develop's own merge commit then fails at once.
+  what slips through it fails every later pull request's check while it is among develop's newest 30 commits that touch
+  the guest's contracts (about a week), and is repaired with one change file that names it. After that window it is
+  no longer seen - the price of a bounded check.
 - An open pull request of the former rule takes the base's `src/agent_guest/__init__.py` when it merges `develop`
   (the conflict in those two lines is its last), runs `--record <NAME> --summary "<one sentence>"` and turns its gate
   constant into `Change("<NAME>")`; a version gate it kept fails its tests (`VERSION_GATES`).

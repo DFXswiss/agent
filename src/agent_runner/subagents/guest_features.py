@@ -12,7 +12,7 @@ before `FILE_MODES` writes every imported file `0600` and names no `mode` in an 
 reads the guest version and the guest's changes from the VM's golden record (`runner.vm.golden_version` ->
 `runner.golden.guest_version`, `runner.golden.guest_changes`).
 
-**Gates name a change (ADR-491).** Every gate up to 0.31.0 names the first version that has its feature (the tuples
+**Gates name a change (ADR-491).** Every gate up to 0.32.0 names the first version that has its feature (the tuples
 below). A change of the guest's contracts after that is one file `src/agent_guest/contract_changes/<NAME>.json`
 (`agent_guest.contract_version`), and its gate is `Change("<NAME>")`: a pull request does not pick a version, so two
 pull requests never pick the same one and a gate stays right whichever is merged first. `Change` refuses a name
@@ -141,9 +141,10 @@ VERSION_GATES = frozenset(
         (0, 17, 0),  # rules.session_request.RULES_GUEST
         FILE_MODES,
         RESOURCES,
+        INSTRUCTION_WAITING,
     }
 )
-"""Every gate that names a version: the gates of the former rule, all up to 0.31.0 (`contract_changes/base.json`), and
+"""Every gate that names a version: the gates of the former rule, all up to 0.32.0 (`contract_changes/base.json`), and
 closed (ADR-491). A version after them is derived from the change files in the order of the merges, and a version
 before them does not tell the guests of a change from those without it, so a new gate names its change instead."""
 

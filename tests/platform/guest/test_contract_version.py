@@ -233,18 +233,20 @@ def test_a_branch_behind_develop_is_checked_as_develop_gets_it(
     capsys.readouterr()
     assert git(repo, "checkout", "-q", "develop").returncode == 0
     assert git(repo, "merge", "--no-ff", "-q", "-m", "Merge late.", "late").returncode == 0  # merged anyway
+    slipped = git(repo, "rev-parse", "HEAD").stdout.strip()
     assert git(repo, "update-ref", "refs/remotes/origin/develop", "HEAD").returncode == 0
-    assert SCRIPT.main([], root=repo) == 1  # develop's own check: the merge against the develop it was merged into
+    assert SCRIPT.main([], root=repo) == 1  # develop's history: the merge against the develop it was merged into
     assert capsys.readouterr().out.startswith(
-        "The contracts the guest validates against changed (contracts/common.json#/$defs/unused)"
+        f"develop {slipped[:12]}: The contracts the guest validates against changed "
+        "(contracts/common.json#/$defs/unused)"
     )
     assert git(repo, "checkout", "-q", "-b", "clash", base).returncode == 0
     edit(repo, "common.json", lambda document: document["$defs"]["unused"].update(format="date"))
     commit(repo, "The same definition, otherwise.")
     assert SCRIPT.main([], root=repo) == 1
-    assert capsys.readouterr().out == (
-        "HEAD conflicts with origin/develop: merge origin/develop into the branch, then check again\n"
-    )
+    conflict, history = capsys.readouterr().out.splitlines()  # develop still holds the change that slipped through
+    assert conflict == "HEAD conflicts with origin/develop: merge origin/develop into the branch, then check again"
+    assert history.startswith(f"develop {slipped[:12]}: ")
 
 
 def test_record_on_a_branch_behind_develop(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -268,10 +270,57 @@ def test_record_on_a_branch_behind_develop(tmp_path: Path, capsys: pytest.Captur
     assert git(repo, "for-each-ref").stdout == refs_before
 
 
+def test_develop_history_catches_a_change_that_slipped_through(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Develop squash-merges pull requests. One reached develop without its change file (develop moved between its
+    last check and its merge): every later check fails on that commit until a change file names it in `covers`."""
+    repo, _ = repository(tmp_path / "repo")
+    assert git(repo, "checkout", "-q", "-b", "good").returncode == 0
+    edit(repo, "guest/objects.json", add_property("first", "y"))
+    assert SCRIPT.main(["--record", "HOT-1", "--summary", "first takes y."], root=repo) == 0
+    commit(repo, "first takes y.")
+    assert git(repo, "checkout", "-q", "develop").returncode == 0
+    assert git(repo, "merge", "--squash", "-q", "good").returncode == 0
+    commit(repo, "first takes y (#1).")  # a squash merge: one parent
+    edit(repo, "guest/objects.json", add_property("second", "z"))
+    slipped = commit(repo, "second takes z (#2).")
+    assert git(repo, "update-ref", "refs/remotes/origin/develop", "HEAD").returncode == 0
+    assert git(repo, "checkout", "-q", "-b", "later").returncode == 0
+    capsys.readouterr()
+    assert SCRIPT.main([], root=repo) == 1
+    out = capsys.readouterr().out
+    assert out.startswith(
+        f"develop {slipped[:12]}: The contracts the guest validates against changed (contracts/guest/objects.json) "
+        "but no change file was added"
+    )
+    assert out.endswith(f'--record <NAME> --summary "<one sentence>" --covers {slipped}`\n')
+    assert out.count("\n") == 1  # the squash merge with its change file passes
+    assert SCRIPT.main(["--record", "FIX-1", "--summary", "S.", "--covers", "abc"], root=repo) == 2
+    assert capsys.readouterr().out == "guest_version: --covers abc: a commit is named by its 40 hex digits\n"
+    assert SCRIPT.main(["--record", "FIX-1", "--summary", "second takes z.", "--covers", slipped], root=repo) == 0
+    assert capsys.readouterr().out == "wrote src/agent_guest/contract_changes/FIX-1.json\nagent_guest 0.33.0\n"
+    repair = json.loads((repo / SCRIPT.LEDGER / "FIX-1.json").read_text(encoding="utf-8"))
+    assert repair == {"summary": "second takes z.", "parts": [], "covers": [slipped]}
+    assert SCRIPT.main(["--record", "FIX-1"], root=repo) == 0  # recorded again: summary and covers stay
+    assert json.loads((repo / SCRIPT.LEDGER / "FIX-1.json").read_text(encoding="utf-8")) == repair
+    (repo / SCRIPT.LEDGER / "FIX-1.json").unlink()
+    monkeypatch.setattr(SCRIPT, "HISTORY", 0)  # a commit out of the window is not checked any more
+    capsys.readouterr()
+    assert SCRIPT.main([], root=repo) == 0
+    assert capsys.readouterr().out == "agent_guest 0.32.0\n"
+
+
+def test_the_history_of_a_develop_of_the_former_rule(tmp_path: Path) -> None:
+    repo = tree(tmp_path / "repo", legacy="0.31.0")
+    assert git(repo, "init", "-q", "-b", "develop").returncode == 0
+    assert git(repo, "update-ref", "refs/remotes/origin/develop", commit(repo, "Base.")).returncode == 0
+    assert SCRIPT.history(repo, tmp_path / "scratch", set()) == []  # no change files yet: nothing to check
+
+
 def test_git_answers_yes_no_or_fails(tmp_path: Path) -> None:
     repo, base = repository(tmp_path / "repo")
     assert SCRIPT.holds(repo, "merge-base", "--is-ancestor", base, "HEAD") is True
-    assert SCRIPT.default_base(repo) == base  # no merge commit: the merge base itself
     with pytest.raises(SCRIPT.Missing, match=r"^git merge-base --is-ancestor no-such-ref HEAD failed: "):
         SCRIPT.holds(repo, "merge-base", "--is-ancestor", "no-such-ref", "HEAD")
     assert git(repo, "update-ref", "-d", "refs/remotes/origin/develop").returncode == 0
@@ -351,25 +400,34 @@ def test_what_cannot_be_compared_is_a_finding(tmp_path: Path) -> None:
     ]
 
 
-FORM = 'X.json: not {"summary": "<one sentence>", "parts": [...]}'
+FORM = 'X.json: not {"summary": "<one sentence>", "parts": [...], "covers": [...]?}'
 NO_SENTENCE = "X.json: the summary is no sentence"
 NO_LIST = "X.json: parts is no list of contract parts"
+NO_COMMITS = "X.json: covers is no list of commits (40 hex digits)"
+UNSORTED = "X.json: parts are not sorted and unique"
+A, B = "a" * 40, "b" * 40
 
 
 @pytest.mark.parametrize(
-    ("data", "parts", "problems"),
+    ("data", "parts", "repaired", "problems"),
     [
-        (b'{"summary": "S.", "parts": ["a", "b"]}', ["a", "b"], []),
-        (b"{", [], ["X.json: no JSON"]),
-        (b"[]", [], [FORM]),
-        (b'{"summary": "S.", "parts": [], "more": 1}', [], [FORM]),
-        (b'{"summary": 1, "parts": "a"}', [], [NO_SENTENCE, NO_LIST]),
-        (b'{"summary": "S.", "parts": [1]}', [], [NO_LIST]),
-        (b'{"summary": "S.", "parts": ["b", "a", "a"]}', ["b", "a", "a"], ["X.json: parts are not sorted and unique"]),
+        (b'{"summary": "S.", "parts": ["a", "b"]}', ["a", "b"], [], []),
+        (f'{{"summary": "S.", "parts": [], "covers": ["{A}", "{B}"]}}'.encode(), [], [A, B], []),
+        (b"{", [], [], ["X.json: no JSON"]),
+        (b"[]", [], [], [FORM]),
+        (b'{"summary": "S.", "parts": [], "more": 1}', [], [], [FORM]),
+        (b'{"summary": "S."}', [], [], [FORM]),
+        (b'{"summary": 1, "parts": "a"}', [], [], [NO_SENTENCE, NO_LIST]),
+        (b'{"summary": "S.", "parts": [1]}', [], [], [NO_LIST]),
+        (b'{"summary": "S.", "parts": ["b", "a", "a"]}', ["b", "a", "a"], [], [UNSORTED]),
+        (b'{"summary": "S.", "parts": [], "covers": "x"}', [], [], [NO_COMMITS]),
+        (b'{"summary": "S.", "parts": [], "covers": ["abc"]}', [], [], [NO_COMMITS]),
+        (f'{{"summary": "S.", "parts": "a", "covers": ["{B}", "{A}"]}}'.encode(), [], [B, A],
+         ["X.json: covers are not sorted and unique", NO_LIST]),
     ],
-)
-def test_the_form_of_a_change_file(data: bytes, parts: list[str], problems: list[str]) -> None:
-    assert SCRIPT.read_change("X", data) == (parts, problems)
+)  # fmt: skip
+def test_the_form_of_a_change_file(data: bytes, parts: list[str], repaired: list[str], problems: list[str]) -> None:
+    assert SCRIPT.read_change("X", data) == (parts, repaired, problems)
 
 
 def test_record_writes_the_change_of_the_pull_request(tmp_path: Path) -> None:
@@ -413,7 +471,7 @@ def test_the_command_reports_and_records(tmp_path: Path, capsys: pytest.CaptureF
     with pytest.raises(SystemExit) as caught:
         SCRIPT.main(["--summary", "S."], root=repo)
     assert caught.value.code == 2
-    assert "--summary needs --record" in capsys.readouterr().err
+    assert "--summary and --covers need --record" in capsys.readouterr().err
     assert SCRIPT.main(["--base", "no-such-revision"], root=repo) == 2
     out = capsys.readouterr().out
     assert out.startswith("guest_version: git archive --format=tar no-such-revision")
@@ -482,7 +540,7 @@ def test_a_json_pointer_reads_objects_lists_and_escapes() -> None:
 
 def test_the_version_is_derived_from_the_change_files(tmp_path: Path) -> None:
     assert agent_guest.__version__ == contract_version.version()
-    assert contract_version.base() == (0, 31, 0)
+    assert contract_version.base() == (0, 32, 0)  # develop's last version of the former rule
     directory = tmp_path / "contract_changes"
     dump(directory / "base.json", {"version": "1.4.2"})
     assert (contract_version.changes(directory), contract_version.version(directory)) == ((), "1.4.2")

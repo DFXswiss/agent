@@ -11,13 +11,22 @@ add one never write the same line, so they merge in either order without a confl
     python scripts/guest_version.py                                   # check this tree against its base
     python scripts/guest_version.py --record NAME --summary "<text>"  # write the change file of this pull request
 
-The base is the merge base of `HEAD` with `origin/develop` (on `develop` itself after a merge: the develop it was merged
-into, `HEAD^1`); `--base REV` names another revision and checks only against it. A branch that does not contain
-`origin/develop` and passes that check is also checked merged into it, against it (`git merge-tree`, git 2.38 or
-later): a part develop has made a guest contract since the branch began is none at the branch's merge base, and only
-the merge shows its change; a branch that conflicts with develop is a finding. The branch enters that merge as its
-working tree is, like in the check against the merge base: a commit of it built with an index of its own, which no ref
-names (`snapshot`). The check (exit 1 with one line per finding) fails when
+The base is the merge base of `HEAD` with `origin/develop`; `--base REV` names another revision and checks only against
+it. Without `--base` two more checks run:
+
+- A branch that does not contain `origin/develop` and passes is also checked merged into it, against it (`git
+  merge-tree`, git 2.38 or later): a part develop has made a guest contract since the branch began is none at the
+  branch's merge base, and only the merge shows its change; a branch that conflicts with develop is a finding. The
+  branch enters that merge as its working tree is: a commit of it built with an index of its own, which no ref names
+  (`snapshot`).
+- Develop's own history (`history`): the newest `HISTORY` first-parent commits of `origin/develop` since its change
+  files began that touch the guest's contracts or the change files, each against the one before - a squash merge as
+  well as a merge commit. A change that reached develop without its change file (develop moved between a pull
+  request's last check and its merge) then fails every check for as long as it is in that window, as the former stored
+  digest failed every later tree, until a change file repairs it: `--record <NAME> --covers <commit>` names the commit
+  (`covers`), and the new file moves the version.
+
+The check (exit 1 with one line per finding) fails when
 
 - the guest's contracts changed and no change file was added: the protection of HOT-23;
 - the added change files do not list exactly the parts that changed (`--record` again);
@@ -27,8 +36,8 @@ names (`snapshot`). The check (exit 1 with one line per finding) fails when
   `<major>.<minor>.<patch>`).
 
 `--record NAME` writes `NAME.json` with the changed parts that no other added change file lists (its summary stays
-when `--summary` is left out of a later call). Without git history to compare with it exits 2 and says what is
-missing: there is no state in which the check passes without the base.
+when `--summary` is left out of a later call, and `--covers` adds to its `covers`). Without git history to compare
+with it exits 2 and says what is missing: there is no state in which the check passes without the base.
 
 The guest's contracts are every bundled file below `contracts/guest/` and `contracts/mcp/` and every part of another
 bundled file they reference (`$ref`, followed transitively): a new definition in `common.json` that no guest contract
@@ -41,6 +50,7 @@ import argparse
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tarfile
@@ -58,7 +68,21 @@ LEDGER = Path("src") / "agent_guest" / "contract_changes"
 BASE_REF = "origin/develop"
 TREE = ("images", "src/agent_guest", "contracts")
 """What `golden.load_source` and `guest_contracts` read of a tree."""
+ARCHIVE = (
+    "images/golden.yaml",
+    "images/versions.json",
+    "images/provision/install.sh",
+    "src/agent_guest",
+    "contracts",
+    *(f":(exclude,glob)contracts/**/{name}/**" for name in sorted(golden.CONTRACT_SKIP)),
+    *(f":(exclude)contracts/{name}" for name in sorted(golden.CONTRACT_TOP_SKIP)),
+)
+"""The pathspecs of `TREE` that `base_tree` takes from git: what the golden bundles of `contracts/` and what
+`golden.load_source` needs of `images/`."""
 WHOLE = ("guest", "mcp")
+HISTORY = 30
+"""How many of develop's newest commits that touch the guest's contracts `history` checks (about a week)."""
+COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
 
 
 class Missing(Exception):
@@ -149,13 +173,46 @@ def merge_base(root: Path, ref: str = BASE_REF) -> str:
     return git(root, "merge-base", ref, "HEAD").decode().strip()
 
 
-def default_base(root: Path) -> str:
-    """The merge base of `HEAD` with `BASE_REF`; on `develop` itself after a merge (the merge base is `HEAD`, which has
-    a second parent) the develop it was merged into, `HEAD^1`: the change the merge brought."""
-    base = merge_base(root)
-    if base == git(root, "rev-parse", "HEAD").decode().strip() and holds(root, "rev-parse", "-q", "--verify", "HEAD^2"):
-        return "HEAD^1"
-    return base
+def history(root: Path, scratch: Path, covered: set[str]) -> list[str]:
+    """The findings of develop's own newest `HISTORY` first-parent commits since its change files began that touch the
+    guest's contracts or the change files, each against the one before (module docstring); a commit `covered` names is
+    repaired. Consecutive commits of that list have the same guest contracts and change files between them, so each
+    tree is read once."""
+    tip = git(root, "rev-parse", "--verify", f"{BASE_REF}^{{commit}}").decode().strip()
+    began = git(
+        root, "log", "--first-parent", "--diff-filter=A", "--format=%H", tip, "--", f"{LEDGER.as_posix()}/base.json"
+    )
+    if not began.split():
+        return []  # develop keeps the former rule: nothing of its history to check
+    newest = base_tree(root, tip, scratch / "tip")
+    watched = sorted(
+        {*(f"contracts/{name}" for name in WHOLE), *(key.split("#")[0] for key in guest_contracts(newest))}
+    )
+    span = f"{began.decode().split()[-1]}..{tip}"
+    listed = git(root, "rev-list", "--first-parent", f"--max-count={HISTORY}", span, "--", *watched, LEDGER.as_posix())
+    commits = listed.decode().split()[::-1]
+    if not commits:
+        return []
+    findings: list[str] = []
+    before = base_tree(root, f"{commits[0]}^1", scratch / "history" / "start")
+    for commit in commits:
+        after = base_tree(root, commit, scratch / "history" / commit)
+        if commit not in covered:
+            findings += [
+                f"develop {commit[:12]}: {line} - a change that repairs it names the commit: "
+                f'`python scripts/guest_version.py --record <NAME> --summary "<one sentence>" --covers {commit}`'
+                for line in check(before, after)
+            ]
+        before = after
+    return findings
+
+
+def covers(root: Path) -> set[str]:
+    """The commits the change files of the tree `root` repair (their `covers`)."""
+    found: set[str] = set()
+    for data in ledger(root).values():
+        found.update(read_change("", data)[1])
+    return found
 
 
 SNAPSHOT_ENV = {
@@ -198,8 +255,8 @@ def merged(root: Path, scratch: Path) -> list[str]:
 
 
 def base_tree(root: Path, rev: str, target: Path) -> Path:
-    """The files of `TREE` at `rev` below `target` (regular files only, as `golden._bundle_members` takes them)."""
-    data = git(root, "archive", "--format=tar", rev, "--", *TREE)
+    """The files of `ARCHIVE` at `rev` below `target` (regular files only, as `golden._bundle_members` takes them)."""
+    data = git(root, "archive", "--format=tar", rev, "--", *ARCHIVE)
     with tarfile.open(fileobj=io.BytesIO(data)) as archive:
         for member in archive.getmembers():
             name = PurePosixPath(member.name)
@@ -230,23 +287,30 @@ def changed_parts(base_root: Path, head_root: Path) -> list[str]:
     return sorted(key for key in old.keys() | new.keys() if old.get(key) != new.get(key))
 
 
-def read_change(name: str, data: bytes) -> tuple[list[str], list[str]]:
-    """The parts a change file lists and the findings of its form."""
+def read_change(name: str, data: bytes) -> tuple[list[str], list[str], list[str]]:
+    """The parts a change file lists, the commits it repairs (`covers`, optional) and the findings of its form."""
     try:
         document = json.loads(data)
     except ValueError:
-        return [], [f"{name}.json: no JSON"]
-    if not isinstance(document, dict) or set(document) != {"summary", "parts"}:
-        return [], [f'{name}.json: not {{"summary": "<one sentence>", "parts": [...]}}']
-    summary, parts = document["summary"], document["parts"]
+        return [], [], [f"{name}.json: no JSON"]
+    if not isinstance(document, dict) or not {"summary", "parts"} <= set(document) <= {"summary", "parts", "covers"}:
+        return [], [], [f'{name}.json: not {{"summary": "<one sentence>", "parts": [...], "covers": [...]?}}']
+    summary, parts, repaired = document["summary"], document["parts"], document.get("covers", [])
     problems = []
     if not isinstance(summary, str) or not summary.strip():
         problems.append(f"{name}.json: the summary is no sentence")
+    if not isinstance(repaired, list) or not all(
+        isinstance(item, str) and COMMIT_RE.fullmatch(item) for item in repaired
+    ):
+        problems.append(f"{name}.json: covers is no list of commits (40 hex digits)")
+        repaired = []
+    elif repaired != sorted(set(repaired)):
+        problems.append(f"{name}.json: covers are not sorted and unique")
     if not isinstance(parts, list) or not all(isinstance(item, str) for item in parts):
-        return [], [*problems, f"{name}.json: parts is no list of contract parts"]
+        return [], repaired, [*problems, f"{name}.json: parts is no list of contract parts"]
     if parts != sorted(set(parts)):
         problems.append(f"{name}.json: parts are not sorted and unique")
-    return parts, problems
+    return parts, repaired, problems
 
 
 def added_changes(base_root: Path, head_root: Path) -> dict[str, bytes]:
@@ -276,7 +340,7 @@ def check(base_root: Path, head_root: Path) -> list[str]:
     findings: list[str] = []
     listed: set[str] = set()
     for name, data in sorted(added.items()):
-        parts, problems = read_change(name, data)
+        parts, _, problems = read_change(name, data)
         findings.extend(problems)
         listed.update(parts)
     try:
@@ -308,27 +372,36 @@ def numbers(version: str) -> tuple[int, ...]:
     return tuple(int(item) for item in version.split("."))
 
 
-def record(base_root: Path, head_root: Path, name: str, summary: str | None) -> Path:
-    """Write the change file `name` of the head (module docstring); `ValueError` for a name the head cannot take."""
+def record(base_root: Path, head_root: Path, name: str, summary: str | None, repaired: Sequence[str] = ()) -> Path:
+    """Write the change file `name` of the head (module docstring), with the commits `repaired` added to its `covers`;
+    `ValueError` for a name the head cannot take or a commit that is no 40-hex name."""
+    wrong = [commit for commit in repaired if not COMMIT_RE.fullmatch(commit)]
+    if wrong:
+        raise ValueError(f"--covers {wrong[0]}: a commit is named by its 40 hex digits")
     if not contract_version.NAME_RE.fullmatch(name):
         raise ValueError(f"{name}: a change name matches {contract_version.NAME_RE.pattern}")
     if f"{name}.json" in ledger(base_root):
         raise ValueError(f"{name} is on the base already: a merged change is never rewritten, choose a new name")
     path = head_root / LEDGER / f"{name}.json"
     others = {key: data for key, data in added_changes(base_root, head_root).items() if key != name}
+    earlier = path.read_bytes() if path.is_file() else None
     if summary is None:
-        if not path.is_file():
+        if earlier is None:
             raise ValueError(f"{name}.json is new: --summary is required")
         try:
-            document = json.loads(path.read_bytes())
+            document = json.loads(earlier)
         except ValueError:
             document = None
         summary = document.get("summary") if isinstance(document, dict) else None
         if not isinstance(summary, str):
             raise ValueError(f"{name}.json has no summary: give --summary")
+    kept = [] if earlier is None else read_change(name, earlier)[1]
     covered = {item for data in others.values() for item in read_change("", data)[0]}
     parts = [key for key in changed_parts(base_root, head_root) if key not in covered]
-    path.write_text(json.dumps({"summary": summary, "parts": parts}, indent=2) + "\n", encoding="utf-8")
+    document = {"summary": summary, "parts": parts}
+    if kept or repaired:
+        document["covers"] = sorted({*kept, *repaired})
+    path.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
     return path
 
 
@@ -337,17 +410,23 @@ def main(argv: Sequence[str] | None = None, root: Path = REPO_ROOT) -> int:
     parser.add_argument("--base", help=f"the base revision (default: the merge base of HEAD with {BASE_REF})")
     parser.add_argument("--record", metavar="NAME", help="write the change file NAME.json of this pull request")
     parser.add_argument("--summary", help="one sentence: what the change gives the guest (with --record)")
+    parser.add_argument(
+        "--covers", action="append", default=[], metavar="COMMIT", help="a commit of develop this change repairs"
+    )
     args = parser.parse_args(argv)
-    if args.summary is not None and args.record is None:
-        parser.error("--summary needs --record")
+    if (args.summary is not None or args.covers) and args.record is None:
+        parser.error("--summary and --covers need --record")
     try:
         with tempfile.TemporaryDirectory() as scratch:
-            base_root = base_tree(root, args.base or default_base(root), Path(scratch) / "base")
+            base_root = base_tree(root, args.base or merge_base(root), Path(scratch) / "base")
             if args.record is not None:
-                print(f"wrote {record(base_root, root, args.record, args.summary).relative_to(root).as_posix()}")
+                written = record(base_root, root, args.record, args.summary, args.covers)
+                print(f"wrote {written.relative_to(root).as_posix()}")
             findings = check(base_root, root)
-            if not findings and args.base is None and not holds(root, "merge-base", "--is-ancestor", BASE_REF, "HEAD"):
-                findings = merged(root, Path(scratch))
+            if args.base is None:
+                if not findings and not holds(root, "merge-base", "--is-ancestor", BASE_REF, "HEAD"):
+                    findings = merged(root, Path(scratch))
+                findings += history(root, Path(scratch), covers(root))
     except (Missing, OSError, ValueError) as exc:
         print(f"guest_version: {exc}")
         return 2
