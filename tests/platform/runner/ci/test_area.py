@@ -214,6 +214,38 @@ def test_a_slow_log_capture_does_not_shift_the_check_s_timeline(world: World, sp
     assert (item["started_at"], item["ended_at"]) == (format_time(START), format_time(START))
 
 
+def test_a_check_whose_vm_raised_its_alarm_is_not_asked_for_the_timeline(world: World, spool: Path) -> None:
+    """HOT-45 at the teardown of a CI VM: a VM whose unresponsive alarm is raised is not asked (the call would only
+    delay its own teardown); the check has no timeline and the log line says why."""
+    world.scripts[PASSING] = (TAIL, "exited", 0)
+    world.reported = []
+    world.timelines["*"] = {
+        "interval_ms": 5000,
+        "step_ms": 5000,
+        "started_at": 1,
+        "ended_at": 2,
+        "peak_bytes": 4096,
+        "oom_kills": 0,
+        "samples": [[0, 1024, 8192, 0, 0, 0]],
+    }
+    areas: list[Area] = []
+
+    async def capture(vm: Any, identity: Any, job_id: str, total: int, ref: str) -> dict[str, Any]:
+        areas[0].workvms.alerted.add(vm.id)  # the alarm rose while the check ran
+        return {"log_ref": "lg-1", "bytes": total}
+
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> dict[str, Any]:
+        areas.append(area)
+        check_id = (await area.handle("check", request()))["check_id"]
+        return await _ended(area, check_id)
+
+    answer = _run(world, body, spool=spool, capture=capture)
+    assert answer["state"] == "passed"
+    assert world.reported == []
+    assert f"runner.workvm job_memory_missing job_id={answer['job_id']} reason=unresponsive" in world.logs
+    assert "memory" not in {command for _vm, command in world.shell_calls}
+
+
 def test_the_unpack_strips_github_s_top_directory() -> None:
     assert "--strip-components=1" in UNPACK_SCRIPT
     assert "--no-same-owner" in UNPACK_SCRIPT

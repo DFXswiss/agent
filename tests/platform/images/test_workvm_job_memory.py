@@ -121,6 +121,74 @@ def test_the_sampler_writes_a_point_per_slot_the_missed_ones_and_the_end(
     assert woken == [5.0, 5.0, 4.8]
 
 
+def test_a_slow_write_never_puts_a_missing_point_after_a_later_one(
+    helper: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A thrashing VM: writing the missing lines takes longer than a slot. The point of a round keeps the clock reading
+    its slot came from, so the offsets only rise (the runner and the hub refuse a timeline whose offsets fall)."""
+    directory = tmp_path / "job"
+    directory.mkdir()
+    clock = Clock()
+    sampler = helper.MemorySampler(str(directory), clock=clock)
+    real_append = helper.append_line
+
+    def slow_append(path: str, line: dict[str, Any]) -> None:
+        real_append(path, line)
+        if line.get("missing"):
+            clock.now += 6.0  # each missing line crosses a slot boundary
+
+    monkeypatch.setattr(helper, "append_line", slow_append)
+    steps = iter([12.0, None])  # two slots late (slot 1 missed), then the next wake ends the job
+
+    def wait(timeout: float | None = None) -> bool:
+        step = next(steps)
+        if step is None:
+            return True
+        clock.now += step
+        return False
+
+    monkeypatch.setattr(sampler.done, "wait", wait)
+    sampler.run()
+    sampler.thread = threading.Thread(target=lambda: None)
+    sampler.thread.start()
+    clock.now += 9.0  # the job ends at 27 s, after the slots the slow write let pass
+    sampler.finish()
+    offsets: list[int] = [line["t"] if "t" in line else line["end"] for line in lines(directory / helper.MEMORY_FILE)]
+    assert offsets == sorted(offsets)
+    assert offsets == [5000, 12000, 15000, 20000, 27000, 27000]
+
+
+def test_the_slots_missed_before_the_end_are_written_as_missing(
+    helper: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A stalled VM sampled at 15 s that ends its job at 60 s: the slots in between are missing, never a gapless
+    line."""
+    directory = tmp_path / "job"
+    directory.mkdir()
+    clock = Clock()
+    sampler = helper.MemorySampler(str(directory), clock=clock)
+    steps = iter([15.0, None])
+
+    def wait(timeout: float | None = None) -> bool:
+        step = next(steps)
+        if step is None:
+            return True
+        clock.now += step
+        return False
+
+    monkeypatch.setattr(sampler.done, "wait", wait)
+    sampler.run()
+    sampler.thread = threading.Thread(target=lambda: None)
+    sampler.thread.start()
+    clock.now += 45.0
+    sampler.finish()
+    found = lines(directory / helper.MEMORY_FILE)
+    assert [line.get("t", line.get("end")) for line in found] == [
+        5000, 10000, 15000, 20000, 25000, 30000, 35000, 40000, 45000, 50000, 55000, 60000, 60000
+    ]  # fmt: skip
+    assert [line.get("missing", False) for line in found[:-1]] == [True, True, False] + [True] * 8 + [False]
+
+
 def test_the_sampler_thread_starts_with_a_first_point_and_stops(helper: Any, tmp_path: Path) -> None:
     directory = tmp_path / "job"
     directory.mkdir()

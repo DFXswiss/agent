@@ -485,34 +485,40 @@ class MemorySampler:
         self.cgroup = own_cgroup()
         self.clock = clock
         self.begin = clock()
+        self.taken = 0
+        """The last slot that has a point (taken or written as missing)."""
         self.done = threading.Event()
         self.thread = threading.Thread(target=self.run, name="memory", daemon=True)
 
-    def offset(self) -> int:
-        return int((self.clock() - self.begin) * 1000)
+    def _point_at(self, now: float) -> int:
+        """Write a `missing` point for every slot between the last one and the slot of `now`, then a point at `now`.
+        One clock reading gives both, so a missing point's offset always lies below the point after it (a slow write
+        that crosses a slot boundary cannot reorder them). Returns the slot of `now`."""
+        slot = int((now - self.begin) // MEMORY_INTERVAL)
+        for missed in range(self.taken + 1, slot):
+            append_line(self.path, {"t": int(missed * MEMORY_INTERVAL * 1000), "missing": True})
+        append_line(self.path, memory_point(self.cgroup, int((now - self.begin) * 1000)))
+        return slot
 
     def run(self) -> None:
-        taken = 0
-        while not self.done.wait(max(0.0, self.begin + (taken + 1) * MEMORY_INTERVAL - self.clock())):
-            slot = int((self.clock() - self.begin) // MEMORY_INTERVAL)
-            for missed in range(taken + 1, slot):
-                append_line(self.path, {"t": int(missed * MEMORY_INTERVAL * 1000), "missing": True})
-            append_line(self.path, memory_point(self.cgroup, self.offset()))
-            taken = max(slot, taken + 1)
+        while not self.done.wait(max(0.0, self.begin + (self.taken + 1) * MEMORY_INTERVAL - self.clock())):
+            self.taken = max(self._point_at(self.clock()), self.taken + 1)
 
     def start(self) -> None:
         append_line(self.path, memory_point(self.cgroup, 0))
         self.thread.start()
 
     def finish(self) -> None:
+        """The last point at the end, after `missing` points for the slots the thread could not take before it."""
         self.done.set()
         self.thread.join()
-        append_line(self.path, memory_point(self.cgroup, self.offset()))
+        now = self.clock()
+        self._point_at(now)
         cgroup = self.cgroup
         append_line(
             self.path,
             {
-                "end": self.offset(),
+                "end": int((now - self.begin) * 1000),
                 "peak": read_count(f"{cgroup}/memory.peak") if cgroup else None,
                 "oom_kills": read_count(f"{cgroup}/memory.events", "oom_kill") if cgroup else None,
             },

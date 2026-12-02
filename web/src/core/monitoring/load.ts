@@ -110,13 +110,16 @@ const statusOf = (status: VmStatus | null, part: 'memory' | 'cpu'): StatusLevel 
 /** Whether the VM has a fresh sample at `now` (module comment). */
 export const isFresh = (item: Sampled, now: number): boolean => !freshness(item, now).stale;
 
-/** The RAM of a VM at `now`: null values without a fresh sample, no in-VM value while its memory probe failed. */
+/**
+ * The RAM of a VM at `now`: null values without a fresh sample, no in-VM value while its memory probe failed - but the
+ * hub's level stays then (an OOM kill within the window keeps memory `at_limit`, `read.vm_status`).
+ */
 export function vmRam(item: AnyVm, now: number): VmRam {
   const sample = item.latest;
   if (sample === null || !isFresh(item, now)) return NO_RAM;
   const host = sample.host_mem_bytes ?? null;
   const assigned = sample.mem_limit_bytes;
-  if (sample.mem_probe === 'unavailable') return { ...NO_RAM, host, assigned };
+  if (sample.mem_probe === 'unavailable') return { ...NO_RAM, host, assigned, status: statusOf(item.status, 'memory') };
   const total = sample.mem_total_bytes ?? null;
   const available = sample.mem_available_bytes ?? null;
   return {

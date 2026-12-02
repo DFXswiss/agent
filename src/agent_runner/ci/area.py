@@ -452,7 +452,12 @@ class Area:
     async def _remember(self, vm: WorkVm, found: Check, job_id: str, ended: datetime) -> None:
         """The memory timeline of the check's job to the hub before its VM goes (MEMORY-HEALTH, `jobmemory`), under
         the session that bears the check: the runner's window is the job's start and `ended` (taken before the log
-        capture, which may take minutes); without a start time it began `duration_ms` before `ended`."""
+        capture, which may take minutes); without a start time it began `duration_ms` before `ended`. A VM whose alarm
+        is raised is not asked (HOT-45, like `WorkVms._remember`): the check has no timeline, and the log line says
+        why."""
+        if vm.id in self.workvms.alerted:
+            self.log(f"runner.workvm job_memory_missing job_id={job_id} reason=unresponsive")
+            return
         started = found.job_started_at or ended - timedelta(milliseconds=found.duration_ms)
         await jobmemory.remember(
             self.workvms.deps.shell_for(vm),

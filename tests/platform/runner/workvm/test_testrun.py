@@ -230,6 +230,29 @@ def test_the_timeline_window_is_the_job_s_own_start_and_end(world: World) -> Non
     assert (item["started_at"], item["ended_at"]) == (format_time(began), format_time(began))
 
 
+def test_a_run_whose_vm_raised_its_alarm_is_not_asked_for_the_timeline(world: World) -> None:
+    """HOT-45 at the teardown of a run's VM: a VM whose unresponsive alarm is raised is not asked (like
+    `WorkVms._remember`); the run has no timeline and the log line says why."""
+    world.scripts["pytest -q"] = (PYTEST_FAIL, "exited", 1)
+    world.reported = []
+    world.timelines["*"] = TIMELINE
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        async def alarm(*_args: Any) -> dict[str, Any] | None:
+            # the alarm rose while the run ended: the log capture comes right before the timeline's read
+            vms.alerted.update(row["id"] for row in vm_rows(world))
+            return None
+
+        return await runs_for(vms, capture=alarm, capture_spool=alarm).execute(
+            ctx({"kind": "unit", "command": "pytest -q"})
+        )
+
+    world.run(body)
+    assert world.reported == []
+    assert any(line.endswith("reason=unresponsive") and "job_memory_missing" in line for line in world.logs)
+    assert "memory" not in {command for _vm, command in world.shell_calls}
+
+
 def test_a_run_without_a_timeline_logs_why(world: World) -> None:
     world.scripts["true"] = (b"", "exited", 0)
     world.reported = []

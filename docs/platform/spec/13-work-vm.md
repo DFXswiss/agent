@@ -578,7 +578,7 @@ session puts there itself is its own business (addendum 1).
   device and session and lists it in `GET /v1/monitoring/overview` (`workvms`, for the readers of the session's
   workgroup, until 15 minutes after its last sample), in the series and the live `metrics` frames; the web shows it
   below its session (device → VM → session → work VM: CPU, RAM, disk, network, runtime, charts).
-- Memory and CPU health (MEMORY-HEALTH, CPU-HEALTH, ADR-059 addendum 6, 08-monitoring.md §1 and §4.1): the memory and
+- Memory and CPU health (MEMORY-HEALTH, CPU-HEALTH, ADR-059 addendum 7, 08-monitoring.md §1 and §4.1): the memory and
   CPU of a running work VM are measured inside it every round (one `tail -n +1` of `/proc/meminfo`,
   `/proc/pressure/memory`, `/proc/vmstat`, `/proc/stat`, `/proc/pressure/cpu`, `/proc/loadavg` over its control
   channel, 5 s at most; `unavailable` when it does not answer), so `mem_used_bytes` is MemTotal - MemAvailable of the

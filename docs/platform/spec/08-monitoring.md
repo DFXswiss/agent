@@ -34,7 +34,7 @@ process' own memory beside the guest RAM). The runner therefore measures every V
 round (15 s): workgroup VMs (`runner.vm`, the pool included) through the guest's `GET /v1/metrics` (fields
 `mem_available_bytes`, `mem_psi_*`, `oom_kills_total` of `vm_metrics`), work VMs (`runner.workvm`) with one `tail -n
 +1` of `/proc/meminfo`, `/proc/pressure/memory`, `/proc/vmstat`, `/proc/stat`, `/proc/pressure/cpu` and `/proc/loadavg`
-over their control channel (the shell of the job helper; no agent in the VM, ADR-059 addendum 6; the `==> file <==`
+over their control channel (the shell of the job helper; no agent in the VM, ADR-059 addendum 7; the `==> file <==`
 headers keep the two PSI files apart), bounded by 5 s and concurrent for all VMs. Each VM sample carries
 `mem_total_bytes`, `mem_available_bytes`, `mem_used_bytes` (= MemTotal - MemAvailable, so never above what the VM
 holds), `mem_psi_some_avg10`, `mem_psi_full_avg10` (ratios), `mem_psi_some_total_usec`, `mem_psi_full_total_usec`

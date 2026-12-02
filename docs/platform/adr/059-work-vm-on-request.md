@@ -81,7 +81,7 @@ change.
    the requesting session, so capacity grows with every added device; placement of a work VM on another device than
    its session is not part of this package (it would need the workspace mirror across devices).
 
-### Addendum 6 (2026-12-01): memory and CPU are measured inside every work VM (MEMORY-HEALTH, CPU-HEALTH)
+### Addendum 7 (2026-12-01): memory and CPU are measured inside every work VM (MEMORY-HEALTH, CPU-HEALTH)
 **Finding in operation (2026-12-01).** The runner reported per VM only the host's view (`mem_used_bytes` /
 `mem_limit_bytes`). A Virtualization.framework guest never gives memory back to the host, so a work VM that ran for a
 while showed its full size although its programs needed far less (32-GiB work VMs used 3-7 GiB inside); with slot

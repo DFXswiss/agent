@@ -131,8 +131,13 @@ describe('a VM on the device', () => {
   });
 
   it('keeps only the host values while a probe did not answer', () => {
-    const ram = vmRam(workvm({ mem_probe: 'unavailable' }), T0);
+    // the hub gives no memory level for such a sample ...
+    const unmeasured = { memory: null, cpu: 'ok' } as const;
+    const ram = vmRam(workvm({ mem_probe: 'unavailable' }, { status: unmeasured }), T0);
     expect(ram).toEqual({ ...ram, host: 8.5 * GIB, assigned: 8 * GIB, available: null, status: null, oomKills: null });
+    // ... unless an OOM kill within the window keeps it at the limit: that level stays (`read.vm_status`)
+    const killed = vmRam(workvm({ mem_probe: 'unavailable' }, { status: { ...unmeasured, memory: 'at_limit' } }), T0);
+    expect(killed).toEqual({ ...ram, status: 'at_limit' });
     const cpu = vmCpu(workvm({ cpu_probe: 'unavailable' }), T0);
     expect(cpu).toEqual({ host: 3.6, vcpus: null, status: null, busy: null, jobBusy: null, wait: null, load1: null });
   });

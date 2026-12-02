@@ -518,7 +518,11 @@ class TestRuns:
         """The memory timeline of the run's job to the hub before its VM goes (MEMORY-HEALTH, `jobmemory`). The
         runner's window is the job's own start (when the helper started it; else the run's request, after a restart)
         and `ended`, taken before the log capture, which may take minutes - neither the VM's start nor the capture
-        moves the timeline."""
+        moves the timeline. A VM whose alarm is raised is not asked (HOT-45, like `WorkVms._remember`): the run has
+        no timeline, and the log line says why."""
+        if vm.id in self.workvms.alerted:
+            self.store.log(f"runner.workvm job_memory_missing job_id={job_id} reason=unresponsive")
+            return
         await jobmemory.remember(
             self.workvms.deps.shell_for(vm),
             self.workvms.deps.report_memory,
