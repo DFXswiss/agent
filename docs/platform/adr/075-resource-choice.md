@@ -268,7 +268,8 @@ belongs to exactly one workgroup for its life). Unassigning or archiving a workg
   verified log, never from the hub's lists (`assigned_via`, `assigned_org` are display data). *Since
   [ADR-471](471-platform-devices-serve-every-organization.md) ([E-50](../KONZEPT.md#e-50)) a certified platform
   device needs no admin: it appends its own `device_assign_org` to every organization with platform access in which
-  it never was a principal; an admin's removal keeps it out.*
+  it never was a principal, or that it joined by itself and is no longer assigned to; an admin's `remove` keeps it
+  out.*
 - Rights and keys follow from "assigned": the device reads the org scope and every workgroup scope and is eligible for
   the credential key of every member (04-crypto §2, §6.3 W2). The rotation obligation R needs no new rule: after
   `device_unassign_org` it is every workgroup the device can no longer read and the org scope when nothing is left.

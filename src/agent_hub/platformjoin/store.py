@@ -5,8 +5,10 @@ verified platform log, at most `PAGE` organizations
 
 - with platform access (`hub.org.platform_access`: private, an explicit `org_platform_access`, else the switch
   `open_platform_access`; ADR-026, ADR-079),
-- in whose log the device was never a principal (no `hub.org_member` row: an admin's `remove` or
-  `device_unassign_org` keeps the device out for good, and an explicit assignment by an admin stays as it is), and
+- in whose log the device was never a principal (no `hub.org_member` row), or that it joined by itself and is no
+  longer assigned to (`sql.self_joined`, an active member without an active `org_device` row: an admin took it out,
+  also because the org had lost platform access; an admin's `remove` keeps it out for good, and an assignment by an
+  admin stays as it is), and
 - whose active devices have all announced `log.platform_join` and `log.org_assign` (an older runner would stop at the
   entry; `agent_hub.orgs.append` refuses such a batch with `409 peer_outdated` anyway),
 
@@ -16,8 +18,8 @@ for an organization device, a device that has not announced the feature itself, 
 `join(connection, device, org, entry, now, root_key)` appends exactly one entry: `device_assign_org` with
 `by == device == body.device` and the device's current `platform_seq`, signed by the device (`request_invalid` with the
 pointer otherwise; then the format check of every log entry, `header_invalid`, `non_ascii`; then `forbidden` alike for
-an unknown organization, one without platform access and one the device already was a principal of, so the route tells
-a device nothing about organizations it may not join). The append is the normal one (`append_batch` with the device as
+an unknown organization, one without platform access and one the device may not join, so the route tells a device
+nothing about organizations it may not join). The append is the normal one (`append_batch` with the device as
 appender, no wraps, no events): L1-L8 with `platform_join` at the hub (platform access, valid certification), the
 projections, the audit row `log.device_assign_org` and `peer_outdated`. A repeat of an entry already stored (same
 hash) answers the stored head (`replayed`), so a runner that lost the answer does not see `seq_conflict`.
@@ -39,10 +41,21 @@ from agent_hub.errors import HubError
 from agent_hub.log.entries import Head, check_log_entry, entry_hash
 from agent_hub.orgs import logs
 from agent_hub.orgs.append import Appender, AppendResult, append_batch, hub_error
+from agent_hub.platformjoin.sql import self_joined
 
 Connection = psycopg.Connection[Any]
 PAGE = 50
 """Organizations per answer of `joinable`; the next device state names the next ones."""
+MAY_JOIN = (
+    "(NOT EXISTS (SELECT 1 FROM hub.org_member m WHERE m.org_id = o.id AND m.principal_id = %(device)s)"
+    " OR (EXISTS (SELECT 1 FROM hub.org_member m WHERE m.org_id = o.id AND m.principal_id = %(device)s"
+    " AND m.removed_seq IS NULL)"
+    " AND NOT EXISTS (SELECT 1 FROM hub.org_device x WHERE x.org_id = o.id AND x.device_id = %(device)s"
+    " AND x.unassigned_seq IS NULL)"
+    f" AND {self_joined('o.id', '%(device)s')}))"
+)
+"""The org `o` is one the device may join by itself (module docstring): never a principal, or joined by itself and
+no longer assigned (`agent_hub.log.verify.platform_join`)."""
 
 
 @dataclass(frozen=True)
@@ -81,13 +94,12 @@ def joinable(connection: Connection, device: UUID, root_key: bytes) -> list[dict
         return []
     rows = connection.execute(
         "SELECT o.id, o.log_head_seq, o.log_head_hash FROM hub.org o"
-        " WHERE o.platform_access"
-        " AND NOT EXISTS (SELECT 1 FROM hub.org_member m WHERE m.org_id = o.id AND m.principal_id = %s)"
+        f" WHERE o.platform_access AND {MAY_JOIN}"
         " AND NOT EXISTS (SELECT 1 FROM hub.org_member m JOIN hub.device d ON d.id = m.principal_id"
         "   WHERE m.org_id = o.id AND m.kind = 'device' AND m.removed_seq IS NULL"
-        "   AND NOT COALESCE(%s = ANY(d.features) AND %s = ANY(d.features), false))"
-        " ORDER BY o.created_at, o.id LIMIT %s",
-        (device, LOG_PLATFORM_JOIN, LOG_ORG_ASSIGN, PAGE),
+        "   AND NOT COALESCE(%(join)s = ANY(d.features) AND %(assign)s = ANY(d.features), false))"
+        " ORDER BY o.created_at, o.id LIMIT %(page)s",
+        {"device": device, "join": LOG_PLATFORM_JOIN, "assign": LOG_ORG_ASSIGN, "page": PAGE},
     ).fetchall()
     return [
         {"org_id": str(row[0]), "platform_seq": seq, "log_head": {"seq": int(row[1]), "hash": str(row[2])}}
@@ -140,12 +152,10 @@ def join(
         unchanged()  # a repeat answers the stored head; the join itself was audited (`log.device_assign_org`)
         return Joined(replay, None)
     found = connection.execute(
-        "SELECT o.platform_access AND NOT EXISTS (SELECT 1 FROM hub.org_member m WHERE m.org_id = o.id"
-        " AND m.principal_id = %s) FROM hub.org o WHERE o.id = %s",
-        (device, org),
+        f"SELECT o.platform_access AND {MAY_JOIN} FROM hub.org o WHERE o.id = %(org)s", {"device": device, "org": org}
     ).fetchone()
     if found is None or not found[0]:
-        # one answer for an unknown org, one without platform access and one the device was a principal of
+        # one answer for an unknown org, one without platform access and one the device may not join
         raise HubError("forbidden")
     result = append_batch(
         connection,

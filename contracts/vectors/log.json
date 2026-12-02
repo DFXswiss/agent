@@ -3661,7 +3661,7 @@
     {
       "excluded": [],
       "log": {
-        "count": 9,
+        "count": 10,
         "name": "platform_join"
       },
       "platform": {
@@ -3675,7 +3675,7 @@
         "01a1ee56-5e00-73ca-a67e-25beb91e6d26"
       ],
       "log": {
-        "count": 9,
+        "count": 10,
         "name": "platform_join"
       },
       "platform": {
@@ -3687,7 +3687,7 @@
     {
       "excluded": [],
       "log": {
-        "count": 10,
+        "count": 17,
         "name": "platform_join"
       },
       "platform": {
@@ -7322,13 +7322,13 @@
               "device": "01a1ee56-5e00-73ca-a67e-25beb91e6d26",
               "org": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc",
               "platform_seq": 2,
-              "prev": "F9P32T3utFarWHtP-zeQkCOJuYJ4Cme0TtR7mbPI68M",
+              "prev": "kWNTJSWmYFHaHOJH9c1C7IMwKaznQex5Xy594Oylq8A",
               "seq": 10,
               "ts": "2026-11-21T12:10:00.000Z",
               "type": "device_assign_org",
               "v": 1
             },
-            "sig": "YAp-bTh4FFixuk3LGp1vYPj58ouXBqXPFzV2ZBncy7WiV099zLfrxLKpAoJ8JrxfS6c3P8_aAvyVkgBYLMzzBg"
+            "sig": "HZnnq0Y5kAfqmpzfUHzs42DJuC7YV-rYSI2-nBMKZQl5ZyMBWRBDzzAhnCgvGmheFcmkePQGy4nCnqivWwi3AQ"
           }
         ],
         "founder": "kXFuuhKH_nn8LR95VybiWX0P_cQGsOZ60__pYMTiIPs",
@@ -7343,7 +7343,86 @@
         }
       },
       "error": "log_rights",
-      "name": "platform_join_after_admin_took_it_out",
+      "name": "platform_join_while_assigned",
+      "op": "verify_log"
+    },
+    {
+      "args": {
+        "entries": [
+          {
+            "body": {
+              "by": "01a1ee56-5e00-73dd-ae4f-2dc5614b7565",
+              "org": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc",
+              "prev": "o-as3t4jPJsX_Mbc1SBx2O8rsyTGxEyrnNGu-wZ3aHY",
+              "seq": 9,
+              "subject": "01a1ee56-5e00-73ca-a67e-25beb91e6d26",
+              "ts": "2026-11-21T12:09:00.000Z",
+              "type": "remove",
+              "v": 1
+            },
+            "sig": "P2oLBNBM7z3V8hkdzEZS6ZIbVZ_8FV8wZErQ8ecD3ZU0XZuDL3uiyuw2j96eEXfjB49jHDlGmsOo6M2GOndPBg"
+          },
+          {
+            "body": {
+              "by": "01a1ee56-5e00-73ca-a67e-25beb91e6d26",
+              "device": "01a1ee56-5e00-73ca-a67e-25beb91e6d26",
+              "org": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc",
+              "platform_seq": 2,
+              "prev": "5rwMA5eljJ_Il0Lgx0qGtLVOd4125pdNEIio0oXwnNg",
+              "seq": 10,
+              "ts": "2026-11-21T12:10:00.000Z",
+              "type": "device_assign_org",
+              "v": 1
+            },
+            "sig": "NvY3l5jZ_go6uyJWQsTXfVGXtnDW2F3qoKtyCU3ZmTVaqxSMbkitsvJJ4uciuSHyFENuxL7QmPJuq5SjmdV3Dg"
+          }
+        ],
+        "founder": "kXFuuhKH_nn8LR95VybiWX0P_cQGsOZ60__pYMTiIPs",
+        "log": {
+          "count": 9,
+          "name": "platform_join"
+        },
+        "platform": {
+          "count": 11,
+          "name": "platform",
+          "root": "flreDWHapOqP0qAdJnkgS3gVEPg6X5d2wvpTGXopERI"
+        }
+      },
+      "error": "log_rights",
+      "name": "platform_join_after_admin_removed_it",
+      "op": "verify_log"
+    },
+    {
+      "args": {
+        "entries": [
+          {
+            "body": {
+              "by": "01a1ee56-5e00-73ca-a67e-25beb91e6d26",
+              "device": "01a1ee56-5e00-73ca-a67e-25beb91e6d26",
+              "org": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc",
+              "platform_seq": 2,
+              "prev": "8PJyIW0HsS5xkj3V6EcQalz5NZlRrhUHZVDD-v9OLvo",
+              "seq": 17,
+              "ts": "2026-11-21T12:17:00.000Z",
+              "type": "device_assign_org",
+              "v": 1
+            },
+            "sig": "ga7bdZUXCTq3FJABH9GVAPgpbPNaqIsbnbJiOuCwx88TeA4aHDqEbx4Fiy5tQovVjqL5xh8VvWYCrd12whoSCQ"
+          }
+        ],
+        "founder": "kXFuuhKH_nn8LR95VybiWX0P_cQGsOZ60__pYMTiIPs",
+        "log": {
+          "count": 17,
+          "name": "platform_join"
+        },
+        "platform": {
+          "count": 11,
+          "name": "platform",
+          "root": "flreDWHapOqP0qAdJnkgS3gVEPg6X5d2wvpTGXopERI"
+        }
+      },
+      "error": "log_rights",
+      "name": "platform_join_after_admin_assignment",
       "op": "verify_log"
     },
     {
@@ -11119,7 +11198,7 @@
       },
       {
         "body": {
-          "by": "01a1ee56-5e00-73dd-ae4f-2dc5614b7565",
+          "by": "01a1ee56-5e00-73ca-a67e-25beb91e6d26",
           "device": "01a1ee56-5e00-73ca-a67e-25beb91e6d26",
           "org": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc",
           "platform_seq": 2,
@@ -11129,7 +11208,107 @@
           "type": "device_assign_org",
           "v": 1
         },
-        "sig": "JcQXJgNLCeJd-CWekETM3L8gGjv5EULrTTxVV5Q4OcENsw55t6rzmS2WozJZ5MdiidiTzD3P1Ke_m-RWYQATDw"
+        "sig": "vt-QR6ThVOTQFfa0j4ur51uyP5QtHIY-pcxXKaqS1Xbzt3r_w4xZTX7P96fijZh4OjNxbCwaNokmgYTifilbAw"
+      },
+      {
+        "body": {
+          "by": "01a1ee56-5e00-73dd-ae4f-2dc5614b7565",
+          "device": "01a1ee56-5e00-73ca-a67e-25beb91e6d26",
+          "org": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc",
+          "prev": "kWNTJSWmYFHaHOJH9c1C7IMwKaznQex5Xy594Oylq8A",
+          "seq": 10,
+          "ts": "2026-11-21T12:10:00.000Z",
+          "type": "device_unassign_org",
+          "v": 1
+        },
+        "sig": "ZiR45ulxSu18qZHgyMVULaeFKyRG58EweODz7itYXkDxyyDb6r2JYvfx_PZFGY3o6tiu3ZTwkiWQqsezz9TYAg"
+      },
+      {
+        "body": {
+          "by": "01a1ee56-5e00-73dd-ae4f-2dc5614b7565",
+          "device": "01a1ee56-5e00-73ca-a67e-25beb91e6d26",
+          "org": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc",
+          "platform_seq": 2,
+          "prev": "iCzgat2dzuLWQthJHB-xkBNyV9_5mEsZkurwjxAYmlc",
+          "seq": 11,
+          "ts": "2026-11-21T12:11:00.000Z",
+          "type": "device_assign_org",
+          "v": 1
+        },
+        "sig": "8TqyoQK-Gp1KLc08arsUS4vXGgLaatYXERoBJ7MaDghyGhn0GF0s7YaB6xFiGVsjfgIxJVMq1em6wyXSicWnBA"
+      },
+      {
+        "body": {
+          "by": "01a1ee56-5e00-73dd-ae4f-2dc5614b7565",
+          "device": "01a1ee56-5e00-73ca-a67e-25beb91e6d26",
+          "org": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc",
+          "prev": "2wzvkalma2Q5XZAgldodmjIxYIsTMhL628t2Hi9n0_k",
+          "seq": 12,
+          "ts": "2026-11-21T12:12:00.000Z",
+          "type": "device_unassign_org",
+          "v": 1
+        },
+        "sig": "jxzTT1RORZrUl_tGpo6V7Hqsc6gOzjRWsAQOJ4wBHJSumClOLjWkwIGGLHM7AkCps8tFCL_kZ7YhcBRDA_90AQ"
+      },
+      {
+        "body": {
+          "by": "01a1ee56-5e00-73dd-ae4f-2dc5614b7565",
+          "epoch": 3,
+          "org": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc",
+          "prev": "MxtI_lspiZYLhEsy42SlG2PNvqJn9HBwZjET5Po-KjI",
+          "scope": "org",
+          "scope_id": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc",
+          "seq": 13,
+          "ts": "2026-11-21T12:13:00.000Z",
+          "type": "rotate",
+          "v": 1
+        },
+        "sig": "phomjonSh62IWSowmcU7ajmAWc4iWunTX0rGebAawqb92mh8XoUyr8wvHJiThbO-S3cAjAslG3TCYqAFe3DoCg"
+      },
+      {
+        "body": {
+          "by": "01a1ee56-5e00-73dd-ae4f-2dc5614b7565",
+          "epoch": 3,
+          "org": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc",
+          "prev": "RAwErr_wX_HAE-2mujDvCwa9dezP5oTkh-6yWCf7ec8",
+          "scope": "wg",
+          "scope_id": "01a1ee56-5e00-7d96-980f-2a0a24ec96b1",
+          "seq": 14,
+          "ts": "2026-11-21T12:14:00.000Z",
+          "type": "rotate",
+          "v": 1
+        },
+        "sig": "DgHm4ncJBuMfkiXgQ2rxluASOkBmRbjdgnzpv7cSB6vKTcerzt7_Oqray6ZAM1xo7l3BTeVPT46pAdItdOPcBQ"
+      },
+      {
+        "body": {
+          "by": "01a1ee56-5e00-73dd-ae4f-2dc5614b7565",
+          "epoch": 3,
+          "org": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc",
+          "prev": "VipINpbiUCG39dFxVzaoA0QGD18VTLga2vbxO6uPvao",
+          "scope": "wg",
+          "scope_id": "01a1ee56-5e00-7342-8ef3-e59bb5fa9e61",
+          "seq": 15,
+          "ts": "2026-11-21T12:15:00.000Z",
+          "type": "rotate",
+          "v": 1
+        },
+        "sig": "yu-4xGk-8vL6AI_5PXSkHW0Nb_YoCfhkwefj18-61cqHM-1jMK-fnqZoPLLLCo99PrKmcceobbZcBIS8JLwyCg"
+      },
+      {
+        "body": {
+          "by": "01a1ee56-5e00-73dd-ae4f-2dc5614b7565",
+          "epoch": 3,
+          "org": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc",
+          "prev": "x9VYtfKfgsFw0sBxLFOakB5CCk5Jmh_Nv5B2YhNpdVs",
+          "scope": "wg",
+          "scope_id": "01a1ee56-5e00-7214-a94a-124ee5122386",
+          "seq": 16,
+          "ts": "2026-11-21T12:16:00.000Z",
+          "type": "rotate",
+          "v": 1
+        },
+        "sig": "KIAJgoepPiQyDlosASrYKaO_5pDwdHW4obGuqf3Xhp725fNxjy1FpdyTRTW3ziCiY8GLJp3EH4IC_e_UvumyDA"
       }
     ],
     "platform_recertified": [
@@ -12988,6 +13167,31 @@
           "01a1ee56-5e00-7342-8ef3-e59bb5fa9e61",
           "01a1ee56-5e00-7d96-980f-2a0a24ec96b1"
         ]
+      },
+      {
+        "01a1ee56-5e00-73ca-a67e-25beb91e6d26": []
+      },
+      {
+        "01a1ee56-5e00-73ca-a67e-25beb91e6d26": [
+          "01a1ee56-5e00-7214-a94a-124ee5122386",
+          "01a1ee56-5e00-7342-8ef3-e59bb5fa9e61",
+          "01a1ee56-5e00-7d96-980f-2a0a24ec96b1"
+        ]
+      },
+      {
+        "01a1ee56-5e00-73ca-a67e-25beb91e6d26": []
+      },
+      {
+        "01a1ee56-5e00-73ca-a67e-25beb91e6d26": []
+      },
+      {
+        "01a1ee56-5e00-73ca-a67e-25beb91e6d26": []
+      },
+      {
+        "01a1ee56-5e00-73ca-a67e-25beb91e6d26": []
+      },
+      {
+        "01a1ee56-5e00-73ca-a67e-25beb91e6d26": []
       }
     ],
     "heads": [
@@ -13028,12 +13232,40 @@
         "seq": 8
       },
       {
-        "hash": "F9P32T3utFarWHtP-zeQkCOJuYJ4Cme0TtR7mbPI68M",
+        "hash": "kWNTJSWmYFHaHOJH9c1C7IMwKaznQex5Xy594Oylq8A",
         "seq": 9
+      },
+      {
+        "hash": "iCzgat2dzuLWQthJHB-xkBNyV9_5mEsZkurwjxAYmlc",
+        "seq": 10
+      },
+      {
+        "hash": "2wzvkalma2Q5XZAgldodmjIxYIsTMhL628t2Hi9n0_k",
+        "seq": 11
+      },
+      {
+        "hash": "MxtI_lspiZYLhEsy42SlG2PNvqJn9HBwZjET5Po-KjI",
+        "seq": 12
+      },
+      {
+        "hash": "RAwErr_wX_HAE-2mujDvCwa9dezP5oTkh-6yWCf7ec8",
+        "seq": 13
+      },
+      {
+        "hash": "VipINpbiUCG39dFxVzaoA0QGD18VTLga2vbxO6uPvao",
+        "seq": 14
+      },
+      {
+        "hash": "x9VYtfKfgsFw0sBxLFOakB5CCk5Jmh_Nv5B2YhNpdVs",
+        "seq": 15
+      },
+      {
+        "hash": "8PJyIW0HsS5xkj3V6EcQalz5NZlRrhUHZVDD-v9OLvo",
+        "seq": 16
       }
     ],
     "log": {
-      "count": 10,
+      "count": 17,
       "name": "platform_join"
     },
     "platform": {
@@ -13621,7 +13853,7 @@
       {
         "default_wg": "01a1ee56-5e00-7d96-980f-2a0a24ec96b1",
         "head": {
-          "hash": "F9P32T3utFarWHtP-zeQkCOJuYJ4Cme0TtR7mbPI68M",
+          "hash": "kWNTJSWmYFHaHOJH9c1C7IMwKaznQex5Xy594Oylq8A",
           "seq": 9
         },
         "invites": [],
@@ -13689,6 +13921,503 @@
               "01a1ee56-5e00-73ca-a67e-25beb91e6d26"
             ],
             "epoch": 2,
+            "inherited": [],
+            "is_default": true,
+            "wg_id": "01a1ee56-5e00-7d96-980f-2a0a24ec96b1"
+          }
+        ]
+      },
+      {
+        "default_wg": "01a1ee56-5e00-7d96-980f-2a0a24ec96b1",
+        "head": {
+          "hash": "iCzgat2dzuLWQthJHB-xkBNyV9_5mEsZkurwjxAYmlc",
+          "seq": 10
+        },
+        "invites": [],
+        "members": [
+          {
+            "consented": true,
+            "joined_seq": 2,
+            "kind": "device",
+            "platform_seq": 2,
+            "principal_id": "01a1ee56-5e00-73ca-a67e-25beb91e6d26",
+            "removed_seq": null,
+            "role": "device"
+          },
+          {
+            "consented": true,
+            "joined_seq": 0,
+            "kind": "user",
+            "platform_seq": null,
+            "principal_id": "01a1ee56-5e00-73dd-ae4f-2dc5614b7565",
+            "removed_seq": null,
+            "role": "admin"
+          }
+        ],
+        "org": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc",
+        "org_epoch": 2,
+        "pending_rotation": [],
+        "private": false,
+        "workgroups": [
+          {
+            "access": {
+              "01a1ee56-5e00-73dd-ae4f-2dc5614b7565": "write"
+            },
+            "archived_seq": null,
+            "created_seq": 3,
+            "devices": [],
+            "epoch": 2,
+            "inherited": [],
+            "is_default": false,
+            "wg_id": "01a1ee56-5e00-7214-a94a-124ee5122386"
+          },
+          {
+            "access": {
+              "01a1ee56-5e00-73dd-ae4f-2dc5614b7565": "write"
+            },
+            "archived_seq": null,
+            "created_seq": 1,
+            "devices": [],
+            "epoch": 2,
+            "inherited": [],
+            "is_default": false,
+            "wg_id": "01a1ee56-5e00-7342-8ef3-e59bb5fa9e61"
+          },
+          {
+            "access": {
+              "01a1ee56-5e00-73dd-ae4f-2dc5614b7565": "write"
+            },
+            "archived_seq": null,
+            "created_seq": 0,
+            "devices": [],
+            "epoch": 2,
+            "inherited": [],
+            "is_default": true,
+            "wg_id": "01a1ee56-5e00-7d96-980f-2a0a24ec96b1"
+          }
+        ]
+      },
+      {
+        "default_wg": "01a1ee56-5e00-7d96-980f-2a0a24ec96b1",
+        "head": {
+          "hash": "2wzvkalma2Q5XZAgldodmjIxYIsTMhL628t2Hi9n0_k",
+          "seq": 11
+        },
+        "invites": [],
+        "members": [
+          {
+            "consented": true,
+            "joined_seq": 2,
+            "kind": "device",
+            "org_assigned_seq": 11,
+            "platform_seq": 2,
+            "principal_id": "01a1ee56-5e00-73ca-a67e-25beb91e6d26",
+            "removed_seq": null,
+            "role": "device"
+          },
+          {
+            "consented": true,
+            "joined_seq": 0,
+            "kind": "user",
+            "platform_seq": null,
+            "principal_id": "01a1ee56-5e00-73dd-ae4f-2dc5614b7565",
+            "removed_seq": null,
+            "role": "admin"
+          }
+        ],
+        "org": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc",
+        "org_epoch": 2,
+        "pending_rotation": [],
+        "private": false,
+        "workgroups": [
+          {
+            "access": {
+              "01a1ee56-5e00-73dd-ae4f-2dc5614b7565": "write"
+            },
+            "archived_seq": null,
+            "created_seq": 3,
+            "devices": [
+              "01a1ee56-5e00-73ca-a67e-25beb91e6d26"
+            ],
+            "epoch": 2,
+            "inherited": [],
+            "is_default": false,
+            "wg_id": "01a1ee56-5e00-7214-a94a-124ee5122386"
+          },
+          {
+            "access": {
+              "01a1ee56-5e00-73dd-ae4f-2dc5614b7565": "write"
+            },
+            "archived_seq": null,
+            "created_seq": 1,
+            "devices": [
+              "01a1ee56-5e00-73ca-a67e-25beb91e6d26"
+            ],
+            "epoch": 2,
+            "inherited": [],
+            "is_default": false,
+            "wg_id": "01a1ee56-5e00-7342-8ef3-e59bb5fa9e61"
+          },
+          {
+            "access": {
+              "01a1ee56-5e00-73dd-ae4f-2dc5614b7565": "write"
+            },
+            "archived_seq": null,
+            "created_seq": 0,
+            "devices": [
+              "01a1ee56-5e00-73ca-a67e-25beb91e6d26"
+            ],
+            "epoch": 2,
+            "inherited": [],
+            "is_default": true,
+            "wg_id": "01a1ee56-5e00-7d96-980f-2a0a24ec96b1"
+          }
+        ]
+      },
+      {
+        "default_wg": "01a1ee56-5e00-7d96-980f-2a0a24ec96b1",
+        "head": {
+          "hash": "MxtI_lspiZYLhEsy42SlG2PNvqJn9HBwZjET5Po-KjI",
+          "seq": 12
+        },
+        "invites": [],
+        "members": [
+          {
+            "consented": true,
+            "joined_seq": 2,
+            "kind": "device",
+            "platform_seq": 2,
+            "principal_id": "01a1ee56-5e00-73ca-a67e-25beb91e6d26",
+            "removed_seq": null,
+            "role": "device"
+          },
+          {
+            "consented": true,
+            "joined_seq": 0,
+            "kind": "user",
+            "platform_seq": null,
+            "principal_id": "01a1ee56-5e00-73dd-ae4f-2dc5614b7565",
+            "removed_seq": null,
+            "role": "admin"
+          }
+        ],
+        "org": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc",
+        "org_epoch": 2,
+        "pending_rotation": [],
+        "private": false,
+        "workgroups": [
+          {
+            "access": {
+              "01a1ee56-5e00-73dd-ae4f-2dc5614b7565": "write"
+            },
+            "archived_seq": null,
+            "created_seq": 3,
+            "devices": [],
+            "epoch": 2,
+            "inherited": [],
+            "is_default": false,
+            "wg_id": "01a1ee56-5e00-7214-a94a-124ee5122386"
+          },
+          {
+            "access": {
+              "01a1ee56-5e00-73dd-ae4f-2dc5614b7565": "write"
+            },
+            "archived_seq": null,
+            "created_seq": 1,
+            "devices": [],
+            "epoch": 2,
+            "inherited": [],
+            "is_default": false,
+            "wg_id": "01a1ee56-5e00-7342-8ef3-e59bb5fa9e61"
+          },
+          {
+            "access": {
+              "01a1ee56-5e00-73dd-ae4f-2dc5614b7565": "write"
+            },
+            "archived_seq": null,
+            "created_seq": 0,
+            "devices": [],
+            "epoch": 2,
+            "inherited": [],
+            "is_default": true,
+            "wg_id": "01a1ee56-5e00-7d96-980f-2a0a24ec96b1"
+          }
+        ]
+      },
+      {
+        "default_wg": "01a1ee56-5e00-7d96-980f-2a0a24ec96b1",
+        "head": {
+          "hash": "RAwErr_wX_HAE-2mujDvCwa9dezP5oTkh-6yWCf7ec8",
+          "seq": 13
+        },
+        "invites": [],
+        "members": [
+          {
+            "consented": true,
+            "joined_seq": 2,
+            "kind": "device",
+            "platform_seq": 2,
+            "principal_id": "01a1ee56-5e00-73ca-a67e-25beb91e6d26",
+            "removed_seq": null,
+            "role": "device"
+          },
+          {
+            "consented": true,
+            "joined_seq": 0,
+            "kind": "user",
+            "platform_seq": null,
+            "principal_id": "01a1ee56-5e00-73dd-ae4f-2dc5614b7565",
+            "removed_seq": null,
+            "role": "admin"
+          }
+        ],
+        "org": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc",
+        "org_epoch": 3,
+        "pending_rotation": [],
+        "private": false,
+        "workgroups": [
+          {
+            "access": {
+              "01a1ee56-5e00-73dd-ae4f-2dc5614b7565": "write"
+            },
+            "archived_seq": null,
+            "created_seq": 3,
+            "devices": [],
+            "epoch": 2,
+            "inherited": [],
+            "is_default": false,
+            "wg_id": "01a1ee56-5e00-7214-a94a-124ee5122386"
+          },
+          {
+            "access": {
+              "01a1ee56-5e00-73dd-ae4f-2dc5614b7565": "write"
+            },
+            "archived_seq": null,
+            "created_seq": 1,
+            "devices": [],
+            "epoch": 2,
+            "inherited": [],
+            "is_default": false,
+            "wg_id": "01a1ee56-5e00-7342-8ef3-e59bb5fa9e61"
+          },
+          {
+            "access": {
+              "01a1ee56-5e00-73dd-ae4f-2dc5614b7565": "write"
+            },
+            "archived_seq": null,
+            "created_seq": 0,
+            "devices": [],
+            "epoch": 2,
+            "inherited": [],
+            "is_default": true,
+            "wg_id": "01a1ee56-5e00-7d96-980f-2a0a24ec96b1"
+          }
+        ]
+      },
+      {
+        "default_wg": "01a1ee56-5e00-7d96-980f-2a0a24ec96b1",
+        "head": {
+          "hash": "VipINpbiUCG39dFxVzaoA0QGD18VTLga2vbxO6uPvao",
+          "seq": 14
+        },
+        "invites": [],
+        "members": [
+          {
+            "consented": true,
+            "joined_seq": 2,
+            "kind": "device",
+            "platform_seq": 2,
+            "principal_id": "01a1ee56-5e00-73ca-a67e-25beb91e6d26",
+            "removed_seq": null,
+            "role": "device"
+          },
+          {
+            "consented": true,
+            "joined_seq": 0,
+            "kind": "user",
+            "platform_seq": null,
+            "principal_id": "01a1ee56-5e00-73dd-ae4f-2dc5614b7565",
+            "removed_seq": null,
+            "role": "admin"
+          }
+        ],
+        "org": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc",
+        "org_epoch": 3,
+        "pending_rotation": [],
+        "private": false,
+        "workgroups": [
+          {
+            "access": {
+              "01a1ee56-5e00-73dd-ae4f-2dc5614b7565": "write"
+            },
+            "archived_seq": null,
+            "created_seq": 3,
+            "devices": [],
+            "epoch": 2,
+            "inherited": [],
+            "is_default": false,
+            "wg_id": "01a1ee56-5e00-7214-a94a-124ee5122386"
+          },
+          {
+            "access": {
+              "01a1ee56-5e00-73dd-ae4f-2dc5614b7565": "write"
+            },
+            "archived_seq": null,
+            "created_seq": 1,
+            "devices": [],
+            "epoch": 2,
+            "inherited": [],
+            "is_default": false,
+            "wg_id": "01a1ee56-5e00-7342-8ef3-e59bb5fa9e61"
+          },
+          {
+            "access": {
+              "01a1ee56-5e00-73dd-ae4f-2dc5614b7565": "write"
+            },
+            "archived_seq": null,
+            "created_seq": 0,
+            "devices": [],
+            "epoch": 3,
+            "inherited": [],
+            "is_default": true,
+            "wg_id": "01a1ee56-5e00-7d96-980f-2a0a24ec96b1"
+          }
+        ]
+      },
+      {
+        "default_wg": "01a1ee56-5e00-7d96-980f-2a0a24ec96b1",
+        "head": {
+          "hash": "x9VYtfKfgsFw0sBxLFOakB5CCk5Jmh_Nv5B2YhNpdVs",
+          "seq": 15
+        },
+        "invites": [],
+        "members": [
+          {
+            "consented": true,
+            "joined_seq": 2,
+            "kind": "device",
+            "platform_seq": 2,
+            "principal_id": "01a1ee56-5e00-73ca-a67e-25beb91e6d26",
+            "removed_seq": null,
+            "role": "device"
+          },
+          {
+            "consented": true,
+            "joined_seq": 0,
+            "kind": "user",
+            "platform_seq": null,
+            "principal_id": "01a1ee56-5e00-73dd-ae4f-2dc5614b7565",
+            "removed_seq": null,
+            "role": "admin"
+          }
+        ],
+        "org": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc",
+        "org_epoch": 3,
+        "pending_rotation": [],
+        "private": false,
+        "workgroups": [
+          {
+            "access": {
+              "01a1ee56-5e00-73dd-ae4f-2dc5614b7565": "write"
+            },
+            "archived_seq": null,
+            "created_seq": 3,
+            "devices": [],
+            "epoch": 2,
+            "inherited": [],
+            "is_default": false,
+            "wg_id": "01a1ee56-5e00-7214-a94a-124ee5122386"
+          },
+          {
+            "access": {
+              "01a1ee56-5e00-73dd-ae4f-2dc5614b7565": "write"
+            },
+            "archived_seq": null,
+            "created_seq": 1,
+            "devices": [],
+            "epoch": 3,
+            "inherited": [],
+            "is_default": false,
+            "wg_id": "01a1ee56-5e00-7342-8ef3-e59bb5fa9e61"
+          },
+          {
+            "access": {
+              "01a1ee56-5e00-73dd-ae4f-2dc5614b7565": "write"
+            },
+            "archived_seq": null,
+            "created_seq": 0,
+            "devices": [],
+            "epoch": 3,
+            "inherited": [],
+            "is_default": true,
+            "wg_id": "01a1ee56-5e00-7d96-980f-2a0a24ec96b1"
+          }
+        ]
+      },
+      {
+        "default_wg": "01a1ee56-5e00-7d96-980f-2a0a24ec96b1",
+        "head": {
+          "hash": "8PJyIW0HsS5xkj3V6EcQalz5NZlRrhUHZVDD-v9OLvo",
+          "seq": 16
+        },
+        "invites": [],
+        "members": [
+          {
+            "consented": true,
+            "joined_seq": 2,
+            "kind": "device",
+            "platform_seq": 2,
+            "principal_id": "01a1ee56-5e00-73ca-a67e-25beb91e6d26",
+            "removed_seq": null,
+            "role": "device"
+          },
+          {
+            "consented": true,
+            "joined_seq": 0,
+            "kind": "user",
+            "platform_seq": null,
+            "principal_id": "01a1ee56-5e00-73dd-ae4f-2dc5614b7565",
+            "removed_seq": null,
+            "role": "admin"
+          }
+        ],
+        "org": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc",
+        "org_epoch": 3,
+        "pending_rotation": [],
+        "private": false,
+        "workgroups": [
+          {
+            "access": {
+              "01a1ee56-5e00-73dd-ae4f-2dc5614b7565": "write"
+            },
+            "archived_seq": null,
+            "created_seq": 3,
+            "devices": [],
+            "epoch": 3,
+            "inherited": [],
+            "is_default": false,
+            "wg_id": "01a1ee56-5e00-7214-a94a-124ee5122386"
+          },
+          {
+            "access": {
+              "01a1ee56-5e00-73dd-ae4f-2dc5614b7565": "write"
+            },
+            "archived_seq": null,
+            "created_seq": 1,
+            "devices": [],
+            "epoch": 3,
+            "inherited": [],
+            "is_default": false,
+            "wg_id": "01a1ee56-5e00-7342-8ef3-e59bb5fa9e61"
+          },
+          {
+            "access": {
+              "01a1ee56-5e00-73dd-ae4f-2dc5614b7565": "write"
+            },
+            "archived_seq": null,
+            "created_seq": 0,
+            "devices": [],
+            "epoch": 3,
             "inherited": [],
             "is_default": true,
             "wg_id": "01a1ee56-5e00-7d96-980f-2a0a24ec96b1"

@@ -270,7 +270,11 @@ const POSITIVE: Record<string, (data: Any) => Promise<void>> = {
     );
     const joinBody = joined.entries[2]!.body;
     same(verify.platformJoin(joined.states[1]!, joinBody), true, 'joins by itself');
-    same(verify.platformJoin(joined.states[8]!, joinBody), false, 'never again after an admin took it out');
+    same(verify.platformJoin(joined.states[2]!, joinBody), false, 'not while it is assigned');
+    same(verify.platformJoin(joined.states[8]!, joinBody), true, 'again after an admin took it out');
+    same(joined.entries[9]!.body.by, joinBody.device, 'joined again by itself');
+    same(joined.states[9]!.member(String(joinBody.device)), joined.states[8]!.member(String(joinBody.device)), 'same');
+    same(verify.platformJoin(joined.states[11]!, joinBody), false, 'never after an admin assigned it');
     same(joined.states[3]!.orgAssigned(String(joinBody.device)), true, 'joined device assigned to the org');
     for (const item of data.extends) await checkExtends(item.head, ctx.entries(item));
     for (const item of data.excluded) {

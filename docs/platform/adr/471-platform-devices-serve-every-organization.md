@@ -27,7 +27,8 @@ order of the devices) and ADR-079 §3 a (platform access no longer waits for an 
 ### 1. The device joins by itself
 
 - **Rule (L5, all verifiers: hub, runner, web client, agent tool).** A `device_assign_org` whose author is the device
-  itself (`by == device`) is valid when the device was never a principal of the organization and the entry is signed
+  itself (`by == device`) is valid when the device was never a principal of the organization, or joined it by itself
+  and is no longer assigned to it (below: an admin's `device_unassign_org`), and the entry is signed
   with the signing key of the certification `platform_seq` names in the verifier's verified platform log
   (`log_signature` otherwise: without a platform state, without `platform_seq`, another device's certification or
   another key). At the hub the organization must have platform access (ADR-026, ADR-079: private, an explicit
@@ -44,21 +45,24 @@ order of the devices) and ADR-079 §3 a (platform access no longer waits for an 
   an organization without access gets the device no key, and an organization that loses its access later stops
   serving its self-joined devices at once: the hub marks the rotation of what they could read as owed
   (`agent_hub.platform.projection.mark_lost_access`) and the next admin client ends their assignment with R, as for a
-  decertified device.
+  decertified device. Once the organization has platform access again, such a device joins it again by itself (no
+  manual step per device, E-50).
 - **The hub offers, the device signs.** `GET /v1/device/state` names, for an active platform device with a valid
-  certification that announced `log.platform_join`, up to 50 organizations with platform access in which it was never
-  a principal and whose active devices all announced `log.platform_join` and `log.org_assign` (`platform_join`:
+  certification that announced `log.platform_join`, up to 50 organizations with platform access that it may join (by
+  the rule above; the hub's condition `agent_hub.platformjoin.sql.self_joined` is the verifiers' `self_joined`) and
+  whose active devices all announced `log.platform_join` and `log.org_assign` (`platform_join`:
   `{org_id, platform_seq, log_head}`, oldest first). The runner's reconcile step `platformjoin` (after the catch-up)
   signs its own entry at that head and sends it to `POST /v1/device/platform-join` (`device`). The hub appends it with
   the normal append (`append_batch`: L1-L8, projections, audit `log.device_assign_org`, `409 peer_outdated` while a
   device of the organization has not announced `log.platform_join`) and publishes it like every append; the `log`
   hint starts the catch-up of every holder and `log.appended` re-schedules the waiting tasks. A repeat of a stored
   entry answers the stored head.
-- **An admin keeps the last word.** The device joins only an organization in which it was never a principal. An
-  admin who does not want it removes it (`remove`) or ends its assignment (`device_unassign_org`, with the rotation
-  R as before): it stays a principal (removed or without workgroups) and never comes back by itself. An admin's
-  explicit assignment of a device to some workgroups stays as it is (the device does not join that organization a
-  second time). An organization without platform access (`org_platform_access` `granted: false`, or the switch off
+- **An admin keeps the last word.** An admin who does not want the device removes it (`remove`, "Unpair" in the
+  device list, with the rotation R as before): it stays a removed principal and never comes back by itself. Ending
+  only its assignment (`device_unassign_org`) takes it out for now - the admin client does exactly that when the
+  organization loses platform access - and a device that had joined by itself joins again while the organization has
+  platform access. An admin's own assignment of the device (to the organization or to workgroups) ends its own join
+  for good (`self_joined` false): it stays as the admin set it and never joins by itself again. An organization without platform access (`org_platform_access` `granted: false`, or the switch off
   for a team organization without an entry) gets no platform device that joined by itself: the hub offers none and
   refuses the join, and every verifier excludes such a device (above). An admin's own assignment of a platform device
   stays as ADR-026 and ADR-079 §3 a describe it.

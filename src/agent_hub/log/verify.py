@@ -42,7 +42,9 @@ active release; `support_revoke {wg}` by the same principals while a release is 
 included). Both `log_rights` otherwise. The revocation owes the rotation of the workgroup (`rotation.lost`).
 
 Platform devices (ADR-471, E-50): a `device_assign_org` with `by == device` by a device that was never a principal of
-the org is the device joining by itself (`platform_join`): L4 under the signing key of the certification its
+the org, or that joined it by itself and has lost that assignment since (`device_unassign_org`, also the one an admin
+client sends when the org lost platform access; an admin's `remove` keeps it out for good, an admin's assignment ends
+`self_joined`), is the device joining by itself (`platform_join`): L4 under the signing key of the certification its
 `platform_seq` names in the verifier's platform state (`log_signature` without one); at the hub also platform access
 and a still valid certification (`log_rights`). Every other `device_assign_org` stays an admin entry.
 
@@ -464,15 +466,20 @@ def _rotate(state: OrgState, body: Body) -> OrgState:
 
 def platform_join(state: OrgState, body: Body) -> bool:
     """A platform device assigns itself to the organization (ADR-471): `device_assign_org` with `by == device` by a
-    device that was never a principal of the org (an admin's `remove` or `device_unassign_org` keeps it out)."""
+    device that was never a principal of the org, or that joined it by itself and is no longer assigned to it (an
+    admin's `remove` keeps it out for good, an admin's assignment ends `self_joined`)."""
     by = body.get("by")
-    return body["type"] == "device_assign_org" and by == body.get("device") and state.principals.get(str(by)) is None
+    if body["type"] != "device_assign_org" or by != body.get("device"):
+        return False
+    found = state.principals.get(str(by))
+    return found is None or (found.self_joined and found.active and found.id not in state.org_assignments)
 
 
 def _join(state: OrgState, body: Body, entry: Body, seq: int, ctx: _Context) -> OrgState:
     """`platform_join`: L4 under the signing key of the device's certification named by `platform_seq` in the
     verifier's platform state (`log_signature` without one), at the hub also platform access and a still valid
-    certification (`log_rights`); the device becomes a principal assigned to the whole organization."""
+    certification (`log_rights`); the device becomes a principal assigned to the whole organization (a device joining
+    again keeps the seq it first joined at and takes the keys of the certification it names now)."""
     device = cast(str, body["device"])
     platform_seq = body.get("platform_seq")
     cert = None if ctx.platform is None or platform_seq is None else ctx.platform.certification(cast(int, platform_seq))
@@ -483,7 +490,12 @@ def _join(state: OrgState, body: Body, entry: Body, seq: int, ctx: _Context) -> 
     ):
         fail("log_signature")
     _rights(ctx.now is None or (ctx.platform_access and cast(PlatformState, ctx.platform).valid(cert.seq)))
-    principal = Principal(device, DEVICE, DEVICE, cert.kem, cert.sig, seq, platform_seq=cert.seq, self_joined=True)
+    found = state.principals.get(device)
+    principal = (
+        Principal(device, DEVICE, DEVICE, cert.kem, cert.sig, seq, platform_seq=cert.seq, self_joined=True)
+        if found is None
+        else replace(found, kem=cert.kem, sig=cert.sig, platform_seq=cert.seq)
+    )
     return replace(
         state,
         principals={**state.principals, device: principal},

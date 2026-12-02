@@ -7,10 +7,12 @@ the device signs `device_assign_org {device, platform_seq}` with `by` = its own 
 
 - on a platform device whose verified platform log certifies its own keys now (`OrgBook.certified`),
 - for the `platform_seq` of exactly that certification (anything else the hub names is skipped), and
-- for an organization in which it is not already an active member of its verified copies.
+- for an organization whose verified copy (if it has one) allows its own join (`verify.platform_join`: it is not
+  assigned there, not removed, and no admin assigned it there).
 
 The entry adds nothing but this device to the organization (the log rules allow it only for a device that was never a
-principal there, ADR-471), so a head the hub names wrongly only gets the entry refused. A refusal (`seq_conflict`
+principal there or that joined by itself and is no longer assigned, ADR-471), so a head the hub names wrongly only
+gets the entry refused. A refusal (`seq_conflict`
 after a concurrent append, `peer_outdated` while a device of the organization runs an older release,
 `platform_access_denied`, a log code) is logged and the item skipped; the next state names it again while it is
 still joinable. Transport errors fail the step (logged by the engine; the next run tries again).
@@ -23,6 +25,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from agent_runner.crypto.log.entries import sign_log_entry
+from agent_runner.crypto.log.verify import platform_join
 from agent_runner.reconcile.engine import Run
 from agent_runner.registry import ReconcileStep
 from agent_runner.sync.http import HubRefusal
@@ -69,6 +72,7 @@ def items(run: Run) -> list[dict[str, Any]]:
     cert = book.certification()
     if cert is None:
         return []
+    me = book.device_id
     chosen: list[dict[str, Any]] = []
     for item in found[:MAX_JOINS]:
         if not isinstance(item, dict):
@@ -79,8 +83,9 @@ def items(run: Run) -> list[dict[str, Any]]:
         seq = head.get("seq")
         if isinstance(seq, bool) or not isinstance(seq, int) or not isinstance(head.get("hash"), str):
             continue  # a malformed item never stops the joins of the others
-        if book.acting(org):
-            continue
+        log = book.logs.get(org)
+        if log is not None and not platform_join(log.state, {"type": "device_assign_org", "by": me, "device": me}):
+            continue  # its verified copy does not allow its own join (assigned, removed, or assigned by an admin)
         chosen.append(item)
     return chosen
 

@@ -187,6 +187,81 @@ def test_an_org_that_loses_platform_access_owes_the_rotation_of_the_joined_devic
     assert offered(fleet, device) == []
 
 
+def rotated(draft: Any, epoch: int) -> list[Json]:
+    """The rotation of the org and the default workgroup a batch that takes the device out owes (R), with the wraps
+    of the new epochs for the founder, the only reader left."""
+    draft.add("rotate", draft.founder, scope="org", scope_id=draft.id, epoch=epoch)
+    draft.add("rotate", draft.founder, scope="wg", scope_id=draft.default_wg, epoch=epoch)
+    return [
+        *draft.wraps(draft.founder, "org", draft.id, epoch, [draft.founder]),
+        *draft.wraps(draft.founder, "wg", draft.default_wg, epoch, [draft.founder]),
+    ]
+
+
+def test_a_device_taken_out_for_lost_access_joins_again_until_an_admin_removes_it(world: World, fleet: Fleet) -> None:
+    """ADR-471: the org loses platform access, the admin client takes the device out (`device_unassign_org`); once
+    the org has platform access again the device joins it again by itself; an admin's `remove` keeps it out."""
+    draft = world.public_org()
+    device, _seq = ready(world, fleet)
+    with world.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("UPDATE hub.device SET features = features || %s::text[]", (["log.policy"],))
+    fleet.platform.post({"type": "platform_policy", "name": "open_platform_access", "on": True})
+    entry = join_entry(world, device, offered(fleet, device)[0])
+    assert post(fleet, device, draft.id, entry).status_code == 200
+    draft.entries.append(entry)
+    draft.submitted = len(draft.entries)
+    fleet.platform.post({"type": "platform_policy", "name": "open_platform_access", "on": False})
+    draft.add("device_unassign_org", draft.founder, device=device.id)
+    response = draft.post(draft.founder, rotated(draft, 2))
+    assert response.status_code == 200, response.text
+    assert offered(fleet, device) == []
+    fleet.platform.post({"type": "platform_policy", "name": "open_platform_access", "on": True})
+    items = offered(fleet, device)
+    assert [item["org_id"] for item in items] == [draft.id]
+    again = join_entry(world, device, items[0])
+    assert post(fleet, device, draft.id, again).status_code == 200
+    draft.entries.append(again)
+    draft.submitted = len(draft.entries)
+    assert [item.device_id for item in scheduled(world, draft.default_wg)] == [device.id]
+    devices = draft.founder.browser.get(f"/v1/orgs/{draft.id}/devices").json()["devices"]
+    assert [(item["device_id"], item["serves"]["joined_by_itself"]) for item in devices] == [(device.id, True)]
+    # an admin's `remove` keeps it out for good
+    draft.add("remove", draft.founder, subject=device.id)
+    response = draft.post(draft.founder, rotated(draft, 3))
+    assert response.status_code == 200, response.text
+    assert offered(fleet, device) == []
+    head = world.rows("SELECT log_head_seq, log_head_hash FROM hub.org WHERE id = %s", draft.id)[0]
+    item = {**items[0], "log_head": {"seq": int(head[0]), "hash": str(head[1])}}
+    refused = post(fleet, device, draft.id, join_entry(world, device, item))
+    assert (refused.status_code, refused.json()["error"]) == (403, "forbidden")
+
+
+def test_an_admins_assignment_ends_the_devices_own_join(world: World, fleet: Fleet) -> None:
+    """ADR-471: once an admin assigned the device itself, the device never joins by itself again, and an org without
+    platform access keeps it as a scheduling candidate (no verifier excludes it)."""
+    draft = world.private_org()
+    device, seq = ready(world, fleet)
+    entry = join_entry(world, device, offered(fleet, device)[0])
+    assert post(fleet, device, draft.id, entry).status_code == 200
+    draft.entries.append(entry)
+    draft.submitted = len(draft.entries)
+    draft.add("device_unassign_org", draft.founder, device=device.id)
+    assert draft.post(draft.founder, rotated(draft, 2)).status_code == 200
+    assert [item["org_id"] for item in offered(fleet, device)] == [draft.id]
+    draft.add("device_assign", draft.founder, device=device.id, wg=draft.default_wg, platform_seq=seq)
+    wraps = [
+        *draft.wraps(draft.founder, "wg", draft.default_wg, 2, [device]),
+        *draft.wraps(draft.founder, "org", draft.id, 2, [device]),
+    ]
+    response = draft.post(draft.founder, wraps)
+    assert response.status_code == 200, response.text
+    devices = draft.founder.browser.get(f"/v1/orgs/{draft.id}/devices").json()["devices"]
+    assert [(item["device_id"], item["serves"]["joined_by_itself"]) for item in devices] == [(device.id, False)]
+    draft.add("device_unassign", draft.founder, device=device.id, wg=draft.default_wg)
+    assert draft.post(draft.founder, rotated(draft, 3)).status_code == 200
+    assert offered(fleet, device) == []
+
+
 @pytest.mark.parametrize(
     ("changes", "pointer"),
     [

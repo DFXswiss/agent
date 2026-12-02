@@ -474,8 +474,10 @@ ORGWIDE_COUNT = 15
 
 def platform_join_builder() -> LogBuilder:
     """A platform device joins the organization by itself (ADR-471, E-50): `device_assign_org` signed by the device
-    with the key of its certification; it reads every workgroup, also a later one, until an admin takes it out again
-    (it stays a principal and cannot join by itself a second time); an admin then assigns it again by an own entry."""
+    with the key of its certification; it reads every workgroup, also a later one, until an admin takes it out (it
+    stays a principal); it then joins again by itself (as after the org lost and regained platform access); an admin
+    takes it out once more and assigns it by an own entry, which ends its own join for good: taken out again, it stays
+    out."""
     log = LogBuilder()
     log.genesis()  # 0
     log.add("wg_create", "alice", wg=W1, epoch=1)  # 1
@@ -486,13 +488,22 @@ def platform_join_builder() -> LogBuilder:
     log.add("rotate", "alice", scope="wg", scope_id=W0, epoch=2)  # 6
     log.add("rotate", "alice", scope="wg", scope_id=W1, epoch=2)  # 7
     log.add("rotate", "alice", scope="wg", scope_id=W2, epoch=2)  # 8
-    log.add("device_assign_org", "alice", device=pid("pdev"), platform_seq=PDEV_SEQ)  # 9 (an admin assigns it again)
+    log.add("device_assign_org", "pdev", device=pid("pdev"), platform_seq=PDEV_SEQ)  # 9 (by itself again)
+    log.add("device_unassign_org", "alice", device=pid("pdev"))  # 10 (an admin takes it out once more)
+    log.add("device_assign_org", "alice", device=pid("pdev"), platform_seq=PDEV_SEQ)  # 11 (an admin assigns it)
+    log.add("device_unassign_org", "alice", device=pid("pdev"))  # 12 (and takes it out: it stays out)
+    log.add("rotate", "alice", scope="org", scope_id=ORG, epoch=3)  # 13
+    log.add("rotate", "alice", scope="wg", scope_id=W0, epoch=3)  # 14
+    log.add("rotate", "alice", scope="wg", scope_id=W1, epoch=3)  # 15
+    log.add("rotate", "alice", scope="wg", scope_id=W2, epoch=3)  # 16
     return log
 
 
-PLATFORM_JOIN_COUNT = 10
-SELF_JOINED_COUNT = 9
-"""The platform-join log before the admin's own assignment: the device still serves the org only by its own join."""
+PLATFORM_JOIN_COUNT = 17
+SELF_JOINED_COUNT = 10
+"""The platform-join log after the device joined again by itself: it serves the org only by its own join."""
+REMOVABLE_COUNT = 9
+"""The platform-join log while the device that joined by itself is a principal without an assignment."""
 
 
 def agents_builder() -> LogBuilder:
@@ -1674,7 +1685,8 @@ def _platform_join_valid(joined: LogBuilder, plat: PlatformBuilder) -> Json:
 
 def _platform_join_negatives(ctx: Context, joined: LogBuilder) -> list[Json]:
     """log.json, ADR-471: a platform device joining by itself needs the key of its own certification, at the hub
-    platform access and a valid certification, and never comes back by itself after an admin took it out."""
+    platform access and a valid certification; it never joins by itself while it is assigned, after an admin's
+    `remove` or after an admin's own assignment."""
     neg = ctx.negative
 
     def broken(seq: int, build: Callable[[LogBuilder], object], **extra: object) -> Json:
@@ -1708,7 +1720,14 @@ def _platform_join_negatives(ctx: Context, joined: LogBuilder) -> list[Json]:
             "log_signature",
         ),
         neg("platform_join_without_platform_state", "verify_log", without_state, "log_signature"),
-        neg("platform_join_after_admin_took_it_out", "verify_log", broken(PLATFORM_JOIN_COUNT, join()), "log_rights"),
+        neg("platform_join_while_assigned", "verify_log", broken(SELF_JOINED_COUNT, join()), "log_rights"),
+        neg(
+            "platform_join_after_admin_removed_it",
+            "verify_log",
+            broken(REMOVABLE_COUNT, lambda b: (b.add("remove", "alice", subject=pid("pdev")), join()(b))),
+            "log_rights",
+        ),
+        neg("platform_join_after_admin_assignment", "verify_log", broken(PLATFORM_JOIN_COUNT, join()), "log_rights"),
         neg("platform_join_without_platform_access", "append_log", hub(2, joined.entries[2]), "log_rights"),
         neg(
             "platform_join_decertified",

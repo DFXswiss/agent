@@ -6,5 +6,6 @@
   section 5.11) from every holder of the organization;
 - `device_state`: the field `platform_join` of `GET /v1/device/state` (the organizations the device may join, with the
   head its entry must extend);
-- `routes`: `POST /v1/device/platform-join`.
+- `routes`: `POST /v1/device/platform-join`;
+- `sql`: the hub's condition "joined the organization by itself", the `self_joined` of the verifiers.
 """

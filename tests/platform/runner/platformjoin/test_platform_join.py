@@ -1,6 +1,6 @@
 """U-RUN-platformjoin (ADR-471, rule E-50): the reconcile step signs the device's own `device_assign_org` for every
 organization of `platform_join` in the desired state and sends it to the hub; it signs only on a certified platform
-device, only for its own certification, never twice for an organization it acts in, and skips a refusal."""
+device, only for its own certification, only where its verified copy allows its own join, and skips a refusal."""
 
 from __future__ import annotations
 
@@ -33,14 +33,18 @@ class Book:
     org_device: bool = False
     certified: bool = True
     seq: int | None = 7
-    acting_orgs: tuple[str, ...] = ()
+    logs: dict[str, Any] = field(default_factory=dict)
     device_id: str = DEVICE
 
     def certification(self) -> Any:
         return None if self.seq is None else SimpleNamespace(seq=self.seq)
 
-    def acting(self, org: str) -> bool:
-        return org in self.acting_orgs
+
+def copy(*, self_joined: bool = True, removed: bool = False, assigned: bool = False) -> Any:
+    """A verified copy of an org in which the device is a principal (the parts `verify.platform_join` reads)."""
+    principal = SimpleNamespace(id=DEVICE, self_joined=self_joined, active=not removed)
+    state = SimpleNamespace(principals={DEVICE: principal}, org_assignments={DEVICE: 2} if assigned else {})
+    return SimpleNamespace(state=state)
 
 
 @dataclass
@@ -112,10 +116,27 @@ def test_nothing_is_signed_outside_its_own_certification() -> None:
     ]
     offered = {"platform_join": [item(ORG_A, seq=8), item(ORG_B), "junk", {"org_id": 5}, *malformed, item(ORG_C)]}
     client = Client()
-    run, log = make_run(offered, Book(acting_orgs=(ORG_B,)), client, key)
+    run, log = make_run(offered, Book(logs={ORG_B: copy(assigned=True)}), client, key)
     asyncio.run(reconcile.step(run))
-    # another certification, an org it acts in already and malformed items are skipped
+    # another certification, an org it is assigned to already and malformed items are skipped
     assert [body["org_id"] for _m, _t, body in client.sent] == [ORG_C]
+
+
+def test_it_joins_again_only_where_its_verified_copy_allows_it() -> None:
+    """ADR-471: taken out by an admin (also for lost platform access) it joins again; never after an admin's `remove`
+    or an admin's own assignment."""
+    key = Ed25519PrivateKey.generate()
+    orgs = [f"01900000-0000-7000-8000-0000000000e{n}" for n in range(4)]
+    logs = {
+        orgs[0]: copy(),
+        orgs[1]: copy(removed=True),
+        orgs[2]: copy(self_joined=False),
+        orgs[3]: copy(assigned=True),
+    }
+    client = Client()
+    run, _log = make_run({"platform_join": [item(org) for org in orgs]}, Book(logs=logs), client, key)
+    asyncio.run(reconcile.step(run))
+    assert [body["org_id"] for _m, _t, body in client.sent] == [orgs[0]]
     for book in (Book(org_device=True), Book(certified=False), Book(seq=None)):
         client = Client()
         run, log = make_run({"platform_join": [item(ORG_A)]}, book, client, key)

@@ -604,11 +604,14 @@ device then stores OK/WK from the package and requests wraps for later epochs vi
    every workgroup of the org and the credentials of its members whether or not a task runs there: the assignment
    steers computing capacity for people, but the device itself holds the keys (stated in the assignment dialog).
 6. Without an admin (ADR-471, [E-50](../KONZEPT.md#e-50)): a certified platform device appends step 5 itself for
-   every organization with platform access in which it never was a principal - its own `device_assign_org`
+   every organization with platform access in which it never was a principal, or that it joined by itself and is no
+   longer assigned to - its own `device_assign_org`
    (`by == device`, signed with the key of its certification, `POST /v1/device/platform-join`). The batch carries no
    wrap: `OK`, every `WK` and the `CK` of the members who consented reach it by catch-up (§5.11) from every holder -
    the devices already in the organization within one reconcile run, the members' clients at their next sync. An
-   admin's `remove` or `device_unassign_org` keeps the device out for good (it stays a principal of the log).
+   admin's `remove` keeps the device out for good, as does an admin's own assignment of it (it never joins by itself
+   again); after an admin's `device_unassign_org` - also the one an admin client sends when the organization lost
+   platform access - it joins again while the organization has platform access.
 
 ### 5.10 Grant, remove, unpair, rotate
 

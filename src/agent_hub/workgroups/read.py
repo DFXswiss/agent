@@ -19,7 +19,8 @@
   workgroups it is assigned to, `assigned_org` (assigned to the whole organization) and `vms` (live VMs of the
   workgroups the user can read, with workgroup and occupying sessions, ordered by VM ID) and `name_hint` (as above);
   newest enrolment first. A platform device also carries `serves` (ADR-471, rule E-50): the number of organizations
-  it serves (it joins every organization with platform access by itself), whether it joined this one by itself, and
+  it serves (it joins every organization with platform access by itself; one that excludes it for lack of platform
+  access does not count), whether it joined this one by itself (`agent_hub.platformjoin.sql.self_joined`), and
   its occupying sessions and live VMs over every organization - counts only, nothing about other organizations.
 
 Both lists are bounded (ADR-086 section 2, `agent_hub.events.paging`): without `before`/`limit` at most `DEVICES_MAX`
@@ -38,6 +39,7 @@ import psycopg
 
 from agent_hub.crypto.encoding import b64u_encode, format_time
 from agent_hub.events import paging
+from agent_hub.platformjoin.sql import self_joined
 from agent_hub.scheduler.core import Capacity
 from agent_hub.scheduler.load import OCCUPYING, online_after
 
@@ -212,11 +214,12 @@ def org_devices(
             " AND a.device_id = d.id AND a.unassigned_seq IS NULL ORDER BY a.wg_id),"
             " EXISTS (SELECT 1 FROM hub.org_device o WHERE o.org_id = m.org_id AND o.device_id = d.id"
             " AND o.unassigned_seq IS NULL), d.enrolled_at, d.name_hint,"
+            # ADR-471: an org that excludes a device that joined it by itself (no platform access) is not served
             " (SELECT count(DISTINCT x.org_id) FROM hub.wg_device a JOIN hub.wg x ON x.id = a.wg_id"
-            " WHERE a.device_id = d.id AND a.unassigned_seq IS NULL),"
-            " EXISTS (SELECT 1 FROM hub.org_device o JOIN hub.membership_entry e ON e.org_id = o.org_id"
-            " AND e.seq = o.assigned_seq AND e.by_id = d.id WHERE o.org_id = m.org_id AND o.device_id = d.id"
-            " AND o.unassigned_seq IS NULL),"
+            " JOIN hub.org g ON g.id = x.org_id WHERE a.device_id = d.id AND a.unassigned_seq IS NULL"
+            f" AND (g.platform_access OR NOT {self_joined('x.org_id', 'd.id')})),"
+            " EXISTS (SELECT 1 FROM hub.org_device o WHERE o.org_id = m.org_id AND o.device_id = d.id"
+            f" AND o.unassigned_seq IS NULL) AND {self_joined('m.org_id', 'd.id')},"
             " (SELECT count(*) FROM hub.session s WHERE s.device_id = d.id AND s.state = ANY(%(occupying)s)),"
             " (SELECT count(*) FROM hub.vm v WHERE v.device_id = d.id AND v.state <> 'deleted')"
             " FROM hub.org_member m JOIN hub.device d ON d.id = m.principal_id"

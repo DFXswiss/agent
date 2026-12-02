@@ -37,6 +37,7 @@ from psycopg.types.json import Jsonb
 from agent_hub.crypto.encoding import b64u_decode
 from agent_hub.log.rotation import as_json
 from agent_hub.log.state import ORG, WG, Scope
+from agent_hub.platformjoin.sql import self_joined
 
 Projector = Callable[[psycopg.Connection[Any], dict[str, object], int, datetime], None]
 
@@ -199,11 +200,12 @@ def mark_lost_access(connection: psycopg.Connection[Any]) -> list[str]:
     """ADR-471: an org without platform access (after an `org_platform_access` `granted: false` or the switch
     `open_platform_access` turned off) owes the rotation of what a platform device that joined it by itself could read:
     every verifier excludes such a device from then on (`PlatformState.excluded`), and the next admin client unassigns
-    it like a decertified device. The org IDs."""
+    it like a decertified device; once the org has platform access again, the device joins it again by itself. The
+    org IDs."""
     rows = connection.execute(
         "SELECT o.org_id, o.device_id FROM hub.org_device o JOIN hub.org g ON g.id = o.org_id"
-        " JOIN hub.membership_entry e ON e.org_id = o.org_id AND e.seq = o.assigned_seq AND e.by_id = o.device_id"
-        " WHERE o.unassigned_seq IS NULL AND NOT g.platform_access ORDER BY o.org_id, o.device_id"
+        f" WHERE o.unassigned_seq IS NULL AND NOT g.platform_access AND {self_joined('o.org_id', 'o.device_id')}"
+        " ORDER BY o.org_id, o.device_id"
     ).fetchall()
     affected: dict[str, set[Scope]] = {}
     for org, device in rows:
