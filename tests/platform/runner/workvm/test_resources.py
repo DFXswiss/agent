@@ -463,6 +463,8 @@ def test_pytest_starts_from_its_path_arguments_like_pytest() -> None:
     assert declared("pytest -n 4 --tb short repos/x/tests repos/x/more", files) == x
     # the value of an option pytest's list here does not know is no path
     assert declared("pytest --reruns 3 --html report.html repos/x/tests", files) == x
+    assert declared("pytest --html reports/r.html repos/x/tests/", files) == x
+    assert declared("pytest --cov-config repos/.coveragerc repos/x/tests", files) == x
     assert declared("pytest tests", files) == need(1, 1024, "pytest.ini:1")  # a bare name: from the working directory
     assert declared("pytest repos/x repos/y", files) == need(1, 1024, "pytest.ini:1")  # their common ancestor
     assert declared("pytest repos/x .", files) == need(1, 1024, "pytest.ini:1")

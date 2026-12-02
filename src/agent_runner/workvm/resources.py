@@ -40,8 +40,8 @@ command, as far as it can be resolved deterministically:
 - `make [TARGET...]` (`-C`, `-f`): the declaration above each target's rule, else the file's own; no target is the
   default goal (`.DEFAULT_GOAL`, else the first rule);
 - `pytest` and `python -m pytest`: the header of the `-c`/`--config-file` file, else of the configuration file pytest
-  finds upwards from `--rootdir`, else from the common ancestor of its path arguments (words with a `/`, `::`, `.py`,
-  or `.`), else from the working directory
+  finds upwards from `--rootdir`, else from the common ancestor of its path arguments (`_looks_like_path`), else from
+  the working directory
   (`pytest.ini`, `.pytest.ini`, `pyproject.toml` with `[tool.pytest.ini_options]`, `tox.ini` with `[pytest]`,
   `setup.cfg` with `[tool:pytest]`).
 
@@ -680,10 +680,17 @@ class _Resolver:
 
 
 def _looks_like_path(word: str) -> bool:
-    """A pytest argument that names a path: with a `/`, a node ID (`::`), a Python file, or `.`. The value of an
-    option the list does not know (`--reruns 3`, `--html report.html`) is no path, and neither is a bare name
-    (`tests`): pytest would find the same configuration from the working directory upwards in the usual layout."""
-    return "/" in word or "::" in word or word.endswith(".py") or word == "."
+    """A pytest argument that names tests: `.`, or a word with a `/`, a node ID (`::`) or a Python file whose last
+    part is a directory or a `.py` file. The value of an option the list does not know is no path: a number
+    (`--reruns 3`), a file of another kind (`--html reports/r.html`) or a hidden file (`--cov-config t/.coveragerc`);
+    neither is a bare name (`tests`): pytest would find the same configuration from the working directory upwards in
+    the usual layout."""
+    if word == ".":
+        return True
+    last = posixpath.basename(word.split("::", 1)[0].rstrip("/"))
+    if last.startswith(".") or (_EXTENSION.search(last) is not None and not last.endswith(".py")):
+        return False
+    return "/" in word or "::" in word or word.endswith(".py")
 
 
 def _pytest_start(rest: Sequence[str], cwd: str | None) -> str | None:
