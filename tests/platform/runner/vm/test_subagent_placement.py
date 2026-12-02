@@ -46,9 +46,7 @@ def child_of(harness: Harness, session: str, parent: str, task: str) -> None:
 def start_child(manager: VmManager, child: str, task: str, parent_vm: str) -> Any:
     """The placement `sessions.start` asks for a new subagent: its parent's VM preferred, the bond of a new child, its
     task for the VM start queue."""
-    return manager.ensure_vm(
-        ORG, WG_A, session_id=child, prefer=[parent_vm], bond=Bond(child, task, 1), task_id=task
-    )
+    return manager.ensure_vm(ORG, WG_A, session_id=child, prefer=[parent_vm], bond=Bond(child, task, 1), task_id=task)
 
 
 def held(manager: VmManager, task: str) -> Any:
