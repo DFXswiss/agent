@@ -10,6 +10,7 @@ import io
 import subprocess
 import sys
 import textwrap
+import threading
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
@@ -272,6 +273,12 @@ class Context:
         self.host = host(clock)
 
 
+def no_limit(_log: Any) -> int | None:
+    """No known limit of threads per process (as on Linux): a thread refusal is the process's own, on every system
+    the tests run on."""
+    return None
+
+
 def stop_after(context: Context, rounds: int, answer: str | None) -> Callable[[], str | None]:
     seen: list[int] = []
 
@@ -286,7 +293,7 @@ def stop_after(context: Context, rounds: int, answer: str | None) -> Callable[[]
 
 def test_the_task_looks_with_the_hosts_clock_until_the_daemon_stops_and_keeps_its_check() -> None:
     context = Context()
-    asyncio.run(tasks.watch(context, look_once=stop_after(context, 2, "threads")))
+    asyncio.run(tasks.watch(context, look_once=stop_after(context, 2, "threads"), thread_limit=no_limit))
     kept = check.failures(context, "threads")
     assert kept == 2
     # a restart of the task keeps the check of the daemon: its counters go on
@@ -323,7 +330,7 @@ def test_the_task_stores_the_restart_and_asks_the_supervisor(runner_dsn: str) ->
             for _ in range(2):  # two daemons one after the other
                 context = Context(pool, ticking())
                 context.restart = restarts.append
-                await tasks.watch(context, wall=lambda: next(walls), look_once=lambda: "threads")
+                await tasks.watch(context, wall=lambda: next(walls), look_once=lambda: "threads", thread_limit=no_limit)
             stored = await tasks.load(pool)
             broken = []
             for value in ("x", "[]", '{"restarts": {"threads": "many"}, "recent": []}', '{"recent": []}'):
@@ -364,7 +371,7 @@ def test_a_failed_record_never_keeps_the_daemon_from_its_restart(runner_dsn: str
 
 def test_without_a_store_or_a_supervisor_the_restart_is_only_logged() -> None:
     context = Context(clock=ticking())
-    asyncio.run(tasks.watch(context, look_once=lambda: "threads"))
+    asyncio.run(tasks.watch(context, look_once=lambda: "threads", thread_limit=no_limit))
     assert "runner.alert self_restart reason=threads failed_s=60" in context.log.getvalue()
     assert check.restarts(context, "threads") == 0  # not stored, so not counted
     found = check.SelfCheck(context.log, ticking(), lambda: 0.0)
@@ -392,11 +399,26 @@ def test_the_limit_of_threads_per_process_is_read_on_macos(tmp_path: Path, monke
         path.chmod(0o755)
         return str(path)
 
-    assert check.LIMIT_COMMAND == ("sysctl", "-n", "kern.num_taskthreads")
-    assert check.task_thread_limit("linux") is None
-    assert check.task_thread_limit("darwin", [tool("ok", "echo 16384")]) == 16384
-    assert check.task_thread_limit("darwin", [tool("junk", "echo unknown")]) is None
-    assert check.task_thread_limit("darwin", [tool("fails", "exit 1")]) is None
-    assert check.task_thread_limit("darwin", [str(tmp_path / "missing")]) is None
+    log = io.StringIO()
+    assert check.LIMIT_COMMAND == ("/usr/sbin/sysctl", "-n", "kern.num_taskthreads")  # never through the PATH
+    assert check.task_thread_limit(log, "linux") is None
+    assert check.task_thread_limit(log, "darwin", [tool("ok", "echo 16384")]) == 16384
+    assert log.getvalue() == ""  # no known limit elsewhere is no news; a limit read is none either
+    assert check.task_thread_limit(log, "darwin", [tool("junk", "echo unknown")]) is None
+    assert check.task_thread_limit(log, "darwin", [tool("fails", "exit 1")]) is None
+    assert check.task_thread_limit(log, "darwin", [str(tmp_path / "missing")]) is None
     monkeypatch.setattr(check, "JOIN_S", 0.05)
-    assert check.task_thread_limit("darwin", [tool("slow", "sleep 2")]) is None
+    assert check.task_thread_limit(log, "darwin", [tool("slow", "sleep 2")]) is None
+    assert log.getvalue().splitlines() == ["runner.selfcheck thread_limit=unknown"] * 4
+
+
+def test_the_task_classifies_thread_refusals_with_the_limit_it_read() -> None:
+    """Through the task: the limit read at its start decides whether a thread refusal restarts the daemon."""
+    own = Context(clock=ticking())
+    asyncio.run(tasks.watch(own, look_once=lambda: "threads", thread_limit=lambda _log: threading.active_count()))
+    assert "runner.alert self_restart reason=threads failed_s=60" in own.log.getvalue()
+    system = Context(clock=ticking())
+    far_below = stop_after(system, 5, "threads")
+    asyncio.run(tasks.watch(system, look_once=far_below, thread_limit=lambda _log: 100 * threading.active_count()))
+    assert "reason=threads_in_system" in system.log.getvalue()
+    assert "self_restart" not in system.log.getvalue()

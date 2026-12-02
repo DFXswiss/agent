@@ -64,7 +64,7 @@ JOIN_S = 5.0
 TRUE = "/usr/bin/true"
 OWN_SHARE = 0.9
 """The share of its own limit of threads the process must hold for a thread refusal to be its own."""
-LIMIT_COMMAND = ("sysctl", "-n", "kern.num_taskthreads")
+LIMIT_COMMAND = ("/usr/sbin/sysctl", "-n", "kern.num_taskthreads")
 REASONS = ("threads", "threads_in_system", "open_files", "open_files_in_system", "processes")
 RESTART_REASONS = ("threads", "open_files")
 ATTRIBUTE = "self_check"
@@ -125,16 +125,21 @@ def refused(exc: BaseException) -> str | None:
     return None
 
 
-def task_thread_limit(platform: str = sys.platform, command: Sequence[str] = LIMIT_COMMAND) -> int | None:
-    """The limit of threads per process on macOS (`sysctl kern.num_taskthreads`); None elsewhere or when it cannot be
-    read."""
+def task_thread_limit(log: Any, platform: str = sys.platform, command: Sequence[str] = LIMIT_COMMAND) -> int | None:
+    """The limit of threads per process on macOS (`sysctl kern.num_taskthreads`); None elsewhere. On macOS a limit that
+    cannot be read is logged once (`runner.selfcheck thread_limit=unknown`): every thread refusal then counts as the
+    process's own."""
     if platform != "darwin":
         return None
     try:
         done = subprocess.run(list(command), capture_output=True, text=True, timeout=JOIN_S, check=False)
-        return int(done.stdout.strip()) if done.returncode == 0 else None
+        if done.returncode == 0:
+            return int(done.stdout.strip())
     except (OSError, subprocess.TimeoutExpired, ValueError):
-        return None
+        pass
+    log.write("runner.selfcheck thread_limit=unknown\n")
+    log.flush()
+    return None
 
 
 def probe(probes: tuple[tuple[str, Callable[[], None]], ...] = PROBES) -> str | None:

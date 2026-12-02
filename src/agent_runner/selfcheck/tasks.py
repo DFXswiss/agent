@@ -75,6 +75,7 @@ async def watch(
     sleep: Callable[[float], Awaitable[None]] | None = None,
     wall: Callable[[], float] = time.time,
     look_once: Callable[[], str | None] = probe,
+    thread_limit: Callable[[Any], int | None] = task_thread_limit,
 ) -> None:
     """Look every `probe_s` until the daemon stops or its restart is asked for; the check lives on the context for the
     metrics. A restart of the task keeps the check of the daemon (its counters and its series)."""
@@ -89,7 +90,7 @@ async def watch(
             look_once=look_once,
             restarts=restarts,
             recent=recent,
-            thread_limit=task_thread_limit(),
+            thread_limit=thread_limit(context.log),
         )
         setattr(context, ATTRIBUTE, check)
     while not context.stopping.is_set():

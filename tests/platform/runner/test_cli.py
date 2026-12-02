@@ -754,7 +754,9 @@ async def run(context):
         return "threads"
 
     # the system refuses every probe; the clock moves 30 s per round: the third round restarts the daemon
-    await tasks.watch(context, probe_s=0.0, clock=lambda: float(next(ticks)), look_once=look)
+    await tasks.watch(
+        context, probe_s=0.0, clock=lambda: float(next(ticks)), look_once=look, thread_limit=lambda _log: None
+    )
 
 TASKS = [TaskSpec("self-check", run)]
 """
