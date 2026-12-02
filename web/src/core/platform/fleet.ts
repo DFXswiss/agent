@@ -82,6 +82,8 @@ export interface Fleet {
   readonly orgs: readonly FleetOrg[];
   readonly devices_truncated?: boolean;
   readonly vms_truncated?: boolean;
+  /** The hub cut the orgs it describes: an org it did not describe is shown as a team (its ID). */
+  readonly orgs_truncated?: boolean;
 }
 
 const isText = (value: unknown): value is string => typeof value === 'string';
@@ -168,6 +170,7 @@ export function parseFleet(body: unknown): Fleet {
     orgs: items(body.orgs, org),
     ...(body.devices_truncated === true && { devices_truncated: true }),
     ...(body.vms_truncated === true && { vms_truncated: true }),
+    ...(body.orgs_truncated === true && { orgs_truncated: true }),
   };
 }
 

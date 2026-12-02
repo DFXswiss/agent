@@ -26,7 +26,10 @@ decrypts it itself); `name_hint` is the hardware name the runner proposed. No ta
   The kind `ci` is reserved for the CI VMs of 16-ci-runners.md, which no runner reports yet.
   Every VM carries its newest sample (`latest`; CPU, memory footprint, disk, network, runtime) and `stale`.
 - `orgs`: every org a listed device or VM names, with `private` and, for a private org, its founder (`owner_id`): the
-  web names it "Private - <name>" when the admin knows that user from an org they share.
+  web names it "Private - <name>" when the admin knows that user from an org they share; at most `ORGS_MAX`
+  (`orgs_truncated: true` when cut).
+
+Every read is bounded (ADR-086 section 2): the devices, each device's orgs, both VM reads and the orgs.
 """
 
 from __future__ import annotations
@@ -117,16 +120,22 @@ def _size(cpus: int | None, memory: int | None, disk: int | None) -> dict[str, i
     return {"cpus": cpus, "memory_bytes": memory, "disk_bytes": disk}
 
 
-def _vms(connection: Connection, devices: list[str], now: datetime) -> list[dict[str, Any]]:
-    """The workgroup, pool and work VMs of `devices` (module docstring), unsorted, without samples."""
+def _vms(connection: Connection, devices: list[str], now: datetime) -> tuple[list[dict[str, Any]], bool]:
+    """The workgroup, pool and work VMs of `devices` (module docstring), without samples, and whether a list was cut.
+
+    Both reads are bounded (ADR-086 section 2): each returns at most `VMS_MAX + 1` rows in the order of the answer
+    (newest enrolment first, then the VM ID), so the VMs of the first devices are never the ones that are cut."""
     found: list[dict[str, Any]] = []
-    for vm_id, device, wg, org, state, cpus, memory_mib, disk_gib, sessions in connection.execute(
+    rows = connection.execute(
         "SELECT v.id, v.device_id, v.wg_id, w.org_id, v.state, v.cpus, v.memory_mib, v.disk_gib,"
         " (SELECT count(*) FROM hub.session s WHERE s.vm_id = v.id AND s.state = ANY(%s))"
-        " FROM hub.vm v LEFT JOIN hub.wg w ON w.id = v.wg_id"
-        " WHERE v.state <> 'deleted' AND v.device_id = ANY(%s::uuid[])",
-        (list(OCCUPYING), devices),
-    ):
+        " FROM hub.vm v JOIN hub.device d ON d.id = v.device_id LEFT JOIN hub.wg w ON w.id = v.wg_id"
+        " WHERE v.state <> 'deleted' AND v.device_id = ANY(%s::uuid[])"
+        " ORDER BY d.enrolled_at DESC, d.id DESC, v.id LIMIT %s",
+        (list(OCCUPYING), devices, VMS_MAX + 1),
+    ).fetchall()
+    cut = len(rows) > VMS_MAX
+    for vm_id, device, wg, org, state, cpus, memory_mib, disk_gib, sessions in rows[:VMS_MAX]:
         pool = wg is None
         found.append(
             {
@@ -141,13 +150,16 @@ def _vms(connection: Connection, devices: list[str], now: datetime) -> list[dict
                 "session_id": None,
             }
         )
-    for vm_id, device, session, org, wg, state, cpus, memory, disk in connection.execute(
+    work = connection.execute(
         "SELECT w.entity_id, w.device_id, w.session_id, s.org_id, s.wg_id, w.state, w.cpus, w.mem_limit_bytes,"
         " w.disk_limit_bytes FROM (SELECT DISTINCT ON (entity_id) entity_id, device_id, session_id, state, cpus,"
         " mem_limit_bytes, disk_limit_bytes FROM hub.metric_sample WHERE entity_kind = 'workvm' AND ts > %s"
-        " AND device_id = ANY(%s::uuid[]) ORDER BY entity_id, ts DESC) w JOIN hub.session s ON s.id = w.session_id",
-        (now - SESSION_GRACE, devices),
-    ):
+        " AND device_id = ANY(%s::uuid[]) ORDER BY entity_id, ts DESC) w JOIN hub.session s ON s.id = w.session_id"
+        " JOIN hub.device d ON d.id = w.device_id ORDER BY d.enrolled_at DESC, d.id DESC, w.entity_id LIMIT %s",
+        (now - SESSION_GRACE, devices, VMS_MAX + 1),
+    ).fetchall()
+    cut = cut or len(work) > VMS_MAX
+    for vm_id, device, session, org, wg, state, cpus, memory, disk in work[:VMS_MAX]:
         found.append(
             {
                 "vm_id": vm_id,
@@ -161,7 +173,7 @@ def _vms(connection: Connection, devices: list[str], now: datetime) -> list[dict
                 "session_id": str(session),
             }
         )
-    return found
+    return found, cut
 
 
 def _with_samples(connection: Connection, vms: list[dict[str, Any]], now: datetime) -> list[dict[str, Any]]:
@@ -178,14 +190,16 @@ def _with_samples(connection: Connection, vms: list[dict[str, Any]], now: dateti
     return out
 
 
-def _orgs(connection: Connection, ids: Iterable[str | None]) -> list[dict[str, Any]]:
-    wanted = sorted({org for org in ids if org is not None})[:ORGS_MAX]
-    return [
+def _orgs(connection: Connection, ids: Iterable[str | None]) -> tuple[list[dict[str, Any]], bool]:
+    """The orgs named by `ids` (at most `ORGS_MAX`, ascending), and whether they were cut."""
+    named = sorted({org for org in ids if org is not None})
+    found = [
         {"org_id": str(org), "private": bool(private), "owner_id": str(owner) if private else None}
         for org, private, owner in connection.execute(
-            "SELECT id, private, created_by FROM hub.org WHERE id = ANY(%s::uuid[]) ORDER BY id", (wanted,)
+            "SELECT id, private, created_by FROM hub.org WHERE id = ANY(%s::uuid[]) ORDER BY id", (named[:ORGS_MAX],)
         )
     ]
+    return found, len(named) > ORGS_MAX
 
 
 def fleet(connection: Connection, user: UUID, now: datetime, online_seconds: int) -> dict[str, Any]:
@@ -193,20 +207,20 @@ def fleet(connection: Connection, user: UUID, now: datetime, online_seconds: int
     require_admin(connection, user)
     devices, devices_cut = _devices(connection, now, online_seconds)
     order = {device["device_id"]: index for index, device in enumerate(devices)}
-    listed = sorted(
-        _vms(connection, list(order), now),
-        key=lambda vm: (order[vm["device_id"]], KIND_ORDER[vm["kind"]], vm["vm_id"]),
-    )
+    found, vms_cut = _vms(connection, list(order), now)
+    listed = sorted(found, key=lambda vm: (order[vm["device_id"]], KIND_ORDER[vm["kind"]], vm["vm_id"]))
     vms = _with_samples(connection, listed[:VMS_MAX], now)
     referenced = [
         *(device["owner_org"] for device in devices),
         *(org for device in devices for org in device["org_ids"]),
         *(vm["org_id"] for vm in vms),
     ]
+    orgs, orgs_cut = _orgs(connection, referenced)
     return {
         "devices": devices,
         "vms": vms,
-        "orgs": _orgs(connection, referenced),
+        "orgs": orgs,
         **({"devices_truncated": True} if devices_cut else {}),
-        **({"vms_truncated": True} if len(listed) > VMS_MAX else {}),
+        **({"vms_truncated": True} if vms_cut or len(listed) > VMS_MAX else {}),
+        **({"orgs_truncated": True} if orgs_cut else {}),
     }

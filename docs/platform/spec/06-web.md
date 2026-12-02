@@ -1098,6 +1098,12 @@ Anyone else gets the neutral "not available" page (§12.6); the hub refuses them
   (empty until a runner reports them), stopped, set aside (`runner.vm_broken`). Per VM: ID, state, size (vCPU / RAM /
   disk), actual CPU and memory (the host footprint against the configured RAM), uptime, org, workgroup, occupying
   sessions or, for a work VM, its session ID.
+- Memory inside each workgroup VM and work VM (`08-monitoring.md` §1.1): the light "Enough reserve" / "Memory tight" /
+  "Memory at the limit" with its reasons, MemAvailable as number and share of the VM's RAM, the reserve, the memory
+  pressure (PSI `some` / `full` over 60 s), the processes ended for lack of memory and whether swap is set up; the host
+  footprint only as an extra, labelled "Host (VM process)". A VM without these values says "Memory in the VM not
+  measured". Above the list a warning counts the VMs with an alarm (below the reserve, memory pressure, a process
+  ended).
 - Shares only between values that fit together: a percentage is shown when the used value does not exceed the present
   one (`08-monitoring.md` §1); a VM's footprint a little above its RAM shows both values without a percentage.
 - Names are end-to-end encrypted and the hub sends none. The client shows a name only where the admin decrypts it
@@ -1273,7 +1279,9 @@ stored credentials (§8.2) shows the record with its length.
 - Overview (`GET /v1/monitoring/overview?org=`, live via SSE with `monitoring=1`): devices (CPU, RAM, disk, network,
   uptime, reachability, state, free capacity), drill-down to VMs of own workgroups, then sessions (CPU, memory,
   tasks, workspace size, state, usage: tokens, cost, context %), below a session its work VMs (KOR-29: CPU, memory,
-  disk, network, runtime, charts).
+  disk, network, runtime, charts). A workgroup VM and a work VM show the memory inside them like §7.6 (light with
+  reasons, available memory and share, reserve, pressure, OOM kills, swap; `08-monitoring.md` §1.1); their host
+  memory is then labelled "Host (VM process)".
 - Unassigned entries (`/o/:org/monitoring/unassigned`): VMs whose device the overview does not list and sessions
   without a known VM (mostly paused sessions without a VM and sessions being continued) are not shown on the
   monitoring page. They have a subpage of their own, headed "Sessions and VMs without a running VM or without a listed

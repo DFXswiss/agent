@@ -74,6 +74,20 @@ class Judged:
     alarms: tuple[str, ...]
 
 
+MAX_COUNT = 2**53 - 1
+"""The largest count of the contracts: the hub refuses a whole `metrics` item with a larger one."""
+
+
+def _count(value: int) -> int:
+    return min(value, MAX_COUNT)
+
+
+def _percent(text: str) -> float:
+    """A PSI value clamped to 0-100: root inside a work VM can write anything into its `/proc` view, and one value
+    outside the contract would make the hub refuse the samples of every entity of the device."""
+    return min(float(text), 100.0)
+
+
 def parse_proc(text: str) -> VmMemory | None:
     """The values of `/proc/meminfo`, `/proc/pressure/memory` and `/proc/vmstat` printed one after the other (the
     formats do not overlap); None without `MemTotal` and `MemAvailable`."""
@@ -84,15 +98,15 @@ def parse_proc(text: str) -> VmMemory | None:
         name, separator, rest = line.partition(":")
         parts = rest.split()
         if separator and name in _MEMINFO and len(parts) == 2 and parts[0].isdigit() and parts[1] == "kB":
-            found[_MEMINFO[name]] = int(parts[0]) * KIB
+            found[_MEMINFO[name]] = _count(int(parts[0]) * KIB)
             continue
         match = _PSI_RE.match(line.strip())
         if match is not None:
-            psi[match.group(1)] = (float(match.group(2)), float(match.group(3)))
+            psi[match.group(1)] = (_percent(match.group(2)), _percent(match.group(3)))
             continue
         words = line.split()
         if len(words) == 2 and words[0] == "oom_kill" and words[1].isdigit():
-            oom = int(words[1])
+            oom = _count(int(words[1]))
     if "total" not in found or "available" not in found:
         return None
     some, full = psi.get("some"), psi.get("full")

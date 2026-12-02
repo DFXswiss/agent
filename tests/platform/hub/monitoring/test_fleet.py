@@ -214,11 +214,50 @@ def test_the_lists_are_cut_at_their_caps(watch: Watch, monkeypatch: pytest.Monke
     found = read(reader)
     assert (len(found["devices"]), found["devices_truncated"]) == (1, True)
     assert (len(found["vms"]), found["vms_truncated"]) == (1, True)
-    assert len(found["orgs"]) == 1
+    assert (len(found["orgs"]), found["orgs_truncated"]) == (1, True)
+
+
+def test_each_vm_read_is_bounded(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-086 section 2: both VM reads stop after `VMS_MAX + 1` rows; a cut of either one, or of both lists
+    together, says so."""
+    _, session = watch.session(watch.own, watch.mine.default_wg)
+    devices = [watch.own.id, watch.shared.id]
+    monkeypatch.setattr(fleet, "VMS_MAX", 1)
+    with watch.hub.pool.connection() as connection:
+        watch.vm(watch.own, watch.mine.default_wg)
+        assert fleet._vms(connection, devices, watch.now())[1] is False
+        watch.sample("workvm", WVM, watch.own, session=session)
+        found, cut = fleet._vms(connection, devices, watch.now())
+        assert (len(found), cut) == (2, False)  # each read within its cap; the answer cuts the two together
+        watch.sample("workvm", STOPPED_WVM, watch.own, session=session)
+        assert fleet._vms(connection, devices, watch.now())[1] is True  # the work VM read was cut
+        watch.vm(watch.own, watch.mine.default_wg)
+        found, cut = fleet._vms(connection, devices, watch.now())
+        assert (len([vm for vm in found if vm["kind"] == "agent"]), cut) == (1, True)
+    reader = admin(watch)
+    assert read(reader)["vms_truncated"] is True
+
+
+def test_the_combined_vms_are_cut(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    reader = admin(watch)
+    _, session = watch.session(watch.own, watch.mine.default_wg)
+    watch.vm(watch.own, watch.mine.default_wg)
+    watch.sample("workvm", WVM, watch.own, session=session)
+    monkeypatch.setattr(fleet, "VMS_MAX", 1)
+    found = read(reader)
+    assert (len(found["vms"]), found["vms_truncated"]) == (1, True)
+
+
+def test_a_device_named_after_its_hardware(watch: Watch) -> None:
+    reader = admin(watch)
+    watch.desk.execute("UPDATE hub.device SET name_hint = 'Mac Studio M5 Ultra' WHERE id = %s", watch.own.id)
+    devices = {item["device_id"]: item for item in read(reader)["devices"]}
+    assert devices[watch.own.id]["name_hint"] == "Mac Studio M5 Ultra"
+    assert "name_hint" not in devices[watch.shared.id]
 
 
 def test_an_empty_platform(hub: Any) -> None:
     """Without any device every list is empty (the queries need no device)."""
     with hub.pool.connection() as connection:
-        assert fleet._vms(connection, [], hub.clock()) == []
-        assert fleet._orgs(connection, [None]) == []
+        assert fleet._vms(connection, [], hub.clock()) == ([], False)
+        assert fleet._orgs(connection, [None]) == ([], False)

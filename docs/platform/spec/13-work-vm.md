@@ -439,7 +439,10 @@ session puts there itself is its own business (addendum 1).
   (`08-monitoring.md` §6.2) and keeps no ended session in an org's overview; the hub stores it with its
   device and session and lists it in `GET /v1/monitoring/overview` (`workvms`, for the readers of the session's
   workgroup, until 15 minutes after its last sample), in the series and the live `metrics` frames; the web shows it
-  below its session (device → VM → session → work VM: CPU, RAM, disk, network, runtime, charts).
+  below its session (device → VM → session → work VM: CPU, RAM, disk, network, runtime, charts). The memory inside a
+  running work VM (MemAvailable, PSI, OOM kills, swap, the light; `08-monitoring.md` §1.1) is read each round with
+  `limactl shell <vm> cat /proc/meminfo /proc/pressure/memory /proc/vmstat` (2 s; ADR-059 addendum 6: operational
+  numbers only, nothing installed or watched inside the VM).
 
 - Test runs (KOR-43): the chat item of `test.run` (state, kind, command, summary "Tests: 3 failed, 12 passed", exit code,
   duration, start time, tail) with "Open log"; the operation card of `test.run`; `workvm.run` items with `log` open the

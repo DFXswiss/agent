@@ -88,6 +88,68 @@ def test_vm_and_work_vm_samples_carry_their_vcpus(outbox: Outbox) -> None:
         assert response.json()["results"] == [{"origin_seq": seq, "status": "rejected", "error": "request_invalid"}]
 
 
+MEMORY = {
+    "guest_mem_total_bytes": 8 * 2**30,
+    "guest_mem_available_bytes": 2**30,
+    "mem_reserve_bytes": 820 * 2**20,
+    "swap_total_bytes": 0,
+    "mem_psi_some_avg10": 0.5,  # exact in `real`
+    "mem_psi_some_avg60": 0.25,
+    "mem_psi_full_avg10": 0.0,
+    "mem_psi_full_avg60": 0.0,
+    "oom_kills": 3,
+    "mem_state": "tight",
+    "mem_alarms": ["pressure"],
+}
+
+
+def test_vm_and_work_vm_samples_carry_the_memory_inside(outbox: Outbox) -> None:
+    """08-monitoring.md section 1.1: the memory inside a VM or work VM and its light are stored as they came; the
+    optional parts may be missing (a kernel without PSI, an older guest); a sample without them stores none."""
+    _task, session = outbox.session()
+    ts = outbox.now()
+    full = sample("workvm", WVM, ts, session_id=session, **MEMORY)
+    core = {key: MEMORY[key] for key in ("guest_mem_total_bytes", "guest_mem_available_bytes", "mem_reserve_bytes")}
+    bare = sample("workvm", "wvm-0a1b2c3f", ts, session_id=session, **core, mem_state="ok", mem_alarms=[])
+    plain = sample("workvm", "wvm-0a1b2c3e", ts, session_id=session)
+    assert outbox.statuses(item(1, "metrics", {"samples": [full, bare, plain]})) == [(1, "ok", None)]
+    columns = ", ".join(MEMORY)
+    rows = outbox.desk.rows(f"SELECT entity_id, {columns} FROM hub.metric_sample ORDER BY entity_id")
+    assert rows == [
+        ("wvm-0a1b2c3d", *MEMORY.values()),
+        ("wvm-0a1b2c3e", *([None] * len(MEMORY))),
+        ("wvm-0a1b2c3f", 8 * 2**30, 2**30, 820 * 2**20, None, None, None, None, None, None, "ok", []),
+    ]
+
+
+def test_memory_inside_sample_shape(outbox: Outbox) -> None:
+    """The memory inside comes complete (total, available, reserve, light, alarms), only on a VM or work VM, its parts
+    only with the light, and every value inside the contract."""
+    _task, session = outbox.session()
+    ts = outbox.now()
+
+    def without(*names: str) -> dict[str, object]:
+        return {key: value for key, value in MEMORY.items() if key not in names}
+
+    cases = [
+        sample("device", outbox.device.id, ts, **MEMORY),  # not a VM
+        sample("session", session, ts, **MEMORY),  # not a VM
+        sample("workvm", WVM, ts, session_id=session, **without("mem_state")),  # parts without the light
+        sample("workvm", WVM, ts, session_id=session, **without("mem_alarms")),  # light without alarms
+        sample("workvm", WVM, ts, session_id=session, **without("mem_reserve_bytes")),  # light without reserve
+        sample("workvm", WVM, ts, session_id=session, mem_alarms=[]),  # alarms alone
+        sample("workvm", WVM, ts, session_id=session, oom_kills=1),  # a part alone
+        sample("workvm", WVM, ts, session_id=session, **{**MEMORY, "mem_state": "red"}),
+        sample("workvm", WVM, ts, session_id=session, **{**MEMORY, "mem_alarms": ["swap"]}),
+        sample("workvm", WVM, ts, session_id=session, **{**MEMORY, "mem_alarms": ["oom"] * 4}),
+        sample("workvm", WVM, ts, session_id=session, **{**MEMORY, "mem_psi_some_avg60": 100.5}),
+        sample("workvm", WVM, ts, session_id=session, **{**MEMORY, "guest_mem_total_bytes": -1}),
+    ]
+    for seq, bad in enumerate(cases, 1):
+        response = outbox.push(item(seq, "metrics", {"samples": [bad]}), extensions=NOT_CONTRACT)
+        assert response.json()["results"] == [{"origin_seq": seq, "status": "rejected", "error": "request_invalid"}]
+
+
 def test_work_vm_sample_shape(outbox: Outbox) -> None:
     _task, session = outbox.session()
     ts = outbox.now()

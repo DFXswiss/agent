@@ -511,6 +511,94 @@ describe('work VMs (KOR-29)', () => {
     fireEvent.click(within(vm('vm-00000001')).getByTestId('monitoring.vm.sessions-toggle'));
     expect(screen.queryByTestId('monitoring.workvm')).toBeNull();
   });
+
+  it('shows the memory inside a VM and a work VM with its light, the host value only as an extra', async () => {
+    // 08-monitoring.md section 1.1: a workgroup VM at the limit (below its reserve, a process ended, swap set up) and
+    // a work VM with enough reserve on a kernel without PSI and an older guest (no OOM counter, swap unknown)
+    const inside = (extra: Record<string, unknown>) => ({
+      guest_mem_total_bytes: 8 * GIB,
+      guest_mem_available_bytes: 4 * GIB,
+      mem_reserve_bytes: 820 * 2 ** 20,
+      swap_total_bytes: null,
+      mem_psi_some_avg10: null,
+      mem_psi_some_avg60: null,
+      mem_psi_full_avg10: null,
+      mem_psi_full_avg60: null,
+      oom_kills: null,
+      mem_state: 'ok',
+      mem_alarms: [],
+      ...extra,
+    });
+    const t = await setup({
+      body: (w) => {
+        const body = overview(w, Date.now());
+        const full = inside({
+          guest_mem_available_bytes: 512 * 2 ** 20,
+          swap_total_bytes: 2 * GIB,
+          mem_psi_some_avg10: 3.5,
+          mem_psi_some_avg60: 1.25,
+          mem_psi_full_avg10: 0.5,
+          mem_psi_full_avg60: 0.25,
+          oom_kills: 2,
+          mem_state: 'full',
+          mem_alarms: ['reserve', 'pressure', 'oom'],
+        });
+        return {
+          ...body,
+          vms: body.vms.map((item) =>
+            item.vm_id === 'vm-00000001' ? { ...item, latest: { ...sample(Date.now()), ...full }, stale: false } : item,
+          ),
+          workvms: [
+            {
+              workvm_id: 'wvm-0000000a',
+              device_id: DEV,
+              session_id: S1,
+              task_id: TASK,
+              wg_id: w.world.defaultWg,
+              state: 'running',
+              latest: { ...sample(Date.now()), ...inside({}) },
+              stale: false,
+            },
+          ],
+        };
+      },
+    });
+    await screen.findAllByTestId('monitoring.device');
+    fireEvent.click(within(device(DEV)).getByTestId('monitoring.device.vms-toggle'));
+    const vm1 = within(vm('vm-00000001'));
+    const badge = vm1.getByTestId('monitoring.vm.memory-state');
+    expect(badge).toHaveAttribute('data-state', 'full');
+    expect(badge).toHaveAttribute('data-alarms', 'reserve,pressure,oom');
+    expect(badge).toHaveAttribute('role', 'status');
+    expect(badge).toHaveTextContent(
+      'Memory at the limit: below the reserve, memory pressure, process ended for lack of memory',
+    );
+    expect(vm1.getByTestId('monitoring.vm.memory.inside')).toHaveTextContent('512 MiB of 8.0 GiB (6.3%)');
+    expect(vm1.getByTestId('monitoring.vm.memory.reserve')).toHaveTextContent('820 MiB always stay free');
+    expect(vm1.getByTestId('monitoring.vm.memory.pressure')).toHaveTextContent('some 1.25 % · full 0.25 %');
+    expect(vm1.getByTestId('monitoring.vm.memory.oom')).toHaveTextContent('2');
+    expect(vm1.getByTestId('monitoring.vm.memory.swap')).toHaveTextContent('2.0 GiB');
+    // the host value stays, labelled as the VM process on the host
+    expect(vm1.getByText('Host (VM process)')).toBeInTheDocument();
+    expect(vm1.getByTestId('monitoring.vm.memory')).toHaveTextContent('2.0 GiB / 8.0 GiB (25%)');
+    // a VM without the values inside says so and keeps the plain memory label
+    const pool = within(vm('vm-00000002'));
+    expect(pool.queryByTestId('monitoring.vm.memory-state')).toBeNull();
+    expect(pool.getByTestId('monitoring.vm.memory.inside')).toHaveTextContent('Memory in the VM not measured');
+    expect(pool.queryByText('Host (VM process)')).toBeNull();
+
+    await waitFor(() => expect(t.w.store.getState().monitoring.links).toMatchObject({ [S1]: 'vm-00000001' }));
+    fireEvent.click(vm1.getByTestId('monitoring.vm.sessions-toggle'));
+    const work = within(await screen.findByTestId('monitoring.workvm'));
+    const light = work.getByTestId('monitoring.workvm.memory-state');
+    expect(light).toHaveAttribute('data-state', 'ok');
+    expect(light).not.toHaveAttribute('role');
+    expect(light).toHaveTextContent('Enough reserve');
+    expect(work.getByTestId('monitoring.workvm.memory.inside')).toHaveTextContent('4.0 GiB of 8.0 GiB (50%)');
+    expect(work.getByTestId('monitoring.workvm.memory.pressure')).toHaveTextContent('not measured');
+    expect(work.getByTestId('monitoring.workvm.memory.oom')).toHaveTextContent('not measured');
+    expect(work.getByTestId('monitoring.workvm.memory.swap')).toHaveTextContent('unknown');
+  });
 });
 
 describe('monitoring tree volume', () => {

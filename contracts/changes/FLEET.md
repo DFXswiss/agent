@@ -7,12 +7,26 @@ Additive changes (ADR-027 section 3). 03-api.md section 4.11, 08-monitoring.md s
   `platform.fleet`): every device that is not removed (platform and org devices of every org) with presence, version,
   capacity and the newest device sample, every workgroup, pool and work VM of these devices with kind, state,
   `broken`, size, org, workgroup, occupying sessions or the session of a work VM and the newest sample, and the orgs
-  they name with `private` and the founder of a private org. Operational data only: no name, no task, no text.
+  they name with `private` and the founder of a private org. Operational data only: no name, no task, no text. Every
+  list is bounded: `devices_truncated`, `vms_truncated` and `orgs_truncated` (each `true` only when the hub cut it).
 - `audit/read.platform.fleet.json`, `enums/audit-actions.json`: the read action `read.platform.fleet`.
 - `outbox/objects.json#/$defs/metric_sample`: optional `cpus` (1–1024) on `vm` and `workvm` samples, the configured
-  vCPUs; a `vm` sample of a VM set aside after a failed restart (`runner.vm_broken`) carries the state `broken`. An
-  older hub refuses a `metrics` item with `cpus` (`request_invalid`), so the hub is rolled out before the runner.
+  vCPUs; a `vm` sample of a VM set aside after a failed restart (`runner.vm_broken`) carries the state `broken`.
+- `outbox/objects.json#/$defs/metric_sample` and `api/objects.json#/$defs/metric_sample` (08-monitoring.md section
+  1.1): the optional memory inside a `vm` or `workvm`: `guest_mem_total_bytes`, `guest_mem_available_bytes`,
+  `mem_reserve_bytes`, `swap_total_bytes`, `mem_psi_{some,full}_avg{10,60}` (new `$defs/psi_percent`, 0–100),
+  `oom_kills`, the light `mem_state` (`ok`, `tight`, `full`) and `mem_alarms` (`reserve`, `pressure`, `oom`). Total,
+  available, reserve, light and alarms come together; the other parts only with them. In the API (overview,
+  `metrics` frames, platform overview) the fields appear only on a sample that has them. Hub migration
+  `0061_sample_vm_values` stores them.
+- `guest/objects.json` (`GET /v1/metrics`, 03-api.md section 7.1): optional `vm.mem_free_bytes`,
+  `vm.swap_total_bytes`, `vm.mem_psi_{some,full}_avg{10,60}` and `vm.oom_kills`, each only when the guest's kernel has
+  its source. An older runner ignores them; a newer runner reads an older guest's answer without them (no light for
+  that VM until its image has the new guest).
 - `enums/ui-views.json`: the view type `platform-fleet` (`/platform/fleet`); an older hub counts it as `other`.
+
+Rollout: hub first (migration 0061, then the code). An older hub refuses a whole `metrics` item with `cpus` or a
+memory field (`request_invalid`), so the runner follows the hub; the guest can come with or after the runner.
 
 The runner also reports stopped work VMs (with their sizes) and the VM memory as physical footprint (`phys_footprint`
 of the VZ process and its hostagent) instead of their resident set size; neither changes a contract.

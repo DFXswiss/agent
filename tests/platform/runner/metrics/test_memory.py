@@ -40,6 +40,13 @@ def test_the_proc_files_of_a_vm() -> None:
     # a kernel without PSI and without the OOM counter: the rest still counts
     bare = parse_proc("MemTotal: 100 kB\nMemAvailable: 200 kB\nnot a line\nsome avg10=x\n")
     assert bare == VmMemory(total_bytes=100 * 1024, available_bytes=100 * 1024)
+    # values a work VM's root could fake are kept inside the contract (PSI 0-100, counts up to 2^53-1)
+    forged = parse_proc(
+        f"MemTotal: {2**60} kB\nMemAvailable: 1 kB\nsome avg10=900.0 avg60=150.5 avg300=0 total=1\noom_kill {2**64}\n"
+    )
+    assert forged is not None
+    assert (forged.total_bytes, forged.oom_kills) == (memory.MAX_COUNT, memory.MAX_COUNT)
+    assert (forged.psi_some_avg10, forged.psi_some_avg60) == (100.0, 100.0)
     assert parse_proc("MemTotal: 100 kB\n") is None
     assert parse_proc("MemAvailable: 100 kB\n") is None
 

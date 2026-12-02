@@ -300,6 +300,10 @@
     "vms_truncated": {
       "type": "boolean",
       "const": true
+    },
+    "orgs_truncated": {
+      "type": "boolean",
+      "const": true
     }
   },
   "required": [

@@ -238,7 +238,7 @@ def platform_fleet(account: Account) -> dict[str, Any]:
     IDs and operational values only, no name: the lists as the hub sends them, with its cut flags."""
     answer = account.call("GET", "/v1/platform/fleet")
     found: dict[str, Any] = {name: rows_of(answer, name) for name in FLEET_LISTS}
-    for flag in ("devices_truncated", "vms_truncated"):
+    for flag in ("devices_truncated", "vms_truncated", "orgs_truncated"):
         if answer.get(flag) is True:
             found[flag] = True
     return found

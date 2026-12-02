@@ -116,8 +116,8 @@ describe('parseFleet', () => {
     expect(fleet.vms[0]).toMatchObject({ kind: 'agent', previous: null, size: { cpus: 4 } });
     expect(fleet.orgs).toHaveLength(4);
     expect(fleet.devices_truncated).toBeUndefined();
-    const cut = parseFleet({ ...body(), devices_truncated: true, vms_truncated: true });
-    expect([cut.devices_truncated, cut.vms_truncated]).toEqual([true, true]);
+    const cut = parseFleet({ ...body(), devices_truncated: true, vms_truncated: true, orgs_truncated: true });
+    expect([cut.devices_truncated, cut.vms_truncated, cut.orgs_truncated]).toEqual([true, true, true]);
     expect(parseFleet({ ...body(), devices: [deviceJson({ stale: true })] }).devices[0]!.stale).toBe(true);
     expect(parseFleet({ ...body(), vms: [vmJson('vm-1', { latest: null })] }).vms[0]!.stale).toBe(true);
   });

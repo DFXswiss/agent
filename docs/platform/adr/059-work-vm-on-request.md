@@ -184,6 +184,23 @@ login VMs, `OWNED_SCOPES`), starts and deletions the restart cut off (`starting`
 instance. Idea 44 ("Fehler/Neustart → Aufräumen") stays for those; for task and session VMs it is superseded
 (`spec-deviations.md`).
 
+### Addendum 6 (2026-12-02): the memory inside a work VM
+**Finding.** The host value of a VM (the footprint of its VZ process) is full soon after the start and says nothing
+about whether the VM has room: three VMs that all showed "8.0 GB of 8 GB" on the host had 63 %, 65 % and 12 %
+available inside (2026-12-01). The owner asked for the memory inside every VM, work VMs included: MemAvailable,
+memory pressure, OOM kills, whether swap is set up, a light and an alarm (08-monitoring.md §1.1).
+
+**Decision.** A work VM has no guest control process, so each sampling round the runner reads three kernel files
+through the existing execution path: `limactl shell <vm> cat /proc/meminfo /proc/pressure/memory /proc/vmstat`
+(fixed argv, 2 s timeout, `agent_runner.metrics.workvm.read_memory`). It keeps only the numbers of §1.1 and judges them
+like those of a workgroup VM; a VM that does not answer in time has no values that round. Values are clamped to the
+contract (root inside the VM may forge its `/proc` view; a value outside it would make the hub refuse the item).
+
+**Relation to addendum 1.** Addendum 1 stays: nothing is installed, scanned or logged inside the VM and nothing is
+prevented there. The read is the same kind of operational value the host already measures (CPU, RAM, disk, network),
+no activity of the session: no process list, no command, no file of the workspace, no destination. It runs as a
+plain `cat` without a resident process, and its result leaves the device only as the numbers of §1.1.
+
 ### Addendum 2 (complete concept, 2026-11-23 19:30)
 The complete [KONZEPT](../KONZEPT.md#k-titel) (47 ideas) describes temporary test VMs (idea 27: "Lint, Prettier, Unit- und
 Integrationstests werden ausschliesslich über die Plattform beantragt … Claude Code führt keine Tests selbst aus")
