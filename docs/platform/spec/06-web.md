@@ -142,6 +142,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 | `/subscriptions` | every subscription of the user with its readings (§4.0 "My subscriptions", ADR-091) | user |
 | `/subscriptions/usage` | who used how much of the user's subscriptions (§4.0 "Who used how much", ADR-103) | user |
 | `/platform/invites` | platform invitations (§7.4) | platform:inviter |
+| `/platform/fleet` | every platform and org device with its VMs and the memory inside them (§7.6) | platform:admin |
 | `/security` | security page (§10.5) | anon |
 | `*` | not found | – |
 
