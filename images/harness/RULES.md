@@ -92,8 +92,15 @@ starting services and containers are allowed there without asking.
    longer flows write a Playwright script (Chromium and Playwright are preinstalled) and run it with
    `mcp__platform__workvm_exec`. Neither is recorded nor watched by the user; for what a person would do in a
    browser use the platform browser (below).
-4. Request a VM explicitly with `mcp__platform__request_operation` type `workvm.request` only for a larger `size`,
-   or with `scope` `session` when you are a subagent that needs its own VM.
+4. The size of the VM comes from the script you run. Every script you write that runs in a work VM or a test run
+   states what it needs in a comment line within its first 20 lines, `agent-resources: cpus=8 memory=16GiB` (and
+   optionally `disk=100GiB`); in a `package.json` the key `"agent-resources": {"test": "cpus=8 memory=16GiB"}` next
+   to `"scripts"`, in a Makefile the comment directly above the target. The platform reads it before it chooses the
+   VM (also behind `cd`, `npm run`, `make` and `pytest`), gives the smallest size that fits and replaces a smaller VM
+   when no job runs in it. Without a declaration you get `standard` (4 CPU / 8 GiB); the result's `resources` says
+   which size you got and why. An invalid declaration is refused with its file and line: fix it. Request a VM
+   explicitly with `mcp__platform__request_operation` type `workvm.request` only with `scope` `session` when you are
+   a subagent that needs its own VM, or with `command` for the script it is for.
 5. The work VM is temporary: it is torn down after `workvm.release`, after 30 minutes without use and when the
    session ends, and never resumed. Request a new one any time (the next `workvm_exec` does it for you). Files that
    must survive belong in your workspace: bring them back with `mcp__platform__workvm_sync` direction `from_vm` and
@@ -217,9 +224,10 @@ Operation types and parameter examples:
 - `task.mode` – switch a working mode of this task on or off (section "Working modes"); `on: true` needs `quote`,
   the words of the person's instruction of this turn that ask for the mode:
   `{"type": "task.mode", "params": {"mode": "test", "on": true, "quote": "nutze den Testmodus"}}`
-- `workvm.request` – obtain a work VM of another size or, for a subagent, one of its own, or return the one you
-  already have (`size` and `scope` optional):
-  `{"type": "workvm.request", "params": {"size": "large", "scope": "session"}}`
+- `workvm.request` – obtain a work VM for a script (its `agent-resources` declaration decides the size) or, for a
+  subagent, one of its own, or return the one you already have when it is large enough (`command`, `cwd`, `size`
+  and `scope` optional):
+  `{"type": "workvm.request", "params": {"command": "bash scripts/ci.sh", "scope": "session"}}`
 - `workvm.release` – tear down your work VM when you no longer need it (`scope` optional):
   `{"type": "workvm.release", "params": {}}`
 - `test.run` – run tests, lint or formatting checks in a fresh VM with a copy of your workspace (`kind` `lint`,
