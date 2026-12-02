@@ -206,12 +206,10 @@ def test_a_branch_behind_develop_is_checked_as_develop_gets_it(
 ) -> None:
     """A part of `common.json` no guest contract uses is changed on a branch; meanwhile develop makes it a guest
     contract. Against its merge base the branch changes no guest contract - merged into develop it does: the check
-    fails before the merge, and develop's own check fails after a merge made anyway. A conflict with develop fails."""
+    fails before the merge (also while the edit is not committed), and develop's own check fails after a merge made
+    anyway. A conflict with develop fails."""
     repo, base = repository(tmp_path / "repo")
-    assert git(repo, "checkout", "-q", "-b", "late").returncode == 0
-    edit(repo, "common.json", lambda document: document["$defs"]["unused"].update(format="uuid"))
-    commit(repo, "A definition no guest contract uses.")
-    assert git(repo, "checkout", "-q", "-b", "uses", base).returncode == 0
+    assert git(repo, "checkout", "-q", "-b", "uses").returncode == 0
     uses = {"$ref": "../common.json#/$defs/unused"}
     edit(repo, "guest/objects.json", lambda document: document["$defs"]["first"]["properties"].update(u=uses))
     assert SCRIPT.main(["--record", "HOT-1", "--summary", "first takes u."], root=repo) == 0
@@ -219,13 +217,18 @@ def test_a_branch_behind_develop_is_checked_as_develop_gets_it(
     assert git(repo, "checkout", "-q", "develop").returncode == 0
     assert git(repo, "merge", "--no-ff", "-q", "-m", "Merge uses.", "uses").returncode == 0
     assert git(repo, "update-ref", "refs/remotes/origin/develop", "HEAD").returncode == 0
+    assert git(repo, "checkout", "-q", "-b", "late", base).returncode == 0
+    edit(repo, "common.json", lambda document: document["$defs"]["unused"].update(format="uuid"))
     capsys.readouterr()
-    assert git(repo, "checkout", "-q", "late").returncode == 0
-    assert SCRIPT.main([], root=repo) == 1
-    assert capsys.readouterr().out.startswith(
+    finding = (
         "merged into origin/develop: The contracts the guest validates against changed "
         "(contracts/common.json#/$defs/unused) but no change file was added"
     )
+    assert SCRIPT.main([], root=repo) == 1  # the edit is not committed: the check merged into develop sees it
+    assert capsys.readouterr().out.startswith(finding)
+    commit(repo, "A definition no guest contract used when the branch began.")
+    assert SCRIPT.main([], root=repo) == 1
+    assert capsys.readouterr().out.startswith(finding)
     assert SCRIPT.main(["--base", base], root=repo) == 0  # against its merge base alone it passes
     capsys.readouterr()
     assert git(repo, "checkout", "-q", "develop").returncode == 0
@@ -263,9 +266,6 @@ def test_record_on_a_branch_behind_develop(tmp_path: Path, capsys: pytest.Captur
     )
     assert git(repo, "rev-parse", "HEAD").stdout.strip() == base
     assert git(repo, "for-each-ref").stdout == refs_before
-    (repo / SCRIPT.LEDGER / "HOT-1.json").unlink()  # the uncommitted contract edit alone, merged into develop
-    assert SCRIPT.main([], root=repo) == 1
-    assert "but no change file was added" in capsys.readouterr().out
 
 
 def test_git_answers_yes_no_or_fails(tmp_path: Path) -> None:

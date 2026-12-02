@@ -58,7 +58,8 @@ that it produces no conflicts."
    against it: a part of `common.json` that develop has made a guest contract since the branch began is none at the
    branch's merge base, and only the merge shows that the branch changes it; a branch that conflicts with develop is a
    finding. The branch enters that merge as its working tree is (a commit built with an index of its own, which no ref
-   names), so a change file `--record` just wrote counts before it is committed. On `develop` itself a merge commit is checked against the develop it was merged into
+   names; git-ignored files stay out, as they stay out of every commit), so a change file `--record` just wrote counts
+   before it is committed. On `develop` itself a merge commit is checked against the develop it was merged into
    (`HEAD^1`); a squash merge would leave that check nothing to compare, so pull requests are merged with a merge
    commit. Without the base it exits 2 and names what is missing, like `test_legacy_untouched.py`: no state passes
    without the comparison.
