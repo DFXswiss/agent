@@ -592,7 +592,8 @@
         "mailbox.check",
         "github.pull_status",
         "vnc.open",
-        "mac.restore"
+        "mac.restore",
+        "process.profile"
       ]
     },
     "request_state": {

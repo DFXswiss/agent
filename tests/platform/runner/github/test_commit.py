@@ -258,6 +258,36 @@ def test_a_commit_without_changes_is_refused_before_registration(
     run10(store_dsn, github, tmp_path, body)
 
 
+def test_an_allowed_empty_commit_keeps_the_parent_tree(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
+    """DRAFT-PR: `allow_empty: true` makes the signed initial commit a task opens its draft pull request with before it
+    writes code - the parent's tree, no tree posted; with a change it is an ordinary commit."""
+    github = start_github(world=world())
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        root = await checked_out(r, sid)
+        start = len(r.journal())
+        params = {"repo": REPO, "branch": "work", "message": "Open the draft pull request.", "allow_empty": True}
+        done = await r.run(sid, "github.commit", params)
+        assert done.state == "succeeded", done.answer
+        assert done.result is not None
+        assert done.result["files_changed"] == 0
+        objects = repo(github).objects
+        assert done.result["tree_sha"] == objects.commit(done.result["parent_sha"]).tree
+        assert objects.commit(done.result["commit_sha"]).tree == done.result["tree_sha"]
+        posted = [line for line in r.journal()[start:] if line.startswith("POST")]
+        assert not any("/git/trees" in line or "/git/blobs" in line for line in posted), posted
+        assert any("/git/commits" in line for line in posted), posted
+        assert files_of(github, done.result["commit_sha"]) == files_of(github, done.result["parent_sha"])
+        (root / "notes.txt").write_text("new\n")
+        changed = await r.run(sid, "github.commit", {**params, "message": "Add notes."})
+        assert changed.state == "succeeded", changed.answer
+        assert changed.result is not None
+        assert changed.result["files_changed"] == 1
+
+    run10(store_dsn, github, tmp_path, body)
+
+
 def test_every_spelling_of_a_repository_shares_one_directory(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
     """KOR-10 (AUD-02 NB-04): GitHub names are case-insensitive, so are the allow-list and the dedupe; the checkout
     goes to `repos/<owner>/<name>` in lower case, names it in `dir`, and a commit in another spelling exports it."""
