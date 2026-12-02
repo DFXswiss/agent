@@ -54,9 +54,16 @@ def traced() -> Iterator[None]:
             tracemalloc.stop()
 
 
+NOT_MEASURED = (tracemalloc.Filter(False, "*/coverage/*"), tracemalloc.Filter(False, tracemalloc.__file__))
+"""Allocations of the measurement itself: coverage keeps objects per traced thread (every request has threads of its
+own), tracemalloc its own bookkeeping. Neither belongs to the guest processes."""
+
+
 def heap() -> int:
+    """The live Python heap of this process without the measurement's own allocations (``NOT_MEASURED``)."""
     gc.collect()
-    return tracemalloc.get_traced_memory()[0]
+    snapshot = tracemalloc.take_snapshot().filter_traces(NOT_MEASURED)
+    return sum(stat.size for stat in snapshot.statistics("filename"))
 
 
 def workspace(base: Path, index: int) -> Path:
@@ -108,7 +115,8 @@ def test_many_hook_calls_do_not_grow_the_processes(
     context: ControlContext, session: Session, api_port: int, tmp_path: Path, traced: None
 ) -> None:
     """600 hook calls (PreToolUse and PostToolUse with tool responses of 256 KiB and 1.5 MiB) through the API server
-    and the control process: the heap after the last call is within 1 MiB of the heap after the warm-up."""
+    and the control process: the heap after the last call is within 1 MiB of the heap after the warm-up (also under
+    coverage, as CI runs it: ``heap`` leaves the measurement's own allocations out)."""
     work = tmp_path / "srv" / "work"
     work.mkdir(parents=True)
     context.state.save_session(replace(session, workspace=str(work)))

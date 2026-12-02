@@ -5,6 +5,7 @@ from __future__ import annotations
 import ctypes
 import ctypes.util
 import gc
+import json
 import os
 import sys
 import threading
@@ -12,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from agent_guest import memory, scanner
+from agent_guest import memory, routing, scanner
 from agent_guest.control import ControlContext
 from agent_guest.scanner import TextBudget, WorkspaceScanner
 
@@ -152,29 +153,70 @@ def test_the_budget_takes_and_gives() -> None:
     assert budget.used == 0
 
 
+def test_each_member_takes_at_most_an_equal_share() -> None:
+    budget = TextBudget(limit=12)
+    assert budget.share() == 12  # no member yet: the whole limit
+    for _ in range(3):
+        budget.join()
+    assert budget.share() == 4
+    assert budget.take(4, held=0)
+    assert not budget.take(1, held=4)  # its share is used up, the budget is not
+    assert budget.take(4, held=0)
+    budget.leave()
+    assert budget.share() == 6
+    assert budget.take(2, held=4)
+    for _ in range(3):
+        budget.leave()
+    assert budget.members == 0  # never below zero
+
+
+def test_large_bodies_wait_for_the_parse_gate_but_hook_bodies_never_do() -> None:
+    """Model bodies above ``LARGE_JSON`` take one of ``LARGE_PARSES`` slots; a hook body (``gated=False``) is parsed
+    at once even while every slot is taken, so its decision never waits behind model requests."""
+    big = json.dumps({"text": "x" * (routing.LARGE_JSON + 1)}).encode()
+    held = [routing._large_parses.acquire(blocking=False) for _ in range(routing.LARGE_PARSES)]
+    assert all(held)
+    try:
+        assert routing.parse_json(big, gated=False)["text"].startswith("x")
+        assert routing.parse_json(b'{"small": 1}') == {"small": 1}  # small bodies never take a slot
+        done = threading.Event()
+        waiting = threading.Thread(target=lambda: (routing.parse_json(big), done.set()), daemon=True)
+        waiting.start()
+        assert not done.wait(0.2)  # a gated large body waits for a free slot
+    finally:
+        for _ in held:
+            routing._large_parses.release()
+    assert done.wait(5)
+    waiting.join(5)
+
+
 def make(context: ControlContext, base: Path, session_id: str, budget: TextBudget) -> WorkspaceScanner:
     (base / "work").mkdir(parents=True, exist_ok=True)
     return WorkspaceScanner(context.journal, session_id, str(base), os.getuid(), budget=budget)
 
 
 def test_scanners_share_the_budget_and_release_gives_it_back(context: ControlContext, tmp_path: Path) -> None:
-    budget = TextBudget(limit=5)
+    budget = TextBudget(limit=10)
     first, second = make(context, tmp_path / "a", SID, budget), make(context, tmp_path / "b", OTHER, budget)
-    (tmp_path / "a" / "work" / "f.txt").write_text("aaa")
-    (tmp_path / "b" / "work" / "g.txt").write_text("bbb")
+    assert budget.members == 2
+    (tmp_path / "a" / "work" / "f.txt").write_text("aaaa")
+    (tmp_path / "b" / "work" / "b.txt").write_text("bbb")
+    (tmp_path / "b" / "work" / "c.txt").write_text("ccc")
     first.start()
     second.start()
-    assert set(first._texts) == {"f.txt"}
-    assert second._texts == {}
-    assert budget.used == 3
+    assert first._texts == {"f.txt": b"aaaa"}
+    # the second session keeps no more than its half, although the budget would have room
+    assert second._texts == {"b.txt": b"bbb"}
+    assert budget.used == 7
     first.release()
-    assert budget.used == 0
+    first.release()  # a second release changes nothing
+    assert (budget.used, budget.members, budget.share()) == (3, 1, 10)
     assert first._texts == {}
-    (tmp_path / "b" / "work" / "g.txt").write_text("bbbb")
+    (tmp_path / "b" / "work" / "c.txt").write_text("cccc")
     second.scan()
     # the edit could not be diffed (nothing was known), its new content is kept now
-    assert second._texts == {"g.txt": b"bbbb"}
-    assert budget.used == 4
+    assert second._texts == {"b.txt": b"bbb", "c.txt": b"cccc"}
+    assert budget.used == 7
 
 
 def test_a_dropped_scanner_gives_its_share_back(context: ControlContext, tmp_path: Path) -> None:
@@ -182,10 +224,10 @@ def test_a_dropped_scanner_gives_its_share_back(context: ControlContext, tmp_pat
     found = make(context, tmp_path / "a", SID, budget)
     (tmp_path / "a" / "work" / "f.txt").write_text("abc")
     found.start()
-    assert budget.used == 3
+    assert (budget.used, budget.members) == (3, 1)
     del found
     gc.collect()
-    assert budget.used == 0
+    assert (budget.used, budget.members) == (0, 0)
 
 
 def test_a_failed_journal_write_restores_texts_and_budget(

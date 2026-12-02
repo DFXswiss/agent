@@ -25,7 +25,8 @@ A record is ``session.file {path, op, sha256, size, patch?}`` and only written f
 patch is a unified diff against the last known content when both versions are UTF-8 text of at most
 ``TEXT_CACHE_FILE`` bytes (a new file is diffed against nothing) and the diff has at most ``PATCH_LIMIT`` bytes; the
 known contents of one session are kept in memory up to ``TEXT_CACHE_TOTAL`` bytes, those of all sessions of the process
-up to ``TEXT_CACHE_BUDGET`` (``TextBudget``, HOT-55); ``release()`` gives a session's share back when its capture ends.
+up to ``TEXT_CACHE_BUDGET`` (``TextBudget``, HOT-55), each session at most an equal share of it; ``release()`` gives a
+session's share back when its capture ends.
 
 Floods (HOT-06, ADR-057):
 
@@ -201,17 +202,37 @@ def make_patch(rel: str, old: bytes | None, new: bytes | None, created: bool = F
 
 
 class TextBudget:
-    """The bytes of known contents all scanners of a process may keep together (thread-safe)."""
+    """The bytes of known contents all scanners of a process may keep together (thread-safe).
+
+    Every scanner of a session ``join``s and ``leave``s; one scanner may hold at most an equal share of the limit
+    (``limit // members``), so the sessions that started first cannot take everything and leave the later ones
+    without patches. A scanner that holds more than its share after others joined keeps it until its texts change;
+    it takes nothing more beyond its share."""
 
     def __init__(self, limit: int = TEXT_CACHE_BUDGET) -> None:
         self.limit = limit
         self.used = 0
+        self.members = 0
         self._lock = threading.Lock()
 
-    def take(self, size: int) -> bool:
-        """Reserve ``size`` bytes; False (nothing reserved) when they do not fit."""
+    def join(self) -> None:
         with self._lock:
-            if self.used + size > self.limit:
+            self.members += 1
+
+    def leave(self) -> None:
+        with self._lock:
+            self.members = max(0, self.members - 1)
+
+    def share(self) -> int:
+        """The most one member may hold."""
+        with self._lock:
+            return self.limit // max(1, self.members)
+
+    def take(self, size: int, held: int = 0) -> bool:
+        """Reserve ``size`` bytes for a member that holds ``held`` already; False (nothing reserved) when they do not
+        fit into the limit or the member's share."""
+        with self._lock:
+            if self.used + size > self.limit or held + size > self.limit // max(1, self.members):
                 return False
             self.used += size
             return True
@@ -226,8 +247,12 @@ TEXT_BUDGET = TextBudget()
 
 
 def _give_back(budget: TextBudget, held: list[int]) -> None:
+    """``held``: the bytes a scanner holds and whether it is still a member (1) of the budget."""
     budget.give(held[0])
     held[0] = 0
+    if held[1]:
+        held[1] = 0
+        budget.leave()
 
 
 @dataclass(frozen=True)
@@ -286,7 +311,8 @@ class WorkspaceScanner:
         self._texts: dict[str, bytes] = {}
         self._text_bytes = 0
         # The bytes this scanner holds of the budget; a scanner dropped without ``release`` gives them back.
-        self._held = [0]
+        self._held = [0, 1]
+        self.budget.join()
         weakref.finalize(self, _give_back, self.budget, self._held)
         self._window_start: float | None = None
         self._window_files = 0
@@ -540,7 +566,7 @@ class WorkspaceScanner:
         if (
             content is not None
             and self._text_bytes + len(content) <= TEXT_CACHE_TOTAL
-            and self.budget.take(len(content))
+            and self.budget.take(len(content), self._text_bytes)
         ):
             self._texts[rel] = content
             self._text_bytes += len(content)
@@ -557,6 +583,7 @@ class WorkspaceScanner:
         with self._lock:
             self._texts = {}
             self._set_text_bytes(0)
+            _give_back(self.budget, self._held)
 
     @contextmanager
     def _staged(self) -> Iterator[None]:

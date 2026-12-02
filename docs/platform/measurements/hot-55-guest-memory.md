@@ -10,8 +10,9 @@ it did not go down when sessions ended.
 
 ## Reproduction
 
-`docs/platform/measurements/hot-55/` runs the real processes of the guest (`ControlService` of `agent_guest.control`,
-`agent_guest.server.main`) on Ubuntu 24.04 with Python 3.12.3 (the golden image's) in a work VM (4 vCPU, 8 GiB):
+A load harness (kept out of the repository; it is a one-off measurement tool, not product code) ran the real processes
+of the guest (`ControlService` of `agent_guest.control`, `agent_guest.server.main`) on Ubuntu 24.04 with Python 3.12.3
+(the golden image's) in a work VM (4 vCPU, 8 GiB):
 
 - sessions with churn: up to 14 at once, each living 2 to 10 minutes, each with a checkout of 1500 text files
   (about 33 MB) watched by the real capture (workspace scanner and transcript follower), a transcript that grows
@@ -22,8 +23,8 @@ it did not go down when sessions ended.
 - the runner's side on the control socket: journal long polls with acknowledgements, `GET /v1/metrics` every 15 s;
 - every 10 s the resident size (`VmRSS`) and threads of both processes.
 
-`run.sh <label> <seconds> [src]`; `REPRO_DROP_AT=480 REPRO_ACTIVE_LATER=2` lowers the sessions to 2 after 8 minutes;
-`REPRO_TRACE=1` runs both processes under `tracemalloc` and writes the largest live allocations on `SIGUSR1`.
+Runs 3 and 4 lowered the sessions to 2 after 8 minutes; run 2 ran both processes under `tracemalloc` and wrote the
+largest live allocations at the end of each phase.
 
 ## What grows (measured)
 
@@ -58,21 +59,24 @@ sessions: control 21 threads at 2 sessions, 55 to 64 at 14; api 1 to 28, back to
 
 ## Fix and A/B measurement
 
-- `scanner.py`: one budget for all scanners of the process (`TEXT_CACHE_BUDGET`, 32 MiB) and 4 MiB per session
-  (`TEXT_CACHE_TOTAL`); a scanner whose capture ends gives its share back (`release`). A file beyond the budget is
-  reported without a patch on its next change, as a file beyond `TEXT_CACHE_FILE` always was.
+- `scanner.py`: one budget for all scanners of the process (`TEXT_CACHE_BUDGET`, 32 MiB), each session at most an
+  equal share of it and at most 4 MiB (`TEXT_CACHE_TOTAL`); a scanner whose capture ends gives its share back
+  (`release`). A file beyond its session's share is reported without a patch on its next change, as a file beyond
+  `TEXT_CACHE_FILE` always was.
 - `memory.py`: `malloc_trim(0)` every 60 s in both processes; the units set `MALLOC_ARENA_MAX=2`.
-- `routing.parse_json`: bodies above 1 MiB are parsed at most two at a time.
+- `routing.parse_json`: model bodies above 1 MiB are parsed at most two at a time; hook bodies never wait for that
+  gate (their decision is due within the hook timeout).
 
-**Runs 3 and 4 (without `tracemalloc`, same load, 14 sessions for 8 minutes, then 2 for 7 minutes):**
+**Runs 3 and 4 (without `tracemalloc`, same load, 14 sessions for 8 minutes, then 2 for 7 minutes).** Ranges and
+sums are taken from the samples listed below; "together" is the largest sum of both processes in one sample:
 
 | | develop: 14 sessions | develop: 2 sessions | fix: 14 sessions | fix: 2 sessions |
 |---|---|---|---|---|
-| control (MB) | 285 - 412 | 371 (stays) | 77 - 107 | 63 |
-| api (MB) | 55 - 120 | 97 - 117 (stays) | 39 - 63 | 39 |
-| together (MB) | up to 532 | about 480 | up to 170 | about 102 |
+| control (MB) | 285 - 412 | 371 - 372 (stays) | 77 - 99 | 63 - 64 |
+| api (MB) | 24 - 106 | 97 - 117 (stays) | 25 - 63 | 39 |
+| together (MB) | 513 | 489 | 157 | 103 |
 
-Samples of runs 3 and 4 (every 10 s; `t` seconds, sessions active, MB resident):
+Samples of runs 3 and 4 (every 10 s, about every 100 s listed; `t` seconds, sessions active, MB resident):
 
 | t | develop: sessions | control | api | fix: sessions | control | api |
 |---|---|---|---|---|---|---|
@@ -94,5 +98,7 @@ many requests).
 
 `tests/platform/guest/test_memory_bound.py`: the scanners of 30 sessions with 1.4 MiB each stay within the budget and
 the Python heap does not grow over four rounds of sessions coming and going; 600 hook calls (after 100 for warm-up)
-with bodies up to 1.5 MiB through the real API server and control process do not grow the heap by more than 1 MiB; 16 threads parsing
-4 MiB bodies with `MALLOC_ARENA_MAX=2` are back within 40 MiB of their start after the trim.
+with bodies up to 1.5 MiB through the real API server and control process do not grow the heap by more than 1 MiB
+(the measurement's own allocations, coverage and tracemalloc, are left out); 16 threads parsing 4 MiB bodies with
+`MALLOC_ARENA_MAX=2` are back within 40 MiB of their start after the trim. `tests/platform/guest/test_memory.py`
+checks the budget's shares, the parse gate (hook bodies pass it) and the trimmer.

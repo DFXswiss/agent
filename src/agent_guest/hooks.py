@@ -220,7 +220,8 @@ def _read_body(context: ApiContext, event: str, request: Request) -> dict[str, A
             stream.read(CHUNK)
         return None
     try:
-        value = parse_json(stream.read())
+        # never behind the parse gate of model requests: the decision is due within the hook timeout (HOT-55)
+        value = parse_json(stream.read(), gated=False)
         # Lone surrogates parse but are no text: such a body cannot be checked (and could not cross api.sock).
         json.dumps(value, ensure_ascii=False).encode("utf-8")
     except ValueError:
