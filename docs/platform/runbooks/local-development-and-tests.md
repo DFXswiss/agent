@@ -84,8 +84,16 @@ What it does:
 - creates once a self-signed certificate for `agent.dfx.swiss` in `~/.agent-dfx-swiss-local/tls/`;
 - opens Chrome with its own profile `~/.agent-dfx-swiss-local/chrome-profile/` (never your normal profile), where only
   `agent.dfx.swiss` resolves to the local server (`--host-resolver-rules`) and only that certificate is accepted
-  (`--ignore-certificate-errors-spki-list` with its SPKI hash). The page has no certificate error, which WebAuthn
-  requires, so passkey login works. Your normal browser, `/etc/hosts` and the system trust store stay unchanged.
+  (`--ignore-certificate-errors-spki-list` with its SPKI hash). Chrome then treats the page as secure, without a
+  certificate error, which WebAuthn requires, so passkey login works. A trust-store entry (local CA) is not needed
+  for that, so none is made: your normal browser, `/etc/hosts` and the system trust store stay unchanged. HTTP/3 and
+  a system proxy are switched off in that instance only, because both would bypass the local server.
+
+Passkeys: the profile is new, so it holds no passkeys of its own. Sign in with a passkey of the platform authenticator
+(iCloud Keychain on macOS), of a phone (QR code) or of a security key; a passkey saved only in the Google Password
+Manager of your normal Chrome profile is not offered there. The platform root key is read from the hub you are about to
+use, so in this mode `platform_root_mismatch` cannot reveal a wrong hub; set `VITE_PLATFORM_ROOT_KEY` to the published
+key ([platform-root-key.md](platform-root-key.md)) to keep that check.
 
 The window shows a **LOCAL BUILD** badge; it exists only in this mode (the local server adds it, the build does not
 contain it). Every action in it is a real action on the production hub.

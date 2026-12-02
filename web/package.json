@@ -17,6 +17,7 @@
     "test:e2e": "playwright test",
     "build": "node scripts/build.mjs",
     "build:check": "node scripts/build-check.mjs",
+    "local": "node local/start.ts",
     "gen:errors": "node scripts/gen-errors.mjs"
   },
   "dependencies": {
