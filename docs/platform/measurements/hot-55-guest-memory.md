@@ -168,7 +168,9 @@ the way `control.main` does (`REPRO_SWITCH`).
 
 (This change with the interpreter's default switch interval of 5 ms: 540 switches per second, 0.204 cores, hook
 decisions 4.0 / 8.2 / 50.9 ms.) What is left is the scanner thread walking the workspaces of the 8 working sessions
-(0.167 cores, 122 switches per second) and the connection threads of the three servers.
+(0.167 cores, 122 switches per second) and the connection threads of the three servers. The runs were made before
+the reviews of this change: since then the tmux listing is reused for half a check instead of a whole one (one tmux
+call a second instead of one every two seconds), and the end of a run gets a thread of its own.
 
 | 4 sessions, 1 working, 60 s | develop | #394 | this change |
 |---|---|---|---|
@@ -191,7 +193,7 @@ each for scanner, follower and watcher, and the three servers' `serve_forever` l
 - `transcript.py`: the follower watches its project directory; a new line wakes it at once (at most every 0.2 s),
   between turns it looks every 30 s only; without inotify it polls as before.
 - `sessions.py`, `tmux.py`: the watchers of all running agents are jobs of one thread, woken when a status file
-  appears in the launch directory; one `tmux list-sessions` every 2 s answers for all panes (a name it does not list
+  appears in the launch directory; one `tmux list-sessions` - at most once a second, a listing is reused for half a check - answers for all panes (a name it does not list
   is asked once more with `has-session`). The end of a run (stopping its unit, the capture's last read and scan) runs
   in a short thread of its own, so one slow end never holds up the watchers of the other sessions.
 - `delivery.py`: a prompt queued while its session works looks every 50 ms at first and then every second at most.

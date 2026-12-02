@@ -1150,7 +1150,7 @@ the pool whose binding ended, and for any other access. Deltas of different subs
 - Threads (HOT-55): the transcripts of all sessions are followed by one thread, woken by inotify on the project
   directory (a line written is read at once, at most every 0.2 s); the workspaces of all sessions are scanned by one
   further thread, and the agents of all sessions are watched by a third (woken when a status file appears; one
-  `tmux list-sessions` every 2 s for all panes). Without inotify the jobs poll as before.
+  `tmux list-sessions` for all panes, at most once a second). Without inotify the jobs poll as before.
 - Files: `PostToolUse` + a workspace scan every 5 s while the agent works (mtime/size, sha256 for changed files
   ≤ 10 MiB) → `session.file` for changes not already reported. A session that waits for a prompt (`idle`) is scanned
   once after its turn and again only when its transcript grows, it works again or it ends (HOT-55); a file a

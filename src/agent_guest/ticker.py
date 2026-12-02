@@ -170,7 +170,7 @@ class Ticker:
             if old is not None:
                 old.cancelled = True
                 entry.wds = old.wds
-                entry.previous = old if old.running else None
+                entry.previous = old if old.running else old.previous
             self._jobs[key] = entry
             self._push(key, entry)
             if self._thread is None:

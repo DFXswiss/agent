@@ -175,6 +175,7 @@ def test_cancel_waits_for_the_pass_of_a_job_it_replaced(made: Callable[..., Tick
     jobs.schedule("a", old)
     inside.wait(5)
     jobs.schedule("a", Counter(), delay=30.0)  # replaced while its pass runs
+    jobs.schedule("a", Counter(), delay=30.0)  # and replaced again during the same pass
     assert not jobs.cancel("a", timeout=0.05)  # the old pass still runs
     release.set()
     jobs.schedule("b", Counter(), delay=30.0)

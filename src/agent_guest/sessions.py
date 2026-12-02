@@ -39,7 +39,8 @@ agent tool claimed), and the session notice of the resumed conversation carries 
 
 A watcher per started session - a job on the one watchers' thread of the process (``ticker.py``, HOT-55), woken when
 the launch directory changes - reads the exit status of the pane command (``tmux.py``, one status file per run), and
-every ``TMUX_CHECK_SECONDS`` looks whether the pane is still there (one ``tmux list-sessions`` for all sessions):
+every ``TMUX_CHECK_SECONDS`` looks whether the pane is still there (one ``tmux list-sessions`` for all sessions, at
+most once every half check):
 status 126 (the launcher) fails the session with ``sandbox_failed``, any other end within ``START_WINDOW_SECONDS``
 with ``agent_start_failed``, a later one with ``agent_exited`` - unless the session is being stopped or suspended; a
 failed session's unit is stopped as well.
