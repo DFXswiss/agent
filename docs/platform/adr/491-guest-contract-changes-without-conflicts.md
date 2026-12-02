@@ -41,7 +41,7 @@ that it produces no conflicts."
    `python scripts/guest_version.py --record <NAME> --summary "<one sentence>"`. NAME is the ticket or ADR of the change
    (`[A-Z0-9][A-Za-z0-9._-]{0,63}`), with a suffix when one ticket has several pull requests (`HOT-52-waiting`), so two
    pull requests never add the same file; two that still did would conflict in it, loudly, and the second takes another
-   name. A change of the guest the runner must
+   name (two byte-identical files of the same name would merge and count once). A change of the guest the runner must
    tell apart without a contract change is a change file with no parts. A change file on `develop` is never changed or
    removed.
 2. **The version is derived.** `agent_guest.contract_version` reads `contract_changes/base.json` (`0.31.0`, the last
@@ -49,17 +49,24 @@ that it produces no conflicts."
    more. Each change on `develop` adds a file, so every set of contracts on `develop` has its own version and the
    versions rise in the order of the merges. The golden build derives the same version from the tree
    (`golden.load_source`); a tree of the former rule keeps its `__version__` line and has no named changes.
-3. **The check compares with the base.** `scripts/guest_version.py` (and `test_this_tree_keeps_hot_23` in the test
-   suite) compares the tree with its merge base with `origin/develop` and fails with one line per finding when the
-   guest's contracts changed and no change file was added, when the added files do not list exactly the changed parts,
-   when a change file of the base was changed or removed, or when the version is not above the base's although
-   something changed. Without the base it exits 2 and names what is missing, like `test_legacy_untouched.py`: no state
-   passes without the comparison.
-4. **Gates name the change.** The gates up to 0.31.0 stay versions. A gate of a later change is
-   `guest_features.Change("<NAME>")`: a pull request does not pick a version for its gate, so the rule cannot collide
-   between parallel pull requests, and the gate stays right whichever pull request is merged first. `Change` refuses a
-   name without a change file of the runner's tree when the module is imported, and a version gate after the version
-   of `base.json` is refused (`ValueError` in `guest_features.knows`), so a gate of the former kind cannot slip in.
+3. **The check compares with the base, and with develop as it will be.** `scripts/guest_version.py` (and
+   `test_this_tree_keeps_hot_23` in the test suite) compares the tree with its merge base with `origin/develop` and
+   fails with one line per finding when the guest's contracts changed and no change file was added, when the added
+   files do not list exactly the changed parts, when a change file of the base was changed or removed, when the version
+   is not above the base's although something changed, or when contracts or versions cannot be compared. A branch that
+   does not contain `origin/develop` is also checked merged into it (`git merge-tree`), against it: a part of
+   `common.json` that develop has made a guest contract since the branch began is none at the branch's merge base, and
+   only the merge shows that the branch changes it; a branch that conflicts with develop is a finding. On `develop`
+   itself a merge commit is checked against the develop it was merged into (`HEAD^1`). Without the base it exits 2 and
+   names what is missing, like `test_legacy_untouched.py`: no state passes without the comparison.
+4. **Gates name the change.** The version gates of the former rule, all up to 0.31.0, stay and are closed
+   (`guest_features.VERSION_GATES`). A gate of a later change is `guest_features.Change("<NAME>")`: a pull request does
+   not pick a version for its gate, so the rule cannot collide between parallel pull requests, and the gate stays right
+   whichever pull request is merged first. `Change` refuses a name without a change file of the runner's tree when the
+   module is imported, and `guest_features.gate` refuses every other version as the first step of `knows`, `supports`
+   and `current_guest`: a later number belongs to whichever change was merged first, an earlier one (such as 0.25.0
+   for a change of December 2026) also to every golden up to 0.31.0 without the change. Every comparison of a guest
+   version goes through `knows`, also `profiles.session_request.knows_profiles`.
 5. **The golden record holds its changes.** `runner.golden.guest_changes` (runner migration
    `0058_golden_guest_changes`) holds the names of the changes of the golden's guest, written by the build and by the
    adoption of a shared cache. `current_guest` answers a `Change` from it and a version gate from `guest_version` as
@@ -72,10 +79,12 @@ that it produces no conflicts."
   state passes the check against the old base and has a version above it
   (`tests/platform/guest/test_contract_version.py::test_two_pull_requests_merge_in_either_order`).
 - A contract change cannot reach `develop` without the guest version moving, as long as the full test suite runs on
-  the pull request with its base; the check is as strong as `test_legacy_untouched.py`.
+  the pull request with `origin/develop` as the pull request is merged into; the check is as strong as
+  `test_legacy_untouched.py`. Develop moving between that run and the merge is the window every pre-merge check has;
+  the check of develop's own merge commit then fails at once.
 - An open pull request of the former rule takes the base's `src/agent_guest/__init__.py` when it merges `develop`
   (the conflict in those two lines is its last), runs `--record <NAME> --summary "<one sentence>"` and turns its gate
-  constant into `Change("<NAME>")`.
+  constant into `Change("<NAME>")`; a version gate it kept fails its tests (`VERSION_GATES`).
 - Two branches that are not merged may still carry the same number, as they did under the former rule. The runner
   never confuses them: its gates ask the golden for the named change, not for the number. `install.root.ensure_golden`
   compares the number, so a device that installs one such branch after the other keeps the first golden until the

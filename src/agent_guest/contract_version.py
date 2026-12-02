@@ -8,9 +8,9 @@ files. So two pull requests that each add a change never write the same line, `d
 every change, and the runner tells guests apart by the names of the changes their golden holds
 (`agent_runner.subagents.guest_features.Change`).
 
-A name is `[A-Z0-9][A-Za-z0-9._-]{0,63}`: the ticket or ADR of the change, for example `HOT-52-waiting`. Hidden files
-and files that do not end in `.json` are not changes. Anything else this module cannot read raises: the guest does
-not start with a version it cannot derive, and a golden is not built from such a tree.
+A name is `[A-Z0-9][A-Za-z0-9._-]{0,63}`: the ticket or ADR of the change, for example `HOT-52-waiting`. Hidden files,
+directories and files that do not end in `.json` are not changes. Anything else this module cannot read raises: the
+guest does not start with a version it cannot derive, and a golden is not built from such a tree.
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ def changes(directory: Path = DIRECTORY) -> tuple[str, ...]:
     """The names of the change files of `directory`, sorted (`ValueError` for a `.json` file with another name)."""
     names: list[str] = []
     for path in directory.iterdir():
-        if path.name.startswith(".") or path.suffix != ".json" or path.name == BASE:
+        if path.name.startswith(".") or path.suffix != ".json" or path.name == BASE or not path.is_file():
             continue
         if not NAME_RE.fullmatch(path.stem):
             raise ValueError(f"{path.name}: a change file is named <NAME>.json with NAME matching {NAME_RE.pattern}")

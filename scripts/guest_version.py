@@ -11,13 +11,18 @@ add one never write the same line, so they merge in either order without a confl
     python scripts/guest_version.py                                   # check this tree against its base
     python scripts/guest_version.py --record NAME --summary "<text>"  # write the change file of this pull request
 
-The base is the merge base of `HEAD` with `origin/develop`; `--base REV` names another revision. The check (exit 1 with
-one line per finding) fails when
+The base is the merge base of `HEAD` with `origin/develop` (on `develop` itself after a merge: the develop it was merged
+into, `HEAD^1`); `--base REV` names another revision and checks only against it. A branch that does not contain
+`origin/develop` is also checked merged into it, against it (`git merge-tree`): a part develop has made a guest
+contract since the branch began is none at the branch's merge base, and only the merge shows its change; a branch that
+conflicts with develop is a finding. The check (exit 1 with one line per finding) fails when
 
 - the guest's contracts changed and no change file was added: the protection of HOT-23;
 - the added change files do not list exactly the parts that changed (`--record` again);
 - a file of `contract_changes/` that is on the base was changed or removed: a merged change is never rewritten;
-- the guest version is not above the base's although something changed, or below it.
+- the guest version is not above the base's although something changed, or below it;
+- the contracts or versions cannot be compared (a `$ref` to a part that does not exist, a version that is no
+  `<major>.<minor>.<patch>`).
 
 `--record NAME` writes `NAME.json` with the changed parts that no other added change file lists (its summary stays
 when `--summary` is left out of a later call). Without git history to compare with it exits 2 and says what is
@@ -105,20 +110,55 @@ def guest_contracts(root: Path = REPO_ROOT) -> dict[str, bytes]:
 # -- the base ------------------------------------------------------------------------------------------------------
 
 
-def git(root: Path, *args: str) -> bytes:
-    """The output of `git -C root ARGS`; `Missing` with git's message when it fails."""
+def run_git(root: Path, args: Sequence[str], answers: Sequence[int] = (0,)) -> subprocess.CompletedProcess[bytes]:
+    """`git -C root ARGS`; `Missing` with git's message when it cannot start or exits with none of `answers`."""
     try:
         done = subprocess.run(["git", "-C", str(root), *args], capture_output=True, check=False)
     except OSError as exc:
         raise Missing(f"git {args[0]}: {exc}") from None
-    if done.returncode != 0:
+    if done.returncode not in answers:
         detail = done.stderr.decode(errors="replace").strip()
         raise Missing(f"git {' '.join(args)} failed: {detail} (the check compares with the base: fetch {BASE_REF})")
-    return done.stdout
+    return done
+
+
+def git(root: Path, *args: str) -> bytes:
+    """The output of `git -C root ARGS` (`run_git`)."""
+    return run_git(root, args).stdout
+
+
+def holds(root: Path, *args: str) -> bool:
+    """Whether `git -C root ARGS` answers yes (exit 0) or no (exit 1); `Missing` for anything else."""
+    return run_git(root, args, (0, 1)).returncode == 0
 
 
 def merge_base(root: Path, ref: str = BASE_REF) -> str:
     return git(root, "merge-base", ref, "HEAD").decode().strip()
+
+
+def default_base(root: Path) -> str:
+    """The merge base of `HEAD` with `BASE_REF`; on `develop` itself after a merge (the merge base is `HEAD`, which has
+    a second parent) the develop it was merged into, `HEAD^1`: the change the merge brought."""
+    base = merge_base(root)
+    if base == git(root, "rev-parse", "HEAD").decode().strip() and holds(root, "rev-parse", "-q", "--verify", "HEAD^2"):
+        return "HEAD^1"
+    return base
+
+
+def merged(root: Path, scratch: Path) -> list[str]:
+    """The findings of `HEAD` merged into `BASE_REF` now, against `BASE_REF`: what develop gets from the merge. A branch
+    behind develop is checked against its merge base only, where a part develop has made a guest contract since is
+    none yet; the merge shows it. A branch that conflicts with develop is a finding of its own."""
+    # merge-tree also exits 1 for a revision it cannot read: both sides are resolved first, so 1 means a conflict
+    tip = git(root, "rev-parse", "--verify", f"{BASE_REF}^{{commit}}").decode().strip()
+    head = git(root, "rev-parse", "--verify", "HEAD^{commit}").decode().strip()
+    done = run_git(root, ("merge-tree", "--write-tree", tip, head), (0, 1))
+    if done.returncode == 1:
+        return [f"HEAD conflicts with {BASE_REF}: merge {BASE_REF} into the branch, then check again"]
+    tree = done.stdout.decode().split()[0]
+    develop = base_tree(root, tip, scratch / "develop")
+    result = base_tree(root, tree, scratch / "merged")
+    return [f"merged into {BASE_REF}: {line}" for line in check(develop, result)]
 
 
 def base_tree(root: Path, rev: str, target: Path) -> Path:
@@ -203,7 +243,12 @@ def check(base_root: Path, head_root: Path) -> list[str]:
         parts, problems = read_change(name, data)
         findings.extend(problems)
         listed.update(parts)
-    changed = changed_parts(base_root, head_root)
+    try:
+        changed = changed_parts(base_root, head_root)
+        old_number, new_number = numbers(base_version), numbers(head_version)
+    except (LookupError, TypeError, ValueError) as exc:
+        # a contract that is no JSON, a `$ref` to a part that does not exist, a version that is no `<n>.<n>.<n>`
+        return [*findings, f"the guest contracts or versions cannot be compared: {type(exc).__name__}: {exc}"]
     if changed and not added:
         findings.append(
             f"The contracts the guest validates against changed ({', '.join(changed)}) but no change file was added, "
@@ -218,7 +263,6 @@ def check(base_root: Path, head_root: Path) -> list[str]:
             f"The added change files ({', '.join(sorted(added))}) list {sorted(listed)} but the changed parts are "
             f"{changed}: run `python scripts/guest_version.py --record <NAME>` again."
         )
-    old_number, new_number = numbers(base_version), numbers(head_version)
     if new_number < old_number or (added and new_number == old_number):
         findings.append(f"the guest version {head_version} is not above the base's {base_version}")
     return findings
@@ -262,10 +306,12 @@ def main(argv: Sequence[str] | None = None, root: Path = REPO_ROOT) -> int:
         parser.error("--summary needs --record")
     try:
         with tempfile.TemporaryDirectory() as scratch:
-            base_root = base_tree(root, args.base or merge_base(root), Path(scratch))
+            base_root = base_tree(root, args.base or default_base(root), Path(scratch) / "base")
             if args.record is not None:
                 print(f"wrote {record(base_root, root, args.record, args.summary).relative_to(root).as_posix()}")
             findings = check(base_root, root)
+            if args.base is None and not holds(root, "merge-base", "--is-ancestor", BASE_REF, "HEAD"):
+                findings += merged(root, Path(scratch))
     except (Missing, OSError, ValueError) as exc:
         print(f"guest_version: {exc}")
         return 2

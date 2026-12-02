@@ -160,17 +160,18 @@ def test_two_pull_requests_merge_in_either_order(tmp_path: Path, capsys: pytest.
         assert git(repo, "checkout", "-q", "-B", "develop", base).returncode == 0
         assert git(repo, "update-ref", "refs/remotes/origin/develop", base).returncode == 0
         for branch, version in ((first, "0.32.0"), (second, "0.33.0")):
-            # the pull request as it stands, checked against develop as it stands: its merge base is still `base`
+            # the pull request as it stands, checked against develop as it stands: against its merge base `base`,
+            # and (the second one) merged into the moved develop, against it
             assert git(repo, "checkout", "-q", branch).returncode == 0
             assert SCRIPT.main([], root=repo) == 0
             assert capsys.readouterr().out == "agent_guest 0.32.0\n"
             assert git(repo, "checkout", "-q", "develop").returncode == 0
             done = git(repo, "merge", "--no-ff", "-q", "-m", f"Merge {branch}.", branch)
             assert done.returncode == 0, done.stdout + done.stderr  # no conflict, nothing to resolve
-            # the merge commit against the develop it was merged into: one change more, one version higher
-            assert SCRIPT.main(["--base", "HEAD^1"], root=repo) == 0
-            assert capsys.readouterr().out == f"agent_guest {version}\n"
+            # develop's own check: the merge commit against the develop it was merged into, one version higher
             assert git(repo, "update-ref", "refs/remotes/origin/develop", "HEAD").returncode == 0
+            assert SCRIPT.main([], root=repo) == 0
+            assert capsys.readouterr().out == f"agent_guest {version}\n"
         assert SCRIPT.main(["--base", base], root=repo) == 0
         assert capsys.readouterr().out == "agent_guest 0.33.0\n"
         assert golden.load_source(root=repo).guest_changes == ("HOT-1", "HOT-2")
@@ -198,6 +199,61 @@ def test_a_contract_change_without_a_change_file_fails(tmp_path: Path, capsys: p
     assert "--record <NAME>" in out
     assert 'guest_features.Change("<NAME>")' in out
     assert out.count("\n") == 1
+
+
+def test_a_branch_behind_develop_is_checked_as_develop_gets_it(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A part of `common.json` no guest contract uses is changed on a branch; meanwhile develop makes it a guest
+    contract. Against its merge base the branch changes no guest contract - merged into develop it does: the check
+    fails before the merge, and develop's own check fails after a merge made anyway. A conflict with develop fails."""
+    repo, base = repository(tmp_path / "repo")
+    assert git(repo, "checkout", "-q", "-b", "late").returncode == 0
+    edit(repo, "common.json", lambda document: document["$defs"]["unused"].update(format="uuid"))
+    commit(repo, "A definition no guest contract uses.")
+    assert git(repo, "checkout", "-q", "-b", "uses", base).returncode == 0
+    uses = {"$ref": "../common.json#/$defs/unused"}
+    edit(repo, "guest/objects.json", lambda document: document["$defs"]["first"]["properties"].update(u=uses))
+    assert SCRIPT.main(["--record", "HOT-1", "--summary", "first takes u."], root=repo) == 0
+    commit(repo, "The guest uses the definition.")
+    assert git(repo, "checkout", "-q", "develop").returncode == 0
+    assert git(repo, "merge", "--no-ff", "-q", "-m", "Merge uses.", "uses").returncode == 0
+    assert git(repo, "update-ref", "refs/remotes/origin/develop", "HEAD").returncode == 0
+    capsys.readouterr()
+    assert git(repo, "checkout", "-q", "late").returncode == 0
+    assert SCRIPT.main([], root=repo) == 1
+    assert capsys.readouterr().out.startswith(
+        "merged into origin/develop: The contracts the guest validates against changed "
+        "(contracts/common.json#/$defs/unused) but no change file was added"
+    )
+    assert SCRIPT.main(["--base", base], root=repo) == 0  # against its merge base alone it passes
+    capsys.readouterr()
+    assert git(repo, "checkout", "-q", "develop").returncode == 0
+    assert git(repo, "merge", "--no-ff", "-q", "-m", "Merge late.", "late").returncode == 0  # merged anyway
+    assert git(repo, "update-ref", "refs/remotes/origin/develop", "HEAD").returncode == 0
+    assert SCRIPT.main([], root=repo) == 1  # develop's own check: the merge against the develop it was merged into
+    assert capsys.readouterr().out.startswith(
+        "The contracts the guest validates against changed (contracts/common.json#/$defs/unused)"
+    )
+    assert git(repo, "checkout", "-q", "-b", "clash", base).returncode == 0
+    edit(repo, "common.json", lambda document: document["$defs"]["unused"].update(format="date"))
+    commit(repo, "The same definition, otherwise.")
+    assert SCRIPT.main([], root=repo) == 1
+    assert capsys.readouterr().out == (
+        "HEAD conflicts with origin/develop: merge origin/develop into the branch, then check again\n"
+    )
+
+
+def test_git_answers_yes_no_or_fails(tmp_path: Path) -> None:
+    repo, base = repository(tmp_path / "repo")
+    assert SCRIPT.holds(repo, "merge-base", "--is-ancestor", base, "HEAD") is True
+    assert SCRIPT.default_base(repo) == base  # no merge commit: the merge base itself
+    with pytest.raises(SCRIPT.Missing, match=r"^git merge-base --is-ancestor no-such-ref HEAD failed: "):
+        SCRIPT.holds(repo, "merge-base", "--is-ancestor", "no-such-ref", "HEAD")
+    assert git(repo, "update-ref", "-d", "refs/remotes/origin/develop").returncode == 0
+    # merge-tree answers 1 (as for a conflict) for a revision it cannot read: the missing develop is no conflict
+    with pytest.raises(SCRIPT.Missing, match=r"^git rev-parse --verify origin/develop\^\{commit\} failed: "):
+        SCRIPT.merged(repo, tmp_path / "scratch")
 
 
 def test_this_tree_keeps_hot_23(capsys: pytest.CaptureFixture[str]) -> None:
@@ -255,6 +311,19 @@ def test_a_change_without_a_contract_change_and_the_version_order(tmp_path: Path
     dump(new / SCRIPT.LEDGER / "base.json", {"version": "x"})
     assert SCRIPT.check(old, new) == [
         "the guest version cannot be read (golden_source_missing) from src/agent_guest/contract_changes or __init__.py"
+    ]
+
+
+def test_what_cannot_be_compared_is_a_finding(tmp_path: Path) -> None:
+    old, new = tree(tmp_path / "old"), tree(tmp_path / "new")
+    edit(new, "mcp/tool.json", lambda document: document["properties"].update(gone={"$ref": "../common.json#/$defs/x"}))
+    assert SCRIPT.check(old, new) == [
+        "the guest contracts or versions cannot be compared: KeyError: 'x'"
+    ]  # a `$ref` to a part that does not exist
+    old = tree(tmp_path / "rc", legacy="0.31.0-rc1")
+    assert SCRIPT.check(old, tree(tmp_path / "again")) == [
+        "the guest contracts or versions cannot be compared: ValueError: invalid literal for int() with base 10: "
+        "'0-rc1'"
     ]
 
 
@@ -395,6 +464,7 @@ def test_the_version_is_derived_from_the_change_files(tmp_path: Path) -> None:
     assert (contract_version.changes(directory), contract_version.version(directory)) == ((), "1.4.2")
     for name in ("HOT-2.json", "ADR-491.json", "README.md", ".DS_Store", "._HOT-3.json"):
         write(directory / name, "{}")
+    (directory / "HOT-4.json").mkdir()  # a directory is no change
     assert contract_version.changes(directory) == ("ADR-491", "HOT-2")
     assert contract_version.version(directory) == "1.6.2"
     write(directory / "lower.json", "{}")

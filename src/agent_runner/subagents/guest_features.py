@@ -16,10 +16,11 @@ reads the guest version and the guest's changes from the VM's golden record (`ru
 below). A change of the guest's contracts after that is one file `src/agent_guest/contract_changes/<NAME>.json`
 (`agent_guest.contract_version`), and its gate is `Change("<NAME>")`: a pull request does not pick a version, so two
 pull requests never pick the same one and a gate stays right whichever is merged first. `Change` refuses a name
-without a change file of this tree (`ValueError` at import), `gate` refuses a version gate after `LAST_VERSION_GATE`
-as the first step of `knows`, `supports` and `current_guest` (`ValueError`: such a number belongs to whichever change
-was merged first), and a golden holds exactly the names of its tree (`runner.golden.guest_changes`, empty for a
-golden of the former rule).
+without a change file of this tree (`ValueError` at import); the version gates are closed (`VERSION_GATES`), and
+`gate` refuses any other version as the first step of `knows`, `supports` and `current_guest` (`ValueError`: a later
+number belongs to whichever change was merged first, an earlier one also to guests without the change); every
+comparison of a guest version goes through `knows` (also `profiles.session_request.knows_profiles`). A golden holds
+exactly the names of its tree (`runner.golden.guest_changes`, empty for a golden of the former rule).
 
 - `current_guest(db_or_conn, vm_id, version=CURRENT)`: True when the VM's guest is at least the version `version` or
   has the change `version` (`supports`) - also for no VM yet (`vm_id` None: a new VM is cloned from the current
@@ -116,7 +117,7 @@ class Change:
 
 
 Feature = tuple[int, int, int] | Change
-"""What a gate asks of a guest: at least a version (up to 0.31.0) or a named change."""
+"""What a gate asks of a guest: at least a version (one of `VERSION_GATES`) or a named change."""
 
 _VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)")
 _QUERY = (
@@ -125,24 +126,37 @@ _QUERY = (
 )
 
 
-LAST_VERSION_GATE = contract_version.base()
-"""The newest version a gate may name (`contract_changes/base.json`): every later version is derived from the change
-files and taken in the order of the merges, so a gate on it could name a guest without its change (ADR-491)."""
+VERSION_GATES = frozenset(
+    {
+        CURRENT,
+        (0, 4, 0),  # profiles.session_request.PROFILE_GUEST
+        NAMES,
+        FORKS,
+        START_ANSWER,
+        KNOWN_EXPORT,
+        (0, 17, 0),  # rules.session_request.RULES_GUEST
+        FILE_MODES,
+        RESOURCES,
+    }
+)
+"""Every gate that names a version: the gates of the former rule, all up to 0.31.0 (`contract_changes/base.json`), and
+closed (ADR-491). A version after them is derived from the change files in the order of the merges, and a version
+before them does not tell the guests of a change from those without it, so a new gate names its change instead."""
 
 
 def gate(feature: Feature) -> Feature:
-    """`feature` itself; `ValueError` for a version gate after `LAST_VERSION_GATE` (it names its change instead). Every
-    entry point calls it first, so such a gate fails in every test that reaches it, not only on a VM with a record."""
-    if not isinstance(feature, Change) and feature > LAST_VERSION_GATE:
+    """`feature` itself; `ValueError` for a version that is none of `VERSION_GATES`. Every entry point calls it first,
+    so such a gate fails in every test that reaches it, not only on a VM with a golden record."""
+    if not isinstance(feature, Change) and feature not in VERSION_GATES:
         raise ValueError(
-            f"guest version gate {'.'.join(map(str, feature))}: a gate after "
-            f"{'.'.join(map(str, LAST_VERSION_GATE))} names its change, Change(\"<NAME>\") (ADR-491)"
+            f"guest version gate {'.'.join(map(str, feature))}: the version gates are closed (VERSION_GATES); a new "
+            'gate names its change, Change("<NAME>") (ADR-491)'
         )
     return feature
 
 
 def knows(guest_version: str | None, version: tuple[int, int, int] = CURRENT) -> bool:
-    """`guest_version` is at least `version`; `ValueError` for a gate after `LAST_VERSION_GATE` (`gate`)."""
+    """`guest_version` is at least `version`, one of `VERSION_GATES` (`gate`)."""
     gate(version)
     match = None if guest_version is None else _VERSION_RE.match(guest_version)
     if match is None:
