@@ -134,7 +134,7 @@ test('"net free" over time stands at the top: a line per provider, its exact val
   await reportQuotas(user.device, api.userId, [
     { window: 'five_hour', used_percent: 41, resets_in_s: 3 * 3600 },
     { window: 'seven_day', used_percent: 82, resets_in_s: 6 * 86400 },
-    { window: 'weekly:Fable', used_percent: 50, resets_in_s: 6 * 86400 },
+    { window: 'weekly:Fable', used_percent: 90, resets_in_s: 6 * 86400 },
   ]);
   await page.goto('/subscriptions');
   await page.getByTestId('login.submit').click();
@@ -193,7 +193,7 @@ test('"net free" over time stands at the top: a line per provider, its exact val
   // the switch "Fable" of the page: the course of what is left for Fable
   await page.getByTestId('subscriptions.fable').check();
   await expect(history.getByTestId('monitoring.chart')).toContainText('Net free for Fable over time');
-  await expect(history.getByTestId('monitoring.chart.table.row').first()).toContainText('29.5%');
+  await expect(history.getByTestId('monitoring.chart.table.row').first()).toContainText('5.9%');
   expect(await layoutProblems(page)).toEqual([]);
 });
 
