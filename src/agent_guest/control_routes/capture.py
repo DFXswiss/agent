@@ -253,24 +253,27 @@ class Capture:
             pending.wait()
         try:
             scanner = WorkspaceScanner(self.context.journal, session_id, self.base(session), session.uid)
-            indexed = scanner.start(walking=partial(self.walks.turn, urgent=True))
-            with self._lock:
-                if self.closed:
-                    scanner.release()
-                    raise StateError("not_found")
-                capture = SessionCapture(session, scanner, wait=self.reconcile_seconds)
-                self.sessions[session_id] = capture
-                # From an index the tree may have changed meanwhile (a restart, a resume): a first pass soon reports
-                # it. A new baseline is the tree itself: its first reconciliation is due after the interval.
-                first = self.scan_seconds if indexed else self.reconcile_seconds
-                self.scans.schedule(capture, partial(self._scan_pass, capture), delay=first)
-                if not self._hinting:
-                    self._hinting = True
-                    self.hints.schedule(HINTS, self._hint_pass, delay=self.scan_seconds)
-                return capture
+            return self._attach(session, scanner, scanner.start(walking=partial(self.walks.turn, urgent=True)))
         finally:
             with self._lock:
                 self._starting.pop(session_id).set()
+
+    def _attach(self, session: Session, scanner: WorkspaceScanner, indexed: bool) -> SessionCapture:
+        """Register the started scanner's capture and its jobs (``ensure_scanner``); refused once the process stops."""
+        with self._lock:
+            if self.closed:
+                scanner.release()
+                raise StateError("not_found")
+            capture = SessionCapture(session, scanner, wait=self.reconcile_seconds)
+            self.sessions[session.id] = capture
+            # From an index the tree may have changed meanwhile (a restart, a resume): a first pass soon reports it. A
+            # new baseline is the tree itself: its first reconciliation is due after the interval.
+            first = self.scan_seconds if indexed else self.reconcile_seconds
+            self.scans.schedule(capture, partial(self._scan_pass, capture), delay=first)
+            if not self._hinting:
+                self._hinting = True
+                self.hints.schedule(HINTS, self._hint_pass, delay=self.scan_seconds)
+            return capture
 
     def _settled(self, session_id: str) -> None:
         """Wait until no start of the session's capture is in progress (``ensure_scanner``)."""
