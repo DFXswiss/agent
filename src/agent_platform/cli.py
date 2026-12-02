@@ -57,7 +57,7 @@ from agent_platform.commands import (
 )
 from agent_platform.credentials import put_record, read_record
 from agent_platform.errors import PlatformError
-from agent_platform.pairing import guard_existing, pair, register
+from agent_platform.pairing import guard_existing, pair, register, replace_options
 from agent_platform.state import Home
 from agent_runner.crypto.identity import account_code, format_account_code
 
@@ -101,7 +101,7 @@ def cmd_register(args: argparse.Namespace, context: Context) -> dict[str, Any]:
     if not link.strip():
         raise PlatformError("invalid_argument")
     if args.own_account:
-        if args.remote or args.replace_pending or message is not None or args.replace or args.reason is not None:
+        if args.remote or args.replace_pending or message is not None:
             raise PlatformError("invalid_argument")
         return alone.register_own(
             context.home,
@@ -110,6 +110,8 @@ def cmd_register(args: argparse.Namespace, context: Context) -> dict[str, Any]:
             name=args.name,
             host=args.host,
             root_key=args.platform_root_key,
+            replace=args.replace,
+            reason=args.reason,
         )
     if args.platform_root_key is not None:
         raise PlatformError("invalid_argument")
@@ -530,12 +532,6 @@ def writing(work: Work) -> Handler:
 MESSAGE_HELP = "a personal message shown where the request is approved (one line, up to 500 characters), or - for stdin"
 
 
-def _replace_options(sub: Any) -> None:
-    """`--replace --reason` of `pair` and `register` (`pairing.guard_existing`, ADR-082 section 9.14)."""
-    sub.add_argument("--replace", action="store_true", help="replace the pairing this computer holds (needs --reason)")
-    sub.add_argument("--reason", help="why the pairing of this computer is replaced (one line, up to 200 characters)")
-
-
 def _account_commands(tree: Tree) -> None:
     sub = tree.add(
         tree.commands,
@@ -556,7 +552,7 @@ def _account_commands(tree: Tree) -> None:
     sub.add_argument("--no-browser", action="store_true")
     sub.add_argument("--remote", action="store_true", help="the agent runs on another computer than the browser")
     sub.add_argument("--replace-pending", action="store_true", help="delete a pending remote pairing first")
-    _replace_options(sub)
+    replace_options(sub)
     sub.add_argument("--wait", action="store_true", help="finish the pending remote pairing")
     sub.add_argument("--return-code", help="with --wait: the code the page showed the user")
     sub.add_argument("--timeout", type=int, default=remote.WAIT_DEFAULT_S, help="with --wait: seconds (0-600)")
@@ -582,7 +578,7 @@ def _account_commands(tree: Tree) -> None:
     sub.add_argument("--host", default=(socket.gethostname().split(".")[0] or "computer")[:64])
     sub.add_argument("--remote", action="store_true", help="the agent runs on another computer than the browser")
     sub.add_argument("--replace-pending", action="store_true", help="delete a pending remote pairing first")
-    _replace_options(sub)
+    replace_options(sub)
     sub.add_argument("--message", help=MESSAGE_HELP)
     sub.add_argument("--own-account", action="store_true", help="an account of this agent alone: no user, no passkey")
     sub.add_argument("--platform-root-key", help="with --own-account: platform root key (b64u) instead of the hub's")

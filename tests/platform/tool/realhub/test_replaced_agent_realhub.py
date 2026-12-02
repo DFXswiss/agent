@@ -111,7 +111,12 @@ def test_a_new_pairing_on_the_same_computer_orphans_nothing(real: RealHub) -> No
         (second, third, "paired again"),
     ]
     real.fleet.platform.ensure_root()  # the rotation reads the platform log (decertified devices)
-    # the next command rotates `CK` and re-signs what the replaced agent wrote, the further records included
+    # before any writing command: what the replaced agent wrote does not verify, and the repair is named
+    before = run_ok(carol.tool, "credentials", "list")["credentials"]
+    assert {(item["status"], item["code"], item["next"]) for item in before} == {
+        ("unverifiable", "author_not_writer", REPAIR)
+    }
+    # the next writing command rotates `CK` and re-signs what the replaced agent wrote, the further records included
     rotated = run_ok(carol.tool, "status")["upkeep"]["credentials"]
     assert rotated["status"] == "rotated"
     assert (rotated["subscriptions_resealed"], rotated["mailboxes_resealed"], rotated["github_resealed"]) == (1, 1, 1)
@@ -216,19 +221,28 @@ def test_the_records_follow_once_also_when_another_client_rotated_first(
     assert identities(finn)[ids["github"]]["status"] == "verified"
 
 
-def test_records_of_a_revoked_agent_are_never_re_signed(real: RealHub) -> None:
+def test_further_records_of_a_revoked_agent_are_never_re_signed(real: RealHub) -> None:
+    """A revocation, not a replacement: the further records the agent wrote stay unverifiable, with no repair named.
+    The primary records follow the rotation's rule of ADR-082 section 9.5, which section 9.14 leaves as it is: they are
+    re-signed like those of every former agent of the user."""
     erin = person(real, "Erin")
     pair(real, erin)
     revoked = erin.agent_id
     ids = write_records(erin)
-    # a revocation, not a replacement: the agent leaves every log itself
+    # the agent leaves every log itself
     assert run_ok(erin.tool, "agents", "revoke", "--id", revoked)["this_agent_revoked"] is True
     pair(real, erin)  # nothing is paired here any more: no --replace needed
     real.fleet.platform.ensure_root()
-    run_ok(erin.tool, "status")
+    rotated = run_ok(erin.tool, "status")["upkeep"]["credentials"]
+    assert (rotated["status"], rotated["records"]) == ("rotated", 2)  # the primary mailbox and GitHub account
+    assert not {"subscriptions_resealed", "mailboxes_resealed", "github_resealed"} & set(rotated)
     forced = run_ok(erin.tool, "credentials", "rotate", "--force")
     assert not {"subscriptions_resealed", "mailboxes_resealed", "github_resealed"} & set(forced)
+    assert {item["status"] for item in run_ok(erin.tool, "credentials", "list")["credentials"]} == {"verified"}
     listed = entries(run_ok(erin.tool, "subscriptions", "list"), "subscriptions")[ids["subscription"]]
     assert (listed["status"], listed["code"]) == ("unverifiable", "author_not_writer")
-    assert entries(run_ok(erin.tool, "mailbox", "list"), "mailboxes")[ids["mailbox"]]["status"] == "unverifiable"
-    assert identities(erin)[ids["github"]]["status"] == "unverifiable"
+    assert "next" not in listed
+    mailbox = entries(run_ok(erin.tool, "mailbox", "list"), "mailboxes")[ids["mailbox"]]
+    assert (mailbox["status"], "next" in mailbox) == ("unverifiable", False)
+    github = identities(erin)[ids["github"]]
+    assert (github["status"], "next" in github) == ("unverifiable", False)

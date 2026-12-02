@@ -214,13 +214,19 @@ def test_a_record_of_another_owner_has_no_body(monkeypatch: pytest.MonkeyPatch) 
     key = bytes(32)
     fields = new_header(id=uuid7(), owner=v.pid("bob"), kind="github", version=1, epoch=1, author=ALICE, ts=v.ts(0))
     record = seal_credential(key, fields, body_json({"token": "x"}), v.identity("alice").sig)
+    served = {"record": record}
     account = SimpleNamespace(
-        call=lambda method, path: {"record": record},
-        author_key=lambda author: v.identity("alice").sig_public(),
+        call=lambda method, path: served,
+        key_of=lambda author: v.identity("alice").sig_public(),
         cred_keys=lambda: {1: key},
         user_id=ALICE,
+        actor=v.pid("bot6"),
     )
     assert credentials.read_record(account, "github") == (record, None)  # type: ignore[arg-type]
+    # a record a former agent of the user wrote has no body either, until the rotation re-signs it (ADR-082 9.14)
+    mine = {**fields, "owner": ALICE, "author": v.pid("bot")}
+    served["record"] = former = seal_credential(key, mine, body_json({"token": "x"}), v.identity("bot").sig)
+    assert credentials.read_record(account, "github") == (former, None)  # type: ignore[arg-type]
 
 
 def test_a_batch_the_builder_refuses_and_a_moved_log_retry(monkeypatch: pytest.MonkeyPatch) -> None:

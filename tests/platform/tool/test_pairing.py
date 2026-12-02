@@ -105,7 +105,9 @@ def test_pair_again_is_refused_unless_replaced_on_purpose_with_a_reason(tool: To
     assert "agent_id" not in damaged
     third = pair_user(tool, hub, user, "--replace", "--reason", "state damaged")
     assert json.loads((tool.home / "state.json").read_text())["agent_id"] == third["agent_id"]
-    assert len(journal(tool)) == 1  # the damaged state named no agent: nothing to record as replaced
+    # journaled as well, with the reason; the damaged state named no agent
+    last = journal(tool)[-1]
+    assert (last["replaced"], last["agent_id"], last["reason"]) == (None, third["agent_id"], "state damaged")
 
 
 def test_reason_rules_and_the_message_of_a_replacement() -> None:

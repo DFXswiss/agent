@@ -56,7 +56,6 @@ import sys
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any
@@ -67,7 +66,7 @@ from agent_platform.hub import AgentClient, anon_request, refused
 from agent_platform.state import Home
 from agent_runner.crypto import agent as agent_crypto
 from agent_runner.crypto import invite as invite_format
-from agent_runner.crypto.encoding import b64u_decode, b64u_encode, format_time
+from agent_runner.crypto.encoding import b64u_decode, b64u_encode
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7, uuid7
 from agent_runner.crypto.keys import Identity
@@ -169,6 +168,12 @@ def guard_existing(home: Home, replace: bool, reason: str | None) -> str | None:
         agent = state.get("agent_id")
         raise PlatformError("already_paired", **({"agent_id": agent} if isinstance(agent, str) else {}))
     return reason
+
+
+def replace_options(sub: Any) -> None:
+    """`--replace --reason` of `pair`, `register` and `recover` (`guard_existing`, ADR-082 section 9.14)."""
+    sub.add_argument("--replace", action="store_true", help="replace the pairing this computer holds (needs --reason)")
+    sub.add_argument("--reason", help="why the pairing of this computer is replaced (one line, up to 200 characters)")
 
 
 def valid_reason(text: str) -> bool:
@@ -387,14 +392,7 @@ class Pairing:
         return user_id, first
 
     def _store(self, user_id: str, first: Mapping[str, Any], handover: Handover) -> None:
-        try:
-            previous = self.home.load()
-            self.home.delete(str(previous.get("agent_id")), previous.get("key_store"))
-            # never silent (ADR-082 section 9.14): which agent this pairing replaced, and why
-            replaced = {"replaced": previous.get("agent_id"), "agent_id": self.pairing_id, "reason": self.reason}
-            self.home.note_replacement({"at": format_time(datetime.now(UTC)), **replaced})
-        except PlatformError:
-            pass
+        previous = self.home.replaced_state()
         where = self.home.store_keys(self.pairing_id, self.agent)
         self.home.save(
             {
@@ -413,6 +411,8 @@ class Pairing:
                 "key_store": where,
             }
         )
+        # never silent (ADR-082 section 9.14): which pairing this one replaced, and why
+        self.home.note_replacement(previous, self.pairing_id, self.reason)
         self.result = {"agent_id": self.pairing_id, "user_id": user_id}
 
 

@@ -35,7 +35,7 @@
   "status.unverifiable": "nicht prüfbar ({code})",
   "unverifiable.name": "Abo (nicht prüfbar)",
   "unverifiable.hint": "Nicht prüfbar: zählt nie als nutzbar und wird keiner Sitzung angeboten.",
-  "unverifiable.author_not_writer": "Ein früherer, ersetzter Agent hat es zuletzt geschrieben. Einmal neu signieren: agent-platform credentials rotate --force",
+  "unverifiable.author_not_writer": "Wer diese Version geschrieben hat, ist nicht (mehr) berechtigt. War es ein früherer, inzwischen ersetzter Agent, signiert agent-platform credentials rotate --force sie neu; sonst das Abo entfernen und neu hinzufügen.",
   "unverifiable.count": "{n} nicht prüfbar",
   "status.measured": "gemessen",
   "action.login": "jetzt anmelden",

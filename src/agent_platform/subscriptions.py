@@ -41,9 +41,9 @@ measure only). The token is created on the device and never printed here.
   of `rename`, `note`, `logout` and `use` sends the mirror of the use it sealed.
 - A record that does not verify is listed `unverifiable` with its code and nothing of its body (no name, no use): it
   is never usable and never offered to a session (ADR-082 section 9.14). When its newest version was written by an
-  agent of the user that is no longer the active one (`author_not_writer`), `next` names what re-signs it
-  (`resign.REPAIR`, the rotation of `CK`). Writes that open the current version first (`rename`, `note`, `use`,
-  `logout`, `mailbox`) stay strict.
+  agent of the user that its successor replaced (`author_not_writer`, `resign.Resigner.hint`), `next` names what
+  re-signs it (`resign.REPAIR`, the rotation of `CK`); a foreign or revoked author gets no such step. Writes that open
+  the current version first (`rename`, `note`, `use`, `logout`, `mailbox`) stay strict.
 - `resign_replaced` (after every rotation of `CK`, `credkey`): every further subscription whose newest version a
   replaced agent of the user wrote is opened with the re-signer's rule (`agent_platform.resign`: an agent replaced by
   its successor in the user's own chain, for what it signed before it was replaced) and sealed again by the actor like
@@ -115,7 +115,7 @@ from agent_platform.devicereq import (
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of, uuid_argument
 from agent_platform.hub import segment
-from agent_platform.resign import REPAIR, Resigner
+from agent_platform.resign import Resigner, left
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential, verify_credential
 from agent_runner.crypto.encoding import body_json, format_time, parse_json
 from agent_runner.crypto.errors import CryptoError
@@ -124,8 +124,6 @@ from agent_runner.crypto.ids import uuid7
 KIND = "claude_subscription"
 FEATURE = "subscriptions"
 CONCURRENT = frozenset({"version_conflict", "epoch_stale"})
-LEFT = frozenset({"hub_refused", "not_found"})
-"""Codes a re-seal after a rotation leaves a record with (it does not open that way, is gone or written meanwhile)."""
 REVOKE_AT = "https://claude.ai/settings"
 PRIMARY_NAME = "own sessions"
 DEFAULT_WAIT_S = 30
@@ -271,7 +269,7 @@ def open_own(
     resigner: Resigner | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """The checked header and body of an own subscription record (module docstring); `Unverifiable` otherwise. Only
-    `repair` passes `resigner`."""
+    the re-seal after a rotation (`resign_replaced`) passes `resigner`."""
     record = answer.get("record")
     header = record.get("header") if isinstance(record, dict) else None
     if (
@@ -322,7 +320,7 @@ def _plan(body: dict[str, Any]) -> dict[str, Any] | None:
     return {"type": body.get("subscription_type"), "tier": body.get("rate_limit_tier")}
 
 
-def _entry(account: Account, meta: dict[str, Any], keys: dict[int, bytes]) -> dict[str, Any] | None:
+def _entry(account: Account, meta: dict[str, Any], keys: dict[int, bytes], resigner: Resigner) -> dict[str, Any] | None:
     answer = fetch(account, meta["id"])
     if answer is None:
         return None
@@ -330,11 +328,10 @@ def _entry(account: Account, meta: dict[str, Any], keys: dict[int, bytes]) -> di
     try:
         _header, body = open_own(account, meta["id"], answer, keys)
     except Unverifiable as error:
-        # never usable, never offered to a session (ADR-082 section 9.14): no name, no use, only what to do
-        found = {**entry, "status": "unverifiable", "code": error.code}
-        if error.code == "author_not_writer":
-            found["next"] = REPAIR  # the rotation of `CK` re-signs what a replaced agent wrote (credkey, resign)
-        return found
+        # never usable, never offered to a session (ADR-082 section 9.14): no name, no use; the rotation of `CK` as
+        # `next` only when it re-signs this record (a replaced agent of the user wrote it)
+        hint = resigner.hint(answer.get("record")) if error.code == "author_not_writer" else {}
+        return {**entry, "status": "unverifiable", "code": error.code, **hint}
     reading, need = meta.get("reading"), meta.get("need")
     unreadable = isinstance(reading, dict) and reading.get("unreadable") is True
     if isinstance(need, dict):
@@ -373,7 +370,8 @@ def overview(account: Account) -> dict[str, Any]:
     """`subscriptions list` (module docstring), most room first (unknown last)."""
     found = listed(account)
     keys = account.cred_keys() if found else {}
-    entries = [entry for meta in found if (entry := _entry(account, meta, keys)) is not None]
+    resigner = Resigner(account)  # reads the logs only for a record a former author wrote
+    entries = [entry for meta in found if (entry := _entry(account, meta, keys, resigner)) is not None]
     entries.sort(key=lambda item: (item.get("week_percent") is None, item.get("week_percent") or 0.0, item["id"]))
     return {"subscriptions": entries}
 
@@ -805,7 +803,7 @@ def mailbox(account: Account, args: Any, context: Context) -> dict[str, Any]:
 
 def change(account: Account, record_id: str, edit: Any, resigner: Resigner | None = None) -> dict[str, Any]:
     """Open the own further subscription, apply `edit(body)` and seal it again (module docstring); its version. With
-    `resigner` (only `repair`) a record of a replaced agent of the user opens as well."""
+    `resigner` (only `resign_replaced`) a record of a replaced agent of the user opens as well."""
     for _attempt in range(2):
         answer = fetch(account, record_id)
         if answer is None:
@@ -893,8 +891,8 @@ def _resign(account: Account, record_id: str, resigner: Resigner) -> bool:
 
 def resign_replaced(account: Account) -> int:
     """After a rotation of `CK` (`credkey`): every further subscription whose newest version a replaced agent of the
-    user wrote is sealed again by the actor (ADR-082 section 9.14); the count. A record that does not open that way, is
-    gone or meets a concurrent write is left as it is."""
+    user wrote is sealed again by the actor (ADR-082 section 9.14); the count. A record that does not open that way or
+    is gone is left as it is (`resign.left`); a refusal of the hub fails the step, which runs again."""
     resigner, done = Resigner(account), 0
     for meta in listed(account):
         if meta["primary"]:
@@ -902,7 +900,7 @@ def resign_replaced(account: Account) -> int:
         try:
             done += _resign(account, meta["id"], resigner)
         except PlatformError as error:
-            if error.code not in LEFT:
+            if not left(error):
                 raise
     return done
 

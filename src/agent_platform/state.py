@@ -34,11 +34,12 @@ import subprocess
 import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from agent_platform.errors import PlatformError
-from agent_runner.crypto.encoding import b64u_decode, b64u_encode
+from agent_runner.crypto.encoding import b64u_decode, b64u_encode, format_time
 from agent_runner.crypto.keys import Identity, ed25519_seed, x25519_private_raw
 
 STATE_FILE = "state.json"
@@ -254,12 +255,26 @@ class Home:
     def replacements_file(self) -> Path:
         return self.path / REPLACEMENTS_FILE
 
-    def note_replacement(self, entry: Mapping[str, Any]) -> None:
-        """Append one replaced pairing to `replacements.jsonl` (`0600`); `delete` never removes it."""
+    def replaced_state(self) -> dict[str, Any] | None:
+        """Before a new pairing's state is stored: the state it replaces, whose private keys are deleted now (`{}` for
+        a damaged state, whose keys cannot be named; None when nothing is paired here)."""
+        try:
+            previous = self.load()
+        except PlatformError as error:
+            return None if error.code == "not_paired" else {}
+        self.delete(str(previous.get("agent_id")), previous.get("key_store"))
+        return previous
+
+    def note_replacement(self, previous: Mapping[str, Any] | None, agent_id: str, reason: str | None) -> None:
+        """Once the new state is stored: one line in `replacements.jsonl` (`0600`; `delete` never removes it) for the
+        state `replaced_state` gave - the replaced agent (null for a damaged state), the new one and the reason."""
+        if previous is None:
+            return
+        entry = {"at": format_time(datetime.now(UTC)), "replaced": previous.get("agent_id"), "agent_id": agent_id}
         self.ensure_dir()
         descriptor = os.open(self.replacements_file, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
         with os.fdopen(descriptor, "a", encoding="utf-8") as handle:
-            handle.write(json.dumps(dict(entry), sort_keys=True) + "\n")
+            handle.write(json.dumps({**entry, "reason": reason}, sort_keys=True) + "\n")
 
     def delete(self, agent_id: str | None, where: object) -> None:
         """Remove the state and the private keys (after `key_revoked`, or before a new pairing)."""

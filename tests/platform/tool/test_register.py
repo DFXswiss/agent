@@ -120,14 +120,10 @@ def test_register_on_a_paired_computer_is_refused_unless_replaced_on_purpose(too
     """ADR-082 section 9.14: `register` (also `--remote`) would replace this computer's pairing as `pair` would."""
     first = pair_user(tool, hub, hub.add_user())
     link, _ = platform_invite(hub)
-    for extra in ([], ["--remote"]):
+    for extra in ([], ["--remote"], ["--own-account"]):
         code, document = tool.run("register", "--display-name", "Ada", *extra, stdin=link)
         assert (code, document["error"], document["agent_id"]) == (1, "already_paired", first["agent_id"]), extra
-    for extra in (
-        ["--replace-pending"],
-        ["--own-account", "--replace", "--reason", "x"],
-        ["--own-account", "--reason", "x"],
-    ):
+    for extra in (["--replace-pending"], ["--own-account", "--reason", "x"], ["--own-account", "--replace"]):
         assert tool.run("register", "--display-name", "Ada", *extra, stdin=link)[1]["error"] == "invalid_argument"
     started = tool.run(
         "register", "--display-name", "Ada", "--remote", "--replace", "--reason", "a new account", stdin=link

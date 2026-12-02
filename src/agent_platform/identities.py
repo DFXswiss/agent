@@ -38,7 +38,7 @@ open).
   re-signer's rule (`agent_platform.resign`: also a record an agent of the user wrote before its successor replaced it,
   ADR-082 section 9.14); records that do not open are left alone, a concurrent write (`version_conflict`,
   `epoch_stale`) waits for the next run. `github accounts` names the rotation of `CK` (`resign.REPAIR`) as `next` of
-  a record whose newest version such an agent wrote (`author_not_writer`).
+  a record whose newest version such an agent wrote (`author_not_writer`, `resign.Resigner.hint`).
 - `names`: how the operations of a task show their identity (`task operations`): the login of an own account, the
   organization of a company account, `other` for anything else.
 """
@@ -59,7 +59,7 @@ from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of, uuid_argument
 from agent_platform.hub import segment
 from agent_platform.reader import excluded
-from agent_platform.resign import REPAIR, Resigner
+from agent_platform.resign import Resigner
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential, verify_credential
 from agent_runner.crypto.encoding import b64u_decode, body_json, format_time, parse_json
 from agent_runner.crypto.errors import CryptoError
@@ -231,7 +231,7 @@ def account_of(body: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _entry(account: Account, meta: Meta, keys: dict[int, bytes]) -> dict[str, Any] | None:
+def _entry(account: Account, meta: Meta, keys: dict[int, bytes], resigner: Resigner) -> dict[str, Any] | None:
     """One identity as `github accounts` prints it; None when an own record is gone meanwhile."""
     listed = {"id": meta.id, "owner_kind": meta.owner_kind, "primary": meta.primary}
     times = {"version": meta.version, "epoch": meta.epoch, "updated_at": meta.updated_at}
@@ -243,9 +243,9 @@ def _entry(account: Account, meta: Meta, keys: dict[int, bytes]) -> dict[str, An
     try:
         _header, body = open_own(account, meta.id, answer, keys)
     except Unverifiable as error:
-        # a replaced agent of the user wrote it last: the rotation of `CK` re-signs it (ADR-082 section 9.14)
-        again = {"next": REPAIR} if error.code == "author_not_writer" else {}
-        return {**listed, "status": "unverifiable", "code": error.code, **again, **times}
+        # the rotation of `CK` as `next` only when it re-signs this record: a replaced agent wrote it (section 9.14)
+        hint = resigner.hint(answer.get("record")) if error.code == "author_not_writer" else {}
+        return {**listed, "status": "unverifiable", "code": error.code, **hint, **times}
     return {**listed, "status": "verified", **account_of(body), **times}
 
 
@@ -253,7 +253,8 @@ def github_accounts(account: Account) -> dict[str, Any]:
     """`github accounts` (module docstring)."""
     identities, defaults, enablement = _listed(account)
     keys = account.cred_keys() if any(meta.owner_kind == USER for meta in identities) else {}
-    entries = [_entry(account, meta, keys) for meta in identities]
+    resigner = Resigner(account)  # reads the logs only for a record a former author wrote
+    entries = [_entry(account, meta, keys, resigner) for meta in identities]
     return {
         "identities": [entry for entry in entries if entry is not None],
         "defaults": defaults,

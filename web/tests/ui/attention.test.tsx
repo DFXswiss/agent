@@ -283,7 +283,12 @@ describe('situation view', () => {
       w.client.on('GET /v1/wraps', () => ({ wraps: [{ ...w.credWrap, created_at: at }] }));
       // the record needs only the user and its `CK` of the task world (no device, no credential store)
       const world = w as unknown as CredWorld;
-      const sealed = await storedRecord(world, 'claude_subscription', { kind: 'setup_token', email: null }, { id: SUB });
+      const sealed = await storedRecord(
+        world,
+        'claude_subscription',
+        { kind: 'setup_token', email: null },
+        { id: SUB },
+      );
       w.client.on(`GET /v1/subscriptions/${SUB}`, () => ({ owner_id: w.me.id, primary: false, record: sealed }));
     };
     const tile = () => screen.getByTestId('overview.count.waiting');

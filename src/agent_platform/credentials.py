@@ -6,7 +6,7 @@
 A record is written as the user: encrypted under the user's newest verified `CK` (self-wraps signed by the identity
 only), signed by the identity as author, `PUT /v1/me/credentials/{kind}` with `expected_version` (the stored version;
 0 for a new record, which keeps the record ID of the stored one). A stored record is read back only when its author is
-the user and its signature verifies under the identity; its body is opened with the `CK` epoch of its header. A
+the user or the actor and its signature verifies under that key; its body is opened with the `CK` epoch of its header. A
 `guard` may decide from the stored record not to write; a `409 version_conflict` is retried once on a re-read record.
 """
 
@@ -214,8 +214,9 @@ def valid_body(kind: str, body: object) -> bool:
 
 
 def read_record(account: Account, kind: str) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
-    """`(stored record, its body)`: the body only when the user, this agent or a former agent of the user authored it
-    and a verified `CK` opens it."""
+    """`(stored record, its body)`: the body only when the user or this agent (the actor) authored it and a verified
+    `CK` opens it - the reader's rule of ADR-082 section 9.5; a record a former agent wrote is opened again once the
+    rotation of `CK` re-signed it (section 9.14), so nothing it wrote is kept or shown before."""
     try:
         answer = account.call("GET", f"/v1/me/credentials/{kind}")
     except PlatformError as error:
@@ -225,9 +226,12 @@ def read_record(account: Account, kind: str) -> tuple[dict[str, Any] | None, dic
     record = answer.get("record")
     if not isinstance(record, dict):
         raise unverified("response_invalid")
+    found = record.get("header")
+    writer = found.get("author") if isinstance(found, dict) else None
+    if writer not in (account.user_id, account.actor):
+        return record, None
     try:
-        found = record.get("header")
-        author = account.author_key(str(found.get("author") if isinstance(found, dict) else None))
+        author = account.key_of(str(writer))
         header = verify_credential(record, author)
         key = account.cred_keys()[int(str(header["epoch"]))]
         body = parse_json(open_credential(key, record, author))

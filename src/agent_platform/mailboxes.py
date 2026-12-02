@@ -38,7 +38,7 @@ from agent_platform.devicereq import choose_device, device_keys, finish, submit,
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of, uuid_argument
 from agent_platform.hub import segment
-from agent_platform.resign import REPAIR, Resigner
+from agent_platform.resign import Resigner, left
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential, verify_credential
 from agent_runner.crypto.encoding import body_json, format_time, parse_json
 from agent_runner.crypto.errors import CryptoError
@@ -46,8 +46,6 @@ from agent_runner.crypto.ids import uuid7
 
 KIND = "mailbox"
 CONCURRENT = frozenset({"version_conflict", "epoch_stale"})
-LEFT = frozenset({"hub_refused", "not_found"})
-"""Codes a re-seal after a rotation leaves a record with (it does not open that way, is gone or written meanwhile)."""
 DEFAULT_PORT = 993
 DEFAULT_WAIT_S = 60
 SHOWN = ("name", "email", "purpose", "imap_host", "imap_port", "imap_user")
@@ -110,8 +108,8 @@ def open_own(
     keys: dict[int, bytes],
     resigner: Resigner | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """The checked header and body of an own mailbox record (module docstring); `Unverifiable` otherwise. Only
-    `repair` passes `resigner`."""
+    """The checked header and body of an own mailbox record (module docstring); `Unverifiable` otherwise. Only the
+    re-seal after a rotation (`resign_replaced`) passes `resigner`."""
     record = answer.get("record")
     header = record.get("header") if isinstance(record, dict) else None
     if (
@@ -138,31 +136,34 @@ def _wgs(body: dict[str, Any]) -> list[str]:
     return list(body.get("use", {"wgs": []})["wgs"])
 
 
-def _opened(account: Account) -> list[tuple[dict[str, Any], dict[str, Any] | str]]:
-    """Every own mailbox still there: `(meta, body)` or `(meta, code)` when it does not open."""
+Opened = tuple[dict[str, Any], dict[str, Any] | str, dict[str, str]]
+"""`(meta, body, {})` of a mailbox that opens, `(meta, code, hint)` of one that does not (`resign.Resigner.hint`)."""
+
+
+def _opened(account: Account) -> list[Opened]:
+    """Every own mailbox still there, opened or with the code why not (`Opened`)."""
     found = listed(account)
     keys = account.cred_keys() if found else {}
-    result: list[tuple[dict[str, Any], dict[str, Any] | str]] = []
+    resigner = Resigner(account)  # reads the logs only for a record a former author wrote
+    result: list[Opened] = []
     for meta in found:
         answer = fetch(account, meta["id"])
         if answer is None:
             continue
         try:
-            result.append((meta, open_own(account, meta["id"], answer, keys)[1]))
+            result.append((meta, open_own(account, meta["id"], answer, keys)[1], {}))
         except Unverifiable as error:
-            result.append((meta, error.code))
+            hint = resigner.hint(answer.get("record")) if error.code == "author_not_writer" else {}
+            result.append((meta, error.code, hint))
     return result
 
 
-def _entry(meta: dict[str, Any], body: dict[str, Any] | str) -> dict[str, Any]:
+def _entry(meta: dict[str, Any], body: dict[str, Any] | str, hint: dict[str, str]) -> dict[str, Any]:
     entry: dict[str, Any] = {"id": meta["id"], "primary": meta["primary"]}
     if isinstance(body, str):
-        # never read for a session while it does not verify (ADR-082 section 9.14); a replaced agent's: re-signed by
-        # the rotation of `CK`
-        found = {**entry, "status": "unverifiable", "code": body}
-        if body == "author_not_writer":
-            found["next"] = REPAIR
-        return found
+        # never read for a session while it does not verify (ADR-082 section 9.14); the rotation of `CK` as `next`
+        # only when it re-signs this record (a replaced agent of the user wrote it)
+        return {**entry, "status": "unverifiable", "code": body, **hint}
     wgs = _wgs(body)
     entry.update({name: body.get(name) for name in SHOWN}, status="verified", wgs=wgs)
     mirror = (meta.get("use") or {}).get("wgs", [])
@@ -173,7 +174,7 @@ def _entry(meta: dict[str, Any], body: dict[str, Any] | str) -> dict[str, Any]:
 
 def overview(account: Account) -> dict[str, Any]:
     """`mailbox list` (module docstring): the primary one first, then by name, the unverifiable ones last."""
-    entries = [_entry(meta, body) for meta, body in _opened(account)]
+    entries = [_entry(meta, body, hint) for meta, body, hint in _opened(account)]
     entries.sort(key=lambda item: (not item["primary"], "name" not in item, item.get("name") or "", item["id"]))
     return {"mailboxes": entries}
 
@@ -185,7 +186,7 @@ def _valid_name(name: str) -> None:
 
 def _unique(account: Account, name: str, record_id: str) -> None:
     """`invalid_argument` for a name that already names another own mailbox (one that opens)."""
-    for meta, body in _opened(account):
+    for meta, body, _hint in _opened(account):
         if meta["id"] != record_id and isinstance(body, dict) and body.get("name") == name:
             raise PlatformError("invalid_argument", reason="name_taken")
 
@@ -234,7 +235,7 @@ def create(account: Account, body: dict[str, Any]) -> dict[str, Any]:
 
 def change(account: Account, record_id: str, edit: Any, resigner: Resigner | None = None) -> dict[str, Any]:
     """Open the own mailbox, apply `edit(body)` and seal it again (module docstring); its version. With `resigner`
-    (only `repair`) a record of a replaced agent of the user opens as well."""
+    (only `resign_replaced`) a record of a replaced agent of the user opens as well."""
     for _attempt in range(2):
         answer = fetch(account, record_id)
         if answer is None:
@@ -353,8 +354,8 @@ def _resign(account: Account, record_id: str, resigner: Resigner) -> bool:
 
 def resign_replaced(account: Account) -> int:
     """After a rotation of `CK` (`credkey`): every further mailbox whose newest version a replaced agent of the user
-    wrote is sealed again by the actor (ADR-082 section 9.14); the count. A record that does not open that way, is gone
-    or meets a concurrent write is left as it is."""
+    wrote is sealed again by the actor (ADR-082 section 9.14); the count. A record that does not open that way or is
+    gone is left as it is (`resign.left`); a refusal of the hub fails the step, which runs again."""
     resigner, done = Resigner(account), 0
     for meta in listed(account):
         if meta["primary"]:
@@ -362,7 +363,7 @@ def resign_replaced(account: Account) -> int:
         try:
             done += _resign(account, meta["id"], resigner)
         except PlatformError as error:
-            if error.code not in LEFT:
+            if not left(error):
                 raise
     return done
 

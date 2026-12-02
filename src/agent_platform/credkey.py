@@ -54,7 +54,7 @@ import argparse
 import secrets
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any, cast
 
 from agent_platform import identities, mailboxes, subscriptions
@@ -63,7 +63,7 @@ from agent_platform.batch import make_wrap
 from agent_platform.commands import Context, Tree
 from agent_platform.credentials import KINDS, valid_body
 from agent_platform.errors import PlatformError
-from agent_platform.resign import Resigner
+from agent_platform.resign import SKEW, Resigner
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential, verify_credential
 from agent_runner.crypto.encoding import b64u_decode, body_json, format_time, parse_json, parse_time
 from agent_runner.crypto.errors import CryptoError, fail
@@ -72,7 +72,6 @@ from agent_runner.crypto.log.state import DEVICE, OrgState
 from agent_runner.crypto.log.verify import VerifiedLog
 from agent_runner.crypto.log.wraps import CRED, WrapSlot, cred_readers
 
-SKEW = timedelta(seconds=300)
 HANDLED_MAX = 256
 FURTHER: tuple[tuple[str, Callable[[Account], int]], ...] = (
     ("github", identities.rewrap_own),

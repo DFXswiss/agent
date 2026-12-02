@@ -28,9 +28,10 @@ browser at any step.
   new agent needs (`pair --wait --return-code`). On an account with a passkey the hub refuses (`not_own_account`): there
   the person's passkey approval decides (concept idea 34).
 
-Secrets never leave as program arguments or in outputs, except the recovery code in its `secret_fields`. A state these
-commands replace is kept in `replacements.jsonl` with the command as its reason (ADR-082 section 9.14); unlike `pair`
-they need no `--replace`: `recover` replaces by its purpose, and `register --own-account` resumes from its own state.
+Secrets never leave as program arguments or in outputs, except the recovery code in its `secret_fields`. Like `pair`,
+`register --own-account` and `recover` refuse on a computer that holds a pairing (`already_paired`) unless `--replace
+--reason` is given (`pairing.guard_existing`, ADR-082 section 9.14) - `register --own-account` resumes its own
+unfinished registration without it - and the replaced state goes with the reason into `replacements.jsonl`.
 """
 
 from __future__ import annotations
@@ -38,7 +39,6 @@ from __future__ import annotations
 import os
 import secrets as random
 from collections.abc import Mapping
-from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
@@ -51,13 +51,13 @@ from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
 from agent_platform.hub import anon_request, refused, segment
 from agent_platform.orgs import genesis, org_join, private_name
-from agent_platform.pairing import DISPLAY_NAME_MAX, JS_TRIM, hub_config, parse_invite
+from agent_platform.pairing import DISPLAY_NAME_MAX, JS_TRIM, guard_existing, hub_config, parse_invite, replace_options
 from agent_platform.security import recovery_new
 from agent_platform.state import Home
 from agent_runner.crypto import agent as agent_crypto
 from agent_runner.crypto import invite as invite_format
 from agent_runner.crypto.bundle import RECOVERY_SLOT, open_bundle, seal_bundle
-from agent_runner.crypto.encoding import b64u_decode, b64u_encode, format_time
+from agent_runner.crypto.encoding import b64u_decode, b64u_encode
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7, uuid7
 from agent_runner.crypto.kdf import kek_from_recovery_code
@@ -124,13 +124,7 @@ class Sealed:
     ) -> None:
         """The state of this agent (a previous state is deleted first and the replacement kept in
         `replacements.jsonl` with `reason`, ADR-082 section 9.14), as after a pairing."""
-        try:
-            previous = home.load()
-            home.delete(str(previous.get("agent_id")), previous.get("key_store"))
-            replaced = {"replaced": previous.get("agent_id"), "agent_id": self.agent_id, "reason": reason}
-            home.note_replacement({"at": format_time(datetime.now(UTC)), **replaced})
-        except PlatformError:
-            pass
+        previous = home.replaced_state()
         where = home.store_keys(self.agent_id, self.agent)
         home.save(
             {
@@ -146,6 +140,7 @@ class Sealed:
                 **extra,
             }
         )
+        home.note_replacement(previous, self.agent_id, reason)
 
 
 def _label(name: str, host: str) -> None:
@@ -215,6 +210,8 @@ def register_own(
     name: str,
     host: str,
     root_key: str | None = None,
+    replace: bool = False,
+    reason: str | None = None,
 ) -> dict[str, Any]:
     """`register --own-account` (module docstring)."""
     origin, code = parse_invite(invite)
@@ -226,6 +223,8 @@ def register_own(
     pending = _pending_account(home, origin, secrets.invite_id)
     if pending is not None:
         return {**pending, "display_name": member, **_found_or_join(home, pending["scope"], invite, member, secrets)}
+    # any other pairing of this computer is replaced only on purpose (ADR-082 section 9.14)
+    reason = guard_existing(home, replace, reason)
     lookup = anon_request(origin, "POST", "/v1/invites/lookup", {"invite_id": secrets.invite_id})
     if lookup.get("registered") is True:
         raise refused("invite_registered", 409)
@@ -241,7 +240,7 @@ def register_own(
     if answer.get("user_id") != user_id or answer.get("agent_id") != sealed.agent_id:
         raise PlatformError("hub_refused", reason="response_invalid")
     extra = {OWN_INVITE: secrets.invite_id, OWN_SCOPE: str(scope)}
-    sealed.store(home, origin, hub_key, root, extra, reason="register --own-account")
+    sealed.store(home, origin, hub_key, root, extra, reason=reason)
     return {
         "agent_id": sealed.agent_id,
         "user_id": user_id,
@@ -300,7 +299,15 @@ def _found_or_join(
 
 
 def recover(
-    home: Home, *, hub: str, code_text: str, name: str, host: str, root_key: str | None = None
+    home: Home,
+    *,
+    hub: str,
+    code_text: str,
+    name: str,
+    host: str,
+    root_key: str | None = None,
+    replace: bool = False,
+    reason: str | None = None,
 ) -> dict[str, Any]:
     """`recover` (module docstring)."""
     try:
@@ -309,6 +316,8 @@ def recover(
     except (ValueError, CryptoError):
         raise PlatformError("invalid_argument") from None
     _label(name, host)
+    # the pairing this computer holds is replaced only on purpose (ADR-082 section 9.14)
+    reason = guard_existing(home, replace, reason)
     hub_key, config_root = hub_config(origin)
     root = _root_key(root_key, config_root)
     try:
@@ -349,7 +358,7 @@ def recover(
         raise
     if answer.get("user_id") != user or answer.get("agent_id") != sealed.agent_id:
         raise PlatformError("hub_refused", reason="response_invalid")
-    sealed.store(home, origin, hub_key, root, reason="recover")
+    sealed.store(home, origin, hub_key, root, reason=reason)
     account = Account.open(home)
     try:
         fresh = recovery_new(account, {})
@@ -450,7 +459,14 @@ def _recover(args: Any, context: Context) -> dict[str, Any]:
     if not text.strip():
         raise PlatformError("invalid_argument")
     return recover(
-        context.home, hub=args.hub, code_text=text, name=args.name, host=args.host, root_key=args.platform_root_key
+        context.home,
+        hub=args.hub,
+        code_text=text,
+        name=args.name,
+        host=args.host,
+        root_key=args.platform_root_key,
+        replace=args.replace,
+        reason=args.reason,
     )
 
 
@@ -477,6 +493,7 @@ def register(tree: Tree) -> None:
     sub.add_argument("--name", default="Claude Code")
     sub.add_argument("--host", default=default_host())
     sub.add_argument("--platform-root-key", help="platform root key (b64u) instead of the hub's")
+    replace_options(sub)
     group = tree.group("agents", "your connected AI agents and the main agents of tasks")
     sub = tree.command(
         group,

@@ -792,8 +792,9 @@ describe('a subscription that does not verify (ADR-082 section 9.14, the inciden
       'nicht prüfbar (author_not_writer)',
     );
     expect(within(broken).getByTestId('subscriptions.unverifiable.why')).toHaveTextContent(
-      'zählt nie als nutzbar und wird keiner Sitzung angeboten. Ein früherer, ersetzter Agent hat es zuletzt ' +
-        'geschrieben. Einmal neu signieren: agent-platform credentials rotate --force',
+      'zählt nie als nutzbar und wird keiner Sitzung angeboten. Wer diese Version geschrieben hat, ist nicht (mehr) ' +
+        'berechtigt. War es ein früherer, inzwischen ersetzter Agent, signiert agent-platform credentials rotate ' +
+        '--force sie neu; sonst das Abo entfernen und neu hinzufügen.',
     );
     expect(account(id(2))).toHaveAttribute('data-usable', 'yes');
     // the table says the same

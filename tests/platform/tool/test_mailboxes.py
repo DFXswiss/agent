@@ -12,7 +12,7 @@ import pytest
 from agent_platform import credentials, creds, devicereq, mailboxes
 from agent_platform.account import Account
 from agent_platform.errors import PlatformError
-from agent_platform.resign import REPAIR
+from agent_platform.resign import Resigner
 from agent_platform.state import Home
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential
 from agent_runner.crypto.encoding import body_json, parse_json
@@ -146,7 +146,8 @@ def test_the_re_seal_after_a_rotation_leaves_what_it_cannot_open(
     add(hub, account.id, sealed(hub, account, body(), author=uuid7()))
     add(hub, account.id, sealed(hub, account, body(), key=b"w" * 32))
     listed = tool.run("mailbox", "list")[1]["mailboxes"]
-    assert [item.get("next") for item in listed if item.get("code") == "author_not_writer"] == [REPAIR]
+    # a foreign author: unverifiable, no repair named (the rotation does not re-sign it)
+    assert [item.get("next") for item in listed if item.get("code") == "author_not_writer"] == [None]
     assert [item.get("next") for item in listed if item.get("code") == "decrypt_failed"] == [None]
     opened = Account.open(Home.from_env(tool.env))
     try:
@@ -154,6 +155,14 @@ def test_the_re_seal_after_a_rotation_leaves_what_it_cannot_open(
         assert state_of(hub).puts == []
         state_of(hub).raw_list = {"mailboxes": [{"id": uuid7(), "primary": False, "use": None}]}
         assert mailboxes.resign_replaced(opened) == 0  # gone between the list and its read
+        state_of(hub).raw_list = None
+        # a record the rule re-signs (the stub stands for a replaced agent's key) that the hub refuses to store: the
+        # step fails and runs again, never "left"
+        monkeypatch.setattr(Resigner, "key", lambda _self, _author, _ts: account.identity.sig_public())
+        state_of(hub).refuse_put = True
+        with pytest.raises(PlatformError) as refused:
+            mailboxes.resign_replaced(opened)
+        assert refused.value.fields["hub_error"] == "forbidden"
 
         def unreachable(*_args: object) -> object:
             raise PlatformError("hub_unreachable")
