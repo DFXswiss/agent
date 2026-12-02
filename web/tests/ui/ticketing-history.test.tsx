@@ -1,0 +1,180 @@
+// ADR-455 section 1 in jsdom: the task tab "History" (HistoryTab.tsx, its registration in index.tsx) – the join of the
+// task's audit rows and its sealed events, the actors, every kind of value, a failed and a partial reading.
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+import { HubError } from '../../src/core/net/signedFetch';
+import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
+import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
+import { tab } from '../../src/ui/task-tabs/history';
+import { HistoryTab } from '../../src/ui/task-tabs/history/HistoryTab';
+import { taskRow, type TaskWorld } from '../core/tasks/world';
+import { defs, entry, label, mount, OTHER, STRANGER, TASK, THIRD, ticketWorld, TOPIC } from './ticketing-kit';
+
+const STRANGER_ID = '0190f000-0000-7000-8000-0000000000ee';
+const DEVICE_ID = '0190f000-0000-7000-8000-0000000000d1';
+const SESSION_ID = '0190f000-0000-7000-8000-0000000000a1';
+
+let seq = 0;
+/** An audit row of the task (`at` seconds after noon). */
+function row(t: TaskWorld, at: number, action: string, detail: Record<string, unknown>, extra = {}) {
+  seq += 1;
+  return {
+    seq,
+    at: `2026-11-21T12:00:${String(at).padStart(2, '0')}.000Z`,
+    actor_id: t.me.id,
+    actor_kind: 'user',
+    action,
+    result: 'ok',
+    org_id: t.org,
+    wg_id: t.wg,
+    task_id: TASK,
+    session_id: null,
+    device_id: null,
+    target_kind: 'task',
+    target_id: TASK,
+    detail,
+    event_id: null,
+    ...extra,
+  };
+}
+
+/** A sealed event of the task (`at` seconds after noon). */
+function sealed(
+  t: TaskWorld,
+  scopeSeq: number,
+  at: number,
+  kind: string,
+  body: unknown,
+  author: string = t.me.id,
+): EventEntry {
+  const ts = `2026-11-21T12:00:${String(at).padStart(2, '0')}.000Z`;
+  return entry(t, t.wg, scopeSeq, { kind, task: TASK, ts, author }, body);
+}
+
+async function world() {
+  const { t } = await ticketWorld();
+  defs(t, 20, TOPIC, [{ id: 'f-points', name: 'Points', type: 'integer' }]);
+  label(t, 21, 'l1', { name: 'Bug' });
+  putTasks(t.store, [taskRow(t, { number: 7 }) as TaskRow, taskRow(t, { task_id: OTHER, number: 12 }) as TaskRow]);
+  return t;
+}
+
+const what = () => screen.getAllByTestId('task.history.what').map((node) => node.textContent);
+const who = () => screen.getAllByTestId('task.history.who').map((node) => node.textContent);
+
+describe('the history tab', () => {
+  it('is registered as a task tab', () => {
+    expect(tab).toMatchObject({ id: 'history', order: 17, labelKey: 'ticketing.history.tab', Component: HistoryTab });
+  });
+
+  it('joins the audit rows and the sealed events with every kind of value and actor', async () => {
+    const t = await world();
+    const rows = [
+      row(t, 1, 'task.create', { captured: true }),
+      row(t, 2, 'task.fields', { status: 'completed' }, { actor_id: SESSION_ID, actor_kind: 'main_agent' }),
+      row(t, 3, 'task.fields', { status: 'todo' }, { actor_id: DEVICE_ID, actor_kind: 'device' }),
+      row(t, 4, 'task.close', {}, { actor_id: null, actor_kind: 'platform' }),
+      row(t, 5, 'task.link', { kind: 'blocks', other_task_id: OTHER, direction: 'in' }, { agent_id: SESSION_ID }),
+      row(t, 6, 'task.unlink', { kind: 'relates', other_task_id: THIRD, direction: 'out' }),
+      row(t, 7, 'task.fields', { assignee_id: t.me.id, topic_id: TOPIC, urgency: 'low' }),
+      row(t, 8, 'task.fields', { topic_id: null }, { actor_id: STRANGER_ID }),
+    ].reverse();
+    t.client.on(`GET /v1/orgs/${t.org}/audit`, () => ({ rows, next_before: null, actors: {} }));
+    putEvents(t.store, t.wg, [
+      sealed(t, 10, 10, 'task.meta', { title: 'Alpha' }),
+      sealed(t, 11, 11, 'task.fields', { values: { 'f-points': 3, 'f-gone': 'x' }, labels: ['l1', 'l9'] }, STRANGER_ID),
+      sealed(t, 12, 12, 'task.fields', { values: {}, labels: [] }),
+      { ...sealed(t, 13, 13, 'task.meta', null), status: 'locked' },
+    ]);
+    mount(t, <HistoryTab orgId={t.org} taskId={TASK} />);
+    expect(screen.getByTestId('task.history.loading')).toBeInTheDocument();
+    expect(screen.getByTestId('task.history')).toHaveAttribute('aria-busy', 'true');
+    await waitFor(() => expect(screen.getByTestId('task.history.list')).toBeInTheDocument());
+    expect(screen.getByTestId('task.history')).toHaveAttribute('aria-busy', 'false');
+    expect(screen.queryByTestId('task.history.partial')).toBeNull();
+    expect(screen.queryByTestId('task.history.empty')).toBeNull();
+    expect(what()).toEqual([
+      'Captured the task',
+      'Ticket status: To do → Completed',
+      'Ticket status: Completed → To do',
+      'Reopened the task',
+      'Closed the task',
+      'Added the link: is blocked by #12',
+      'Removed the link: relates to Another task',
+      'Urgency: not recorded → Low',
+      'Person: not recorded → Ada',
+      'Topic: not recorded → Billing',
+      'Topic: Billing → –',
+      'Title: – → Alpha',
+      'Points: – → 3',
+      'Unknown field: – → x',
+      'Labels: – → Bug, Label',
+      'Points: 3 → –',
+      'Unknown field: x → –',
+      'Labels: Bug, Label → –',
+      expect.stringContaining('locked'),
+    ]);
+    expect(who()[0]).toBe('Ada');
+    expect(who()[1]).toBe('An agent');
+    expect(who()[2]).toBe('An execution device');
+    expect(who()[4]).toBe('The platform');
+    // an author the directory does not name
+    expect(who()[10]).not.toBe('Ada');
+    expect(screen.getAllByTestId('task.history.by-agent')).toHaveLength(2);
+    expect(screen.getAllByTestId('task.history.entry')[0]).toHaveAttribute('data-source', 'audit');
+    expect(screen.getAllByTestId('task.history.time')[0]).toHaveAttribute('dateTime', '2026-11-21T12:00:01.000Z');
+  });
+
+  it('reports a failed reading, retries, and says how far a partial reading went', async () => {
+    const t = await world();
+    let fail = true;
+    t.client.on(`GET /v1/orgs/${t.org}/audit`, () => {
+      if (fail) throw new HubError('unavailable', 503);
+      return { rows: [row(t, 1, 'task.create', { urgency: 'high' })], next_before: null, actors: {} };
+    });
+    // the events have older pages than are read
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: 5 }));
+    mount(t, <HistoryTab orgId={t.org} taskId={TASK} />, 'de');
+    expect(await screen.findByTestId('task.history.error')).toHaveTextContent(
+      'Der Verlauf konnte nicht gelesen werden',
+    );
+    fail = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Erneut versuchen' }));
+    expect(screen.getByTestId('task.history.loading')).toBeInTheDocument();
+    expect(await screen.findByTestId('task.history.partial')).toHaveTextContent('1');
+    expect(what()).toEqual(['Hat die Aufgabe angelegt', expect.stringContaining('Hoch')]);
+  });
+
+  it('says when nothing was recorded, reads without the organization log and waits for the task row', async () => {
+    const t = await world();
+    t.client.on(`GET /v1/orgs/${t.org}/audit`, () => ({ rows: [], next_before: null }));
+    const first = mount(t, <HistoryTab orgId={t.org} taskId={TASK} />);
+    expect(await screen.findByTestId('task.history.empty')).toBeInTheDocument();
+    first.view.unmount();
+
+    // an answer that arrives after the tab is gone is dropped
+    let answer: (value: unknown) => void = () => undefined;
+    t.client.on(`GET /v1/orgs/${t.org}/audit`, () => new Promise((resolve) => (answer = resolve)));
+    const gone = mount(t, <HistoryTab orgId={t.org} taskId={TASK} />);
+    await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/audit`)).toHaveLength(2));
+    gone.view.unmount();
+    await act(async () => answer({ rows: [], next_before: null }));
+    t.client.on(`GET /v1/orgs/${t.org}/audit`, () => ({ rows: [], next_before: null }));
+
+    // an organization the store holds no log of: authors are read as persons
+    t.client.on(`GET /v1/orgs/${STRANGER}/audit`, () => ({ rows: [], next_before: null }));
+    putEvents(t.store, t.wg, [sealed(t, 10, 10, 'task.meta', { title: 'Alpha' })]);
+    const second = mount(t, <HistoryTab orgId={STRANGER} taskId={TASK} />);
+    await waitFor(() => expect(what()).toEqual(['Title: – → Alpha']));
+    expect(screen.queryByTestId('task.history.by-agent')).toBeNull();
+    second.view.unmount();
+
+    // a task the store does not hold yet: no reading until its row arrives
+    mount(t, <HistoryTab orgId={t.org} taskId={THIRD} />);
+    await act(async () => undefined);
+    expect(screen.getByTestId('task.history.loading')).toBeInTheDocument();
+    expect(t.client.of(`GET /v1/orgs/${t.org}/audit`)).toHaveLength(2);
+    act(() => putTasks(t.store, [taskRow(t, { task_id: THIRD }) as TaskRow]));
+    expect(await screen.findByTestId('task.history.empty')).toBeInTheDocument();
+  });
+});

@@ -1,0 +1,191 @@
+// ADR-455 section 4 in jsdom: the links of a task on the task page (TaskLinks.tsx) – both sides with the other task's
+// number and title, "Remove", "Add link" with a task picked by number or title, a retry with the same link, an older
+// hub without the routes and a failed reading.
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+import { HubError } from '../../src/core/net/signedFetch';
+import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
+import { selectRows, TaskLinks } from '../../src/ui/screens/task/TaskLinks';
+import { taskRow, type TaskWorld } from '../core/tasks/world';
+import { meta, mount, OTHER, STRANGER, TASK, THIRD, ticketWorld } from './ticketing-kit';
+
+const FOURTH = '0190f000-0000-7000-8000-000000000004';
+
+function link(id: string, from: string, to: string, kind: string, direction: 'out' | 'in') {
+  return {
+    link_id: id,
+    from_task_id: from,
+    to_task_id: to,
+    kind,
+    created_by: null,
+    created_at: '2026-11-21T12:00:00.000Z',
+    direction,
+  };
+}
+
+async function world() {
+  const { t } = await ticketWorld();
+  const own = taskRow(t, { number: 7 }) as TaskRow;
+  const other = taskRow(t, { task_id: OTHER, number: 12 }) as TaskRow;
+  const third = taskRow(t, { task_id: THIRD }) as TaskRow;
+  putTasks(t.store, [own, other]);
+  meta(t, 10, TASK, { title: 'Own task' });
+  meta(t, 11, OTHER, { title: 'Alpha invoices' });
+  t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => ({ tasks: [own, other, third], next_before: null }));
+  t.client.on(`GET /v1/tasks/${THIRD}`, () => ({ task: third, sessions: [] }));
+  return { t, own };
+}
+
+const items = () => screen.getAllByTestId('task.links.item');
+
+function show(t: TaskWorld, row: TaskRow, writer = true) {
+  return mount(t, <TaskLinks row={row} writer={writer} />);
+}
+
+describe('the links of a task', () => {
+  it('shows every link from both sides with the other task and removes one', async () => {
+    const { t, own } = await world();
+    let links = [
+      link('l1', TASK, OTHER, 'blocks', 'out'),
+      link('l2', THIRD, TASK, 'blocks', 'in'),
+      link('l3', FOURTH, TASK, 'relates', 'in'),
+      { link_id: 'bad' },
+    ];
+    t.client.on(`GET /v1/tasks/${TASK}/links`, () => ({ links }));
+    let refuse = true;
+    t.client.on(`DELETE /v1/tasks/${TASK}/links/l1`, () => {
+      if (refuse) throw new HubError('forbidden', 403);
+      links = links.slice(1);
+      return {};
+    });
+    const { router } = show(t, own);
+    expect(screen.getByTestId('task.links.loading')).toBeInTheDocument();
+    await waitFor(() => expect(items()).toHaveLength(3));
+    expect(items().map((node) => node.getAttribute('data-side'))).toEqual(['blocks', 'blocked-by', 'relates']);
+    // the third task is read from the hub (no number, no title), the fourth stays unknown
+    await waitFor(() =>
+      expect(screen.getAllByTestId('task.links.other').map((node) => node.textContent)).toEqual([
+        '#12 Alpha invoices',
+        'Task',
+        'Another task',
+      ]),
+    );
+    expect(t.client.of(`GET /v1/tasks/${FOURTH}`)).toHaveLength(1);
+    expect(t.client.of(`GET /v1/tasks/${OTHER}`)).toHaveLength(0);
+    expect(screen.queryByTestId('task.links.empty')).toBeNull();
+
+    fireEvent.click(within(items()[0]!).getByTestId('task.links.remove'));
+    expect(await screen.findByTestId('task.links.remove-error')).toHaveAttribute('data-code', 'forbidden');
+    refuse = false;
+    fireEvent.click(within(items()[0]!).getByTestId('task.links.remove'));
+    await waitFor(() => expect(items()).toHaveLength(2));
+    expect(screen.queryByTestId('task.links.remove-error')).toBeNull();
+
+    fireEvent.click(screen.getAllByTestId('task.links.other')[0]!);
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${t.org}/t/${THIRD}`));
+  });
+
+  it('adds a link to a task picked by number or title, retrying the same link', async () => {
+    const { t, own } = await world();
+    let links: unknown[] = [];
+    t.client.on(`GET /v1/tasks/${TASK}/links`, () => ({ links }));
+    let refuse = true;
+    t.client.on(`POST /v1/tasks/${OTHER}/links`, (body) => {
+      if (refuse) throw new HubError('unavailable', 503);
+      const sent = body as { link_id: string };
+      links = [link(sent.link_id, OTHER, TASK, 'blocks', 'out')];
+      return { link: { link_id: sent.link_id } };
+    });
+    show(t, own);
+    expect(await screen.findByTestId('task.links.empty')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('task.links.open'));
+    expect(screen.queryByTestId('task.links.open')).toBeNull();
+    expect(screen.queryByTestId('task.links.candidates')).toBeNull();
+
+    // a number picks among the loaded tasks (never the task itself)
+    fireEvent.change(screen.getByTestId('task.links.search'), { target: { value: '#12' } });
+    await waitFor(() =>
+      expect(screen.getAllByTestId('task.links.candidate').map((node) => node.textContent)).toEqual([
+        '#12 Alpha invoices',
+      ]),
+    );
+    fireEvent.change(screen.getByTestId('task.links.search'), { target: { value: '7' } });
+    expect(await screen.findByTestId('task.links.no-match')).toBeInTheDocument();
+    // a text searches the titles
+    fireEvent.change(screen.getByTestId('task.links.search'), { target: { value: 'alpha' } });
+    await waitFor(() =>
+      expect(screen.getAllByTestId('task.links.candidate').map((node) => node.getAttribute('data-task'))).toEqual([
+        OTHER,
+      ]),
+    );
+
+    // "is blocked by" is written on the other task; a failed send is repeated with the same link ID
+    fireEvent.change(screen.getByTestId('task.links.kind'), { target: { value: 'blocked-by' } });
+    fireEvent.click(screen.getAllByTestId('task.links.candidate')[0]!);
+    expect(await screen.findByTestId('task.links.error')).toHaveAttribute('data-code', 'unavailable');
+    refuse = false;
+    fireEvent.click(screen.getAllByTestId('task.links.candidate')[0]!);
+    await waitFor(() => expect(screen.queryByTestId('task.links.add')).toBeNull());
+    const [first, second] = t.client.of(`POST /v1/tasks/${OTHER}/links`);
+    expect(second!.body).toEqual(first!.body);
+    expect(first!.body).toMatchObject({ to_task_id: TASK, kind: 'blocks' });
+    await waitFor(() => expect(items()).toHaveLength(1));
+    expect(items()[0]).toHaveAttribute('data-side', 'blocks');
+
+    // cancel
+    fireEvent.click(screen.getByTestId('task.links.open'));
+    fireEvent.click(screen.getByTestId('task.links.cancel'));
+    expect(screen.queryByTestId('task.links.add')).toBeNull();
+  });
+
+  it('explains an older hub, a failed reading, and shows links read-only to a reader', async () => {
+    const { t, own } = await world();
+    // no route for the links: the hub answers 404
+    const first = show(t, own);
+    expect(await screen.findByTestId('task.links.unsupported')).toBeInTheDocument();
+    expect(screen.queryByTestId('task.links.open')).toBeNull();
+    first.view.unmount();
+
+    t.client.on(`GET /v1/tasks/${TASK}/links`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    const second = show(t, own);
+    expect(await screen.findByTestId('task.links.load-error')).toHaveAttribute('data-code', 'unavailable');
+    expect(screen.queryByTestId('task.links.open')).toBeNull();
+    second.view.unmount();
+
+    t.client.on(`GET /v1/tasks/${TASK}/links`, () => ({ links: [link('l1', TASK, OTHER, 'duplicates', 'out')] }));
+    show(t, own, false);
+    await waitFor(() => expect(items()).toHaveLength(1));
+    expect(screen.queryByTestId('task.links.remove')).toBeNull();
+    expect(screen.queryByTestId('task.links.open')).toBeNull();
+  });
+
+  it('searches no workgroup where the organization log is not known', async () => {
+    const { t } = await world();
+    const row = taskRow(t, { org_id: STRANGER }) as TaskRow;
+    t.client.on(`GET /v1/tasks/${TASK}/links`, () => ({ links: [] }));
+    show(t, row);
+    fireEvent.click(await screen.findByTestId('task.links.open'));
+    fireEvent.change(screen.getByTestId('task.links.search'), { target: { value: 'alpha' } });
+    expect(await screen.findByTestId('task.links.no-match')).toBeInTheDocument();
+    await act(async () => undefined);
+    expect(t.client.of(`GET /v1/workgroups/${t.wg}/tasks`)).toHaveLength(0);
+  });
+
+  it('selects the stored rows of linked tasks, the same array while they are the same', async () => {
+    const { t } = await world();
+    const none = selectRows('');
+    expect(none(t.store.getState())).toEqual([]);
+    const select = selectRows(`${OTHER},${FOURTH}`);
+    const first = select(t.store.getState());
+    expect(first.map((item) => item.task_id)).toEqual([OTHER]);
+    putTasks(t.store, [taskRow(t, { task_id: THIRD }) as TaskRow]);
+    expect(select(t.store.getState())).toBe(first);
+    putTasks(t.store, [taskRow(t, { task_id: FOURTH }) as TaskRow]);
+    expect(select(t.store.getState()).map((item) => item.task_id)).toEqual([OTHER, FOURTH]);
+    putTasks(t.store, [taskRow(t, { task_id: OTHER, number: 13 }) as TaskRow]);
+    const changed = select(t.store.getState());
+    expect(changed[0]!.number).toBe(13);
+  });
+});

@@ -1,0 +1,594 @@
+// ADR-455 sections 2 and 3 in jsdom: the field kit (hooks, inputs, value texts and hints, label chips), "Fields of this
+// topic" (FieldsDialog) and the custom fields and labels of the task page (TaskCustomFields).
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { type ReactNode, useState } from 'react';
+import { describe, expect, it, vi } from 'vitest';
+import { createI18n } from '../../src/core/i18n';
+import { HubError } from '../../src/core/net/signedFetch';
+import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
+import type { FieldDef, FieldValue } from '../../src/core/tasks/fields';
+import type { Label } from '../../src/core/tasks/labels';
+import { I18nProvider } from '../../src/ui/i18n';
+import { TaskCustomFields } from '../../src/ui/screens/task/TaskCustomFields';
+import { FieldsDialog } from '../../src/ui/screens/tasks/FieldsDialog';
+import {
+  FieldInput,
+  LabelChips,
+  labelClass,
+  type RawValue,
+  rawOf,
+  selectLabelsOf,
+  useDefsByTopic,
+  useFieldDefs,
+  useLabels,
+  useLabelsOf,
+  useTaskFieldSet,
+  valueHints,
+  valueText,
+} from '../../src/ui/screens/tasks/fieldkit';
+import { taskRow, type TaskWorld } from '../core/tasks/world';
+import {
+  accept,
+  defs,
+  fieldSet,
+  label,
+  mount,
+  OTHER,
+  STRANGER,
+  TASK,
+  ticketWorld,
+  TOPIC,
+  TOPIC2,
+} from './ticketing-kit';
+
+// the uniqueness check may be made to fail (the hub reads of `findHolders` never throw by themselves)
+const holders = vi.hoisted(() => ({ fail: false }));
+vi.mock('../../src/core/tasks/fields', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/core/tasks/fields')>();
+  return {
+    ...actual,
+    findHolders: (...args: Parameters<typeof actual.findHolders>) =>
+      holders.fail ? Promise.reject(new Error('boom')) : actual.findHolders(...args),
+  };
+});
+
+const tt = (key: string, params?: Readonly<Record<string, string | number>>) =>
+  params === undefined ? key : `${key} ${JSON.stringify(params)}`;
+
+const PRIO: FieldDef = {
+  id: 'f-prio',
+  name: 'Priority',
+  type: 'single',
+  options: [
+    { id: 'o-a', label: 'Low' },
+    { id: 'o-b', label: 'High', archived: true },
+  ],
+};
+const AREAS: FieldDef = {
+  id: 'f-areas',
+  name: 'Areas',
+  type: 'multi',
+  options: [
+    { id: 'o-x', label: 'Web' },
+    { id: 'o-y', label: 'Hub', archived: true },
+  ],
+};
+const POINTS: FieldDef = { id: 'f-points', name: 'Points', type: 'integer', min: 0, max: 10 };
+const CODE: FieldDef = { id: 'f-code', name: 'Code', type: 'text', unique: true };
+
+describe('the field kit', () => {
+  it('reads raw inputs, value texts and hints', () => {
+    expect(rawOf(AREAS, ['o-x'])).toEqual(['o-x']);
+    expect(rawOf(AREAS, 'o-x')).toEqual([]);
+    expect(rawOf(POINTS, undefined)).toBe('');
+    expect(rawOf(POINTS, ['x'])).toBe('');
+    expect(rawOf(POINTS, 3)).toBe('3');
+    expect(rawOf(PRIO, true)).toBe('true');
+
+    expect(valueText(tt, null, true)).toBe('ticketing.bool.yes');
+    expect(valueText(tt, null, false)).toBe('ticketing.bool.no');
+    expect(valueText(tt, AREAS, ['o-x', 'o-z'])).toBe('Web, ticketing.option.unknown');
+    expect(valueText(tt, null, ['o-x'])).toBe('ticketing.option.unknown');
+    expect(valueText(tt, PRIO, 'o-b')).toBe('High');
+    expect(valueText(tt, CODE, 'C-1')).toBe('C-1');
+    expect(valueText(tt, null, 'free')).toBe('free');
+    expect(valueText(tt, PRIO, 4)).toBe('4');
+
+    expect(valueHints(POINTS, 3)).toEqual([]);
+    expect(valueHints(POINTS, 30)).toEqual(['misfit']);
+    expect(valueHints({ ...PRIO, archived: true }, 'o-b')).toEqual(['archived-field', 'archived-option']);
+    expect(valueHints(AREAS, ['o-x', 'o-y'])).toEqual(['archived-option']);
+    expect(valueHints(CODE, 'C-1')).toEqual([]);
+
+    expect(labelClass(undefined)).toContain('bg-gray-100');
+    expect(labelClass({ id: 'l', name: 'L', color: null, archived: false })).toContain('bg-gray-100');
+    expect(labelClass({ id: 'l', name: 'L', color: 'red', archived: false })).toContain('bg-red-100');
+  });
+
+  it('selects the labels of several organizations, the same map while nothing changed', async () => {
+    const { t } = await ticketWorld();
+    label(t, 10, 'l1', { name: 'Bug', color: 'red' });
+    const select = selectLabelsOf(`${t.org},${STRANGER}`);
+    const first = select(t.store.getState());
+    expect(first.get(t.org)!.map((item) => item.name)).toEqual(['Bug']);
+    expect(first.get(STRANGER)).toEqual([]);
+    expect(select(t.store.getState())).toBe(first);
+    label(t, 11, 'l2', { name: 'Docs' });
+    const second = select(t.store.getState());
+    expect(second).not.toBe(first);
+    expect(second.get(t.org)!.map((item) => item.name)).toEqual(['Bug', 'Docs']);
+  });
+
+  it('pulls definitions, labels and a task set through the hooks, also when a pull fails', async () => {
+    const { t } = await ticketWorld();
+    // the first pull of the org fails (the hooks swallow it), the stranger's scope is unknown to the hub (404)
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    defs(t, 20, TOPIC, [POINTS, CODE]);
+    label(t, 21, 'l1', { name: 'Bug' });
+    const row = taskRow(t, { topic_id: TOPIC }) as TaskRow;
+    function Probe() {
+      const all = useDefsByTopic(t.org);
+      const none = useFieldDefs(t.org, null);
+      const some = useFieldDefs(t.org, TOPIC);
+      const labels = useLabels(t.org);
+      const of = useLabelsOf([t.org, STRANGER]);
+      const set = useTaskFieldSet(row);
+      return (
+        <p data-testid="probe">
+          {[all.size, none.length, some.length, labels.length, of.get(t.org)!.length, of.get(STRANGER)!.length].join()}
+          {` ${JSON.stringify(set)}`}
+        </p>
+      );
+    }
+    mount(t, <Probe />);
+    expect(screen.getByTestId('probe')).toHaveTextContent('1,0,2,1,1,0 {"values":{},"labels":[]}');
+    await waitFor(() => expect(t.client.of(`GET /v1/scopes/${STRANGER}/events`).length).toBeGreaterThan(0));
+    await waitFor(() => expect(t.client.of(`GET /v1/scopes/${t.org}/events`).length).toBeGreaterThan(0));
+    act(() => fieldSet(t, 30, TASK, { 'f-points': 3 }, ['l1']));
+    expect(screen.getByTestId('probe')).toHaveTextContent('{"values":{"f-points":3},"labels":["l1"]}');
+  });
+
+  function Input({ def, held, initial }: { def: FieldDef; held?: FieldValue; initial: RawValue }) {
+    const [value, setValue] = useState<RawValue>(initial);
+    return (
+      <>
+        <FieldInput def={def} value={value} held={held} onChange={setValue} disabled={false} id="in" testId="in" />
+        <output data-testid="out">{JSON.stringify(value)}</output>
+      </>
+    );
+  }
+
+  function show(node: ReactNode) {
+    return render(<I18nProvider value={createI18n('en')}>{node}</I18nProvider>);
+  }
+
+  it('offers the input of each type, an archived option only where it is held', () => {
+    const multi = show(<Input def={AREAS} initial={[]} />);
+    expect(screen.getAllByTestId('in.option').map((node) => node.getAttribute('data-option'))).toEqual(['o-x']);
+    fireEvent.click(screen.getAllByTestId('in.option')[0]!);
+    expect(screen.getByTestId('out')).toHaveTextContent('["o-x"]');
+    fireEvent.click(screen.getAllByTestId('in.option')[0]!);
+    expect(screen.getByTestId('out')).toHaveTextContent('[]');
+    multi.unmount();
+
+    const held = show(<Input def={AREAS} held={['o-y']} initial={['o-y']} />);
+    expect(screen.getAllByTestId('in.option')).toHaveLength(2);
+    held.unmount();
+
+    const single = show(<Input def={PRIO} held="o-b" initial="o-b" />);
+    expect(
+      within(screen.getByTestId('in'))
+        .getAllByRole('option')
+        .map((node) => node.textContent),
+    ).toEqual(['Empty', 'Low', 'High']);
+    fireEvent.change(screen.getByTestId('in'), { target: { value: 'o-a' } });
+    expect(screen.getByTestId('out')).toHaveTextContent('"o-a"');
+    single.unmount();
+
+    const plain = show(<Input def={{ id: 'f', name: 'F', type: 'single' }} initial="" />);
+    expect(within(screen.getByTestId('in')).getAllByRole('option')).toHaveLength(1);
+    plain.unmount();
+
+    const bool = show(<Input def={{ id: 'f', name: 'F', type: 'bool' }} initial="" />);
+    expect(
+      within(screen.getByTestId('in'))
+        .getAllByRole('option')
+        .map((node) => node.getAttribute('value')),
+    ).toEqual(['', 'true', 'false']);
+    bool.unmount();
+
+    const integer = show(<Input def={POINTS} initial="" />);
+    expect(screen.getByTestId('in')).toHaveAttribute('type', 'number');
+    expect(screen.getByTestId('in')).toHaveAttribute('inputmode', 'numeric');
+    expect(screen.getByTestId('in')).toHaveAttribute('step', '1');
+    expect(screen.getByTestId('in')).toHaveAttribute('min', '0');
+    fireEvent.change(screen.getByTestId('in'), { target: { value: '4' } });
+    expect(screen.getByTestId('out')).toHaveTextContent('"4"');
+    integer.unmount();
+
+    const date = show(<Input def={{ id: 'f', name: 'F', type: 'date' }} initial="" />);
+    expect(screen.getByTestId('in')).toHaveAttribute('type', 'date');
+    expect(screen.getByTestId('in')).not.toHaveAttribute('maxlength');
+    date.unmount();
+
+    show(<Input def={CODE} initial="" />);
+    expect(screen.getByTestId('in')).toHaveAttribute('type', 'text');
+    expect(screen.getByTestId('in')).toHaveAttribute('maxlength', '1000');
+    expect(screen.getByTestId('in')).not.toHaveAttribute('inputmode');
+  });
+
+  it('shows label chips: unknown, archived and named ones, nothing without labels', () => {
+    const labels: Label[] = [
+      { id: 'l1', name: 'Bug', color: 'red', archived: false },
+      { id: 'l2', name: 'Old', color: null, archived: true },
+    ];
+    const empty = show(<LabelChips ids={[]} labels={labels} testId="chips" />);
+    expect(screen.queryByTestId('chips')).toBeNull();
+    empty.unmount();
+    show(<LabelChips ids={['l1', 'l2', 'l3']} labels={labels} testId="chips" />);
+    expect(screen.getAllByTestId('chips.chip').map((node) => node.textContent)).toEqual([
+      'Bug',
+      'Old (archived)',
+      'Label',
+    ]);
+  });
+});
+
+describe('fields of this topic', () => {
+  async function dialog(topic: string) {
+    const { t } = await ticketWorld();
+    defs(t, 20, TOPIC, [
+      { id: 'f-points', name: 'Points', type: 'integer', min: 1, max: 5 },
+      PRIO,
+      CODE,
+      { id: 'f-old', name: 'Old', type: 'date', archived: true },
+    ]);
+    const close = vi.fn();
+    mount(t, <FieldsDialog org={t.org} topic={topic} topicName="Billing" onClose={close} />);
+    return { t, close };
+  }
+
+  const field = (id: string) =>
+    screen.getAllByTestId('fields.field').find((node) => node.getAttribute('data-field') === id)!;
+
+  it('edits the fields as a working copy and writes the full set', async () => {
+    const { t, close } = await dialog(TOPIC);
+    expect(screen.getByTestId('fields.dialog')).toHaveTextContent('Billing');
+    expect(screen.queryByTestId('fields.empty')).toBeNull();
+    expect(screen.getAllByTestId('fields.field')).toHaveLength(4);
+    expect(screen.getByTestId('fields.save')).toBeDisabled();
+
+    // rename, range of an integer
+    fireEvent.change(within(field('f-points')).getByTestId('fields.field.name'), { target: { value: 'Story points' } });
+    expect(screen.getByTestId('fields.save')).toBeEnabled();
+    expect(within(field('f-points')).getByTestId('fields.field.min')).toHaveValue(1);
+    fireEvent.change(within(field('f-points')).getByTestId('fields.field.min'), { target: { value: '' } });
+    expect(within(field('f-points')).getByTestId('fields.field.min')).toHaveValue(null);
+    fireEvent.change(within(field('f-points')).getByTestId('fields.field.max'), { target: { value: '8' } });
+    expect(within(field('f-points')).getByTestId('fields.field.max')).toHaveValue(8);
+
+    // unique text off and on
+    const unique = within(field('f-code')).getByTestId('fields.field.unique');
+    expect(unique).toBeChecked();
+    fireEvent.click(unique);
+    expect(within(field('f-code')).getByTestId('fields.field.unique')).not.toBeChecked();
+    fireEvent.click(within(field('f-code')).getByTestId('fields.field.unique'));
+    expect(within(field('f-code')).getByTestId('fields.field.unique')).toBeChecked();
+
+    // archive and restore a field
+    expect(field('f-old')).toHaveAttribute('data-archived', 'true');
+    expect(within(field('f-old')).getByTestId('fields.field.archive')).toHaveTextContent('Restore');
+    fireEvent.click(within(field('f-old')).getByTestId('fields.field.archive'));
+    expect(field('f-old')).toHaveAttribute('data-archived', 'false');
+    fireEvent.click(within(field('f-old')).getByTestId('fields.field.archive'));
+    expect(field('f-old')).toHaveAttribute('data-archived', 'true');
+
+    // options: rename, archive, restore, add
+    const options = () => within(field('f-prio')).getAllByTestId('fields.option');
+    fireEvent.change(within(options()[0]!).getByTestId('fields.option.label'), { target: { value: 'Lowest' } });
+    expect(within(options()[0]!).getByTestId('fields.option.label')).toHaveValue('Lowest');
+    expect(within(options()[0]!).getByTestId('fields.option.archive')).toHaveTextContent('Archive');
+    fireEvent.click(within(options()[0]!).getByTestId('fields.option.archive'));
+    expect(within(options()[0]!).getByTestId('fields.option.archive')).toHaveTextContent('Restore');
+    fireEvent.click(within(options()[1]!).getByTestId('fields.option.archive'));
+    expect(within(options()[1]!).getByTestId('fields.option.archive')).toHaveTextContent('Archive');
+    const add = within(field('f-prio')).getByTestId('fields.option.add');
+    expect(add).toBeDisabled();
+    fireEvent.change(within(field('f-prio')).getByTestId('fields.option.new'), { target: { value: '  Mid ' } });
+    fireEvent.click(add);
+    expect(options()).toHaveLength(3);
+    expect(within(options()[2]!).getByTestId('fields.option.label')).toHaveValue('Mid');
+    expect(within(field('f-prio')).getByTestId('fields.option.new')).toHaveValue('');
+
+    // types: a text becomes a choice (no options yet), a choice another choice (options kept), then an integer
+    fireEvent.change(within(field('f-code')).getByTestId('fields.field.type'), { target: { value: 'single' } });
+    expect(within(field('f-code')).queryByTestId('fields.field.unique')).toBeNull();
+    expect(within(field('f-code')).queryAllByTestId('fields.option')).toHaveLength(0);
+    fireEvent.change(within(field('f-prio')).getByTestId('fields.field.type'), { target: { value: 'multi' } });
+    expect(within(field('f-prio')).getAllByTestId('fields.option')).toHaveLength(3);
+    fireEvent.change(within(field('f-prio')).getByTestId('fields.field.type'), { target: { value: 'integer' } });
+    expect(within(field('f-prio')).queryAllByTestId('fields.option')).toHaveLength(0);
+    expect(within(field('f-prio')).getByTestId('fields.field.min')).toHaveValue(null);
+
+    // a new field
+    expect(screen.getByTestId('fields.new.add')).toBeDisabled();
+    fireEvent.change(screen.getByTestId('fields.new.name'), { target: { value: ' Area ' } });
+    fireEvent.change(screen.getByTestId('fields.new.type'), { target: { value: 'multi' } });
+    fireEvent.click(screen.getByTestId('fields.new.add'));
+    expect(screen.getAllByTestId('fields.field')).toHaveLength(5);
+    expect(screen.getByTestId('fields.new.name')).toHaveValue('');
+    expect(screen.getAllByTestId('fields.field.name').at(-1)).toHaveValue('Area');
+
+    // a refusal of the hub, then input that does not fit (two fields named alike), then the write
+    let refuse = true;
+    t.client.on('POST /v1/events', () => {
+      if (refuse) throw new HubError('forbidden', 403);
+      return accept(t.org)();
+    });
+    fireEvent.click(screen.getByTestId('fields.save'));
+    expect(await screen.findByTestId('fields.error')).toHaveAttribute('data-code', 'forbidden');
+    expect(screen.getByTestId('fields.error')).toHaveTextContent(/could not be saved|Forbidden|forbidden/i);
+    fireEvent.change(screen.getAllByTestId('fields.field.name').at(-1)!, { target: { value: 'points' } });
+    fireEvent.change(within(field('f-points')).getByTestId('fields.field.name'), { target: { value: 'Points' } });
+    expect(screen.queryByTestId('fields.error')).toBeNull();
+    refuse = false;
+    fireEvent.click(screen.getByTestId('fields.save'));
+    expect(await screen.findByTestId('fields.error')).toHaveAttribute('data-code', 'request_invalid');
+    expect(t.client.of('POST /v1/events')).toHaveLength(1);
+    fireEvent.change(screen.getAllByTestId('fields.field.name').at(-1)!, { target: { value: 'Area' } });
+    fireEvent.click(screen.getByTestId('fields.save'));
+    await waitFor(() => expect(close).toHaveBeenCalledTimes(1));
+    expect(t.client.of('POST /v1/events')).toHaveLength(2);
+  });
+
+  it('says when a topic has no fields and closes', async () => {
+    const { close } = await dialog(TOPIC2);
+    expect(screen.getByTestId('fields.empty')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('fields.close'));
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('the custom fields and labels of a task', () => {
+  const FIELDS: FieldDef[] = [
+    POINTS,
+    PRIO,
+    AREAS,
+    CODE,
+    { id: 'f-due', name: 'Due', type: 'date' },
+    { id: 'f-done', name: 'Done', type: 'bool' },
+    { id: 'f-old', name: 'Old', type: 'text', archived: true },
+    { id: 'f-gone', name: 'Gone', type: 'text', archived: true },
+  ];
+
+  async function world(values: Record<string, unknown>, labels: readonly string[] = ['l1', 'l-unknown']) {
+    const { t, research } = await ticketWorld();
+    defs(t, 20, TOPIC, FIELDS);
+    defs(t, 21, TOPIC2, [{ id: 'f-legacy', name: 'Legacy', type: 'text' }]);
+    label(t, 22, 'l1', { name: 'Bug', color: 'red' });
+    label(t, 23, 'l2', { name: 'Docs', color: 'blue' });
+    label(t, 24, 'l3', { name: 'Old', archived: true });
+    fieldSet(t, 30, TASK, values, labels);
+    const row = taskRow(t, { state: 'idle', main_session_id: null, topic_id: TOPIC, number: 7 }) as TaskRow;
+    const other = taskRow(t, { task_id: OTHER, state: 'idle', main_session_id: null, topic_id: TOPIC }) as TaskRow;
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => ({ tasks: [row, other], next_before: null }));
+    return { t, research, row };
+  }
+
+  function panel(t: TaskWorld, row: TaskRow, writer = true) {
+    act(() => putTasks(t.store, [row]));
+    return mount(t, <TaskCustomFields row={row} writer={writer} />);
+  }
+
+  const line = (id: string) =>
+    screen.getAllByTestId('task.custom.field').find((node) => node.getAttribute('data-field') === id)!;
+  const hints = (id: string) =>
+    within(line(id))
+      .queryAllByTestId('task.custom.hint')
+      .map((node) => node.getAttribute('data-hint'));
+
+  it('shows the values with their hints, the values of other topics and the labels', async () => {
+    const { t, row } = await world({
+      'f-points': 20,
+      'f-prio': 'o-b',
+      'f-code': 'C-1',
+      'f-done': true,
+      'f-old': 'kept',
+      'f-legacy': 'L',
+      'f-mystery': 'Z',
+    });
+    fieldSet(t, 31, OTHER, { 'f-code': ' c-1 ' });
+    panel(t, row);
+    expect(screen.getAllByTestId('task.custom.field').map((node) => node.getAttribute('data-field'))).toEqual([
+      'f-points',
+      'f-prio',
+      'f-areas',
+      'f-code',
+      'f-due',
+      'f-done',
+      'f-old',
+    ]);
+    expect(within(line('f-points')).getByTestId('task.custom.value')).toHaveTextContent('20');
+    expect(hints('f-points')).toEqual(['misfit']);
+    expect(within(line('f-prio')).getByTestId('task.custom.value')).toHaveTextContent('High');
+    expect(hints('f-prio')).toEqual(['archived-option']);
+    expect(within(line('f-areas')).getByTestId('task.custom.value')).toHaveTextContent('–');
+    expect(hints('f-areas')).toEqual([]);
+    expect(within(line('f-done')).getByTestId('task.custom.value')).toHaveTextContent('Yes');
+    expect(line('f-old')).toHaveTextContent('Old (archived)');
+    expect(hints('f-old')).toEqual(['archived-field']);
+    expect(within(line('f-old')).queryByTestId('task.custom.edit')).toBeNull();
+    // another task of the topic holds the unique value already (trimmed, any case)
+    await waitFor(() => expect(hints('f-code')).toEqual(['duplicate']));
+    const others = screen.getAllByTestId('task.custom.other');
+    expect(others.map((node) => node.textContent)).toEqual(['LegacyL', 'Unknown fieldZ']);
+    expect(screen.getAllByTestId('task.labels.chips.chip').map((node) => node.textContent)).toEqual(['Bug', 'Label']);
+    expect(screen.queryByTestId('task.labels.empty')).toBeNull();
+  });
+
+  it('edits a value: saves, refuses what does not fit, a duplicate and a failed write, cancels', async () => {
+    const { t, row } = await world({ 'f-points': 2, 'f-prio': 'o-b', 'f-code': 'C-1' });
+    fieldSet(t, 31, OTHER, { 'f-code': 'C-9' });
+    let refuse = false;
+    t.client.on('POST /v1/events', () => {
+      if (refuse) throw new HubError('forbidden', 403);
+      return accept(t.wg)();
+    });
+    panel(t, row);
+    const edit = (id: string) => fireEvent.click(within(line(id)).getByTestId('task.custom.edit'));
+    const input = (id: string) => within(line(id)).getByTestId('task.custom.input');
+    const save = (id: string) => fireEvent.click(within(line(id)).getByTestId('task.custom.save'));
+
+    // the integer: a valid value is written as the full set
+    expect(within(line('f-points')).getByTestId('task.custom.edit')).toHaveAccessibleName('Edit Points');
+    edit('f-points');
+    expect(input('f-points')).toHaveValue(2);
+    fireEvent.change(input('f-points'), { target: { value: '5' } });
+    save('f-points');
+    await waitFor(() => expect(within(line('f-points')).queryByTestId('task.custom.input')).toBeNull());
+    expect(t.client.of('POST /v1/events')).toHaveLength(1);
+
+    // a value out of range is refused before anything is sent; cancel leaves the form
+    edit('f-points');
+    fireEvent.change(input('f-points'), { target: { value: '11' } });
+    // the form leaves the range to the field's own check (`noValidate`), so the click submits
+    save('f-points');
+    expect(await within(line('f-points')).findByTestId('task.custom.error')).toHaveAttribute(
+      'data-code',
+      'request_invalid',
+    );
+    expect(within(line('f-points')).getByTestId('task.custom.error')).toHaveTextContent('does not fit');
+    fireEvent.click(within(line('f-points')).getByTestId('task.custom.cancel'));
+    expect(within(line('f-points')).queryByTestId('task.custom.input')).toBeNull();
+    // "Edit" again clears the error
+    edit('f-points');
+    expect(within(line('f-points')).queryByTestId('task.custom.error')).toBeNull();
+    fireEvent.click(within(line('f-points')).getByTestId('task.custom.cancel'));
+
+    // the single choice keeps the archived option the task holds
+    edit('f-prio');
+    expect(
+      within(input('f-prio'))
+        .getAllByRole('option')
+        .map((node) => node.getAttribute('value')),
+    ).toEqual(['', 'o-a', 'o-b']);
+    fireEvent.click(within(line('f-prio')).getByTestId('task.custom.cancel'));
+
+    // a unique text another task holds is refused; a free one is written
+    edit('f-code');
+    fireEvent.change(input('f-code'), { target: { value: 'c-9' } });
+    save('f-code');
+    expect(await within(line('f-code')).findByTestId('task.custom.error')).toHaveAttribute('data-code', 'duplicate');
+    expect(within(line('f-code')).getByTestId('task.custom.error')).toHaveTextContent('already');
+    fireEvent.change(input('f-code'), { target: { value: 'C-2' } });
+    save('f-code');
+    await waitFor(() => expect(within(line('f-code')).queryByTestId('task.custom.input')).toBeNull());
+    expect(t.client.of('POST /v1/events')).toHaveLength(2);
+
+    // clearing a unique text needs no check; a refused write keeps the form with the reason
+    refuse = true;
+    edit('f-code');
+    fireEvent.change(input('f-code'), { target: { value: '' } });
+    save('f-code');
+    expect(await within(line('f-code')).findByTestId('task.custom.error')).toHaveAttribute('data-code', 'forbidden');
+    expect(within(line('f-code')).getByTestId('task.custom.input')).toBeInTheDocument();
+  });
+
+  it('edits the labels, reports refusals and opens the dialogs', async () => {
+    const { t, row } = await world({ 'f-points': 2 }, ['l3']);
+    let refuse: HubError | null = new HubError('forbidden', 403);
+    t.client.on('POST /v1/events', () => {
+      if (refuse !== null) throw refuse;
+      return accept(t.wg)();
+    });
+    panel(t, row);
+    expect(screen.getAllByTestId('task.labels.chips.chip').map((node) => node.textContent)).toEqual(['Old (archived)']);
+    fireEvent.click(screen.getByTestId('task.labels.edit'));
+    expect(screen.queryByTestId('task.labels.chips')).toBeNull();
+    expect(screen.queryByTestId('task.labels.edit')).toBeNull();
+    const options = () => screen.getAllByTestId('task.labels.picker.option');
+    expect(options().map((node) => node.getAttribute('data-label'))).toEqual(['l1', 'l2', 'l3']);
+    fireEvent.click(options()[0]!);
+    fireEvent.click(options()[2]!);
+    fireEvent.click(screen.getByTestId('task.labels.save'));
+    expect(await screen.findByTestId('task.labels.error')).toHaveAttribute('data-code', 'forbidden');
+    refuse = null;
+    fireEvent.click(screen.getByTestId('task.labels.save'));
+    await waitFor(() => expect(screen.queryByTestId('task.labels.picker')).toBeNull());
+    expect(screen.queryByTestId('task.labels.error')).toBeNull();
+    fireEvent.click(screen.getByTestId('task.labels.edit'));
+    fireEvent.click(screen.getByTestId('task.labels.cancel'));
+    expect(screen.queryByTestId('task.labels.picker')).toBeNull();
+
+    // "Fields of this topic" and "Manage labels" (one dialog at a time)
+    fireEvent.click(screen.getByTestId('task.custom.define'));
+    expect(screen.getByTestId('fields.dialog')).toHaveTextContent('Billing');
+    expect(screen.queryByTestId('task.custom.define')).toBeNull();
+    expect(screen.queryByTestId('task.labels.manage')).toBeNull();
+    fireEvent.click(screen.getByTestId('fields.close'));
+    fireEvent.click(screen.getByTestId('task.labels.manage'));
+    expect(screen.getByTestId('labels.dialog')).toBeInTheDocument();
+    expect(screen.queryByTestId('task.custom.define')).toBeNull();
+    fireEvent.click(screen.getByTestId('labels.close'));
+    expect(screen.queryByTestId('labels.dialog')).toBeNull();
+  });
+
+  it('explains labels a task cannot take (a held text that no longer fits)', async () => {
+    const { t, row } = await world({ 'f-legacy': 'two\nlines' }, []);
+    t.client.on('POST /v1/events', accept(t.wg));
+    panel(t, row);
+    expect(screen.getByTestId('task.labels.empty')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('task.labels.edit'));
+    expect(screen.queryByTestId('task.labels.empty')).toBeNull();
+    fireEvent.click(screen.getByTestId('task.labels.save'));
+    expect(await screen.findByTestId('task.labels.error')).toHaveAttribute('data-code', 'request_invalid');
+    expect(t.client.of('POST /v1/events')).toHaveLength(0);
+  });
+
+  it('is read-only to a reader and explains a task without a topic or without fields', async () => {
+    const { t } = await world({});
+    const loose = taskRow(t, { state: 'idle', main_session_id: null, topic_id: null }) as TaskRow;
+    const first = panel(t, loose, false);
+    expect(screen.getByTestId('task.custom.empty')).toHaveTextContent('Choose a topic');
+    expect(screen.queryByTestId('task.custom.define')).toBeNull();
+    expect(screen.queryByTestId('task.labels.edit')).toBeNull();
+    expect(screen.getByTestId('task.labels.manage')).toBeInTheDocument();
+    first.view.unmount();
+
+    const bare = taskRow(t, {
+      state: 'idle',
+      main_session_id: null,
+      topic_id: '0190f000-0000-7000-8000-0000000000c9',
+    }) as TaskRow;
+    panel(t, bare, false);
+    expect(screen.getByTestId('task.custom.empty')).toHaveTextContent('This topic has no custom fields yet.');
+    expect(screen.getByTestId('task.custom.define')).toBeInTheDocument();
+  });
+
+  it('reads no other workgroups where the organization log is not known, and survives a failed check', async () => {
+    const { t } = await world({ 'f-code': 'C-1' });
+    defs(t, 40, TOPIC, [CODE], STRANGER);
+    const row = taskRow(t, { org_id: STRANGER, state: 'idle', main_session_id: null, topic_id: TOPIC }) as TaskRow;
+    const first = panel(t, row);
+    expect(within(line('f-code')).getByTestId('task.custom.value')).toHaveTextContent('C-1');
+    await act(async () => undefined);
+    expect(t.client.of(`GET /v1/workgroups/${t.wg}/tasks`)).toHaveLength(0);
+    first.view.unmount();
+
+    holders.fail = true;
+    try {
+      const own = taskRow(t, { state: 'idle', main_session_id: null, topic_id: TOPIC }) as TaskRow;
+      panel(t, own);
+      await act(async () => undefined);
+      expect(hints('f-code')).toEqual([]);
+      fireEvent.click(within(line('f-code')).getByTestId('task.custom.edit'));
+      fireEvent.change(within(line('f-code')).getByTestId('task.custom.input'), { target: { value: 'C-3' } });
+      fireEvent.click(within(line('f-code')).getByTestId('task.custom.save'));
+      expect(await within(line('f-code')).findByTestId('task.custom.error')).toHaveAttribute('data-code');
+    } finally {
+      holders.fail = false;
+    }
+  });
+});
