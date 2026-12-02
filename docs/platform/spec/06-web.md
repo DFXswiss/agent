@@ -1182,6 +1182,19 @@ shows "as <login>, triggered by <member>" (or "a company account of <org>", "ano
 reads "some devices of this organization must be updated first". A job re-seals own non-primary records under the
 newest `CK` after a rotation.
 
+**Which account writes (ADR-113).** On the screen **GitHub** of an organization each company account shows the
+workgroups it is enabled for ("Enabled for", "Every workgroup (set by an older hub)" while the hub sends no
+enablement); admins choose them ("Choose workgroups", checkboxes of the organization's active workgroups,
+`PUT /v1/github-identities/{id}/workgroups`). A private organization shows instead that every GitHub action uses the
+own account of the person who gives the instruction, and offers no company account. The workgroup's default and the
+composer's "GitHub account" offer only company accounts enabled for the workgroup, none in a private organization,
+where a line says that commits, pushes, pull requests and comments always use the person's own account. The task
+header names the account that acts – the chosen one or, for "Automatic", the enabled workgroup or organization default,
+else "the own GitHub account of the person who gives the instruction" – and, for a company account, that it commits,
+signs and opens the pull requests and names that person as co-author. Each row of the pull-request list says which
+GitHub account opened it ("Opened by the GitHub account <login>", `opened_by` of `github.pull_status`). German and
+English.
+
 ### 8.2 Model access
 
 - Preference (`auto`, `subscription`, `api_key`, `platform`) and model choice (`PUT /v1/me/settings`). Allowed model

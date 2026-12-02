@@ -314,6 +314,17 @@
               "type": "string",
               "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?Z$"
             },
+            "opened_by": {
+              "description": "ADR-113: the GitHub login that opened the pull request (GitHub's user.login), null when GitHub names none; absent from a runner before ADR-113",
+              "anyOf": [
+                {
+                  "$ref": "../ops/objects.json#/$defs/github_login"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "migrations": {
               "$ref": "#/$defs/migration_check"
             }

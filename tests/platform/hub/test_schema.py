@@ -523,6 +523,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     ],
     # default GitHub identities of orgs and workgroups (KOR-47, migration 0022)
     "github_default": [("scope", T), ("scope_id", U), ("identity_id", U), ("set_by", U), ("set_at", TS)],
+    # the workgroups a company GitHub record is enabled for (ADR-113, migration 0060)
+    "github_enablement": [("identity_id", U), ("wg_id", U), ("set_by", U), ("set_at", TS)],
     # own rights profiles of orgs and workgroups (KOR-51, migration 0036, ADR-094)
     "agent_profile": [
         ("scope", T),
@@ -912,6 +914,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "device_response": ("request_id", "seq"),
     "credential_notice": ("device_id", "owner_id", "kind"),
     "github_default": ("scope", "scope_id"),
+    "github_enablement": ("identity_id", "wg_id"),
     "agent_profile": ("scope", "scope_id", "name"),
     "task_mode": ("task_id", "mode"),
     "metric_sample": ("entity_kind", "entity_id", "ts"),

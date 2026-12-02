@@ -1,15 +1,21 @@
-// The GitHub identity of a task (ADR-078 section 3): its chosen identity ("Automatic" without a choice, "another
-// account" when the browser cannot name it), and for writers of the workgroup "Change" – the identities the task may
-// use or "Automatic" – saved with `PUT /v1/tasks/{task}/github-identity` (`409 peer_outdated` names the devices to
-// update, `403 identity_forbidden` is refused by the hub).
+// The GitHub identity of a task (ADR-078 section 3, ADR-113): which account acts for it – its chosen identity, or for
+// "Automatic" the account that applies (the workgroup's or organization's company account when it is enabled for the
+// workgroup, else "the own account of the person who gives the instruction"); "another account" when the browser
+// cannot name it. A company account comes with the line that it commits and opens the pull requests and names the
+// person who gave the instruction as co-author; a private organization with the line that every GitHub action uses
+// that person's own account. Writers of the workgroup may "Change" it – the identities the task may use or
+// "Automatic" – saved with `PUT /v1/tasks/{task}/github-identity` (`409 peer_outdated` names the devices to update,
+// `403 identity_forbidden` is refused by the hub).
 import { useState } from 'react';
-import { setTaskIdentity } from '../../../core/github/identities';
+import { automaticIdentity, setTaskIdentity } from '../../../core/github/identities';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import { AUTOMATIC, IdentityChoice } from '../../composer/IdentityChoice';
+import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { IdentityName, useIdentities } from '../../settings/sections/github/identities';
 import { ChangeFailed } from '../github-accounts/Outdated';
+import { useOrgView } from '../tasks/hooks';
 
 const BUTTON = 'min-h-11 rounded border border-gray-300 px-3 text-sm';
 
@@ -25,7 +31,17 @@ export function TaskIdentity({
   const { app } = useAppEnv();
   const { t } = useI18n();
   useIdentities();
+  const identities = useStore((state) => state.githubIdentities, app.store);
+  const { state: log } = useOrgView(row.org_id);
+  const isPrivate = log === null || log.private;
   const chosen = row.github_identity ?? null;
+  const automatic = automaticIdentity(identities.defaults, identities.enablement, {
+    org: row.org_id,
+    wg: row.wg_id,
+    private: isPrivate,
+  });
+  const acting = chosen ?? automatic;
+  const company = acting !== null && isCompany(identities.identities, acting);
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState(chosen ?? AUTOMATIC);
   const [busy, setBusy] = useState(false);
@@ -43,13 +59,15 @@ export function TaskIdentity({
     }
   };
   return (
-    <div className="flex flex-col gap-2 text-sm" data-testid="task.identity">
+    <div className="flex flex-col gap-2 text-sm" data-testid="task.identity" data-company={company ? 'true' : 'false'}>
       <p className="flex flex-wrap items-center gap-2">
         <span>{t('identities.task.current')}</span>
-        {chosen === null ? (
-          <span data-testid="task.identity.automatic">{t('identities.task.automatic')}</span>
+        {chosen === null && <span data-testid="task.identity.automatic">{t('identities.task.automatic')}</span>}
+        {acting !== null ? (
+          <IdentityName id={acting} orgName={orgName} />
         ) : (
-          <IdentityName id={chosen} orgName={orgName} />
+          // until the organization's log is known the browser cannot tell which account "Automatic" names
+          log !== null && <span data-testid="task.identity.own">{t('identities.task.own')}</span>
         )}
         {writer && !editing && (
           <button
@@ -65,10 +83,21 @@ export function TaskIdentity({
           </button>
         )}
       </p>
+      {log !== null && log.private && (
+        <p className="text-xs text-gray-600" data-testid="task.identity.private">
+          {t('identities.task.private')}
+        </p>
+      )}
+      {company && (
+        <p className="text-xs text-gray-600" data-testid="task.identity.company">
+          {t('identities.task.company')}
+        </p>
+      )}
       {editing && (
         <div className="flex flex-wrap items-end gap-2">
           <IdentityChoice
             org={row.org_id}
+            wg={row.wg_id}
             orgName={orgName}
             value={value}
             onChange={setValue}
@@ -98,4 +127,9 @@ export function TaskIdentity({
       {failed !== null && <ChangeFailed org={row.org_id} error={failed} testId="task.identity.failed" />}
     </div>
   );
+}
+
+/** The identity is a company record the browser knows. */
+function isCompany(identities: readonly { readonly id: string; readonly status: string }[], id: string): boolean {
+  return identities.some((item) => item.id === id && item.status === 'company');
 }

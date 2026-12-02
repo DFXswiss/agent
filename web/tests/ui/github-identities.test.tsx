@@ -29,7 +29,7 @@ import { labelDevice } from './device-labels';
 
 type World = { t: CredWorld; hub: IdentityHub };
 
-async function setup(options: { member?: boolean } = {}): Promise<World> {
+async function setup(options: { member?: boolean; private?: boolean } = {}): Promise<World> {
   const w = await world(options);
   const { t } = w;
   t.client.on('GET /v1/me/devices', () => ({
@@ -399,6 +399,104 @@ describe('company accounts', () => {
   });
 });
 
+describe('which account writes (ADR-113)', () => {
+  it('lets admins enable a company account for workgroups and shows members where it is enabled', async () => {
+    const { t, hub } = await setup();
+    company(hub, COMPANY);
+    hub.enablement = [];
+    // a second workgroup without a name, and the name of the default one: the options are sorted by name
+    const unnamed = '0190f000-0000-7000-8000-0000000000f8';
+    await t.world.batch(t.me, [{ type: 'wg_create', wg: unnamed, epoch: 1 }]);
+    setLog(t.store, t.org, t.world.log!);
+    putEvents(t.store, t.org, [
+      {
+        org: t.org,
+        scopeId: t.org,
+        scopeSeq: 1,
+        receivedAt: null,
+        event: {},
+        status: 'verified',
+        code: null,
+        header: { id: 'w1', kind: 'wg.profile', wg: t.wg, author: t.me.id },
+        body: { name: 'Main' },
+      },
+    ]);
+    companyPage(t);
+    const item = await screen.findByTestId('company-github.item');
+    await waitFor(() =>
+      expect(within(item).getByTestId('company-github.workgroups')).toHaveTextContent('Not enabled for any workgroup'),
+    );
+    fireEvent.click(screen.getByTestId('company-github.workgroups.edit'));
+    fireEvent.click(screen.getByTestId('company-github.workgroups.cancel'));
+    expect(screen.queryByTestId('company-github.workgroups.form')).toBeNull();
+    fireEvent.click(screen.getByTestId('company-github.workgroups.edit'));
+    const options = screen.getAllByTestId('company-github.workgroups.option');
+    expect(options.map((option) => option.dataset.wg)).toEqual([unnamed, t.wg]); // the ID of the unnamed one sorts first
+    const main = options.find((option) => option.dataset.wg === t.wg)!;
+    fireEvent.click(main);
+    fireEvent.click(main);
+    fireEvent.click(main);
+    fireEvent.click(screen.getByTestId('company-github.workgroups.save'));
+    await waitFor(() => expect(screen.getByTestId('company-github.workgroups')).toHaveTextContent('Enabled for: Main'));
+    const puts = t.client.of(`PUT /v1/github-identities/${COMPANY}/workgroups`);
+    expect(puts.at(-1)!.body).toEqual({ wg_ids: [t.wg] });
+  });
+
+  it('shows members the enabled workgroups without controls', async () => {
+    const { t, hub } = await setup({ member: true });
+    company(hub, COMPANY);
+    companyPage(t);
+    const item = await screen.findByTestId('company-github.item');
+    expect(within(item).getByTestId('company-github.workgroups')).toHaveTextContent('Every workgroup');
+    expect(within(item).queryByTestId('company-github.workgroups.edit')).toBeNull();
+    hub.enablement = [{ identity_id: COMPANY, wg_id: t.wg }];
+    const other = await setup({ member: true });
+    company(other.hub, COMPANY);
+    other.hub.enablement = [{ identity_id: COMPANY, wg_id: other.t.wg }];
+    companyPage(other.t);
+    await waitFor(() =>
+      expect(screen.getAllByTestId('company-github.workgroups').at(-1)).toHaveTextContent(other.t.wg),
+    );
+  });
+
+  it('offers no company account in a private organization and says so', async () => {
+    const { t, hub } = await world({ private: true });
+    t.client.on('GET /v1/me/devices', () => ({ devices: [] }));
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_after: null, head: 0 }));
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_after: null, head: 0 }));
+    own(hub, OWN, await sealed(t), { primary: true });
+    company(hub, COMPANY);
+    companyPage(t);
+    expect(await screen.findByTestId('company-github.private')).toHaveTextContent('private organization');
+    expect(screen.queryByTestId('company-github.add')).toBeNull();
+    mount(t, wgRoutes as never, `/o/${t.org}/w/${t.wg}/settings`);
+    expect(await screen.findByTestId('wg-settings.github.private')).toBeVisible();
+    expect(screen.queryByTestId('wg-settings.github.select')).toBeNull();
+    t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({ devices: [{}] }));
+    mount(t, [{ path: '/', element: <Composer org={t.org} wg={t.wg} /> }], '/');
+    const select = await screen.findByTestId('composer.identity');
+    expect(within(select).getAllByRole('option')).toHaveLength(2); // Automatic and the own account
+    expect(screen.getByTestId('composer.identity.private')).toHaveTextContent(
+      'always use the own GitHub account of the person who gives the instruction',
+    );
+  });
+
+  it('says what a company account does and offers only the accounts enabled for the workgroup', async () => {
+    const { t, hub } = await setup();
+    own(hub, OWN, await sealed(t), { primary: true });
+    company(hub, COMPANY);
+    company(hub, SECOND);
+    hub.enablement = [{ identity_id: COMPANY, wg_id: t.wg }];
+    t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({ devices: [{}] }));
+    mount(t, [{ path: '/', element: <Composer org={t.org} wg={t.wg} /> }], '/');
+    const select = await screen.findByTestId('composer.identity');
+    await waitFor(() => expect(within(select).getAllByRole('option')).toHaveLength(3));
+    expect(screen.queryByTestId('composer.identity.company')).toBeNull();
+    fireEvent.change(select, { target: { value: COMPANY } });
+    expect(screen.getByTestId('composer.identity.company')).toHaveTextContent('co-author');
+  });
+});
+
 describe('workgroup default', () => {
   it('lets writers choose a company account of the org and names outdated devices', async () => {
     const { t, hub } = await setup();
@@ -477,7 +575,7 @@ describe('the identity of a task', () => {
     expect(t.client.of('POST /v1/tasks')[0]!.body).toMatchObject({ github_identity: COMPANY });
   });
 
-  async function taskPage(row: Partial<TaskRow>, options: { member?: boolean } = {}) {
+  async function taskPage(row: Partial<TaskRow>, options: { member?: boolean; private?: boolean } = {}) {
     const w = await setup(options);
     const { t, hub } = w;
     own(hub, OWN, await sealed(t), { primary: true });
@@ -515,14 +613,46 @@ describe('the identity of a task', () => {
     expect(await screen.findByTestId('task.identity.automatic')).toBeVisible();
   });
 
+  it('names the account "Automatic" acts with: the enabled workgroup default, else the own account', async () => {
+    const { t, hub } = await taskPage({ github_identity: null });
+    expect(await screen.findByTestId('task.identity.own')).toHaveTextContent('own GitHub account');
+    expect(screen.getByTestId('task.identity')).toHaveAttribute('data-company', 'false');
+    expect(screen.queryByTestId('task.identity.private')).toBeNull();
+    hub.defaults = [{ scope: 'wg', scope_id: t.wg, identity_id: COMPANY, set_by: t.me.id, set_at: TS }];
+    fireEvent.click(screen.getByTestId('task.identity.change')); // the choice loads the identities again
+    await waitFor(() => expect(screen.getByTestId('task.identity')).toHaveAttribute('data-company', 'true'));
+    expect(screen.getByTestId('task.identity.company')).toHaveTextContent('co-author');
+  });
+
   it('names company accounts and accounts the browser cannot name', async () => {
     const { t } = await taskPage({ github_identity: COMPANY }, { member: true });
     await waitFor(() => expect(screen.getByTestId('identities.name')).toHaveAttribute('data-kind', 'company'));
     expect(screen.getByTestId('identities.name')).toHaveTextContent('a company account of the organization');
+    expect(screen.getByTestId('task.identity.company')).toBeVisible();
     act(() => noteCompanyLogin(t.store, COMPANY, 'acme-bot'));
     expect(screen.getByTestId('identities.name')).toHaveTextContent('acme-bot, a company account of');
     act(() => putTasks(t.store, [{ ...t.store.getState().tasks.tasks[TASK]!, github_identity: SECOND }]));
     expect(screen.getByTestId('identities.name')).toHaveTextContent('another account');
+  });
+
+  it('says in a private organization that the own account always acts', async () => {
+    await taskPage({ github_identity: null }, { private: true });
+    expect(await screen.findByTestId('task.identity.private')).toHaveTextContent('always use the own GitHub account');
+    expect(screen.getByTestId('task.identity.own')).toBeVisible();
+  });
+
+  it('claims neither a private organization nor the own account while the log is not verified', async () => {
+    const { t } = await taskPage({ github_identity: null });
+    expect(await screen.findByTestId('task.identity.own')).toBeVisible();
+    act(() =>
+      t.store.update('orgs', (orgs) => ({
+        ...orgs,
+        byId: { ...orgs.byId, [t.org]: { ...orgs.byId[t.org]!, log: null } },
+      })),
+    );
+    await waitFor(() => expect(screen.queryByTestId('task.identity.own')).toBeNull());
+    expect(screen.queryByTestId('task.identity.private')).toBeNull();
+    expect(screen.getByTestId('task.identity.automatic')).toBeVisible();
   });
 });
 

@@ -171,6 +171,33 @@ def test_make_platform_test_leaves_one_core_free(monkeypatch: pytest.MonkeyPatch
     assert workers == max(1, cores - 1)
 
 
+def test_the_disks_of_a_work_vm_run_write_through() -> None:
+    """HOT-61: every virtio disk (at boot and attached later, whole disks only) is set to write through, so the guest
+    sends no flush requests (each one an fsync of the disk image on the host); provisioning installs the rule and
+    applies it before the packages."""
+    rule = FILES / "etc" / "udev" / "rules.d" / "60-workvm-write-through.rules"
+    lines = [line for line in rule.read_text(encoding="utf-8").splitlines() if line and not line.startswith("#")]
+    assert lines == [
+        'ACTION=="add|change", SUBSYSTEM=="block", KERNEL=="vd[a-z]*", ENV{DEVTYPE}=="disk",'
+        ' ATTR{queue/write_cache}="write through"'
+    ]
+    text = PROVISION.read_text(encoding="utf-8")
+    install = '"$FILES/etc/udev/rules.d/60-workvm-write-through.rules" /etc/udev/rules.d/60-workvm-write-through.rules'
+    assert install in text
+    trigger = "udevadm trigger --action=change --subsystem-match=block"
+    assert text.index(install) < text.index("udevadm control --reload") < text.index(trigger)
+    assert text.index(trigger) < text.index("udevadm settle") < text.index("apt-get update")
+
+
+def test_session_vms_keep_their_flushes() -> None:
+    """HOT-61: the rule belongs to the work image only; the golden of the session VMs keeps write back (its state
+    must survive a power cut, 37 flushes per second measured for all session VMs together)."""
+    images = FILES.parents[1]
+    assert not list((images / "files").rglob("*write-through*"))
+    golden = [images / "golden.yaml", *sorted((images / "provision").rglob("*.sh"))]
+    assert all("write_cache" not in path.read_text(encoding="utf-8") for path in golden)
+
+
 def test_provisioning_installs_the_slices_and_the_guest_agent_drop_in() -> None:
     text = PROVISION.read_text(encoding="utf-8")
     for name in ("workvm-control.slice", "workvm-jobs.slice", "lima-guestagent.service.d/workvm-control.conf"):

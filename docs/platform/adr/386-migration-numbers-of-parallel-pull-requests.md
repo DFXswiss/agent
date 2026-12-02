@@ -1,11 +1,12 @@
 # ADR-386: Migration numbers of parallel pull requests - checked before the merge, renumbered by the branch
 
-Status: Proposed (2026-12-01). Section 2 is built with this pull request; sections 1 and 3 to 5 are proposed and are
-built in the next stages of HOT-54 once the owner decides them.
+Status: Accepted (2026-12-02; the owner took section 1: the gapless numbers stay, a collision is checked before the
+merge and the branch that is not merged yet takes the free number by itself). Section 2 built with #386, section 3 in
+the branch keeper, section 4 in the harness rules; section 5 rests with the CI task (#285).
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
-- Summary: On 2026-12-01 two pull requests merged three minutes apart each brought runner migration 0049; develop then had the number twice and no runner of it started (`migration_invalid`). GitHub showed both as free of conflicts because the files are named differently, and no test runs at the merge. The gapless numbering stays - checksums, `schema_version`, the restore of backups and the separate runner and hub series rely on it. Instead every open pull request now carries the commit status `agent/migrations` and its state on the platform's "Pull requests" page says "Not mergeable" when its migration number is taken on the base, leaves a gap, is used twice or when it changes a migration the base has - with the number to take - and names other open pull requests that take the same number. Proposed: the status becomes a required check of develop with "up to date before merging", the branch keeper renames a branch's own new migration to the free number when it brings the base in, the harness tells agents how to name migrations and to leave references to merged migrations and ADRs alone, and the CI checks run on the merge result
+- Summary: On 2026-12-01 two pull requests merged three minutes apart each brought runner migration 0049; develop then had the number twice and no runner of it started (`migration_invalid`). GitHub showed both as free of conflicts because the files are named differently, and no test runs at the merge. The gapless numbering stays - checksums, `schema_version`, the restore of backups and the separate runner and hub series rely on it. Instead every open pull request now carries the commit status `agent/migrations` and its state on the platform's "Pull requests" page says "Not mergeable" when its migration number is taken on the base, leaves a gap, is used twice or when it changes a migration the base has - with the number to take - and names other open pull requests that take the same number. Decided on 2026-12-02 and built: the branch keeper renames a branch's own new migration to the free number when it brings the base in (or names the free number when it cannot merge), the harness tells agents how to name migrations and to leave references to merged migrations and ADRs alone, and agent/migrations becomes a required check of develop with "up to date before merging" (a setting of the owner); the CI checks on the merge result rest with the CI task
 
 Implements HOT-54. Builds on ADR-027 §5 (a later migration takes the next free number; duplicates are refused at the
 merge and the rebasing branch renumbers its own unreleased file - the refusal was never built after the merge script
@@ -44,7 +45,7 @@ What relies on the gapless series today:
 
 ## Decision
 
-### 1. The numbering stays; collisions are refused at the merge and resolved by the branch (proposed)
+### 1. The numbering stays; collisions are refused at the merge and resolved by the branch (decided 2026-12-02)
 
 The series stay `NNNN_<name>.sql`, gapless from 0001, one per store. Merge order decides the numbers: whoever is merged
 first keeps the number, the other branch takes the next free one before it can be merged. Nobody gives numbers by hand:
@@ -54,11 +55,12 @@ first keeps the number, the other branch takes the next free one before it can b
   to date before merging" (a setting of the repository, made by the owner). Without "up to date" a status computed
   before the other merge would still be green - exactly the three minutes between #320 and #370; with it GitHub accepts
   the merge only of a head that contains the current base, and that head is checked again;
-- **renumbering by the branch** (section 3): when the branch keeper brings the base into a task branch and the merged
-  tree has only `taken`, `duplicate` or `gap` findings of the branch's own new migrations, it renames those files to the
-  free numbers in the same merge commit. The bytes stay the same, so the checksum does; no lasting database has applied
-  a migration that is not merged. References to the old stem `NNNN_<name>` are rewritten only in the files the branch
-  itself adds or changes, never in files of the base.
+- **renumbering by the branch** (section 3): when the branch keeper brings the base into a task branch and a new
+  migration of the branch is `taken`, `duplicate` or `gap`, it renumbers the branch's new migrations of that series from
+  the free number, in their order, in the same merge commit; other findings (`changed`, `name`) are only named. A
+  renamed migration keeps its bytes, so its checksum stays; no lasting database has applied a migration that is not
+  merged. References to the old names `NNNN_<name>` are rewritten only in lines the branch itself wrote, never in a line
+  of the base.
 
 Alternatives:
 
@@ -78,7 +80,7 @@ Alternatives:
   is section 3 at a worse moment.
 - **Keep everything and only warn.** That was the situation on 2026-12-01; a warning does not stop a merge.
 
-### 2. The check (built now)
+### 2. The check (built, #386)
 
 - `.agent/migrations.json` of the base declares the series: `{"series": [{"name": "runner", "dir":
   "src/agent_runner/store/migrations"}, {"name": "hub", "dir": "src/agent_hub/db/migrations"}]}`. It is read from the
@@ -111,15 +113,42 @@ Alternatives:
 - The field is optional in the contract; the web client and the agent tool accept answers with and without it, so
   devices and clients can be updated in any order.
 
-### 3. The branch keeper names the collision (proposed, next stage)
+### 3. The branch keeper renumbers or names the collision (built)
 
-The keeper (ADR-352 §3) assesses the merged tree with the same function before it commits a clean merge. Its notice to
-the task then names the collision and the free number ("runner 0049_operation_quota.sql: 0049 is taken on develop by
-0049_orchestrator_state.sql; rename it to 0050_operation_quota.sql"). With the owner's consent to section 1 it renames
-the branch's own files in the merge commit itself - a deviation from ADR-352 §3 ("carries the base's commits and no
-change of the task") limited to renames of unmerged migrations and the references in the branch's own files.
+When the keeper (ADR-352 §3) acts on a moved base of a declaring repository, `github.keeper_migrations` checks the
+branch's own changes (merge base to head) against the new base tip with the function of section 2:
 
-### 4. Harness rules (proposed, next stage)
+- **The keeper merges itself** (clean, the workspace is the branch head): in a series where a new migration of the
+  branch is `taken`, `duplicate` or `gap`, every new migration of the branch in that series is renumbered from the
+  base's free number in its own order (version, then name), so a migration that builds on another one still runs after
+  it; a number already right stays. All renames happen at once in the merge commit, and a renamed migration keeps its
+  bytes (also a header comment naming its old number), so its checksum stays. The old names (`0049_operation_quota`)
+  are replaced by the new ones as whole words in the branch's own regular text files - every path whose merged entry
+  differs from the base's except every `.sql` file of a series directory (a new migration that is not renamed keeps its
+  bytes too), at most 2 MiB, no NUL byte - and in a file the base has too, only in lines the base's version does not
+  have, compared without their line ending (a file whose base version is not at hand is left alone). A line of the base
+  is never changed. A file left alone that still names an old name is named in the notice, for the session to check.
+  Nothing is renamed while an old or new name also names another migration in any series (hub `0002_quota` next to
+  runner `0002_quota`), or two renames share an old or a new name (hub and runner both moving `0002_quota`): a
+  reference could not be told apart, so the notice names the numbers instead, in the branch's order. The merge commit
+  message and the notice list the renames and the files whose references changed; the workspace gets the renamed files
+  with the merge. When the base's versions of the changed files are too many to read, the merge goes on with the
+  renames and those files keep their text (and are named). This deviates from ADR-352 §3 ("carries the base's commits
+  and no change of the task") only by these renames and reference updates, as section 1 decided.
+- **Otherwise** (conflicts, work in the workspace that is not on the branch, a suspended session): nothing is renamed;
+  the notice names each collision and the number to take ("db 0002_mine.sql: 0002 is taken on main; rename it to
+  0003_mine.sql"), with the rule to change only the branch's own files. A notice handed over in a later round names
+  them again from the trees, or for a merge the keeper made the note from its merge commit message (which carries the
+  note whenever there is one), also once that merge made the branch up to date with the tip, or with the next notice
+  when the base moved again first. While a credit or model
+  pause holds the session the keeper neither merges nor reads a note: the notice could not be handed over.
+- A change of a migration that is on the base, or a name that is not `NNNN_<name>.sql`, is only named: they need the
+  session.
+
+No runner migration: the note is computed when the keeper acts and, for a notice handed over later, again from the
+three trees, or read back from the commit message of a merge the keeper made.
+
+### 4. Harness rules (`images/harness/RULES.md`, "Migrations and references in parallel branches"; HOT-54 3/3)
 
 The harness tells every session:
 

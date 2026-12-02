@@ -98,6 +98,21 @@ def test_a_forged_identity_is_denied(ops: Ops) -> None:
         assert detail["github_identity"] == fields.get("github_identity")
 
 
+def test_a_company_identity_is_denied_in_a_private_organization(ops: Ops) -> None:
+    """ADR-113 section 1: in a private organization only the person's own identity acts - also an older runner cannot
+    register an operation with a company record there; the audit names account and person of what was accepted."""
+    writer = ops.scene.writer
+    _task, session = ops.session()
+    company, own = _identity(ops, ops.desk.org, "org"), _identity(ops, writer.id)
+    ops.desk.execute("UPDATE hub.org SET private = true WHERE id = %s", ops.desk.org)
+    operation, answer = _register(ops, session, github_identity=company, triggered_by=writer.id)
+    assert answer == {"state": "denied", "error_code": "rights_denied"}
+    operation, answer = _register(ops, session, github_identity=own, triggered_by=writer.id)
+    assert answer == {"state": "accepted"}
+    [(action, _result, _kind, _actor, detail)] = ops.audit(operation)
+    assert (action, detail["github_identity"], detail["triggered_by"]) == ("operation.accepted", own, writer.id)
+
+
 def test_the_backstop_denies_old_runners_while_a_choice_applies(ops: Ops) -> None:
     writer = ops.scene.writer
     task, session = ops.session()

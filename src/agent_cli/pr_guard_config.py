@@ -27,6 +27,9 @@ HELD_RUN_DRAIN_KEYS = frozenset({"enabled"})
 ENVIRONMENT_APPROVAL_KEYS = frozenset({"enabled", "environment", "workflows"})
 ONE_REVIEW_AUTHORS_KEY = "one_review_authors"
 MAX_ONE_REVIEW_AUTHORS = 64
+# Company GitHub accounts (ADR-113 of the platform): a commit whose author or
+# committer is one of these logins must name at least one human co-author.
+COMPANY_ACCOUNTS_KEY = "company_accounts"
 # GitHub login: 1–39 characters, letters, digits, and hyphens that are not
 # leading, trailing, or doubled.
 _LOGIN_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$")
@@ -160,6 +163,20 @@ def one_review_for(config: Mapping[str, Any] | None, login: str) -> bool:
     return any(isinstance(name, str) and name.casefold() == folded for name in authors)
 
 
+def company_accounts(config: Mapping[str, Any] | None) -> frozenset[str]:
+    """The company account logins of the trusted config, case-folded.
+
+    A missing file or a missing key lists none. Only the trusted
+    default-branch file counts, as for ``one_review_authors``.
+    """
+    if not isinstance(config, Mapping):
+        return frozenset()
+    logins = config.get(COMPANY_ACCOUNTS_KEY)
+    if not isinstance(logins, list):
+        return frozenset()
+    return frozenset(name.casefold() for name in logins if isinstance(name, str))
+
+
 def load_pr_guard_config(text: str) -> dict[str, Any]:
     """Validate pr-guard/v1 JSON and return a normalized object."""
     payload = _loads_json(text)
@@ -176,6 +193,7 @@ def load_pr_guard_config(text: str) -> dict[str, Any]:
                 "environment_approval",
                 "lifecycle",
                 ONE_REVIEW_AUTHORS_KEY,
+                COMPANY_ACCOUNTS_KEY,
             }
         },
         TOP_KEYS,
@@ -319,6 +337,10 @@ def load_pr_guard_config(text: str) -> dict[str, Any]:
     if ONE_REVIEW_AUTHORS_KEY in payload:
         normalized[ONE_REVIEW_AUTHORS_KEY] = _parse_login_list(
             payload[ONE_REVIEW_AUTHORS_KEY], ONE_REVIEW_AUTHORS_KEY
+        )
+    if COMPANY_ACCOUNTS_KEY in payload:
+        normalized[COMPANY_ACCOUNTS_KEY] = _parse_login_list(
+            payload[COMPANY_ACCOUNTS_KEY], COMPANY_ACCOUNTS_KEY
         )
     return normalized
 

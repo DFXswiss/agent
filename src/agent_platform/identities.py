@@ -19,6 +19,9 @@ open).
   `DELETE /v1/github-identities/{id}` (`404` counts as done); for an own record the result says, as `github
   disconnect` does, whether the devices revoke the token at GitHub (a token the platform minted) or where to revoke it.
 - `github default set (--org | --wg) (--identity | --none)`: `PUT /v1/github-defaults/{scope}/{scope_id}`.
+- `github enable --identity (--wg ... | --none)`: `PUT /v1/github-identities/{id}/workgroups`, the complete list of
+  the workgroups a company account is enabled for (ADR-113; admins of its organization). `github accounts` prints the
+  enablement (null from a hub before ADR-113).
 - `task github-identity --task (--identity | --none)`: `PUT /v1/tasks/{task}/github-identity`. A `409 peer_outdated`
   of a choice or default names the devices to update (`devices`, `agent_platform.hub`).
 - Company accounts (`github connect --org`, `store_company`): the final answer of the device carries the credential body
@@ -125,13 +128,30 @@ def _default(item: dict[str, Any]) -> dict[str, Any]:
     return {name: item[name] for name in ("scope", *texts)}
 
 
-def list_identities(account: Account) -> tuple[list[Meta], list[dict[str, Any]]]:
-    """`GET /v1/me/github-identities`: the identities and the defaults (`response_invalid` when malformed)."""
+def _enabled(item: object) -> dict[str, Any]:
+    if not isinstance(item, dict) or not all(isinstance(item.get(name), str) for name in ("identity_id", "wg_id")):
+        raise unverified("response_invalid")
+    return {"identity_id": item["identity_id"], "wg_id": item["wg_id"]}
+
+
+def _listed(account: Account) -> tuple[list[Meta], list[dict[str, Any]], list[dict[str, Any]] | None]:
+    """`GET /v1/me/github-identities`: the identities, the defaults and the enablement (None from a hub before
+    ADR-113); `response_invalid` when malformed."""
     answer = account.call("GET", "/v1/me/github-identities")
     if not isinstance(answer.get("identities"), list) or not isinstance(answer.get("defaults"), list):
         raise unverified("response_invalid")
     identities = [_meta(item if isinstance(item, dict) else {}) for item in answer["identities"]]
     defaults = [_default(item if isinstance(item, dict) else {}) for item in answer["defaults"]]
+    if "enablement" not in answer:
+        return identities, defaults, None
+    if not isinstance(answer["enablement"], list):
+        raise unverified("response_invalid")
+    return identities, defaults, [_enabled(item) for item in answer["enablement"]]
+
+
+def list_identities(account: Account) -> tuple[list[Meta], list[dict[str, Any]]]:
+    """`GET /v1/me/github-identities`: the identities and the defaults (`response_invalid` when malformed)."""
+    identities, defaults, _enablement = _listed(account)
     return identities, defaults
 
 
@@ -214,10 +234,14 @@ def _entry(account: Account, meta: Meta, keys: dict[int, bytes]) -> dict[str, An
 
 def github_accounts(account: Account) -> dict[str, Any]:
     """`github accounts` (module docstring)."""
-    identities, defaults = list_identities(account)
+    identities, defaults, enablement = _listed(account)
     keys = account.cred_keys() if any(meta.owner_kind == USER for meta in identities) else {}
     entries = [_entry(account, meta, keys) for meta in identities]
-    return {"identities": [entry for entry in entries if entry is not None], "defaults": defaults}
+    return {
+        "identities": [entry for entry in entries if entry is not None],
+        "defaults": defaults,
+        "enablement": enablement,
+    }
 
 
 def names(account: Account) -> dict[str, dict[str, Any]]:
@@ -294,6 +318,13 @@ def set_default(account: Account, scope: str, scope_id: str, identity: str | Non
     target = f"/v1/github-defaults/{scope}/{segment(uuid_argument(scope_id))}"
     account.call("PUT", target, {"identity_id": identity})
     return {"scope": scope, "scope_id": scope_id, "identity_id": identity}
+
+
+def set_enablement(account: Account, identity: str, workgroups: list[str]) -> dict[str, Any]:
+    """`github enable`: `PUT /v1/github-identities/{id}/workgroups` with the complete list (ADR-113)."""
+    wg_ids = sorted({uuid_argument(wg) for wg in workgroups})
+    account.call("PUT", f"/v1/github-identities/{segment(uuid_argument(identity))}/workgroups", {"wg_ids": wg_ids})
+    return {"identity_id": identity, "wg_ids": wg_ids}
 
 
 def set_task_identity(account: Account, task: str, identity: str | None) -> dict[str, Any]:
@@ -496,6 +527,10 @@ def _default_set(account: Account, args: Any, context: Context) -> dict[str, Any
     return set_default(account, scope, scope_id, _choice(args))
 
 
+def _enable(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    return set_enablement(account, args.identity, [] if args.none else list(args.wg))
+
+
 def _rewrap(account: Account, args: Any, context: Context) -> dict[str, Any]:
     return {"resealed": rewrap_own(account)}
 
@@ -562,6 +597,19 @@ def register(tree: Tree) -> None:
     scope.add_argument("--org")
     scope.add_argument("--wg")
     _choice_options(sub)
+    sub = tree.command(
+        group,
+        "enable",
+        _enable,
+        "enable a company GitHub account for workgroups of its organization (admins; the complete list)",
+        writes=True,
+        example="agent-platform github enable --identity <identity_id> --wg <wg_id>",
+        words="freischalten firmenkontofreischalten arbeitsgruppen enable workgroups companyaccount",
+    )
+    sub.add_argument("--identity", required=True)
+    workgroups = sub.add_mutually_exclusive_group(required=True)
+    workgroups.add_argument("--wg", action="append", help="a workgroup ID (repeat for several)")
+    workgroups.add_argument("--none", action="store_true", help="enable it for no workgroup")
     tasks = tree.group("task", "tasks (sealed and opened on this computer)")
     sub = tree.command(
         tasks,

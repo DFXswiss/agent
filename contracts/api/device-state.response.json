@@ -502,6 +502,28 @@
           "minItems": 0,
           "maxItems": 20000
         },
+        "github_enablement": {
+          "type": "array",
+          "description": "ADR-113: the workgroups the device is assigned to for which a company GitHub account is enabled, one entry per record and workgroup; a hub without the field: the runner keeps the rule of ADR-078 (every company account of the task's organization)",
+          "items": {
+            "type": "object",
+            "properties": {
+              "identity_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "wg_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              }
+            },
+            "required": [
+              "identity_id",
+              "wg_id"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 20000
+        },
         "model_fallback": {
           "type": "object",
           "description": "KOR-50, ADR-081: always sent by a hub of KOR-50 or later, optional for older hubs; api tells the runner that the hub accepts operator_quota, dfx_key_*, quota.limited, the wait fields of session_transition and the audit action session.model_switched",
