@@ -121,7 +121,7 @@
 # (kind agent) or a work VM (kind work) has an alarm for 5 minutes:
 # agent_runner_vm_memory_alarm == 1 (08-monitoring.md section 1.1). Alarms:
 # MemAvailable below the VM's reserve (10 % of its RAM, the room the placement
-# keeps free, HOT-50), memory pressure (PSI some over 60 s above 0) or a
+# keeps free, HOT-50), full memory pressure (PSI full over 60 s above 0) or a
 # process the VM's kernel ended for lack of memory within 15 minutes. The host
 # value of a VM says nothing about this. The runner log line
 # runner.alert vm_memory names the VM, its light and the alarms.
@@ -1037,7 +1037,7 @@ groups:
           description: >-
             agent_runner_vm_memory_alarm is 1: inside a workgroup VM (kind agent)
             or a work VM (kind work) MemAvailable is below the VM's reserve, the
-            kernel reports memory pressure (PSI) or it ended a process for lack
+            kernel reports full memory pressure (PSI) or it ended a process for lack
             of memory within 15 minutes (08-monitoring.md section 1.1). The runner
             log line runner.alert vm_memory names the VM, its light and the
             alarms; the platform overview shows the values.

@@ -66,9 +66,10 @@ The light (`mem_state`), one rule for the monitoring (§6), the platform overvie
 - `tight` ("knapp"): available below twice the reserve, or `some` pressure over 60 s above 0;
 - `ok` ("genug Reserve"): otherwise.
 
-Alarms (`mem_alarms`): `reserve` (available below the reserve), `pressure` (`some` pressure over 60 s above 0) and `oom`
-(an OOM kill within 15 min; the first reading of a VM is the baseline, a counter that went back is a reboot). `tight`
-by the factor 2 alone is no alarm. Each time the set of alarms of a VM changes to a non-empty one (it enters an alarm or
+Alarms (`mem_alarms`): `reserve` (available below the reserve), `pressure` (`full` pressure over 60 s above 0: every
+task waited for memory) and `oom` (an OOM kill within 15 min; the first reading of a VM is the baseline, a counter that
+went back is a reboot) - exactly the reasons of `full`. `tight` is no alarm: small `some` values are normal page-cache
+reclaim on a busy, healthy VM. Each time the set of alarms of a VM changes to a non-empty one (it enters an alarm or
 gains or loses one of several) the runner logs `runner.alert vm_memory vm_id=… state=… alarms=… available_mib=…
 reserve_mib=…` once; when no alarm is left it logs `runner.metrics vm_memory_ok` once (the light may still be `tight`).
 The web shows the available memory as number and share of `MemTotal` (the RAM the VM's kernel sees, a little below the

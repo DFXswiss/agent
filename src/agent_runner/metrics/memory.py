@@ -27,8 +27,9 @@ placement keeps free when it decides whether one more task fits (05-runner.md se
 planned into that reserve, so falling below it means its tasks grew after they were placed.
 
 `alarm` names why a VM needs attention (the alerts of 08-monitoring.md section 5): `reserve` (available below the
-reserve), `pressure` (some pressure in the last 60 s) and `oom` (a process ended for lack of memory within
-`OOM_WINDOW_S`); `tight` by the factor 2 alone is no alarm.
+reserve), `pressure` (`full` pressure in the last 60 s: every task waited for memory) and `oom` (a process ended for
+lack of memory within `OOM_WINDOW_S`) - exactly the reasons of `full`. `tight` is no alarm: small `some` values are
+normal page-cache reclaim on a busy, healthy VM.
 """
 
 from __future__ import annotations
@@ -153,7 +154,7 @@ def judge(memory: VmMemory, oom_recent: bool) -> Judged:
     full = memory.psi_full_avg60 or 0.0
     alarms = tuple(
         name
-        for name, raised in (("reserve", available < reserve), ("pressure", some > 0), ("oom", oom_recent))
+        for name, raised in (("reserve", available < reserve), ("pressure", full > 0), ("oom", oom_recent))
         if raised
     )
     if available < reserve or full > 0 or oom_recent:

@@ -75,11 +75,12 @@ def test_the_reserve_is_the_placements() -> None:
         (vm(5.0), False, "ok", ()),
         (vm(5.0, psi_some_avg60=0.0, psi_full_avg60=0.0), False, "ok", ()),
         (vm(1.5), False, "tight", ()),  # below twice the reserve: tight, no alarm
-        (vm(5.0, psi_some_avg60=0.13), False, "tight", ("pressure",)),
+        (vm(5.0, psi_some_avg60=0.13), False, "tight", ()),  # some pressure: page-cache reclaim, no alarm
+        (vm(5.0, psi_some_avg60=40.0), False, "tight", ()),
         (vm(0.5), False, "full", ("reserve",)),
-        (vm(5.0, psi_full_avg60=0.5), False, "full", ()),
+        (vm(5.0, psi_some_avg60=0.5, psi_full_avg60=0.5), False, "full", ("pressure",)),
         (vm(5.0), True, "full", ("oom",)),
-        (vm(0.5, psi_some_avg60=2.0), True, "full", ("reserve", "pressure", "oom")),
+        (vm(0.5, psi_full_avg60=2.0), True, "full", ("reserve", "pressure", "oom")),
     ],
 )
 def test_the_light(memory_in: VmMemory, oom: bool, state: str, alarms: tuple[str, ...]) -> None:
@@ -109,11 +110,11 @@ def test_the_watch_logs_an_alarm_once_and_the_recovery() -> None:
     assert watch.judge("vm-1", None) is None
     assert watch.judge("vm-1", vm(5.0)) is not None
     assert lines == []
-    watch.judge("vm-1", vm(0.5, psi_some_avg60=0.2, oom_kills=0))
-    watch.judge("vm-1", vm(0.4, psi_some_avg60=0.3, oom_kills=0))  # the same alarms: no new line
+    watch.judge("vm-1", vm(0.5, psi_full_avg60=0.2, oom_kills=0))
+    watch.judge("vm-1", vm(0.4, psi_full_avg60=0.3, oom_kills=0))  # the same alarms: no new line
     assert lines == [
         "alert vm_memory vm_id=vm-1 state=full alarms=reserve,pressure available_mib=512 reserve_mib=820"
-        " psi_some_avg60=0.2 psi_full_avg60=None oom_kills=0"
+        " psi_some_avg60=None psi_full_avg60=0.2 oom_kills=0"
     ]
     watch.judge("vm-1", vm(0.4))  # one alarm less: a new line
     assert lines[-1].startswith("alert vm_memory vm_id=vm-1 state=full alarms=reserve ")

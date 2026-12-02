@@ -115,6 +115,12 @@ def test_the_memory_pressure_parts_are_optional(tmp_path: Path) -> None:
     }
     assert metrics.parse_vmstat_oom(None) == {}
     assert metrics.parse_memory_extra("MemFree: x kB\nSwapTotal: 4 kB\n") == {"swap_total_bytes": 4096}
+    # digits `int()` refuses (`²`, other scripts) and numbers no kernel counter has are no reading, never an error
+    huge = "9" * 5000
+    assert metrics.parse_memory_extra(f"MemFree: ²² kB\nSwapTotal: {huge} kB\n") == {}
+    assert metrics.parse_vmstat_oom(f"oom_kill ²\noom_kill {huge}\n") == {}
+    assert metrics.parse_pressure("some avg10=٣ avg60=1 avg300=0 total=1\n") == {}
+    assert metrics.parse_vmstat_oom("oom_kill 3\n") == {"oom_kills": 3}
 
 
 @pytest.mark.parametrize(

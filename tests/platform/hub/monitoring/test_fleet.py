@@ -219,6 +219,10 @@ def test_the_lists_are_cut_at_their_caps(watch: Watch, monkeypatch: pytest.Monke
     assert (len(found["devices"]), found["devices_truncated"]) == (1, True)
     assert (len(found["vms"]), found["vms_truncated"]) == (1, True)
     assert (len(found["orgs"]), found["orgs_truncated"]) == (1, True)
+    # the cut keeps the orgs in the answer's order: the one left is named by the device listed first
+    first = found["devices"][0]
+    named = [vm["org_id"] for vm in found["vms"] if vm["device_id"] == first["device_id"]]
+    assert found["orgs"][0]["org_id"] in [first["owner_org"], *first["org_ids"], *named]
 
 
 def test_the_orgs_of_a_device_are_cut_with_a_flag(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:

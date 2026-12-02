@@ -52,9 +52,9 @@ Connection = psycopg.Connection[Any]
 ADMIN_ROLES = ("operator", "inviter")
 DEVICES_MAX = paging.CAP_LARGE
 VMS_MAX = paging.CAP_LARGE
-ORG_IDS_MAX = paging.CAP_LARGE
+ORG_IDS_MAX = 100
 """The orgs listed per device (a platform device serves every org assigned to it); `org_ids_truncated: true` when
-cut."""
+cut. Small, so that the answer stays bounded by devices times this cap."""
 ORGS_MAX = 3 * paging.CAP_LARGE
 """The orgs of the answer: at most as many as the devices, their memberships and the VMs can name, cut there."""
 MIB = 1024 * 1024
@@ -194,8 +194,10 @@ def _with_samples(connection: Connection, vms: list[dict[str, Any]], now: dateti
 
 
 def _orgs(connection: Connection, ids: Iterable[str | None]) -> tuple[list[dict[str, Any]], bool]:
-    """The orgs named by `ids` (at most `ORGS_MAX`, ascending), and whether they were cut."""
-    named = sorted({org for org in ids if org is not None})
+    """The orgs named by `ids` (at most `ORGS_MAX`, ascending), and whether they were cut.
+
+    `ids` come in the answer's order: a cut keeps the orgs of the devices and VMs listed first."""
+    named = list(dict.fromkeys(org for org in ids if org is not None))
     found = [
         {"org_id": str(org), "private": bool(private), "owner_id": str(owner) if private else None}
         for org, private, owner in connection.execute(
@@ -213,10 +215,13 @@ def fleet(connection: Connection, user: UUID, now: datetime, online_seconds: int
     found, vms_cut = _vms(connection, list(order), now)
     listed = sorted(found, key=lambda vm: (order[vm["device_id"]], KIND_ORDER[vm["kind"]], vm["vm_id"]))
     vms = _with_samples(connection, listed[:VMS_MAX], now)
+    named_by: dict[str, list[str | None]] = {device["device_id"]: [] for device in devices}
+    for vm in vms:
+        named_by[vm["device_id"]].append(vm["org_id"])
     referenced = [
-        *(device["owner_org"] for device in devices),
-        *(org for device in devices for org in device["org_ids"]),
-        *(vm["org_id"] for vm in vms),
+        org
+        for device in devices
+        for org in (device["owner_org"], *device["org_ids"], *named_by[device["device_id"]])
     ]
     orgs, orgs_cut = _orgs(connection, referenced)
     return {

@@ -166,6 +166,15 @@ def parse_meminfo(text: str) -> tuple[int, int]:
     return _count(max(total - values["MemAvailable"], 0)), _count(total)
 
 
+_DIGITS_MAX = 20
+"""More digits than any counter of the kernel has: a longer number is no reading (and `int()` refuses 4300 digits)."""
+
+
+def _digits(value: str) -> bool:
+    """ASCII digits of a sane length only: `str.isdigit()` alone admits digits such as `²` that `int()` refuses."""
+    return value.isascii() and value.isdigit() and len(value) <= _DIGITS_MAX
+
+
 def parse_memory_extra(text: str) -> dict[str, int]:
     """``mem_free_bytes`` (``MemFree``) and ``swap_total_bytes`` (``SwapTotal``) of ``/proc/meminfo``, those present."""
     names = {"MemFree": "mem_free_bytes", "SwapTotal": "swap_total_bytes"}
@@ -173,12 +182,15 @@ def parse_memory_extra(text: str) -> dict[str, int]:
     for line in text.splitlines():
         name, _, rest = line.partition(":")
         parts = rest.split()
-        if name in names and len(parts) == 2 and parts[0].isdigit() and parts[1] == "kB":
+        if name in names and len(parts) == 2 and _digits(parts[0]) and parts[1] == "kB":
             found[names[name]] = _count(int(parts[0]) * 1024)
     return found
 
 
-_PSI_RE = re.compile(r"^(some|full) avg10=(\d+(?:\.\d+)?) avg60=(\d+(?:\.\d+)?) avg300=\d+(?:\.\d+)? total=\d+$")
+_PSI_RE = re.compile(
+    r"^(some|full) avg10=(\d{1,20}(?:\.\d{1,20})?) avg60=(\d{1,20}(?:\.\d{1,20})?) avg300=\d+(?:\.\d+)? total=\d+$",
+    re.ASCII,
+)
 
 
 def parse_pressure(text: str | None) -> dict[str, float]:
@@ -198,7 +210,7 @@ def parse_vmstat_oom(text: str | None) -> dict[str, int]:
     kernel does not count it."""
     for line in (text or "").splitlines():
         parts = line.split()
-        if len(parts) == 2 and parts[0] == "oom_kill" and parts[1].isdigit():
+        if len(parts) == 2 and parts[0] == "oom_kill" and _digits(parts[1]):
             return {"oom_kills": _count(int(parts[1]))}
     return {}
 
