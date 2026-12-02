@@ -483,7 +483,7 @@ class VmManager:
             if await self._room_on(row, placement):
                 return row
         try:
-            return await self._from_stopped_or_new(org_id, wg_id, live, golden, placement, lost)
+            return await self._from_stopped_or_new(org_id, wg_id, live, golden=golden, placement=placement, lost=lost)
         except RunnerError as exc:
             # no slot for a VM of the newest golden: a running VM of an older golden with room takes the task rather
             # than refusing it (it keeps the older guest until it drains)
@@ -512,6 +512,7 @@ class VmManager:
         org_id: str,
         wg_id: str,
         live: list[VmRow],
+        *,
         golden: GoldenRef | None,
         placement: Placement,
         lost: int,
