@@ -427,6 +427,11 @@ class WorkspaceScanner:
         with self._lock:
             return self._scan()
 
+    def busy(self) -> bool:
+        """Whether a pass, a check or an import (``materializing``) holds the scanner now (HOT-55: the one scanners'
+        thread of the capture skips a busy scanner instead of waiting for it)."""
+        return self._lock.locked()
+
     def _scan(self) -> int:
         seen: set[str] = set()
         records: list[dict[str, Any]] = []

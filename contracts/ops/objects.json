@@ -491,6 +491,20 @@
       ],
       "additionalProperties": false
     },
+    "params_task_complete": {
+      "type": "object",
+      "properties": {
+        "result": {
+          "type": "string",
+          "description": "the result in one sentence, 1-280 characters, single line (no control characters, no line or paragraph separator); stays sealed in operation.params",
+          "pattern": "^[^\u0000-\u001f  ]{1,280}$"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "additionalProperties": false
+    },
     "result_github_list_repositories": {
       "type": "object",
       "properties": {
@@ -1043,6 +1057,9 @@
       "additionalProperties": false
     },
     "result_task_set_title": {
+      "$ref": "../common.json#/$defs/empty"
+    },
+    "result_task_complete": {
       "$ref": "../common.json#/$defs/empty"
     },
     "workvm_id": {
@@ -1784,6 +1801,9 @@
         },
         {
           "$ref": "#/$defs/result_task_set_title"
+        },
+        {
+          "$ref": "#/$defs/result_task_complete"
         },
         {
           "$ref": "#/$defs/result_task_mode"

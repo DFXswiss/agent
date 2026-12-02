@@ -188,6 +188,22 @@ def test_waiting_during_a_walk_does_not_stretch_the_wait(
     until(lambda: len(scans) >= 5)  # passes every scan_seconds as before
 
 
+def test_a_busy_scanner_is_skipped_and_scanned_later(
+    context: ControlContext, capture: tuple[Capture, Clock, list[str]], base: Path
+) -> None:
+    """An import holds one session's scanner for seconds (``materializing``): the one scanners' thread does not wait
+    for it, it comes back (review of #424)."""
+    created, _, scans = capture
+    save(context, base, "working")
+    held = created.ensure_scanner(SID)
+    with held.scanner._lock:
+        assert held.scanner.busy()
+        time.sleep(0.1)  # ten intervals of scan_seconds
+        assert scans == []
+    assert not held.scanner.busy()
+    until(lambda: len(scans) >= 1)
+
+
 def test_the_default_walk_clock_is_the_thread_cpu_time(context: ControlContext) -> None:
     assert Capture(context, tmux.Tmux(scope=False)).cpu_time is time.thread_time
 

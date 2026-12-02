@@ -454,6 +454,9 @@ def test_a_prompt_waits_while_the_session_works(
     assert engine.deliver(SESSION_ID, PROMPT_ID, "Next step.")
     assert sum(clock_.slept) >= 30.0
     assert tui.submitted == ["Next step."]
+    # HOT-55: while the session works the wait doubles up to a second (a turn may last minutes), then it is short again
+    assert clock_.slept[:6] == [0.05, 0.1, 0.2, 0.4, 0.8, delivery.WORKING_POLL_SECONDS]
+    assert clock_.slept.count(delivery.WORKING_POLL_SECONDS) >= 25
 
 
 @pytest.mark.parametrize("state", ["sandbox_ready", "agent_starting", "suspended"])

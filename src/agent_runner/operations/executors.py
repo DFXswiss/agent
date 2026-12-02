@@ -10,6 +10,12 @@ operation's `operation.params` event, the hub derives `needs_decision` from the 
 `{}` at once. Only a main session may ask a person: the hub denies a subagent's request (`rights_denied`, check H4);
 should a hub accept one anyway (00 section 3 B2: the hub is not trusted), the executor fails it `rights_denied`.
 
+`task.complete` (HOT-53): the main session books its own task as done with one sentence of result. Nothing to do on
+the device - the sentence travels sealed in `operation.params`, and the hub books the task at the end of the turn when
+nothing is open (`agent_hub.tasks.completion.agent_done`: no pull request waits for the merge, nobody is asked); the
+result is `{}`. Only a main session may book its task: the hub denies a subagent's request (`rights_denied`, check H4)
+and the executor fails one a hub accepted anyway.
+
 `person.request` (ADR-351): the same rule; the hub captured the task for the person when it accepted the registration
 (`register.person_request`), the result is `{task_id}` of that task. The session reads the answers on its whiteboard
 (`get_whiteboard` level task) and is pinged for each one and for the close.
@@ -49,6 +55,12 @@ async def ask_person(ctx: OperationContext) -> dict[str, Any]:
     return {}
 
 
+async def book_done(ctx: OperationContext) -> dict[str, Any]:
+    if ctx.session.depth > 0:
+        raise OperationFailed("rights_denied", message="Only the main session of a task may book it as done.")
+    return {}
+
+
 async def request_person(ctx: OperationContext) -> dict[str, Any]:
     """`person.request` (ADR-351): the hub captured the task for the person when it accepted the registration; the
     result names it (the task ID this device wrote into the registration)."""
@@ -65,5 +77,6 @@ EXECUTORS: dict[str, Callable[..., Any]] = {
     "task.set_title": set_title,
     "human.question": ask_person,
     "human.approval": ask_person,
+    "task.complete": book_done,
     "person.request": request_person,
 }

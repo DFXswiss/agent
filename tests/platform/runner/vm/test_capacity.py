@@ -121,6 +121,10 @@ def test_the_promise_is_bounded_and_the_real_floor_holds() -> None:
     # the heartbeat still says how much memory is free: the warning names the CPU, not the memory (DEVICE-CPU)
     assert busy.memory_free_mib == 10 * VM
     assert (tight.memory_free_mib, full.memory_free_mib, one_less.memory_free_mib) == (2 * VM, 0, VM)
+    # idle work VMs that really use nothing yet still give back what they were promised: the room may pass the RAM
+    # above the reserve, the free memory the heartbeat reports does not
+    empty = compute(physical_mib=host, reserve_mib=None, vm_memory_mib=8192, vms=[], other=idle, measured_used_mib=0)
+    assert (empty.room_mib, empty.memory_free_mib, empty.budget_mib) == (12 * VM, 10 * VM, 10 * VM)
 
 
 def test_the_default_vm_size_does_not_cut_what_the_host_runs() -> None:

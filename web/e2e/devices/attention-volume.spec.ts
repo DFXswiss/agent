@@ -65,7 +65,7 @@ async function createAll(api: PageUser, org: string): Promise<void> {
   }
 }
 
-const group = (page: Page) => page.getByTestId('attention.group.no_agent');
+const group = (page: Page) => page.getByTestId('attention.group.situation:stuck');
 const total = (page: Page) => group(page).evaluate((node) => Number((node as HTMLElement).dataset.total));
 const rendered = (page: Page) => group(page).getByTestId('attention.item').count();
 
@@ -93,9 +93,9 @@ async function scenario(page: Page, baseURL: string, label: string): Promise<voi
   if (await bottom.isVisible()) await bottom.click();
   else await page.getByTestId('shell.nav.home').click();
   await expect(page.getByTestId('overview')).toBeVisible();
-  // the list of the tile "No agent" (kept in the address, so the reload below opens it again)
-  await page.getByTestId('overview.count.no_agent').click();
-  await expect(page).toHaveURL(/\?show=no_agent$/);
+  // the list of the tile "Stuck" (the device is offline; kept in the address, so the reload below opens it again)
+  await page.getByTestId('overview.count.stuck').click();
+  await expect(page).toHaveURL(/\?show=stuck$/);
 
   // live: thousands of records arrive while the page is open
   const before = await probe(page, 0);
@@ -113,7 +113,7 @@ async function scenario(page: Page, baseURL: string, label: string): Promise<voi
   }
   await creating;
   await expect.poll(() => total(page), { timeout: 120_000 }).toBeGreaterThanOrEqual(TASKS);
-  await expect(page.getByTestId('overview.count.no_agent')).toHaveAttribute('data-count', /^\d{4,}$/);
+  await expect(page.getByTestId('overview.count.stuck')).toHaveAttribute('data-count', /^\d{4,}$/);
   const after = await probe(page, before.now);
   console.log(
     `KOR-39 ${label} live: ${Math.round(after.now - before.now)} ms, max frame gap ${Math.round(Math.max(worst, after.gap))} ms, ` +

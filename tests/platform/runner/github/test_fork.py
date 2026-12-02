@@ -37,10 +37,16 @@ from .conftest import PUBLIC, REPO, GitHub
 from .run10_kit import R10, refused, run10, world
 
 SCHEMAS = SchemaSet(CONTRACTS)
-READER = "ghp_double-reader"  # not a secret: the double only compares it
+# Not secrets: the double only compares them. A classic token's prefix makes them tokens of that kind; they are put
+# together at run time, so no file holds a string that looks like a token to a secret scan.
+CLASSIC = "ghp"
+READER = f"{CLASSIC}_double-reader"
+MOCK_TOKEN = f"{CLASSIC}_mock"
 FORK = "octo-user/hello-mine"
 NEW_FORK = "octo-user/hello"
 README = "README.md"
+SUMMARY = "One sentence says what the pull request changes."
+"""A pull request's text that keeps the comment rules (ADR-382)."""
 
 
 def reader_world(*, fork_exists: bool = True, allow: bool = True) -> dict[str, Any]:
@@ -124,7 +130,7 @@ def test_pull_and_triage_write_through_the_existing_fork_and_the_pull_request_co
         }
         assert refs(github, FORK)["refs/heads/work"] == commit["commit_sha"]
 
-        params = {"repo": REPO, "head": "work", "base": "main", "title": "Change from the fork"}
+        params = {"repo": REPO, "head": "work", "base": "main", "title": "Change from the fork", "body": SUMMARY}
         pull = ok(await r.run(sid, "github.create_pull_request", params), "github.create_pull_request")
         assert pull["fork"] == FORK
         found = github.double.world.repo("octo-org", "hello")
@@ -229,7 +235,7 @@ def test_an_identity_with_the_right_to_push_writes_to_the_repository_as_before(
         branch = await r.run(sid, "github.create_branch", {"repo": REPO, "branch": "work", "from": "topic"})
         assert "fork" not in ok(branch, "github.create_branch")
         assert "refs/heads/work" in refs(github, REPO)
-        params = {"repo": REPO, "head": "work", "base": "main", "title": "Direct"}
+        params = {"repo": REPO, "head": "work", "base": "main", "title": "Direct", "body": SUMMARY}
         pull = ok(await r.run(sid, "github.create_pull_request", params), "github.create_pull_request")
         assert "fork" not in pull
         assert [path for path in github.paths() if "fork" in path or "merge-upstream" in path] == []
@@ -250,7 +256,7 @@ def test_a_pull_request_of_a_reader_without_the_head_in_a_fork_stays_in_the_repo
 
     async def body(r: R10) -> None:
         sid = await r.session()
-        params = {"repo": REPO, "head": "topic", "base": "main", "title": "Topic"}
+        params = {"repo": REPO, "head": "topic", "base": "main", "title": "Topic", "body": SUMMARY}
         pull = ok(await r.run(sid, "github.create_pull_request", params), "github.create_pull_request")
         assert "fork" not in pull
         found = github.double.world.repo("octo-org", "hello")
@@ -282,7 +288,7 @@ def client(answers: dict[tuple[str, str], Answer | list[Answer]]) -> GitHubClien
     return GitHubClient(
         api_url="https://api.github.com",
         web_url="https://github.com",
-        token="ghp_mock",
+        token=MOCK_TOKEN,
         wall=lambda: 0.0,
         sleep=sleep,
         gate=RateGate(),

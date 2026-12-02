@@ -8,6 +8,10 @@ from __future__ import annotations
 
 import json
 import os
+import sys
+import threading
+import time
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -17,6 +21,7 @@ import pytest
 from agent_guest import transcript
 from agent_guest.control import ControlContext
 from agent_guest.state import Session
+from agent_guest.ticker import Ticker
 from agent_guest.transcript import LineReader, Record, TranscriptFollower, TranscriptParser
 
 FIXTURES = Path(__file__).parent / "fixtures" / "transcript"
@@ -429,6 +434,13 @@ def write(path: Path, *entries: dict[str, Any], partial: str = "") -> None:
         handle.write("".join(json.dumps(entry) + "\n" for entry in entries) + partial)
 
 
+def until(condition: Callable[[], object], seconds: float = 10.0) -> None:
+    deadline = time.monotonic() + seconds
+    while not condition():
+        assert time.monotonic() < deadline, "condition not reached"
+        time.sleep(0.01)
+
+
 def test_the_follower_counts_the_complete_lines_it_read(follower: TranscriptFollower, project: Path) -> None:
     # HOT-55: the workspace scanner of an idle session passes again when this count moved (capture.py).
     path = project / f"{CLAUDE}.jsonl"
@@ -616,7 +628,7 @@ def test_the_follower_thread_polls_until_stopped(
     deadline = 3000  # up to 30 s (a loaded device), returns as soon as reached
     while not journal(context, "session.output") and deadline:
         deadline -= 1
-        follower._stop.wait(0.01)
+        time.sleep(0.01)
     assert [r["body"]["text"] for r in journal(context, "session.output")] == ["live"]
     calls: list[int] = []
 
@@ -626,8 +638,10 @@ def test_the_follower_thread_polls_until_stopped(
 
     monkeypatch.setattr(follower, "step", broken)
     while not calls:
-        follower._stop.wait(0.01)
+        time.sleep(0.01)
     follower.stop(final=False)
+    assert follower.ticker is not None
+    assert follower.ticker._closed  # its own thread ended with it
     stopped = TranscriptFollower(context.journal, context.state, SID, follower.base, os.getuid())
     stopped.stop()
 
@@ -666,14 +680,108 @@ def test_a_poll_reads_a_bounded_amount_and_finish_reads_the_rest(
 def test_a_stuck_poll_is_never_joined_by_a_concurrent_finish(
     context: ControlContext, follower: TranscriptFollower, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    class Stuck:
-        def join(self, timeout: float) -> None:
-            pass
+    inside, release = threading.Event(), threading.Event()
 
-        def is_alive(self) -> bool:
-            return True
+    def stuck() -> int:
+        inside.set()
+        release.wait(10)
+        return 0
 
-    follower._thread = Stuck()  # type: ignore[assignment]
+    shared = Ticker("agent-guest-test")
+    follower.ticker = shared
+    follower.step = stuck  # type: ignore[method-assign]
+    follower.start()
+    inside.wait(5)
+    original = shared.cancel
+    shared.cancel = lambda key, timeout=5.0: original(key, 0.05)  # type: ignore[method-assign]
     follower.finish = lambda: pytest.fail("finish must not run")  # type: ignore[method-assign]
-    follower.stop()
-    assert "did not stop in time" in capsys.readouterr().err
+    try:
+        follower.stop()
+        assert "did not stop in time" in capsys.readouterr().err
+        assert not shared._closed  # a shared thread is not the follower's to close
+    finally:
+        release.set()
+        shared.close()
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="inotify is Linux only")
+def test_a_watched_follower_is_woken_by_a_new_line_and_waits_long_between_turns(
+    context: ControlContext, follower: TranscriptFollower, project: Path
+) -> None:
+    """HOT-55: with the project directory watched, a line written wakes the follower at once; between turns it only
+    looks every WATCHED_POLL_SECONDS."""
+    shared = Ticker("agent-guest-test")
+    follower.ticker = shared
+    try:
+        follower.start()
+        until(follower.watched)
+        path = project / f"{CLAUDE}.jsonl"
+        write(path, prompt(), assistant("msg_1", text("first")), {"type": "last-prompt"})
+        until(lambda: journal(context, "session.output"))  # far less than WATCHED_POLL_SECONDS
+        assert [r["body"]["text"] for r in journal(context, "session.output")] == ["first"]
+    finally:
+        follower.stop(final=False)
+        shared.close()
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="inotify is Linux only")
+def test_a_final_message_after_a_write_is_journaled_within_the_runners_window(
+    context: ControlContext, starting: Session, base: Path, project: Path
+) -> None:
+    """Review of #424: a Write's record waits up to 5 s for its hook; the final message after it must not wait with
+    it - the runner reads a subagent's answer 2 s after the turn ended."""
+    shared = Ticker("agent-guest-test")
+    follower = TranscriptFollower(context.journal, context.state, SID, str(base), os.getuid(), ticker=shared)
+    try:
+        follower.start()
+        until(follower.watched)
+        path = project / f"{CLAUDE}.jsonl"
+        written = tool_use("toolu_w", "Write", {"file_path": "/w/a.txt", "content": "x"})
+        write(path, prompt(), assistant("msg_1", written), result("toolu_w", "ok"))
+        until(lambda: follower._deferred)  # the Write's record waits for its hook
+        began = time.monotonic()
+        write(path, assistant("msg_2", text("done")))
+        until(lambda: any(r["body"].get("text") == "done" for r in journal(context, "session.output")))
+        assert time.monotonic() - began < 2.0
+    finally:
+        follower.stop(final=False)
+        shared.close()
+
+
+def test_the_waits_of_a_watched_follower(context: ControlContext, project: Path) -> None:
+    now = [100.0]
+    follower = TranscriptFollower(
+        context.journal, context.state, SID, str(project.parents[3]), os.getuid(), monotonic=lambda: now[0], poll=0.2
+    )
+    follower.watched = lambda: True  # type: ignore[method-assign]
+    assert follower.next_wait(0.2) == pytest.approx(transcript.QUIET_SECONDS)  # the flush of a message after a line
+    now[0] += 0.9
+    assert follower.next_wait(0.2) == 0.2  # never below the poll
+    now[0] += 0.1
+    assert follower.next_wait(0.2) == transcript.WATCHED_POLL_SECONDS  # between turns: a line wakes it
+    follower._deferred.append(transcript._Deferred(transcript.Record("session.tool", {}, "k", True), now[0] + 3.0))
+    assert follower.next_wait(0.2) == pytest.approx(3.0)  # until the hook's deadline
+    follower._last_data = now[0] - 0.25  # a line read just now as well: its flush comes first (review of #424)
+    assert follower.next_wait(0.2) == pytest.approx(transcript.QUIET_SECONDS - 0.25)
+    follower.reader.more = True
+    assert follower.next_wait(0.2) == 0.2  # the rest of a long line at once
+
+
+def test_a_follower_without_inotify_or_project_directory_is_not_watched(
+    context: ControlContext, follower: TranscriptFollower, project: Path
+) -> None:
+    without = Ticker("agent-guest-test", inotify=False)
+    follower.ticker = without
+    follower.start()
+    follower._watch()
+    assert not follower.watched()
+    follower.stop(final=False)
+    without.close()
+    shared = Ticker("agent-guest-test")
+    missing = TranscriptFollower(context.journal, context.state, SID, str(project / "nowhere"), os.getuid())
+    missing.ticker = shared
+    missing.start()
+    missing._watch()  # the project directory is not there (yet): polled until it is
+    assert not missing.watched()
+    missing.stop(final=False)
+    shared.close()
