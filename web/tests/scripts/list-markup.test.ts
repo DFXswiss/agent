@@ -409,10 +409,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'counted windows of one subscription (5 hours and week, or the week of Fable: at most 3)',
   },
   'src/ui/subscriptions/Why.tsx': {
-    count: 3,
+    count: 4,
     reason:
-      'the counted windows of one subscription (at most 3), and the subscriptions of one total – counted or left ' +
-      "out (the user's own, at most 40, subscriptions-list.response.json)",
+      'the counted windows of one subscription (at most 3), and the counted or left-out parts of one total (at ' +
+      "most 40 subscriptions across the closed LEFT reason set, subscriptions-list.response.json)",
   },
   'src/ui/subscriptions/SubscriptionRequests.tsx': {
     count: 1,
