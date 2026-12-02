@@ -32,6 +32,20 @@ Import (``import_tar``), body ``application/x-tar`` of at most ``MAX_IMPORT_BYTE
 * ``guard(dir, tree_fd)`` (optional) is called with the extracted staging tree before it is moved and returns the
   context the move runs in: the workspace scanner surveys the tree and makes it its baseline (``scanner.py``
   ``materializing``, HOT-06), so an import is never reported as file changes of the session
+* the members are extracted below the directories of the member before (``_Chain``): one open per new directory,
+  not one per parent and member (HOT-52 stage 4)
+
+Import of changes (``import_changes``, ``replace=true&changes=true``, HOT-52 stage 4): the caller knows what the
+directory holds and sends only what differs. The first member is ``CHANGES`` = JSON
+``{expect: {path: blob|null}, delete: [path]}`` (at most ``MAX_CHANGES_BYTES``): ``expect`` names every path the
+import writes or deletes with the git blob SHA its file must have now (``null``: no file there); every other
+member is a regular file of ``expect`` that is not in ``delete``, and every such path has its member (else
+``request_invalid``). ``dir`` must exist (``not_found``). The members are extracted into the staging directory as
+above; then, inside ``guard(dir, tree_fd, written, deleted)`` (the scanner's ``changing``), every expected file is
+checked - another content, a link, a directory or a file of another owner there is ``state_conflict`` and nothing
+changes - and each written file is moved into place with one ``rename`` (missing parents created as above), each
+deleted one unlinked. Files the import does not name are never opened. Answer ``{files, bytes}`` of the written
+files.
 
 Export (``export_tar``), ``{dir, paths?}`` with ``paths`` relative to ``dir``:
 
@@ -62,8 +76,10 @@ from __future__ import annotations
 import contextlib
 import errno
 import hashlib
+import json
 import os
 import pwd
+import re
 import shutil
 import stat
 import tarfile
@@ -103,6 +119,9 @@ MAX_HEADER = 64 * 1024
 KNOWN_KEY_LENGTH = 32
 MAX_EXPORT_REQUEST = 4 * 1024 * 1024
 """Body limit of ``files/export``: room for ``MAX_ENTRIES`` known keys (34 bytes each in JSON)."""
+CHANGES = ".agent-import-changes.json"
+MAX_CHANGES_BYTES = 16 * 1024 * 1024
+_BLOB_RE = re.compile(r"[0-9a-f]{40}")
 HEADER_TYPES = frozenset(
     {tarfile.XHDTYPE, tarfile.XGLTYPE, tarfile.SOLARIS_XHDTYPE, tarfile.GNUTYPE_LONGNAME, tarfile.GNUTYPE_LONGLINK}
 )
@@ -234,6 +253,8 @@ class _Extracted:
     bytes: int = 0
     entries: int = 0
     seen: set[str] = field(default_factory=set)
+    regular: dict[str, int] = field(default_factory=dict)
+    """Path and size of every regular member."""
 
 
 def _member_path(name: str) -> str | None:
@@ -276,6 +297,39 @@ LinkCheck = Callable[[str, str], bool]
 """Whether a symbolic link member ``(path, target)`` may be created (default: none may)."""
 
 
+class _Chain:
+    """The directories of the last extracted member, open from the tree down (HOT-52 stage 4): a member below the
+    same directories reuses them instead of opening every parent again from the tree root - an archive lists a
+    directory's files together, so most members cost no directory open at all. At most ``MAX_DEPTH`` descriptors
+    are open; ``close`` closes them."""
+
+    def __init__(self, tree: int, owner: Owner) -> None:
+        self.tree = tree
+        self.owner = owner
+        self.names: list[str] = []
+        self.fds: list[int] = []
+
+    def parent(self, parts: Sequence[str]) -> int:
+        """A new descriptor of the directory ``parts`` below the tree (created for the owner where missing)."""
+        keep = 0
+        while keep < min(len(parts), len(self.names)) and parts[keep] == self.names[keep]:
+            keep += 1
+        self._cut(keep)
+        for part in parts[keep:]:
+            found = walk(self.fds[-1] if self.fds else self.tree, [part], create=self.owner)
+            self.names.append(part)
+            self.fds.append(found)
+        return os.dup(self.fds[-1] if self.fds else self.tree)
+
+    def _cut(self, keep: int) -> None:
+        while len(self.fds) > keep:
+            os.close(self.fds.pop())
+            self.names.pop()
+
+    def close(self) -> None:
+        self._cut(0)
+
+
 def _extract_member(
     archive: tarfile.TarFile,
     member: tarfile.TarInfo,
@@ -284,11 +338,12 @@ def _extract_member(
     path: str,
     *,
     modes: Modes | None = None,
+    chain: _Chain | None = None,
 ) -> None:
     parts = path.split("/")
     parent = -1
     try:
-        parent = walk(tree, parts[:-1], create=owner)
+        parent = walk(tree, parts[:-1], create=owner) if chain is None else chain.parent(parts[:-1])
         if member.isdir():
             with contextlib.suppress(FileExistsError):
                 os.mkdir(parts[-1], DIR_MODE, dir_fd=parent)
@@ -358,7 +413,8 @@ def _extract(
     staging (``contexts.stage``, KOR-33) passes ``modes`` (execute bits kept) and ``link_ok`` (symbolic links it
     allows; never followed afterwards: every later member is opened through ``walk`` without following links)."""
     done = _Extracted()
-    with _open_archive(stream) as archive:
+    chain = _Chain(tree, owner)
+    with contextlib.closing(chain), _open_archive(stream) as archive:
         while True:
             try:
                 member = archive.next()
@@ -381,10 +437,11 @@ def _extract(
             if member.isreg():
                 done.files += 1
                 done.bytes += member.size
+                done.regular[path] = member.size
                 if done.bytes > limit:
                     raise FilesError("size_exceeded")
             try:
-                _extract_member(archive, member, tree, owner, path, modes=modes)
+                _extract_member(archive, member, tree, owner, path, modes=modes, chain=chain)
             except tarfile.TarError:
                 raise FilesError("request_invalid") from None
 
@@ -449,6 +506,157 @@ def import_tar(
     finally:
         remove_stage(path)
     return {"files": done.files, "bytes": done.bytes}
+
+
+ChangeGuard = Callable[[str, int, Sequence[str], Sequence[str]], AbstractContextManager[object]]
+"""``guard(dir, tree_fd, written, deleted)`` of ``import_changes``: the context the check and the moves run in."""
+
+
+def import_changes(
+    session: Session, directory: str, stream: Readable, *, guard: ChangeGuard | None = None
+) -> dict[str, int]:
+    """Import only the changes of the tar ``stream`` into the existing ``directory`` (module docstring)."""
+    parts = segments(directory)
+    owner = owner_of(session)
+    path = make_stage(session)
+    try:
+        stage = os.open(path, DIR_FLAGS)
+        try:
+            os.mkdir("tree", DIR_MODE, dir_fd=stage)
+            tree = open_dir(stage, "tree")
+            try:
+                _own(tree, owner, DIR_MODE)
+                done = _extract(stream, tree, owner, MAX_IMPORT_BYTES)
+                expect, deleted = _read_changes(tree, done)
+                written = sorted(set(expect) - set(deleted))
+                workspace = open_workspace(session)
+                try:
+                    target = walk(workspace, parts)
+                finally:
+                    os.close(workspace)
+                try:
+                    moving = (
+                        contextlib.nullcontext()
+                        if guard is None
+                        else guard("/".join(parts), tree, written, sorted(deleted))
+                    )
+                    with moving:
+                        for name, blob in sorted(expect.items()):
+                            if _current_blob(target, name, owner) != blob:
+                                raise FilesError("state_conflict")
+                        for name in written:
+                            _move(tree, target, name, owner)
+                        for name in sorted(deleted):
+                            _unlink(target, name)
+                finally:
+                    os.close(target)
+            finally:
+                os.close(tree)
+        finally:
+            os.close(stage)
+    finally:
+        remove_stage(path)
+    return {"files": len(written), "bytes": sum(done.regular[name] for name in written)}
+
+
+def _read_changes(tree: int, done: _Extracted) -> tuple[dict[str, str | None], set[str]]:
+    """``expect`` and ``delete`` of the ``CHANGES`` member (removed from the tree), checked against the members."""
+    size = done.regular.pop(CHANGES, None)
+    if size is None or size > MAX_CHANGES_BYTES:
+        raise FilesError("request_invalid")
+    fd = os.open(CHANGES, READ_FLAGS, dir_fd=tree)
+    try:
+        raw = b"".join(iter(lambda: os.read(fd, CHUNK), b""))
+    finally:
+        os.close(fd)
+    os.unlink(CHANGES, dir_fd=tree)
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        raise FilesError("request_invalid") from None
+    if not isinstance(data, dict) or set(data) != {"expect", "delete"}:
+        raise FilesError("request_invalid")
+    expect, delete = data["expect"], data["delete"]
+    if not isinstance(expect, dict) or not isinstance(delete, list):
+        raise FilesError("request_invalid")
+    for name, blob in expect.items():
+        if not path_ok(name) or not (blob is None or (isinstance(blob, str) and _BLOB_RE.fullmatch(blob))):
+            raise FilesError("request_invalid")
+    deleted = set(delete)
+    if len(deleted) != len(delete) or not all(isinstance(name, str) and name in expect for name in deleted):
+        raise FilesError("request_invalid")
+    if set(done.regular) != set(expect) - deleted:
+        raise FilesError("request_invalid")
+    return expect, deleted
+
+
+def git_blob(fd: int) -> str:
+    """The git blob SHA of the open file (``blob <size>\\0`` and the content, SHA-1)."""
+    size = os.fstat(fd).st_size
+    digest = hashlib.sha1(f"blob {size}\0".encode("ascii"), usedforsecurity=False)
+    read = 0
+    while data := os.read(fd, CHUNK):
+        digest.update(data)
+        read += len(data)
+    if read != size:
+        raise FilesError("state_conflict")  # written meanwhile
+    return digest.hexdigest()
+
+
+def _current_blob(target: int, name: str, owner: Owner) -> str | None:
+    """The blob of ``name`` below ``target`` now; None when there is no such file (a link, a directory or a file of
+    another owner is ``state_conflict``)."""
+    parts = name.split("/")
+    try:
+        parent = walk(target, parts[:-1])
+    except FilesError as error:
+        if error.code == "not_found":
+            return None
+        raise FilesError("state_conflict") from None
+    try:
+        try:
+            fd = os.open(parts[-1], READ_FLAGS, dir_fd=parent)
+        except FileNotFoundError:
+            return None
+        except OSError:
+            raise FilesError("state_conflict") from None
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != owner.uid:
+                raise FilesError("state_conflict")
+            return git_blob(fd)
+        finally:
+            os.close(fd)
+    finally:
+        os.close(parent)
+
+
+def _move(tree: int, target: int, name: str, owner: Owner) -> None:
+    parts = name.split("/")
+    source = walk(tree, parts[:-1])
+    try:
+        parent = walk(target, parts[:-1], create=owner)
+        try:
+            os.rename(parts[-1], parts[-1], src_dir_fd=source, dst_dir_fd=parent)
+        except OSError:
+            raise FilesError("state_conflict") from None
+        finally:
+            os.close(parent)
+    finally:
+        os.close(source)
+
+
+def _unlink(target: int, name: str) -> None:
+    parts = name.split("/")
+    try:
+        parent = walk(target, parts[:-1])
+    except FilesError:
+        return  # checked to be absent or a file a moment ago: gone with its directory
+    try:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(parts[-1], dir_fd=parent)
+    finally:
+        os.close(parent)
 
 
 # -- export --------------------------------------------------------------------------------------------------------

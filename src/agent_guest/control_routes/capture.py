@@ -42,7 +42,7 @@ import sys
 import threading
 import time
 import traceback
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from functools import partial
@@ -174,8 +174,28 @@ class Capture:
 
         return guard
 
+    def change_guard(self, session: Session) -> files.ChangeGuard:
+        """The ``guard`` of ``files.import_changes`` (HOT-52 stage 4): the written files become known, the deleted
+        ones are forgotten, nothing is reported."""
+
+        def guard(directory: str, tree: int, written: Sequence[str], deleted: Sequence[str]) -> Any:
+            try:
+                running = self.ensure_scanner(session.id).scanner
+            except StateError:
+                transient = WorkspaceScanner(self.context.journal, session.id, self.base(session), session.uid)
+                survey = transient.survey_paths(tree, directory, written)
+                return self._transient(transient, lambda scanner: scanner.changing(directory, survey, deleted))
+            return running.changing(directory, running.survey_paths(tree, directory, written), deleted)
+
+        return guard
+
     @contextmanager
-    def _transient(self, scanner: WorkspaceScanner, directory: str, survey: Survey) -> Iterator[None]:
+    def _transient(
+        self,
+        scanner: WorkspaceScanner,
+        directory: str | Callable[[WorkspaceScanner], AbstractContextManager[object]],
+        survey: Survey | None = None,
+    ) -> Iterator[None]:
         with self._lock:
             # A capture attached meanwhile (the session started) owns the index: its scanner adopts the import.
             running = self.sessions.get(scanner.session_id)
@@ -183,7 +203,12 @@ class Capture:
                 scanner.start()
             else:
                 scanner = running.scanner
-            with scanner.materializing(directory, survey):
+            body = (
+                directory(scanner)
+                if callable(directory)
+                else scanner.materializing(directory, survey if survey is not None else Survey({}))
+            )
+            with body:
                 yield
 
     def sandbox_ready(self, session_id: str) -> None:

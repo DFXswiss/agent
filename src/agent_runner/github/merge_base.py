@@ -53,6 +53,7 @@ import base64
 import binascii
 import hashlib
 import io
+import json
 import os
 import tarfile
 import time
@@ -244,7 +245,41 @@ async def _exported(request: PrecheckRequest, repo: str) -> tuple[dict[str, str]
         return {}, [], {}
     files = {path: found.blob for path, found in snap.files.items() if not tarsafe.protected(path)}
     skipped = [str(item["path"]) for item in snap.skipped] + sorted(set(snap.files) - set(files))
-    return files, skipped, {path: snap.files[path].mode for path in files}
+    modes = {path: snap.files[path].mode for path in files}
+    await bulkio.run(save_workspace, scratch, files, modes)
+    return files, skipped, modes
+
+
+WORKSPACE = "workspace.json"
+"""The pre-check's export as `path -> blob` in the scratch directory: the executor imports only what the merge
+changes against it (HOT-52 stage 4)."""
+
+
+@dataclass(frozen=True)
+class Workspace:
+    """What the pre-check's export found: `path -> blob` and the paths whose mode is `100755` (HOT-62)."""
+
+    files: dict[str, str]
+    executable: frozenset[str]
+
+
+def save_workspace(scratch: Path, files: Mapping[str, str], modes: Mapping[str, str | None]) -> None:
+    executable = sorted(path for path, mode in modes.items() if mode == gitobj.EXEC_MODE)
+    data = {"files": dict(files), "executable": executable}
+    (scratch / WORKSPACE).write_text(json.dumps(data, sort_keys=True), encoding="utf-8")
+
+
+def load_workspace(scratch: Path) -> Workspace | None:
+    try:
+        data = json.loads((scratch / WORKSPACE).read_text(encoding="utf-8"))
+        files, executable = data["files"], data["executable"]
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+    if not isinstance(files, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in files.items()):
+        return None
+    if not isinstance(executable, list) or not all(isinstance(path, str) for path in executable):
+        return None
+    return Workspace(files, frozenset(executable))
 
 
 async def _contains(github: GitHubClient, repo: str, head: str, commit: str) -> bool:
@@ -449,6 +484,66 @@ def _needed(plan: merge3.Plan, o: Files, a: Files, b: Files) -> set[str]:
     return wanted
 
 
+def write_changes(
+    target: Path,
+    files: Mapping[str, str],
+    before: Workspace,
+    store: Store,
+    executable: frozenset[str] = frozenset(),
+) -> int:
+    """The tar of `files/import?changes=true` (`agent_guest.files.import_changes`): the list of what the workspace
+    holds now (`before`) for every path the merge writes or deletes, then the written files - a changed content or a
+    changed execute bit (HOT-62), the `executable` ones `0700`; their number."""
+    written = sorted(
+        path
+        for path, sha in files.items()
+        if before.files.get(path) != sha or (path in executable) != (path in before.executable)
+    )
+    deleted = sorted(set(before.files) - set(files))
+    expect = {path: before.files.get(path) for path in [*written, *deleted]}
+    listing = json.dumps({"expect": expect, "delete": deleted}, sort_keys=True).encode("utf-8")
+    with target.open("wb") as raw, tarfile.open(fileobj=raw, mode="w|", format=tarfile.PAX_FORMAT) as out:
+        out.addfile(tarsafe.member_info(CHANGES, "file", len(listing)), io.BytesIO(listing))
+        for path in written:
+            data = store.read(files[path])
+            info = tarsafe.member_info(path, "file", len(data), executable=path in executable)
+            out.addfile(info, io.BytesIO(data))
+    return len(written)
+
+
+CHANGES = ".agent-import-changes.json"
+"""The first member of an import of changes (`agent_guest.files.CHANGES`)."""
+
+
+async def import_merged(
+    ctx: OperationContext,
+    repo: str,
+    scratch: Path,
+    files: Mapping[str, str],
+    store: Store,
+    *,
+    executable: frozenset[str] = frozenset(),
+) -> dict[str, int]:
+    """The merged workspace files into the workspace (HOT-52 stage 4): only what differs from the pre-check's export
+    when there was one - the files the base brought, not the whole tree again - else, or when the guest does not
+    take it (an older guest, a workspace changed since the pre-check), the whole tree. The counts are the tree's."""
+    target = checkout.directory(repo)
+    before = await bulkio.run(load_workspace, scratch)
+    if before is not None:
+        packed = scratch / "changes.tar"
+        await bulkio.run(write_changes, packed, files, before, store, executable)
+        try:
+            await checkout.import_tar(ctx, target, packed, changes=True)
+        except checkout.ChangesRefused:
+            pass
+        else:
+            total = await bulkio.run(lambda: sum(store.size(sha) for sha in files.values()))
+            return {"files": len(files), "bytes": total}
+    packed = scratch / "import.tar"
+    await bulkio.run(write_import, packed, files, store, executable)  # the guest's import limits apply
+    return await checkout.import_tar(ctx, target, packed)
+
+
 def write_import(
     target: Path, files: Mapping[str, str], store: Store, executable: frozenset[str] = frozenset()
 ) -> None:
@@ -607,12 +702,9 @@ async def _merge(ctx: OperationContext, github: GitHubClient, progress: Progress
         labels = merge3.Labels(data["head_ref"], data["base_ref"])
         outcome = await asyncio.to_thread(lambda: resolve(plan, o, a, b, store=store, labels=labels))
         files = workspace_view(outcome.result)
-        packed = scratch / "import.tar"
-        executable = executables(outcome.result)
-        await asyncio.to_thread(write_import, packed, files, store, executable)  # the guest's import limits apply
         await _upload_hidden(github, repo, outcome.result, (a, b), store)
         progress.phase("merged", conflicts=len(outcome.conflicts))
-        imported = await checkout.import_tar(ctx, checkout.directory(repo), packed)
+        imported = await import_merged(ctx, repo, scratch, files, store, executable=executables(outcome.result))
         progress.phase("imported", files=imported["files"])
     except tarsafe.UnsafeArchive as error:
         code = "upstream_error" if error.code == "archive_invalid" else error.code

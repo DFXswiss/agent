@@ -57,6 +57,12 @@ from agent_guest.schema import SchemaError, SchemaSet
 from agent_guest.state import INACTIVE_STATES, Pending, State, StateError
 
 PRUNE_SECONDS = 600.0
+SWITCH_INTERVAL_S = 0.0002
+"""How long a thread may hold the interpreter lock while another waits for it (`sys.setswitchinterval`, CPython
+default 5 ms). Every system call of a file import or export gives the lock up; with any busy thread in the process
+(capture, followers, journal) getting it back cost up to the whole interval each time - 15.7 ms per imported file
+instead of 0.05 ms with one busy thread (HOT-52 stage 4, measured on 11 758 files: 184 s instead of 0.64 s; with
+0.2 ms 9.3 s)."""
 POLL_SECONDS = 0.05
 SOCKET_MODE = 0o660
 UNKNOWN_VERSION = "unknown"
@@ -389,6 +395,7 @@ def main(argv: Sequence[str] | None = None, environ: Mapping[str, str] | None = 
     if argv:
         sys.stderr.write("usage: python3 -m agent_guest.control (configuration through AGENT_GUEST_*)\n")
         return 2
+    sys.setswitchinterval(SWITCH_INTERVAL_S)
     stop = threading.Event()
 
     def on_signal(signum: int, frame: FrameType | None) -> None:

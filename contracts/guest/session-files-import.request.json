@@ -14,6 +14,14 @@
         "true",
         "false"
       ]
+    },
+    "changes": {
+      "type": "string",
+      "description": "true: the archive holds only changes (first member .agent-import-changes.json); only with replace=true (HOT-52 stage 4)",
+      "enum": [
+        "true",
+        "false"
+      ]
     }
   },
   "required": [

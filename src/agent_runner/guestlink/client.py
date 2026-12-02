@@ -263,8 +263,10 @@ class GuestClient:
         *,
         replace: bool = False,
         size: int | None = None,
+        changes: bool = False,
     ) -> dict[str, Any]:
-        """Send a tar stream into `directory` of the session (the guest checks members and size).
+        """Send a tar stream into `directory` of the session (the guest checks members and size); `changes` (with
+        `replace`): the stream holds only changes (`agent_guest.files.import_changes`, HOT-52 stage 4).
 
         The guest takes no chunked request body: a stream (`AsyncIterable`, sent as it is read, never held in memory -
         decisions KOR-03, AUD-01 A-27) needs its `size` for `Content-Length`.
@@ -279,7 +281,11 @@ class GuestClient:
             "files_import",
             "POST",
             path,
-            params={"dir": directory, "replace": "true" if replace else "false"},
+            params={
+                "dir": directory,
+                "replace": "true" if replace else "false",
+                **({"changes": "true"} if changes else {}),
+            },
             content=data,
             headers=headers,
             timeout=FILES_TIMEOUT_S,
