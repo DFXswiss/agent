@@ -261,7 +261,7 @@ return { url: location.href, title: document.title, chars: text.length, text };
 {found, ms}: waits until `selector` exists (and is visible with visible:true), at most timeout_ms (<= 15000).
 
 ```js
-/*dfx-bu:wait_for@337f316d*/(async()=>{
+/*dfx-bu:wait_for@644a645f*/(async()=>{
 const shown = (e) => {
 if (!e || !e.isConnected) return false;
 if (typeof e.checkVisibility === 'function') return e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
@@ -270,7 +270,7 @@ return s.display !== 'none' && s.visibility !== 'hidden' && s.opacity !== '0';
 };
 return(async (a) => {
 const t0 = Date.now();
-const limit = Math.min(Math.max(Number(a.timeout_ms) || 10000, 0), 15000);
+const limit = Math.min(Math.max(a.timeout_ms == null ? 10000 : Number(a.timeout_ms) || 0, 0), 15000);
 for (;;) {
 const e = document.querySelector(a.selector);
 if (e && (!a.visible || shown(e))) return { found: true, ms: Date.now() - t0 };

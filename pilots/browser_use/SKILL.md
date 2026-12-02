@@ -6,9 +6,10 @@ Use these when a task reads structured content from public pages with the platfo
 1. **Act with the browser tools, read with the helpers.** Open every page with `browser_navigate` (one call per page,
    so the record keeps its URL and picture), click, select and type with the tools as usual. Pass `snapshot: false`
    when you will read the page with a helper instead of the snapshot.
-2. **Read with `browser_evaluate`.** Take the helper's text from `dist/HELPERS.md` (or `dist/helpers.json`), replace
-   `__ARGS__` with one JSON object (`{}` for none) and pass it as `expression` with `snapshot: false`. Do not edit the
-   code and do not remove the leading `/*dfx-bu:<name>@<sha8>*/`: it names the helper in the action record.
+2. **Read with `browser_evaluate`.** Take the helper's expression (the list you were given, `dist/HELPERS.md` or
+   `dist/helpers.json`), replace `__ARGS__` with one JSON object (`{}` for none) and pass it as `expression` with
+   `snapshot: false`. Do not edit the code and do not remove the leading `/*dfx-bu:<name>@<sha8>*/`: it names the
+   helper in the action record.
 3. **Pick the smallest helper:** `items` for repeated cards (quotes, products, results) with field selectors, `tables`
    for `<table>` data, `pager` for the next page's URL, `downloads` for file links, `links` for link lists, `text` for
    prose, `wait_for` after an action that renders late, `page_info` for size and scroll.

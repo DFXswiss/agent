@@ -52,7 +52,7 @@ async (a) => {
 // {found, ms}: waits until `selector` exists (and is visible with visible:true), at most timeout_ms (<= 15000).
 async (a) => {
   const t0 = Date.now();
-  const limit = Math.min(Math.max(Number(a.timeout_ms) || 10000, 0), 15000);
+  const limit = Math.min(Math.max(a.timeout_ms == null ? 10000 : Number(a.timeout_ms) || 0, 0), 15000);
   for (;;) {
     const e = document.querySelector(a.selector);
     if (e && (!a.visible || shown(e))) return { found: true, ms: Date.now() - t0 };

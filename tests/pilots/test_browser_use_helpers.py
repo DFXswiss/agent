@@ -117,6 +117,10 @@ def test_wait_for(page: Any, build: ModuleType) -> None:
     assert hidden["ms"] >= 400
     assert run(page, build, "/late", "wait_for", {"selector": "#late", "visible": True})["found"] is True
     assert run(page, build, "/late", "wait_for", {"selector": "#never", "timeout_ms": -5})["found"] is False
+    quick = run(page, build, "/late", "wait_for", {"selector": "#never", "timeout_ms": 0})
+    assert quick["found"] is False
+    assert quick["ms"] < 1000
+    assert run(page, build, "/late", "wait_for", {"selector": "#never", "timeout_ms": "x"})["ms"] < 1000
 
 
 def test_wait_for_without_check_visibility(page: Any, build: ModuleType) -> None:
