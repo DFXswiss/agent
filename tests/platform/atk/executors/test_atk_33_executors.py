@@ -73,6 +73,8 @@ ROUTES = {
         "GET /repos/{r}/tarball/[0-9a-f]{40}",
         "GET /codeload/{r}/legacy.tar.gz/[0-9a-f]{40}",
     ),
+    # HOT-58: the refs are resolved over REST, the commits come from one Git fetch of the same repository
+    "github.bundle": ("GET /repos/{r}", "GET /repos/{r}/commits/.+", "POST /{r}.git/git-upload-pack"),
     "github.commit": (
         "GET /repos/{r}",
         "GET /repos/{r}/git/ref/heads/.+",
@@ -213,6 +215,27 @@ def test_hostile_refs_of_a_checkout_never_leave_the_commit_route(
             assert refused(op) in ("not_found", "params_invalid"), ref
             assert on_routes(r.journal()[start:], "github.checkout") == [], ref
         assert not (r.guest.work(sid) / "repos").exists()
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_hostile_refs_of_a_bundle_never_leave_its_routes(
+    store_dsn: str, start_github: Any, tmp_path: Path, no_exec: list[str]
+) -> None:
+    # HOT-58: `ref` and `base` of `github.bundle` go the same way as the ref of a checkout; nothing reaches the fetch
+    github = start_github(world=world())
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        for hostile in ("main;id", "main%2F..%2F..%2Fhidden", "main#x", "$(id)", "feature|id"):
+            for params in ({"repo": REPO, "ref": hostile}, {"repo": REPO, "ref": "main", "base": hostile}):
+                start = len(r.journal())
+                op = await r.run(sid, "github.bundle", params)
+                assert op.state != "succeeded", (params, op.result)
+                assert refused(op) in ("not_found", "params_invalid"), params
+                assert on_routes(r.journal()[start:], "github.bundle") == [], params
+                assert not any("git-upload-pack" in line for line in r.journal()[start:]), params
+        assert not (r.guest.work(sid) / "bundles").exists()
 
     run10(store_dsn, github, tmp_path, body)
 

@@ -12,11 +12,12 @@ import asyncio
 import dataclasses
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from agent_doubles.login_cli import codes
-from agent_doubles.login_cli.authpage import Scenario
+from agent_doubles.login_cli.authpage import CHALLENGE_BOX, CONTINUE_BOX, Scenario
 
 from ..credentials.kit import ALICE
 from ..credentials.subscription_kit import SubscriptionHub, subscription_body
@@ -190,3 +191,63 @@ def test_no_address_is_handed_on_when_the_record_cannot_be_read_or_holds_none(
 
     body = {"mode": "manual", "subscription_id": RECORD}
     run_request(store_dsn, tmp_path, "claude.login", body, check, config={"subscription_login_argv": full_argv(login)})
+
+
+def _centre(box: tuple[int, ...], image: dict[str, int]) -> dict[str, float]:
+    """The owner's click into the centre of `box` (left, top, width[, height]) of the picture."""
+    left, top, width, height = (*box, box[-1]) if len(box) == 3 else box
+    return {"x": (left + width / 2) / image["width"], "y": (top + height / 2) / image["height"]}
+
+
+def test_after_the_owner_sends_the_address_in_the_check_the_own_mailbox_finishes_the_login(
+    store_dsn: str, tmp_path: Path, doubles: Callable[..., Login]
+) -> None:
+    """The production shape of 2026-12-02: the e-mail page carries a Turnstile widget, so the owner solves it and
+    presses "Continue with email" in the picture; the page after it keeps the solved widget. The check ends there
+    (`verify_passed kind=check_email`), the sign-in link is read from the subscription's own mailbox and the login is
+    stored with its address."""
+    login = doubles(Scenario(fault="turnstile", expect=("challenge_passed", "mail_sent", "signed_in", "token")))
+    hubs: list[SubscriptionHub] = []
+
+    def install(env: Any) -> None:
+        hubs.append(SubscriptionHub(env.hub).install())
+        hubs[0].add(subscription_body(email=USER, mailbox=mailbox_body(login)), owner=ALICE, record_id=RECORD)
+
+    async def check(run: Run) -> None:
+        bodies = await run.wait_bodies(2, seconds=60)
+        assert [body["step"] for body in bodies] == ["progress", "verify"]
+        image = bodies[-1]["image"]
+        assert login.auth.state()["milestones"] == ["email_page"]  # the automation passes no check by itself
+        await run.follow({"click": _centre(CHALLENGE_BOX, image)})  # the owner solves the widget
+        await run.follow({"click": _centre(CONTINUE_BOX, image)})  # and sends the address
+        await run.settle()
+        done = run.bodies()
+        assert [body["stage"] for body in done if body["step"] == "progress"] == [
+            "browser_started",
+            "verified",
+            "magic_link_received",
+            "authorized",
+        ]
+        assert done[-1] == {"step": "done", "email": USER}
+        state = login.auth.state()
+        assert (state["done"], state["failures"]) == (True, [])
+        stored = hubs[0].opened(RECORD)
+        assert (stored["email"], stored["kind"]) == (USER, "oauth_login")
+        assert stored["token"] == codes.access_token(codes.DEFAULT_SEED, 1)
+        log = run.env.log()
+        assert "runner.login verify_started" in log
+        assert "runner.login verify_passed kind=check_email" in log
+        assert "automation_failed" not in log
+        run.secrets_absent(stored["token"], codes.magic_token(codes.DEFAULT_SEED, 1), "mailbox-password")
+
+    run_request(
+        store_dsn,
+        tmp_path,
+        "claude.login",
+        {"mode": "automatic", "extended": True, "subscription_id": RECORD},
+        check,
+        config={"subscription_login_argv": full_argv(login)},
+        automation=True,
+        opts=dataclasses.replace(FAST, verify_settle=0.5),
+        before=install,
+    )

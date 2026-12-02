@@ -22,7 +22,18 @@ from types import MappingProxyType
 
 KINDS = ("retention", "latest", "entity", "record")
 
-GROWING = frozenset({"event", "context_chunk", "context_object", "outbox_receipt", "metric_sample", "metric_rollup"})
+GROWING = frozenset(
+    {
+        "event",
+        "context_chunk",
+        "context_object",
+        "outbox_receipt",
+        "metric_sample",
+        "metric_rollup",
+        "subscription_sample",
+        "operator_sample",
+    }
+)
 """The tables that grow with time, not with use: each needs a `retention` rule."""
 
 BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
@@ -45,6 +56,14 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "outbox_receipt": ("retention", "1 h below the device's position (outbox.prune_receipts)"),
         "metric_sample": ("retention", "raw samples 7 h (monitoring rollup pass)"),
         "metric_rollup": ("retention", "5-minute rollups 90 days (monitoring rollup pass)"),
+        "subscription_sample": (
+            "retention",
+            "one reading per subscription and 5-minute bucket, 90 days (subscriptions.prune_history)",
+        ),
+        "operator_sample": (
+            "retention",
+            "one reading per token file and 5-minute bucket, 90 days (subscriptions.prune_history)",
+        ),
         "ceremony": ("retention", "passkey ceremonies live 300 s, purged after a day"),
         "request_nonce": ("retention", "request nonces expire with their time window"),
         "browser_live": ("latest", "the newest live frame of a watched browser, replaced by the next"),
@@ -68,6 +87,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "subscription_quota": ("latest", "the newest reading per subscription"),
         "subscription_use": ("latest", "the current use per subscription"),
         "subscription_account": ("latest", "one row per subscription account"),
+        "subscription_need": ("latest", "one row per subscription record while it needs something (SUB-NEED)"),
+        "hosted_orchestrator": ("latest", "one row per user: the task of the user's hosted orchestrator (ADR-320)"),
         "usage_counter": ("latest", "one row per session: its usage totals"),
         "user_settings": ("latest", "one row per user"),
         "platform_policy": ("latest", "one row per switch of the platform log"),
@@ -111,6 +132,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "whiteboard_entry": ("entity", "one per whiteboard entry"),
         "credential": ("entity", "one per sealed credential record"),
         "github_default": ("entity", "one per default GitHub identity of a scope"),
+        "github_enablement": ("entity", "one per company GitHub account and enabled workgroup"),
         "dfx_issuer": ("entity", "one per issuing device"),
         "dfx_key": ("entity", "one per DFX key of an org"),
         "mailbox_use": ("entity", "one per released mailbox"),

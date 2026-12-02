@@ -6,7 +6,8 @@ is never recorded, piped or copied.
 Attached through ``SESSION_EVENTS`` of GST-02 (``sessions.py``), no change to the session manager:
 
 * ``sandbox_ready`` - the workspace scanner starts (index file or baseline, ``scanner.py``) with its thread: every
-  ``SCAN_SECONDS`` it checks the file hints of PostToolUse (``control_routes/hooks.py:FILE_HINTS``) and scans
+  ``SCAN_SECONDS`` it checks the file hints of PostToolUse (``control_routes/hooks.py:FILE_HINTS``) and scans; while
+  the session waits for a prompt (``QUIET_STATES``) only once, and a long walk stretches the wait (``SCAN_SHARE``)
 * ``agent_starting`` - the tmux session exists: the transcript follower (``transcript.py``) of this run starts; the
   transcript file names the Claude session (``transcript.tui_up``); the move to ``prompt_delivering`` is the
   delivery watcher's alone (``delivery.py``: TUI up and platform tools listed, HOT-09)
@@ -54,11 +55,19 @@ from agent_guest.control_routes.hooks import FILE_HINTS
 from agent_guest.policy import JS_WHITESPACE, lexical
 from agent_guest.scanner import SCAN_SECONDS, Survey, WorkspaceScanner
 from agent_guest.state import Session, StateError
-from agent_guest.transcript import POLL_SECONDS, TranscriptFollower
+from agent_guest.transcript import POLL_SECONDS, QUIET_STATES, TranscriptFollower
 
 RUNNING_STATES = frozenset({"agent_starting", "prompt_delivering", "working", "idle"})
 # States in which a session's workspace may change; any other state ends its capture.
 CAPTURE_STATES = RUNNING_STATES | {"sandbox_ready", "resuming"}
+# QUIET_STATES (transcript.py): the workspace is scanned once after the session entered one, then again only when the
+# transcript grew (a turn between two wakes), the session works again or it ends (HOT-55: idle sessions cost the
+# control process nothing). A background job the agent started may still write files meanwhile; they are reported at
+# the next of these passes.
+SCAN_SHARE = 10
+"""A walk of the workspace takes at most one tenth of the time: after a walk that cost the scanner thread t seconds of
+CPU the next pass waits at least ``SCAN_SHARE * t`` (a workspace of 100 000 files walks in seconds). CPU time, not
+wall time: waiting for the scanner lock (an import) or for a busy CPU does not stretch the wait."""
 MAX_PATH = 4096
 RECORDING_FILES = ("terminal.cast",)
 """Files an older guest image recorded into a session directory (E-46); ``purge_recordings`` removes them."""
@@ -119,10 +128,12 @@ class Capture:
         monotonic: Callable[[], float] = time.monotonic,
         scan_seconds: float = SCAN_SECONDS,
         poll: float = POLL_SECONDS,
+        cpu_time: Callable[[], float] = time.thread_time,
     ) -> None:
         self.context = context
         self.terminal = terminal or tmux.Tmux()
         self.monotonic = monotonic
+        self.cpu_time = cpu_time
         self.scan_seconds = scan_seconds
         self.poll = poll
         self.sessions: dict[str, SessionCapture] = {}
@@ -190,13 +201,31 @@ class Capture:
         self.ensure_scanner(session_id)
 
     def _scan_loop(self, session: Session, scanner: WorkspaceScanner, stop: threading.Event) -> None:
-        while not stop.wait(self.scan_seconds):
+        """A pass every ``scan_seconds`` while the agent can change files; while it waits (``QUIET_STATES``) one pass
+        after the turn ended and none after it; a long walk stretches the wait so that walking takes at most
+        ``1 / SCAN_SHARE`` of the time (HOT-55). A turn that began and ended between two wakes is seen by the transcript
+        it wrote (``TranscriptFollower.lines_read`` moved): the session is scanned again although it looks idle."""
+        wait = self.scan_seconds
+        quiet = False
+        seen = -1
+        while not stop.wait(wait):
             current = self.context.state.session(session.id)
             if current is None or current.state not in CAPTURE_STATES:
                 # Ended without agent_ended (stopped before the start, or attached again after a restart).
                 self.agent_ended(session.id)
                 return
+            read = self._lines_read(session.id)
+            if current.state in QUIET_STATES and quiet and read == seen:
+                continue
+            started = self.cpu_time()
             _logged("workspace scan", lambda: self.scan(session, scanner))
+            quiet, seen = current.state in QUIET_STATES, read
+            wait = max(self.scan_seconds, SCAN_SHARE * (self.cpu_time() - started))
+
+    def _lines_read(self, session_id: str) -> int:
+        """The transcript lines the session's follower has read so far (0 without a follower)."""
+        follower: TranscriptFollower | None = getattr(self.sessions.get(session_id), "follower", None)
+        return 0 if follower is None else follower.lines_read
 
     def scan(self, session: Session, scanner: WorkspaceScanner) -> None:
         prefix = session.workspace.rstrip("/") + "/"
@@ -230,6 +259,7 @@ class Capture:
             capture.thread.join(5)
         self._stop_run(capture)
         _logged("workspace scan", lambda: self.scan(capture.session, capture.scanner))
+        capture.scanner.release()
 
     def close(self) -> None:
         """Stop every capture of this process and wait for its threads (the control process stops); the follower
@@ -290,6 +320,16 @@ def capture(context: ControlContext) -> Capture:
         if isinstance(existing, Capture):
             return existing
         return install(context, Capture(context, sessions.manager(context).tmux))
+
+
+def running_capture(context: ControlContext, session_id: str) -> SessionCapture | None:
+    """The capture of ``session_id`` if this control process has one (never creates the capture). It does not wait for
+    ``Capture._lock``, which a first walk or an import holds for seconds (``GET /v1/metrics`` has 2 s): one lookup in
+    the dict is atomic."""
+    existing = vars(context).get(_CAPTURE)
+    if not isinstance(existing, Capture):
+        return None
+    return existing.sessions.get(session_id)
 
 
 def _event(handler: Callable[[Capture, str], None]) -> Callable[[ControlContext, str], None]:

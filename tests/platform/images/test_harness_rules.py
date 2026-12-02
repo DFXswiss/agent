@@ -43,7 +43,7 @@ SPEC_OPERATIONS: dict[str, tuple[set[str], set[str]]] = {
     "task.set_title": ({"title"}, set()),
     # ADR-098 (KOR-75)
     "task.mode": ({"mode", "on"}, {"quote"}),
-    "workvm.request": (set(), {"size", "scope"}),
+    "workvm.request": (set(), {"size", "scope", "command", "cwd"}),
     "workvm.release": (set(), {"scope"}),
     "test.run": ({"kind", "command"}, {"cwd", "timeout_seconds", "size"}),
     # ADR-085 (KOR-44)
@@ -74,6 +74,8 @@ SPEC_OPERATIONS: dict[str, tuple[set[str], set[str]]] = {
     "mac.release": (set(), {"scope"}),
     # FIX-02
     "github.rebase": ({"repo", "branch", "onto"}, {"upstream", "expected_sha"}),
+    # HOT-58
+    "github.bundle": ({"repo"}, {"ref", "base"}),
 }
 MANDATORY = [
     "agent.dfx.swiss",
@@ -116,8 +118,11 @@ MANDATORY = [
     "You run nothing in your own sandbox.",
     "this is the platform's controlled interface",
     "`workvm_exec` and `workvm_browse` obtain a work VM automatically when you have none.",
-    "type `workvm.request` only for a larger `size`",
-    "with `scope` `session` when you are a subagent that needs its own VM",
+    # ADR-390: the size comes from the script; agents put a declaration into every script they write
+    "The size of the VM comes from the script you run.",
+    "`agent-resources: cpus=8 memory=16GiB`",
+    "type `workvm.request` only with `scope` `session` when you are",
+    "a subagent that needs its own VM",
     "The work VM is temporary",
     "after 30 minutes without use and when the session ends",
     "Request a new one any time",

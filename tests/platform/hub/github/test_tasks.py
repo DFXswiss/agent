@@ -48,6 +48,9 @@ def test_a_writer_chooses_and_clears_the_task_identity(studio: Studio, published
     assert len(studio.audit("task.github_identity")) == 1
     assert list(published.items()) == []
     company = studio.created_company()["header"]["id"]
+    refused = _put(writer, task, company)  # not enabled for the task's workgroup (ADR-113)
+    assert (refused.status_code, refused.json()) == (403, {"error": "identity_forbidden"})
+    assert studio.enable(company).status_code == 200
     assert _put(writer, task, company).status_code == 200
     assert _put(writer, task, None).status_code == 200
     assert studio.rows("SELECT github_identity FROM hub.task WHERE id = %s", task) == [(None,)]

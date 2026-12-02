@@ -711,7 +711,8 @@ describe('task list and home', () => {
     fireEvent.click(screen.getByTestId('tasks.more'));
     await waitFor(() => expect(screen.getAllByTestId('tasks.row')).toHaveLength(3));
     const last = screen.getAllByTestId('tasks.row')[2]!;
-    expect(last.querySelector('[data-testid="tasks.row.state"]')).toHaveTextContent('tasks.state.mystery');
+    // a state this release does not know: the one word of the start page for it, never a raw key
+    expect(last.querySelector('[data-testid="tasks.row.state"]')).toHaveTextContent('No agent started');
     expect(last.querySelector('[data-testid="tasks.row.owner"]')).toHaveTextContent('Member');
     expect(screen.queryByTestId('tasks.more')).toBeNull();
     act(() =>

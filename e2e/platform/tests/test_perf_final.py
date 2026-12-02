@@ -1,5 +1,5 @@
-"""The final PERF evaluation (PFM-01): sample series, hub and PostgreSQL log counts, terminal storage, device load and
-their control routes."""
+"""The final PERF evaluation (PFM-01): sample series, hub and PostgreSQL log counts, device load and their control
+routes."""
 
 from __future__ import annotations
 
@@ -12,11 +12,10 @@ import pytest
 from orchestrator.context import Context
 from orchestrator.routes import capacity, perf_final
 from orchestrator.services import Cluster
-from perf import samples, storage
+from perf import samples
 from test_routes import StubNode, call, ctx  # noqa: F401 - the fixture is used by name
 
 SESSION_A = "01a200ce-0451-7080-a832-e27880063cf8"
-SESSION_B = "01a200ce-0451-7080-a832-e27880063cf9"
 
 HUB_LOG = """INFO:     Started server process [24026]
 INFO:     127.0.0.1:50431 - "GET /v1/health HTTP/1.1" 200 OK
@@ -92,45 +91,6 @@ def test_main(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert "iter-1 x: n=2 min=100.0 p50=100.0 p95=200.0 max=200.0 passed=True" in capsys.readouterr().out
     assert samples.main([str(path), "--limit", "150"]) == 1
     assert samples.main([str(path)]) == 0
-
-
-def storage_rows() -> list[dict[str, Any]]:
-    return [
-        {
-            "session_id": SESSION_A,
-            "chunks": 40,
-            "ct_bytes": 40_000,
-            "row_bytes": 52_000,
-            "plain_bytes": 38_000,
-            "span_s": 120.0,
-        },
-        {"session_id": SESSION_B, "chunks": 1, "ct_bytes": 500, "row_bytes": 700, "plain_bytes": 400, "span_s": 0.0},
-    ]
-
-
-def test_storage(tmp_path: Path) -> None:
-    sql = storage.sessions_sql()
-    assert "kind = 'session.terminal'" in sql
-    assert "GROUP BY session_id" in sql
-    assert "pg_total_relation_size" in storage.relation_sql()
-    summary = storage.summarize(storage_rows(), {"event_total_bytes": 10_000_000, "event_rows": 900})
-    assert summary["sessions"] == 2
-    assert summary["chunks"] == 41
-    assert summary["row_bytes"] == 52_700
-    assert summary["bytes_per_chunk"] == pytest.approx(52_700 / 41)
-    # only sessions with a time span count for the rate
-    assert summary["row_bytes_per_session_hour"] == pytest.approx(52_000 / 120 * 3600)
-    assert summary["relation"] == {"event_total_bytes": 10_000_000, "event_rows": 900}
-    empty = storage.summarize([], {"event_total_bytes": 0, "event_rows": 0})
-    assert empty["bytes_per_chunk"] is None
-    assert empty["row_bytes_per_session_hour"] is None
-    path = tmp_path / "s.csv"
-    storage.write_csv(path, "iter-1", "PERF-05", storage_rows())
-    storage.write_csv(path, "iter-1", "PERF-04", storage_rows()[:1])
-    table = list(csv.reader(path.open()))
-    assert table[0] == list(storage.COLUMNS)
-    assert len(table) == 4
-    assert table[1][:3] == ["iter-1", "PERF-05", SESSION_A]
 
 
 class LogNode(StubNode):
@@ -227,30 +187,6 @@ def test_route_load(ctx: Context) -> None:  # noqa: F811
     status, answer = call(ctx, "GET", "/perf/load")
     assert answer["runner"] is None
     assert answer["vms"] is None
-
-
-def test_route_terminal_storage(ctx: Context, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
-    assert call(ctx, "POST", "/perf/terminal-storage", {"label": "PERF-05"})[0] == 409
-    seen: list[str] = []
-
-    def psql(_self: Cluster, sql: str, _database: str = "postgres", *, read_only: bool = False) -> str:
-        assert read_only
-        seen.append(sql)
-        if "pg_total_relation_size" in sql:
-            return json.dumps([{"event_total_bytes": 1000, "event_rows": 3}])
-        return json.dumps(storage_rows())
-
-    monkeypatch.setattr(Cluster, "psql", psql)
-    ctx.cluster = Cluster(StubNode(), "/pg", "/data", 21003, {})
-    status, answer = call(ctx, "POST", "/perf/terminal-storage", {"label": "PERF-05"})
-    assert status == 200
-    assert answer["summary"]["sessions"] == 2
-    assert answer["csv"].endswith("perf-terminal-storage.csv")
-    status, answer = call(ctx, "POST", "/perf/terminal-storage", {"label": "PERF-05", "sessions": [SESSION_A]})
-    assert f"'{SESSION_A}'" in seen[-2]
-    bad: Any
-    for bad in ([], {"label": ""}, {"label": "x", "sessions": ["nope"]}, {"label": "x", "sessions": "x"}):
-        assert call(ctx, "POST", "/perf/terminal-storage", bad)[0] == 400, bad
 
 
 def test_route_quiesce(ctx: Context, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811

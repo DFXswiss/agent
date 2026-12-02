@@ -72,7 +72,7 @@ interface Overview {
     device_id: string;
     online: boolean;
     capacity_low: boolean;
-    capacity: { vm_slots_total: number; vm_slots_free: number };
+    capacity: { vm_slots_total: number; vm_slots_free: number; pool_ready: number };
     latest: Sample | null;
   }[];
   readonly vms: readonly {

@@ -429,6 +429,21 @@ def write(path: Path, *entries: dict[str, Any], partial: str = "") -> None:
         handle.write("".join(json.dumps(entry) + "\n" for entry in entries) + partial)
 
 
+def test_the_follower_counts_the_complete_lines_it_read(follower: TranscriptFollower, project: Path) -> None:
+    # HOT-55: the workspace scanner of an idle session passes again when this count moved (capture.py).
+    path = project / f"{CLAUDE}.jsonl"
+    assert follower.lines_read == 0
+    write(path, prompt("one"), prompt("two"), partial='{"type": "user"')
+    follower.step()
+    assert follower.lines_read == 2  # the unfinished third line is not counted yet
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(', "message": {"role": "user", "content": "three"}}\n')
+    follower.step()
+    assert follower.lines_read == 3
+    follower.step()
+    assert follower.lines_read == 3  # nothing new: the count stays
+
+
 def test_follower_journals_the_transcript_and_names_the_claude_session(
     context: ControlContext, follower: TranscriptFollower, project: Path, ticks: Ticks
 ) -> None:

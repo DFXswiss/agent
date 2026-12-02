@@ -58,6 +58,7 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | quotas | settings/quotas | `quotas` | done |
 | subscriptions-list | screens/subscriptions and the card "My subscriptions" of screens/home (every own subscription with status - also `relogin` when the device could not renew it -, use, expiry, plan and the remaining quota per window, for the operator also the token-file subscriptions; ADR-091, ADR-092, rules E-30, E-31) | `subscriptions list` (token files: `quotas --org`) | done |
 | subscriptions-usage | screens/subscriptions, section "Who used how much" (tokens, sessions, share of the tokens and the estimated share of the quota per person and subscription for the 5-hour window, the week or a chosen span; the owner sees everybody, everybody else their own use; usage through DFX access per person; ADR-103) | `subscriptions usage --period --since --until` (DFX access: `billing --org`) | done |
+| subscriptions-history | screens/subscriptions, the chart at the top (the course of "net x% free" per category – "DFX Workspace", "View only" – and provider over 24 hours, 7, 30 or 90 days, following the switch "Fable"; gaps where nothing was measured; SUB-HISTORY, ADR-091 §3c) | `subscriptions history --range --fable` | done |
 | settings-subscriptions | settings/subscriptions (the link to the page "My subscriptions", ADR-091) | `subscriptions list` | done |
 | subscriptions-add | screens/subscriptions ("Add subscription") and settings/subscription-logins (a new subscription logged in on a platform device, ADR-090; with its own mailbox, use and registration, ADR-100) | `subscriptions add --name --note --automatic --email --mailbox-host --mailbox-user --mailbox-email --mailbox-password-stdin --org --register-name --birth-date --consent` | done |
 | subscriptions-add-many | screens/subscriptions ("Mehrere Abos hinzufügen": several subscriptions at once, each with its own mailbox, use and registration, progress per subscription; ADR-100, rule E-33) | `subscriptions add-many --file --wait` | done |
@@ -83,7 +84,7 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | github-token | settings/github (an existing token, a GitHub CLI login or a personal access token, checked by the device, ADR-065; the pre-filled link to create one, KOR-65) | `github connect --token --device --wait`, `github connect --from-gh` (this computer's GitHub CLI login, KOR-65) | done |
 | github-disconnect | settings/github | `github disconnect` | done |
 | github-accounts | settings/github (further own accounts, ADR-078: list, make primary, reconnect, remove, an own signing key) | `github accounts`, `github primary --identity`, `github remove --identity`, `github connect --identity --signing-key` | done |
-| github-company-accounts | screens/github-accounts (company accounts of an organization, sealed for its devices only: list, connect, reconnect and remove as admin, the organization's default) | `github accounts`, `github connect --org --identity --device --wait`, `github remove --identity`, `github default set --org --identity --none` | done |
+| github-company-accounts | screens/github-accounts (company accounts of an organization, sealed for its devices only: list, connect, reconnect and remove as admin, the organization's default, the workgroups each is enabled for, ADR-113) | `github accounts`, `github connect --org --identity --device --wait`, `github remove --identity`, `github default set --org --identity --none`, `github enable --identity --wg --none` | done |
 | github-wg-default | screens/wg-settings (the workgroup's default GitHub identity, ADR-078 section 3) | `github default set --wg --identity --none` | done |
 | github-rewrap | jobs (github-rewrap: further own accounts re-sealed under the newest credential key) | `github rewrap`, `credentials rotate` | done |
 | passkey-list | settings/passkeys | `passkey list` | done |
@@ -246,6 +247,7 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | `PUT /v1/github-identities/{identity}` | github-company-accounts, github-rewrap |
 | `DELETE /v1/github-identities/{identity}` | github-accounts, github-company-accounts |
 | `PUT /v1/github-identities/{identity}/primary` | github-accounts |
+| `PUT /v1/github-identities/{identity}/workgroups` | github-company-accounts |
 | `POST /v1/events` | wg-settings, workgroups-rename, org-rename, whiteboard-write, devices-profile, org-join, agent-rename, analysis-adopt, task-fields, task-topics |
 | `POST /v1/invites/lookup` | register, org-join |
 | `GET /v1/me` | me-view, passkey-list, notifications-list, credential-rotate |
@@ -269,6 +271,7 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | `GET /v1/me/quotas` | quotas |
 | `GET /v1/me/subscriptions` | subscriptions-list |
 | `GET /v1/me/subscriptions/usage` | subscriptions-usage |
+| `GET /v1/me/subscriptions/history` | subscriptions-history |
 | `GET /v1/subscriptions/{id}` | subscriptions-list, subscriptions-edit, subscriptions-use, subscriptions-logout |
 | `PUT /v1/subscriptions/{id}` | subscriptions-edit, subscriptions-use, subscriptions-logout, subscriptions-add, subscriptions-add-many, subscriptions-mailbox |
 | `DELETE /v1/subscriptions/{id}` | subscriptions-remove |

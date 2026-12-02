@@ -125,6 +125,29 @@
       ],
       "additionalProperties": false
     },
+    "params_github_bundle": {
+      "type": "object",
+      "description": "github.bundle (HOT-58): the commit ref (default branch when absent) and the optional base with their history as one Git bundle in the workspace, for git clone in the work VM",
+      "properties": {
+        "repo": {
+          "$ref": "#/$defs/repo"
+        },
+        "ref": {
+          "$ref": "#/$defs/ref"
+        },
+        "base": {
+          "$ref": "#/$defs/ref"
+        },
+        "github_identity": {
+          "$ref": "../common.json#/$defs/uuid",
+          "description": "the GitHub identity to act with (ADR-078 section 3); must be usable by the human the session works for"
+        }
+      },
+      "required": [
+        "repo"
+      ],
+      "additionalProperties": false
+    },
     "params_github_get_pull_request": {
       "type": "object",
       "properties": {
@@ -526,6 +549,39 @@
         "commit_sha",
         "dir",
         "files",
+        "bytes"
+      ],
+      "additionalProperties": false
+    },
+    "result_github_bundle": {
+      "type": "object",
+      "description": "github.bundle (HOT-58): path is the bundle file in the workspace (refs refs/heads/head, refs/heads/base when base is another commit, HEAD); objects is the pack's object count, bytes the bundle's size",
+      "properties": {
+        "repo": {
+          "$ref": "#/$defs/repo"
+        },
+        "head_sha": {
+          "$ref": "#/$defs/sha"
+        },
+        "base_sha": {
+          "$ref": "#/$defs/sha"
+        },
+        "path": {
+          "type": "string",
+          "pattern": "^bundles/[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}/git\\.bundle$"
+        },
+        "objects": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "bytes": {
+          "$ref": "../common.json#/$defs/count"
+        }
+      },
+      "required": [
+        "repo",
+        "head_sha",
+        "path",
+        "objects",
         "bytes"
       ],
       "additionalProperties": false
@@ -1006,6 +1062,92 @@
       ],
       "description": "task: the VM of the task, shared by its sessions; session: a VM of the requesting session only"
     },
+    "workvm_need": {
+      "type": "object",
+      "description": "what the resource declarations of a job's scripts ask for (13-work-vm.md section 2.1, ADR-390): cores, memory in MiB, disk in GiB (null: not declared) and each declaration as path:line",
+      "properties": {
+        "cpus": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 256
+        },
+        "memory_mib": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4194304
+        },
+        "disk_gib": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65536
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 4200,
+            "pattern": "^[^\u0000-\u001f]+:[0-9]+$"
+          },
+          "minItems": 1,
+          "maxItems": 16
+        }
+      },
+      "required": [
+        "cpus",
+        "memory_mib",
+        "disk_gib",
+        "sources"
+      ],
+      "additionalProperties": false
+    },
+    "workvm_resources": {
+      "type": "object",
+      "description": "the size a work VM job got and why (13-work-vm.md section 2.1, ADR-390): the declared need (null: no declaration), the chosen size, the reason (declared: the declaration chose it; not_declared: no declaration, standard or the VM the job ran on; enlarged: a smaller VM or requested size was replaced) and the sentence shown for it",
+      "properties": {
+        "declared": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/workvm_need"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "size": {
+          "$ref": "#/$defs/workvm_size"
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "declared",
+            "not_declared",
+            "enlarged"
+          ]
+        },
+        "message": {
+          "type": "string",
+          "pattern": "^[ -~]+$",
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "required": [
+        "declared",
+        "size",
+        "reason",
+        "message"
+      ],
+      "additionalProperties": false
+    },
     "params_workvm_request": {
       "type": "object",
       "properties": {
@@ -1014,6 +1156,18 @@
         },
         "scope": {
           "$ref": "#/$defs/workvm_scope"
+        },
+        "command": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 65536,
+          "description": "the command the VM is for: the VM gets at least what the resource declaration of its script needs (ADR-390)"
+        },
+        "cwd": {
+          "type": "string",
+          "pattern": "^/[^\u0000]*$",
+          "maxLength": 4096,
+          "description": "the working directory of command in the VM (default /workspace)"
         }
       },
       "additionalProperties": false
@@ -1066,6 +1220,9 @@
         },
         "ready_ms": {
           "$ref": "../common.json#/$defs/count"
+        },
+        "resources": {
+          "$ref": "#/$defs/workvm_resources"
         }
       },
       "required": [
@@ -1438,6 +1595,9 @@
         },
         "reason": {
           "$ref": "#/$defs/test_run_reason"
+        },
+        "resources": {
+          "$ref": "#/$defs/workvm_resources"
         }
       },
       "required": [
@@ -1703,6 +1863,9 @@
         },
         {
           "$ref": "#/$defs/result_github_rebase"
+        },
+        {
+          "$ref": "#/$defs/result_github_bundle"
         }
       ],
       "description": "result of any operation type"

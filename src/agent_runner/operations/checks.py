@@ -206,6 +206,8 @@ class TypeRules:
 TYPES: Mapping[str, TypeRules] = {
     "github.list_repositories": TypeRules({"github_identity": UUID}, ()),
     "github.checkout": TypeRules({"repo": REPO, "ref": REF, "github_identity": UUID}, ("repo",)),
+    # HOT-58: head and base commit as a Git bundle for the work VM
+    "github.bundle": TypeRules({"repo": REPO, "ref": REF, "base": REF, "github_identity": UUID}, ("repo",)),
     "github.get_pull_request": TypeRules(
         {"repo": REPO, "number": _number, "github_identity": UUID}, ("repo", "number")
     ),
@@ -405,7 +407,14 @@ TYPES: Mapping[str, TypeRules] = {
     ),
     # docs/platform/spec/13-work-vm.md section 2 (ADR-059)
     "workvm.request": TypeRules(
-        {"size": _one_of("standard", "large", "xlarge"), "scope": _one_of("task", "session")}, ()
+        {
+            "size": _one_of("standard", "large", "xlarge"),
+            "scope": _one_of("task", "session"),
+            # the command the VM is for: its script's resource declaration decides the size (ADR-390)
+            "command": _text(1, 65536),
+            "cwd": lambda value: isinstance(value, str) and _CWD_RE.fullmatch(value) is not None,
+        },
+        (),
     ),
     "workvm.release": TypeRules({"scope": _one_of("task", "session")}, ()),
     # docs/platform/spec/13-work-vm.md section 12 (ADR-080)

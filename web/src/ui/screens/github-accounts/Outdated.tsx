@@ -5,6 +5,7 @@ import { requestErrorCode } from '../../../core/requests/client';
 import { useI18n } from '../../i18n';
 import { useReason } from '../../settings/sections/github/reason';
 import { useDeviceNames } from '../devices/labels';
+import '../../../core/i18n/lazy/identities';
 
 export function ChangeFailed({
   org,

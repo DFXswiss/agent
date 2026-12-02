@@ -385,6 +385,8 @@ def cmd_doctor(args: argparse.Namespace, ctx: Any) -> int:
     found += [
         checks.check_workvm_volume(config, slots, options.volume, options.fstab),
         checks.check_workvm_boundary(config, slots, options.watcher_state, lambda: boundary(config)),
+        checks.check_service_throttle(service.read_plist(service.plist_path(config, ctx.host))),
+        checks.check_open_files(facts),
         *checks.check_sync(facts),
     ]
     return _report(ctx, found)

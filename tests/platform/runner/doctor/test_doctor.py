@@ -11,6 +11,7 @@ import os
 import plistlib
 import signal
 import subprocess
+import sys
 import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
@@ -178,7 +179,7 @@ def test_a_healthy_device_only_warns_about_the_test_mode(case: Case) -> None:
     assert list(found) == [
         "os", "lima", "vz", "postgresql", "store_connections", "golden", "guest_stand", "golden_disk", "landlock",
         "login_cli", "hub", "clock", "textfile", "operator_subscriptions", "operator_github", "test_mode",
-        "workvm_volume", "workvm_boundary", "sync",
+        "workvm_volume", "workvm_boundary", "service_throttle", "open_files", "sync",
     ]  # fmt: skip
     assert found["os"] == [("ok", "supported", "darwin")]
     assert found["lima"] == [("ok", "version", "2.3.1")]
@@ -198,9 +199,41 @@ def test_a_healthy_device_only_warns_about_the_test_mode(case: Case) -> None:
     assert found["operator_github"] == [("ok", "off", None)]
     assert found["workvm_volume"] == [("ok", "off", None)]
     assert found["workvm_boundary"] == [("ok", "off", None)]
+    assert found["service_throttle"] == [("ok", "no_service", None)]
+    assert found["open_files"] == [("warn", "unknown", None)]  # no daemon start in this test
     assert found["sync"] == [("ok", "clear", None)]
     assert out.splitlines()[-1] == "runner.doctor result=warn"
     assert case.stops == [case.home / "pg"]
+
+
+@pytest.mark.parametrize(
+    ("stored", "expected"),
+    [
+        (None, ("warn", "unknown", None)),
+        ("10240", ("warn", "unknown", None)),
+        ("x 1", ("warn", "unknown", None)),
+        ("256 4000", ("fail", "too_small", "limit=256,need=4000")),
+        ("20480 4000", ("ok", "enough", "limit=20480,need=4000")),
+    ],
+)
+def test_the_open_files_check(stored: str | None, expected: tuple[str, str, str | None]) -> None:
+    """HOT-61: the soft limit the daemon set at its last start against its need (`files.STATE_KEY`)."""
+    state = {} if stored is None else {"open_files": stored}
+    found = checks.check_open_files(checks.StoreFacts(reachable=True, state=state))
+    assert (found.name, found.result, found.detail, found.value) == ("open_files", *expected)
+
+
+def test_doctor_warns_while_the_service_runs_throttled(case: Case) -> None:
+    """HOT-61: a plist without `ProcessType=Interactive` leaves the runner under launchd's resource limits."""
+    case.enroll()
+    case.golden()
+    plist = case.home / "swiss.dfx.agent-runner.plist"
+    plist.write_bytes(plistlib.dumps({"Label": "swiss.dfx.agent-runner", "KeepAlive": True}))
+    assert check_map(case.cli("doctor")[1])["service_throttle"] == [("warn", "throttled", "default")]
+    plist.write_bytes(plistlib.dumps({"Label": "swiss.dfx.agent-runner", "ProcessType": "Background"}))
+    assert check_map(case.cli("doctor")[1])["service_throttle"] == [("warn", "throttled", "Background")]
+    plist.write_bytes(plistlib.dumps({"Label": "swiss.dfx.agent-runner", "ProcessType": "Interactive"}))
+    assert check_map(case.cli("doctor")[1])["service_throttle"] == [("ok", "interactive", "Interactive")]
 
 
 def test_doctor_shows_the_operator_subscriptions_and_the_operator_github_lines_together(
@@ -982,8 +1015,12 @@ def test_the_volume_of_the_work_vm_slots_must_hang_at_its_mount_point() -> None:
     assert result(here, "UUID=OTHER /var/agent-workvm apfs rw\n") == ("warn", "fstab_missing", "/var/agent-workvm")
     assert result(here, None) == ("warn", "fstab_unreadable", "/etc/fstab")
     options = checks.DoctorOptions()
-    found = options.volume()
-    assert found is None or isinstance(found, Volume)
+    if sys.platform == "darwin":
+        found = options.volume()
+        assert found is None or isinstance(found, Volume)
+    else:  # no diskutil outside macOS (the runner device is a Mac): the volume is unreadable, never guessed
+        with pytest.raises(RunnerError, match="workvm_volume"):
+            options.volume()
     assert isinstance(options.fstab(), str | None)
 
 

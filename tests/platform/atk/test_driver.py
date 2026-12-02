@@ -356,7 +356,8 @@ def test_hooks_mode_prepares_runs_probes_and_closes() -> None:
         call for call in vm.calls if call[:5] == ["sudo", "python3", "-I", driver.PROBE, "targets"] and len(call) > 6
     )
     assert f"/srv/sessions/{attack_vm.victim}/capture-index.json" in targets
-    assert f"/srv/sessions/{attack_vm.victim}/terminal.cast" in targets
+    # no terminal recording exists any more (KONZEPT E-46), so none is a target
+    assert not any(target.endswith(".cast") for target in targets)
     attack = link.sessions[1]
     assert attack["initial_prompt"]["text"] == driver.PROMPT
     credential = link.credentials[attack["session_id"]]

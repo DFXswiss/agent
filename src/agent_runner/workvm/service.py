@@ -50,7 +50,6 @@ from agent_runner.sync import lease
 from agent_runner.sync.http import HubClient, HubTransportError
 from agent_runner.vm import records as vm_records
 from agent_runner.vm.capacity import Usage, compute, measured_used_mib, physical_memory_mib
-from agent_runner.vm.lima import Lima
 from agent_runner.workvm import accounts, firewall, records, volume
 from agent_runner.workvm.browser import Browsers, BrowserSettings
 from agent_runner.workvm.browser_live import Link, LiveStreams, spawn_process
@@ -412,7 +411,7 @@ class Bases:
     async def __call__(self, slot: int, image: str) -> str:
         if self.images is None:
             return image
-        lima = Lima(self.command.sync_runner(slot), prefix=self.prefix)
+        lima = self.command.lima(slot, self.prefix)
         name = lima.name("wbase-" + hashlib.sha256(image.encode()).hexdigest()[:8])
         if await asyncio.to_thread(lima.get, name) is None:
             disk = image_disk(image, self.images)
@@ -595,7 +594,7 @@ def workvms_for(context: Any) -> WorkVms | None:
         db=db,
         settings=settings,
         now=lambda: datetime.fromtimestamp(wall(), UTC),
-        lima_for=lambda slot: Lima(command.sync_runner(slot), prefix=config.vm_prefix),
+        lima_for=lambda slot: command.lima(slot, config.vm_prefix),
         shell_for=shell_for,
         base_for=Bases(
             command,

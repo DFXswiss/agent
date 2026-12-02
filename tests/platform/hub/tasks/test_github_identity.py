@@ -1,6 +1,6 @@
-"""U-HUB-tasks (ADR-078 section 3): `POST /v1/tasks` with `github_identity`. The identity must be usable by the
-creator (own, or a company record of an org the creator is a member of), passes the feature gate of the org, is
-stored on the task and returned in the task row; a repeat must name the same identity."""
+"""U-HUB-tasks (ADR-078 section 3, ADR-113): `POST /v1/tasks` with `github_identity`. The identity must be usable by
+the creator (own, or a company record of the task's org enabled for its workgroup), passes the feature gate of the
+org, is stored on the task and returned in the task row; a repeat must name the same identity."""
 
 from __future__ import annotations
 
@@ -45,10 +45,24 @@ def _create(desk: Desk, actor: Actor, identity: str, task: str | None = None, **
     return actor.browser.post("/v1/tasks", json=body, **options), body
 
 
+def _enable(desk: Desk, identity: str) -> str:
+    """The company record enabled for the desk's workgroup (ADR-113)."""
+    desk.execute(
+        "INSERT INTO hub.github_enablement (identity_id, wg_id, set_by, set_at) VALUES (%s, %s, %s, now())",
+        identity,
+        desk.wg,
+        desk.scene.admin.id,
+    )
+    return identity
+
+
 def test_a_task_is_created_with_an_identity_its_creator_may_use(desk: Desk) -> None:
     writer = desk.scene.writer
     _announce(desk, desk.scene.device, desk.scene.other_device)
-    for identity in (_identity(desk, writer.id), _identity(desk, desk.org, "org")):
+    company = _identity(desk, desk.org, "org")
+    response, _body = _create(desk, writer, company)  # not enabled for the workgroup (ADR-113)
+    assert (response.status_code, response.json()) == (403, {"error": "identity_forbidden"})
+    for identity in (_identity(desk, writer.id), _enable(desk, company)):
         response, body = _create(desk, writer, identity)
         assert response.status_code == 200, response.text
         assert response.json()["task"]["github_identity"] == identity

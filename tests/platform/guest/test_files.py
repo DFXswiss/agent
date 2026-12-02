@@ -113,7 +113,14 @@ def test_import_creates_files_and_directories_with_session_owner_and_modes(
     ws: Session, control_client: ControlClient
 ) -> None:
     data = tar_bytes(
-        d("./"), d("./src"), f("./src/app.py", b"x = 1\n"), f("README.md", b"hi\n"), d("empty"), f("x/y", b""), d("x")
+        d("./"),
+        d("./src"),
+        f("./src/app.py", b"x = 1\n"),
+        f("README.md", b"hi\n"),
+        d("empty"),
+        f("x/y", b""),
+        d("x"),
+        mode=0o666,
     )
     reply = do_import(control_client, data)
     assert (reply.status, reply.json()) == (200, {"files": 3, "bytes": 9})
@@ -286,9 +293,9 @@ def test_export_streams_manifest_first_then_the_files(
     assert reply.headers["X-Manifest-Sha256"] == hashlib.sha256(raw_manifest).hexdigest()
     assert manifest == {
         "files": [
-            {"path": "README.md", "size": 3, "sha256": hashlib.sha256(b"hi\n").hexdigest()},
-            {"path": "empty", "size": 0, "sha256": hashlib.sha256(b"").hexdigest()},
-            {"path": "src/app.py", "size": 6, "sha256": hashlib.sha256(b"x = 1\n").hexdigest()},
+            {"path": "README.md", "size": 3, "sha256": hashlib.sha256(b"hi\n").hexdigest(), "mode": "100644"},
+            {"path": "empty", "size": 0, "sha256": hashlib.sha256(b"").hexdigest(), "mode": "100644"},
+            {"path": "src/app.py", "size": 6, "sha256": hashlib.sha256(b"x = 1\n").hexdigest(), "mode": "100644"},
         ],
         "skipped": [
             {"path": "dirlink", "reason": "symlink"},
@@ -316,6 +323,23 @@ def test_export_of_listed_paths(ws: Session, control_client: ControlClient, tmp_
     assert set(contents) == {"README.md", "src/app.py"}
     for bad in (["../x"], [".git/config"]):
         assert do_export(control_client, {"dir": "repo", "paths": bad}).json() == {"error": "path_invalid"}
+
+
+def test_export_with_head_sends_only_the_first_bytes(ws: Session, control_client: ControlClient) -> None:
+    """``head`` (ADR-390): each file only up to ``head`` bytes, the manifest's size and sha256 of the bytes sent."""
+    root = work(ws) / "repo"
+    root.mkdir()
+    (root / "big.bin").write_bytes(b"#!x\n" + b"\0" * 300_000)
+    (root / "small.sh").write_bytes(b"# a\n")
+    reply = do_export(control_client, {"dir": "repo", "paths": ["big.bin", "small.sh"], "head": 4})
+    manifest, contents, _ = unpack(reply.body)
+    assert contents == {"big.bin": b"#!x\n", "small.sh": b"# a\n"}
+    assert manifest["files"] == [
+        {"path": "big.bin", "size": 4, "sha256": hashlib.sha256(b"#!x\n").hexdigest(), "mode": "100644"},
+        {"path": "small.sh", "size": 4, "sha256": hashlib.sha256(b"# a\n").hexdigest(), "mode": "100644"},
+    ]
+    refused = do_export(control_client, {"dir": "repo", "head": 0}).json()
+    assert (refused["error"], refused["detail"]["pointers"]) == ("request_invalid", ["/head"])
 
 
 def test_export_of_the_whole_workspace(ws: Session, control_client: ControlClient, tmp_path: Path) -> None:
@@ -459,6 +483,46 @@ def test_import_then_export_round_trip(ws: Session, control_client: ControlClien
     manifest, contents, _ = unpack(do_export(control_client, {"dir": "repos/o/r"}).body)
     assert contents == {"a.txt": b"A", "dir/b.bin": bytes(range(256))}
     assert manifest["skipped"] == []
+
+
+@pytest.mark.parametrize(
+    ("member_mode", "file_mode", "git_mode"),
+    [
+        (0o755, 0o700, "100755"),
+        (0o775, 0o700, "100755"),
+        (0o100, 0o700, "100755"),
+        (0o644, 0o600, "100644"),
+        (0o011, 0o600, "100644"),
+        (0o4777, 0o700, "100755"),
+    ],
+)
+def test_import_keeps_the_owner_execute_bit_and_export_names_the_mode(
+    ws: Session, control_client: ControlClient, member_mode: int, file_mode: int, git_mode: str
+) -> None:
+    """HOT-62: only the owner execute bit of a member survives (`0700`, git's `100755`), every other bit is ignored."""
+    data = tar_bytes(f("bin/tool", b"#!/bin/sh\n"), d("bin"), mode=member_mode)
+    assert do_import(control_client, data).status == 200
+    tool = work(ws) / "repos" / "o" / "r" / "bin" / "tool"
+    assert stat.S_IMODE(tool.stat().st_mode) == file_mode
+    assert stat.S_IMODE(tool.parent.stat().st_mode) == 0o700
+    manifest, _, _ = unpack(do_export(control_client, {"dir": "repos/o/r"}).body)
+    assert [item["mode"] for item in manifest["files"]] == [git_mode]
+
+
+def test_export_names_the_mode_the_session_set(ws: Session, control_client: ControlClient) -> None:
+    """A `chmod` in the workspace is what the export names (HOT-62): the commit takes it from there."""
+    root = work(ws) / "repos" / "o" / "r"
+    root.mkdir(parents=True)
+    for name, permissions in (("plain", 0o644), ("script", 0o755), ("group-only", 0o610), ("owner-only", 0o700)):
+        (root / name).write_text(name)
+        (root / name).chmod(permissions)
+    manifest, _, _ = unpack(do_export(control_client, {"dir": "repos/o/r"}).body)
+    assert {item["path"]: item["mode"] for item in manifest["files"]} == {
+        "group-only": "100644",  # git's rule: the owner execute bit decides
+        "owner-only": "100755",
+        "plain": "100644",
+        "script": "100755",
+    }
 
 
 # -- races and helpers, called directly ----------------------------------------------------------------------------
