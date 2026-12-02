@@ -378,7 +378,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   passkey anlegen, alles andere macht sein ki agent!“ – dazu: „ich weiss nicht was ein terminal ist“
 - **Bezug:** ergänzt [Grundprinzip](#k-gp) (Einstieg ohne Konfiguration), [§4 Punkt 2](#k-4-b2) und
   [Idee 34](#k-idee-34).
-- **Umsetzung:** gebaut – [ADR-056](adr/056-delegated-agent-access.md) (KOR-24), Anleitung [agents.md](agents.md).
+- **Umsetzung:** gebaut – [ADR-056](adr/056-delegated-agent-access.md) (KOR-24), Anleitung [guide.md](../../src/agent_platform/guide.md) (ausgeliefert als
+  `https://agent.dfx.swiss/agents.md`, ADR-492).
 
 <a id="e-04"></a>
 
@@ -715,7 +716,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Bezug:** ergänzt [E-04](#e-04) und [Idee 34](#k-idee-34).
 - **Umsetzung:** gebaut – `agent-platform guide` (kurzer Einstieg), `search`, `guide --topic`, `--limit`/`--fields`
   und der lokale MCP-Server `mcp` mit `install-connector` (KOR-63, [Entscheidungen](decisions/KOR-63.md)),
-  Anleitung [agents.md](agents.md).
+  Anleitung [guide.md](../../src/agent_platform/guide.md).
 
 <a id="e-27"></a>
 
@@ -1219,6 +1220,60 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   bei, bekommt deren Schlüssel über den bestehenden Abgleich und nimmt Sitzungen nach freiem Platz auf, ohne
   Zuweisung durch einen Admin ([ADR-471](adr/471-platform-devices-serve-every-organization.md)); jede Stelle, die
   heute noch widerspricht, steht unter [Offene Abweichungen](#d-offen).
+
+<a id="e-51"></a>
+
+### E-51 – Ein Programm auf dem Schreibtisch: ein normaler Task in der Cloud, gesteuert aus einem lokalen tmux-Fenster
+
+- **Datum:** 2026-12-02
+- **Regel:** Ein Programm auf dem macOS-Schreibtisch fragt nach einem Text. Dieser Text wird einmal gesendet und ist
+  zugleich der Text des neuen Tasks und der erste Prompt seiner Hauptsession, genau wie bei einem Task aus dem Browser
+  oder mit `task create`. Die Session läuft vollständig auf agent.dfx.swiss, wie jeder andere Task (Planung,
+  Arbeits-VM, Harness, Hooks, Modellzugang, Abos, Abrechnung, GitHub-Operationen, Checkpoints, Arbeitsweisen, Ende
+  und Schliessen). Auf dem Rechner der Person läuft nur ein tmux-Fenster: Darin liest sie, was die Session tut – live
+  und von Beginn an –, und schreibt weitere Prompts direkt. Schliessen des Fensters, Ruhezustand, Netzverlust oder ein
+  ausgeschalteter Rechner halten die Session nicht an und ändern sie nicht. Das Fenster lässt sich für denselben Task
+  später und von einem anderen Rechner derselben Person wieder öffnen, auch für einen Task, der nicht mit dem Programm
+  angelegt wurde; mehrere Fenster laufen nebeneinander. Was die Session nicht kann (Hub nicht erreichbar, Warten auf
+  eine VM, Fehler, Ende, Warten auf eine Antwort), sagt das Fenster in Worten.
+- **Wortlaut:**
+  > ich drücke auf meinem desktop ein programm
+  > dann kann ich text eingeben
+  > der text wird gleichzeitig zum text für den task und zum ersten prompt in der claude session die auf
+  > agent.dfx.swiss angelegt wird
+  > alles läuft vollständig in der cloud auf agent.dfx.swiss, local habe ich nur eine tmux fenster mit dem ich das
+  > ganze ansteuere
+  > wenn mein macbook down geht arbeitet die session ganz normal weiter
+  > es gelten auch sonst genau die selben regeln wie wenn ein task normal erstellt worden wäre, unterschied ist nur
+  > dass ich ein tmux fenster habe mit dem ich direkt lesen und promten kann
+
+  und davor: „ich will meinen mac freihalten und über tmux eine claude session steuern die auf agent […] läuft aber
+  eben genau nicht auf meinem gerät“
+- **Bezug:** ergänzt [E-47](#e-47) um die Cloud-Variante: Die lokale Session (eigenes Claude Code auf dem eigenen
+  Rechner) bleibt als eigene Arbeitsweise mit ihrem Icon bestehen; das neue Programm ist ein zweites Icon. Folgt
+  [E-46](#e-46): Das Fenster zeigt das Textprotokoll der Session, das die Plattform ohnehin als Text speichert und
+  überträgt; es wird nichts aufgezeichnet, kein Bildschirm- oder Terminalinhalt verlässt den Rechner oder die VM.
+  **Ändert [§6 Punkt 7](#k-6-b7) in der Form von [E-43](#e-43)** (zur Bestätigung mit dem Merge): Nach E-43 ist die
+  Standardansicht das Textprotokoll im Stil von Claude Code mit genau einem Eingabefeld, und Prompts kommen nur über
+  dieses Eingabefeld. Das Fenster ist eine zweite Darstellung genau dieser Standardansicht ausserhalb des Browsers –
+  Textprotokoll oben, eine Eingabezeile unten –, nicht die Terminalansicht der Session; ein Prompt aus der
+  Eingabezeile ist derselbe signierte Prompt wie aus dem Eingabefeld im Browser (dieselbe Route, dieselben Rechte,
+  dieselbe Warteschlange), ein Tastaturweg ins Terminal der Session entsteht nicht. Damit gibt es eine zweite Stelle,
+  an der Prompts eingegeben werden; „nur über dieses Eingabefeld“ wird um die Eingabezeile des Fensters erweitert.
+  **Betrifft [E-47](#e-47)** (ebenfalls zur Bestätigung): Dort steht „Für Sessions in Plattform-VMs gelten §6 Punkt 7
+  und §10 unverändert“; für §6 Punkt 7 gilt das mit E-51 nur noch mit der genannten Erweiterung, §10 bleibt
+  unverändert. Esc zum Unterbrechen (E-43) hat das Fenster nicht; unterbrochen wird wie bisher im Browser oder mit
+  `session interrupt`. **Ein Unterschied im Vermerk** (ebenfalls zur Bestätigung): Das Fenster ist das Agentenwerkzeug
+  der Person, und der Hub vermerkt jeden Prompt, der über deren Agenten kommt, als `via_agent` – in der Warteschlange
+  und in der Absenderzeile der Session („kam über ihren Agenten“). Autor, Rechte, Warteschlange und Wirkung sind
+  dieselben wie im Browser ([E-49](#e-49): dass ein Eingriff über den Agenten kam, darf angezeigt werden); sollen
+  Prompts aus dem Fenster ohne diesen Vermerk erscheinen, braucht es eine Änderung am Hub.
+  Präzisiert [E-32](#e-32): Auf dem Rechner läuft nur das Fenster, solange es offen ist, kein Claude Code. Für
+  [E-50](#e-50) gilt die offene Abweichung „Kopplung und Schlüssel eines lokalen Agenten“ auch hier: Ein weiterer
+  Rechner braucht das gekoppelte Agentenwerkzeug.
+- **Umsetzung:** gebaut – [ADR-484](adr/484-cloud-task-window.md) (CLD-01): `agent-platform window install` legt das
+  Programm „DFX Cloud Task“ auf den Schreibtisch, `window new` legt den Task an, `window open` öffnet das Fenster
+  wieder; die Änderung von §6 Punkt 7 bestätigt der Auftraggeber mit dem Merge.
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 

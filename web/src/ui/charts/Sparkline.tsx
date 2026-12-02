@@ -1,8 +1,12 @@
 // A sparkline for small screens (06-web.md section 12.1, 08-monitoring.md section 6): every series as an SVG line in
 // its colour on one scale (no chart library, nothing loaded), labelled with the newest value of each; gaps break the
-// line.
-import { lastValue } from '../../core/monitoring/series';
-import { colorOf, type ChartProps } from './types';
+// line. With a preview (`ChartPreview`, ADR-091 section 3d) the points lie on one time axis: the measured part solid up
+// to the line "now", the foreseen part dashed as steps on the preview's background, a dot where a line reaches the top;
+// the label is each line's value at now (`nowValues`; none where it has no figure now), named as now, and the caption
+// of the preview.
+import { type ChartData, lastValue } from '../../core/monitoring/series';
+import { nowValues, topPoints } from './preview';
+import { colorOf, type ChartPreview, type ChartProps, NOW_STROKE, PREVIEW_FILL } from './types';
 
 const WIDTH = 120;
 const HEIGHT = 32;
@@ -30,21 +34,107 @@ export function sparkPath(values: readonly (number | null)[], max = sparkMax([va
   return path.trim();
 }
 
+/**
+ * The paths of a sparkline with a preview (`ChartPreview`, ADR-091 section 3d) on one time axis from the first to the
+ * last point: per series the measured part up to now (a null value starts a new segment) and the foreseen part from now
+ * on as steps (a value holds until the next point), the x of now, and a dot where a series first reaches the top
+ * (`topPoints`).
+ */
+export function sparkAhead(
+  data: ChartData,
+  preview: ChartPreview,
+  max: number,
+): {
+  readonly now: number;
+  readonly measured: string[];
+  readonly foreseen: string[];
+  readonly dots: { readonly x: number; readonly y: number; readonly position: number }[];
+} {
+  const first = data.x[0]!;
+  const span = data.x.at(-1)! - first;
+  const px = (seconds: number) => (((seconds - first) / span) * WIDTH).toFixed(1);
+  const py = (value: number) => (HEIGHT - (value / max) * HEIGHT).toFixed(1);
+  const part = (values: readonly (number | null)[], inPart: (seconds: number) => boolean, step: boolean) => {
+    let path = '';
+    let open = false;
+    values.forEach((value, index) => {
+      const seconds = data.x[index]!;
+      if (!inPart(seconds)) return;
+      if (value === null) {
+        open = false;
+        return;
+      }
+      path += open
+        ? step
+          ? `H${px(seconds)} V${py(value)} `
+          : `L${px(seconds)} ${py(value)} `
+        : `M${px(seconds)} ${py(value)} `;
+      open = true;
+    });
+    return path.trim();
+  };
+  return {
+    now: Number(px(preview.from)),
+    measured: data.series.map((item) => part(item.values, (seconds) => seconds <= preview.from, false)),
+    foreseen: data.series.map((item) => part(item.values, (seconds) => seconds >= preview.from, true)),
+    dots: topPoints(data, preview).map((dot) => ({
+      x: Number(px(dot.x)),
+      y: Number(py(preview.top)),
+      position: dot.position,
+    })),
+  };
+}
+
 export function Sparkline(props: ChartProps & { readonly emptyLabel: string }) {
   const { series } = props.data;
   const max = props.yMax ?? sparkMax(series.map((item) => item.values));
-  const label = series
-    .map((item, index) => {
-      const newest = lastValue(item.values);
-      return `${props.labels[index]}: ${newest === null ? props.emptyLabel : props.format(newest)}`;
-    })
+  // labelled with the newest value of each line; with a preview its value at now (never an older or a foreseen one),
+  // named as now, and the preview by its caption, so the dashes are not its only sign
+  const shown =
+    props.preview === undefined ? series.map((item) => lastValue(item.values)) : nowValues(props.data, props.preview);
+  const values = shown
+    .map((value, index) => `${props.labels[index]}: ${value === null ? props.emptyLabel : props.format(value)}`)
     .join(' · ');
+  const label = props.preview === undefined ? values : `${values} (${props.preview.now}) · ${props.preview.caption}`;
+  const ahead = props.preview === undefined ? null : sparkAhead(props.data, props.preview, max);
   return (
     <div className="flex items-center gap-2" data-testid="monitoring.chart.sparkline">
       <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} width={WIDTH} height={HEIGHT} role="img" aria-label={label}>
-        {series.map((item, index) => (
-          <path key={item.metric} d={sparkPath(item.values, max)} fill="none" stroke={colorOf(index)} strokeWidth="2" />
-        ))}
+        {ahead === null
+          ? series.map((item, index) => (
+              <path
+                key={item.metric}
+                d={sparkPath(item.values, max)}
+                fill="none"
+                stroke={colorOf(index)}
+                strokeWidth="2"
+              />
+            ))
+          : [
+              <rect key="ahead" x={ahead.now} y={0} width={WIDTH - ahead.now} height={HEIGHT} fill={PREVIEW_FILL} />,
+              ...series.flatMap((item, index) => [
+                <path
+                  key={item.metric}
+                  d={ahead.measured[index]}
+                  fill="none"
+                  stroke={colorOf(index)}
+                  strokeWidth="2"
+                />,
+                <path
+                  key={`${item.metric}:ahead`}
+                  d={ahead.foreseen[index]}
+                  fill="none"
+                  stroke={colorOf(index)}
+                  strokeWidth="2"
+                  strokeDasharray="4 3"
+                  data-part="preview"
+                />,
+              ]),
+              <line key="now" x1={ahead.now} x2={ahead.now} y1={0} y2={HEIGHT} stroke={NOW_STROKE} />,
+              ...ahead.dots.map((dot) => (
+                <circle key={`dot:${dot.position}`} cx={dot.x} cy={dot.y} r={2.5} fill={colorOf(dot.position)} />
+              )),
+            ]}
       </svg>
       <span className="text-sm tabular-nums">{label}</span>
     </div>

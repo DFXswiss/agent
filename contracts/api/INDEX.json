@@ -3791,6 +3791,76 @@
       "read_resource": null,
       "streaming": true,
       "owner": "ADR-106"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/push/key",
+      "name": "push-key",
+      "section": "4.9",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/push-key.request.json",
+      "response": "api/push-key.response.json",
+      "read_resource": "push.key",
+      "streaming": false,
+      "owner": "PWA-PUSH"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/me/push-subscriptions",
+      "name": "push-subscriptions-list",
+      "section": "4.9",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/push-subscriptions-list.request.json",
+      "response": "api/push-subscriptions-list.response.json",
+      "read_resource": "me.push_subscriptions",
+      "streaming": false,
+      "owner": "PWA-PUSH"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/me/push-subscriptions",
+      "name": "push-subscriptions-create",
+      "section": "4.9",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/push-subscriptions-create.request.json",
+      "response": "api/push-subscriptions-create.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "PWA-PUSH"
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/me/push-subscriptions/{id}",
+      "name": "push-subscriptions-delete",
+      "section": "4.9",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/push-subscriptions-delete.request.json",
+      "response": "api/push-subscriptions-delete.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "PWA-PUSH"
     }
   ]
 }
