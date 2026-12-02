@@ -213,6 +213,15 @@ MANDATORY = [
     "## Working mode: test",
     # ADR-110 section 5 (DBG-01): the debug endpoint only through the platform, read only
     "There is no write. Never sign in to the DFX API yourself and never ask for its signature",
+    # ADR-386 section 4 (HOT-54): migration numbers and references in parallel branches
+    "## Migrations and references in parallel branches",
+    "with the next free number of that series on the current base branch",
+    "Refer to it everywhere by its full stem",
+    "Never edit, rename or remove a migration that is on the base branch",
+    "rename only your branch's own new migration to the number it names, and update only the references to it in files"
+    " your branch adds or changes",
+    "Never change a reference to a migration or to an ADR that is on the base branch - not while renumbering, not while"
+    " resolving a merge.",
 ]
 FORBIDDEN = [
     "say so in your answer",

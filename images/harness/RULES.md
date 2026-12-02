@@ -303,6 +303,23 @@ pushes, one with `profile` `review` reads the pull request and gives `review.ver
 requests `github.merge`. A session works with the rights of its profile; when the platform refuses an operation for
 the profile, ask the session that started you or the person – never look for another way.
 
+## Migrations and references in parallel branches
+
+Many tasks change the same repository at once, and whichever pull request is merged first keeps a number. In a
+repository whose base branch declares `.agent/migrations.json`:
+
+- A new migration is `NNNN_<name>.sql` in the directory of its series, with the next free number of that series on
+  the current base branch (one above the highest file there). Refer to it everywhere by its full stem, for example
+  `0050_operation_quota`, never by the bare number, so a rename stays mechanical.
+- Never edit, rename or remove a migration that is on the base branch: databases have applied it and check its bytes.
+  A change is a new migration.
+- When the platform says a number is taken - the status `agent/migrations` of the pull request, the "Pull requests"
+  page or a notice of the platform about the branch - rename only your branch's own new migration to the number it
+  names, and update only the references to it in files your branch adds or changes. When the notice says the platform
+  renamed it in a merge commit already, nothing is needed from you.
+- Never change a reference to a migration or to an ADR that is on the base branch - not while renumbering, not while
+  resolving a merge. A new ADR takes the number of its pull request where the repository says so.
+
 ## When the platform has no work VM for you
 
 If a work VM call or `workvm.request` answers `unavailable` or `workvm_unavailable`, the platform has not switched
