@@ -214,7 +214,8 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ),
     ("invalid_argument", "owner_only"): (
         "This command replaces passwords at the mail provider, so only the account's own identity runs it: run it with "
-        "this tool in mode `user` (`agent-platform status`), not with an agent identity of its own."
+        "this tool holding that identity (`agent-platform status` names the mode), not with an agent identity of its "
+        "own."
     ),
     ("invalid_argument", "kas_missing"): (
         "No KAS login is stored: store it once with `printf '%s' \"$KAS_PASSWORD\" | agent-platform credentials "

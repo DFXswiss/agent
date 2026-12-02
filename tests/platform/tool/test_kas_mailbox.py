@@ -114,6 +114,33 @@ def test_a_malformed_kas_login_is_refused_and_never_echoed(
         assert password not in json.dumps(answer)
 
 
+def test_the_stored_kas_login_is_read_and_written_with_the_record_rules(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`credentials.read_record` and `put_record`, which `set-kas` and `--from-kas` use: a refusal other than
+    `not_found` is passed on, an answer without a record is `response_invalid`, a `version_conflict` is asked again
+    once."""
+
+    def refused(_method: str, _path: str, _body: object = None) -> dict[str, Any]:
+        raise PlatformError("hub_refused", hub_error="forbidden")
+
+    with pytest.raises(PlatformError) as passed_on:
+        credentials.read_record(cast(Any, SimpleNamespace(call=refused)), "kas")
+    assert passed_on.value.fields["hub_error"] == "forbidden"
+    with pytest.raises(PlatformError) as invalid:
+        credentials.read_record(cast(Any, SimpleNamespace(call=lambda *_args: {"record": "x"})), "kas")
+    assert invalid.value.fields["reason"] == "response_invalid"
+    calls: list[str] = []
+
+    def put_once(_account: Any, kind: str, *_rest: Any) -> dict[str, Any]:
+        calls.append(kind)
+        if len(calls) == 1:
+            raise PlatformError("hub_refused", hub_error="version_conflict")
+        return {"stored": True, "version": 2}
+
+    monkeypatch.setattr(credentials, "_put", put_once)
+    assert credentials.put_record(cast(Any, None), "kas", {}) == {"stored": True, "version": 2}
+    assert calls == ["kas", "kas"]
+
+
 @pytest.mark.parametrize(
     ("value", "valid"),
     [
@@ -270,6 +297,11 @@ def test_one_subscription_by_id_and_a_clean_run(tool: Tool, hub: HubFake, accoun
     assert again["subscriptions"][0]["reason"] == "mailbox_present"
     assert set(kas_api.passwords) == {"m0000001"}
     assert tool.run(*TAKE, "--id", str(uuid7()))[1]["error"] == "not_found"
+    # the primary subscription is never a candidate, also when named
+    primary = sealed(hub, account, body())
+    hub.credentials[(account.id, KIND)] = {"record": primary, "version": 1}
+    code, named = tool.run(*TAKE, "--id", primary["header"]["id"])
+    assert (code, named["subscriptions"][0]["reason"]) == (0, "primary")
 
 
 def test_a_failure_of_one_subscription_never_stops_the_others(
