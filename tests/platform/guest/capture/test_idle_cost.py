@@ -8,10 +8,14 @@ the workspace size from the scanner's last walk instead of walking again; an ack
 from __future__ import annotations
 
 import os
+import sqlite3
+import threading
 import time
+import types
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -20,7 +24,7 @@ from agent_guest.apisock import token_sha256
 from agent_guest.control import ControlContext
 from agent_guest.control_routes import capture as capture_routes
 from agent_guest.control_routes.capture import Capture
-from agent_guest.journal import Journal
+from agent_guest.journal import Journal, JournalError
 from agent_guest.scanner import WorkspaceScanner
 from agent_guest.state import Session
 from tests.platform.guest.conftest import SESSION_TOKEN, FakeClock
@@ -102,6 +106,51 @@ def test_an_idle_session_is_scanned_once_and_then_not_until_it_works_again(
     until(lambda: len(scans) >= count + 2)
 
 
+def test_a_turn_between_two_wakes_is_scanned_by_the_transcript_it_wrote(
+    context: ControlContext, capture: tuple[Capture, Clock, list[str]], base: Path
+) -> None:
+    created, _, scans = capture
+    save(context, base, "idle")
+    held = created.ensure_scanner(SID)
+    until(lambda: len(scans) >= 1)
+    time.sleep(0.1)
+    assert len(scans) == 1  # idle, nothing read: no second pass
+    follower = types.SimpleNamespace(lines_read=0)
+    held.follower = follower  # type: ignore[assignment]
+    time.sleep(0.1)
+    assert len(scans) == 1  # a follower that read nothing changes nothing
+    follower.lines_read = 7  # a whole turn came and went while the scanner slept: the session still looks idle
+    until(lambda: len(scans) >= 2)
+    time.sleep(0.1)
+    held.follower = None
+    assert scans == ["idle", "idle"]
+
+
+def test_running_capture_does_not_wait_for_the_capture_lock(
+    context: ControlContext, capture: tuple[Capture, Clock, list[str]], base: Path
+) -> None:
+    created, _, _ = capture
+    save(context, base, "idle")
+    held = created.ensure_scanner(SID)
+    locked, release = threading.Event(), threading.Event()
+
+    def hold() -> None:
+        with created._lock:  # a first walk or an import holds it for seconds
+            locked.set()
+            release.wait(5)
+
+    holder = threading.Thread(target=hold)
+    holder.start()
+    locked.wait(5)
+    try:
+        started = time.monotonic()
+        assert capture_routes.running_capture(context, SID) is held
+        assert time.monotonic() - started < 0.5
+    finally:
+        release.set()
+        holder.join(5)
+
+
 def test_a_long_walk_stretches_the_wait(
     context: ControlContext, capture: tuple[Capture, Clock, list[str]], base: Path
 ) -> None:
@@ -137,13 +186,14 @@ def test_the_metrics_take_the_workspace_size_from_the_last_walk(
 
 def test_a_scan_records_the_bytes_it_walked(context: ControlContext, base: Path) -> None:
     scanner = WorkspaceScanner(context.journal, SID, str(base), os.getuid())
-    assert scanner.walked_bytes is None
+    walked: list[int | None] = [scanner.walked_bytes]
     scanner.start()
     scanner.scan()
-    assert scanner.walked_bytes == 8
+    walked.append(scanner.walked_bytes)
     (base / "work" / "c.txt").write_text("1234567890")
     scanner.scan()
-    assert scanner.walked_bytes == 18
+    walked.append(scanner.walked_bytes)
+    assert walked == [None, 8, 18]
 
 
 def test_the_transcript_follower_backs_off_while_nobody_writes(context: ControlContext, base: Path) -> None:
@@ -154,14 +204,17 @@ def test_the_transcript_follower_backs_off_while_nobody_writes(context: ControlC
     assert follower.next_wait(0.2) == 0.2  # written to just now
     now[0] += transcript.ACTIVE_SECONDS
     assert follower.next_wait(0.2) == 0.4
+    assert follower.next_wait(0.0) == 0.4  # never below the poll before doubling
     assert follower.next_wait(1.6) == transcript.QUIET_POLL_SECONDS
     assert follower.next_wait(transcript.QUIET_POLL_SECONDS) == transcript.QUIET_POLL_SECONDS
     follower._deferred.append(transcript._Deferred(transcript.Record("session.tool", {}, "k", True), 0.0))
     assert follower.next_wait(2.0) == 0.2  # a record waits for its hook: keep the short poll
     slow = transcript.TranscriptFollower(
-        context.journal, context.state, SID, str(base), os.getuid(), monotonic=lambda: now[0] + 99, poll=5.0
+        context.journal, context.state, SID, str(base), os.getuid(), monotonic=lambda: now[0], poll=5.0
     )
-    assert slow.next_wait(5.0) == 5.0  # a poll longer than the quiet wait stays as it is
+    now[0] += transcript.ACTIVE_SECONDS  # quiet: the backoff applies
+    assert slow.next_wait(1.0) == 5.0  # a poll longer than the quiet wait stays as it is
+    assert slow.next_wait(5.0) == 5.0
 
 
 def test_the_follower_thread_uses_the_backoff(context: ControlContext, base: Path) -> None:
@@ -195,22 +248,56 @@ def test_an_ack_touches_only_the_records_after_the_last_ack(journal: Journal, cl
     assert [rows[seq] for seq in (4, 5)] == [first + 10] * 2
     assert rows[6] is None
     assert journal._acked == 5
+    journal._acked = 0  # a restarted process: acknowledged records keep their time
+    clock.advance(10)
+    journal.ack(6)
+    rows = dict(journal._db.execute("SELECT seq, acked_at FROM journal").fetchall())
+    assert [rows[seq] for seq in range(1, 7)] == [first] * 3 + [first + 10] * 2 + [first + 20]
+
+
+def test_an_ack_beyond_the_head_is_refused(journal: Journal) -> None:
+    journal.append("guest.error", {"code": "scanner_failed"})
+    with pytest.raises(JournalError, match="state_conflict"):
+        journal.ack(2)
+    assert journal._acked == 0
+
+
+class FailingCommit:
+    """The journal's connection, with a COMMIT that fails once."""
+
+    def __init__(self, db: sqlite3.Connection) -> None:
+        self.db = db
+        self.failed = False
+
+    def execute(self, sql: str, *args: Any) -> sqlite3.Cursor:
+        if sql == "COMMIT" and not self.failed:
+            self.failed = True
+            raise sqlite3.OperationalError("disk I/O error")
+        return self.db.execute(sql, *args)
 
 
 def test_a_failed_ack_is_repeated_in_full(journal: Journal, monkeypatch: pytest.MonkeyPatch) -> None:
     for _ in range(3):
         journal.append("guest.error", {"code": "scanner_failed"})
-    original = journal.after_commit
-
-    def boom(callback: Callable[[], None]) -> None:
-        original(callback)
-        raise RuntimeError("commit failed")
-
-    monkeypatch.setattr(journal, "after_commit", boom)
-    with pytest.raises(RuntimeError, match="commit failed"):
+    db = journal._db
+    monkeypatch.setattr(journal, "_db", FailingCommit(db))
+    with pytest.raises(sqlite3.OperationalError, match="disk I/O error"):
         journal.ack(2)
     monkeypatch.undo()
     assert journal._acked == 0
-    assert journal._db.execute("SELECT count(*) FROM journal WHERE acked_at IS NOT NULL").fetchone()[0] == 0
+    assert db.execute("SELECT count(*) FROM journal WHERE acked_at IS NOT NULL").fetchone()[0] == 0
     journal.ack(2)
-    assert journal._db.execute("SELECT count(*) FROM journal WHERE acked_at IS NOT NULL").fetchone()[0] == 2
+    assert db.execute("SELECT count(*) FROM journal WHERE acked_at IS NOT NULL").fetchone()[0] == 2
+    assert journal._acked == 2
+
+
+def test_a_repeated_ack_opens_no_transaction(journal: Journal, monkeypatch: pytest.MonkeyPatch) -> None:
+    journal.append("guest.error", {"code": "scanner_failed"})
+    journal.ack(1)
+
+    def refused() -> None:
+        raise AssertionError("a transaction was opened")
+
+    monkeypatch.setattr(journal, "transaction", refused)
+    journal.ack(1)
+    journal.ack(0)

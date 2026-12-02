@@ -199,21 +199,29 @@ class Capture:
     def _scan_loop(self, session: Session, scanner: WorkspaceScanner, stop: threading.Event) -> None:
         """A pass every ``scan_seconds`` while the agent can change files; while it waits (``QUIET_STATES``) one pass
         after the turn ended and none after it; a long walk stretches the wait so that walking takes at most
-        ``1 / SCAN_SHARE`` of the time (HOT-55)."""
+        ``1 / SCAN_SHARE`` of the time (HOT-55). A turn that began and ended between two wakes is seen by the transcript
+        it wrote (``TranscriptFollower.lines_read`` moved): the session is scanned again although it looks idle."""
         wait = self.scan_seconds
         quiet = False
+        seen = -1
         while not stop.wait(wait):
             current = self.context.state.session(session.id)
             if current is None or current.state not in CAPTURE_STATES:
                 # Ended without agent_ended (stopped before the start, or attached again after a restart).
                 self.agent_ended(session.id)
                 return
-            if current.state in QUIET_STATES and quiet:
+            read = self._lines_read(session.id)
+            if current.state in QUIET_STATES and quiet and read == seen:
                 continue
             started = self.monotonic()
             _logged("workspace scan", lambda: self.scan(session, scanner))
-            quiet = current.state in QUIET_STATES
+            quiet, seen = current.state in QUIET_STATES, read
             wait = max(self.scan_seconds, SCAN_SHARE * (self.monotonic() - started))
+
+    def _lines_read(self, session_id: str) -> int:
+        """The transcript lines the session's follower has read so far (0 without a follower)."""
+        follower: TranscriptFollower | None = getattr(self.sessions.get(session_id), "follower", None)
+        return 0 if follower is None else follower.lines_read
 
     def scan(self, session: Session, scanner: WorkspaceScanner) -> None:
         prefix = session.workspace.rstrip("/") + "/"
@@ -311,12 +319,13 @@ def capture(context: ControlContext) -> Capture:
 
 
 def running_capture(context: ControlContext, session_id: str) -> SessionCapture | None:
-    """The capture of ``session_id`` if this control process has one (never creates the capture)."""
+    """The capture of ``session_id`` if this control process has one (never creates the capture). It does not wait for
+    ``Capture._lock``, which a first walk or an import holds for seconds (``GET /v1/metrics`` has 2 s): one lookup in
+    the dict is atomic."""
     existing = vars(context).get(_CAPTURE)
     if not isinstance(existing, Capture):
         return None
-    with existing._lock:
-        return existing.sessions.get(session_id)
+    return existing.sessions.get(session_id)
 
 
 def _event(handler: Callable[[Capture, str], None]) -> Callable[[ControlContext, str], None]:

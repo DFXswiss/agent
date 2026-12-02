@@ -468,6 +468,8 @@ class TranscriptFollower:
         self._keys = journaled_keys(journal, session_id) | load_baseline(base)
         self._deferred: list[_Deferred] = []
         self._last_data = monotonic()
+        self.lines_read = 0
+        """Complete lines read so far; it moves with every turn (``capture.py`` scans an idle session again)."""
         self._reported: str | None = None
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -517,6 +519,7 @@ class TranscriptFollower:
             records.extend(self.parser.feed(entry))
         if lines:
             self._last_data = self.monotonic()
+            self.lines_read += len(lines)
         return records
 
     def step(self) -> int:

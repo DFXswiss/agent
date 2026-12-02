@@ -264,17 +264,19 @@ class Journal:
     def ack(self, through: int) -> None:
         """Acknowledge everything up to ``through``. Acknowledgements are cumulative: only the records after the
         highest one acknowledged so far are touched, so an ack costs what it acknowledges, not the length of the
-        journal (HOT-55: the records stay 24 h and every ack used to read all of them)."""
-        with self.transaction() as db:
-            if through > self._head:
-                raise JournalError("state_conflict")
+        journal (HOT-55: the records stay 24 h and every ack used to read all of them). An ack at or behind the last one
+        opens no write transaction."""
+        with self._cond:  # the lock of every transaction (re-entrant): the check and the update see the same _acked
             if through <= self._acked:
                 return
-            db.execute(
-                "UPDATE journal SET acked_at = ? WHERE seq > ? AND seq <= ? AND acked_at IS NULL",
-                (self._clock.now(), self._acked, through),
-            )
-            self.after_commit(lambda: self._acked_through(through))
+            with self.transaction() as db:
+                if through > self._head:
+                    raise JournalError("state_conflict")
+                db.execute(
+                    "UPDATE journal SET acked_at = ? WHERE seq > ? AND seq <= ? AND acked_at IS NULL",
+                    (self._clock.now(), self._acked, through),
+                )
+                self.after_commit(lambda: self._acked_through(through))
 
     def _acked_through(self, through: int) -> None:
         with self._cond:
