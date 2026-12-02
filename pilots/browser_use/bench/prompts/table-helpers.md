@@ -61,9 +61,9 @@ Arguments (all optional unless stated) and answers:
 `selector` scopes the search (default `main`/`article`/`body`); for `tables` it may also name the table itself
 (`#example`). Field specs of `items`: `"css"` (text), `"css@attr"` (attribute; `href`/`src` as absolute URLs),
 `"css*"` (texts of all matches), `""` (the item itself). `pager`: `next` is the URL of the next page; `next: null`
-with `next_control: true` is a control without a URL of another page (a script button or a `#` link: click it with
-`browser_click`); `next_control: false` means no usable control (none, or disabled on itself or a parent, as on the
-last page).
+with `next_control: true` is a control without an http(s) URL of another page (a script button, a `#`,
+`javascript:` or `mailto:` link, or a URL longer than 4000 characters: click it with `browser_click`);
+`next_control: false` means no usable control (none, or disabled on itself or a parent, as on the last page).
 </skill>
 
 <helpers>
