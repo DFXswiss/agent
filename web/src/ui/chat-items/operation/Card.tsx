@@ -3,7 +3,9 @@
 // <name>" for the person whose instruction it followed from (`triggered_by`, ADR-083), a short subject from the
 // decrypted parameters, the result links and values (PR URL, commit SHA, comment URL, branch, subagent session, issue,
 // login), "Renamed by session" for `task.set_title`, a test run's summary with "Open log" (`test.run`, ADR-080), the
-// error code, and "Duplicate of …" linking the original. Listed issues and pull requests show number (linked), title,
+// error code with the device's sentence of a failed operation (it names the one next step, e.g. when a rule of the
+// GitHub account refuses a commit; plain React text from the verified result), and "Duplicate of …" linking the
+// original. Listed issues and pull requests show number (linked), title,
 // state and labels; a read issue shows its text and its page of comments. Text from GitHub is untrusted: it is only
 // rendered as React text (never as HTML or Markdown), links are https only (`httpsUrl`, and bare URLs in an issue's
 // text and comments through `LinkedText` with `HTTPS_ONLY`). Bare URLs of the subject follow the chat's link rules. Unverifiable parameters or
@@ -342,6 +344,11 @@ export function CardBody({
       {view.errorCode !== null && (
         <p className="text-sm text-red-800" data-testid="operation.error" data-code={view.errorCode}>
           {t('operations.error', { reason: error(view.errorCode).title })}
+        </p>
+      )}
+      {view.errorCode !== null && view.errorMessage !== null && (
+        <p className="break-words text-sm text-red-800" data-testid="operation.error.message">
+          {view.errorMessage}
         </p>
       )}
       {view.params.status === 'unverifiable' && (

@@ -85,6 +85,8 @@ export interface OperationView {
   readonly type: string;
   readonly state: string;
   readonly errorCode: string | null;
+  /** The device's sentence of a failed operation (verified result), which names the one next step where there is one. */
+  readonly errorMessage: string | null;
   readonly duplicateOf: string | null;
   readonly sessionId: string | null;
   readonly createdAt: string | null;
@@ -344,6 +346,7 @@ export function operationView(
     type,
     state,
     errorCode: row?.error_code ?? (result.status === 'verified' ? (result.value.error?.code ?? null) : null),
+    errorMessage: result.status === 'verified' ? (result.value.error?.message ?? null) : null,
     duplicateOf: row?.duplicate_of ?? null,
     sessionId: row?.session_id ?? null,
     createdAt: row?.created_at ?? null,

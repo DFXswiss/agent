@@ -80,10 +80,13 @@ When the author or the committer of `github.commit` is a company record:
   `signing_key: true`) – the record's own or, with FIX-02, that of another record of the same GitHub account the
   person may use; `signing: "none"` is `identity_forbidden`, an account without any key `identity_unavailable` –
   the admin connects it again with a signing key;
-- the person who gave the instruction is the first `Co-authored-by: <login> <noreply address>` trailer, always and
-  once, with the login of that person's own primary identity (never a copy of the operator's account); without one
-  the commit is `identity_unavailable` and asks the person to connect an own account. Further co-authors of the task
-  follow as in ADR-078;
+- the person who gave the instruction is the first `Co-authored-by: <login> <noreply address>` trailer, once, with
+  the login of that person's own primary identity (never a copy of the operator's account). A person without such an
+  identity - none, only a copy of the operator's account, or one of the same GitHub account as the company account -
+  gets no trailer, and the commit goes on: the commit is the company account's either way, and a missing own account
+  of one person must never block every task of a company account (amended after Release 45, where this rule refused
+  all company commits of the operator's organization). Once the person connects an own account, the trailer names it.
+  Further co-authors of the task follow as in ADR-078;
 - the pull request of the task is opened by the same company account: every `github.*` type acts with the resolved
   identity, so push, pull request and comments are the company account's as well.
 The rule "exactly one person per instruction" (ADR-070) is unchanged: the acting user is the verified author of the
