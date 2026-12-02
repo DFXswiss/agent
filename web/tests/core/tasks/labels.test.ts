@@ -118,4 +118,20 @@ describe('labels', () => {
     ).toBe('request_invalid');
     expect(t.client.calls).toEqual([]);
   });
+
+  it('refuses a name another label has already, in any case, archived ones included', async () => {
+    const t = await taskWorld({ member: true });
+    t.client.on('POST /v1/events', () => ({ results: [{ id: 'x', scope_id: t.org, scope_seq: 9 }] }));
+    putEvents(t.store, t.org, [entry(t, 1, A, { name: 'Bug' }), entry(t, 2, B, { name: 'Old', archived: true })]);
+    const write = (name: string, id?: string) =>
+      writeLabel(t.context, t.org, { name, color: null, archived: false }, id);
+    expect(await rejects(() => write(' bug '))).toBe('duplicate');
+    expect(await rejects(() => write('OLD'))).toBe('duplicate');
+    expect(await rejects(() => write('Bug', B))).toBe('duplicate');
+    expect(t.client.calls).toEqual([]);
+    // the label keeps its own name (recolored, renamed in case), a new name is free
+    expect(await write('BUG', A)).toBe(A);
+    await write('Docs');
+    expect(t.client.of('POST /v1/events')).toHaveLength(2);
+  });
 });

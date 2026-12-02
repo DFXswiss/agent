@@ -60,10 +60,13 @@ function useTaskNames(rows: readonly TaskRow[]): (row: TaskRow) => string {
 function AddLink({
   row,
   onAdded,
+  onExisting,
   onCancel,
 }: {
   readonly row: TaskRow;
   readonly onAdded: () => void;
+  /** An equal link exists already: read the links again so it shows. */
+  readonly onExisting: () => void;
   readonly onCancel: () => void;
 }) {
   const { app } = useAppEnv();
@@ -109,7 +112,10 @@ function AddLink({
       await addLink(app.tasks, request);
       onAdded();
     } catch (failure) {
-      setCode(sendErrorCode(failure));
+      const refused = sendErrorCode(failure);
+      setCode(refused);
+      // an equal link exists already (`409 conflict`): not retried, the existing one is shown
+      if (refused === 'conflict') onExisting();
     } finally {
       setBusy(false);
     }
@@ -327,6 +333,7 @@ export function TaskLinks({ row, writer }: { readonly row: TaskRow; readonly wri
             setAdding(false);
             setRound(round + 1);
           }}
+          onExisting={() => setRound(round + 1)}
         />
       )}
     </div>

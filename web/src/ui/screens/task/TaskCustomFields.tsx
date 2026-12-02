@@ -16,15 +16,17 @@ import {
   type FieldDef,
   type FieldValue,
   checkUnique,
+  editTaskFields,
   findHolders,
   inputValue,
+  selectFieldsLocked,
   withLabels,
   withValue,
-  writeTaskFields,
 } from '../../../core/tasks/fields';
 import { sendErrorCode } from '../../../core/tasks/send';
 import { taskTopic } from '../../../core/tasks/tickets';
 import type { TaskRow } from '../../../core/store/slices/tasks';
+import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { useOrgView } from '../tasks/hooks';
@@ -223,6 +225,11 @@ export function TaskCustomFields({ row, writer }: { readonly row: TaskRow; reado
   const byTopic = useDefsByTopic(org);
   const labels = useLabels(org);
   const set = useTaskFieldSet(row);
+  // the newest values are sealed with a key this browser does not hold: shown as locked, not changed here
+  const locked = useStore(
+    useMemo(() => selectFieldsLocked(row.wg_id, row.task_id), [row.wg_id, row.task_id]),
+    app.store,
+  );
   const [dialog, setDialog] = useState<'fields' | 'labels' | null>(null);
   const [picking, setPicking] = useState<readonly string[] | null>(null);
   const [busy, setBusy] = useState(false);
@@ -240,7 +247,7 @@ export function TaskCustomFields({ row, writer }: { readonly row: TaskRow; reado
     setBusy(true);
     setCode(null);
     try {
-      await writeTaskFields(app.tasks, row, withLabels(set, next));
+      await editTaskFields(app.tasks, row, (current) => withLabels(current, next));
       setPicking(null);
     } catch (failure) {
       setCode(sendErrorCode(failure));
@@ -268,7 +275,12 @@ export function TaskCustomFields({ row, writer }: { readonly row: TaskRow; reado
           onClose={() => setDialog(null)}
         />
       )}
-      {shown.length === 0 && elsewhere.length === 0 && (
+      {locked && (
+        <p className="text-sm text-amber-900" role="status" data-testid="task.custom.locked">
+          {t('ticketing.custom.locked')}
+        </p>
+      )}
+      {shown.length === 0 && elsewhere.length === 0 && !locked && (
         <p className="text-sm text-gray-700" data-testid="task.custom.empty">
           {topic === null ? t('ticketing.custom.no-topic') : t('ticketing.custom.none')}
         </p>
@@ -281,9 +293,9 @@ export function TaskCustomFields({ row, writer }: { readonly row: TaskRow; reado
               row={row}
               def={def}
               value={set.values[def.id]}
-              writer={writer}
+              writer={writer && !locked}
               onSave={async (value) => {
-                await writeTaskFields(app.tasks, row, withValue(set, def.id, value));
+                await editTaskFields(app.tasks, row, (current) => withValue(current, def.id, value));
               }}
             />
           ))}
@@ -311,7 +323,7 @@ export function TaskCustomFields({ row, writer }: { readonly row: TaskRow; reado
             </span>
           )}
           {picking === null && <LabelChips ids={set.labels} labels={labels} testId="task.labels.chips" />}
-          {writer && picking === null && (
+          {writer && !locked && picking === null && (
             <button
               type="button"
               className={BUTTON}
@@ -370,7 +382,7 @@ export function TaskCustomFields({ row, writer }: { readonly row: TaskRow; reado
           <p className="text-sm text-red-800" role="alert" data-testid="task.labels.error" data-code={code}>
             {code === 'request_invalid'
               ? t('ticketing.labels.too-many')
-              : t('ticketing.value.failed', { reason: error(code).title })}
+              : valueError(t, (failed) => error(failed).title, code)}
           </p>
         )}
         {dialog === 'labels' && <LabelsDialog org={org} onClose={() => setDialog(null)} />}

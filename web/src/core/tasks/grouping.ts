@@ -12,7 +12,8 @@
 //   most 200 keys of `view_group_key`: a status or urgency code, a UUIDv7 or `none`).
 import type { TaskRow } from '../store/slices/tasks';
 import type { StoreState } from '../store/store';
-import { cellValue } from './table';
+import type { FieldDef } from './fields';
+import { cellValue, fieldOf, sealedColumn, valuesKnown } from './table';
 import { STATUSES, URGENCIES } from './tickets';
 
 /** The groupings besides `field:<id>` (a single-choice field). */
@@ -29,6 +30,16 @@ const GROUP_KEY_RE = new RegExp(`^(${[...STATUSES, ...URGENCIES, NO_VALUE].join(
 /** Whether `value` is a grouping of the contract (`view_group_by`): one of `GROUP_BYS` or `field:<UUIDv7>`. */
 export const isGroupBy = (value: unknown): value is string => typeof value === 'string' && GROUP_BY_RE.test(value);
 
+/**
+ * The grouping that applies: a field grouping only by a single-choice field of `fields` (the topic filter's) that is
+ * not archived – any other field grouping (a stored view's of another type, or without its topic) groups nothing.
+ */
+export function groupingFor(by: string | null, fields: readonly FieldDef[]): string | null {
+  const field = by === null ? null : fieldOf(by);
+  if (field === null) return by;
+  return fields.some((def) => def.id === field && def.type === 'single' && def.archived !== true) ? by : null;
+}
+
 /** Whether `value` is the key of a group of the contract (`view_group_key`). */
 export const isGroupKey = (value: unknown): value is string => typeof value === 'string' && GROUP_KEY_RE.test(value);
 
@@ -36,8 +47,15 @@ export const isGroupKey = (value: unknown): value is string => typeof value === 
 export const collapsedKeys = (keys: readonly unknown[]): string[] =>
   [...new Set(keys.filter(isGroupKey))].slice(0, COLLAPSED_MAX);
 
-/** The groups `row` belongs to under `by` (at least one: `none` without a value). */
+/** The group of rows whose labels or custom values are unknown yet (not read, or locked): shown last, never stored. */
+export const UNKNOWN = 'unknown';
+
+/**
+ * The groups `row` belongs to under `by` (at least one: `none` without a value, `unknown` while its labels or custom
+ * values are not known).
+ */
 export function groupKeys(state: StoreState, row: TaskRow, by: string): readonly string[] {
+  if (sealedColumn(by) && !valuesKnown(state, row)) return [UNKNOWN];
   // a grouping is a column key (`field:<id>` included)
   const value = cellValue(state, row, by);
   if (Array.isArray(value)) return value.length === 0 ? [NO_VALUE] : [...new Set(value as readonly string[])];
@@ -92,7 +110,7 @@ export function groupRows<T>(
     }
   }
   const codes = CODE_ORDER[by];
-  const rank = (key: string) => (key === NO_VALUE ? 1 : 0);
+  const rank = (key: string) => (key === UNKNOWN ? 2 : key === NO_VALUE ? 1 : 0);
   const compare =
     codes === undefined
       ? (a: string, b: string) => nameOf(a).localeCompare(nameOf(b))

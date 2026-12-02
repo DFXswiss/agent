@@ -8,6 +8,7 @@ import {
   collapsedKeys,
   COLLAPSED_MAX,
   GROUP_BYS,
+  groupingFor,
   groupKeys,
   groupRows,
   isGroupBy,
@@ -15,7 +16,9 @@ import {
   NO_VALUE,
   selectGroupKeys,
   toggleCollapsed,
+  UNKNOWN,
 } from '../../../src/core/tasks/grouping';
+import type { FieldDef } from '../../../src/core/tasks/fields';
 import { taskRow, type TaskWorld, taskWorld } from './world';
 
 const TOPIC = '0190f000-0000-7000-8000-0000000000c1';
@@ -76,15 +79,31 @@ describe('groupKeys', () => {
     // a value that is no option ID (a number, an empty text) has no group of its own
     expect(keys(full, 'field:f2')).toEqual([NO_VALUE]);
     expect(keys(full, 'field:f3')).toEqual([NO_VALUE]);
+    // a task whose values are not read yet: its labels and custom values are unknown, not empty
     expect(GROUP_BYS.map((by) => keys(bare, by))).toEqual([
       [NO_VALUE],
-      [NO_VALUE],
+      [UNKNOWN],
       ['inProgress'],
       ['normal'],
       [NO_VALUE],
     ]);
     expect(keys(empty, 'labels')).toEqual([NO_VALUE]);
-    expect(keys(bare, 'field:f1')).toEqual([NO_VALUE]);
+    expect(keys(empty, 'field:f1')).toEqual([NO_VALUE]);
+    expect(keys(bare, 'field:f1')).toEqual([UNKNOWN]);
+  });
+
+  it('applies a field grouping only by a single-choice field of the topic that is not archived', () => {
+    const fields: FieldDef[] = [
+      { id: TOPIC, name: 'Phase', type: 'single', options: [] },
+      { id: PERSON, name: 'Tags', type: 'multi', options: [] },
+      { id: uuid(1), name: 'Old', type: 'single', options: [], archived: true },
+    ];
+    expect(groupingFor(null, fields)).toBeNull();
+    expect(groupingFor('status', [])).toBe('status');
+    expect(groupingFor(`field:${TOPIC}`, fields)).toBe(`field:${TOPIC}`);
+    expect(groupingFor(`field:${PERSON}`, fields)).toBeNull();
+    expect(groupingFor(`field:${uuid(1)}`, fields)).toBeNull();
+    expect(groupingFor(`field:${TOPIC}`, [])).toBeNull();
   });
 
   it('selects the groups of every row, the same map while no row changed its groups', async () => {
@@ -93,8 +112,8 @@ describe('groupKeys', () => {
     const select = selectGroupKeys([first, row(t, { task_id: 't2' })], 'labels');
     const before = select(t.store.getState());
     expect([...before]).toEqual([
-      ['t1', [NO_VALUE]],
-      ['t2', [NO_VALUE]],
+      ['t1', [UNKNOWN]],
+      ['t2', [UNKNOWN]],
     ]);
     putEvents(t.store, t.wg, [entry(t, 3, 't9', { values: {}, labels: ['l9'] })]);
     expect(select(t.store.getState())).toBe(before);
@@ -115,12 +134,13 @@ describe('groupRows', () => {
       { id: 4, keys: ['b'] },
       { id: 5, keys: ['c'] },
     ];
-    const groups = groupRows(rows, 'labels', (item) => item.keys, nameOf);
+    const groups = groupRows([...rows, { id: 6, keys: [UNKNOWN] }], 'labels', (item) => item.keys, nameOf);
     expect(groups.map((group) => [group.key, group.rows.map((item) => item.id)])).toEqual([
       ['a', [3]],
       ['b', [4]],
       ['c', [1, 3, 5]],
       [NO_VALUE, [2]],
+      [UNKNOWN, [6]],
     ]);
     expect(groupRows([], 'topic', () => [], nameOf)).toEqual([]);
   });

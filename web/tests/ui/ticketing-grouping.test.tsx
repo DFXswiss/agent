@@ -26,6 +26,7 @@ const PHASE = '0190f000-0000-7000-8000-0000000000f2';
 const ANALYSIS = '0190f000-0000-7000-8000-0000000000f3';
 const VIEW = '0190f000-0000-7000-8000-0000000000d1';
 const C = '0190f000-0000-7000-8000-00000000000c';
+const D = '0190f000-0000-7000-8000-00000000000d';
 const OLD = '0190f000-0000-7000-8000-0000000000f4';
 const KEY = '0190f000-0000-7000-8000-0000000000f5';
 const STRANGER = '0190f000-0000-7000-8000-0000000000ee';
@@ -67,7 +68,8 @@ async function world(more = false) {
     assignee_id: t.me.id,
     main_session_id: null,
   }) as TaskRow;
-  // B: a label nobody defined, a person not in the directory; C: nothing
+  // B: a label nobody defined, a person not in the directory, an option no field has; C: no values; D: values not
+  // read yet
   const rowB = taskRow(t, {
     task_id: B,
     number: 2,
@@ -76,6 +78,7 @@ async function world(more = false) {
     main_session_id: null,
   }) as TaskRow;
   const rowC = taskRow(t, { task_id: C, number: 3, status: 'todo', main_session_id: null }) as TaskRow;
+  const rowD = taskRow(t, { task_id: D, number: 4, status: 'todo', main_session_id: null }) as TaskRow;
   putEvents(t.store, t.org, [
     event(t, t.org, { kind: 'org.profile' }, { name: 'Acme' }),
     event(t, t.org, { kind: 'wg.profile', wg: t.wg }, { name: 'Default' }),
@@ -114,11 +117,17 @@ async function world(more = false) {
     event(t, t.wg, { kind: 'task.meta', task: A }, { title: 'Rotate keys' }),
     event(t, t.wg, { kind: 'task.meta', task: B }, { title: 'Audit logs' }),
     event(t, t.wg, { kind: 'task.meta', task: C }, { title: 'Clean up' }),
+    event(t, t.wg, { kind: 'task.meta', task: D }, { title: 'Dust off' }),
     event(t, t.wg, { kind: 'task.fields', task: A }, { values: { [PHASE]: ANALYSIS }, labels: [LABEL] }),
-    event(t, t.wg, { kind: 'task.fields', task: B }, { values: {}, labels: ['gone'] }),
+    event(t, t.wg, { kind: 'task.fields', task: B }, { values: { [PHASE]: 'p-gone' }, labels: ['gone'] }),
+    event(t, t.wg, { kind: 'task.fields', task: C }, { values: {}, labels: [] }),
   ]);
   t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, (_body, target) => ({
-    tasks: target.includes(`topic=${TOPIC}`) ? [rowA] : target.includes('before=') ? [] : [rowA, rowB, rowC],
+    tasks: target.includes(`topic=${TOPIC}`)
+      ? [rowA, rowB]
+      : target.includes('before=')
+        ? []
+        : [rowA, rowB, rowC, rowD],
     next_before: more && !target.includes('before=') ? 'c1' : null,
   }));
   t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, () => ({
@@ -164,54 +173,86 @@ describe('grouping the dashboard (ADR-455 section 5a)', () => {
   it('groups the list by topic in one click and by every other grouping, and collapses a group', async () => {
     const t = await world();
     mount(t);
-    await waitFor(() => expect(titles()).toHaveLength(3));
+    await waitFor(() => expect(titles()).toHaveLength(4));
     expect(screen.queryByTestId('tasks.groups')).toBeNull();
     const topic = screen.getByTestId('tasks.group.topic');
     fireEvent.click(topic);
     expect(topic).toHaveAttribute('aria-pressed', 'true');
-    await waitFor(() => expect(headers()).toEqual(['▾Security (1)', '▾No topic (2)']));
+    await waitFor(() => expect(headers()).toEqual(['▾Security (1)', '▾No topic (3)']));
     // collapsing a group hides its rows; a second click shows them again
     fireEvent.click(header('none'));
     expect(header('none')).toHaveAttribute('aria-expanded', 'false');
     expect(titles()).toEqual(['Rotate keys']);
     fireEvent.click(header('none'));
-    expect(titles()).toHaveLength(3);
+    expect(titles()).toHaveLength(4);
     expect(titles()[0]).toBe('Rotate keys');
     const by = screen.getByTestId('tasks.group.by');
     const choose = async (value: string, expected: string[]) => {
       fireEvent.change(by, { target: { value } });
       await waitFor(() => expect(headers()).toEqual(expected));
     };
-    // a label nobody defined and a person not in the directory keep their groups under a placeholder name
-    await choose('labels', ['▾Backend (1)', '▾Label (1)', '▾No label (1)']);
-    await choose('status', ['▾To do (2)', '▾Completed (1)']);
-    await choose('urgency', ['▾High (1)', '▾Normal (2)']);
-    await choose('assignee', ['▾Ada (1)', '▾Name not known yet (1)', '▾No person (1)']);
+    // a label nobody defined and a person not in the directory keep their groups under a placeholder name; a task
+    // whose values are not read yet is in no group of a value, not in "No label"
+    await choose('labels', ['▾Backend (1)', '▾Label (1)', '▾No label (1)', '▾Loading … (1)']);
+    await choose('status', ['▾To do (3)', '▾Completed (1)']);
+    await choose('urgency', ['▾High (1)', '▾Normal (3)']);
+    await choose('assignee', ['▾Ada (1)', '▾Name not known yet (1)', '▾No person (2)']);
     // no single-choice field without a topic filter; an archived one or a text field never groups
     expect(within(by).queryByText('Phase')).toBeNull();
     fireEvent.change(screen.getByTestId('tickets.filter.topic'), { target: { value: TOPIC } });
     await waitFor(() => expect(within(by).getByText('Phase')).toBeInTheDocument());
     expect(within(by).queryByText('Old phase')).toBeNull();
     expect(within(by).queryByText('Key')).toBeNull();
-    await choose(fieldColumn(PHASE), ['▾Analyse (1)']);
-    // the topic filter cleared: the field's grouping stays, named as an unknown field and its option unknown
+    // an option the field does not have is named as unknown
+    await choose(fieldColumn(PHASE), ['▾Analyse (1)', '▾Unknown option (1)']);
+    // the topic filter cleared: the field no longer applies, so nothing is grouped
     fireEvent.change(screen.getByTestId('tickets.filter.topic'), { target: { value: '' } });
-    await waitFor(() => expect(within(by).getByText('Unknown field')).toBeInTheDocument());
-    await waitFor(() => expect(headers()).toEqual(['▾Unknown option (1)', '▾No value (2)']));
+    await waitFor(() => expect(screen.queryByTestId('tasks.groups')).toBeNull());
+    expect(by).toHaveValue('');
     // "Group by topic" again, then off with a second click
     fireEvent.click(topic);
-    await waitFor(() => expect(headers()).toEqual(['▾Security (1)', '▾No topic (2)']));
+    await waitFor(() => expect(headers()).toEqual(['▾Security (1)', '▾No topic (3)']));
     fireEvent.click(topic);
     await waitFor(() => expect(screen.queryByTestId('tasks.groups')).toBeNull());
-    await choose('status', ['▾To do (2)', '▾Completed (1)']);
+    await choose('status', ['▾To do (3)', '▾Completed (1)']);
     fireEvent.change(by, { target: { value: '' } });
     await waitFor(() => expect(screen.queryByTestId('tasks.groups')).toBeNull());
+  });
+
+  it('groups 250 loaded tasks of the list: counts over all of them, 200 rendered at a time', async () => {
+    const t = await world();
+    const many = Array.from(
+      { length: 250 },
+      (_, index) =>
+        taskRow(t, {
+          task_id: `0190f000-0000-7000-8000-${(0x800 + index).toString(16).padStart(12, '0')}`,
+          number: index + 1,
+          status: index < 220 ? 'todo' : 'completed',
+          main_session_id: null,
+        }) as TaskRow,
+    );
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => ({ tasks: many, next_before: null }));
+    mount(t);
+    // the plain list is the windowed list (its own window of rows)
+    await waitFor(() => expect(screen.getAllByTestId('tasks.row').length).toBeGreaterThan(0));
+    fireEvent.change(screen.getByTestId('tasks.group.by'), { target: { value: 'status' } });
+    await waitFor(() => expect(headers()).toEqual(['▾To do (220)', '▾Completed (30)']));
+    expect(screen.getAllByTestId('tasks.row')).toHaveLength(200);
+    // a collapsed group renders none of its rows, so the rest of the other group fits
+    fireEvent.click(header('todo'));
+    await waitFor(() => expect(screen.getAllByTestId('tasks.row')).toHaveLength(30));
+    expect(screen.queryByTestId('tasks.show-more')).toBeNull();
+    fireEvent.click(header('todo'));
+    expect(screen.getByTestId('tasks.show-more')).toHaveTextContent('Show 50 more');
+    fireEvent.click(screen.getByTestId('tasks.show-more'));
+    await waitFor(() => expect(screen.getAllByTestId('tasks.row')).toHaveLength(250));
+    expect(screen.queryByTestId('tasks.show-more')).toBeNull();
   });
 
   it('loads more below the groups of the list', async () => {
     const t = await world(true);
     mount(t);
-    await waitFor(() => expect(titles()).toHaveLength(3));
+    await waitFor(() => expect(titles()).toHaveLength(4));
     fireEvent.click(screen.getByTestId('tasks.group.topic'));
     const more = await screen.findByTestId('tasks.more');
     fireEvent.click(more);
@@ -226,7 +267,7 @@ describe('grouping the dashboard (ADR-455 section 5a)', () => {
   it('groups the table, keeps the grouping in a saved view and applies it again', async () => {
     const t = await world();
     mount(t);
-    await waitFor(() => expect(titles()).toHaveLength(3));
+    await waitFor(() => expect(titles()).toHaveLength(4));
     // the saved view: a table grouped by status with "Completed" collapsed
     fireEvent.change(screen.getByTestId('views.select'), { target: { value: VIEW } });
     expect(screen.getByTestId('tasks.overview')).toHaveAttribute('data-mode', 'table');
@@ -238,9 +279,9 @@ describe('grouping the dashboard (ADR-455 section 5a)', () => {
       ]),
     );
     expect(header('completed')).toHaveAttribute('aria-expanded', 'false');
-    expect(screen.getAllByTestId('table.row')).toHaveLength(2);
+    expect(screen.getAllByTestId('table.row')).toHaveLength(3);
     fireEvent.click(header('completed'));
-    await waitFor(() => expect(screen.getAllByTestId('table.row')).toHaveLength(3));
+    await waitFor(() => expect(screen.getAllByTestId('table.row')).toHaveLength(4));
     fireEvent.click(header('todo'));
     expect(screen.getAllByTestId('table.row').map((item) => item.getAttribute('data-task'))).toEqual([B]);
     // saved again: the grouping and the collapsed group
@@ -251,6 +292,6 @@ describe('grouping the dashboard (ADR-455 section 5a)', () => {
     // without a grouping the table is one body again
     fireEvent.change(screen.getByTestId('tasks.group.by'), { target: { value: '' } });
     await waitFor(() => expect(screen.queryByTestId('table.group')).toBeNull());
-    expect(screen.getAllByTestId('table.row')).toHaveLength(3);
+    expect(screen.getAllByTestId('table.row')).toHaveLength(4);
   });
 });

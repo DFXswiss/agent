@@ -89,19 +89,20 @@ describe('loadLinks', () => {
 });
 
 describe('linkRequest', () => {
-  it('builds the request of each choice; the inverse choices swap the two tasks', () => {
+  it('builds the request of each choice on the task itself; the inverse choices are sent with direction in', () => {
     const sides = LINK_CHOICES.map((choice) => {
       const request = linkRequest(T0, TASK, OTHER, choice);
       expect(request.body.link_id).toMatch(/^[0-9a-f-]{36}$/);
-      return [request.from, request.body.to_task_id, request.body.kind];
+      return [request.from, request.body.to_task_id, request.body.kind, request.body.direction];
     });
     expect(sides).toEqual([
-      [TASK, OTHER, 'relates'],
-      [TASK, OTHER, 'blocks'],
-      [OTHER, TASK, 'blocks'],
-      [TASK, OTHER, 'duplicates'],
-      [OTHER, TASK, 'duplicates'],
+      [TASK, OTHER, 'relates', undefined],
+      [TASK, OTHER, 'blocks', undefined],
+      [TASK, OTHER, 'blocks', 'in'],
+      [TASK, OTHER, 'duplicates', undefined],
+      [TASK, OTHER, 'duplicates', 'in'],
     ]);
+    expect(Object.keys(linkRequest(T0, TASK, OTHER, 'blocks').body)).not.toContain('direction');
   });
 
   it('refuses a link to the task itself and an unknown choice', () => {
@@ -114,11 +115,11 @@ describe('addLink and removeLink', () => {
   it('sends the prepared link and checks the answer', async () => {
     const t = await taskWorld();
     const request = linkRequest(T0, TASK, OTHER, 'blocked-by');
-    t.client.on(`POST /v1/tasks/${OTHER}/links`, (body) => ({ link: { ...LINK, ...(body as object) } }));
+    t.client.on(`POST /v1/tasks/${TASK}/links`, (body) => ({ link: { ...LINK, ...(body as object) } }));
     await addLink(t.context, request);
-    expect(t.client.of(`POST /v1/tasks/${OTHER}/links`)[0]!.body).toBe(request.body);
+    expect(t.client.of(`POST /v1/tasks/${TASK}/links`)[0]!.body).toBe(request.body);
     for (const bad of ['x', { link: 'x' }, { link: { ...LINK, link_id: 'another' } }]) {
-      t.client.on(`POST /v1/tasks/${OTHER}/links`, () => bad);
+      t.client.on(`POST /v1/tasks/${TASK}/links`, () => bad);
       expect(await rejects(addLink(t.context, request))).toBe('unavailable');
     }
   });

@@ -15,7 +15,8 @@ import type { FieldDef } from '../../src/core/tasks/fields';
 import type { Label } from '../../src/core/tasks/labels';
 import { DEFAULT_CONFIG, fieldColumn, type TableConfig } from '../../src/core/tasks/table';
 import { I18nProvider } from '../../src/ui/i18n';
-import { TableView } from '../../src/ui/screens/tasks/TableView';
+import type { GroupProps } from '../../src/ui/screens/tasks/Grouping';
+import { TABLE_ROWS, TableView } from '../../src/ui/screens/tasks/TableView';
 import { NO_FILTERS, type TicketFilterValues } from '../../src/ui/screens/tasks/TicketFilters';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
@@ -198,6 +199,7 @@ function mount(
     readonly labelFilter?: readonly string[];
     readonly listKey?: string | null;
     readonly labels?: ReadonlyMap<string, readonly Label[]>;
+    readonly group?: GroupProps;
   } = {},
 ): Seen {
   const seen: Seen = { config: options.config ?? ALL, tickets: NO_FILTERS, labels: options.labelFilter ?? [] };
@@ -226,6 +228,7 @@ function mount(
         onTickets={setTickets}
         fields={options.fields ?? FIELDS}
         labels={options.labels ?? new Map([[t.org, LABELS]])}
+        group={options.group ?? null}
         empty={<p data-testid="nothing" />}
       />
     );
@@ -668,12 +671,96 @@ describe('inline edit', () => {
     await save('title', () =>
       fireEvent.change(within(cell(B, 'title')).getByTestId('table.edit.input'), { target: { value: 'Named' } }),
     );
+    // labels and custom values not read yet: loading, never "empty", and not offered for an edit
+    expect(value(B, 'labels')).toBe('Loading …');
+    expect(value(B, fieldColumn(F.aktiv))).toBe('Loading …');
+    expect(within(cell(B, 'labels')).queryByTestId('table.edit.open')).toBeNull();
+    // once read (here: without values), they can be edited; the edit reads the task's own set first
+    act(() => putEvents(t.store, t.wg, [event(t, t.wg, { kind: 'task.fields', task: B }, { values: {}, labels: [] })]));
+    await waitFor(() => expect(value(B, 'labels')).toBe('–'));
     await save('labels', () => undefined);
     const phase = fieldColumn(F.phase);
     await save(phase, () =>
       fireEvent.change(within(cell(B, phase)).getByTestId('table.edit.input'), { target: { value: 'p1' } }),
     );
     expect(t.client.of('POST /v1/events')).toHaveLength(3);
+  });
+
+  it('renders every one of 250 loaded rows, 200 at a time, and counts groups over all of them', async () => {
+    const { t } = await world();
+    // the ~220-row list of the owner and more: 250 tasks in one page, every one with its key "SEC-NNN"
+    const many = Array.from(
+      { length: 250 },
+      (_, index) =>
+        taskRow(t, {
+          task_id: `0190f000-0000-7000-8000-${(0x100 + index).toString(16).padStart(12, '0')}`,
+          number: index + 1,
+          status: index % 5 === 0 ? 'completed' : 'todo',
+          main_session_id: null,
+          state: 'idle',
+          last_activity_at: at(59 - Math.floor(index / 5)),
+        }) as TaskRow,
+    );
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => ({ tasks: many, next_before: null }));
+    act(() =>
+      putEvents(
+        t.store,
+        t.wg,
+        many.map((item, index) =>
+          event(
+            t,
+            t.wg,
+            { kind: 'task.fields', task: item.task_id },
+            { values: { [F.id]: `SEC-${index}` }, labels: [] },
+          ),
+        ),
+      ),
+    );
+    mount(t, { config: { ...ALL, columns: ['number', 'status', fieldColumn(F.id)] } });
+    await waitFor(() => expect(rows()).toHaveLength(TABLE_ROWS));
+    expect(screen.getByTestId('table.count')).toHaveTextContent('200 shown of 250 loaded');
+    expect(screen.getByTestId('table.show-more')).toHaveTextContent('Show 50 more');
+    fireEvent.click(screen.getByTestId('table.show-more'));
+    await waitFor(() => expect(rows()).toHaveLength(250));
+    expect(screen.queryByTestId('table.show-more')).toBeNull();
+    expect(screen.getByTestId('table.count')).toHaveTextContent('250 shown of 250 loaded');
+  });
+
+  it('groups 250 rows: the counts of all of them, 200 rendered at a time, none from a collapsed group', async () => {
+    const { t } = await world();
+    const many = Array.from(
+      { length: 250 },
+      (_, index) =>
+        taskRow(t, {
+          task_id: `0190f000-0000-7000-8000-${(0x400 + index).toString(16).padStart(12, '0')}`,
+          number: index + 1,
+          status: index < 220 ? 'todo' : 'completed',
+          main_session_id: null,
+          state: 'idle',
+        }) as TaskRow,
+    );
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => ({ tasks: many, next_before: null }));
+    const group: GroupProps = { by: 'status', collapsed: [], name: (key) => key, onToggle: () => undefined };
+    mount(t, { config: { ...ALL, columns: ['number', 'status'] }, group });
+    await waitFor(() => expect(rows()).toHaveLength(TABLE_ROWS));
+    const headers = () => screen.getAllByTestId('tasks.group.header').map((item) => item.textContent);
+    expect(headers()).toEqual(['▾todo (220)', '▾completed (30)']);
+    fireEvent.click(screen.getByTestId('table.show-more'));
+    await waitFor(() => expect(rows()).toHaveLength(250));
+  });
+
+  it('renders none of the rows of a collapsed group while counting them', async () => {
+    const { t } = await world();
+    mount(t, {
+      config: { ...ALL, columns: ['number', 'status'] },
+      group: { by: 'status', collapsed: ['todo'], name: (key) => key, onToggle: () => undefined },
+    });
+    await waitFor(() => expect(screen.getAllByTestId('tasks.group.header')).toHaveLength(2));
+    expect(rows().map((item) => item.dataset.task)).toEqual([B]);
+    expect(screen.getAllByTestId('tasks.group.header').map((item) => item.textContent)).toEqual([
+      '▸todo (1)',
+      '▾inProgress (1)',
+    ]);
   });
 
   it('loads the rows again after a reconnect and shows no column without a choice', async () => {

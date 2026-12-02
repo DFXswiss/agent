@@ -6,7 +6,7 @@
 import { useId, useMemo } from 'react';
 import { formatNumber } from '../../../core/i18n';
 import type { FieldDef } from '../../../core/tasks/fields';
-import { GROUP_BYS, NO_VALUE } from '../../../core/tasks/grouping';
+import { GROUP_BYS, NO_VALUE, UNKNOWN } from '../../../core/tasks/grouping';
 import type { Label } from '../../../core/tasks/labels';
 import { fieldColumn } from '../../../core/tasks/table';
 import { useI18n } from '../../i18n';
@@ -46,16 +46,12 @@ export function GroupControl({
 }) {
   const { t } = useI18n();
   const id = useId();
-  const choices: string[] = [
-    ...GROUP_BYS,
-    ...fields.filter((field) => field.type === 'single' && field.archived !== true).map((f) => fieldColumn(f.id)),
+  // the built-ins and the single-choice fields of the topic filter (`value` is a grouping that applies, `groupingFor`)
+  const singles = fields.filter((field) => field.type === 'single' && field.archived !== true);
+  const choices = [
+    ...GROUP_BYS.map((by) => ({ by, name: t(`ticketing.column.${by}`) })),
+    ...singles.map((field) => ({ by: fieldColumn(field.id), name: field.name })),
   ];
-  // a grouping by a field the topic filter no longer offers stays visible until it is changed
-  if (value.by !== null && !choices.includes(value.by)) choices.push(value.by);
-  const name = (by: string) =>
-    by.startsWith('field:')
-      ? (fields.find((field) => fieldColumn(field.id) === by)?.name ?? t('ticketing.field.unknown'))
-      : t(`ticketing.column.${by}`);
   return (
     <div className="flex flex-wrap items-center gap-2" data-testid="tasks.group">
       <label htmlFor={id} className="text-sm">
@@ -69,9 +65,9 @@ export function GroupControl({
         data-testid="tasks.group.by"
       >
         <option value="">{t('ticketing.group.off')}</option>
-        {choices.map((by) => (
-          <option key={by} value={by}>
-            {name(by)}
+        {choices.map((choice) => (
+          <option key={choice.by} value={choice.by}>
+            {choice.name}
           </option>
         ))}
       </select>
@@ -109,6 +105,8 @@ export function useGroupName(
     );
     return (key: string): string => {
       if (key === NO_VALUE) return t(`ticketing.group.empty.${EMPTY[by] ?? 'value'}`);
+      // values not read yet (or locked): no value is known, so the row is in no group of a value
+      if (key === UNKNOWN) return t('ticketing.value.loading');
       switch (by) {
         case 'topic':
           return topicLabel(t, topics, key);

@@ -66,10 +66,18 @@ export interface LabelInput {
   readonly archived: boolean;
 }
 
-/** Creates a label (a new ID) or changes `id`; returns the label ID. Any member of the org. */
+/**
+ * Creates a label (a new ID) or changes `id`; returns the label ID. Any member of the org. A name another label of the
+ * organization has already (any case, archived ones included, as the agent tool checks) is `duplicate`.
+ */
 export async function writeLabel(context: TasksContext, org: string, input: LabelInput, id?: string): Promise<string> {
   const name = labelName(input.name);
   if (name === null || (input.color !== null && !isColor(input.color))) throw new SendError('request_invalid');
+  const folded = name.toLocaleLowerCase();
+  const taken = selectLabels(org)(context.store.getState()).some(
+    (label) => label.id !== id && label.name.trim().toLocaleLowerCase() === folded,
+  );
+  if (taken) throw new SendError('duplicate');
   const body = { name, ...(input.color !== null && { color: input.color }), ...(input.archived && { archived: true }) };
   return writeOrgEvent(context, org, LABEL_KIND, body, id);
 }

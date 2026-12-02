@@ -14,7 +14,10 @@ import {
   checkDefs,
   checkUnique,
   duplicateTasks,
+  editTaskFields,
   EMPTY_SET,
+  readTaskFields,
+  selectFieldsLocked,
   type FieldDef,
   FIELDS_MAX,
   fieldsList,
@@ -36,7 +39,6 @@ import {
   selectTaskFields,
   type TaskFieldSet,
   uniqueText,
-  UNIQUE_PAGES,
   valueFits,
   withLabels,
   withValue,
@@ -267,6 +269,25 @@ describe('definitions', () => {
     expect(t.client.of('POST /v1/events')).toHaveLength(1);
   });
 
+  it('keeps the type of a stored field and never removes one', async () => {
+    const t = await taskWorld({ member: true });
+    t.client.on('POST /v1/events', () => ({ results: [{ id: 'x', scope_id: t.org, scope_seq: 5 }] }));
+    putEvents(t.store, t.org, [entry(t, t.org, 1, { kind: 'topic.fields', ref: TOPIC }, { fields: [INT, TEXT] })]);
+    // a type change of a stored field, or a stored field left out, is refused before anything is sent
+    expect(
+      await rejects(writeFieldDefs(t.context, t.org, TOPIC, [{ id: INT.id, name: INT.name, type: 'text' }, TEXT])),
+    ).toBe('request_invalid');
+    expect(await rejects(writeFieldDefs(t.context, t.org, TOPIC, [INT]))).toBe('request_invalid');
+    expect(t.client.of('POST /v1/events')).toHaveLength(0);
+    // renamed, archived and with a new field: written
+    await writeFieldDefs(t.context, t.org, TOPIC, [
+      { ...INT, name: 'Story points' },
+      { ...TEXT, archived: true },
+      BOOL,
+    ]);
+    expect(t.client.of('POST /v1/events')).toHaveLength(1);
+  });
+
   it('creates new fields and options with new IDs', () => {
     expect(newField(T0, 'Size', 'single')).toMatchObject({ name: 'Size', type: 'single', options: [] });
     expect(newField(T0, 'Areas', 'multi').options).toEqual([]);
@@ -452,6 +473,90 @@ describe('writeTaskFields', () => {
   });
 });
 
+describe('reading the set of a task before an edit', () => {
+  const T1 = '0190f000-0000-7000-8000-0000000000b1';
+  const T2 = '0190f000-0000-7000-8000-0000000000b2';
+  const locked = (t: TaskWorld, seq: number, task: string): EventEntry => ({
+    ...entry(t, t.wg, seq, {}, null),
+    status: 'locked',
+    code: 'key_missing',
+    header: { id: `${t.wg}-${seq}`, author: t.me.id, kind: 'task.fields', task },
+  });
+  const opened = async (t: TaskWorld, index: number) => {
+    const event = (t.client.of('POST /v1/events')[index]!.body as { events: { event: unknown }[] }).events[0]!.event;
+    const key = t.world.held.get(t.me.id)!.get(epochKey(WG, t.wg, 1))!;
+    return JSON.parse(fromUtf8(await openEvent(key, event, b64uDecode(t.me.identity.public().sig))));
+  };
+
+  it("reads the task's own task.fields newest first until one is found, then writes the changed full set", async () => {
+    const t = await taskWorld();
+    const task = row(t, { task_id: T1 });
+    const targets: string[] = [];
+    t.client
+      .on(`GET /v1/scopes/${t.wg}/events`, (_body, target) => {
+        targets.push(target);
+        // an empty newest page, then the page with the task's newest set
+        return targets.length === 1
+          ? { events: [], next_before: 9 }
+          : { events: [{ scope_seq: 8, received_at: null, event: { header: { id: 'x' } } }], next_before: 3 };
+      })
+      .on('POST /v1/events', () => ({ results: [{ id: 'x', scope_id: t.wg, scope_seq: 21 }] }));
+    // the set the hub holds (the test reader only records what it reads)
+    putEvents(t.store, t.wg, [
+      entry(t, t.wg, 8, { kind: 'task.fields', task: T1 }, { values: { a: 1, b: 'x' }, labels: ['l1'] }),
+    ]);
+    expect(await editTaskFields(t.context, task, (set) => withValue(set, 'a', 2))).toBe(21);
+    const query = { kinds: ['task.fields'], task: T1 };
+    expect(targets).toEqual([
+      eventsTarget(t.wg, query, { before: NEWEST }, PAGE_MAX),
+      eventsTarget(t.wg, query, { before: 9 }, PAGE_MAX),
+    ]);
+    expect(await opened(t, 0)).toEqual({ values: { b: 'x', a: 2 }, labels: ['l1'] });
+  });
+
+  it('reads to the start of a task without a set and starts from the empty set', async () => {
+    const t = await taskWorld();
+    let calls = 0;
+    t.client
+      .on(`GET /v1/scopes/${t.wg}/events`, () => {
+        calls += 1;
+        return { events: [], next_before: calls < 3 ? 10 - calls : null };
+      })
+      .on('POST /v1/events', () => ({ results: [{ id: 'x', scope_id: t.wg, scope_seq: 1 }] }));
+    expect(await readTaskFields(t.context, row(t, { task_id: T2 }))).toBe(EMPTY_SET);
+    expect(calls).toBe(3);
+    await editTaskFields(t.context, row(t, { task_id: T2 }), (set) => withLabels(set, ['l1']));
+    expect(await opened(t, 0)).toEqual({ values: {}, labels: ['l1'] });
+  });
+
+  it('writes nothing over unknown values: a failed read, a locked newest set, no right', async () => {
+    const t = await taskWorld();
+    const task = row(t, { task_id: T1 });
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    expect(await rejects(editTaskFields(t.context, task, (set) => set))).toBe('unavailable');
+    // the newest set cannot be opened: locked, the older verified one no longer counts
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null }));
+    putEvents(t.store, t.wg, [
+      entry(t, t.wg, 1, { kind: 'task.fields', task: T1 }, { values: { a: 1 }, labels: [] }),
+      locked(t, 2, T1),
+    ]);
+    const state = t.store.getState();
+    expect(selectFieldsLocked(t.wg, T1)(state)).toBe(true);
+    expect(selectTaskFields(t.wg, T1)(state)).toBeNull();
+    expect(selectFieldsLocked(t.wg, T2)(state)).toBe(false);
+    expect(selectFieldsLocked('unknown', T1)(state)).toBe(false);
+    expect(await rejects(editTaskFields(t.context, task, (set) => set))).toBe('fields_locked');
+    expect(await rejects(editTaskFields(t.context, row(t, { wg_id: 'unknown' }), (set) => set))).toBe('forbidden');
+    expect(t.client.of('POST /v1/events')).toHaveLength(0);
+    // a newer verified set opens it again
+    putEvents(t.store, t.wg, [entry(t, t.wg, 3, { kind: 'task.fields', task: T1 }, { values: {}, labels: [] })]);
+    expect(selectFieldsLocked(t.wg, T1)(t.store.getState())).toBe(false);
+    expect(selectTaskFields(t.wg, T1)(t.store.getState())).toEqual({ values: {}, labels: [] });
+  });
+});
+
 describe('loadTaskFields', () => {
   it('reads the task.fields pages of rows without a set, bounded per call', async () => {
     const t = await taskWorld();
@@ -521,7 +626,7 @@ describe('findHolders', () => {
     expect(t.client.calls.slice(calls).filter((call) => call.target.includes('/tasks'))).toEqual([]);
   });
 
-  it('is incomplete when a list fails, stops early or has more than the bounded pages', async () => {
+  it('is incomplete when a list fails or stops early, and reads every page to the end', async () => {
     const t = await taskWorld();
     const query = { wgs: [t.wg], topic: TOPIC, field: 'ref', value: 'x', task: null };
     t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => {
@@ -540,13 +645,17 @@ describe('findHolders', () => {
 
     const v = await taskWorld();
     let count = 0;
+    // no cut-off: 150 pages (7500 tasks at the hub's page size) are read to the end, the holder on the last one found
     v.client.on(`GET /v1/workgroups/${v.wg}/tasks`, () => {
       count += 1;
-      return page([row(v, { task_id: `t${count}` })], `c${count}`);
+      return page([row(v, { task_id: `t${count}`, topic_id: TOPIC })], count < 150 ? `c${count}` : null);
     });
     v.client.on(`GET /v1/scopes/${v.wg}/events`, () => ({ events: [], next_before: null }));
-    expect(await findHolders(v.context, { ...query, wgs: [v.wg] })).toEqual({ tasks: [], complete: false });
-    expect(count).toBe(UNIQUE_PAGES + 1);
+    putEvents(v.store, v.wg, [
+      entry(v, v.wg, 1, { kind: 'task.fields', task: 't150' }, { values: { ref: 'X' }, labels: [] }),
+    ]);
+    expect(await findHolders(v.context, { ...query, wgs: [v.wg] })).toEqual({ tasks: ['t150'], complete: true });
+    expect(count).toBe(150);
   });
 
   it('refuses a held value and, when the scan could not finish, any value (checkUnique)', async () => {

@@ -103,7 +103,9 @@ function LabelForm({
         <p className="w-full text-sm text-red-800" role="alert" data-testid={`${testId}.error`} data-code={code}>
           {code === 'request_invalid'
             ? t('ticketing.labels.invalid')
-            : t('ticketing.labels.failed', { reason: error(code).title })}
+            : code === 'duplicate'
+              ? t('ticketing.labels.duplicate')
+              : t('ticketing.labels.failed', { reason: error(code).title })}
         </p>
       )}
     </div>

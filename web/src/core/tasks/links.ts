@@ -1,10 +1,11 @@
 // Links between tasks (ADR-455 section 4): plaintext metadata – two task IDs and a code – kept by the hub, so both tasks
 // show a link without a scan. Kinds `relates`, `blocks`, `duplicates`; "is blocked by" and "is duplicated by" are the
-// other side of `blocks` and `duplicates` (the inverse choices swap the two tasks, `linkRequest`).
+// other side of `blocks` and `duplicates` (the inverse choices are sent with `direction: in`, `linkRequest`).
 //
 // - `loadLinks`: `GET /v1/tasks/{task}/links` → the links of the task (`direction` `out` or `in` seen from it); an older
 //   hub without the route answers 404, which is `unsupported` (the page says the hub does not support links yet).
-// - `addLink`: `POST /v1/tasks/{from}/links` `{link_id, to_task_id, kind}` (`task:write` on `from`); the prepared
+// - `addLink`: `POST /v1/tasks/{from}/links` `{link_id, to_task_id, kind, direction?}` (written on the task whose page
+//   adds it); the prepared
 //   request keeps its `link_id`, so a retry is the same link. `409 conflict`: the pair is linked so already (a
 //   `relates` link counts both ways); `413 quota_exceeded` with `detail.quota.scope` task: the 1000 links of a task.
 // - `removeLink`: `DELETE /v1/tasks/{task}/links/{link}` (`task:write` on either task).
@@ -75,17 +76,26 @@ export async function loadLinks(context: TasksContext, task: string): Promise<Li
 /** A link to send: the task it is written on (`from`) and the body. */
 export interface LinkRequest {
   readonly from: string;
-  readonly body: { readonly link_id: string; readonly to_task_id: string; readonly kind: LinkKind };
+  readonly body: {
+    readonly link_id: string;
+    readonly to_task_id: string;
+    readonly kind: LinkKind;
+    readonly direction?: 'in';
+  };
 }
 
-/** The request of "`task` <choice> `other`" (the inverse choices swap the two tasks); `request_invalid` for itself. */
+/**
+ * The request of "`task` <choice> `other`", always written on `task` (its write right suffices): the inverse choices
+ * ("is blocked by", "is duplicated by") are sent with `direction: in`, which stores the link from `other` to `task`.
+ * `request_invalid` for the task itself.
+ */
 export function linkRequest(now: number, task: string, other: string, choice: LinkChoice): LinkRequest {
   if (task === other || !(LINK_CHOICES as readonly string[]).includes(choice)) throw new SendError('request_invalid');
   const inverse = choice === 'blocked-by' || choice === 'duplicated-by';
   const kind: LinkKind = choice === 'blocked-by' ? 'blocks' : choice === 'duplicated-by' ? 'duplicates' : choice;
   return {
-    from: inverse ? other : task,
-    body: { link_id: uuid7(now), to_task_id: inverse ? task : other, kind },
+    from: task,
+    body: { link_id: uuid7(now), to_task_id: other, kind, ...(inverse && { direction: 'in' as const }) },
   };
 }
 

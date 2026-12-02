@@ -18,7 +18,7 @@ import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { meOrgs } from '../../../core/account/session';
 import { isSituation, type Situation, SITUATIONS, situationList } from '../../../core/attention/situation';
 import { NONE, ORDERS, type Order } from '../../../core/tasks/filters';
-import { toggleCollapsed } from '../../../core/tasks/grouping';
+import { groupingFor, toggleCollapsed } from '../../../core/tasks/grouping';
 import { readableWorkgroups } from '../../../core/tasks/overview';
 import { writableWorkgroups } from '../../../core/tasks/send';
 import { DEFAULT_CONFIG, fieldOf, hubOrder, type TableConfig } from '../../../core/tasks/table';
@@ -142,12 +142,15 @@ export function OverviewScreen() {
   const listFilters = useMemo(() => labelFilters(labels), [labels]);
   const loaded = useTaskCounts(listOrgs, key, place?.wg ?? null, wgs);
   // the grouping of the list and the table (ADR-455 section 5a)
-  const groupName = useGroupName(listOrgs, grouping.by ?? '', fields, labelsBy);
+  // a field grouping applies only by a single-choice field of the topic filter (a stored view's other one groups nothing)
+  const groupBy = groupingFor(grouping.by, fields);
+  const applied: Grouping = groupBy === grouping.by ? grouping : NO_GROUPING;
+  const groupName = useGroupName(listOrgs, groupBy ?? '', fields, labelsBy);
   const group: GroupProps | null =
-    grouping.by === null
+    groupBy === null
       ? null
       : {
-          by: grouping.by,
+          by: groupBy,
           collapsed: grouping.collapsed,
           name: groupName,
           onToggle: (item) => setGrouping({ ...grouping, collapsed: toggleCollapsed(grouping.collapsed, item) }),
@@ -216,8 +219,8 @@ export function OverviewScreen() {
     columns: table.columns,
     sort: mode === 'table' ? table.sort : { column: order, direction: 'desc' },
     widths: table.widths,
-    groupBy: grouping.by,
-    collapsed: grouping.collapsed,
+    groupBy: applied.by,
+    collapsed: applied.collapsed,
   };
   const apply = (view: SavedView) => {
     const chosenFilters = view.filters;
@@ -431,7 +434,7 @@ export function OverviewScreen() {
       <TicketFilters org={org} orgs={listOrgs} values={tickets} onChange={setTickets} />
       <div className="flex flex-wrap items-end gap-x-4 gap-y-2" data-testid="tasks.views">
         <ViewSwitch value={mode} onChange={setMode} />
-        <GroupControl value={grouping} onChange={setGrouping} fields={fields} />
+        <GroupControl value={applied} onChange={setGrouping} fields={fields} />
         <ViewsBar
           org={org}
           userId={userId}

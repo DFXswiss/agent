@@ -26,13 +26,11 @@ import {
   type FieldValue,
   checkUnique,
   duplicateTasks,
+  editTaskFields,
   inputValue,
   loadTaskFields,
-  selectTaskFields,
   withLabels,
   withValue,
-  writeTaskFields,
-  EMPTY_SET,
 } from '../../../core/tasks/fields';
 import { groupRows, selectGroupKeys } from '../../../core/tasks/grouping';
 import type { Label } from '../../../core/tasks/labels';
@@ -57,11 +55,13 @@ import {
   HUB_COLUMNS,
   hubOrder,
   moveColumn,
+  sealedColumn,
   type SortKey,
   sortRows,
   type TableConfig,
   TEXT_COLUMNS,
   toggleColumn,
+  valuesKnown,
   WIDTH_DEFAULT,
   withFilter,
 } from '../../../core/tasks/table';
@@ -94,7 +94,7 @@ import { type Person, selectLogs, topicLabel, useTopicsOf, usePeopleOf } from '.
 import { type TicketFilterValues } from './TicketFilters';
 import '../../../core/i18n/lazy/ticketing';
 
-/** Rows rendered at most (the rest stays loaded; the list of the dashboard renders as many). */
+/** Rows rendered at a time; "Show more" renders the next ones (no loaded row is ever cut off). */
 export const TABLE_ROWS = 200;
 /** Pixels "Narrower" and "Wider" change a column by. */
 export const WIDTH_STEP = 40;
@@ -137,6 +137,21 @@ export interface TableViewProps {
   readonly group?: GroupProps | null;
   /** What an empty table says. */
   readonly empty: ReactNode;
+}
+
+/** The rows among `rows` whose labels and custom values are unknown (one selector; the same set while unchanged). */
+function selectUnknown(rows: readonly TaskRow[]): (state: StoreState) => ReadonlySet<string> {
+  let last: ReadonlySet<string> | null = null;
+  let lastText = '';
+  return (state) => {
+    const ids = rows.filter((row) => !valuesKnown(state, row)).map((row) => row.task_id);
+    const text = ids.join(',');
+    if (last === null || text !== lastText) {
+      last = new Set(ids);
+      lastText = text;
+    }
+    return last;
+  };
 }
 
 const NO_KEYS: ReadonlyMap<string, readonly string[]> = new Map();
@@ -377,6 +392,7 @@ function ColumnFilterInput({
   labels,
   labelFilter,
   onLabelFilter,
+  workgroups,
 }: {
   readonly column: string;
   readonly config: TableConfig;
@@ -389,6 +405,8 @@ function ColumnFilterInput({
   readonly labels: readonly Label[];
   readonly labelFilter: readonly string[];
   readonly onLabelFilter: (labels: readonly string[]) => void;
+  /** The listed workgroups with their names (the choices of the workgroup column). */
+  readonly workgroups: readonly { readonly id: string; readonly label: string }[];
 }) {
   const { t } = useI18n();
   const name = names.column(column);
@@ -452,9 +470,22 @@ function ColumnFilterInput({
       />
     );
   }
-  if (field?.type === 'integer' || field?.type === 'date') {
+  if (column === 'workgroup') {
+    return (
+      <OptionsFilter
+        label={name}
+        options={workgroups}
+        values={current?.kind === 'options' ? current.values : []}
+        onChange={(values) => set({ column, kind: 'options', values })}
+        testId={testId}
+      />
+    );
+  }
+  // a range: the number and integer fields by number; creation, last activity and date fields by day
+  const numbered = column === 'number' || field?.type === 'integer';
+  if (numbered || column === 'created' || column === 'activity' || field?.type === 'date') {
     const range = current?.kind === 'range' ? current : { min: '', max: '' };
-    const type = field.type === 'integer' ? 'number' : 'date';
+    const type = numbered ? 'number' : 'date';
     return (
       <div className="flex gap-1">
         {(['min', 'max'] as const).map((side) => (
@@ -545,15 +576,15 @@ function CellEditor({
     setCode(null);
     try {
       const state = app.store.getState();
-      const set = selectTaskFields(row.wg_id, row.task_id)(state) ?? EMPTY_SET;
+      // custom values and labels: the task's own current set is read first (`editTaskFields`), never assumed empty
       if (field !== null) {
         const next = inputValue(field, raw, value ?? undefined);
         if (field.unique === true && typeof next === 'string') {
           await checkUnique(app.tasks, { wgs, topic: row.topic_id!, field: field.id, value: next, task: row.task_id });
         }
-        await writeTaskFields(app.tasks, row, withValue(set, field.id, next));
+        await editTaskFields(app.tasks, row, (set) => withValue(set, field.id, next));
       } else if (column === 'labels') {
-        await writeTaskFields(app.tasks, row, withLabels(set, raw as readonly string[]));
+        await editTaskFields(app.tasks, row, (set) => withLabels(set, raw as readonly string[]));
       } else if (column === 'title' || column === 'github_repo') {
         const meta = selectMeta(row.wg_id, row.task_id)(state) ?? EMPTY_META;
         const text = raw as string;
@@ -803,19 +834,42 @@ export function TableView(props: TableViewProps) {
     [columns, names, cells, view.rows],
   );
   const [onlyDuplicates, setOnlyDuplicates] = useState<readonly string[]>([]);
-  const shown = useMemo(() => {
+  // every loaded row that passes "Only not unique" – none is ever cut; the page renders `limit` of them at a time
+  const filtered = useMemo(() => {
     const kept = onlyDuplicates.filter((column) => duplicates.has(column));
-    const rows = sorted.filter((row) => kept.every((column) => duplicates.get(column)!.has(row.task_id)));
-    return rows.slice(0, TABLE_ROWS);
+    return sorted.filter((row) => kept.every((column) => duplicates.get(column)!.has(row.task_id)));
   }, [sorted, onlyDuplicates, duplicates]);
-  // the grouping (ADR-455 section 5a): the shown rows in groups, each keeping the table's order
+  const [limit, setLimit] = useState(TABLE_ROWS);
+  // the rows whose labels and custom values are not known yet (not read, or locked): shown as loading, not as empty
+  const unknown = useStore(
+    useMemo(() => selectUnknown(view.rows), [view.rows]),
+    app.store,
+  );
+  // the grouping (ADR-455 section 5a): every loaded row in its groups (the counts of all of them), each keeping the
+  // table's order
   const group = props.group ?? null;
   const groupBy = group?.by ?? null;
   const groupKeys = useStore(
-    useMemo(() => (groupBy === null ? noGroupKeys : selectGroupKeys(shown, groupBy)), [groupBy, shown]),
+    useMemo(() => (groupBy === null ? noGroupKeys : selectGroupKeys(filtered, groupBy)), [groupBy, filtered]),
     app.store,
   );
-  const groups = group === null ? null : groupRows(shown, group.by, (row) => groupKeys.get(row.task_id)!, group.name);
+  const groups =
+    group === null ? null : groupRows(filtered, group.by, (row) => groupKeys.get(row.task_id)!, group.name);
+  // the rows rendered: the first `limit` in the order shown (collapsed groups render none)
+  const visible = (
+    groups === null
+      ? [filtered]
+      : groups.filter((item) => !group!.collapsed.includes(item.key)).map((item) => item.rows)
+  ).flat();
+  const rendered = new Set(visible.slice(0, limit).map((row) => row.task_id));
+  const shownCount = rendered.size;
+  // the listed workgroups by their names (the choices of the workgroup column's filter)
+  const workgroupChoices = wgs.map((wg) => ({
+    id: wg,
+    label:
+      [...directories.values()].map((directory) => directory.workgroups.get(wg)).find((name) => name !== undefined) ??
+      t('tasks.wg.unnamed'),
+  }));
   const available = [...BUILTIN_COLUMNS, ...fields.filter((f) => f.archived !== true).map((f) => fieldColumn(f.id))];
   const canWrite = (row: TaskRow) => {
     const log: OrgState | undefined = logs.get(row.org_id);
@@ -855,12 +909,14 @@ export function TableView(props: TableViewProps) {
         {columns.map((column, index) => {
           const value = values[index] ?? null;
           const field = names.field(column);
-          const text = cellText(t, names, row, column, value);
+          // labels and custom values not known yet read as loading: no value, no hint, no edit
+          const pending = sealedColumn(column) && unknown.has(row.task_id);
+          const text = pending ? t('ticketing.value.loading') : cellText(t, names, row, column, value);
           const hints = [
             ...(field !== null && value !== null ? valueHints(field, value as FieldValue) : []),
             ...(duplicates.get(column)?.has(row.task_id) === true ? ['duplicate'] : []),
           ];
-          const edit = writer && (EDITABLE.has(column) || (field !== null && field.archived !== true));
+          const edit = !pending && writer && (EDITABLE.has(column) || (field !== null && field.archived !== true));
           const open = editing?.task === row.task_id && editing.column === column;
           return (
             <td key={column} className="break-words px-1 py-1" data-testid="table.cell" data-column={column}>
@@ -993,6 +1049,7 @@ export function TableView(props: TableViewProps) {
                     labels={[...props.labels.values()].flat()}
                     labelFilter={props.labelFilter}
                     onLabelFilter={props.onLabelFilter}
+                    workgroups={workgroupChoices}
                   />
                   {duplicates.has(column) && (
                     <label className="flex min-h-11 items-center gap-1 text-xs">
@@ -1017,7 +1074,7 @@ export function TableView(props: TableViewProps) {
             </tr>
           </thead>
           {groups === null ? (
-            <tbody>{shown.map((row) => renderRow(row))}</tbody>
+            <tbody>{filtered.filter((row) => rendered.has(row.task_id)).map((row) => renderRow(row))}</tbody>
           ) : (
             groups.map(({ key, rows: members }) => {
               const collapsed = group!.collapsed.includes(key);
@@ -1034,7 +1091,7 @@ export function TableView(props: TableViewProps) {
                       />
                     </th>
                   </tr>
-                  {!collapsed && members.map((row) => renderRow(row))}
+                  {!collapsed && members.filter((row) => rendered.has(row.task_id)).map((row) => renderRow(row))}
                 </tbody>
               );
             })
@@ -1047,10 +1104,22 @@ export function TableView(props: TableViewProps) {
       <div className="flex flex-wrap items-center gap-2 text-sm text-gray-700">
         <span data-testid="table.count">
           {t('ticketing.table.count', {
-            shown: formatNumber(shown.length, locale),
+            shown: formatNumber(shownCount, locale),
             loaded: formatNumber(view.merged.length, locale),
           })}
         </span>
+        {visible.length > limit && (
+          <button
+            type="button"
+            className={BUTTON}
+            onClick={() => setLimit(limit + TABLE_ROWS)}
+            data-testid="table.show-more"
+          >
+            {t('ticketing.table.show-more', {
+              count: formatNumber(Math.min(TABLE_ROWS, visible.length - limit), locale),
+            })}
+          </button>
+        )}
         {!filtering && view.binding !== null && (
           <button
             type="button"

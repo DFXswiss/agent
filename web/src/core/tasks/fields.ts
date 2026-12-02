@@ -6,9 +6,11 @@
 //   every value. `checkDefs` holds the limits: names 1–60 characters on one line, unique in the topic (any case), at
 //   most 50 fields and 100 options per field, option labels 1–60 characters, `min` ≤ `max`.
 // - Values and labels of a task: the task-level kind `task.fields` (workgroup scope, the rule of `task.meta`). The body
-//   is the full current set `{values: {<field id>: value}, labels: [<label id>]}`; the newest verified one of a task
-//   wins (`selectTaskFields`) and writers send the full set every time (`writeTaskFields`). The values belong to the
-//   task, not to its topic: a value of a field the current topic does not define stays.
+//   is the full current set `{values: {<field id>: value}, labels: [<label id>]}`; the newest one of a task wins
+//   (`selectTaskFields`; a locked newest one leaves the values unknown, `selectFieldsLocked`) and writers send the full
+//   set every time. An edit reads the task's own newest `task.fields` first (`editTaskFields`, `readTaskFields`) and
+//   writes nothing while it is unknown or locked. The values belong to the task, not to its topic: a value of a field
+//   the current topic does not define stays.
 // - A value that no longer fits its definition (`valueFits`: a type or a range changed) is kept and shown with a hint;
 //   `inputValue` refuses to write a new value that does not fit (`request_invalid`).
 // - Unique text (`unique: true`): the hub cannot compare sealed values, so `findHolders` scans every task of the topic
@@ -17,6 +19,7 @@
 //   Two writers at the same moment can still collide: `duplicateTasks` names the tasks of a list holding one value.
 // - `loadTaskFields` reads the `task.fields` pages of listed rows like the titles (`list.ts` `pullMissing`, bounded).
 import { uuid7 } from '../encoding/ids';
+import { eventsBefore, NEWEST, PAGE_MAX } from '../net/pages';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { memoize } from '../store/selectors';
@@ -43,8 +46,6 @@ export const TEXT_MAX = 1000;
 export const LABELS_PER_TASK = 20;
 /** `task.fields` pages one read takes at most per workgroup (ADR-086: bounded). */
 export const FIELD_PAGES = 10;
-/** Task pages per workgroup the uniqueness check reads at most (50 rows each). */
-export const UNIQUE_PAGES = 100;
 
 export interface FieldOption {
   readonly id: string;
@@ -189,6 +190,10 @@ export async function writeFieldDefs(
   defs: readonly FieldDef[],
 ): Promise<void> {
   const fields = checkDefs(defs);
+  // a stored field keeps its type (a change would drop its options, range or unique mark) and is never removed
+  const stored = selectFieldDefs(org, topic)(context.store.getState());
+  const kept = (def: FieldDef) => fields.some((field) => field.id === def.id && field.type === def.type);
+  if (!stored.every(kept)) invalid();
   await writeOrgEvent(context, org, TOPIC_FIELDS_KIND, { fields }, topic);
 }
 
@@ -219,22 +224,68 @@ export function parseSet(body: unknown): TaskFieldSet {
   return { values: Object.fromEntries(values) as Record<string, FieldValue>, labels };
 }
 
-const setsOf = memoize((scope: ScopeEvents): ReadonlyMap<string, TaskFieldSet> => {
-  const found = new Map<string, TaskFieldSet>();
+/** The newest set of a task whose event the reader holds no key for. */
+const LOCKED = 'locked';
+
+const setsOf = memoize((scope: ScopeEvents): ReadonlyMap<string, TaskFieldSet | typeof LOCKED> => {
+  const found = new Map<string, TaskFieldSet | typeof LOCKED>();
   const entries = [...scope.entries.values()]
-    .filter((entry) => entry.status === 'verified' && entry.header!.kind === TASK_FIELDS_KIND)
+    .filter(
+      (entry) => (entry.status === 'verified' || entry.status === 'locked') && entry.header!.kind === TASK_FIELDS_KIND,
+    )
     .sort((a, b) => a.scopeSeq - b.scopeSeq);
-  for (const entry of entries) found.set(entry.header!.task as string, parseSet(entry.body));
+  for (const entry of entries) {
+    found.set(entry.header!.task as string, entry.status === 'verified' ? parseSet(entry.body) : LOCKED);
+  }
   return found;
 });
 
-/** The values and labels of `task` in workgroup `wg`, null while no verified `task.fields` of it was read. */
+/**
+ * The values and labels of `task` in workgroup `wg`; null while no `task.fields` of it was read, and while its newest
+ * one is locked (the values are unknown then, `selectFieldsLocked`).
+ */
 export const selectTaskFields =
   (wg: string, task: string) =>
   (state: StoreState): TaskFieldSet | null => {
     const scope = state.events[wg];
-    return scope === undefined ? null : (setsOf(scope).get(task) ?? null);
+    const found = scope === undefined ? undefined : setsOf(scope).get(task);
+    return found === undefined || found === LOCKED ? null : found;
   };
+
+/** Whether the newest `task.fields` of `task` is locked (this browser holds no key for it). */
+export const selectFieldsLocked =
+  (wg: string, task: string) =>
+  (state: StoreState): boolean => {
+    const scope = state.events[wg];
+    return scope !== undefined && setsOf(scope).get(task) === LOCKED;
+  };
+
+/**
+ * The current set of `task`, read from the hub before an edit: the task's own `task.fields` (filter `task=`), newest
+ * first, until one is found or the start is reached – never the bounded workgroup pull. `fields_locked` when the
+ * newest one cannot be opened; any failure to read is passed on, so nothing is written over unknown values.
+ */
+export async function readTaskFields(context: TasksContext, task: TaskRow): Promise<TaskFieldSet> {
+  const query = { kinds: [TASK_FIELDS_KIND], task: task.task_id };
+  for (let before: number | null = NEWEST; before !== null;) {
+    const read = await eventsBefore(context.client, task.wg_id, query, before, PAGE_MAX);
+    await context.ingest(task.org_id, task.wg_id, read.events);
+    before = read.events.length > 0 ? null : read.nextBefore;
+  }
+  const state = context.store.getState();
+  if (selectFieldsLocked(task.wg_id, task.task_id)(state)) throw new SendError('fields_locked');
+  return selectTaskFields(task.wg_id, task.task_id)(state) ?? EMPTY_SET;
+}
+
+/** Changes the set of `task`: reads the current one first (`readTaskFields`), then writes the full changed set. */
+export async function editTaskFields(
+  context: TasksContext,
+  task: TaskRow,
+  change: (set: TaskFieldSet) => TaskFieldSet,
+): Promise<number> {
+  writerState(context, task.org_id, task.wg_id);
+  return writeTaskFields(context, task, change(await readTaskFields(context, task)));
+}
 
 /** Whether `value` is a valid calendar date `YYYY-MM-DD`. */
 export function isDate(value: string): boolean {
@@ -371,7 +422,7 @@ export interface Holders {
 
 /**
  * The tasks of `topic` in the workgroups `wgs` whose value of `field` equals `value` (trimmed, any case), except
- * `task`: every page of each workgroup's list filtered by the topic (at most `UNIQUE_PAGES`), then their `task.fields`.
+ * `task`: every page of each workgroup's list filtered by the topic (to the end), then their `task.fields`.
  */
 export async function findHolders(
   context: TasksContext,
@@ -388,8 +439,9 @@ export async function findHolders(
   let complete = true;
   for (const wg of query.wgs) {
     if (taskList(state().tasks, wg, key).status !== 'ready') await loadTasks(context, wg, key);
-    for (let page = 0; taskList(state().tasks, wg, key).nextBefore !== null; page += 1) {
-      if (page >= UNIQUE_PAGES || (await loadTasks(context, wg, key, true)).length === 0) break;
+    // every page to the end; a page that fails or brings no rows ends the reading (incomplete)
+    while (taskList(state().tasks, wg, key).nextBefore !== null) {
+      if ((await loadTasks(context, wg, key, true)).length === 0) break;
     }
     const list = taskList(state().tasks, wg, key);
     if (list.status !== 'ready' || list.nextBefore !== null) complete = false;

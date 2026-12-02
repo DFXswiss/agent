@@ -128,8 +128,10 @@ export function matchesFilter(filter: ColumnFilter, value: CellValue): boolean {
     case 'range': {
       if (filter.min.trim() === '' && filter.max.trim() === '') return true;
       if (typeof value !== 'number' && typeof value !== 'string') return false;
+      // a time (created, last activity) compares by its day `YYYY-MM-DD`, as a date field does
+      const compared = typeof value === 'string' ? value.slice(0, 10) : value;
       const [min, max] = [bound(filter.min, value), bound(filter.max, value)];
-      return (min === null || value >= min) && (max === null || value <= max);
+      return (min === null || compared >= min) && (max === null || compared <= max);
     }
     default:
       return filter.value === 'empty' ? value === null : value === (filter.value === 'yes');
@@ -150,9 +152,26 @@ export function filterSet(filter: ColumnFilter): boolean {
   }
 }
 
-/** Whether `row` passes every filter of the browser (module comment). */
+/** Whether `column` holds a value of the sealed `task.fields` (labels and custom fields). */
+export const sealedColumn = (column: string): boolean => column === 'labels' || fieldOf(column) !== null;
+
+/**
+ * Whether the `task.fields` of `row` are known: read, and the newest one not locked. Until then its labels and custom
+ * values are unknown – not empty.
+ */
+export const valuesKnown = (state: StoreState, row: TaskRow): boolean =>
+  selectTaskFields(row.wg_id, row.task_id)(state) !== null;
+
+/**
+ * Whether `row` passes every filter of the browser (module comment). A filter of labels or a custom field passes no
+ * row whose values are unknown (not read yet, or locked): such a row is no "empty" value.
+ */
 export const matchesColumns = (state: StoreState, row: TaskRow, filters: readonly ColumnFilter[]): boolean =>
-  filters.every((filter) => matchesFilter(filter, cellValue(state, row, filter.column)));
+  filters.every(
+    (filter) =>
+      (!sealedColumn(filter.column) || valuesKnown(state, row)) &&
+      matchesFilter(filter, cellValue(state, row, filter.column)),
+  );
 
 // --- order ---
 

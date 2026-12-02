@@ -58,6 +58,13 @@ describe('the labels of the organization', () => {
       expect(within(bug()).getByTestId('labels.item.error')).toHaveAttribute('data-code', 'request_invalid'),
     );
     expect(within(bug()).getByTestId('labels.item.error')).toHaveTextContent('1 to 50 characters');
+    // the name of another label (any case, also an archived one) is refused
+    fireEvent.change(within(bug()).getByTestId('labels.item.name'), { target: { value: 'old' } });
+    fireEvent.click(save());
+    await waitFor(() =>
+      expect(within(bug()).getByTestId('labels.item.error')).toHaveAttribute('data-code', 'duplicate'),
+    );
+    expect(within(bug()).getByTestId('labels.item.error')).toHaveTextContent('has this name already');
     fireEvent.change(within(bug()).getByTestId('labels.item.name'), { target: { value: 'Defect' } });
     fireEvent.click(save());
     await waitFor(() => expect(written).toHaveLength(1));

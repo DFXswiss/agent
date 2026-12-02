@@ -75,17 +75,25 @@ describe('capture task with custom fields and labels', () => {
     expect(screen.getByTestId('tickets.capture.error')).toHaveTextContent('already holds this value');
     expect(t.client.of('POST /v1/tasks')).toHaveLength(0);
 
-    // a free code: captured, then the values and labels follow (refused here: the failure line)
+    // a free code: captured, then the values and labels follow – refused here: the form keeps every value
     fireEvent.change(field('f-code'), { target: { value: 'C-2' } });
     fireEvent.submit(form);
     expect(await screen.findByTestId('tickets.capture.fields-error')).toHaveAttribute('data-code', 'forbidden');
     expect(screen.getByTestId('tickets.capture.fields-error')).toHaveTextContent('could not be saved');
-    expect(screen.getByTestId('tickets.capture.done')).toBeInTheDocument();
+    expect(screen.queryByTestId('tickets.capture.done')).toBeNull();
+    expect(field('f-code')).toHaveValue('C-2');
+    expect(screen.getAllByTestId('tickets.capture.labels.option')[0]).toBeChecked();
     expect(t.client.of('POST /v1/tasks')).toHaveLength(1);
     expect(t.client.of('POST /v1/events')).toHaveLength(1);
+    // saved again: the task is not captured a second time, only its values are written
+    refuse = false;
+    fireEvent.click(screen.getByTestId('tickets.capture.submit'));
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.done')).toBeInTheDocument());
+    expect(t.client.of('POST /v1/tasks')).toHaveLength(1);
+    expect(t.client.of('POST /v1/events')).toHaveLength(2);
+    expect(screen.queryByTestId('tickets.capture.fields-error')).toBeNull();
 
     // the next capture starts empty and writes its set
-    refuse = false;
     fireEvent.click(screen.getByTestId('tickets.capture.open'));
     expect(screen.queryByTestId('tickets.capture.custom')).toBeNull();
     fireEvent.change(screen.getByTestId('tickets.capture.topic'), { target: { value: TOPIC } });
@@ -94,9 +102,21 @@ describe('capture task with custom fields and labels', () => {
     fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'Second' } });
     fireEvent.click(within(field('f-areas')).getByRole('checkbox'));
     fireEvent.click(screen.getByTestId('tickets.capture.submit'));
-    await waitFor(() => expect(t.client.of('POST /v1/events')).toHaveLength(2));
+    await waitFor(() => expect(t.client.of('POST /v1/events')).toHaveLength(3));
     await waitFor(() => expect(screen.getByTestId('tickets.capture.done')).toBeInTheDocument());
     expect(screen.queryByTestId('tickets.capture.fields-error')).toBeNull();
+
+    // values refused again, then given up: the task captured stays and is shown, the form closes
+    refuse = true;
+    fireEvent.click(screen.getByTestId('tickets.capture.open'));
+    fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'Third' } });
+    fireEvent.click(screen.getAllByTestId('tickets.capture.labels.option')[0]!);
+    fireEvent.click(screen.getByTestId('tickets.capture.submit'));
+    expect(await screen.findByTestId('tickets.capture.fields-error')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('tickets.capture.cancel'));
+    expect(screen.getByTestId('tickets.capture.done')).toBeInTheDocument();
+    expect(screen.queryByTestId('tickets.capture')).toBeNull();
+    expect(t.client.of('POST /v1/tasks')).toHaveLength(3);
   });
 
   it('captures without a set when no value or label is given, and offers no archived label alone', async () => {

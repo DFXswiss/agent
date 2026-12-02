@@ -67,10 +67,13 @@ function OptionRow({
 
 function FieldEditor({
   field,
+  saved,
   onChange,
   disabled,
 }: {
   readonly field: FieldDef;
+  /** The field is in the stored definitions: its type is fixed (a change would drop its options, range or unique). */
+  readonly saved: boolean;
   readonly onChange: (field: FieldDef) => void;
   readonly disabled: boolean;
 }) {
@@ -110,20 +113,26 @@ function FieldEditor({
           <label htmlFor={`${id}-type`} className="text-xs text-gray-700">
             {t('ticketing.fields.type')}
           </label>
-          <select
-            id={`${id}-type`}
-            className={INPUT}
-            value={field.type}
-            disabled={disabled}
-            onChange={(event) => setType(event.target.value as FieldType)}
-            data-testid="fields.field.type"
-          >
-            {FIELD_TYPES.map((type) => (
-              <option key={type} value={type}>
-                {t(`ticketing.type.${type}`)}
-              </option>
-            ))}
-          </select>
+          {saved ? (
+            <span id={`${id}-type`} className="flex min-h-11 items-center" data-testid="fields.field.type-fixed">
+              {t(`ticketing.type.${field.type}`)}
+            </span>
+          ) : (
+            <select
+              id={`${id}-type`}
+              className={INPUT}
+              value={field.type}
+              disabled={disabled}
+              onChange={(event) => setType(event.target.value as FieldType)}
+              data-testid="fields.field.type"
+            >
+              {FIELD_TYPES.map((type) => (
+                <option key={type} value={type}>
+                  {t(`ticketing.type.${type}`)}
+                </option>
+              ))}
+            </select>
+          )}
         </div>
         <button
           type="button"
@@ -284,6 +293,7 @@ export function FieldsDialog({
           <FieldEditor
             key={field.id}
             field={field}
+            saved={stored.some((item) => item.id === field.id)}
             disabled={busy}
             onChange={(next) => change(fields.map((item) => (item.id === next.id ? next : item)))}
           />

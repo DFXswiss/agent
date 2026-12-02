@@ -17,6 +17,7 @@ import {
   withValue,
   writeTaskFields,
 } from '../../../core/tasks/fields';
+import type { TaskRow } from '../../../core/store/slices/tasks';
 import { readableWorkgroups } from '../../../core/tasks/overview';
 import { sendErrorCode } from '../../../core/tasks/send';
 import { type PreparedCapture, prepareCapture, sendCapture } from '../../../core/tasks/tickets';
@@ -57,6 +58,8 @@ export function CaptureForm({
   const [custom, setCustom] = useState<Readonly<Record<string, RawValue>>>({});
   const [labels, setLabels] = useState<readonly string[]>([]);
   const [later, setLater] = useState<string | null>(null);
+  // the task captured while its custom values and labels are not written yet
+  const [captured, setCaptured] = useState<TaskRow | null>(null);
   const defs = useFieldDefs(org, values.topic === '' ? null : values.topic);
   const known = useLabels(org);
   const { state, userId } = useOrgView(org);
@@ -86,29 +89,41 @@ export function CaptureForm({
         const wgsOfOrg = readableWorkgroups(state, userId);
         await checkUnique(app.tasks, { wgs: wgsOfOrg, topic: values.topic, field: def.id, value, task: null });
       }
-      const prepared =
-        kept?.input === input
-          ? kept.prepared
-          : await prepareCapture(app.tasks, {
-              org,
-              wg,
-              meta: values,
-              urgency: values.urgency,
-              assigneeId: values.assignee === '' ? null : values.assignee,
-              topicId: values.topic === '' ? null : values.topic,
-            });
-      setKept({ input, prepared });
-      const row = await sendCapture(app.tasks, prepared);
-      setKept(null);
+      // a task captured already (its values failed before) is not captured a second time
+      let row = captured;
+      if (row === null) {
+        const prepared =
+          kept?.input === input
+            ? kept.prepared
+            : await prepareCapture(app.tasks, {
+                org,
+                wg,
+                meta: values,
+                urgency: values.urgency,
+                assigneeId: values.assignee === '' ? null : values.assignee,
+                topicId: values.topic === '' ? null : values.topic,
+              });
+        setKept({ input, prepared });
+        row = await sendCapture(app.tasks, prepared);
+        setKept(null);
+        setCaptured(row);
+      }
+      // the custom values and labels follow as the task's first `task.fields`; the form keeps them until they are
+      // written, so a failure loses nothing and "Save" writes them again
+      if (!sameSet(set, EMPTY_SET)) {
+        try {
+          await writeTaskFields(app.tasks, row, set);
+        } catch (failure) {
+          setLater(sendErrorCode(failure));
+          return;
+        }
+      }
+      setCaptured(null);
       setValues(EMPTY_VALUES);
       setCustom({});
       setLabels([]);
       setOpen(false);
       setDone(row.task_id);
-      // the custom values and labels follow as the task's first `task.fields`
-      if (!sameSet(set, EMPTY_SET)) {
-        await writeTaskFields(app.tasks, row, set).catch((failure: unknown) => setLater(sendErrorCode(failure)));
-      }
     } catch (failure) {
       setCode(sendErrorCode(failure));
     } finally {
@@ -139,11 +154,6 @@ export function CaptureForm({
             >
               {t('tickets.capture.show')}
             </Link>
-          </p>
-        )}
-        {later !== null && (
-          <p className="text-sm text-red-800" role="alert" data-testid="tickets.capture.fields-error" data-code={later}>
-            {t('ticketing.capture.fields-failed', { reason: error(later).title })}
           </p>
         )}
       </div>
@@ -219,6 +229,11 @@ export function CaptureForm({
           />
         </div>
       )}
+      {later !== null && (
+        <p className="text-sm text-red-800" role="alert" data-testid="tickets.capture.fields-error" data-code={later}>
+          {t('ticketing.capture.fields-failed', { reason: error(later).title })}
+        </p>
+      )}
       {code !== null && (
         <p className="text-sm text-red-800" role="alert" data-testid="tickets.capture.error" data-code={code}>
           {valueError(t, (failed) => error(failed).title, code, {
@@ -240,7 +255,13 @@ export function CaptureForm({
           type="button"
           className="min-h-11 rounded border border-gray-300 px-4"
           disabled={busy}
-          onClick={() => setOpen(false)}
+          onClick={() => {
+            // a task captured already stays captured (without the values that failed): it is shown as done
+            if (captured !== null) setDone(captured.task_id);
+            setCaptured(null);
+            setLater(null);
+            setOpen(false);
+          }}
           data-testid="tickets.capture.cancel"
         >
           {t('tickets.capture.cancel')}

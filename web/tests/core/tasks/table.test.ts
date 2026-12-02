@@ -22,9 +22,11 @@ import {
   matchesColumns,
   matchesFilter,
   moveColumn,
+  sealedColumn,
   searchText,
   sortRows,
   toggleColumn,
+  valuesKnown,
   WIDTH_DEFAULT,
   WIDTH_MAX,
   WIDTH_MIN,
@@ -152,6 +154,11 @@ describe('filters', () => {
     expect(matchesFilter(range('', '5'), -4)).toBe(true);
     expect(matchesFilter(range(' 2026-01-01 ', ''), '2026-03-01')).toBe(true);
     expect(matchesFilter(range('', '2026-01-31'), '2026-03-01')).toBe(false);
+    // a time (created, last activity) by its day: the whole day of the upper bound counts
+    const day = (min: string, max: string): ColumnFilter => ({ column: 'created', kind: 'range', min, max });
+    expect(matchesFilter(day('2026-11-21', '2026-11-21'), '2026-11-21T23:59:00.000Z')).toBe(true);
+    expect(matchesFilter(day('', '2026-11-20'), '2026-11-21T00:00:00.000Z')).toBe(false);
+    expect(matchesFilter(day('2026-11-22', ''), '2026-11-21T12:00:00.000Z')).toBe(false);
     expect(matchesFilter(bool('yes'), true)).toBe(true);
     expect(matchesFilter(bool('yes'), false)).toBe(false);
     expect(matchesFilter(bool('no'), false)).toBe(true);
@@ -174,19 +181,31 @@ describe('filters', () => {
 
   it('matches a row against every column filter, also in the overview', async () => {
     const t = await taskWorld();
-    const rows = [row(t, { task_id: 't1' }), row(t, { task_id: 't2' })];
+    // t2: values not read yet (unknown); t3: read, without values
+    const rows = [row(t, { task_id: 't1' }), row(t, { task_id: 't2' }), row(t, { task_id: 't3' })];
     listPage(t.store, { wg: t.wg, state: null, rows, nextBefore: null, first: true });
-    putEvents(t.store, t.wg, [entry(t, 1, 'task.fields', 't1', { values: { f1: 3, f2: true }, labels: ['l1'] })]);
+    putEvents(t.store, t.wg, [
+      entry(t, 1, 'task.fields', 't1', { values: { f1: 3, f2: true }, labels: ['l1'] }),
+      entry(t, 2, 'task.fields', 't3', { values: {}, labels: [] }),
+    ]);
     const state = t.store.getState();
     expect(matchesColumns(state, rows[0]!, [])).toBe(true);
     expect(matchesColumns(state, rows[0]!, [options('l1'), range('1', '3'), bool('yes')])).toBe(true);
     expect(matchesColumns(state, rows[1]!, [options('l1')])).toBe(false);
+    // an unknown value is no empty one; a filter of a column the hub fills still applies
+    expect(matchesColumns(state, rows[1]!, [bool('empty')])).toBe(false);
+    expect(matchesColumns(state, rows[2]!, [bool('empty')])).toBe(true);
+    expect(matchesColumns(state, rows[1]!, [{ column: 'status', kind: 'options', values: ['inProgress'] }])).toBe(true);
+    expect(sealedColumn('labels')).toBe(true);
+    expect(sealedColumn('field:f1')).toBe(true);
+    expect(sealedColumn('title')).toBe(false);
+    expect(valuesKnown(state, rows[1]!)).toBe(false);
     const query: OverviewQuery = { org: t.org, wgs: [t.wg], state: null, mine: null, search: '' };
     const shown = (columns: readonly ColumnFilter[]) =>
       overview(state, { ...query, columns }).rows.map((item) => item.task_id);
     expect(shown([options('l1')])).toEqual(['t1']);
-    expect(shown([bool('empty')])).toEqual(['t2']);
-    expect(shown([])).toEqual(['t2', 't1']);
+    expect(shown([bool('empty')])).toEqual(['t3']);
+    expect([...shown([])].sort()).toEqual(['t1', 't2', 't3']);
     expect(clientFiltered({ ...query, columns: [] })).toBe(false);
     expect(clientFiltered({ ...query, columns: [options('l1')] })).toBe(true);
   });

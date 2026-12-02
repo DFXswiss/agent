@@ -90,7 +90,7 @@ describe('the links of a task', () => {
     let links: unknown[] = [];
     t.client.on(`GET /v1/tasks/${TASK}/links`, () => ({ links }));
     let refuse = true;
-    t.client.on(`POST /v1/tasks/${OTHER}/links`, (body) => {
+    t.client.on(`POST /v1/tasks/${TASK}/links`, (body) => {
       if (refuse) throw new HubError('unavailable', 503);
       const sent = body as { link_id: string };
       links = [link(sent.link_id, OTHER, TASK, 'blocks', 'out')];
@@ -119,16 +119,16 @@ describe('the links of a task', () => {
       ]),
     );
 
-    // "is blocked by" is written on the other task; a failed send is repeated with the same link ID
+    // "is blocked by" is written on this task with direction in; a failed send is repeated with the same link ID
     fireEvent.change(screen.getByTestId('task.links.kind'), { target: { value: 'blocked-by' } });
     fireEvent.click(screen.getAllByTestId('task.links.candidate')[0]!);
     expect(await screen.findByTestId('task.links.error')).toHaveAttribute('data-code', 'unavailable');
     refuse = false;
     fireEvent.click(screen.getAllByTestId('task.links.candidate')[0]!);
     await waitFor(() => expect(screen.queryByTestId('task.links.add')).toBeNull());
-    const [first, second] = t.client.of(`POST /v1/tasks/${OTHER}/links`);
+    const [first, second] = t.client.of(`POST /v1/tasks/${TASK}/links`);
     expect(second!.body).toEqual(first!.body);
-    expect(first!.body).toMatchObject({ to_task_id: TASK, kind: 'blocks' });
+    expect(first!.body).toMatchObject({ to_task_id: OTHER, kind: 'blocks', direction: 'in' });
     await waitFor(() => expect(items()).toHaveLength(1));
     expect(items()[0]).toHaveAttribute('data-side', 'blocks');
 
@@ -154,10 +154,13 @@ describe('the links of a task', () => {
       fireEvent.click(screen.getAllByTestId('task.links.candidate')[0]!);
       return screen.findByTestId('task.links.error');
     };
-    // the reverse pair of a "relates to" link is the same link
+    // the reverse pair of a "relates to" link is the same link: not retried, the links are read again to show it
+    const reads = t.client.of(`GET /v1/tasks/${TASK}/links`).length;
     let error = await pick();
     expect(error).toHaveAttribute('data-code', 'conflict');
     expect(error).toHaveTextContent('already linked this way. A "relates to" link counts in both directions.');
+    await waitFor(() => expect(t.client.of(`GET /v1/tasks/${TASK}/links`)).toHaveLength(reads + 1));
+    expect(t.client.of(`POST /v1/tasks/${TASK}/links`)).toHaveLength(1);
     refusal = new HubError('quota_exceeded', 413, { quota: { scope: 'task', limit: 1000 } });
     fireEvent.click(screen.getAllByTestId('task.links.candidate')[0]!);
     await waitFor(() => expect(screen.getByTestId('task.links.error')).toHaveAttribute('data-code', 'link_quota'));

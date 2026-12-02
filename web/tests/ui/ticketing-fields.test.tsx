@@ -5,6 +5,7 @@ import { type ReactNode, useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
+import { putEvents } from '../../src/core/store/slices/events';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import type { FieldDef, FieldValue } from '../../src/core/tasks/fields';
 import type { Label } from '../../src/core/tasks/labels';
@@ -30,6 +31,7 @@ import { taskRow, type TaskWorld } from '../core/tasks/world';
 import {
   accept,
   defs,
+  entry,
   fieldSet,
   label,
   mount,
@@ -302,17 +304,13 @@ describe('fields of this topic', () => {
     expect(within(options()[2]!).getByTestId('fields.option.label')).toHaveValue('Mid');
     expect(within(field('f-prio')).getByTestId('fields.option.new')).toHaveValue('');
 
-    // types: a text becomes a choice (no options yet), a choice another choice (options kept), then an integer
-    fireEvent.change(within(field('f-code')).getByTestId('fields.field.type'), { target: { value: 'single' } });
-    expect(within(field('f-code')).queryByTestId('fields.field.unique')).toBeNull();
-    expect(within(field('f-code')).queryAllByTestId('fields.option')).toHaveLength(0);
-    fireEvent.change(within(field('f-prio')).getByTestId('fields.field.type'), { target: { value: 'multi' } });
-    expect(within(field('f-prio')).getAllByTestId('fields.option')).toHaveLength(3);
-    fireEvent.change(within(field('f-prio')).getByTestId('fields.field.type'), { target: { value: 'integer' } });
-    expect(within(field('f-prio')).queryAllByTestId('fields.option')).toHaveLength(0);
-    expect(within(field('f-prio')).getByTestId('fields.field.min')).toHaveValue(null);
+    // a stored field keeps its type: shown, not offered
+    for (const id of ['f-points', 'f-prio', 'f-code', 'f-old']) {
+      expect(within(field(id)).queryByTestId('fields.field.type')).toBeNull();
+    }
+    expect(within(field('f-code')).getByTestId('fields.field.type-fixed')).toHaveTextContent('Text');
 
-    // a new field
+    // a new field: its type can still change - a choice another choice (options kept), an integer, a text
     expect(screen.getByTestId('fields.new.add')).toBeDisabled();
     fireEvent.change(screen.getByTestId('fields.new.name'), { target: { value: ' Area ' } });
     fireEvent.change(screen.getByTestId('fields.new.type'), { target: { value: 'multi' } });
@@ -320,6 +318,18 @@ describe('fields of this topic', () => {
     expect(screen.getAllByTestId('fields.field')).toHaveLength(5);
     expect(screen.getByTestId('fields.new.name')).toHaveValue('');
     expect(screen.getAllByTestId('fields.field.name').at(-1)).toHaveValue('Area');
+    const area = () => screen.getAllByTestId('fields.field').at(-1)!;
+    fireEvent.change(within(area()).getByTestId('fields.option.new'), { target: { value: 'North' } });
+    fireEvent.click(within(area()).getByTestId('fields.option.add'));
+    fireEvent.change(within(area()).getByTestId('fields.field.type'), { target: { value: 'single' } });
+    expect(within(area()).getAllByTestId('fields.option')).toHaveLength(1);
+    fireEvent.change(within(area()).getByTestId('fields.field.type'), { target: { value: 'integer' } });
+    expect(within(area()).queryAllByTestId('fields.option')).toHaveLength(0);
+    expect(within(area()).getByTestId('fields.field.min')).toHaveValue(null);
+    fireEvent.change(within(area()).getByTestId('fields.field.type'), { target: { value: 'text' } });
+    expect(within(area()).getByTestId('fields.field.unique')).not.toBeChecked();
+    fireEvent.change(within(area()).getByTestId('fields.field.type'), { target: { value: 'multi' } });
+    expect(within(area()).queryAllByTestId('fields.option')).toHaveLength(0);
 
     // a refusal of the hub, then input that does not fit (two fields named alike), then the write
     let refuse = true;
@@ -507,6 +517,33 @@ describe('the custom fields and labels of a task', () => {
     await waitFor(() => expect(t.client.of('POST /v1/events')).toHaveLength(1));
     await waitFor(() => expect(within(line('f-old')).getByTestId('task.custom.clear')).toBeEnabled());
     expect(within(line('f-old')).queryByTestId('task.custom.error')).toBeNull();
+  });
+
+  it('shows locked values, offers no edit and refuses a write when the newest set is locked', async () => {
+    const { t, row } = await world({ 'f-points': 2 });
+    t.client.on('POST /v1/events', accept(t.wg));
+    panel(t, row);
+    // an edit begun before the newest set arrived locked
+    fireEvent.click(within(line('f-points')).getByTestId('task.custom.edit'));
+    act(() =>
+      putEvents(t.store, t.wg, [
+        {
+          ...entry(t, t.wg, 40, { kind: 'task.fields', task: TASK }, null),
+          status: 'locked',
+          code: 'key_missing',
+        },
+      ]),
+    );
+    expect(screen.getByTestId('task.custom.locked')).toHaveTextContent('locked');
+    expect(screen.queryByTestId('task.labels.edit')).toBeNull();
+    fireEvent.change(within(line('f-points')).getByTestId('task.custom.input'), { target: { value: '3' } });
+    fireEvent.click(within(line('f-points')).getByTestId('task.custom.save'));
+    const error = await within(line('f-points')).findByTestId('task.custom.error');
+    expect(error).toHaveAttribute('data-code', 'fields_locked');
+    expect(error).toHaveTextContent('sealed with a key this browser does not hold');
+    expect(t.client.of('POST /v1/events')).toHaveLength(0);
+    fireEvent.click(within(line('f-points')).getByTestId('task.custom.cancel'));
+    expect(screen.queryAllByTestId('task.custom.edit')).toHaveLength(0);
   });
 
   it('offers a reader no "Clear" of an archived field', async () => {

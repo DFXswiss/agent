@@ -7,7 +7,7 @@
 // loads the next page on request only (no automatic infinite scroll). Titles and owners come from one selector for the
 // list (`useRowInfo`); the rows are memoized on their content. The title search and "only mine" load at most
 // `SCAN_PAGES` further pages per request and then say how many tasks were searched (`scan.ts`).
-import { type ReactNode, useEffect, useId, useMemo, useRef } from 'react';
+import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { formatNumber } from '../../../core/i18n';
 import type { ListId } from '../../../core/lists/ids';
 import { TASK_STATES } from '../../../core/tasks/countdown';
@@ -63,7 +63,10 @@ export interface TaskTableProps {
   readonly empty: ReactNode;
 }
 
-/** The loaded rows in groups (at most `MAX_ROWS` rows), each group collapsible; "Load more" below. */
+/**
+ * Every loaded row in its groups (the counts of all of them), each group collapsible; `MAX_ROWS` rows are rendered at
+ * a time and "Show more" renders the next ones (no loaded row is cut off); "Load more" below loads further pages.
+ */
 function GroupedRows({
   group,
   items,
@@ -74,13 +77,17 @@ function GroupedRows({
   readonly more: ReactNode;
 }) {
   const { app } = useAppEnv();
-  const shown = useMemo(() => items.slice(0, MAX_ROWS), [items]);
-  const rows = useMemo(() => shown.map((item) => item.row), [shown]);
+  const { t, locale } = useI18n();
+  const [limit, setLimit] = useState(MAX_ROWS);
+  const rows = useMemo(() => items.map((item) => item.row), [items]);
   const keys = useStore(
     useMemo(() => selectGroupKeys(rows, group.by), [rows, group.by]),
     app.store,
   );
-  const groups = groupRows(shown, group.by, (item) => keys.get(item.row.task_id)!, group.name);
+  const groups = groupRows(items, group.by, (item) => keys.get(item.row.task_id)!, group.name);
+  // the rows rendered: the first `limit` in the order shown (collapsed groups render none)
+  const visible = groups.filter((item) => !group.collapsed.includes(item.key)).flatMap((item) => item.rows);
+  const rendered = new Set(visible.slice(0, limit).map((item) => item.row.task_id));
   return (
     <div className="flex flex-col gap-3" data-testid="tasks.groups" data-group-by={group.by}>
       {groups.map(({ key, rows: members }) => {
@@ -96,19 +103,33 @@ function GroupedRows({
             />
             {!collapsed && (
               <ul className="flex flex-col">
-                {members.map((item) => {
-                  const { className, ...data } = taskRowAttributes(item);
-                  return (
-                    <li key={item.row.task_id} className={className} {...data}>
-                      <TaskItem item={item} />
-                    </li>
-                  );
-                })}
+                {members
+                  .filter((item) => rendered.has(item.row.task_id))
+                  .map((item) => {
+                    const { className, ...data } = taskRowAttributes(item);
+                    return (
+                      <li key={item.row.task_id} className={className} {...data}>
+                        <TaskItem item={item} />
+                      </li>
+                    );
+                  })}
               </ul>
             )}
           </section>
         );
       })}
+      {visible.length > limit && (
+        <button
+          type="button"
+          className="min-h-11 self-start rounded border border-gray-300 px-3 text-sm"
+          onClick={() => setLimit(limit + MAX_ROWS)}
+          data-testid="tasks.show-more"
+        >
+          {t('ticketing.table.show-more', {
+            count: formatNumber(Math.min(MAX_ROWS, visible.length - limit), locale),
+          })}
+        </button>
+      )}
       {more}
     </div>
   );
