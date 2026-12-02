@@ -3,9 +3,11 @@
 // several workgroups (KOR-32), the state badge in the words of the start page (`core/attention/agent-state.ts`:
 // "Result ready – waiting for you", never "Ready"), the owner's display name (the signed author of the task's first
 // user-written `task.meta`; the hub's `owner_id` is ignored, KOR-04) and the last activity as absolute local time with
-// a relative label as secondary text. An analysis task carries the badge "Analysis" (ADR-097 section 6). The working
-// modes of a task follow the agent label as small chips, only when it has any (`ModeChips`, ADR-098 section 3) – in
-// the task lists and the situation view alike. Below the title the ticket fields of ADR-107, each with its name:
+// a relative label as secondary text. An analysis task carries the badge "Analysis" (ADR-097 section 6). A task the hub
+// names `no_pr_at` for carries the badge "No PR" ("kein PR") once the row's clock reaches that time, with the time as
+// tooltip: ten minutes after its first change of a repository without a pull request (contracts/changes/DRAFT-PR.md).
+// The working modes of a task follow the agent label as small chips, only when it has any (`ModeChips`, ADR-098
+// section 3) – in the task lists and the situation view alike. Below the title the ticket fields of ADR-107, each with its name:
 // "Ticket: Begun" (the status, a person's bookkeeping, never a state of the agent), urgency, the person and the topic
 // when set (their names come in the item).
 //
@@ -180,6 +182,17 @@ function Columns({
         </span>
       </span>
       <AnalysisBadge row={row} testId="tasks.row.analysis" />
+      {row.no_pr_at !== undefined && now >= parseTime(row.no_pr_at) && (
+        <span
+          className="self-start rounded bg-red-100 px-2 text-xs text-red-900"
+          data-testid="tasks.row.no_pr"
+          title={t('tasks.no-pr.title', {
+            time: formatEventTime(parseTime(row.no_pr_at), { locale, timeZone: localTimeZone(), now }),
+          })}
+        >
+          {t('tasks.no-pr')}
+        </span>
+      )}
       {workgroup !== null && (
         <span className="text-sm text-gray-700" data-testid="tasks.row.wg" data-wg={row.wg_id}>
           {workgroup}

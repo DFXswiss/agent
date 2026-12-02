@@ -22,7 +22,7 @@ import pytest
 
 import agent_guest
 from agent_guest import config as config_module
-from agent_guest import registry
+from agent_guest import registry, scanner
 from agent_guest import server as server_module
 from agent_guest.apisock import ApiClient, ApiSockError
 from agent_guest.config import DEFAULTS, ConfigError, GuestConfig, load_config
@@ -550,8 +550,11 @@ def test_config_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
     assert config.tools_seconds == 25
     assert (config.orch_socket, config.orch_group) == ("/run/agent-guest/orch.sock", "agent-orch")
     assert config.orch_mcp_socket == "/run/agent-orch/mcp.sock"
+    assert config.reconcile_seconds == 300 == scanner.RECONCILE_SECONDS
     assert load_config({}) == config
     assert load_config({"AGENT_GUEST_TOOLS_SECONDS": "30"}).tools_seconds == 30
+    assert load_config({"AGENT_GUEST_RECONCILE_SECONDS": "5"}).reconcile_seconds == 5
+    assert load_config({"AGENT_GUEST_RECONCILE_SECONDS": "86400"}).reconcile_seconds == 86400
 
 
 @pytest.mark.parametrize(
@@ -570,6 +573,11 @@ def test_config_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
         ("TOOLS_SECONDS", "31"),
         ("TOOLS_SECONDS", "07"),
         ("TOOLS_SECONDS", "1.5"),
+        ("RECONCILE_SECONDS", "4"),
+        ("RECONCILE_SECONDS", "86401"),
+        ("RECONCILE_SECONDS", "0300"),
+        ("RECONCILE_SECONDS", "1.5"),
+        ("RECONCILE_SECONDS", ""),
     ],
 )
 def test_config_refusals(name: str, value: str) -> None:

@@ -9,6 +9,7 @@ stops it with SIGTERM.
 from __future__ import annotations
 
 import asyncio
+import fcntl
 import io
 import json
 import os
@@ -32,7 +33,8 @@ from agent_runner.__main__ import main
 from agent_runner.cli import Output, run_cli
 from agent_runner.errors import RunnerError
 from agent_runner.identity import Device, generate_keys, load_identity, write_device, write_keys
-from agent_runner.store.cluster import ClusterTools
+from agent_runner.profiling import install as profiling_install
+from agent_runner.store.cluster import ClusterTools, lock_path
 from agent_runner.store.migrate import load_migrations
 
 SECRET = "sk-or-v1-" + "0" * 8 + "-not-a-real-value"
@@ -420,9 +422,19 @@ def test_run_until_sigterm(
 ) -> None:
     tools, calls = store_tools
     restarted: list[Path] = []
+    alone: list[bool] = []
 
     def restart(pg_dir: Path, _tools: ClusterTools) -> bool:
         restarted.append(pg_dir)
+        # the daemon holds the users' lock alone here: no command uses the cluster it restarts (`store_owner`)
+        descriptor = os.open(lock_path(pg_dir), os.O_RDWR)
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            alone.append(False)
+        except BlockingIOError:
+            alone.append(True)
+        finally:
+            os.close(descriptor)
         return True
 
     # HOT-61: a cluster an older daemon left running is restarted before the store starts (here: reported so)
@@ -465,6 +477,8 @@ def test_run_until_sigterm(
         row = conn.execute("SELECT value FROM runner.sync_state WHERE key = 'open_files'").fetchone()
     assert row == (f"{started.group(1)} {started.group(2)}",)
     assert restarted == [runner_home / "pg"]
+    assert alone == [True]
+    assert "runner.store waiting" not in err  # nobody used the cluster at the start
     assert err.index("runner.files limit=") < err.index("runner.store restarted reason=inherited")
 
 
@@ -895,6 +909,29 @@ def test_uninstall_as_account_without_system_service(
     assert captured.stdout.getvalue() == "runner.uninstall service=absent cleaners=1 store=deleted identity=deleted\n"
     assert not runner_home.exists()
     assert fake_tools.calls == []
+
+
+@pytest.mark.parametrize("euid", [0, 501])
+def test_service_uninstall_as_root_removes_the_profile_wrapper(
+    make_host: Callable[..., Any],
+    env_for: Callable[..., dict[str, str]],
+    runner_home: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    euid: int,
+) -> None:
+    """The py-spy wrapper and its sudoers rule (05-runner.md section 5.6) leave with the service, only as root."""
+    calls: list[bool] = []
+
+    def remove() -> bool:
+        calls.append(True)
+        return True
+
+    monkeypatch.setattr(profiling_install, "remove", remove)
+    env = env_for(runner_home)
+    del env["PYTEST_CURRENT_TEST"]
+    captured = make_host(env, geteuid=lambda: euid)
+    assert run_cli(["service", "uninstall"], captured.host) == 0
+    assert calls == ([True] if euid == 0 else [])
 
 
 @pytest.mark.parametrize("damage", ["keys_only", "bad_mode", "garbage"])

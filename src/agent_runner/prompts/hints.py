@@ -14,7 +14,6 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from typing import Any
 
-from agent_runner.localsessions.adopt import existing
 from agent_runner.prompts.deliver import CONTROL_ACTIONS, deliverer_for
 from agent_runner.reconcile import wire
 
@@ -48,9 +47,6 @@ async def control(context: Any, hint: Mapping[str, object]) -> None:
         session_id = None
     if session_id is None or not isinstance(action, str) or action not in CONTROL_ACTIONS:
         _line(context, "hint_invalid type=session.control")
-        return
-    local = existing(context)
-    if local is not None and await local.control(session_id, action):
         return
     deliverer = deliverer_for(context)
     if deliverer is not None:

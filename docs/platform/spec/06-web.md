@@ -530,7 +530,10 @@ situation view – scope `org` –, the current one in the workgroup view – sc
 preset 7) and, for scope `org`, the sentence "Der Bericht ist für alle Mitglieder der Workgroup <name> sichtbar und
 kann Summen aller Workgroups enthalten, die du lesen kannst." "Starten" sends the task through the ordinary send
 sequence (§4.3) with the fixed title and prompt of `contracts/tasks/analysis.json` in the UI language and
-`analysis {scope, since, until}`, then opens it. `peer_outdated` names the devices to update. Analysis tasks carry the
+`analysis {scope, since, until}`, then opens it. `peer_outdated` names the devices to update. A task whose row names
+`no_pr_at` (ten minutes after its first change of a repository without a pull request, while it has none linked that
+is open or merged; contracts/changes/DRAFT-PR.md) carries the red badge "kein PR" / "No PR" in the task lists and the
+situation view once the list's clock reaches that time, with the time as tooltip. Analysis tasks carry the
 badge "Analyse" in lists and on the task page; the task's profile (`analysis`) is shown without the change button
 (with the sentence that an analysis only reads and a way to start an ordinary task). On every output of an analysis
 task the chat offers "Übernehmen": the person chooses the workgroup's or the organization's whiteboard (only where
@@ -742,15 +745,20 @@ the look of Claude Code started locally.
 - Model access card and queue as in §5.2; readers see the protocol, no input, and a quiet "You have read access".
 
 **Local sessions ([E-47](../KONZEPT.md#e-47), [ADR-308](../adr/308-local-agent-desktop-launcher.md) §8).** When the
-main session row says `local_session: true`, the session runs on its starter's own Mac. The tab shows its text
+main session row says `local_session: true`, the session runs on its starter's own computer, which is no device (ADR-308
+second revision): the Sessions tab shows no device for it (`task.sessions.device.none`). The tab shows its text
 protocol like every other. While the session has not ended it takes no prompts; its starter writes text messages in
 the same input (`useComposer`: one `session.input` event per message, `core/sessions/input.ts`,
-`POST /v1/sessions/{id}/input`, at most 4096 characters, which the runner writes into the session with Enter) and sees
+`POST /v1/sessions/{id}/input`, at most 4096 characters, which the starter's agent - `agent-platform local bridge` -
+writes into the session with Enter) and sees
 `task.terminal.local-session.reopen` (`agent-platform local open <session>` reopens it locally); every other reader
 sees `task.terminal.local-session.read-only` and no input. The chat (§5.2) does the same with its composer
 (`chat.composer` with `data-local`, placeholder `task.chat.local-session.placeholder`, no files); every other reader
-sees `chat.local-session` instead of the composer. After the session ended the tabs are as for every task (a prompt
-starts a platform session).
+sees `chat.local-session` instead of the composer. A local session that was not taken over is never silent: its
+`session.status` `failed` with `details {local: "not_adopted", cause}` is the chat row `task.chat.status.local_not_adopted`
+(Claude Code may still run in the terminal of the computer; the row names the cause and says to end it there and start
+a new session), and one whose starter's agent was silent for 10 minutes fails with `local_unreachable`. After the
+session ended the tabs are as for every task (a prompt starts a platform session).
 
 ### 5.2b Details (`/o/:org/t/:task?tab=details`, tab Details)
 

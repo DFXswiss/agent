@@ -7,8 +7,9 @@
 // the hub's states at that time (`GET /v1/me/subscriptions/history`, kept 90 days like the monitoring's rollups). Every
 // point of the chart is computed here with the code of the page:
 //
-// - the ranges and steps are those of the monitoring charts read from the rollups (`RANGES` of
-//   `core/monitoring/series.ts`: 24 h in 5-minute steps, 7 days in 30 minutes, 30 days in 2 hours, 90 days in 6 hours),
+// - the ranges and steps: 1 and 5 hours in 5-minute steps (the step of the hub's samples), then those of the
+//   monitoring charts read from the rollups (`RANGES` of `core/monitoring/series.ts`: 24 h in 5-minute steps, 7 days
+//   in 30 minutes, 30 days in 2 hours, 90 days in 6 hours),
 //   the window aligned to the step (`seriesWindow`);
 // - per step, every row of the page as it was then: the row as listed now (provider, name, use – so the category and the
 //   provider follow the page) with its newest measurement up to the step's end (`sampleAt`, whatever its age, as the
@@ -53,8 +54,13 @@ export function lineParts(key: string): { readonly category: Category; readonly 
   return { category: key.slice(0, at) as Category, provider: key.slice(at + 1) };
 }
 
-/** The ranges of the chart: those of the monitoring read from the rollups (24 h, 7, 30 and 90 days). */
-export const HISTORY_RANGES: readonly Range[] = RANGES.filter((range) => range.rollup);
+/** The ranges of the chart: 1 and 5 hours in the hub's 5-minute samples (its smallest step; the monitoring's 1 h reads
+ *  raw samples in 15-second steps), then those of the monitoring read from the rollups (24 h, 7, 30 and 90 days). */
+export const HISTORY_RANGES: readonly Range[] = [
+  { id: '1h', seconds: 3600, step: 300, rollup: true },
+  { id: '5h', seconds: 18_000, step: 300, rollup: true },
+  ...RANGES.filter((range) => range.rollup),
+];
 export const DEFAULT_HISTORY_RANGE = '24h';
 
 /** The range with `id` (the default range for an unknown one). */

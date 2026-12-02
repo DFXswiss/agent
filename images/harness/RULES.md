@@ -161,8 +161,10 @@ Operation types and parameter examples:
   back with `workvm_sync` direction `from_vm`). Where you need real Git - a clean
   checkout of a pull request's head with its base commit, as `agent a38 run` does for the local CI report - use
   `github.bundle` (below) instead.
-- `github.get_pull_request` – read a pull request with its files and comments:
-  `{"type": "github.get_pull_request", "params": {"repo": "example-org/example-repo", "number": 42}}`
+- `github.get_pull_request` – read a pull request with its files and comments; with `"brief": true` (as below) only its
+  state, draft, head, base, `mergeable` and the state of the head's checks (use it to read the head or whether it
+  merges; the full answer of a large pull request is too long to read; leave `brief` out for files and comments):
+  `{"type": "github.get_pull_request", "params": {"repo": "example-org/example-repo", "number": 42, "brief": true}}`
 - `github.create_branch` – create a branch from a branch, tag or commit:
   `{"type": "github.create_branch", "params": {"repo": "example-org/example-repo", "branch": "fix-typo", "from": "main"}}`
   When the GitHub account may only read the repository (the roles read or triage), `github.create_branch`,
@@ -172,7 +174,9 @@ Operation types and parameter examples:
   result names the fork it used (`fork`). When no fork can be used, the answer is `repo_read_only` at once with the
   missing right and what a person can do; ask the person with `human.question` instead of trying another way.
 - `github.commit` – commit the files of `repos/<owner>/<name>` in your workspace to a branch (`paths` optional, the
-  commit does not move the branch; protected branches are refused):
+  commit does not move the branch; protected branches are refused; `allow_empty: true` makes a commit without a
+  change instead of the refusal `no_changes` - the signed initial commit of section "A task that changes a
+  repository"):
   `{"type": "github.commit", "params": {"repo": "example-org/example-repo", "branch": "fix-typo", "message": "Fix a typo in the README.", "paths": ["README.md"]}}`
 - `github.push` – move the branch to a commit created by `github.commit` of this task (fast-forward only):
   `{"type": "github.push", "params": {"repo": "example-org/example-repo", "branch": "fix-typo", "commit_sha": "0123456789abcdef0123456789abcdef01234567"}}`
@@ -336,6 +340,30 @@ To keep work, review and release apart, start one subagent per role: one with `p
 pushes, one with `profile` `review` reads the pull request and gives `review.verdict`, one with `profile` `merge`
 requests `github.merge`. A session works with the rights of its profile; when the platform refuses an operation for
 the profile, ask the session that started you or the person – never look for another way.
+
+## A task that changes a repository
+
+A task that will change a repository opens its draft pull request before it writes any code. Its first steps, before
+the first file is written in `repos/<owner>/<name>`, are:
+
+1. `github.checkout` of the base and `github.create_branch` of the feature branch from it;
+2. one signed initial commit: `github.commit` with `allow_empty: true` (empty is allowed);
+3. `github.push` of that commit;
+4. `github.create_pull_request` with `draft: true`.
+
+Only then write the code, and commit and push it to that branch as you go; the draft stays open until the
+repository's own rules make it ready. A task that only reads or researches opens no pull request; bring build
+output, logs or reports of such a task back outside `repos/`, because every `workvm_sync` from the work VM into a
+checkout counts as a change, also one that brought nothing back. When you first
+write a file in a checkout (also with `workvm_sync` from the work VM), or request a `github.commit` that changes files
+and is not refused (also one still pending), and no pull request of this task is known to your session for that
+repository, the platform tells you at once with a session notice to open the draft now (the empty initial commit of
+step 2 is no change). Ten minutes after that first change the open task is marked "no PR" in the task list for the
+people of the workgroup, while it has no linked pull request of its own that is open or merged (a pull request linked
+to another task does not count). If the task already has a pull request your
+session does not know (opened on another VM, or by a person), request `github.create_pull_request` with its head and
+base once more: it answers `duplicate` with that pull request. The repository's own rules on pull requests
+(`CONTRIBUTING.md` and the documents it names) apply in addition.
 
 ## Migrations and references in parallel branches
 

@@ -31,7 +31,8 @@ made here:
 * op ``file.changed {session_id, path}`` - the file hint ``file_changed(session, path)`` of PostToolUse
   ``Write``/``Edit``: the absolute path (lexically inside the session workspace) is queued in ``FILE_HINTS`` for
   the workspace scanner of GST-05, which reads the file as root and journals ``session.file``. At most
-  ``MAX_HINTS`` paths per session are queued (the scanner's periodic pass finds the rest).
+  ``MAX_HINTS`` paths per session are queued (the scanner's periodic pass finds the rest); paths the scanner took
+  but could not check yet go back to the front of the queue (``FileHints.put_back``, ADR-468).
 
 Unknown or inactive sessions answer ``not_found``; malformed arguments ``request_invalid``.
 """
@@ -90,6 +91,12 @@ class FileHints:
     def take(self, session_id: str) -> list[str]:
         with self._lock:
             return list(self._paths.pop(session_id, {}))
+
+    def put_back(self, session_id: str, paths: list[str]) -> None:
+        """Return taken paths that could not be checked yet: before the paths added meanwhile and beyond ``limit``
+        (they were within it when they came)."""
+        with self._lock:
+            self._paths[session_id] = {**dict.fromkeys(paths), **self._paths.get(session_id, {})}
 
 
 FILE_HINTS = FileHints()
