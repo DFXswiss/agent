@@ -214,14 +214,15 @@ one of the start page's three groups, read from the task's attention record (`ag
 waiting,no_agent}` (ignoring the `overview` filter). A captured task has the record `done/idle` and counts as
 `no_agent`.
 
-**Local sessions (LCL-01, ADR-308, E-47).** `POST /v1/tasks` with `local_session: true` takes only `events:[task.meta]` and
-`placement:{device_id}` without `vm_id` (else `400 request_invalid`, pointer `/local`): the device must pass the placement check
-(a candidate of the workgroup) and be an org device the caller enrolled (the creator of its enrollment invitation),
-else `403 placement_forbidden`. The main session is created `requested` with `local_session: true`, placed on that device without
-the scheduler (no placement is stored on the task), audit `task.create` with `local: true`; a repetition must name
-`local_session` and the same device. The device state lists it in `local_sessions` (§6.1), never in `sessions`. While the
-task's newest main session is local and has not ended, `POST /v1/tasks/{task}/prompts` answers `409 session_local`.
-Session rows carry `local_session`.
+**Local sessions (LCL-01, ADR-308 second revision, E-47).** `POST /v1/tasks` with `local_session: true` takes only
+`events:[task.meta]` and no `placement` (else `400 request_invalid`, pointer `/local`): a local session runs on its
+starter's own computer, which is no device. The main session is created `requested` with `local_session: true` and no
+device; the scheduler never places it (it is no waiting session of `agent_hub.scheduler.reschedule`), no device state
+lists it, and audit `task.create` carries `local: true`; a repetition must name `local_session` as well. The starter's
+agent (`agent-platform local bridge`) reports it with `POST /v1/sessions/{session}/local` and writes its text log
+(`session.output`, `session.tool`, `session.status`, right `local_session_starter`, 04-crypto.md §4.3); without a call
+for 10 minutes it fails with `local_unreachable`. While the task's newest main session is local and has not ended,
+`POST /v1/tasks/{task}/prompts` answers `409 session_local`. Session rows carry `local_session`.
 
 Session rows (`GET /v1/tasks/{task}`, `GET /v1/sessions/{session}`, the `session` frame, the device API) carry `agent_path` (a subagent's
 place below its main agent, the handle `#<task number>.<agent_path>`; null for a main session; KOR-52, ADR-095 §1)
@@ -1028,7 +1029,7 @@ operation's result (decrypted from its `operation.result` event) with `status:"d
 | `task.meta` | `{title,description?,github_org?,github_repo?}` (`github_*`: the task's GitHub organisation and repository `owner/name`, `""` clears; readers take each field from the newest `task.meta` that carries it; KOR-77, ADR-107 §4); header `session=""`, `ref=""` |
 | `task.agent_name` | `{name}` (1–80 characters on one line, or null = automatic name); header `session=""`, `ref=""` (KOR-52, ADR-095 §2) |
 | `prompt` | `{text,attachments}`; `attachments` lists at most 10 files attached to the prompt as `{object,name,type,bytes,epoch,salt,digest}` (ATT-01, ADR-109, `04-crypto.md` §4.14; empty for a prompt of text only); header `session=""`, `ref=""` (prompts address the task) |
-| `session.input` | `{text}` (1–4096 characters): a text message the starter of a local session wrote in the browser (no keystrokes, KONZEPT E-46); header `task` and `session` set, `ref=""`; author a user (the session's `triggered_by`); written into the tmux session and sent with Enter by the runner of the starter's Mac (ADR-308, 05-runner.md §18) |
+| `session.input` | `{text}` (1–4096 characters): a text message the starter of a local session wrote in the browser (no keystrokes, KONZEPT E-46); header `task` and `session` set, `ref=""`; author a user (the session's `triggered_by`); written into the tmux session and sent with Enter by the starter's agent on the starter's own computer (`agent-platform local bridge`, ADR-308 second revision, 11-agent-access.md §8.4) |
 | `whiteboard.entry` | `{level,text}` (Markdown, ≤ 64 KiB) |
 | `whiteboard.edit` | `{text,base_event_id}` |
 | `whiteboard.delete` | `{base_event_id}` |

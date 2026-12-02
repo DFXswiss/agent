@@ -2327,55 +2327,7 @@ device does not carry the state (the user's next click on "Orchestrator" sets it
 A local session runs on its starter's own computer, which is no device: no runner follows it. The agent tool does
 (`agent-platform local bridge`, `11-agent-access.md` §8.4; `agent_platform/localhost.py`, `localtranscript.py`,
 `localbridge.py`), as the person and only while local sessions run. The runner area `agent_runner/localsessions/` and
-the device-state section `local_sessions` are gone; what follows describes the first version for its history only.
-
-<details>
-<summary>The first version (runner area, removed)</summary>
-
-A local session ran Claude Code in a tmux session on the own Mac (ADR-074), as its owner, outside any VM; the owner
-started it with `agent-platform local start` (`11-agent-access.md` §8.4). Area `agent_runner/localsessions/`:
-
-- `host.py` (shared with the agent tool): the private tmux server `/tmp/dfx-agent-<uid>/tmux` (directory 0700 of the
-  account; a link, another owner or group/other access is refused and the runner adopts nothing), the tmux binary (the
-  first of `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`, then `PATH`), session name `s-<session_id>`, the session
-  options `@dfx_task` and `@dfx_user`, the session's working directory (`#{session_path}`) and Claude Code's config
-  directory (`CLAUDE_CONFIG_DIR` of the session's or the server's environment, else `~/.claude`). Every tmux call goes
-  through `agent_guest.tmux.Tmux`. A command that takes a pane or window target names the session as `=<name>:`
-  (`host.target`); `=<name>` alone is a session only for `has-session`, `kill-session` and `attach-session` - tmux
-  reads it as a pane elsewhere and finds none (`show-options -q` then answers an empty value with status 0), so no
-  session was adopted before (tested against a real tmux, `test_real_tmux.py`, 3.4 and 3.7b).
-- Reconcile step `local-sessions` (order 55) with `local_sessions` of the device state (`desired.py`; absent = none):
-  a session whose tmux session exists with `@dfx_task` = its task and `@dfx_user` = its owner is adopted (its text log
-  is followed; `requested` → `working`); one that does not appear within 60 s of its first sight fails
-  (`agent_start_failed`, with its `session.status` and `details` `{local: not_adopted, cause}`, `cause`
-  `options_mismatch`, `session_missing` or `tmux_unavailable`; the web shows that a local session was not taken over);
-  `stopping` ends the tmux session and reports `stopped`; an adopted or working session whose tmux session is gone
-  reports `stopped` - both read its text log to its end; one the hub no longer lists is released (what is complete of
-  its text log is sent, nothing open is closed, the tmux session stays). One transition per state. The runner never
-  creates a tmux session.
-- Status line: what agent.dfx.swiss knows of the session is the tmux session's `status-right` - `connecting ...` (set
-  by `local start`), `connected` (adopted), or `NOT connected (<cause>) ...` when it failed with a tmux session that
-  exists (`host.show_state`; plain ASCII without `#`, so no tmux format reaches it). A session option, nothing typed.
-- Text log, never a terminal recording (KONZEPT E-46; `transcript.py`): Claude Code's transcript
-  `<config dir>/projects/<cwd key>/<session_id>.jsonl` (the agent tool starts Claude Code with `--session-id`) is read
-  with the guest's `LineReader` and `TranscriptParser` (§6.4: no symlinks, a regular file of the account); one poll
-  (`step`) makes one read of at most 8 MiB and the next polls continue a long transcript, an open message is written
-  after the guest's `QUIET_SECONDS`; only `finish` (the session ended) reads to the end and closes an open tool call as
-  `interrupted`. The daemon task `local-sessions` turns the records every 500 ms into `session.output` and
-  `session.tool` events (`sessions.events.session_event`, clipped by `sessions.clip`); a lock per session serialises
-  the task and the release of the reconcile step. At the daemon's shutdown only what is complete is sent: Claude Code
-  runs on, and a tool call open then gets its real result after the restart. The keys of the records in the outbox are
-  appended to `home/local/<id>/transcript-keys` (0600), so a restart sends nothing twice. No `pipe-pane`, no
-  `capture-pane`, no `session.terminal`.
-- Inbox consumer `local-input` (`session.input`): the message text is written into the session as one bracketed paste
-  (`set-buffer`, `paste-buffer -p`) followed by Enter, only for an adopted session, an author equal to its owner, a
-  signed time at most 60 s from the device clock, an event ID not handled before (in memory, at most 4096) and a text
-  without control characters but line break and tab (`host.typable`: an ESC or the end of a bracketed paste would act
-  as keys); everything else is a fact line `runner.local-sessions input_dropped reason=…`.
-- Hint `session.control` (`prompts/hints.py`): for an adopted local session `interrupt` presses Escape and `stop` ends
-  the tmux session (`stopped`); other sessions as before.
-- Local sessions are never rows of `runner.session`: the VM session service, capacity, billing, context checkpoints and
-  idle suspend never see them.
-
-</details>
+the device-state section `local_sessions` are gone. The first version (a runner area that adopted the tmux sessions
+of the own Mac enrolled as an org device) is described in ADR-308 and in the history of this file; hub migration
+0063 ends the local sessions it left.
 

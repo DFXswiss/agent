@@ -759,12 +759,12 @@
     "en": {
       "title": "Local session not reachable",
       "body": "Nothing was heard from the computer of this local session for 10 minutes: it slept, lost its network or was switched off.",
-      "action": "On that computer, reopen the session with \"agent-platform local open\" or start a new one with \"DFX Agent\"."
+      "action": "The session has ended here. On that computer, start a new one with \"DFX Agent\"; end the old Claude Code there if it still runs."
     },
     "de": {
       "title": "Lokale Session nicht erreichbar",
       "body": "Vom Rechner dieser lokalen Session kam 10 Minuten lang nichts: Er schlief, war ohne Netz oder ausgeschaltet.",
-      "action": "Öffne die Session auf diesem Rechner mit „agent-platform local open“ wieder oder starte mit „DFX Agent“ eine neue."
+      "action": "Die Session ist hier beendet. Starte auf diesem Rechner mit „DFX Agent“ eine neue; beende dort das alte Claude Code, falls es noch läuft."
     }
   },
   "log_accept": {

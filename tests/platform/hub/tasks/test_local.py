@@ -8,10 +8,12 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 from typing import Any
+from uuid import UUID
 
 import pytest
 
 from agent_hub.db.migrate import default_directory
+from agent_hub.scheduler import reschedule
 from agent_hub.sessions import localinput
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.agents.own import own_agent
@@ -314,11 +316,27 @@ def test_a_local_session_takes_no_vm_slot_and_no_device(desk: Desk) -> None:
     assert response.json()["session"]["device_id"] == desk.scene.device.id
 
 
+def test_the_scheduler_never_places_a_local_session(desk: Desk, published: MemoryPublisher) -> None:
+    """A local session waits in `requested` for its starter's agent, without a device: the scheduler's waiting sessions
+    leave it out, also when a device of the workgroup connects (review of #399)."""
+    _, session = _started(desk)
+    desk.online(desk.scene.device)
+    published.clear()
+    assert reschedule.reschedule(desk.hub.app.state.hub, [UUID(desk.wg)]) == 0
+    with desk.hub.pool.connection() as connection:
+        assert reschedule.waiting_wgs(connection, desk.hub.clock()) == []
+    row = desk.session(session)
+    assert (row["state"], row["device_id"]) == ("requested", None)
+    assert hints(published, desk.scene.device, "session.start") == []
+
+
 def test_the_migration_ends_the_local_sessions_of_the_first_version(desk: Desk) -> None:
     """0063: a local session of the first version ran on a device; no runner follows it any more."""
-    _, old = _started(desk)
-    _, new = _started(desk)
-    desk.execute("UPDATE hub.session SET device_id = %s WHERE id = %s", desk.scene.device.id, old)
+    old_task, old = _started(desk)
+    new_task, new = _started(desk)
+    desk.execute("UPDATE hub.session SET device_id = %s, state = 'working' WHERE id = %s", desk.scene.device.id, old)
+    desk.execute("UPDATE hub.task SET state = 'working', state_reason = NULL WHERE id = %s", old_task)
+    before = desk.rows("SELECT state FROM hub.task WHERE id = %s", new_task)
     text = default_directory().joinpath("0063_local_sessions_without_device.sql").read_text(encoding="utf-8")
     for statement in text.split(";\n")[2:]:  # the columns exist already: only the ending of the old sessions
         if statement.strip():
@@ -328,3 +346,9 @@ def test_the_migration_ends_the_local_sessions_of_the_first_version(desk: Desk) 
     assert desk.rows(
         "SELECT state FROM hub.session_transition WHERE session_id = %s ORDER BY seq DESC LIMIT 1", old
     ) == [("stopped",)]
+    # the task of the ended session is idle with a transition; the task of the new local session is untouched
+    assert desk.rows("SELECT state, state_reason FROM hub.task WHERE id = %s", old_task) == [("idle", None)]
+    assert desk.rows(
+        "SELECT state FROM hub.task_transition WHERE task_id = %s ORDER BY seq DESC LIMIT 1", old_task
+    ) == [("idle",)]
+    assert desk.rows("SELECT state FROM hub.task WHERE id = %s", new_task) == before

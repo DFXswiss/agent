@@ -14,7 +14,7 @@ import stat
 import subprocess
 import tempfile
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -50,13 +50,17 @@ class FakeTmux:
     environment: dict[str, str] = field(default_factory=dict)
     calls: list[list[str]] = field(default_factory=list)
     broken: set[str] = field(default_factory=set)
+    loaded: list[str] = field(default_factory=list)
+    """The texts of `load-buffer` (standard input)."""
 
     def add(self, session: str = SESSION, task: str = TASK, user: str = USER) -> None:
         self.sessions[f"s-{session}"] = {localhost.TASK_OPTION: task, localhost.USER_OPTION: user}
 
-    def __call__(self, argv: Sequence[str], **_: Any) -> subprocess.CompletedProcess[str]:
+    def __call__(self, argv: Sequence[str], **options: Any) -> subprocess.CompletedProcess[str]:
         args = list(argv)[3:]
         self.calls.append(args)
+        if args[0] == "load-buffer" and args[0] not in self.broken:
+            self.loaded.append(options["input"])
         command = args[0]
         target = next((a for a in args if a.startswith("=")), "")
         name = target[1:].rstrip(":")
@@ -78,7 +82,7 @@ class FakeTmux:
             out = f"{args[-1]}={self.environment.get(args[-1], '')}"
         elif command == "kill-session":
             self.sessions.pop(name, None)
-        elif command == "set-buffer":
+        elif command == "load-buffer":
             code = 0
         if command in self.broken:
             code = 1
@@ -361,6 +365,26 @@ def test_a_refused_first_report_is_not_followed(tmp_path: Path, hub: Hub) -> Non
     found.tick()
     assert found.followed == {}
     assert any(line.startswith("report_refused") for line in lines(found))
+    # not asked again while its tmux session lives (review of #399), and the status line says so
+    assert found.refused == {SESSION}
+    asked = len(fake.calls)
+    found.tick()
+    assert [call for call in fake.calls[asked:] if call[0] != "list-sessions"] == []
+    assert fake.sessions[NAME][localhost.STATE_OPTION] == localhost.STATE_NOT_ADOPTED.format(cause="hub_refused")
+
+
+def test_a_stop_sent_before_the_session_was_taken_over_ends_it(tmp_path: Path, hub: Hub) -> None:
+    """The hub keeps a stop sent while the session was still `requested` and answers it with the first report
+    (review of #399): the bridge acts on that answer as on a heartbeat's."""
+    fake = FakeTmux()
+    fake.add()
+    hub.add()
+    hub.control = "stop"
+    found = bridge(tmp_path, hub, fake)
+    found.tick()
+    assert NAME not in fake.sessions
+    found.tick()
+    assert hub.reports == [(SESSION, {"state": "working"}), (SESSION, {"state": "stopped"})]
 
 
 # --- heartbeat, control and the end ------------------------------------------------------------------------------
@@ -491,6 +515,37 @@ def test_sending_problems_are_lines_and_a_stale_key_is_tried_again(tmp_path: Pat
     assert found.followed[SESSION].pending == []
 
 
+def test_a_record_the_hub_refuses_for_good_does_not_hold_back_the_next(
+    tmp_path: Path, hub: Hub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A 4xx other than 408/409/429 is never taken: dropped with a line (review of #399); a 429 stays pending."""
+    fake = FakeTmux()
+    fake.add()
+    hub.add()
+    clock = Clock()
+    found = bridge(tmp_path, hub, fake, clock)
+    transcript(tmp_path, assistant("u1", "msg_1", "One."), assistant("u2", "msg_2", "Two."))
+    original: Callable[[Any, dict[str, Any]], int] = vars(localbridge)["post_event"]  # the hub fixture's fake
+    answers = [("too_large", 400), ("rate_limited", 429)]
+
+    def refusing(account: Any, event: dict[str, Any]) -> int:
+        if answers:
+            code, status = answers.pop(0)
+            raise PlatformError("hub_refused", hub_error=code, status=status)
+        return original(account, event)
+
+    monkeypatch.setattr(localbridge, "post_event", refusing)
+    found.tick()  # adopted; the first message is complete once the second begins
+    clock.now = guest_transcript.QUIET_SECONDS
+    found.tick()  # the second after its quiet time
+    assert [record.key for record in found.followed[SESSION].pending] == ["msg_2"]
+    assert f"send_refused session_id={SESSION} kind=session.output hub_error=too_large" in lines(found)
+    clock.now = 2 * guest_transcript.QUIET_SECONDS
+    found.tick()
+    assert [body["text"] for _, body in hub.events] == ["Two."]
+    assert found.followed[SESSION].pending == []
+
+
 def test_an_unreadable_text_log_is_a_line(tmp_path: Path, hub: Hub, monkeypatch: pytest.MonkeyPatch) -> None:
     fake = FakeTmux()
     fake.add()
@@ -555,8 +610,9 @@ def test_only_fresh_text_messages_of_the_person_reach_the_session(tmp_path: Path
     ]
     found.followed[SESSION].input_at = -localbridge.INPUT_S
     found.tick()
-    pasted = [call[-1] for call in fake.calls if call[0] == "set-buffer"]
+    pasted = list(fake.loaded)
     assert pasted == ["Run the tests again.", "line one\n\tline two"]
+    assert all(call[-1] == "-" for call in fake.calls if call[0] == "load-buffer")  # never a tmux argument
     reasons = [line.rsplit("=", 1)[1] for line in lines(found) if line.startswith("input_dropped")]
     assert reasons == ["author", "stale", "stale", "body", "unverifiable"]
     kept = (found.socket.parent / SESSION / localbridge.INPUT_FILE).read_text(encoding="ascii")
@@ -566,7 +622,7 @@ def test_only_fresh_text_messages_of_the_person_reach_the_session(tmp_path: Path
     again.tick()
     again.followed[SESSION].input_at = -localbridge.INPUT_S
     again.tick()
-    assert [call[-1] for call in fake.calls if call[0] == "set-buffer"] == pasted
+    assert fake.loaded == pasted
     fake.broken = {"paste-buffer"}
     hub.inputs.append(message(9))
     again.followed[SESSION].input_at = -localbridge.INPUT_S
@@ -610,6 +666,8 @@ def test_the_tmux_binary_and_the_config_directory(tmp_path: Path) -> None:
     assert localhost.config_dir(terminal, NAME, "/home/x") == "/home/x/.claude"
     fake.environment[localhost.CONFIG_VARIABLE] = "/srv/claude"
     assert localhost.config_dir(terminal, NAME, "/home/x") == "/srv/claude"
+    fake.path = "/work/a;/"  # `local start` adds the `/`; Claude Code's key of the directory has none
+    assert localhost.session_path(terminal, NAME) == "/work/a;"
     assert localhost.show_state(terminal, NAME, "#(touch /tmp/x)") is False  # a tmux format never reaches it
     assert localhost.show_state(terminal, f"s-{OTHER}", localhost.STATE_ADOPTED) is False
     fake.sessions["s-nope"] = {}
@@ -617,7 +675,7 @@ def test_the_tmux_binary_and_the_config_directory(tmp_path: Path) -> None:
     assert localhost.sessions(terminal) == [(SESSION, TASK, USER), (SESSION2, TASK, "")]
     fake.broken = {"list-sessions"}
     assert localhost.sessions(terminal) == []
-    for step in ("set-buffer", "paste-buffer"):
+    for step in ("load-buffer", "paste-buffer"):
         fake.broken = {step}
         with pytest.raises(tmux.TmuxError):
             localhost.type_text(terminal, NAME, "x")
@@ -713,10 +771,15 @@ def test_with_a_real_tmux_start_adopt_type_and_stop(
     assert hub.reports == [(SESSION, {"state": "working"})]
     shown = terminal.command("show-options", "-v", "-t", localhost.target(NAME), localhost.STATE_OPTION)
     assert shown.stdout.strip() == localhost.STATE_ADOPTED
-    hub.inputs = [{**message(1), "ts": stamp(time.time())}]
+    # a text that ends with `;` arrives as it is (as a tmux argument the `;` would separate commands, review of #399)
+    hub.inputs = [
+        {**message(1), "ts": stamp(time.time())},
+        {**message(2, text="make check;"), "ts": stamp(time.time())},
+    ]
     found.followed[SESSION].input_at = -localbridge.INPUT_S
     found.tick()
-    assert _wait_for(short_root / "typed", "Run the tests again.\n") == "Run the tests again.\n"
+    typed = "Run the tests again.\nmake check;\n"
+    assert _wait_for(short_root / "typed", typed) == typed
     hub.control = "stop"
     found.followed[SESSION].beat_at = -localbridge.HEARTBEAT_S
     found.tick()

@@ -6,8 +6,8 @@ no runner, nothing as root.
   a directory of another account or one that group or others may enter (`LocalError("socket_dir_unsafe")`). The
   bridge keeps its lock and its state in the same directory (`state_dir`), so a restart of the computer leaves nothing.
 - `tmux_binary(exists, which)`: the first tmux of Homebrew and the system, else the one on `PATH`; None without tmux.
-- `terminal(...)`: the `agent_guest.tmux.Tmux` of that server; session names are `s-<session_id>`
-  (`agent_guest.tmux.session_name`).
+- `terminal(...)`: the `Terminal` (the `agent_guest.tmux.Tmux` with `load_buffer`) of that server; session names are
+  `s-<session_id>` (`agent_guest.tmux.session_name`).
 - `target(name)`: `=<name>:`, the exact target of the session for every command that takes a pane or window; `=<name>`
   alone is a session only for `has-session`, `kill-session` and `attach-session` (tmux 3.7b answers "no such session"
   for `show-options -t =<name>`, 3.4 an empty value - no session was ever adopted).
@@ -18,7 +18,8 @@ no runner, nothing as root.
   connecting, connected, or not connected with the cause - never a running Claude Code the platform reports as failed
   without saying so. Only a session option, nothing is typed (E-46).
 - `typable(text)` / `type_text(terminal, name, text)`: a text message, without control characters but line break and
-  tab, pasted (bracketed) and sent with Enter.
+  tab, loaded into a buffer on standard input (never a tmux argument: an argument ending in `;` would separate
+  commands), pasted (bracketed) and sent with Enter.
 """
 
 from __future__ import annotations
@@ -92,9 +93,26 @@ def tmux_binary(
     return which("tmux")
 
 
-def terminal(socket: Path, binary: str, run: tmux.Runner = subprocess.run) -> tmux.Tmux:
+class Terminal(tmux.Tmux):
+    """The guest's tmux wrapper on the private server, which also loads a paste buffer from standard input."""
+
+    def load_buffer(self, buffer: str, text: str) -> subprocess.CompletedProcess[str]:
+        """`load-buffer -b <buffer> -` with `text` on standard input: the text is no tmux argument, so a text that ends
+        with `;` (an argument ending in `;` separates tmux commands) arrives as it is."""
+        return self._run(
+            self.argv("load-buffer", "-b", buffer, "-"),
+            input=text,
+            capture_output=True,
+            text=True,
+            timeout=tmux.TIMEOUT,
+            check=False,
+            env=tmux.CLIENT_ENV,
+        )
+
+
+def terminal(socket: Path, binary: str, run: tmux.Runner = subprocess.run) -> Terminal:
     """The tmux wrapper of the private server."""
-    return tmux.Tmux(str(socket), run, scope=False, binary=binary)
+    return Terminal(str(socket), run, scope=False, binary=binary)
 
 
 def target(name: str) -> str:
@@ -120,7 +138,8 @@ def session_path(terminal: tmux.Tmux, name: str) -> str | None:
     """The working directory the agent tool started the session in (`new-session -c`); None when tmux cannot tell."""
     result = terminal.command("display-message", "-p", "-t", target(name), "#{session_path}")
     path = result.stdout.strip()
-    return path if result.returncode == 0 and path.startswith("/") else None
+    # without a trailing `/` (`local start` adds one to a directory ending in `;`): Claude Code's key of the directory
+    return (path.rstrip("/") or "/") if result.returncode == 0 and path.startswith("/") else None
 
 
 def config_dir(terminal: tmux.Tmux, name: str, home: str) -> str:
@@ -153,14 +172,12 @@ def typable(text: str) -> bool:
     return bool(text.strip()) and _CONTROL.search(text) is None
 
 
-def type_text(terminal: tmux.Tmux, name: str, text: str) -> None:
+def type_text(terminal: Terminal, name: str, text: str) -> None:
     """Writes `text` into the session as one bracketed paste (line breaks stay inside the message) and presses Enter.
-    The caller checked it with `typable`."""
+    The caller checked it with `typable`. The text goes into the buffer on standard input, never as an argument."""
     buffer = f"dfx-{name}"
-    for args in (
-        ("set-buffer", "-b", buffer, "--", text),
-        ("paste-buffer", "-p", "-d", "-b", buffer, "-t", target(name)),
-    ):
-        if terminal.command(*args).returncode != 0:
-            raise tmux.TmuxError(f"tmux {args[0]} failed")
+    if terminal.load_buffer(buffer, text).returncode != 0:
+        raise tmux.TmuxError("tmux load-buffer failed")
+    if terminal.command("paste-buffer", "-p", "-d", "-b", buffer, "-t", target(name)).returncode != 0:
+        raise tmux.TmuxError("tmux paste-buffer failed")
     terminal.send_keys(name, "Enter")

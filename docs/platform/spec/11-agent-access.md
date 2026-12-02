@@ -419,7 +419,7 @@ Codes (closed list in `agent_platform/errors.py`): `not_paired`, `agent_revoked`
 `rotation_pending`, `community_key_missing`, `not_own_account` (KOR-62), `mac_unsupported`, `release_unavailable`,
 `admin_cancelled`, `install_failed`, `device_installed`, `not_installed` (KOR-59), `github_login_missing` (KOR-65),
 `pr_not_linked`, `pr_no_conflict` (KOR-48), `not_in_session` (KOR-57), `claude_account_unreadable`,
-`subscription_duplicate_account` (HOT-39), `tmux_missing`, `device_missing`, `local_unavailable` (LCL-01, ADR-308).
+`subscription_duplicate_account` (HOT-39), `tmux_missing`, `local_unavailable` (LCL-01, ADR-308).
 Every fixed text that names a step with a person has a row in the table "Without a person" of
 `docs/platform/agent-parity.md` with the way without one (`tests/platform/test_without_person.py`).
 

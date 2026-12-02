@@ -331,6 +331,46 @@
         "rotated_at": "2026-11-21T12:18:00.000Z"
       },
       "name": "grace_previous_epoch"
+    },
+    {
+      "args": {
+        "event": {
+          "ct": "W4wvxYn5RHIS_74Cv8i5HvD1piVDTMzJ3BVgtJJ6v-fn6kAjGlUI3PuEpj7Tw5AgFHMfkn-4JGz8",
+          "header": {
+            "alg": "A256GCM-HKDF",
+            "author": "01a1ee56-5e00-73dd-ae4f-2dc5614b7565",
+            "epoch": 2,
+            "id": "01a1ee56-5e00-7c4f-8785-90afb7e73d31",
+            "kind": "session.output",
+            "lh": 26,
+            "nonce": "lOt11KDggRBl3xcH",
+            "org": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc",
+            "ref": "",
+            "salt": "Fjysv5gS5lcxslLtDTkvVLga_DPM_OI0nhfcSHmJ9lg",
+            "scope": "wg",
+            "scope_id": "01a1ee56-5e00-7342-8ef3-e59bb5fa9e61",
+            "session": "01a1ee56-5e00-7cd9-83cd-50d95b178a6a",
+            "task": "01a1ee56-5e00-7f21-94da-39780c950380",
+            "ts": "2026-11-21T13:40:00.000Z",
+            "v": 1,
+            "wg": "01a1ee56-5e00-7342-8ef3-e59bb5fa9e61"
+          },
+          "sig": "s0blToPQtSB1PNRULRl4UnMd1rv3oD-i_nLIgSDkNpD-QSiZUDOQ2yrV8VDs6-vWlja8Uvf7OsD91SHPXmMCBw"
+        },
+        "founder": "kXFuuhKH_nn8LR95VybiWX0P_cQGsOZ60__pYMTiIPs",
+        "log": {
+          "count": 27,
+          "name": "main"
+        },
+        "now": "2026-11-21T15:20:00.000Z",
+        "platform": {
+          "count": 11,
+          "name": "platform",
+          "root": "flreDWHapOqP0qAdJnkgS3gVEPg6X5d2wvpTGXopERI"
+        },
+        "session_starter": "01a1ee56-5e00-73dd-ae4f-2dc5614b7565"
+      },
+      "name": "local_output"
     }
   ],
   "identities": {
@@ -1782,6 +1822,89 @@
       },
       "error": "author_not_writer",
       "name": "hub_E7_session_unknown",
+      "op": "check_event_hub"
+    },
+    {
+      "args": {
+        "event": {
+          "ct": "W4wvxYn5RHIS_74Cv8i5HvD1piVDTMzJ3BVgtJJ6v-fn6kAjGlUI3PuEpj7Tw5AgFHMfkn-4JGz8",
+          "header": {
+            "alg": "A256GCM-HKDF",
+            "author": "01a1ee56-5e00-73dd-ae4f-2dc5614b7565",
+            "epoch": 2,
+            "id": "01a1ee56-5e00-7c4f-8785-90afb7e73d31",
+            "kind": "session.output",
+            "lh": 26,
+            "nonce": "lOt11KDggRBl3xcH",
+            "org": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc",
+            "ref": "",
+            "salt": "Fjysv5gS5lcxslLtDTkvVLga_DPM_OI0nhfcSHmJ9lg",
+            "scope": "wg",
+            "scope_id": "01a1ee56-5e00-7342-8ef3-e59bb5fa9e61",
+            "session": "01a1ee56-5e00-7cd9-83cd-50d95b178a6a",
+            "task": "01a1ee56-5e00-7f21-94da-39780c950380",
+            "ts": "2026-11-21T13:40:00.000Z",
+            "v": 1,
+            "wg": "01a1ee56-5e00-7342-8ef3-e59bb5fa9e61"
+          },
+          "sig": "s0blToPQtSB1PNRULRl4UnMd1rv3oD-i_nLIgSDkNpD-QSiZUDOQ2yrV8VDs6-vWlja8Uvf7OsD91SHPXmMCBw"
+        },
+        "founder": "kXFuuhKH_nn8LR95VybiWX0P_cQGsOZ60__pYMTiIPs",
+        "log": {
+          "count": 27,
+          "name": "main"
+        },
+        "now": "2026-11-21T15:20:00.000Z",
+        "platform": {
+          "count": 11,
+          "name": "platform",
+          "root": "flreDWHapOqP0qAdJnkgS3gVEPg6X5d2wvpTGXopERI"
+        },
+        "session_starter": "01a1ee56-5e00-7b5b-9b9e-ba62125b6a72"
+      },
+      "error": "author_not_writer",
+      "name": "hub_E7_local_session_of_another_starter",
+      "op": "check_event_hub"
+    },
+    {
+      "args": {
+        "event": {
+          "ct": "W4wvxYn5RHIS_74Cv8i5HvD1piVDTMzJ3BVgtJJ6v-fn6kAjGlUI3PuEpj7Tw5AgFHMfkn-4JGz8",
+          "header": {
+            "alg": "A256GCM-HKDF",
+            "author": "01a1ee56-5e00-73dd-ae4f-2dc5614b7565",
+            "epoch": 2,
+            "id": "01a1ee56-5e00-7c4f-8785-90afb7e73d31",
+            "kind": "session.output",
+            "lh": 26,
+            "nonce": "lOt11KDggRBl3xcH",
+            "org": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc",
+            "ref": "",
+            "salt": "Fjysv5gS5lcxslLtDTkvVLga_DPM_OI0nhfcSHmJ9lg",
+            "scope": "wg",
+            "scope_id": "01a1ee56-5e00-7342-8ef3-e59bb5fa9e61",
+            "session": "01a1ee56-5e00-7cd9-83cd-50d95b178a6a",
+            "task": "01a1ee56-5e00-7f21-94da-39780c950380",
+            "ts": "2026-11-21T13:40:00.000Z",
+            "v": 1,
+            "wg": "01a1ee56-5e00-7342-8ef3-e59bb5fa9e61"
+          },
+          "sig": "s0blToPQtSB1PNRULRl4UnMd1rv3oD-i_nLIgSDkNpD-QSiZUDOQ2yrV8VDs6-vWlja8Uvf7OsD91SHPXmMCBw"
+        },
+        "founder": "kXFuuhKH_nn8LR95VybiWX0P_cQGsOZ60__pYMTiIPs",
+        "log": {
+          "count": 27,
+          "name": "main"
+        },
+        "now": "2026-11-21T15:20:00.000Z",
+        "platform": {
+          "count": 11,
+          "name": "platform",
+          "root": "flreDWHapOqP0qAdJnkgS3gVEPg6X5d2wvpTGXopERI"
+        }
+      },
+      "error": "author_not_writer",
+      "name": "hub_E7_session_not_local",
       "op": "check_event_hub"
     },
     {
@@ -5401,6 +5524,45 @@
         }
       },
       "name": "settings",
+      "scope_key": "9wly8cPvqLhH1J_ZRV1SHccGOhv8rGigHozCyp4eoBw"
+    },
+    {
+      "args": {
+        "event": {
+          "ct": "W4wvxYn5RHIS_74Cv8i5HvD1piVDTMzJ3BVgtJJ6v-fn6kAjGlUI3PuEpj7Tw5AgFHMfkn-4JGz8",
+          "header": {
+            "alg": "A256GCM-HKDF",
+            "author": "01a1ee56-5e00-73dd-ae4f-2dc5614b7565",
+            "epoch": 2,
+            "id": "01a1ee56-5e00-7c4f-8785-90afb7e73d31",
+            "kind": "session.output",
+            "lh": 26,
+            "nonce": "lOt11KDggRBl3xcH",
+            "org": "01a1ee56-5e00-73e9-8b24-6445d80ea4cc",
+            "ref": "",
+            "salt": "Fjysv5gS5lcxslLtDTkvVLga_DPM_OI0nhfcSHmJ9lg",
+            "scope": "wg",
+            "scope_id": "01a1ee56-5e00-7342-8ef3-e59bb5fa9e61",
+            "session": "01a1ee56-5e00-7cd9-83cd-50d95b178a6a",
+            "task": "01a1ee56-5e00-7f21-94da-39780c950380",
+            "ts": "2026-11-21T13:40:00.000Z",
+            "v": 1,
+            "wg": "01a1ee56-5e00-7342-8ef3-e59bb5fa9e61"
+          },
+          "sig": "s0blToPQtSB1PNRULRl4UnMd1rv3oD-i_nLIgSDkNpD-QSiZUDOQ2yrV8VDs6-vWlja8Uvf7OsD91SHPXmMCBw"
+        },
+        "founder": "kXFuuhKH_nn8LR95VybiWX0P_cQGsOZ60__pYMTiIPs",
+        "log": {
+          "count": 27,
+          "name": "main"
+        },
+        "platform": {
+          "count": 11,
+          "name": "platform",
+          "root": "flreDWHapOqP0qAdJnkgS3gVEPg6X5d2wvpTGXopERI"
+        }
+      },
+      "name": "local_output",
       "scope_key": "9wly8cPvqLhH1J_ZRV1SHccGOhv8rGigHozCyp4eoBw"
     }
   ]

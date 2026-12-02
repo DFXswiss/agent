@@ -122,7 +122,8 @@ own computer and makes the session visible and operable on agent.dfx.swiss – n
      (`400 request_invalid`, pointer `/local`); the caller needs wg write. The main session is created `requested`
      with `local_session = true`, **no device**, `triggered_by` the caller (for an agent: its user); audit
      `task.create` with `local: true`. No scheduler, no `session.start` hint, no device state.
-   - `POST /v1/sessions/{session}/local {state, reason?, details?}` (`task:write`), only by the session's
+   - `POST /v1/sessions/{session}/local {state, reason?}` (`task:write`; the `details` of a session that did not take
+     go with its `session.status` event), only by the session's
      `triggered_by` or an agent of it and only for a local session: the transitions `requested → working`,
      `working → stopped`, `requested → failed`, and the heartbeat (same state). The answer names the pending control
      (`interrupt`, `stop` or none). A local session without a heartbeat for 10 minutes ends `failed` with reason

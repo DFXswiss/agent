@@ -223,7 +223,11 @@ def local_start(account: Account, local: Local, wg: str | None, attach: bool) ->
     name = tmux.session_name(session_id)
     target = localhost.target(name)
     # the session ID names Claude Code's transcript, the text log the bridge reads (E-46: never a terminal recording)
-    argv = [binary, "-S", str(socket), "new-session", "-d", "-s", name, "-c", local.cwd(), "--", claude]
+    # a directory ending in `;` gets a trailing `/` (the same directory): tmux reads an argument ending in `;` as the
+    # end of a command
+    cwd = local.cwd()
+    cwd = f"{cwd}/" if cwd.endswith(";") else cwd
+    argv = [binary, "-S", str(socket), "new-session", "-d", "-s", name, "-c", cwd, "--", claude]
     argv += ["--session-id", session_id]
     argv += [";", "set-option", "-t", target, localhost.TASK_OPTION, task]
     argv += [";", "set-option", "-t", target, localhost.USER_OPTION, account.user_id]

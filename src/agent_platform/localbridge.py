@@ -10,12 +10,15 @@ Every `TICK_S` the bridge
 
 - **adopts** every tmux session `s-<id>` whose `@dfx_user` is the signed-in person: the hub's session must be a live
   local session of the task `@dfx_task`; it reports `working` (`POST /v1/sessions/{session}/local`) and the session's
-  status line says `connected`. One that does not take - another task at the hub, a session that is no local session or
-  has ended - is not followed: the task says so (`session.status` `failed` `agent_start_failed` with `details
-  {local: "not_adopted", cause}`, where the hub still takes it) and so does the status line, never silently;
+  status line says `connected`; the answer may carry a control kept while the session was `requested`. One that does
+  not take - another task at the hub, a session that is no local session, has ended or whose report the hub refuses -
+  is not followed and not asked again while its tmux session lives: the task says so (`session.status` `failed`
+  `agent_start_failed` with `details {local: "not_adopted", cause}`, where the hub still takes it) and so does the
+  status line, never silently;
 - follows Claude Code's transcript (`localtranscript.LocalTranscript`: one bounded read per tick) and writes its records
   as `session.output` and `session.tool` events, signed by the person's agent and clipped like the runner's
   (`agent_runner.sessions.clip`); the keys of the stored records are kept, so a restarted bridge sends nothing twice;
+  a record the hub cannot take now stays pending, one it refuses for good (`_never_taken`) is dropped with a line;
 - reads the session's `session.input` events and writes a text message into the session (one bracketed paste, then
   Enter) when it verifies (E1-E5), its author is the person or one of the person's agents (an agent is never more and
   never less than its user), its signed time is at most `FRESH_S` from the clock, it was not handled before (the last
@@ -64,6 +67,8 @@ INPUT_FILE = "input-seq"
 INPUT_KIND = "session.input"
 LIVE = frozenset({"requested", "working"})
 NOT_ADOPTED = "agent_start_failed"
+TRANSIENT = frozenset({408, 409, 429})
+"""4xx answers that may pass later: a record refused with them stays pending."""
 
 
 @dataclass
@@ -90,7 +95,7 @@ class Bridge:
     """The bridge of one account (module docstring); tests replace the terminal, the clocks and the log."""
 
     account: Account
-    terminal: tmux.Tmux
+    terminal: localhost.Terminal
     socket: Path
     uid: int
     home: str
@@ -156,11 +161,15 @@ class Bridge:
                 os.mkdir(base, 0o700)
             transcript = LocalTranscript(session_id, config, cwd, base, self.uid, clock=self.clock)
         followed = Followed(session_id, task, wg, org, transcript, input_after=self._input_after(session_id))
-        if self._report(followed, "working") is None:
+        answer = self._report(followed, "working")
+        if answer is None:  # the hub refused it: not asked again while its tmux session lives
+            self._not_adopted(session_id, name, "hub_refused", report=False)
             return
         self.followed[session_id] = followed
         localhost.show_state(self.terminal, name, localhost.STATE_ADOPTED)
         self.line(f"adopted session_id={session_id}")
+        # a stop or interrupt sent while the session was still `requested` comes with this first answer
+        self._control(followed, answer.get("control"))
 
     def _not_adopted(self, session_id: str, name: str, cause: str, *, report: bool) -> None:
         """A session that did not take: its status line, its task (where the hub still takes it) and the log."""
@@ -210,7 +219,14 @@ class Bridge:
         try:
             for record in records:
                 body = dict(clip(record.kind, record.body))
-                self._post(followed.place(), record.kind, body)
+                try:
+                    self._post(followed.place(), record.kind, body)
+                except PlatformError as error:
+                    if not _never_taken(error):
+                        raise
+                    # the hub will never take this record: dropped, so it does not hold back the ones after it
+                    hub_error = error.fields.get("hub_error")
+                    self.line(f"send_refused session_id={followed.session_id} kind={record.kind} hub_error={hub_error}")
                 done.append(record)
         except PlatformError as error:
             self.line(f"send_failed session_id={followed.session_id} code={error.code}")
@@ -302,6 +318,13 @@ class Bridge:
                 self.line(f"input_failed session_id={followed.session_id}")
             return
         self.line(f"input_dropped session_id={followed.session_id} reason={reason}")
+
+
+def _never_taken(error: PlatformError) -> bool:
+    """The hub refused a record of the text log for good: a 4xx answer other than a timeout, a conflict or a rate
+    limit (those, a 5xx and an unreachable hub are asked again with the next tick)."""
+    status = error.fields.get("status")
+    return error.code == "hub_refused" and isinstance(status, int) and 400 <= status < 500 and status not in TRANSIENT
 
 
 def _fresh(stamp: object, now: float) -> bool:

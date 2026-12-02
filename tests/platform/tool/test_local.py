@@ -96,6 +96,7 @@ class Mac:
     on_path: dict[str, str] = field(default_factory=lambda: {"claude": "/usr/local/bin/claude"})
     answer: str = "1"
     now: list[float] = field(default_factory=lambda: [0.0])
+    folder: str = "/work"
 
     def make(self) -> local.Local:
         def sleep(seconds: float) -> None:
@@ -109,7 +110,7 @@ class Mac:
             which=self.on_path.get,
             uid=os.getuid,
             isatty=lambda: self.tty,
-            cwd=lambda: "/work",
+            cwd=lambda: self.folder,
             now=lambda: 0.0,
             sleep=sleep,
             clock=lambda: self.now[0],
@@ -163,6 +164,14 @@ def test_start_registers_a_local_task_without_device_and_starts_the_bridge(tmp_p
         ["/opt/homebrew/bin/tmux", "/opt/homebrew/bin/tmux", "-S", socket, "attach-session", "-t", f"=s-{SESSION}"]
     ]
     assert mac.said == []
+
+
+def test_a_directory_ending_in_a_semicolon_is_no_command_separator(tmp_path: Path) -> None:
+    """tmux reads an argument ending in `;` as the end of a command (review of #399): the directory gets a trailing
+    `/`, which names the same directory."""
+    mac = Mac(tmp_path, folder="/work/a;")
+    local.local_start(Account(), mac.make(), WG, attach=False)  # type: ignore[arg-type]
+    assert mac.run.calls[0][7:9] == ["-c", "/work/a;/"]
 
 
 def test_a_session_the_bridge_does_not_take_says_so_in_the_terminal(tmp_path: Path) -> None:

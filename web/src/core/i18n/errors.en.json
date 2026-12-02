@@ -327,7 +327,7 @@
   "local_unreachable": {
     "title": "Local session not reachable",
     "body": "Nothing was heard from the computer of this local session for 10 minutes: it slept, lost its network or was switched off.",
-    "action": "On that computer, reopen the session with \"agent-platform local open\" or start a new one with \"DFX Agent\"."
+    "action": "The session has ended here. On that computer, start a new one with \"DFX Agent\"; end the old Claude Code there if it still runs."
   },
   "log_accept": {
     "title": "Invalid acceptance",
