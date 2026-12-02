@@ -9,8 +9,9 @@
    the parameter into the instance's `lima.yaml`; the runner blanks it there right after the start, so the token is
    kept only in memory, in `$AGENT_RUNNER_HOME/vm/<vm_id>.token` (0600) and as hash in `runner.vm`.
 3. `GET /v1/health` through the forwarded socket every 100 ms until `state:"unassigned"` (30 s).
-4. Pool VMs only: the sandbox self-test (section 4.5). The Lima default user may not run anything as root in a
-   hardened clone, so the self-test comes in as a one-time Lima system provisioning step of the pool clone
+4. Pool VMs only: the sandbox self-test (section 4.5). It comes in as a one-time Lima system provisioning step of
+   the pool clone (designed when the Lima default user had no root in a hardened clone; since ADR-465 section 6 it
+   has, and the step stays: it runs before anything is assigned and needs no shell call)
    (`SELFTEST_SET`): at first boot it starts a transient unit after `agent-guest-api.service` that runs
    `agent_guest.sandbox.selftest` and leaves the JSON result in `/run/agent-pool-selftest/result.json`. The runner
    reads it with `limactl shell`; a failed or missing result deletes the VM, so a broken VM is never assigned. A

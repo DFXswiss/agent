@@ -192,6 +192,8 @@ def make_rig(tmp_path: Path, guest: Guest) -> Iterator[Callable[[str, tuple[str,
                 "AGENT_GUEST_BUILD_FILE": str(tmp_path / "missing-build.json"),
                 "AGENT_GUEST_CLAUDE_INSTALL_FILE": str(tmp_path / "missing-install.json"),
                 "AGENT_GUEST_CONTRACTS": str(REPO / "contracts"),
+                # the rig's tests wait for changes made without Write/Edit: the shortest reconciliation interval
+                "AGENT_GUEST_RECONCILE_SECONDS": "5",
             }
         )
         service = ControlService(config)
@@ -748,6 +750,7 @@ def crash(rig: Rig) -> None:
         if found.follower is not None:
             found.follower.stop()
     current.scans.close()  # the shared threads of the process end with it (HOT-55)
+    current.hints.close()
     current.follows.close()
     delivery.manager(rig.context).close()
     for name in ("_session_manager", "_capture", "_prompt_delivery"):
