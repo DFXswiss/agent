@@ -18,7 +18,7 @@
     },
     "subscriptions": {
       "type": "array",
-      "description": "the caller's own subscription records with samples in the span, by ID",
+      "description": "the caller's own subscription records with a sample in the span or before it, by ID",
       "items": {
         "type": "object",
         "properties": {
@@ -42,7 +42,7 @@
     },
     "operator": {
       "type": "array",
-      "description": "per organization the caller is an active member of and the platform log grants the operator's subscriptions (by ID): the token files of its active platform devices with samples in the span, by label",
+      "description": "per organization the caller is an active member of and the platform log grants the operator's subscriptions (by ID): the token files of its active platform devices with a sample in the span or before it, by label",
       "items": {
         "type": "object",
         "properties": {
@@ -64,7 +64,7 @@
                     "$ref": "#/$defs/operator_sample"
                   },
                   "minItems": 1,
-                  "maxItems": 400
+                  "maxItems": 401
                 }
               },
               "required": ["label", "samples"],

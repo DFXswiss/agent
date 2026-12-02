@@ -29,7 +29,8 @@ browser computes the figure for every point of the chart with the code of the pa
   /v1/me/subscriptions`), by ID. `operator`: per organization the caller is an active member of
   (`agent_hub.orgs.logs.member_orgs`) and the verified platform log grants the operator's subscriptions, the token files
   of its active platform devices (the scope of `GET /v1/orgs/{org}/quotas`) per label, the newest of its devices per
-  step; organizations by ID, labels by name. The browser decides gaps (a step in which no subscription of a provider
+  step (the sample before the span only for a file of a device's current snapshot: the files the page lists);
+  organizations by ID, labels by name. The browser decides gaps (a step in which no subscription of a provider
   was measured recently).
 """
 
@@ -96,10 +97,15 @@ OWN_BEFORE = (
 )
 """Per own record its newest sample before the span (through the primary key, one row each)."""
 OPERATOR_BEFORE = (
-    f"SELECT DISTINCT ON (o.label) o.label, o.at, o.entry FROM hub.operator_sample o"
-    f" WHERE o.device_id IN ({OPERATOR_DEVICES.replace('%s', '%(org)s')}) AND o.at < %(since)s"
-    " ORDER BY o.label, o.at DESC"
+    "SELECT DISTINCT ON (f.label) f.label, b.at, b.entry FROM ("
+    "SELECT q.device_id, e.value->>'name' AS label FROM hub.operator_quota q CROSS JOIN LATERAL"
+    f" jsonb_array_elements(q.snapshot) e WHERE q.device_id IN ({OPERATOR_DEVICES.replace('%s', '%(org)s')})) f"
+    " CROSS JOIN LATERAL (SELECT o.at, o.entry FROM hub.operator_sample o WHERE o.device_id = f.device_id"
+    " AND o.label = f.label AND o.bucket <= %(since)s AND o.at < %(since)s ORDER BY o.bucket DESC LIMIT 1) b"
+    " ORDER BY f.label, b.at DESC"
 )
+"""Per token file of the devices' current snapshots its newest sample before the span (through the primary key, one
+lookup per device and file), the newest of the devices per label."""
 
 
 def record_reading(connection: Connection, owner: UUID, subscription: UUID | None) -> None:

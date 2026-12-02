@@ -173,8 +173,8 @@ def test_the_primary_record_keeps_its_samples_with_its_limit(keys: Keys) -> None
     }
 
 
-def _snapshot(keys: Keys, at: str, *entries: Json) -> None:
-    assert keys.status("operator_quota", {"at": at, "subscriptions": list(entries)}) == ("ok", None)
+def _snapshot(keys: Keys, at: str, *entries: Json, device: Actor | None = None) -> None:
+    assert keys.status("operator_quota", {"at": at, "subscriptions": list(entries)}, device) == ("ok", None)
 
 
 def test_every_token_file_of_a_snapshot_keeps_its_sample(keys: Keys) -> None:
@@ -272,8 +272,21 @@ def test_the_history_lists_the_own_records_and_the_granted_token_files(keys: Key
         _reading(meter, writer, further, format_time(moment), window("seven_day", moment.minute))
         _reading(meter, reader, theirs, format_time(moment), window("seven_day", 1))
     assert meter.quota(writer.id, window("five_hour", 7), fetched=format_time(times[0])) == ("ok", None)
-    for moment in [since - timedelta(minutes=50), since - timedelta(minutes=10), *times]:
+    # a file only in an old snapshot of the device (no longer listed): no sample before the span
+    old = since - timedelta(minutes=50)
+    _snapshot(keys, format_time(old), _subscription("seat-old", "usable", fetched_at=format_time(old)))
+    for moment in [since - timedelta(minutes=10), *times]:
         _snapshot(keys, format_time(moment), _subscription("seat-a", "usable", fetched_at=format_time(moment)))
+    # a second platform device lists seat-a (read earlier) and seat-b (read only before the span)
+    keys.bill.platform(keys.device)
+    second = since - timedelta(minutes=20)
+    _snapshot(
+        keys,
+        format_time(second),
+        _subscription("seat-a", "exhausted", fetched_at=format_time(second)),
+        _subscription("seat-b", "usable", fetched_at=format_time(since - timedelta(minutes=30))),
+        device=keys.device,
+    )
     query = {"since": format_time(since), "until": format_time(since + timedelta(hours=1)), "step": "1800"}
     response = _history(writer, **query)
     assert response.status_code == 200, response.text
@@ -302,21 +315,25 @@ def test_the_history_lists_the_own_records_and_the_granted_token_files(keys: Key
     found = _history(writer, **query).json()
     [org] = found["operator"]
     assert org["org_id"] == keys.org
-    [seat] = org["subscriptions"]
-    assert seat["label"] == "seat-a"
-    assert [sample["at"] for sample in seat["samples"]] == [
-        format_time(since - timedelta(minutes=10)),
-        format_time(times[1]),
-        format_time(times[2]),
-    ]
-    assert seat["samples"][0]["entry"]["state"] == "usable"
+    files = {item["label"]: [sample["at"] for sample in item["samples"]] for item in org["subscriptions"]}
+    # before the span the newest of both devices (seat-a of 11:50 beats the second device's 11:40), then per step
+    assert files == {
+        "seat-a": [format_time(since - timedelta(minutes=10)), format_time(times[1]), format_time(times[2])],
+        "seat-b": [format_time(since - timedelta(minutes=30))],
+    }
+    assert [item["label"] for item in org["subscriptions"]] == ["seat-a", "seat-b"]
+    assert org["subscriptions"][0]["samples"][0]["entry"]["state"] == "usable"
     # a device that left the organization is no longer counted
     keys.execute(
         "UPDATE hub.org_member SET removed_seq = joined_seq + 100 WHERE org_id = %s AND principal_id = %s",
         keys.org,
         keys.issuer.id,
     )
-    assert _history(writer, **query).json()["operator"] == [{"org_id": keys.org, "subscriptions": []}]
+    [left] = _history(writer, **query).json()["operator"]
+    assert {item["label"]: [sample["at"] for sample in item["samples"]] for item in left["subscriptions"]} == {
+        "seat-a": [format_time(second)],
+        "seat-b": [format_time(since - timedelta(minutes=30))],
+    }
     # a person outside the organization sees no token files and none of the writer's records
     stranger = meter.scene.stranger
     assert _history(stranger, **query).json() == {**query, "step": 1800, "subscriptions": [], "operator": []}
