@@ -2,7 +2,7 @@
 // list, "Manage labels", the custom fields of the topic filter in the table, and the saved views (save as private or
 // shared, apply, save, rename, share, delete; only the author's own view is changed, a shared view of someone else is
 // listed and applied) – in jsdom against the core test world.
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import { b64uDecode } from '../../src/core/encoding/b64u';
@@ -253,6 +253,91 @@ describe('the dashboard of ADR-455', () => {
       group_by: fieldColumn(FIELD),
       collapsed: ['none'],
     });
+  });
+
+  it('applies the title filter and "Only not unique" of a view in the list as well', async () => {
+    const { t } = await world();
+    const C = '0190f000-0000-7000-8000-00000000000c';
+    const rowA = taskRow(t, {
+      task_id: A,
+      number: 1,
+      topic_id: TOPIC,
+      status: 'todo',
+      main_session_id: null,
+    }) as TaskRow;
+    const rowC = taskRow(t, {
+      task_id: C,
+      number: 3,
+      topic_id: TOPIC,
+      status: 'todo',
+      main_session_id: null,
+    }) as TaskRow;
+    const rowB = taskRow(t, { task_id: B, number: 2, status: 'todo', main_session_id: null }) as TaskRow;
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, (_body, target) => ({
+      tasks: target.includes(`topic=${TOPIC}`) ? [rowA, rowC] : [rowA, rowB],
+      next_before: null,
+    }));
+    const UNIQUE = '0190f000-0000-7000-8000-0000000000f2';
+    const TITLED = '0190f000-0000-7000-8000-0000000000d9';
+    const DOUBLED = '0190f000-0000-7000-8000-0000000000da';
+    putEvents(t.store, t.org, [
+      event(
+        t,
+        t.org,
+        { kind: 'topic.fields', ref: TOPIC },
+        {
+          fields: [{ id: UNIQUE, name: 'Key', type: 'text', unique: true }],
+        },
+      ),
+      event(
+        t,
+        t.org,
+        { kind: 'view.profile', ref: TITLED },
+        {
+          name: 'Titled list',
+          shared: false,
+          mode: 'list',
+          filters: { title: 'audit' },
+          columns: [],
+          sort: { column: 'activity', direction: 'desc' },
+        },
+      ),
+      event(
+        t,
+        t.org,
+        { kind: 'view.profile', ref: DOUBLED },
+        {
+          name: 'Doubled list',
+          shared: false,
+          mode: 'list',
+          filters: { topic: TOPIC, not_unique: true },
+          columns: [],
+          sort: { column: 'activity', direction: 'desc' },
+        },
+      ),
+    ]);
+    putEvents(t.store, t.wg, [
+      event(t, t.wg, { kind: 'task.meta', task: C }, { title: 'Rotate certificates' }),
+      event(t, t.wg, { kind: 'task.fields', task: A }, { values: { [UNIQUE]: 'K-1' }, labels: [] }),
+      event(t, t.wg, { kind: 'task.fields', task: C }, { values: { [UNIQUE]: ' k-1' }, labels: [] }),
+    ]);
+    mount(t);
+    await waitFor(() => expect(titles()).toEqual(['Audit logs', 'Rotate keys']));
+    // the title filter of a view narrows the list (contained, any case)
+    fireEvent.change(screen.getByTestId('views.select'), { target: { value: TITLED } });
+    await waitFor(() => expect(titles()).toEqual(['Audit logs']));
+    // "Only not unique": A and C hold one key over the whole topic
+    fireEvent.change(screen.getByTestId('views.select'), { target: { value: DOUBLED } });
+    expect(screen.getByTestId('tasks.overview')).toHaveAttribute('data-mode', 'list');
+    await waitFor(() => expect([...titles()].sort()).toEqual(['Rotate certificates', 'Rotate keys']));
+    // C's key changes: no task holds a value twice any more, the list is empty and says so
+    act(() =>
+      putEvents(t.store, t.wg, [
+        event(t, t.wg, { kind: 'task.fields', task: C }, { values: { [UNIQUE]: 'K-2' }, labels: [] }),
+      ]),
+    );
+    await waitFor(() => expect(screen.queryAllByTestId('tasks.row.title')).toHaveLength(0));
+    expect(screen.getByTestId('tasks.filter.reset')).toBeInTheDocument();
   });
 
   it('manages the labels of the organization', async () => {

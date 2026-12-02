@@ -17,6 +17,8 @@ import {
   editTaskFields,
   EMPTY_SET,
   readTaskFields,
+  scanQuietly,
+  selectTopicDuplicates,
   selectFieldsLocked,
   type FieldDef,
   FIELDS_MAX,
@@ -666,6 +668,51 @@ describe('findHolders', () => {
     ]);
     expect(await findHolders(v.context, { ...query, wgs: [v.wg] })).toEqual({ tasks: ['t150'], complete: true });
     expect(count).toBe(150);
+  });
+
+  it('names the tasks "not unique" over every task of the topic, per unique field', async () => {
+    const t = await taskWorld();
+    const unique: FieldDef = { id: 'ref', name: 'Ref', type: 'text', unique: true };
+    const plain: FieldDef = { id: 'note', name: 'Note', type: 'text' };
+    t.client
+      .on(`GET /v1/workgroups/${t.wg}/tasks`, () =>
+        page(
+          ['t1', 't2', 't3', 't4'].map((id) => row(t, { task_id: id, topic_id: TOPIC })),
+          null,
+        ),
+      )
+      .on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null }));
+    putEvents(t.store, t.wg, [
+      entry(t, t.wg, 1, { kind: 'task.fields', task: 't1' }, { values: { ref: 'A-1', note: 'x' }, labels: [] }),
+      entry(t, t.wg, 2, { kind: 'task.fields', task: 't2' }, { values: { ref: ' a-1 ', note: 'x' }, labels: [] }),
+      entry(t, t.wg, 3, { kind: 'task.fields', task: 't3' }, { values: { ref: 'B-1' }, labels: [] }),
+    ]);
+    const select = selectTopicDuplicates([t.wg], TOPIC, [unique, plain]);
+    // nothing read yet: no task of the topic is known
+    expect([...select(t.store.getState()).get('ref')!]).toEqual([]);
+    expect(await scanQuietly(t.context, [t.wg], TOPIC)).toBe(true);
+    const found = select(t.store.getState());
+    expect([...found.keys()]).toEqual(['ref']);
+    expect([...found.get('ref')!].sort()).toEqual(['t1', 't2']);
+    // the same map while the found tasks are the same
+    putEvents(t.store, t.wg, [entry(t, t.wg, 4, { kind: 'task.fields', task: 't4' }, { values: {}, labels: [] })]);
+    expect(select(t.store.getState())).toBe(found);
+    putEvents(t.store, t.wg, [
+      entry(t, t.wg, 5, { kind: 'task.fields', task: 't3' }, { values: { ref: 'A-1' }, labels: [] }),
+    ]);
+    expect([...select(t.store.getState()).get('ref')!].sort()).toEqual(['t1', 't2', 't3']);
+    // without a topic nothing is read
+    expect([...selectTopicDuplicates([t.wg], null, [unique])(t.store.getState()).get('ref')!]).toEqual([]);
+    // a scan that fails is answered with false, never a rejection
+    const broken = {
+      ...t.context,
+      store: {
+        getState: () => {
+          throw new Error('boom');
+        },
+      },
+    } as never;
+    expect(await scanQuietly(broken, [t.wg], TOPIC)).toBe(false);
   });
 
   it("is incomplete when a holder's set is locked or its workgroup's sets could not be read", async () => {

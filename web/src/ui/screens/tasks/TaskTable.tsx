@@ -55,6 +55,8 @@ export interface TaskTableProps {
   readonly githubRepo?: string;
   /** Filters of sealed columns in the browser (the dashboard's label filter, ADR-455; empty: none). */
   readonly columns?: readonly ColumnFilter[];
+  /** Only the rows of these tasks ("Only not unique" of the dashboard; null or absent: every row). */
+  readonly only?: ReadonlySet<string> | null;
   /** Show the workgroup of each row (lists of several workgroups). */
   readonly showWorkgroup?: boolean;
   /** The grouping of the dashboard (ADR-455 section 5a; absent: one list). */
@@ -146,6 +148,7 @@ export function TaskTable({
   githubOrg = '',
   githubRepo = '',
   columns = NO_COLUMNS,
+  only = null,
   showWorkgroup = false,
   group = null,
   empty,
@@ -165,7 +168,11 @@ export function TaskTable({
   );
   const select = useMemo(() => selectOverview(query), [query]);
   const view = useStore(select, app.store);
-  const rows = view.rows;
+  // "Only not unique" of the dashboard: just the rows of these tasks (null: every row)
+  const rows = useMemo(
+    () => (only === null ? view.rows : view.rows.filter((row) => only.has(row.task_id))),
+    [view.rows, only],
+  );
   const info = useRowInfo(rows);
   const now = useNow(true, 30_000);
   // the search and "only mine" need the titles and owners of every merged row, not only of the shown ones; a label

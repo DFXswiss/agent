@@ -34,7 +34,7 @@ import { TaskCounters, useTaskCounts } from './TaskCounters';
 import { StateFilter, TaskTable } from './TaskTable';
 import { hubKey, NO_FILTERS, type TicketFilterValues, TicketFilters, ticketFiltered } from './TicketFilters';
 import { selectLogs, useTopicsOf } from './tickets';
-import { useFieldDefs, useLabelsOf } from './fieldkit';
+import { useFieldDefs, useLabelsOf, useTopicDuplicates } from './fieldkit';
 import { GroupControl, type GroupProps, type Grouping, NO_GROUPING, useGroupName } from './Grouping';
 import { LabelsDialog } from './LabelsDialog';
 import { labelFilters, TableView } from './TableView';
@@ -143,10 +143,20 @@ export function OverviewScreen() {
   // the table orders by its sort (the hub's order where it has one, else the browser's over the latest activity)
   const listOrder = mode === 'table' ? ((hubOrder(table.sort) as Order | null) ?? 'activity') : order;
   const key = hubKey(filter, tickets, listOrder);
-  // the list applies the labels and the filters of custom fields as well (a view's `fields`, ADR-455 section 6)
+  // the list applies the labels, the filters of custom fields and the title filter as well (a view's `fields` and
+  // `title`, ADR-455 section 6)
   const listFilters = useMemo(
-    () => [...labelFilters(labels), ...table.filters.filter((item) => fieldOf(item.column) !== null)],
+    () => [
+      ...labelFilters(labels),
+      ...table.filters.filter((item) => fieldOf(item.column) !== null || item.column === 'title'),
+    ],
     [labels, table.filters],
+  );
+  // "Only not unique" in the list as in the table: the tasks whose unique text another task of the topic holds
+  const duplicated = useTopicDuplicates(wgs, topicOrg === null ? null : tickets.topic, fields);
+  const notUnique = useMemo(
+    () => (table.notUnique ? new Set([...duplicated.values()].flatMap((tasks) => [...tasks])) : null),
+    [table.notUnique, duplicated],
   );
   const loaded = useTaskCounts(listOrgs, key, picked, wgs);
   // the grouping of the list and the table (ADR-455 section 5a)
@@ -193,6 +203,7 @@ export function OverviewScreen() {
     search.trim() !== '' ||
     labels.length > 0 ||
     table.filters.length > 0 ||
+    table.notUnique ||
     ticketFiltered(tickets);
   const reset = () => {
     setChosenOrgs([]);
@@ -497,6 +508,7 @@ export function OverviewScreen() {
           githubOrg={tickets.githubOrg}
           githubRepo={tickets.githubRepo}
           columns={listFilters}
+          only={notUnique}
           showWorkgroup
           group={group}
           empty={empty}

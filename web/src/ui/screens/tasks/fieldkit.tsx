@@ -8,7 +8,9 @@ import {
   type FieldValue,
   loadFieldDefs,
   readTaskFields,
+  scanQuietly,
   selectDefsByTopic,
+  selectTopicDuplicates,
   selectFieldDefs,
   selectFieldsLocked,
   selectTaskFields,
@@ -75,6 +77,32 @@ export function useLabelsOf(orgs: readonly string[]): ReadonlyMap<string, readon
     for (const org of key.split(',')) loadLabels(app.tasks, org).catch(() => 0);
   }, [app, key]);
   const select = useMemo(() => selectLabelsOf(key), [key]);
+  return useStore(select, app.store);
+}
+
+/**
+ * The tasks "not unique" in `topic` (null: none) per unique text field of `fields`, over every task of the topic in
+ * `wgs` as the agent tool counts them: scans the topic once per input (`scanQuietly`), then reads the store.
+ */
+export function useTopicDuplicates(
+  wgs: readonly string[],
+  topic: string | null,
+  fields: readonly FieldDef[],
+): ReadonlyMap<string, ReadonlySet<string>> {
+  const { app } = useAppEnv();
+  const wgsKey = wgs.join(',');
+  const uniqueKey = fields
+    .filter((def) => def.type === 'text' && def.unique === true)
+    .map((def) => def.id)
+    .join(',');
+  useEffect(() => {
+    if (topic === null || uniqueKey === '' || wgsKey === '') return;
+    void scanQuietly(app.tasks, wgsKey.split(','), topic);
+  }, [app, wgsKey, topic, uniqueKey]);
+  const select = useMemo(
+    () => selectTopicDuplicates(wgsKey === '' ? [] : wgsKey.split(','), topic, fields),
+    [wgsKey, topic, fields],
+  );
   return useStore(select, app.store);
 }
 

@@ -16,7 +16,8 @@
 // - Unique text (`unique: true`): the hub cannot compare sealed values, so `findHolders` scans every task of the topic
 //   in the readable workgroups (hub filter `topic`, every page) and their `task.fields` before a value is written;
 //   `checkUnique` refuses a value another task holds and, when the scan could not finish, refuses to write at all.
-//   Two writers at the same moment can still collide: `duplicateTasks` names the tasks of a list holding one value.
+//   Two writers at the same moment can still collide: `duplicateTasks` names the tasks of a list holding one value,
+//   and `selectTopicDuplicates` the tasks "not unique" over every task of the topic (`scanTopic`), as the agent tool.
 // - `loadTaskFields` reads the `task.fields` pages of listed rows like the titles (`list.ts` `pullMissing`, bounded).
 import { uuid7 } from '../encoding/ids';
 import { eventsBefore, NEWEST, PAGE_MAX } from '../net/pages';
@@ -428,8 +429,68 @@ export interface Holders {
 }
 
 /**
+ * Reads every task of `topic` in the workgroups `wgs`: every page of each workgroup's list filtered by the topic (to
+ * the end), then their `task.fields`; `complete` is false when a list could not be read to the end.
+ */
+export async function scanTopic(
+  context: TasksContext,
+  wgs: readonly string[],
+  topic: string,
+): Promise<{ readonly rows: readonly TaskRow[]; readonly complete: boolean }> {
+  const key = filterKey({ topic });
+  const state = () => context.store.getState();
+  let complete = true;
+  for (const wg of wgs) {
+    if (taskList(state().tasks, wg, key).status !== 'ready') await loadTasks(context, wg, key);
+    // every page to the end; a page that fails or brings no rows ends the reading (incomplete)
+    while (taskList(state().tasks, wg, key).nextBefore !== null) {
+      if ((await loadTasks(context, wg, key, true)).length === 0) break;
+    }
+    const list = taskList(state().tasks, wg, key);
+    if (list.status !== 'ready' || list.nextBefore !== null) complete = false;
+  }
+  const rows = wgs.flatMap((wg) => taskList(state().tasks, wg, key).ids.map((id) => state().tasks.tasks[id]!));
+  await loadTaskFields(context, rows, Number.MAX_SAFE_INTEGER);
+  return { rows, complete };
+}
+
+/** `scanTopic` for a screen: never rejects (true when the scan ran, false when it failed). */
+export const scanQuietly = (context: TasksContext, wgs: readonly string[], topic: string): Promise<boolean> =>
+  scanTopic(context, wgs, topic).then(
+    () => true,
+    () => false,
+  );
+
+/**
+ * A selector of the tasks "not unique" in `topic` as the agent tool computes them: per unique text field of `fields`,
+ * the tasks of the topic in `wgs` (the topic's lists in the store, read by `scanTopic`) whose value another task of
+ * the topic holds too (trimmed, any case). The same map while the found tasks are the same; create it once per input.
+ */
+export function selectTopicDuplicates(
+  wgs: readonly string[],
+  topic: string | null,
+  fields: readonly FieldDef[],
+): (state: StoreState) => ReadonlyMap<string, ReadonlySet<string>> {
+  const unique = fields.filter((def) => def.type === 'text' && def.unique === true).map((def) => def.id);
+  const key = topic === null ? null : filterKey({ topic });
+  let last: { readonly signature: string; readonly found: ReadonlyMap<string, ReadonlySet<string>> } | null = null;
+  return (state) => {
+    const ids = key === null ? [] : wgs.flatMap((wg) => taskList(state.tasks, wg, key).ids.map((id) => [wg, id]));
+    const found = new Map(
+      unique.map((field): [string, ReadonlySet<string>] => [
+        field,
+        duplicateTasks(ids.map(([wg, id]) => [id!, selectTaskFields(wg!, id!)(state)?.values[field]])),
+      ]),
+    );
+    const signature = [...found].map(([field, tasks]) => `${field}:${[...tasks].sort().join(',')}`).join(';');
+    if (last === null || last.signature !== signature) last = { signature, found };
+    return last.found;
+  };
+}
+
+/**
  * The tasks of `topic` in the workgroups `wgs` whose value of `field` equals `value` (trimmed, any case), except
- * `task`: every page of each workgroup's list filtered by the topic (to the end), then their `task.fields`.
+ * `task` (`scanTopic`).
  */
 export async function findHolders(
   context: TasksContext,
@@ -441,21 +502,10 @@ export async function findHolders(
     readonly task: string | null;
   },
 ): Promise<Holders> {
-  const key = filterKey({ topic: query.topic });
   const state = () => context.store.getState();
-  let complete = true;
-  for (const wg of query.wgs) {
-    if (taskList(state().tasks, wg, key).status !== 'ready') await loadTasks(context, wg, key);
-    // every page to the end; a page that fails or brings no rows ends the reading (incomplete)
-    while (taskList(state().tasks, wg, key).nextBefore !== null) {
-      if ((await loadTasks(context, wg, key, true)).length === 0) break;
-    }
-    const list = taskList(state().tasks, wg, key);
-    if (list.status !== 'ready' || list.nextBefore !== null) complete = false;
-  }
-  const rows = query.wgs.flatMap((wg) => taskList(state().tasks, wg, key).ids.map((id) => state().tasks.tasks[id]!));
-  await loadTaskFields(context, rows, Number.MAX_SAFE_INTEGER);
-  const others = rows.filter((row) => row.task_id !== query.task);
+  const scanned = await scanTopic(context, query.wgs, query.topic);
+  let complete = scanned.complete;
+  const others = scanned.rows.filter((row) => row.task_id !== query.task);
   // a holder's set that is locked, or unknown while its workgroup's `task.fields` were not read to the end (a page
   // failed), leaves the check incomplete
   const unknown = (row: TaskRow) =>

@@ -206,12 +206,17 @@ function mount(
     readonly listKey?: string | null;
     readonly labels?: ReadonlyMap<string, readonly Label[]>;
     readonly group?: GroupProps;
+    readonly tickets?: TicketFilterValues;
   } = {},
 ): Seen {
-  const seen: Seen = { config: options.config ?? ALL, tickets: NO_FILTERS, labels: options.labelFilter ?? [] };
+  const seen: Seen = {
+    config: options.config ?? ALL,
+    tickets: options.tickets ?? NO_FILTERS,
+    labels: options.labelFilter ?? [],
+  };
   function Harness() {
     const [config, setConfig] = useState<TableConfig>(seen.config);
-    const [tickets, setTickets] = useState<TicketFilterValues>(NO_FILTERS);
+    const [tickets, setTickets] = useState<TicketFilterValues>(seen.tickets);
     const [labels, setLabels] = useState<readonly string[]>(seen.labels);
     seen.config = config;
     seen.tickets = tickets;
@@ -480,6 +485,38 @@ describe('the table view', () => {
     fireEvent.click(screen.getByTestId('table.filter.duplicates'));
     expect(screen.getByTestId('table.filter.duplicates')).not.toBeChecked();
     expect(rows()).toHaveLength(2);
+  });
+
+  it('counts "not unique" over every task of the topic, not only the loaded rows (as the agent tool)', async () => {
+    const { t, rowA } = await world();
+    const C = '0190f000-0000-7000-8000-00000000000c';
+    const rowC = taskRow(t, {
+      task_id: C,
+      number: 3,
+      topic_id: TOPIC,
+      main_session_id: null,
+      state: 'idle',
+    }) as TaskRow;
+    // the shown list holds A and B; the topic's own list (read by the scan) holds A and C, and C holds A's key
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, (_body, target) => ({
+      tasks: target.includes(`topic=${TOPIC}`) ? [rowA, rowC] : [rowA, { ...rowA, task_id: B, topic_id: null }],
+      next_before: null,
+    }));
+    putEvents(t.store, t.wg, [
+      event(t, t.wg, { kind: 'task.fields', task: C }, { values: { [F.id]: 'Sec-001 ' }, labels: [] }),
+    ]);
+    mount(t, { tickets: { ...NO_FILTERS, topic: TOPIC }, listKey: null });
+    await waitFor(() =>
+      expect(
+        t.client.of(`GET /v1/workgroups/${t.wg}/tasks`).some((call) => call.target.includes(`topic=${TOPIC}`)),
+      ).toBe(true),
+    );
+    await waitFor(() =>
+      expect(within(cell(A, fieldColumn(F.id))).getByTestId('table.hint')).toHaveAttribute('data-hint', 'duplicate'),
+    );
+    expect(within(cell(B, fieldColumn(F.id))).queryByTestId('table.hint')).toBeNull();
+    fireEvent.click(screen.getByTestId('table.filter.duplicates'));
+    await waitFor(() => expect(rows().map((row) => row.dataset.task)).toEqual([A]));
   });
 
   it('keeps the rows of a sort by a column that is not shown', async () => {

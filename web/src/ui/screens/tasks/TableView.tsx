@@ -75,7 +75,7 @@ import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { personName } from '../../names/names';
 import { useAppEnv } from '../../shell/context';
-import { FieldInput, type RawValue, rawOf, valueError, valueHints, valueText } from './fieldkit';
+import { FieldInput, type RawValue, rawOf, useTopicDuplicates, valueError, valueHints, valueText } from './fieldkit';
 import { useDirectories } from './hooks';
 import { LabelPicker } from './LabelsDialog';
 import { scanPages, useSearchScan } from './scan';
@@ -834,18 +834,21 @@ export function TableView(props: TableViewProps) {
       sort.direction,
     );
   }, [view.rows, sort, columns, cells, names, t]);
-  // a unique text column: the loaded rows whose value another loaded row holds too (two writers at the same moment,
-  // ADR-455 section 2) show "not unique", and "Only not unique" keeps just them
+  // a unique text column: the rows whose value another task of the topic holds too (ADR-455 section 2, as the agent
+  // tool counts it: every task of the topic filter's topic, `useTopicDuplicates`; and among the loaded rows, two
+  // writers at the same moment) show "not unique", and "Only not unique" keeps just them
+  const topic = props.tickets.topic === '' || props.tickets.topic === NONE ? null : props.tickets.topic;
+  const inTopic = useTopicDuplicates(wgs, topic, fields);
   const duplicates = useMemo(
     () =>
       new Map(
-        columns.flatMap((column, index): [string, ReadonlySet<string>][] =>
-          names.field(column)?.unique === true
-            ? [[column, duplicateTasks(view.rows.map((row) => [row.task_id, cells.get(row.task_id)![index]]))]]
-            : [],
-        ),
+        columns.flatMap((column, index): [string, ReadonlySet<string>][] => {
+          if (names.field(column)?.unique !== true) return [];
+          const loaded = duplicateTasks(view.rows.map((row) => [row.task_id, cells.get(row.task_id)![index]]));
+          return [[column, new Set([...loaded, ...(inTopic.get(fieldOf(column)!) ?? [])])]];
+        }),
       ),
-    [columns, names, cells, view.rows],
+    [columns, names, cells, view.rows, inTopic],
   );
   // every loaded row that passes "Only not unique" (a value of a shown unique column another row holds) – none is ever
   // cut; the page renders `limit` of them at a time
