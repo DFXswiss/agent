@@ -189,7 +189,7 @@ def test_the_rotation_of_a_removed_or_replaced_agent_is_owed_by_its_user() -> No
 
 
 def test_agents_added_alongside_stay_next_to_each_other() -> None:
-    """ADR-MULTI: `bot`, `bot8` and `bot9` of alice are active at once; revoking `bot8` leaves the two others."""
+    """ADR-432: `bot`, `bot8` and `bot9` of alice are active at once; revoking `bot8` leaves the two others."""
     log = _verify(alongside_builder().entries)
     alice, bob = pid("alice"), pid("bob")
     both = log.state_at(4)
@@ -224,7 +224,7 @@ def test_an_agent_added_alongside_supersedes_nobody_in_other_logs() -> None:
     assert readers == {pid("alice"), pid("bot"), pid("bot8"), pid("bot9"), pid("bot11")}
     replacing = LogBuilder(pid("org/b"))
     replacing.genesis(default_wg=pid("wg/b"))
-    replacing.agent_add("alice", "bot11", "alice", 4)  # the form before ADR-MULTI supersedes every lower generation
+    replacing.agent_add("alice", "bot11", "alice", 4)  # the form before ADR-432 supersedes every lower generation
     revoked = wraps.revoked_agents([first, _verify(replacing.entries).state])
     assert revoked == {pid("bot"), pid("bot8"), pid("bot9")}
 

@@ -12,7 +12,7 @@ ceremony created (the passkey gesture), at most `GESTURE_SECONDS` before - excep
 user's own hosted orchestrator, which the user's browser session confirms without that login (ADR-320 section 2,
 `hosted.skip_gesture`).
 
-Any number of orchestrators per user (ADR-MULTI, superseding concept idea 34 and ADR-056 section 4 on this point): a
+Any number of orchestrators per user (ADR-432, superseding concept idea 34 and ADR-056 section 4 on this point): a
 user may have any number of `confirmed` or `active` agents. A confirmation revokes no other agent; an agent ends only
 by an explicit revocation (`revoke`: the person in the settings or `agents revoke`, `session_ended` for an
 orchestrator on the platform, `unclaimed`) or by the recovery of an account without a passkey (`replaced`, the only
@@ -379,7 +379,7 @@ def confirm(
     """Confirm an open pairing for `user` by the browser session of the pairing-tagged login (the passkey gesture),
     or - `by_agent` - by the active agent of an account without a passkey (KOR-62: nobody's approval to ask; refused
     with `403 forbidden` once the account has a passkey, concept idea 34). The user's other agents stay as they are
-    (ADR-MULTI: no agent is replaced or revoked by a confirmation). A repeat with identical values is idempotent
+    (ADR-432: no agent is replaced or revoked by a confirmation). A repeat with identical values is idempotent
     (`changed` False). A remote pairing needs `handover_ct` (`400 handover_required`), a loopback pairing
     refuses it (`400 handover_unexpected`). The new form (`own`) is checked by `check_own`; the old form (`bundle_ct`)
     only from the agent of an account without a passkey (a browser gets `409 client_outdated`). The log batches of

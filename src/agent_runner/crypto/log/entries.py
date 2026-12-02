@@ -6,7 +6,7 @@ formats, signing texts, signatures and entry hashes.
 Entry `{"body": {...}, "sig": b64u}` (plus `"inv_sig"` exactly on `accept`). `genesis` and `accept` may carry the
 optional member `agent` `{id, pub{kem,sig}, gen, cert}` (ADR-082: the entry also adds the user's agent and is signed
 by the agent's key); `agent_add` adds an agent `{subject, user, pub{kem,sig}, gen, cert}`. Both may carry
-`alongside: true` (ADR-MULTI): the agent is added next to the user's other agents instead of replacing them.
+`alongside: true` (ADR-432): the agent is added next to the user's other agents instead of replacing them.
 `sig = Ed25519_by(P || label || canonical(body))` with label `log\\0` (membership) or `platform-log\\0` (platform).
 Entry hash `b64u(SHA-256(canonical(entry)))` over the whole entry including signatures; `prev` of the next entry is
 this hash.
@@ -92,7 +92,7 @@ def _gen(value: object) -> object:
     return require_int(value, 1, MAX_GEN)
 
 
-def _alongside(value: object) -> object:  # ADR-MULTI: present only as `true`
+def _alongside(value: object) -> object:  # ADR-432: present only as `true`
     if value is not True:
         fail("header_invalid")
     return value
@@ -260,7 +260,7 @@ def _type_fields(body: dict[str, object]) -> dict[str, Check]:
         own["platform_seq"] = _seq
     if kind in ("genesis", "accept") and "agent" in body:
         own["agent"] = _agent
-    if kind == "agent_add" and "alongside" in body:  # ADR-MULTI
+    if kind == "agent_add" and "alongside" in body:  # ADR-432
         own["alongside"] = _alongside
     return own
 

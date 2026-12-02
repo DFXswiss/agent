@@ -21,7 +21,7 @@
 // Agents (ADR-082 sections 1 and 9): an agent is a sub-principal of its user (`parent`), added by `agent_add` or the
 // `agent` member of `genesis`/`accept`. It has no role, access or assignment of its own: every right resolves
 // through `acting` (the parent of an agent, else the principal itself), so each active agent of a user reads exactly
-// what its user reads; a user may have any number of them (`activeAgents`, ADR-MULTI: an agent added `alongside`
+// what its user reads; a user may have any number of them (`activeAgents`, ADR-432: an agent added `alongside`
 // leaves the others as they are, one added without it replaces them). An agent is active while it is not removed and
 // its parent is an active member; `remove` of a user removes all its active agents at the same `seq`
 // (`removedWithUser`); only such an agent may come back with its user.
@@ -268,7 +268,7 @@ export interface Principal {
   readonly removedByOwner: boolean;
   /** Users: the agent that signed the user's `genesis`/`accept` (its revocation withdraws the consent). */
   readonly joinAgent: string | null;
-  /** Agents: added next to the user's other agents (ADR-MULTI); false: its addition replaced every earlier agent of
+  /** Agents: added next to the user's other agents (ADR-432); false: its addition replaced every earlier agent of
    *  the user (ADR-082 section 1), in this log and - through a higher generation - in every other log. */
   readonly alongside: boolean;
 }
@@ -441,7 +441,7 @@ export class OrgState implements OrgStateFields {
     return this.principals.get(principal)?.parent ?? principal;
   }
 
-  /** The active agents of `user`, by generation (ADR-MULTI: any number). */
+  /** The active agents of `user`, by generation (ADR-432: any number). */
   activeAgents(user: string): Principal[] {
     return this.agentsOf(user)
       .filter((p) => this.member(p.id) !== null)
@@ -725,7 +725,7 @@ export function entrySubject(body: Readonly<Record<string, unknown>>): string {
 
 /**
  * The principals that may lose access by an entry (ADR-082): its subject and the active agents (in `before`) of the
- * subject, or for `agent_add` of the agent's user (replaced unless the entry is `alongside`, ADR-MULTI; an agent that
+ * subject, or for `agent_add` of the agent's user (replaced unless the entry is `alongside`, ADR-432; an agent that
  * keeps its access adds nothing to R).
  */
 export function losers(before: OrgState, body: Readonly<Record<string, unknown>>): Set<string> {

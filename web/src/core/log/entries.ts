@@ -68,13 +68,21 @@ function pub(value: unknown): unknown {
 /** The generation of an agent certificate (ADR-082 section 9.1). */
 const gen: Check = (value) => F.requireInt(value, 1, MAX_EPOCH);
 
-/** The optional `agent` member of `genesis`/`accept`: `{id, pub, gen, cert}`. */
+/** `alongside` (ADR-432): present only as `true`. */
+const alongside: Check = (value) => {
+  if (value !== true) fail('header_invalid');
+  return value;
+};
+
+/** The optional `agent` member of `genesis`/`accept`: `{id, pub, gen, cert}`, optionally `alongside: true`. */
 function agentMember(value: unknown): unknown {
-  const fields = F.requireKeys(value, AGENT_KEYS);
+  const extra = isPlainObject(value) && Object.hasOwn(value, 'alongside');
+  const fields = F.requireKeys(value, extra ? [...AGENT_KEYS, 'alongside'] : AGENT_KEYS);
   F.uuid(fields.id);
   pub(fields.pub);
   gen(fields.gen);
-  return bodySig(fields.cert);
+  bodySig(fields.cert);
+  return extra ? alongside(fields.alongside) : fields.cert;
 }
 
 function oneOf(...allowed: string[]): Check {
@@ -215,6 +223,7 @@ function typeFields(body: Body): Record<string, Check> {
   if ((type === 'device_assign' || type === 'device_assign_org') && Object.hasOwn(body, 'platform_seq'))
     own.platform_seq = seq;
   if ((type === 'genesis' || type === 'accept') && Object.hasOwn(body, 'agent')) own.agent = agentMember;
+  if (type === 'agent_add' && Object.hasOwn(body, 'alongside')) own.alongside = alongside; // ADR-432
   return own;
 }
 

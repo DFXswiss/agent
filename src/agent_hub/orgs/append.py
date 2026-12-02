@@ -28,7 +28,7 @@
    to an org that has such an assignment, only when every active device of the org after the batch reports the
    feature `log.org_assign` on its live channel (`409 peer_outdated`, ADR-075 §5: older runners cannot read the new
    entries); likewise `log.support` for the support release (ADR-096) and `log.agents_alongside` for a batch that adds
-   an agent `alongside` or adds a device to an org whose log holds such an entry (ADR-MULTI);
+   an agent `alongside` or adds a device to an org whose log holds such an entry (ADR-432);
 7. the events of the batch through `agent_hub.events.store.append_events` (E1-E9 against the log after the batch,
    after its epochs are stored so that E6 sees the new rotation time).
 
@@ -332,7 +332,7 @@ def require_support_feature(
 
 
 def alongside(body: Body) -> bool:
-    """An `agent_add`, or a `genesis`/`accept` with an `agent` member, that adds its agent `alongside` (ADR-MULTI)."""
+    """An `agent_add`, or a `genesis`/`accept` with an `agent` member, that adds its agent `alongside` (ADR-432)."""
     if body["type"] == "agent_add":
         return body.get("alongside") is True
     member = body.get("agent") if body["type"] in ("genesis", "accept") else None
@@ -340,7 +340,7 @@ def alongside(body: Body) -> bool:
 
 
 def require_alongside(entries: Sequence[object]) -> None:
-    """ADR-MULTI: a new agent is always added `alongside` (`409 client_outdated` otherwise): the hub no longer revokes
+    """ADR-432: a new agent is always added `alongside` (`409 client_outdated` otherwise): the hub no longer revokes
     a user's other agents when one is added, so an entry that would replace them in the log is refused."""
     for entry in entries:
         body = _body(entry)
@@ -354,7 +354,7 @@ def require_alongside(entries: Sequence[object]) -> None:
 def require_alongside_feature(
     connection: Connection, before: VerifiedLog | None, after: VerifiedLog, bodies: Sequence[Body]
 ) -> None:
-    """ADR-MULTI: `409 peer_outdated` (with `detail.devices`) for a batch that adds an agent `alongside` while an active
+    """ADR-432: `409 peer_outdated` (with `detail.devices`) for a batch that adds an agent `alongside` while an active
     device of the org has not announced `log.agents_alongside`, and for a batch that adds a device (other than by its
     own `accept`) to an org whose log already holds such an entry: an older runner would stop at the unknown member."""
     if not any(alongside(cast(Body, entry["body"])) for entry in after.entries):

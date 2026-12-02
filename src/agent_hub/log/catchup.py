@@ -4,7 +4,7 @@ Any key holder computes from the verified log the recipients that are entitled t
 but have no wrap yet, restricted to the wraps it may create (W1/W2). Older epochs are wrapped only on request
 (section 5.10), with one exception: an admin that reads a workgroup by inheritance gets **every** epoch of it
 (`catch_up_epochs`, ADR-058 section 2: an admin reads the whole workgroup, its history included). Each active agent of
-a user (ADR-082 section 9.4, ADR-MULTI) gets what its user gets, and in addition every slot its user has since its current
+a user (ADR-082 section 9.4, ADR-432) gets what its user gets, and in addition every slot its user has since its current
 membership (`agent_slots`: also older epochs delivered on request or after a promotion, but none current before the
 user's last `accept`/`admit`). A person of the support roster (ADR-096) gets every epoch of every workgroup released
 to support (`support_slots`), so a person that joins support later receives the existing releases from any online
@@ -54,7 +54,7 @@ def support_slots(state: OrgState, roster: Roster) -> set[WrapSlot]:
 
 def agent_slots(log: VerifiedLog, existing: Iterable[WrapSlot]) -> set[WrapSlot]:
     """Every slot of a user implies the same slot for each of the user's active agents (ADR-082 section 9.4,
-    ADR-MULTI), for the epochs since the user's current membership: an epoch at least the one current when the user
+    ADR-432), for the epochs since the user's current membership: an epoch at least the one current when the user
     (re)joined."""
     state = log.state
     return {

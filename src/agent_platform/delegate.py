@@ -80,7 +80,7 @@ def delegation(
     kem = b64u_decode(pub["kem"], 32)
     if user_ct is None:
         user_ct = agent_crypto.seal_user(kem, secret, agent_id, user, user_pub=identity.public(), cert=cert)
-    # ADR-MULTI: the new agent joins the user's other agents, none is replaced
+    # ADR-432: the new agent joins the user's other agents, none is replaced
     add = {"type": "agent_add", "subject": agent_id, "user": user, "pub": pub, "gen": gen, "cert": cert, "alongside": True}
     batches = [_batch(account, org, add) for org in _orgs(account)]
     cred = [

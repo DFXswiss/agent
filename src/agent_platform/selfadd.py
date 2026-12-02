@@ -5,7 +5,7 @@ An agent with its own identity is a sub-principal of its user in every log of th
 was admitted by somebody else (`admit`), accepted an invitation in a browser, or founded an organization there. For
 every organization of `GET /v1/me` whose verified log has the user as an active member and not this agent, the tool
 appends `agent_add{by: itself, alongside: true}` with its certificate and generation (signed with its own key, L5;
-ADR-MULTI: the user's other agents in that log stay). The agent holds no key of that organization yet: the keys
+ADR-432: the user's other agents in that log stay). The agent holds no key of that organization yet: the keys
 follow by catch-up from their holders; the batch wraps only what the agent already holds (`agent_history`, the keys
 it learned). A refusal (for example a generation that log does not allow any more) is reported per org.
 """

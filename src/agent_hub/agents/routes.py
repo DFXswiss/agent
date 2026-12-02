@@ -6,7 +6,7 @@
   user's certificate of this pairing must name (`store.next_gen`, ADR-082 section 9.1).
 - `POST /v1/me/agents` (browser session; agent of an account without a passkey): the user confirms with the session
   of the pairing-tagged login (the passkey gesture). The new agent joins the user's other orchestrators; none of them
-  is revoked (ADR-MULTI, `store.confirm`). The agent of an account without a passkey (an account of an agent alone,
+  is revoked (ADR-432, `store.confirm`). The agent of an account without a passkey (an account of an agent alone,
   KOR-62) confirms another agent, with no gesture; the agent of an account with a passkey gets
   `403 forbidden`, an own-identity agent too (it holds no identity that could sign a certificate). The new form
   (ADR-082 section 2) carries `gen`, `cert`, `user_ct`, `batches` and `cred_wraps` instead of `bundle_ct`; the

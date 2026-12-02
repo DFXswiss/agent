@@ -1,4 +1,4 @@
-# ADR-MULTI: Any number of orchestrators per person
+# ADR-432: Any number of orchestrators per person
 
 Status: Accepted (2026-12-02, decision of the owner, [E-50](../KONZEPT.md#e-50)). Supersedes
 [ADR-082](082-agent-own-identity.md) §3 ("Exactly one, also in the logs") and, where they say that a new agent replaces

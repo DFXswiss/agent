@@ -26,9 +26,9 @@ Agents (ADR-082): an agent is a sub-principal of its user (`kind` and `role` `ag
 generation). `acting(p)` is the parent of an agent, else `p`; every right of an agent (`is_admin`, `explicit_access`,
 `wg_access`, `inherited`, `can_write_wg`, `can_read`) is the right of its parent, so the active agent of a user reads
 exactly what the user reads. An agent never has a role, explicit access or assignments of its own and never counts as
-an admin (`admins`). A user may have any number of active agents (`agents_of`, ADR-MULTI): an agent added `alongside`
+an admin (`admins`). A user may have any number of active agents (`agents_of`, ADR-432): an agent added `alongside`
 leaves the user's other agents as they are; an agent added without it replaces every active agent of the user (the
-rule of ADR-082 before ADR-MULTI, kept for the entries written under it). `remove` of a user removes all its active
+rule of ADR-082 before ADR-432, kept for the entries written under it). `remove` of a user removes all its active
 agents at the same `seq` (`removed_with_user`); only such an agent may come back with its user.
 
 Support (ADR-096): `support_grant`/`support_revoke` release a workgroup to the support team (`support`: `wg -> (access,
@@ -101,7 +101,7 @@ class Principal:
     join_agent: str | None = None
     """Users: the agent that signed the user's `genesis`/`accept` (its revocation withdraws the consent)."""
     alongside: bool = False
-    """Agents: added next to the user's other agents (ADR-MULTI); False: its addition replaced every earlier agent of
+    """Agents: added next to the user's other agents (ADR-432); False: its addition replaced every earlier agent of
     the user (ADR-082 section 1), in this log and - through a higher generation - in every other log."""
 
     @property
@@ -183,7 +183,7 @@ class OrgState:
         return found if found is None or found.parent is None else self.member(found.parent)
 
     def agents_of(self, user: str) -> list[Principal]:
-        """The active agents of `user`, by generation (ADR-MULTI: any number)."""
+        """The active agents of `user`, by generation (ADR-432: any number)."""
         return sorted((p for p in self.principals.values() if p.parent == user and p.active), key=lambda p: p.gen or 0)
 
     def is_admin(self, principal: str) -> bool:

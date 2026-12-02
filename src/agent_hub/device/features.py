@@ -34,7 +34,7 @@ profile to a task while an active device assigned to a workgroup of the org has 
 platform role `support` (the hub refuses to append them while an active device - of the org, or for the platform log
 of any kind - has not announced it: an older runner would stop at the unknown type or value).
 
-`log.agents_alongside` (ADR-MULTI): the runner verifies agents added `alongside` (several agents per user). The hub
+`log.agents_alongside` (ADR-432): the runner verifies agents added `alongside` (several agents per user). The hub
 refuses a batch with such an entry while an active device of the org has not announced it, and a batch that adds a
 device (other than by its own `accept`) to an org whose log already holds one (`agent_hub.orgs.append`,
 `409 peer_outdated`): an older runner would stop at the unknown member.
@@ -68,7 +68,7 @@ LOG_POLICY = "log.policy"
 LOG_SUPPORT = "log.support"
 """The runner verifies the support release (ADR-096): `support_grant`/`support_revoke` and the role `support`."""
 LOG_AGENTS_ALONGSIDE = "log.agents_alongside"
-"""The runner verifies `agent_add` and the `agent` member with `alongside: true` (ADR-MULTI)."""
+"""The runner verifies `agent_add` and the `agent` member with `alongside: true` (ADR-432)."""
 VM_CHOICE = "vm.choice"
 """The runner chooses the VM of each session and names it in `session_transition` (ADR-075 section 4)."""
 GITHUB_IDENTITIES = "github.identities"

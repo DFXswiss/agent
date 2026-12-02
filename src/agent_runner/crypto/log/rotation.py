@@ -8,7 +8,7 @@ assigned workgroup) }. The `cred` scope is never in R (the owner's browser rotat
 only on the two membership states; platform decertification is handled by the hub (`rotation_pending`), not here.
 
 An entry can take access from more than its subject (ADR-082): the active agents of a user lose what their user
-loses, and an `agent_add` without `alongside` removes the user's previous agents (ADR-MULTI). `losers` names them, `lost` is the union
+loses, and an `agent_add` without `alongside` removes the user's previous agents (ADR-432). `losers` names them, `lost` is the union
 of their R, and `self_owed` says when that R is owed by the others (`OrgState.pending`) instead of the batch: a
 principal that leaves (`remove` by the subject itself, or of a user by its own agent) or an admin that demotes itself
 (`role` by the user or its agent).
@@ -43,7 +43,7 @@ def entry_subject(body: Mapping[str, object]) -> str:
 
 def losers(before: OrgState, body: Mapping[str, object]) -> frozenset[str]:
     """The principals that may lose access by the entry: its subject and the active agents (in `before`) of the
-    subject, or for `agent_add` of the agent's user (replaced unless the entry is `alongside`, ADR-MULTI; an agent
+    subject, or for `agent_add` of the agent's user (replaced unless the entry is `alongside`, ADR-432; an agent
     that keeps its access adds nothing to R)."""
     subject = entry_subject(body)
     return frozenset({subject, *(agent.id for agent in before.agents_of(str(body.get("user", subject))))})

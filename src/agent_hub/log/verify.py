@@ -28,9 +28,9 @@ key (`log_genesis`/`log_accept` otherwise; `inv_sig` unchanged) and add the agen
 (`log_agent`): `user` is an active user member; `by` is the user or the subject; the subject is no principal of the
 org, except an agent of the same user with the same keys and generation that was removed with its user; `cert` is
 valid under the user's signing key in the state before the entry. The generation and the effect depend on
-`alongside` (ADR-MULTI):
+`alongside` (ADR-432):
 
-- without it (the form of ADR-082 before ADR-MULTI): `gen` is greater than the generation of every other agent of the
+- without it (the form of ADR-082 before ADR-432): `gen` is greater than the generation of every other agent of the
   user in the log, and every active agent of the user is replaced (removed at the same `seq`);
 - with `alongside: true`: `gen` differs from the generation of every other agent of the user in the log and is greater
   than the generation of every agent of the user added without `alongside` (an agent such an entry superseded never
@@ -94,7 +94,7 @@ def _signer(body: Body, own: str) -> str:
 
 
 def _add_agent(state: OrgState, user: str, agent: Body, seq: int) -> OrgState:
-    """The agent rule of ADR-082 sections 1 and 9.1 and ADR-MULTI (`log_agent`): without `alongside` the new agent
+    """The agent rule of ADR-082 sections 1 and 9.1 and ADR-432 (`log_agent`): without `alongside` the new agent
     replaces every active agent of the user, with it the user's other agents stay."""
     agent_id, gen, pub = cast(str, agent["id"]), cast(int, agent["gen"]), cast(dict[str, str], agent["pub"])
     alongside = agent.get("alongside") is True
@@ -432,7 +432,7 @@ def _remove(state: OrgState, body: Body, seq: int) -> OrgState:
     # an agent removed by its user, the user's agent or itself is revoked in every log (`wraps.revoked_agents`)
     by_owner = found.parent is not None and state.acting(by) == found.parent
     principals = {**state.principals, subject: replace(found, removed_seq=seq, removed_by_owner=by_owner)}
-    for agent in state.agents_of(subject):  # "with its user" (ADR-082 section 9.2), every one of them (ADR-MULTI)
+    for agent in state.agents_of(subject):  # "with its user" (ADR-082 section 9.2), every one of them (ADR-432)
         principals[agent.id] = replace(agent, removed_seq=seq, removed_with_user=True)
     after = replace(
         state,

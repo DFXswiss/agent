@@ -236,7 +236,7 @@ class Account:
 
     def agent_member(self) -> dict[str, object]:
         """The `agent` member of the user's `genesis`/`accept` in mode "own" (the agent signs the entry; ADR-082
-        section 1; `alongside`: the user's other agents stay, ADR-MULTI), else nothing."""
+        section 1; `alongside`: the user's other agents stay, ADR-432), else nothing."""
         if self.identity is not None:
             return {}
         gen = int(self.state["gen"])

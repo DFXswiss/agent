@@ -144,7 +144,7 @@ class LogBuilder:
     ) -> Json:
         """`agent_add` of `agent` for `user` by `by` (the user or the agent itself); `cert` changes the arguments of
         the certificate (`signer`, `agent`, `pub`, `user`, `gen` as labels or values); `alongside` keeps the user's
-        other agents (ADR-MULTI)."""
+        other agents (ADR-432)."""
         return self.add(
             "agent_add",
             by,
@@ -270,7 +270,7 @@ def certificate(
 
 
 def agent_member(agent: str, user: str, gen: int, *, alongside: bool = False, **cert: Any) -> Json:
-    """The `agent` member of `genesis`/`accept`: `{id, pub, gen, cert}`, plus `alongside: true` (ADR-MULTI)."""
+    """The `agent` member of `genesis`/`accept`: `{id, pub, gen, cert}`, plus `alongside: true` (ADR-432)."""
     member = {"id": pid(agent), "pub": pub(agent), "gen": gen, "cert": certificate(agent, user, gen, **cert)}
     return {**member, "alongside": True} if alongside else member
 
@@ -513,7 +513,7 @@ WB = pid("wg/b")
 
 
 def alongside_builder() -> LogBuilder:
-    """A log with several agents per user (ADR-MULTI): alice founds the org through `bot` (the form before ADR-MULTI),
+    """A log with several agents per user (ADR-432): alice founds the org through `bot` (the form before ADR-432),
     bob joins through `bot2` added `alongside`; alice adds `bot8` and `bot9` adds itself next to `bot`, all three
     active; alice revokes `bot8` alone (`bot` and `bot9` stay), the owed rotations follow by `bot9` and `bot`; bob's
     `bot10` without `alongside` still replaces `bot2`."""
@@ -1239,7 +1239,7 @@ def _agents_args(count: int, name: str = "agents", **extra: object) -> Json:
 
 
 def _alongside_log_part(ctx: Context, alongside: LogBuilder) -> tuple[Json, list[Json]]:
-    """log.json, ADR-MULTI: the valid log with several agents per user (heads, projections, the revoked agents and the
+    """log.json, ADR-432: the valid log with several agents per user (heads, projections, the revoked agents and the
     credential readers of its final state) and the negatives of the `alongside` rule."""
     verified = verify.verify_log(alongside.entries, sig_pk("alice"))
     neg = ctx.negative

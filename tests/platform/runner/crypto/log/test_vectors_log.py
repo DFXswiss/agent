@@ -281,7 +281,7 @@ def test_agents_log_valid_chain_and_projections() -> None:
 
 
 def test_alongside_log_valid_chain_projections_and_readers() -> None:
-    """ADR-MULTI: the log with several agents per user reproduces its heads and projections, its revoked agents and
+    """ADR-432: the log with several agents per user reproduces its heads and projections, its revoked agents and
     the credential readers of its final state."""
     data = load("log")
     ctx = context(data)
