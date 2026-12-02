@@ -178,11 +178,11 @@ async def _on(run: Run, held: AsyncConnection[Any] | None) -> AsyncIterator[Asyn
         yield conn
 
 
-async def sync_wraps(run: Run, *, counting: bool = False, held: AsyncConnection[Any] | None = None) -> int:
+async def sync_wraps(run: Run, *, counting: bool = False, lent: AsyncConnection[Any] | None = None) -> int:
     """Fetch and store new wraps; returns the number of keys stored.
 
     `counting`: this call is a reconcile run, which counts towards `REFRESH_TRIES` (the inbox's calls never judge a
-    wrap whose logs could not be refreshed). `held`: the caller's connection (the inbox holds one while it verifies),
+    wrap whose logs could not be refreshed). `lent`: the caller's connection (the inbox holds one while it verifies),
     so no second connection of the pool is asked for (review of HOT-42)."""
     answer = await run.sync.client.request("GET", TARGET)
     wraps = wire.array(answer.get("wraps"), "wraps")
@@ -190,7 +190,7 @@ async def sync_wraps(run: Run, *, counting: bool = False, held: AsyncConnection[
     kem = run.context.identity.keys.kem_key()
     stored = 0
     refreshed: bool | None = None  # outcome of this run's log refresh (None: not needed yet)
-    async with _on(run, held) as conn:
+    async with _on(run, lent) as conn:
         held = await held_slots(conn)
         for raw in wraps:
             wrap = raw if isinstance(raw, dict) else {}

@@ -60,6 +60,7 @@ class StartGate:
     clock: Callable[[], float] = time.monotonic
     running: int = 0
     queue: list[_Waiter] = field(default_factory=list)
+
     @property
     def waiting(self) -> int:
         return len(self.queue)

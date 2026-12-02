@@ -82,7 +82,7 @@ def test_the_inbox_fetches_wraps_on_the_connection_it_holds(rig: Rig, monkeypatc
                 await conn.execute("DELETE FROM runner.scope_key")
                 with monkeypatch.context() as patched:
                     patched.setattr(wraps, "session", no_second)
-                    assert await wraps.sync_wraps(run, held=conn) == 2
+                    assert await wraps.sync_wraps(run, lent=conn) == 2
             assert await held(env) == [("org", spec.org, 1, "wrap"), ("wg", spec.default_wg, 1, "wrap")]
 
     asyncio.run(body())

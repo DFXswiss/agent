@@ -246,7 +246,8 @@ def _starts(snapshot: Snapshot) -> list[Metric]:
         "agent_runner_device_session_starts", "Session starts and resumes running or waiting for their turn."
     )
     longest = _gauge(
-        "agent_runner_device_session_start_wait_seconds_max", "Wait of the oldest session start or resume still waiting."
+        "agent_runner_device_session_start_wait_seconds_max",
+        "Wait of the oldest session start or resume still waiting.",
     )
     if queue is not None:
         starts.add((("state", "running"),), queue.running)

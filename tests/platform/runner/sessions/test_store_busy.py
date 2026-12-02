@@ -74,7 +74,7 @@ def test_a_start_taken_up_again_keeps_the_path_of_its_first_run(rig: Rig) -> Non
                 raise PoolTimeout()
             return await real(**kwargs)
 
-        found.guest.health = health
+        setattr(found.guest, "health", health)  # noqa: B010 - a method replaced on the fake
         report = await Starter(found.session_env).start(desired())
         assert report.started
         assert any("start_deferred" in line for line in found.lines)
