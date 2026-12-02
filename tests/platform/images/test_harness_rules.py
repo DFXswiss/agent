@@ -133,6 +133,17 @@ MANDATORY = [
     "its result, complete log and exit code are kept and visible to the user.",
     "bring them into your workspace with `workvm_sync` direction `from_vm` first.",
     "you run in the work VM without asking.",
+    # Owner decision of 2026-12-02: when and in which order sessions request test runs
+    "### Test runs",
+    "Test runs share the capacity of every session on the platform. Request them deliberately:",
+    "Test finished states, not intermediate steps you are still changing.",
+    "Test in stages: first the fast checks (lint, format, type check); only when they pass, the tests your change"
+    " touches; the full suite once, on the final state, before you report the work as ready.",
+    "At most one test run per task at a time, including the runs of your subagents.",
+    "Do not test the same commit twice unless the platform aborted the run.",
+    'When a run ends with "No capacity for a work VM became free in time" or is refused, request again at the earliest'
+    " after 15 minutes, and meanwhile work on something that needs no test run.",
+    'When and in which order: section "Test runs" above',
     "Use the browser of the work VM with `mcp__platform__workvm_browse` for automation, tests and apps running in"
     " the work VM",
     "Neither is recorded nor watched by the user",

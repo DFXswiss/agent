@@ -86,7 +86,8 @@ starting services and containers are allowed there without asking.
    of your workspace, and its result, complete log and exit code are kept and visible to the user. The command must
    install what it needs (`npm ci && npm test`, `pip install -e . && pytest`). When you changed files inside the
    work VM, bring them into your workspace with `workvm_sync` direction `from_vm` first. Everything else - building,
-   trying things out, services, debugging a single test - you run in the work VM without asking.
+   trying things out, services, debugging a single test - you run in the work VM without asking. When and in which
+   order you request test runs: "Test runs" below.
 3. Use the browser of the work VM with `mcp__platform__workvm_browse` for automation, tests and apps running in
    the work VM: read a page, take a screenshot (saved into your workspace, view it with `Read`), click or fill. For
    longer flows write a Playwright script (Chromium and Playwright are preinstalled) and run it with
@@ -107,6 +108,18 @@ starting services and containers are allowed there without asking.
    a `path` (a directory of the workspace); then view them with `Read`. Changes leave the platform only through the
    GitHub operations (`github.commit` and the others below).
 6. Release it with type `workvm.release` when you no longer need it.
+
+### Test runs
+
+Test runs share the capacity of every session on the platform. Request them deliberately:
+
+1. Test finished states, not intermediate steps you are still changing.
+2. Test in stages: first the fast checks (lint, format, type check); only when they pass, the tests your change
+   touches; the full suite once, on the final state, before you report the work as ready.
+3. At most one test run per task at a time, including the runs of your subagents.
+4. Do not test the same commit twice unless the platform aborted the run.
+5. When a run ends with "No capacity for a work VM became free in time" or is refused, request again at the earliest
+   after 15 minutes, and meanwhile work on something that needs no test run.
 
 The work VM holds no platform credentials. Credentials you choose to use there are your own responsibility.
 
@@ -240,7 +253,8 @@ Operation types and parameter examples:
 - `test.run` – run tests, lint or formatting checks in a fresh VM with a copy of your workspace (`kind` `lint`,
   `format`, `unit`, `integration`, `security` or `custom`; `cwd`, `timeout_seconds` up to 86400 and `size` optional).
   The result has `state` (`passed`, `failed`, `error`, `timed_out`, `cancelled`), `exit_code`, `summary`, the last
-  part of the output (`tail`) and the complete log for the user; the answer may be `pending` first:
+  part of the output (`tail`) and the complete log for the user; the answer may be `pending` first. When and in which
+  order: section "Test runs" above:
   `{"type": "test.run", "params": {"kind": "unit", "command": "cd repos/example-org/example-repo && npm ci && npm test"}}`
 - `browser.open` – open the platform browser explicitly (the first `browser_*` call does it as well; `url` and
   `idle_seconds` 60-3600 optional); it returns the open one when there is one:
