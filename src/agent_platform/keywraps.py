@@ -7,9 +7,10 @@ recipient is entitled now and that the user may wrap (W1/W2), with the scope key
 slots of the newest `CK` epoch for devices the verified logs entitle to it. Recipient keys come from the verified log,
 never from the hub. The wraps go out in one `POST /v1/wraps`; nothing is sent when nothing is left.
 
-`--trust` (ADR-082 section 9.1 as amended, `trust.org_trust`): first the person's explicit confirmation of the org - the
-`trust` entry, only while the org waits for it because the agent that joined it for the user was replaced or
-disconnected - so the catch-up then gives the org's devices the user's current `CK` (`trusted`: whether it appended).
+`--trust "<org name>"` (ADR-082 section 9.1 as amended, `trust.org_trust`): first the person's explicit confirmation of
+the org, by its exact verified name - the `trust` entry, only while the org waits for it because the agent that joined
+it for the user was replaced or disconnected - so the catch-up then gives the org's devices the user's current `CK`
+(`trusted`: whether it appended).
 
 Support (ADR-096): for an org with an active release, the persons of the support roster of the verified platform log
 (`support_roster`) are recipients of every epoch of a released workgroup the user holds (W2 with the roster), sealed to
@@ -116,9 +117,9 @@ def org_catch_up(account: Account, org: str) -> dict[str, Any]:
 
 
 def _catch_up(account: Account, args: Any, context: Context) -> dict[str, Any]:
-    if not args.trust:
+    if args.trust is None:
         return org_catch_up(account, args.org)
-    trusted = trust.org_trust(account, args.org)
+    trusted = trust.org_trust(account, args.org, args.trust)
     return {**org_catch_up(account, args.org), "trusted": trusted["changed"], "name": trusted["name"]}
 
 
@@ -128,12 +129,13 @@ def register(tree: Tree) -> None:
         group,
         "catch-up",
         _catch_up,
-        "wrap the org's keys for members and devices still without them; --trust first confirms an org an agent of"
-        " yours joined, after that agent was replaced or disconnected, so its devices receive your credentials again"
-        " (ADR-082; `status` lists the orgs that wait)",
+        'wrap the org\'s keys for members and devices still without them; --trust "<org name>" first confirms, by its'
+        " exact name and only after the person confirmed it, an org an agent of theirs joined that was replaced or"
+        " disconnected since, so its devices receive their credentials again (ADR-082; `status` lists the orgs that"
+        " wait)",
         example="agent-platform org catch-up --org <org_id>",
         words="nachholen schlüssel fehlende verteilen mitglieder missing keys distribute vertrauen bestaetigen trust"
         " confirm organization credentials devices",
     )
     sub.add_argument("--org", required=True)
-    sub.add_argument("--trust", action="store_true")
+    sub.add_argument("--trust", metavar="ORG_NAME")

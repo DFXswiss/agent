@@ -209,6 +209,15 @@ def test_only_the_users_explicit_confirmation_anchors_a_membership_an_agent_join
     assert device not in wraps.cred_readers([_verify(cleaned.entries).state, other], alice)
     cleaned.add("trust", "alice", subject=alice)  # 22
     assert device in wraps.cred_readers([_verify(cleaned.entries).state, other], alice)
+    # alice's own confirmation stays: `bot`, superseded elsewhere but still active here, cannot withdraw it with a
+    # `trust` of its own (the entry is valid and changes nothing)
+    kept = agents_builder()
+    kept.add("trust", "alice", subject=alice)  # 20
+    kept.add("trust", "bot", subject=alice)  # 21
+    kept_log = _verify(kept.entries)
+    assert kept_log.state.principals[alice].anchor == alice
+    assert kept_log.states[-1].principals == kept_log.states[-2].principals
+    assert device in wraps.cred_readers([kept_log.state, other], alice)
     # nobody else confirms for alice: another member, an admin for another user, an agent of another user
     for by, subject in (("bob", "alice"), ("alice", "bob"), ("bot5", "alice"), ("alice", "device")):
         foreign = agents_builder()

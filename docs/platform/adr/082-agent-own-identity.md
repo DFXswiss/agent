@@ -225,15 +225,20 @@ ADR-071 §3; the recovering agent then holds the identity again.
    an active user member), sets `anchor` to its signer; the consent of a membership whose join agent is revoked is then
    judged by that anchor - the user, or an agent that is not revoked (`wraps.anchored`). A client writes it only after
    the person confirmed that organization by name: in the web app under Settings → Connected agents → "Organizations
-   to confirm" (`core/org/trust.ts`, the dialog names the organization), in the agent tool with
-   `agent-platform org catch-up --org <org_id> --trust` (`status` lists the organizations that wait,
-   `wraps.unconfirmed`, and the upkeep names them before every writing command, `unconfirmed_orgs`). Until then the
-   organization stays out of `cred_readers`; after it, the catch-up wraps the user's current `CK` to its devices, so no
-   credential rotation is needed. Nothing confirms by itself: the agent's own `agent_add` (the tool's self-add), the
+   to confirm" (`core/org/trust.ts`; the list and the dialog name the organization by its verified name, and "Confirm"
+   stays disabled while that name is not known), in the agent tool with
+   `agent-platform org catch-up --org <org_id> --trust "<org name>"`, which refuses unless the name is the
+   organization's exact verified name (`org_name_mismatch`), so an agent cannot confirm without the person having named
+   the organization (`status` lists the organizations that wait, `wraps.unconfirmed`, and the upkeep names them before
+   every writing command, `unconfirmed_orgs`, each with the question the agent must ask the person first). Until then
+   the organization stays out of `cred_readers`; after it, the catch-up wraps the user's current `CK` to its devices, so
+   no credential rotation is needed. Nothing confirms by itself: the agent's own `agent_add` (the tool's self-add), the
    `agent_add` batch of a re-pairing and the clean-up that removes a revoked agent from the logs never set an anchor.
-   An anchor whose signer is revoked later (the confirming agent is superseded too) gives no consent any more; one of
-   the user's own key stays. No other principal can confirm for the user: another member, an admin, a device, an agent
-   of another user, a removed or superseded agent (`log_rights`). The clean-up's removal of a superseded agent never
+   An anchor whose signer is revoked later (the confirming agent is superseded too) gives no consent any more; the
+   user's own confirmation stays: a later `trust` changes nothing then, so an agent that is superseded elsewhere but
+   still active in that log cannot withdraw it (its own anchor would give no consent anyway). No other principal can
+   confirm for the user: another member, an admin, a device, an agent of another user, a removed agent
+   (`log_rights`). The clean-up's removal of a superseded agent never
    blocks a later confirmation: the anchor is judged independently of how the join agent was revoked. A membership the
    user joined by its own key needs no confirmation, and a user admitted without its own join (ADR-060) cannot
    consent this way - it joins again with its own invitation. The hub accepts `trust` only while every active device of

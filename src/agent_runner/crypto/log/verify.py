@@ -35,8 +35,9 @@ in the state before the entry. An active agent of the user with a lower generati
 its active agent at the same `seq`; an agent is removed by itself (leaving), its user (or the user's agent) or an admin;
 `remove`/`role` by a principal whose subject is the author's user counts as the user leaving or demoting itself
 (`rotation.self_owed`). `trust {subject}` (ADR-082 section 9.1 as amended): the user (or its active agent, `acting(by)
-== subject`) confirms its membership in this org explicitly; `anchor` becomes the entry's signer (`log_rights` for
-anybody else, or a subject that is no active user member). Nothing else anchors a membership.
+== subject`) confirms its membership in this org explicitly; `anchor` becomes the entry's signer, except that the
+user's own confirmation stays (a later `trust` by an agent, e.g. a superseded one still active in this log, changes
+nothing); `log_rights` for anybody else, or a subject that is no active user member. Nothing else anchors.
 When a user (or its agent) removes its agent, or an `agent_add` replaces it, the R of that agent is owed by the user
 (`OrgState.agent_owed`): the user or its active agent may `rotate` those scopes without the admin or write right; a
 `rotate` clears the scope from `agent_owed` and from `pending`.
@@ -477,11 +478,14 @@ def _agent_add(state: OrgState, body: Body, entry: Body, seq: int) -> OrgState:
 
 def _trust(state: OrgState, body: Body) -> OrgState:
     """`trust {subject}`: the user, or its active agent acting for it, confirms the user's membership in this org
-    (ADR-082 section 9.1 as amended); `anchor` becomes the signer. The clients write it only after the person confirmed
-    the org by name; an `agent_add`, a re-pairing or a clean-up never anchors."""
+    (ADR-082 section 9.1 as amended); `anchor` becomes the signer, but the user's own confirmation stays: an agent that
+    is still active here although it is superseded elsewhere cannot withdraw it. The clients write it only after the
+    person confirmed the org by name; an `agent_add`, a re-pairing or a clean-up never anchors."""
     by, subject = cast(str, body["by"]), cast(str, body["subject"])
     member = state.member(subject)
     _rights(member is not None and member.kind == USER and state.acting(by) == subject)
+    if cast(Principal, member).anchor == subject:
+        return state
     return replace(state, principals={**state.principals, subject: replace(cast(Principal, member), anchor=by)})
 
 

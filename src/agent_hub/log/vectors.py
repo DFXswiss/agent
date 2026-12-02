@@ -2623,6 +2623,7 @@ def build_wraps() -> Json:
             "agents_repaired": agent_section.pop("agents_repaired"),
             "agents_trusted": agent_section.pop("agents_trusted"),
             "agents_join_revoked": agent_section.pop("agents_join_revoked"),
+            "agents_trust_kept": agent_section.pop("agents_trust_kept"),
             "agents_other_org_gen3": agent_section.pop("agents_other_org_gen3"),
             **{name: log.entries for name, log in revocation_logs.items()},
             "support": support_builder().entries,
@@ -2672,12 +2673,18 @@ def _confirmation_logs(ctx: Context, agents: LogBuilder) -> list[tuple[str, int,
     revoked_join.add("remove", "alice", subject=pid("bot"))  # 20
     revoked_join.agent_add("alice", "bot6", "alice", 2)  # 21
     revoked_join.add("trust", "alice", subject=pid("alice"))  # 22
+    # alice confirmed the org herself; `bot`, superseded elsewhere but still active here, signs `trust` as well: her own
+    # confirmation stays, so the device stays a reader
+    kept = agents.copy()
+    kept.add("trust", "alice", subject=pid("alice"))  # 20
+    kept.add("trust", "bot", subject=pid("alice"))  # 21
     found = [
         ("agents_self_added", AGENTS_COUNT + 1, self_added),
         ("agents_repaired", AGENTS_COUNT + 1, repaired),
         ("agents_trusted", AGENTS_COUNT + 2, trusted),
         ("agents_other_org_gen3", 3, third),
         ("agents_join_revoked", AGENTS_COUNT + 3, revoked_join),
+        ("agents_trust_kept", AGENTS_COUNT + 2, kept),
     ]
     for name, _count, builder in found:
         ctx.logs[name] = builder.entries
@@ -2690,7 +2697,7 @@ def _agent_wraps_part(ctx: Context, agents: LogBuilder, edge: LogBuilder) -> tup
     agents_ref = {"log": _ref("agents", AGENTS_COUNT), "founder": founder}
     other_ref = {"log": _ref("agents_other_org", 2), "founder": founder}
     confirmation = _confirmation_logs(ctx, agents)
-    self_added_ref, repaired_ref, trusted_ref, third_ref, revoked_join_ref = (
+    self_added_ref, repaired_ref, trusted_ref, third_ref, revoked_join_ref, kept_ref = (
         {"log": _ref(name, count), "founder": founder} for name, count, _builder in confirmation
     )
 
@@ -2718,6 +2725,7 @@ def _agent_wraps_part(ctx: Context, agents: LogBuilder, edge: LogBuilder) -> tup
         ("cred_superseding_agent", cred("alice", "bot6", [agents_ref, other_ref])),
         ("cred_device_of_org_the_user_confirmed", cred("alice", "device", [trusted_ref, other_ref])),
         ("cred_device_of_org_confirmed_after_the_clean_up", cred("alice", "device", [revoked_join_ref, other_ref])),
+        ("cred_device_kept_when_the_old_agent_signs_trust", cred("alice", "device", [kept_ref, other_ref])),
     ):
         ctx.run("check_cred_wrap", case)
         cred_valid.append({"name": name, "args": case})
@@ -2785,6 +2793,7 @@ def _agent_wraps_part(ctx: Context, agents: LogBuilder, edge: LogBuilder) -> tup
             ([trusted_ref, other_ref], "alice"),
             ([trusted_ref, third_ref], "alice"),
             ([revoked_join_ref, other_ref], "alice"),
+            ([kept_ref, other_ref], "alice"),
             ([agents_ref], "bob"),
             ([agents_ref], "carol"),
         )

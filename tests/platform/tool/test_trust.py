@@ -1,8 +1,9 @@
-"""`agent-platform org catch-up --org <org_id> --trust` (ADR-082 section 9.1 as amended, `agent_platform.trust`): the
-organizations an agent of the user joined for it and that wait for the person's confirmation since that agent was
-superseded, the `trust` entry the command plans only for such an organization before its catch-up, and the reminder
-the upkeep gives before every writing command. The logs are built with the reference builders
-(`agent_runner.crypto.log.vectors`) and verified by the copied verifier."""
+"""`agent-platform org catch-up --org <org_id> --trust "<org name>"` (ADR-082 section 9.1 as amended,
+`agent_platform.trust`): the organizations an agent of the user joined for it and that wait for the person's
+confirmation since that agent was superseded, with the question the agent must ask; the `trust` entry the command plans
+only for such an organization and only with its exact verified name, before its catch-up; and the reminder the upkeep
+gives before every writing command. The logs are built with the reference builders (`agent_runner.crypto.log.vectors`)
+and verified by the copied verifier."""
 
 from __future__ import annotations
 
@@ -72,27 +73,43 @@ def planned(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, list[dict[str, o
 
 
 def test_an_org_a_superseded_agent_joined_waits_for_the_persons_confirmation() -> None:
-    stub = Stub({v.ORG: founded_by_agent(), v.ORG_B: superseding()}, {v.ORG: "Acme"})
-    command = f"agent-platform org catch-up --org {v.ORG} --trust"
-    assert trust.pending(stub) == [{"org_id": v.ORG, "name": "Acme", "command": command}]  # type: ignore[arg-type]
+    stub = Stub({v.ORG: founded_by_agent(), v.ORG_B: superseding()}, {v.ORG: "Acme Labs"})
+    (waiting,) = trust.pending(stub)  # type: ignore[arg-type]
+    assert waiting["org_id"] == v.ORG
+    assert waiting["name"] == "Acme Labs"
+    assert waiting["command"] == f"agent-platform org catch-up --org {v.ORG} --trust 'Acme Labs'"
+    assert waiting["ask"].startswith("Ask the person whether they belong to the organization 'Acme Labs' on purpose")
+    assert "never on your own" in waiting["ask"]
     # without the superseding log nothing is revoked: nothing waits
     assert trust.pending(Stub({v.ORG: founded_by_agent()})) == []  # type: ignore[arg-type]
-    # an org whose log cannot be read now is left out; its name may be unknown
+    # an org whose log cannot be read now is left out; its name may be unknown, then the command names no org name
     unread = Stub({v.ORG: founded_by_agent(), v.ORG_B: superseding()}, listed=[v.ORG, v.ORG_B, v.W1])
-    assert trust.pending(unread) == [{"org_id": v.ORG, "name": None, "command": command}]  # type: ignore[arg-type]
+    (nameless,) = trust.pending(unread)  # type: ignore[arg-type]
+    assert (nameless["org_id"], nameless["name"]) == (v.ORG, None)
+    assert nameless["command"] == f'agent-platform org catch-up --org {v.ORG} --trust "<org name>"'
 
 
 def test_org_trust_plans_the_trust_entry_only_where_it_waits(monkeypatch: pytest.MonkeyPatch) -> None:
     seen = planned(monkeypatch)
     stub = Stub({v.ORG: founded_by_agent(), v.ORG_B: superseding()}, {v.ORG: "Acme", v.ORG_B: "Beta"})
-    done = trust.org_trust(stub, v.ORG)  # type: ignore[arg-type]
+    # only with the org's exact verified name, the name the person confirmed
+    for wrong in ("Acme Corp", "acme", ""):
+        with pytest.raises(PlatformError) as mismatch:
+            trust.org_trust(stub, v.ORG, wrong)  # type: ignore[arg-type]
+        assert (mismatch.value.code, mismatch.value.fields) == ("invalid_argument", {"reason": "org_name_mismatch"})
+    assert seen == []
+    done = trust.org_trust(stub, v.ORG, " Acme ")  # type: ignore[arg-type]
     assert seen == [(v.ORG, [{"type": "trust", "subject": ALICE}])]
     assert done == {"org_id": v.ORG, "changed": False, "name": "Acme"}
     # an org that does not wait (alice joined it by her own key): nothing is planned
-    assert trust.org_trust(stub, v.ORG_B)["changed"] is False  # type: ignore[arg-type]
+    assert trust.org_trust(stub, v.ORG_B, "Beta")["changed"] is False  # type: ignore[arg-type]
     assert seen[-1] == (v.ORG_B, None)
+    # an org whose name is not known cannot be confirmed
+    with pytest.raises(PlatformError) as unnamed:
+        trust.org_trust(Stub(stub.logs), v.ORG, "Acme")  # type: ignore[arg-type]
+    assert unnamed.value.fields == {"reason": "org_name_mismatch"}
     with pytest.raises(PlatformError) as malformed:
-        trust.org_trust(stub, "not-an-id")  # type: ignore[arg-type]
+        trust.org_trust(stub, "not-an-id", "Acme")  # type: ignore[arg-type]
     assert malformed.value.code == "invalid_argument"
 
 
@@ -101,7 +118,7 @@ def test_the_upkeep_names_the_orgs_that_wait_and_reports_a_failing_check(monkeyp
     monkeypatch.setattr(selfadd, "add_everywhere", lambda account: ([], []))
     monkeypatch.setattr(upkeep, "_orgs", lambda account, report: [])
     monkeypatch.setattr(credkey, "rotate_if_owed", lambda account: {"status": "not_owed"})
-    waiting = [{"org_id": v.ORG, "name": "Acme", "command": f"agent-platform org catch-up --org {v.ORG} --trust"}]
+    waiting = [{"org_id": v.ORG, "name": "Acme", "ask": "Ask the person", "command": "agent-platform org catch-up"}]
     monkeypatch.setattr(trust, "pending", lambda account, orgs: waiting)
     report: Json = {}
     upkeep.prepare(None, report)  # type: ignore[arg-type]
@@ -123,8 +140,8 @@ def test_the_upkeep_names_the_orgs_that_wait_and_reports_a_failing_check(monkeyp
 def test_catch_up_with_trust_confirms_first_and_without_it_never(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[str] = []
 
-    def confirmed(account: Any, org: str) -> Json:
-        calls.append(f"trust {org}")
+    def confirmed(account: Any, org: str, name: str) -> Json:
+        calls.append(f"trust {org} {name}")
         return {"org_id": org, "changed": True, "seq": 3, "rotated": [], "name": "Acme"}
 
     def caught_up(account: Any, org: str) -> Json:
@@ -133,11 +150,11 @@ def test_catch_up_with_trust_confirms_first_and_without_it_never(monkeypatch: py
 
     monkeypatch.setattr(trust, "org_trust", confirmed)
     monkeypatch.setattr(keywraps, "org_catch_up", caught_up)
-    trusting = SimpleNamespace(org=v.ORG, trust=True)
+    trusting = SimpleNamespace(org=v.ORG, trust="Acme")
     done = keywraps._catch_up(None, trusting, None)  # type: ignore[arg-type]
     assert done == {"org_id": v.ORG, "offered": 1, "wrapped": 1, "trusted": True, "name": "Acme"}
-    assert calls == [f"trust {v.ORG}", f"catch-up {v.ORG}"]
+    assert calls == [f"trust {v.ORG} Acme", f"catch-up {v.ORG}"]
     calls.clear()
-    plain = keywraps._catch_up(None, SimpleNamespace(org=v.ORG, trust=False), None)  # type: ignore[arg-type]
+    plain = keywraps._catch_up(None, SimpleNamespace(org=v.ORG, trust=None), None)  # type: ignore[arg-type]
     assert plain == {"org_id": v.ORG, "offered": 1, "wrapped": 1}
     assert calls == [f"catch-up {v.ORG}"]

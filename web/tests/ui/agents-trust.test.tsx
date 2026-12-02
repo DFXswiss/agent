@@ -1,7 +1,7 @@
 // "Organizations to confirm" in Settings → Connected agents (ADR-082 section 9.1 as amended) in jsdom: the org a
 // superseded agent joined for the user is listed by its verified name; "Confirm" opens a dialog naming it again;
 // cancel sends nothing, a refused attempt shows the reason, and the confirmation appends the user's `trust` entry,
-// after which the list is gone.
+// after which the list is gone; while the name is not known, "Confirm" stays disabled.
 import { act, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
@@ -78,6 +78,49 @@ describe('AgentsSection: organizations to confirm', () => {
     });
     await waitFor(() => expect(screen.queryByTestId('agents.unconfirmed')).toBeNull());
     expect(t.world.log!.entries.at(-1)!.body).toMatchObject({ type: 'trust', subject: t.me.id, by: t.me.id });
+  });
+
+  it('keeps "Confirm" disabled until the verified name of the org is known', async () => {
+    const t = await trustWorld();
+    t.client.on('GET /v1/me/agents', () => ({ agents: [] }));
+    t.client.on('GET /v1/me/audit', () => ({ rows: [], next_before: null }));
+    const router = createMemoryRouter([{ path: '/settings', element: <AgentsSection /> }], {
+      initialEntries: ['/settings'],
+    });
+    const app = { store: t.store, tasks: t.context, client: t.client } as never;
+    render(
+      <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
+        <I18nProvider value={createI18n('en')}>
+          <RouterProvider router={router} />
+        </I18nProvider>
+      </AppEnvProvider>,
+    );
+    const item = await screen.findByTestId('agents.unconfirmed.item');
+    expect(within(item).getByTestId('agents.unconfirmed.name')).toHaveTextContent("Loading the organization's name…");
+    expect(within(item).getByTestId('agents.unconfirmed.name')).not.toHaveTextContent(t.org);
+    const open = within(item).getByTestId('agents.unconfirmed.open');
+    expect(open).toBeDisabled();
+    fireEvent.click(open);
+    expect(screen.queryByTestId('agents.unconfirmed.dialog')).toBeNull();
+    act(() => {
+      putEvents(t.store, t.org, [
+        {
+          org: t.org,
+          scopeId: t.org,
+          scopeSeq: 1,
+          receivedAt: null,
+          event: {},
+          status: 'verified',
+          code: null,
+          header: { id: 'p1', kind: 'org.profile', author: t.others.ada.id },
+          body: { name: 'Acme' },
+        },
+      ] as never);
+    });
+    expect(within(item).getByTestId('agents.unconfirmed.name')).toHaveTextContent('Acme');
+    expect(open).toBeEnabled();
+    fireEvent.click(open);
+    expect(screen.getByTestId('agents.unconfirmed.dialog')).toHaveTextContent('Confirm Acme?');
   });
 
   it('shows nothing when no org waits', async () => {

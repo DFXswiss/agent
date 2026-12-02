@@ -97,9 +97,9 @@ NOT_READER = (
     " also not your own as an admin: give yourself or ask an admin for explicit access); an admin admitted you"
     " without your own join (join again with your own invitation); the agent that joined an organization for you was"
     " replaced or disconnected and you have not confirmed that organization since (confirm it by name with"
-    " `agent-platform org catch-up --org <org_id> --trust`, or in the web app under Settings > Connected agents >"
-    " Organizations to confirm; the catch-up then gives this device your credentials). Until then a company account"
-    " enabled for this workgroup can act (`github.list_identities`)."
+    ' `agent-platform org catch-up --org <org_id> --trust "<org name>"`, or in the web app under Settings > Connected'
+    " agents > Organizations to confirm; the catch-up then gives this device your credentials). Until then a company"
+    " account enabled for this workgroup can act (`github.list_identities`)."
 )
 OWN, TASK_ORG, OPERATOR = "own", "task_org", "operator"
 CHECKED = "github_identity_checked"

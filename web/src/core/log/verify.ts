@@ -35,7 +35,8 @@
 //    (archived workgroups included). Both `log_rights` otherwise. The revocation owes the rotation of the workgroup
 //    (`rotation.lost`).
 //    `trust {subject}` (ADR-082 section 9.1 as amended): the user, or its active agent (`acting(by) == subject`),
-//    confirms its membership explicitly; `anchor` becomes the signer (`log_rights` otherwise). Nothing else anchors.
+//    confirms its membership explicitly; `anchor` becomes the signer, except that the user's own confirmation stays
+//    (a later `trust` by an agent changes nothing); `log_rights` otherwise. Nothing else anchors.
 // `now` (hub receipt time, unix ms) switches on the checks only the hub can make at append time (invitation expiry,
 // platform access and a still valid certification for `device_assign` of a platform device). A reader replaying
 // the log checks neither. L9 is `checkExtends` (stored heads, `refreshLog`), L10 `needsRefresh`/`requireLh`.
@@ -178,13 +179,15 @@ function agentAdd(state: OrgState, body: Body, seq: number): Promise<OrgState> {
 
 /**
  * `trust {subject}`: the user, or its active agent acting for it, confirms the user's membership in this org (ADR-082
- * section 9.1 as amended); `anchor` becomes the signer. The clients write it only after the person confirmed the org
- * by name; an `agent_add`, a re-pairing or a clean-up never anchors.
+ * section 9.1 as amended); `anchor` becomes the signer, but the user's own confirmation stays: an agent that is still
+ * active here although it is superseded elsewhere cannot withdraw it. The clients write it only after the person
+ * confirmed the org by name; an `agent_add`, a re-pairing or a clean-up never anchors.
  */
 function trust(state: OrgState, body: Body): OrgState {
   const subject = body.subject as string;
   const member = state.member(subject);
   rights(member !== null && member.kind === USER && state.acting(body.by as string) === subject);
+  if (member!.anchor === subject) return state;
   return state.with({ principals: withEntry(state.principals, subject, { ...member!, anchor: body.by as string }) });
 }
 

@@ -1,8 +1,9 @@
 // The organizations that wait for the person's confirmation (ADR-082 section 9.1 as amended, `core/org/trust.ts`):
 // an agent the user replaced or disconnected had joined them for the user, so their devices get the user's
-// credentials again only after the user confirmed each one by name. Each one is listed with its name; "Confirm"
-// opens a dialog that names the organization again, and only its confirm button signs the `trust` entry. The same
-// confirmation in the agent tool: `agent-platform org catch-up --org <org_id> --trust`.
+// credentials again only after the user confirmed each one by name. Each one is listed with its verified name (while
+// that name is not known, the row says so and "Confirm" stays disabled: nobody confirms an org shown only by its ID);
+// "Confirm" opens a dialog that names the organization again, and only its confirm button signs the `trust` entry. The same
+// confirmation in the agent tool: `agent-platform org catch-up --org <org_id> --trust "<org name>"`.
 import { useMemo, useState } from 'react';
 import { trustOrg, unconfirmedOrgs } from '../../../../core/org/trust';
 import { requestErrorCode } from '../../../../core/requests/client';
@@ -21,7 +22,7 @@ function Org({ org }: { readonly org: string }) {
   const { t } = useI18n();
   const reason = useReason();
   const directory = useDirectory(org, true);
-  const name = directory.orgName ?? org;
+  const name = directory.orgName;
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -44,12 +45,18 @@ function Org({ org }: { readonly org: string }) {
   return (
     <li className="flex flex-wrap items-center gap-3 py-2" data-testid="agents.unconfirmed.item" data-org={org}>
       <span className="min-w-0 flex-1 break-words font-medium" data-testid="agents.unconfirmed.name">
-        {name}
+        {name ?? t('agents.unconfirmed.unnamed')}
       </span>
-      <button type="button" className={BUTTON} onClick={() => setOpen(true)} data-testid="agents.unconfirmed.open">
+      <button
+        type="button"
+        className={`${BUTTON} disabled:opacity-60`}
+        onClick={() => setOpen(true)}
+        disabled={name === null}
+        data-testid="agents.unconfirmed.open"
+      >
         {t('agents.unconfirmed.confirm')}
       </button>
-      {open && (
+      {open && name !== null && (
         <Dialog
           title={t('agents.unconfirmed.dialog.title', { name })}
           testId="agents.unconfirmed.dialog"

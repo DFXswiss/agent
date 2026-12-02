@@ -534,6 +534,11 @@ describe('credential readers and revoked agents', () => {
     ]);
     expect(unconfirmed([elsewhere.state, again.state], bob.id)).toEqual([]);
     expect(credReaders([again.state], bob.id)).toEqual(new Set([bob.id, bobBot2.id, dev.id]));
+    // bob's own confirmation stays: bobBot, superseded elsewhere but still active in org two, cannot withdraw it
+    const ownTrust = await append(two.log!, bob, [{ type: 'trust', subject: bob.id }]);
+    const overwritten = await append(ownTrust, bobBot, [{ type: 'trust', subject: bob.id }]);
+    expect(overwritten.state.principals.get(bob.id)!.anchor).toBe(bob.id);
+    expect(unconfirmed([elsewhere.state, overwritten.state], bob.id)).toEqual([]);
     // nobody else confirms for bob: another member, an admin, a device or another user's agent
     for (const [signer, subject] of [
       [carol, bob.id],

@@ -1,5 +1,5 @@
 // The person's explicit confirmation of an organization (ADR-082 section 9.1 as amended), the browser's side of
-// `agent-platform org catch-up --org <org_id> --trust`.
+// `agent-platform org catch-up --org <org_id> --trust "<org name>"`.
 //
 // An organization that an agent of the user joined for it (the agent signed the user's `genesis`/`accept`) gives the
 // user's credential key to its devices only while that agent is not revoked. Once the agent is replaced by a

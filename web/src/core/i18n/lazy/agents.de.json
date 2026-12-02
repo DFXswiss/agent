@@ -46,5 +46,6 @@
   "unconfirmed.dialog.title": "{name} bestätigen?",
   "unconfirmed.dialog.body": "Du bestätigst, dass du {name} bewusst angehörst. Ihre Geräte erhalten dann wieder deine Zugangsdaten. Kennst du diese Organisation nicht, bestätige sie nicht, sondern verlasse sie.",
   "unconfirmed.dialog.confirm": "{name} bestätigen",
-  "unconfirmed.dialog.failed": "Die Organisation konnte nicht bestätigt werden: {reason}"
+  "unconfirmed.dialog.failed": "Die Organisation konnte nicht bestätigt werden: {reason}",
+  "unconfirmed.unnamed": "Der Name der Organisation wird geladen…"
 }

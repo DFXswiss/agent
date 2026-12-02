@@ -605,7 +605,7 @@ def test_the_not_reader_message_names_the_explicit_confirmation_as_repair() -> N
     was replaced or disconnected is repaired only by the person's confirmation of that org by name (tool and web), and
     an admin learns that its inherited read does not count; `credentials rotate --force` is no repair of its own."""
     message = identity.NOT_READER
-    assert "`agent-platform org catch-up --org <org_id> --trust`" in message
+    assert '`agent-platform org catch-up --org <org_id> --trust "<org name>"`' in message
     assert "Settings > Connected agents > Organizations to confirm" in message
     assert "also not your own as an admin" in message
     assert "rotate --force" not in message
