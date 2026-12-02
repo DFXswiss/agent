@@ -96,6 +96,9 @@ class Principal:
     by an admin, which only ends its membership in this org)."""
     join_agent: str | None = None
     """Users: the agent that signed the user's `genesis`/`accept` (its revocation withdraws the consent)."""
+    self_joined: bool = False
+    """Platform devices: joined the org by their own `device_assign_org` (ADR-471); excluded while the verifier's
+    platform log gives the org no platform access (`PlatformState.excluded`)."""
 
     @property
     def active(self) -> bool:

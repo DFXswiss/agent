@@ -94,7 +94,7 @@ a key of the same account whose token is that account's at GitHub). Regression t
   (`GET /pulls/{n}/commits`, one request per 100 commits; `truncated` at GitHub's limit of 250). A new small type
   rather than `brief` of `github.get_pull_request`: the `brief` change is still open, and the commit list is its own
   GitHub list with its own bound.
-- A guest validates answers against its bundled contracts: before guest 0.33.0 the runner leaves `commits` (the list)
+- A guest validates answers against its bundled contracts: to a guest without the change `FIX-03` (ADR-491) the runner leaves `commits` (the list)
   and `written` out (`guest_features.without_verification`).
 
 ## 6. The ~17 minutes in `received`

@@ -36,10 +36,27 @@ from agent_runner.prompts.deliver import Deliverer as RealDeliverer
 from agent_runner.sessions import records
 
 from ..credentials.kit import ALICE
+from . import test_keeper, test_merge_base
 from .conftest import REPO
 from .run10_kit import R10, PublicHost, run10
-from .test_keeper import SIGNED, guest, item, keyed_world, opened, ready, state
-from .test_merge_base import advance, repo, root_of, world
+from .test_keeper import MINE, SIGNED, THEIRS, guest, item, opened, ready, state
+from .test_merge_base import repo, root_of
+
+
+def keyed_world(**extra_files: Any) -> dict[str, Any]:
+    """`test_keeper.keyed_world` with the branch's own migration `MINE`: since ADR-497 the keeper merges a clean base
+    only when it took a migration number of the branch, and these tests are about how it merges."""
+    return test_keeper.keyed_world(**{MINE: "mine\n", **extra_files})
+
+
+def world(**extra_files: Any) -> dict[str, Any]:
+    """`test_merge_base.world` with the branch's own migration `MINE` (see `keyed_world`)."""
+    return test_merge_base.world(**{MINE: "mine\n", **extra_files})
+
+
+def advance(github: Any, branch: str, files: dict[str, Any]) -> str:
+    """`test_merge_base.advance`; a move of `main` also takes the number of `MINE` (see `keyed_world`)."""
+    return test_merge_base.advance(github, branch, {**THEIRS, **files} if branch == "main" else files)
 
 
 class Intercept(httpx.AsyncBaseTransport):

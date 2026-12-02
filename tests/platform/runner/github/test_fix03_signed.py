@@ -322,10 +322,10 @@ def test_an_odd_parent_ends_the_walk_of_the_push_without_failing_it() -> None:
     assert found == [{"sha": first, "verification": {"verified": True, "reason": "valid"}}]
 
 
-def test_a_guest_before_0_33_receives_no_verification_fields(monkeypatch: pytest.MonkeyPatch) -> None:
-    """`guest_features.without_verification` and `answer_for`: a guest before `VERIFICATION` validates answers
-    against its older contracts - the push's list `commits` and the rebase's `written` are left out, the rebase's
-    count `commits` stays; a current guest gets them."""
+def test_a_guest_without_the_change_receives_no_verification_fields(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`guest_features.without_verification` and `answer_for`: a guest without the change `VERIFICATION` (FIX-03,
+    ADR-491) validates answers against its older contracts - the push's list `commits` and the rebase's `written` are
+    left out, the rebase's count `commits` stays; a guest with the change gets them."""
     checked = {"verified": True, "reason": "valid"}
     pushed = {"status": "succeeded", "result": {"branch": "b", "commits": [{"sha": "a" * 40, "verification": checked}]}}
     rebased = {"status": "succeeded", "result": {"commits": 2, "written": [{"sha": "a" * 40, "verification": checked}]}}
@@ -333,10 +333,11 @@ def test_a_guest_before_0_33_receives_no_verification_fields(monkeypatch: pytest
     assert guest_features.without_verification(rebased) == {"status": "succeeded", "result": {"commits": 2}}
     failed = {"status": "failed", "error": {"code": "not_found"}}
     assert guest_features.without_verification(failed) == failed
-    versions = {"vm-old": "0.32.0", "vm-new": "0.33.0"}
+    assert guest_features.VERIFICATION.name == "FIX-03"
+    changes: dict[str, list[str]] = {"vm-old": [], "vm-new": ["FIX-03"]}
 
-    async def current_guest(_db: Any, vm_id: str | None, version: tuple[int, int, int] = (0, 3, 0)) -> bool:
-        return vm_id is None or guest_features.knows(versions[vm_id], version)
+    async def current_guest(_db: Any, vm_id: str | None, version: Any = guest_features.CURRENT) -> bool:
+        return vm_id is None or guest_features.supports(("0.32.0", changes[vm_id]), version)
 
     monkeypatch.setattr(guest_features, "current_guest", current_guest)
     nothing: Any = None

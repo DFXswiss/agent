@@ -36,15 +36,10 @@ def test_error_codes_are_the_closed_list_of_the_spec() -> None:
         PlatformError("nonsense")
 
 
-def test_guide_is_a_byte_copy() -> None:
-    shipped = REPO_ROOT / "src" / "agent_platform" / "guide.md"
-    assert shipped.read_bytes() == (REPO_ROOT / "docs" / "platform" / "agents.md").read_bytes()
-
-
 def test_guide_version_help(tool: Tool) -> None:
-    assert (
-        tool.run("guide", "--topic", "all")[1]["guide"] == (REPO_ROOT / "docs" / "platform" / "agents.md").read_text()
-    )
+    # the guide's one source (ADR-492); tests/platform/test_guide_source.py keeps every other place on it
+    source = REPO_ROOT / "src" / "agent_platform" / "guide.md"
+    assert tool.run("guide", "--topic", "all")[1]["guide"] == source.read_text()
     assert tool.run("--version")[1] == {"ok": True, "version": __version__}
     assert "usage: agent-platform" in tool.run()[1]["help"]
     assert "usage: agent-platform org invite" in tool.run("org", "invite", "--help")[1]["help"]
