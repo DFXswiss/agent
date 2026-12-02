@@ -181,6 +181,25 @@ def test_a_vm_of_a_retired_slot_is_never_taken_up_again(world: World) -> None:
     assert [body["reason"] for body in deleted] == ["restart"]
 
 
+def test_reconcile_lists_a_slot_once_for_all_its_vms(world: World) -> None:
+    """A stopped VM and a running one share the only slot: Lima is asked for that slot once, both are taken up."""
+    world.settings = replace(world.settings, slots=1)
+
+    async def body(vms: WorkVms) -> None:
+        first = await request(vms)
+        vm = await records.get(vms.deps.db, first["workvm_id"])
+        assert vm is not None
+        await vms.stop(vm, reason="idle")
+        await request(vms, {}, session(CHILD, task_id=TASK_B))
+        world.fail_list = {0}  # each listing of the slot is logged as failed: count them
+        await WorkVms(vms.deps).reconcile()
+
+    world.run(body)
+    # the left-over VMs once, the orphan sweep once
+    assert sum("list_failed slot=0" in line for line in world.logs) == 2
+    assert sorted((row["slot"], row["state"]) for row in rows(world)) == [(0, "running"), (0, "stopped")]
+
+
 def test_the_slot_pass_never_lists_a_retired_slot(world: World) -> None:
     async def body(vms: WorkVms) -> list[tuple[str, int]]:
         await request(vms)

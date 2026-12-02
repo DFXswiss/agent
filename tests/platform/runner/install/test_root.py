@@ -1245,6 +1245,11 @@ def test_maintenance_reports_a_watcher_it_cannot_repair(kit: Kit, keys: Keys) ->
     recorder = Recorder()
     assert root.ensure_watcher(kit.system, recorder.sleep) == "repair_failed"
     assert recorder.sleeps == [root.WATCHER_POLL_S] * root.WATCHER_POLLS
+    # a job launchd never lets go (it stays `waiting`): both waits end after their polls, never endlessly
+    kit.run.answer(WATCHER_PRINT, stdout="\tstate = waiting\n")
+    stuck = Recorder()
+    assert root.ensure_watcher(kit.system, stuck.sleep) == "repair_failed"
+    assert stuck.sleeps == [root.WATCHER_POLL_S] * (2 * root.WATCHER_POLLS)
     installed(kit, keys)
     assert maintain(kit, keys, Recorder())["workvm_watcher"] == "repair_failed"
 
