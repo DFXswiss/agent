@@ -157,7 +157,10 @@ metric_rollup: metrics | entity_kind:code entity_id:code ts:time device_id:uuid 
   mem_limit_bytes_max:number disk_used_bytes_avg:number disk_used_bytes_max:number disk_limit_bytes_avg:number
   disk_limit_bytes_max:number free_vm_slots_avg:number free_vm_slots_max:number free_mem_bytes_avg:number
   free_mem_bytes_max:number net_rx_bytes:number net_tx_bytes:number uptime_seconds:number reachable:flag state:code
-metric_rollup_cursor: metrics | id:number received_through:time
+metric_rollup_cursor: metrics | id:number received_through:time folded_through:time
+metric_total: metrics | entity_kind:code entity_id:code session_id:uuid task_id:uuid samples:number
+  measured_seconds:number cpu_seconds:number cpu_core_seconds:number cpu_peak:number mem_seconds:number
+  mem_byte_seconds:number mem_peak_bytes:number first_at:time last_at:time
 metric_sample: metrics | entity_kind:code entity_id:code ts:time device_id:uuid cpu_ratio:number
   mem_used_bytes:number mem_limit_bytes:number disk_used_bytes:number disk_limit_bytes:number net_rx_bytes:number
   net_tx_bytes:number uptime_seconds:number reachable:flag state:code free_vm_slots:number free_mem_bytes:number
@@ -241,6 +244,8 @@ task_transition: tasks | task_id:uuid seq:number state:code reason:code at:time 
 usage_counter: metrics | session_id:uuid requests:number input_tokens:number output_tokens:number
   cache_read_tokens:number cache_write_tokens:number thinking_tokens:number cost_micro_usd:number cost_basis:code
   context_used_tokens:number context_window_tokens:number last_provider:code updated_at:time
+usage_model_counter: metrics | session_id:uuid model_id:code requests:number input_tokens:number
+  output_tokens:number cache_read_tokens:number cache_write_tokens:number thinking_tokens:number cost_micro_usd:number
 usage_daily: metrics | org_id:uuid day:time device_id:uuid cost_micro_usd:number
 subscription_usage: metrics | credential_id:uuid owner_id:uuid user_id:uuid org_id:uuid session_id:uuid slot:time
   requests:number input_tokens:number output_tokens:number cache_read_tokens:number cache_write_tokens:number

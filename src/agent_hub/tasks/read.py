@@ -227,21 +227,22 @@ def _by_figure(
         clauses.append(f"({figures[order]}, t.id) < (%s, %s)")
         params.extend([value, task])
     params.append(limit + 1)
-    found = rows.task_rows(connection, " AND ".join(clauses), params, figures[order])
-    page = found[:limit]
-    ids = [row[0] for row in page]
-    values = {
-        row[0]: dict(zip(consumption.ORDERS, (int(value) for value in row[1:]), strict=True))
-        for row in connection.execute(
-            f"SELECT t.id, {', '.join(figures[name] for name in consumption.ORDERS)} FROM hub.task t"
-            " WHERE t.id = ANY(%s)",
-            (ids,),
-        ).fetchall()
-    }
-    last = page[-1][0] if len(found) > limit else None
+    # the rows, their order and their figures in one statement: one snapshot, so the cursor's figure is the order's
+    named = ", ".join(f"{figures[name]} AS figure_{name}" for name in consumption.ORDERS)
+    found = connection.execute(
+        f"SELECT {rows.TASK_COLUMNS}, {named} FROM hub.task t WHERE {' AND '.join(clauses)}"
+        f" ORDER BY figure_{order} DESC, t.id DESC LIMIT %s",
+        params,
+    ).fetchall()
+    width = len(consumption.ORDERS)
+    page = [
+        (row[:-width], dict(zip(consumption.ORDERS, (int(value) for value in row[-width:]), strict=True)))
+        for row in found[:limit]
+    ]
+    last = page[-1] if len(found) > limit else None
     return {
-        "tasks": [{**rows.task_row_json(row), "consumption": values[row[0]]} for row in page],
-        "next_before": None if last is None else encode_figure_cursor(values[last][order], last),
+        "tasks": [{**rows.task_row_json(row), "consumption": values} for row, values in page],
+        "next_before": None if last is None else encode_figure_cursor(last[1][order], last[0][0]),
     }
 
 

@@ -24,7 +24,7 @@ and Mac runtime per session from their sealed state events. Nothing summed a tas
 - **AI:** requests and input, output, cache-read, cache-write and thinking tokens of `usage_counter`. `tokens` is
   input + output + cache read + cache write, as the charges count them (`agent_hub.billing.routes`); thinking tokens
   are shown beside it. **Per model:** the outbox item `usage` adds its delta also to `usage_model_counter` (session,
-  model) - the item's `model`, else the session's `model_id`; migration `0064_task_consumption` takes the existing
+  model) - the item's `model`, else the session's `model_id`; migration `0066_task_consumption` takes the existing
   counters over with the session's model. What no model was reported for is one row with `model_id` null, so the rows
   always add up to the total.
 - **Work VMs:** a work VM's samples name the session that requested it (`metric_sample.session_id`, migration 0012);
@@ -43,11 +43,14 @@ and Mac runtime per session from their sealed state events. Nothing summed a tas
   session or work VM that became final - its bucket starts before the start of the bucket at the raw retention's edge,
   so the pass replaces it no more - into `metric_total` (one row per entity: samples, measured seconds, the two
   integrals with their seconds, the peaks, the first and the last bucket, the session and the task), and moves
-  `metric_rollup_cursor.folded_through`. Each bucket is folded exactly once. The raw samples are pruned only up to that
-  same bucket start, so every bucket not yet folded keeps the samples that name a work VM's session. The first pass
+  `metric_rollup_cursor.folded_through`. Each bucket is folded exactly once. The raw samples are pruned - by the pass
+  and by `storage-cleanup` alike (`rollup.prune_bound`) - only up to that same bucket start and never beyond what was
+  folded, so every bucket not yet folded keeps the samples that name a work VM's session. The first pass
   after the update folds every rollup still kept (up to 90 days back); older history is gone and stays not measured.
-- **Live.** A read adds the rollups after the cursor (the last hours) to the folded totals: the figures grow while the
-  task works, up to the newest rollup pass (5 minutes). `measured_at` is the newest raw sample of the task's sessions
+- **Live.** A read adds the rollups after the cursor (the last hours) to the folded totals - cursor, totals and
+  rollups in one statement, so one snapshot: a pass that commits meanwhile is wholly in one part - and the figures
+  grow while the task works, up to the newest rollup pass (5 minutes); the web reads them again every minute while
+  the task works. `measured_at` is the newest raw sample of the task's sessions
   and work VMs, once those are gone the end of the newest folded bucket.
 - **Not attributable.** A work VM whose samples are gone and that has no total yet (history from before the update), a
   session the hub does not know, and a sample that arrives more than 7 hours late for a bucket without a rollup are not
@@ -90,7 +93,8 @@ Two figures, never added and named as what they are:
 Whoever reads the task reads its consumption (`task:read`, the right of `GET /v1/tasks/{task}/charges`); unknown,
 malformed and foreign tasks answer `404 not_found` alike, so nothing crosses an organization. The new tables hold
 counters and IDs only (02-data-model.md section 2.8): `usage_model_counter` (`latest`, one row per session and model)
-and `metric_total` (`latest`, one row per session and work VM) in `agent_hub.storage.bounds`.
+and `metric_total` (`latest`, one row per session and work VM) in `agent_hub.storage.bounds`; both are part of an
+organization's backup (`agent_hub.backup.tables`, by the org's sessions), so a restore keeps the totals.
 
 ## Alternatives
 

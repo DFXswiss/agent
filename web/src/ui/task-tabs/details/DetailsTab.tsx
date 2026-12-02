@@ -151,7 +151,7 @@ function ChargesTotal({ row }: { readonly row: TaskRow }) {
 function ConsumptionGlance({ row }: { readonly row: TaskRow }) {
   const { t, locale } = useI18n();
   const reason = useReason();
-  const [read, again] = useConsumption(row.task_id, row.state_at);
+  const [read, again] = useConsumption(row.task_id, row.state_at, row.state === 'working');
   if (read.status === 'error' && HIDDEN.has(read.code)) return null;
   return (
     <Item label={t('consumption.glance.label')} testId="task.details.consumption" state={read.status}>

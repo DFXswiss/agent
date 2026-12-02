@@ -788,14 +788,14 @@ the task keeps working.
 ### 5.2c Consumption (`/o/:org/t/:task?tab=consumption`, tab Consumption, [ADR-477](../adr/477-what-every-task-has-consumed.md))
 
 What the task has consumed, one presentation in three levels (§12.3b), read from `GET /v1/tasks/{task}/consumption`
-when the tab opens, when the task changes its state (the figures grow while it works), after a reconnect and with
-"Reload" (a failed re-read keeps the figures shown; a first read that fails is an alert):
+when the tab opens, when the task changes its state, every minute while it works (the figures grow), after a reconnect
+and with "Reload" (a failed re-read keeps the figures shown; a first read that fails is an alert):
 
 - **Summary** (`consumption.summary`): AI tokens (input, output, cache read, cache write; thinking) in requests; the
   comparison value with its bases ("provider price", "list price", "subscription equivalent") named as a comparison
   value, not charged; the real charges; the runtime of the sessions, of the work VMs and of the dedicated Macs (the
-  last two from their sealed `workvm.state` and `mac.state` events, `core/consumption/runtime.ts`, ticking while one
-  runs); CPU (core time, mean and peak in cores) and memory (mean, peak, GiB-hours), each "not measured" when it never
+  last two from their sealed `workvm.state` and `mac.state` events, which the tab pulls for the task - "loading" until
+  they are read, never 0 -, `core/consumption/runtime.ts`, ticking while one runs); CPU (core time, mean and peak in cores) and memory (mean, peak, GiB-hours), each "not measured" when it never
   was; the time of the last measurement. CPU and memory are never shown in money.
 - **Per model** (`consumption.models`): tokens, requests and comparison value of each model; "Model not reported" for
   what no model was reported for.

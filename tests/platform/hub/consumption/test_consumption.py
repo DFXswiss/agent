@@ -18,7 +18,15 @@ import pytest
 
 from agent_hub.consumption import read
 from agent_hub.crypto.encoding import b64u_encode, format_time
-from agent_hub.monitoring.rollup import FIGURE_NAMES, bucket_start, fold, roll_up
+from agent_hub.monitoring.rollup import (
+    FIGURE_NAMES,
+    NEVER,
+    RAW_RETENTION,
+    bucket_start,
+    fold,
+    prune_bound,
+    roll_up,
+)
 from tests.platform.hub.monitoring.support import Watch, insert_sample
 from tests.platform.hub.orgs.support import Actor, new_id
 
@@ -418,6 +426,23 @@ def test_the_fold_takes_every_final_bucket_once(scene: Scene) -> None:
     assert _rows(
         hub, "SELECT entity_id, session_id::text, samples FROM hub.metric_total WHERE entity_kind = 'workvm'"
     ) == [(WORKVM, scene.main, 6)]
+
+
+def test_raw_samples_go_only_after_their_bucket_was_folded(scene: Scene) -> None:
+    """The storage cleanup and the rollup pass prune raw samples only up to what the pass folded and the start of the
+    bucket at the raw retention's edge (`prune_bound`): before the first fold nothing, never a bucket not folded."""
+    hub = scene.hub
+    now = scene.watch.now()
+    edge = bucket_start(now - RAW_RETENTION)
+    _execute(hub, "UPDATE hub.metric_rollup_cursor SET folded_through = NULL")
+    with hub.pool.connection() as connection:
+        assert prune_bound(connection, now) == NEVER  # nothing folded yet
+    _execute(hub, "UPDATE hub.metric_rollup_cursor SET folded_through = %s", edge - timedelta(hours=1))
+    with hub.pool.connection() as connection:
+        assert prune_bound(connection, now) == edge - timedelta(hours=1)
+    _execute(hub, "UPDATE hub.metric_rollup_cursor SET folded_through = %s", now)
+    with hub.pool.connection() as connection:
+        assert prune_bound(connection, now) == edge
 
 
 def test_combine_keeps_unmeasured_values_unmeasured() -> None:

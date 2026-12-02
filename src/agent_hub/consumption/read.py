@@ -34,7 +34,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.crypto.encoding import format_time
-from agent_hub.monitoring.rollup import BUCKET_SECONDS, FIGURE_NAMES, FIGURES_SQL, NEVER, SAMPLE_SECONDS
+from agent_hub.monitoring.rollup import BUCKET_SECONDS, FIGURE_NAMES, FIGURES_SQL, SAMPLE_SECONDS
 
 Connection = psycopg.Connection[Any]
 ROWS_MAX = 1000
@@ -56,9 +56,6 @@ _MODELS = (
     f"SELECT m.model_id, {', '.join(f'sum(m.{name})' for name in AI)}, sum(m.cost_micro_usd)"
     " FROM hub.usage_model_counter m JOIN hub.session s ON s.id = m.session_id WHERE s.task_id = %s GROUP BY m.model_id"
 )
-_STORED = (
-    f"SELECT entity_kind, entity_id, session_id, {', '.join(FIGURE_NAMES)} FROM hub.metric_total WHERE task_id = %s"
-)
 _ENTITIES = (
     "WITH ents AS (SELECT 'session'::text AS entity_kind, s.id::text AS entity_id, s.id AS session_id"
     " FROM hub.session s WHERE s.task_id = %(task)s"
@@ -66,11 +63,17 @@ _ENTITIES = (
     " WHERE m.entity_kind = 'workvm' AND m.session_id IN (SELECT id FROM hub.session WHERE task_id = %(task)s)"
     " ORDER BY m.entity_id, m.ts DESC))"
 )
-_LIVE = (
-    f"{_ENTITIES} SELECT ents.entity_kind, ents.entity_id, ents.session_id, {FIGURES_SQL} FROM ents"
+_FIGURES_OF_TASK = (
+    f"{_ENTITIES}, cursor AS (SELECT coalesce(max(folded_through), '-infinity') AS since"
+    " FROM hub.metric_rollup_cursor)"
+    f" SELECT entity_kind, entity_id, session_id, {', '.join(FIGURE_NAMES)} FROM hub.metric_total"
+    " WHERE task_id = %(task)s"
+    f" UNION ALL SELECT ents.entity_kind, ents.entity_id, ents.session_id, {FIGURES_SQL} FROM ents"
     " JOIN hub.metric_rollup r ON r.entity_kind = ents.entity_kind AND r.entity_id = ents.entity_id"
-    " AND r.ts >= %(since)s GROUP BY ents.entity_kind, ents.entity_id, ents.session_id"
+    " AND r.ts >= (SELECT since FROM cursor) GROUP BY ents.entity_kind, ents.entity_id, ents.session_id"
 )
+"""The folded totals and the live rollups after the fold cursor in one statement: one snapshot, so a rollup pass that
+commits meanwhile is either wholly in the totals or wholly in the live part (never in neither)."""
 _NEWEST = (
     f"{_ENTITIES} SELECT max(m.ts) FROM ents JOIN hub.metric_sample m ON m.entity_kind = ents.entity_kind"
     " AND m.entity_id = ents.entity_id"
@@ -113,12 +116,6 @@ def order_figures(now: datetime) -> dict[str, str]:
             " FROM hub.session s WHERE s.task_id = t.id)::bigint"
         ),
     }
-
-
-def folded_through(connection: Connection) -> datetime:
-    """Where the live part starts: the fold cursor (the epoch before the first fold)."""
-    row = connection.execute("SELECT max(folded_through) FROM hub.metric_rollup_cursor").fetchone()
-    return cast(tuple[datetime | None], row)[0] or NEVER
 
 
 def combine(a: Mapping[str, Any] | None, b: Mapping[str, Any]) -> dict[str, Any]:
@@ -177,9 +174,7 @@ def _figures(row: Iterable[Any]) -> dict[str, Any]:
 def entity_figures(connection: Connection, task: UUID) -> dict[tuple[str, str], tuple[UUID, dict[str, Any]]]:
     """Per entity `(kind, id)` of the task its session and its figures: the folded totals plus the live rollups."""
     found: dict[tuple[str, str], tuple[UUID, dict[str, Any]]] = {}
-    stored = connection.execute(_STORED, (task,)).fetchall()
-    live = connection.execute(_LIVE, {"task": task, "since": folded_through(connection)}).fetchall()
-    for row in [*stored, *live]:
+    for row in connection.execute(_FIGURES_OF_TASK, {"task": task}).fetchall():
         key = (row[0], row[1])
         known = found.get(key)
         found[key] = (row[2], combine(None if known is None else known[1], _figures(row[3:])))

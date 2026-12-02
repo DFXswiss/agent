@@ -10,6 +10,10 @@ import type { StoreState } from '../store/store';
 
 const WORKVM_STATE_KIND = 'workvm.state';
 
+/** The event kinds the runtime of the machines comes from, and the pages of them the tab reads (newest first). */
+export const MACHINE_KINDS: readonly string[] = [WORKVM_STATE_KIND, MAC_STATE_KIND];
+export const MACHINE_PAGES = 10;
+
 export interface MachineStates {
   readonly workvms: readonly WorkvmState[];
   readonly macs: readonly MacState[];

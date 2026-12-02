@@ -16,6 +16,8 @@
   "charged": "Charged",
   "runtime": "Runtime",
   "runtime.value": "Sessions {sessions} · work VMs {workvms} · dedicated Macs {macs}",
+  "runtime.machines-loading": "Sessions {sessions} · work VMs and dedicated Macs: loading …",
+  "runtime.machines-unknown": "Sessions {sessions} · work VMs and dedicated Macs: could not be read",
   "cpu": "CPU",
   "cpu.value": "{core} core time · mean {mean} cores · peak {peak} cores",
   "memory": "Memory",

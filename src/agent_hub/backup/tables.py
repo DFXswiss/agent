@@ -153,6 +153,10 @@ RULES: tuple[TableRule, ...] = (
     TableRule("metric_rollup", DEVICE_ROWS),
     TableRule("metric_rollup_cursor", ALL_ROWS, seeded=True),
     TableRule("usage_counter", SESSION_ROWS),
+    # the consumption of the org's tasks (ADR-477): per session and model, and the folded CPU and memory per session
+    # and work VM - kept after the rollups, so a restore keeps it too
+    TableRule("usage_model_counter", SESSION_ROWS),
+    TableRule("metric_total", SESSION_ROWS),
     TableRule("quota_snapshot", "owner_id = ANY(%(users)s)"),
     TableRule("quota_unreadable", "owner_id = ANY(%(users)s)"),
     # the newest reading of each non-primary subscription of the org's users (KOR-69, ADR-090)
@@ -319,6 +323,8 @@ _ENCODERS: Mapping[str, Encoder] = {
     "bytea": (lambda value: isinstance(value, bytes | memoryview), lambda value: b64u_encode(bytes(value))),
     "jsonb": (lambda _value: True, _same),
     "real": (lambda value: isinstance(value, float) and math.isfinite(value), _same),
+    # the folded CPU and memory integrals of `metric_total` (ADR-477)
+    "double precision": (lambda value: isinstance(value, float) and math.isfinite(value), _same),
     "ARRAY": (_is_texts, _same),
 }
 
@@ -405,6 +411,7 @@ _DECODERS: Mapping[str, Callable[[object], object]] = {
     "bytea": _bytea,
     "jsonb": Jsonb,
     "real": _real,
+    "double precision": _real,
     "ARRAY": _texts,
 }
 

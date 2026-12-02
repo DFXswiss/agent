@@ -30,7 +30,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, cast
 
 import psycopg
 
@@ -174,6 +174,15 @@ def fold(connection: Connection, through: datetime) -> int:
     folded = connection.execute(FOLD, {"kinds": list(TOTAL_KINDS), "since": since, "through": through}).rowcount
     connection.execute("UPDATE hub.metric_rollup_cursor SET folded_through = %s WHERE id = 1", (through,))
     return int(folded)
+
+
+def prune_bound(connection: Connection, now: datetime) -> datetime:
+    """Up to where raw samples may go (ADR-477 section 2): before the start of the bucket at the raw retention's edge
+    and before what the pass has folded (nothing before the first fold), so a bucket not yet folded keeps the samples
+    that name a work VM's session."""
+    found = connection.execute("SELECT max(folded_through) FROM hub.metric_rollup_cursor").fetchone()
+    folded = cast(tuple[datetime | None], found)[0] or NEVER
+    return min(bucket_start(now - RAW_RETENTION), folded)
 
 
 def prune_samples(connection: Connection, before: datetime, batch: int) -> int:

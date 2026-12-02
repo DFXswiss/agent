@@ -414,6 +414,18 @@ class Estate:
                 (self.session, now),
             ),
             (
+                "INSERT INTO hub.usage_model_counter (session_id, model_id, requests, input_tokens, cost_micro_usd)"
+                " VALUES (%s, 'claude-opus-5-5', 2, 100, 5000)",
+                (self.session,),
+            ),
+            (
+                "INSERT INTO hub.metric_total (entity_kind, entity_id, session_id, task_id, samples, measured_seconds,"
+                " cpu_seconds, cpu_core_seconds, cpu_peak, mem_seconds, mem_byte_seconds, mem_peak_bytes, first_at,"
+                " last_at) SELECT 'session', id::text, id, task_id, 4, 60, 60, 30.5, 1.5, 60, 61440, 2048, %s, %s"
+                " FROM hub.session WHERE id = %s",
+                (now, now, self.session),
+            ),
+            (
                 'INSERT INTO hub.quota_snapshot (owner_id, "window", used_percent, resets_at, fetched_at, device_id)'
                 " VALUES (%s, 'five_hour', 42.5, %s, %s, %s)",
                 (writer.id, now + timedelta(hours=5), now, device.id),

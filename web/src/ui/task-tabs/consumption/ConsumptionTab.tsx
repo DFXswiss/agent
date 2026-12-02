@@ -3,9 +3,10 @@
 // money spent -, the real charges, the runtime of the sessions, work VMs and dedicated Macs, the CPU core time with
 // mean and peak, the memory with mean, peak and GiB-hours, the time of the last measurement), the split per model and
 // the breakdown, one row per session and per work VM (a `WindowedList`, newest first). Read from
-// `GET /v1/tasks/{task}/consumption` when the tab opens, when the task changes its state (it grows while the task
-// works), after a reconnect and with "Reload"; the work VM and Mac runtime comes from their sealed events
-// (`core/consumption/runtime.ts`). A figure that was never measured says "not measured", never 0.
+// `GET /v1/tasks/{task}/consumption` when the tab opens, when the task changes its state, every minute while it works
+// (the figures grow), after a reconnect and with "Reload"; the work VM and Mac runtime comes from their sealed state
+// events, which the tab pulls itself (`core/consumption/runtime.ts`; "loading" until they are read, never 0). A figure
+// that was never measured says "not measured", never 0.
 import { useEffect, useId, useMemo, useState } from 'react';
 import { formatRuntime, formatUsd } from '../../../core/billing/billing';
 import {
@@ -16,7 +17,8 @@ import {
   type TaskConsumption,
   type WorkvmRow,
 } from '../../../core/consumption/consumption';
-import { machineRuntime, selectMachineStates } from '../../../core/consumption/runtime';
+import { MACHINE_KINDS, MACHINE_PAGES, machineRuntime, selectMachineStates } from '../../../core/consumption/runtime';
+import { pullOnce } from '../../../core/tasks/pull';
 import { parseTime } from '../../../core/encoding/time';
 import { formatEventTime, formatNumber, localTimeZone } from '../../../core/i18n';
 import '../../../core/i18n/lazy/consumption';
@@ -108,12 +110,39 @@ function Figure({
 }
 
 /** The summary and the split per model (module comment). */
-function Summary({ found, wg, task }: { readonly found: TaskConsumption; readonly wg: string; readonly task: string }) {
+function Summary({
+  found,
+  org,
+  wg,
+  task,
+}: {
+  readonly found: TaskConsumption;
+  readonly org: string;
+  readonly wg: string;
+  readonly task: string;
+}) {
   const { app } = useAppEnv();
   const { t, locale } = useI18n();
   const id = useId();
   const select = useMemo(() => selectMachineStates(wg, task), [wg, task]);
   const machines = useStore(select, app.store);
+  // the state events of the task's work VMs and Macs, whichever page of the chat is loaded: until they are read the
+  // runtime of the machines is not known (never 0)
+  const [pulled, setPulled] = useState<{ readonly task: string; readonly ok: boolean } | null>(null);
+  useEffect(() => {
+    let live = true;
+    const done = (ok: boolean) => {
+      if (live) setPulled({ task, ok });
+    };
+    pullOnce(app.tasks, org, wg, { kinds: MACHINE_KINDS, task, pages: MACHINE_PAGES }).then(
+      () => done(true),
+      () => done(false),
+    );
+    return () => {
+      live = false;
+    };
+  }, [app, org, wg, task]);
+  const machinesKnown = pulled?.task === task ? pulled.ok : null;
   const running =
     machines.workvms.some((vm) => vm.state === 'created') || machines.macs.some((mac) => mac.state === 'assigned');
   const now = useNow(running, 1000);
@@ -147,11 +176,15 @@ function Summary({ found, wg, task }: { readonly found: TaskConsumption; readonl
           {formatUsd(total.chargedMicroUsd, locale)}
         </Figure>
         <Figure label={t('consumption.runtime')} testId="consumption.runtime">
-          {t('consumption.runtime.value', {
-            sessions: formatRuntime(total.runtimeMs),
-            workvms: formatRuntime(runtime.workvms.ms),
-            macs: formatRuntime(runtime.macs.ms),
-          })}
+          {machinesKnown === true
+            ? t('consumption.runtime.value', {
+                sessions: formatRuntime(total.runtimeMs),
+                workvms: formatRuntime(runtime.workvms.ms),
+                macs: formatRuntime(runtime.macs.ms),
+              })
+            : t(machinesKnown === null ? 'consumption.runtime.machines-loading' : 'consumption.runtime.machines-unknown', {
+                sessions: formatRuntime(total.runtimeMs),
+              })}
         </Figure>
         <Figure label={t('consumption.cpu')} testId="consumption.cpu">
           {total.cpu === null
@@ -206,11 +239,25 @@ type Read =
   | { readonly status: 'ready'; readonly found: TaskConsumption }
   | { readonly status: 'error'; readonly code: string };
 
-/** The consumption of the task, read again when its state changes and after a reconnect (module comment). */
-export function useConsumption(taskId: string, stateAt: string | undefined): readonly [Read, () => void] {
+/** How often the figures are read again while the task works: the tokens come with every request, CPU and memory
+ * with every rollup pass (5 minutes). */
+export const REFRESH_MS = 60_000;
+
+/**
+ * The consumption of the task, read again when its state changes, every `REFRESH_MS` while it works (`working`),
+ * after a reconnect and on request (module comment).
+ */
+export function useConsumption(
+  taskId: string,
+  stateAt: string | undefined,
+  working: boolean,
+): readonly [Read, () => void] {
   const { app } = useAppEnv();
   const [reload, setReload] = useState(0);
   useLiveReload(app.store, () => setReload((n) => n + 1));
+  const tick = useNow(working, REFRESH_MS);
+  // a new tick every `REFRESH_MS` while the task works (the time of the tick only marks the round)
+  const round = working ? tick : 0;
   const [read, setRead] = useState<{ readonly task: string; readonly value: Read } | null>(null);
   useEffect(() => {
     let live = true;
@@ -230,17 +277,17 @@ export function useConsumption(taskId: string, stateAt: string | undefined): rea
     return () => {
       live = false;
     };
-  }, [app, taskId, stateAt, reload]);
+  }, [app, taskId, stateAt, reload, round]);
   return [read?.task === taskId ? read.value : { status: 'loading' }, () => setReload((n) => n + 1)];
 }
 
-export function ConsumptionTab({ taskId }: TaskTabProps) {
+export function ConsumptionTab({ orgId, taskId }: TaskTabProps) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const reason = useReason();
   const breakdownId = useId();
   const row = useStore((state) => state.tasks.tasks[taskId], app.store);
-  const [read, again] = useConsumption(taskId, row?.state_at);
+  const [read, again] = useConsumption(taskId, row?.state_at, row?.state === 'working');
   const items = useMemo<readonly Item[]>(
     () =>
       read.status === 'ready'
@@ -259,7 +306,7 @@ export function ConsumptionTab({ taskId }: TaskTabProps) {
           {t('consumption.load-failed', { reason: reason(read.code) })}
         </p>
       )}
-      {read.status === 'ready' && row !== undefined && <Summary found={read.found} wg={row.wg_id} task={taskId} />}
+      {read.status === 'ready' && row !== undefined && <Summary found={read.found} org={orgId} wg={row.wg_id} task={taskId} />}
       {items.length > 0 && (
         <section className="flex min-w-0 flex-col gap-2" aria-labelledby={breakdownId}>
           <h2 id={breakdownId} className="font-semibold">

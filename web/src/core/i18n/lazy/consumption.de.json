@@ -16,6 +16,8 @@
   "charged": "Belastet",
   "runtime": "Laufzeit",
   "runtime.value": "Sessions {sessions} · Arbeits-VMs {workvms} · dedizierte Macs {macs}",
+  "runtime.machines-loading": "Sessions {sessions} · Arbeits-VMs und dedizierte Macs: werden geladen …",
+  "runtime.machines-unknown": "Sessions {sessions} · Arbeits-VMs und dedizierte Macs: konnten nicht gelesen werden",
   "cpu": "CPU",
   "cpu.value": "{core} Kernzeit · Mittel {mean} Kerne · Spitze {peak} Kerne",
   "memory": "Arbeitsspeicher",

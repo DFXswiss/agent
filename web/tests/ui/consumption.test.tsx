@@ -17,10 +17,18 @@ import { mount, TASK, verified } from './chat-world';
 
 afterEach(() => vi.useRealTimers());
 
-async function consumptionTab(answer: () => unknown, locale: 'en' | 'de' = 'en') {
+const NO_EVENTS = () => ({ events: [], next_after: null, head: 0 });
+
+async function consumptionTab(
+  answer: () => unknown,
+  locale: 'en' | 'de' = 'en',
+  events: () => unknown = NO_EVENTS,
+  state = 'working',
+) {
   const t = await taskWorld();
-  putTasks(t.store, [taskRow(t, { task_id: TASK, state: 'working' }) as TaskRow]);
+  putTasks(t.store, [taskRow(t, { task_id: TASK, state }) as TaskRow]);
   t.client.on(`GET /v1/tasks/${TASK}/consumption`, () => answer());
+  t.client.on(`GET /v1/scopes/${t.wg}/events`, () => events());
   mount(t, [{ path: '/', element: <ConsumptionTab orgId={t.org} taskId={TASK} /> }], '/', locale);
   return t;
 }
@@ -45,7 +53,10 @@ describe('the tab Consumption', () => {
       '$2.50 (list price, subscription equivalent) – a comparison value, not charged',
     );
     expect(screen.getByTestId('consumption.charged')).toHaveTextContent('$0.45');
-    expect(screen.getByTestId('consumption.runtime')).toHaveTextContent('Sessions 1 h 20 min · work VMs 0 s');
+    await waitFor(() =>
+      expect(screen.getByTestId('consumption.runtime')).toHaveTextContent('Sessions 1 h 20 min · work VMs 0 s'),
+    );
+    expect(t.client.of(`GET /v1/scopes/${t.wg}/events`).length).toBeGreaterThan(0);
     expect(screen.getByTestId('consumption.cpu')).toHaveTextContent('1 min 30 s core time · mean 1.20 cores');
     expect(screen.getByTestId('consumption.memory')).toHaveTextContent('mean 2.0 KiB · peak 4.0 KiB · 0.25 GiB-hours');
     expect(screen.getByTestId('consumption.measured-at')).not.toHaveTextContent('no measurement yet');
@@ -101,6 +112,55 @@ describe('the tab Consumption', () => {
     };
     act(() => putEvents(t.store, t.wg, [verified(t, 'mac.state', mac, { seq: 2 })]));
     await waitFor(() => expect(screen.getByTestId('consumption.runtime')).toHaveTextContent('dedicated Macs 2 min'));
+  });
+
+  it('says "loading" until the machine events are read and when they cannot be read, never 0', async () => {
+    let release: () => void = () => undefined;
+    await consumptionTab(
+      () => consumptionBody(TASK),
+      'en',
+      () =>
+        new Promise((_, reject) => {
+          release = () => reject(new HubError('unavailable', 503));
+        }),
+    );
+    expect(await screen.findByTestId('consumption.runtime')).toHaveTextContent(
+      'Sessions 1 h 20 min · work VMs and dedicated Macs: loading …',
+    );
+    await act(async () => release());
+    expect(screen.getByTestId('consumption.runtime')).toHaveTextContent(
+      'work VMs and dedicated Macs: could not be read',
+    );
+    // an answer of the pull after the tab closed changes nothing
+    cleanup();
+    let late: () => void = () => undefined;
+    await consumptionTab(
+      () => consumptionBody(TASK),
+      'en',
+      () =>
+        new Promise((resolve) => {
+          late = () => resolve(NO_EVENTS());
+        }),
+    );
+    await screen.findByTestId('consumption.summary');
+    cleanup();
+    await act(async () => late());
+    expect(screen.queryByTestId('consumption.summary')).toBeNull();
+  });
+
+  it('reads the figures again every minute while the task works, not when it rests', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const t = await consumptionTab(() => consumptionBody(TASK));
+    const reads = () => t.client.of(`GET /v1/tasks/${TASK}/consumption`).length;
+    await screen.findByTestId('consumption.summary');
+    expect(reads()).toBe(1);
+    await act(async () => vi.advanceTimersByTime(60_000));
+    await waitFor(() => expect(reads()).toBe(2));
+    cleanup();
+    const idle = await consumptionTab(() => consumptionBody(TASK), 'en', NO_EVENTS, 'idle');
+    await screen.findByTestId('consumption.summary');
+    await act(async () => vi.advanceTimersByTime(180_000));
+    expect(idle.client.of(`GET /v1/tasks/${TASK}/consumption`)).toHaveLength(1);
   });
 
   it('drops an answer that arrives after the tab closed', async () => {
