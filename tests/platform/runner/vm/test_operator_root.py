@@ -228,7 +228,7 @@ def test_a_take_cancelled_during_the_check_leaves_no_half_assigned_vm(harness: H
         async def cancelled(_name: str) -> bool:
             raise asyncio.CancelledError
 
-        manager.env.operator_root_stale = cancelled  # type: ignore[method-assign]
+        manager.env.operator_root_stale = cancelled  # type: ignore[method-assign,assignment]
         with pytest.raises(asyncio.CancelledError):
             await manager.pool.take(GOLDEN_REF, ORG, WG_A)
 

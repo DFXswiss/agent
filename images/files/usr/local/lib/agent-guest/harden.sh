@@ -68,7 +68,9 @@ for group in sudo admin wheel; do
   fi
 done
 for file in /etc/sudoers.d/*; do
-  [ -f "$file" ] && [ "$file" != "$SUDOERS_FILE" ] || continue
+  if [ ! -f "$file" ] || [ "$file" = "$SUDOERS_FILE" ]; then
+    continue
+  fi
   if grep -Eq "^[[:space:]]*${lima_user}[[:space:]]" "$file"; then
     rm -f "$file"
     log "removed $file"
