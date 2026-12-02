@@ -18,7 +18,8 @@ import {
 } from '../../../src/core/org/orgname';
 import { EventReader } from '../../../src/core/store/reader';
 import { type EventEntry, putEvents } from '../../../src/core/store/slices/events';
-import { selectDirectory } from '../../../src/core/tasks/directory';
+import { PROFILE_KINDS, selectDirectory } from '../../../src/core/tasks/directory';
+import { pullOnce, pullOnceAtGeneration } from '../../../src/core/tasks/pull';
 import type { Actor } from '../log/world';
 import { type OrgWorld, orgWorld, resetSignIn } from './world';
 
@@ -367,6 +368,43 @@ describe('ensureNames', () => {
     expect(await old).toBeNull();
     expect(w.client.of('POST /v1/events')).toHaveLength(0);
     expect(w.context.ingest).toHaveBeenCalledTimes(ingestsBeforeReset);
+  });
+
+  it('refuses a shared ordinary profile pull after a new sign-in', async () => {
+    const { w, a } = await setup();
+    let release!: (answer: unknown) => void;
+    let opened!: () => void;
+    const started = new Promise<void>((resolve) => {
+      opened = resolve;
+    });
+    let reads = 0;
+    w.client.on(`GET /v1/scopes/${w.org}/events`, () => {
+      reads += 1;
+      if (reads > 1) return { events: [], next_before: null, head: 1 };
+      return new Promise((resolve) => {
+        release = resolve;
+        opened();
+      });
+    });
+
+    const generation = w.store.generation;
+    const query = { kinds: PROFILE_KINDS, pages: 2 };
+    const ordinary = pullOnce(w.context, w.org, w.org, query);
+    await started;
+    const named = pullOnceAtGeneration(w.context, generation, w.org, w.org, query);
+    const ordinaryRefusal = expect(ordinary).rejects.toMatchObject({ code: 'unauthorized', status: 401 });
+    const namedRefusal = expect(named).rejects.toMatchObject({ code: 'unauthorized', status: 401 });
+    const ingestsBeforeReset = w.context.ingest.mock.calls.length;
+
+    resetSignIn(w, a.bob);
+    release({ events: [{ scope_seq: 1, event: {} }], next_before: 1, head: 1 });
+
+    await Promise.all([ordinaryRefusal, namedRefusal]);
+    expect(w.context.ingest).toHaveBeenCalledTimes(ingestsBeforeReset);
+    expect(w.client.of(`GET /v1/scopes/${w.org}/events`)).toHaveLength(1);
+    expect(w.store.getState().me.userId).toBe(a.bob.id);
+    await expect(pullOnce(w.context, w.org, w.org, query)).resolves.toBe(0);
+    expect(w.client.of(`GET /v1/scopes/${w.org}/events`)).toHaveLength(2);
   });
 
   it('keeps own-name failure retryable while independently naming the default workgroup', async () => {

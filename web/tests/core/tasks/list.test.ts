@@ -207,18 +207,22 @@ describe('pulls', () => {
     expect(calls).toBe(3);
   });
 
-  it('says whether its page limit left older events out', async () => {
+  it('stops paging and refuses the result when ingestion changes the generation', async () => {
     const t = await taskWorld();
-    t.client.on(`GET /v1/scopes/${t.wg}/events`, (_body, target) =>
-      target.includes(`before=${NEWEST}`)
-        ? { events: [{ scope_seq: 3, event: {} }], next_before: 3, head: 3 }
-        : { events: [{ scope_seq: 2, event: {} }], next_before: null, head: 3 },
-    );
-    expect(await pullPages(t.context, t.org, t.wg, { kinds: ['workvm.state'] })).toEqual({ count: 1, cut: true });
-    expect(await pullPages(t.context, t.org, t.wg, { kinds: ['workvm.state'], pages: 2 })).toEqual({
-      count: 2,
-      cut: false,
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({
+      events: [{ scope_seq: 1, event: {} }],
+      next_before: 1,
+      head: 1,
+    }));
+    t.context.ingest.mockImplementationOnce(async () => {
+      t.store.reset();
     });
+
+    await expect(pullEvents(t.context, t.org, t.org, { kinds: ['org.profile'], pages: 2 })).rejects.toMatchObject({
+      code: 'unauthorized',
+      status: 401,
+    });
+    expect(t.client.of(`GET /v1/scopes/${t.org}/events`)).toHaveLength(1);
   });
 });
 

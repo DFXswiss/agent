@@ -49,18 +49,7 @@ export async function pullOnceAtGeneration(
   query: PullQuery,
 ): Promise<number> {
   assertStoreGeneration(context.store, generation);
-  const count = await pullOnce(
-    {
-      ...context,
-      ingest: (eventOrg, eventScopeId, items) => {
-        assertStoreGeneration(context.store, generation);
-        return context.ingest(eventOrg, eventScopeId, items);
-      },
-    },
-    org,
-    scopeId,
-    query,
-  );
+  const count = await pullOnce(context, org, scopeId, query);
   assertStoreGeneration(context.store, generation);
   return count;
 }
@@ -76,22 +65,7 @@ export async function pullEvents(
   scopeId: string,
   query: PullQuery,
 ): Promise<number> {
-  return (await pullPages(context, org, scopeId, query)).count;
-}
-
-/** What a pull read: the number of events and whether older ones remain that its page limit left out. */
-export interface Pulled {
-  readonly count: number;
-  readonly cut: boolean;
-}
-
-/** `pullEvents`, also saying whether the page limit left older events out. */
-export async function pullPages(
-  context: TasksContext,
-  org: string,
-  scopeId: string,
-  query: PullQuery,
-): Promise<Pulled> {
+  const generation = context.store.generation;
   const filter = {
     kinds: query.kinds,
     ...(query.task !== undefined && { task: query.task }),
@@ -101,7 +75,9 @@ export async function pullPages(
   let count = 0;
   for (let page = 0; page < (query.pages ?? 1) && before !== null; page += 1) {
     const read = await eventsBefore(context.client, scopeId, filter, before, PAGE_MAX);
+    assertStoreGeneration(context.store, generation);
     await context.ingest(org, scopeId, read.events);
+    assertStoreGeneration(context.store, generation);
     count += read.events.length;
     before = read.nextBefore;
   }
