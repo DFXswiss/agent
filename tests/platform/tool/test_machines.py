@@ -73,7 +73,7 @@ def test_the_owners_test_run_and_a_lost_one() -> None:
     ]
     assert found["test_runs"][2] == {
         "run_id": "tr-000000000001",
-        "requested_at": at(30),
+        "requested_at_ms": NOW_MS - 30 * 60_000 - 736_065,  # it started once its VM was ready, 12 min 16 s later
         "waiting_ms": 736_065,
         "run_ms": 9066,
         "result": "passed",
@@ -89,6 +89,7 @@ def test_the_owners_test_run_and_a_lost_one() -> None:
         9066 * 2 + 2000,
     )
     assert summary["lost"] == 1
+    assert summary["unmeasured"] == {"test_runs": 3, "workvms": 0}  # the use inside a test VM is never measured
     # reserved while the runs ran: 4 cores x 9066 ms + 16 x 9066 ms + 4 x 2000 ms
     assert summary["reserved_core_hours"] == pytest.approx((4 * 9066 + 16 * 9066 + 4 * 2000) / 3_600_000)
     assert summary["reserved_gib_hours"] == pytest.approx((8 * 9066 + 32 * 9066 + 8 * 2000) / 3_600_000)
@@ -149,6 +150,36 @@ def test_jobs_wait_for_their_vm_only_once() -> None:
     assert summary["reserved_gib_hours"] == pytest.approx((16 * 28 + 8 * 15) / 60)
 
 
+def test_a_running_run_grows_and_a_queued_vm_waits_from_its_request() -> None:
+    running = run("tr-000000000005", state="running", started_at=at(2), ready_ms=30_000, duration_ms=0)
+    found = machines.machines([(at(2), running)], [], [], NOW_MS)
+    assert (found["test_runs"][0]["run_ms"], found["test_runs"][0]["result"]) == (2 * 60_000, "running")
+    assert found["summary"]["reserved_core_hours"] == pytest.approx(4 * 2 / 60)
+    # a VM that waited 10 min in the capacity queue: its row (`started_at`) came after the wait, its request before
+    vm = "wvm-0000000f"
+    states = [
+        (at(20), state(vm, "created", 21, requested_at=at(31))),
+        (at(10), state(vm, "deleted", 21, ended_at=at(10))),
+    ]
+    waited = machines.vm_waits(states, NOW_MS)[vm]
+    assert (waited["waiting_ms"], waited["up_ms"]) == (11 * 60_000, 10 * 60_000)
+    # the use inside a work VM that was up and has no measured row is not measured
+    assert machines.machines([], [], states, NOW_MS)["summary"]["unmeasured"] == {"test_runs": 0, "workvms": 1}
+    assert machines.machines([], [], states, NOW_MS, [vm])["summary"]["unmeasured"] == {"test_runs": 0, "workvms": 0}
+
+
+def test_every_state_of_the_contract_and_the_measured_work_vms() -> None:
+    body = {**state("wvm-0a1b2c3d", "created", 5), "scope": "task", "implicit": False, "reason": None, "runtime_ms": 0}
+    body |= {"disk_gib": 50}
+    for kind in ("created", "deleted", "starting", "stopped"):
+        assert machines.parse_state({**body, "state": kind}) is not None
+    assert machines.parse_state({**body, "requested_at": at(6)}) is not None
+    for broken in ({**body, "state": "gone"}, {**body, "requested_at": "soon"}, {**body, "extra": 1}, "x"):
+        assert machines.parse_state(broken) is None
+    assert machines.measured_workvms([{"workvm_id": "wvm-0a1b2c3d"}, {"x": 1}, "y"]) == ["wvm-0a1b2c3d"]
+    assert machines.measured_workvms(None) == []
+
+
 def test_an_end_the_state_does_not_name_is_the_time_of_its_event() -> None:
     vm = "wvm-0000000e"
     states = [(at(4), state(vm, "created", 5)), (at(1), state(vm, "deleted", 5))]
@@ -172,5 +203,6 @@ def test_nothing_ran() -> None:
             "lost": 0,
             "reserved_core_hours": 0.0,
             "reserved_gib_hours": 0.0,
+            "unmeasured": {"test_runs": 0, "workvms": 0},
         },
     }

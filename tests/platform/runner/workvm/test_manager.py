@@ -87,6 +87,23 @@ def test_request_clones_starts_and_returns_the_vm(world: World) -> None:
     assert any(line.startswith("runner.workvm created") for line in world.logs)
 
 
+def test_the_state_events_name_when_the_request_came(world: World) -> None:
+    """ADR-477 section 6: every state of a VM a request obtained names the request's time (`requested_at`, before
+    any wait in the capacity queue), until the VM is gone."""
+
+    async def body(vms: WorkVms) -> tuple[dict[str, Any], bool]:
+        result = await request(vms)
+        await vms.release(session(), {})
+        return result, result["workvm_id"] in vms.requested
+
+    result, kept = world.run(body)
+    states = [body for _, kind, body in world.events if kind == "workvm.state"]
+    assert [state["state"] for state in states] == ["created", "deleted"]
+    assert {state["requested_at"] for state in states} == {manager_module._iso(START)}
+    assert all(state["workvm_id"] == result["workvm_id"] for state in states)
+    assert kept is False  # forgotten once the VM is gone
+
+
 def test_session_scope_gets_its_own_vm_and_its_commands_use_it(world: World) -> None:
     async def body(vms: WorkVms) -> tuple[Any, Any, Any]:
         task_vm = await request(vms)

@@ -71,7 +71,7 @@ describe('test runs', () => {
     ]);
     expect(found.testRuns[3]).toEqual({
       runId: 'tr-000000000001',
-      requestedAt: NOW - 30 * MIN,
+      requestedAt: NOW - 30 * MIN - 736_065, // it started once its VM was ready, 12 min 16 s later
       waitingMs: 736_065,
       runMs: 9066,
       result: 'passed',
@@ -184,6 +184,21 @@ it('orders the same whatever the order of the events', () => {
     ['j-000000000005', 0],
     ['j-000000000002', MIN],
   ]);
+});
+
+it('lets a running run grow and a queued VM wait from its request', () => {
+  const running = run('tr-000000000005', { state: 'running', started_at: at(2), ready_ms: 30_000, duration_ms: 0 });
+  const found = machines([timed(2, running)], [], [], NOW);
+  expect([found.testRuns[0]!.runMs, found.testRuns[0]!.result]).toEqual([2 * MIN, 'running']);
+  expect(found.summary.reservedCoreHours).toBeCloseTo((4 * 2) / 60, 9);
+  // a VM that waited 10 min in the capacity queue: its row (`started_at`) came after the wait, its request before
+  const vm = 'wvm-0000000f';
+  const states = [
+    timed(20, state(vm, 'created', 21, { requested_at: at(31) })),
+    timed(10, state(vm, 'deleted', 21, { ended_at: at(10) })),
+  ];
+  const times = vmTimes(states, NOW).get(vm)!;
+  expect([times.waitingMs, times.upMs]).toEqual([11 * MIN, 10 * MIN]);
 });
 
 it('takes the time of the event for an end the state does not name', () => {

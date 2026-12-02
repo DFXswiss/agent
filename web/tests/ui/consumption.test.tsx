@@ -217,6 +217,36 @@ describe('the tab Consumption', () => {
     expect(jobs[1]).toHaveTextContent('waited 2 min · ran 30 s · lost · standard (4 cores, 8.0 GiB)');
   });
 
+  it('lets a running test run grow', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(Date.parse('2026-11-21T12:00:00.000Z'));
+    const t = await consumptionTab(() => consumptionBody(TASK));
+    const run = {
+      run_id: 'tr-000000000002',
+      operation_id: '0190f000-0000-7000-8000-000000000002',
+      kind: 'unit',
+      command: 'npm test',
+      cwd: '/workspace',
+      size: 'standard',
+      state: 'running',
+      exit_code: null,
+      started_at: '2026-11-21T11:58:00.000Z',
+      ended_at: null,
+      duration_ms: 0,
+      ready_ms: 30_000,
+      summary: null,
+      log: null,
+      tail: '',
+      reason: null,
+    };
+    act(() => putEvents(t.store, t.wg, [verified(t, 'test.run', run, { seq: 1 })]));
+    await waitFor(() =>
+      expect(screen.getByTestId('consumption.test-runs')).toHaveTextContent(
+        '1 (1 running) · waited 30 s for a VM · ran 2 min',
+      ),
+    );
+  });
+
   it('reads no machine events while the task row is not known', async () => {
     const t = await taskWorld();
     t.client.on(`GET /v1/tasks/${TASK}/consumption`, () => consumptionBody(TASK));

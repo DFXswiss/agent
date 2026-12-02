@@ -14,6 +14,9 @@ import {
   type OrgBilling,
 } from '../../../../core/billing/billing';
 import { loadMarketPrices, type MarketPrices } from '../../../../core/consumption/prices';
+import { parseTime } from '../../../../core/encoding/time';
+import { formatEventTime, localTimeZone } from '../../../../core/i18n';
+import { useNow } from '../../../countdown/useNow';
 import { requestErrorCode } from '../../../../core/requests/client';
 import type { SettingsSection } from '../../../registries/settings-sections';
 import { useStore } from '../../../hooks/useStore';
@@ -138,6 +141,7 @@ function MarketPriceList({ org }: { readonly org: string }) {
   const { app } = useAppEnv();
   const { t, locale } = useI18n();
   const reason = useReason();
+  const now = useNow(false);
   const [read, setRead] = useState<{
     readonly org: string;
     readonly value: MarketPrices | null;
@@ -161,6 +165,8 @@ function MarketPriceList({ org }: { readonly org: string }) {
       </p>
     );
   const { prices, inForce } = read.value;
+  // a time as the rest of the client shows one (the day only when it is not today)
+  const since = (time: string) => formatEventTime(parseTime(time), { locale, timeZone: localTimeZone(), now });
   const missing = Object.entries(inForce)
     .filter(([, id]) => id === null)
     .map(([resource]) => t(`billing.market.resource.${resource}`));
@@ -182,7 +188,7 @@ function MarketPriceList({ org }: { readonly org: string }) {
                 product: price.product,
                 region: price.region,
                 readOn: price.readOn,
-                validFrom: new Date(price.validFrom).toLocaleString(locale),
+                validFrom: since(price.validFrom),
                 current: inForce[price.resource] === price.priceId ? t('billing.market.current') : '',
               })}{' '}
               <a
@@ -193,7 +199,7 @@ function MarketPriceList({ org }: { readonly org: string }) {
                 aria-label={t('billing.market.source.label', {
                   resource: t(`billing.market.resource.${price.resource}`),
                   provider: price.provider,
-                  validFrom: new Date(price.validFrom).toLocaleString(locale),
+                  validFrom: since(price.validFrom),
                 })}
               >
                 {t('billing.market.source')}

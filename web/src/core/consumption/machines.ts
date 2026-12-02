@@ -3,10 +3,12 @@
 // (`ready_ms`: the wait for the test VM, `duration_ms`: the run), `workvm.run` (a job of a work VM or a dedicated Mac)
 // and `workvm.state` events of the task.
 //
-// - Test runs, the newest state of each: requested at (`started_at`), waiting (`ready_ms`), run time, result (an
-//   `error` with reason `vm_lost` is `lost`) and the size it reserved.
-// - Jobs, the newest state of each: a work VM waits from its request (`started_at` of its state) to its `created`
-//   event; the first job of that VM waited for it (requested at = its start minus the wait), later jobs found it ready.
+// - Test runs, the newest state of each: requested at (its start once the VM was ready minus the wait), waiting
+//   (`ready_ms`), run time (while it runs: the time since its start), result (an `error` with reason `vm_lost` is
+//   `lost`) and the size it reserved. A run still waiting for its VM has no event yet: it appears once it is ready.
+// - Jobs, the newest state of each: a work VM waits from its request (`requested_at` of its state, before any wait in
+//   the capacity queue; from an older runner the earliest `started_at`) to its `created` event; the first job of that
+//   VM waited for it (requested at = its start minus the wait), later jobs found it ready.
 //   `lost`: the VM was released while the job ran. A job of a dedicated Mac has no work VM size.
 // - Summary: counts per result, summed waiting and run times, and the capacity reserved over time - cores and GiB of
 //   memory times the time each VM was up after it was ready (a test VM while its run ran, a work VM from each
@@ -97,14 +99,17 @@ function counts(results: readonly string[]): Record<string, number> {
 const byRequestDesc = (a: { requestedAt: number; id: string }, b: { requestedAt: number; id: string }) =>
   b.requestedAt - a.requestedAt || (a.id < b.id ? 1 : -1);
 
-export function testRunRows(items: readonly Timed<TestRun>[]): TestRunRow[] {
+export function testRunRows(items: readonly Timed<TestRun>[], now: number): TestRunRow[] {
   const rows = [...latest(items, (run) => run.run_id).values()].map((run): TestRunRow => {
     const [cpus, memoryMib] = SIZE_CAPACITY[run.size]!;
+    const started = parseTime(run.started_at);
     return {
       runId: run.run_id,
-      requestedAt: parseTime(run.started_at),
+      // it starts once its VM is ready: it was requested `ready_ms` earlier
+      requestedAt: started - run.ready_ms,
       waitingMs: run.ready_ms,
-      runMs: run.duration_ms,
+      // while it runs, its run time grows
+      runMs: run.state === 'running' ? Math.max(0, now - started) : run.duration_ms,
       result: run.state === 'error' && run.reason === 'vm_lost' ? LOST : run.state,
       size: run.size,
       cpus,
@@ -119,14 +124,17 @@ export function vmTimes(states: readonly Timed<WorkvmState>[], now: number): Map
   type Open = { requested: number; ready: number | null; since: number | null; ended: number | null; up: number };
   const open = new Map<string, Open & { state: WorkvmState }>();
   for (const { ts, body } of states) {
+    // the request, before any wait in the capacity queue; from an older runner the earliest `started_at`
+    const asked = parseTime(body.requested_at ?? body.started_at);
     const vm = open.get(body.workvm_id) ?? {
-      requested: parseTime(body.started_at),
+      requested: asked,
       ready: null,
       since: null,
       ended: null,
       up: 0,
       state: body,
     };
+    vm.requested = Math.min(vm.requested, asked);
     vm.state = body;
     if (body.state === 'created') {
       vm.ready ??= parseTime(ts);
@@ -192,7 +200,7 @@ export function machines(
   states: readonly Timed<WorkvmState>[],
   now: number,
 ): Machines {
-  const testRuns = testRunRows(runs);
+  const testRuns = testRunRows(runs, now);
   const vms = vmTimes(states, now);
   const found = jobRows(jobs, vms);
   let core = 0;

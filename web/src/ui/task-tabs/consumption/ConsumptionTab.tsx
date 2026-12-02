@@ -252,7 +252,8 @@ function useMachines(org: string, wg: string | undefined, task: string, found: T
   const running =
     states.workvms.some((vm) => vm.state === 'created' || vm.state === 'starting') ||
     states.macs.some((mac) => mac.state === 'assigned') ||
-    states.jobs.some((job) => job.body.state === 'running');
+    states.jobs.some((job) => job.body.state === 'running') ||
+    states.testRuns.some((run) => run.body.state === 'running');
   const now = useNow(running, 1000);
   const figures = useMemo(() => machineFigures(states.testRuns, states.jobs, states.timedWorkvms, now), [states, now]);
   const unmeasured = useMemo(() => {

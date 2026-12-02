@@ -88,7 +88,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from functools import partial
+from functools import cached_property, partial
 from pathlib import Path
 from typing import Any, cast
 
@@ -582,6 +582,12 @@ class WorkVms:
 
     # -- request / release -------------------------------------------------------------------------------------
 
+    @cached_property
+    def requested(self) -> dict[str, datetime]:
+        """Per VM a request obtained: when that request came, before any wait in the capacity queue - its
+        `workvm.state` events name it (`requested_at`, ADR-477 section 6), until the VM is gone."""
+        return {}
+
     async def request(
         self,
         session: LocalSession,
@@ -775,9 +781,18 @@ class WorkVms:
         triggered_by: str | None = None,
         kind: str = WORK,
     ) -> WorkVm:
+        requested = self.deps.now()
+
         async def from_pool() -> WorkVm | None:
             return await self._from_pool(
-                session, scope, size, image, implicit=implicit, workvm_id=workvm_id, triggered_by=triggered_by
+                session,
+                scope,
+                size,
+                image,
+                implicit=implicit,
+                workvm_id=workvm_id,
+                triggered_by=triggered_by,
+                requested=requested,
             )
 
         if not self.queue:
@@ -787,7 +802,7 @@ class WorkVms:
                 return pooled
 
         def build(slot: int) -> WorkVm:
-            return self._row(
+            row = self._row(
                 session,
                 scope=scope,
                 size=size,
@@ -798,6 +813,8 @@ class WorkVms:
                 workvm_id=workvm_id,
                 triggered_by=triggered_by,
             )
+            self.requested.setdefault(row.id, requested)  # an implicit start names the earlier time of its call
+            return row
 
         memory_mib, disk_gib = SIZES[size][1], SIZES[size][2]
         waiter = Waiter(secrets.token_hex(8), kind=kind, task_id=_task_of(session.task_id), cpus=SIZES[size][0])
@@ -1096,15 +1113,16 @@ class WorkVms:
         *,
         implicit: bool,
         workvm_id: str | None = None,
+        requested: datetime,
         triggered_by: str | None = None,
     ) -> WorkVm | None:
         """Assign a ready pool entry (a row update) when the size is the pool's; None: none fits or it is unhealthy
-        (then the request continues on the cold path)."""
+        (then the request continues on the cold path). `requested`: when the request came (`self.requested`)."""
         if self.deps.settings.pool_size == 0 or size != POOL_SIZE:
             return None
 
         def build(lima_name: str, slot: int) -> WorkVm:
-            return self._row(
+            row = self._row(
                 session,
                 scope=scope,
                 size=size,
@@ -1116,6 +1134,8 @@ class WorkVms:
                 state="running",
                 workvm_id=workvm_id,
             )
+            self.requested.setdefault(row.id, requested)
+            return row
 
         try:
             vm = await records.pool_assign(self.deps.db, image, SIZES[size][1], build)
@@ -1405,8 +1425,12 @@ class WorkVms:
             "ended_at": None if ended is None else _iso(ended),
             "runtime_ms": runtime,
         }
+        if vm.id in self.requested:  # when the request came, before its wait in the queue (ADR-477 section 6)
+            body["requested_at"] = _iso(self.requested[vm.id])
         identity = Identity(vm.org_id, vm.wg_id, vm.task_id, vm.session_id or vm.requested_by)
         await self._emit(identity, "workvm.state", body)
+        if state == "deleted":
+            self.requested.pop(vm.id, None)
 
     async def _emit(self, identity: Identity, kind: str, body: Mapping[str, Any]) -> None:
         try:
@@ -2452,6 +2476,7 @@ class WorkVms:
         async with self.deps.db.connection() as conn:
             stamp = await acting.stamp(conn, session)
         await self.check_new(session, size=size)
+        self.requested.setdefault(start.vm.id, start.vm.created_at)  # the call that asked for the VM
         await self._emit_state(start.vm, "starting")
         try:
             return await self.obtain(

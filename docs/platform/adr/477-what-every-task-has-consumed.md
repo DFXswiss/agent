@@ -77,16 +77,18 @@ Two figures, never added and named as what they are:
 - **Hub:** `GET /v1/tasks/{task}/consumption` (`task:read`, read log `read.task.consumption`; 03-api.md section
   4.11): `total`, `models`, `sessions` (role main/subagent, model, state, runtime and every figure) and `workvms`,
   newest first, at most 1000 rows each (`truncated`), the summary always over all.
-- **Task lists:** `GET /v1/workgroups/{wg}/tasks?order=tokens|value|core_time|memory_peak|runtime` - the largest
-  first, then the task ID; every row then carries `consumption` (the five integer figures: tokens, comparison value
-  in micro-USD, CPU core milliseconds, memory peak in bytes, session runtime in ms), the cursor the figure. The
-  ordering figures are the sums of the hub; the runtime of work VMs and Macs (sealed) is not among them.
-- **Web:** the tab "Details" shows the five figures at one glance as a link to the new tab "Consumption" (summary, per
+- **Task lists:** `GET /v1/workgroups/{wg}/tasks?order=tokens|value|core_time|memory_peak|runtime|equivalent` - the
+  largest first, then the task ID; every row then carries `consumption` (the six integer figures: tokens, comparison
+  value in micro-USD, CPU core milliseconds, memory peak in bytes, session runtime in ms, the USD equivalent of
+  section 7 in micro-USD), the cursor the figure. The ordering figures are the sums of the hub; the runtime of work VMs
+  and Macs (sealed) is not among them.
+- **Web:** the tab "Details" shows the six figures at one glance as a link to the new tab "Consumption" (summary, per
   model, breakdown per session and work VM as a windowed list; the work VM and Mac runtime from their sealed events as
   in the session header); the task overview and the task list sort by each figure and then show them in the row.
   The tab "Costs" stays the charges' own page (per session the token and runtime charges, per person).
 - **Agent:** `agent-platform task usage --task` (the same answer plus the work VM and Mac runtime and the test runs
-  and jobs of section 6 from the sealed events) and `task overview|list --order tokens|value|core_time|memory_peak|runtime` with `consumption` per row.
+  and jobs of section 6 from the sealed events) and
+  `task overview|list --order tokens|value|core_time|memory_peak|runtime|equivalent` with `consumption` per row.
 
 ### 5. Rights and data
 
@@ -111,14 +113,20 @@ These figures live only in the task's sealed events, which the hub cannot read; 
 (`core/consumption/machines.ts`) and the agent tool (`agent_platform.machines`, in `task usage` as `machines`) compute
 them alike from the verified events of the task:
 
-- **Per test run** (`test.run`, the newest state of each run): requested at (`started_at`), waiting until its VM was
-  ready (`ready_ms`), run time (`duration_ms`), result (`state`) and the size it reserved (cores and memory of the
-  size, 13-work-vm.md section 2).
-- **Per work VM job** (`workvm.run`, the newest state of each job): a work VM waits from its request (`started_at` of
-  its `workvm.state`) to its first `created` state event (a VM never ready: to its end, or still waiting to now). The
-  first job of a VM waited for it (requested at = its start minus the wait); every later job found the VM ready
-  (waiting 0). Run time `duration_ms`, result `state`, the size of its VM; a job of a dedicated Mac has no work VM size
-  and no wait.
+- **Per test run** (`test.run`, the newest state of each run): requested at (the run starts once its VM is ready,
+  `started_at`, so it was requested `ready_ms` earlier), waiting until its VM was ready (`ready_ms`, measured by the
+  runner from the request through the capacity queue and the boot), run time (`duration_ms`; while it runs, the time
+  since its start, growing), result (`state`) and the size it reserved (cores and memory of the size, 13-work-vm.md
+  section 2). A run still waiting for its VM has no event yet (the runner writes the first one once the VM is ready):
+  it appears then, with its whole wait.
+- **Per work VM job** (`workvm.run`, the newest state of each job): a work VM waits from its request to its first
+  `created` state event (a VM never ready: to its end, or still waiting to now). The request time is the state's
+  `requested_at`, which the runner now names in every `workvm.state` event of a VM a request obtained: the time the
+  request came, before any wait in the capacity queue (`started_at` is the time the VM's row was made, after the
+  queue); from an older runner the earliest `started_at` of the VM (for an implicit start its `starting` event, which
+  comes before the queue). The first job of a VM waited for it (requested at = its start minus the wait); every later
+  job found the VM ready (waiting 0). Run time `duration_ms`, result `state`, the size of its VM; a job of a dedicated
+  Mac has no work VM size and no wait.
 - **Lost:** a test run that ended `error` with reason `vm_lost`, and a job in state `lost` (its VM was released while
   it ran), are counted and named `lost`.
 - **Summary:** the number of test runs and of jobs by result, their summed waiting and run times, and the capacity
@@ -126,10 +134,11 @@ them alike from the verified events of the task:
   ran; a work VM from each `created` event to the end of its `stopped` or `deleted` state, or to now) - in core-hours
   and GiB-hours. It stands beside the measured CPU and memory of section 2 and is **never shown as use**: the use
   inside a test VM is not measured (monitoring knows sessions and work VMs only), nor inside a work VM without a
-  measured row; the summary says "not measured" for them.
+  measured row; the summary says "not measured" for them (the agent tool: `unmeasured`, the number of test runs and
+  of such work VMs).
 - **Live and loading:** the web pulls these events with the work VM and Mac states (up to ten pages, newest first) and
-  says "loading" or "could not be read" until they are known, never 0; a still starting VM's wait and a running VM's
-  reservation grow every second.
+  says "loading" or "could not be read" until they are known, never 0; a still starting VM's wait, a running VM's
+  reservation, a running job and a running test run grow every second.
 
 ### 7. The USD equivalent at market prices
 

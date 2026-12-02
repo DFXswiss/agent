@@ -39,7 +39,7 @@ COUNTS = ("sessions", "workvms", "requests", "tokens", "value_micro_usd", "charg
 
 
 PARSERS: dict[str, Callable[[object], dict[str, Any] | None]] = {
-    workvm.STATE_KIND: workvm.parse_state,
+    workvm.STATE_KIND: machines.parse_state,
     mac.STATE_KIND: mac.parse_state,
     testruns.RUN_KIND: testruns.parse_run,
     workvm.RUN_KIND: workvm.parse_run,
@@ -84,10 +84,12 @@ def task_usage(account: Account, task: str) -> dict[str, Any]:
     ):
         raise unverified("response_invalid")
     found, left_out = _bodies(account, task)
-    vms = [body for _ts, body in found[workvm.STATE_KIND]]
+    # the runtime counts the created and deleted states, as the session's work VM panel does
+    vms = [body for _ts, body in found[workvm.STATE_KIND] if body["state"] in ("created", "deleted")]
     macs = [body for _ts, body in found[mac.STATE_KIND]]
     now = workvm.now_ms()
     vm_runtime = workvm.workvm_runtime(vms, now)
+    measured = machines.measured_workvms(answer.get("workvms"))
     return {
         **answer,
         "runtime": {
@@ -99,7 +101,9 @@ def task_usage(account: Account, task: str) -> dict[str, Any]:
             "running": vm_runtime["running"]
             or any(state["state"] == "assigned" for state in mac.current(macs).values()),
         },
-        "machines": machines.machines(found[testruns.RUN_KIND], found[workvm.RUN_KIND], found[workvm.STATE_KIND], now),
+        "machines": machines.machines(
+            found[testruns.RUN_KIND], found[workvm.RUN_KIND], found[workvm.STATE_KIND], now, measured
+        ),
         **left_out,
     }
 

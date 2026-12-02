@@ -876,7 +876,9 @@ and peak cores) and `memory` (mean and peak bytes, GiB-hours), null when never m
 lists every test run and work VM job (`test_runs`, `jobs`: requested at, `waiting_ms` for the VM apart from `run_ms`,
 `result` - `lost` when its VM was lost or released -, the reserved size `cpus`/`memory_mib`, null for a Mac) and their
 `summary` (counts by result, summed waiting and run times, `reserved_core_hours` and `reserved_gib_hours`: a
-reservation, never use; the use inside a test VM is not measured). `equivalent` (in `total` and per session) is the
+reservation, never use; `unmeasured`: the test runs and the work VMs without a measured row - the use inside them is
+not measured). A work VM's wait runs from its request (`requested_at` of its states, before the capacity queue) to
+its creation; a test run was requested `ready_ms` before its start, and a running one grows. `equivalent` (in `total` and per session) is the
 USD equivalent at market prices: `tokens_micro_usd` (the tokens' comparison value) plus per resource (`vcpu`,
 `memory`, `disk`, `mac`) the reserved capacity over the time it was held with its `amount_micro_usd`; what had no
 price is in `unpriced_quantity`, named in `unpriced` and left out of `total_micro_usd`; egress is `not_recorded`. A
