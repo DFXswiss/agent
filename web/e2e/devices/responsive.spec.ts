@@ -87,6 +87,7 @@ test('every signed-in route passes the layout, touch-target and accessibility ch
     ['/notifications', 'notifications.screen'],
     ['/settings', 'settings.page'],
     ['/subscriptions', 'subscriptions.page'],
+    ['/subscriptions/usage', 'subusage.section'],
     ['/platform/invites', 'platform-invites.forbidden'],
     ['/security', 'security.screen'],
     [`/o/${user.org}/no/such/screen`, 'notfound.page'],

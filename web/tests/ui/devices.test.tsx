@@ -841,6 +841,7 @@ describe('the memory and CPU bars and the reason of the warning (DEVICE-CPU)', (
     expect(screen.getByTestId('devices.capacity-low.why.cpu')).toHaveTextContent(
       'CPU: load 18 of 36 cores, within the limit 34 – not low.',
     );
+    expect(screen.getByTestId('devices.capacity-low.why.ended')).toBeVisible();
     fireEvent.click(screen.getByTestId('devices.item.capacity-low.why.close'));
     await waitFor(() => expect(screen.queryByTestId('devices.item.capacity-low.why')).toBeNull());
     expect(screen.queryByTestId('devices.item.capacity-low.why.sheet')).toBeNull();
@@ -895,6 +896,26 @@ describe('the memory and CPU bars and the reason of the warning (DEVICE-CPU)', (
     );
     expect(screen.queryByTestId('devices.capacity-low.why.cpu')).toBeNull();
     expect(screen.queryByTestId('devices.capacity-low.why.memory')).toBeNull();
+    expect(screen.queryByTestId('devices.capacity-low.why.ended')).toBeNull();
+  });
+
+  it('says that the warning ended, not the old reason, when a poll ends it for such a runner while the (i) is open', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { w, devices } = await deviceWorld({ as: 'bob' });
+    devices[0] = hubRow(w.others.dev1.id, { capacity: { ...CAPACITY, vm_slots_free: 0 }, capacity_low: true });
+    mount(w, at, `/o/${w.org}/devices`);
+    await waitFor(() => expect(within(item(w.others.dev1.id)).getByTestId('devices.item.capacity-low')).toBeVisible());
+    fireEvent.click(within(item(w.others.dev1.id)).getByTestId('devices.item.capacity-low.why'));
+    expect(screen.getByTestId('devices.capacity-low.why.unknown')).toBeVisible();
+    devices[0] = hubRow(w.others.dev1.id, { capacity: CAPACITY, capacity_low: false });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(POLL_MS);
+    });
+    await waitFor(() => expect(screen.queryByTestId('devices.capacity-low.why.unknown')).toBeNull());
+    expect(screen.getByTestId('devices.capacity-low.why.ended')).toHaveTextContent(
+      'The warning has ended: nothing is short any more.',
+    );
+    expect(screen.getByTestId('devices.item.capacity-low.why.sheet')).toBeVisible();
   });
 });
 

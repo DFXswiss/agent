@@ -744,9 +744,11 @@ def crash(rig: Rig) -> None:
     rig.manager.close()
     current = capture.capture(rig.context)
     for found in list(current.sessions.values()):
-        found.stop.set()
+        current.scans.cancel(found)
         if found.follower is not None:
             found.follower.stop()
+    current.scans.close()  # the shared threads of the process end with it (HOT-55)
+    current.follows.close()
     delivery.manager(rig.context).close()
     for name in ("_session_manager", "_capture", "_prompt_delivery"):
         vars(rig.context).pop(name, None)
