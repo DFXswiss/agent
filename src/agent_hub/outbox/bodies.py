@@ -14,7 +14,7 @@ rules (`agent_hub.wraps.rules`) check them, as they do for `POST /v1/events` and
 
 from __future__ import annotations
 
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, model_validator
 
@@ -621,8 +621,8 @@ class JobMemoryBody(Strict):
             raise ValueError("the step is shorter than the interval or the job ends before it starts")
         if not all(_point_ok(point) for point in self.samples):
             raise ValueError("a point breaks its format")
-        offsets = [point[0] for point in self.samples]
-        if offsets != sorted(offsets):  # type: ignore[type-var] - every offset is an int (checked above)
+        offsets = [cast(int, point[0]) for point in self.samples]  # every offset is an int (`_point_ok`)
+        if offsets != sorted(offsets):
             raise ValueError("the offsets of the points do not rise")
         return self
 

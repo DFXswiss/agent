@@ -1,4 +1,4 @@
--- 0058_memory_health: memory health of every VM and the memory timeline of every job (MEMORY-HEALTH; agent
+-- 0060_memory_health: memory health of every VM and the memory timeline of every job (MEMORY-HEALTH; agent
 -- docs/platform/spec/08-monitoring.md sections 1, 4 and 4.1, 02-data-model.md section 2.8).
 --
 -- Samples of a workgroup VM or work VM carry what the runner measured inside the guest: MemTotal, MemAvailable, the

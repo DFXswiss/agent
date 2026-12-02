@@ -9,6 +9,7 @@ import { Chart } from '../../charts/Chart';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
+import { Toggle } from './parts';
 import { useUnits } from './units';
 import '../../../core/i18n/lazy/testrun';
 
@@ -49,7 +50,7 @@ function MemoryPanel({ id }: { readonly id: string }) {
     void loadJob(app.tasks, id);
   }, [app, id]);
   return (
-    <div className="flex flex-col gap-2" data-testid="job.memory" data-status={entry.status}>
+    <div id={`job-memory-${id}`} className="flex flex-col gap-2" data-testid="job.memory" data-status={entry.status}>
       {entry.status === 'loading' && <p className="text-sm text-gray-600">{t('testrun.memory.loading')}</p>}
       {entry.status === 'missing' && (
         <p className="text-sm text-gray-600" data-testid="job.memory.none">
@@ -71,16 +72,10 @@ export function OpenJobMemory({ id }: { readonly id: string }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   return (
-    <div className="flex flex-col gap-1">
-      <button
-        type="button"
-        className="min-h-11 self-start text-sm text-blue-800 underline"
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
-        data-testid="job.memory.open"
-      >
+    <div className="flex flex-col items-start gap-1">
+      <Toggle open={open} onToggle={() => setOpen(!open)} testId="job.memory.open" controls={`job-memory-${id}`}>
         {t('testrun.memory.open')}
-      </button>
+      </Toggle>
       {open && <MemoryPanel id={id} />}
     </div>
   );

@@ -437,6 +437,7 @@ describe('memory timeline of a test run', () => {
     expect(w.t.client.of('GET /v1/monitoring/job')).toHaveLength(0);
     fireEvent.click(open);
     expect(open).toHaveAttribute('aria-expanded', 'true');
+    expect(open).toHaveAttribute('aria-controls', screen.getByTestId('job.memory').id);
     expect(screen.getByTestId('job.memory')).toHaveTextContent('Loading the memory timeline…');
     await waitFor(() => expect(screen.getByTestId('job.memory')).toHaveAttribute('data-status', 'ready'));
     expect(w.t.client.of('GET /v1/monitoring/job')[0]!.target).toBe(`/v1/monitoring/job?id=${REF}`);
@@ -472,10 +473,14 @@ describe('memory timeline of a test run', () => {
 
   it('shows a peak without measured points as none', async () => {
     const w = await logWorld();
-    w.t.client.on('GET /v1/monitoring/job', () => timeline({ peak_bytes: null, samples: [] }));
+    // the VM could not tell about the OOM killer either: no marker
+    w.t.client.on('GET /v1/monitoring/job', () =>
+      timeline({ peak_bytes: null, oom_kills: null, oom_killed: null, samples: [] }),
+    );
     mountItem(w, testItem, 'test.run', testRun());
     fireEvent.click(screen.getByTestId('job.memory.open'));
     expect(await screen.findByTestId('job.memory.peak')).toHaveTextContent('Peak –');
+    expect(screen.queryByTestId('job.memory.oom')).toBeNull();
     expect(screen.getByTestId('monitoring.chart.empty')).toBeInTheDocument();
   });
 

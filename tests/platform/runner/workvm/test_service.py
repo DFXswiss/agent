@@ -584,8 +584,13 @@ def test_report_memory_enqueues_a_job_memory_item_in_a_transaction(
     monkeypatch.setattr(sessions_service, "service_for", lambda ctx: SimpleNamespace(env=env))
     workvms = service.workvms_for(context(tmp_path))
     assert workvms is not None
-    assert workvms.deps.report_memory is not None
-    asyncio.run(workvms.deps.report_memory({"job_id": "j-0a1b2c3d4e5f"}))
+    report = workvms.deps.report_memory
+    assert report is not None
+
+    async def send() -> None:
+        await report({"job_id": "j-0a1b2c3d4e5f"})
+
+    asyncio.run(send())
     assert env.entered == ["begin", "commit"]
     assert outbox.items == [(env.conn, "job_memory", {"job_id": "j-0a1b2c3d4e5f"})]
 

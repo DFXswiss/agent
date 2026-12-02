@@ -142,7 +142,5 @@ def roll_up(connection: Connection, now: datetime) -> RollupPass:
         connection.execute("UPDATE hub.metric_rollup_cursor SET received_through = %s WHERE id = 1", started)
         samples = prune_samples(connection, complete, PRUNE_BATCH)
         rollups = connection.execute("DELETE FROM hub.metric_rollup WHERE ts < %s", (now - ROLLUP_RETENTION,)).rowcount
-        jobs = connection.execute(
-            "DELETE FROM hub.job_memory WHERE ended_at < %s", (now - ROLLUP_RETENTION,)
-        ).rowcount
+        jobs = connection.execute("DELETE FROM hub.job_memory WHERE ended_at < %s", (now - ROLLUP_RETENTION,)).rowcount
     return RollupPass(rolled_up=rolled, samples_pruned=samples, rollups_pruned=rollups, jobs_pruned=jobs)

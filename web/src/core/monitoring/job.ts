@@ -23,7 +23,8 @@ export interface JobTimeline {
   readonly step_ms: number;
   readonly peak_bytes: number | null;
   readonly oom_kills: number | null;
-  readonly oom_killed: boolean;
+  /** Whether the OOM killer ended the job; null when the VM could not tell (no `memory.events` of the job). */
+  readonly oom_killed: boolean | null;
   readonly samples: readonly JobSample[];
 }
 
@@ -53,7 +54,7 @@ export function parseJobTimeline(body: unknown): JobTimeline {
     !isAmount(body.step_ms) ||
     !amountOrNull(body.peak_bytes) ||
     !amountOrNull(body.oom_kills) ||
-    typeof body.oom_killed !== 'boolean' ||
+    !(body.oom_killed === null || typeof body.oom_killed === 'boolean') ||
     !Array.isArray(body.samples) ||
     !IDS.every((field) => textOrNull(body[field] ?? null))
   ) {

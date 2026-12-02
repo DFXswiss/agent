@@ -164,6 +164,8 @@ describe('job memory timeline', () => {
     // the IDs of a work VM job without a run, or absent
     const job = parseJobTimeline(jobBody({ job_id: 'j-0123456789ab', run_id: null, wg_id: undefined }));
     expect(job).toMatchObject({ run_id: null, wg_id: null });
+    // a VM that could not tell whether the OOM killer ended the job
+    expect(parseJobTimeline(jobBody({ oom_kills: null, oom_killed: null })).oom_killed).toBeNull();
   });
 
   it('refuses a malformed body', () => {
