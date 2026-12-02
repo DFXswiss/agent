@@ -20,8 +20,8 @@ Additive changes (ADR-027 section 3). 03-api.md section 4.11, 08-monitoring.md s
   available, reserve, light and alarms come together; the other parts only with them. In the API (overview,
   `metrics` frames, platform overview) the fields appear only on a sample that has them. Hub migration
   `0070_sample_vm_values` stores them.
-- `guest/objects.json` (`GET /v1/metrics`, 03-api.md section 7.1), guest change `FLEET`
-  (`src/agent_guest/contract_changes/FLEET.json`, guest 0.33.0): optional `vm.mem_free_bytes`, `vm.swap_total_bytes`, `vm.mem_psi_{some,full}_avg{10,60}` and `vm.oom_kills`, each only when the guest's kernel has
+- `guest/objects.json` (`GET /v1/metrics`, 03-api.md section 7.1), the first guest with the change
+  `FLEET` (`src/agent_guest/contract_changes/FLEET.json`; 0.33.0 when it was recorded): optional `vm.mem_free_bytes`, `vm.swap_total_bytes`, `vm.mem_psi_{some,full}_avg{10,60}` and `vm.oom_kills`, each only when the guest's kernel has
   its source. An older runner ignores them. A newer runner reads an older guest's answer without them: it still judges
   the light from `mem_total_bytes` and `mem_used_bytes` (MemTotal and MemTotal − MemAvailable), so only the `reserve`
   alarm is possible and pressure, OOM kills and swap stay unknown until the VM's image has the new guest.
