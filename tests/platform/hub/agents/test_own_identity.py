@@ -588,10 +588,6 @@ def test_the_agent_founds_an_org_of_its_user_and_accepts_an_invitation_for_it(wo
         private=False,
         agent={key: value for key, value in member.items() if key != "alongside"},
     )
-    outdated = client.post(
-        "/v1/orgs", json={"genesis": older.entries[0], "wraps": [], "events": []}, extensions=NO_CONTRACT
-    )
-    assert (outdated.status_code, outdated.json()) == (409, {"error": "client_outdated"})
     draft = world.org(user)
     draft.add(
         "genesis",
@@ -617,6 +613,8 @@ def test_the_agent_founds_an_org_of_its_user_and_accepts_an_invitation_for_it(wo
             draft.event(agent, "member.profile", lh=0, ref=user.id),
         ],
     }
+    outdated = client.post("/v1/orgs", json={**body, "genesis": older.entries[0]})
+    assert (outdated.status_code, outdated.json()) == (409, {"error": "client_outdated"})
     response = client.post("/v1/orgs", json=body)
     assert response.status_code == 200, response.text
     draft.submitted = 1
