@@ -159,7 +159,8 @@ Operation types and parameter examples:
   `{"type": "github.commit", "params": {"repo": "example-org/example-repo", "branch": "fix-typo", "message": "Fix a typo in the README.", "paths": ["README.md"]}}`
 - `github.push` – move the branch to a commit created by `github.commit` of this task (fast-forward only):
   `{"type": "github.push", "params": {"repo": "example-org/example-repo", "branch": "fix-typo", "commit_sha": "0123456789abcdef0123456789abcdef01234567"}}`
-- `github.create_pull_request` – open a pull request (`body` and `draft` optional):
+- `github.create_pull_request` – open a pull request (`draft` optional; `body` is the summary the comment rules ask
+  for, a pull request without one is refused):
   `{"type": "github.create_pull_request", "params": {"repo": "example-org/example-repo", "head": "fix-typo", "base": "main", "title": "Fix a typo in the README", "body": "One word.", "draft": true}}`
 - `github.comment` – comment on an issue or a pull request. For an A38 review comment add `"a38_review": true`: the
   platform checks the text with the A38 guard's own parser and posts it only if the guard would count it, otherwise

@@ -239,6 +239,8 @@ def test_report_and_review_in_one_comment_are_refused_with_the_guard_reason() ->
         "Erster Review mit Model A 4.7",
         "Lane `logic-a`:\nResult: pass",
         "Lane conformity-a: pass",
+        "### First review with Model A",
+        "**Second review with Model B 6**\nNo defects.",
         "**Lane `conformity-b`:**",
     ],
 )
@@ -271,6 +273,10 @@ def test_a_review_without_its_machine_block_is_refused_with_the_guard_reason(tex
         ("Review no. 2: 1 finding", {"second"}),
         ("Review 1 result: no defects", {"first"}),
         ("Review 2 (Model B) verdict - approved", {"second"}),
+        ("**Review 1:** no defects", {"first"}),
+        ("- **Review 2 (Model B)**: no defects", {"second"}),
+        ("Review 1: **no defects**", {"first"}),
+        ("## Review 2: approved", {"second"}),
     ],
 )
 def test_review_results_without_the_marker_are_refused_with_the_guard_reasons(text: str, runs: set[str]) -> None:
@@ -365,6 +371,26 @@ def test_a_local_ci_report_carries_no_review_results_and_keeps_its_visible_shape
     assert "the local CI report as `agent a38 run` writes it" in longer[0].text
     note = shape(report(REPORT_PAYLOAD, LONG_NOTE), a38_review=False)
     assert [item.code for item in note] == ["summary_labels", "summary_too_long"]
+
+
+def test_each_refusal_names_where_its_rule_is_written_and_the_right_fix() -> None:
+    (no_german,) = summary("EN:\nOne.\nDE:", REPO_RULE)
+    assert no_german.code == "summary_missing"
+    assert no_german.text.startswith("The DE: label has no text under it (CONTRIBUTING.md of o/r at develop)")
+    (labels,) = summary(ONE_SENTENCE, REPO_RULE, pull=True)
+    assert labels.text.startswith("The labels are wrong for CONTRIBUTING.md of o/r at develop:")
+    (missing_en,) = summary("EN:\n\nDE:\nNur Deutsch.", REPO_RULE)
+    assert "CONTRIBUTING.md of o/r at develop asks for a summary; start an EN: line and under it" in missing_en.text
+    (missing,) = summary("<details>\nAll.\n</details>", TEAM)
+    assert "the team rule (one English sentence visible) asks for a summary; start it with a" in missing.text
+    assert "ADR-382" in text_rules.UNCLOSED.text
+    assert "ADR-382" in text_rules.MISSING.text
+
+
+def test_emphasis_and_headings_are_read_as_a_person_sees_them() -> None:
+    assert text_rules.plain("### **First review** with _Model_ A") == "First review with _Model_ A"
+    assert text_rules.plain("__Review 1:__ no defects") == "Review 1: no defects"
+    assert text_rules.plain("snake_case_name stays") == "snake_case_name stays"
 
 
 def test_the_refusal_names_every_code_once_in_order_in_printable_ascii() -> None:

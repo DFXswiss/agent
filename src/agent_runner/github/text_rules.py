@@ -68,6 +68,8 @@ _FENCE_OPEN = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 _FENCE_CLOSE = re.compile(r"^ {0,3}(`{3,}|~{3,})[ \t]*$")
 _INDENTED = re.compile(r"^(?: {4}|\t)")
 _INLINE_CODE = re.compile(r"(`+)[^\n]*?\1")
+_HEADING = re.compile(r"^#{1,6}[ \t]+")
+_EMPHASIS = re.compile(r"\*+|(?<!\w)__+|__+(?!\w)")
 _DETAILS = re.compile(r"<(/?)details\b[^>]*>", re.IGNORECASE)
 _SENTENCE_END = re.compile(r"[.!?]+(?=\s|$)")
 _LABELED = re.compile(r"^(EN|DE):")
@@ -197,6 +199,13 @@ def without_code(body: str, *, inline: bool = True) -> str:
     return "\n".join(out)
 
 
+def plain(line: str) -> str:
+    """A line as it reads without Markdown emphasis (`**`, `*`, `__`) and without a heading's `#` marks: what a person
+    sees, so emphasis does not hide a review title or result."""
+    text = _HEADING.sub("", line.strip())
+    return _EMPHASIS.sub("", text).strip()
+
+
 def visible(body: str) -> str | None:
     """The text outside `<details>` and HTML comments; None when a `<details>` tag has no partner. Code is text
     (`without_code`), so a tag inside it is no tag."""
@@ -231,28 +240,54 @@ def _too_long(count: int, limit: int, language: str, rule: Rule) -> Broken:
 
 
 MISSING = Broken(
-    "summary_missing", "Nothing outside <details> summarises the text; start it with a one-sentence English summary."
-)
-LABELS = Broken(
-    "summary_labels",
-    "The labels are wrong: EN: comes first and DE: may follow, each once and alone on its own line, with nothing"
-    " visible before EN:.",
+    "summary_missing",
+    "The text is empty, but the comment rules (ADR-382) ask for a visible summary; write one English sentence, as an"
+    " EN: block when the repository's CONTRIBUTING.md asks for labels.",
 )
 UNCLOSED = Broken(
-    "details_unclosed", "A <details> tag has no partner; close every <details> with </details> and open every one."
+    "details_unclosed",
+    "A <details> tag has no partner, but the comment rules (ADR-382) hide everything but the summary in closed"
+    " <details>; close every <details> with </details> and open every one.",
 )
+
+
+def _missing(rule: Rule) -> Broken:
+    start = "an EN: line and under it" if rule.labels else "it with"
+    return Broken(
+        "summary_missing",
+        f"Nothing outside <details> summarises the text, but {rule.source} asks for a summary; start {start} a"
+        " one-sentence English summary.",
+    )
+
+
+def _no_german(rule: Rule) -> Broken:
+    return Broken(
+        "summary_missing",
+        f"The DE: label has no text under it ({rule.source}); write the German summary under it or leave the"
+        " label out.",
+    )
+
+
+def _labels(rule: Rule) -> Broken:
+    return Broken(
+        "summary_labels",
+        f"The labels are wrong for {rule.source}: EN: comes first and DE: may follow, each once and alone on its own"
+        " line, with nothing visible before EN:.",
+    )
 
 
 def _labeled(lines: list[str], rule: Rule) -> list[Broken]:
     """The labeled summary: `EN:` first, then English, then optionally `DE:` and German."""
     stray = any(_LABELED.match(line) for line in lines if line not in (EN, DE))
     if stray or lines[0] != EN or lines.count(EN) != 1 or lines.count(DE) > 1:
-        return [LABELS]
+        return [_labels(rule)]
     split = lines.index(DE) if DE in lines else len(lines)
     english, german = lines[1:split], lines[split + 1 :]
     found: list[Broken] = []
-    if not english or (split < len(lines) and not german):
-        found.append(MISSING)
+    if not english:
+        found.append(_missing(rule))
+    if split < len(lines) and not german:
+        found.append(_no_german(rule))
     if sentences(english) > rule.en:
         found.append(_too_long(sentences(english), rule.en, "English", rule))
     if sentences(german) > rule.de:
@@ -268,14 +303,14 @@ def summary(body: str, rule: Rule, *, pull: bool = False) -> list[Broken]:
         return [UNCLOSED]
     lines = [line.strip() for line in shown.splitlines() if line.strip()]
     if not lines:
-        return [MISSING]
+        return [_missing(rule)]
     if sentences(lines) == 1 and _LABELED.match(lines[0]) is None and not (pull and rule.labels):
         return []
     if EN in lines or DE in lines:
         return _labeled(lines, rule)
     if any(_LABELED.match(line) for line in lines):
-        return [LABELS]
-    found = [LABELS] if rule.labels else []
+        return [_labels(rule)]
+    found = [_labels(rule)] if rule.labels else []
     if sentences(lines) > rule.en:
         found.append(_too_long(sentences(lines), rule.en, "English", rule))
     return found
@@ -309,7 +344,7 @@ def _unmarked(body: str) -> list[Broken]:
     """`review_unmarked` for a text with the shape of an A38 review comment or with review results (module
     docstring), empty otherwise."""
     runs = reports_review(body)
-    shaped = any(_REVIEW_SHAPE.match(line.strip()) for line in without_code(body, inline=False).splitlines())
+    shaped = any(_REVIEW_SHAPE.match(plain(line)) for line in without_code(body, inline=False).splitlines())
     if not shaped and not runs:
         return []
     what = "has the shape of an A38 review comment" if shaped else "reports review results"
@@ -341,7 +376,7 @@ def reports_review(body: str) -> set[str]:
     """The review runs (`first`, `second`) that lines of `body` report a result of (module docstring)."""
     runs: set[str] = set()
     for line in without_code(body).splitlines():
-        for reported in _REPORTED.finditer(line):
+        for reported in _REPORTED.finditer(plain(line)):
             named = _RUN.finditer(reported.group(0))
             runs |= {name for match in named for name, text in match.groupdict().items() if text}
     return runs

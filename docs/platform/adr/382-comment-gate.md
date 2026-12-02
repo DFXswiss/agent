@@ -127,9 +127,9 @@ listed in `text_gate.GATED`; a test compares that list with every `github.*` typ
 ## Consequences
 
 - A text that breaks the rules never reaches GitHub, and the session learns which rule it broke and how to fix it.
-- A comment of one sentence, an A38 review comment and a local CI report cost no extra request; any other comment
-  the team rule refuses and every pull request text cost one to four `GET` requests before they are refused or
-  registered.
+- A comment costs no extra request to GitHub (the team rule binds it, and an A38 review comment is read by the
+  guard's check when it is posted); a pull request text costs one to four `GET` requests (the pull request's base
+  branch, then the `CONTRIBUTING.md` paths) before it is refused or registered.
 - The review-result test is a pattern over words, not an understanding of the text: an unusual wording of a result
   ("the first review is clean") passes as a text and is then still held to the visible rule.
 - The rule of a repository is read from one line of its `CONTRIBUTING.md`. A repository that words its rule otherwise
