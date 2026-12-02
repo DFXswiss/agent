@@ -136,6 +136,11 @@ def test_the_course_is_the_mean_of_the_figures_per_step(tool: Tool, hub: HubFake
     assert tool.run("subscriptions", "history", "--range", "1y")[1]["error"] == "invalid_argument"
     week = tool.run("subscriptions", "history", "--range", "7d")[1]
     assert (week["step"], len(week["lines"][0]["points"])) == (1800, 336)
+    # the short ranges of the web in the hub's 5-minute steps: 1 hour in 12 steps, 5 hours in 60
+    for range_id, steps in (("1h", 12), ("5h", 60)):
+        short = tool.run("subscriptions", "history", "--range", range_id)[1]
+        assert (short["range"], short["step"], len(short["lines"][0]["points"])) == (range_id, 300, steps)
+        assert state_of(hub).history_queries[-1]["step"] == "300"
 
 
 def test_with_fable_the_fuller_week_counts_never_freer_than_without(tool: Tool, hub: HubFake, account: User) -> None:

@@ -94,9 +94,22 @@ const codeOf = (run: () => unknown) => {
 };
 
 describe('ranges and the read', () => {
-  it('uses the ranges of the monitoring read from the rollups', () => {
-    expect(HISTORY_RANGES.map((range) => range.id)).toEqual(['24h', '7d', '30d', '90d']);
-    expect(HISTORY_RANGES.every((range) => RANGES.includes(range))).toBe(true);
+  it('offers 1 and 5 hours in 5-minute steps, then the ranges of the monitoring read from the rollups', () => {
+    expect(HISTORY_RANGES.map((range) => range.id)).toEqual(['1h', '5h', '24h', '7d', '30d', '90d']);
+    expect(HISTORY_RANGES.slice(2)).toEqual(RANGES.filter((range) => range.rollup));
+    expect(HISTORY_RANGES.slice(2).every((range) => RANGES.includes(range))).toBe(true);
+    // the hub's smallest step and at most `MAX_POINTS` (400) steps: 12 and 60
+    expect(HISTORY_RANGES.map((range) => range.seconds / range.step)).toEqual([12, 60, 288, 336, 360, 360]);
+    expect(HISTORY_RANGES.every((range) => range.step >= 300 && range.step % 300 === 0)).toBe(true);
+    // the monitoring's own 1 h stays in raw 15-second steps
+    expect(historyRange('1h').step).toBe(300);
+    expect(RANGES.find((range) => range.id === '1h')!.step).toBe(15);
+    expect(historyRange('5h').seconds).toBe(18_000);
+    expect(seriesWindow(historyRange('5h'), T + 1000)).toEqual({
+      from: T + 300_000 - 18_000_000,
+      to: T + 300_000,
+      step: 300,
+    });
     expect(historyRange('7d').step).toBe(1800);
     expect(historyRange('1y').id).toBe(DEFAULT_HISTORY_RANGE);
     expect(historyTarget(WINDOW)).toBe(
