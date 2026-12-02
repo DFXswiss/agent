@@ -157,7 +157,7 @@ export interface TasksState {
   readonly sessions: Readonly<Record<string, SessionEntry>>;
   readonly lists: Readonly<Record<string, TaskList>>;
   readonly launches: Readonly<Record<string, Launch>>;
-  /** Workgroup → accepted live `task` frames; rows read by list requests never change this signal. */
+  /** Workgroup → accepted direct task updates; rows read by list requests never change this signal. */
   readonly liveChanges: Readonly<Record<string, number>>;
   /** Hub clock minus browser clock (ms) from the last `hello`; null before the first one. */
   readonly hubOffsetMs: number | null;
@@ -318,7 +318,14 @@ function applyTasks(state: TasksState, rows: readonly TaskRow[]): TasksState {
 /** Applies task rows (older rows than the stored ones are ignored; lists follow the row's workgroup and state). */
 export function putTasks(store: Store, rows: readonly TaskRow[]): void {
   if (rows.length === 0) return;
-  store.update('tasks', (state) => applyTasks(state, rows));
+  store.update('tasks', (state) => {
+    const next = applyTasks(state, rows);
+    if (next === state) return state;
+    const changedWgs = new Set(rows.filter((row) => next.tasks[row.task_id] === row).map((row) => row.wg_id));
+    const liveChanges = { ...next.liveChanges };
+    for (const wg of changedWgs) liveChanges[wg] = (liveChanges[wg] ?? 0) + 1;
+    return { ...next, liveChanges };
+  });
 }
 
 /**
@@ -439,14 +446,7 @@ export const frames: Readonly<Record<string, (store: Store, data: unknown, now: 
   },
   task: (store, data) => {
     if (!isTaskRow(data)) return;
-    store.update('tasks', (state) => {
-      const next = applyTasks(state, [data]);
-      if (next === state) return state;
-      return {
-        ...next,
-        liveChanges: { ...next.liveChanges, [data.wg_id]: (next.liveChanges[data.wg_id] ?? 0) + 1 },
-      };
-    });
+    putTasks(store, [data]);
   },
   session: (store, data, now) => {
     if (!isRecord(data) || !isSessionRow(data.session)) return;
