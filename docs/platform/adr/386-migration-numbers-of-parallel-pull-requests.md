@@ -124,22 +124,27 @@ branch's own changes (merge base to head) against the new base tip with the func
   it; a number already right stays. All renames happen at once in the merge commit, and a renamed migration keeps its
   bytes (also a header comment naming its old number), so its checksum stays. The old names (`0049_operation_quota`)
   are replaced by the new ones as whole words in the branch's own regular text files - every path whose merged entry
-  differs from the base's except the renamed migrations, at most 2 MiB, no NUL byte - and in a file the base has too,
-  only in lines the base's version does not have (a file whose base version is not at hand is left alone). A line of
-  the base is never changed. Nothing is renamed while an old or new name also names another migration in any series
-  (hub `0002_quota` next to runner `0002_quota`): a reference could not be told apart, so the notice names the numbers
-  instead. The merge commit message and the notice list the renames and the files whose references changed; the
-  workspace gets the renamed files with the merge. This deviates from ADR-352 §3 ("carries the base's commits and no
-  change of the task") only by these renames and reference updates, as section 1 decided.
+  differs from the base's except every `.sql` file of a series directory (a new migration that is not renamed keeps its
+  bytes too), at most 2 MiB, no NUL byte - and in a file the base has too, only in lines the base's version does not
+  have, compared without their line ending (a file whose base version is not at hand is left alone). A line of the base
+  is never changed. A file left alone that still names an old name is named in the notice, for the session to check.
+  Nothing is renamed while an old or new name also names another migration in any series (hub `0002_quota` next to
+  runner `0002_quota`), or two renames share an old or a new name (hub and runner both moving `0002_quota`): a
+  reference could not be told apart, so the notice names the numbers instead, in the branch's order. The merge commit
+  message and the notice list the renames and the files whose references changed; the workspace gets the renamed files
+  with the merge. When the base's versions of the changed files are too many to read, the merge goes on with the
+  renames and those files keep their text (and are named). This deviates from ADR-352 §3 ("carries the base's commits
+  and no change of the task") only by these renames and reference updates, as section 1 decided.
 - **Otherwise** (conflicts, work in the workspace that is not on the branch, a suspended session): nothing is renamed;
   the notice names each collision and the number to take ("db 0002_mine.sql: 0002 is taken on main; rename it to
   0003_mine.sql"), with the rule to change only the branch's own files. A notice handed over in a later round names
-  them again from the trees.
+  them again from the trees, or for a merge the keeper made the renames from its merge commit message; neither is read
+  while a credit or model pause holds the session.
 - A change of a migration that is on the base, or a name that is not `NNNN_<name>.sql`, is only named: they need the
   session.
 
 No runner migration: the note is computed when the keeper acts and, for a notice handed over later, again from the
-three trees; a merge the keeper made carries it in its commit message.
+three trees, or read back from the commit message of a merge the keeper made.
 
 ### 4. Harness rules (`images/harness/RULES.md`, "Migrations and references in parallel branches"; HOT-54 3/3)
 

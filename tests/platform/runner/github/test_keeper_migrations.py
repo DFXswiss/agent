@@ -66,7 +66,7 @@ def test_a_taken_number_renumbers_the_branchs_migrations_in_their_order() -> Non
     )
     told = km.note(plan, "develop", merged=False)
     assert told.startswith("Migration numbers: the new migrations of this branch do not fit develop: ")
-    assert "To keep their order, rename also db/runner/0003_alter.sql -> db/runner/0004_alter.sql;" in told
+    assert "develop: to keep their order, rename also db/runner/0003_alter.sql -> db/runner/0004_alter.sql;" in told
     assert "runner 0002_create.sql: 0002 is taken on develop; rename it to 0003_create.sql" in told
     assert told.endswith("never change a migration or a reference to a migration or an ADR that is on develop.")
     # a merge without renames done (the renames could not be applied) tells what to rename
@@ -99,12 +99,46 @@ def test_hub_and_runner_at_once_are_numbered_apart() -> None:
 def test_a_name_that_also_names_another_migration_holds_every_rename() -> None:
     same_old = km.check(SERIES, ORIGIN, branch(db__runner__0002_quota_sql="r", db__hub__0002_quota_sql="h"), BASE)
     assert (same_old.renames, same_old.held) == ((), ("0002_quota",))
+    assert same_old.proposed == (("db/runner/0002_quota.sql", "db/runner/0003_quota.sql"),)
     told = km.note(same_old, "develop", merged=True, done=[])
-    assert "The platform renamed nothing because 0002_quota also names another migration" in told
-    assert "runner 0002_quota.sql: 0002 is taken on develop; give it the number 0003" in told
+    assert "develop: the platform renamed nothing because 0002_quota also names another migration" in told
+    assert (
+        "runner 0002_quota.sql: 0002 is taken on develop; give it the number 0003 and a name no other migration has"
+        in told
+    )
+    by_hand = km.note(same_old, "develop", merged=False)
+    assert "0002_quota also names another migration, so check every reference to it:" in by_hand
+    assert "renamed nothing" not in by_hand
     hub = {**BASE, "db/hub/0003_quota.sql": entry("h3")}
     same_new = km.check(SERIES, ORIGIN, branch(db__runner__0002_quota_sql="r"), hub)
     assert same_new.held == ("0003_quota",)
+
+
+def test_two_renames_that_share_an_old_or_a_new_name_are_held() -> None:
+    """Hub and runner both move a migration of the same old name, or two migrations would end on the same name: a
+    reference could not be told apart, so nothing is renamed."""
+    taken = {**BASE, "db/runner/0003_t2.sql": entry("t2"), "db/hub/0002_x.sql": entry("x")}
+    both_move = km.check(SERIES, ORIGIN, branch(db__runner__0002_quota_sql="r", db__hub__0002_quota_sql="h"), taken)
+    assert (both_move.renames, both_move.held) == ((), ("0002_quota",))
+    assert both_move.proposed == (
+        ("db/runner/0002_quota.sql", "db/runner/0004_quota.sql"),
+        ("db/hub/0002_quota.sql", "db/hub/0003_quota.sql"),
+    )
+    hub = {**taken, "db/hub/0003_y.sql": entry("y")}
+    same_new = km.check(SERIES, ORIGIN, branch(db__runner__0002_q_sql="r", db__hub__0009_q_sql="h"), hub)
+    assert (same_new.renames, same_new.held) == ((), ("0004_q",))
+    # a migration renamed only to keep the order names its number, not a name another migration has
+    clash = {
+        **BASE,
+        "db/hub/0002_b.sql": entry("b"),
+        "db/hub/0003_c.sql": entry("c"),
+        "db/hub/0004_more.sql": entry("m"),
+    }
+    order = km.check(SERIES, ORIGIN, branch(db__runner__0002_create_sql="c", db__runner__0003_more_sql="m"), clash)
+    assert order.held == ("0004_more",)
+    told = km.note(order, "main", merged=False)
+    assert "rename also db/runner/0003_more.sql -> the number 0004 and a name no other migration has;" in told
+    assert "runner 0002_create.sql: 0002 is taken on main; rename it to 0003_create.sql" in told
 
 
 def test_what_no_rename_fixes_is_only_named() -> None:
@@ -139,48 +173,74 @@ def test_apply_changes_only_the_branchs_own_lines(tmp_path: Path) -> None:
         "docs/unknown.md": b"0002_mine\n",
         "docs/same.md": b"0002_mine of the base\n",
         "docs/binary.bin": b"0002_mine\x00",
+        "docs/zero.bin": b"nothing\x00",
         "docs/missing.md": b"0002_mine, not in the store\n",
         "docs/plain.md": b"nothing\n",
+        "docs/eol.md": b"base line 0002_mine\nmy line 0002_mine\n",
+        "db/hub/0002_after.sql": b"-- runs after 0002_mine\n",
     }
     base_both = b"base line names 0002_mine\n"
-    store = store_of(tmp_path, base_both, *(text for path, text in texts.items() if path != "docs/missing.md"))
+    base_eol = b"base line 0002_mine"  # no final line ending: the merge added a line after it
+    store = store_of(
+        tmp_path, base_both, base_eol, *(text for path, text in texts.items() if path != "docs/missing.md")
+    )
     result = {path: (MODE, gitobj.blob_sha(text)) for path, text in texts.items()}
     result["link"] = ("120000", gitobj.blob_sha(b"0002_mine"))
     base = {
         **BASE,
         "docs/both.md": (MODE, gitobj.blob_sha(base_both)),
+        "docs/eol.md": (MODE, gitobj.blob_sha(base_eol)),
         "docs/unknown.md": entry("not in the store"),
         "docs/same.md": result["docs/same.md"],
     }
     plan = km.check(SERIES, ORIGIN, {**ORIGIN, "db/runner/0002_mine.sql": result["db/runner/0002_mine.sql"]}, BASE)
-    out, edited, done = km.apply(plan, result, base, store)
+    out, edited, done, left = km.apply(plan, result, base, store)
     assert done == [("db/runner/0002_mine.sql", "db/runner/0003_mine.sql")]
     # the renamed migration keeps its bytes, its header too, so its checksum stays
     assert out["db/runner/0003_mine.sql"] == result["db/runner/0002_mine.sql"]
     assert "db/runner/0002_mine.sql" not in out
-    assert edited == ["docs/both.md", "docs/mine.md"]
+    assert edited == ["docs/both.md", "docs/eol.md", "docs/mine.md"]
     assert store.read(out["docs/mine.md"][1]) == b"see 0003_mine, not 0002_mine_v2 or x0002_mine\n"
     assert store.read(out["docs/both.md"][1]) == b"base line names 0002_mine\nmy line names 0003_mine\n"
-    for kept in ("docs/unknown.md", "docs/same.md", "docs/binary.bin", "docs/missing.md", "docs/plain.md", "link"):
+    assert store.read(out["docs/eol.md"][1]) == b"base line 0002_mine\nmy line 0003_mine\n"  # the base's line stays
+    kept_paths = ("docs/unknown.md", "docs/same.md", "docs/binary.bin", "docs/missing.md", "docs/plain.md", "link")
+    for kept in (*kept_paths, "docs/zero.bin", "db/hub/0002_after.sql"):  # a new migration keeps its bytes too
         assert out[kept] == result[kept]
-    assert km.base_versions(plan, result, base) == {gitobj.blob_sha(base_both), entry("not in the store")[1]}
+    # what still names the old name because it was left alone is named
+    assert left == ["db/hub/0002_after.sql", "docs/binary.bin", "docs/both.md", "docs/eol.md", "docs/unknown.md"]
+    told = km.note(plan, "main", merged=True, edited=edited, done=done, left=left)
+    assert "These files still name an old name, left alone because main has the line too" in told
+    assert "they are not text: db/hub/0002_after.sql, docs/binary.bin, docs/both.md" in told
+    assert km.base_versions(plan, result, base) == {
+        gitobj.blob_sha(base_both),
+        gitobj.blob_sha(base_eol),
+        entry("not in the store")[1],
+    }
     assert km.base_versions(km.Plan(plan.assessment), result, base) == set()
 
 
 def test_renames_happen_together_and_never_onto_a_path(tmp_path: Path) -> None:
     store = store_of(tmp_path)
-    result = {"db/runner/0002_a.sql": entry("2"), "db/runner/0003_a.sql": entry("3"), "docs/p.md": entry("p")}
+    result = {
+        "db/runner/0002_a.sql": entry("2"),
+        "db/runner/0003_a.sql": entry("3"),
+        "db/hub/0002_a.sql": entry("h"),
+        "docs/p.md": entry("p"),
+    }
     pairs = (("db/runner/0002_a.sql", "db/runner/0003_a.sql"), ("db/runner/0003_a.sql", "db/runner/0004_a.sql"))
     chain = km.Plan(km.check(SERIES, ORIGIN, ORIGIN, BASE).assessment, pairs)
-    out, _edited, done = km.apply(chain, result, {}, store)
+    out, _edited, done, _left = km.apply(chain, result, {}, store)
     assert (out["db/runner/0003_a.sql"], out["db/runner/0004_a.sql"]) == (entry("2"), entry("3"))
     assert len(done) == 2
     for renames in (
         (("db/runner/nope.sql", "db/runner/0003_x.sql"),),  # the source is gone
         (("db/runner/0002_a.sql", "docs/p.md"),),  # the target exists
         (("db/runner/0002_a.sql", "db/runner/0009_x.sql"), ("db/runner/0003_a.sql", "db/runner/0009_x.sql")),
+        # one old name in two series, or one new name in two series: a reference could not be told apart
+        (("db/runner/0002_a.sql", "db/runner/0005_a.sql"), ("db/hub/0002_a.sql", "db/hub/0006_a.sql")),
+        (("db/runner/0003_a.sql", "db/runner/0009_x.sql"), ("db/hub/0002_a.sql", "db/hub/0009_x.sql")),
     ):
-        assert km.apply(km.Plan(chain.assessment, renames), result, {}, store) == (result, [], [])
+        assert km.apply(km.Plan(chain.assessment, renames), result, {}, store) == (result, [], [], [])
 
 
 def test_a_large_file_is_left_alone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -189,8 +249,8 @@ def test_a_large_file_is_left_alone(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     result = {"db/runner/0002_mine.sql": entry("m"), "docs/big.md": (MODE, gitobj.blob_sha(big))}
     monkeypatch.setattr(km, "TEXT_MAX", 10)
     plan = km.check(SERIES, ORIGIN, {**ORIGIN, **result}, BASE)
-    out, edited, _done = km.apply(plan, result, {}, store)
-    assert (edited, out["docs/big.md"]) == ([], result["docs/big.md"])
+    out, edited, _done, left = km.apply(plan, result, {}, store)
+    assert (edited, out["docs/big.md"], left) == ([], result["docs/big.md"], ["docs/big.md"])
 
 
 class Blobs:
@@ -221,3 +281,8 @@ def test_the_declaration_of_the_base_tree() -> None:
 def test_long_lists_are_cut() -> None:
     names = [f"f{n}" for n in range(km.NAMED_MAX + 2)]
     assert km._named(names).endswith("f19 and 2 more")
+    head = {**ORIGIN, **{f"db/runner/Bad{n:02d}.sql": entry(f"b{n}") for n in range(km.NAMED_MAX + 2)}}
+    told = km.note(km.check(SERIES, ORIGIN, head, BASE), "main", merged=False)
+    assert "runner Bad19.sql: the name is not NNNN_<name>.sql" in told
+    assert "Bad20.sql" not in told
+    assert "; and 2 more. Rename only" in told

@@ -15,18 +15,20 @@ commit - nobody gives numbers by hand.
   (version, then name), so a migration that builds on another one still runs after it. A file the base has is never
   moved; `changed` (a migration of the base was edited) and `name` (no `NNNN_<name>.sql`) are only named - they need
   the session. Nothing is renamed (`Plan.held`) while an old or new name `NNNN_<name>` also names another migration in
-  any series of the head or the base: a reference to it could not be told apart.
+  any series of the head or the base, or two renames share an old or a new name: a reference to it could not be told
+  apart. The notice still names the numbers those renames would take (`Plan.proposed`).
 - **Apply** (`apply`, only for a merge the keeper commits itself): the renames on the merged tree, all at once; a
   renamed migration keeps its bytes, so its checksum stays. The old names are then replaced by the new ones, as whole
-  words, in the branch's own regular text files - every path whose merged entry differs from the base's, except the
-  renamed migrations themselves; at most `TEXT_MAX` bytes, no NUL byte. In a file the base has too, only the lines the
-  base's version does not have are changed (a file whose base version is not at hand is left alone): a line of the
-  base is never changed.
+  words, in the branch's own regular text files - every path whose merged entry differs from the base's, except every
+  `.sql` file of a series directory (a migration keeps its bytes); at most `TEXT_MAX` bytes, no NUL byte. In a file the
+  base has too, only the lines the base's version does not have (compared without their line ending) are changed (a
+  file whose base version is not at hand is left alone): a line of the base is never changed. A file left alone that
+  still names an old name is named in the note.
 - **Note** (`note`): the paragraph the keeper adds to its notice and, after a renumbering, to its merge commit
-  message: what was renamed and where references were updated, or - when the keeper did not rename - which number each
-  migration takes, and what only the session can fix. `migration_numbers.describe` words the status of a pull request
-  in at most 140 characters about its first finding; a notice names every finding and every rename, so it has its own
-  wording.
+  message: what was renamed, where references were updated and where they were left alone, or - when the keeper did
+  not rename - which number each migration takes, and what only the session can fix. `migration_numbers.describe`
+  words the status of a pull request in at most 140 characters about its first finding; a notice names every finding
+  and every rename (beyond `NAMED_MAX` as "and N more"), so it has its own wording.
 """
 
 from __future__ import annotations
@@ -63,6 +65,10 @@ class Plan:
     """`(old path, new path)` of the branch's own migrations to renumber, in order."""
     held: tuple[str, ...] = ()
     """Names `NNNN_<name>` that also name another migration: nothing is renamed then."""
+    proposed: tuple[tuple[str, str], ...] = ()
+    """The renames `held` stopped, in order: the notice still names the numbers they would take."""
+    dirs: tuple[str, ...] = ()
+    """The series directories: a migration there that is not renamed keeps its bytes."""
 
 
 async def declared(client: GitHubClient, repo: str, base: Mapping[str, tuple[str, str]]) -> tuple[Series, ...]:
@@ -135,52 +141,64 @@ def check(
         for name in _names(entry.dir, set(head) | set(base)):
             if name.endswith(".sql") and f"{entry.dir}/{name}" not in moved:
                 others.add(_stem(name))
-    held = sorted({_stem(path) for pair in renames for path in pair} & others)
+    olds = [_stem(old) for old, _ in renames]
+    news = [_stem(new) for _, new in renames]
+    twice = {stem for stem in olds if olds.count(stem) > 1} | {stem for stem in news if news.count(stem) > 1}
+    held = sorted(((set(olds) | set(news)) & others) | twice)
+    dirs = tuple(entry.dir for entry in series)
     if held:
-        return Plan(assessment, (), tuple(held))
-    return Plan(assessment, tuple(renames))
+        return Plan(assessment, (), tuple(held), tuple(renames), dirs)
+    return Plan(assessment, tuple(renames), dirs=dirs)
+
+
+def _bare(line: bytes) -> bytes:
+    return line.rstrip(b"\r\n")
 
 
 def apply(
     plan: Plan, result: Files, base: Mapping[str, tuple[str, str]], store: merge_base.Store
-) -> tuple[Files, list[str], list[tuple[str, str]]]:
-    """The merged tree with the renames and the updated references, the paths whose text changed and the renames
-    done (module docstring). The contents of `result` and of the base versions of the changed paths that should be
-    looked at must be in `store`."""
+) -> tuple[Files, list[str], list[tuple[str, str]], list[str]]:
+    """The merged tree with the renames and the updated references, the paths whose text changed, the renames done
+    and the branch's own paths that still name an old name because they were left alone (module docstring). The
+    contents of `result` and of the base versions of the changed paths that should be looked at must be in `store`."""
     out = dict(result)
     moving = [(old, new) for old, new in plan.renames if old in out]
     staying = set(out) - {old for old, _ in moving}
     targets = [new for _, new in moving]
-    if not moving or len(set(targets)) != len(targets) or staying & set(targets):
-        return out, [], []
+    stems = {_stem(old).encode(): _stem(new).encode() for old, new in moving}
+    distinct = len(stems) == len({_stem(new) for new in targets}) == len(moving)
+    if not moving or not distinct or len(set(targets)) != len(targets) or staying & set(targets):
+        return out, [], [], []
     entries = {old: out.pop(old) for old, _ in moving}
     for old, new in moving:
         out[new] = entries[old]
-    stems = {_stem(old).encode(): _stem(new).encode() for old, new in moving}
     words = re.compile(rb"(?<![A-Za-z0-9_])(" + b"|".join(re.escape(stem) for stem in stems) + rb")(?![A-Za-z0-9_])")
     edited: list[str] = []
+    left: list[str] = []
     renamed = set(targets)
     for path, (mode, sha) in sorted(out.items()):
         if path in renamed or base.get(path) == (mode, sha) or mode not in gitobj.REGULAR_MODES:
             continue
-        if sha not in store.known or store.size(sha) > TEXT_MAX:
+        if sha not in store.known:
             continue
         data = store.read(sha)
-        if b"\x00" in data:
+        migration = path.endswith(".sql") and path.rpartition("/")[0] in plan.dirs
+        unknown = path in base and base[path][1] not in store.known
+        if migration or unknown or b"\x00" in data or len(data) > TEXT_MAX:
+            if words.search(data):
+                left.append(path)
             continue
-        keep: set[bytes] = set()
-        if path in base:
-            if base[path][1] not in store.known:
-                continue
-            keep = set(store.read(base[path][1]).splitlines(keepends=True))
+        keep = {_bare(line) for line in store.read(base[path][1]).splitlines()} if path in base else set()
         lines = data.splitlines(keepends=True)
         changed = b"".join(
-            line if line in keep else words.sub(lambda found: stems[found.group(1)], line) for line in lines
+            line if _bare(line) in keep else words.sub(lambda found: stems[found.group(1)], line) for line in lines
         )
         if changed != data:
             out[path] = (mode, store.put(changed))
             edited.append(path)
-    return out, edited, moving
+        if any(_bare(line) in keep and words.search(line) for line in lines):
+            left.append(path)
+    return out, edited, moving, left
 
 
 def base_versions(plan: Plan, result: Files, base: Mapping[str, tuple[str, str]]) -> set[str]:
@@ -199,7 +217,20 @@ def _named(items: list[str]) -> str:
     return ", ".join(items[:NAMED_MAX]) + more
 
 
-def _finding(item: Finding, base_ref: str, targets: Mapping[str, str]) -> str:
+ANOTHER_NAME = "and a name no other migration has"
+
+
+def _held(old: str, new: str, held: set[str]) -> bool:
+    return _stem(old) in held or _stem(new) in held
+
+
+def _pair(old: str, new: str, held: set[str]) -> str:
+    if _held(old, new, held):
+        return f"{old} -> the number {new.rpartition('/')[2][:4]} {ANOTHER_NAME}"
+    return f"{old} -> {new}"
+
+
+def _finding(item: Finding, base_ref: str, targets: Mapping[str, str], held: set[str]) -> str:
     target = targets.get(item.file)
     reason = {
         "taken": f"{item.file[:4]} is taken on {base_ref}",
@@ -208,6 +239,8 @@ def _finding(item: Finding, base_ref: str, targets: Mapping[str, str]) -> str:
         "name": "the name is not NNNN_<name>.sql",
         "changed": f"it is on {base_ref} already and must not change - undo the change and add a new migration instead",
     }[item.code]
+    if target is not None and _held(item.file, target, held):
+        return f"{item.series} {item.file}: {reason}; give it the number {target[:4]} {ANOTHER_NAME}"
     if target is not None:
         return f"{item.series} {item.file}: {reason}; rename it to {target}"
     if item.free is not None:
@@ -222,16 +255,18 @@ def note(
     merged: bool,
     edited: Iterable[str] = (),
     done: Iterable[tuple[str, str]] = (),
+    left: Iterable[str] = (),
 ) -> str:
     """The paragraph of the notice (module docstring); "" when the branch's migrations fit the base. `merged` with the
-    renames `done` says what the keeper renamed; otherwise each finding is named with the number to take."""
+    renames `done` says what the keeper renamed and which of the branch's own files still name an old name (`left`);
+    otherwise each finding is named with the number to take, in the branch's order also while a rename is held."""
     findings = plan.assessment.findings
     if not findings:
         return ""
     renamed = list(done) if merged else []
-    targets: dict[str, str] = (
-        {} if renamed else {old.rpartition("/")[2]: new.rpartition("/")[2] for old, new in plan.renames}
-    )
+    wanted = () if renamed else (plan.renames or plan.proposed)
+    held = set(plan.held)
+    targets = {old.rpartition("/")[2]: new.rpartition("/")[2] for old, new in wanted}
     parts = [HEADING]
     if renamed:
         pairs = [f"{old} -> {new}" for old, new in renamed]
@@ -242,24 +277,35 @@ def note(
         changed = sorted(edited)
         if changed:
             parts.append(f"References to the old names were updated in the branch's own files: {_named(changed)}.")
+        kept = sorted(left)
+        if kept:
+            parts.append(
+                f"These files still name an old name, left alone because {base_ref} has the line too, they are"
+                f" migrations or they are not text: {_named(kept)}; update a reference there by hand where it means"
+                " this branch's migration."
+            )
         moved = {old.rpartition("/")[2] for old, _ in renamed}
-        left = [item for item in findings if item.file not in moved]
-        if left:
+        rest = [item for item in findings if item.file not in moved]
+        if rest:
             parts.append("Still to fix:")
     else:
-        left = list(findings)
+        rest = list(findings)
         parts.append(f"the new migrations of this branch do not fit {base_ref}:")
         named = {item.file for item in findings}
-        order = [f"{old} -> {new}" for old, new in plan.renames if old.rpartition("/")[2] not in named]
+        order = [_pair(old, new, held) for old, new in wanted if old.rpartition("/")[2] not in named]
         if order:
-            parts.append(f"To keep their order, rename also {_named(order)};")
-    if plan.held:
+            parts.append(f"to keep their order, rename also {_named(order)};")
+    if plan.held and merged:
         parts.append(
-            f"The platform renamed nothing because {_named(list(plan.held))} also names another migration, so a"
+            f"the platform renamed nothing because {_named(list(plan.held))} also names another migration, so a"
             " reference to it could not be told apart:"
         )
-    if left:
-        parts.append("; ".join(_finding(item, base_ref, targets) for item in left[:NAMED_MAX]) + ".")
+    elif plan.held:
+        parts.append(f"{_named(list(plan.held))} also names another migration, so check every reference to it:")
+    if rest:
+        items = [_finding(item, base_ref, targets, held) for item in rest]
+        more = f"; and {len(items) - NAMED_MAX} more" if len(items) > NAMED_MAX else ""
+        parts.append("; ".join(items[:NAMED_MAX]) + more + ".")
         parts.append(
             "Rename only this branch's own new migrations and the references to them in this branch's own files; never"
             f" change a migration or a reference to a migration or an ADR that is on {base_ref}."

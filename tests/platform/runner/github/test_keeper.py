@@ -19,6 +19,7 @@ from typing import Any
 
 import pytest
 
+from agent_runner.billing import pause as credit
 from agent_runner.crypto.ids import uuid7
 from agent_runner.github import keeper, merge_prep, tasks
 from agent_runner.prompts.resume import RESUMED
@@ -315,11 +316,14 @@ def test_a_collision_the_keeper_cannot_merge_names_the_free_number(
 
 
 def test_a_notice_handed_over_later_names_the_collision_again(
-    store_dsn: str, start_github: Any, tmp_path: Path
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     github = start_github(world=world(**{MINE: "mine\n"}))
     advance(github, "main", THEIRS)
     files = guest(tmp_path)
+
+    async def no_recall(*_args: Any) -> str:
+        raise AssertionError("the note is read only for a session that can take the notice")
 
     async def body(r: R10) -> None:
         sid, deliverer = await ready(r)
@@ -327,6 +331,14 @@ def test_a_notice_handed_over_later_names_the_collision_again(
         deliverer.answer = "not_resumed"
         assert await keeper.keep(deliverer, item(sid)) == keeper.BEHIND  # never renamed over a suspended session
         assert files.prompts == []
+        recall, deferred = keeper.recall, credit.deferred
+        monkeypatch.setattr(keeper, "recall", no_recall)
+        monkeypatch.setattr(credit, "deferred", lambda _env, _session: True)  # a credit pause holds the session
+        assert await keeper.keep(deliverer, item(sid)) is None
+        assert files.prompts == []
+        assert keeper.seen(r.ok.kit.session_env.context).get(item(sid).key()) is None  # asked again next round
+        monkeypatch.setattr(keeper, "recall", recall)
+        monkeypatch.setattr(credit, "deferred", deferred)
         deliverer.answer = RESUMED
         assert await keeper.keep(deliverer, item(sid)) is None
         [(_to, _id, text, _line)] = files.prompts
@@ -336,12 +348,51 @@ def test_a_notice_handed_over_later_names_the_collision_again(
     run10(store_dsn, github, tmp_path, body, guest=files)
 
 
-def test_a_merged_row_needs_no_tree_for_its_note() -> None:
+def test_work_not_on_the_branch_with_a_collision_is_never_renamed_over(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    github = start_github(world=world(**{MINE: "mine\n"}))
+    head = repo(github).refs["refs/heads/feature"]
+    advance(github, "main", THEIRS)
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await ready(r)
+        (root_of(r, sid) / "mine.txt").write_text("not pushed\n")
+        assert await keeper.keep(deliverer, item(sid)) == keeper.BEHIND
+        assert repo(github).refs["refs/heads/feature"] == head  # nothing merged, nothing renamed
+        assert (root_of(r, sid) / "db" / "0002_mine.sql").read_text() == "mine\n"
+        [(_to, _id, text, _line)] = files.prompts
+        assert "did not merge" in text
+        assert "db 0002_mine.sql: 0002 is taken on main; rename it to 0003_mine.sql" in text
+
+    run10(store_dsn, github, tmp_path, body, guest=files)
+
+
+@dataclass
+class Commits:
+    """`GET /git/commits/{sha}` of `keeper.recall`, answering with `message`."""
+
+    message: object
+    asked: list[str] = field(default_factory=list)
+
+    async def request(self, method: str, path: str) -> Any:
+        self.asked.append(f"{method} {path}")
+        return type("Answer", (), {"data": {"message": self.message}})()
+
+
+def test_a_merged_row_takes_its_note_from_the_merge_commit() -> None:
+    """A notice of a merge the keeper made that could not be handed over at once still names the renames."""
     found = keeper.Candidate("01930005-0000-7000-8000-000000000001", "o/r", 7)
     pull = keeper.Pull("feature", "a" * 40, "develop", "b" * 40, "c" * 40)
     row = keeper.Row(keeper.MERGED, "d" * 40, [], datetime(2026, 12, 2, tzinfo=UTC), False)
-    client: Any = None
-    assert asyncio.run(keeper.recall(client, found, pull, row)) == ""
+    message = keeper.MESSAGE.format(base="develop", branch="feature") + "\n\nMigration numbers: develop took x.\n"
+    client: Any = Commits(message)
+    assert asyncio.run(keeper.recall(client, found, pull, row)) == "Migration numbers: develop took x."
+    assert client.asked == ["GET /repos/o/r/git/commits/" + "d" * 40]
+    for plain in (keeper.MESSAGE.format(base="develop", branch="feature"), None):
+        other: Any = Commits(plain)
+        assert asyncio.run(keeper.recall(other, found, pull, row)) == ""
 
 
 def test_the_notice_texts_and_ids() -> None:

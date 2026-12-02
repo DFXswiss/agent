@@ -1,7 +1,7 @@
 """The branch keeper's refusals and fallbacks (`agent_runner.github.keeper`, HOT-43 and HOT-54) with in-memory
 stand-ins: a pull request it leaves alone, a workspace it does not trust, a merge commit GitHub answers differently, an
-import or a notice that fails, an identity it cannot use and a base ref it cannot read. The rounds against the GitHub
-double are in `test_keeper.py`."""
+import or a notice that fails, an identity it cannot use, too many contents to read, renames it cannot apply and a base
+ref it cannot read. The rounds against the GitHub double are in `test_keeper.py`."""
 
 from __future__ import annotations
 
@@ -16,8 +16,20 @@ import pytest
 
 from agent_runner.billing import pause as credit
 from agent_runner.credentials import acting
-from agent_runner.github import gitobj, heavy, identity, keeper, merge_base, merge_prep, ops, pulls, snapshot
+from agent_runner.github import (
+    gitobj,
+    heavy,
+    identity,
+    keeper,
+    keeper_migrations,
+    merge_base,
+    merge_prep,
+    ops,
+    pulls,
+    snapshot,
+)
 from agent_runner.github.client import GitHubError
+from agent_runner.github.migration_numbers import Series
 from agent_runner.guestlink.errors import GuestError
 from agent_runner.operations import settings as workgroup_settings
 from agent_runner.operations.extensions import CheckFailed
@@ -268,6 +280,115 @@ def test_an_identity_that_cannot_be_used_or_connected_skips_the_round(monkeypatc
     deliverer: Any = type("Deliverer", (), {"env": env})()
     with pytest.raises(keeper.Skip, match="not_connected"):
         run(keeper.keep(deliverer, ITEM))
+
+
+MIG = "100644"
+
+
+def mig(text: bytes) -> tuple[str, str]:
+    return (MIG, gitobj.blob_sha(text))
+
+
+@dataclass
+class Stage:
+    """`keeper.act` on a branch whose `db/0002_mine.sql` the base took, with `docs/n.md` naming it (HOT-54)."""
+
+    tmp_path: Path
+    origin: dict[str, tuple[str, str]] = field(default_factory=lambda: {"db/0001_a.sql": mig(b"a")})
+    head: dict[str, tuple[str, str]] = field(default_factory=dict)
+    base: dict[str, tuple[str, str]] = field(default_factory=dict)
+    result: dict[str, tuple[str, str]] = field(default_factory=dict)
+    refusals: list[int] = field(default_factory=list)
+    """One entry per `merge_base.fill`: 1 raises `TooManyBlobs`."""
+    asked: list[set[str]] = field(default_factory=list)
+    messages: list[str] = field(default_factory=list)
+    computed: list[keeper.Computed] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        self.head = {**self.origin, "db/0002_mine.sql": mig(b"mine"), "docs/n.md": mig(b"0002_mine\n")}
+        self.base = {**self.origin, "db/0002_theirs.sql": mig(b"theirs"), "docs/n.md": mig(b"base\n")}
+        self.result = {**self.head, "db/0002_theirs.sql": self.base["db/0002_theirs.sql"]}
+
+    async def tree_files(self, _client: Any, _repo: str, _sha: str) -> dict[str, tuple[str, str]]:
+        return self.head
+
+    async def compute(self, *_args: Any, **_kwargs: Any) -> keeper.Computed:
+        store = merge_base.Store(self.tmp_path / f"blobs{len(self.computed)}")
+        for text in (b"a", b"mine", b"0002_mine\n", b"theirs"):
+            store.put(text)
+        found = keeper.Computed(self.head, self.base, dict(self.result), {}, store, self.origin)
+        self.computed.append(found)
+        return found
+
+    async def fill(self, _context: Any, _client: Any, _repo: str, _tips: Any, *, wanted: set[str], store: Any) -> str:
+        self.asked.append(set(wanted))
+        if self.refusals and self.refusals.pop(0):
+            raise merge_base.TooManyBlobs
+        return "local"
+
+    async def merge_commit(self, _client: Any, _repo: str, _pull: Any, _found: Any, migrations: str = "") -> str:
+        self.messages.append(migrations)
+        return C
+
+    def act(self) -> tuple[str, str | None, list[str], str]:
+        env: Any = Env()
+        session: Any = Session()
+        client: Any = None
+        found: tuple[str, str | None, list[str], str] = run(
+            keeper.act(env, session, ITEM, client=client, pull=PULL, scratch=self.tmp_path)
+        )
+        return found
+
+
+@pytest.fixture
+def stage(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Stage:
+    found = Stage(tmp_path)
+
+    async def yes(*_args: Any) -> bool:
+        return True
+
+    async def declared(*_args: Any) -> tuple[Series, ...]:
+        return (Series("db", "db"),)
+
+    monkeypatch.setattr(merge_base, "tree_files", found.tree_files)
+    monkeypatch.setattr(keeper, "workspace_is_head", yes)
+    monkeypatch.setattr(keeper, "compute", found.compute)
+    monkeypatch.setattr(keeper_migrations, "declared", declared)
+    monkeypatch.setattr(merge_base, "fill", found.fill)
+    monkeypatch.setattr(keeper, "merge_commit", found.merge_commit)
+    monkeypatch.setattr(keeper, "refresh", yes)
+    return found
+
+
+def test_too_many_base_versions_cost_only_the_references(stage: Stage) -> None:
+    """HOT-54: base versions too many to read only cost the line-by-line references (the file keeps its text and is
+    named); too many contents of the merge itself leave the branch behind."""
+    stage.refusals[:] = [1, 0]  # the base version of docs/n.md is one content too many
+    outcome, sha, _paths, told = stage.act()
+    assert (outcome, sha) == (keeper.MERGED, C)
+    assert stage.base["docs/n.md"][1] in stage.asked[0]
+    assert stage.base["docs/n.md"][1] not in stage.asked[1]
+    assert "db/0002_mine.sql -> db/0003_mine.sql" in told
+    assert "These files still name an old name" in told
+    assert ": docs/n.md;" in told
+    assert stage.messages == [told]
+    assert stage.computed[-1].result["docs/n.md"] == stage.head["docs/n.md"]  # its text is left alone
+    stage.refusals[:] = [1, 1]
+    assert stage.act()[:2] == (keeper.BEHIND, None)
+
+
+def test_renames_apply_refuses_leave_the_merge_commit_plain(stage: Stage) -> None:
+    stage.result["db/0003_mine.sql"] = mig(b"other")  # the target path exists already
+    outcome, _sha, _paths, told = stage.act()
+    assert outcome == keeper.MERGED
+    assert stage.messages == [""]
+    assert "rename it to 0003_mine.sql" in told
+    # without renames, too many contents leave the branch behind at once
+    stage.head.pop("db/0002_mine.sql")
+    stage.result.pop("db/0002_mine.sql")
+    stage.refusals[:] = [1]
+    assert stage.act()[:2] == (keeper.BEHIND, None)
+    assert len(stage.asked) == 2
 
 
 def test_a_base_ref_that_cannot_be_read_counts_as_changed(monkeypatch: pytest.MonkeyPatch) -> None:

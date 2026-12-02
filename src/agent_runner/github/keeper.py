@@ -43,7 +43,9 @@ gap), the branch's new migrations of that series are renumbered from the free nu
 commit, and the references to their old names are updated in the branch's own lines; the merge commit message and the
 notice say what was renamed. In every other case the notice names each collision with the number to take. A change of
 a migration that is on the base, a name that is not `NNNN_<name>.sql` and a name that also names another migration are
-only named. A notice handed over in a later round (step 2) names the collisions again from the trees.
+only named. A notice handed over in a later round (step 2) names the collisions again from the trees, or the renames
+from the merge commit message of a merge the keeper made; while a credit or model pause holds the session, neither is
+read.
 
 **The notice** (`notify`) is a platform prompt with the sender line `speaker.PLATFORM_BRANCH`, stored with the person of
 the session's last turn (`credentials.acting.continuation`, cause `branch`), so a turn that resolves conflicts acts for
@@ -404,17 +406,24 @@ async def act(
     if not clean:
         return BEHIND, None, [], told
     wanted = set(merge_base.workspace_view(found.result).values())
-    wanted |= keeper_migrations.base_versions(plan, found.result, found.b)
+    extra = keeper_migrations.base_versions(plan, found.result, found.b)
     try:
-        await merge_base.fill(env.context, client, item.repo, (pull.base_sha,), wanted=wanted, store=found.store)
+        await merge_base.fill(
+            env.context, client, item.repo, (pull.base_sha,), wanted=wanted | extra, store=found.store
+        )
     except merge_base.TooManyBlobs:
-        return BEHIND, None, [], told
+        if not extra:
+            return BEHIND, None, [], told
+        try:  # without the base versions: a file whose base version is missing keeps its text and is named
+            await merge_base.fill(env.context, client, item.repo, (pull.base_sha,), wanted=wanted, store=found.store)
+        except merge_base.TooManyBlobs:
+            return BEHIND, None, [], told
     done: list[tuple[str, str]] = []
     if plan.renames:
-        found.result, edited, done = await asyncio.to_thread(
+        found.result, edited, done, left = await asyncio.to_thread(
             keeper_migrations.apply, plan, found.result, found.b, found.store
         )
-        told = keeper_migrations.note(plan, pull.base_ref, merged=True, edited=edited, done=done)
+        told = keeper_migrations.note(plan, pull.base_ref, merged=True, edited=edited, done=done, left=left)
     sha = await merge_commit(client, item.repo, pull, found, told if done else "")
     files = merge_base.workspace_view(found.result)
     known = merge_prep.Known(merge_prep.digest(files.items()), sha, pull.branch)
@@ -422,10 +431,13 @@ async def act(
 
 
 async def recall(client: GitHubClient, item: Candidate, pull: Pull, row: Row) -> str:
-    """The migration note of a notice handed over in a later round, from the trees (module docstring); "" for a row
-    the keeper merged (its branch contains the base then, and its merge commit message carries the note)."""
+    """The migration note of a notice handed over in a later round (module docstring): for a row the keeper merged the
+    note its merge commit message carries ("" without one), otherwise from the trees."""
     if row.merge_sha is not None:
-        return ""
+        answer = await client.request("GET", f"/repos/{item.repo}/git/commits/{row.merge_sha}")
+        message = ops.obj(answer.data).get("message")
+        _, found, rest = (message if isinstance(message, str) else "").partition(f"\n\n{keeper_migrations.HEADING}")
+        return f"{keeper_migrations.HEADING}{rest}".strip() if found else ""
     o = await merge_base.tree_files(client, item.repo, pull.merge_base_sha)
     head = await merge_base.tree_files(client, item.repo, pull.head_sha)
     base = await merge_base.tree_files(client, item.repo, pull.base_sha)
@@ -569,7 +581,9 @@ async def _keep(
         row = await stored(conn, item, pull.base_sha)
     if row is not None:
         if not row.notified:
-            await _hand_over(deliverer, item, pull, row, await recall(client, item, pull, row))
+            # a session a credit or model pause holds takes no notice: its note is not read for nothing (HOT-52)
+            if not credit.deferred(env, session):
+                await _hand_over(deliverer, item, pull, row, await recall(client, item, pull, row))
         else:
             # acted on and told: nothing to do until the base moves again - one ref read per round (HOT-52)
             memory[item.key()] = (pull.base_ref, pull.base_sha)
