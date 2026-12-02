@@ -26,9 +26,9 @@ Every `TICK_S` the bridge
   line in the bridge's log;
 - sends the heartbeat every `HEARTBEAT_S`; its answer carries a pending control: `interrupt` presses Escape, `stop`
   ends the tmux session (also for a session the hub ended because its task was closed: the hub answers its heartbeats
-  with `stop` until the bridge reports the end, and a session closed before the bridge took it is asked once and
-  ended the same way: its tmux session first, the report of its final state only once it is gone; a kill that fails is
-  tried again every `HEARTBEAT_S`);
+  with `stop` until the bridge reports the end, and a session closed before the bridge took it is asked until its
+  tmux session is gone and ended the same way: its tmux session first, the report of its final state only once it is
+  gone; a kill that fails is tried again every `HEARTBEAT_S`);
 - ends a session whose tmux session is gone: the rest of its text log (`finish`: an open tool call as `interrupted`),
   then `stopped`. A session the hub ended otherwise (it refuses the heartbeat; the computer was away for
   `local_unreachable`) is no longer followed and nothing open is closed; its status line says so and that a new
