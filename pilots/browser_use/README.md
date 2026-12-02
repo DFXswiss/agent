@@ -10,9 +10,9 @@ uses the `browser_*` tools alone.
   encryption, isolation and the `browser.action` record stay as they are. The helpers are page-side JavaScript passed
   to `browser_evaluate`; there is no CDP connection from the session, no Browser Use Cloud, no further model access
   and no change to the browser image (`workvm-browser`).
-- The pilot itself needs no runner change. The same pull request fixes one runner fault the pilot found
+- The pilot itself needs no runner change. Its first pull request, #425, fixed one runner fault the pilot found
   (`src/agent_runner/workvm/journal.py`, see "Blockers and platform faults"); like everything here it reaches
-  production only after a human merge and a release.
+  production only after a human merge and a release. The follow-up #460 changes no runner or image code.
 - Only public pages, read-only, without sign-in.
 
 ## Reused and new
@@ -20,8 +20,8 @@ uses the `browser_*` tools alone.
 | What | Where | Reused or new |
 |---|---|---|
 | `browser_evaluate` (one expression, JSON answer ≤ 24000 characters) | `images/workvm/files/usr/local/bin/workvm-browser:51`, `:672-679`; ADR-085 section 3 | reused, unchanged |
-| `browser_navigate`, `browser_download`, `browser_click`, `browser_select`, `browser_type` | ADR-085 section 3, `src/agent_runner/workvm/browser.py` | reused, unchanged |
-| `browser_wait` (wait for a text, a URL or a time) | ADR-085 section 3, `src/agent_runner/workvm/browser.py` | reused, unchanged: the only way the helpers wait for a page state; there is no waiting helper |
+| `browser_navigate`, `browser_download`, `browser_click`, `browser_select`, `browser_type` | ADR-085 section 3; `images/workvm/files/usr/local/bin/workvm-browser:565`, `:723`, `:582`, `:629`, `:600`; record in `src/agent_runner/workvm/browser.py:162-178` | reused, unchanged |
+| `browser_wait` (wait for a text, a URL or a time) | ADR-085 section 3; `images/workvm/files/usr/local/bin/workvm-browser:655`; record in `src/agent_runner/workvm/browser.py:183` | reused, unchanged: the only way the helpers wait for a page state; there is no waiting helper (follow-up of #425, #460) |
 | The record keeps 1024 characters of the expression | `src/agent_runner/workvm/browser.py:95` (`EVENT_TEXT_LIMIT`), `:158-188` (`describe`) | reused; the header `/*dfx-bu:<name>@<sha8>*/` is new and fits into it |
 | `page_info` fields | browser-harness `src/browser_harness/helpers.py:207-231` | adapted (MIT, `THIRD_PARTY.md`) |
 | Visibility test of `shown` | browser-harness `src/browser_harness/helpers.py:603-631` (`wait_for_element`) | adapted (MIT, `THIRD_PARTY.md`) |
@@ -31,6 +31,7 @@ uses the `browser_*` tools alone.
 | Expression builder with record header (`_compact`, `_opening`, `parse`, `load`, `render`, `identify`, `catalog`, `markdown`, `outputs`, `main`) | `pilots/browser_use/build.py:55`, `:70`, `:85`, `:119`, `:134`, `:147`, `:153`, `:164`, `:176`, `:183` | new |
 | Comparison: public fetch, scenarios, truth, prompts, scoring, coverage, report | `pilots/browser_use/bench.py:43`, `:59`, `:100-146`, `:192-220`, `:223-333`, `:263`, `:345`; data in `bench/` | new |
 | Test dependency `playwright>=1.65` (Chromium for the helper tests) | `pyproject.toml:31` (extra `test`) | new |
+| Tests of the review fixes (#460): no waiting helper, `shown` fallback, limits, unparsable links, a selector that names the table, repeated rows; fixtures `/pager-parent`, `/pager-rel-disabled`, `/broken`, `/repeat`; `CI` makes a missing Chromium fail | `tests/pilots/test_browser_use_helpers.py:202`, `:207`, `:214`, `:228`, `:240`, `:245`; fixtures `:128-138`; pager cases `:406-412`; coverage calls `:481-488`; `launch` `:145` | new |
 | Machine `target` only for work VM tools (`machine` and its two callers) | `src/agent_runner/workvm/journal.py:373-379`, `:325-330`, `:404` | fix of existing code |
 
 ## Contents
@@ -118,8 +119,8 @@ Full table, notes and conclusion: [`bench/RESULTS.md`](bench/RESULTS.md). In sho
 - The first attempt failed in both arms: the browser VM came up after 643 s while the runner's capacity queue was full
   (`bench/runs-2026-12-02-attempt1.json`). The second attempt opens the browser explicitly and waits.
 - Browser actions with an element `target` never worked: the runner's journal dropped the key `target` of every tool
-  (the work VM machine selector of ADR-325). This pull request fixes it in `src/agent_runner/workvm/journal.py`
-  with regression tests; it reaches production only after a human merge and a release.
+  (the work VM machine selector of ADR-325). #425 fixes it in `src/agent_runner/workvm/journal.py` with regression
+  tests (merged in `9dbe455`); it reaches production only after a release, so the later runs still saw the fault.
 
 ## Build and test
 

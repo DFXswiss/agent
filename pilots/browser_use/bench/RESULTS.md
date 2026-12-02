@@ -81,7 +81,7 @@ Notes on the columns:
    key `target` from the arguments of every work VM *and* browser tool (the machine selector `target: vm|mac` of
    ADR-325), so `browser_click`/`type`/`select`/`hover`/`scroll`/`upload`/`download` with a `target` always failed
    with "target must be a ref of the last snapshot (e12) or a Playwright selector", and the element target was passed
-   to the profile check as a machine. Fixed in this pull request (`machine()`; regression tests in
+   to the profile check as a machine. Fixed in #425 (`machine()`; regression tests in
    `tests/platform/runner/workvm/test_journal.py`). It reaches production only after a human merge and a release.
 2. **Browser VM start under load**: attempt 1 (`runs-2026-12-02-attempt1.json`) failed in both arms because the
    browser VM came up only after 643 s (`ready_ms` 643329; ADR-085 targets 10 s) while the capacity queue was full;
@@ -213,7 +213,7 @@ Two independent checks of the record, both after the runs:
 
 ## Third measurement: the corrected helpers (`103b6ae`)
 
-The review of #425 found defects in the helpers. This pull request fixes them:
+The review of #425 found defects in the helpers. The follow-up #460 fixes them:
 
 - The existing tool `browser_wait` replaces the helper `wait_for`.
 - Links whose URL does not parse no longer fail `downloads`, `links` or `items`.
@@ -265,7 +265,7 @@ Generated with `python3 pilots/browser_use/bench.py report pilots/browser_use/be
    `journal.py` fault that #425 fixes; the fix still needs a release.
 2. **Every pending VM operation ended at 17:39:44 UTC with error code `timeout`.**
    - Affected: the download/baseline `browser.open` (`01a237ce-cec0-7642-9666-c09ecc2725b3`, after 554 s), both
-     `test.run` checks of this pull request, and operations of other tasks in the workgroup (`github.bundle`,
+     `test.run` checks of #460, and operations of other tasks in the workgroup (`github.bundle`,
      `test.run`).
    - At the same moment this task's work VM changed to `stopped`.
    - The download/baseline session opened the browser again (`01a237d7-7549-7808-88fb-9f548d6fd0a7`, `ready_ms` 376690)
@@ -283,7 +283,7 @@ Generated with `python3 pilots/browser_use/bench.py report pilots/browser_use/be
   PR head `919e0f2` (`get_checks` state `none`, read 2026-12-02).
 - **None can be started.** `.github/workflows/test.yml` runs only on `pull_request` and on `push` to `develop` and
   `main`. It has no `workflow_dispatch`, so no run can be started for that SHA afterwards without a new push.
-- **The draft is the same.** The draft head `5cec3b4` of this pull request also reports no checks so far.
+- **The draft is the same.** The draft #460 also reports no checks so far, on any of its heads.
 - **Evidence used instead.** The checks of `test.yml` were run in isolated work VMs of the platform on exactly these
   commits:
   - on `9dbe455`: 12007 passed, coverage 87.41 %
