@@ -279,7 +279,7 @@ export function validRequestBody(kind: RequestKind, body: unknown, followUp: boo
       return (
         !followUp &&
         keysAre(body, ['kind']) &&
-        (body.kind === 'anthropic_api_key' || body.kind === 'claude_subscription')
+        (body.kind === 'anthropic_api_key' || body.kind === 'openai_api_key' || body.kind === 'claude_subscription')
       );
     case 'claude.login':
       if (followUp) return isLoginFollowUp(body);

@@ -126,7 +126,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 | `/o/:org` | home: first-task composer (§4) and recent tasks of the default workgroup | org:member |
 | `/o/:org/tasks` | task overview: all tasks of the readable workgroups (§5.1a, KOR-32) | org:member |
 | `/o/:org/w/:wg` | task list + composer of a workgroup (§5.1) | wg:read |
-| `/o/:org/t/:task` | the task (§5.2b Details, default since 2026-12-02), tabs: Details, Claude Code (§5.2a, `?tab=terminal`), Chat (§5.2), Sessions, Pull requests (§5.6), CI (§5.6a, `?tab=ci`), Operations, Costs, Whiteboard, Audit | task:read |
+| `/o/:org/t/:task` | the task (§5.2b Details, default since 2026-12-02), tabs: Details, Claude Code (§5.2a, `?tab=terminal`; not offered for a Codex task), Chat (§5.2), Sessions, Pull requests (§5.6), CI (§5.6a, `?tab=ci`), Operations, Costs, Whiteboard, Audit | task:read |
 | `/o/:org/s/:session` | session detail: terminal (§5.5), chat of that session, children; below its facts the Claude subscriptions that served it, each named as in §5.2c with its tokens, requests, share and first and last use, the one in use now, or "now on no subscription (<access>)" (`session.subscriptions`, ADR-103 §5); below that one line why it runs on its model access (`session.access`, `SessionAccess.tsx`, ADR-818 §8, from `subscriptions.decision` of the detail answer): "Runs on <name> – 72.5% free, the most of the subscriptions it may use." - the figure "net free" the hub decided with, written as "My subscriptions" writes it; "the most" only when the hub says so (`most_free`) and the starts in flight did not decide; when they did (`in_flight`: another subscription had the higher figure and the sessions started on it since its reading put it behind) "Another subscription it may use had more free quota; the sessions started on that one since its reading were counted against it"; else "It keeps the subscription it runs on while that stays usable"; a session that waits on a subscription says why instead of "Runs on" ("The subscription it waits on, <name>, is used up" / "does not cover its model right now" / "cannot be used right now"); the owner's own subscription or API key, DFX platform access and "Waits for model quota until <time>" with their own sentences - a session that waits on its owner's own subscription or on DFX access says why it waits on that access, never that it runs on it: DFX access is used up, and the own subscription "is used up or does not cover its model right now" ("The owner's own subscription, which it waits on, is used up or does not cover its model right now" - the hub orders that wait for both, and its decision names no cause for an own access, so the sentence never says "used up" alone); a session without an access says the text of the error catalog for the hub's reason (the `body` of `model_access_unavailable` or `model_quota_exhausted`, §2.5 - no second wording), for a reason the catalog does not know "No model access: no subscription was eligible"; then how many other subscriptions it may use are usable and not usable, a note when the session's device does not carry out the hub's choice yet, when it was chosen, and the link "Go to your AI subscriptions" (`shell.link.subscriptions`, the link the home screen and the settings section of the model quotas have - no second wording). The other subscriptions are counted, never listed: their list is `/subscriptions` (E-61; `one-place.test.tsx` holds the link). The chosen one is named as the reader may read it - a token file by its label, a record as "My subscriptions" names it, one the hub sent without a name as "a subscription of the organization". The client computes and compares no figure (E-58). Nothing is shown for a session the hub never decided for | task:read |
 | `/o/:org/whiteboard` and `/o/:org/w/:wg/whiteboard` | whiteboards (§6.1) | org:member / wg:read |
 | `/o/:org/members` | members and rights (§7.1) | org:member (edit: admin) |
@@ -807,6 +807,14 @@ with its suggestions open (at the top of the situation view, §4.0; with tasks t
   for organizations the provider verified", "retired"). A chosen model goes into `POST /v1/tasks` as `model_id`; a
   failed send repeats the same request only while the model is unchanged. While the list is not read (or a hub of an
   older release has none) the field is not shown and the task takes the default.
+- **Agent**: Claude Code by default. Codex is offered only when the authenticated device list contains an online
+  device permitted for this workgroup that explicitly announces `agent.codex-app-server` (and, for an explicit
+  device choice, that device announces it). The selection is sealed into the initial `task.meta` and repeated as the
+  narrow `agent_kind:"codex-app-server"` request field; it is not offered for a merely present or unknown device.
+  While Codex is selected, the model choice is hidden and the request has no `model_id`; switching back to Claude
+  restores the person's previous model choice.
+  If that capability disappears after selection, the composer keeps Codex selected, explains that the selected route
+  is unavailable and refuses submission until the person deliberately chooses Claude or a capable device.
 
 Every send creates a task (KONZEPT §2), even for a short knowledge question.
 
@@ -1189,6 +1197,7 @@ The second tab of the task page since the owner's decision of 2026-12-02 ("wenn 
 will ich den task, nicht claude code"; ADR-105 addendum): a person chooses it, and the client opens it after the home
 composer (WEB-04), an analysis or the hosted orchestrator started an agent. The plain link of a task opens Details
 (§5.2b).
+A Codex task has no "Claude Code" tab; the client's `?tab=terminal` link opens Chat for it.
 
 The full Claude Code session as text ([E-46](../KONZEPT.md#e-46); ADR-105 addendum of 2026-12-01, the owner's words
 "ich will das volle claude code, aber in text"). There is no terminal, no recorded screen and no terminal emulator: the
@@ -2265,6 +2274,12 @@ as before; while one is open the actions are away. German addresses the person a
   of the page "My subscriptions" (ADR-091 §3 and §3e).
 - **Anthropic API key:** paste field (password type), stored as `anthropic_api_key` credential (encrypt with `CK`,
   `PUT /v1/me/credentials/anthropic_api_key`); optional "Check key" device request `credential.check`.
+- **OpenAI API key:** a separate paste field (password type) reusing the same editor and status flow, stored as the
+  personal `openai_api_key` credential (encrypt with `CK`, `PUT /v1/me/credentials/openai_api_key`); optional "Check
+  key" sends `credential.check` only to an online, verified execution device whose `/v1/me/devices` item positively
+  announces `credential.openai`; an omitted feature is incompatible and the page says when no compatible device is
+  available. Shared device ordering and presence remain unchanged. This stores and validates the key only: no Codex
+  task/runtime choice and no ChatGPT login are shown.
 - Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) (rule [E-62](../KONZEPT.md#e-62), step P2): the
   device requests `claude.login`, `credential.check` and `mailbox.check` below go to the central executor, never to
   a runner device of the platform.
@@ -2694,7 +2709,11 @@ The pull-request view (KOR-48) keeps its texts in the lazily added area `pulls` 
 navigation label and tab title are in the first load, as the area `pullnav`; the labels of the categories and pages
 of the navigation tree (`shell.category.*`, `shell.page.*`, ADR-642) are in the area `shell` of the first load, and
 the screens of "AI subscriptions" stay lazy (until ADR-642 the area `subscriptionsnav` held the label of "My
-subscriptions"). The areas `terminal` (terminal and Claude
+subscriptions"). The Codex task selector and OpenAI API-key compatibility texts use the lazily added area `openai`.
+The OpenAI API key and the Codex route (#431) add about 0.1 KiB gzip to the first load — the label of the kind
+`openai_api_key` that the header's credential notice names, the kind in the check of the device request
+`credential.check`, and the field `agent_kind` of a sent task; their other texts are in the area `openai`.
+The areas `terminal` (terminal and Claude
 Code view) and `operations` (operations tab and operation cards) are lazily added the same way (HOT-35): the counters
 of the start page and the situation view (#272, #283) and the Claude Code view (#287) had taken the first load to
 225.8 KiB, above the guard; without the two areas it is 223.2 KiB, and the guard stays at 225 KiB. The task tickets

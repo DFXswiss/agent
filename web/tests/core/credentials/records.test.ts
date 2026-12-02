@@ -32,7 +32,18 @@ import {
 import { actor as vectorActor } from '../crypto/helpers';
 import { VECTOR_FILES } from '../crypto/vector-suite';
 import { actor, TS } from '../log/world';
-import { API_KEY, credWorld, GITHUB, LOGIN_TOKEN, MAILBOX, seed, selfWrap, storedRecord, SUBSCRIPTION } from './world';
+import {
+  API_KEY,
+  credWorld,
+  GITHUB,
+  LOGIN_TOKEN,
+  MAILBOX,
+  OPENAI_API_KEY,
+  seed,
+  selfWrap,
+  storedRecord,
+  SUBSCRIPTION,
+} from './world';
 
 const codeOf = async (run: () => Promise<unknown>): Promise<string> => {
   try {
@@ -92,6 +103,8 @@ describe('bodies', () => {
     expect(validBody('anthropic_api_key', { key: '' })).toBe(false);
     expect(validBody('anthropic_api_key', { key: 'a', extra: 1 })).toBe(false);
     expect(validBody('anthropic_api_key', 'x')).toBe(false);
+    expect(validBody('openai_api_key', OPENAI_API_KEY)).toBe(true);
+    expect(validBody('openai_api_key', { key: '' })).toBe(false);
     expect(validBody('mailbox', MAILBOX)).toBe(true);
     for (const broken of [
       { imap_host: 'bad host' },
@@ -132,6 +145,7 @@ describe('bodies', () => {
   it('summarizes without any secret', () => {
     expect(summarize('github', GITHUB)).toEqual({ kind: 'github', login: 'octo-cat' });
     expect(summarize('anthropic_api_key', API_KEY)).toEqual({ kind: 'anthropic_api_key' });
+    expect(summarize('openai_api_key', OPENAI_API_KEY)).toEqual({ kind: 'openai_api_key' });
     expect(summarize('claude_subscription', SUBSCRIPTION)).toEqual({
       kind: 'claude_subscription',
       email: 'claude@example.com',
@@ -274,6 +288,7 @@ describe('loadCredentials', () => {
     expect(t.client.of('GET /v1/wraps')).toHaveLength(0);
     await seed(t, 'github', GITHUB, { author: t.device });
     await seed(t, 'anthropic_api_key', API_KEY);
+    await seed(t, 'openai_api_key', OPENAI_API_KEY);
     const stranger = await actor('stranger');
     await seed(t, 'mailbox', MAILBOX, { author: stranger });
     t.hub.records.set('claude_subscription', { ...t.hub.records.get('mailbox')!, record: 'junk' as never });
@@ -281,11 +296,13 @@ describe('loadCredentials', () => {
     expect(entries).toEqual([
       expect.objectContaining({ kind: 'github', status: 'verified', summary: { kind: 'github', login: 'octo-cat' } }),
       expect.objectContaining({ kind: 'anthropic_api_key', status: 'verified', code: null }),
+      expect.objectContaining({ kind: 'openai_api_key', status: 'verified', code: null }),
       expect.objectContaining({ kind: 'claude_subscription', status: 'unverifiable', code: 'header_invalid' }),
       expect.objectContaining({ kind: 'mailbox', status: 'unverifiable', code: 'author_not_writer', summary: null }),
     ]);
     expect(t.store.getState().credentials.entries).toEqual(entries);
     expect(JSON.stringify(t.store.getState())).not.toContain(API_KEY.key);
+    expect(JSON.stringify(t.store.getState())).not.toContain(OPENAI_API_KEY.key);
   });
 
   it('skips a record deleted in between, reports a non-protocol failure as unavailable and passes hub errors on', async () => {

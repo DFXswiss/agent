@@ -95,7 +95,7 @@ export async function credWorld(options: WorldOptions = {}): Promise<CredWorld> 
   t.client.on('GET /v1/wraps', () => ({ wraps: hub.wraps }));
   t.client.on('GET /v1/me', () => ({ user_id: t.me.id, orgs: [{ org_id: t.org }] }));
   t.client.on('GET /v1/me/credentials', () => hub.list());
-  for (const kind of ['github', 'anthropic_api_key', 'claude_subscription', 'mailbox']) {
+  for (const kind of ['github', 'anthropic_api_key', 'openai_api_key', 'claude_subscription', 'mailbox']) {
     t.client.on(`GET /v1/me/credentials/${kind}`, () => {
       const found = hub.records.get(kind);
       if (found === undefined) throw new HubError('not_found', 404);
@@ -165,6 +165,7 @@ export async function selfWrap(t: CredWorld, epoch: number, key: Secret, created
 }
 
 export const API_KEY = { key: 'sk-ant-not-a-real-key-0001' };
+export const OPENAI_API_KEY = { key: 'openai-api-key-not-real-0001' };
 export const MAILBOX = {
   imap_host: 'imap.example.com',
   imap_port: 993,

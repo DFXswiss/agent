@@ -75,6 +75,8 @@ def holders(hub: HubFake, epoch: int, devices: list[str]) -> None:
         ("anthropic_api_key", {"key": "has space"}, False),
         ("anthropic_api_key", {"key": "k", "x": 1}, False),
         ("anthropic_api_key", ["key"], False),
+        ("openai_api_key", API_KEY, True),
+        ("openai_api_key", {"key": "has space"}, False),
         ("github", GITHUB, True),
         ("github", {**GITHUB, "login": "bad login"}, False),
         ("github", {**GITHUB, "user_id": 0}, False),

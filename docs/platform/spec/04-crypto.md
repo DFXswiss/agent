@@ -209,12 +209,13 @@ Event kinds, scopes and allowed authors (hub and readers enforce; bodies in `03-
  "ct":"<AES-GCM(k_cred, body, AAD=canonical(header))>","sig":"<Ed25519_author(P‖'credential-sig\\0'‖canonical(header)‖ct)>"}
 ```
 
-`kind` ∈ {`github`, `anthropic_api_key`, `claude_subscription`, `mailbox`, `dfx_debug`, `personal_rules`, `kas`,
+`kind` ∈ {`github`, `anthropic_api_key`, `openai_api_key`, `claude_subscription`, `mailbox`, `dfx_debug`,
+`personal_rules`, `kas`,
 `cloudflare_pages`, `telegram_bot`}; `cloudflare_pages {api_token, account_id, projects, use?}` is a Cloudflare API
 token for Pages deployments with its account, the owner's list of projects and the release (ADR-524; only the device
 opens it, for `cloudflare.pages_deploy` and `cloudflare.pages_rollback`).
 Bodies (`contracts/credentials/`): `github {token, login, user_id, scopes, created_at}` (or, for a company record
-only, the GitHub App form below), `anthropic_api_key {key}`,
+for a company record only, the GitHub App form below), `anthropic_api_key {key}`, `openai_api_key {key}`,
 `claude_subscription {token, email, kind:"setup_token"|"login_token", expires_at?}` (`login_token`: transferred from
 the user's local Claude Code login by the agent tool, ADR-056), `mailbox {imap_host, imap_port, imap_user,
 imap_password, email}`, `dfx_debug {address, signature, api_url, use?}` (ADR-110), `personal_rules {text, wg?, quote?,

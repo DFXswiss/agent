@@ -35,11 +35,12 @@ follow-up body is `upstream_error` resp. `code_invalid`. The temporary directory
 of the login program logs the form of its screen before the code (`runner.login screen rows=… marker=yes|no
 token_blocks=… prompt=yes|no error=yes|no`, KOR-21), never its text.
 
-`credential.check` (`{kind: "anthropic_api_key"|"claude_subscription"}`): `POST <MODEL_UPSTREAM_ANTHROPIC>/v1/messages/
-count_tokens` with the credential (`x-api-key`, resp. `authorization: Bearer` with `anthropic-beta: oauth-2025-04-20`)
--> `{step:"done", valid}` (2xx valid, 401/403 not valid); other answers `upstream_error`, network errors
-`upstream_unreachable`, no credential `credential_missing`. `/api/hello` carries no credential check, so both kinds
-use `count_tokens`.
+`credential.check` (`{kind: "anthropic_api_key"|"openai_api_key"|"claude_subscription"}`): Anthropic credentials
+use `POST <MODEL_UPSTREAM_ANTHROPIC>/v1/messages/count_tokens`; an OpenAI API key uses the fixed
+`GET https://api.openai.com/v1/models` with `Authorization: Bearer`. A structurally complete OpenAI model list or an
+Anthropic 2xx answer gives `{step:"done", valid:true}`. Anthropic 401/403 and OpenAI 401 give `valid:false`; OpenAI
+403 is inconclusive and gives `upstream_error`. Malformed answers give `upstream_error`, network errors
+`upstream_unreachable`, no credential `credential_missing`. No error body is logged or returned.
 
 `mailbox.check` (`{}`): IMAPS login with the owner's `mailbox` credential and `LIST` -> `{step:"done", valid}` (a
 refused login is not valid); a connection or TLS failure `upstream_unreachable`, a failed `LIST` `upstream_error`.
@@ -97,12 +98,19 @@ VERIFY_FRAMES = 80
 """Pictures of a check for humans per login (the hub keeps at most 100 responses per request)."""
 LABEL_LIMITS = {"name": 64, "note": 500}
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
-CHECK_KINDS = {"anthropic_api_key": ("api_key", "key"), "claude_subscription": ("subscription", "token")}
+CHECK_KINDS = {
+    "anthropic_api_key": ("api_key", "key"),
+    "openai_api_key": ("openai", "key"),
+    "claude_subscription": ("subscription", "token"),
+}
 CHECK_MODEL = "claude-haiku-4-5"
 """Model of the `count_tokens` probe when the catalog names no default for the access kind."""
 ANTHROPIC_VERSION = "2023-06-01"
 OAUTH_BETA = "oauth-2025-04-20"
 HTTP_TIMEOUT = 30.0
+OPENAI_MODELS_URL = "https://api.openai.com/v1/models"
+openai_transport: httpx.AsyncBaseTransport | None = None
+"""Tests replace only the OpenAI probe transport (None: the network)."""
 IMAP_TIMEOUT = 30.0
 
 
@@ -530,6 +538,26 @@ def _model(config: Any, access: str) -> str:
     return default or CHECK_MODEL
 
 
+def _openai_models(answer: httpx.Response) -> bool:
+    """Whether a successful OpenAI answer is a complete model-list envelope; never expose its body."""
+    try:
+        body = answer.json()
+    except ValueError:
+        return False
+    return (
+        isinstance(body, dict)
+        and body.get("object") == "list"
+        and isinstance(body.get("data"), list)
+        and all(
+            isinstance(model, dict)
+            and model.get("object") == "model"
+            and isinstance(model.get("id"), str)
+            and bool(model["id"])
+            for model in body["data"]
+        )
+    )
+
+
 async def _probe(flow: Flow, kind: str) -> bool:
     access, field = CHECK_KINDS[kind]
     config = flow.context.config
@@ -538,22 +566,34 @@ async def _probe(flow: Flow, kind: str) -> bool:
             secret = body.get(field)
             if not isinstance(secret, str) or not secret:
                 raise Failed("credential_missing")
-            headers, payload = _check_request(kind, secret, _model(config, access))
+            if kind == "openai_api_key":
+                headers, payload = {"authorization": f"Bearer {secret}"}, None
+            else:
+                headers, payload = _check_request(kind, secret, _model(config, access))
     except CredentialUnavailable as unavailable:
         _line(flow, f"credential_unavailable reason={unavailable.reason}")
         raise Failed("credential_missing") from None
     try:
-        async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, follow_redirects=False) as client:
-            answer = await client.post(
-                f"{config.model_upstream_anthropic}/v1/messages/count_tokens", headers=headers, json=payload
-            )
+        if kind == "openai_api_key":
+            async with httpx.AsyncClient(
+                timeout=HTTP_TIMEOUT,
+                follow_redirects=False,
+                trust_env=False,
+                transport=openai_transport,
+            ) as client:
+                answer = await client.get(OPENAI_MODELS_URL, headers=headers)
+        else:
+            async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, follow_redirects=False) as client:
+                answer = await client.post(
+                    f"{config.model_upstream_anthropic}/v1/messages/count_tokens", headers=headers, json=payload
+                )
     except httpx.HTTPError:
         raise Failed("upstream_unreachable") from None
     finally:
         headers.clear()
-    if 200 <= answer.status_code < 300:
+    if 200 <= answer.status_code < 300 and (kind != "openai_api_key" or _openai_models(answer)):
         return True
-    if answer.status_code in (401, 403):
+    if answer.status_code == 401 or (kind != "openai_api_key" and answer.status_code == 403):
         return False
     _line(flow, f"check_refused status={answer.status_code}")
     raise Failed("upstream_error")

@@ -350,6 +350,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                     "enum": [
                         "github",
                         "anthropic_api_key",
+                        "openai_api_key",
                         "claude_subscription",
                         "mailbox",
                         "dfx_debug",
@@ -376,6 +377,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                     "enum": [
                         "github",
                         "anthropic_api_key",
+                        "openai_api_key",
                         "claude_subscription",
                         "mailbox",
                         "dfx_debug",

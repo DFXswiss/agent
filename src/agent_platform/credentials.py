@@ -35,6 +35,7 @@ from agent_runner.telegram.forms import BOT_KIND, MAX_ACCOUNTS, MAX_BOT_ID, TOKE
 KINDS = (
     "github",
     "anthropic_api_key",
+    "openai_api_key",
     "claude_subscription",
     "mailbox",
     "dfx_debug",
@@ -318,6 +319,7 @@ def _personal_rules(body: dict[str, Any]) -> bool:
 
 BODY_CHECKS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "anthropic_api_key": _api_key,
+    "openai_api_key": _api_key,
     "github": valid_github,
     "mailbox": valid_mailbox,
     "dfx_debug": valid_dfx_debug,

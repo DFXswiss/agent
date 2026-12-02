@@ -24,6 +24,7 @@ KINDS = frozenset(
     {
         "github",
         "anthropic_api_key",
+        "openai_api_key",
         "claude_subscription",
         "mailbox",
         "dfx_debug",

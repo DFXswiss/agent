@@ -51,6 +51,7 @@ import { isTelegramBotBody } from './telegram-body';
 export type CredentialKind =
   | 'github'
   | 'anthropic_api_key'
+  | 'openai_api_key'
   | 'claude_subscription'
   | 'mailbox'
   | 'dfx_debug'
@@ -265,6 +266,7 @@ export function mailboxBody(values: MailboxForm): MailboxBody | null {
 const BODY_CHECKS: Readonly<Record<CredentialKind, (value: unknown) => boolean>> = {
   github: (value) => isGithubBody(value) && Number.isFinite(Date.parse(value.created_at)),
   anthropic_api_key: isApiKeyBody,
+  openai_api_key: isApiKeyBody,
   claude_subscription: isSubscriptionBody,
   mailbox: isMailboxBody,
   dfx_debug: isDfxDebugBody,
@@ -283,6 +285,7 @@ export function validBody(kind: CredentialKind, body: unknown): boolean {
 export type Summary =
   | { readonly kind: 'github'; readonly login: string }
   | { readonly kind: 'anthropic_api_key' }
+  | { readonly kind: 'openai_api_key' }
   | {
       readonly kind: 'claude_subscription';
       readonly email: string | null;
@@ -306,6 +309,7 @@ export function summarize(kind: CredentialKind, body: unknown): Summary {
       return { kind, login: value.login as string };
     case 'anthropic_api_key':
     case 'telegram_bot':
+    case 'openai_api_key':
       return { kind };
     case 'claude_subscription':
       return {

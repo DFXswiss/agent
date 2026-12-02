@@ -130,7 +130,7 @@ export function loginProgress(original: RequestView, followUp: RequestView | nul
 
 // --- checks ---
 
-export type CheckKind = 'anthropic_api_key' | 'claude_subscription' | 'mailbox';
+export type CheckKind = 'anthropic_api_key' | 'openai_api_key' | 'claude_subscription' | 'mailbox';
 
 /** Seals and posts the check of the stored `kind` credential to `device`; for `mailbox` with `subscriptionId` the own
  * mailbox of that further subscription (KOR-73). */

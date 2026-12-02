@@ -839,6 +839,11 @@ scores.
 
 **Credentials and connections**
 
+In the web dashboard, Settings → Credentials has separate password fields for an Anthropic API key and an OpenAI API
+key. Each key is encrypted in the browser before it reaches the hub; "Check key" asks the selected execution device
+to validate it. The OpenAI check only lists models and starts no billable completion. Storing this key alone neither
+selects a Codex task nor provides a ChatGPT login.
+
 ```sh
 agent-platform credentials list
 printf '%s' "$KEY" | agent-platform credentials set-api-key

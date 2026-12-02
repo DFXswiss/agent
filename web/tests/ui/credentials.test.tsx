@@ -29,6 +29,7 @@ import {
   GITHUB,
   LOGIN_TOKEN,
   MAILBOX,
+  OPENAI_API_KEY,
   seed,
   SUBSCRIPTION,
 } from '../core/credentials/world';
@@ -148,7 +149,7 @@ const credentialsPage = (t: CredWorld) =>
 /** No secret of the fixtures anywhere in the document. */
 function noSecrets() {
   const html = document.body.innerHTML;
-  for (const secret of [API_KEY.key, MAILBOX.imap_password, SUBSCRIPTION.token, GITHUB.token]) {
+  for (const secret of [API_KEY.key, OPENAI_API_KEY.key, MAILBOX.imap_password, SUBSCRIPTION.token, GITHUB.token]) {
     expect(html).not.toContain(secret);
   }
 }
@@ -186,6 +187,7 @@ describe('credentials list', () => {
     const t = await world();
     await seed(t, 'github', GITHUB, { author: t.device });
     await seed(t, 'anthropic_api_key', API_KEY, { version: 3 });
+    await seed(t, 'openai_api_key', OPENAI_API_KEY, { version: 2 });
     await seed(t, 'claude_subscription', { ...SUBSCRIPTION, email: null }, { author: t.device });
     await seed(t, 'mailbox', MAILBOX);
     await seed(t, 'telegram_bot', botBody());
@@ -205,11 +207,16 @@ describe('credentials list', () => {
     expect(document.body.innerHTML).not.toContain(TELEGRAM_TOKEN.split(':')[1]);
     expect(screen.getByTestId('credentials.item.anthropic_api_key.version')).toHaveTextContent(/^Version 3, changed /);
     expect(screen.queryByTestId('credentials.item.anthropic_api_key.detail')).toBeNull();
+    expect(screen.getByTestId('credentials.item.openai_api_key.version')).toHaveTextContent(/^Version 2, changed /);
+    expect(screen.queryByTestId('credentials.item.openai_api_key.detail')).toBeNull();
     expect(screen.queryByTestId('credentials.item.claude_subscription.detail')).toBeNull();
     expect(screen.getByTestId('credentials.item.mailbox.detail')).toHaveTextContent(
       'claude@example.com on imap.example.com',
     );
     expect(screen.getByTestId('api-key.input')).toHaveAttribute('type', 'password');
+    expect(screen.getByTestId('api-key.input')).toHaveAttribute('id', 'api-key-input');
+    expect(screen.getByTestId('openai-api-key.input')).toHaveAttribute('type', 'password');
+    expect(screen.getByTestId('openai-api-key.input')).toHaveAttribute('id', 'openai-api-key-input');
     expect(screen.getByTestId('claude.connect')).toHaveTextContent('Connect again');
     expect(screen.getByTestId('mailbox.save')).toHaveTextContent('Replace mailbox');
     noSecrets();
@@ -356,6 +363,61 @@ describe('API key', () => {
     noSecrets();
   });
 
+  it('stores, checks, replaces and deletes an OpenAI key independently', async () => {
+    const t = await world();
+    t.client.on('GET /v1/me/devices', () => ({
+      devices: [
+        {
+          device_id: t.device.id,
+          kind: 'org',
+          org_id: t.org,
+          wg_ids: [t.wg],
+          online: true,
+          last_seen_at: null,
+          features: ['credential.openai'],
+        },
+      ],
+    }));
+    await seed(t, 'anthropic_api_key', API_KEY);
+    const d = device(t);
+    credentialsPage(t);
+    const card = await screen.findByTestId('openai-api-key');
+    expect(within(card).getByRole('heading')).toHaveTextContent('OpenAI API key');
+    const input = within(card).getByLabelText('API key');
+    expect(input).toHaveAttribute('id', 'openai-api-key-input');
+    expect(input).toHaveAttribute('type', 'password');
+    fireEvent.change(input, { target: { value: ` ${OPENAI_API_KEY.key} ` } });
+    fireEvent.click(screen.getByTestId('openai-api-key.save'));
+    expect(await screen.findByTestId('openai-api-key.saved')).toBeVisible();
+    expect(input).toHaveValue('');
+    expect(await screen.findByTestId('credentials.item.openai_api_key')).toBeVisible();
+    expect(JSON.stringify(t.hub.records.get('openai_api_key'))).not.toContain(OPENAI_API_KEY.key);
+    const firstRecord = t.hub.records.get('openai_api_key');
+    expect(t.hub.records.has('anthropic_api_key')).toBe(true);
+    fireEvent.click(screen.getByTestId('openai-api-key.check'));
+    fireEvent.click(await screen.findByTestId('openai-api-key.check-flow.start'));
+    await screen.findByTestId('openai-api-key.check-flow.waiting');
+    expect(d.sent[0]).toMatchObject({ kind: 'credential.check' });
+    await d.respond(0, { step: 'done', valid: true }, true);
+    expect(await screen.findByTestId('openai-api-key.check-flow.result')).toHaveTextContent('The credential works.');
+    fireEvent.click(screen.getByTestId('openai-api-key.check-flow.close'));
+    const replacement = 'openai-api-key-not-real-0002';
+    fireEvent.change(input, { target: { value: replacement } });
+    fireEvent.click(screen.getByTestId('openai-api-key.save'));
+    await waitFor(() =>
+      expect(screen.getByTestId('credentials.item.openai_api_key.version')).toHaveTextContent('Version 2'),
+    );
+    expect(input).toHaveValue('');
+    expect(t.hub.records.get('openai_api_key')).not.toEqual(firstRecord);
+    expect(JSON.stringify(t.hub.records.get('openai_api_key'))).not.toContain(replacement);
+    fireEvent.click(screen.getByTestId('credentials.item.openai_api_key.delete'));
+    expect(screen.getByTestId('credentials.delete.dialog')).toHaveTextContent('Delete OpenAI API key?');
+    fireEvent.click(screen.getByTestId('credentials.delete.confirm'));
+    await waitFor(() => expect(screen.queryByTestId('credentials.item.openai_api_key')).toBeNull());
+    expect(screen.getByTestId('credentials.item.anthropic_api_key')).toBeVisible();
+    noSecrets();
+  });
+
   it('checks the stored key on a device: valid, refused, failures and hub ends', async () => {
     const t = await world();
     await seed(t, 'anthropic_api_key', API_KEY);
@@ -394,6 +456,60 @@ describe('API key', () => {
 });
 
 describe('device choice', () => {
+  it('offers an OpenAI check only on an online verified device that announced support', async () => {
+    const t = await world();
+    await seed(t, 'openai_api_key', OPENAI_API_KEY);
+    const capable = t.devices[0]!;
+    await t.world.batch(t.me, [
+      {
+        type: 'device_assign',
+        device: capable.id,
+        wg: t.wg,
+        platform_seq: t.platform.seqs.get(capable.id)!,
+      },
+    ]);
+    (await import('../../src/core/store/slices/orgs')).setLog(t.store, t.org, t.world.log!);
+    t.client.on('GET /v1/me/devices', () => ({
+      devices: [
+        {
+          device_id: t.device.id,
+          kind: 'org',
+          org_id: t.org,
+          wg_ids: [t.wg],
+          online: true,
+          last_seen_at: null,
+        },
+        {
+          device_id: capable.id,
+          kind: 'platform',
+          org_id: t.org,
+          wg_ids: [t.wg],
+          online: true,
+          last_seen_at: null,
+          features: ['credential.openai'],
+        },
+      ],
+    }));
+    credentialsPage(t);
+    fireEvent.click(await screen.findByTestId('openai-api-key.check'));
+    const select = await screen.findByTestId('openai-api-key.check-flow.devices.select');
+    const options = within(select).getAllByRole('option');
+    expect(options).toHaveLength(1);
+    expect(select).toHaveValue(capable.id);
+    noSecrets();
+  });
+
+  it('states that no compatible device is available when features are omitted', async () => {
+    const t = await world();
+    await seed(t, 'openai_api_key', OPENAI_API_KEY);
+    credentialsPage(t);
+    fireEvent.click(await screen.findByTestId('openai-api-key.check'));
+    expect(await screen.findByTestId('openai-api-key.check-flow.devices.failed')).toHaveTextContent(
+      'No compatible execution device is online.',
+    );
+    noSecrets();
+  });
+
   it('offers no device while all are offline, reports failures and tries again', async () => {
     const t = await world();
     await seed(t, 'mailbox', MAILBOX);

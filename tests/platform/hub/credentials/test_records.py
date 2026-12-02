@@ -216,6 +216,44 @@ def test_delete_is_hard_and_notifies_every_eligible_device(desk: Desk, published
     assert writer.browser.delete("/v1/me/credentials/github").status_code == 404
 
 
+def test_an_openai_key_is_created_rotated_and_deleted_with_durable_notices(desk: Desk) -> None:
+    writer = desk.scene.writer
+    first = desk.record(writer, "openai_api_key", body={"key": "openai-api-key-not-real"})
+    assert desk.put(writer, first, 0).json() == {"version": 1}
+    devices = sorted([desk.scene.device.id, desk.scene.other_device.id])
+
+    def notice_rows() -> list[tuple[str, str, str]]:
+        return desk.world.rows(
+            "SELECT device_id::text, owner_id::text, kind FROM hub.credential_notice"
+            " WHERE owner_id = %s ORDER BY device_id",
+            writer.id,
+        )
+
+    assert notice_rows() == [(device, writer.id, "openai_api_key") for device in devices]
+    desk.hub.clock.advance(1)
+    second = desk.record(
+        writer,
+        "openai_api_key",
+        version=2,
+        epoch=2,
+        record_id=first["header"]["id"],
+        body={"key": "openai-api-key-not-real-rotated"},
+        key=desk.key_only(writer, 2),
+    )
+    recipients = [writer, desk.scene.device, desk.scene.other_device]
+    wraps = [desk.wrap(writer, writer, 2, recipient) for recipient in recipients]
+    rotated = writer.browser.post(
+        "/v1/me/credentials/rotate", json={"epoch": 2, "wraps": wraps, "records": [second]}
+    )
+    assert (rotated.status_code, rotated.json()) == (200, {})
+    assert writer.browser.get("/v1/me/credentials/openai_api_key").json() == {"record": second}
+    assert notice_rows() == [(device, writer.id, "openai_api_key") for device in devices]
+    desk.hub.clock.advance(1)
+    assert writer.browser.delete("/v1/me/credentials/openai_api_key").status_code == 200
+    assert writer.browser.get("/v1/me/credentials/openai_api_key").status_code == 404
+    assert notice_rows() == [(device, writer.id, "openai_api_key") for device in devices]
+
+
 def test_writes_of_a_user_without_eligible_devices_notify_nobody(desk: Desk, published: MemoryPublisher) -> None:
     stranger = desk.scene.stranger
     assert desk.put(stranger, desk.record(stranger), 0).status_code == 200

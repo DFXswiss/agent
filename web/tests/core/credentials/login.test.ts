@@ -60,14 +60,16 @@ describe('requests', () => {
     const t = await credWorld();
     accept(t);
     await startCheck(t.context, t.device.id, 'anthropic_api_key');
+    await startCheck(t.context, t.device.id, 'openai_api_key');
     await startCheck(t.context, t.device.id, 'claude_subscription');
     await startCheck(t.context, t.device.id, 'mailbox');
     expect(await opened(t, 0)).toMatchObject({
       header: { kind: 'credential.check' },
       body: { kind: 'anthropic_api_key' },
     });
-    expect((await opened(t, 1)).body).toEqual({ kind: 'claude_subscription' });
-    expect(await opened(t, 2)).toMatchObject({ header: { kind: 'mailbox.check' }, body: {} });
+    expect((await opened(t, 1)).body).toEqual({ kind: 'openai_api_key' });
+    expect((await opened(t, 2)).body).toEqual({ kind: 'claude_subscription' });
+    expect(await opened(t, 3)).toMatchObject({ header: { kind: 'mailbox.check' }, body: {} });
   });
 });
 

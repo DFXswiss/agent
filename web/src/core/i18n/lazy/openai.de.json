@@ -1,0 +1,7 @@
+{
+  "agent.label": "Agent",
+  "agent.claude": "Claude (Standard)",
+  "agent.codex": "Codex (OpenAI-API-Key)",
+  "agent.codex-unavailable": "Codex ist auf dem gewählten Weg nicht mehr verfügbar. Wähle vor dem Senden Claude oder ein anderes kompatibles Gerät.",
+  "devices.incompatible": "Kein kompatibles Ausführungsgerät ist online. Aktualisiere oder verbinde ein Gerät erneut und versuche es noch einmal."
+}

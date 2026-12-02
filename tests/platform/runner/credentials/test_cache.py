@@ -182,6 +182,7 @@ def test_refresh_owner_reads_every_kind_and_continues_after_a_failure(store_dsn:
             "github",
             "kas",
             "mailbox",
+            "openai_api_key",
             "personal_rules",
             "telegram_bot",
         ]

@@ -78,12 +78,16 @@ there is no ADR.
     answers, the flow ends (RUN-09 frame) and the directory is removed.
 
 ## Checks
-15. `credential.check` uses `POST <MODEL_UPSTREAM_ANTHROPIC>/v1/messages/count_tokens` for both kinds: `x-api-key` for
-    `anthropic_api_key`, `authorization: Bearer` + `anthropic-beta: oauth-2025-04-20` for `claude_subscription`.
+15. `credential.check` uses `POST <MODEL_UPSTREAM_ANTHROPIC>/v1/messages/count_tokens` for the Anthropic kinds:
+    `x-api-key` for `anthropic_api_key`, `authorization: Bearer` + `anthropic-beta: oauth-2025-04-20` for
+    `claude_subscription`. For `openai_api_key` it uses the fixed `GET https://api.openai.com/v1/models` with
+    `Authorization: Bearer`, redirects disabled, and requires a complete model-list body.
     `/api/hello` is unauthenticated (Claude Code's connectivity probe; the model double checks no credential there),
-    so it cannot validate a token. 2xx → `valid:true`, 401/403 → `valid:false`, other status → `upstream_error`,
-    network error → `upstream_unreachable`. The probe model is the catalog's default for the access kind, else
-    `claude-haiku-4-5`; `count_tokens` consumes no quota.
+    so it cannot validate a token. Anthropic 2xx → `valid:true`, 401/403 → `valid:false`, another status →
+    `upstream_error`. OpenAI 2xx with a complete model list → `valid:true`, 401 → `valid:false`, 403 or another
+    status → `upstream_error`. A network error → `upstream_unreachable`; a malformed OpenAI 2xx body is
+    `upstream_error`. The OpenAI client ignores HTTP environment overrides. The Anthropic probe model is the catalog's
+    default for the access kind, else `claude-haiku-4-5`; `count_tokens` consumes no quota.
 16. `mailbox.check`: IMAPS (`IMAP4_SSL`, default context, 30 s) login and `LIST`; a refused login is `valid:false`, a
     connection/TLS error `upstream_unreachable`, a failed `LIST` `upstream_error`; the connection is always logged out.
 

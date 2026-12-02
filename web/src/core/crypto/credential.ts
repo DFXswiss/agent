@@ -14,6 +14,7 @@ export const HEADER_KEYS = ['v', 'alg', 'id', 'owner', 'kind', 'version', 'epoch
 export const KINDS = [
   'github',
   'anthropic_api_key',
+  'openai_api_key',
   'claude_subscription',
   'mailbox',
   'dfx_debug',

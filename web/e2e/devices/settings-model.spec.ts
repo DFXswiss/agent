@@ -12,12 +12,14 @@ import { freshUser } from '../helpers/tasks.ts';
 import { PageUser } from '../helpers/user.ts';
 
 const API_KEY = 'api-key-not-real';
+const OPENAI_API_KEY = 'openai-api-key-not-real';
 const PASSWORD = 'not a real mailbox password';
 const TOKEN = 'setup-token-not-real';
 
 async function expectNoSecrets(page: Page): Promise<void> {
   const html = await page.content();
-  for (const secret of [API_KEY, PASSWORD, TOKEN, 'gho_not_a_real_token']) expect(html).not.toContain(secret);
+  for (const secret of [API_KEY, OPENAI_API_KEY, PASSWORD, TOKEN, 'gho_not_a_real_token'])
+    expect(html).not.toContain(secret);
 }
 
 async function settings(page: Page): Promise<void> {
@@ -54,19 +56,29 @@ test('saves the model access from the hub catalog @R-4.2', async ({ page, baseUR
   await expect(page.getByTestId('model.model')).toHaveValue('claude-sonnet-5-5');
 });
 
-test('stores, checks and deletes the API key encrypted @R-4.2 @R-5.1', async ({ page, baseURL }) => {
+test('stores, checks and deletes both API keys encrypted @R-4.2 @R-5.1', async ({ page, baseURL }) => {
   const user = await freshUser(page, baseURL!);
   const api = await PageUser.open(page, user.recoveryCode);
   await settings(page);
   await expect(page.getByTestId('credentials.empty')).toBeVisible();
   await expect(page.getByTestId('api-key.input')).toHaveAttribute('type', 'password');
+  await expect(page.getByTestId('api-key.input')).toHaveAttribute('id', 'api-key-input');
+  await expect(page.getByTestId('openai-api-key.input')).toHaveAttribute('type', 'password');
+  await expect(page.getByTestId('openai-api-key.input')).toHaveAttribute('id', 'openai-api-key-input');
   await page.getByTestId('api-key.input').fill(API_KEY);
   await page.getByTestId('api-key.save').click();
   await expect(page.getByTestId('api-key.saved')).toBeVisible();
   await expect(page.getByTestId('api-key.input')).toHaveValue('');
   await expect(page.getByTestId('credentials.item.anthropic_api_key.version')).toContainText('Version 1');
+  await page.getByTestId('openai-api-key.input').fill(OPENAI_API_KEY);
+  await page.getByTestId('openai-api-key.save').click();
+  await expect(page.getByTestId('openai-api-key.saved')).toBeVisible();
+  await expect(page.getByTestId('openai-api-key.input')).toHaveValue('');
+  await expect(page.getByTestId('credentials.item.openai_api_key.version')).toContainText('Version 1');
   const record = await api.request('GET', '/v1/me/credentials/anthropic_api_key');
   expect(JSON.stringify(record)).not.toContain(API_KEY);
+  const openaiRecord = await api.request('GET', '/v1/me/credentials/openai_api_key');
+  expect(JSON.stringify(openaiRecord)).not.toContain(OPENAI_API_KEY);
   // the device checks it (fresh org: the platform device was assigned automatically)
   await page.getByTestId('api-key.check').click();
   await page.getByTestId('api-key.check-flow.start').click();
@@ -77,14 +89,27 @@ test('stores, checks and deletes the API key encrypted @R-4.2 @R-5.1', async ({ 
     'The credential was refused. Store a new one.',
   );
   await page.getByTestId('api-key.check-flow.close').click();
+  await page.getByTestId('openai-api-key.check').click();
+  await page.getByTestId('openai-api-key.check-flow.start').click();
+  await expect(page.getByTestId('openai-api-key.check-flow.waiting')).toBeVisible();
+  const openedOpenai = await answer(user.device, [{ body: { step: 'done', valid: true }, final: true }]);
+  expect(openedOpenai).toMatchObject({ kind: 'credential.check', body: { kind: 'openai_api_key' } });
+  await expect(page.getByTestId('openai-api-key.check-flow.result')).toHaveText('The credential works.');
+  await page.getByTestId('openai-api-key.check-flow.close').click();
   // replace it (version 2), then delete it
   await page.getByTestId('api-key.input').fill(`${API_KEY}-2`);
   await page.getByTestId('api-key.save').click();
   await expect(page.getByTestId('credentials.item.anthropic_api_key.version')).toContainText('Version 2');
+  await page.getByTestId('openai-api-key.input').fill(`${OPENAI_API_KEY}-2`);
+  await page.getByTestId('openai-api-key.save').click();
+  await expect(page.getByTestId('credentials.item.openai_api_key.version')).toContainText('Version 2');
   await expectNoSecrets(page);
   await page.getByTestId('credentials.item.anthropic_api_key.delete').click();
   await page.getByTestId('credentials.delete.cancel').click();
   await page.getByTestId('credentials.item.anthropic_api_key.delete').click();
+  await page.getByTestId('credentials.delete.confirm').click();
+  await expect(page.getByTestId('credentials.item.anthropic_api_key')).toHaveCount(0);
+  await page.getByTestId('credentials.item.openai_api_key.delete').click();
   await page.getByTestId('credentials.delete.confirm').click();
   await expect(page.getByTestId('credentials.empty')).toBeVisible();
   expect(((await api.request('GET', '/v1/me/credentials')) as { credentials: unknown[] }).credentials).toEqual([]);
@@ -213,7 +238,14 @@ test.describe('on a phone', () => {
     await expect(page.getByTestId('settings.model-quotas')).toBeVisible();
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     expect(overflow).toBeLessThanOrEqual(0);
-    for (const id of ['model.save', 'api-key.save', 'claude.connect', 'mailbox.save', 'model-quotas.reload']) {
+    for (const id of [
+      'model.save',
+      'api-key.save',
+      'openai-api-key.save',
+      'claude.connect',
+      'mailbox.save',
+      'model-quotas.reload',
+    ]) {
       const box = (await page.getByTestId(id).boundingBox())!;
       expect(box.height).toBeGreaterThanOrEqual(44);
     }
