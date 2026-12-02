@@ -224,8 +224,8 @@ def test_a_captured_task_completes_without_an_agent(desk: Desk) -> None:
     assert desk.rows(record, task) == [("done", "closed")]
     back = desk.scene.writer.browser.put(f"/v1/tasks/{task}/fields", json={"status": "inProgress"})
     assert (back.json()["task"]["state"], back.json()["task"]["status"]) == ("idle", "inProgress")
-    # reopened without an agent: open again, and no agent works on it
-    assert desk.rows(record, task) == [("done", "idle")]
+    # reopened without an agent: open again, and nobody started an agent on it (HOT-53: "Not started")
+    assert desk.rows(record, task) == [("done", "unstarted")]
 
 
 def test_close_and_reopen_keep_the_status(desk: Desk) -> None:
@@ -340,8 +340,22 @@ def test_the_dashboard_counters(desk: Desk) -> None:
         # the agent task works; the open captured task of the reader waits for the reader (ADR-351), the other one has
         # no agent; the completed one is not open
         "by_overview": {"working": 1, "waiting": 1, "no_agent": 1},
+        # the same tasks by situation (HOT-53): it waits for the reader as a person, nobody started the other one
+        "by_situation": {
+            "answer": 0,
+            "person": 1,
+            "merge": 0,
+            "decision": 0,
+            "stuck": 0,
+            "paused": 0,
+            "result": 0,
+            "todo": 1,
+            "working": 1,
+        },
         "total": 4,
     }
+    assert counted("situation=person")["total"] == 1
+    assert counted("situation=todo")["by_status"] == {"todo": 1, "inProgress": 0, "completed": 0}
     no_agent = counted("overview=no_agent")
     assert (no_agent["by_overview"], no_agent["by_status"], no_agent["total"]) == (
         everything["by_overview"],
