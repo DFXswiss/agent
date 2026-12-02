@@ -116,7 +116,7 @@ def test_nothing_is_signed_outside_its_own_certification() -> None:
     ]
     offered = {"platform_join": [item(ORG_A, seq=8), item(ORG_B), "junk", {"org_id": 5}, *malformed, item(ORG_C)]}
     client = Client()
-    run, log = make_run(offered, Book(logs={ORG_B: copy(assigned=True)}), client, key)
+    run, _log = make_run(offered, Book(logs={ORG_B: copy(assigned=True)}), client, key)
     asyncio.run(reconcile.step(run))
     # another certification, an org it is assigned to already and malformed items are skipped
     assert [body["org_id"] for _m, _t, body in client.sent] == [ORG_C]
