@@ -31,8 +31,9 @@ def test_writes_every_metric_like_the_runner(tmp_path: Path) -> None:
     # (HOT-44) + the subscriptions that cannot be measured (05 section 10.6a) + the silent work VMs (HOT-45)
     # + the five series of GitHub's quota (HOT-52) + the eight series of the memory inside the VMs
     # (08-monitoring.md section 1.1) + the memory and the threads of both guest services (HOT-55)
-    # + whether the boundary of the work VMs holds (HOT-57)
-    assert len(names) == 88
+    # + whether the boundary of the work VMs holds (HOT-57) + the workgroup VMs closed for new sessions (`vm cordon`)
+    # + the idle rounds after a moved target branch
+    assert len(names) == 90
     assert values(text, "agent_runner_workvm_unresponsive") == [0]
     assert values(text, "agent_runner_workvm_boundary_ok") == [1]
     assert 'agent_runner_vm_placements_total{reason="new_vm"} 2' in text
