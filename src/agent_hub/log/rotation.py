@@ -6,10 +6,10 @@ assigned workgroup) }. The `cred` scope is never in R (the owner's browser rotat
 only on the two membership states; platform decertification is handled by the hub (`rotation_pending`), not here.
 
 An entry can take access from more than its subject (ADR-082): the active agents of a user lose what their user
-loses, and an `agent_add` without `alongside` removes the user's previous agents (ADR-432). `losers` names them, `lost` is the union
-of their R, and `self_owed` says when that R is owed by the others (`OrgState.pending`) instead of the batch: a
-principal that leaves (`remove` by the subject itself, or of a user by its own agent) or an admin that demotes itself
-(`role` by the user or its agent).
+loses, and an `agent_add` without `alongside` removes the user's previous agents (ADR-432). `losers` names them,
+`lost` is the union of their R, and `self_owed` says when that R is owed by the others (`OrgState.pending`) instead
+of the batch: a principal that leaves (`remove` by the subject itself, or of a user by its own agent) or an admin that
+demotes itself (`role` by the user or its agent).
 
 `support_revoke {wg}` (ADR-096) always owes `(wg, wg)`: the support persons are not in the org log, so R does not
 depend on who is support at the moment; it is computed from the org log alone, the same in every verifier.

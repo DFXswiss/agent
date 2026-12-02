@@ -11,7 +11,11 @@
 //   account ID, whether the record holds a signing key, the connection time and whether the token is one the platform
 //   minted leave this module – never the token or the key seed. A record that does not verify is kept as
 //   `unverifiable` with its code. Company records stay `company` (organization, times; the login only when this
-//   browser stored the record in this sign-in, `knownLogins`). The result goes to the `githubIdentities` slice; the
+//   browser stored the record in this sign-in, `knownLogins`); `companyProblem` checks each one as the devices do
+//   (ADR-432 section 5: header, an author that is an active admin of the organization or an active agent of one that
+//   no verified log revokes, and the author signature) and keeps the code of a record that fails as `problem`
+//   (`author_revoked` for an agent revoked explicitly), so the screen names the reason and the one step that repairs
+//   it and no task is offered the account. The result goes to the `githubIdentities` slice; the
 //   single connection of before (`connection.ts`) stays the primary record.
 // - `makePrimary`, `removeIdentity`, `setGithubDefault`, `setTaskIdentity`: `PUT /v1/github-identities/{id}/primary`,
 //   `DELETE /v1/github-identities/{id}` (`404` counts as done), `PUT /v1/github-defaults/{scope}/{scope_id}` and
@@ -39,6 +43,7 @@
 //   its organization enabled for its workgroup; only own accounts in a private organization, ADR-113) and the name of
 //   an identity for the Operations tab.
 import { uuid7 } from '../encoding/ids';
+import { b64uDecode } from '../encoding/b64u';
 import { parseJson } from '../encoding/json';
 import { formatTime, parseTime } from '../encoding/time';
 import { CryptoError } from '../crypto/errors';
@@ -49,7 +54,7 @@ import { type OwnKey, ownKeys, sealRecord } from '../credentials/records';
 import { buildWraps } from '../log/catchup';
 import { excludedFor } from '../log/platform';
 import { ORG, type OrgState, USER } from '../log/state';
-import { compareSlots, CRED, credReaders } from '../log/wraps';
+import { compareSlots, CRED, credReaders, revokedAgents } from '../log/wraps';
 import { HubError } from '../net/signedFetch';
 import { verifiedPlatform } from '../org/batch';
 import { isRecord } from '../registry';
@@ -91,8 +96,9 @@ export interface IdentityAccount {
 }
 
 export type VerifiedIdentity = IdentityMeta & { readonly status: 'verified'; readonly account: IdentityAccount };
-/** A company account: metadata only (no browser can open it, KM-35). */
-export type CompanyIdentity = IdentityMeta & { readonly status: 'company' };
+/** A company account: metadata only (no browser can open it, KM-35); `problem` is the code of a record the devices
+ * would refuse (`companyProblem`), absent while it verifies or cannot be checked here. */
+export type CompanyIdentity = IdentityMeta & { readonly status: 'company'; readonly problem?: string };
 
 export type GithubIdentity =
   VerifiedIdentity | CompanyIdentity | (IdentityMeta & { readonly status: 'unverifiable'; readonly code: string });
@@ -250,6 +256,44 @@ export function accountOf(body: GithubBody): IdentityAccount {
 const openCode = (error: unknown): string =>
   error instanceof CryptoError || error instanceof RequestError ? error.code : 'unavailable';
 
+/** The author code of `author_revoked` (ADR-432 section 5): the agent that wrote the record was revoked. */
+export const AUTHOR_REVOKED = 'author_revoked';
+
+/**
+ * Why the company record `meta` would be refused by the organization's devices (module comment), null when it verifies
+ * or cannot be checked in this browser (the organization's log is not verified here, or the hub refuses the read).
+ */
+export async function companyProblem(context: RequestsContext, meta: IdentityMeta): Promise<string | null> {
+  const orgs = context.store.getState().orgs.byId;
+  const entry = orgs[meta.ownerId];
+  if (entry === undefined || entry.log === null || entry.blocked !== null) return null;
+  let answer: unknown;
+  try {
+    answer = await fetchIdentity(context, meta.id);
+  } catch {
+    return null;
+  }
+  if (answer === null) return null;
+  const record = isRecord(answer) ? answer.record : null;
+  const header = isRecord(record) && isRecord(record.header) ? (record.header as Fields) : null;
+  if (header === null || header.id !== meta.id || header.owner !== meta.ownerId || header.kind !== KIND)
+    return 'header_invalid';
+  const author = String(header.author);
+  const states = Object.values(orgs).flatMap((found) =>
+    found.log === null || found.blocked !== null ? [] : [found.log.state],
+  );
+  if (revokedAgents(states).has(author)) return AUTHOR_REVOKED;
+  const state = entry.log.state;
+  const principal = state.isAdmin(author) ? state.principals.get(author) : undefined;
+  if (principal === undefined) return 'wrap_unauthorized';
+  try {
+    await verifyCredential(record, b64uDecode(principal.sig));
+  } catch (error) {
+    return openCode(error);
+  }
+  return null;
+}
+
 /** Loads, verifies and stores every identity of the user (module comment). */
 export async function loadIdentities(context: RequestsContext): Promise<readonly GithubIdentity[]> {
   const generation = context.store.generation;
@@ -261,7 +305,8 @@ export async function loadIdentities(context: RequestsContext): Promise<readonly
   const identities: GithubIdentity[] = [];
   for (const meta of list.identities) {
     if (meta.ownerKind === ORG) {
-      identities.push({ ...meta, status: 'company' });
+      const problem = await companyProblem(context, meta);
+      identities.push(problem === null ? { ...meta, status: 'company' } : { ...meta, status: 'company', problem });
       continue;
     }
     const answer = await fetchIdentity(context, meta.id);
@@ -550,6 +595,7 @@ export function usableIdentities(
       (item): item is CompanyIdentity =>
         !scope.private &&
         item.status === 'company' &&
+        item.problem === undefined &&
         item.ownerId === scope.org &&
         isEnabled(enablement, item.id, scope.wg),
     ),

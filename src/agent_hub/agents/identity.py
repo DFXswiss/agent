@@ -10,10 +10,10 @@
   member - no more, no fewer (`409 agent_batches_incomplete`, `detail.orgs`: the orgs missing or not expected) - each
   through the ordinary append path (`agent_hub.orgs.append.append_batch`: `check_batch`, W3 with `wrapped_by` = the
   user, storage, audit), each adding exactly this agent with exactly this generation and certificate (`agent_add` by
-  the user with `alongside: true`, ADR-432: the user's other agents stay, the older form is `409 client_outdated`), then the
-  `cred_wraps` (the user's `CK` wrapped to the agent; the current epoch is required while the user has one and is in
-  an organization: else `agent_batches_incomplete` with the epoch in `detail.expected`). The verified logs after the
-  batches are handed to the wrap check, so nothing is cached before the commit (E-19).
+  the user with `alongside: true`, ADR-432: the user's other agents stay, the older form is `409 client_outdated`),
+  then the `cred_wraps` (the user's `CK` wrapped to the agent; the current epoch is required while the user has one
+  and is in an organization: else `agent_batches_incomplete` with the epoch in `detail.expected`). The verified logs
+  after the batches are handed to the wrap check, so nothing is cached before the commit (E-19).
 - `audience_of(connection, recipient)`: the live-channel audience of a wrap recipient (an agent receives on its
   user's channel).
 """

@@ -1190,7 +1190,11 @@ signing key" (`signing_key:true`, outcome shown). The screen **GitHub** of an or
 its company accounts by metadata only – no browser opens them (key model KM-35): "Company account of <org> ·
 connected <date>". Admins connect one (`github.connect` with `org_id` to a device of the organization; the browser
 seals the answered body under a fresh epoch of the organization's credential key for its devices and stores it with
-`PUT /v1/github-identities/{id}`), reconnect, remove it and set or clear the organization's default. The workgroup
+`PUT /v1/github-identities/{id}`), reconnect, remove it and set or clear the organization's default. The browser
+checks each company record as the devices do (ADR-432 section 5: header, an author that is an active admin or an
+active agent of one that no verified log revokes, author signature); a record that fails shows its reason at once
+(`author_revoked`: the agent that connected it was revoked) and the one step that repairs it (an admin reconnects
+it), and no task or default choice offers it. The workgroup
 settings offer the workgroup's default (company accounts of its organization; admins and writers). The composer offers
 "GitHub account" (Automatic, own accounts, company accounts of the task's organization; `github_identity` of
 `POST /v1/tasks`); the task header shows the task's account and lets a writer change or clear it. The operations tab

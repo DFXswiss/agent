@@ -32,7 +32,7 @@ set from `confirmed` on), `claim_misses integer`, `source text null` (the anonym
 row, IPv6 by /64; cleared at the confirmation), `created_at`, `expires_at` (created + 600 s; the claim deadline),
 `confirmed_at`, `claimed_at`, `last_used_at`, `revoked_at`, `replaces uuid null` (the agent this one revoked at its
 confirmation; written only before ADR-432). Revocation clears `bundle_ct`. Any number of rows per user may be
-`confirmed` or `active`: migration `0065_agents_alongside.sql` drops the unique index `agent_one_per_user` (ADR-432).
+`confirmed` or `active`: migration `0064_agents_alongside.sql` drops the unique index `agent_one_per_user` (ADR-432).
 `hub.ceremony.pairing_id uuid null` and `hub.browser_session.pairing_id uuid null` (the login ceremony that confirms
 a pairing, §5). `hub.audit.agent_id uuid null` (§7). Unclaimed rows (`open`, `confirmed`) are deleted one hour after
 `expires_at` (job `agents.unclaimed_purge`); a user deleted as an orphan registration loses its agent rows. Limits:
@@ -671,7 +671,7 @@ working (the rows are ordinary active agents), only the move and the self-replac
 hub verifies the audit chain with rows of the new action `agent.register` unchanged (verification recomputes hashes and
 checks no action list); only its audit filter does not offer the action.
 
-Migration `0065_agents_alongside.sql` (ADR-432) drops the unique index `agent_one_per_user`; nothing else changes and
+Migration `0064_agents_alongside.sql` (ADR-432) drops the unique index `agent_one_per_user`; nothing else changes and
 no row is rewritten, so existing agents, logs and records stay valid. Rollout: hub and web of one release, then the
 runners (they announce `log.agents_alongside`). Until every active device of an organization announces it, the hub
 refuses a batch that adds an agent `alongside` there (`409 peer_outdated` with the devices; the pairing then fails with

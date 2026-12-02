@@ -1,4 +1,4 @@
--- 0065_agents_alongside: any number of orchestrators per user (ADR-432; 11-agent-access.md section 2).
+-- 0064_agents_alongside: any number of orchestrators per user (ADR-432; 11-agent-access.md section 2).
 --
 -- A confirmation no longer revokes the user's other agents, so the unique index that allowed one `confirmed` or
 -- `active` agent per user goes. Existing rows stay as they are: active agents stay active, revoked ones stay revoked

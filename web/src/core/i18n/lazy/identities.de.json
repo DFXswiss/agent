@@ -35,6 +35,8 @@
   "saving": "Das Konto wird verschlüsselt für die Geräte der Organisation gespeichert …",
   "save-failed": "Das Konto konnte nicht gespeichert werden: {reason}",
   "company.title": "GitHub-Firmenkonten",
+  "company.problem.author_revoked": "Nicht nutzbar: Der Agent, der dieses Konto verbunden hat, wurde widerrufen. Die Ausführungsgeräte der Organisation nehmen es deshalb nicht mehr an, und jede Aufgabe, die es benutzt, scheitert mit diesem Grund. Zur Behebung verbindet ein Admin der Organisation das Konto neu („Neu verbinden“).",
+  "company.problem": "Nicht nutzbar: Die Ausführungsgeräte der Organisation lehnen diesen Datensatz ab ({code}), und jede Aufgabe, die es benutzt, scheitert mit diesem Grund. Zur Behebung verbindet ein Admin der Organisation das Konto neu („Neu verbinden“).",
   "company.intro": "Firmenkonten gehören der Organisation. Aufgaben können eines in den Arbeitsgruppen nutzen, für die ein Admin es freischaltet; es committet und eröffnet Pull Requests und nennt die Person, die die Anweisung gab, als Co-Autor, wenn sie ein eigenes GitHub-Konto hat. Ohne Wahl arbeitet jede Person mit ihrem eigenen GitHub-Konto. Den Zugang und den Signaturschlüssel lesen nur die Ausführungsgeräte der Organisation, kein Browser – auch deiner nicht.",
   "company.private": "Dies ist eine private Organisation: Jede GitHub-Aktion nutzt das eigene GitHub-Konto der Person, die die Anweisung gibt. Firmenkonten sind hier nicht nutzbar.",
   "company.workgroups": "Freigeschaltet für",

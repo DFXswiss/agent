@@ -18,6 +18,9 @@ export const BODY = {
 export const OWN = '0190f000-0000-7000-8000-0000000000e1';
 export const SECOND = '0190f000-0000-7000-8000-0000000000e2';
 export const COMPANY = '0190f000-0000-7000-8000-0000000000e3';
+/** The record of `company` unless a test gives one: sealed on first read by the user, an admin of the organization,
+ * so it verifies as the devices check it (`companyProblem`, ADR-432 section 5). */
+export const ADMIN_SEALED = Symbol('admin-sealed');
 
 export interface Stored {
   owner_id: string;
@@ -75,10 +78,11 @@ export class IdentityHub {
     };
   }
 
-  handle(method: string, id: string, body: Record<string, unknown>) {
+  async handle(method: string, id: string, body: Record<string, unknown>) {
     const found = this.records.get(id);
     if (method === 'GET') {
       if (found === undefined) throw new HubError('not_found', 404);
+      if (found.record === ADMIN_SEALED) found.record = await sealed(this.t, { id, owner: found.owner_id });
       return { owner_id: found.owner_id, owner_kind: found.owner_kind, primary: found.primary, record: found.record };
     }
     this.puts.push({ id, body });
@@ -153,7 +157,7 @@ export function company(hub: IdentityHub, id: string, extra: Partial<Stored> = {
     owner_id: hub.t.org,
     owner_kind: 'org',
     primary: false,
-    record: { header: {} },
+    record: ADMIN_SEALED,
     version: 1,
     epoch: 1,
     ...extra,

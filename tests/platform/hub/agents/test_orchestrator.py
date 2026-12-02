@@ -610,7 +610,8 @@ def test_a_new_local_pairing_leaves_the_session_orchestrator(scene: Scene, publi
     )
     recipient = agent_actor(scene.hub, successor)
     wraps = [
-        draft.wrap(user, scope, scope_id, 1, recipient) for scope, scope_id in (("org", draft.id), ("wg", draft.default_wg))
+        draft.wrap(user, scope, scope_id, 1, recipient)
+        for scope, scope_id in (("org", draft.id), ("wg", draft.default_wg))
     ]
     batch = {"org": draft.id, "expected_seq": draft.submitted, "entries": draft.pending(), "wraps": wraps}
     body = {**handover(successor, user.id, user.identity, gen=2).body, "batches": [batch]}
