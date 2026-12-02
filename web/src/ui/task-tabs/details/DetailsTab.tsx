@@ -178,6 +178,7 @@ function ConsumptionGlance({ row }: { readonly row: TaskRow }) {
           data-testid="task.details.consumption.link"
         >
           {t('consumption.glance', {
+            equivalent: formatUsd(read.found.total.equivalent.totalMicroUsd, locale),
             tokens: formatNumber(read.found.total.tokens, locale),
             value: formatUsd(read.found.total.valueMicroUsd, locale),
             core:

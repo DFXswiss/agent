@@ -46,6 +46,14 @@ def empty(task: str) -> Json:
             "workvm_measured_ms": 0,
             "cpu": None,
             "memory": None,
+            "equivalent": {
+                "total_micro_usd": 0,
+                "tokens_micro_usd": 0,
+                "resources": [],
+                "held_ms": 0,
+                "unpriced": [],
+                "not_recorded": ["egress"],
+            },
         },
         "models": [],
         "sessions": [],
@@ -53,8 +61,40 @@ def empty(task: str) -> Json:
     }
 
 
+PRICES: Json = {
+    "currency": "USD",
+    "prices": [
+        {
+            "price_id": 1,
+            "resource": "vcpu",
+            "unit": "vcpu_hour",
+            "price_usd": "0.02290217",
+            "source": {
+                "provider": "Google Cloud",
+                "product": "Compute Engine E2 custom machine type, on-demand",
+                "region": "Iowa (us-central1)",
+                "url": "https://cloud.google.com/compute/vm-instance-pricing",
+            },
+            "read_on": "2026-12-02",
+            "valid_from": "2026-12-02T00:00:00.000Z",
+            "created_at": "2026-12-02T00:00:00.000Z",
+        }
+    ],
+    "in_force": {"vcpu": 1, "memory": None, "disk": None, "egress": None, "mac": None},
+}
+"""The market price list the fake answers to an admin (`GET /v1/orgs/{org}/market-prices`)."""
+
+
 def install(hub: HubFake) -> None:
     found = consumption(hub)
+
+    def market_prices(request: Request, body: Any, org: str) -> tuple[int, Any]:
+        stored = hub.orgs.get(org)
+        if stored is None or not stored.log.state.is_admin(cast(str, request.user)):
+            return 404, {"error": "not_found"}
+        return 200, PRICES
+
+    hub.add_route("GET", r"/v1/orgs/(?P<org>[0-9a-f-]+)/market-prices", market_prices)
 
     def task_consumption(request: Request, body: Any, task: str) -> tuple[int, Any]:
         stored = hub.tasks.get(task)

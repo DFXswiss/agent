@@ -19,7 +19,17 @@
     "runtime_ms": 0,
     "workvm_measured_ms": 0,
     "cpu": null,
-    "memory": null
+    "memory": null,
+    "equivalent": {
+      "total_micro_usd": 0,
+      "tokens_micro_usd": 0,
+      "resources": [],
+      "held_ms": 0,
+      "unpriced": [],
+      "not_recorded": [
+        "egress"
+      ]
+    }
   },
   "models": [],
   "sessions": [],

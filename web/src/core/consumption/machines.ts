@@ -1,0 +1,225 @@
+// The waiting and run time of a task's test runs and work VM jobs, and the capacity their VMs reserved (ADR-477
+// section 6; twin of `agent_platform/machines.py`). The hub never sees these: they live in the sealed `test.run`
+// (`ready_ms`: the wait for the test VM, `duration_ms`: the run), `workvm.run` (a job of a work VM or a dedicated Mac)
+// and `workvm.state` events of the task.
+//
+// - Test runs, the newest state of each: requested at (`started_at`), waiting (`ready_ms`), run time, result (an
+//   `error` with reason `vm_lost` is `lost`) and the size it reserved.
+// - Jobs, the newest state of each: a work VM waits from its request (`started_at` of its state) to its `created`
+//   event; the first job of that VM waited for it (requested at = its start minus the wait), later jobs found it ready.
+//   `lost`: the VM was released while the job ran. A job of a dedicated Mac has no work VM size.
+// - Summary: counts per result, summed waiting and run times, and the capacity reserved over time - cores and GiB of
+//   memory times the time each VM was up after it was ready (a test VM while its run ran, a work VM from each
+//   `created` event to its stop or end, or now) in core-hours and GiB-hours. A reservation is never use.
+import { parseTime } from '../encoding/time';
+import type { WorkvmRun, WorkvmState } from '../chat/workvm';
+import type { TestRun } from '../chat/testrun';
+
+/** Cores and MiB a VM of each size reserves (`workvm_size` of contracts/ops/objects.json, 13-work-vm.md section 2). */
+export const SIZE_CAPACITY: Readonly<Record<string, readonly [number, number]>> = {
+  standard: [4, 8192],
+  large: [8, 16384],
+  xlarge: [16, 32768],
+};
+const HOUR_MS = 3_600_000;
+export const LOST = 'lost';
+
+/** A verified body with the time of its event. */
+export interface Timed<T> {
+  readonly ts: string;
+  readonly body: T;
+}
+
+export interface TestRunRow {
+  readonly runId: string;
+  readonly requestedAt: number;
+  readonly waitingMs: number;
+  readonly runMs: number;
+  readonly result: string;
+  readonly size: string;
+  readonly cpus: number;
+  readonly memoryMib: number;
+}
+
+export interface JobRow {
+  readonly jobId: string;
+  readonly workvmId: string;
+  readonly requestedAt: number;
+  readonly waitingMs: number;
+  readonly runMs: number;
+  readonly result: string;
+  /** Null for a job of a dedicated Mac (or a VM without a state event). */
+  readonly size: string | null;
+  readonly cpus: number | null;
+  readonly memoryMib: number | null;
+}
+
+export interface VmTimes {
+  readonly size: string;
+  readonly cpus: number;
+  readonly memoryMib: number;
+  readonly waitingMs: number;
+  readonly upMs: number;
+}
+
+export interface MachineSummary {
+  readonly testRuns: number;
+  readonly testResults: Readonly<Record<string, number>>;
+  readonly testWaitingMs: number;
+  readonly testRunMs: number;
+  readonly jobs: number;
+  readonly jobResults: Readonly<Record<string, number>>;
+  readonly jobWaitingMs: number;
+  readonly jobRunMs: number;
+  readonly lost: number;
+  readonly reservedCoreHours: number;
+  readonly reservedGibHours: number;
+}
+
+export interface Machines {
+  readonly testRuns: readonly TestRunRow[];
+  readonly jobs: readonly JobRow[];
+  readonly summary: MachineSummary;
+}
+
+function latest<T>(items: readonly Timed<T>[], key: (body: T) => string): Map<string, T> {
+  const found = new Map<string, T>();
+  for (const item of items) found.set(key(item.body), item.body);
+  return found;
+}
+
+function counts(results: readonly string[]): Record<string, number> {
+  const found: Record<string, number> = {};
+  for (const result of [...results].sort()) found[result] = (found[result] ?? 0) + 1;
+  return found;
+}
+
+const byRequestDesc = (a: { requestedAt: number; id: string }, b: { requestedAt: number; id: string }) =>
+  b.requestedAt - a.requestedAt || (a.id < b.id ? 1 : -1);
+
+export function testRunRows(items: readonly Timed<TestRun>[]): TestRunRow[] {
+  const rows = [...latest(items, (run) => run.run_id).values()].map((run): TestRunRow => {
+    const [cpus, memoryMib] = SIZE_CAPACITY[run.size]!;
+    return {
+      runId: run.run_id,
+      requestedAt: parseTime(run.started_at),
+      waitingMs: run.ready_ms,
+      runMs: run.duration_ms,
+      result: run.state === 'error' && run.reason === 'vm_lost' ? LOST : run.state,
+      size: run.size,
+      cpus,
+      memoryMib,
+    };
+  });
+  return rows.sort((a, b) => byRequestDesc({ ...a, id: a.runId }, { ...b, id: b.runId }));
+}
+
+/** Per work VM its size, waiting time and the time it was up after ready (module comment). */
+export function vmTimes(states: readonly Timed<WorkvmState>[], now: number): Map<string, VmTimes> {
+  type Open = { requested: number; ready: number | null; since: number | null; ended: number | null; up: number };
+  const open = new Map<string, Open & { state: WorkvmState }>();
+  for (const { ts, body } of states) {
+    const vm = open.get(body.workvm_id) ?? {
+      requested: parseTime(body.started_at),
+      ready: null,
+      since: null,
+      ended: null,
+      up: 0,
+      state: body,
+    };
+    vm.state = body;
+    if (body.state === 'created') {
+      vm.ready ??= parseTime(ts);
+      vm.since ??= parseTime(ts);
+    } else if (body.state === 'deleted' || body.state === 'stopped') {
+      vm.ended = parseTime(body.ended_at!);
+      if (vm.since !== null) {
+        vm.up += Math.max(0, vm.ended - vm.since);
+        vm.since = null;
+      }
+    }
+    open.set(body.workvm_id, vm);
+  }
+  const found = new Map<string, VmTimes>();
+  for (const [id, vm] of open) {
+    // a VM never ready waited until it ended (a failed start) or still waits
+    const until = vm.ready ?? vm.ended ?? now;
+    found.set(id, {
+      size: vm.state.size,
+      cpus: vm.state.cpus,
+      memoryMib: vm.state.memory_mib,
+      waitingMs: Math.max(0, until - vm.requested),
+      upMs: vm.up + (vm.since === null ? 0 : Math.max(0, now - vm.since)),
+    });
+  }
+  return found;
+}
+
+export function jobRows(items: readonly Timed<WorkvmRun>[], vms: ReadonlyMap<string, VmTimes>): JobRow[] {
+  const all = [...latest(items, (job) => job.job_id).values()];
+  const first = new Map<string, string>();
+  const started = (job: WorkvmRun) => parseTime(job.started_at);
+  for (const job of [...all].sort((a, b) => started(a) - started(b) || (a.job_id < b.job_id ? -1 : 1)))
+    if (!first.has(job.workvm_id)) first.set(job.workvm_id, job.job_id);
+  const rows = all.map((job): JobRow => {
+    const vm = vms.get(job.workvm_id) ?? null;
+    const waited = vm !== null && first.get(job.workvm_id) === job.job_id ? vm.waitingMs : 0;
+    return {
+      jobId: job.job_id,
+      workvmId: job.workvm_id,
+      requestedAt: started(job) - waited,
+      waitingMs: waited,
+      runMs: job.duration_ms,
+      result: job.state,
+      size: vm?.size ?? null,
+      cpus: vm?.cpus ?? null,
+      memoryMib: vm?.memoryMib ?? null,
+    };
+  });
+  return rows.sort((a, b) => byRequestDesc({ ...a, id: a.jobId }, { ...b, id: b.jobId }));
+}
+
+const reserved = (cpus: number, memoryMib: number, ms: number): readonly [number, number] => [
+  (cpus * ms) / HOUR_MS,
+  ((memoryMib / 1024) * ms) / HOUR_MS,
+];
+
+/** The test runs, the jobs and their summary (module comment). */
+export function machines(
+  runs: readonly Timed<TestRun>[],
+  jobs: readonly Timed<WorkvmRun>[],
+  states: readonly Timed<WorkvmState>[],
+  now: number,
+): Machines {
+  const testRuns = testRunRows(runs);
+  const vms = vmTimes(states, now);
+  const found = jobRows(jobs, vms);
+  let core = 0;
+  let gib = 0;
+  for (const [cpus, memory, ms] of [
+    ...testRuns.map((run) => [run.cpus, run.memoryMib, run.runMs] as const),
+    ...[...vms.values()].map((vm) => [vm.cpus, vm.memoryMib, vm.upMs] as const),
+  ]) {
+    const [c, g] = reserved(cpus, memory, ms);
+    core += c;
+    gib += g;
+  }
+  const sum = (values: readonly number[]) => values.reduce((total, value) => total + value, 0);
+  return {
+    testRuns,
+    jobs: found,
+    summary: {
+      testRuns: testRuns.length,
+      testResults: counts(testRuns.map((run) => run.result)),
+      testWaitingMs: sum(testRuns.map((run) => run.waitingMs)),
+      testRunMs: sum(testRuns.map((run) => run.runMs)),
+      jobs: found.length,
+      jobResults: counts(found.map((job) => job.result)),
+      jobWaitingMs: sum(found.map((job) => job.waitingMs)),
+      jobRunMs: sum(found.map((job) => job.runMs)),
+      lost: [...testRuns, ...found].filter((row) => row.result === LOST).length,
+      reservedCoreHours: core,
+      reservedGibHours: gib,
+    },
+  };
+}

@@ -170,10 +170,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/settings/sections/language/index.tsx': { count: 1, reason: 'the supported locales (closed list)' },
   'src/ui/settings/sections/quotas/index.tsx': { count: 1, reason: 'quota windows of one provider (closed list)' },
   'src/ui/settings/sections/billing/index.tsx': {
-    count: 4,
+    count: 5,
     reason:
       'consumption per day (at most 30) and per workgroup of the org, the price list in force, the newest 100 credit ' +
-      'entries (credits_truncated says when older ones exist, hub billing/routes.py)',
+      'entries (credits_truncated says when older ones exist, hub billing/routes.py) and the market price list of ' +
+      'the USD equivalent (the operator adds each entry by hand, ADR-477 section 7)',
   },
   'src/ui/chat-items/operation/Card.tsx': {
     count: 4,

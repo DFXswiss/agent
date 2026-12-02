@@ -32,6 +32,40 @@
       "peak_bytes": 2147483648,
       "gib_hours": 0.5,
       "measured_seconds": 1200
+    },
+    "equivalent": {
+      "total_micro_usd": 2616167,
+      "tokens_micro_usd": 2500000,
+      "resources": [
+        {
+          "resource": "vcpu",
+          "unit": "vcpu_hour",
+          "quantity": 4.0,
+          "amount_micro_usd": 91609,
+          "unpriced_quantity": 0.0
+        },
+        {
+          "resource": "memory",
+          "unit": "gib_hour",
+          "quantity": 8.0,
+          "amount_micro_usd": 24558,
+          "unpriced_quantity": 0.0
+        },
+        {
+          "resource": "disk",
+          "unit": "gib_month",
+          "quantity": 0.0684931506849315,
+          "amount_micro_usd": 0,
+          "unpriced_quantity": 0.0684931506849315
+        }
+      ],
+      "held_ms": 3600000,
+      "unpriced": [
+        "disk"
+      ],
+      "not_recorded": [
+        "egress"
+      ]
     }
   },
   "models": [
@@ -80,7 +114,17 @@
       "cost_basis": "subscription_equivalent",
       "charged_micro_usd": 0,
       "cpu": null,
-      "memory": null
+      "memory": null,
+      "equivalent": {
+        "total_micro_usd": 1250000,
+        "tokens_micro_usd": 1250000,
+        "resources": [],
+        "held_ms": 0,
+        "unpriced": [],
+        "not_recorded": [
+          "egress"
+        ]
+      }
     },
     {
       "session_id": "01930028-0000-7000-8000-000000000028",
@@ -113,6 +157,40 @@
         "peak_bytes": 2147483648,
         "gib_hours": 0.5,
         "measured_seconds": 1200
+      },
+      "equivalent": {
+        "total_micro_usd": 1366167,
+        "tokens_micro_usd": 1250000,
+        "resources": [
+          {
+            "resource": "vcpu",
+            "unit": "vcpu_hour",
+            "quantity": 4.0,
+            "amount_micro_usd": 91609,
+            "unpriced_quantity": 0.0
+          },
+          {
+            "resource": "memory",
+            "unit": "gib_hour",
+            "quantity": 8.0,
+            "amount_micro_usd": 24558,
+            "unpriced_quantity": 0.0
+          },
+          {
+            "resource": "disk",
+            "unit": "gib_month",
+            "quantity": 0.0684931506849315,
+            "amount_micro_usd": 0,
+            "unpriced_quantity": 0.0684931506849315
+          }
+        ],
+        "held_ms": 3600000,
+        "unpriced": [
+          "disk"
+        ],
+        "not_recorded": [
+          "egress"
+        ]
       }
     }
   ],

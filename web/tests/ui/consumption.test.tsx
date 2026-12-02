@@ -11,7 +11,7 @@ import { taskTabs } from '../../src/ui/registries/task-tabs';
 import { TaskItem } from '../../src/ui/screens/tasks/TaskItem';
 import { tab } from '../../src/ui/task-tabs/consumption';
 import { ConsumptionTab } from '../../src/ui/task-tabs/consumption/ConsumptionTab';
-import { consumptionBody } from '../core/consumption/world';
+import { consumptionBody, TOTAL_EQUIVALENT } from '../core/consumption/world';
 import { taskRow, taskWorld } from '../core/tasks/world';
 import { mount, TASK, verified } from './chat-world';
 
@@ -53,6 +53,12 @@ describe('the tab Consumption', () => {
       '$2.50 (list price, subscription equivalent) – a comparison value, not charged',
     );
     expect(screen.getByTestId('consumption.charged')).toHaveTextContent('$0.45');
+    // the USD equivalent at market prices (ADR-477 section 7): per resource, what had no price named and left out
+    expect(screen.getByTestId('consumption.equivalent')).toHaveTextContent(
+      '$2.56 – a comparison value at market prices, not money spent ($2.50 of it AI tokens) · vCPUs reserved: 2' +
+        ' vCPU-hours, $0.05 · memory reserved: 4 GiB-hours, $0.01 · disk reserved: 0.0137 GiB-months without a price' +
+        ' – not in the total · VM time held: 1 h · network egress: not recorded',
+    );
     await waitFor(() =>
       expect(screen.getByTestId('consumption.runtime')).toHaveTextContent('Sessions 1 h 20 min · work VMs 0 s'),
     );
@@ -70,6 +76,7 @@ describe('the tab Consumption', () => {
     expect(sessions[0]).toHaveTextContent('Subagent (level 1) 0190f000 · no model · Ended');
     expect(sessions[0]).toHaveTextContent('CPU not measured · memory not measured');
     expect(sessions[1]).toHaveTextContent('Main session 0190f000 · claude-opus-5-5 · Working · 1 h');
+    expect(sessions[1]).toHaveTextContent('USD equivalent $2.06 · 6,500 tokens');
     expect(sessions[1]).toHaveTextContent('charged $0.45 · CPU 1 min 30 s (peak 2.00 cores) · memory peak 4.0 KiB');
     expect(screen.getByTestId('consumption.workvm')).toHaveTextContent(
       'Work VM wvm-0a1b2c3d of session 0190f000 · measured 1 min · CPU 1 min 30 s (peak 2.00 cores)',
@@ -114,6 +121,102 @@ describe('the tab Consumption', () => {
     await waitFor(() => expect(screen.getByTestId('consumption.runtime')).toHaveTextContent('dedicated Macs 2 min'));
   });
 
+  it('shows the waiting and run time of test runs and jobs and the capacity reserved, never as use', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(Date.parse('2026-11-21T12:00:00.000Z'));
+    const t = await consumptionTab(() => consumptionBody(TASK));
+    await waitFor(() => expect(screen.getByTestId('consumption.test-runs')).toHaveTextContent('none'));
+    expect(screen.getByTestId('consumption.reserved')).toHaveTextContent(
+      '0.00 core-hours · 0.00 GiB-hours reserved – a reservation, not use; the use is under CPU and memory',
+    );
+    // the owner's case: a test run that waited 12 min 16 s for its VM and ran 9 s (ADR-477 section 6)
+    const run = {
+      run_id: 'tr-000000000001',
+      operation_id: '0190f000-0000-7000-8000-000000000001',
+      kind: 'unit',
+      command: 'npm test',
+      cwd: '/workspace',
+      size: 'standard',
+      state: 'passed',
+      exit_code: 0,
+      started_at: '2026-11-21T11:30:00.000Z',
+      ended_at: '2026-11-21T11:42:25.000Z',
+      duration_ms: 9066,
+      ready_ms: 736_065,
+      summary: null,
+      log: null,
+      tail: '',
+      reason: null,
+    };
+    // a work VM requested at 11:40 and ready at 11:42, never measured; its first job was lost, a Mac job exited
+    const vm = {
+      workvm_id: 'wvm-0000000b',
+      state: 'created',
+      scope: 'session',
+      size: 'standard',
+      cpus: 4,
+      memory_mib: 8192,
+      disk_gib: 20,
+      implicit: false,
+      reason: null,
+      started_at: '2026-11-21T11:40:00.000Z',
+      ended_at: null,
+      runtime_ms: 0,
+    };
+    const job = {
+      workvm_id: 'wvm-0000000b',
+      job_id: 'j-000000000001',
+      kind: 'exec',
+      command: 'make test',
+      state: 'lost',
+      exit_code: null,
+      started_at: '2026-11-21T11:43:00.000Z',
+      ended_at: '2026-11-21T11:43:30.000Z',
+      duration_ms: 30_000,
+      output: '',
+      output_bytes: 0,
+    };
+    const macJob = {
+      ...job,
+      workvm_id: 'mac-0a1b2c3d',
+      job_id: 'j-000000000002',
+      state: 'exited',
+      exit_code: 0,
+      started_at: '2026-11-21T11:50:00.000Z',
+      duration_ms: 60_000,
+    };
+    act(() =>
+      putEvents(t.store, t.wg, [
+        verified(t, 'test.run', run, { seq: 1 }),
+        verified(t, 'workvm.state', vm, { seq: 2, ts: '2026-11-21T11:42:00.000Z' }),
+        verified(t, 'workvm.run', job, { seq: 3 }),
+        verified(t, 'workvm.run', macJob, { seq: 4 }),
+      ]),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('consumption.test-runs')).toHaveTextContent(
+        '1 (1 passed) · waited 12 min 16 s for a VM · ran 9 s',
+      ),
+    );
+    expect(screen.getByTestId('consumption.jobs')).toHaveTextContent(
+      '2 (1 exited, 1 lost) · waited 2 min for a VM · ran 1 min 30 s',
+    );
+    // reserved: 4 cores and 8 GiB while the test ran and while the work VM is up (18 min); measured use apart
+    expect(screen.getByTestId('consumption.reserved')).toHaveTextContent(
+      '1.21 core-hours · 2.42 GiB-hours reserved – a reservation, not use; use inside 1 test VMs and 1 work VMs not measured',
+    );
+    expect(screen.getByTestId('consumption.cpu')).toHaveTextContent('1 min 30 s core time');
+    expect(screen.getByTestId('consumption.test-run')).toHaveTextContent('Test run tr-000000000001 · requested');
+    expect(screen.getByTestId('consumption.test-run')).toHaveTextContent(
+      'waited 12 min 16 s · ran 9 s · passed · standard (4 cores, 8.0 GiB)',
+    );
+    const jobs = screen.getAllByTestId('consumption.job');
+    expect(jobs.map((node) => node.dataset.result)).toEqual(['exited', 'lost']);
+    expect(jobs[0]).toHaveTextContent('Job j-000000000002 on mac-0a1b2c3d');
+    expect(jobs[0]).toHaveTextContent('waited 0 s · ran 1 min · exited · dedicated Mac');
+    expect(jobs[1]).toHaveTextContent('waited 2 min · ran 30 s · lost · standard (4 cores, 8.0 GiB)');
+  });
+
   it('says "loading" until the machine events are read and when they cannot be read, never 0', async () => {
     let release: () => void = () => undefined;
     await consumptionTab(
@@ -127,10 +230,14 @@ describe('the tab Consumption', () => {
     expect(await screen.findByTestId('consumption.runtime')).toHaveTextContent(
       'Sessions 1 h 20 min · work VMs and dedicated Macs: loading …',
     );
+    expect(screen.getByTestId('consumption.test-runs')).toHaveTextContent('loading …');
+    expect(screen.getByTestId('consumption.reserved')).toHaveTextContent('loading …');
     await act(async () => release());
     expect(screen.getByTestId('consumption.runtime')).toHaveTextContent(
       'work VMs and dedicated Macs: could not be read',
     );
+    expect(screen.getByTestId('consumption.jobs')).toHaveTextContent('could not be read');
+    expect(screen.getByTestId('consumption.reserved')).toHaveTextContent('could not be read');
     // an answer of the pull after the tab closed changes nothing
     cleanup();
     let late: () => void = () => undefined;
@@ -187,6 +294,18 @@ describe('the tab Consumption', () => {
           cpu: null,
           memory: null,
           value_bases: [],
+          equivalent: {
+            ...TOTAL_EQUIVALENT,
+            total_micro_usd: 45_804,
+            tokens_micro_usd: 0,
+            resources: [
+              { resource: 'vcpu', unit: 'vcpu_hour', quantity: 2, amount_micro_usd: 45_804, unpriced_quantity: 0 },
+              { resource: 'mac', unit: 'hour', quantity: 1, amount_micro_usd: 0, unpriced_quantity: 1 },
+            ],
+            held_ms: 0,
+            unpriced: ['mac'],
+            not_recorded: [],
+          },
         },
         models: [],
       });
@@ -195,8 +314,14 @@ describe('the tab Consumption', () => {
     expect(screen.getByTestId('consumption.memory')).toHaveTextContent('nicht gemessen');
     expect(screen.getByTestId('consumption.measured-at')).toHaveTextContent('noch keine Messung');
     expect(screen.getByTestId('consumption.value')).toHaveTextContent('–');
+    expect(screen.getByTestId('consumption.equivalent')).toHaveTextContent(
+      '0,05 $ – ein Vergleichswert zu Marktpreisen, kein ausgegebenes Geld (davon 0,00 $ KI-Token) · reservierte' +
+        ' vCPUs: 2 vCPU-Stunden, 0,05 $ · dedizierte Macs: 1 Stunden ohne Preis – nicht in der Summe',
+    );
     expect(screen.queryByTestId('consumption.models')).toBeNull();
     expect(screen.getByTestId('consumption.truncated')).toBeVisible();
+    await waitFor(() => expect(screen.getByTestId('consumption.test-runs')).toHaveTextContent('keine'));
+    expect(screen.getByTestId('consumption.reserved')).toHaveTextContent('der Verbrauch steht unter CPU');
     // a failed re-read keeps the figures shown
     answer = () => {
       throw new HubError('unavailable', 503);
@@ -222,7 +347,7 @@ describe('the tab Consumption', () => {
 });
 
 describe('a task list row ordered by consumption', () => {
-  it('shows the five figures, and nothing without them', async () => {
+  it('shows the six figures, and nothing without them', async () => {
     const t = await taskWorld();
     const row = taskRow(t, { task_id: TASK }) as TaskRow;
     const item = (consumption?: unknown) => ({
@@ -233,11 +358,19 @@ describe('a task list row ordered by consumption', () => {
       workgroup: null,
       now: Date.parse('2026-11-21T12:00:00.000Z'),
     });
-    const figures = { tokens: 6500, value: 2_500_000, core_time: 90_000, memory_peak: 4096, runtime: 4_800_000 };
+    const figures = {
+      tokens: 6500,
+      value: 2_500_000,
+      core_time: 90_000,
+      memory_peak: 4096,
+      runtime: 4_800_000,
+      equivalent: 2_558_083,
+    };
     mount(t, [{ path: '/', element: <TaskItem item={item(figures)} /> }], '/');
     await waitFor(() =>
       expect(screen.getByTestId('tasks.row.consumption')).toHaveTextContent(
-        '6,500 tokens · comparison value $2.50 · CPU 1 min 30 s core time · memory peak 4.0 KiB · runtime 1 h 20 min',
+        'USD equivalent $2.56 · 6,500 tokens · comparison value $2.50 · CPU 1 min 30 s core time · memory peak 4.0' +
+          ' KiB · runtime 1 h 20 min',
       ),
     );
     cleanup();

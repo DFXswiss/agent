@@ -86,8 +86,9 @@ export function durationLabel(locale: string, ms: number): string {
 const ROW = 'flex min-h-11 flex-col gap-1 px-2 py-2 sm:flex-row sm:items-center sm:gap-3';
 
 /**
- * The consumption figures of a row of a list ordered by one of them (ADR-477 section 4): tokens, the comparison value
- * (never money charged), CPU core time, memory peak and runtime of the sessions; nothing for a row without them.
+ * The consumption figures of a row of a list ordered by one of them (ADR-477 sections 4 and 7): the USD equivalent at
+ * market prices, tokens, the comparison value (never money charged), CPU core time, memory peak and runtime of the
+ * sessions; nothing for a row without them.
  */
 function RowFigures({ row }: { readonly row: TaskRow }) {
   const { t, locale } = useI18n();
@@ -96,6 +97,7 @@ function RowFigures({ row }: { readonly row: TaskRow }) {
   return (
     <span className="text-xs text-gray-700" data-testid="tasks.row.consumption">
       {t('tasks.row.consumption', {
+        equivalent: formatMoney(figures.equivalent / 1_000_000, locale),
         tokens: formatNumber(figures.tokens, locale),
         value: formatMoney(figures.value / 1_000_000, locale),
         core: formatDuration(figures.core_time / 1000),

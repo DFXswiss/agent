@@ -24,9 +24,10 @@
         "value",
         "core_time",
         "memory_peak",
-        "runtime"
+        "runtime",
+        "equivalent"
       ],
-      "description": "list order (KOR-32): created = created_at DESC (default), activity = last_activity_at DESC, urgency = the most urgent first, then last_activity_at DESC (ADR-108 section 2); tokens, value, core_time, memory_peak, runtime = the largest consumption figure first, then the task ID DESC, each row with its consumption (ADR-477 section 4); the cursor of next_before follows the order"
+      "description": "list order (KOR-32): created = created_at DESC (default), activity = last_activity_at DESC, urgency = the most urgent first, then last_activity_at DESC (ADR-108 section 2); tokens, value, core_time, memory_peak, runtime, equivalent = the largest consumption figure first, then the task ID DESC, each row with its consumption (ADR-477 sections 4 and 7); the cursor of next_before follows the order"
     },
     "status": {
       "$ref": "../common.json#/$defs/task_status",

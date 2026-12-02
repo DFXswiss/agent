@@ -389,8 +389,9 @@ agent-platform task overview [--org <org_id>] [--state working] [--mine] [--sear
 agent-platform task close --task <task_id>
 agent-platform task operations --task <task_id> [--operation <operation_id>]                 # pushes, PRs, results
 agent-platform task charges --task <task_id>                    # its costs per session (tokens, VM runtime), total
-agent-platform task usage --task <task_id>                      # all it consumed: tokens/model, CPU, RAM, runtime
-agent-platform task overview --order tokens                     # most expensive first (value, core_time, memory_peak, runtime)
+agent-platform task usage --task <task_id>                      # all it consumed: tokens/model, CPU, RAM, runtime, USD equivalent
+agent-platform task overview --order equivalent                 # most expensive first (tokens, value, core_time, memory_peak, runtime)
+agent-platform market-prices --org <org_id>                     # the market prices of the USD equivalent and their sources (admins)
 agent-platform task queue --task <task_id>                      # instructions waiting for the session, withdrawals
 agent-platform task prompt --task <task_id> --cancel <event_id>  # withdraw your user's own waiting instruction
 agent-platform session show --session <session_id>
@@ -854,9 +855,17 @@ VM - requests and tokens (`tokens` = input + output + cache read + cache write; 
 (`model_id` null: not reported), `charged_micro_usd` (real charges, 0 on a subscription) beside `value_micro_usd` (a
 comparison value with its `value_bases`, never money spent), `runtime_ms` of the sessions, `cpu` (core seconds, mean
 and peak cores) and `memory` (mean and peak bytes, GiB-hours), null when never measured - and the breakdown in
-`sessions` and `workvms`; `runtime` adds the work VM and dedicated Mac runtime from their sealed events. CPU and memory
-have no price. `task overview --order tokens|value|core_time|memory_peak|runtime` lists the largest first with
-`consumption` per row.
+`sessions` and `workvms`; `runtime` adds the work VM and dedicated Mac runtime from their sealed events. `machines`
+lists every test run and work VM job (`test_runs`, `jobs`: requested at, `waiting_ms` for the VM apart from `run_ms`,
+`result` - `lost` when its VM was lost or released -, the reserved size `cpus`/`memory_mib`, null for a Mac) and their
+`summary` (counts by result, summed waiting and run times, `reserved_core_hours` and `reserved_gib_hours`: a
+reservation, never use; the use inside a test VM is not measured). `equivalent` (in `total` and per session) is the
+USD equivalent at market prices: `tokens_micro_usd` (the tokens' comparison value) plus per resource (`vcpu`,
+`memory`, `disk`, `mac`) the reserved capacity over the time it was held with its `amount_micro_usd`; what had no
+price is in `unpriced_quantity`, named in `unpriced` and left out of `total_micro_usd`; egress is `not_recorded`. A
+comparison value, never money spent, never the charges. `market-prices --org` (admins) lists every market price with
+its source. `task overview --order tokens|value|core_time|memory_peak|runtime|equivalent` lists the largest first
+with `consumption` per row.
 
 Amounts of `billing` and `task charges` are micro-USD. Credit is added by the operator; there is no payment and no
 top-up. With `exhausted: true` the organization's credit is used up: paid resources (DFX devices and DFX model access)

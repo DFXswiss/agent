@@ -42,9 +42,9 @@ export type Overview = (typeof OVERVIEWS)[number];
  */
 export const byOverview = (key: string | null): boolean => parseFilter(key).overview != null;
 
-/** The consumption figures a task list orders by, the largest first (ADR-477 section 4): a row of such a list carries
- * them as `consumption`. */
-export const FIGURE_ORDERS = ['tokens', 'value', 'core_time', 'memory_peak', 'runtime'] as const;
+/** The consumption figures a task list orders by, the largest first (ADR-477 sections 4 and 7): a row of such a list
+ * carries them as `consumption`. */
+export const FIGURE_ORDERS = ['tokens', 'value', 'core_time', 'memory_peak', 'runtime', 'equivalent'] as const;
 
 /** The orders of a task list: latest activity (the default), newest creation, most urgent first, or a consumption
  * figure. */

@@ -8,8 +8,9 @@
   the lists of several workgroups by activity and pages each with its own cursor). The ticket filters of ADR-107
   (`status`, `urgency`, `assignee`, `topic`; `none` for tasks without a person or topic) combine with the state.
   `order="urgency"` (ADR-108) puts the most urgent first, then the latest activity; its cursor adds the rank.
-  `order` = a consumption figure (`tokens`, `value`, `core_time`, `memory_peak`, `runtime`; ADR-477 section 4) puts
-  the largest first, then the ID; every row then carries `consumption`, the five figures, and the cursor the figure.
+  `order` = a consumption figure (`tokens`, `value`, `core_time`, `memory_peak`, `runtime`, `equivalent`; ADR-477
+  sections 4 and 7) puts the largest first, then the ID; every row then carries `consumption`, the six figures, and
+  the cursor the figure.
   `overview` (`working`, `waiting`, `no_agent`) keeps the open tasks of one overview of the start page: their
   attention record (`agent_hub.attention.derive.OVERVIEW`, the one rule of the three numbers) belongs to it;
   `situation` (HOT-53: `answer`, `person`, `merge`, `decision`, `stuck`, `paused`, `result`, `todo`, `working`) the

@@ -1,8 +1,12 @@
-"""Route of the consumption area (ADR-477, 03-api.md section 4.11).
+"""Routes of the consumption area (ADR-477, 03-api.md sections 4.11 and 4.11a).
 
-`GET /v1/tasks/{task}/consumption` (`task:read`): what the task has consumed (`agent_hub.consumption.read`). Whoever
-reads the task reads its consumption, in no other organization; an unknown, malformed or foreign task answers
-`404 not_found` alike. The read is read-logged by the pipeline (`read.task.consumption`).
+- `GET /v1/tasks/{task}/consumption` (`task:read`): what the task has consumed (`agent_hub.consumption.read`).
+  Whoever reads the task reads its consumption, in no other organization; an unknown, malformed or foreign task
+  answers `404 not_found` alike. Read-logged by the pipeline (`read.task.consumption`).
+- `GET /v1/orgs/{org}/market-prices` (`org:admin`): the market price list of the USD equivalent
+  (`agent_hub.consumption.prices`): every entry with its source, newest valid-from first, and per resource the entry
+  in force now. The list is the platform's, the same for every organization; an admin of any organization reads it.
+  Read-logged (`read.org.market_prices`). The operator changes it with `agent-hub consumption price add`.
 """
 
 from __future__ import annotations
@@ -11,7 +15,9 @@ import asyncio
 from typing import Any, cast
 from uuid import UUID
 
+from agent_hub.consumption import prices
 from agent_hub.consumption.read import task_consumption
+from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
@@ -30,7 +36,29 @@ def _read(context: HubContext, user: UUID, task: UUID) -> dict[str, Any]:
         return task_consumption(connection, task, context.clock())
 
 
+def market_prices(connection: Any, now: Any) -> dict[str, Any]:
+    """The answer of `GET /v1/orgs/{org}/market-prices` (module docstring)."""
+    found = prices.entries(connection)
+    in_force: dict[str, int | None] = dict.fromkeys(prices.UNITS)
+    for entry in sorted(found, key=lambda entry: entry["valid_from"]):
+        if entry["valid_from"] <= format_time(now):
+            in_force[entry["resource"]] = entry["price_id"]
+    return {"currency": "USD", "prices": found, "in_force": in_force}
+
+
+def _prices(context: HubContext, user: UUID, org: UUID) -> dict[str, Any]:
+    with context.pool.connection() as connection:
+        rights.require(connection, user, rights.ORG_ADMIN, org_id=org)
+        return market_prices(connection, context.clock())
+
+
 @router.get("/v1/tasks/{task}/consumption", auth="browser", right="task:read", read_resource="task.consumption")
 async def get_task_consumption(context: Context, principal: CurrentPrincipal, task: str) -> dict[str, Any]:
     user = cast(UUID, principal.principal_id)
     return await asyncio.to_thread(_read, context, user, path_id(task))
+
+
+@router.get("/v1/orgs/{org}/market-prices", auth="browser", right="org:admin", read_resource="org.market_prices")
+async def get_market_prices(context: Context, principal: CurrentPrincipal, org: str) -> dict[str, Any]:
+    user = cast(UUID, principal.principal_id)
+    return await asyncio.to_thread(_prices, context, user, path_id(org))

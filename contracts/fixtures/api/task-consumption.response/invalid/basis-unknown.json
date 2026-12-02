@@ -31,6 +31,16 @@
       "peak_bytes": 2147483648,
       "gib_hours": 0.5,
       "measured_seconds": 1200
+    },
+    "equivalent": {
+      "total_micro_usd": 2500000,
+      "tokens_micro_usd": 2500000,
+      "resources": [],
+      "held_ms": 0,
+      "unpriced": [],
+      "not_recorded": [
+        "egress"
+      ]
     }
   },
   "models": [
@@ -79,7 +89,17 @@
       "cost_basis": "subscription_equivalent",
       "charged_micro_usd": 0,
       "cpu": null,
-      "memory": null
+      "memory": null,
+      "equivalent": {
+        "total_micro_usd": 1250000,
+        "tokens_micro_usd": 1250000,
+        "resources": [],
+        "held_ms": 0,
+        "unpriced": [],
+        "not_recorded": [
+          "egress"
+        ]
+      }
     },
     {
       "session_id": "01930028-0000-7000-8000-000000000028",
@@ -112,6 +132,16 @@
         "peak_bytes": 2147483648,
         "gib_hours": 0.5,
         "measured_seconds": 1200
+      },
+      "equivalent": {
+        "total_micro_usd": 1250000,
+        "tokens_micro_usd": 1250000,
+        "resources": [],
+        "held_ms": 0,
+        "unpriced": [],
+        "not_recorded": [
+          "egress"
+        ]
       }
     }
   ],

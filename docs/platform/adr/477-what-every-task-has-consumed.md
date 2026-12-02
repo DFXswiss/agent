@@ -4,7 +4,7 @@ Status: Accepted (2026-12-02)
 
 - [KONZEPT](../KONZEPT.md): [E-21](../KONZEPT.md#e-21), [E-50](../KONZEPT.md#e-50)
 - Deviates from DESIGN.md: no
-- Summary: Every task shows in one place what it has consumed - AI requests and tokens (per model), the real charges beside the comparison value of the usage counters, the runtime of its sessions, work VMs and dedicated Macs, the CPU core time and the memory - as the sum over all its sessions and work VMs with the breakdown per session and work VM; the CPU and memory are folded into durable totals per session and work VM as the rollups become final, so a closed task keeps them after the monitoring retention; the hub serves `GET /v1/tasks/{task}/consumption`, the task lists order by five figures, the web shows the figures at one glance on the tab "Details" and in the tab "Consumption", the agent tool in `task usage` and `task overview --order`
+- Summary: Every task shows in one place what it has consumed - AI requests and tokens (per model), the real charges beside the comparison value of the usage counters, the runtime of its sessions, work VMs and dedicated Macs, the CPU core time and the memory - as the sum over all its sessions and work VMs with the breakdown per session and work VM; the CPU and memory are folded into durable totals per session and work VM as the rollups become final, so a closed task keeps them after the monitoring retention; the hub serves `GET /v1/tasks/{task}/consumption`, the task lists order by five figures, the web shows the figures at one glance on the tab "Details" and in the tab "Consumption", the agent tool in `task usage` and `task overview --order`; test runs and work VM jobs show their waiting time apart from their run time, their result (lost named as lost) and the capacity they reserved, never as use; every task shows a USD equivalent at market prices with their source - the tokens' comparison value plus the reserved vCPUs, memory, disk and Mac time, split among the sessions that shared a VM, each at the price of its time, a resource without a price named and left out
 
 The owner's request (2026-12-02, verbatim): "ich will zu jedem task der auf dfx agent bearbeitet wird wissen wieviel
 Kosten er verursacht hat. wieviel ki token, cpu, ram, ..."
@@ -24,7 +24,7 @@ and Mac runtime per session from their sealed state events. Nothing summed a tas
 - **AI:** requests and input, output, cache-read, cache-write and thinking tokens of `usage_counter`. `tokens` is
   input + output + cache read + cache write, as the charges count them (`agent_hub.billing.routes`); thinking tokens
   are shown beside it. **Per model:** the outbox item `usage` adds its delta also to `usage_model_counter` (session,
-  model) - the item's `model`, else the session's `model_id`; migration `0067_task_consumption` takes the existing
+  model) - the item's `model`, else the session's `model_id`; migration `0068_task_consumption` takes the existing
   counters over with the session's model. What no model was reported for is one row with `model_id` null, so the rows
   always add up to the total.
 - **Work VMs:** a work VM's samples name the session that requested it (`metric_sample.session_id`, migration 0012);
@@ -67,10 +67,10 @@ Two figures, never added and named as what they are:
   `cost_basis` - `provider` (what OpenRouter reported), `list_price` (an API key at list price) or
   `subscription_equivalent` (what the work would have cost at list price on a subscription). It is a comparison value,
   never shown as money spent.
-- **CPU and memory have no price.** The platform converts neither into money. A price source exists in the repository:
-  the price list's `runtime.per_hour` per VM size (12-billing.md section 4) charges the **runtime** of platform VMs
-  (the `runtime` outbox item, charge kind `runtime`); it is part of `charged_micro_usd` as it is booked, and it is not
-  used to price CPU or memory.
+- **USD equivalent** (`equivalent`, section 7): the tokens' comparison value plus the reserved capacity at market
+  prices - a third figure, kept apart from both and named a comparison value at market prices. The measured CPU and
+  memory use itself is not priced; it stays visible beside the priced reservation. The price list's
+  `runtime.per_hour` (12-billing.md section 4) stays what it is: the price of the **charges** of platform VMs.
 
 ### 4. Where it is shown
 
@@ -85,8 +85,8 @@ Two figures, never added and named as what they are:
   model, breakdown per session and work VM as a windowed list; the work VM and Mac runtime from their sealed events as
   in the session header); the task overview and the task list sort by each figure and then show them in the row.
   The tab "Costs" stays the charges' own page (per session the token and runtime charges, per person).
-- **Agent:** `agent-platform task usage --task` (the same answer plus the work VM and Mac runtime from the sealed
-  events) and `task overview|list --order tokens|value|core_time|memory_peak|runtime` with `consumption` per row.
+- **Agent:** `agent-platform task usage --task` (the same answer plus the work VM and Mac runtime and the test runs
+  and jobs of section 6 from the sealed events) and `task overview|list --order tokens|value|core_time|memory_peak|runtime` with `consumption` per row.
 
 ### 5. Rights and data
 
@@ -94,13 +94,111 @@ Whoever reads the task reads its consumption (`task:read`, the right of `GET /v1
 malformed and foreign tasks answer `404 not_found` alike, so nothing crosses an organization. The new tables hold
 counters and IDs only (02-data-model.md section 2.8): `usage_model_counter` (`latest`, one row per session and model)
 and `metric_total` (`latest`, one row per session and work VM) in `agent_hub.storage.bounds`; both are part of an
-organization's backup (`agent_hub.backup.tables`, by the org's sessions), so a restore keeps the totals.
+organization's backup (`agent_hub.backup.tables`, by the org's sessions), so a restore keeps the totals. The same holds
+for `reservation_counter` (section 7, `latest`, one row per session, VM, resource and price). `market_price` is the
+platform's list, no org's data (`record`, append-only; not in an org's backup: the migration brings its first
+entries, the operator the later ones). The market price list is read by admins of an organization
+(`GET /v1/orgs/{org}/market-prices`, `org:admin`, read log `read.org.market_prices`).
+
+### 6. Waiting and run time of test runs and work VM jobs
+
+The owner's addition (decided 2026-12-02): the consumption of a task also shows the waiting time for test and work
+VMs, apart from the time they actually ran. Background: on a task of that day one test run waited 12 min 16 s for a VM
+(`ready_ms` 736065 of the `test.run` result) and then ran 9 s (`duration_ms` 9066); the owner wants to see exactly
+this.
+
+These figures live only in the task's sealed events, which the hub cannot read; the web
+(`core/consumption/machines.ts`) and the agent tool (`agent_platform.machines`, in `task usage` as `machines`) compute
+them alike from the verified events of the task:
+
+- **Per test run** (`test.run`, the newest state of each run): requested at (`started_at`), waiting until its VM was
+  ready (`ready_ms`), run time (`duration_ms`), result (`state`) and the size it reserved (cores and memory of the
+  size, 13-work-vm.md section 2).
+- **Per work VM job** (`workvm.run`, the newest state of each job): a work VM waits from its request (`started_at` of
+  its `workvm.state`) to its first `created` state event (a VM never ready: to its end, or still waiting to now). The
+  first job of a VM waited for it (requested at = its start minus the wait); every later job found the VM ready
+  (waiting 0). Run time `duration_ms`, result `state`, the size of its VM; a job of a dedicated Mac has no work VM size
+  and no wait.
+- **Lost:** a test run that ended `error` with reason `vm_lost`, and a job in state `lost` (its VM was released while
+  it ran), are counted and named `lost`.
+- **Summary:** the number of test runs and of jobs by result, their summed waiting and run times, and the capacity
+  reserved over time - cores and GiB of memory times the time a VM was up after it was ready (a test VM while its run
+  ran; a work VM from each `created` event to the end of its `stopped` or `deleted` state, or to now) - in core-hours
+  and GiB-hours. It stands beside the measured CPU and memory of section 2 and is **never shown as use**: the use
+  inside a test VM is not measured (monitoring knows sessions and work VMs only), nor inside a work VM without a
+  measured row; the summary says "not measured" for them.
+- **Live and loading:** the web pulls these events with the work VM and Mac states (up to ten pages, newest first) and
+  says "loading" or "could not be read" until they are known, never 0; a still starting VM's wait and a running VM's
+  reservation grow every second.
+
+### 7. The USD equivalent at market prices
+
+The owner's change of the requirement (decided 2026-12-02, verbatim): "jeder task muss auch ein USD Equivalent
+ausweisen. Alle Resourcen müssen mit USD Preisen unterlegt werden. verwende marktpreise!" It replaces the earlier
+sentence "The platform has no price for them: do not invent one and do not convert them into money."
+
+- **What is priced, as a cloud bills it:** the capacity a VM **reserved** over the time it was held - its vCPUs,
+  memory and disk times its runtime, a dedicated Mac per hour - not the measured use. Waiting for a VM that did not
+  exist yet costs nothing (section 6 shows it as time). The source is the VM meter of the runner
+  (`agent_runner.billing.meter`), which already attributes every running VM to sessions every 5 seconds: from billing
+  interface version 2 it meters on **every device** (also an org device and while no price list is in force; the hub
+  charges only a platform device's items under a price list) and names each VM's `cpus`, `memory_mib` and `disk_gib`
+  in its `runtime` items. The hub's extension handler (`agent_hub.consumption.outbox`) adds each item to
+  `reservation_counter` per session, VM, resource and the market price in force.
+- **A shared VM is split:** a workgroup VM evenly among the sessions holding it in each 5-second interval, a task's
+  work VM or Mac among the task's sessions holding it, with the largest remainder - so the sessions' parts add up to
+  the VM's time exactly and nothing counts twice; a session's own work VM, a test run's VM, a browser VM or a CI VM is
+  borne by its session (the meter's existing rule, 12-billing.md section 4).
+- **Market prices with their source:** `market_price` on the hub - per resource (`vcpu` per vCPU-hour, `memory` per
+  GiB-hour, `disk` per GiB-month of 730 hours, `egress` per GiB, `mac` per hour) the USD price, the source (provider,
+  product, region, URL), the day it was read and `valid_from`. A price applies from its `valid_from` on; a recorded
+  quantity keeps the price in force at its time (`reservation_counter.price_id`; an interval a new price starts inside
+  is split by length), so consumption already priced keeps its price. An admin reads the list (web: settings "Credit
+  and usage"; agent: `agent-platform market-prices --org`, `GET /v1/orgs/{org}/market-prices`); the operator adds an
+  entry with `agent-hub consumption price add` (all source fields required, valid-from never in the past; audited
+  `consumption.price_added`).
+- **The initial entries**, each read from the provider's official price list on 2026-12-02, valid from 2026-12-02:
+  - vCPU USD 0.02290217 per vCPU-hour and memory USD 0.003069707 per GiB-hour - Google Cloud, Compute Engine
+    general-purpose pricing, E2 custom machine type, on-demand, Iowa (us-central1): the cheapest general-purpose
+    family that publishes vCPU and memory as separate unit prices (the owner's figures);
+  - disk USD 0.10 per GiB-month - Google Cloud, Persistent Disk, balanced provisioned space, Iowa (us-central1)
+    (`cloud.google.com/compute/disks-image-pricing`; the hourly view states USD 0.000136986 per GiB-hour, i.e. a month
+    of 730 hours);
+  - network egress USD 0.12 per GiB - Google Cloud, data transfer out, Premium Tier (the default), to North America,
+    1 GiB to 1,024 GiB per month, Iowa (us-central1) (`cloud.google.com/vpc/network-pricing`; the first GiB of a month
+    is free and larger volumes are cheaper - the equivalent takes the first paid tier);
+  - dedicated Mac USD 0.65 per hour - AWS, EC2 Mac Dedicated Host `mac2` (Apple M1, 16 GiB), on-demand, US East
+    (Ohio) (`aws.amazon.com/ec2/dedicated-hosts/pricing/`; AWS bills such a host for at least 24 hours - the
+    equivalent prices the time held, without that minimum).
+  A resource without a price in force at the time of its consumption (here: consumption before 2026-12-02 does not
+  exist as reservations; later, a resource the operator never priced) is shown with "no price" and left out of the
+  total, named in `unpriced`.
+- **AI tokens:** one source of truth - the usage counters' `cost_micro_usd` (the provider's reported cost, or the
+  model catalog's list price per model, section 3), not a second token price list.
+- **Rounding:** micro-USD, like the existing cost fields; each counter row (session, VM, resource, price) is rounded
+  once over its summed quantity (half away from zero, PostgreSQL `round(numeric)`), and every sum is a sum of those
+  rows, so the sessions add up to the task.
+- **Shown:** `equivalent` in `GET /v1/tasks/{task}/consumption` (`total` and every session: `total_micro_usd`,
+  `tokens_micro_usd`, per resource quantity, amount and unpriced quantity, `held_ms`, `unpriced`, `not_recorded`); the
+  task lists order by `equivalent`; the tab "Consumption" shows it first in the summary and per session, the tab
+  "Details" in its one-glance line, the task list row in an `equivalent` order; always named "a comparison value at
+  market prices, not money spent", beside and never added to `charged_micro_usd`.
+- **Not recorded yet:** network egress (the monitoring keeps only cumulative counters per sample; no total per task is
+  folded) - named `not_recorded`, never 0. Reservations are recorded from this change on; a task's VM time before it
+  has no reservation.
 
 ## Alternatives
 
+- **Pricing the measured CPU and memory use** instead of the reservation: rejected by the owner's rule - a cloud bills
+  the reserved capacity over the time it is held.
+- **Splitting a shared VM by measured use:** rejected - the meter already splits by holding time, exactly, and a
+  session's use inside a shared VM is not separable for disk and memory reservations.
+- **Pricing at read time with the newest price:** rejected - a price change would rewrite the past.
+- **The hub summing waiting and run times:** not possible without a new unsealed copy of the `test.run` and
+  `workvm.run` bodies; the clients already hold the verified events, as for the work VM and Mac runtime.
 - **A separate consumption page outside the task** instead of the tab: rejected, the owner asked per task.
-- **Converting CPU and memory into money with the VM price list:** rejected, the price list prices VM runtime of
-  platform devices, not the use of a session; the figures stay consumption figures.
+- **Converting CPU and memory into money with the VM price list:** rejected, the price list prices the charges of
+  platform devices; the equivalent uses market prices with their source (section 7).
 - **Showing the figures in the task header on every tab:** rejected for the one-presentation rule (06-web.md section
   12.3b): the chat's usage strip already shows tokens and cost on the tab "Chat". The tab "Details" is the task's
   overview and links the breakdown.

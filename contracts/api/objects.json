@@ -242,7 +242,7 @@
     },
     "task_consumption_figures": {
       "type": "object",
-      "description": "the figures a task list orders by (ADR-477 section 4), each an integer: tokens (input + output + cache read + cache write), value (the comparison value of the usage counters in micro-USD, never money charged), core_time (CPU core milliseconds), memory_peak (bytes), runtime (milliseconds of the sessions)",
+      "description": "the figures a task list orders by (ADR-477 section 4), each an integer: tokens (input + output + cache read + cache write), value (the comparison value of the usage counters in micro-USD, never money charged), core_time (CPU core milliseconds), memory_peak (bytes), runtime (milliseconds of the sessions), equivalent (the USD equivalent at market prices in micro-USD, ADR-477 section 7: a comparison value, never money spent)",
       "properties": {
         "tokens": {
           "$ref": "../common.json#/$defs/count"
@@ -258,6 +258,9 @@
         },
         "runtime": {
           "$ref": "../common.json#/$defs/count"
+        },
+        "equivalent": {
+          "$ref": "../common.json#/$defs/count"
         }
       },
       "required": [
@@ -265,7 +268,8 @@
         "value",
         "core_time",
         "memory_peak",
-        "runtime"
+        "runtime",
+        "equivalent"
       ],
       "additionalProperties": false
     },

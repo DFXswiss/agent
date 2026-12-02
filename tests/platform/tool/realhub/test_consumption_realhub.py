@@ -69,9 +69,17 @@ def test_task_usage_and_the_orders_by_consumption(real: RealHub) -> None:
         "core_time": 0,
         "memory_peak": 0,
         "runtime": 2_400_000,
+        "equivalent": 15_000,
     }
+    # the USD equivalent: the tokens' comparison value (no VM held: nothing reserved); the admin reads the price list
+    assert total["equivalent"]["total_micro_usd"] == total["equivalent"]["tokens_micro_usd"] == 15_000
+    assert ids("overview", "--org", org, "--order", "equivalent") == [big, small]
+    prices = run_ok(ada.tool, "market-prices", "--org", org)
+    assert {row["resource"] for row in prices["prices"]} >= {"vcpu", "memory"}
 
     bob = person(real, "Bob")
     pair(real, bob)
     code, refused = bob.tool.run("task", "usage", "--task", big)
+    assert (code, refused.get("hub_error")) == (1, "not_found")
+    code, refused = bob.tool.run("market-prices", "--org", org)
     assert (code, refused.get("hub_error")) == (1, "not_found")

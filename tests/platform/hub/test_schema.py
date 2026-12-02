@@ -600,9 +600,9 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("session_id", U),
     ],
     # what the rollup job has seen (HUB-16, migration 0005)
-    # `folded_through`: how far the totals of the tasks are folded (ADR-477, migration 0067_task_consumption)
+    # `folded_through`: how far the totals of the tasks are folded (ADR-477, migration 0068_task_consumption)
     "metric_rollup_cursor": [("id", SI), ("received_through", TS), ("folded_through", TS)],
-    # the folded CPU and memory of every session and work VM (ADR-477, migration 0067_task_consumption)
+    # the folded CPU and memory of every session and work VM (ADR-477, migration 0068_task_consumption)
     "metric_total": [
         ("entity_kind", T),
         ("entity_id", T),
@@ -619,7 +619,30 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("first_at", TS),
         ("last_at", TS),
     ],
-    # the usage counters per session and model (ADR-477, migration 0067_task_consumption)
+    # the market prices of the USD equivalent and the capacity reserved per session, VM, resource and price (ADR-477
+    # section 7, migration 0068_task_consumption)
+    "market_price": [
+        ("id", BI),
+        ("resource", T),
+        ("unit", T),
+        ("price_usd", "numeric"),
+        ("provider", T),
+        ("product", T),
+        ("region", T),
+        ("url", T),
+        ("read_on", "date"),
+        ("valid_from", TS),
+        ("created_at", TS),
+    ],
+    "reservation_counter": [
+        ("session_id", U),
+        ("vm_id", T),
+        ("vm_kind", T),
+        ("resource", T),
+        ("price_id", BI),
+        ("quantity", BI),
+    ],
+    # the usage counters per session and model (ADR-477, migration 0068_task_consumption)
     "usage_model_counter": [
         ("session_id", U),
         ("model_id", T),
@@ -939,6 +962,7 @@ APPEND_ONLY = (
     "audit",
     "audit_checkpoint",
     "price_list",
+    "market_price",  # ADR-477 section 7, migration 0068_task_consumption
     "fx_rate",
     "credit_entry",
     "charge",
@@ -970,8 +994,9 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "task_mode": ("task_id", "mode"),
     "metric_sample": ("entity_kind", "entity_id", "ts"),
     "metric_rollup": ("entity_kind", "entity_id", "ts"),
-    "metric_total": ("entity_kind", "entity_id"),  # ADR-477, migration 0067_task_consumption
-    "usage_model_counter": ("session_id", "model_id"),  # ADR-477, migration 0067_task_consumption
+    "metric_total": ("entity_kind", "entity_id"),  # ADR-477, migration 0068_task_consumption
+    "usage_model_counter": ("session_id", "model_id"),  # ADR-477, migration 0068_task_consumption
+    "reservation_counter": ("session_id", "vm_id", "resource", "price_id"),  # ADR-477 section 7, migration 0068
     "quota_snapshot": ("owner_id", "window"),
     "usage_daily": ("org_id", "day", "device_id"),
     "credit_entry": ("org_id", "n"),

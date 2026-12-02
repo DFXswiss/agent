@@ -458,6 +458,10 @@
       "group": "credit"
     },
     {
+      "action": "consumption.price_added",
+      "group": "credit"
+    },
+    {
       "action": "platform.root",
       "group": "platform"
     },
@@ -671,6 +675,10 @@
     },
     {
       "action": "read.org.billing",
+      "group": "read"
+    },
+    {
+      "action": "read.org.market_prices",
       "group": "read"
     },
     {

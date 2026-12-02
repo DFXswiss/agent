@@ -2,8 +2,9 @@
 // its sessions (main sessions and subagents at every depth) and their work VMs - AI requests and tokens, per model; the
 // real charges beside the comparison value of the usage counters (never money spent); the runtime; the CPU as core
 // time, mean and peak; the memory as mean, peak and GiB-hours, null when never measured - and the breakdown, one row per
-// session and per work VM (newest first). A malformed answer is `unavailable`. CPU and memory have no price: nothing
-// here converts them into money. Twin of `agent_platform/consumption.py`.
+// session and per work VM (newest first). A malformed answer is `unavailable`. The measured CPU and memory are never
+// priced; `equivalent` (ADR-477 section 7) is the USD equivalent at market prices of the tokens and the reserved
+// capacity, a comparison value never shown as money spent. Twin of `agent_platform/consumption.py`.
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
@@ -50,7 +51,34 @@ export interface Measured {
   readonly memory: Memory | null;
 }
 
-export interface Total extends Ai, Measured {
+export const PRICED_RESOURCES = ['vcpu', 'memory', 'disk', 'mac'] as const;
+export type PricedResource = (typeof PRICED_RESOURCES)[number];
+
+/** The capacity of one resource the VMs reserved over the time they were held, in the unit of its price. */
+export interface ReservedResource {
+  readonly resource: PricedResource;
+  readonly unit: string;
+  readonly quantity: number;
+  readonly amountMicroUsd: number;
+  /** What no price was in force for: left out of the total. */
+  readonly unpricedQuantity: number;
+}
+
+/** The USD equivalent at market prices (ADR-477 section 7): a comparison value, never money spent. */
+export interface Equivalent {
+  readonly totalMicroUsd: number;
+  readonly tokensMicroUsd: number;
+  readonly resources: readonly ReservedResource[];
+  readonly heldMs: number;
+  readonly unpriced: readonly string[];
+  readonly notRecorded: readonly string[];
+}
+
+export interface Priced {
+  readonly equivalent: Equivalent;
+}
+
+export interface Total extends Ai, Measured, Priced {
   readonly sessions: number;
   readonly workvms: number;
   readonly valueMicroUsd: number;
@@ -66,7 +94,7 @@ export interface ModelRow extends Ai {
   readonly valueMicroUsd: number;
 }
 
-export interface SessionRow extends Ai, Measured {
+export interface SessionRow extends Ai, Measured, Priced {
   readonly sessionId: string;
   readonly role: 'main' | 'subagent';
   readonly depth: number;
@@ -140,6 +168,40 @@ function measured(row: Record<string, unknown>): Measured | null {
   return found.cpu === undefined || found.memory === undefined ? null : (found as Measured);
 }
 
+const texts = (value: unknown): readonly string[] | null =>
+  Array.isArray(value) && value.every((item) => typeof item === 'string') ? (value as string[]) : null;
+
+function reservedResource(value: unknown): ReservedResource | null {
+  if (!isRecord(value)) return null;
+  const resource = PRICED_RESOURCES.find((name) => name === value.resource);
+  const quantity = finite(value.quantity);
+  const amount = count(value.amount_micro_usd);
+  const unpriced = finite(value.unpriced_quantity);
+  if (resource === undefined || typeof value.unit !== 'string' || quantity === null || amount === null) return null;
+  if (unpriced === null) return null;
+  return { resource, unit: value.unit, quantity, amountMicroUsd: amount, unpricedQuantity: unpriced };
+}
+
+/** The USD equivalent of an answer, null when malformed. */
+export function equivalent(value: unknown): Equivalent | null {
+  if (!isRecord(value)) return null;
+  const totalMicroUsd = count(value.total_micro_usd);
+  const tokensMicroUsd = count(value.tokens_micro_usd);
+  const heldMs = count(value.held_ms);
+  const resources = Array.isArray(value.resources) ? value.resources.map(reservedResource) : null;
+  const [unpriced, notRecorded] = [texts(value.unpriced), texts(value.not_recorded)];
+  if (totalMicroUsd === null || tokensMicroUsd === null || heldMs === null || unpriced === null) return null;
+  if (resources === null || resources.includes(null) || notRecorded === null) return null;
+  return {
+    totalMicroUsd,
+    tokensMicroUsd,
+    resources: resources as ReservedResource[],
+    heldMs,
+    unpriced,
+    notRecorded,
+  };
+}
+
 function total(value: unknown): Total | null {
   if (!isRecord(value)) return null;
   const tokens = ai(value);
@@ -154,11 +216,13 @@ function total(value: unknown): Total | null {
   ].map((name) => count(value[name]));
   const bases = value.value_bases;
   const basesOk = Array.isArray(bases) && bases.every((item) => typeof item === 'string');
-  if (tokens === null || figures === null || numbers.includes(null) || !basesOk) return null;
+  const priced = equivalent(value.equivalent);
+  if (tokens === null || figures === null || numbers.includes(null) || !basesOk || priced === null) return null;
   const [sessions, workvms, valueMicroUsd, chargedMicroUsd, runtimeMs, workvmMeasuredMs] = numbers as number[];
   return {
     ...tokens,
     ...figures,
+    equivalent: priced,
     sessions: sessions!,
     workvms: workvms!,
     valueMicroUsd: valueMicroUsd!,
@@ -184,13 +248,15 @@ function session(row: Record<string, unknown>): SessionRow | null {
   const numbers = [count(row.depth), count(row.runtime_ms), count(row.value_micro_usd), count(row.charged_micro_usd)];
   const [modelId, costBasis] = [textOrNull(row.model_id), textOrNull(row.cost_basis)];
   const role = row.role === 'main' || row.role === 'subagent' ? row.role : null;
-  if (tokens === null || figures === null || numbers.includes(null) || role === null) return null;
+  const priced = equivalent(row.equivalent);
+  if (tokens === null || figures === null || numbers.includes(null) || role === null || priced === null) return null;
   if (typeof row.session_id !== 'string' || typeof row.state !== 'string') return null;
   if (modelId === undefined || costBasis === undefined) return null;
   const [depth, runtimeMs, valueMicroUsd, chargedMicroUsd] = numbers as number[];
   return {
     ...tokens,
     ...figures,
+    equivalent: priced,
     sessionId: row.session_id,
     role,
     depth: depth!,

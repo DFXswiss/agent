@@ -2748,6 +2748,25 @@
     },
     {
       "method": "GET",
+      "path": "/v1/orgs/{org}/market-prices",
+      "name": "market-prices",
+      "section": "4.11a",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/market-prices.request.json",
+      "response": "api/market-prices.response.json",
+      "read_resource": "org.market_prices",
+      "streaming": false,
+      "owner": "ADR-477"
+    },
+    {
+      "method": "GET",
       "path": "/v1/workgroups/{wg}/placement",
       "name": "workgroup-placement-get",
       "section": "4.5",

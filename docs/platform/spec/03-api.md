@@ -208,10 +208,11 @@ by_urgency:{low,normal,high,urgent},total}` over the tasks of the workgroups of 
 (`wg`: one of them; an unreadable one `404`), with the filters of `GET /v1/workgroups/{wg}/tasks`; the counters per
 status ignore `status` and those per urgency ignore `urgency` (facets), `total` applies both.
 `GET /v1/workgroups/{wg}/tasks` also takes `order=urgency`: urgency rank descending (`urgent` first), then latest
-activity, then task ID, with its own cursor. `order=tokens|value|core_time|memory_peak|runtime` (ADR-477 §4) puts
-the largest consumption figure first, then the task ID; every row then carries `consumption {tokens, value,
-core_time, memory_peak, runtime}` (integers: tokens, comparison value in micro-USD, CPU core milliseconds, memory peak
-in bytes, session runtime in ms) and the cursor the figure. Both routes take `overview=working|waiting|no_agent`: the open tasks of
+activity, then task ID, with its own cursor. `order=tokens|value|core_time|memory_peak|runtime|equivalent` (ADR-477
+§4, §7) puts the largest consumption figure first, then the task ID; every row then carries `consumption {tokens,
+value, core_time, memory_peak, runtime, equivalent}` (integers: tokens, comparison value in micro-USD, CPU core
+milliseconds, memory peak in bytes, session runtime in ms, USD equivalent at market prices in micro-USD) and the cursor
+the figure. Both routes take `overview=working|waiting|no_agent`: the open tasks of
 one of the start page's three groups, read from the task's attention record (`agent_hub.attention.derive.OVERVIEW`:
 `working`; `needs_decision`; `blocked` and `done` except `done/closed`); the counts answer `by_overview {working,
 waiting,no_agent}` (ignoring the `overview` filter). A captured task nobody started has the record `done/unstarted` (HOT-53; before: `done/idle`, re-derived by
@@ -528,7 +529,20 @@ memory}], workvms: [{workvm_id, session_id, measured_ms, first_at, last_at, cpu,
 measured_seconds}` are null when never measured. `value_micro_usd` is the comparison value of the usage counters
 (`cost_basis`), never money spent; `charged_micro_usd` the real charges. The summary covers every session and work VM
 of the task, the breakdown at most 1000 rows each (newest first, `truncated: true` when cut). Unknown, malformed and
-foreign tasks answer `404 not_found` alike.
+foreign tasks answer `404 not_found` alike. `total` and every session carry `equivalent` (ADR-477 §7): the USD
+equivalent at market prices `{total_micro_usd, tokens_micro_usd, resources: [{resource: vcpu|memory|disk|mac, unit,
+quantity, amount_micro_usd, unpriced_quantity}], held_ms, unpriced, not_recorded}` - the tokens' comparison value plus
+the capacity the session's VMs reserved over the time they were held, each part at the market price of its time; a
+quantity without a price is named and left out of the total. A comparison value, never money spent.
+
+#### 4.11a Market prices
+
+`GET /v1/orgs/{org}/market-prices` (org:admin, read log `read.org.market_prices`; ADR-477 §7): the platform's market
+price list of the USD equivalent, the same for every organization → `{currency: "USD", prices: [{price_id, resource:
+vcpu|memory|disk|egress|mac, unit, price_usd (exact decimal string), source: {provider, product, region, url},
+read_on, valid_from, created_at}], in_force: {vcpu, memory, disk, egress, mac: price_id|null}}`, newest valid-from
+first. The operator adds entries (`agent-hub consumption price add`); `404 not_found` for anyone who is no admin of the
+organization.
 ### 4.12 Community
 
 The endpoints of the community (`/v1/community…`), its error codes and the audience `all` with the frame `community` are
@@ -672,7 +686,7 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
 | `metrics` | `{samples:[metric sample]}` | `metric_sample` |
 | `audit` | `{action,result,task_id?,session_id?,target_kind,target_id,detail}` (closed list `contracts/enums/outbox-audit-actions.json`: `hook.denied`, `read.session.<tool>`, `ping.delivered` (for a hub ping, `whiteboard.entry`, also marks the `session_ping` row delivered; the runner's own `subagent.finished`/`operation.finished` pings are audited without a hub row, KOR-07), `session.prompt_refused`, `model.provider_outside_allowlist`, `runner.inbound_rejected`, `runner.log_rollback`, `runner.log_fork`, `runner.alert`, `session.context_restored`, `session.context_fallback` (both also set `context_restore`/`context_reason` on the main session and send its `session` frame, §4.6.3)) | audit row |
 | `wrap` | `{wrap}` | as `POST /v1/device/wraps` |
-| `runtime` | `{session_id,vm_id,vm_kind:"session"|"work",size,from,to,runtime_ms,triggered_by?}` | runtime charge of a platform device (`12-billing.md` §4); `triggered_by` (KOR-46): the person of the consumption, null when unknown |
+| `runtime` | `{session_id,vm_id,vm_kind:"session"|"work"|"ci"|"mac",size,from,to,runtime_ms,triggered_by?,cpus?,memory_mib?,disk_gib?}` | runtime charge of a platform device (`12-billing.md` §4); `triggered_by` (KOR-46): the person of the consumption, null when unknown; from `billing.api` 2 every device sends it and `reservation_counter` records the reserved capacity (`cpus`, `memory_mib`, `disk_gib` of the VM) for the USD equivalent at the market price of its time (ADR-477 §7) |
 | `operator_quota` | `{at,subscriptions:[{name,state,readable,windows,limited_at,until,fetched_at}]}` (≤ 64; platform devices only) | `hub.operator_quota` (the newest snapshot of the device; ADR-081 §6) |
 | `dfx_key_state` | `{issuer}` (platform devices only) | `hub.dfx_issuer` (ADR-081 §7) |
 | `dfx_key_issued` | `{request_id,org_id,device_id,key_ref,envelope}` (from the elected issuer) | `hub.dfx_key` (the envelope as an opaque string) |

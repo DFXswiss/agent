@@ -123,6 +123,8 @@ BOUNDS: dict[str, str] = {
         " the org"
     ),
     "/v1/orgs/{org}/catch-up": KEYS,
+    # ADR-477 section 7: the operator adds entries one by one with their source
+    "/v1/orgs/{org}/market-prices": "structural: the platform's market price list (administrative set)",
     "/v1/orgs/{org}/devices": "paged",
     "/v1/orgs/{org}/invites": "paged",
     "/v1/orgs/{org}/log": "paged",

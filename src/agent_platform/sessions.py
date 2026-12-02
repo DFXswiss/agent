@@ -473,7 +473,8 @@ def register(tree: Tree) -> None:
         "--order",
         choices=tickets.ORDERS,
         help="activity (default), created, urgency, or the largest consumption first: tokens, value (comparison"
-        " value), core_time (CPU), memory_peak, runtime; the rows then carry consumption",
+        " value), core_time (CPU), memory_peak, runtime, equivalent (USD at market prices); the rows then carry"
+        " consumption",
     )
     group = tree.group("session", "sessions of tasks")
     sub = tree.command(

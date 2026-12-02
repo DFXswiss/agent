@@ -190,7 +190,8 @@ describe('the tab Details', () => {
     // what the task consumed at one glance, a link to the tab Consumption (ADR-477)
     const glance = await screen.findByTestId('task.details.consumption.link');
     expect(glance).toHaveTextContent(
-      '6,500 tokens · comparison value $2.50 · CPU 1 min 30 s core time · memory peak 4.0 KiB · runtime 1 h 20 min',
+      'USD equivalent $2.56 · 6,500 tokens · comparison value $2.50 · CPU 1 min 30 s core time · memory peak 4.0 KiB' +
+        ' · runtime 1 h 20 min',
     );
     expect(glance).toHaveAttribute('href', `/o/${t.org}/t/${TASK}?tab=consumption`);
     // the ticket fields of the panel, exactly once on the page (not repeated below the header)

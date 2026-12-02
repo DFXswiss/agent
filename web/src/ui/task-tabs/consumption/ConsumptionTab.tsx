@@ -5,19 +5,36 @@
 // the breakdown, one row per session and per work VM (a `WindowedList`, newest first). Read from
 // `GET /v1/tasks/{task}/consumption` when the tab opens, when the task changes its state, every minute while it works
 // (the figures grow), after a reconnect and with "Reload"; the work VM and Mac runtime comes from their sealed state
-// events, which the tab pulls itself (`core/consumption/runtime.ts`; "loading" until they are read, never 0). A figure
-// that was never measured says "not measured", never 0.
+// events, which the tab pulls itself (`core/consumption/runtime.ts`; "loading" until they are read, never 0). From the
+// same pull come the test runs and the work VM jobs (ADR-477 section 6, `core/consumption/machines.ts`): in the summary
+// their number by result, the waiting and the run time, and the capacity their VMs reserved - beside the measured use,
+// never as use -, in the breakdown one row per test run and per job. A figure that was never measured says
+// "not measured", never 0.
 import { useEffect, useId, useMemo, useState } from 'react';
 import { formatRuntime, formatUsd } from '../../../core/billing/billing';
 import {
   type Cpu,
+  type Equivalent,
   loadTaskConsumption,
   type Memory,
   type SessionRow,
   type TaskConsumption,
   type WorkvmRow,
 } from '../../../core/consumption/consumption';
-import { MACHINE_KINDS, MACHINE_PAGES, machineRuntime, selectMachineStates } from '../../../core/consumption/runtime';
+import {
+  type JobRow,
+  type Machines,
+  machines as machineFigures,
+  type TestRunRow,
+  vmTimes,
+} from '../../../core/consumption/machines';
+import {
+  MACHINE_KINDS,
+  MACHINE_PAGES,
+  type MachineStates,
+  machineRuntime,
+  selectMachineStates,
+} from '../../../core/consumption/runtime';
 import { pullOnce } from '../../../core/tasks/pull';
 import { parseTime } from '../../../core/encoding/time';
 import { formatEventTime, formatNumber, localTimeZone } from '../../../core/i18n';
@@ -37,9 +54,65 @@ import { useAppEnv } from '../../shell/context';
 type Translate = ReturnType<typeof useI18n>['t'];
 type Locale = ReturnType<typeof useI18n>['locale'];
 type Item =
-  { readonly kind: 'session'; readonly row: SessionRow } | { readonly kind: 'workvm'; readonly row: WorkvmRow };
+  | { readonly kind: 'session'; readonly row: SessionRow }
+  | { readonly kind: 'workvm'; readonly row: WorkvmRow }
+  | { readonly kind: 'test'; readonly row: TestRunRow; readonly now: number }
+  | { readonly kind: 'job'; readonly row: JobRow; readonly now: number };
 
-const itemKey = (item: Item) => (item.kind === 'session' ? item.row.sessionId : item.row.workvmId);
+function itemKey(item: Item): string {
+  switch (item.kind) {
+    case 'session':
+      return item.row.sessionId;
+    case 'workvm':
+      return item.row.workvmId;
+    case 'test':
+      return item.row.runId;
+    case 'job':
+      return item.row.jobId;
+  }
+}
+
+/** "2 passed, 1 lost" of the counts per result. */
+export function resultsText(t: Translate, locale: Locale, results: Readonly<Record<string, number>>): string {
+  return Object.entries(results)
+    .map(([result, count]) =>
+      t('consumption.result.count', { count: formatNumber(count, locale), result: t(`consumption.result.${result}`) }),
+    )
+    .join(', ');
+}
+
+/** The size a VM reserved: "standard (4 cores, 8.0 GiB)"; a job of a dedicated Mac has none. */
+function sizeText(t: Translate, locale: Locale, row: TestRunRow | JobRow): string {
+  if (row.size === null || row.cpus === null || row.memoryMib === null) return t('consumption.size.mac');
+  return t('consumption.size.value', {
+    size: row.size,
+    cpus: formatNumber(row.cpus, locale),
+    memory: formatBytes(row.memoryMib * 1024 * 1024, locale),
+  });
+}
+
+function MachineRow({ item }: { readonly item: Extract<Item, { kind: 'test' | 'job' }> }) {
+  const { t, locale } = useI18n();
+  const row = item.row;
+  const figures = {
+    requested: formatEventTime(row.requestedAt, { locale, timeZone: localTimeZone(), now: item.now }),
+    waiting: formatRuntime(row.waitingMs),
+    run: formatRuntime(row.runMs),
+    result: t(`consumption.result.${row.result}`),
+    size: sizeText(t, locale, row),
+  };
+  if (item.kind === 'test')
+    return (
+      <span data-testid="consumption.test-run" data-run={item.row.runId} data-result={row.result}>
+        {t('consumption.test-run.row', { id: item.row.runId, ...figures })}
+      </span>
+    );
+  return (
+    <span data-testid="consumption.job" data-job={item.row.jobId} data-result={row.result}>
+      {t('consumption.job.row', { job: item.row.jobId, machine: item.row.workvmId, ...figures })}
+    </span>
+  );
+}
 
 export function cpuText(t: Translate, locale: Locale, cpu: Cpu | null): string {
   if (cpu === null) return t('consumption.not-measured');
@@ -47,6 +120,37 @@ export function cpuText(t: Translate, locale: Locale, cpu: Cpu | null): string {
     core: formatDuration(cpu.coreSeconds),
     peak: formatCores(cpu.peakCores, locale),
   });
+}
+
+/** The USD equivalent at market prices with its parts per resource (ADR-477 section 7): what had no price is named and
+ * left out of the total; it is a comparison value, never money spent. */
+export function equivalentText(t: Translate, locale: Locale, equivalent: Equivalent): string {
+  const amount = (micro: number) => formatUsd(micro, locale);
+  // a quantity of hours or months may be tiny: three significant digits, never rounded to 0
+  const quantity = (value: number) => new Intl.NumberFormat(locale, { maximumSignificantDigits: 3 }).format(value);
+  const parts = [
+    t('consumption.equivalent.value', {
+      amount: amount(equivalent.totalMicroUsd),
+      tokens: amount(equivalent.tokensMicroUsd),
+    }),
+  ];
+  for (const item of equivalent.resources) {
+    const named = { resource: t(`consumption.resource.${item.resource}`), unit: t(`consumption.unit.${item.unit}`) };
+    const priced = item.quantity - item.unpricedQuantity;
+    if (priced > 0 || item.amountMicroUsd > 0)
+      parts.push(
+        t('consumption.equivalent.resource', {
+          ...named,
+          quantity: quantity(priced),
+          amount: amount(item.amountMicroUsd),
+        }),
+      );
+    if (item.unpricedQuantity > 0)
+      parts.push(t('consumption.equivalent.unpriced', { ...named, quantity: quantity(item.unpricedQuantity) }));
+  }
+  if (equivalent.heldMs > 0) parts.push(t('consumption.equivalent.held', { held: formatRuntime(equivalent.heldMs) }));
+  if (equivalent.notRecorded.length > 0) parts.push(t('consumption.equivalent.not-recorded'));
+  return parts.join(' · ');
 }
 
 export function memoryText(t: Translate, locale: Locale, memory: Memory | null): string {
@@ -57,6 +161,7 @@ export function memoryText(t: Translate, locale: Locale, memory: Memory | null):
 
 function BreakdownRow({ item }: RowProps<Item>) {
   const { t, locale } = useI18n();
+  if (item.kind === 'test' || item.kind === 'job') return <MachineRow item={item} />;
   if (item.kind === 'workvm') {
     const vm = item.row;
     return (
@@ -80,6 +185,7 @@ function BreakdownRow({ item }: RowProps<Item>) {
         model: row.modelId ?? t('consumption.model.none'),
         state: t(`task.state.${row.state}`),
         runtime: formatRuntime(row.runtimeMs),
+        equivalent: formatUsd(row.equivalent.totalMicroUsd, locale),
         tokens: formatNumber(row.tokens, locale),
         value: formatUsd(row.valueMicroUsd, locale),
         charged: formatUsd(row.chargedMicroUsd, locale),
@@ -109,27 +215,27 @@ function Figure({
   );
 }
 
-/** The summary and the split per model (module comment). */
-function Summary({
-  found,
-  org,
-  wg,
-  task,
-}: {
-  readonly found: TaskConsumption;
-  readonly org: string;
-  readonly wg: string;
-  readonly task: string;
-}) {
+/** The events of the task's machines and what follows from them at `now` (module comment). */
+interface MachineView {
+  readonly states: MachineStates;
+  /** Null until the events are read, false when they could not be read: then nothing of them is known (never 0). */
+  readonly known: boolean | null;
+  readonly now: number;
+  readonly figures: Machines;
+  /** Work VMs that were up but have no measured row: the use inside them was not measured. */
+  readonly unmeasured: number;
+}
+
+const NO_MACHINES: MachineStates = { workvms: [], macs: [], timedWorkvms: [], testRuns: [], jobs: [] };
+
+function useMachines(org: string, wg: string | undefined, task: string, found: TaskConsumption | null): MachineView {
   const { app } = useAppEnv();
-  const { t, locale } = useI18n();
-  const id = useId();
-  const select = useMemo(() => selectMachineStates(wg, task), [wg, task]);
-  const machines = useStore(select, app.store);
-  // the state events of the task's work VMs and Macs, whichever page of the chat is loaded: until they are read the
-  // runtime of the machines is not known (never 0)
+  const select = useMemo(() => (wg === undefined ? () => NO_MACHINES : selectMachineStates(wg, task)), [wg, task]);
+  const states = useStore(select, app.store);
+  // the events of the task's work VMs, Macs, test runs and jobs, whichever page of the chat is loaded
   const [pulled, setPulled] = useState<{ readonly task: string; readonly ok: boolean } | null>(null);
   useEffect(() => {
+    if (wg === undefined) return undefined;
     let live = true;
     const done = (ok: boolean) => {
       if (live) setPulled({ task, ok });
@@ -142,11 +248,49 @@ function Summary({
       live = false;
     };
   }, [app, org, wg, task]);
-  const machinesKnown = pulled?.task === task ? pulled.ok : null;
+  const known = pulled?.task === task ? pulled.ok : null;
   const running =
-    machines.workvms.some((vm) => vm.state === 'created') || machines.macs.some((mac) => mac.state === 'assigned');
+    states.workvms.some((vm) => vm.state === 'created' || vm.state === 'starting') ||
+    states.macs.some((mac) => mac.state === 'assigned') ||
+    states.jobs.some((job) => job.body.state === 'running');
   const now = useNow(running, 1000);
-  const runtime = machineRuntime(machines, now);
+  const figures = useMemo(() => machineFigures(states.testRuns, states.jobs, states.timedWorkvms, now), [states, now]);
+  const unmeasured = useMemo(() => {
+    const measured = new Set(found?.workvms.map((vm) => vm.workvmId) ?? []);
+    return [...vmTimes(states.timedWorkvms, now)].filter(([id, vm]) => vm.upMs > 0 && !measured.has(id)).length;
+  }, [found, states, now]);
+  return useMemo(() => ({ states, known, now, figures, unmeasured }), [states, known, now, figures, unmeasured]);
+}
+
+/** The test runs or jobs of the summary: their number by result, waiting and run time (ADR-477 section 6). */
+function machineText(
+  t: Translate,
+  locale: Locale,
+  view: MachineView,
+  count: number,
+  results: Readonly<Record<string, number>>,
+  waitingMs: number,
+  runMs: number,
+): string {
+  if (view.known !== true)
+    return t(view.known === null ? 'consumption.machines.loading' : 'consumption.machines.unknown');
+  if (count === 0) return t('consumption.machines.none');
+  return t('consumption.machines.value', {
+    count: formatNumber(count, locale),
+    results: resultsText(t, locale, results),
+    waiting: formatRuntime(waitingMs),
+    run: formatRuntime(runMs),
+  });
+}
+
+/** The summary and the split per model (module comment). */
+function Summary({ found, machines }: { readonly found: TaskConsumption; readonly machines: MachineView }) {
+  const { t, locale } = useI18n();
+  const id = useId();
+  const machinesKnown = machines.known;
+  const now = machines.now;
+  const runtime = machineRuntime(machines.states, now);
+  const summary = machines.figures.summary;
   const total = found.total;
   const bases = total.valueBases.map((basis) => t(`consumption.basis.${basis}`)).join(', ');
   return (
@@ -156,6 +300,9 @@ function Summary({
       </h2>
       <p className="text-sm text-gray-700">{t('consumption.intro')}</p>
       <dl className="grid grid-cols-1 gap-2 text-sm sm:grid-cols-2" data-testid="consumption.summary">
+        <Figure label={t('consumption.equivalent')} testId="consumption.equivalent">
+          {equivalentText(t, locale, total.equivalent)}
+        </Figure>
         <Figure label={t('consumption.tokens')} testId="consumption.tokens">
           {t('consumption.tokens.value', {
             tokens: formatNumber(total.tokens, locale),
@@ -207,6 +354,35 @@ function Summary({
                 mean: formatBytes(total.memory.meanBytes, locale),
                 peak: formatBytes(total.memory.peakBytes, locale),
                 gibHours: formatCores(total.memory.gibHours, locale),
+              })}
+        </Figure>
+        <Figure label={t('consumption.test-runs')} testId="consumption.test-runs">
+          {machineText(
+            t,
+            locale,
+            machines,
+            summary.testRuns,
+            summary.testResults,
+            summary.testWaitingMs,
+            summary.testRunMs,
+          )}
+        </Figure>
+        <Figure label={t('consumption.jobs')} testId="consumption.jobs">
+          {machineText(t, locale, machines, summary.jobs, summary.jobResults, summary.jobWaitingMs, summary.jobRunMs)}
+        </Figure>
+        <Figure label={t('consumption.reserved')} testId="consumption.reserved">
+          {machinesKnown !== true
+            ? t(machinesKnown === null ? 'consumption.machines.loading' : 'consumption.machines.unknown')
+            : t('consumption.reserved.value', {
+                core: formatCores(summary.reservedCoreHours, locale),
+                gib: formatCores(summary.reservedGibHours, locale),
+                unmeasured:
+                  summary.testRuns === 0 && machines.unmeasured === 0
+                    ? t('consumption.reserved.measured')
+                    : t('consumption.reserved.unmeasured', {
+                        tests: formatNumber(summary.testRuns, locale),
+                        workvms: formatNumber(machines.unmeasured, locale),
+                      }),
               })}
         </Figure>
         <Figure label={t('consumption.measured-at')} testId="consumption.measured-at">
@@ -293,15 +469,18 @@ export function ConsumptionTab({ orgId, taskId }: TaskTabProps) {
   const breakdownId = useId();
   const row = useStore((state) => state.tasks.tasks[taskId], app.store);
   const [read, again] = useConsumption(taskId, row?.state_at, row?.state === 'working');
+  const machines = useMachines(orgId, row?.wg_id, taskId, read.status === 'ready' ? read.found : null);
   const items = useMemo<readonly Item[]>(
     () =>
       read.status === 'ready'
         ? [
             ...read.found.sessions.map((session): Item => ({ kind: 'session', row: session })),
             ...read.found.workvms.map((vm): Item => ({ kind: 'workvm', row: vm })),
+            ...machines.figures.testRuns.map((run): Item => ({ kind: 'test', row: run, now: machines.now })),
+            ...machines.figures.jobs.map((job): Item => ({ kind: 'job', row: job, now: machines.now })),
           ]
         : [],
-    [read],
+    [read, machines],
   );
   return (
     <div className="flex min-w-0 flex-col gap-3 p-2" data-testid="consumption.tab" data-state={read.status}>
@@ -311,9 +490,7 @@ export function ConsumptionTab({ orgId, taskId }: TaskTabProps) {
           {t('consumption.load-failed', { reason: reason(read.code) })}
         </p>
       )}
-      {read.status === 'ready' && row !== undefined && (
-        <Summary found={read.found} org={orgId} wg={row.wg_id} task={taskId} />
-      )}
+      {read.status === 'ready' && row !== undefined && <Summary found={read.found} machines={machines} />}
       {items.length > 0 && (
         <section className="flex min-w-0 flex-col gap-2" aria-labelledby={breakdownId}>
           <h2 id={breakdownId} className="font-semibold">

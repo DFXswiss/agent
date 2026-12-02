@@ -50,8 +50,9 @@ GITHUB_ORG_RE = re.compile("[A-Za-z0-9][A-Za-z0-9-]{0,38}")
 GITHUB_REPO_RE = re.compile("([A-Za-z0-9][A-Za-z0-9-]{0,38})/[A-Za-z0-9_.-]{1,100}")
 NONE = "none"
 ME = "me"
-FIGURES = ("tokens", "value", "core_time", "memory_peak", "runtime")
-"""The consumption figures a task list orders by (ADR-477 section 4): the largest first, each row with `consumption`."""
+FIGURES = ("tokens", "value", "core_time", "memory_peak", "runtime", "equivalent")
+"""The consumption figures a task list orders by (ADR-477 sections 4 and 7): the largest first, each row with
+`consumption`."""
 ORDERS = ("activity", "created", "urgency", *FIGURES)
 """The orders of `task list` and `task overview` (ADR-108 section 2): latest activity (default), newest
 creation, most urgent first, or the largest consumption figure first (ADR-477)."""

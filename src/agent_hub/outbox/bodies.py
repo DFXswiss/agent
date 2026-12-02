@@ -400,6 +400,11 @@ class RuntimeBody(Strict):
     triggered_by: Uuid7 | None = None
     """The person whose turn requested the VM (a work VM) or who acted while it was metered (a session VM; ADR-083
     section 2); null for several authors or none, absent from an older runner."""
+    cpus: Annotated[int, Field(ge=1, le=1024)] | None = None
+    memory_mib: Annotated[int, Field(ge=1, le=16_777_216)] | None = None
+    disk_gib: Annotated[int, Field(ge=1, le=1_048_576)] | None = None
+    """The VM's reserved capacity (ADR-477 section 7: the USD equivalent prices it); absent from an older runner and
+    for a dedicated Mac."""
 
 
 class QuotaWindow(Strict):

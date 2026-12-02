@@ -12,7 +12,7 @@ import { listPage, putTasks, type TaskRow, taskList } from '../../../src/core/st
 import { comesAfter, figureOf, filterKey, orderOf } from '../../../src/core/tasks/filters';
 import { taskRow, taskWorld } from '../tasks/world';
 import { TASK, verified } from '../../ui/chat-world';
-import { CHILD, consumptionBody, CPU, MAIN, MEMORY } from './world';
+import { CHILD, consumptionBody, CPU, MAIN, MAIN_EQUIVALENT, MEMORY, TOTAL_EQUIVALENT } from './world';
 
 describe('the answer', () => {
   it('reads every figure of a well-formed answer', () => {
@@ -27,6 +27,17 @@ describe('the answer', () => {
     ]);
     expect(found.workvms[0]).toMatchObject({ workvmId: 'wvm-0a1b2c3d', sessionId: MAIN, measuredMs: 60_000 });
     expect([found.measuredAt, found.truncated]).toEqual(['2026-11-21T11:59:45.000Z', false]);
+    // the USD equivalent (ADR-477 section 7): the total and each session's part
+    expect(found.total.equivalent).toMatchObject({ totalMicroUsd: 2_558_083, tokensMicroUsd: 2_500_000 });
+    expect(found.total.equivalent.resources[2]).toEqual({
+      resource: 'disk',
+      unit: 'gib_month',
+      quantity: 0.0137,
+      amountMicroUsd: 0,
+      unpricedQuantity: 0.0137,
+    });
+    expect(found.sessions.map((row) => row.equivalent.totalMicroUsd)).toEqual([500_000, 2_058_083]);
+    expect(found.total.equivalent.notRecorded).toEqual(['egress']);
     expect(taskConsumption(consumptionBody(TASK, { truncated: true, measured_at: null }), TASK)).toMatchObject({
       truncated: true,
       measuredAt: null,
@@ -39,6 +50,7 @@ describe('the answer', () => {
     const [session] = body.sessions as Record<string, unknown>[];
     const [vm] = body.workvms as Record<string, unknown>[];
     const [model] = body.models as Record<string, unknown>[];
+    const [resource] = TOTAL_EQUIVALENT.resources;
     const broken: unknown[] = [
       null,
       { ...body, task_id: 'other' },
@@ -65,6 +77,23 @@ describe('the answer', () => {
       { ...body, workvms: [{ ...vm, workvm_id: null }] },
       { ...body, workvms: [{ ...vm, session_id: null }] },
       { ...body, workvms: [{ ...vm, cpu: 'x' }] },
+      { ...body, total: { ...total, equivalent: null } },
+      { ...body, total: { ...total, equivalent: { ...TOTAL_EQUIVALENT, total_micro_usd: -1 } } },
+      { ...body, total: { ...total, equivalent: { ...TOTAL_EQUIVALENT, resources: 'x' } } },
+      { ...body, total: { ...total, equivalent: { ...TOTAL_EQUIVALENT, unpriced: [1] } } },
+      { ...body, total: { ...total, equivalent: { ...TOTAL_EQUIVALENT, not_recorded: null } } },
+      { ...body, total: { ...total, equivalent: { ...TOTAL_EQUIVALENT, resources: ['x'] } } },
+      {
+        ...body,
+        total: { ...total, equivalent: { ...TOTAL_EQUIVALENT, resources: [{ ...resource, resource: 'gpu' }] } },
+      },
+      { ...body, total: { ...total, equivalent: { ...TOTAL_EQUIVALENT, resources: [{ ...resource, unit: 1 }] } } },
+      { ...body, total: { ...total, equivalent: { ...TOTAL_EQUIVALENT, resources: [{ ...resource, quantity: -1 }] } } },
+      {
+        ...body,
+        total: { ...total, equivalent: { ...TOTAL_EQUIVALENT, resources: [{ ...resource, unpriced_quantity: 'x' }] } },
+      },
+      { ...body, sessions: [{ ...session, equivalent: { ...MAIN_EQUIVALENT, held_ms: 1.5 } }] },
     ];
     for (const value of broken) expect(taskConsumption(value, TASK)).toBeNull();
     expect(cpu({ ...CPU, measured_seconds: -1 })).toBeUndefined();
@@ -83,9 +112,9 @@ describe('the answer', () => {
 });
 
 describe('the figures of a task list', () => {
-  const figures = { tokens: 9, value: 8, core_time: 7, memory_peak: 6, runtime: 5 };
+  const figures = { tokens: 9, value: 8, core_time: 7, memory_peak: 6, runtime: 5, equivalent: 10 };
 
-  it('reads the five figures of a row or none', () => {
+  it('reads the six figures of a row or none', () => {
     expect(rowFigures(figures)).toEqual(figures);
     for (const value of [null, 'x', { ...figures, runtime: -1 }, { ...figures, tokens: 1.5 }, { tokens: 1 }])
       expect(rowFigures(value)).toBeNull();

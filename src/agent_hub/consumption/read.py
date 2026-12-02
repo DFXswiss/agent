@@ -16,9 +16,15 @@ of the task) and their work VMs - the split per model, and the breakdown, one ro
   plus the rollups after the fold cursor (the live part of the last hours), so the figures grow while the task works
   and stay after the monitoring retention. `cpu`: the core seconds (integral of the measured use, 1.0 = one core), the
   mean and the peak in cores and the measured seconds; `memory`: the mean and the peak in bytes, the memory time in
-  GiB-hours and the measured seconds. Null when it was never measured - never 0. No price: the platform converts
-  neither into money. `measured_at`: the newest sample of the task's entities (the end of the newest folded bucket
-  once the raw samples are gone), null without any.
+  GiB-hours and the measured seconds. Null when it was never measured - never 0. The measured use is not priced: the
+  equivalent prices the reservation. `measured_at`: the newest sample of the task's entities (the end of the newest
+  folded bucket once the raw samples are gone), null without any.
+- **USD equivalent** (`equivalent`, ADR-477 section 7), per session and for the task: the AI tokens' comparison value
+  (`value_micro_usd`) plus the capacity the session's VMs reserved over the time they were held
+  (`reservation_counter`, each part at the market price of its time, `agent_hub.consumption.prices`): per resource its
+  quantity in the price's unit, the priced amount and the quantity no price was in force for (left out of the total,
+  named "no price"). `held_ms` is the VM time the sessions bore; network egress is not recorded (`not_recorded`). A
+  comparison value at market prices - never money spent, never the charges.
 
 The breakdown is newest first (sessions by creation, work VMs by their last bucket), at most `ROWS_MAX` rows of each
 list (`truncated: true` when one was cut); the summary always covers everything.
@@ -33,6 +39,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.consumption import prices
 from agent_hub.crypto.encoding import format_time
 from agent_hub.monitoring.rollup import BUCKET_SECONDS, FIGURE_NAMES, FIGURES_SQL, SAMPLE_SECONDS
 
@@ -80,10 +87,19 @@ _NEWEST = (
 )
 
 
-ORDERS = ("tokens", "value", "core_time", "memory_peak", "runtime")
-"""The figures a task list can be ordered by (ADR-477 section 4; `agent_hub.tasks.read.list_tasks`), each an integer:
-tokens, the comparison value in micro-USD, the CPU core time in core milliseconds, the memory peak in bytes and the
-runtime of the sessions in milliseconds."""
+_RESERVED = (
+    f"SELECT r.session_id, r.resource, r.quantity, {prices.AMOUNT_SQL} FROM hub.reservation_counter r"
+    " JOIN hub.session s ON s.id = r.session_id LEFT JOIN hub.market_price p ON p.id = r.price_id"
+    " WHERE s.task_id = %s"
+)
+"""Every reservation row of the task's sessions with its amount (null: no price was in force, or `held`)."""
+NOT_RECORDED = ("egress",)
+"""Resources of the equivalent the platform does not record yet (ADR-477 section 7)."""
+
+ORDERS = ("tokens", "value", "core_time", "memory_peak", "runtime", "equivalent")
+"""The figures a task list can be ordered by (ADR-477 sections 4 and 7; `agent_hub.tasks.read.list_tasks`), each an
+integer: tokens, the comparison value in micro-USD, the CPU core time in core milliseconds, the memory peak in bytes,
+the runtime of the sessions in milliseconds and the USD equivalent in micro-USD."""
 _LIVE_ROLLUPS = (
     "FROM hub.metric_rollup r WHERE r.ts >= coalesce((SELECT max(folded_through) FROM hub.metric_rollup_cursor),"
     " '-infinity') AND ((r.entity_kind = 'session' AND r.entity_id IN (SELECT s.id::text FROM hub.session s"
@@ -114,6 +130,12 @@ def order_figures(now: datetime) -> dict[str, str]:
             "(SELECT coalesce(sum(floor(greatest(extract(epoch FROM coalesce(s.ended_at,"
             f" '{format_time(now)}'::timestamptz) - s.created_at), 0) * 1000)), 0)"
             " FROM hub.session s WHERE s.task_id = t.id)::bigint"
+        ),
+        "equivalent": (
+            f"((SELECT coalesce(sum(u.cost_micro_usd), 0) {usage})"
+            f" + (SELECT coalesce(sum({prices.AMOUNT_SQL}), 0) FROM hub.reservation_counter r"
+            " JOIN hub.session s ON s.id = r.session_id JOIN hub.market_price p ON p.id = r.price_id"
+            " WHERE s.task_id = t.id))::bigint"
         ),
     }
 
@@ -222,6 +244,57 @@ def _models(connection: Connection, task: UUID, total: Mapping[str, int], value:
     return sorted(rows, key=lambda row: (-row["tokens"], row["model_id"] is None, row["model_id"] or ""))
 
 
+class Reserved:
+    """The reservation rows of one session or of the task, summed per resource (module docstring)."""
+
+    def __init__(self) -> None:
+        self.held = 0
+        self.quantity: dict[str, int] = {}
+        self.unpriced: dict[str, int] = {}
+        self.amount: dict[str, int] = {}
+
+    def add(self, resource: str, quantity: int, amount: int | None) -> None:
+        if resource == "held":
+            self.held += quantity
+            return
+        self.quantity[resource] = self.quantity.get(resource, 0) + quantity
+        if amount is None:
+            self.unpriced[resource] = self.unpriced.get(resource, 0) + quantity
+        else:
+            self.amount[resource] = self.amount.get(resource, 0) + amount
+
+    def json(self, tokens_micro_usd: int) -> dict[str, Any]:
+        """The `equivalent` object with the tokens' comparison value (module docstring)."""
+        resources = [
+            {
+                "resource": resource,
+                "unit": prices.UNITS[resource],
+                "quantity": self.quantity[resource] / prices.DIVISORS[resource],
+                "amount_micro_usd": self.amount.get(resource, 0),
+                "unpriced_quantity": self.unpriced.get(resource, 0) / prices.DIVISORS[resource],
+            }
+            for resource in prices.PRICED
+            if self.quantity.get(resource, 0) > 0
+        ]
+        return {
+            "total_micro_usd": tokens_micro_usd + sum(self.amount.values()),
+            "tokens_micro_usd": tokens_micro_usd,
+            "resources": resources,
+            "held_ms": self.held,
+            "unpriced": sorted(self.unpriced),
+            "not_recorded": list(NOT_RECORDED),
+        }
+
+
+def reserved(connection: Connection, task: UUID) -> tuple[Reserved, dict[UUID, Reserved]]:
+    """The reservations of the task and of each of its sessions."""
+    total, per_session = Reserved(), dict[UUID, Reserved]()
+    for session, resource, quantity, amount in connection.execute(_RESERVED, (task,)).fetchall():
+        for target in (total, per_session.setdefault(session, Reserved())):
+            target.add(resource, int(quantity), None if amount is None else int(amount))
+    return total, per_session
+
+
 def task_consumption(connection: Connection, task: UUID, now: datetime) -> dict[str, Any]:
     """The answer of `GET /v1/tasks/{task}/consumption` (module docstring); the caller checked `task:read`."""
     entities = entity_figures(connection, task)
@@ -236,6 +309,7 @@ def task_consumption(connection: Connection, task: UUID, now: datetime) -> dict[
         reverse=True,
     )
     sessions: list[dict[str, Any]] = []
+    reserved_total, reserved_of = reserved(connection, task)
     total_ai = dict.fromkeys(AI, 0)
     value = charged = runtime = 0
     bases: set[str] = set()
@@ -267,6 +341,7 @@ def task_consumption(connection: Connection, task: UUID, now: datetime) -> dict[
                 "charged_micro_usd": paid,
                 "cpu": cpu_json(figures),
                 "memory": memory_json(figures),
+                "equivalent": reserved_of.get(session_id, Reserved()).json(cost),
             }
         )
     every: dict[str, Any] | None = None
@@ -289,6 +364,7 @@ def task_consumption(connection: Connection, task: UUID, now: datetime) -> dict[
             "workvm_measured_ms": sum(int(figures["measured_seconds"]) for _id, _s, figures in workvms) * 1000,
             "cpu": cpu_json(every),
             "memory": memory_json(every),
+            "equivalent": reserved_total.json(value),
         },
         "models": _models(connection, task, ai_total, value),
         "sessions": sessions[:ROWS_MAX],

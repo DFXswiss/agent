@@ -485,7 +485,8 @@ def test_the_task_list_orders_by_each_figure(scene: Scene, order: str) -> None:
     while page["next_before"] is not None:
         page = _list(scene.watch, order, limit="1", before=page["next_before"]).json()
         seen += [row["task_id"] for row in page["tasks"]]
-    expected = [scene.task, small, empty] if order == "runtime" else [scene.task, *sorted([small, empty], reverse=True)]
+    tied = [scene.task, *sorted([small, empty], reverse=True)]
+    expected = [scene.task, small, empty] if order == "runtime" else tied
     assert seen == expected
     row = first.json()["tasks"][0]
     totals = scene.body()["total"]
@@ -495,7 +496,13 @@ def test_the_task_list_orders_by_each_figure(scene: Scene, order: str) -> None:
         "core_time": round(totals["cpu"]["core_seconds"] * 1000),
         "memory_peak": totals["memory"]["peak_bytes"],
         "runtime": totals["runtime_ms"],
+        "equivalent": totals["equivalent"]["total_micro_usd"],
     }
+    # without reserved VMs the equivalent is the tokens' comparison value, and the sessions add up to it
+    assert totals["equivalent"]["total_micro_usd"] == totals["value_micro_usd"]
+    assert totals["equivalent"]["total_micro_usd"] == sum(
+        session["equivalent"]["total_micro_usd"] for session in scene.body()["sessions"]
+    )
 
 
 def test_the_figure_order_refuses_a_foreign_cursor(scene: Scene) -> None:

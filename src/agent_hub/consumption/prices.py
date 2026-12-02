@@ -1,0 +1,217 @@
+"""The market prices of the USD equivalent (ADR-477 section 7, 02-data-model.md section 2.8 `market_price`).
+
+A task's USD equivalent prices what it consumed at market prices: a comparison value, never money spent and never a
+charge (the charges are `agent_hub.billing`). The list is kept centrally on the hub, one entry per resource and
+valid-from, each with its source:
+
+| resource | unit        | what is priced                                        | divisor of the quantity        |
+|----------|-------------|-------------------------------------------------------|--------------------------------|
+| `vcpu`   | `vcpu_hour` | vCPUs a VM reserved x the time it was held (vCPU-ms)  | 3 600 000 ms per hour          |
+| `memory` | `gib_hour`  | memory a VM reserved x that time (MiB-ms)             | 1024 MiB x 3 600 000 ms        |
+| `disk`   | `gib_month` | disk a VM reserved x that time (GiB-ms)               | 730 hours per month (the       |
+|          |             |                                                       | providers' month) x 3 600 000  |
+| `mac`    | `hour`      | the time a dedicated Mac was held (ms)                | 3 600 000 ms per hour          |
+| `egress` | `gib`       | network egress                                        | (not recorded yet)             |
+
+AI tokens are not in this list: their equivalent is the usage counters' `cost_micro_usd` (the provider's reported cost
+or the model catalog's list price, one source of truth with the comparison value of section 3).
+
+- `in_force(connection, resource, start, end)`: the prices of the resource over `[start, end)` - the entry in force at
+  `start` (the greatest `valid_from` at or before it) and every later one starting before `end` - as `(price_id,
+  begin, until)` periods covering the interval; `price_id` 0 where no entry was in force.
+- `add(connection, entry, now)`: a new entry, valid from now or later (never the past: what was priced keeps its price);
+  `entries(connection)`: every entry, newest valid-from first.
+- `AMOUNT_SQL`: the micro-USD of one `reservation_counter` row `r` joined with its price `p`, rounded once per row
+  (half away from zero, PostgreSQL's `round(numeric)`): the read and the task list's order use the same expression.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import date, datetime
+from decimal import Decimal, InvalidOperation
+from typing import Any
+
+import psycopg
+
+from agent_hub.crypto.encoding import format_time
+
+Connection = psycopg.Connection[Any]
+HOUR_MS = 3_600_000
+MONTH_HOURS = 730
+UNITS: Mapping[str, str] = {
+    "vcpu": "vcpu_hour",
+    "memory": "gib_hour",
+    "disk": "gib_month",
+    "egress": "gib",
+    "mac": "hour",
+}
+"""The unit of each resource's price."""
+DIVISORS: Mapping[str, int] = {
+    "vcpu": HOUR_MS,
+    "memory": 1024 * HOUR_MS,
+    "disk": MONTH_HOURS * HOUR_MS,
+    "mac": HOUR_MS,
+}
+"""Recorded quantity per unit of the price (module docstring)."""
+PRICED = tuple(DIVISORS)
+"""The resources `reservation_counter` records with a price (besides `held`)."""
+MAX_PRICE = Decimal(1000)
+_TEXT = {"provider": 200, "product": 500, "region": 200}
+_URL = re.compile(r"^https://[^\s]{1,1992}$")
+
+_CASE = " ".join(f"WHEN '{resource}' THEN {divisor}" for resource, divisor in DIVISORS.items())
+AMOUNT_SQL = f"round(r.quantity * p.price_usd * 1000000 / (CASE r.resource {_CASE} END))::bigint"
+"""micro-USD of the row `r` of `reservation_counter` with its price `p` (module docstring)."""
+
+
+class PriceInvalid(ValueError):
+    """An entry that is not a valid market price; the message names the field."""
+
+
+@dataclass(frozen=True)
+class Entry:
+    resource: str
+    price_usd: Decimal
+    provider: str
+    product: str
+    region: str
+    url: str
+    read_on: date
+    valid_from: datetime
+
+
+def checked(
+    resource: str,
+    price_usd: str,
+    source: Mapping[str, str],
+    read_on: str,
+    valid_from: datetime,
+) -> Entry:
+    """An `Entry` of the operator's input, or `PriceInvalid` naming the field: a price without its source is refused."""
+    if resource not in UNITS:
+        raise PriceInvalid(f"resource must be one of {', '.join(UNITS)}")
+    try:
+        price = Decimal(price_usd)
+    except InvalidOperation:
+        raise PriceInvalid("price must be a number in USD") from None
+    if not price.is_finite() or price < 0 or price > MAX_PRICE or price != price.quantize(Decimal("1e-12")):
+        raise PriceInvalid(f"price must be a number from 0 to {MAX_PRICE} USD with at most 12 decimals")
+    for name, longest in _TEXT.items():
+        value = source.get(name, "").strip()
+        if not 1 <= len(value) <= longest:
+            raise PriceInvalid(f"{name} must name the source in 1 to {longest} characters")
+    if not _URL.fullmatch(source.get("url", "")):
+        raise PriceInvalid("url must be the https address of the provider's price list")
+    try:
+        day = date.fromisoformat(read_on)
+    except ValueError:
+        raise PriceInvalid("read-on must be the day the price was read, YYYY-MM-DD") from None
+    return Entry(
+        resource=resource,
+        price_usd=price,
+        provider=source["provider"].strip(),
+        product=source["product"].strip(),
+        region=source["region"].strip(),
+        url=source["url"],
+        read_on=day,
+        valid_from=valid_from,
+    )
+
+
+def add(connection: Connection, entry: Entry, now: datetime) -> int:
+    """Store the entry (module docstring); its ID."""
+    if entry.valid_from < now:
+        raise PriceInvalid("valid-from must not lie in the past: consumption already priced keeps its price")
+    if entry.read_on > now.date():
+        raise PriceInvalid("read-on must not lie in the future")
+    connection.execute("SELECT pg_advisory_xact_lock(hashtext('hub.market_price'))")
+    taken = connection.execute(
+        "SELECT 1 FROM hub.market_price WHERE resource = %s AND valid_from = %s", (entry.resource, entry.valid_from)
+    ).fetchone()
+    if taken is not None:
+        raise PriceInvalid("an entry of this resource is already valid from that time")
+    row = connection.execute(
+        "INSERT INTO hub.market_price (id, resource, unit, price_usd, provider, product, region, url, read_on,"
+        " valid_from, created_at) SELECT COALESCE(max(id), 0) + 1, %s::text, %s::text, %s::numeric, %s::text, %s::text,"
+        " %s::text, %s::text, %s::date, %s::timestamptz, %s::timestamptz"
+        " FROM hub.market_price RETURNING id",
+        (
+            entry.resource,
+            UNITS[entry.resource],
+            entry.price_usd,
+            entry.provider,
+            entry.product,
+            entry.region,
+            entry.url,
+            entry.read_on,
+            entry.valid_from,
+            now,
+        ),
+    ).fetchone()
+    assert row is not None
+    return int(row[0])
+
+
+_COLUMNS = "id, resource, unit, price_usd, provider, product, region, url, read_on, valid_from, created_at"
+
+
+def entry_json(row: tuple[Any, ...]) -> dict[str, Any]:
+    """One entry of `market_price` as the API and the CLI show it (the price as a decimal string, exact)."""
+    price_id, resource, unit, price, provider, product, region, url, read_on, valid_from, created = row
+    return {
+        "price_id": int(price_id),
+        "resource": resource,
+        "unit": unit,
+        "price_usd": format(Decimal(price).normalize(), "f"),
+        "source": {"provider": provider, "product": product, "region": region, "url": url},
+        "read_on": read_on.isoformat(),
+        "valid_from": format_time(valid_from),
+        "created_at": format_time(created),
+    }
+
+
+def entries(connection: Connection) -> list[dict[str, Any]]:
+    """Every entry, newest valid-from first (then resource)."""
+    rows = connection.execute(f"SELECT {_COLUMNS} FROM hub.market_price ORDER BY valid_from DESC, resource").fetchall()
+    return [entry_json(row) for row in rows]
+
+
+def in_force(
+    connection: Connection, resource: str, start: datetime, end: datetime
+) -> list[tuple[int, datetime, datetime]]:
+    """The periods of `[start, end)` with the price of the resource in force (module docstring)."""
+    rows = connection.execute(
+        "(SELECT id, valid_from FROM hub.market_price WHERE resource = %(r)s AND valid_from <= %(s)s"
+        " ORDER BY valid_from DESC LIMIT 1)"
+        " UNION ALL (SELECT id, valid_from FROM hub.market_price WHERE resource = %(r)s AND valid_from > %(s)s"
+        " AND valid_from < %(e)s ORDER BY valid_from)",
+        {"r": resource, "s": start, "e": end},
+    ).fetchall()
+    periods: list[tuple[int, datetime, datetime]] = []
+    current, since = 0, start
+    for price_id, valid_from in rows:
+        if valid_from > since:
+            periods.append((current, since, valid_from))
+            since = valid_from
+        current = int(price_id)
+    periods.append((current, since, end))
+    return periods
+
+
+def shares(total: int, periods: list[tuple[int, datetime, datetime]]) -> list[tuple[int, int]]:
+    """`total` (the milliseconds of an interval a session bore) split over the periods by their length, largest
+    remainder first so the shares add up to `total`: `(price_id, share)` per period (several periods of one price are
+    one share each)."""
+    lengths = [max(int((until - begin).total_seconds() * 1000), 0) for _id, begin, until in periods]
+    whole = sum(lengths)
+    if whole == 0:
+        return [(periods[-1][0], total)]
+    exact = [total * length for length in lengths]
+    found = [value // whole for value in exact]
+    rest = total - sum(found)
+    for index in sorted(range(len(periods)), key=lambda index: (-(exact[index] % whole), index))[:rest]:
+        found[index] += 1
+    return [(periods[index][0], found[index]) for index in range(len(periods))]

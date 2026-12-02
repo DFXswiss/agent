@@ -95,6 +95,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "usage_counter": ("latest", "one row per session: its usage totals"),
         "usage_model_counter": ("latest", "one row per session and model: its usage totals (ADR-477)"),
         "metric_total": ("latest", "one row per session and work VM: its folded CPU and memory totals (ADR-477)"),
+        "reservation_counter": (
+            "latest",
+            "one row per session, VM, resource and price: the capacity it reserved (ADR-477 section 7)",
+        ),
         "user_settings": ("latest", "one row per user"),
         "platform_policy": ("latest", "one row per switch of the platform log"),
         "credit_account": ("latest", "one row per org: its balance"),
@@ -163,6 +167,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "operation_transition": ("record", "the state changes of an operation"),
         "usage_daily": ("record", "usage per org and day"),
         "price_list": ("record", "the price lists (append-only)"),
+        "market_price": ("record", "the market prices of the USD equivalent (append-only, ADR-477 section 7)"),
         "fx_rate": ("record", "the exchange rates (append-only)"),
         "credit_entry": ("record", "the credit bookings (append-only)"),
         "charge": ("record", "the charges (append-only)"),

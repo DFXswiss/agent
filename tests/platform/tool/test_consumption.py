@@ -10,12 +10,13 @@ from typing import Any
 
 import pytest
 
-from agent_platform import tickets, workvm
+from agent_platform import consumption as usage
+from agent_platform import machines, tickets, workvm
 from agent_runner.crypto.encoding import format_time
 from agent_runner.crypto.ids import uuid7
 
 from .conftest import Tool
-from .fakes.consumption import consumption, empty
+from .fakes.consumption import PRICES, consumption, empty
 from .fakes.sessions import add_session, device_event
 from .hubfake import HubFake, User
 from .seeding import assign_device, new_task, reader
@@ -65,13 +66,50 @@ def mac_state(mac_id: str, **changes: Any) -> dict[str, Any]:
     return {**body, **changes}
 
 
+def run_body(run_id: str) -> dict[str, Any]:
+    """A passed test run that waited 12 min 16 s for its VM and ran 9 s (the owner's case of ADR-477 section 6)."""
+    return {
+        "run_id": run_id,
+        "operation_id": uuid7(),
+        "kind": "unit",
+        "command": "pytest -q",
+        "cwd": "/workspace",
+        "size": "standard",
+        "state": "passed",
+        "exit_code": 0,
+        "started_at": at(800),
+        "ended_at": at(50),
+        "duration_ms": 9066,
+        "ready_ms": 736_065,
+        "summary": None,
+        "log": None,
+        "tail": "",
+        "reason": None,
+    }
+
+
+JOB: dict[str, Any] = {
+    "workvm_id": "wvm-0a1b2c3d",
+    "job_id": "j-000000000001",
+    "kind": "exec",
+    "command": "make test",
+    "state": "exited",
+    "exit_code": 0,
+    "started_at": at(30),
+    "ended_at": at(20),
+    "duration_ms": 10_000,
+    "output": "",
+    "output_bytes": 0,
+}
+
+
 @pytest.fixture
 def fixed_now(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(workvm, "now_ms", lambda: NOW_MS)
 
 
 @pytest.mark.usefixtures("fixed_now")
-def test_task_usage(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:
+def test_task_usage(tool: Tool, hub: HubFake, account: User) -> None:
     _org, wg, device = assign_device(tool, hub, account)
     task = new_task(tool, wg)
     code, shown = tool.run("task", "usage", "--task", task)
@@ -80,6 +118,7 @@ def test_task_usage(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> 
         "ok": True,
         **empty(task) | {"at": shown["at"]},
         "runtime": {"sessions_ms": 0, "workvms_ms": 0, "workvms": 0, "macs_ms": 0, "macs": 0, "running": False},
+        "machines": machines.machines([], [], [], NOW_MS),
         "locked": 0,
         "invalid": 0,
         "unverified": 0,
@@ -108,6 +147,19 @@ def test_task_usage(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> 
         "running": True,
     }
     assert (shown["invalid"], shown["unverified"], shown["locked"]) == (1, 0, 0)
+    # the test runs and work VM jobs with their waiting and run time (ADR-477 section 6)
+    run = run_body("tr-000000000001")
+    device_event(hub, account, device, "test.run", run, **place)
+    job = {**JOB, "workvm_id": "wvm-0000000b", "started_at": at(50)}
+    device_event(hub, account, device, "workvm.run", job, **place)
+    device_event(hub, account, device, "test.run", {"run_id": "x"}, **place)
+    shown = tool.run("task", "usage", "--task", task)[1]
+    found = shown["machines"]
+    assert [(row["run_id"], row["waiting_ms"], row["run_ms"], row["result"]) for row in found["test_runs"]] == [
+        ("tr-000000000001", 736_065, 9066, "passed")
+    ]
+    assert [(row["job_id"], row["result"], row["cpus"]) for row in found["jobs"]] == [("j-000000000001", "exited", 2)]
+    assert (found["summary"]["test_runs"], found["summary"]["jobs"], shown["invalid"]) == (1, 1, 2)
     # only released Macs and deleted VMs: nothing runs any more
     device_event(hub, account, device, "workvm.state", {**vm_state("wvm-0a1b2c3d"), "state": "deleted"}, **place)
     device_event(hub, account, device, "mac.state", {**mac_state("mac-0a1b2c3d"), "state": "released"}, **place)
@@ -122,20 +174,51 @@ def test_task_usage(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> 
         200,
         {"events": everything, "next_after": None},
     )
-    other_kinds = [item for item in everything if item["event"]["header"]["kind"] not in ("workvm.state", "mac.state")]
+    other_kinds = [item for item in everything if item["event"]["header"]["kind"] not in usage.PARSERS]
     assert tool.run("task", "usage", "--task", task)[1]["unverified"] == 2 + len(other_kinds)
     del hub.hooks[("GET", f"/v1/scopes/{wg}/events")]
     hub.wraps[:] = [wrap for wrap in hub.wraps if wrap["scope"] != "wg" or wrap["recipient_id"] != account.id]
     locked = tool.run("task", "usage", "--task", task)[1]
     assert (locked["locked"], locked["runtime"]["workvms"]) == (7, 0)
-    # refusals: malformed, unknown and foreign IDs, an answer of another task or without its counts
+
+
+@pytest.mark.usefixtures("fixed_now")
+def test_task_usage_refusals(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:
+    """Malformed, unknown and foreign IDs, an answer of another task or without its counts or its equivalent."""
+    _org, wg, _device = assign_device(tool, hub, account)
+    task = new_task(tool, wg)
+    answer = empty(task)
     assert tool.run("task", "usage", "--task", "x")[1]["error"] == "invalid_argument"
     assert tool.run("task", "usage", "--task", uuid7())[1]["hub_error"] == "not_found"
     other, _bob, _org, _wg = reader(tool, hub, tmp_path)
     assert other.run("task", "usage", "--task", task)[1]["hub_error"] == "not_found"
-    for broken in ({**answer, "task_id": uuid7()}, {**answer, "total": None}, {**answer, "total": {"tokens": 1}}):
+    without_equivalent = {**answer, "total": {**answer["total"], "equivalent": None}}
+    no_total = {**answer, "total": {**answer["total"], "equivalent": {"total_micro_usd": "x"}}}
+    for broken in (
+        {**answer, "task_id": uuid7()},
+        {**answer, "total": None},
+        {**answer, "total": {"tokens": 1}},
+        without_equivalent,
+        no_total,
+    ):
         consumption(hub).answers[task] = broken
         assert tool.run("task", "usage", "--task", task)[1]["reason"] == "response_invalid"
+
+
+def test_the_market_prices(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:
+    """ADR-477 section 7: an admin reads the market price list with the source of every price; nobody else."""
+    org, _wg, _device = assign_device(tool, hub, account)
+    code, shown = tool.run("market-prices", "--org", org)
+    assert code == 0, shown
+    assert (shown["prices"], shown["in_force"]["vcpu"]) == (PRICES["prices"], 1)
+    assert (shown["currency"], shown["invalid"]) == ("USD", 0)
+    other, _bob, _org, _wg = reader(tool, hub, tmp_path)
+    assert other.run("market-prices", "--org", org)[1]["hub_error"] == "not_found"
+    hub.hooks[("GET", f"/v1/orgs/{org}/market-prices")] = lambda body, request: (200, {"prices": None})
+    assert tool.run("market-prices", "--org", org)[1]["reason"] == "response_invalid"
+    broken = {"prices": [*PRICES["prices"], {"price_id": 2}], "in_force": {}}
+    hub.hooks[("GET", f"/v1/orgs/{org}/market-prices")] = lambda body, request: (200, broken)
+    assert tool.run("market-prices", "--org", org)[1]["invalid"] == 1
 
 
 def test_the_consumption_orders_of_the_task_lists() -> None:
