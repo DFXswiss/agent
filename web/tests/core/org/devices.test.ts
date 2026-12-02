@@ -16,6 +16,7 @@ import {
   capacityDetails,
   capacityUse,
   type Capacity,
+  cpuUse,
   deviceLabel,
   deviceRows,
   enrollCommand,
@@ -25,6 +26,8 @@ import {
   loadCandidates,
   listedRows,
   loadOrgDevices,
+  lowReasons,
+  memoryShort,
   renameDevice,
   selectDeviceLabels,
   sessionsPerVm,
@@ -179,6 +182,43 @@ describe('labels, the command and capacity', () => {
     expect(sessionsPerVm({ ...CAPACITY, sessions_per_vm: 0 })).toBeNull();
     expect(sessionsPerVm(CAPACITY)).toBeNull();
     expect(sessionsPerVm(null)).toBeNull();
+  });
+
+  it('reads the CPU load, the free memory and the reasons of the warning by the runner’s rule (DEVICE-CPU)', () => {
+    const busy = {
+      ...CAPACITY,
+      vm_memory_budget_mib: 499_712,
+      cpus: 36,
+      memory_free_mib: 265_216,
+      cpu_load_pct: 167,
+      cpu_load_max_pct: 94,
+    };
+    expect(cpuUse(busy)).toEqual({ load: 60.12, bound: 33.84, cores: 36, share: 1, short: true });
+    expect(cpuUse({ ...busy, cpu_load_pct: 94 })).toMatchObject({ share: 0.94, short: false });
+    expect(memoryShort(busy)).toBe(false);
+    expect(lowReasons(busy)).toEqual(['cpu']);
+    // the tenth of the RAM above the reserve in exact integers: 49 971.2 MiB
+    expect(memoryShort({ ...busy, memory_free_mib: 49_971 })).toBe(true);
+    expect(memoryShort({ ...busy, memory_free_mib: 49_972 })).toBe(false);
+    expect(memoryShort({ ...busy, vm_memory_budget_mib: 0, memory_free_mib: 0 })).toBe(true);
+    expect(lowReasons({ ...busy, memory_free_mib: 0 })).toEqual(['cpu', 'memory']);
+    expect(lowReasons({ ...busy, cpu_load_pct: 10, memory_free_mib: 0 })).toEqual(['memory']);
+    // the cores stand in the CPU bar, so not in the details as well
+    expect(capacityDetails(busy)).toEqual([]);
+    expect(capacityDetails({ ...busy, cpu_load_pct: undefined } as unknown as Capacity)).toEqual([['cpus', 36]]);
+    // a runner that does not report them (or a malformed or incomplete report): no CPU bar, no reason
+    for (const capacity of [
+      CAPACITY,
+      { ...busy, cpus: undefined },
+      { ...busy, cpus: 0 },
+      { ...busy, cpu_load_pct: -1 },
+      { ...busy, cpu_load_max_pct: 1.5 },
+    ] as Capacity[]) {
+      expect(cpuUse(capacity)).toBeNull();
+    }
+    expect(memoryShort(CAPACITY)).toBeNull();
+    expect(memoryShort({ ...busy, memory_free_mib: -1 })).toBeNull();
+    expect(lowReasons(CAPACITY)).toEqual([]);
   });
 });
 

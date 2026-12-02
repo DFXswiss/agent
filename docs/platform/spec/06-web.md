@@ -1080,8 +1080,14 @@ Without a switch by hand the VM stays on its version; a switch continues the ses
 ### 7.3 Devices (`/o/:org/devices`)
 
 - List (windowed, §7.1; newest device first): label (decrypted `device.profile`), kind (platform/org), online state,
-  last seen, agent version, assigned workgroups (chips bounded as in §7.1) or **"Whole organization"**, capacity bar,
-  **capacity-low badge** when `capacity_low` (`03-api.md` §4.6.2), and the details CPUs, memory, free disk, running
+  last seen, agent version, assigned workgroups (chips bounded as in §7.1) or **"Whole organization"**, two capacity
+  bars of one style, one under the other – memory ("229 of 488 GiB memory in use") and, when the runner reports its
+  load, CPU ("CPU load 60 of 36 cores · limit 34": the 1-minute load and the bound up to which the device starts new
+  VMs, in cores) – each red while that input is short by the runner's rule (DEVICE-CPU; the memory bar of a runner
+  that does not report its free memory follows `capacity_low`), the **capacity-low badge** when `capacity_low`
+  (`03-api.md` §4.6.2) with its reason ("Capacity low: CPU", "…: memory", "…: CPU and memory"; without a reason for a
+  runner that reports neither input) and its (i): the rule with the device's load, bound, free memory and threshold,
+  and the details CPUs (only while there is no CPU bar, which names the cores; §12.3b), memory, free disk, running
   VMs, active sessions, the limits "sessions per VM" and "VMs" and, per VM, its workgroup and sessions ("vm-… ·
   Research · 3 of 16 sessions") (ADR-075). The rows come from the verified log, the presence from the hub's list (pages of
   200, newest enrolment first, §7.1): while older pages exist the list ends with the last device the loaded pages

@@ -90,12 +90,12 @@ export const DETAIL_FIELDS = [
 ] as const;
 export type DetailField = (typeof DETAIL_FIELDS)[number];
 
-/** `[field, value]` of every reported detail (malformed values are left out). */
+/** `[field, value]` of every reported detail (malformed values are left out); the cores only while there is no CPU bar
+ *  (`cpuUse`), which names them (one presentation per piece of information, 06-web.md section 12.3b). */
 export function capacityDetails(capacity: Capacity): [DetailField, number][] {
   const record = capacity as unknown as Record<string, unknown>;
-  return DETAIL_FIELDS.flatMap((field): [DetailField, number][] =>
-    count(record[field]) ? [[field, record[field]]] : [],
-  );
+  const shown = cpuUse(capacity) === null ? DETAIL_FIELDS : DETAIL_FIELDS.filter((field) => field !== 'cpus');
+  return shown.flatMap((field): [DetailField, number][] => (count(record[field]) ? [[field, record[field]]] : []));
 }
 
 /** A live VM of a workgroup on a device with its occupying sessions (`GET /v1/orgs/{org}/devices`, `vms`). */
@@ -180,6 +180,56 @@ export function capacityUse(capacity: Capacity): { readonly used: number; readon
   const budget = capacity.vm_memory_budget_mib;
   const used = Math.min(budget, Math.max(0, capacity.vm_memory_used_mib));
   return { used: Math.round(used / 1024), total: Math.round(budget / 1024), share: budget === 0 ? 0 : used / budget };
+}
+
+/** The CPU of a device as its runner reports it (contracts/changes/DEVICE-CPU.md). */
+export interface CpuUse {
+  /** The 1-minute load and the admission's bound for it, in cores. */
+  readonly load: number;
+  readonly bound: number;
+  readonly cores: number;
+  /** The busy share of the cores (at most 1). */
+  readonly share: number;
+  /** The load is over the bound: the device admits no VM now (the runner's and the hub's rule). */
+  readonly short: boolean;
+}
+
+/** The device's CPU load and the admission's bound in cores, null while the runner does not report both and its
+ *  cores. Over the bound exactly when `cpu_load_pct > cpu_load_max_pct` (the hub's `Capacity.cpu_short`). */
+export function cpuUse(capacity: Capacity): CpuUse | null {
+  const { cpus: cores, cpu_load_pct: load, cpu_load_max_pct: bound } = capacity;
+  if (!count(cores) || cores === 0 || !count(load) || !count(bound)) return null;
+  return {
+    load: (load * cores) / 100,
+    bound: (bound * cores) / 100,
+    cores,
+    share: Math.min(load / 100, 1),
+    short: load > bound,
+  };
+}
+
+/** The share of the RAM above the reserve under which the memory is short (the runner's `LOW_FRACTION`). */
+export const LOW_DIVISOR = 10;
+
+/** Whether less than a tenth of the RAM above the reserve is free for a new VM (`memory_free_mib`; a device without
+ *  that RAM is short – the hub's `Capacity.memory_short`); null while the runner does not report it. */
+export function memoryShort(capacity: Capacity): boolean | null {
+  const free = capacity.memory_free_mib;
+  if (!count(free)) return null;
+  const budget = capacity.vm_memory_budget_mib;
+  return budget === 0 || free * LOW_DIVISOR < budget;
+}
+
+/** What makes a device's capacity low. */
+export type LowReason = 'cpu' | 'memory';
+
+/** The reasons of the capacity warning (`capacity_low`, 03-api.md section 4.6.2) by the inputs the runner reports:
+ *  the CPU first, then the memory; empty for a runner that reports neither (the hub then judges by its VM slots). */
+export function lowReasons(capacity: Capacity): LowReason[] {
+  return [
+    ...(cpuUse(capacity)?.short === true ? (['cpu'] as const) : []),
+    ...(memoryShort(capacity) === true ? (['memory'] as const) : []),
+  ];
 }
 
 // --- rows ---

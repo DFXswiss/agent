@@ -1,6 +1,7 @@
 // Devices of an organization (06-web.md section 7.3, route `/o/:org/devices`, right org:member, edit: admin). The list
 // is the verified log's (labels from `device.profile`, kind, assigned workgroups) with what the hub reports: online,
-// last seen, agent version, a capacity bar and the capacity-low badge (03-api.md section 4.6.2). The hub list is read
+// last seen, agent version, a memory and a CPU bar and the capacity-low badge with its reason and its (i)
+// (`Capacity.tsx`, 03-api.md section 4.6.2). The hub list is read
 // again whenever the verified log changes (a device enrolled live, an assignment) and every `POLL_MS` for presence –
 // only while the tab is visible (a hidden tab spends no requests of the rate limit); it reads again when it is shown.
 //
@@ -29,7 +30,6 @@ import {
   canAssignToOrg,
   canManageDevices,
   capacityDetails,
-  capacityUse,
   DEVICE_PROFILE,
   deviceRows,
   type DeviceRow,
@@ -57,6 +57,7 @@ import { PagedNotes } from '../members/PagedNotes';
 import { type PagedList, usePagedList } from '../members/usePagedList';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import { AddDevice } from './AddDevice';
+import { CapacityBars, CapacityLow } from './Capacity';
 import { AssignOrgDialog, AssignPlatformDialog, AssignToWorkgroupDialog, RenameDialog } from './dialogs';
 import { deviceName } from './parts';
 
@@ -101,29 +102,6 @@ function useHubDevices(org: string, head: string | null): PagedList<HubDevice> {
 }
 
 const NO_HUB: readonly HubDevice[] = [];
-
-function CapacityBar({ hub }: { readonly hub: HubDevice }) {
-  const { t } = useI18n();
-  const use = capacityUse(hub.capacity);
-  return (
-    <div className="flex flex-col gap-1" data-testid="devices.item.capacity">
-      <div
-        role="meter"
-        aria-valuemin={0}
-        aria-valuemax={use.total}
-        aria-valuenow={use.used}
-        aria-label={t('devices.capacity', { used: use.used, total: use.total })}
-        className="h-2 w-full max-w-xs overflow-hidden rounded bg-gray-200"
-      >
-        <div
-          className={hub.capacity_low ? 'h-full bg-red-700' : 'h-full bg-blue-700'}
-          style={{ width: `${Math.round(use.share * 100)}%` }}
-        />
-      </div>
-      <span className="text-sm text-gray-700">{t('devices.capacity', { used: use.used, total: use.total })}</span>
-    </div>
-  );
-}
 
 /** The capacity details the runner reports (ADR-075 section 2); memory and disk in GiB. */
 function CapacityDetails({ hub }: { readonly hub: HubDevice }) {
@@ -202,11 +180,7 @@ function DeviceRowView({ item }: { readonly item: DeviceEntry }) {
         <span className="text-sm" data-testid="devices.item.online" data-online={String(hub?.online ?? false)}>
           {hub === null ? t('devices.presence.unknown') : hub.online ? t('devices.online') : t('devices.offline')}
         </span>
-        {hub?.capacity_low === true && (
-          <span className="rounded bg-red-100 px-2 text-sm text-red-900" data-testid="devices.item.capacity-low">
-            {t('devices.capacity-low')}
-          </span>
-        )}
+        {hub?.capacity_low === true && <CapacityLow hub={hub} />}
         {row.decertified && (
           <span className="rounded bg-red-100 px-2 text-sm text-red-900" data-testid="devices.item.decertified">
             {t('devices.decertified')}
@@ -225,7 +199,7 @@ function DeviceRowView({ item }: { readonly item: DeviceEntry }) {
           <span data-testid="devices.item.version">{t('devices.version', { version: hub.agent_version })}</span>
         </div>
       )}
-      {hub !== null && <CapacityBar hub={hub} />}
+      {hub !== null && <CapacityBars hub={hub} />}
       {hub !== null && <CapacityDetails hub={hub} />}
       {hub !== null && <VmList hub={hub} wgName={wgName} />}
       <Chips
