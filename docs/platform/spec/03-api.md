@@ -457,7 +457,7 @@ For the kinds `github` and `claude_subscription` (KOR-69, ADR-090: further Claud
 | `POST /v1/notifications/read` | user | `{ids:[…]}` or `{all:true}` → `{}` |
 | `GET /v1/push/key` | user | → `{public_key}` (b64u of the hub's VAPID P-256 point, RFC 8292; created on first use, used for nothing but push) |
 | `GET /v1/me/push-subscriptions` | user | → `{subscriptions:[{subscription_id,service,created_at,last_used_at,endpoint_sha256}]}` oldest first; never the endpoint |
-| `POST /v1/me/push-subscriptions` | user | `{endpoint,keys:{p256dh,auth},lang}` → `{subscription_id}`; upsert by endpoint (the same browser keeps its ID and moves to the user signed in); `https` on a known push service only, keys a P-256 point and a 16-byte secret, else `400 request_invalid`; at most 20 per user, the oldest gives way |
+| `POST /v1/me/push-subscriptions` | user | `{endpoint,keys:{p256dh,auth},lang}` → `{subscription_id}`; upsert by endpoint (the same browser keeps its ID and moves to the user signed in); `https` on a known push service only, keys a P-256 point and a 16-byte secret, else `400 request_invalid`; at most 20 per user, the one stored least recently gives way |
 | `DELETE /v1/me/push-subscriptions/{id}` | user | → `{}`; an unknown or foreign ID is `404 not_found` |
 
 Notification fan-out on `whiteboard.entry` with `notify:true`: recipients = all users with read right on the

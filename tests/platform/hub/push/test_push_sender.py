@@ -88,7 +88,8 @@ def user(hub: HubHarness) -> Actor:
     [
         ("task.idle", None, "done"),
         ("task.failed", None, "failed"),
-        ("task.reply", "completed", "reply"),
+        ("task.reply", "completed", "done"),
+        ("task.reply", "0193002d-0000-7000-8000-000000000042", "reply"),
         ("task.attention", "needs_decision:question:3", "answer"),
         ("task.attention", "needs_decision:approval:1", "answer"),
         ("task.attention", "needs_decision:assigned:1", "assigned"),

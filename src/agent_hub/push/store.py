@@ -43,16 +43,18 @@ def key(connection: Any, now: datetime) -> tuple[bytes, bytes]:
 def save(
     connection: Any, user: UUID, subscription: webpush.Subscription, lang: str, now: datetime
 ) -> tuple[UUID, bool]:
-    """Store `subscription` for `user` (module docstring); `(ID, created)`. One statement for a new and a known
-    endpoint, so two windows that post the same new subscription at once both succeed; then the user's rows beyond
-    `PER_USER` give way, those stored least recently first (also when a browser moved to this user)."""
+    """Store `subscription` for `user` (module docstring); `(ID, created)` - created: the row is new for this user (a
+    new endpoint, or a browser that moved here from another user). One statement for a new and a known endpoint, so
+    two windows that post the same new subscription at once both succeed; then the user's rows beyond `PER_USER` give
+    way, those stored least recently first (also when a browser moved to this user)."""
     stored = connection.execute(
-        "INSERT INTO hub.push_subscription (id, user_id, endpoint, service, p256dh, auth, lang, created_at, updated_at)"
+        "WITH previous AS (SELECT user_id FROM hub.push_subscription WHERE endpoint = %(endpoint)s)"
+        " INSERT INTO hub.push_subscription (id, user_id, endpoint, service, p256dh, auth, lang, created_at, updated_at)"
         " VALUES (%(id)s, %(user)s, %(endpoint)s, %(service)s, %(p256dh)s, %(auth)s, %(lang)s, %(now)s, %(now)s)"
         " ON CONFLICT (endpoint) DO UPDATE SET user_id = EXCLUDED.user_id, service = EXCLUDED.service,"
         " p256dh = EXCLUDED.p256dh, auth = EXCLUDED.auth, lang = EXCLUDED.lang,"
         " updated_at = GREATEST(hub.push_subscription.created_at, EXCLUDED.updated_at)"
-        " RETURNING id, (xmax = 0)",
+        " RETURNING id, (xmax = 0 OR (SELECT user_id FROM previous) IS DISTINCT FROM %(user)s)",
         {
             "id": UUID(uuid7(int(now.timestamp() * 1000))),
             "user": user,

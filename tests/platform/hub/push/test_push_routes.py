@@ -121,6 +121,11 @@ def test_a_browser_moves_to_the_user_signed_in(hub: HubHarness, user: Actor, wor
     assert _subscribe(other, _body()) == subscription_id
     assert _list(user) == []
     assert [row["subscription_id"] for row in _list(other)] == [subscription_id]
+    created = _rows(
+        hub,
+        "SELECT detail->>'created' FROM hub.audit WHERE action = 'notification.push_subscribe' ORDER BY seq",
+    )
+    assert created == [("true",), ("true",)]  # new for each of the two users
 
 
 def test_the_oldest_gives_way_beyond_the_limit(hub: HubHarness, user: Actor) -> None:

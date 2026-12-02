@@ -37,6 +37,8 @@ TTL_SECONDS = 24 * 3600
 """How long a push service keeps a message for a browser that is offline."""
 SEND_TIMEOUT_SECONDS = 10.0
 ANSWER_REASONS = frozenset({"question", "approval"})
+COMPLETED_REF = "completed"
+"""The `ref` of the `task.reply` row written when an assigned task is closed (`agent_hub.notifications.rules`)."""
 VARIANTS = {"task.idle": "done", "task.failed": "failed", "task.attention": None, "task.reply": "reply"}
 """The pushed kinds and their variant (`task.attention`: by its reference, `variant`)."""
 _context: dict[str, Any] = {}
@@ -54,6 +56,8 @@ def variant(kind: str, ref: str | None) -> str | None:
     """The variant of a notification, None for a notification that is not pushed."""
     if kind not in VARIANTS:
         return None
+    if kind == "task.reply" and ref == COMPLETED_REF:
+        return "done"  # the close of an assigned task reaches the other party: the task is done (ADR-351)
     fixed = VARIANTS[kind]
     if fixed is not None:
         return fixed
