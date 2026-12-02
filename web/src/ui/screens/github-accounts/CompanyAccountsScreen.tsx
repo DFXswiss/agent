@@ -30,6 +30,7 @@ import { useIdentities, useIdentityText } from '../../settings/sections/github/i
 import { useReason } from '../../settings/sections/github/reason';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import { ChangeFailed } from './Outdated';
+import '../../../core/i18n/lazy/identities';
 
 const BUTTON = 'min-h-11 rounded border border-gray-400 px-3 text-sm';
 

@@ -11,6 +11,7 @@ import { useI18n } from '../i18n';
 import { useAppEnv } from '../shell/context';
 import { useIdentities, useIdentityText } from '../settings/sections/github/identities';
 import { useOrgView } from '../screens/tasks/hooks';
+import '../../core/i18n/lazy/identities';
 
 export const AUTOMATIC = '';
 

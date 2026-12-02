@@ -328,6 +328,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
 | E-47 | [E-47](../KONZEPT.md#e-47) | A desktop icon on the Mac starts a local agent: every double click creates a new, independent tmux session running Claude Code on the user's own computer, opens the local terminal and registers the session at agent.dfx.swiss, where it is a visible task; the same tmux session is watched and operated both locally (in the terminal) and in the browser, there as text only after E-46 (Claude Code's text log and a text input of its starter, no terminal recording, no keystrokes); closing the terminal window leaves Claude Code running, existing sessions can be reopened at any time, several run in parallel, no choice of existing sessions at start in V1. | gebaut | [ADR-308](../adr/308-local-agent-desktop-launcher.md) (LCL-01) |
 | E-48 | E-48, entry in [part B](../KONZEPT.md#teil-b--regeln-und-entscheide-des-auftraggebers) pending the owner's word | Every user keeps personal harness rules on agent.dfx.swiss (web and agent tool), stored centrally per user and sealed end to end; every new session of the user has them in its context without being asked – on DFX devices, own devices and in the Claude Code sessions of the user's own computer, in every repository – like a personal global `CLAUDE.md`. | gebaut | [ADR-344](../adr/344-personal-harness-rules.md) |
 | E-49 | [E-49](../KONZEPT.md#e-49) | An AI agent acting for a user has the same standing as that user: whatever the user may do on the platform, the agent may do in the same way and with the same effect (same rights, same checks, same attribution in audit, consumption and GitHub), also under an own identity of the agent; an inequality is allowed only where a written exception names the case and the reason (WebAuthn ceremonies, the person's passkey approval of a new main orchestrator, solving a check for humans), any other is a defect. | teils | [ADR-056](../adr/056-delegated-agent-access.md), `agent_hub/agents/scope.py`, [agent-parity.md](../agent-parity.md); open: text input of a local session and consumption per person for an agent with its own identity ([KONZEPT part D](../KONZEPT.md#d-offen)) |
+| E-50 | [E-50](../KONZEPT.md#e-50) | Everything a session needs – passwords, tokens, keys, connected accounts, subscriptions, settings – is stored centrally on agent.dfx.swiss and available from there on every device of the platform, without a manual step of a user or operator per device; nothing of it lives only on one device, only in one browser or only with one local agent. | offen | every deviation in [KONZEPT part D](../KONZEPT.md#d-offen) |
 
 ## R-P Assignment guardrails (`PROJECT.md`)
 
@@ -369,7 +370,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
 | R-14 | 7 |
 | R-15 | 3 |
 | R-P | 13 |
-| **Total** | **153** (130 from Grundprinzip and §1–§12 and idea 26); R-16 (24 rows) and R-E (36 rows) are tracked separately |
+| **Total** | **153** (130 from Grundprinzip and §1–§12 and idea 26); R-16 (24 rows) and R-E (37 rows) are tracked separately |
 
 Every row of R-0 to R-13 names at least one `E2E-*` test; R-14, R-15 and R-P rows name the test or gate that
 proves the decision. Every milestone of `09-milestones.md` lists the R-IDs that must be green at its exit; the

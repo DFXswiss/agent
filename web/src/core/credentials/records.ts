@@ -39,7 +39,7 @@ import { type RequestsContext, RequestError } from '../requests/client';
 import { type CredentialEntry, setCredentials } from '../store/slices/credentials';
 
 export type CredentialKind =
-  'github' | 'anthropic_api_key' | 'claude_subscription' | 'mailbox' | 'dfx_debug' | 'personal_rules';
+  'github' | 'anthropic_api_key' | 'claude_subscription' | 'mailbox' | 'dfx_debug' | 'personal_rules' | 'kas';
 export const CREDENTIAL_KINDS = KINDS as readonly CredentialKind[];
 
 export const isCredentialKind = (value: unknown): value is CredentialKind =>
@@ -179,6 +179,24 @@ export const isDfxDebugBody = (value: unknown): value is DfxDebugBody =>
   typeof value.api_url === 'string' &&
   API_URL_RE.test(value.api_url);
 
+/** The login of the user's KAS account at the mail provider (`subscriptions mailbox --from-kas` of the agent tool,
+ *  11-agent-access.md section 8.4): written by the agent tool only; the web lists, rotates and deletes it. */
+export interface KasBody {
+  readonly login: string;
+  readonly password: string;
+}
+
+const KAS_LOGIN_RE = /^[a-z0-9]{1,32}$/;
+
+export const isKasBody = (value: unknown): value is KasBody =>
+  isRecord(value) &&
+  keysAre(value, ['login', 'password']) &&
+  typeof value.login === 'string' &&
+  KAS_LOGIN_RE.test(value.login) &&
+  typeof value.password === 'string' &&
+  [...value.password].length >= 1 &&
+  [...value.password].length <= 1024;
+
 export const MAILBOX_FIELDS = ['imap_host', 'imap_port', 'imap_user', 'imap_password', 'email'] as const;
 export type MailboxForm = Readonly<Record<(typeof MAILBOX_FIELDS)[number], string>>;
 
@@ -202,6 +220,7 @@ const BODY_CHECKS: Readonly<Record<CredentialKind, (value: unknown) => boolean>>
   mailbox: isMailboxBody,
   dfx_debug: isDfxDebugBody,
   personal_rules: isPersonalRulesBody,
+  kas: isKasBody,
 };
 
 /** Whether `body` is exactly what `contracts/credentials/<kind>.json` allows. */
@@ -222,7 +241,8 @@ export type Summary =
     }
   | { readonly kind: 'mailbox'; readonly email: string; readonly host: string }
   | { readonly kind: 'dfx_debug'; readonly apiUrl: string; readonly wgs: readonly string[] }
-  | { readonly kind: 'personal_rules'; readonly characters: number };
+  | { readonly kind: 'personal_rules'; readonly characters: number }
+  | { readonly kind: 'kas'; readonly login: string };
 
 /** The non-secret part of a checked body (`validBody`). */
 export function summarize(kind: CredentialKind, body: unknown): Summary {
@@ -245,6 +265,8 @@ export function summarize(kind: CredentialKind, body: unknown): Summary {
       return { kind, apiUrl: value.api_url as string, wgs: (value as unknown as DfxDebugBody).use?.wgs ?? [] };
     case 'personal_rules':
       return { kind, characters: [...(value.text as string)].length };
+    case 'kas':
+      return { kind, login: value.login as string };
   }
 }
 
