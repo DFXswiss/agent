@@ -149,6 +149,19 @@ def test_no_report_to_an_older_hub(store_dsn: str, github: GitHub, tmp_path: Any
     run10(store_dsn, github, tmp_path, body)
 
 
+def test_a_failed_pre_check_names_what_failed() -> None:
+    """HOT-52, from operations: a merge commit was refused after eleven minutes with only "A pre-check of the operation
+    failed."; the answer now says whether GitHub refused a request (its kind and status) or the platform failed."""
+    from agent_runner.github.client import GitHubError  # noqa: PLC0415
+
+    github = pipeline_module.precheck_message(GitHubError("unprocessable", status=422, message="secret text"))
+    assert "GitHub answered unprocessable, HTTP 422" in github
+    assert "secret text" not in github  # GitHub's text is never passed on
+    assert "(TimeoutError)" in pipeline_module.precheck_message(TimeoutError())
+    assert pipeline_module._detail(GitHubError("forbidden", status=403)) == " kind=forbidden status=403"
+    assert pipeline_module._detail(ValueError()) == ""
+
+
 def test_the_keeper_waits_while_operations_wait_for_github(monkeypatch: pytest.MonkeyPatch) -> None:
     class Pipeline:
         waiting = True

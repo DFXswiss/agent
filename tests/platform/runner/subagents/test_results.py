@@ -216,6 +216,22 @@ def test_a_pending_call_is_answered_once_and_parallel_reads_are_bounded(rig: Rig
         answers = found.guest_answers()[before:]
         assert sum(1 for _name, (_p, a) in answers if a["status"] == "error") == 1
         assert controller.reading == {}
+        # HOT-52: reads that wait (`wait_seconds`) never use a slot - an agent following its pending operations is not
+        # refused, and the other reads keep their four
+        gate = asyncio.Event()
+        controller.tools["get_operation"] = slow
+        lines = len(found.lines)
+        for n in range(8):
+            controller.spawn_query(row, session, f"w-{n}", "get_operation", {"operation_id": "x", "wait_seconds": 30})
+        for n in range(4):
+            controller.spawn_query(row, session, f"r-{n}", "list_tasks", {})
+        for _ in range(5):
+            await asyncio.sleep(0)
+        assert not any("query_refused" in line for line in found.lines[lines:])
+        assert controller.reading == {parent: 4}
+        gate.set()
+        await found.settle_queries()
+        assert controller.reading == {}
         # the memory of answered calls is bounded
         controller_module.PENDING_MEMORY, saved = 2, controller_module.PENDING_MEMORY
         try:

@@ -129,17 +129,25 @@ changed, `scripts/affected_tests.py`, plus the top-level tests; anything it cann
 The owner's rule: Warten auf Platz ist immer ein Fehler. Instructions to sessions arrived late or not at all on the
 evening of 2026-12-01. Changed against the decision above:
 
-- **No slots** (§2 "Slots" is withdrawn): `github.heavy` is gone. No whole-repository walk waits for a place; the walks
-  run in the `bulkio` pool, which grows with the load instead of holding eight threads.
+- **No slots** (§2 "Slots" is withdrawn): nothing uses `github.heavy` any more - also not `github.bundle` (HOT-58),
+  which took a slot meanwhile; the module is left as an empty docstring until it can be deleted (a commit operation
+  cannot remove a file the base still holds). No whole-repository walk waits for a place; the walks run in the `bulkio`
+  pool, which grows with the load instead of holding eight threads.
 - **Time limit** (§2): the 10 minutes end before the workspace import; a started import is never cut off, so the
   preparation and the digest always follow it.
 - **The keeper gives way to instructions** (§3): GitHub reads, the export and the merge run without the session's lock;
   the lock is taken only for the switch (ref update, import, notice), never while a delivery waits for it, and the
-  keeper stops at every safe point when a prompt arrived. Candidates run side by side. The resume of a suspended
+  keeper stops at every safe point when a prompt arrived. Candidates run side by side; a candidate whose round of an
+  earlier tick still runs is left alone, and a failure ends only its own candidate's round. The resume of a suspended
   session for a notice runs without the lock.
 - **Crash between ref update and import** (§3): the row is `merging` with the merge commit before the ref moves
-  (runner migration `0056_keeper_merging`); the next round finishes it as `stale` (the notice asks for a checkout) or
-  drops it when the branch never moved. A notice that could not be handed over is handed over by a later round.
+  (runner migration `0056_keeper_merging`). A failed ref update is checked against the branch at once: a branch that
+  holds the merge goes on as moved (import, `merged` or `stale`), one that does not drops the row, and when GitHub
+  cannot say the row stays. The next round finishes a row left behind as `stale` (the notice asks for a checkout) when
+  the branch holds the merge commit - its head or an ancestor, also with commits on top - or drops it.
+- **Late notices** (§3): a notice that could not be handed over is handed over by a later round, except a conflict or
+  behind notice of an older base tip or one the branch caught up with by itself, which is dropped; untold merges of
+  the keeper on older tips come with the next notice.
 - **Signed** (§3, "The keeper's merge commit is not signed" is withdrawn): the merge commit carries the resolved
   identity as author and committer and its SSH signature over exactly the commit object GitHub stores; an identity
   without a signing key gets `behind` and the keeper does not merge.

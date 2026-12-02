@@ -111,6 +111,7 @@ from agent_runner.credentials import cache as credential_cache
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.github import identity, quota, reach
+from agent_runner.github.client import GitHubError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.model import policy
 from agent_runner.operations import checks, records, register, results, rules
@@ -239,6 +240,33 @@ Refresh = Callable[[], Awaitable[object]]
 
 async def _no_refresh() -> None:
     return None
+
+
+PRECHECK_FAILED = "A pre-check of the operation failed"
+
+
+def _detail(exc: BaseException) -> str:
+    """` kind=<kind> status=<n>` of a GitHub failure for the log line, else nothing."""
+    if not isinstance(exc, GitHubError):
+        return ""
+    return f" kind={exc.kind}" + ("" if exc.status is None else f" status={exc.status}")
+
+
+def precheck_message(exc: BaseException) -> str:
+    """The answer to a pre-check that failed with anything but `CheckFailed` (HOT-52): what failed, from the
+    platform's own closed vocabulary - a GitHub answer's kind and HTTP status, else the error's class - so the agent
+    can tell a GitHub refusal from a failure of the platform and request the operation again (never GitHub's or a
+    session's text)."""
+    if isinstance(exc, GitHubError):
+        status = "" if exc.status is None else f", HTTP {exc.status}"
+        return (
+            f"{PRECHECK_FAILED}: GitHub answered {exc.kind}{status} to a request of the check. Request the operation"
+            " again; if it fails the same way, report it."
+        )
+    return (
+        f"{PRECHECK_FAILED} on the platform ({type(exc).__name__}). Request the operation again; if it fails the same"
+        " way, report it."
+    )
 
 
 def clean_error(error: Mapping[str, Any]) -> dict[str, Any]:
@@ -439,8 +467,8 @@ class Pipeline:
             except CheckFailed:
                 raise
             except Exception as exc:
-                self.line(f"precheck_failed operation_id={op.id} error={type(exc).__name__}")
-                raise CheckFailed("upstream_error", message="A pre-check of the operation failed.") from None
+                self.line(f"precheck_failed operation_id={op.id} error={type(exc).__name__}{_detail(exc)}")
+                raise CheckFailed("upstream_error", message=precheck_message(exc)) from None
         if any(name not in found.dedupe for name in NEEDS_PRECHECK.get(op.type, ())):
             raise CheckFailed("unknown_type", message="The operation type is not enabled on this device.")
         noted = await register.attribution(env.context, session, op, params)

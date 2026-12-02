@@ -1,11 +1,15 @@
 """U-RUN-github: the defects of the review of HOT-43 in the branch keeper, against the GitHub double and the real guest
-file code. Each test is red on the state of the review (`782e742ed`):
+file code. The tests of defects 2 to 4 and of the second review are red on the state of the review (`782e742ed`); the
+tests of defect 7 cover branches of the keeper that worked before and only had no test:
 
 - an instruction of a person never waits for the keeper: the keeper takes the session's lock only for its short
-  switch, never while somebody waits for it, and gives way at every safe point (defect 2);
-- a daemon that stops between moving the branch and the import leaves a `merging` row the next round finishes
-  (defect 3);
+  switch, never while somebody waits for it or queued for it, and gives way at every safe point (defect 2);
+- a daemon that stops between moving the branch and the import leaves a `merging` row the next round finishes, also
+  when commits came on top of the merge; a failure of the branch update after which GitHub may have moved the branch
+  leaves the row (defect 3, second review);
 - the keeper's merge commit is signed with the identity's key, and without a key the keeper never merges (defect 4);
+- a conflict notice of an older base tip is dropped, and a round of an earlier tick that still runs keeps a later
+  tick off its pull request (second review);
 - every branch of the keeper is covered (defect 7).
 """
 
@@ -13,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
@@ -208,7 +213,7 @@ def test_the_deliverer_names_the_sessions_whose_prompt_waits(store_dsn: str, sta
         assert sid in real.wanted  # the keeper sees it at its next safe point
         lock.release()
         await task
-        assert real.wanted == set()
+        assert not real.wanted
         assert not lock.locked()
 
     run10(store_dsn, github, tmp_path, body)
@@ -608,3 +613,200 @@ def test_the_marker_counts_every_prompt(store_dsn: str, start_github: Any, tmp_p
         assert await keeper._marker(env, sid) == before + 1
 
     run10(store_dsn, github, tmp_path, body)
+
+
+# -- the second review -----------------------------------------------------------------------------------------------
+
+
+def test_a_merging_row_with_commits_on_top_of_the_merge_is_stale(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """The branch moved to the merge commit, then got another commit before the next round: it still holds the merge,
+    so the session is told its workspace is stale (before: "never moved", the row dropped silently)."""
+    github = start_github(world=keyed_world())
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await ready(r)
+        merge = repo(github).refs["refs/heads/feature"]
+        base = repo(github).refs["refs/heads/main"]
+        async with r.ok.env.pool.connection() as conn:
+            await conn.execute(
+                "INSERT INTO runner.branch_keeper (session_id, repo, number, base_sha, head_sha, outcome, merge_sha)"
+                " VALUES (%s, %s, 1, %s, %s, 'merging', %s)",
+                (sid, REPO.lower(), base, merge, merge),
+            )
+        advance(github, "feature", {"later.md": "on top\n"})  # a commit on top of the merge
+        assert await keeper.keep(deliverer, item(sid)) == keeper.STALE
+        assert await rows(r) == [("stale", True)]
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_a_lost_answer_of_the_ref_update_keeps_the_merging_row(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """GitHub may have moved the branch although its answer was lost: when the keeper cannot tell, the `merging` row
+    stays and the next round decides (before: every failure dropped the row)."""
+    github = start_github(world=keyed_world())
+    advance(github, "main", {"docs/new.md": "new\n"})
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await ready(r)
+
+        patched: list[bool] = []
+
+        def lost(request: httpx.Request) -> httpx.Response | None:
+            if request.method == "PATCH" and request.url.path.endswith("/git/refs/heads/feature"):
+                patched.append(True)
+                return httpx.Response(502, json={"message": "bad gateway"})
+            if patched and "/compare/" in request.url.path:  # GitHub cannot say where the branch is either
+                return httpx.Response(502, json={"message": "bad gateway"})
+            return None
+
+        intercept(r, github, lost)
+        with pytest.raises(GitHubError):
+            await keeper.keep(deliverer, item(sid))
+        assert await rows(r) == [("merging", False)]
+        intercept(r, github, lambda _request: None)
+        # the next round: the branch does not hold the merge, so the row goes and the round merges again
+        assert await keeper.keep(deliverer, item(sid)) == keeper.MERGED
+        assert await rows(r) == [("merged", True)]
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_a_conflict_notice_of_an_older_base_tip_is_dropped(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
+    """A conflict notice that could not be handed over while a person's prompt came first is out of date once the
+    base moved: it is never handed over late."""
+    github = start_github(world=keyed_world())
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await ready(r)
+        head = repo(github).refs["refs/heads/feature"]
+        async with r.ok.env.pool.connection() as conn:
+            await conn.execute(
+                "INSERT INTO runner.branch_keeper (session_id, repo, number, base_sha, head_sha, outcome, conflicts)"
+                " VALUES (%s, %s, 1, %s, %s, 'conflict', '[\"README.md\"]')",
+                (sid, REPO.lower(), "e" * 40, head),
+            )
+        assert await keeper.keep(deliverer, item(sid)) is None  # the branch is up to date with the current tip
+        assert await rows(r) == [("conflict", True)]
+        assert files.prompts == []
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_a_round_still_running_keeps_the_next_tick_off_and_any_failure_ends_one_candidate(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    github = start_github(world=world())
+    files = guest(tmp_path)
+    gate = asyncio.Event()
+    calls: list[int] = []
+
+    async def slow(_deliverer: Any, candidate: Any) -> None:
+        calls.append(candidate.number)
+        if candidate.number == 2:
+            raise ValueError("unexpected")  # not one of the keeper's own refusals
+        await gate.wait()
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await ready(r)
+        await opened(r, sid, 2)
+        monkeypatch.setattr(keeper, "keep", slow)
+        first = asyncio.ensure_future(keeper.run_once(deliverer))
+        await asyncio.sleep(0.05)
+        await keeper.run_once(deliverer)  # a later tick while candidate 1 still runs
+        gate.set()
+        await first
+        assert sorted(calls) == [1, 2, 2]  # candidate 1 once, candidate 2 (failing at once) in both ticks
+        assert any("reason=round_running" in line for line in r.ok.lines)
+        assert any("error=ValueError" in line for line in r.ok.lines)
+        assert keeper.running(deliverer.env.context) == set()
+
+    run10(store_dsn, github, tmp_path, body, guest=files)
+
+
+def test_a_second_waiting_delivery_keeps_the_session_wanted(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two deliveries wait for one session; once the first holds the lock the second still waits, and the keeper must
+    still see the session as wanted (before: a set, emptied by the first)."""
+    github = start_github(world=world())
+    inside = asyncio.Event()
+    hold = asyncio.Event()
+    real_rows = queue.open_rows
+
+    async def held_rows(conn: Any, session_id: str) -> Any:
+        inside.set()
+        await hold.wait()  # the first delivery stays inside its lock here
+        return await real_rows(conn, session_id)
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        real = RealDeliverer(r.ok.kit.session_env, idle_seconds=60)
+        lock = real.lock(sid)
+        await lock.acquire()
+        tasks = [asyncio.ensure_future(real.advance(sid)) for _ in range(2)]
+        await asyncio.sleep(0.01)
+        assert real.wanted == {sid: 2}
+        monkeypatch.setattr(queue, "open_rows", held_rows)
+        lock.release()
+        async with asyncio.timeout(10):
+            await inside.wait()
+        assert lock.locked()  # the first delivery holds it ...
+        assert real.wanted == {sid: 1}  # ... and the second, still waiting, keeps the session wanted
+        hold.set()
+        await asyncio.gather(*tasks)
+        assert not real.wanted
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_a_lost_answer_of_a_ref_update_github_made_goes_on_as_moved(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """GitHub moved the branch, but its answer was lost: the branch holds the merge, so the keeper finishes the switch
+    at once - the workspace is updated before any turn runs on it (first review, second round)."""
+    github = start_github(world=keyed_world())
+    advance(github, "main", {"docs/new.md": "new\n"})
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await ready(r)
+
+        def lost(request: httpx.Request) -> httpx.Response | None:
+            if request.method == "PATCH" and request.url.path.endswith("/git/refs/heads/feature"):
+                moved_to = json.loads(request.content)["sha"]
+                repo(github).refs["refs/heads/feature"] = moved_to  # GitHub did it ...
+                return httpx.Response(502, json={"message": "bad gateway"})  # ... but the answer is lost
+            return None
+
+        intercept(r, github, lost)
+        assert await keeper.keep(deliverer, item(sid)) == keeper.MERGED
+        assert await rows(r) == [("merged", True)]
+        assert (root_of(r, sid) / "docs" / "new.md").read_text() == "new\n"  # the workspace has the merge
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_a_commit_remembers_the_artefacts_its_tree_tracks(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
+    """`github.commit` remembers the build artefacts its tree tracks, so a later change of one makes the workspace
+    dirty for `github.merge_base` and the keeper (review of HOT-43, migration 0056)."""
+    github = start_github(world=world(**{"node_modules/kept.js": "kept\n"}))
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, _deliverer = await ready(r)
+        (root_of(r, sid) / "README.md").write_text("changed\n")
+        op = await r.run(sid, "github.commit", {"repo": REPO, "branch": "feature", "message": "Change."})
+        assert op.state == "succeeded", op.answer
+        async with r.ok.env.pool.connection() as conn:
+            known = await merge_prep.remembered(conn, sid, "repos/octo-org/hello")
+        assert known is not None
+        assert known.artefacts == ("node_modules/kept.js",)
+
+    run10(store_dsn, github, tmp_path, body, guest=files)

@@ -179,3 +179,27 @@ ended after the reset at 00:34:37 UTC). Three things were missing:
   measuring the import archive (checkout, keeper), reading merged blobs before their upload (keeper, merge base), the
   needed-blob walk of a merge and reading the operator's token file - and a test now names any file call left in an
   `async` function of the package.
+
+## Addendum (2026-12-02, stage 3b: what operations saw during the night of release 43/44)
+
+- **The queue of heavy operations** (`github.heavy`, three at a time) held 76 steps between 01:30 and 02:40 (median
+  257 s, longest 731 s); a `github.commit` waited for a slot to export the workspace, so commits stood `pending` for
+  minutes and merge preparations ran past their ten minutes. The review of HOT-43 (#389) removes the slots - also the
+  one `github.bundle` (HOT-58) took meanwhile - and runs the whole-repository work in the `bulkio` pool, which adds a
+  thread whenever none is idle; no fixed number decides when a step runs. That night the runner also ran throttled and
+  its loop stalled on disk access, both fixed since (release 44); since no limit is set any more, there is nothing to
+  measure a limit for: what to watch is `runner.loop stalled` and the duration of `github.checkout` and
+  `github.merge_base`.
+- **A merge commit refused although the decision was given** (`merge_commit.unresolved`, #389): every decision for a
+  path the merge did not change was refused, also `edited` for a file the session changed after `github.merge_base`,
+  while the message asked for exactly that decision. Such a decision is now checked against the tree like any other,
+  and the message says which choice matches and that a path the merge did not change needs none.
+- **"Too many reads of this session run at once"**: a session may run four reads at a time, and a `get_operation` or
+  `get_subagent_result` with `wait_seconds` held a place for up to 30 s, so an agent following its pending operations
+  was refused. Reads that wait no longer count against the four (`subagents.controller.WAITING_TOOLS`).
+- **"A pre-check of the operation failed."** without more: a pre-check that fails with anything but its own refusal now
+  answers what failed - GitHub's answer by kind and HTTP status, or the platform's error class - and the log line
+  carries the same (`precheck_failed ... kind= status=`). GitHub failures of the moment are held since stage 3. The
+  eleven minutes in `received` of that night fit the commit's pre-check waiting for a slot of the queue above (its
+  workspace export ran inside `heavy.slot(..., "commit_export")` with the guest connection already open); which error
+  ended it only the runner's `precheck_failed` line of that time names - the answer did not.

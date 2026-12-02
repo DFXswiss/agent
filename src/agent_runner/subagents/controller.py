@@ -46,8 +46,8 @@
   answered by the registered `QueryTool` with the instructing human the journal handler captured when the read arrived
   (ADR-089 section 1), recorded as `read.session.<tool>` audit (naming the workgroup read and that human,
   `read_wg_id`/`triggered_by`) and - when the tool checked the arguments - as `platform.read` event, then answered to
-  the guest - once per pending call, at most
-  `MAX_READS_PER_SESSION` at a time per session. The event body must match `events/platform.read.json`, whose
+  the guest - once per pending call, at most `MAX_READS_PER_SESSION` at a time per session (a waiting read of
+  `WAITING_TOOLS` does not count, HOT-52). The event body must match `events/platform.read.json`, whose
   `arguments` are the tool's input schema, so arguments no tool vouched for are never sealed (decisions KOR-03, AUD-01
   A-18): a call the tool refused as `params_invalid` or that failed inside the tool gets only the audit (`failed`) and
   a fact line (`query_arguments_refused` / `query_failed`). A read of a tool without provider is left to the guest's
@@ -119,6 +119,18 @@ SETTLE_S = 2.0
 SETTLE_MAX_S = 30.0
 FRESH_S = 60.0
 MAX_READS_PER_SESSION = 4
+WAITING_TOOLS = frozenset({"get_operation", "get_subagent_result"})
+"""Reads that mostly wait (`wait_seconds`, up to 30 s each): they never count against `MAX_READS_PER_SESSION`
+(HOT-52: an agent that followed its pending operations with `get_operation` was refused "Too many reads of this
+session run at once" while its own waits held every slot; a waiting read polls the read lane once a second)."""
+
+
+def waits(tool: str, arguments: Mapping[str, Any]) -> bool:
+    """A read of `WAITING_TOOLS` with a positive `wait_seconds`."""
+    seconds = arguments.get("wait_seconds", 0)
+    return tool in WAITING_TOOLS and type(seconds) is int and seconds > 0
+
+
 PENDING_MEMORY = 4096
 WAIT_POLL_S = 0.5
 MAX_WAIT_S = 30
@@ -589,9 +601,10 @@ class Subagents:
         actor_id: str | None,
         requested_at: str | None = None,
     ) -> None:
-        self.reading[session.id] += 1
+        waiting = waits(tool_name, arguments)
+        self.reading[session.id] += 0 if waiting else 1
         try:
-            if self.reading[session.id] > MAX_READS_PER_SESSION:
+            if not waiting and self.reading[session.id] > MAX_READS_PER_SESSION:
                 self.line(f"query_refused tool={tool_name} session_id={session.id}")
                 outcome = failure("unavailable", "Too many reads of this session run at once. Try again later.")
             else:
@@ -620,7 +633,7 @@ class Subagents:
         except Exception as exc:
             self.line(f"query_unanswered tool={tool_name} error={type(exc).__name__}")
         finally:
-            self.reading[session.id] -= 1
+            self.reading[session.id] -= 0 if waiting else 1
             if self.reading[session.id] <= 0:
                 del self.reading[session.id]
 

@@ -570,7 +570,7 @@ async def _compute(ctx: OperationContext, github: GitHubClient, progress: Progre
     o = await tree_files(github, repo, data["merge_base_sha"])
     a = await tree_files(github, repo, data["head_sha"])
     b = await tree_files(github, repo, data["base_sha"])
-    plan = await asyncio.to_thread(merge3.merge_entries, o, a, b)
+    plan = await bulkio.run(merge3.merge_entries, o, a, b)
     progress.phase("trees", files=len(a), content=len(plan.content))
     await bulkio.run(snapshot.sweep, ctx.context)
     scratch = snapshot.scratch_dir(ctx.context, ctx.operation.id)
@@ -582,10 +582,10 @@ async def _compute(ctx: OperationContext, github: GitHubClient, progress: Progre
     source = await _contents(ctx.context, github, repo, data, wanted=wanted, store=store)
     progress.phase("contents", wanted=len(wanted), local=local, source=source)
     labels = merge3.Labels(data["head_ref"], data["base_ref"])
-    outcome = await asyncio.to_thread(lambda: resolve(plan, o, a, b, store=store, labels=labels))
+    outcome = await bulkio.run(lambda: resolve(plan, o, a, b, store=store, labels=labels))
     files = workspace_view(outcome.result)
     packed = scratch / "import.tar"
-    await asyncio.to_thread(write_import, packed, files, store)  # the guest's import limits apply
+    await bulkio.run(write_import, packed, files, store)  # the guest's import limits apply
     await _upload_hidden(github, repo, outcome.result, (a, b), store)
     progress.phase("merged", conflicts=len(outcome.conflicts))
     return Computed(a, b, outcome, files, packed)
