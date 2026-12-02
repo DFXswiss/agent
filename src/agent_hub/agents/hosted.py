@@ -1,25 +1,27 @@
-"""The user's hosted orchestrator (ADR-320; 11-agent-access.md section 11a).
+"""The user's hosted orchestrators (ADR-320, ADR-432 section 7; 11-agent-access.md section 11a).
 
-The hosted orchestrator is a task of the user in the user's private organization whose main session is the user's
-main orchestrator on a platform device (ADR-082 sections 6 and 9.6). It is the same session orchestrator as the one a
-user makes by hand; what is new here:
+A hosted orchestrator is a task of the user in the user's private organization whose main session is one of the user's
+orchestrators on a platform device (ADR-082 sections 6 and 9.6). It is the same session orchestrator as the one a user
+makes by hand; what is new here:
 
-- **Exactly one per user** (`hub.hosted_orchestrator`, primary key `user_id`): `POST /v1/tasks` with `orchestrator:
-  true` creates it (`check_new` before the insert, `mark` in the same transaction); a second one is `409 id_conflict`
-  while the first task is not closed, a closed one is replaced. Only in the user's private organization (private,
-  founded by the user, the user its only active user member; else `409 orchestrator_unavailable` with reason
-  `not_private`), never together with an analysis or as a captured task (`400 request_invalid` `/orchestrator`).
+- **Any number per user** (`hub.hosted_orchestrator`, primary key `task_id`, ADR-432 section 7): `POST /v1/tasks` with
+  `orchestrator: true` creates one more (`check_new` before the insert, `mark` in the same transaction, one row per
+  task); it replaces none of the others. Only in the user's private organization (private, founded by the user, the
+  user its only active user member; else `409 orchestrator_unavailable` with reason `not_private`), never together with
+  an analysis or as a captured task (`400 request_invalid` `/orchestrator`). Closing one is closing its task: its
+  session ends, its agent is revoked (`session_ended`), the others stay as they are.
 - **Its fixed profile**: the task's snapshot is the built-in `orchestrator` (`profiles.model`), set at the creation and
   never changed or cleared afterwards (`locked`: `403 forbidden` with reason `orchestrator`, also for the user's agent).
-- **No extra gesture** (decision of the owner, ADR-320 section 2): the confirmation of a pairing of this task's session
-  needs the browser session of the user, not the pairing-tagged login (`skip_gesture`); the hub still checks
-  everything else of ADR-082 (the person's browser session, the task owner, the private organization, the platform
-  device, the device's signature over the keys, the user's signature over the handover).
+- **No extra gesture** (decision of the owner, ADR-320 section 2): the confirmation of a pairing of the session of one
+  of these tasks needs the browser session of the user, not the pairing-tagged login (`skip_gesture`); the hub still
+  checks everything else of ADR-082 (the person's browser session, the task owner, the private organization, the
+  platform device, the device's signature over the keys, the user's signature over the handover).
 - **Kept across a pause** (ADR-320 section 4): a suspend of its session does not revoke its orchestrator
   (`keeps_on_suspend`); the keys stay in the VM, which is stopped and kept, or move with the session sealed under the
   user's credential key. Stopped and failed still revoke.
-- **`view`** (`GET /v1/me/orchestrator`): the task, its newest main session and the orchestrator agent of that
-  session, for the menu entry "Orchestrator".
+- **`view`** (`GET /v1/me/orchestrator`): every hosted orchestrator of the user whose task is not closed, newest first
+  (at most `LISTED`), each with its task, its newest main session and that session's newest orchestrator agent, for
+  the menu entry "Orchestrator"; `orchestrator` names the newest of them for clients before ADR-432 section 7.
 """
 
 from __future__ import annotations
@@ -36,42 +38,49 @@ from agent_hub.errors import HubError
 
 Connection = psycopg.Connection[Any]
 
+LISTED = 100
+"""The most hosted orchestrators `view` names (the newest ones whose task is not closed)."""
+
 _PRIVATE = (
     "SELECT o.private AND o.created_by = %(user)s AND NOT EXISTS (SELECT 1 FROM hub.org_member m"
     " WHERE m.org_id = o.id AND m.kind = 'user' AND m.removed_seq IS NULL AND m.principal_id <> %(user)s)"
     " FROM hub.org o JOIN hub.wg w ON w.org_id = o.id WHERE w.id = %(wg)s"
 )
 
+_VIEW = (
+    "SELECT t.id, t.org_id, t.wg_id, t.state, h.created_at, s.id, s.state, s.device_id,"
+    " a.id, a.state, a.expires_at, a.last_used_at"
+    " FROM hub.hosted_orchestrator h JOIN hub.task t ON t.id = h.task_id"
+    " LEFT JOIN LATERAL (SELECT id, state, device_id FROM hub.session WHERE task_id = t.id AND depth = 0"
+    " ORDER BY created_at DESC, id DESC LIMIT 1) s ON true"
+    " LEFT JOIN LATERAL (SELECT id, state, expires_at, last_used_at FROM hub.agent"
+    " WHERE session_id = s.id AND user_id = h.user_id ORDER BY created_at DESC, id DESC LIMIT 1) a ON true"
+    " WHERE h.user_id = %s AND t.state <> 'closed'"
+    " ORDER BY h.created_at DESC, h.task_id DESC LIMIT %s"
+)
+
 
 def check_new(connection: Connection, user: UUID, wg_id: UUID) -> None:
     """A new hosted orchestrator of `user` in the workgroup `wg_id` (module docstring): `409 orchestrator_unavailable`
-    (`not_private`) outside the user's private organization, `409 id_conflict` while another one is not closed. Two
-    creations of one user are serialised (the user's pairing lock), so exactly one wins."""
+    (`not_private`) outside the user's private organization. The user's other hosted orchestrators do not matter; the
+    creations of one user are serialised (the user's pairing lock) like the user's pairings."""
     store.lock_user(connection, user)
     # the workgroup exists: the caller checked `wg:write` on it
     private = cast(tuple[bool], connection.execute(_PRIVATE, {"user": user, "wg": wg_id}).fetchone())
     if not private[0]:
         raise HubError(orchestrator.UNAVAILABLE, detail={"reason": "not_private"})
-    current = connection.execute(
-        "SELECT t.state FROM hub.hosted_orchestrator h JOIN hub.task t ON t.id = h.task_id"
-        " WHERE h.user_id = %s FOR UPDATE OF h",
-        (user,),
-    ).fetchone()
-    if current is not None and current[0] != "closed":
-        raise HubError("id_conflict")
 
 
 def mark(connection: Connection, user: UUID, task_id: UUID, now: datetime) -> None:
-    """Record `task_id` as the user's hosted orchestrator (after `check_new`, in the creating transaction)."""
+    """Record `task_id` as one more hosted orchestrator of the user (after `check_new`, in the creating transaction)."""
     connection.execute(
-        "INSERT INTO hub.hosted_orchestrator (user_id, task_id, created_at) VALUES (%s, %s, %s)"
-        " ON CONFLICT (user_id) DO UPDATE SET task_id = EXCLUDED.task_id, created_at = EXCLUDED.created_at",
-        (user, task_id, now),
+        "INSERT INTO hub.hosted_orchestrator (task_id, user_id, created_at) VALUES (%s, %s, %s)",
+        (task_id, user, now),
     )
 
 
 def is_hosted_task(connection: Connection, task_id: UUID) -> bool:
-    """Whether the task is the hosted orchestrator of its owner."""
+    """Whether the task is a hosted orchestrator of its owner."""
     row = connection.execute("SELECT 1 FROM hub.hosted_orchestrator WHERE task_id = %s", (task_id,)).fetchone()
     return row is not None
 
@@ -94,7 +103,7 @@ def locked(connection: Connection, task_id: UUID) -> None:
 
 def skip_gesture(connection: Connection, user: UUID, pairing_id: UUID) -> bool:
     """Whether the confirmation of `pairing_id` by the user's browser session needs no pairing-tagged login: an open
-    pairing of a main session of the user's own hosted orchestrator (module docstring)."""
+    pairing of a main session of one of the user's own hosted orchestrators (module docstring)."""
     row = connection.execute(
         "SELECT 1 FROM hub.agent a JOIN hub.session s ON s.id = a.session_id"
         " JOIN hub.hosted_orchestrator h ON h.task_id = s.task_id"
@@ -109,45 +118,35 @@ def keeps_on_suspend(connection: Connection, session_id: UUID) -> bool:
     return is_hosted_session(connection, session_id)
 
 
-def view(connection: Connection, user: UUID, now: datetime) -> dict[str, Any]:
-    """`GET /v1/me/orchestrator`: `{orchestrator: null}` without one, else the task, its newest main session and the
-    newest orchestrator agent of that session (`state` as the agent list shows it)."""
-    row = connection.execute(
-        "SELECT t.id, t.org_id, t.wg_id, t.state, h.created_at FROM hub.hosted_orchestrator h"
-        " JOIN hub.task t ON t.id = h.task_id WHERE h.user_id = %s",
-        (user,),
-    ).fetchone()
-    if row is None:
-        return {"orchestrator": None}
-    task_id, org_id, wg_id, task_state, created_at = row
-    session = connection.execute(
-        "SELECT id, state, device_id FROM hub.session WHERE task_id = %s AND depth = 0"
-        " ORDER BY created_at DESC, id DESC LIMIT 1",
-        (task_id,),
-    ).fetchone()
-    agent = None
-    if session is not None:
-        found = connection.execute(
-            "SELECT id, state, expires_at FROM hub.agent WHERE session_id = %s AND user_id = %s"
-            " ORDER BY created_at DESC, id DESC LIMIT 1",
-            (session[0], user),
-        ).fetchone()
-        if found is not None:
-            agent = {"agent_id": str(found[0]), "state": store.public_state(found[1], found[2], now)}
+def _entry(row: tuple[Any, ...], now: datetime) -> dict[str, Any]:
+    (task_id, org_id, wg_id, task_state, created_at, session_id, session_state, device_id) = row[:8]
+    agent_id, agent_state, expires_at, last_used_at = row[8:]
     return {
-        "orchestrator": {
-            "task_id": str(task_id),
-            "org_id": str(org_id),
-            "wg_id": str(wg_id),
-            "task_state": task_state,
-            "created_at": format_time(created_at),
-            "session": None
-            if session is None
-            else {
-                "session_id": str(session[0]),
-                "state": session[1],
-                "device_id": None if session[2] is None else str(session[2]),
-            },
-            "agent": agent,
-        }
+        "task_id": str(task_id),
+        "org_id": str(org_id),
+        "wg_id": str(wg_id),
+        "task_state": task_state,
+        "created_at": format_time(created_at),
+        "session": None
+        if session_id is None
+        else {
+            "session_id": str(session_id),
+            "state": session_state,
+            "device_id": None if device_id is None else str(device_id),
+        },
+        "agent": None
+        if agent_id is None
+        else {
+            "agent_id": str(agent_id),
+            "state": store.public_state(agent_state, expires_at, now),
+            "last_used_at": None if last_used_at is None else format_time(last_used_at),
+        },
     }
+
+
+def view(connection: Connection, user: UUID, now: datetime) -> dict[str, Any]:
+    """`GET /v1/me/orchestrator`: `orchestrators`, the user's hosted orchestrators whose task is not closed, newest
+    first (at most `LISTED`), each with its task, the task's newest main session and that session's newest orchestrator
+    agent (`state` as the agent list shows it, `last_used_at`); `orchestrator` the first of them or null."""
+    found = [_entry(row, now) for row in connection.execute(_VIEW, (user, LISTED)).fetchall()]
+    return {"orchestrator": found[0] if found else None, "orchestrators": found}

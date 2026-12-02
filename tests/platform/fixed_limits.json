@@ -1564,6 +1564,9 @@
   "contracts/api/me-invitees.response.json": {
    "/properties/invitees/maxItems": "answer"
   },
+  "contracts/api/me-orchestrator-get.response.json": {
+   "/properties/orchestrators/maxItems": "page"
+  },
   "contracts/api/me-quotas.response.json": {
    "/properties/quotas/maxItems": "answer"
   },

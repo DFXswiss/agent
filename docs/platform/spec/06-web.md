@@ -137,7 +137,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 | `/o/:org/audit` | audit (§9.2) | org:member (scope per `03-api.md` §4.11) |
 | `/o/:org/github` | company GitHub accounts of the organization (§8.1, KOR-47) | org:admin |
 | `/notifications` | notification center (§6.2) | user |
-| `/orchestrator` | the hosted orchestrator: progress while it is found, created and approved in the background, then its task page (ADR-320, 11-agent-access.md §11a) | user |
+| `/orchestrator` | the user's hosted orchestrators (ADR-320, ADR-432 §7, 11-agent-access.md §11a): the list (title, state, device, last use) with "New orchestrator", "Open" and "Close" (asks first); opening the page only reads the list. "New orchestrator" and "Open" show the progress while that one is created or started and approved in the background, then open its task page | user |
 | `/settings` | account: passkeys, recovery code, language, model access, credentials, GitHub, quotas, connected agents (§3.6, §8, §8.3) | user |
 | `/subscriptions` | every subscription of the user with its readings (§4.0 "My subscriptions", ADR-091) | user |
 | `/platform/invites` | platform invitations (§7.4) | platform:inviter |

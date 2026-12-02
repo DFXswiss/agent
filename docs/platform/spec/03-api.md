@@ -184,11 +184,13 @@ and send reminders and frames twice (HUB-15, HUB-16; AUD-01 D-03). The hub is op
 
 Task rows carry `analysis` (`{scope,since,until}` of an analysis task, null otherwise; ADR-097 §1).
 
-`POST /v1/tasks` takes `orchestrator: true` for the user's hosted orchestrator (ADR-320, 11-agent-access.md §11a): only
-in the user's private organization (`409 orchestrator_unavailable`, `not_private`), one per user (`409 id_conflict`
-with `detail.task_id` while the other is not closed), never captured, with `analysis` or with `local_session`
-(`400 request_invalid` `/orchestrator`); the task gets the built-in profile `orchestrator`, which is never changed.
-`GET /v1/me/orchestrator` (`user`) answers `{orchestrator: null | {task_id, org_id, wg_id, task_state, created_at, session, agent}}`.
+`POST /v1/tasks` takes `orchestrator: true` for one more hosted orchestrator of the user (ADR-320, ADR-432 §7,
+11-agent-access.md §11a): only in the user's private organization (`409 orchestrator_unavailable`, `not_private`), any
+number per user, never captured, with `analysis` or with `local_session` (`400 request_invalid` `/orchestrator`); the
+task gets the built-in profile `orchestrator`, which is never changed.
+`GET /v1/me/orchestrator` (`user`) answers `{orchestrators: [{task_id, org_id, wg_id, task_state, created_at, session,
+agent}], orchestrator: null | <the first of orchestrators>}`: the user's hosted orchestrators whose task is not closed,
+newest first, at most 100; `agent` carries `last_used_at`.
 
 **Captured tasks (KOR-77, ADR-107, E-41).** `POST /v1/tasks` with `events:[task.meta]` alone captures a task without
 an agent: no session and no scheduler decision, state `idle`, answer `session: null`, audit `task.create` with

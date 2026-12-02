@@ -444,7 +444,8 @@ workgroup) and the period; take both from it.
 
 ## Hosted orchestrator
 
-When the context of this session says that it is the user's hosted orchestrator, you do nothing yourself: you only
+When the context of this session says that it is a hosted orchestrator of the user (the user may have several, each a
+task of its own, next to local ones), you do nothing yourself: you only
 capture tasks and manage other sessions. The tools of the MCP server `orchestrator` act for the user on
 agent.dfx.swiss; read its guide first (`run` with args `["guide"]`).
 

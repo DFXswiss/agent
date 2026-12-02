@@ -101,7 +101,7 @@ BOUNDS: dict[str, str] = {
         " steps plus the newest sample before the span (SUB-HISTORY)"
     ),
     "/v1/me/mailboxes": "capped:100",
-    "/v1/me/orchestrator": "structural: the user's one hosted orchestrator (ADR-320)",
+    "/v1/me/orchestrator": "capped:100",
     "/v1/monitoring/overview": "capped:2000",
     "/v1/tasks/{task}/logs/{object}": "structural: the metadata of one stored log object",
     "/v1/tasks/{task}/logs/{object}/chunks/{index}": "structural: one chunk of a log object (bounded size)",

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/me-orchestrator-get.response.json",
   "title": "GET /v1/me/orchestrator response",
-  "description": "the user's hosted orchestrator (ADR-320): its task in the user's private organization, the task's newest main session and that session's newest orchestrator agent; null without one",
+  "description": "the user's hosted orchestrators (ADR-320, ADR-432 section 7): orchestrators lists every one whose task is not closed, newest first (at most 100), each with its task in the user's private organization, the task's newest main session and that session's newest orchestrator agent; orchestrator is the first of them (null without one) for clients before ADR-432 section 7",
   "type": "object",
   "properties": {
     "orchestrator": {
@@ -11,103 +11,127 @@
           "type": "null"
         },
         {
-          "type": "object",
-          "properties": {
-            "task_id": {
-              "$ref": "../common.json#/$defs/uuid"
-            },
-            "org_id": {
-              "$ref": "../common.json#/$defs/uuid"
-            },
-            "wg_id": {
-              "$ref": "../common.json#/$defs/uuid"
-            },
-            "task_state": {
-              "type": "string"
-            },
-            "created_at": {
-              "$ref": "../common.json#/$defs/time"
-            },
-            "session": {
-              "oneOf": [
-                {
-                  "type": "null"
-                },
-                {
-                  "type": "object",
-                  "properties": {
-                    "session_id": {
-                      "$ref": "../common.json#/$defs/uuid"
-                    },
-                    "state": {
-                      "type": "string"
-                    },
-                    "device_id": {
-                      "oneOf": [
-                        {
-                          "type": "null"
-                        },
-                        {
-                          "$ref": "../common.json#/$defs/uuid"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "session_id",
-                    "state",
-                    "device_id"
-                  ],
-                  "additionalProperties": false
-                }
-              ]
-            },
-            "agent": {
-              "oneOf": [
-                {
-                  "type": "null"
-                },
-                {
-                  "type": "object",
-                  "properties": {
-                    "agent_id": {
-                      "$ref": "../common.json#/$defs/uuid"
-                    },
-                    "state": {
-                      "type": "string",
-                      "enum": [
-                        "open",
-                        "confirmed",
-                        "active",
-                        "closed"
-                      ]
-                    }
-                  },
-                  "required": [
-                    "agent_id",
-                    "state"
-                  ],
-                  "additionalProperties": false
-                }
-              ]
-            }
-          },
-          "required": [
-            "task_id",
-            "org_id",
-            "wg_id",
-            "task_state",
-            "created_at",
-            "session",
-            "agent"
-          ],
-          "additionalProperties": false
+          "$ref": "#/$defs/hosted"
         }
       ]
+    },
+    "orchestrators": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "$ref": "#/$defs/hosted"
+      }
     }
   },
   "required": [
-    "orchestrator"
+    "orchestrator",
+    "orchestrators"
   ],
-  "additionalProperties": false
+  "additionalProperties": false,
+  "$defs": {
+    "hosted": {
+      "type": "object",
+      "properties": {
+        "task_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "org_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "wg_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "task_state": {
+          "type": "string"
+        },
+        "created_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "session": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "session_id": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "state": {
+                  "type": "string"
+                },
+                "device_id": {
+                  "oneOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "$ref": "../common.json#/$defs/uuid"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "session_id",
+                "state",
+                "device_id"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "agent": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "agent_id": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "open",
+                    "confirmed",
+                    "active",
+                    "closed"
+                  ]
+                },
+                "last_used_at": {
+                  "oneOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "$ref": "../common.json#/$defs/time"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "agent_id",
+                "state",
+                "last_used_at"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "required": [
+        "task_id",
+        "org_id",
+        "wg_id",
+        "task_state",
+        "created_at",
+        "session",
+        "agent"
+      ],
+      "additionalProperties": false
+    }
+  }
 }

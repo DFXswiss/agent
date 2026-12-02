@@ -42,6 +42,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'the outdated VMs of one workgroup (a few), their holds and the sessions a switch continues without the state' +
       ' of the old VM (at most 64 holds each, ADR-093 addendum HOT-24)',
   },
+  'src/ui/screens/orchestrator/OrchestratorScreen.tsx': {
+    count: 1,
+    reason: "the user's hosted orchestrators whose task is not closed (at most 100, ADR-432 section 7)",
+  },
   'src/ui/screens/whiteboard/WhiteboardScreen.tsx': { count: 1, reason: 'the fixed whiteboard levels (org, group…)' },
   'src/ui/composer/Composer.tsx': { count: 1, reason: 'chips of the composer (fixed suggestions)' },
   'src/ui/composer/ModeChoice.tsx': {

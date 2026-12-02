@@ -263,10 +263,10 @@ class NewTask:
 def _profile_snapshot(
     connection: Connection, new: NewTask, checked: analysis_request.Analysis | None, *, orchestrator: bool
 ) -> Jsonb | None:
-    """The task's profile snapshot at its creation: an analysis's (ADR-097); for the user's hosted orchestrator
+    """The task's profile snapshot at its creation: an analysis's (ADR-097); for a hosted orchestrator of the user
     (ADR-320) the built-in `orchestrator`, after its checks (never captured or an analysis, `400 request_invalid`; only
-    in the user's private organization and one per user, `hosted.check_new`) and with its row (`hosted.mark`, checked
-    against the task at the commit); else none."""
+    in the user's private organization, any number per user, `hosted.check_new`) and with its row (`hosted.mark`,
+    checked against the task at the commit); else none."""
     if orchestrator:
         if new.captured or checked is not None:
             raise HubError("request_invalid", detail={"pointers": ["/orchestrator"]})
@@ -349,12 +349,13 @@ def create_task(
     """`POST /v1/tasks` (module docstring); `requested` is the chosen device and VM of the request, `author` the
     author of the events (the user's own-identity agent, ADR-082; default the user), `analysis` the request's
     analysis (ADR-097), `modes` the working modes the creating person chooses and `principal` the request's principal
-    (ADR-098 section 3, `agent_hub.modes.choice`), `ticket` its ticket fields (ADR-107), `orchestrator` the user's
-    hosted orchestrator (ADR-320: only in the user's private organization, one per user, with the built-in profile
-    `orchestrator`; never captured, an analysis or local). `events` holds the `task.meta` and the `prompt`, or only the
-    `task.meta` of a captured task: no session, no scheduler decision, state `idle`, status `todo`. `local` (ADR-308):
-    only the `task.meta` and a device without a VM; the main session is local and placed on that device, which the
-    caller enrolled (`agent_hub.sessions.localinput.require_own_device`), without the scheduler."""
+    (ADR-098 section 3, `agent_hub.modes.choice`), `ticket` its ticket fields (ADR-107), `orchestrator` one more
+    hosted orchestrator of the user (ADR-320: only in the user's private organization, any number per user, ADR-432
+    section 7, with the built-in profile `orchestrator`; never captured, an analysis or local). `events` holds the
+    `task.meta` and the `prompt`, or only the `task.meta` of a captured task: no session, no scheduler decision, state
+    `idle`, status `todo`. `local` (ADR-308): only the `task.meta` and a device without a VM; the main session is
+    local and placed on that device, which the caller enrolled (`agent_hub.sessions.localinput.require_own_device`),
+    without the scheduler."""
     now = context.clock()
     fields_given = ticket or Ticket()
     given = Given(

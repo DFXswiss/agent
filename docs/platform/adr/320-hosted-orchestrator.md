@@ -43,7 +43,8 @@ developing itself.
   user member) with a fixed first prompt and **`orchestrator: true`** in `POST /v1/tasks`. Then it waits for the main
   session to run and, unless its agent is active already, approves it (§2). A task whose main session ended gets the
   first prompt again, which starts a new main session of the same task.
-- **Exactly one per user** at the hub: `hub.hosted_orchestrator` (primary key `user_id`, unique `task_id`), written in
+- ~~**Exactly one per user**~~ (any number since ADR-432 §7, see below) at the hub: `hub.hosted_orchestrator` (primary
+  key `user_id`, unique `task_id`; one row per task since migration 0065), written in
   the transaction that creates the task. A second one is `409 id_conflict` while the first task is not closed; a closed
   one is replaced. Outside the user's private organization `409 orchestrator_unavailable` (`not_private`); never
   together with an analysis or as a captured task (`400 request_invalid`). The audit row `task.create` carries
@@ -53,8 +54,11 @@ developing itself.
   it.~~ **Superseded by [ADR-432](432-any-number-of-orchestrators.md) (2026-12-02):** the hosted orchestrator's agent
   is added next to the person's local orchestrators and other platform orchestrators and replaces none of them; none
   of them replaces it. Revocation is unchanged (settings, `agents revoke`, the end of the session); its requests are
-  audited as "Agent of <user>". "Exactly one per user" of the hosted orchestrator itself (the point above) becomes a
-  list in the second step of ADR-432 (§7).
+  audited as "Agent of <user>". "Exactly one per user" of the hosted orchestrator itself (the point above) became a
+  list in the second step of ADR-432 (§7, built): `hub.hosted_orchestrator` has one row per task, a second and every
+  further one is created next to the others (no `409 id_conflict`), `GET /v1/me/orchestrator` adds the list
+  `orchestrators`, and the page lists them with "New orchestrator", "Open" and "Close" instead of finding or creating
+  exactly one; the start described above runs for the one the person chose.
 - Billing and the choice of subscription are those of every session of the task (KOR-31, ADR-090): the task is an
   ordinary task of the user.
 
