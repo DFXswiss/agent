@@ -85,7 +85,10 @@ export function availableShare(memory: VmMemory): number | null {
   return memory.totalBytes > 0 ? Math.min(memory.availableBytes / memory.totalBytes, 1) : null;
 }
 
-/** The entities of `items` whose newest memory raised an alarm (below the reserve, pressure, a process ended). */
-export function alarmed<T extends { readonly latest: MetricSample | null }>(items: readonly T[]): T[] {
-  return items.filter((item) => (vmMemory(item.latest)?.alarms.length ?? 0) > 0);
+/** The entities of `items` whose newest memory raised an alarm (below the reserve, pressure, a process ended); a stale
+ * sample (an offline device, a work VM that is gone) counts no more. */
+export function alarmed<T extends { readonly latest: MetricSample | null; readonly stale: boolean }>(
+  items: readonly T[],
+): T[] {
+  return items.filter((item) => !item.stale && (vmMemory(item.latest)?.alarms.length ?? 0) > 0);
 }

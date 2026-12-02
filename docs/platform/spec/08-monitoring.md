@@ -50,7 +50,7 @@ work VMs alike (`agent_runner.metrics.memory`):
 | swap set up | `SwapTotal` of `/proc/meminfo` (0: none; the images set up none) | `swap_total_bytes` |
 | pressure | `/proc/pressure/memory` (PSI: percent of wall time in which `some` task / all tasks (`full`) waited for memory, over 10 and 60 s); absent on a kernel without PSI | `mem_psi_{some,full}_avg{10,60}` |
 | OOM kills | `oom_kill` of `/proc/vmstat` (processes the kernel ended for lack of memory since boot) | `oom_kills` |
-| reserve | `room.reserve_mib` of the VM's RAM (10 %, 820 MiB at 8 GiB): the RAM the placement always keeps free (`05-runner.md` §3.3.1, HOT-50) | `mem_reserve_bytes` |
+| reserve | `room.reserve_mib` of `MemTotal` inside the VM (10 %, rounded up to whole MiB: 794 MiB for the 7936 MiB an 8 GiB VM reports): the RAM the placement always keeps free (`05-runner.md` §3.3.1, HOT-50) | `mem_reserve_bytes` |
 | light, alarms | below | `mem_state`, `mem_alarms` |
 
 A workgroup VM's guest reports the values in `GET /v1/metrics` (`03-api.md` §7.1, each only when its source exists); a
@@ -68,10 +68,11 @@ The light (`mem_state`), one rule for the monitoring (§6), the platform overvie
 
 Alarms (`mem_alarms`): `reserve` (available below the reserve), `pressure` (`some` pressure over 60 s above 0) and `oom`
 (an OOM kill within 15 min; the first reading of a VM is the baseline, a counter that went back is a reboot). `tight`
-by the factor 2 alone is no alarm. When a VM enters an alarm the runner logs `runner.alert vm_memory vm_id=… state=…
-alarms=… available_mib=… reserve_mib=…` once, and `runner.metrics vm_memory_ok` when it is back. The web shows the
-available memory as number and share of the VM's RAM next to it, the light, pressure, OOM kills and swap; the host
-value only as an extra.
+by the factor 2 alone is no alarm. Each time the set of alarms of a VM changes to a non-empty one (it enters an alarm or
+gains or loses one of several) the runner logs `runner.alert vm_memory vm_id=… state=… alarms=… available_mib=…
+reserve_mib=…` once; when no alarm is left it logs `runner.metrics vm_memory_ok` once (the light may still be `tight`).
+The web shows the available memory as number and share of `MemTotal` (the RAM the VM's kernel sees, a little below the
+allocated RAM) next to it, the light, pressure, OOM kills and swap; the host value only as an extra.
 
 ## 2. Sampling pipeline (runner)
 

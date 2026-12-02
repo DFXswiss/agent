@@ -1099,11 +1099,12 @@ Anyone else gets the neutral "not available" page (§12.6); the hub refuses them
   disk), actual CPU and memory (the host footprint against the configured RAM), uptime, org, workgroup, occupying
   sessions or, for a work VM, its session ID.
 - Memory inside each workgroup VM and work VM (`08-monitoring.md` §1.1): the light "Enough reserve" / "Memory tight" /
-  "Memory at the limit" with its reasons, MemAvailable as number and share of the VM's RAM, the reserve, the memory
+  "Memory at the limit" with its reasons, MemAvailable as number and share of the RAM the VM's kernel sees (`MemTotal`, a little below the allocated RAM),
+  the reserve, the memory
   pressure (PSI `some` / `full` over 60 s), the processes ended for lack of memory and whether swap is set up; the host
   footprint only as an extra, labelled "Host (VM process)". A VM without these values says "Memory in the VM not
-  measured". Above the list a warning counts the VMs with an alarm (below the reserve, memory pressure, a process
-  ended).
+  measured". Above the list a warning counts the VMs whose sample is not stale and has an alarm (below the reserve,
+  memory pressure, a process ended).
 - Shares only between values that fit together: a percentage is shown when the used value does not exceed the present
   one (`08-monitoring.md` §1); a VM's footprint a little above its RAM shows both values without a percentage.
 - Names are end-to-end encrypted and the hub sends none. The client shows a name only where the admin decrypts it
@@ -1282,7 +1283,7 @@ stored credentials (§8.2) shows the record with its length.
   disk, network, runtime, charts). A workgroup VM and a work VM show the memory inside them like §7.6 (light with
   reasons, available memory and share, reserve, pressure, OOM kills, swap; `08-monitoring.md` §1.1); their host
   memory is then labelled "Host (VM process)". Above the tree a warning counts the VMs and work VMs of the overview
-  with a memory alarm, also while their device is closed.
+  with a memory alarm in a sample that is not stale, also while their device is closed.
 - Unassigned entries (`/o/:org/monitoring/unassigned`): VMs whose device the overview does not list and sessions
   without a known VM (mostly paused sessions without a VM and sessions being continued) are not shown on the
   monitoring page. They have a subpage of their own, headed "Sessions and VMs without a running VM or without a listed

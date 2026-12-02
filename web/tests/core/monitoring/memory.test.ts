@@ -77,9 +77,10 @@ describe('memory inside a VM', () => {
     expect(formatPsi(0.13, 'en')).toBe('0.13 %');
     expect(formatPsi(0.125, 'de')).toBe('0,13 %');
     const items = [
-      { id: 'a', latest: inside() },
-      { id: 'b', latest: inside({ mem_state: 'ok', mem_alarms: [] }) },
-      { id: 'c', latest: null },
+      { id: 'a', latest: inside(), stale: false },
+      { id: 'b', latest: inside({ mem_state: 'ok', mem_alarms: [] }), stale: false },
+      { id: 'c', latest: null, stale: true },
+      { id: 'd', latest: inside(), stale: true }, // an old alarm of an offline device or a gone work VM
     ];
     expect(alarmed(items).map((item) => item.id)).toEqual(['a']);
   });

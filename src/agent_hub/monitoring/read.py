@@ -103,7 +103,9 @@ MEMORY_COLUMNS = (
 )
 """Memory inside a VM or work VM and its light (08-monitoring.md section 1.1, migration 0061): in `latest` only when
 the runner reported them (a device or session sample, an older runner or a VM whose guest did not answer has none)."""
-LATEST_COLUMNS = (*SAMPLE_COLUMNS, *MEMORY_COLUMNS)
+LATEST_COLUMNS = (*SAMPLE_COLUMNS, "cpus", *MEMORY_COLUMNS)
+"""What a stored sample returns: `cpus` (a VM's or work VM's configured vCPUs) only when set, the memory columns only
+with `mem_state`."""
 METRICS = frozenset(name for name in SAMPLE_COLUMNS if name != "state")
 _FLOATS = frozenset(
     {"cpu_ratio", "mem_psi_some_avg10", "mem_psi_some_avg60", "mem_psi_full_avg10", "mem_psi_full_avg60"}
@@ -118,11 +120,13 @@ _STEP_RE = re.compile(r"[1-9][0-9]{1,6}")
 
 
 def sample_json(ts: datetime, values: Sequence[Any]) -> dict[str, Any]:
-    """A stored sample (`ts` and the values of `LATEST_COLUMNS`) as `objects.json#/$defs/metric_sample`; the memory
-    columns only when the sample has them (`mem_state` set)."""
+    """A stored sample (`ts` and the values of `LATEST_COLUMNS`) as `objects.json#/$defs/metric_sample`; `cpus` only
+    when set, the memory columns only when the sample has them (`mem_state` set)."""
     found: dict[str, Any] = {"ts": format_time(ts)}
     named = dict(zip(LATEST_COLUMNS, values, strict=True))
-    for name in SAMPLE_COLUMNS if named["mem_state"] is None else LATEST_COLUMNS:
+    if named["cpus"] is not None:
+        found["cpus"] = named["cpus"]
+    for name in SAMPLE_COLUMNS if named["mem_state"] is None else (*SAMPLE_COLUMNS, *MEMORY_COLUMNS):
         value = named[name]
         if name in _FLOATS and value is not None:
             value = float(value)

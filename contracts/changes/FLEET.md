@@ -21,8 +21,9 @@ Additive changes (ADR-027 section 3). 03-api.md section 4.11, 08-monitoring.md s
   `0061_sample_vm_values` stores them.
 - `guest/objects.json` (`GET /v1/metrics`, 03-api.md section 7.1): optional `vm.mem_free_bytes`,
   `vm.swap_total_bytes`, `vm.mem_psi_{some,full}_avg{10,60}` and `vm.oom_kills`, each only when the guest's kernel has
-  its source. An older runner ignores them; a newer runner reads an older guest's answer without them (no light for
-  that VM until its image has the new guest).
+  its source. An older runner ignores them. A newer runner reads an older guest's answer without them: it still judges
+  the light from `mem_total_bytes` and `mem_used_bytes` (MemTotal and MemTotal − MemAvailable), so only the `reserve`
+  alarm is possible and pressure, OOM kills and swap stay unknown until the VM's image has the new guest.
 - `enums/ui-views.json`: the view type `platform-fleet` (`/platform/fleet`); an older hub counts it as `other`.
 
 Rollout: hub first (migration 0061, then the code). An older hub refuses a whole `metrics` item with `cpus` or a

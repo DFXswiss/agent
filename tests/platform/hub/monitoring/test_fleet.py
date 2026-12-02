@@ -162,6 +162,8 @@ def test_every_vm_of_every_device(watch: Watch) -> None:
     assert (work["kind"], work["state"], work["session_id"], work["sessions"]) == ("work", "running", session, None)
     assert (work["org_id"], work["wg_id"], work["broken"]) == (watch.mine.id, default, False)
     assert work["size"] == {"cpus": 4, "memory_bytes": 8 * 2**30, "disk_bytes": 8000}
+    assert work["latest"]["cpus"] == 4  # the newest sample names the vCPUs it was sent with
+    assert "cpus" not in vms[OTHER_WVM]["latest"]  # a sample without them names none
     assert (vms[STOPPED_WVM]["state"], vms[STOPPED_WVM]["size"]["cpus"]) == ("stopped", 2)
     assert vms[OTHER_WVM]["org_id"] == watch.other.id
     # device order (newest enrolment first), then agent, pool, work, then ID

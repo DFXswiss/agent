@@ -22,7 +22,7 @@ process, so the runner reads the same three files through `limactl shell` (`agen
 - `tight` ("knapp"): available below twice the reserve, or any `some` pressure in the last 60 s;
 - `ok` ("genug Reserve"): otherwise.
 
-The reserve is the RAM a VM always keeps free: `room.reserve_mib` of the VM's size, the same value the placement keeps
+The reserve is the RAM a VM always keeps free: `room.reserve_mib` of `MemTotal` inside the VM, the same value the placement keeps
 free when it decides whether one more task fits (05-runner.md section 3.3.1; HOT-50). A VM is never planned into that
 reserve, so falling below it means its tasks grew after they were placed.
 
@@ -177,8 +177,9 @@ class OomTracker:
 
 
 class Watch:
-    """Judges every VM of a round and logs a change of its light once (`runner.alert vm_memory ...` when a VM enters
-    an alarm, `runner.metrics vm_memory_ok ...` when it is back to `ok`)."""
+    """Judges every VM of a round and logs a change of its alarms once: `runner.alert vm_memory ...` whenever its set
+    of alarms changes to a non-empty one, `runner.metrics vm_memory_ok ...` when no alarm is left (the light may still
+    be `tight` by the factor 2, which is no alarm)."""
 
     def __init__(self, clock: Callable[[], float], line: Callable[[str], None]) -> None:
         self.ooms = OomTracker(clock)
