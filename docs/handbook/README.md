@@ -13,7 +13,7 @@ Die Handbuchbilder zeigen die Oberfläche mit synthetischen Testdaten und vergle
 
 ## Start
 
-Auf der Startseite starten Sie eine Aufgabe. Die Übersicht zeigt die eigenen, blockierten, laufenden und abgeschlossenen Aufgaben.
+Auf der Startseite starten Sie eine Aufgabe. Die vier Kacheln «Braucht eine Entscheidung», «Kein Agent», «Läuft» und «Heute fertig» zählen über die für Sie zugänglichen Organisationen und Workgroups.
 
 | Before | After |
 | --- | --- |
