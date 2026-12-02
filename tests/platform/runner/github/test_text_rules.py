@@ -216,6 +216,7 @@ def test_an_unclosed_summary_ends_at_the_next_details_tag(text: str, lines: list
     ],
 )
 def test_an_escaped_tag_is_text(text: str) -> None:
+    assert any("A long visible log." in line for line in shown(text))
     assert codes(text) == ["summary_too_long"]
 
 
