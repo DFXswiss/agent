@@ -111,6 +111,45 @@ def test_blocks_survive_a_restart_until_the_file_changes(store_dsn: str, tmp_pat
     run(store_dsn, body)
 
 
+class NoSecond:
+    """A pool that refuses every connection: what the journal consumer holds must be enough."""
+
+    def connection(self) -> object:
+        raise AssertionError("a second store connection was asked for while one is held")
+
+
+def test_the_journal_consumer_needs_no_second_connection(store_dsn: str, tmp_path: Path) -> None:
+    """Review of HOT-42: the journal consumer holds its transaction while a `401` of a bound session blocks the file;
+    the bindings, the limits and the block are read and written on that connection - a held connection that waits for
+    a second one can wait for ever when every connection is held that way."""
+
+    async def body(env: Env) -> None:
+        directory = pool_dir(tmp_path)
+        put(directory, "a", token(1))
+        pool = install(env, directory)
+        sid = "01930005-0000-7000-8000-000000000001"
+        await operator.bind(env.context, pool, sid, "a")
+        pool.loaded = False  # a new daemon: nothing read yet
+        delattr(env.context, limits.ATTRIBUTE)
+        limits.limits_for(env.context).wall = Wall()
+        pool.scan()
+        held = pool.current("a")
+        assert held is not None
+        pool.clock.now += operator.GRACE_S  # type: ignore[attr-defined]
+        shared = env.context.pool
+        async with shared.connection() as conn, conn.transaction():
+            env.context.pool = NoSecond()
+            try:
+                assert await operator.observed(env.context, sid, 401, held[1], conn) == ("a", False)
+            finally:
+                env.context.pool = shared
+        assert pool.state("a") == BLOCKED
+        rows = await env.rows("SELECT access_key, kind FROM runner.access_limit")
+        assert rows == [("operator:a", "blocked")]
+
+    run(store_dsn, body)
+
+
 def test_what_a_waiting_start_may_use(store_dsn: str, tmp_path: Path) -> None:
     async def body(env: Env) -> None:
         assert operator.used_up(env.context, ORG) == []  # no pool

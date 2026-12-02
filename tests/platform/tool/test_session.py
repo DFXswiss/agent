@@ -392,8 +392,12 @@ ORCHESTRATION = [
     ["session", "show", "--session", "s"],
     ["session", "stop", "--session", "s"],
     ["session", "interrupt", "--session", "s"],
+    ["modes", "list"],
+    ["task", "mode", "on", "--task", "t", "--mode", "test"],
+    ["task", "mode", "off", "--task", "t", "--mode", "test"],
 ]
-"""ADR-320 section 3: capture tasks and manage other sessions, nothing else."""
+"""ADR-320 section 3: capture tasks and manage other sessions, nothing else; the working modes of a task are a field
+of the tasks it captures (E-49: its person switches them in the web, KOR-75)."""
 
 
 @pytest.mark.parametrize("argv", ORCHESTRATION, ids=lambda argv: " ".join(argv[:2]))

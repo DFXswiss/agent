@@ -1870,5 +1870,29 @@
       "body": "Dieser Task läuft als lokale Session, die Textnachrichten ihres Starters statt Prompts annimmt.",
       "action": "Schreib als Starter im Chat oder im lokalen Terminal."
     }
+  },
+  "stalled": {
+    "en": {
+      "title": "Session stalled",
+      "body": "The session stayed longer in a start, resume or stop than the platform allows, so the platform ended it.",
+      "action": "No action needed while the platform starts it again; if that does not help either, retry the task."
+    },
+    "de": {
+      "title": "Session hing fest",
+      "body": "Die Session blieb länger im Start, im Wiederaufnehmen oder im Anhalten, als die Plattform erlaubt; die Plattform hat sie beendet.",
+      "action": "Keine Aktion nötig, solange die Plattform sie neu startet; hilft auch das nicht, starte den Task noch einmal."
+    }
+  },
+  "recovering": {
+    "en": {
+      "title": "Starting again after a fault",
+      "body": "The session failed for a reason of the platform; the platform starts it again by itself with the unanswered instruction.",
+      "action": "No action needed."
+    },
+    "de": {
+      "title": "Startet nach einer Störung neu",
+      "body": "Die Session ist aus einem Grund der Plattform gescheitert; die Plattform startet sie selbst neu, mit der unbeantworteten Anweisung.",
+      "action": "Keine Aktion nötig."
+    }
   }
 }

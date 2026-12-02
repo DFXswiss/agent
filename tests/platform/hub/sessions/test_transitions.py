@@ -81,16 +81,17 @@ def test_the_start_chain_drives_session_and_task(
 
 
 def test_failure_carries_its_reason_to_the_task(desk: Desk, published: MemoryPublisher) -> None:
+    """A failure the platform does not answer with its own next attempt (those: `test_recovery.py`) ends the task."""
     task, session = desk.started()
     desk.transition(session, "vm_assigning")
-    desk.transition(session, "failed", "vm_start_failed", model_access="subscription")
+    desk.transition(session, "failed", "runtime_exceeded", model_access="subscription")
     detail = desk.task(task)
-    assert (detail["state"], detail["state_reason"]) == ("failed", "vm_start_failed")
+    assert (detail["state"], detail["state_reason"]) == ("failed", "runtime_exceeded")
     session_row = desk.session(session)
-    assert (session_row["state"], session_row["state_reason"]) == ("failed", "vm_start_failed")
+    assert (session_row["state"], session_row["state_reason"]) == ("failed", "runtime_exceeded")
     assert session_row["ended_at"] is not None
     assert [row[3] for row in audit_rows(desk, "session.failed")] == [
-        {"reason": "vm_start_failed", "model_access": "subscription"}
+        {"reason": "runtime_exceeded", "model_access": "subscription"}
     ]
 
 

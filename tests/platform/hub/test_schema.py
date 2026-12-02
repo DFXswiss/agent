@@ -354,6 +354,10 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("agent_profile", J),  # KOR-51, migration 0036 (ADR-094)
         ("agent_path", T),  # KOR-52, migration 0037 (ADR-095)
         ("local_session", BOOL),  # LCL-01, migration 0050 (ADR-308)
+        ("recovery_of", U),  # HOT-51, migration 0059 (ADR-371)
+        ("recovery_cause", T),
+        ("recovery_attempt", SI),
+        ("placed_at", TS),
     ],
     # 2.4.2 context checkpoints and pull-request links (KOR-33, ADR-072)
     "context_object": [
@@ -581,7 +585,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("received_at", TS),
         # the session of a work VM sample (KOR-29, migration 0012)
         ("session_id", U),
-        # the vCPUs of a VM or work VM sample (platform overview) and the memory inside it (migration 0059)
+        # the vCPUs of a VM or work VM sample (platform overview) and the memory inside it (migration 0061)
         ("cpus", SI),
         ("guest_mem_total_bytes", BI),
         ("guest_mem_available_bytes", BI),

@@ -1,4 +1,4 @@
--- 0059_sample_vm_values: the size of a VM or work VM and the memory inside it (02-data-model.md section 2.8,
+-- 0061_sample_vm_values: the size of a VM or work VM and the memory inside it (02-data-model.md section 2.8,
 -- 03-api.md section 4.11, 08-monitoring.md section 1.1).
 --
 -- `metric_sample.cpus` holds the configured vCPUs a runner reports with the sample of a workgroup VM or a work VM; the
