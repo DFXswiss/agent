@@ -17,8 +17,8 @@ The queue is visible:
 - `runner.session start_queued kind=start|resume session_id=<id> position=<n> running=<n>` when one has to wait, and
   `runner.session start_admitted kind=... session_id=<id> waited_ms=<ms>` when its turn came;
 - `waiting` and `running` (the gauges `agent_runner_device_session_starts{state="waiting"|"running"}`,
-  `metrics.textfile`) and `longest_wait_s` (the longest wait so far,
-  `agent_runner_device_session_start_wait_seconds_max`).
+  `metrics.textfile`) and `longest_wait_s` (how long the oldest request still waiting has waited, 0 without one,
+  `agent_runner_device_session_start_wait_seconds_max`). Any wait is a bug while the gate has no bound.
 
 A waiter that is cancelled (its session was stopped meanwhile, the daemon stops) leaves the queue; a turn that was
 already handed to it is passed on to the next one.
@@ -60,14 +60,17 @@ class StartGate:
     clock: Callable[[], float] = time.monotonic
     running: int = 0
     queue: list[_Waiter] = field(default_factory=list)
-    longest_wait_s: float = 0.0
 
     @property
     def waiting(self) -> int:
         return len(self.queue)
 
     def state(self) -> QueueState:
-        return QueueState(self.running, self.waiting, round(self.longest_wait_s, 3))
+        """The queue now; `longest_wait_s` is how long the oldest request that still waits has waited (0 without one),
+        so the gauge clears once the queue is empty (review of HOT-42)."""
+        now = self.clock()
+        oldest = max((now - waiter.since for waiter in self.queue), default=0.0)
+        return QueueState(self.running, self.waiting, round(oldest, 3))
 
     @asynccontextmanager
     async def turn(self, kind: str, session_id: str, line: Callable[[str], None] = _no_line) -> AsyncIterator[None]:
@@ -88,7 +91,6 @@ class StartGate:
                         self.queue.remove(waiter)
                 raise
             waited = self.clock() - waiter.since
-            self.longest_wait_s = max(self.longest_wait_s, waited)
             line(f"start_admitted kind={kind} session_id={session_id} waited_ms={int(waited * 1000)}")
         try:
             yield

@@ -72,11 +72,11 @@
 # agent-runner-store-pool-timeouts (warning, 0m). A request of the runner got
 # no connection of its own store within the pool's waiting time (PoolTimeout):
 # agent_runner_store_connection_timeouts_total rose within 10 minutes (HOT-42).
-# Peaks are queued (session starts, pool waiting time), so this is no longer
-# expected under load.
+# The pool's size follows the host, so a request that waits for a connection
+# at all is a bug: one timeout is enough to look at.
 #
 # agent-runner-vm-start-failed (warning, 0m). A workgroup VM or a work VM did
-# not start although Lima's starts are queued and retried (HOT-42): the start
+# not start although Lima's starts are retried (HOT-42): the start
 # failure counters rose within 15 minutes. The runner log names the reason.
 #
 # agent-runner-agent-start-timeout (warning, 0m). A session start ended
@@ -684,7 +684,7 @@ groups:
           description: >-
             agent_runner_vm_start_failures_total (workgroup VMs) or
             agent_runner_workvm_start_failures_total (work VMs) rose within the
-            last 15 minutes. Lima's starts are queued and retried; a failure
+            last 15 minutes. Lima's starts are retried; a failure
             that remains is logged with its reason (runner.workvm start_failed
             or resume_failed reason=... attempts=..., vm.start_failed) in the
             runner log.

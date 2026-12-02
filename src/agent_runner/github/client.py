@@ -1,7 +1,8 @@
 """GitHub HTTP client of the runner (05-runner.md section 12.1 "Rate limits" and headers, ADR-015).
 
 REST only, never the `git` binary; the one exception is `graphql` (HOT-30: GitHub changes a pull request's draft
-state only through GraphQL), which posts to GitHub's GraphQL endpoint with the same headers. Every API request
+state only through GraphQL), which posts to GitHub's GraphQL endpoint with the same headers, and `upload_pack` (HOT-58:
+one Git fetch over smart HTTP for `github.bundle`, still without the `git` binary). Every API request
 carries `Accept: application/vnd.github+json`, `X-GitHub-Api-Version: 2022-11-28` and, with a token,
 `Authorization: Bearer <token>`; the timeout is 30 s; redirects
 are never followed, except by `download` (tarballs, RUN-10), which follows exactly one redirect to the codeload host of
@@ -40,6 +41,7 @@ may set `github_options` (`GitHubOptions`) on the context.
 
 from __future__ import annotations
 
+import base64
 import inspect
 import json
 import re
@@ -59,7 +61,12 @@ TOKEN_RE = re.compile(r"^[!-~]{1,4096}$")
 ACCEPT = "application/vnd.github+json"
 API_VERSION = "2022-11-28"
 USER_AGENT = "agent-runner"
+GIT_USER_AGENT = "git/agent-runner"
+"""The user agent of a Git fetch (`upload_pack`): GitHub speaks protocol version 2 with Git clients."""
 TIMEOUT_S = 30.0
+UPLOAD_PACK_TIMEOUT_S = 300.0
+MAX_REFUSAL_BYTES = 64 * 1024
+"""How much of a refused Git fetch's body is read for its classification (`upload_pack`)."""
 MAX_BODY_BYTES = 16 * 1024 * 1024
 """Upper bound of a JSON answer (pages of at most 100 items; pull-request patches are bounded by GitHub)."""
 RATE_WAIT_MAX_S = 60.0
@@ -590,6 +597,51 @@ class GitHubClient:
                     total += len(chunk)
                     if total > max_bytes:
                         raise GitHubError("invalid_response", status=response.status_code)
+                    written = write(chunk)
+                    if inspect.isawaitable(written):
+                        await written
+                return total
+            finally:
+                await response.aclose()
+        except httpx.HTTPError as error:
+            quota.unavailable()
+            raise GitHubError("unreachable", retryable=True, cause=type(error).__name__) from None
+
+    async def upload_pack(self, repo: str, body: bytes, write: Callable[[bytes], Awaitable[None] | None]) -> int:
+        """A Git fetch (smart HTTP, protocol version 2, HOT-58): `POST <web>/<repo>.git/git-upload-pack` with `body`
+        (`gitwire.fetch_request`), the answer streamed into `write`; the number of bytes. The token goes as HTTP Basic
+        credential (`x-access-token`, the form Git over HTTPS takes for every token kind) to the configured web host
+        only; a redirect is never followed (`invalid_response`), refusals are classified as API answers (a `401` or
+        `404`: the token does not reach the repository). Git traffic does not count against the REST quota; the meter
+        counts it as `POST git-upload-pack`. The timeout is `UPLOAD_PACK_TIMEOUT_S`: GitHub may compute the pack of a
+        large repository for a while before the first byte."""
+        headers = {
+            "Content-Type": "application/x-git-upload-pack-request",
+            "Accept": "application/x-git-upload-pack-result",
+            "Git-Protocol": "version=2",
+            "User-Agent": GIT_USER_AGENT,
+        }
+        if self._token is not None:
+            secret = base64.b64encode(f"x-access-token:{self._token}".encode()).decode()
+            headers["Authorization"] = f"Basic {secret}"
+        url = f"{self.web_url}/{repo}.git/git-upload-pack"
+        request = self._client.build_request("POST", url, headers=headers, content=body, timeout=UPLOAD_PACK_TIMEOUT_S)
+        try:
+            response = await self._client.send(request, stream=True)
+            try:
+                self.meter.count("POST git-upload-pack", "counted")
+                if response.status_code in REDIRECTS:
+                    raise GitHubError("invalid_response", status=response.status_code)
+                if not 200 <= response.status_code < 300:
+                    raw = bytearray()
+                    async for piece in response.aiter_bytes():
+                        raw += piece[: MAX_REFUSAL_BYTES - len(raw)]
+                        if len(raw) >= MAX_REFUSAL_BYTES:
+                            break
+                    raise self._refusal(response.status_code, response.headers, _safe(bytes(raw)), None)
+                total = 0
+                async for chunk in response.aiter_bytes():
+                    total += len(chunk)
                     written = write(chunk)
                     if inspect.isawaitable(written):
                         await written

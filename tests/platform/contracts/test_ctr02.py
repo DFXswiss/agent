@@ -842,6 +842,8 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
         "",
         None,
     ),
+    # contracts/changes/HOT-58.md: head and base commit as a Git bundle for the work VM
+    "github.bundle": ("repo ref base github_identity", "repo head_sha base_sha path objects bytes", "", None),
 }
 SPEC_REPO = "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$"
 # 03-api.md section 9: (type, field, longest valid value length).
