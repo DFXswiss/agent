@@ -141,6 +141,7 @@ describe('monitoring screen', () => {
     expect(t.watchMonitoring).toHaveBeenCalledWith(t.w.org);
     await screen.findAllByTestId('monitoring.device');
     expect(screen.getByTestId('monitoring.capacity-warning')).toHaveTextContent('Capacity low on 1 device(s)');
+    expect(screen.queryByTestId('monitoring.memory-warning')).toBeNull(); // no VM reports the memory inside
     const first = within(device(DEV));
     expect(first.getByTestId('monitoring.device.name')).toHaveTextContent('Device without a name');
     expect(first.getByTestId('monitoring.device.reachable')).toHaveTextContent('Unreachable');
@@ -564,6 +565,8 @@ describe('work VMs (KOR-29)', () => {
       },
     });
     await screen.findAllByTestId('monitoring.device');
+    // the page names the alarmed VMs before any device is opened
+    expect(screen.getByTestId('monitoring.memory-warning')).toHaveTextContent(/^1 VM\(s\) need attention/);
     fireEvent.click(within(device(DEV)).getByTestId('monitoring.device.vms-toggle'));
     const vm1 = within(vm('vm-00000001'));
     const badge = vm1.getByTestId('monitoring.vm.memory-state');

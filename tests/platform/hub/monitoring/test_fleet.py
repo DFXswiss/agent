@@ -102,11 +102,13 @@ def scene(watch: Watch) -> dict[str, str]:
 def test_every_device_of_the_platform(watch: Watch) -> None:
     reader = admin(watch)
     ids = scene(watch)
+    # the fixture enrols the org device under a random org; here it is the org it serves
+    watch.desk.execute("UPDATE hub.device SET owner_org = %s WHERE id = %s", watch.mine.id, watch.own.id)
     found = read(reader)
     devices = {item["device_id"]: item for item in found["devices"]}
     assert ids["removed"] not in devices
     own, shared = devices[watch.own.id], devices[watch.shared.id]
-    assert (own["kind"], own["org_ids"]) == ("org", [watch.mine.id])
+    assert (own["kind"], own["org_ids"], own["owner_org"]) == ("org", [watch.mine.id], watch.mine.id)
     assert own["owner_org"] in {item["org_id"] for item in found["orgs"]}  # the org it enrolled in is named
     assert (own["online"], own["latest"]["cpu_ratio"], own["stale"]) == (True, 3.0, False)
     assert own["agent_version"]

@@ -128,7 +128,7 @@ def judge(metrics: GuestMetrics, cpus: int, load_max: float, tasks: Mapping[str,
     available = max(total - used - held, 0)
     vcpus = max(cpus, 1)
     load, after = (metrics.load1 + held_load) / vcpus, (metrics.load1 + held_load + share) / vcpus
-    fits = available - need >= total * VM_FREE_FRACTION and after <= load_max
+    fits = available - need >= reserve_mib(total // MIB) * MIB and after <= load_max
     return Room(fits, available // MIB, need // MIB, load, after, pending)
 
 

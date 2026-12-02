@@ -1281,7 +1281,8 @@ stored credentials (§8.2) shows the record with its length.
   tasks, workspace size, state, usage: tokens, cost, context %), below a session its work VMs (KOR-29: CPU, memory,
   disk, network, runtime, charts). A workgroup VM and a work VM show the memory inside them like §7.6 (light with
   reasons, available memory and share, reserve, pressure, OOM kills, swap; `08-monitoring.md` §1.1); their host
-  memory is then labelled "Host (VM process)".
+  memory is then labelled "Host (VM process)". Above the tree a warning counts the VMs and work VMs of the overview
+  with a memory alarm, also while their device is closed.
 - Unassigned entries (`/o/:org/monitoring/unassigned`): VMs whose device the overview does not list and sessions
   without a known VM (mostly paused sessions without a VM and sessions being continued) are not shown on the
   monitoring page. They have a subpage of their own, headed "Sessions and VMs without a running VM or without a listed

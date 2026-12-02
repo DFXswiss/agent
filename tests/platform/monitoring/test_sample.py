@@ -45,6 +45,13 @@ def test_capacity_low_variant(tmp_path: Path) -> None:
     text = sample.write(tmp_path, 1.0, capacity_low=True).read_text(encoding="utf-8")
     assert values(text, "agent_runner_device_capacity_low") == [1]
     assert values(text, "agent_runner_device_vm_slots_free") == [0]
+    assert values(text, "agent_runner_vm_memory_alarm") == [1]  # the running VM below its memory reserve
+
+
+def test_the_running_vm_has_memory_inside_without_an_alarm(tmp_path: Path) -> None:
+    text = sample.write(tmp_path, 1.0).read_text(encoding="utf-8")
+    assert values(text, "agent_runner_vm_memory_alarm") == [0]
+    assert 'agent_runner_vm_memory_state{vm="vm-0a1b2c3d",kind="agent",state="ok"} 1' in text
 
 
 def test_repeated_writes_advance_time_and_counters(tmp_path: Path) -> None:
