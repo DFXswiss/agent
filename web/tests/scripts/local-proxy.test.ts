@@ -44,10 +44,28 @@ const lookupResult = (lookup: LookupFunction, all: boolean) =>
   );
 
 describe('address lookup of the hub', () => {
-  it('takes the first public IPv4 address, for one or all addresses', async () => {
-    const lookup = publicLookup(async () => ['192.0.2.7', '192.0.2.8']);
+  it('takes the first public IPv4 address, for one or all addresses, and keeps it for its time to live', async () => {
+    let clock = 1_000_000;
+    const queries: string[] = [];
+    const answers = [
+      [
+        { address: '192.0.2.7', ttl: 60 },
+        { address: '192.0.2.8', ttl: 60 },
+      ],
+      [{ address: '192.0.2.9', ttl: 60 }],
+    ];
+    const lookup = publicLookup(
+      async (host) => (queries.push(host), answers[queries.length - 1]!),
+      undefined,
+      () => clock,
+    );
     expect(await lookupResult(lookup, false)).toEqual(['192.0.2.7', 4]);
+    clock += 59_999;
     expect(await lookupResult(lookup, true)).toEqual([[{ address: '192.0.2.7', family: 4 }], undefined]);
+    expect(queries).toEqual(['localhost']);
+    clock += 1;
+    expect(await lookupResult(lookup, false)).toEqual(['192.0.2.9', 4]);
+    expect(queries).toEqual(['localhost', 'localhost']);
   });
 
   it('falls back to the system resolver when the public one fails or has no address', async () => {

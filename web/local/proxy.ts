@@ -12,12 +12,14 @@ import type { LookupFunction } from 'node:net';
 import { extname, join, resolve, sep } from 'node:path';
 import { pipeline, type Duplex } from 'node:stream';
 import { fileURLToPath } from 'node:url';
+import { MANIFEST_FILE } from '../build/manifest.ts';
 import { CACHE_ASSETS, CACHE_INDEX, SECURITY_HEADERS } from '../e2e/fixtures/headers.ts';
 import { TYPES } from '../e2e/fixtures/server.ts';
 
 export const LOCAL_PREFIX = '/__local/';
 export const EVENTS_PATH = `${LOCAL_PREFIX}events`;
-export const MANIFEST_PATH = '/build-manifest.json';
+/** The build manifest under the name the build writes it (the hub's route is the same). */
+export const MANIFEST_PATH = `/${MANIFEST_FILE}`;
 export const BADGE_DIR = fileURLToPath(new URL('./badge/', import.meta.url));
 export const BADGE_FILES: Readonly<Record<string, string>> = {
   [`${LOCAL_PREFIX}badge.js`]: 'badge.js',
@@ -51,19 +53,37 @@ export interface Upstream {
   readonly ca?: string;
 }
 
-export type Resolve4 = (hostname: string) => Promise<string[]>;
+/** An IPv4 address with its time to live in seconds (`resolve4` with `ttl: true`). */
+export interface Address {
+  readonly address: string;
+  readonly ttl: number;
+}
+
+export type Resolve4 = (hostname: string) => Promise<Address[]>;
 
 /**
- * A `lookup` for the connections to the hub: the first IPv4 address from `resolve4` (public DNS), else the system
- * resolver. The local name mapping exists only inside the separate Chrome instance, so both reach the real hub.
+ * A `lookup` for the connections to the hub: the first IPv4 address from `resolve4` (public DNS), kept for its time to
+ * live, else the system resolver. Public DNS, because a hosts entry or a local DNS override of the hub's name (an older
+ * setup) would make the server forward to itself; the mapping of `npm run local` exists only inside its Chrome.
  */
-export function publicLookup(resolve4: Resolve4, fallback: LookupFunction = systemLookup): LookupFunction {
+export function publicLookup(
+  resolve4: Resolve4,
+  fallback: LookupFunction = systemLookup,
+  now: () => number = Date.now,
+): LookupFunction {
+  const cache = new Map<string, { readonly address: string; readonly until: number }>();
   return (hostname: string, options: LookupOptions, callback: Parameters<LookupFunction>[2]) => {
+    const answer = (address: string) => {
+      const all: LookupAddress[] = [{ address, family: 4 }];
+      return options.all ? callback(null, all) : callback(null, address, 4);
+    };
+    const cached = cache.get(hostname);
+    if (cached && cached.until > now()) return answer(cached.address);
     resolve4(hostname).then(
-      ([address]) => {
-        if (address === undefined) return fallback(hostname, options, callback);
-        const all: LookupAddress[] = [{ address, family: 4 }];
-        return options.all ? callback(null, all) : callback(null, address, 4);
+      ([record]) => {
+        if (record === undefined) return fallback(hostname, options, callback);
+        cache.set(hostname, { address: record.address, until: now() + record.ttl * 1000 });
+        return answer(record.address);
       },
       () => fallback(hostname, options, callback),
     );

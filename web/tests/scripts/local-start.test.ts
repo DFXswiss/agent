@@ -91,12 +91,12 @@ describe('hub access', () => {
     const calls: unknown[] = [];
     const upstream = hubUpstream({
       setServers: (servers) => calls.push(servers),
-      resolve4: async (host) => (calls.push(host), ['192.0.2.1']),
+      resolve4: async (host, options) => (calls.push(host, options), [{ address: '192.0.2.1', ttl: 30 }]),
     });
     expect([upstream.hostname, upstream.port, upstream.ca]).toEqual([HUB_HOST, 443, undefined]);
     const address = await new Promise((resolve) => upstream.lookup(HUB_HOST, {}, (_e, a) => resolve(a)));
     expect(address).toBe('192.0.2.1');
-    expect(calls).toEqual([PUBLIC_DNS, HUB_HOST]);
+    expect(calls).toEqual([PUBLIC_DNS, HUB_HOST, { ttl: true }]);
   });
 });
 

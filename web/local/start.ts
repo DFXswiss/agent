@@ -11,11 +11,13 @@ import { request } from 'node:https';
 import { ensureCertificate, HUB_HOST, type LocalCertificate } from './cert.ts';
 import { chromeArgs, findChrome, launchChrome } from './chrome.ts';
 import { HUB_ORIGIN, rootKeyFor, watchBuild, type Watcher } from './build.ts';
-import { connectOptions, createLocalServer, publicLookup, type Upstream } from './proxy.ts';
+import { connectOptions, createLocalServer, publicLookup, type Address, type Upstream } from './proxy.ts';
 
 export const DEFAULT_PORT = 8443;
 /** Public resolvers for the hub's address (the system resolver is the fallback). */
 export const PUBLIC_DNS = ['1.1.1.1', '2606:4700:4700::1111'];
+/** How long one query to them may take before the system resolver answers instead. */
+export const DNS_TIMEOUT_MS = 2000;
 
 export interface Options {
   readonly port: number;
@@ -87,13 +89,16 @@ export function hubJson(upstream: Upstream, path: string): Promise<unknown> {
 
 export interface DnsResolver {
   setServers(servers: string[]): void;
-  resolve4(hostname: string): Promise<string[]>;
+  resolve4(hostname: string, options: { ttl: true }): Promise<Address[]>;
 }
 
-/** The production hub, its address from the public resolvers. */
-export function hubUpstream(resolver: DnsResolver = new Resolver()): Upstream {
+/**
+ * The production hub, its address from the public resolvers: one try with a short timeout, so a network that blocks
+ * them falls back to the system resolver at once (local/proxy.ts `publicLookup`, which keeps an answer for its TTL).
+ */
+export function hubUpstream(resolver: DnsResolver = new Resolver({ timeout: DNS_TIMEOUT_MS, tries: 1 })): Upstream {
   resolver.setServers(PUBLIC_DNS);
-  return { hostname: HUB_HOST, port: 443, lookup: publicLookup((host) => resolver.resolve4(host)) };
+  return { hostname: HUB_HOST, port: 443, lookup: publicLookup((host) => resolver.resolve4(host, { ttl: true })) };
 }
 
 export interface Deps {

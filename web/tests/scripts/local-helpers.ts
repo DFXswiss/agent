@@ -27,7 +27,7 @@ export function testCertificate(): LocalCertificate {
 }
 
 /** Resolves every name to 127.0.0.1, as the public resolver would resolve the hub's name to the hub. */
-export const loopback = publicLookup(async () => ['127.0.0.1']);
+export const loopback = publicLookup(async () => [{ address: '127.0.0.1', ttl: 300 }]);
 
 export interface SeenRequest {
   readonly method: string;
