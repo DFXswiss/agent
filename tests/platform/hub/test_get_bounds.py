@@ -69,6 +69,10 @@ BOUNDS: dict[str, str] = {
     "/v1/device/workgroups/{wg}/operations": "paged",
     "/v1/device/workgroups/{wg}/metrics": "capped:1000",
     "/v1/device/wraps": KEYS,
+    # ADR-470: the platform key - certificates and wraps are key material; the sealed credential keys come in pages of
+    # at most 500 with `next_after`
+    "/v1/platform/key": KEYS,
+    "/v1/device/platform-key": "capped:500",
     "/v1/github-identities/{id}": ONE,
     "/v1/subscriptions/{id}": ONE,
     "/v1/mailboxes/{id}": ONE,

@@ -24,6 +24,7 @@ verified with its configured root key, never from the hub:
    are isolated, and those wait until the verified platform log advances (as the catch-up of `catchup.reconcile`).
 
 Refused items are logged (`runner.platform_key`), never stored. Nothing here changes a key the device already holds.
+The step never halts the reconcile run (`step`): a failure is logged and the next run tries again.
 """
 
 from __future__ import annotations
@@ -304,4 +305,11 @@ async def upload(run: Any, items: list[Upload]) -> tuple[int, int]:
 
 
 async def step(run: Any) -> None:
-    await sync(run)
+    """The reconcile step: it never halts the run. A raising step stops every later step (sessions, prompts,
+    credentials), so a hub without the platform key (an older release answers `404`), a transport error or a defect
+    here is logged and tried again on the next run instead."""
+    try:
+        await sync(run)
+    except Exception as error:
+        code = f" code={error.code}" if isinstance(error, HubRefusal) else ""
+        _line(run.context, f"skipped error={type(error).__name__}{code}")

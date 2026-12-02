@@ -5,6 +5,8 @@ and the sealing of every held `CK`, refusals and the usable rule after a decerti
 from __future__ import annotations
 
 import asyncio
+import io
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -255,14 +257,15 @@ def test_pages_refusals_and_the_usable_rule(rig: Rig, monkeypatch: pytest.Monkey
             assert f"refused code=wrap_unauthorized slot=cred:{pid('dave')}:1:1" in env.log()
             memory = platform_sync.memory_for(env.context)
             assert ("cred", pid("carol"), "1", "1") in memory.done
-            # the refused slot waits for the next platform head; another refusal code fails the step
+            # the refused slot waits for the next platform head; another refusal is logged and never halts the run
             posts = len(hub.posts)
             await once(env)
             assert len(hub.posts) == posts
             hub.refuse, hub.refuse_slot = "unavailable", None
             memory.refused.clear()
             run = await once(env)
-            assert "step_failed step=platform_key" in env.log() or run.halted is None
+            assert run.halted is None
+            assert "runner.platform_key skipped error=HubRefusal code=unavailable" in env.log()
             # after a decertification beyond the certificate's seq the epoch is no longer usable: nothing is sealed
             world.platform.add("device_decertify", device=pid(OTHER))
             book = book_for(env.context)
@@ -288,6 +291,16 @@ class _Run:
         self.context = env.context
         self.book = book_for(env.context)
         self.sync = env.sync
+
+
+def test_a_defect_never_halts_the_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def broken(_run: Any) -> int:
+        raise RuntimeError("defect")
+
+    monkeypatch.setattr(platform_sync, "sync", broken)
+    log = io.StringIO()
+    asyncio.run(platform_sync.step(SimpleNamespace(context=SimpleNamespace(log=log))))
+    assert log.getvalue() == "runner.platform_key skipped error=RuntimeError\n"
 
 
 def test_an_org_device_or_an_uncertified_device_does_nothing() -> None:
