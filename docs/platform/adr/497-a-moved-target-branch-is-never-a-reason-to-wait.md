@@ -82,9 +82,10 @@ A case is:
    the platform);
 4. GitHub reports no conflict for the session's open pull requests and at least one is still a draft (`mergeable`
    false or `mergeable_state` `dirty` is a conflict being resolved; every open one out of draft is finished work;
-   closed, merged, outside the workgroup's repositories or refused for good (not found, forbidden) is nothing to work
-   on - all final; unknown, no identity, a passing refusal or the account's quota below its reserve leave the session
-   for the next tick).
+   a pull request that is closed, merged, outside the workgroup's repositories or refused for good (not found, gone,
+   forbidden other than for single sign-on) is nothing to work on, and the others decide - final; unknown, no
+   identity, a passing refusal (single sign-on, an expired token, a server error) or the account's quota below its
+   reserve leave the session for the next tick).
 
 Each case is counted once per turn end (metric `agent_runner_device_target_moved_idle_total`) and reported as audit
 `runner.alert` `{alert: target_moved_idle, value: <answers in a row>}` with the task and the session, which the people

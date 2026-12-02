@@ -196,7 +196,16 @@ def test_what_github_says_of_the_sessions_pull_requests(monkeypatch: pytest.Monk
         5: {"state": "open", "mergeable": None},
     }
 
+    refusals = {
+        6: GitHubError("not_found", status=404),
+        7: GitHubError("forbidden", status=403, sso=True),
+        8: GitHubError("unauthorized", status=401),
+        9: GitHubError("forbidden", status=403),
+    }
+
     async def read_pull(_client: Any, _repo: str, number: int) -> dict[str, Any]:
+        if number in refusals:
+            raise refusals[number]
         return answers[number]
 
     monkeypatch.setattr(pulls, "read_pull", read_pull)
@@ -212,6 +221,13 @@ def test_what_github_says_of_the_sessions_pull_requests(monkeypatch: pytest.Monk
     assert ask(4) == (moved_target.READY, "")  # out of draft: finished work
     assert ask(2, 3) == (moved_target.CONFLICT, "")
     assert ask(2, 5) == (moved_target.UNKNOWN, "")
+    # a pull request GitHub refuses for good is nothing to work on; the others still decide
+    assert ask(6, 2) == (moved_target.CLEAN, "pull request #2 (o/r)")
+    assert ask(9) == (moved_target.NONE, "")
+    # single sign-on and an expired token are fixed by a person: the refusal passes on (asked again next tick)
+    for number in (7, 8):
+        with pytest.raises(GitHubError):
+            ask(number)
 
 
 def test_the_platform_line_passes_the_contract() -> None:
@@ -493,6 +509,7 @@ def test_an_answer_is_never_forced_on_a_session(
         assert await moved_target.check(deliverer, sid, items) == "waiting"
         assert deliverer.resumed == [sid]
         deliverer.answer = RESUMED
+
         async def no_vm(*_args: Any) -> None:
             return None
 

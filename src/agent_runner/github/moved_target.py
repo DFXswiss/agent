@@ -31,7 +31,7 @@ is repeated in the next tick; a counted case only retries the hand-over and read
 4. GitHub reports no conflict for the session's open pull requests and at least one of them is still a draft
    (`conflicted`): `mergeable` false or `mergeable_state` `dirty` is a conflict being resolved, every open pull
    request out of draft is finished work, a closed or merged one (or one outside the workgroup's repositories, or one
-   GitHub refuses for good: `FINAL_REFUSALS`) is nothing to work on - all final and left alone. When GitHub cannot say
+   GitHub refuses for good: `lasting`) is nothing to work on - all final and left alone. When GitHub cannot say
    now - `mergeable` still unknown, no identity, a passing refusal, the account's quota below its reserve
    (`client.low()`, HOT-52) - the check is repeated in the next tick.
 
@@ -90,8 +90,16 @@ LEGITIMATE = ("human.question", "human.approval", "person.request", "task.comple
 SUITES = ("unit", "integration", "custom")
 """The kinds of a passing `test.run` that count as finished work: a test suite; lint, format and a security scan are
 quick checks before it."""
-FINAL_REFUSALS = frozenset({"not_found", "forbidden", "unauthorized", "gone"})
-"""GitHub refusals that last (the pull request or the access is gone): nothing to work on, final."""
+FINAL_REFUSALS = frozenset({"not_found", "gone", "forbidden"})
+"""GitHub refusals of one pull request that last (it, or the access to it, is gone): that pull request is nothing to
+work on. A `forbidden` for single sign-on (`sso`) and an `unauthorized` token are fixed by a person: passing."""
+
+
+def lasting(exc: GitHubError) -> bool:
+    """Whether a refusal of one pull request lasts (`FINAL_REFUSALS`, never a single sign-on)."""
+    return exc.kind in FINAL_REFUSALS and not exc.sso
+
+
 CONFLICT, CLEAN, READY, NONE, UNKNOWN = "conflict", "clean", "ready", "none", "unknown"
 QUOTE_MAX = 300
 ANSWER = (
@@ -250,12 +258,18 @@ def state_of(pull: dict[str, Any]) -> str:
 
 async def conflicted(client: GitHubClient, items: Iterable[keeper.Candidate]) -> tuple[str, str]:
     """`(state, the pull requests without a conflict)` of the session's pull requests (item 4): `CONFLICT` when one
-    conflicts; `UNKNOWN` when GitHub does not know one yet; `NONE` without an open one; `READY` when every open one is
-    out of draft; `CLEAN` otherwise, with their names."""
+    conflicts; `UNKNOWN` when GitHub does not know one yet; `NONE` without an open one (a pull request GitHub refuses
+    for good counts as none, `lasting`; a passing refusal is raised); `READY` when every open one is out of draft;
+    `CLEAN` otherwise, with their names."""
     clean: list[str] = []
     ready, unknown = True, False
     for item in items:
-        pull = await pulls.read_pull(client, item.repo, item.number)
+        try:
+            pull = await pulls.read_pull(client, item.repo, item.number)
+        except GitHubError as exc:
+            if not lasting(exc):
+                raise
+            continue  # this pull request, or the access to it, is gone: nothing to work on
         found = state_of(pull)
         if found == CONFLICT:
             return CONFLICT, ""
@@ -285,9 +299,7 @@ async def _github(deliverer: Any, session: LocalSession, items: list[keeper.Cand
             if client.low():
                 return UNKNOWN, ""  # background work leaves a low quota to the steps people wait for (HOT-52)
             return await conflicted(client, allowed)
-    except GitHubError as exc:
-        return (NONE if exc.kind in FINAL_REFUSALS else UNKNOWN), ""
-    except (keeper.Skip, ops.NotConnected):
+    except (keeper.Skip, ops.NotConnected, GitHubError):
         return UNKNOWN, ""
     finally:
         quota.CALLER.reset(caller)
@@ -430,7 +442,9 @@ async def _register(env: SessionEnv, row: Any, session_id: str, answer: str, tex
         await acting.continuation(conn, session_id=session_id, prompt_id=answer, actor_id=actor, cause=CAUSE)
     try:
         async with await env.client(row) as guest:
-            await speaker.register(env, guest, vm_id=row.id, session_id=session_id, prompt_id=answer, text=text, line=LINE)
+            await speaker.register(
+                env, guest, vm_id=row.id, session_id=session_id, prompt_id=answer, text=text, line=LINE
+            )
     except GuestRefused as refused:
         if refused.error == "state_conflict" and await _accepted(env, answer):
             return True  # the guest accepted this prompt already (a repeated hand-over)

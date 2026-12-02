@@ -36,9 +36,9 @@ from agent_runner.prompts.deliver import Deliverer as RealDeliverer
 from agent_runner.sessions import records
 
 from ..credentials.kit import ALICE
+from . import test_keeper, test_merge_base
 from .conftest import REPO
 from .run10_kit import R10, PublicHost, run10
-from . import test_keeper, test_merge_base
 from .test_keeper import MINE, SIGNED, THEIRS, guest, item, opened, ready, state
 from .test_merge_base import repo, root_of
 
