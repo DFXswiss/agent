@@ -29,6 +29,7 @@ from typing import Any
 
 import httpx
 
+from agent_runner.httpshare import tls_context
 from agent_runner.quota.parsers import UsageInvalid, windows_snapshot
 
 TIMEOUT_S = 8.0
@@ -62,7 +63,9 @@ ClientFactory = Callable[[], httpx.AsyncClient]
 
 
 def default_client() -> httpx.AsyncClient:
-    return httpx.AsyncClient(timeout=TIMEOUT_S, follow_redirects=False, trust_env=False)
+    return httpx.AsyncClient(
+        timeout=TIMEOUT_S, follow_redirects=False, trust_env=False, verify=tls_context(trust_env=False)
+    )  # one TLS context per process, not one per read (HOT-63)
 
 
 @dataclass

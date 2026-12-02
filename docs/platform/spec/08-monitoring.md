@@ -156,7 +156,10 @@ runner took the hub's position, `05-runner.md` §2.3, HOT-25), `outbox_discarded
 once per failing pass of the work VM and VM tasks, also for a failure of the whole device such as `errno=EMFILE`;
 the pass catches it and goes on, so `task_failing` never sees it; HOT-59) and
 `loop_stalled seconds=<s> at=<frames>` (log line only; the daemon's event loop did not run for more than one second,
-once per stall, with the frames that blocked it; `05-runner.md` §1, task `loop-watch`, HOT-49). No alert rule watches them yet; they are read in the audit log
+once per stall, with the frames that blocked it; `05-runner.md` §1, task `loop-watch`, HOT-49) and
+`memory_growing rss_bytes=<peak> grown_bytes=<growth> seconds=<s>` (log line only; the daemon's own peak resident
+memory grew by 256 MiB or more within 30 s, read by the thread of `loop-watch` without a `fork`, once per episode,
+`runner.memory settled` ends it; no other figure of the monitoring measures the runner process itself; HOT-63). No alert rule watches them yet; they are read in the audit log
 and the runner log.
 
 ## 6. Display in agent.dfx.swiss
