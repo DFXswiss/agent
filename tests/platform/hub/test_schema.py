@@ -1236,6 +1236,7 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
                 "github.pull_status",
                 "vnc.open",
                 "mac.restore",
+                "process.profile",
             ],
         ),
         ("device_request", "state", ["pending", "delivered", "answered", "failed", "expired"]),

@@ -101,6 +101,10 @@ SPEC_GUEST = {
     ("POST", "/v1/sessions/{id}/orchestrator/import"): ("pairing_id files", ""),
     ("POST", "/v1/relay/{id}/answer"): ("status headers body error", ""),
     ("GET", "/v1/metrics"): ("", "vm sessions"),
+    ("POST", "/v1/profile"): (
+        "process mode seconds rate threads gil idle native subprocesses",
+        "process mode pid format bytes sha256 data",
+    ),
 }
 # The export response schema describes the manifest member of the tar stream (decision), not a JSON body.
 SPEC_GUEST_TAR = {("POST", "/v1/sessions/{id}/files/export"), ("POST", "/v1/sessions/{id}/context/export")}
