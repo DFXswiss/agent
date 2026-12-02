@@ -180,7 +180,12 @@ def test_large_bodies_wait_for_the_parse_gate_but_hook_bodies_never_do() -> None
         assert routing.parse_json(big, gated=False)["text"].startswith("x")
         assert routing.parse_json(b'{"small": 1}') == {"small": 1}  # small bodies never take a slot
         done = threading.Event()
-        waiting = threading.Thread(target=lambda: (routing.parse_json(big), done.set()), daemon=True)
+
+        def gated() -> None:
+            routing.parse_json(big)
+            done.set()
+
+        waiting = threading.Thread(target=gated, daemon=True)
         waiting.start()
         assert not done.wait(0.2)  # a gated large body waits for a free slot
     finally:
