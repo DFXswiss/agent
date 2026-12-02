@@ -166,8 +166,9 @@ class Deliverer:
         self.resumer = Resumer(env)
         self.trigger = asyncio.Event()
         self.locks: dict[str, asyncio.Lock] = {}
-        self.wanted: set[str] = set()
-        """Sessions whose `advance` waits for the lock: the branch keeper gives way to them (review of HOT-43)."""
+        self.wanted: dict[str, int] = {}
+        """Sessions whose `advance` waits for the lock, with the number of waiting calls: the branch keeper gives way to
+        them (review of HOT-43)."""
         self.idle_since: dict[str, float] = {}
         self.not_before: dict[str, float] = {}
         self.delays: dict[str, float] = {}
@@ -403,11 +404,15 @@ class Deliverer:
         if self.env.clock() < self.not_before.get(session_id, 0.0):
             return
         lock = self.lock(session_id)
-        self.wanted.add(session_id)  # a holder of the lock (the branch keeper) stops at its next safe point
+        # a holder of the lock (the branch keeper) stops at its next safe point; counted, so a second `advance` waiting
+        # for the same session keeps it wanted after the first took the lock
+        self.wanted[session_id] = self.wanted.get(session_id, 0) + 1
         try:
             await lock.acquire()
         finally:
-            self.wanted.discard(session_id)
+            self.wanted[session_id] -= 1
+            if self.wanted[session_id] <= 0:
+                del self.wanted[session_id]
         try:
             while True:
                 async with self.env.transaction() as conn:

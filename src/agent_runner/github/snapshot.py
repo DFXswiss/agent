@@ -20,7 +20,6 @@ commit uses later. Any deviation is `SnapshotInvalid`.
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import json
 import os
@@ -178,7 +177,7 @@ async def take(
     async with bulkio.FileSink(target) as out:
         digest = await guest.export_files(session_id, directory, BoundedSink(out, MAX_EXPORT_BYTES).write, paths=paths)
     try:
-        return await asyncio.to_thread(read_export, target, digest, scratch / "blobs")
+        return await bulkio.run(read_export, target, digest, scratch / "blobs")
     finally:
         target.unlink()
 

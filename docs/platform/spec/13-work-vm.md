@@ -104,7 +104,7 @@ transcript (input and result) and in the read-only terminal (Claude Code's own r
   when it changed (a guest before 0.12.0 sends every file). The mirrors of one VM and session run one after the other,
   so a call the session stopped waiting for and its repetition never export the workspace twice at once; the archive
   checks and every file step - writing the export, reading the archive fed to the VM, removing the scratch files -
-  run outside the runner's event loop, in the bounded thread pool `agent_runner.bulkio` (HOT-49). Each mirror logs `runner.workvm push` with the files, bytes, the bytes
+  run outside the runner's event loop, in the thread pool `agent_runner.bulkio`, which grows with the load (HOT-49, review of HOT-43). Each mirror logs `runner.workvm push` with the files, bytes, the bytes
   that crossed the link (`transferred`) and `export_ms`, `apply_ms`, `total_ms`. `from_vm` needs `path` (a directory of the workspace): the files of
   `/workspace/<path>` in the VM – without `.git` directories, git-ignored files (`.gitignore` rules, also without a
   repository), links, special files and the protected names of 05 §5.3 – are merged into the workspace's `path`:

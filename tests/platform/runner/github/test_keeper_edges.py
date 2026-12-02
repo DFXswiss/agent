@@ -18,7 +18,6 @@ from agent_runner.billing import pause as credit
 from agent_runner.credentials import acting
 from agent_runner.github import (
     gitobj,
-    heavy,
     identity,
     keeper,
     keeper_migrations,
@@ -39,6 +38,7 @@ from agent_runner.sessions import records
 REPO = "octo-org/hello"
 A, B, C = "a" * 40, "b" * 40, "c" * 40
 PULL = keeper.Pull("feature", A, "main", B, C)
+SIGNER = keeper.Signer("agent", "1+agent@users.noreply.github.com", bytes(32))
 ITEM = keeper.Candidate("01930005-0000-7000-8000-000000000001", REPO, 1)
 
 
@@ -90,11 +90,6 @@ class Client:
             if f"{method} {path}".startswith(key):
                 return Answer(value)
         raise AssertionError(f"{method} {path}")
-
-
-@asynccontextmanager
-async def no_slot(*_args: Any) -> AsyncIterator[None]:
-    yield
 
 
 def run(coroutine: Any) -> Any:
@@ -158,7 +153,6 @@ def test_the_workspace_is_trusted_only_when_nothing_is_prepared_and_it_exports_c
     monkeypatch.setattr(merge_prep, "latest", latest)
     monkeypatch.setattr(snapshot, "guest_for", guest_for)
     monkeypatch.setattr(snapshot, "take", take)
-    monkeypatch.setattr(heavy, "slot", no_slot)
     env: Any = Env()
     session: Any = Session()
     assert run(keeper.workspace_is_head(env, session, REPO, {}, tmp_path)) is False  # a merge is prepared
@@ -182,11 +176,11 @@ def test_a_merge_commit_github_answers_differently_is_not_made(tmp_path: Path) -
     new = {"README.md": ("100644", gitobj.blob_sha(b"new\n"))}
     blobs: Any = Client({"POST /repos/": {"sha": C}})
     with pytest.raises(keeper.Skip, match="blob_mismatch"):
-        run(keeper.merge_commit(blobs, REPO, PULL, computed(tmp_path / "1", new)))
+        run(keeper.merge_commit(blobs, REPO, PULL, computed(tmp_path / "1", new), SIGNER))
     same = computed(tmp_path / "2", {})  # only a deletion: no blob to upload
     trees: Any = Client({"GET /repos/": {"tree": {"sha": A}}, "POST /repos/": {"sha": C}})
     with pytest.raises(keeper.Skip, match="tree_mismatch"):
-        run(keeper.merge_commit(trees, REPO, PULL, same))
+        run(keeper.merge_commit(trees, REPO, PULL, same, SIGNER))
 
 
 def test_an_import_that_fails_leaves_the_workspace_stale(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -225,7 +219,13 @@ def test_a_notice_waits_for_a_session_and_a_vm_and_survives_a_refusing_guest(mon
     monkeypatch.setattr(acting, "turn_actor", turn_actor)
     monkeypatch.setattr(acting, "continuation", continuation)
     monkeypatch.setattr(speaker, "register", register)
-    deliverer: Any = type("Deliverer", (), {"env": Env()})()
+
+    async def free(*_args: Any) -> bool:
+        return False
+
+    monkeypatch.setattr(keeper, "_interrupted", free)
+    lock = asyncio.Lock()
+    deliverer: Any = type("Deliverer", (), {"env": Env(), "wanted": set(), "lock": lambda _self, _sid: lock})()
     assert run(keeper.notify(deliverer, ITEM.session_id, "n", "text")) is False  # the session is gone
     sessions.extend([Session(), Session()])
     assert run(keeper.notify(deliverer, ITEM.session_id, "n", "text")) is False  # its VM does not run
@@ -326,7 +326,9 @@ class Stage:
             raise merge_base.TooManyBlobs
         return "local"
 
-    async def merge_commit(self, _client: Any, _repo: str, _pull: Any, _found: Any, migrations: str = "") -> str:
+    async def merge_commit(
+        self, _client: Any, _repo: str, _pull: Any, _found: Any, _signer: Any, *, migrations: str = ""
+    ) -> str:
         self.messages.append(migrations)
         return C
 
@@ -335,7 +337,15 @@ class Stage:
         session: Any = Session()
         client: Any = None
         found: tuple[str, str | None, list[str], str] = run(
-            keeper.act(env, session, ITEM, client=client, pull=PULL, scratch=self.tmp_path)
+            keeper.act(
+                type("Deliverer", (), {"env": env})(),
+                session,
+                ITEM,
+                client=client,
+                pull=PULL,
+                scratch=self.tmp_path,
+                signer=SIGNER,
+            )
         )
         return found
 
@@ -356,6 +366,15 @@ def stage(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Stage:
     monkeypatch.setattr(keeper_migrations, "declared", declared)
     monkeypatch.setattr(merge_base, "fill", found.fill)
     monkeypatch.setattr(keeper, "merge_commit", found.merge_commit)
+
+    async def marker(*_args: Any) -> int:
+        return 0
+
+    async def merged(*_args: Any, **_kwargs: Any) -> str:
+        return keeper.MERGED
+
+    monkeypatch.setattr(keeper, "_marker", marker)
+    monkeypatch.setattr(keeper, "_merged", merged)  # the switch itself is tested against the GitHub double
     monkeypatch.setattr(keeper, "refresh", yes)
     return found
 
