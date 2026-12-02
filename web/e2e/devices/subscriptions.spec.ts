@@ -130,7 +130,7 @@ test('"net free" over time stands at the top: a line per provider, its exact val
   ]);
   await expect(page.getByTestId('claude.connected')).toBeVisible();
   // the measurement the hub keeps as a sample of the course: 5 hours 59 % × week 18 % left = net 10.6 %; for Fable
-  // 5 hours 59 % × week of Fable 50 % = 29.5 %
+  // 5 hours 59 % × the fuller of the week (18 %) and the week of Fable (10 %) = 5.9 %
   await reportQuotas(user.device, api.userId, [
     { window: 'five_hour', used_percent: 41, resets_in_s: 3 * 3600 },
     { window: 'seven_day', used_percent: 82, resets_in_s: 6 * 86400 },
