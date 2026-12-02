@@ -1,6 +1,6 @@
 # Agent – visuelles Handbuch
 
-Die Aufnahmen vergleichen `develop` bei `83cd5936` mit [PR #299](https://github.com/DFXswiss/agent/pull/299) bei `3304d4e0`. Auf Desktop verbindet ein weisser 64-Pixel-Balken das DFX-Logo mit dem rechten Fensterrand. Die Seiteninhalte beginnen darunter.
+Die Aufnahmen vergleichen `develop` bei `83cd5936` mit [PR #299](https://github.com/DFXswiss/agent/pull/299) bei `676ddd99`. Auf Desktop verbindet ein weisser 64-Pixel-Balken das DFX-Logo mit dem rechten Fensterrand. Die Seiteninhalte beginnen darunter.
 
 ## Anmeldung
 
@@ -22,7 +22,7 @@ Auf der Startseite starten Sie eine Aufgabe. Die Übersicht zeigt die eigenen, b
 
 ## Tasks
 
-«Liste» zeigt die Aufgaben mit Suche und Filtern. Wählen Sie einen Titel, um die Vorschau zu öffnen, oder öffnen Sie den vollständigen Task über den Link. «Board» zeigt dieselben Aufgaben nach ihrem aktuellen Workflow-Status. Auf dem Telefon wechseln Sie die Board-Spalte über das Auswahlfeld.
+«Liste» zeigt die Aufgaben mit Suche und Filtern. Wählen Sie einen Titel, um die Vorschau zu öffnen, oder öffnen Sie den vollständigen Task über den Link. «Board» zeigt dieselben Aufgaben nach ihrem aktuellen Workflow-Status. Auf dem Telefon wechseln Sie die Board-Spalte über das Auswahlfeld. Jede Zeile zeigt den Ticketstatus und die Dringlichkeit. Die Task-Nummer bleibt sichtbar, wenn Agentenname und Titel übereinstimmen.
 
 | Before | After |
 | --- | --- |
