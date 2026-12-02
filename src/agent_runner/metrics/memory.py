@@ -22,8 +22,8 @@ again, so the sampling round never waits longer). Every value a guest sends is u
 
 `Memory.probe` names the outcome of a sample: `ok` (MemTotal and MemAvailable measured; PSI and the OOM counter may
 still be null where the kernel does not offer them or the guest is older than MEMORY-HEALTH, `_available`) or
-`unavailable` (the VM did not answer in time, refused, or answered outside the format). An unavailable sample carries no value at all: never
-a 0 and never the value of an earlier round.
+`unavailable` (the VM did not answer in time, refused, or answered outside the format). An unavailable sample carries
+no value at all: never a 0 and never the value of an earlier round.
 """
 
 from __future__ import annotations
