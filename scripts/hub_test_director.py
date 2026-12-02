@@ -148,6 +148,7 @@ FEATURES = (
     "github.identities",
     "subscriptions",
     "subscriptions.parallel",
+    "credential.openai",
 )
 
 

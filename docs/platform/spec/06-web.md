@@ -1230,7 +1230,9 @@ English.
   `PUT /v1/me/credentials/anthropic_api_key`); optional "Check key" device request `credential.check`.
 - **OpenAI API key:** a separate paste field (password type) reusing the same editor and status flow, stored as the
   personal `openai_api_key` credential (encrypt with `CK`, `PUT /v1/me/credentials/openai_api_key`); optional "Check
-  key" sends `credential.check` to the selected execution device. This stores and validates the key only: no Codex
+  key" sends `credential.check` only to an online, verified execution device whose `/v1/me/devices` item positively
+  announces `credential.openai`; an omitted feature is incompatible and the page says when no compatible device is
+  available. Shared device ordering and presence remain unchanged. This stores and validates the key only: no Codex
   task/runtime choice and no ChatGPT login are shown.
 - **Claude subscription (setup-token relay):** device request `claude.login` → response shows the authorize link →
   user authorizes in a new tab and pastes the displayed code into the field → follow-up device request message with

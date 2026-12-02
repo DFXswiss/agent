@@ -8,5 +8,8 @@ Codex runtime selection nor a hosted login.
 - `common.json`: `openai_api_key` in `credential_kind`.
 - `credentials/openai_api_key.json`: encrypted body `{key}`.
 - `requests/credential.check.request.json`: `openai_api_key` can be checked.
-- `api/me-credentials-list.response.json`: five primary records fit in the list response.
-- `api/me-credentials-rotate.request.json`: six primary records fit in one atomic credential-key rotation.
+- Runner feature `credential.openai`: only a positively advertising device receives OpenAI-only credential-change
+  notices and is offered for the check; omitted features remain incompatible during a mixed-version rollout.
+- `api/me-devices.response.json`: up to 18 feature tokens fit, including every feature of the current runner.
+- `api/me-credentials-list.response.json`: eight primary records fit in the list response.
+- `api/me-credentials-rotate.request.json`: eight primary records fit in one atomic credential-key rotation.

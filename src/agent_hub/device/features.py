@@ -39,6 +39,10 @@ of any kind - has not announced it: an older runner would stop at the unknown ty
 only while every active device assigned to a workgroup of the org has announced it and `agent.profiles`
 (`agent_hub.analysis.request`, `409 peer_outdated`).
 
+`credential.openai`: the runner understands the personal `openai_api_key` credential and its `credential.check`.
+The hub sends OpenAI-only credential notices and hints only to devices that announced it; changes that also contain
+older credential kinds still notify every otherwise eligible device for those kinds.
+
 `prompt.withdraw` (KOR-46, ADR-083 section 3): the runner withdraws a pending prompt listed in `prompt_queue.withdrawn`
 of `GET /v1/device/state` and reports `session.prompt_withdrawn`. The hub refuses to request a withdrawal from a device
 that has not announced it (`409 peer_outdated`).
@@ -70,8 +74,10 @@ GITHUB_ENABLEMENT = "github.enablement"
 PROMPT_WITHDRAW = "prompt.withdraw"
 AGENT_PROFILES = "agent.profiles"
 PLATFORM_ANALYSIS = "platform.analysis"
+CREDENTIAL_OPENAI = "credential.openai"
+"""The runner understands `openai_api_key` records and `credential.check` for them."""
 MAX_FEATURES = 24
-"""Room for every token a runner announces (17 with every GitHub way since ADR-113) and some more."""
+"""Room for every token a runner announces (18 with every GitHub way and `credential.openai`) and some more."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

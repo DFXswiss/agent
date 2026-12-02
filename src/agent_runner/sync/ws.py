@@ -67,6 +67,7 @@ FEATURES = (
     "platform.analysis",
     "subscriptions.parallel",
     "vnc",
+    "credential.openai",
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
 `user_certify`/`user_decertify` (the copied verifier of `agent_runner.crypto.log`); `github.ways` - it announces the
@@ -82,7 +83,8 @@ logins of different subscriptions side by side (slot), the record's own mailbox,
 `vnc` - `vnc.open` and the root field `vnc` of `claude.login` with its response `needs_human` (ADR-106), so clients
 send them only to such a device; `github.enablement` - company GitHub accounts act only in the workgroups they are
 enabled for and never in a private organization (ADR-113), so the hub stores an enablement only while every device of
-the organization announced it."""
+the organization announced it; `credential.openai` - the runner understands the personal `openai_api_key` record
+and checks it, so mixed-version hubs do not wake an older runner for that kind."""
 DEVICE_FLOW = "github.device_flow"
 OAUTH_APP = "github.oauth_app"
 OPERATOR_GITHUB = "github.operator"

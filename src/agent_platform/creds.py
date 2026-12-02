@@ -72,6 +72,7 @@ from agent_runner.crypto.encoding import parse_json
 from agent_runner.crypto.errors import CryptoError
 
 CHECK_KINDS = ("anthropic_api_key", "openai_api_key", "claude_subscription", "mailbox")
+OPENAI_CHECK_FEATURE = "credential.openai"
 GITHUB_SETTINGS_URL = "https://github.com/settings/applications"
 DEFAULT_WAIT_S = 60
 GH_HOST = "github.com"
@@ -275,7 +276,8 @@ def credentials_check(account: Account, args: Any, environ: Any) -> dict[str, An
     elif args.kind is None:
         raise PlatformError("invalid_argument")
     else:
-        device = choose_device(account, args.device)
+        feature = OPENAI_CHECK_FEATURE if args.kind == "openai_api_key" else None
+        device = choose_device(account, args.device, feature=feature)
         if args.kind == "mailbox":
             prepared = submit(account, device, "mailbox.check", {})
         else:

@@ -300,6 +300,9 @@ Triggers: every WebSocket hint, every 30 s, after reconnect. Steps (each idempot
   (03-api.md §4.6.2).
 - WebSocket: signed upgrade; heartbeat every 15 s with capacity, sessions, VMs; reconnect backoff 1 s doubling to
   30 s, ±20 % jitter, reset after 30 s stable. Order on reconnect: reconcile → push outbox → pull.
+- Feature negotiation: the current runner announces `credential.openai`; an older runner or a downgraded runner that
+  does not positively announce it receives no OpenAI-only credential notice or hint. A supporting runner can still
+  fetch an older centrally stored key on demand through the authenticated credential endpoint.
 - Hardware name (`agent_runner.hardware`, determined once per daemon on the first connect): on macOS the runner runs
   `/usr/sbin/system_profiler SPHardwareDataType` (20 s at most) and takes `Model Name` and `Chip` without the maker's
   word "Apple" ("Mac Studio M5 Ultra"; an Intel Mac by its model alone); on Linux it reads the firmware tables

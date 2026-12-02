@@ -71,7 +71,8 @@ export interface EligibleDevice {
   readonly wg_ids: readonly string[];
   readonly online: boolean;
   readonly last_seen_at: string | null;
-  /** What the device announced on its live channel (KOR-65: the GitHub ways it runs); absent from older hubs. */
+  /** What the device announced on its live channel (for example GitHub ways and credential support); absent from
+   *  older hubs. */
   readonly features?: readonly string[];
 }
 

@@ -11,6 +11,7 @@ import uuid
 from typing import Any
 
 from agent_hub.crypto.encoding import b64u_decode
+from agent_hub.device.features import CREDENTIAL_OPENAI
 from agent_hub.stream.publish import Audience, MemoryPublisher
 from tests.platform.hub.credentials.support import Desk, database_dump
 
@@ -207,11 +208,14 @@ def test_delete_is_hard_and_notifies_every_eligible_device(desk: Desk, published
     assert writer.browser.delete("/v1/me/credentials/github").status_code == 404
 
 
-def test_an_openai_key_is_created_rotated_and_deleted_with_durable_notices(desk: Desk) -> None:
+def test_an_openai_key_notifies_only_a_runner_that_announced_support(desk: Desk, published: MemoryPublisher) -> None:
     writer = desk.scene.writer
+    capable, legacy = desk.scene.device, desk.scene.other_device
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("UPDATE hub.device SET features = %s WHERE id = %s", ([CREDENTIAL_OPENAI], capable.id))
+        connection.execute("UPDATE hub.device SET features = '{}' WHERE id = %s", (legacy.id,))
     first = desk.record(writer, "openai_api_key", body={"key": "openai-api-key-not-real"})
     assert desk.put(writer, first, 0).json() == {"version": 1}
-    devices = sorted([desk.scene.device.id, desk.scene.other_device.id])
 
     def notice_rows() -> list[tuple[str, str, str]]:
         return desk.world.rows(
@@ -220,7 +224,8 @@ def test_an_openai_key_is_created_rotated_and_deleted_with_durable_notices(desk:
             writer.id,
         )
 
-    assert notice_rows() == [(device, writer.id, "openai_api_key") for device in devices]
+    assert notice_rows() == [(capable.id, writer.id, "openai_api_key")]
+    assert _hints(published) == [(capable.id, {"owner_id": writer.id})]
     desk.hub.clock.advance(1)
     second = desk.record(
         writer,
@@ -231,16 +236,60 @@ def test_an_openai_key_is_created_rotated_and_deleted_with_durable_notices(desk:
         body={"key": "openai-api-key-not-real-rotated"},
         key=desk.key_only(writer, 2),
     )
-    recipients = [writer, desk.scene.device, desk.scene.other_device]
+    recipients = [writer, capable, legacy]
     wraps = [desk.wrap(writer, writer, 2, recipient) for recipient in recipients]
     rotated = writer.browser.post("/v1/me/credentials/rotate", json={"epoch": 2, "wraps": wraps, "records": [second]})
     assert (rotated.status_code, rotated.json()) == (200, {})
     assert writer.browser.get("/v1/me/credentials/openai_api_key").json() == {"record": second}
-    assert notice_rows() == [(device, writer.id, "openai_api_key") for device in devices]
+    assert notice_rows() == [(capable.id, writer.id, "openai_api_key")]
     desk.hub.clock.advance(1)
     assert writer.browser.delete("/v1/me/credentials/openai_api_key").status_code == 200
     assert writer.browser.get("/v1/me/credentials/openai_api_key").status_code == 404
-    assert notice_rows() == [(device, writer.id, "openai_api_key") for device in devices]
+    assert notice_rows() == [(capable.id, writer.id, "openai_api_key")]
+
+
+def test_a_mixed_rotation_keeps_old_kind_notices_for_a_legacy_runner(desk: Desk, published: MemoryPublisher) -> None:
+    writer, capable, legacy = desk.scene.writer, desk.scene.device, desk.scene.other_device
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("UPDATE hub.device SET features = %s WHERE id = %s", ([CREDENTIAL_OPENAI], capable.id))
+        connection.execute("UPDATE hub.device SET features = '{}' WHERE id = %s", (legacy.id,))
+    anthropic = desk.record(writer, "anthropic_api_key", body={"key": "anthropic-api-key-not-real"})
+    openai = desk.record(writer, "openai_api_key", body={"key": "openai-api-key-not-real"})
+    assert desk.put(writer, anthropic, 0).status_code == 200
+    assert desk.put(writer, openai, 0).status_code == 200
+    with desk.hub.pool.connection() as connection:
+        connection.execute("DELETE FROM hub.credential_notice")
+    published.clear()
+
+    rotated = [
+        desk.record(
+            writer,
+            kind,
+            version=2,
+            epoch=2,
+            record_id=record["header"]["id"],
+            body={"key": f"{kind}-rotated-not-real"},
+            key=desk.key_only(writer, 2),
+        )
+        for kind, record in (("anthropic_api_key", anthropic), ("openai_api_key", openai))
+    ]
+    wraps = [desk.wrap(writer, writer, 2, recipient) for recipient in (writer, capable, legacy)]
+    response = writer.browser.post("/v1/me/credentials/rotate", json={"epoch": 2, "wraps": wraps, "records": rotated})
+    assert response.status_code == 200
+    rows = desk.world.rows(
+        "SELECT device_id::text, kind FROM hub.credential_notice WHERE owner_id = %s ORDER BY device_id, kind",
+        writer.id,
+    )
+    assert rows == sorted(
+        [
+            (capable.id, "anthropic_api_key"),
+            (capable.id, "openai_api_key"),
+            (legacy.id, "anthropic_api_key"),
+        ]
+    )
+    assert sorted(_hints(published)) == sorted(
+        [(capable.id, {"owner_id": writer.id}), (legacy.id, {"owner_id": writer.id})]
+    )
 
 
 def test_writes_of_a_user_without_eligible_devices_notify_nobody(desk: Desk, published: MemoryPublisher) -> None:

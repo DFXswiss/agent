@@ -23,11 +23,14 @@ export function DevicePicker({
   testId,
   startLabel,
   onPick,
+  requiredFeature,
   children,
 }: {
   readonly testId: string;
   readonly startLabel: string;
   readonly onPick: (device: string) => void;
+  /** When set, older devices that did not positively announce this capability are not offered. */
+  readonly requiredFeature?: string | undefined;
   readonly children?: ReactNode;
 }) {
   const { app } = useAppEnv();
@@ -38,7 +41,7 @@ export function DevicePicker({
   useEffect(() => {
     if (phase.kind !== 'loading') return;
     // the picker is unmounted by its flow's "Close": a late answer then changes nothing that is shown
-    connectDevices(app.tasks).then(
+    connectDevices(app.tasks, undefined, requiredFeature).then(
       (found) =>
         setPhase(
           found.preselected === null
@@ -47,7 +50,7 @@ export function DevicePicker({
         ),
       (error: unknown) => setPhase({ kind: 'error', code: requestErrorCode(error) }),
     );
-  }, [app, phase]);
+  }, [app, phase, requiredFeature]);
   const retry = () => setPhase({ kind: 'loading' });
   if (phase.kind === 'loading')
     return (
@@ -61,7 +64,7 @@ export function DevicePicker({
         <p role="alert" data-testid={`${testId}.devices.failed`} data-code={phase.kind === 'error' ? phase.code : ''}>
           {phase.kind === 'error'
             ? t('credentials.devices.failed', { reason: reason(phase.code) })
-            : t('credentials.devices.none')}
+            : t(requiredFeature === undefined ? 'credentials.devices.none' : 'credentials.devices.incompatible')}
         </p>
         <button type="button" className={BUTTON} onClick={retry} data-testid={`${testId}.devices.retry`}>
           {t('credentials.retry')}

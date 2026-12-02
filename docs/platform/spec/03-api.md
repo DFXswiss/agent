@@ -424,11 +424,14 @@ with transitions and the IDs of the `operation.params` / `operation.result` even
 | `GET /v1/me/credentials` | user | → `[{kind,version,epoch,updated_at}]` |
 | `GET /v1/me/credentials/{kind}` | user | → record (`04-crypto.md` §4.4) |
 | `PUT /v1/me/credentials/{kind}` | user | `{record,expected_version,account_ref?}` (0 = create) → `{version}`; `409 version_conflict`; `author` = the user or the user's own-identity agent (its key, certificate checked under the user's identity; ADR-082 §9.5); `account_ref` only for `claude_subscription` (else `400 params_invalid`): the account behind the sealed token, `409 subscription_duplicate_account` and nothing stored when it is already a subscription of one of the caller's organizations (HOT-39, ADR-081 §8) |
-| `DELETE /v1/me/credentials/{kind}` | user | → `{}`; hard delete; hint `credentials` to all eligible devices (they purge caches) |
+| `DELETE /v1/me/credentials/{kind}` | user | → `{}`; hard delete; hint `credentials` to all devices eligible for the changed kind (they purge caches) |
 
 `credential.check {kind}` accepts `anthropic_api_key`, `openai_api_key` and `claude_subscription`; its body and the
 device's `done {valid}` or `failed {code}` answer stay encrypted as device-request payloads. An OpenAI check validates
 only the stored personal key; it does not select a runtime or authenticate a ChatGPT account.
+An `openai_api_key`-only change notice and its `credentials` hint go only to an otherwise eligible device that
+positively announced `credential.openai`. A change containing older kinds still notifies legacy eligible devices for
+those kinds. A downgrade removes the feature on reconnect; stale OpenAI notices are hidden and pruned.
 
 For the kinds `github` and `claude_subscription` (KOR-69, ADR-090: further Claude subscriptions of a user, reached through `/v1/subscriptions/{id}` and `/v1/device/subscriptions/{id}`) the endpoints `/v1/me/credentials[/{kind}]`, `/v1/device/credentials/{owner}/{kind}` and the rotation address the owner's **primary** record only, so clients and runners from before KOR-47 keep working with exactly the account they knew; further accounts and company accounts (owner = an organization) are reached through `/v1/github-identities/{id}` and `/v1/device/github-identities/{id}` (ADR-078). After the primary record was deleted the old endpoints answer `404` as after a disconnect.
 | `POST /v1/me/credentials/rotate` | user | `{epoch,wraps[],records[]}` → `{}` (CK rotation, all records re-encrypted atomically; non-primary `github` records may be left out and keep their epoch, a current client re-seals them, ADR-078 §1); records and wraps by the user or by the user's own-identity agent (ADR-082 §9.5) |
@@ -706,6 +709,7 @@ The upgrade request may carry the header `Agent-Features: <feature>[,<feature>�
 an older hub ignores unknown headers but refuses unknown query parameters). The hub replaces `device.features` with it
 on every connection. `log.admit` (ADR-060): the runner verifies `admit` and `user_certify`/`user_decertify`; an
 `admit` batch is refused with `409 peer_outdated` (`detail.devices`) while an active device of the org lacks it.
+`credential.openai` means the runner understands the personal `openai_api_key` record and can check it.
 It may also carry `Agent-Device-Name: <percent-encoded UTF-8>`, the hardware name the runner proposes for its device
 (a Mac: model and chip, "Mac Studio M5 Ultra"; Linux: maker and model; else the host name; 1–100 code points, one
 line). The hub keeps the newest well-formed value in `device.name_hint` (a missing or malformed header keeps it) and

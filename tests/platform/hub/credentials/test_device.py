@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 
 from agent_hub.credentials import jobs, notices
+from agent_hub.device.features import CREDENTIAL_OPENAI
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.conftest import SignedClient
 from tests.platform.hub.credentials.support import Desk, Json
@@ -219,6 +220,8 @@ def test_a_re_read_of_one_kind_never_hides_the_change_of_another(desk: Desk) -> 
 
 def test_anthropic_and_openai_key_notices_are_cleared_independently(desk: Desk) -> None:
     writer, device = desk.scene.writer, desk.scene.device
+    with desk.hub.pool.connection() as connection:
+        connection.execute("UPDATE hub.device SET features = %s WHERE id = %s", ([CREDENTIAL_OPENAI], device.id))
     assert desk.put(writer, desk.record(writer, "anthropic_api_key"), 0).status_code == 200
     assert desk.put(writer, desk.record(writer, "openai_api_key"), 0).status_code == 200
     client = desk.client(device)
@@ -227,6 +230,25 @@ def test_anthropic_and_openai_key_notices_are_cleared_independently(desk: Desk) 
     assert _changed(client) == [writer.id]
     assert client.get(f"/v1/device/credentials/{writer.id}/openai_api_key").status_code == 200
     assert _changed(client) == []
+
+
+def test_an_openai_notice_is_hidden_and_pruned_after_a_runner_downgrade(desk: Desk) -> None:
+    writer, device = desk.scene.writer, desk.scene.device
+    with desk.hub.pool.connection() as connection:
+        connection.execute("UPDATE hub.device SET features = %s WHERE id = %s", ([CREDENTIAL_OPENAI], device.id))
+    assert desk.put(writer, desk.record(writer, "openai_api_key"), 0).status_code == 200
+    client = desk.client(device)
+    assert _changed(client) == [writer.id]
+    with desk.hub.pool.connection() as connection:
+        connection.execute("UPDATE hub.device SET features = '{}' WHERE id = %s", (device.id,))
+    assert _changed(client) == []
+    assert jobs.prune_notices(desk.hub.app.state.hub) == 1
+    assert (
+        desk.world.rows(
+            "SELECT 1 FROM hub.credential_notice WHERE device_id = %s AND kind = 'openai_api_key'", device.id
+        )
+        == []
+    )
 
 
 def test_a_rotation_notices_every_rotated_kind(desk: Desk) -> None:

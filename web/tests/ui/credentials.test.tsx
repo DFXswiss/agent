@@ -288,6 +288,19 @@ describe('API key', () => {
 
   it('stores, checks, replaces and deletes an OpenAI key independently', async () => {
     const t = await world();
+    t.client.on('GET /v1/me/devices', () => ({
+      devices: [
+        {
+          device_id: t.device.id,
+          kind: 'org',
+          org_id: t.org,
+          wg_ids: [t.wg],
+          online: true,
+          last_seen_at: null,
+          features: ['credential.openai'],
+        },
+      ],
+    }));
     await seed(t, 'anthropic_api_key', API_KEY);
     const d = device(t);
     credentialsPage(t);
@@ -366,6 +379,60 @@ describe('API key', () => {
 });
 
 describe('device choice', () => {
+  it('offers an OpenAI check only on an online verified device that announced support', async () => {
+    const t = await world();
+    await seed(t, 'openai_api_key', OPENAI_API_KEY);
+    const capable = t.devices[0]!;
+    await t.world.batch(t.me, [
+      {
+        type: 'device_assign',
+        device: capable.id,
+        wg: t.wg,
+        platform_seq: t.platform.seqs.get(capable.id)!,
+      },
+    ]);
+    (await import('../../src/core/store/slices/orgs')).setLog(t.store, t.org, t.world.log!);
+    t.client.on('GET /v1/me/devices', () => ({
+      devices: [
+        {
+          device_id: t.device.id,
+          kind: 'org',
+          org_id: t.org,
+          wg_ids: [t.wg],
+          online: true,
+          last_seen_at: null,
+        },
+        {
+          device_id: capable.id,
+          kind: 'platform',
+          org_id: t.org,
+          wg_ids: [t.wg],
+          online: true,
+          last_seen_at: null,
+          features: ['credential.openai'],
+        },
+      ],
+    }));
+    credentialsPage(t);
+    fireEvent.click(await screen.findByTestId('openai-api-key.check'));
+    const select = await screen.findByTestId('openai-api-key.check-flow.devices.select');
+    const options = within(select).getAllByRole('option');
+    expect(options).toHaveLength(1);
+    expect(select).toHaveValue(capable.id);
+    noSecrets();
+  });
+
+  it('states that no compatible device is available when features are omitted', async () => {
+    const t = await world();
+    await seed(t, 'openai_api_key', OPENAI_API_KEY);
+    credentialsPage(t);
+    fireEvent.click(await screen.findByTestId('openai-api-key.check'));
+    expect(await screen.findByTestId('openai-api-key.check-flow.devices.failed')).toHaveTextContent(
+      'No compatible execution device is online.',
+    );
+    noSecrets();
+  });
+
   it('offers no device while all are offline, reports failures and tries again', async () => {
     const t = await world();
     await seed(t, 'mailbox', MAILBOX);
