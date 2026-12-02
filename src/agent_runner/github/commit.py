@@ -688,7 +688,7 @@ async def _create(ctx: OperationContext, github: GitHubClient, scratch: Any) -> 
     merge = data.get("merge_parent")
     parents = [parent] if merge is None else [parent, ops.text(merge, ops.SHA_RE)]
     body = {"message": str(ctx.params["message"]), "tree": tree_sha, "parents": parents}
-    body = await attributed(ctx, github, body, data["commit"])
+    body = await _attributed(ctx, github, body, data["commit"])
     answer = await github.request("POST", f"/repos/{repo}/git/commits", body=body)
     commit = ops.text(ops.obj(answer.data).get("sha"), ops.SHA_RE)
     result = {"commit_sha": commit, "parent_sha": parent, "tree_sha": tree_sha, "files_changed": data["files_changed"]}
@@ -742,11 +742,10 @@ async def signing_seed(ctx: OperationContext, signer: Mapping[str, Any], account
         raise OperationFailed("identity_unavailable", message=NO_KEY) from None
 
 
-async def attributed(
+async def _attributed(
     ctx: OperationContext, github: GitHubClient, body: dict[str, Any], found: Mapping[str, Any]
 ) -> dict[str, Any]:
-    """`body` with author, committer, the co-author trailers and, with `signing:"key"`, the signature; also used by
-    the branch keeper's merge commit (FIX-03)."""
+    """`body` with author, committer, the co-author trailers and, with `signing:"key"`, the signature."""
     when = int(github.wall())
     author = signing.Person(found["author"]["name"], found["author"]["email"], when)
     committer = signing.Person(found["committer"]["name"], found["committer"]["email"], when)
