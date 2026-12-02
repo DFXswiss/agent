@@ -2,7 +2,7 @@
   "error": "quota_exceeded",
   "detail": {
     "quota": {
-      "scope": "task",
+      "scope": "workgroup",
       "limit": 1,
       "used": 1
     }

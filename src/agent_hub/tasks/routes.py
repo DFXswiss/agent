@@ -244,7 +244,7 @@ async def get_links(context: Context, principal: CurrentPrincipal, task: str) ->
     return await asyncio.to_thread(_links, context, user, path_id(task))
 
 
-@router.delete("/v1/tasks/{task}/links/{link}", auth="browser", right="task:write")
+@router.delete("/v1/tasks/{task}/links/{link}", auth="browser", right=("task:read", "task:write"))
 async def delete_link(context: Context, principal: CurrentPrincipal, task: str, link: str) -> dict[str, Any]:
     user = cast(UUID, principal.principal_id)
     return await asyncio.to_thread(links.delete, context, user, path_id(task), path_id(link))

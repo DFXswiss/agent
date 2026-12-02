@@ -1,5 +1,5 @@
 {
-  "description": "Endpoints added by TICKETS (ADR-455 section 4): links between two tasks of one organization - create, list and delete (03-api.md section 4.6).",
+  "description": "Endpoints added by TICKETS (ADR-455 section 4): links between two tasks of one organization - create, list and delete (03-api.md section 4.6). The delete needs both rights in two places: task:read on the task of the path and task:write on either task of the link.",
   "rights": [
     "task:write",
     "task:read"
@@ -28,6 +28,7 @@
       "method": "DELETE",
       "path": "/v1/tasks/{task}/links/{link}",
       "rights": [
+        "task:read",
         "task:write"
       ],
       "section": "4.6"

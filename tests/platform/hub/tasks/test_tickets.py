@@ -16,7 +16,7 @@ from agent_hub.errors import HubError
 from agent_hub.log.events import kind_rule
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import TaskRow
-from agent_hub.tasks import requests
+from agent_hub.tasks import links, requests
 from tests.platform.hub.events.support import Json, Scene
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.tasks.support import Desk, audit_rows
@@ -39,12 +39,14 @@ def _capture(desk: Desk, actor: Actor | None = None, wg: str | None = None, **ex
     return task
 
 
-def _second_wg(desk: Desk) -> str:
-    """A second workgroup of the organization that only the admin reads."""
+def _second_wg(desk: Desk, *writers: Actor) -> str:
+    """A second workgroup of the organization that only the admin and `writers` (write access) read."""
     draft, admin = desk.scene.draft, desk.scene.admin
     wg = new_id()
     draft.add("wg_create", admin, wg=wg, epoch=1)
-    response = draft.post(admin, draft.wraps(admin, "wg", wg, 1, [admin]))
+    for writer in writers:
+        draft.add("grant", admin, subject=writer.id, wg=wg, access="write")
+    response = draft.post(admin, draft.wraps(admin, "wg", wg, 1, [admin, *writers]))
     assert response.status_code == 200, response.text
     return wg
 
@@ -139,6 +141,30 @@ def test_a_link_shows_on_both_tasks(desk: Desk) -> None:
     assert _link(writer, first, second, "duplicates").status_code == 200
     listed = sorted((item["kind"], item["direction"]) for item in _links(reader, first).json()["links"])
     assert listed == [("blocks", "in"), ("blocks", "out"), ("duplicates", "out")]
+    # relates reads the same from both tasks: the reverse pair is the same link
+    assert _link(writer, first, second, "relates").status_code == 200
+    reverse = _link(writer, second, first, "relates")
+    assert (reverse.status_code, reverse.json()) == (409, {"error": "conflict"})
+    assert desk.rows("SELECT count(*) FROM hub.task_link WHERE kind = 'relates'") == [(1,)]
+
+
+def test_a_task_holds_a_bounded_number_of_links(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A new link to or from a full task is refused, so `GET .../links` never cuts (ADR-086)."""
+    monkeypatch.setattr(links, "LIST_MAX", 2)
+    writer = desk.scene.writer
+    full, one, two, three = (_capture(desk) for _ in range(4))
+    assert _link(writer, full, one).status_code == 200
+    assert _link(writer, two, full).status_code == 200
+    quota = {"error": "quota_exceeded", "detail": {"quota": {"scope": "task", "limit": 2, "used": 2}}}
+    # from the full task, and to it from a task with room
+    for source, target in ((full, three), (three, full)):
+        refused = _link(writer, source, target)
+        assert (refused.status_code, refused.json()) == (413, quota)
+    assert len(_links(writer, full).json()["links"]) == 2
+    # a repetition of a stored link still answers it
+    stored = _links(writer, full).json()["links"][0]
+    again = _link(writer, stored["from_task_id"], stored["to_task_id"], stored["kind"], link=stored["link_id"])
+    assert again.status_code == 200
 
 
 def test_a_link_needs_two_readable_tasks_of_one_organization(desk: Desk) -> None:
@@ -217,6 +243,11 @@ def test_deleting_a_link(desk: Desk) -> None:
     assert writer.browser.delete(f"/v1/tasks/{hidden}/links/{other}").status_code == 404
     assert writer.browser.delete(f"/v1/tasks/{first}/links/{other}").status_code == 200
     assert desk.rows("SELECT count(*) FROM hub.task_link") == [(0,)]
+    # read on the path's task and write on the other task is enough (rights task:read + task:write)
+    elsewhere = _capture(desk, admin, _second_wg(desk, reader))
+    third = _link(admin, first, elsewhere, "relates").json()["link"]["link_id"]
+    allowed = reader.browser.delete(f"/v1/tasks/{first}/links/{third}")
+    assert (allowed.status_code, allowed.json()) == (200, {"link_id": third})
 
 
 def test_imported_and_the_initial_fields_of_a_new_task(desk: Desk) -> None:

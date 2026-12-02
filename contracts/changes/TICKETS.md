@@ -43,10 +43,12 @@ kinds (`kind_not_allowed`) and the link routes (`404`), and the clients then say
 - `api/objects.json` `task_link {link_id, from_task_id, to_task_id, kind, created_by, created_at, direction}`.
 - `api/INDEX.json` (owner `TICKETS`, section 4.6):
   - `POST /v1/tasks/{task}/links` (`task:write`): `api/task-links-post.{request,response}.json`, request
-    `{link_id, to_task_id, kind}`, answer `{link}`.
+    `{link_id, to_task_id, kind}`, answer `{link}`. `409 conflict` also for the reverse pair of `relates`; a task
+    holds at most 1000 links (`413 quota_exceeded`, `detail.quota.scope` gains `task` in `common.json`).
   - `GET /v1/tasks/{task}/links` (`task:read`, read resource `task.links`): `api/task-links.{request,response}.json`,
     answer `{links}` (oldest first, only links whose other task the caller reads, at most 1000).
-  - `DELETE /v1/tasks/{task}/links/{link}` (`task:write` on either task of the link):
+  - `DELETE /v1/tasks/{task}/links/{link}` (rights `task:read`, `task:write`: read on the path's task, write on
+    either task of the link):
     `api/task-link-delete.{request,response}.json`, answer `{link_id}`.
 - Audit `audit/task.link.json`, `audit/task.unlink.json` `{link_id, kind, other_task_id, direction}` (one row on each
   of the two tasks), `audit/read.task.links.json`; the three actions in `enums/audit-actions.json`.

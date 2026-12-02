@@ -9,12 +9,14 @@ the time - so the hub keeps it and shows it on both tasks. `blocks` reads "is bl
   and be readable by the caller (`404 not_found` otherwise, also for an unknown task); the same task twice is
   `400 request_invalid` (pointer `/to_task_id`), an unknown kind as well (pointer `/kind`, checked by the route). The
   client chooses `link_id`: a repetition with the same ID and fields answers the stored link and changes nothing,
-  other fields under that ID are `409 id_conflict`, the same pair and kind under another ID `409 conflict`.
-- `delete` (`DELETE /v1/tasks/{task}/links/{link}`): `task` must be one of the link's two tasks and readable by the
-  caller (`404 not_found` otherwise, also for a link that is gone); the caller needs `task:write` on either of them
-  (`403 forbidden` otherwise).
+  other fields under that ID are `409 id_conflict`, the same pair and kind under another ID `409 conflict` - for
+  `relates` also the reverse pair (the unique index `task_link_relates`). A task holds at most `LIST_MAX` links: a new
+  link to or from a task that has them is `413 quota_exceeded` with `detail.quota {scope: task, limit, used}`.
+- `delete` (`DELETE /v1/tasks/{task}/links/{link}`, rights `task:read` + `task:write`): `task` must be one of the
+  link's two tasks and readable by the caller (`404 not_found` otherwise, also for a link that is gone); the caller
+  needs `task:write` on either of them (`403 forbidden` otherwise).
 - `list_links` (`GET /v1/tasks/{task}/links`, `task:read`): the links of the task in both directions, oldest first,
-  only those whose other task the caller reads, at most `LIST_MAX` (ADR-086).
+  only those whose other task the caller reads; the bound above keeps it within `LIST_MAX` (ADR-086).
 
 Each change writes one audit row on **each** of the two tasks (`task.link`/`task.unlink`, detail `{link_id, kind,
 other_task_id, direction}` seen from that task), so both histories show it. A deleted task deletes its links
@@ -114,21 +116,37 @@ def create(
             or not rights.can(connection, user, rights.TASK_READ, wg_id=other.wg_id)
         ):
             raise HubError("not_found")
+        stored = _stored(connection, link_id)
+        if stored is not None:
+            if (stored[2], stored[3], stored[4]) != (task_id, to_task_id, kind):
+                raise HubError("id_conflict")
+            unchanged()
+            return {"link": link_json(stored, task_id)}
+        _check_room(connection, (task_id, to_task_id))
+        # the unique constraint and `task_link_relates` decide a link that exists under another ID (a concurrent create
+        # of this ID ends here as well; its repetition then answers the stored link)
         inserted = connection.execute(
             f"INSERT INTO hub.task_link ({_COLUMNS}) VALUES (%s, %s, %s, %s, %s, %s, %s)"
             f" ON CONFLICT DO NOTHING RETURNING {_COLUMNS}",
             (link_id, task.org_id, task_id, to_task_id, kind, user, now),
         ).fetchone()
         if inserted is None:
-            stored = _stored(connection, link_id)
-            if stored is None:
-                raise HubError("conflict")
-            if (stored[2], stored[3], stored[4]) != (task_id, to_task_id, kind):
-                raise HubError("id_conflict")
-            unchanged()
-            return {"link": link_json(stored, task_id)}
+            raise HubError("conflict")
         _audit_both(connection, "task.link", inserted, (task, other), user=user, now=now)
         return {"link": link_json(inserted, task_id)}
+
+
+def _check_room(connection: Connection, tasks: tuple[UUID, UUID]) -> None:
+    """Each task holds fewer than `LIST_MAX` links (`413 quota_exceeded` otherwise), so the list never cuts."""
+    for task in tasks:
+        used = cast(
+            tuple[int],
+            connection.execute(
+                "SELECT count(*) FROM hub.task_link WHERE from_task_id = %s OR to_task_id = %s", (task, task)
+            ).fetchone(),
+        )[0]
+        if used >= LIST_MAX:
+            raise HubError("quota_exceeded", detail={"quota": {"scope": "task", "limit": LIST_MAX, "used": used}})
 
 
 def delete(context: HubContext, user: UUID, task_id: UUID, link_id: UUID) -> dict[str, Any]:

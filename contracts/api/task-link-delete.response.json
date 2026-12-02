@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/task-link-delete.response.json",
   "title": "DELETE /v1/tasks/{task}/links/{link} response",
-  "description": "The link is gone (ADR-455 section 4): task:write on either task of the link; the route's task must be one of them, else 404 not_found. A link that does not exist (any more) is 404 not_found.",
+  "description": "The link is gone (ADR-455 section 4). Rights (INDEX: task:read, task:write): task:read on the route's task, which must be one of the link's two tasks (else 404 not_found), and task:write on either task of the link (else 403 forbidden). A link that does not exist (any more) is 404 not_found.",
   "type": "object",
   "properties": {
     "link_id": {

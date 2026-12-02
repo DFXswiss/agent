@@ -2849,6 +2849,7 @@
       "section": "4.6",
       "auth": "browser",
       "rights": [
+        "task:read",
         "task:write"
       ],
       "path_params": {
