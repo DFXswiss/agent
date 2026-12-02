@@ -132,7 +132,8 @@ export function vmTimes(states: readonly Timed<WorkvmState>[], now: number): Map
       vm.ready ??= parseTime(ts);
       vm.since ??= parseTime(ts);
     } else if (body.state === 'deleted' || body.state === 'stopped') {
-      vm.ended = parseTime(body.ended_at!);
+      // its end; an end the state does not name is the time of the event
+      vm.ended = parseTime(body.ended_at ?? ts);
       if (vm.since !== null) {
         vm.up += Math.max(0, vm.ended - vm.since);
         vm.since = null;

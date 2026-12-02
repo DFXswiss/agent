@@ -96,8 +96,8 @@ counters and IDs only (02-data-model.md section 2.8): `usage_model_counter` (`la
 and `metric_total` (`latest`, one row per session and work VM) in `agent_hub.storage.bounds`; both are part of an
 organization's backup (`agent_hub.backup.tables`, by the org's sessions), so a restore keeps the totals. The same holds
 for `reservation_counter` (section 7, `latest`, one row per session, VM, resource and price). `market_price` is the
-platform's list, no org's data (`record`, append-only; not in an org's backup: the migration brings its first
-entries, the operator the later ones). The market price list is read by admins of an organization
+platform's list (`record`, append-only, prices in exact pico-USD): like the price list it is in every org's backup,
+whole; the migration seeds its first entries and a restore replaces them by the exported ones. The market price list is read by admins of an organization
 (`GET /v1/orgs/{org}/market-prices`, `org:admin`, read log `read.org.market_prices`).
 
 ### 6. Waiting and run time of test runs and work VM jobs

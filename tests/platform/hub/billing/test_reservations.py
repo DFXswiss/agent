@@ -76,9 +76,10 @@ def test_a_shared_vm_priced_at_the_price_of_its_time(bill: Bill) -> None:
     task, first = bill.meter.session("platform")
     second = _second_session(bill, first)
     capacity_fields: dict[str, Any] = {"cpus": 4, "memory_mib": 8192, "disk_gib": 100}
-    # the workgroup VM held by both sessions: the meter gives each half of its 30 s
+    # the workgroup VM held by both sessions for 30 s ending now: the meter gives each half of it
+    interval = {"from": format_time(now - timedelta(seconds=30)), "to": format_time(now)}
     for session in (first, second):
-        assert bill.runtime(session, 30_000, runtime_ms=15_000, **capacity_fields) == ("ok", None)
+        assert bill.runtime(session, 30_000, runtime_ms=15_000, extra=interval, **capacity_fields) == ("ok", None)
     rows = bill.rows(
         "SELECT session_id::text, resource, price_id, quantity FROM hub.reservation_counter ORDER BY 1, 2, 3"
     )
@@ -278,7 +279,15 @@ def test_the_operator_adds_and_shows_prices(run: Any, bill: Bill) -> None:
     assert (code, out[0]["valid_from"]) == (0, later)
     code, out, _err = run("show")
     assert code == 0
-    assert [entry["price_usd"] for entry in out if entry["resource"] == "disk"] == ["0.2", "0.1"]
+    mine = [entry for entry in out if entry["source"]["provider"] == "Example Cloud"]
+    assert [entry["price_usd"] for entry in mine] == ["0.2", "0.1"]  # newest valid-from first
+    assert {entry["resource"] for entry in out if entry["source"]["provider"] != "Example Cloud"} == {
+        "vcpu",
+        "memory",
+        "disk",
+        "egress",
+        "mac",
+    }  # the entries of the migration
     # refusals: no source, a past valid-from, an unreadable time
     wrong = [*source[:-2], "--url", "ftp://x", "--read-on", "2026-11-21"]
     code, out, err = run("add", "--resource", "disk", "--usd", "0.1", *wrong)

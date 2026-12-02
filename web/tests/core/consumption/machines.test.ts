@@ -108,7 +108,8 @@ describe('work VM jobs', () => {
     timed(9, state(failed, 'starting', 9)),
     timed(8, state(failed, 'deleted', 9, { reason: 'failed', ended_at: at(8) })), // its start failed after a minute
     timed(10, state(vm, 'created', 40)), // a repeated event of the running VM changes nothing
-    timed(7, state(other, 'stopped', 30, { ended_at: at(7) })), // a stop of a VM that was not up adds nothing
+    // a stop of a VM that was not up adds nothing
+    timed(7, state(other, 'stopped', 30, { size: 'standard', cpus: 4, memory_mib: 8192, ended_at: at(7) })),
   ];
 
   it('lets only the first job of a VM wait for it and counts a lost job', () => {
@@ -164,6 +165,12 @@ describe('work VM jobs', () => {
     expect([vms.get(waiting)!.waitingMs, vms.get(waiting)!.upMs]).toEqual([5 * MIN, 0]);
     expect([vms.get(failed)!.waitingMs, vms.get(failed)!.upMs]).toEqual([MIN, 0]);
   });
+});
+
+it('takes the time of the event for an end the state does not name', () => {
+  const vm = 'wvm-0000000e';
+  const found = vmTimes([timed(4, state(vm, 'created', 5)), timed(1, state(vm, 'deleted', 5))], NOW).get(vm)!;
+  expect([found.waitingMs, found.upMs]).toEqual([MIN, 3 * MIN]);
 });
 
 it('is empty when nothing ran', () => {

@@ -255,8 +255,8 @@ subscription_usage: metrics | credential_id:uuid owner_id:uuid user_id:uuid org_
 ui_health_daily: metrics | day:time version:code view:code reports:number blocks:number blocked_ms:number
   max_bucket:number
 price_list: billing | version:number valid_from:time document:operator created_at:time
-market_price: billing | id:number resource:code unit:code price_usd:number provider:operator product:operator
-  region:operator url:operator read_on:time valid_from:time created_at:time
+market_price: billing | id:number resource:code unit:code price_pico_usd:number provider:operator product:operator
+  region:operator price_page:operator read_on:time valid_from:time created_at:time
 reservation_counter: metrics | session_id:uuid vm_id:code vm_kind:code resource:code price_id:number quantity:number
 fx_rate: billing | n:number day:time chf_per_usd_e8:number source:code set_at:time actor:code reason:operator
 credit_account: billing | org_id:uuid balance_micro_usd:number booked_micro_usd:number updated_at:time

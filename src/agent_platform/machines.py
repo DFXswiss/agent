@@ -89,7 +89,8 @@ def vm_waits(states: Iterable[tuple[str, Mapping[str, Any]]], now: int) -> dict[
             vm["ready"] = _ms(ts) if vm["ready"] is None else vm["ready"]
             vm["since"] = _ms(ts) if vm["since"] is None else vm["since"]
         elif state["state"] in ("deleted", "stopped"):
-            vm["ended"] = _ms(state["ended_at"])
+            # its end; an end the state does not name is the time of the event
+            vm["ended"] = _ms(state["ended_at"] if state.get("ended_at") is not None else ts)
             if vm["since"] is not None:
                 vm["up_ms"] += max(0, vm["ended"] - vm["since"])
                 vm["since"] = None

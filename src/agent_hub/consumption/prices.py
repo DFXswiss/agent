@@ -60,11 +60,17 @@ PRICED = tuple(DIVISORS)
 """The resources `reservation_counter` records with a price (besides `held`)."""
 MAX_PRICE = Decimal(1000)
 _TEXT = {"provider": 200, "product": 500, "region": 200}
-_URL = re.compile(r"^https://[^\s]{1,1992}$")
+_URL = re.compile(r"^https://[!-~]{1,1992}$")
+"""The https address of a price list: printable ASCII without spaces (as the contract's pattern)."""
 
+PICO = 10**12
+"""A price is stored exactly in pico-USD (USD x 10^12; at most 12 decimals)."""
 _CASE = " ".join(f"WHEN '{resource}' THEN {divisor}" for resource, divisor in DIVISORS.items())
-AMOUNT_SQL = f"round(r.quantity * p.price_usd * 1000000 / (CASE r.resource {_CASE} END))::bigint"
-"""micro-USD of the row `r` of `reservation_counter` with its price `p` (module docstring)."""
+AMOUNT_SQL = (
+    f"round(r.quantity::numeric * p.price_pico_usd / (1000000::numeric * (CASE r.resource {_CASE} END)))::bigint"
+)
+"""micro-USD of the row `r` of `reservation_counter` with its price `p` (module docstring): quantity x pico-USD per
+unit / 10^12 x 10^6 / the quantity per unit, in exact numeric arithmetic."""
 
 
 class PriceInvalid(ValueError):
@@ -134,14 +140,13 @@ def add(connection: Connection, entry: Entry, now: datetime) -> int:
     if taken is not None:
         raise PriceInvalid("an entry of this resource is already valid from that time")
     row = connection.execute(
-        "INSERT INTO hub.market_price (id, resource, unit, price_usd, provider, product, region, url, read_on,"
-        " valid_from, created_at) SELECT COALESCE(max(id), 0) + 1, %s::text, %s::text, %s::numeric, %s::text, %s::text,"
-        " %s::text, %s::text, %s::date, %s::timestamptz, %s::timestamptz"
+        f"INSERT INTO hub.market_price ({_COLUMNS}) SELECT COALESCE(max(id), 0) + 1, %s::text, %s::text, %s::bigint,"
+        " %s::text, %s::text, %s::text, %s::text, %s::date, %s::timestamptz, %s::timestamptz"
         " FROM hub.market_price RETURNING id",
         (
             entry.resource,
             UNITS[entry.resource],
-            entry.price_usd,
+            int(entry.price_usd * PICO),
             entry.provider,
             entry.product,
             entry.region,
@@ -155,17 +160,22 @@ def add(connection: Connection, entry: Entry, now: datetime) -> int:
     return int(row[0])
 
 
-_COLUMNS = "id, resource, unit, price_usd, provider, product, region, url, read_on, valid_from, created_at"
+_COLUMNS = "id, resource, unit, price_pico_usd, provider, product, region, price_page, read_on, valid_from, created_at"
+
+
+def usd_text(pico: int) -> str:
+    """A price in pico-USD as an exact decimal string of USD (`0.02290217`, `0.1`, `1000`)."""
+    return format((Decimal(pico) / PICO).normalize(), "f")
 
 
 def entry_json(row: tuple[Any, ...]) -> dict[str, Any]:
     """One entry of `market_price` as the API and the CLI show it (the price as a decimal string, exact)."""
-    price_id, resource, unit, price, provider, product, region, url, read_on, valid_from, created = row
+    price_id, resource, unit, pico, provider, product, region, url, read_on, valid_from, created = row
     return {
         "price_id": int(price_id),
         "resource": resource,
         "unit": unit,
-        "price_usd": format(Decimal(price).normalize(), "f"),
+        "price_usd": usd_text(int(pico)),
         "source": {"provider": provider, "product": product, "region": region, "url": url},
         "read_on": read_on.isoformat(),
         "valid_from": format_time(valid_from),

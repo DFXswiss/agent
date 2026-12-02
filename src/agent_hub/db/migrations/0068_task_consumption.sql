@@ -59,7 +59,8 @@ CREATE INDEX metric_total_task ON hub.metric_total (task_id);
 ALTER TABLE hub.metric_rollup_cursor ADD COLUMN folded_through timestamptz NULL;
 
 -- - `market_price`: the market prices of the USD equivalent (ADR-477 section 7), one row per resource and valid-from,
---   each with its source (provider, product, region, URL) and the day it was read. A price applies from its
+--   each with its source (provider, product, region, the https address of the price list, `price_page`) and the day
+--   it was read; the price in pico-USD (USD x 10^12, exact). A price applies from its
 --   `valid_from` on; consumption already recorded keeps the price of its time (`reservation_counter.price_id`). The
 --   first entries were read from the providers' official price lists on 2026-12-02: vCPU, memory, disk and egress of
 --   Google Cloud (Iowa, us-central1), the dedicated Mac of AWS (mac2 Dedicated Host, US East (Ohio)).
@@ -69,38 +70,40 @@ ALTER TABLE hub.metric_rollup_cursor ADD COLUMN folded_through timestamptz NULL;
 --   ms (`mac`, `held`: the time the VM was held, also when its capacity is not reported).
 
 CREATE TABLE hub.market_price (
-  id         bigint         PRIMARY KEY CHECK (id >= 1),
-  resource   text           NOT NULL CHECK (resource IN ('vcpu', 'memory', 'disk', 'egress', 'mac')),
-  unit       text           NOT NULL CHECK (unit IN ('vcpu_hour', 'gib_hour', 'gib_month', 'gib', 'hour')),
-  price_usd  numeric(20, 12) NOT NULL CHECK (price_usd >= 0 AND price_usd <= 1000),
-  provider   text           NOT NULL CHECK (char_length(provider) BETWEEN 1 AND 200),
-  product    text           NOT NULL CHECK (char_length(product) BETWEEN 1 AND 500),
-  region     text           NOT NULL CHECK (char_length(region) BETWEEN 1 AND 200),
-  url        text           NOT NULL CHECK (url ~ '^https://' AND char_length(url) <= 2000),
-  read_on    date           NOT NULL,
-  valid_from timestamptz    NOT NULL,
-  created_at timestamptz    NOT NULL,
+  id             bigint      PRIMARY KEY CHECK (id >= 1),
+  resource       text        NOT NULL CHECK (resource IN ('vcpu', 'memory', 'disk', 'egress', 'mac')),
+  unit           text        NOT NULL CHECK (unit IN ('vcpu_hour', 'gib_hour', 'gib_month', 'gib', 'hour')),
+  price_pico_usd bigint      NOT NULL CHECK (price_pico_usd >= 0 AND price_pico_usd <= 1000000000000000),
+  provider       text        NOT NULL CHECK (char_length(provider) BETWEEN 1 AND 200),
+  product        text        NOT NULL CHECK (char_length(product) BETWEEN 1 AND 500),
+  region         text        NOT NULL CHECK (char_length(region) BETWEEN 1 AND 200),
+  price_page     text        NOT NULL CHECK (price_page ~ '^https://' AND char_length(price_page) <= 2000),
+  read_on        date        NOT NULL,
+  valid_from     timestamptz NOT NULL,
+  created_at     timestamptz NOT NULL,
   UNIQUE (resource, valid_from),
   CHECK ((resource, unit) IN (('vcpu', 'vcpu_hour'), ('memory', 'gib_hour'), ('disk', 'gib_month'), ('egress', 'gib'),
                               ('mac', 'hour')))
 );
 
-INSERT INTO hub.market_price (id, resource, unit, price_usd, provider, product, region, url, read_on, valid_from,
-                              created_at)
-VALUES (1, 'vcpu', 'vcpu_hour', 0.02290217, 'Google Cloud', 'Compute Engine E2 custom machine type, on-demand',
+-- the prices in pico-USD (USD x 10^12, exact): vCPU 0.02290217, memory 0.003069707, disk 0.10, egress 0.12, Mac 0.65
+INSERT INTO hub.market_price (id, resource, unit, price_pico_usd, provider, product, region, price_page, read_on,
+                              valid_from, created_at)
+VALUES (1, 'vcpu', 'vcpu_hour', 22902170000, 'Google Cloud', 'Compute Engine E2 custom machine type, on-demand',
         'Iowa (us-central1)', 'https://cloud.google.com/compute/vm-instance-pricing', '2026-12-02',
         '2026-12-02T00:00:00Z', '2026-12-02T00:00:00Z'),
-       (2, 'memory', 'gib_hour', 0.003069707, 'Google Cloud', 'Compute Engine E2 custom machine type, on-demand',
+       (2, 'memory', 'gib_hour', 3069707000, 'Google Cloud', 'Compute Engine E2 custom machine type, on-demand',
         'Iowa (us-central1)', 'https://cloud.google.com/compute/vm-instance-pricing', '2026-12-02',
         '2026-12-02T00:00:00Z', '2026-12-02T00:00:00Z'),
-       (3, 'disk', 'gib_month', 0.10, 'Google Cloud', 'Compute Engine Persistent Disk, balanced provisioned space',
-        'Iowa (us-central1)', 'https://cloud.google.com/compute/disks-image-pricing', '2026-12-02',
-        '2026-12-02T00:00:00Z', '2026-12-02T00:00:00Z'),
-       (4, 'egress', 'gib', 0.12, 'Google Cloud',
+       (3, 'disk', 'gib_month', 100000000000, 'Google Cloud',
+        'Compute Engine Persistent Disk, balanced provisioned space', 'Iowa (us-central1)',
+        'https://cloud.google.com/compute/disks-image-pricing', '2026-12-02', '2026-12-02T00:00:00Z',
+        '2026-12-02T00:00:00Z'),
+       (4, 'egress', 'gib', 120000000000, 'Google Cloud',
         'Network data transfer out, Premium Tier, to North America, 1 GiB to 1,024 GiB per month',
         'Iowa (us-central1)', 'https://cloud.google.com/vpc/network-pricing', '2026-12-02',
         '2026-12-02T00:00:00Z', '2026-12-02T00:00:00Z'),
-       (5, 'mac', 'hour', 0.65, 'Amazon Web Services', 'EC2 Mac Dedicated Host mac2 (M1, 16 GiB), on-demand',
+       (5, 'mac', 'hour', 650000000000, 'Amazon Web Services', 'EC2 Mac Dedicated Host mac2 (M1, 16 GiB), on-demand',
         'US East (Ohio)', 'https://aws.amazon.com/ec2/dedicated-hosts/pricing/', '2026-12-02',
         '2026-12-02T00:00:00Z', '2026-12-02T00:00:00Z');
 

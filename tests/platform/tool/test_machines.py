@@ -149,6 +149,13 @@ def test_jobs_wait_for_their_vm_only_once() -> None:
     assert summary["reserved_gib_hours"] == pytest.approx((16 * 28 + 8 * 15) / 60)
 
 
+def test_an_end_the_state_does_not_name_is_the_time_of_its_event() -> None:
+    vm = "wvm-0000000e"
+    states = [(at(4), state(vm, "created", 5)), (at(1), state(vm, "deleted", 5))]
+    found = machines.vm_waits(states, NOW_MS)[vm]
+    assert (found["waiting_ms"], found["up_ms"]) == (60_000, 3 * 60_000)
+
+
 def test_nothing_ran() -> None:
     assert machines.machines([], [], [], NOW_MS) == {
         "test_runs": [],

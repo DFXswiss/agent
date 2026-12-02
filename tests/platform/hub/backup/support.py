@@ -426,6 +426,12 @@ class Estate:
                 (now, now, self.session),
             ),
             (
+                # the capacity a VM reserved for the session at the market price of the migration (ADR-477 section 7)
+                "INSERT INTO hub.reservation_counter (session_id, vm_id, vm_kind, resource, price_id, quantity)"
+                " VALUES (%s, 'vm-0000abcd', 'session', 'vcpu', 1, 120000)",
+                (self.session,),
+            ),
+            (
                 'INSERT INTO hub.quota_snapshot (owner_id, "window", used_percent, resets_at, fetched_at, device_id)'
                 " VALUES (%s, 'five_hour', 42.5, %s, %s, %s)",
                 (writer.id, now + timedelta(hours=5), now, device.id),

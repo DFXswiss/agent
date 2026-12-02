@@ -179,7 +179,7 @@ def test_task_usage(tool: Tool, hub: HubFake, account: User) -> None:
     del hub.hooks[("GET", f"/v1/scopes/{wg}/events")]
     hub.wraps[:] = [wrap for wrap in hub.wraps if wrap["scope"] != "wg" or wrap["recipient_id"] != account.id]
     locked = tool.run("task", "usage", "--task", task)[1]
-    assert (locked["locked"], locked["runtime"]["workvms"]) == (7, 0)
+    assert (locked["locked"], locked["runtime"]["workvms"]) == (10, 0)
 
 
 @pytest.mark.usefixtures("fixed_now")

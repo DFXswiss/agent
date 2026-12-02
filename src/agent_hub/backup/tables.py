@@ -183,6 +183,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("dfx_key_cost", ORG_ROWS),
     TableRule("usage_daily", ORG_ROWS),
     TableRule("price_list", ALL_ROWS, append_only=True),
+    # the market prices of the USD equivalent (ADR-477 section 7): the platform's list, in every export like the price
+    # list; the migration seeds the first entries, which the exported ones replace
+    TableRule("market_price", ALL_ROWS, append_only=True, seeded=True),
     TableRule("fx_rate", ALL_ROWS, append_only=True),
     TableRule("credit_account", ORG_ROWS),
     TableRule("credit_entry", ORG_ROWS, append_only=True),
@@ -217,10 +220,6 @@ EXCLUDED: Mapping[str, str] = {
     "ceremony": "passkey ceremonies live 300 s and are purged after a day; open ceremonies end with the old hub",
     "device_presence": "runtime state: a device is online again once it reconnects to the restored hub",
     "device_vm_queue": "runtime state: a device's newest VM start queue, sent again with its next sample (VM-QUEUE)",
-    "market_price": (
-        "the platform's market price list of the USD equivalent (ADR-477 section 7): no org's data; the first entries"
-        " come with the migration, later ones from the operator (`agent-hub consumption price add`)"
-    ),
     "browser_watch": "runtime state: watch leases end within 30 s and the open streams write them again (KOR-44)",
     "browser_live": "runtime state: the latest live frame of a watched browser, replaced by the next one (KOR-44)",
     "ui_health_daily": "anonymous hub-wide counters of the web clients (ADR-086 section 5): no org's data",
