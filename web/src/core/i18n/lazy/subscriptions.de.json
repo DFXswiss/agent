@@ -89,7 +89,6 @@
   "why.close": "Schließen",
   "why.title": "„{figure}“ – {name}",
   "why.window.title": "„{figure}“ – {window} von {name}",
-  "why.at": "{at} (in {in})",
   "why.product": "Netto frei ist das Produkt der freien Anteile der gezählten Fenster:",
   "why.factor": "{window}: {used} verbraucht → {free} frei",
   "why.factor.reset": "{window}: {used} verbraucht, aber der Reset {at} ist vorbei → {free} frei",

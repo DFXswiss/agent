@@ -101,13 +101,13 @@ function Measured({ row, now }: { readonly row: SubscriptionRow; readonly now: n
 
 /** A counted window as a factor: what was used and what is left (free again once its reset passed). */
 function useFactorText() {
-  const { t, windowName, release } = useTexts();
-  return (factor: Factor, now: number): string =>
+  const { t, windowName, clock } = useTexts();
+  return (factor: Factor): string =>
     factor.reset
       ? t('subscriptions.why.factor.reset', {
           window: windowName(factor.window),
           used: percent(factor.usedPercent),
-          at: release('subscriptions.why.at', factor.resetsAt!, now),
+          at: clock(factor.resetsAt!),
           free: percent(factor.free),
         })
       : t('subscriptions.why.factor', {
@@ -161,7 +161,7 @@ export function WhyAccount({
         <ul className="list-disc pl-5">
           {counted.map((factor) => (
             <Item key={factor.window} testId="subscriptions.why.factor">
-              {factorText(factor, now)}
+              {factorText(factor)}
             </Item>
           ))}
         </ul>
@@ -200,7 +200,7 @@ export function WhyWindow({
   readonly factor: Factor;
   readonly now: number;
 }) {
-  const { t, rowName, freeText, windowName, release } = useTexts();
+  const { t, rowName, freeText, windowName, clock } = useTexts();
   const shown = freeText(factor.free);
   return (
     <Explain
@@ -216,7 +216,7 @@ export function WhyWindow({
         {factor.reset
           ? t('subscriptions.why.window.reset', {
               used: percent(factor.usedPercent),
-              at: release('subscriptions.why.at', factor.resetsAt!, now),
+              at: clock(factor.resetsAt!),
               free: percent(factor.free),
             })
           : t('subscriptions.why.window.used', { used: percent(factor.usedPercent), free: percent(factor.free) })}

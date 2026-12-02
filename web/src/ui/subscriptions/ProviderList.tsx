@@ -597,31 +597,15 @@ function Provider({
   );
 }
 
-/** The card of the home page: a line per provider. */
-export function ProviderList({
-  groups,
-  now,
-  onLogin,
-}: {
-  readonly groups: readonly ProviderGroup[];
-  readonly now: number;
-  /** The page opens a login where it is; without it (the card) a login links to it (`NeedLine`). */
-  readonly onLogin?: OnLogin;
-}) {
+/** The card of the home page: a line per provider; a login links to the page (`NeedLine`). */
+export function ProviderList({ groups, now }: { readonly groups: readonly ProviderGroup[]; readonly now: number }) {
   return (
     <div
       className="flex min-w-0 flex-col rounded border border-gray-200 bg-white px-2 sm:px-3"
       data-testid="subscriptions.providers"
     >
       {groups.map((group) => (
-        <Provider
-          key={group.provider}
-          group={group}
-          now={now}
-          view={false}
-          full={false}
-          {...(onLogin !== undefined && { onLogin })}
-        />
+        <Provider key={group.provider} group={group} now={now} view={false} full={false} />
       ))}
     </div>
   );

@@ -89,7 +89,6 @@
   "why.close": "Close",
   "why.title": "“{figure}” – {name}",
   "why.window.title": "“{figure}” – {window} of {name}",
-  "why.at": "{at} (in {in})",
   "why.product": "Net free is the product of what is left of the counted windows:",
   "why.factor": "{window}: {used} used → {free} free",
   "why.factor.reset": "{window}: {used} used, but its reset {at} has passed → {free} free",
