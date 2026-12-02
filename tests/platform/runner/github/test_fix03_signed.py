@@ -355,15 +355,17 @@ def test_one_scan_for_keyed_writers_per_pre_check(monkeypatch: pytest.MonkeyPatc
         scanned.append(listed)
         return [writer]
 
-    async def may_write(*_args: Any) -> bool:
+    async def may_write(*_args: Any, through_fork: bool = False) -> bool:
         return True
 
     monkeypatch.setattr(identity, "keyed", keyed)
     monkeypatch.setattr(identity, "may_write", may_write)
     nothing: Any = None
 
-    def find(repo: str, skip: str | None = None) -> identity.Keyed | None:
-        return asyncio.run(identity.keyed_writer(nothing, nothing, nothing, nothing, repo, skip=skip))
+    def find(repo: str, skip: str | None = None, fork: bool = False) -> identity.Keyed | None:
+        return asyncio.run(
+            identity.keyed_writer(nothing, nothing, nothing, nothing, repo, skip=skip, through_fork=fork)
+        )
 
     assert find(REPO) is writer  # no pre-check: scanned, nothing kept
     token = identity.SCANS.set({})
@@ -374,9 +376,11 @@ def test_one_scan_for_keyed_writers_per_pre_check(monkeypatch: pytest.MonkeyPatc
         assert len(scanned) == 2
         assert find(REPO, skip="w") is None  # the kept writer is left out: scanned again (cached, then listed)
         assert scanned[2:] == [False, True]
-        identity.SCANS.get()["octo-org/none"] = None  # type: ignore[index]
+        identity.SCANS.get()[("octo-org/none", False)] = None  # type: ignore[index]
         assert find("octo-org/none", skip="any") is None  # nobody writes it: no scan
         assert len(scanned) == 4
+        assert find("octo-org/none", skip="any", fork=True) is writer  # through a fork: its own scan
+        assert len(scanned) == 5
     finally:
         identity.SCANS.reset(token)
 
@@ -437,9 +441,10 @@ def test_a_long_commit_list_is_flagged_truncated(store_dsn: str, tmp_path: Path)
 def test_a_signing_identity_that_writes_through_its_fork_may_write(
     store_dsn: str, start_github: Any, tmp_path: Path, forks: bool
 ) -> None:
-    """`identity.may_write` decides as the write types do (`fork.route`, HOT-33): a keyed record that may only read
-    the repository writes through its fork, so it may write while the repository allows forks and the refusal of a
-    committer without a key names it; without forks it may not, and the refusal names what a person can do."""
+    """A keyed record that may only read the repository writes through its fork (`identity.may_write` with
+    `through_fork`, `fork.route` of HOT-33): while the repository allows forks the refusal of a committer without a key
+    names it - after the records that write the repository itself - and the resolution never takes it by itself;
+    without forks the refusal names what a person can do."""
     data = seeded()
     data["users"][-1]["readonly"] = [REPO]  # octo-bot: the role triage
     data["repositories"][0]["allow_forking"] = forks
@@ -455,6 +460,12 @@ def test_a_signing_identity_that_writes_through_its_fork_may_write(
         assert refused(op) == "identity_unavailable"
         assert op.answer is not None
         step = commit.USE_SIGNER.format(identity=bot, login="octo-bot", repo=REPO) if forks else commit.NO_SIGNER
+        assert op.answer["error"]["message"] == commit.NO_KEY + step
+        # without a choice the resolution never takes it (`identity._preferred` takes only a record that writes the
+        # repository itself, as the branch keeper does): the primary record without a key commits, refused the same way
+        op = await r.run(sid, "github.commit", COMMIT)
+        assert refused(op) == "identity_unavailable"
+        assert op.answer is not None
         assert op.answer["error"]["message"] == commit.NO_KEY + step
         # nothing was written: the fork is created only when an operation with that identity executes (HOT-33)
         assert not [path for path in github.paths() if not path.startswith("GET ")]

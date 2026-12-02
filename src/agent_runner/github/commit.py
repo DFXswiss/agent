@@ -49,7 +49,8 @@ registered at that account, so GitHub verifies the commit. Without any such key 
 settings allow unsigned commits (`unsigned_commits`, default false), else it is `identity_forbidden`
 (`UNSIGNED_POLICY`). Both refusals name the next step: for `none` with a committer whose commits are signed, to leave
 `none` out (`KEEP_SIGNED`); otherwise (`_next_step`) the record to commit with instead - one the acting user may act
-with that holds a signing key and may write the repository (`identity.keyed_writer`) - or what a person can do. The
+with that holds a signing key and may write the repository (`identity.keyed_writer`; itself first, else through its
+fork) - or what a person can do. The
 signer is the record whose key signs. The data keeps author and committer as `{name: login, email:
 <id>+<login>@users.noreply.github.com}`, the co-authors likewise, the signing choice and the committer identity
 (`signer`, to open its key at execution); never a token or key.
@@ -525,11 +526,14 @@ async def commit_identity(request: PrecheckRequest) -> dict[str, Any]:
 
 async def _next_step(request: PrecheckRequest, book: OrgBook, committer: Mapping[str, Any]) -> str:
     """The identity to commit with instead (FIX-03): one the acting user may act with that holds a signing key and may
-    write the repository (`identity.keyed_writer`), or what a person can do when there is none."""
+    write the repository (`identity.keyed_writer`) - one that writes it itself first, else one that writes through
+    its fork (HOT-33, the session names it explicitly) - or what a person can do when there is none."""
     repo = str(request.params["repo"])
     context, operation, session = request.context, request.operation, request.session
     skip = str(committer["data"]["github_identity"])
     found = await identity.keyed_writer(context, operation, session, book, repo, skip=skip)
+    if found is None:
+        found = await identity.keyed_writer(context, operation, session, book, repo, skip=skip, through_fork=True)
     if found is None:
         return NO_SIGNER
     return USE_SIGNER.format(identity=found.found.id, login=found.login, repo=repo)

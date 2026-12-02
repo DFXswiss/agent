@@ -34,11 +34,11 @@ Goal: every commit a task makes is signed and verified by GitHub, or the operati
   where the merge criteria (ADR-094) live already.
 - Both refusals end with the next step: `github_identity <id> (<login>)` of a record the acting human may act with
   (`own`, or `task_org` enabled for the workgroup) that holds a signing key and whose token may write the repository
-  (`identity.keyed_writer`, `identity.may_write`: a write with the token goes somewhere as the write types decide it
-  with the existing `fork.route` of HOT-33 - to the repository itself, or through the identity's fork when it may
-  only read the repository, as `github.commit` and `github.push` then do by themselves; the answers are kept by the
-  client's existing response cache, HOT-52, and the account check by its existing per-version memory), or, when there
-  is none, what a person can do. A `signing: "none"` refused for a committer whose commits are signed names that
+  (`identity.keyed_writer`, `identity.may_write`: `GET /repos/{repo}` answers and leaves the push to the token, read
+  with the existing `fork.may_push` of the write types; only when no such record exists, one that writes through its
+  fork, as the write types decide it with the existing `fork.route` of HOT-33 - `github.commit` and `github.push` with
+  that identity then write the fork by themselves; the answers are kept by the client's existing response cache,
+  HOT-52, and the account check by its existing per-version memory), or, when there is none, what a person can do. A `signing: "none"` refused for a committer whose commits are signed names that
   instead: commit again without `none` (`KEEP_SIGNED`).
 - Every path that creates a commit of a task goes through this check: `github.commit` (also `merge: true`, the merge
   and conflict resolution of ADR-084), `github.rebase` (its pre-check calls `commit_identity`; it has no `signing`
@@ -57,8 +57,10 @@ create branch, create pull request, merge base - and the branch keeper's merge c
 request's repository only when the keeper merges, so its rounds that find nothing to do cost what they cost before),
 when the primary record does not sign (`identity.own_signs`: neither it nor a record of the
 same account the human may use holds a key whose token is that account's), the first record the human may act with
-that holds a key and may write the repository is taken. So the commits, the push, the pull request and the keeper's
-merges of a task act with one identity. Reads and comments keep the order of ADR-078 and pay nothing for it. An
+that holds a key and may write the repository itself is taken - never one that writes only through its fork: the
+task's branch and pull request stay in the repository, and the branch keeper, which writes the repository itself,
+resolves the same way (a session takes such an identity only by naming it, as the refusal suggests). So the commits,
+the push, the pull request and the keeper's merges of a task act with one identity. Reads and comments keep the order of ADR-078 and pay nothing for it. An
 explicit `github_identity`, a session or task choice and a default stay first: a person's choice is never
 overridden. The operator's account (E-06) only stands in for a person without an own account and is never preferred.
 

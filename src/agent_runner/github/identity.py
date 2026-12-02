@@ -323,17 +323,20 @@ async def keyed(context: Any, operation: Any, session: Any, book: OrgBook, *, li
     return out
 
 
-async def may_write(context: Any, operation: Any, item: Keyed, repo: str) -> bool:
-    """The token is the record's account at GitHub (`check_account`, asked once per record version) and a write to
-    `repo` with it goes somewhere, as the write types decide it (`fork.route`, HOT-33): to the repository itself, or
-    through the identity's fork when it may only read the repository. The answers are kept by the client's response
-    cache (HOT-52: asked again with `If-None-Match`, a `304` is not counted). Any failure is False."""
+async def may_write(context: Any, operation: Any, item: Keyed, repo: str, *, through_fork: bool = False) -> bool:
+    """The token is the record's account at GitHub (`check_account`, asked once per record version) and `GET
+    /repos/{repo}` with it answers and leaves the push to it (`fork.may_push`, as the write types read it). With
+    `through_fork` a write through the identity's fork counts as well, as the write types decide it (`fork.route`,
+    HOT-33: `repo_read_only` when neither is possible). The answers are kept by the client's response cache (HOT-52:
+    asked again with `If-None-Match`, a `304` is not counted). Any failure is False."""
     data = item.data(str(operation.actor_id))
     try:
         await check_account(context, operation, data, item.found.version)
         async with ops.identity_client(context, operation, data) as client:
-            answer = await client.request("GET", f"/repos/{repo}")
-            await fork.route(client, repo, ops.obj(answer.data))  # `repo_read_only` when neither is possible
+            answer = ops.obj((await client.request("GET", f"/repos/{repo}")).data)
+            if not through_fork:
+                return fork.may_push(answer)  # only an explicit `push` false is no
+            await fork.route(client, repo, answer)
             return True
     except (CheckFailed, ops.NotConnected, GitHubError):
         return False
@@ -351,33 +354,42 @@ async def signs_for(context: Any, operation: Any, item: Keyed, account: object) 
     return True
 
 
-SCANS: ContextVar[dict[str, Keyed | None] | None] = ContextVar("github_keyed_writers", default=None)
-"""The writers `keyed_writer` found in the running pre-check, by repository (`resolved` opens it): the resolution's
-preference and a refusal's next step scan once."""
+SCANS: ContextVar[dict[tuple[str, bool], Keyed | None] | None] = ContextVar("github_keyed_writers", default=None)
+"""The writers `keyed_writer` found in the running pre-check, by repository and `through_fork` (`resolved` opens it):
+the resolution's preference and a refusal's next step scan once."""
 
 
 async def keyed_writer(
-    context: Any, operation: Any, session: Any, book: OrgBook, repo: str, *, skip: str | None = None
+    context: Any,
+    operation: Any,
+    session: Any,
+    book: OrgBook,
+    repo: str,
+    *,
+    skip: str | None = None,
+    through_fork: bool = False,
 ) -> Keyed | None:
     """The first record the acting user may act with (`own` or `task_org`; the operator's account only stands in for
-    a person without an own account) that holds a signing key and may write `repo`; `skip`: a record ID left out. In a
-    pre-check the first answer for `repo` is kept (`SCANS`) and reused whenever it is not the record left out."""
+    a person without an own account) that holds a signing key and may write `repo` (`may_write`, with `through_fork`
+    also through its fork); `skip`: a record ID left out. In a pre-check the first answer for `repo` is kept (`SCANS`)
+    and reused whenever it is not the record left out."""
+    key = (repo, through_fork)
     scans = SCANS.get()
-    if scans is not None and repo in scans:
-        kept = scans[repo]
+    if scans is not None and key in scans:
+        kept = scans[key]
         if kept is None or kept.found.id != skip:
             return kept
     found = None
     for listed in (False, True):  # the cached records first; the owners' lists at the hub only when none qualifies
         for item in await keyed(context, operation, session, book, listed=listed):
             acts = item.source in (OWN, TASK_ORG) and item.found.id != skip
-            if acts and await may_write(context, operation, item, repo):
+            if acts and await may_write(context, operation, item, repo, through_fork=through_fork):
                 found = item
                 break
         if found is not None:
             break
     if scans is not None and skip is None:
-        scans[repo] = found
+        scans[key] = found
     return found
 
 
@@ -409,8 +421,10 @@ with the identity that signs the task's commits (`_preferred`). Reads and commen
 async def _preferred(request: PrecheckRequest, book: OrgBook, own: Resolved | None) -> Resolved | None:
     """FIX-03: without an explicit choice or default, a write of a task's branch (`PREFERRING`) prefers an identity
     whose commits are signed and that may write the repository - the primary record when it signs, else such a record
-    of the user or of the task's organization (enabled for the workgroup). None: none applies (the order goes on as
-    before)."""
+    of the user or of the task's organization (enabled for the workgroup). Only a record that writes the repository
+    itself is taken, never one that writes through its fork: the task's branch and pull request stay where they are,
+    and the branch keeper, which resolves the same way, writes the repository itself. None: none applies (the order
+    goes on as before)."""
     repo = request.params.get("repo")
     if request.operation.type not in PREFERRING or not isinstance(repo, str):
         return None
