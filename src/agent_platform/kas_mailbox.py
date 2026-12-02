@@ -1,5 +1,5 @@
 """`subscriptions mailbox --from-kas`: further subscriptions without an own mailbox take it over from the KAS account
-of the mail provider (ADR-<PR>; 11-agent-access.md section 8.4; ADR-100 section 1).
+of the mail provider (ADR-418; 11-agent-access.md section 8.4; ADR-100 section 1).
 
 Only the user's own identity runs it (`vnc.human_only`, reason `owner_only`): it replaces passwords at the provider.
 The KAS login comes from the user's `kas` credential (`credentials set-kas`, sealed like every credential); without
@@ -15,12 +15,16 @@ one the command is `invalid_argument` with `reason: kas_missing`.
 3. `--dry-run` stops here: each match is `planned` with the mail account's login and the IMAP host, nothing changes.
 4. Otherwise a device that checks mailboxes is chosen first (none: `no_device` before anything changed), then one
    subscription at a time: a new password (`new_password`, `PASSWORD_LENGTH` characters of `secrets`) is set on that
-   mail account (`update_mailaccount`, login and password only), the subscription's own mailbox is stored
-   (`subscriptions.change`: IMAP host `<KAS login>.kasserver.com`, port 993, the mail account's login as IMAP user,
-   the address, the password sealed in the record) and the device checks it (`mailbox.check`). The result is
-   `set_checked`, or `failed` with its reason: `kas_<code>` (the provider refused the password; the mailbox is
-   unchanged), `store_failed` (the password was replaced at the provider but not stored: `password_replaced`; run
-   the command again for this subscription), `check_failed` (the device could not sign in: `valid` false, or the
+   mail account (`update_mailaccount` with the login, the password and the mail account's `webmail_autologin` as
+   read, `kas.Kas.set_password`), the subscription's own mailbox is stored (`subscriptions.change`: IMAP host
+   `<KAS login>.kasserver.com`, port 993, the mail account's login as IMAP user, the address, the password sealed in
+   the record) and the device checks it (`mailbox.check`). The result is `set_checked`, or `failed` with its reason:
+   `kas_<code>` with `password_replaced` - false when the provider answered with a fault (it refused the password, the
+   mail account is unchanged), `"unknown"` when the call was sent but its answer did not arrive or did not read
+   (`unreachable`, `response_invalid`: the provider may have replaced the password already; run the command again for
+   this subscription, which sets a new one) -, `store_failed` (the password was replaced at the provider but not
+   stored: `password_replaced` true; run the command again for this subscription), `check_failed` (the device could
+   not sign in: `valid` false, or the
    request's `failure`) or `check_unfinished` (no answer within `--wait`; `request_id` names the check). A failure
    never stops the next subscription.
 5. One result per subscription in the order of the list. When any of them `failed`, the command fails with
@@ -49,6 +53,8 @@ IMAP_PORT = 993
 IMAP_DOMAIN = "kasserver.com"
 PASSWORD_LENGTH = 32
 ALPHABET = string.ascii_letters + string.digits
+UNKNOWN_OUTCOME = frozenset({"unreachable", "response_invalid"})
+"""Failures of `update_mailaccount` after which the provider may have replaced the password (module docstring)."""
 
 
 def new_password() -> str:
@@ -134,7 +140,8 @@ def _take_over(
     try:
         kas.set_password(mail, password)
     except KasError as error:
-        return {"result": "failed", "reason": f"kas_{error.code}"}
+        replaced: bool | str = "unknown" if error.code in UNKNOWN_OUTCOME else False
+        return {"result": "failed", "reason": f"kas_{error.code}", "password_replaced": replaced}
     box = {
         "imap_host": imap_host(kas.login),
         "imap_port": IMAP_PORT,
