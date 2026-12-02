@@ -21,7 +21,7 @@ import pytest
 
 from agent_guest import profiler
 from agent_runner.vm.lifecycle import VmManager
-from agent_runner.vm.pool import OPERATOR_ROOT_PARAM, operator_root_params
+from agent_runner.vm.pool import OPERATOR_ROOT_PARAM, operator_root_booted, operator_root_params
 from agent_runner.vm.records import GoldenRef
 from tests.platform.guest import pyspy_fake
 
@@ -128,6 +128,58 @@ def test_a_restart_applies_the_devices_current_setting(harness: Harness) -> None
         assert harness.fake.operator_root[old.lima_name] == value
 
 
+@pytest.mark.parametrize(
+    ("value", "booted"),
+    [('"on"', "on"), ("off", "off"), ("'on'", "on"), ('""', ""), ("", ""), ("on  # comment", None)],
+)
+def test_operator_root_booted_reads_what_lima_wrote(tmp_path: Path, value: str, booted: str | None) -> None:
+    (tmp_path / "lima.yaml").write_text(f"param:\n  {OPERATOR_ROOT_PARAM}: {value}\n", encoding="utf-8")
+    assert operator_root_booted(str(tmp_path)) == booted
+
+
+def test_operator_root_booted_of_an_older_or_unreadable_instance_is_none(tmp_path: Path) -> None:
+    assert operator_root_booted(str(tmp_path)) is None
+    (tmp_path / "lima.yaml").write_text(LIMA_YAML, encoding="utf-8")
+    assert operator_root_booted(str(tmp_path)) is None
+
+
+def test_a_pool_vm_of_the_other_setting_is_replaced(harness: Harness) -> None:
+    """A device switched off never hands out a warm VM that booted with the operator's root (and one switched on gets
+    a warm VM with it): the pool drops it like a VM of another size (HOT-32) and refills."""
+    harness.fake.lima_yaml = LIMA_YAML_OPERATOR_ROOT
+    harness.settings = dataclasses.replace(SETTINGS, operator_root=True)
+    harness.add_golden()
+    first = harness.run(lambda manager: manager.pool.fill_one(GOLDEN_REF))
+    # unchanged setting: the warm VM stays
+    assert harness.run(lambda manager: manager.pool.purge(GOLDEN_REF)) == 0
+    harness.settings = dataclasses.replace(SETTINGS, operator_root=False)
+
+    async def switch(manager: VmManager) -> Any:
+        removed = await manager.pool.purge(GOLDEN_REF)
+        return removed, await manager.pool.fill_one(GOLDEN_REF)
+
+    removed, second = harness.run(switch)
+    assert removed == 1
+    assert ("vm.pool_operator_root", {"vm_id": first.id, "lima_name": first.lima_name}) in harness.logs
+    assert {row["id"]: row["state"] for row in harness.vms()}[first.id] == "deleted"
+    assert harness.fake.operator_root[second.lima_name] == "off"
+    assert harness.run(lambda manager: manager.pool.purge(GOLDEN_REF)) == 0
+
+
+def test_a_pool_vm_of_an_older_golden_or_without_its_instance_is_not_judged(harness: Harness) -> None:
+    harness.settings = dataclasses.replace(SETTINGS, operator_root=True)
+    harness.add_golden()
+    row = harness.run(lambda manager: manager.pool.fill_one(GOLDEN_REF))
+    harness.settings = dataclasses.replace(SETTINGS, operator_root=False)
+    assert harness.run(lambda manager: manager.pool.purge(GOLDEN_REF)) == 0  # no parameter: nothing to compare
+
+    async def missing(manager: VmManager) -> Any:
+        return await manager.env.operator_root_stale(f"{PREFIX}arp-00000000")
+
+    assert harness.run(missing) is False
+    assert {vm["id"]: vm["state"] for vm in harness.vms()}[row.id] == "pool"
+
+
 def test_a_profile_is_taken_on_a_device_without_the_operators_root(
     harness: Harness, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -143,14 +195,18 @@ def test_a_profile_is_taken_on_a_device_without_the_operators_root(
 
     async def body(manager: VmManager) -> Any:
         row = await manager.pool.fill_one(GOLDEN_REF)
+        before = len(harness.fake.calls)
         async with await manager.env.client(row) as guest:
-            return row, await guest.profile({"process": "control", "mode": "dump"})
+            answer = await guest.profile({"process": "control", "mode": "dump"})
+        return row, answer, harness.fake.calls[before:]
 
-    row, answer = harness.run(body)
+    row, answer, during = harness.run(body)
     assert harness.fake.operator_root[row.lima_name] == "off"
     assert profiler.unpack(answer).decode() == pyspy_fake.DUMP
     [call] = pyspy_fake.calls(log)
     assert call[:2] == ["dump", "--pid"] and "--locals" not in call and "sudo" not in call
+    # the capture reached the guest only through its control socket: no `limactl shell`, so no sudo of the Lima user
+    assert [argv for argv, _ in during if argv[0] in ("shell", "copy")] == []
 
 
 def test_a_restart_of_a_vm_of_an_older_golden_gets_no_parameter(harness: Harness) -> None:

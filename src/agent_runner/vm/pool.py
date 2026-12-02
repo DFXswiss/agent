@@ -91,6 +91,10 @@ OPERATOR_ROOT_PARAM = "AGENT_GUEST_OPERATOR_ROOT"
 """The operator's root in the guest (`VmSettings.operator_root`, ADR-465 addendum): `on` or `off` at every start;
 `agent-guest-harden.service` writes the root rule only for `on`."""
 _OPERATOR_ROOT_DECLARED_RE = re.compile(r"^[ \t]+" + OPERATOR_ROOT_PARAM + r":", re.MULTILINE)
+# The value as Lima writes it into `lima.yaml`: quoted (`"on"`) or plain (`on`), empty when none was set.
+_OPERATOR_ROOT_VALUE_RE = re.compile(
+    r"^[ \t]+" + OPERATOR_ROOT_PARAM + r":[ \t]*(?:\"([^\"\n]*)\"|'([^'\n]*)'|([^\s#\"']*))[ \t]*$", re.MULTILINE
+)
 
 # Runs as root at the first boot of a pool clone (Lima system provisioning; see the module docstring). The inner
 # program waits for the guest API (the self-test checks that port 7700 is reachable), runs the self-test and moves
@@ -307,6 +311,16 @@ class VmEnv:
         params: dict[str, str] = await self.blocking(operator_root_params, directory, self.settings.operator_root)
         return params
 
+    async def operator_root_stale(self, name: str) -> bool:
+        """True when the guest of instance `name` booted with another operator-root value than the device's now
+        (`operator_root_booted`); False for a golden without the parameter or an instance that cannot be looked up."""
+        try:
+            directory = await self.instance_dir(name)
+        except RunnerError:
+            return False
+        booted = await self.blocking(operator_root_booted, directory)
+        return booted is not None and booted != ("on" if self.settings.operator_root else "off")
+
     async def socket_path(self, name: str) -> str:
         return os.path.join(await self.instance_dir(name), "sock", "agent-guest.sock")
 
@@ -433,6 +447,19 @@ def operator_root_params(instance_dir: str, on: bool) -> dict[str, str]:
     if _OPERATOR_ROOT_DECLARED_RE.search(text) is None:
         return {}
     return {OPERATOR_ROOT_PARAM: "on" if on else "off"}
+
+
+def operator_root_booted(instance_dir: str) -> str | None:
+    """The `OPERATOR_ROOT_PARAM` value in the instance's `lima.yaml` - what its guest booted with at its last start
+    (`""` when none was set) - or None when the template does not declare it or the file is unreadable."""
+    try:
+        text = (Path(instance_dir) / "lima.yaml").read_text(encoding="utf-8")
+    except OSError:
+        return None
+    match = _OPERATOR_ROOT_VALUE_RE.search(text)
+    if match is None:
+        return None
+    return next(value for value in match.groups() if value is not None)
 
 
 def _unassigned(health: Health) -> bool:
@@ -566,16 +593,21 @@ class Pool:
         return max(min(wanted, MAX_PARALLEL_FILLS - self.filling, room), 0)
 
     async def purge(self, golden: GoldenRef | None) -> int:
-        """Delete pool VMs of another golden or of another size than a new VM (all when there is no golden or the pool
-        is disabled); a pool VM is free by definition, the claim (`expect`) never takes one a session just took."""
+        """Delete pool VMs of another golden, of another size than a new VM or booted with another operator-root value
+        than the device's now (ADR-465 addendum: a device switched off never hands out a VM that still gives the runner
+        account root); all when there is no golden or the pool is disabled. A pool VM is free by definition, the claim
+        (`expect`) never takes one a session just took."""
         removed = 0
         settings = self.env.settings
         for row in await records.live(self.env.db, "pool"):
             outdated = golden is None or row.golden_version != golden.version or settings.pool_size == 0
             resized = not settings.current_size(row)
-            if (outdated or resized) and await self.env.delete(row, expect=("pool",)) is not None:
+            switched = not (outdated or resized) and await self.env.operator_root_stale(row.lima_name)
+            if (outdated or resized or switched) and await self.env.delete(row, expect=("pool",)) is not None:
                 if resized:
                     self.env.log("vm.pool_resized", {"vm_id": row.id, "cpus": row.cpus, "memory_mib": row.memory_mib})
+                if switched:
+                    self.env.log("vm.pool_operator_root", {"vm_id": row.id, "lima_name": row.lima_name})
                 removed += 1
         return removed
 

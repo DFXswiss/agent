@@ -87,13 +87,18 @@ privilege. The grant is now a property of the device's install profile, not of t
    at every start of a guest VM - the first start of a clone and every restart (`vm/pool.py`
    `VmEnv.guest_params`, `vm/lifecycle.py`) - but only when the instance's `lima.yaml` declares it: Lima 2.x refuses
    to start an instance with a parameter no provisioning script uses, so a VM of an older golden starts as before.
-   The value is no secret and stays in `lima.yaml`; a change applies to every VM at its next boot.
+   The value is no secret and stays in `lima.yaml`; a change applies to every VM at its next boot, and the warm pool
+   VM of the other value is replaced at the next refill (`Pool.purge`, like a VM of another size), so a device
+   switched off never hands out a VM that still gives the runner account root.
 3. **Applied at every boot, fail closed.** The golden's provisioning step stages the parameter on the root-only
    tmpfs, `agent-guest-harden.service` reads it at every boot: exactly `on` writes `sudoers-operator-root.in`
    (`ALL`), anything else - `off`, an unknown value, no parameter at all - writes `sudoers.in`, the rule of
    `05-runner.md` §3.1 as it was before decision 6 (the two service restarts and Lima's two reads, HOT-34). On a
    boot that is not `on`, a full grant of an earlier boot is removed before anything can fail, so a failed boot
-   never keeps it. Session users get no sudo rule in either case.
+   never keeps it. Session users get no sudo rule in either case. The real script is tested as root for every case
+   (`tests/platform/guest_linux/test_harden_linux.py`), and the attack suite's extended OS probe checks it on a real
+   guest: its clones start like an organisation device's, so `lima_sudo_rule` must be the restricted rule and
+   `session_sudo` must find no session user with sudo (`agent_doubles/atk/guest_probe.py`).
 4. **Profiles on a restricted device.** `agent-platform device profile` needs neither the grant nor a narrower sudo
    rule. Evidence: the runner serves `process.profile` for a guest target through the control socket with the
    control token (`agent_runner/profiling/requests.py` `guest_profile` -> `GuestClient.profile`, `POST
