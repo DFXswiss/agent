@@ -199,16 +199,16 @@ class Resumer:
             model = await instructions.requested_model(conn, desired.session_id)
         return desired if not model else replace(desired, model_id_pref=model, model_required=True)
 
-    async def _resume(
-        self, session: LocalSession, desired: Desired, amend: Amend | None = None, made: list[str] | None = None
-    ) -> None:
+    async def _resume(self, session: LocalSession, desired: Desired, amend: Amend | None, made: list[str]) -> None:
         """`made` gets the VM on which the guest session is created, before the request goes out (its side effects
         may follow even when the answer is lost)."""
         env = self.env
         prefer = [vm for vm in (session.vm_id, desired.vm_id_pref) if vm is not None]
         try:
             bond = Bond(session.id, session.task_id, session.depth, session.vm_id)  # leaves a full VM when safe
-            row = await env.vms.ensure_vm(session.org_id, session.wg_id, prefer=prefer, bond=bond, **vm_choice(desired))
+            row = await env.vms.ensure_vm(
+                session.org_id, session.wg_id, prefer=prefer, bond=bond, task_id=session.task_id, **vm_choice(desired)
+            )
         except RunnerError as exc:
             raise StartFailed(exc.code if exc.code in VM_REASONS else "vm_start_failed") from None
         moved = row.id != session.vm_id
@@ -245,8 +245,7 @@ class Resumer:
                     await amender.amend(env.context, session, request)
             if not moved and session.claude_session_id is not None:
                 request["resume_claude_session_id"] = session.claude_session_id
-            if made is not None:
-                made.append(row.id)
+            made.append(row.id)
             await self._create(guest, session, request)
             if moved:
                 async with env.transaction() as conn:
