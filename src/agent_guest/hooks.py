@@ -316,6 +316,7 @@ def _user_prompt_submit(
         # the registered prompt stays unused; a check that is still under way refuses after `answer_by` by itself
         if box.closed_sent():
             args["prompt"] = None
+            box.refused = True
         args["answer_by"] = box.answer_by
     answer = context.control.call("prompt.check", args)
     if answer["accepted"]:
@@ -508,6 +509,9 @@ class _Answer:
         self._reported = False
         self.overrun: tuple[str, str] | None = None
         """`(session_id, decision)` of a decision Claude Code did not get because the request overran (`take`)."""
+        self.refused = False
+        """The worker sent the refusal (`prompt.check` with `prompt` null): that call can accept nothing, so its
+        failure leaves the session's state known (only the worker's thread sets and reads it)."""
 
     def resolved(self, session_id: str) -> str | None:
         """The worker named the hook's session; the session to report now when the answer already left too late."""
@@ -747,8 +751,10 @@ def _answer(
             sys.stderr.write(f"agent-guest-api: hook {event} failed\n")
             traceback.print_exc(file=sys.stderr)
         _failure(context, session_id)
-        if event != "PreToolUse":
-            # a tool call gets its `deny` (it never runs); a prompt or a turn's end whose state is unknown ends
+        refused = box is not None and box.refused
+        if event != "PreToolUse" and not refused:
+            # a tool call gets its `deny` (it never runs); a prompt or a turn's end whose state is unknown ends. A
+            # refusal that failed accepted nothing: the prompt stays unused, Claude Code has its `block` - counted only
             _hook_failed(context, session_id, event)
         if closed is not None:
             return json_response(closed)

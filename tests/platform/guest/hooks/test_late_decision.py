@@ -203,13 +203,15 @@ def test_a_turns_end_survives_a_control_process_busy_with_file_transfers(
     the session is not ended."""
     monkeypatch.setattr(hooks, "SLEEP", lambda seconds: None)
     monkeypatch.setattr(hooks, "DECISION_SECONDS", REAL_DEADLINE)
-    control = Overloaded(late=2)
+    late = len(hooks.TURN_RETRY_SECONDS)
+    assert late == 5  # the whole window: a regression to fewer attempts fails here
+    control = Overloaded(late=late)
     idle = TurnEnded()
     response = handle(guest_config, schemas, control, event, hook_body(event), addons=[("idle", cast(HookAddon, idle))])
     assert (response.status, body_of(response)) == (200, {})
     eventually(lambda: idle.ended == [event])
     assert control.reported() == []  # the session goes on
-    assert control.late["session.turn_ended"] == 0  # both late answers were used up by the attempts
+    assert control.late["session.turn_ended"] == 0  # every late answer was used up by the attempts
     assert [op for op, _ in control.calls].count("session.turn_ended") == 1  # then answered in time, once
 
 
@@ -349,6 +351,20 @@ def test_once_the_closed_answer_left_a_prompt_check_is_the_refusal(
     ((_, args),) = [(op, args) for op, args in control.calls if op == "prompt.check"]
     assert args["prompt"] is None  # the refusal: the registered prompt stays unused and is delivered again
     assert "answer_by" in args
+
+
+def test_a_refusal_that_gets_no_answer_leaves_the_session_alone(guest_config: GuestConfig, schemas: SchemaSet) -> None:
+    """The control process is overloaded: the session is named after the deadline and the refusal itself gets no
+    answer in time. The refusal can accept nothing and Claude Code has its `block`: counted, the session goes on."""
+    control = Control(slow=("session.resolve",), fail=("prompt.check",))
+    response = handle(guest_config, schemas, control, "UserPromptSubmit", hook_body("UserPromptSubmit", prompt="x"))
+    assert body_of(response) == hooks.closed_answer("UserPromptSubmit")
+    control.release.set()
+    eventually(lambda: failures(control) == 1)
+    time.sleep(0.2)  # a report would follow the count on the worker's thread at once
+    ((_, args),) = [(op, args) for op, args in control.calls if op == "prompt.check"]
+    assert args["prompt"] is None
+    assert control.reported() == []
 
 
 def test_a_request_held_up_past_the_routers_time_answers_closed_and_reports_an_accepted_prompt(

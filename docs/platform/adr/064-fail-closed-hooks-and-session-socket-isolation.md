@@ -73,18 +73,24 @@ Status: Accepted (2026-11-24)
   still left after `HOOK_TIMEOUT_SECONDS` (reported as soon as the session is known). A `PreToolUse` that failed or
   came late got its `deny` - the tool never ran - and the session goes on; a late turn's end still runs its addon and
   ends the turn. Each case is counted (`guest.error hook_handler_failed`). An end is visible and booked, and the hub
-  starts the session again (ADR-371 §1). The report of a prompt accepted too late is tried again (1, 2, 4 s; it is
-  idempotent), since the session would otherwise stay `working` without a turn; the control process checks
+  starts the session again (ADR-371 §1). The report of a prompt accepted too late is tried again (1, 2, 4, 8, 16 s; it
+  is idempotent), since the session would otherwise stay `working` without a turn; the control process checks
   `answer_by` once more right before it writes an acceptance, and the deadlines count from the request's arrival.
-  The control calls of a turn's end are repeated for about half a minute: the session lookup and `session.turn_ended`
+  A prompt check sent only after Claude Code got its `block` is the refusal (`prompt` null): it accepts nothing, so its
+  failure is only counted and the session goes on.
+  The control calls of a turn's end are repeated with waits of 1, 2, 4, 8 and 16 s (about half a minute, plus the
+  calls' own time: up to about two minutes when every call runs into the client's 15 s): the session lookup and
+  `session.turn_ended`
   (idempotent) also after a call that was sent but not answered in time, the record `session.hook` only when it never
   reached the control process (`apisock.SENT`); a record that still fails is only counted, the turn is still ended.
   So a control process busy for a while - several large file transfers at once (checkout import, export for a work
   VM, restore) - no longer ends the sessions of its VM at a turn's end.
   Known limits (counted, follow-ups of HOT-51 stage 2): a session notice or ping batch an addon took from the control
-  process just before the deadline is lost with the late answer; `session.turn_ended` names no turn, so a turn's end
-  delivered after its retries could mark a newer turn `idle`; a turn's end whose session could not even be named
-  after its retries is lost (the runner's checks of a working session take over); a request that took its decision
+  process just before the deadline is lost with the late answer; `session.turn_ended` names no turn, so a late or
+  repeated `session.turn_ended` could mark a newer turn `idle`; a turn's end whose session could not even be named
+  after its retries, or whose `session.hook_failed` after its attempts also gets no answer, is lost (the session stays
+  `working`; the runner's checks of a working session take over); a Stop worker that keeps retrying holds its worker
+  slot meanwhile, so other decision hooks of the VM get the closed answer sooner; a request that took its decision
   before 8.5 s and then stalled 1.5 s more, until the router's own 10 s, sends the router's closed answer while the
   decision is recorded.
 - A failure of another hook (`PostToolUse`, `Notification`, ...) only journals `guest.error hook_handler_failed` (now a
