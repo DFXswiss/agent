@@ -52,8 +52,5 @@
   "status.at_limit": "am Limit",
   "status.memory": "RAM: {level}",
   "status.cpu": "CPU: {level}",
-  "footnote": "Eine VM behält den Host-RAM, den sie einmal genutzt hat, und gibt ihn dem Gerät nicht zurück; der Status in der VM zeigt die tatsächliche Reserve.",
-  "list.more": "{count} weitere Zeilen – anzeigen",
-  "list.above": "{count} Zeilen darüber – anzeigen",
-  "list.top": "Zurück zum Anfang"
+  "footnote": "Eine VM behält den Host-RAM, den sie einmal genutzt hat, und gibt ihn dem Gerät nicht zurück; der Status in der VM zeigt die tatsächliche Reserve."
 }

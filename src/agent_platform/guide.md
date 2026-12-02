@@ -403,7 +403,8 @@ agent-platform local list                        # the local sessions of this Ma
 agent-platform local open <session_id>           # attach a terminal to a local session again
 agent-platform local input <session_id> "Run the tests again."   # a text message to a live local session, from anywhere
 agent-platform test list --session <session_id>               # its test runs (or --task <task_id>), newest first
-agent-platform test show <run_id> --session <session_id>      # one run: state, summary, end of the output, log
+agent-platform test show <run_id> --session <session_id>      # one run: state, summary, end of the output, log, memory
+agent-platform test show <job_id> --task <task_id>            # a work VM command or CI check job (j-…) and its memory
 agent-platform test log <run_id> --session <session_id> [--offset 0] [--limit 65536]   # the full output, decrypted
 agent-platform test log <run_id> --session <session_id> --output run.log                  # the whole log into a file
 agent-platform browser list --session <session_id>            # its browser sessions (or --task <task_id>), newest first
@@ -443,7 +444,12 @@ the task's agent as the web's tab "Details" does (`agent_state`: `working`, `wai
 
 Sessions run lint, formatting and tests as test runs (operation `test.run`, each in a fresh VM). `test list` gives the
 runs (`run_id` `tr-…`, `state` `running|passed|failed|error|timed_out|cancelled`, `summary` counts, `duration_ms`,
-`log` with its size); `test show` adds the last 8 KiB of the output (`tail`). `test log` decrypts the complete output:
+`log` with its size); `test show` adds the last 8 KiB of the output (`tail`) and, once the run ended, its memory
+timeline (`memory`: every 5 s the job's bytes and CPU time, the VM's available bytes and memory pressure, with a
+`summary` of points, missed points, the largest job bytes, the smallest available bytes, the largest pressure, the most
+cores, the peak and whether the OOM killer ended it; null while the hub has none). `test show j-…` shows a work VM
+command (`job`, from `session workvm`) or the job of a CI check (named by its audit row `ci.job`) with its timeline the
+same way. `test log` decrypts the complete output:
 a window of `--limit` bytes from `--offset` (`next_offset` goes on; `truncated` means only the last `stored_bytes` of
 `bytes` were kept), or with `--output FILE` the whole kept log. It also reads the full output of a long work VM command
 (its `j-…` job id from `session workvm`). A log that does not match its run is refused (`hub_refused`).

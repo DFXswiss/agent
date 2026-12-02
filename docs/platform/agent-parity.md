@@ -194,6 +194,8 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | notifications-list | screens/notifications | `notifications list --unread --before` | done |
 | notifications-read | screens/notifications | `notifications read --id --all` | done |
 | monitoring | screens/monitoring (devices, VMs, sessions, work VMs) | `monitoring --org --entity-kind --entity-id --metric --range` | done |
+| device-load | screens/monitoring (`?view=load`, admins: the split of each device's RAM and cores, its VMs with status and values; DEVICE-LOAD) | `monitoring --org` | done |
+| job-timeline | screens/audit (the job of a `ci.job` row), chat cards `test.run` and `workvm.run` (the memory and CPU timeline of an ended job; MEMORY-HEALTH, CPU-HEALTH) | `test show --session\|--task` | done |
 | audit | screens/audit | `audit --org --verify --action --actor --wg --task --session --before` | done |
 | platform-invites | screens/platform-invites (every user while the switch `open_platform_invites` is on, ADR-079) | `platform invite\|list\|revoke` | done |
 | platform-settings | screens/platform-invites (whether the user may invite: role or switch of the verified platform log, ADR-079) | `platform settings` | done |
@@ -282,9 +284,9 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | `POST /v1/me/recovery/begin` | recovery-new |
 | `DELETE /v1/me/registration` | register |
 | `PUT /v1/me/settings` | settings-language, settings-model, attention-model-always |
-| `GET /v1/monitoring/overview` | monitoring |
+| `GET /v1/monitoring/overview` | monitoring, device-load |
 | `GET /v1/monitoring/series` | monitoring |
-| `GET /v1/monitoring/job` | test-runs |
+| `GET /v1/monitoring/job` | test-runs, job-timeline |
 | `GET /v1/community` | community-read |
 | `POST /v1/community/join` | community-read |
 | `GET /v1/community/messages` | community-read |

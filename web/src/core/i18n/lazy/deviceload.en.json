@@ -52,8 +52,5 @@
   "status.at_limit": "at the limit",
   "status.memory": "RAM: {level}",
   "status.cpu": "CPU: {level}",
-  "footnote": "A VM holds the host RAM it once used and does not give it back to the device; the status inside the VM shows the real headroom.",
-  "list.more": "{count} more rows – show",
-  "list.above": "{count} rows above – show",
-  "list.top": "Back to the top"
+  "footnote": "A VM holds the host RAM it once used and does not give it back to the device; the status inside the VM shows the real headroom."
 }

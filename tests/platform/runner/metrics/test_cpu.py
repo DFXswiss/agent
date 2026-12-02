@@ -95,9 +95,10 @@ def test_the_busy_share_needs_two_answers() -> None:
     }
     # the VM restarted: its counters fell, no share for this answer
     assert tracker.sample("wvm-0a1b2c3d", Reading(Counters(10, 100), 4)).busy_ratio is None
-    # no answer: unavailable and the counters are forgotten
+    # no answer (a probe that timed out, typical of a VM at its limit): unavailable, but the counters are kept, so the
+    # next answer gives the share since the last one - 10 of 100 µs busy across the missed round
     assert tracker.sample("wvm-0a1b2c3d", None) is MISSING
-    assert tracker.sample("wvm-0a1b2c3d", Reading(Counters(20, 200), 4)).busy_ratio is None
+    assert tracker.sample("wvm-0a1b2c3d", Reading(Counters(20, 200), 4)).busy_ratio == 0.1
     # an answer without counters or vCPUs is unavailable too
     assert tracker.sample("vm-0a1b2c3d", Reading(None, 4)) is MISSING
     assert tracker.sample("vm-0a1b2c3d", Reading(Counters(1, 2), None)) is MISSING

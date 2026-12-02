@@ -256,8 +256,10 @@ shows as a badge on its row: `available_low` - MemAvailable below 10 % of MemTot
 `agent_hub/monitoring/read.py`. The VM's charts include the memory health series.
 
 Status of a VM (CPU-HEALTH, DEVICE-LOAD): the overview gives every VM and work VM `status` = `{memory, cpu}`, each
-`ok`, `tight` or `at_limit` from its newest fresh measured sample, null without one (`vm_status`, constants in
-`agent_hub/monitoring/read.py`): memory `at_limit` with a memory alert (also when the fresh sample could not measure
+`ok`, `tight` or `at_limit` from its newest fresh measured sample, null without one and null when the level's main
+figure - MemAvailable of MemTotal, the busy share (null for a VM's first sample) - was not measured, unless the
+pressure or an alert alone shows `tight` or `at_limit` ("enough reserve" is never said of an unmeasured value;
+`vm_status`, constants in `agent_hub/monitoring/read.py`): memory `at_limit` with a memory alert (also when the fresh sample could not measure
 the memory: an OOM kill within the window stays a fact), `tight` with MemAvailable below 25 %
 (`MEMORY_TIGHT_RATIO`) or PSI some above 0.1 % (`MEMORY_TIGHT_PRESSURE`); CPU `at_limit` above 90 % busy
 (`CPU_SATURATED_BUSY`) or PSI cpu some above 20 % (`CPU_SATURATED_PRESSURE`), `tight` above 70 % (`CPU_TIGHT_BUSY`) or

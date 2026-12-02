@@ -1261,7 +1261,9 @@
    "FETCH_LIMIT": "size",
    "MAX_COUNT": "integer",
    "MAX_INTERVAL_MS": "time",
-   "MAX_POINTS": "answer"
+   "MAX_POINTS": "answer",
+   "MAX_STEP_MS": "integer",
+   "MAX_TIME_MS": "time"
   },
   "src/agent_runner/workvm/jobs.py": {
    "HEADER_LIMIT": "page",

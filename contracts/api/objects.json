@@ -1166,7 +1166,7 @@
     },
     "vm_status": {
       "type": "object",
-      "description": "CPU-HEALTH, DEVICE-LOAD (optional, an older hub omits it): the memory and CPU status of a VM or work VM from its newest fresh measured sample - ok, tight or at_limit (memory: at_limit with a memory alert - also when the fresh sample could not measure the memory, since an OOM kill within the window stays a fact -, tight below 25 % MemAvailable or PSI some above 0.1 %; CPU: at_limit above 90 % busy or 20 % PSI some, tight above 70 % / 5 %), null without such a sample (08-monitoring.md section 6)",
+      "description": "CPU-HEALTH, DEVICE-LOAD (optional, an older hub omits it): the memory and CPU status of a VM or work VM from its newest fresh measured sample - ok, tight or at_limit (memory: at_limit with a memory alert - also when the fresh sample could not measure the memory, since an OOM kill within the window stays a fact -, tight below 25 % MemAvailable or PSI some above 0.1 %; CPU: at_limit above 90 % busy or 20 % PSI some, tight above 70 % / 5 %), null without such a sample, and null too when its main figure (MemAvailable of MemTotal, the busy share) was not measured unless the pressure or an alert alone shows tight or at_limit (08-monitoring.md section 6)",
       "properties": {
         "memory": {
           "$ref": "#/$defs/vm_status_level"

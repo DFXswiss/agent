@@ -267,7 +267,8 @@ def vm_status(
     newest sample (thresholds in the constants above; a memory alert is `at_limit`, also when the newest sample did
     not measure the memory; a work VM's busy share against its
     job limit, `job_busy`, which a work VM's status names as `job_busy_ratio` so the page shows the figure the level was
-    judged on), null when that sample is stale or was not measured - never a guess."""
+    judged on), null when that sample is stale or was not measured, and `ok` only when its main figure was measured
+    (`_measured_level`) - never a guess."""
     found: dict[str, Any] = {"memory": None, "cpu": None}
     if kind == "workvm":
         found["job_busy_ratio"] = None
@@ -278,7 +279,7 @@ def vm_status(
         share = available / total if total and available is not None else None
         low = share is not None and share < MEMORY_TIGHT_RATIO
         tight = low or (some is not None and some > MEMORY_TIGHT_PRESSURE)
-        found["memory"] = _level(bool(alerts), tight)
+        found["memory"] = _measured_level(share is not None, bool(alerts), tight)
     elif alerts:
         # an OOM kill within the window is a fact of its own sample, not of the newest one: it stays `at_limit` even
         # when the newest sample could not measure the memory
@@ -292,10 +293,19 @@ def vm_status(
         def over(busy_limit: float, pressure_limit: float) -> bool:
             return (busy is not None and busy > busy_limit) or (some is not None and some > pressure_limit)
 
-        found["cpu"] = _level(
-            over(CPU_SATURATED_BUSY, CPU_SATURATED_PRESSURE), over(CPU_TIGHT_BUSY, CPU_TIGHT_PRESSURE)
+        found["cpu"] = _measured_level(
+            busy is not None, over(CPU_SATURATED_BUSY, CPU_SATURATED_PRESSURE), over(CPU_TIGHT_BUSY, CPU_TIGHT_PRESSURE)
         )
     return found
+
+
+def _measured_level(measured: bool, at_limit: bool, tight: bool) -> str | None:
+    """The level when its main figure was measured (MemAvailable of MemTotal, the busy share); without it only what the
+    pressure or an alert shows alone counts (`at_limit`, `tight`) - "enough reserve" is never said of a value that was
+    not measured, the level is null then."""
+    if measured or at_limit or tight:
+        return _level(at_limit, tight)
+    return None
 
 
 def latest_samples(connection: Connection, kind: str, ids: Iterable[str]) -> dict[str, dict[str, Any]]:

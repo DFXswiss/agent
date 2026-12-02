@@ -5,7 +5,8 @@ inside the guest, with the same rules as the memory health (`memory.py`):
 
 - the busy share of the guest's vCPUs (`cpu_busy_ratio`, 0..1): the busy time of all CPUs divided by their whole time
   (busy, idle and iowait) between two samples of `/proc/stat`, so neither clock is trusted; the first sample after the
-  runner started (or after the VM restarted: the counters fell) has no previous one and carries null - never 0;
+  runner started (or after the VM restarted: the counters fell) has no previous one and carries null - never 0; a
+  round the VM did not answer keeps the previous counters, so the next answer gives the share since the last one;
 - the CPU pressure of `/proc/pressure/cpu` (PSI line `some`: `cpu_psi_some_avg10` as a ratio, the stall time
   `cpu_psi_some_total_usec` as a counter);
 - the 1-minute load (`load1`, `/proc/loadavg`) and the vCPUs (`vcpus`, the `cpu<N>` lines of `/proc/stat`).
@@ -141,9 +142,10 @@ class Tracker:
         self.previous: dict[str, Counters] = {}
 
     def sample(self, key: str, reading: Reading | None) -> Cpu:
-        """The sample of VM `key` (a VM or work VM ID) from this round's reading (None: the VM did not answer)."""
+        """The sample of VM `key` (a VM or work VM ID) from this round's reading (None: the VM did not answer). A round
+        without an answer keeps the previous counters: the busy share needs no clock, so the next answer gives the share
+        since the last one (a VM at its limit is the one whose probe times out; dropping them would hide its share)."""
         if reading is None or reading.counters is None or reading.vcpus is None:
-            self.previous.pop(key, None)
             return MISSING
         before, now = self.previous.get(key), reading.counters
         self.previous[key] = now

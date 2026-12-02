@@ -409,7 +409,7 @@ function DeviceLoadView() {
             page={LOAD_PAGE}
             maxRows={LOAD_MAX_ROWS}
             testId="load.list"
-            labels={{ older: 'deviceload.list.more', newer: 'deviceload.list.above', newest: 'deviceload.list.top' }}
+            labels={{ older: 'monitoring.tree.more', newer: 'monitoring.tree.above', newest: 'monitoring.tree.top' }}
             className="flex flex-col"
             rowAttributes={loadRowAttributes}
             rowHeight="md"

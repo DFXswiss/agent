@@ -73,8 +73,18 @@ def overview(watch: Watch) -> dict[str, Any]:
         # at the limit: CPU pressure above 20 %; exactly at the thresholds nothing is raised
         ({"mem_available_bytes": 250, "cpu_psi_some_avg10": 0.25}, {"memory": "ok", "cpu": "at_limit"}),
         ({"cpu_busy_ratio": 0.7, "cpu_psi_some_avg10": 0.05}, {"memory": "ok", "cpu": "ok"}),
-        # the first sample of a VM has no busy share yet: its pressure still counts
-        ({"cpu_busy_ratio": None, "mem_available_bytes": None}, {"memory": "ok", "cpu": "ok"}),
+        # the first sample of a VM has no busy share yet: "enough reserve" is never said of what was not measured ...
+        ({"cpu_busy_ratio": None, "mem_available_bytes": None}, {"memory": None, "cpu": None}),
+        # ... but what its pressure shows alone still counts
+        (
+            {
+                "cpu_busy_ratio": None,
+                "cpu_psi_some_avg10": 0.25,
+                "mem_available_bytes": None,
+                "mem_psi_some_avg10": 0.002,
+            },
+            {"memory": "tight", "cpu": "at_limit"},
+        ),
         # a VM that did not answer has no status, never a guess
         ({"mem_probe": "unavailable", "cpu_probe": "unavailable"}, {"memory": None, "cpu": None}),
     ],
