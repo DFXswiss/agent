@@ -7,8 +7,9 @@ ADR-027 section 3 (additive). Decision: ADR-370, addendum "Stage 3".
   up until its reset) or `github_unavailable` (GitHub did not answer properly; checked again at `until`); `message` is
   the platform's own sentence with the time.
 - The `pending` variants of `operation_outcome`, `output_request_operation`, `output_get_operation` and
-  `output_dfx_debug` add the optional `waiting`. The guest's contracts change, so the guest version rises (0.33.0);
-  the runner sends `waiting` only to a guest of that version or later (`guest_features.WAITING`).
+  `output_dfx_debug` add the optional `waiting`. The guest's contracts change, so it is the guest change
+  `HOT-52-waiting` (`src/agent_guest/contract_changes/HOT-52-waiting.json`, ADR-491); the runner sends `waiting`
+  only to a guest with that change (`guest_features.WAITING`).
 
 ## Outbox (`outbox/objects.json`)
 - `body_session_wait` adds the optional `cause` (`model_quota`, the default, or `github_quota`). A runner sends

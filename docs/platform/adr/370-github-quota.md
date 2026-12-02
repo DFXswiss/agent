@@ -158,7 +158,7 @@ ended after the reset at 00:34:37 UTC). Three things were missing:
   said the same, without reason or time; several agents ended their work and reported GitHub as broken. Now a `pending`
   answer of an operation that waits for GitHub carries `waiting {reason, until, message}` (`github_quota` or
   `github_unavailable`, the time the platform goes on, the platform's own sentence "Waiting for GitHub quota … continues
-  this operation by itself at HH:MM:SS UTC. GitHub is not broken …"). A guest that knows it (0.33.0) gets this answer at
+  this operation by itself at HH:MM:SS UTC. GitHub is not broken …"). A guest with the change `HOT-52-waiting` gets this answer at
   once when the hold starts, not after 20 s; the end then comes with `operation.finished` as for any late result. This
   covers both waits: a held pre-check and an executor waiting for the reset. The harness rules say what such an answer
   means.
