@@ -4,7 +4,7 @@ Status: Accepted (2026-12-02)
 
 - [KONZEPT](../KONZEPT.md): [E-51](../KONZEPT.md#e-51), [§10 Punkt 1](../KONZEPT.md#k-10-b1), [§5 Punkt 2](../KONZEPT.md#k-5-b2), [§5 Punkt 4](../KONZEPT.md#k-5-b4), [§9 Punkt 3](../KONZEPT.md#k-9-b3), [E-32](../KONZEPT.md#e-32)
 - Deviates from DESIGN.md: no
-- Summary: An org admin names a skill source (GitHub repository, branch or commit, manifest path) for the organization, optionally overridden per workgroup, as a sealed `settings.skills` event; at every start and resume of a session the runner pins the source to a commit with the task owner's own GitHub connection, reads only the listed skill directories, validates and keeps them per commit, and the guest installs them root-owned and read-only into the session's user-level skills directory (guest 0.29.0); the SHA is recorded in a sealed session status and the audit `session.skills`; a source that cannot be used fails the session `skills_unavailable` and notifies the admins
+- Summary: An org admin names a skill source (GitHub repository, branch or commit, manifest path) for the organization, optionally overridden per workgroup, as a sealed `settings.skills` event; at every start and resume of a session the runner pins the source to a commit with the task owner's own GitHub connection, reads only the listed skill directories, validates and keeps them per commit, and the guest installs them root-owned and read-only into the session's user-level skills directory (guest 0.32.0); the SHA is recorded in a sealed session status and the audit `session.skills`; a source that cannot be used fails the session `skills_unavailable` and notifies the admins
 
 Implements rule [E-51](../KONZEPT.md#e-51) (all development on agent.dfx.swiss, the team's rules in every session) for
 the rules and knowledge a team keeps as Claude Code skills, and extends the standardised harness of every session
@@ -66,7 +66,7 @@ organization the team's skills, the same for everybody, pinned and visible.
      over 60 s are `source_unreachable`; `401` is `github_not_connected`.
 4. **Delivery.** The request amender `skills.org` (`agent_runner/skills/session_request.py`, `on_resume`) runs at
    every start of every session - main session, subagent, a session started again or moved, and a session resumed on
-   its own VM. A guest from **0.29.0** takes the set as `harness.skills` of `POST /v1/sessions`
+   its own VM. A guest from **0.32.0** takes the set as `harness.skills` of `POST /v1/sessions`
    (`contracts/guest/sessions-create.request.json`), checks it once more (unique names and paths, canonical content,
    sizes, protected names) and installs it at `$CLAUDE_CONFIG_DIR/skills/<name>/` of the session (`agent_guest/
    skills.py`): directories 0755 and files 0444 of the control process (root), never handed to the session user,
@@ -82,7 +82,7 @@ organization the team's skills, the same for everybody, pinned and visible.
    A failure fails the start with `skills_unavailable` (a new session failure reason; the hub's automatic recovery of
    [ADR-371](371-stuck-tasks-the-platform-repairs-itself.md) does not retry it, an admin must fix the source); the task's attention record is `blocked/
    skills_unavailable`, and the hub notifies every admin of the organization (`skills.failed`, `ref` =
-   `skills:<setting>:<error>`, once while unread; hub migration `0066_skill_sets`). A session never starts silently
+   `skills:<setting>:<error>`, once while unread; hub migration `0067_skill_sets`). A session never starts silently
    without the skills, and an older kept set is never used instead of the pinned commit.
 6. **Settings and tool.** The web settings section "Organization skills" (admins write, members read) shows the
    organization's source, the workgroup overrides, the source each workgroup uses and the newest starts with their
@@ -115,10 +115,10 @@ Reused:
   (`web/src/core/tasks/pull.ts`, `web/src/core/crypto/event.ts`).
 
 Added: the event kind `settings.skills`, `contracts/skills/manifest.json`, the guest field `harness.skills` and
-`src/agent_guest/skills.py` (guest 0.29.0), the runner area `src/agent_runner/skills/` and migration
+`src/agent_guest/skills.py` (guest 0.32.0), the runner area `src/agent_runner/skills/` and migration
 `0058_skill_settings`, the session failure and attention reason `skills_unavailable`, the outbox audit action
 `session.skills`, the notification kind `skills.failed` (`src/agent_hub/notifications/skills.py`, `outbox.py`, hub
-migration `0066_skill_sets`), `src/agent_platform/orgskills.py`, `web/src/core/org-skills/skills.ts` and
+migration `0067_skill_sets`), `src/agent_platform/orgskills.py`, `web/src/core/org-skills/skills.ts` and
 `web/src/ui/settings/sections/org-skills/index.tsx`, the `RULES.md` section, KONZEPT E-51.
 
 **Not used, with their different job:** `github.checkout` (`src/agent_runner/github/archives.py`) reads a whole
@@ -131,10 +131,10 @@ commands and MCP servers.
 
 ## Consequences
 - No existing rule is superseded. Extended: the closed lists of event kinds, session failure reasons, attention
-  reasons, outbox audit actions and notification kinds; the guest contract (0.29.0); the harness rules.
+  reasons, outbox audit actions and notification kinds; the guest contract (0.32.0); the harness rules.
 - Every start of a session in an organization with a source costs one GitHub request of the owner's connection (a
   conditional one for a branch, none for a pinned SHA); the set itself is read once per commit and device.
-- A workgroup VM on a guest before 0.29.0 cannot run sessions of an organization with a source until it follows the
+- A workgroup VM on a guest before 0.32.0 cannot run sessions of an organization with a source until it follows the
   newest golden ([ADR-093](093-workgroup-vms-follow-the-golden.md)); the failure says so (`guest_outdated`).
 - A task owner without a GitHub connection that reaches the source cannot start sessions in such an organization; the
   admins are notified, the owner sees `skills_unavailable` with `github_not_connected`.

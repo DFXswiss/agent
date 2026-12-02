@@ -24,9 +24,9 @@ rule E-51). This record replaces the placeholder that #422 left on `develop`.
 
 ## Guest (`guest/sessions-create.request.json`)
 - `POST /v1/sessions` adds the optional `harness.skills` (1 to 64 skills): installed root-owned and read-only at
-  `$CLAUDE_CONFIG_DIR/skills/`. Sent only to guests 0.29.0 and later; a session whose organization has a source and
+  `$CLAUDE_CONFIG_DIR/skills/`. Sent only to guests 0.32.0 and later; a session whose organization has a source and
   whose guest is older fails `skills_unavailable` (`guest_outdated`) instead of starting without the skills.
-- Version 0.29.0: the contracts the guest bundles change (`scripts/guest_version.py`, HOT-23).
+- Version 0.32.0: the contracts the guest bundles change (`scripts/guest_version.py`, HOT-23).
 
 ## Outbox and audit
 - `enums/outbox-audit-actions.json`, `enums/audit-actions.json` (group `session`): `session.skills`;
@@ -38,6 +38,6 @@ rule E-51). This record replaces the placeholder that #422 left on `develop`.
 
 Producers and consumers: the web client and the agent tool write `settings.skills`; the runner keeps it (runner
 migration `0058_skill_settings`), writes the `skills` status and the audit row, and fails a start with
-`skills_unavailable`; the hub stores the audit row, notifies the admins (hub migration `0066_skill_sets` widens the
+`skills_unavailable`; the hub stores the audit row, notifies the admins (hub migration `0067_skill_sets` widens the
 notification kinds) and derives the attention record. An older hub refuses the new audit action and failure reason,
-so the roll-out is hub first, then the runners and the goldens (guest 0.29.0).
+so the roll-out is hub first, then the runners and the goldens (guest 0.32.0).

@@ -130,6 +130,7 @@ SPEC_OUTBOX_AUDIT = (
     " dfx.read"  # ADR-110 section 6 (contracts/changes/DBG-01.md)
     " session.continued"  # ADR-070 addendum HOT-28 (contracts/changes/HOT-28.md)
     " ci.job"  # spec 16 section 18.1 (contracts/changes/CI-01.md)
+    " session.pr_missing"  # the draft pull request before the code (contracts/changes/DRAFT-PR.md)
     " session.skills"  # ADR-433 section 5 (contracts/changes/ORG-SKILLS.md)
 )
 # 03-api.md section 8.1: the session platform tools that read (request_operation writes).
@@ -226,6 +227,8 @@ ADR106_AUDIT = "vnc.connect vnc.close"
 ADR113_AUDIT = "github.enablement"
 # spec 16 section 18.1 (CI-01): one step of the platform's own checks of a pull request head
 CI01_AUDIT = "ci.job"
+# the draft pull request before the code (DRAFT-PR): a task changed a repository for ten minutes without one
+DRAFT_PR_AUDIT = "session.pr_missing"
 # ADR-433 section 5 (contracts/changes/ORG-SKILLS.md): the organization's skill set of one start of a session
 ADR433_AUDIT = "session.skills"
 SPEC_TASK_STATES = "scheduling starting working idle failed closed"

@@ -22,7 +22,7 @@ RULES = REPO_ROOT / "images" / "harness" / "RULES.md"
 SPEC_OPERATIONS: dict[str, tuple[set[str], set[str]]] = {
     "github.list_repositories": (set(), set()),
     "github.checkout": ({"repo"}, {"ref"}),
-    "github.get_pull_request": ({"repo", "number"}, set()),
+    "github.get_pull_request": ({"repo", "number"}, {"brief"}),
     "github.create_branch": ({"repo", "branch", "from"}, set()),
     "github.commit": ({"repo", "branch", "message"}, {"paths"}),
     "github.push": ({"repo", "branch", "commit_sha"}, set()),

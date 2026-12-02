@@ -33,6 +33,7 @@
     "dfx.read",
     "session.continued",
     "ci.job",
+    "session.pr_missing",
     "session.skills"
   ]
 }

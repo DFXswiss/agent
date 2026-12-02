@@ -75,6 +75,7 @@ OUTBOX_AUDIT_ACTIONS = (
     "dfx.read",
     "session.continued",
     "ci.job",
+    "session.pr_missing",
     "session.skills",
 )
 """A copy of `contracts/enums/outbox-audit-actions.json` (a test compares them)."""
@@ -714,6 +715,13 @@ class CiJob(Strict):
     workvm_id: Annotated[str, StringConstraints(pattern=r"^wvm-[0-9a-f]{8}$")] | None
 
 
+class PrMissing(Strict):
+    """`session.pr_missing` (contracts/changes/DRAFT-PR.md): the session's task made its first change of a repository
+    without a pull request its guest knew; `since` is that change - never a repository, branch or path."""
+
+    since: Time
+
+
 SkillErrorCode = Literal[
     "settings_unreadable",
     "github_not_connected",
@@ -761,6 +769,7 @@ AUDIT_DETAILS: dict[str, type[Strict]] = {
     "dfx.read": DfxRead,
     "session.continued": Continued,
     "ci.job": CiJob,
+    "session.pr_missing": PrMissing,
     "session.skills": SessionSkills,
 }
 
@@ -801,6 +810,7 @@ class AuditBody(Strict):
         "dfx.read",
         "session.continued",
         "ci.job",
+        "session.pr_missing",
         "session.skills",
     ]
     result: Literal["ok", "denied", "rejected", "duplicate", "failed"]
