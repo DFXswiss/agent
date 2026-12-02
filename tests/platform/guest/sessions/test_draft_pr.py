@@ -4,8 +4,8 @@
 Task sessions wrote code for 30 to 60 minutes without a pull request because the rule waited for their first commit
 (2026-12-02). These tests fail without the guest's watch: the first change of a repository without a known pull
 request of the task is told at once and journaled once (``session.pr_missing``, the hub's "no PR" mark starts from
-it), a commit or push is told in the next hook answer, and reading, research files, later changes and a known pull
-request say nothing.
+it), an accepted github.commit with a change is told in the next hook answer of a commit request, and reading,
+research files, later changes and a known pull request say nothing.
 """
 
 from __future__ import annotations

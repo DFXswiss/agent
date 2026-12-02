@@ -1,10 +1,10 @@
 """The api.sock ops of the draft pull request before the code (``draftpr.py``; contracts/changes/DRAFT-PR.md).
 
 * op ``draft_pr.observe {session_id, path: string | null}`` -> ``{notice: string | null}`` - the PostToolUse addon
-  ``hook_addons/draft_pr.py``: the written path of a file tool (null for a ``request_operation`` call) and the notice
+  ``hook_addons/draft_pr.py``: the written path of a file tool (null for a ``github.commit`` request) and the notice
   for that hook answer
 * op ``draft_pr.event {session_id, kind: "commit" | "opened", repo}`` -> ``{}`` - the tool ``request_operation`` after
-  an accepted ``github.commit`` / ``github.push`` or an opened pull request
+  an accepted ``github.commit`` with a change or an opened pull request
 
 Unknown sessions answer ``not_found``, malformed arguments ``request_invalid``.
 """
