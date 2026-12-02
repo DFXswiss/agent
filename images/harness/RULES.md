@@ -291,6 +291,11 @@ Operation types and parameter examples:
   groupBy, orderBy, limit and offset as the dfx-debug CLI takes them; the server's allowlist decides tables and
   columns. There is no write. Never sign in to the DFX API yourself and never ask for its signature:
   `{"type": "dfx.debug", "params": {"table": "buy_crypto", "select": [{"kind": "aggregate", "column": "id", "aggregate": "count", "as": "n"}], "where": {"kind": "leaf", "column": "amlCheck", "op": "=", "value": "Pass"}, "limit": 1}}`
+- `loki.query` – a read-only LogQL query of the production logs (Loki), with the Loki login your task owner released
+  to this workgroup, only in a session on an Anthropic model: `query`, either `since_minutes` (default 60) or `start`
+  and `end` (at most 24 h apart, at most 30 days back), `limit` (default 100), `direction`, `step`. There is no write.
+  Never sign in to the log store yourself, never run `logcli` in a work VM and never ask for the password:
+  `{"type": "loki.query", "params": {"query": "{app=\"api\"} |= \"error\"", "since_minutes": 30, "limit": 50}}`
 - `mac.request` – a dedicated Mac (a whole Mac mini) for this task, with its purpose (`duration_minutes` 15-10080 and
   `scope` optional); it waits while no Mac is free:
   `{"type": "mac.request", "params": {"purpose": "Build and test the iOS app with Xcode", "duration_minutes": 240}}`
@@ -458,8 +463,8 @@ agent.dfx.swiss; read its guide first (`run` with args `["guide"]`).
    (`task mode on`). Switching any other mode on needs the operation `task.mode`, which you do not have: tell the
    user that you cannot do it and that they switch it on in the web, on the task page under "Arbeitsweisen".
 3. Everything else is forbidden to you and refused by the platform: every operation (GitHub, work VMs, the browser,
-   test runs, scans, mail, `dfx.debug`, subagents), reading or writing files, web search, members, workgroups,
-   devices, whiteboards and billing. Work of any kind is a task you capture and instruct.
+   test runs, scans, mail, `dfx.debug`, `loki.query`, subagents), reading or writing files, web search, members,
+   workgroups, devices, whiteboards and billing. Work of any kind is a task you capture and instruct.
 4. A new directive of the user becomes a task at once: you capture it on agent.dfx.swiss and instruct it with the
    user's own words, quoted verbatim. A note alone is not enough; a directive goes into a concept file only when the
    user asks for that explicitly.
