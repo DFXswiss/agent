@@ -310,10 +310,11 @@ class VmEnv:
 
     async def guest_params(self, name: str) -> dict[str, str]:
         """The Lima parameters of every start of instance `name` besides the control token: `operator_root_params` of
-        its `lima.yaml`. None for an instance that no longer exists, so the start itself reports it (`LimaNotFound`,
-        HOT-38) - also when only the cached directory (`dirs`) still named it: a `lima.yaml` that is missing there is
-        looked up once more. A failed lookup (`LimaError`) and a `lima.yaml` that exists but cannot be read
-        (`vm_config_unreadable`) fail the start: it never goes ahead without the parameter (fail closed)."""
+        its `lima.yaml`. Nothing (an empty mapping) for an instance that no longer exists, so the start itself reports
+        it (`LimaNotFound`, HOT-38) - also when only the cached directory (`dirs`) still named it: a `lima.yaml` that is
+        missing there is looked up once more. A failed lookup (`LimaError`, which the restart retries like a failed
+        start) and a `lima.yaml` that exists but cannot be read (`vm_config_unreadable`) fail the start: it never goes
+        ahead without the parameter (fail closed)."""
         cached = name in self.dirs
         try:
             directory = await self.instance_dir(name)
@@ -472,7 +473,7 @@ def operator_root_params(instance_dir: str, on: bool) -> dict[str, str]:
         text = path.read_text(encoding="utf-8")
     except FileNotFoundError:
         raise RunnerError(CONFIG_MISSING) from None
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         raise RunnerError("vm_config_unreadable") from None
     if _OPERATOR_ROOT_DECLARED_RE.search(text) is None:
         return {}
@@ -485,7 +486,7 @@ def operator_root_booted(instance_dir: str) -> str | None:
     declared value cannot be read: never the device's value, so the VM counts as stale (fail closed)."""
     try:
         text = (Path(instance_dir) / "lima.yaml").read_text(encoding="utf-8")
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return UNREADABLE
     match = _OPERATOR_ROOT_VALUE_RE.search(text)
     if match is None:

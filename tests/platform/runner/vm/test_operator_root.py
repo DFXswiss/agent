@@ -80,6 +80,12 @@ def test_operator_root_params_of_an_unreadable_configuration_fail_the_start(tmp_
     with pytest.raises(RunnerError) as unreadable:
         operator_root_params(str(tmp_path), False)
     assert unreadable.value.code == "vm_config_unreadable"
+    (tmp_path / "lima.yaml").rmdir()
+    (tmp_path / "lima.yaml").write_bytes(b"param:\n  AGENT_GUEST_OPERATOR_ROOT: \"\xff\"\n")  # no UTF-8
+    with pytest.raises(RunnerError) as garbled:
+        operator_root_params(str(tmp_path), False)
+    assert garbled.value.code == "vm_config_unreadable"
+    assert operator_root_booted(str(tmp_path)) == UNREADABLE
 
 
 @pytest.mark.parametrize("cached", [True, False])
@@ -137,6 +143,33 @@ def test_an_existing_configuration_that_cannot_be_read_fails_the_start(harness: 
     code, lookups = harness.run(body, reconcile=False)
     assert code == "vm_config_unreadable"
     assert lookups == (0 if cached else 1)
+
+
+def test_a_restart_retries_a_failed_lookup_like_a_failed_start(harness: Harness) -> None:
+    """One failed `limactl list` while the parameters are looked up is a failed attempt: the VM is stopped and started
+    again with the parameter, never set aside for it (HOT-34 keeps the retry)."""
+    harness.fake.lima_yaml = LIMA_YAML_OPERATOR_ROOT
+    harness.settings = dataclasses.replace(SETTINGS, operator_root=False, pool_size=0)
+    harness.add_golden()
+
+    async def stopped(manager: VmManager) -> Any:
+        row = await manager.ensure_vm(ORG, WG_A)
+        return await manager.stop_vm(row.id)
+
+    old = harness.run(stopped)
+    booted = len(starts(harness, old.lima_name))
+
+    async def body(manager: VmManager) -> None:
+        manager.env.dirs.clear()
+        harness.fake.fail["list"] = (1, "", "FATA[0000] boom\n")  # the next lookup only
+        await manager._start_assigned(old)
+
+    harness.run(body, reconcile=False)
+    failed = [fields for name, fields in harness.logs if name == "vm.start_failed" and fields["vm_id"] == old.id]
+    assert [fields["attempt"] for fields in failed] == [1]
+    [restart] = starts(harness, old.lima_name)[booted:]
+    assert operator_sets(restart) == [f'.param.{OPERATOR_ROOT_PARAM}="off"']
+    assert harness.fake.operator_root[old.lima_name] == "off"
 
 
 def test_a_failed_lookup_never_starts_without_the_parameter(harness: Harness) -> None:
