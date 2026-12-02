@@ -358,6 +358,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("recovery_cause", T),
         ("recovery_attempt", SI),
         ("placed_at", TS),
+        ("github_wait_until", TS),  # HOT-52, migration 0061 (ADR-370)
+        ("github_wait_at", TS),
     ],
     # 2.4.2 context checkpoints and pull-request links (KOR-33, ADR-072)
     "context_object": [

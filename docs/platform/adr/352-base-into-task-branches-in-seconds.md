@@ -135,7 +135,7 @@ evening of 2026-12-01. Changed against the decision above:
   keeper stops at every safe point when a prompt arrived. Candidates run side by side. The resume of a suspended
   session for a notice runs without the lock.
 - **Crash between ref update and import** (§3): the row is `merging` with the merge commit before the ref moves
-  (runner migration `0055_keeper_merging`); the next round finishes it as `stale` (the notice asks for a checkout) or
+  (runner migration `0056_keeper_merging`); the next round finishes it as `stale` (the notice asks for a checkout) or
   drops it when the branch never moved. A notice that could not be handed over is handed over by a later round.
 - **Signed** (§3, "The keeper's merge commit is not signed" is withdrawn): the merge commit carries the resolved
   identity as author and committer and its SSH signature over exactly the commit object GitHub stores; an identity
