@@ -46,8 +46,9 @@ def test_one_more_session_fits_while_the_vms_ram_and_cpu_last() -> None:
 
 
 def test_a_new_task_keeps_the_reserve_for_the_subagents_of_the_tasks_there() -> None:
-    """HOT-32: subagents run in the VM of their task and are never refused, so the room is kept when a new task is
-    placed - one more task as large as the largest one there, its subagents included, must still fit."""
+    """HOT-32: subagents start on their parent's VM while it has room (ADR-075 addendum 9) and are never refused, so
+    the room is kept when a new task is placed - one more task as large as the largest one there, its subagents
+    included, must still fit."""
     ids = [f"0193000a-0000-7000-8000-0000000000{index:02d}" for index in range(4)]
     # four sessions of 1 GiB at a load of 2.0 on 4 vCPUs (50 %)
     four = measured(5, 2.0, [GIB] * 4)
