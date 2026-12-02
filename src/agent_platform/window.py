@@ -14,16 +14,18 @@ network or a switched-off computer never stop, pause or change the session.
   which runs `agent-platform window new --wg <wg>`. The workgroup is chosen once as for `local install`
   (`local.choose_workgroup`); without tmux it runs `brew install tmux` (no Homebrew: `tmux_missing`). Nothing else.
 - `window new [--wg WG] [--text TEXT|-]`: asks for the text in the terminal (Enter sends, a line ending in `\\` goes
-  on in the next line) unless `--text` gives it, creates the task with it and opens its window. A lost answer of the
-  hub is tried again with the same task ID on Enter (the hub answers a known task ID with the task, never twice).
+  on in the next line) unless `--text` gives it, creates the task with it and opens its window. After a lost answer
+  of the hub, Enter looks the task up under its ID and sends it again only when the hub does not know it.
 - `window open TASK`: the window of any task the person may read, also one not created here and on another computer;
-  in a terminal this terminal attaches, otherwise a Terminal window opens that does. An open window of the same task
-  is attached again. Closing the Terminal window ends the window (`destroy-unattached`), not the task.
+  in a terminal this terminal becomes its tmux client (one attached `new-session` creates it, or it attaches to the
+  running one), otherwise a Terminal window opens that does, and without Terminal the command is named. Closing the
+  Terminal window ends the window (`destroy-unattached`), not the task; a client that cannot attach creates nothing.
 - `window list`: the windows on this computer.
 - `window log TASK` / `window input TASK`: the two panes of a window (`open` starts them), the text log and the prompt
   line. Both say in plain words what the person needs to know: the hub not reachable (and again reachable), the task
-  waiting for a place to run with its reason, starting, working, waiting for an answer, finished its turn, failed,
-  closed; a prompt that was not sent stays and is sent again with Enter on an empty line.
+  waiting for a place to run with its reason, starting, a start that is stuck, working, waiting for an answer,
+  finished its turn, failed, closed; a prompt that was not sent stays and is sent again with Enter on an empty line,
+  and a new text that replaces it says so.
 
 The windows live on their own tmux server, `window` in the private directory of the local sessions
 (`localhost.socket_path`, 0700), named `w-<task_id>`. Nothing of the screen is read or recorded (E-46): the panes print
@@ -39,6 +41,7 @@ import shlex
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -46,8 +49,8 @@ from agent_platform import local as localcmd
 from agent_platform import localhost, tasks
 from agent_platform.account import Account
 from agent_platform.commands import Context, Tree, text_argument
-from agent_platform.diagnose import task_next
-from agent_platform.errors import NEXT, PlatformError
+from agent_platform.diagnose import REASONS, start_stuck, task_next
+from agent_platform.errors import PlatformError
 from agent_platform.orgs import find_org
 from agent_runner.crypto.ids import is_uuid7, uuid7
 
@@ -57,10 +60,10 @@ COMMAND_TEXT = (
     " there; this window only shows and prompts it (KONZEPT E-51, ADR-484)\n"
     "exec {program} window new --wg {wg}\n"
 )
+PURPOSE = "new tasks of the DFX Cloud Task program"
+"""What the organization is chosen for (`local.choose_workgroup`), when the account has several."""
 SOCKET_NAME = "window"
 PREFIX = "w-"
-COLUMNS = "160"
-ROWS = "48"
 INPUT_ROWS = "6"
 FOLLOW_WAIT_S = 10
 """How long one read of the text log waits for news: the situation line is read again after each read, so a change of
@@ -121,9 +124,10 @@ def problem(error: PlatformError) -> str:
     """What a failed call to the hub means, in words of the closed lists only."""
     if error.code == "hub_unreachable":
         return f"{HUB} is not reachable (network or hub)."
-    hub_error = error.fields.get("hub_error") or error.fields.get("reason")
+    shown = error.to_json()  # the next step for the code and, where one is written, for its reason
+    hub_error = shown.get("hub_error") or shown.get("reason")
     named = f" ({hub_error})" if isinstance(hub_error, str) else ""
-    return f"{HUB} refused it: {error.code}{named}. {NEXT[error.code]}"
+    return f"{HUB} refused it: {error.code}{named}. {shown['next']}"
 
 
 # --- the program on the desktop ---
@@ -132,7 +136,7 @@ def problem(error: PlatformError) -> str:
 def window_install(account: Account, local: localcmd.Local, org: str | None, wg: str | None) -> dict[str, Any]:
     """The desktop program for new cloud tasks of the chosen workgroup, with tmux when it is missing (module
     docstring)."""
-    found_org, chosen = localcmd.choose_workgroup(account, local, org, wg)
+    found_org, chosen = localcmd.choose_workgroup(account, local, org, wg, PURPOSE)
     steps: list[str] = []
     if localhost.tmux_binary(local.exists, local.which) is None:
         brew = localcmd._brew(local)
@@ -153,7 +157,7 @@ def window_install(account: Account, local: localcmd.Local, org: str | None, wg:
 
 def window_new(account: Account, local: localcmd.Local, wg: str | None, text: str | None) -> dict[str, Any]:
     """A new task whose text and first prompt is the person's text, then its window (module docstring)."""
-    _org, chosen = localcmd.choose_workgroup(account, local, None, wg)
+    _org, chosen = localcmd.choose_workgroup(account, local, None, wg, PURPOSE)
     created = _create(account, local, chosen, _ask(local) if text is None else text)
     task = created["task_id"]
     local.say(f"Task created: {created['title']} ({task}). It runs on {HUB}; this window only shows and prompts it.\n")
@@ -173,7 +177,8 @@ def _ask(local: localcmd.Local) -> str:
 
 def _create(account: Account, local: localcmd.Local, wg: str, text: str) -> dict[str, Any]:
     """`task_create` with one task ID; after a lost answer (`hub_unreachable`, in a terminal) the person presses Enter
-    and the task is looked up under that ID first, so a task the hub created is never sent a second time."""
+    and the task is looked up under that ID first: found, it is the task; only `not_found` sends it again (a second
+    sealing under a known ID would be refused as `id_conflict`); any other answer is said and asked again."""
     task = uuid7()
     while True:
         try:
@@ -187,9 +192,9 @@ def _create(account: Account, local: localcmd.Local, wg: str, text: str) -> dict
             try:
                 tasks.task_answer(account, task)
             except PlatformError as error:
-                if error.code != "hub_unreachable":
+                if error.fields.get("hub_error") == "not_found":
                     break  # the hub does not know the task: send it again
-                local.say(f"Still no answer: {problem(error)}\n")
+                local.say(f"Whether the task was created is not known yet: {problem(error)}\n")
                 continue
             return {"task_id": task, "wg_id": wg, "title": tasks.derive_title(text)}
 
@@ -203,24 +208,28 @@ def window_open(account: Account, local: localcmd.Local, task: str) -> dict[str,
     tasks.task_answer(account, task)
     if not local.isatty():
         command = shlex.join([local.program, "window", "open", task])
+        if not local.exists(localcmd.OSASCRIPT):
+            # no terminal and no Terminal app (not a Mac): the task is there, the window opens with this command
+            return {"task_id": task, "window": name, "opened": "none", "open": command}
         script = f'tell application "Terminal" to do script {json.dumps(command)}'
         local.run([localcmd.OSASCRIPT, "-e", script, "-e", 'tell application "Terminal" to activate'], check=False)
         return {"task_id": task, "window": name, "opened": "terminal"}
     binary = local.tmux()
     socket = _socket(local)
-    if _tmux(local, binary, socket, "has-session", "-t", f"={name}").returncode != 0:
-        target = localhost.target(name)
-        argv = ["new-session", "-d", "-s", name, "-x", COLUMNS, "-y", ROWS, "--", local.program, "window", "log", task]
-        argv += [";", "split-window", "-v", "-l", INPUT_ROWS, "-t", target, "--"]
-        argv += [local.program, "window", "input", task]
+    target = localhost.target(name)
+    chain = [binary, "-S", str(socket)]
+    if _tmux(local, binary, socket, "has-session", "-t", f"={name}").returncode == 0:
+        chain += ["attach-session", "-t", f"={name}"]
+    else:
+        # created attached, in one chain: a client that cannot attach creates nothing
+        chain += ["new-session", "-s", name, "--", local.program, "window", "log", task]
+        chain += [";", "split-window", "-v", "-l", INPUT_ROWS, "-t", target, "--"]
+        chain += [local.program, "window", "input", task]
         # a pane that ended keeps its last words on the screen (never silently)
-        argv += [";", "set-option", "-t", target, "remain-on-exit", "on"]
-        argv += [";", "set-option", "-t", target, localhost.STATE_OPTION, f"{HUB} task {task[:8]}"]
-        if _tmux(local, binary, socket, *argv).returncode != 0:
-            raise PlatformError("local_unavailable", reason="tmux_failed")
-    # attached first, then `destroy-unattached`: closing the Terminal window ends the window, never the task
-    attach = [binary, "-S", str(socket), "attach-session", "-t", f"={name}"]
-    local.execv(binary, [*attach, ";", "set-option", "-t", localhost.target(name), "destroy-unattached", "on"])
+        chain += [";", "set-option", "-t", target, "remain-on-exit", "on"]
+        chain += [";", "set-option", "-t", target, localhost.STATE_OPTION, f"{HUB} task {task[:8]}"]
+    # set while attached: closing the Terminal window ends the window and its panes, never the task
+    local.execv(binary, [*chain, ";", "set-option", "-t", target, "destroy-unattached", "on"])
     return {"task_id": task, "window": name, "opened": "attached"}
 
 
@@ -362,6 +371,8 @@ def situation(answer: dict[str, Any]) -> str:
         return f"The session failed ({reason}): {task_next(row)} A prompt written below starts it again."
     if state != "closed" and tasks.agent_state(row, answer.get("attention")) == "waiting":
         return WAITS
+    if start_stuck(answer, datetime.now(UTC)):
+        return f"The session's start is stuck: {REASONS['session_start_stuck']}"
     return STATES.get(str(state), WORKS)
 
 
@@ -398,6 +409,13 @@ def window_log(account: Account, local: localcmd.Local, task: str, rounds: int |
 # --- the prompt line (pane `window input`) ---
 
 
+KEPT = "press Enter on an empty line to send it again, or write a new text instead."
+QUEUED = (
+    "The session takes it after the prompts that wait before it, as every prompt"
+    " (agent-platform task queue --task {task} lists them)."
+)
+
+
 def _prompt_text(text: str) -> str | None:
     """The prompt of a line: an answer for /approve and /decline, None for /help, else the text itself."""
     word, _space, rest = text.strip().partition(" ")
@@ -424,6 +442,8 @@ def window_input(account: Account, local: localcmd.Local, task: str) -> dict[str
             if pending is None:
                 continue
             text = pending
+        elif pending is not None and pending != text:
+            local.say("The text that was not sent is replaced by this one.\n")
         prompt = _prompt_text(text)
         if prompt is None:
             local.say(HELP.format(task=task))
@@ -432,11 +452,11 @@ def window_input(account: Account, local: localcmd.Local, task: str) -> dict[str
             done = tasks.task_prompt(account, task, prompt)
         except PlatformError as error:
             pending = text
-            local.say(f"NOT sent: {problem(error)} Your text is kept: press Enter on an empty line to send it again.\n")
+            local.say(f"NOT sent: {problem(error)} Your text is kept: {KEPT}\n")
             continue
         pending = None
         sent += 1
-        local.say(f"Sent (position {done.get('scope_seq')}); it is the session's next prompt.\n")
+        local.say(f"Sent (position {done.get('scope_seq')}). {QUEUED.format(task=task)}\n")
 
 
 # --- command line ---

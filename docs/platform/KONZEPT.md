@@ -1249,10 +1249,17 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Rechner) bleibt als eigene Arbeitsweise mit ihrem Icon bestehen; das neue Programm ist ein zweites Icon. Folgt
   [E-46](#e-46): Das Fenster zeigt das Textprotokoll der Session, das die Plattform ohnehin als Text speichert und
   überträgt; es wird nichts aufgezeichnet, kein Bildschirm- oder Terminalinhalt verlässt den Rechner oder die VM.
-  **Ändert [§6 Punkt 7](#k-6-b7)** (zur Bestätigung mit dem Merge): „Prompts werden nur über die Standardansicht
-  eingegeben“ – das Fenster gilt als weitere Darstellung der Standardansicht (Chat mit Prompts und Ergebnissen als
-  Text), nicht als Terminalansicht der Session; ein Prompt aus dem Fenster ist derselbe Prompt wie aus dem Browser
-  (dieselbe Route, dieselben Rechte, dieselbe Warteschlange), ein Tastaturweg ins Terminal der Session entsteht nicht.
+  **Ändert [§6 Punkt 7](#k-6-b7) in der Form von [E-43](#e-43)** (zur Bestätigung mit dem Merge): Nach E-43 ist die
+  Standardansicht das Textprotokoll im Stil von Claude Code mit genau einem Eingabefeld, und Prompts kommen nur über
+  dieses Eingabefeld. Das Fenster ist eine zweite Darstellung genau dieser Standardansicht ausserhalb des Browsers –
+  Textprotokoll oben, eine Eingabezeile unten –, nicht die Terminalansicht der Session; ein Prompt aus der
+  Eingabezeile ist derselbe signierte Prompt wie aus dem Eingabefeld im Browser (dieselbe Route, dieselben Rechte,
+  dieselbe Warteschlange), ein Tastaturweg ins Terminal der Session entsteht nicht. Damit gibt es eine zweite Stelle,
+  an der Prompts eingegeben werden; „nur über dieses Eingabefeld“ wird um die Eingabezeile des Fensters erweitert.
+  **Betrifft [E-47](#e-47)** (ebenfalls zur Bestätigung): Dort steht „Für Sessions in Plattform-VMs gelten §6 Punkt 7
+  und §10 unverändert“; für §6 Punkt 7 gilt das mit E-51 nur noch mit der genannten Erweiterung, §10 bleibt
+  unverändert. Esc zum Unterbrechen (E-43) hat das Fenster nicht; unterbrochen wird wie bisher im Browser oder mit
+  `session interrupt`.
   Präzisiert [E-32](#e-32): Auf dem Rechner läuft nur das Fenster, solange es offen ist, kein Claude Code. Für
   [E-50](#e-50) gilt die offene Abweichung „Kopplung und Schlüssel eines lokalen Agenten“ auch hier: Ein weiterer
   Rechner braucht das gekoppelte Agentenwerkzeug.

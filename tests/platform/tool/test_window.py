@@ -30,7 +30,7 @@ from agent_platform.errors import PlatformError
 from agent_runner.crypto.ids import uuid7
 
 from .conftest import Tool, wait_for
-from .fakes.sessions import add_session, device_event
+from .fakes.sessions import add_session, device_event, state_of
 from .hubfake import HubFake, User
 from .seeding import assign_device, new_task, reader
 
@@ -157,6 +157,13 @@ def test_install_puts_the_program_on_the_desktop(tool: Tool, hub: HubFake, accou
     with pytest.raises(PlatformError) as missing:
         window.window_install(account_, mac.make(), None, wg)
     assert (missing.value.code, missing.value.fields["reason"]) == ("tmux_missing", "no_homebrew")
+    # with several organizations the question names this program, not local sessions
+    assert tool.run("org", "create", "--name", "Acme")[0] == 0
+    asked = Mac(tmp_path, answers=["1"])
+    chosen = window.window_install(signed_in(tool), asked.make(), None, None)
+    assert "Which one are new tasks of the DFX Cloud Task program for?" in asked.text()
+    assert "local sessions" not in asked.text()
+    assert chosen["org_id"] in hub.orgs
 
 
 # --- a new task ---
@@ -174,21 +181,21 @@ def test_new_asks_for_the_text_and_creates_a_normal_task(
     row = hub.tasks[task]["task"]
     assert (row["state"], row["placement"]) == ("scheduling", None)
     assert "Task created: Fix the login bug" in mac.text()
-    # its window: a new tmux session with the text log above and the prompt line below, attached in this terminal
+    # its window: this terminal becomes the tmux client of one attached `new-session` with the text log above and the
+    # prompt line below; `destroy-unattached` in the same chain
     name = f"w-{task}"
-    assert mac.calls[0] == [TMUX, "-S", mac.socket, "has-session", "-t", f"={name}"]
-    created = mac.calls[1]
-    assert created[:12] == [TMUX, "-S", mac.socket, "new-session", "-d", "-s", name, "-x", "160", "-y", "48", "--"]
-    assert created[12:16] == [PROGRAM, "window", "log", task]
+    assert mac.calls == [[TMUX, "-S", mac.socket, "has-session", "-t", f"={name}"]]
+    (created,) = mac.execs
+    assert created[:8] == [TMUX, TMUX, "-S", mac.socket, "new-session", "-s", name, "--"]
+    assert created[8:12] == [PROGRAM, "window", "log", task]
     assert [";", "split-window", "-v", "-l", "6", "-t", f"={name}:", "--", PROGRAM, "window", "input", task] == (
-        created[16:28]
+        created[12:24]
     )
-    assert created[28:] == [
+    assert created[24:] == [
         ";", "set-option", "-t", f"={name}:", "remain-on-exit", "on",
         ";", "set-option", "-t", f"={name}:", "status-right", f"agent.dfx.swiss task {task[:8]}",
+        ";", "set-option", "-t", f"={name}:", "destroy-unattached", "on",
     ]  # fmt: skip
-    attach = [TMUX, TMUX, "-S", mac.socket, "attach-session", "-t", f"={name}"]
-    assert mac.execs == [[*attach, ";", "set-option", "-t", f"={name}:", "destroy-unattached", "on"]]
     assert (result["window"], result["opened"]) == (name, "attached")
     # a text given on the command line is not asked for; an input that ends without a text creates nothing
     given = Mac(tmp_path)
@@ -223,7 +230,7 @@ def test_a_lost_answer_is_looked_up_never_sent_twice(tool: Tool, hub: HubFake, a
     assert created == {"task_id": created["task_id"], "wg_id": wg, "title": "Lost answer"}
     assert chat(tool, created["task_id"]) == ["Lost answer"]
     assert "Creating the task did not finish: agent.dfx.swiss is not reachable" in mac.text()
-    assert "Still no answer" in mac.text()
+    assert "Whether the task was created is not known yet: agent.dfx.swiss is not reachable" in mac.text()
     # not created at all: the lookup does not find it, and it is sent again (the same task ID)
     account_ = signed_in(tool)
     Cut(account_, "/v1/tasks", times=1, method="POST")
@@ -256,20 +263,21 @@ def test_open_any_readable_task_and_several_side_by_side(
     opened = window.window_open(signed_in(other), mac.make(), task)  # on another person's computer that may read it
     assert opened == {"task_id": task, "window": f"w-{task}", "opened": "attached"}
     assert [call[3] for call in mac.calls] == ["has-session"]  # a window of it runs: attached again, not created
+    attach = [TMUX, TMUX, "-S", mac.socket, "attach-session", "-t", f"=w-{task}"]
+    assert mac.execs == [[*attach, ";", "set-option", "-t", f"=w-{task}:", "destroy-unattached", "on"]]
     second = new_task(tool, wg, "Another one")
     window.window_open(signed_in(tool), mac.make(), second)
     assert [argv[6] for argv in mac.execs] == [f"={'w-' + task}", f"={'w-' + second}"]
     # without a terminal a Terminal window opens and runs `window open`
-    lone = Mac(tmp_path, tty=False)
+    lone = Mac(tmp_path, tty=False, present={TMUX, localcmd.OSASCRIPT})
     assert window.window_open(signed_in(tool), lone.make(), task)["opened"] == "terminal"
     assert lone.calls[0][0] == localcmd.OSASCRIPT
     assert f'do script "{PROGRAM} window open {task}"' in lone.calls[0][2]
-    # tmux that does not start the window; a task that is not readable; not a task ID
-    broken = Mac(tmp_path, codes={"has-session": 1, "new-session": 1})
-    with pytest.raises(PlatformError) as failed:
-        window.window_open(signed_in(tool), broken.make(), task)
-    assert (failed.value.code, failed.value.fields["reason"]) == ("local_unavailable", "tmux_failed")
-    assert broken.execs == []
+    # no terminal and no Terminal app: the command that opens it, nothing run
+    linux = Mac(tmp_path, tty=False)
+    found = window.window_open(signed_in(tool), linux.make(), task)
+    assert (found["opened"], found["open"], linux.calls) == ("none", f"{PROGRAM} window open {task}", [])
+    # a task that is not readable; not a task ID
     with pytest.raises(PlatformError) as unknown:
         window.window_open(signed_in(tool), mac.make(), uuid7())
     assert unknown.value.fields["hub_error"] == "not_found"
@@ -410,6 +418,13 @@ def test_log_says_every_situation_in_words(tool: Tool, hub: HubFake, account: Us
         mac = Mac(tmp_path)
         window.window_log(signed_in(tool), mac.make(), task, rounds=1)
         assert f"== {said}" in mac.text(), (fields, mac.text())
+    # a start that has waited on its device for more than ten minutes is named as stuck, with the step of `diagnose`
+    row.update(state="starting")
+    stuck = {"session_id": uuid7(), "state": "agent_starting", "created_at": "2026-01-01T00:00:00.000Z"}
+    hub.tasks[task]["sessions"] = [{"session": stuck, "transitions": []}]
+    mac = Mac(tmp_path)
+    window.window_log(signed_in(tool), mac.make(), task, rounds=1)
+    assert "== The session's start is stuck: The task's session has waited on its device" in mac.text()
 
 
 def test_log_says_when_the_hub_is_unreachable_and_back(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:
@@ -438,6 +453,11 @@ def test_problem_words() -> None:
         "agent.dfx.swiss refused it: hub_refused (response_invalid)."
     )
     assert window.problem(PlatformError("no_device")).startswith("agent.dfx.swiss refused it: no_device. No ")
+    # the next step written for a reason of the code, as every command of the tool says it
+    reasoned = window.problem(PlatformError("no_device", reason="session_not_running"))
+    assert reasoned.startswith("agent.dfx.swiss refused it: no_device (session_not_running). The session runs on")
+    assert reasoned.endswith("The session runs on no device now; start it again (`agent-platform task prompt`) and run "
+                             "the command again.")  # fmt: skip
 
 
 # --- the prompt line ---
@@ -455,7 +475,9 @@ def test_a_prompt_of_the_window_is_the_prompt_of_task_prompt(
     shown = tool.run("task", "show", "--task", task)[1]["events"]
     assert {event["kind"] for event in shown} == {"prompt"}
     assert {event["author"] for event in shown} == {account.id}
-    assert mac.text().count("Sent (position") == 3
+    # queued as every prompt: the window does not claim to be first
+    assert mac.text().count("). The session takes it after the prompts that wait before it, as every prompt") == 3
+    assert f"agent-platform task queue --task {task} lists them" in mac.text()
     assert mac.text().count("/approve or /decline [comment] answer an approval") == 2  # at the start and for /help
 
 
@@ -463,14 +485,17 @@ def test_input_keeps_a_prompt_that_was_not_sent(tool: Tool, hub: HubFake, accoun
     wg = hub.orgs[next(iter(hub.orgs))].log.state.default_wg
     task = new_task(tool, wg, "Kept")
     account_ = signed_in(tool)
-    Cut(account_, "/prompts", times=1)
-    mac = Mac(tmp_path, answers=["Kept text", "", "", EOFError, KeyboardInterrupt], tty=True)
+    Cut(account_, "/prompts", times=3)
+    answers = ["First", "Second", "Second", "", "", "", EOFError, KeyboardInterrupt]
+    mac = Mac(tmp_path, answers=answers, tty=True)
     with pytest.raises(KeyboardInterrupt):  # the window is closed
         window.window_input(account_, mac.make(), task)
     text = mac.text()
-    assert "NOT sent: agent.dfx.swiss is not reachable (network or hub). Your text is kept" in text
+    assert text.count("NOT sent: agent.dfx.swiss is not reachable (network or hub). Your text is kept") == 3
+    # a new text that replaces the kept one says so; the same text again does not
+    assert text.count("The text that was not sent is replaced by this one.") == 1
     assert "Ctrl-D does not close this window" in text
-    assert chat(tool, task) == ["Kept", "Kept text"]  # sent with Enter on an empty line, once
+    assert chat(tool, task) == ["Kept", "Second"]  # sent with Enter on an empty line, once; "First" was replaced
 
 
 # --- the command line ---
@@ -564,11 +589,22 @@ def _alive(pids: list[int]) -> list[int]:
 def test_with_a_real_tmux_the_task_goes_on_when_the_window_is_gone(
     short_root: Path, binary: str, tool: Tool, hub: HubFake, account: User
 ) -> None:
-    """The window on a real tmux: its two panes run the agent tool against the hub double, a line typed into the lower
-    pane arrives as a prompt; a Terminal attaches (a pseudo terminal), and when it is gone the window and both of its
-    processes end - and the task is untouched: same state, no control, still prompted from elsewhere."""
-    wg = hub.orgs[next(iter(hub.orgs))].log.state.default_wg
+    """The window on a real tmux, for a task whose main session works on a device: a client that cannot attach (no
+    terminal) creates nothing; a Terminal (a pseudo terminal) creates the window, whose two panes run the agent tool
+    against the hub double, and a line typed into the lower pane arrives as a prompt; when the Terminal is gone the
+    window and both of its processes end - and the session is untouched: still working, no control, no stop, no close,
+    no withdrawal reached the hub, and a prompt from elsewhere still reaches the task."""
+    _org, wg, device = assign_device(tool, hub, account)
     task = new_task(tool, wg, "Runs in the cloud")
+    session = add_session(hub, task, device=device, state="working")
+    seen: list[tuple[str, str]] = []
+    real_handle = hub.handle
+
+    def handle(method: str, target: str, headers: dict[str, str], raw: bytes) -> tuple[Any, ...]:
+        seen.append((method, target))
+        return real_handle(method, target, headers, raw)
+
+    hub.handle = handle  # type: ignore[method-assign]
     program = short_root / "agent-platform"
     program.write_text(f'#!/bin/sh\nexec "{sys.executable}" -m agent_platform "$@"\n', encoding="utf-8")
     program.chmod(stat.S_IRWXU)
@@ -590,7 +626,17 @@ def test_with_a_real_tmux_the_task_goes_on_when_the_window_is_gone(
     def tmux(*args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run([binary, "-S", socket, *args], capture_output=True, text=True, check=False)
 
-    panes = tmux("list-panes", "-t", f"={name}:", "-F", "#{pane_index} #{pane_pid} #{pane_dead}").stdout.split("\n")
+    client_env = {**environ, "PATH": os.environ.get("PATH", "")}
+    # a client without a terminal cannot attach, and then nothing is created that would stay
+    failed = subprocess.run(execs[0], stdin=subprocess.DEVNULL, capture_output=True, env=client_env, check=False)
+    assert failed.returncode != 0
+    assert tmux("has-session", "-t", f"={name}").returncode != 0
+    # a Terminal window (a pseudo terminal) becomes the client: the window with its two panes
+    parent, child = pty.openpty()
+    client = subprocess.Popen(execs[0], stdin=child, stdout=child, stderr=child, env=client_env)
+    os.close(child)
+    wait_for(lambda: tmux("show-options", "-v", "-t", f"={name}:", "destroy-unattached").stdout.strip() == "on", 15)
+    panes = tmux("list-panes", "-t", f"={name}:", "-F", "#{pane_index} #{pane_pid}").stdout.split("\n")
     pids = [int(line.split()[1]) for line in panes if line]
     assert len(pids) == 2
     # a line typed into the prompt line arrives at the hub as the task's prompt (the pane's terminal keeps the keys
@@ -598,19 +644,17 @@ def test_with_a_real_tmux_the_task_goes_on_when_the_window_is_gone(
     assert tmux("send-keys", "-t", f"={name}:.1", "-l", "--", "Run the tests again.").returncode == 0
     assert tmux("send-keys", "-t", f"={name}:.1", "Enter").returncode == 0
     wait_for(lambda: chat(tool, task) == ["Runs in the cloud", "Run the tests again."], seconds=30)
-    # a Terminal window attaches as `window open` does it, then goes away (closed, slept or switched off)
-    parent, child = pty.openpty()
-    client = subprocess.Popen(
-        execs[0], stdin=child, stdout=child, stderr=child, env={**environ, "PATH": os.environ.get("PATH", "")}
-    )
-    os.close(child)
-    wait_for(lambda: tmux("show-options", "-v", "-t", f"={name}:", "destroy-unattached").stdout.strip() == "on", 15)
+    # the Terminal goes away (closed, slept or switched off): the window and its processes end
     client.send_signal(signal.SIGHUP)
     client.wait(10)
     os.close(parent)
     wait_for(lambda: tmux("has-session", "-t", f"={name}").returncode != 0, 15)
     wait_for(lambda: not _alive(pids), 15)
-    # the task goes on: unchanged, and a prompt from elsewhere still reaches it
+    # the session goes on: still working, and nothing but reads and the prompt reached the hub from the window
+    assert state_of(hub).rows[session]["state"] == "working"
     assert hub.tasks[task]["task"]["state"] == "scheduling"
+    writes = [target for method, target in seen if method != "GET"]
+    assert not [target for target in writes if "/sessions/" in target or target.endswith(("/close", "/withdraw"))]
+    assert f"/v1/tasks/{task}/prompts" in writes
     assert tool.run("task", "prompt", "--task", task, "--text", "Still there?")[0] == 0
     assert chat(tool, task)[-1] == "Still there?"

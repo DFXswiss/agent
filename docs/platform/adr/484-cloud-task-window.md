@@ -1,9 +1,10 @@
 # ADR-484: A desktop program starts a normal cloud task, operated from a local tmux window
 
-Status: Accepted (2026-12-02); the change of [§6 Punkt 7](../KONZEPT.md#k-6-b7) below is for the owner to confirm with
-the merge
+Status: Accepted (2026-12-02); the changes of [§6 Punkt 7](../KONZEPT.md#k-6-b7) (in the form of
+[E-43](../KONZEPT.md#e-43)) and of the sentence on platform VMs in [E-47](../KONZEPT.md#e-47) below are for the owner to
+confirm with the merge
 
-- [KONZEPT](../KONZEPT.md): [E-51](../KONZEPT.md#e-51), [E-46](../KONZEPT.md#e-46), [E-47](../KONZEPT.md#e-47), [E-32](../KONZEPT.md#e-32), [E-50](../KONZEPT.md#e-50), [§6 Punkt 6](../KONZEPT.md#k-6-b6), [§6 Punkt 7](../KONZEPT.md#k-6-b7), [§10](../KONZEPT.md#k-10)
+- [KONZEPT](../KONZEPT.md): [E-51](../KONZEPT.md#e-51), [E-43](../KONZEPT.md#e-43), [E-46](../KONZEPT.md#e-46), [E-47](../KONZEPT.md#e-47), [E-32](../KONZEPT.md#e-32), [E-50](../KONZEPT.md#e-50), [§6 Punkt 6](../KONZEPT.md#k-6-b6), [§6 Punkt 7](../KONZEPT.md#k-6-b7), [§10](../KONZEPT.md#k-10)
 - Deviates from DESIGN.md: no
 - Summary: `agent-platform window install` puts the program "DFX Cloud Task" on the desktop; a double click asks for a text, creates an ordinary platform task with it (`task create`: the text is the task and its first prompt) and opens a tmux window on the person's computer whose upper pane prints the task's text log from its beginning and live and whose lower pane sends each line as a prompt (`task prompt`). The task runs on the platform like every other; the computer runs only the window, and only while it is open. No hub, runner, guest or web change, no migration.
 
@@ -14,7 +15,8 @@ Decision for [E-51](../KONZEPT.md#e-51) (package CLD-01). (Numbered after its pu
   cloud, locally only a tmux window to read and prompt; the session goes on when the MacBook is down; every other rule
   as for a normally created task. Before: "ich will meinen mac freihalten [...] aber eben genau nicht auf meinem gerät".
 - The local session of [E-47](../KONZEPT.md#e-47) ([ADR-308](308-local-agent-desktop-launcher.md)) is the opposite:
-  the person's own Claude Code works on the person's computer. The owner tried it and it is not what he asked for here.
+  the person's own Claude Code works on the person's computer. The task that asked for this ADR states that the owner
+  tried it on 2026-12-02 and that it is the opposite of what he asks for here.
 - Everything the window needs exists already in the agent tool, with the same hub routes, permissions and checks as the
   web client ([agent-parity.md](../agent-parity.md), rows `task-create`, `task-prompt`, `session-follow`):
   `tasks.task_create` (`POST /v1/tasks` with the sealed `task.meta` and `prompt`), `tasks.task_prompt`
@@ -36,47 +38,59 @@ Decision for [E-51](../KONZEPT.md#e-51) (package CLD-01). (Numbered after its pu
    Without tmux it runs `brew install tmux`. Nothing else is installed: no device, no LaunchAgent, no service.
 3. **The text.** `window new` asks in the terminal ("What should the new task on agent.dfx.swiss do?"); Enter sends, a
    line ending in `\` goes on in the next line (as in Claude Code). The text is sent once. The task ID is made before
-   the request: after a lost answer (`hub_unreachable`) Enter looks the task up under that ID and sends it again only
-   when the hub does not know it, so it is never created twice (the hub replays a task ID only for byte-identical
-   events, which a second sealing does not give).
+   the request: after a lost answer (`hub_unreachable`) Enter looks the task up under that ID; found, the task is
+   there and its window opens; only an answer `not_found` sends it again, and any other answer is said and asked
+   again. So it is never created twice: the hub answers a known task ID only for byte-identical events, which a second
+   sealing does not give (`id_conflict`).
 4. **The window.** A tmux session `w-<task_id>` on its own server `/tmp/dfx-agent-<uid>/window` (the 0700 directory of
-   ADR-308, so local sessions and windows never meet), 160x48, two panes running the agent tool as the person:
+   ADR-308, so local sessions and windows never meet), two panes running the agent tool as the person:
    `window log <task>` above and `window input <task>` below (6 rows), `remain-on-exit on` so a pane that ended keeps
-   its last words, and the task in the status line. `window open <task>` creates it when it does not run and attaches
-   with `destroy-unattached on` set after the attach: closing the Terminal window (or detaching) ends the window and
-   its two processes – nothing of the platform stays on the computer. Without a terminal it opens Terminal with
-   `window open <task>` (osascript), as `local open` does. Any task the person may read can be opened (the hub's read
-   check, `GET /v1/tasks/{task}`, comes first), also from another computer where the agent tool is paired, and several
-   windows run side by side.
+   its last words, and the task in the status line. `window open <task>` becomes the tmux client (`execv`): when the
+   window does not run, one attached `new-session` creates it with its panes and options; when it runs, the client
+   attaches to it. Both set `destroy-unattached on` in the same command chain, after the client is attached: closing the
+   Terminal window (or detaching) ends the window and its two processes, and a client that cannot attach creates
+   nothing – nothing of the platform stays on the computer. Without a terminal it opens Terminal with
+   `window open <task>` (osascript), as `local open` does, and without Terminal (no Mac) it names that command. Any task
+   the person may read can be opened (the hub's read check, `GET /v1/tasks/{task}`, comes first), also from another
+   computer where the agent tool is paired, and several windows run side by side.
 5. **The text log.** `window log` reads the chat with `task_follow` from position 0 (from the beginning) and then live
    (waiting up to 10 s per read), prints prompts with their author ("You" or the member's name), Claude's answers,
    tool calls (with a failed result's first line), file changes, operations (a `human.question` or `human.approval`
    with its question), their results, work VM runs and states, session states and errors; hook records are left out.
    Control characters are removed before printing: a session's output must not act on the person's terminal.
 6. **Plain words** (acceptance 7). After each read the window states the task's situation when it changed, from
-   `tasks.waiting_reason`, `diagnose.task_next` and `tasks.agent_state`: waits for a place to run (with the reason and
-   its next step, for example `capacity_exhausted`), starting in its work VM, works, waits for an answer of a person,
-   finished its turn, failed (reason, next step, a prompt starts it again), closed (a prompt opens it again). A failed
-   read says that agent.dfx.swiss is not reachable (or what it refused, from the closed lists of `errors`), that the
-   session goes on there and that the window tries again every 2 s (the poll interval of `task follow`), and then goes
-   on with the log once the hub answers again. The prompt line
-   says "Sent" or "NOT sent" with the reason; the text is kept and Enter on an empty line sends it again.
+   `tasks.waiting_reason`, `diagnose.task_next`, `diagnose.start_stuck` and `tasks.agent_state`: waits for a place to
+   run (with the reason and its next step, for example `capacity_exhausted`), starting in its work VM, a start that is
+   stuck (with the step of `diagnose`), works, waits for an answer of a person, finished its turn, failed (reason, next
+   step, a prompt starts it again), closed (a prompt opens it again). A failed read says that agent.dfx.swiss is not
+   reachable (or what it refused, with the next step of `PlatformError` for the code and its reason), that the session
+   goes on there and that the window tries again every 2 s (the poll interval of `task follow`), and then goes on with
+   the log once the hub answers again. The prompt line says "Sent" with the prompt's position (queued behind waiting
+   prompts as every prompt is; `task queue` lists them) or "NOT sent" with the reason; the text is kept, Enter on an
+   empty line sends it again, and a new text that replaces it says so.
 7. **Nothing stops the task from here.** The window has no stop, interrupt or close; closing it sends nothing. Ending
    the task is done as for every task (browser, `task close`, `session stop`).
 
 ## What this changes in earlier decisions
-- **[§6 Punkt 7](../KONZEPT.md#k-6-b7)** ("Prompts werden nur über die Standardansicht eingegeben", the terminal view
-  read-only): the owner's words make a window on the person's computer a place to read and to prompt. This ADR reads
-  the window as a further rendering of the **standard view** ([§6 Punkt 6](../KONZEPT.md#k-6-b6): chat with prompts and
-  results), as text in a terminal – not as the terminal view of the session: the session's terminal is neither shown
-  nor reachable, there is no keystroke path into it, and a prompt from the window is a prompt of the standard view.
-  So the rule's intent (no keystrokes into a session, prompts only as prompts) holds; its letter ("nur über die
-  Standardansicht", meaning the web) is widened to the window. **For the owner to confirm with the merge**; if he
-  reads §6 Punkt 7 as "the web only", the window would have to be read-only, which contradicts his words.
+- **[§6 Punkt 7](../KONZEPT.md#k-6-b7) in the form of [E-43](../KONZEPT.md#e-43)**: E-43 changed
+  [§6 Punkt 6](../KONZEPT.md#k-6-b6): the standard view is the session's text log in the style of Claude Code with
+  exactly one input field, the chat is the second view, prompts come only through that input field, the terminal takes
+  no keystrokes, Esc interrupts the turn. The owner's words make a window on the person's computer a place to read and
+  to prompt. This ADR reads the window as a second rendering of exactly that standard view outside the browser – the
+  text log above, one input line below –, not as the terminal view of the session: the session's terminal is neither
+  shown nor reachable, there is no keystroke path into it, and a prompt from the input line is the same signed prompt
+  as one from the browser's input field. The rule's intent (no keystrokes into a session, prompts only as prompts)
+  holds; its letter ("nur über dieses Eingabefeld") is widened by the window's input line, a second place to write
+  prompts. The window has no Esc interrupt (the owner asked to read and to prompt); a turn is interrupted as before in
+  the browser or with `session interrupt`. **For the owner to confirm with the merge**; if he reads §6 Punkt 7 as "the
+  browser's input field only", the window would have to be read-only, which contradicts his words.
+- **[E-47](../KONZEPT.md#e-47)**'s sentence "Für Sessions in Plattform-VMs gelten §6 Punkt 7 und §10 unverändert"
+  holds for §10, and for §6 Punkt 7 only with the widening above. **For the owner to confirm with the merge** together
+  with the point above.
 - **[E-46](../KONZEPT.md#e-46)** unchanged: the platform still stores and transmits text only; the window prints the
   text log the hub already holds and sends text prompts. It reads no screen and records nothing (no `pipe-pane`, no
   `capture-pane`).
-- **[E-47](../KONZEPT.md#e-47) / [ADR-308](308-local-agent-desktop-launcher.md)** unchanged: the icon "DFX Agent" and
+- **The local session of [E-47](../KONZEPT.md#e-47) / [ADR-308](308-local-agent-desktop-launcher.md)** unchanged: the icon "DFX Agent" and
   `local install|start|bridge|list|open|input` stay as they are, as a second way of working (own Claude Code on the
   own computer). The new program is a second icon, "DFX Cloud Task". Whether the local session stays is the owner's
   decision; nothing here depends on it.
