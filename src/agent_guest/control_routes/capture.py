@@ -5,12 +5,14 @@ is never recorded, piped or copied.
 
 Attached through ``SESSION_EVENTS`` of GST-02 (``sessions.py``), no change to the session manager:
 
-* ``sandbox_ready`` - the workspace scanner starts (index file or baseline, ``scanner.py``) with its thread: every
-  ``SCAN_SECONDS`` it checks the file hints of PostToolUse (``control_routes/hooks.py:FILE_HINTS``) and scans; while
-  the session waits for a prompt (``QUIET_STATES``) only once, and a long walk stretches the wait (``SCAN_SHARE``)
-* ``agent_starting`` - the tmux session exists: the transcript follower (``transcript.py``) of this run starts; the
-  transcript file names the Claude session (``transcript.tui_up``); the move to ``prompt_delivering`` is the
-  delivery watcher's alone (``delivery.py``: TUI up and platform tools listed, HOT-09)
+* ``sandbox_ready`` - the workspace scanner starts (index file or baseline, ``scanner.py``) with its job on the one
+  scanners' thread of the process (``Capture.scans``, ``ticker.py``): every ``SCAN_SECONDS`` it checks the file hints
+  of PostToolUse (``control_routes/hooks.py:FILE_HINTS``) and scans; while the session waits for a prompt
+  (``QUIET_STATES``) only once, and a long walk stretches the wait (``SCAN_SHARE``)
+* ``agent_starting`` - the tmux session exists: the transcript follower (``transcript.py``) of this run starts on the
+  one followers' thread (``Capture.follows``); the transcript file names the Claude session (``transcript.tui_up``);
+  the move to ``prompt_delivering`` is the delivery watcher's alone (``delivery.py``: TUI up and platform tools
+  listed, HOT-09)
 * ``agent_ended`` - the pane command ended (exit, stop, suspend, failure): the follower reads and writes what is
   left, the scanner makes a last pass; everything of the session stops
 
@@ -55,6 +57,7 @@ from agent_guest.control_routes.hooks import FILE_HINTS
 from agent_guest.policy import JS_WHITESPACE, lexical
 from agent_guest.scanner import SCAN_SECONDS, Survey, WorkspaceScanner
 from agent_guest.state import Session, StateError
+from agent_guest.ticker import Ticker
 from agent_guest.transcript import POLL_SECONDS, QUIET_STATES, TranscriptFollower
 
 RUNNING_STATES = frozenset({"agent_starting", "prompt_delivering", "working", "idle"})
@@ -75,13 +78,16 @@ RECORDING_DIRS = ("/run/agent-guest/capture",)
 """Directories of the terminal recorder of an older guest image (its FIFOs); ``purge_recordings`` removes them."""
 
 
-@dataclass
+@dataclass(eq=False)
 class SessionCapture:
     session: Session
     scanner: WorkspaceScanner
-    stop: threading.Event
-    thread: threading.Thread
     follower: TranscriptFollower | None = None
+    quiet: bool = False
+    """The last pass was made while the session waited for a prompt (``QUIET_STATES``)."""
+    seen: int = -1
+    """``TranscriptFollower.lines_read`` at the last pass."""
+    wait: float = SCAN_SECONDS
 
 
 def purge_recordings(sessions_root: str, directories: tuple[str, ...] = RECORDING_DIRS) -> int:
@@ -139,6 +145,10 @@ class Capture:
         self.sessions: dict[str, SessionCapture] = {}
         self.closed = False
         self._lock = threading.RLock()
+        # one thread walks the workspaces of all sessions, one follows all transcripts (HOT-55): a walk of seconds
+        # never delays a transcript line, and no more threads than these two compete with the hook decisions
+        self.scans = Ticker("agent-guest-scanner", inotify=False)
+        self.follows = Ticker("agent-guest-transcript")
 
     def _session(self, session_id: str) -> Session:
         session = self.context.state.session(session_id)
@@ -162,13 +172,9 @@ class Capture:
             session = self._session(session_id)
             scanner = WorkspaceScanner(self.context.journal, session_id, self.base(session), session.uid)
             scanner.start()
-            stop = threading.Event()
-            thread = threading.Thread(
-                target=self._scan_loop, args=(session, scanner, stop), name="agent-guest-scanner", daemon=True
-            )
-            capture = SessionCapture(session, scanner, stop, thread)
+            capture = SessionCapture(session, scanner, wait=self.scan_seconds)
             self.sessions[session_id] = capture
-            thread.start()
+            self.scans.schedule(capture, partial(self._scan_pass, capture), delay=self.scan_seconds)
             return capture
 
     def import_guard(self, session: Session) -> files.Guard:
@@ -200,27 +206,30 @@ class Capture:
     def sandbox_ready(self, session_id: str) -> None:
         self.ensure_scanner(session_id)
 
-    def _scan_loop(self, session: Session, scanner: WorkspaceScanner, stop: threading.Event) -> None:
-        """A pass every ``scan_seconds`` while the agent can change files; while it waits (``QUIET_STATES``) one pass
-        after the turn ended and none after it; a long walk stretches the wait so that walking takes at most
-        ``1 / SCAN_SHARE`` of the time (HOT-55). A turn that began and ended between two wakes is seen by the transcript
-        it wrote (``TranscriptFollower.lines_read`` moved): the session is scanned again although it looks idle."""
-        wait = self.scan_seconds
-        quiet = False
-        seen = -1
-        while not stop.wait(wait):
-            current = self.context.state.session(session.id)
-            if current is None or current.state not in CAPTURE_STATES:
-                # Ended without agent_ended (stopped before the start, or attached again after a restart).
-                self.agent_ended(session.id)
-                return
-            read = self._lines_read(session.id)
-            if current.state in QUIET_STATES and quiet and read == seen:
-                continue
-            started = self.cpu_time()
-            _logged("workspace scan", lambda: self.scan(session, scanner))
-            quiet, seen = current.state in QUIET_STATES, read
-            wait = max(self.scan_seconds, SCAN_SHARE * (self.cpu_time() - started))
+    def _scan_pass(self, capture: SessionCapture) -> float | None:
+        """One wake of the session's scan job on the scanners' thread (``scans``): a pass every ``scan_seconds`` while
+        the agent can change files; while it waits (``QUIET_STATES``) one pass after the turn ended and none after it;
+        a long walk stretches the wait so that walking takes at most ``1 / SCAN_SHARE`` of the time (HOT-55). A turn
+        that began and ended between two wakes is seen by the transcript it wrote (``TranscriptFollower.lines_read``
+        moved): the session is scanned again although it looks idle. ``None`` once the session ended."""
+        session = capture.session
+        current = self.context.state.session(session.id)
+        if current is None or current.state not in CAPTURE_STATES:
+            # Ended without agent_ended (stopped before the start, or attached again after a restart).
+            self.agent_ended(session.id)
+            return None
+        read = self._lines_read(session.id)
+        if current.state in QUIET_STATES and capture.quiet and read == capture.seen:
+            return capture.wait
+        if capture.scanner.busy():
+            # an import holds this scanner (``materializing``) for seconds: the thread scans the other sessions
+            # meanwhile and comes back for this one
+            return self.scan_seconds
+        started = self.cpu_time()
+        _logged("workspace scan", lambda: self.scan(session, capture.scanner))
+        capture.quiet, capture.seen = current.state in QUIET_STATES, read
+        capture.wait = max(self.scan_seconds, SCAN_SHARE * (self.cpu_time() - started))
+        return capture.wait
 
     def _lines_read(self, session_id: str) -> int:
         """The transcript lines the session's follower has read so far (0 without a follower)."""
@@ -240,7 +249,14 @@ class Capture:
             session = self._session(session_id)
             journal, state = self.context.journal, self.context.state
             capture.follower = TranscriptFollower(
-                journal, state, session_id, self.base(session), session.uid, monotonic=self.monotonic, poll=self.poll
+                journal,
+                state,
+                session_id,
+                self.base(session),
+                session.uid,
+                monotonic=self.monotonic,
+                poll=self.poll,
+                ticker=self.follows,
             )
             capture.follower.start()
 
@@ -254,24 +270,23 @@ class Capture:
             capture = self.sessions.pop(session_id, None)
         if capture is None:
             return
-        capture.stop.set()
-        if capture.thread is not threading.current_thread():
-            capture.thread.join(5)
+        self.scans.cancel(capture)  # waits for a running pass (not when the pass itself ends the session)
         self._stop_run(capture)
         _logged("workspace scan", lambda: self.scan(capture.session, capture.scanner))
         capture.scanner.release()
 
     def close(self) -> None:
-        """Stop every capture of this process and wait for its threads (the control process stops); the follower
+        """Stop every capture of this process and wait for its passes (the control process stops); the follower
         writes what it read. A restarted process attaches again (``attach_running``)."""
         with self._lock:
             self.closed = True
             captures = list(self.sessions.values())
             self.sessions.clear()
         for capture in captures:
-            capture.stop.set()
-            capture.thread.join(5)
+            self.scans.cancel(capture)
             self._stop_run(capture)
+        self.scans.close()
+        self.follows.close()
 
     def attach_running(self, exclude: str | None = None) -> None:
         """Attach the capture of running sessions that have none (after a restart of the control process)."""
