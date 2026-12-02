@@ -20,7 +20,8 @@ after `CLEAR_ROUNDS` passing rounds in a row (`runner.selfcheck recovered failed
 ends now and then frees a place a single probe may catch, and the series must not end on it.
 
 Only the limits of the process itself are healed by a new process (`RESTART_REASONS`: `threads`, `open_files`). When
-such a series still has its probes refused `RESTART_AFTER_S` after its first refusal, the check writes `runner.alert
+such a limit is still refused `RESTART_AFTER_S` after its first refusal in the series (refusals of a limit outside the
+process never count towards that minute), the check writes `runner.alert
 self_restart reason=<reason> failed_s=<n>`; the task stores the restart (`runner.sync_state` key `STATE_KEY`, so
 `agent_runner_device_self_restarts_total{reason}` counts every daemon's restarts and the alarm sees one even when the
 exhausted process could no longer write its metrics) and asks the supervisor to end the daemon with
@@ -153,6 +154,8 @@ class SelfCheck:
         """Wall times of the restarts within the last hour (the bound `RESTARTS_PER_HOUR`)."""
         self.since: float | None = None
         """When the first refused probe of the current series was seen."""
+        self.own_since: float | None = None
+        """When the first refusal of a limit of the process itself (`RESTART_REASONS`) in this series was seen."""
         self.passes = 0
         """Passing rounds in a row within the current series."""
         self.held = False
@@ -172,16 +175,20 @@ class SelfCheck:
                 self.passes += 1
                 if self.passes >= CLEAR_ROUNDS:
                     self._line(f"runner.selfcheck recovered failed_s={int(now - self.since)}")
-                    self.since, self.passes, self.held = None, 0, False
+                    self.since, self.own_since, self.passes, self.held = None, None, 0, False
             return None
         self.failures[reason] += 1
         self.passes = 0
         if self.since is None:
             self.since = now
             self._line(f"runner.alert self_check_failed reason={reason}")
-        failed = now - self.since
-        if failed >= self.restart_after and reason in RESTART_REASONS and self.due is None:
-            self._decide(reason, failed)
+        if reason in RESTART_REASONS:
+            # the minute counts from the first refusal of a limit of the process itself, never from one outside it
+            if self.own_since is None:
+                self.own_since = now
+            failed = now - self.own_since
+            if failed >= self.restart_after and self.due is None:
+                self._decide(reason, failed)
         return reason
 
     def _decide(self, reason: str, failed: float) -> None:
@@ -210,7 +217,9 @@ def failures(context: Any, reason: str) -> int:
     return found.failures[reason] if found is not None else 0
 
 
-def restarts(context: Any, reason: str) -> int:
-    """The restarts of `reason` of every daemon of this device (0 before the check ran)."""
+def restarts(context: Any, reason: str) -> int | None:
+    """The restarts of `reason` of every daemon of this device; None until the check has read them from the store, so
+    the series is left out rather than reported as 0 (a 0 before the stored count would look like a counter reset and
+    count every earlier restart again)."""
     found = _found(context)
-    return found.restarts[reason] if found is not None else 0
+    return found.restarts[reason] if found is not None else None

@@ -143,6 +143,16 @@ def test_rendered_textfile_matches_the_promtool_checked_sample() -> None:
     assert text == (FIXTURES / "agent_runner.prom").read_text(encoding="utf-8")
 
 
+def test_a_counter_not_known_yet_is_left_out() -> None:
+    """The stored restarts of the daemon's check of itself are None until it read them: no series rather than a 0
+    that would look like a counter reset."""
+    found = snapshot()
+    unknown = {key: None if "self_restarts" in key else value for key, value in found.device.counters.items()}
+    text = textfile.render(textfile.metrics_of(replace(found, device=replace(found.device, counters=unknown))))
+    assert "agent_runner_device_self_restarts_total" not in text
+    assert 'agent_runner_device_self_check_failures_total{reason="threads"} 0' in text
+
+
 def test_vms_set_aside_are_counted_for_the_alert() -> None:
     """HOT-34: the alert `agent-runner-vm-broken` watches this gauge (VMs set aside after a failed restart)."""
     found = snapshot()
@@ -426,15 +436,18 @@ NO_STARTS = {
 }
 
 
-def self_check_values(found: dict[str, int], restarts: dict[str, int]) -> dict[str, int]:
-    """The refused probes and the restarts of the daemon's check of itself by reason (0 when not counted)."""
+def self_check_values(found: dict[str, int], restarts: dict[str, int] | None) -> dict[str, int | None]:
+    """The refused probes and the restarts of the daemon's check of itself by reason (0 when not counted); the
+    restarts are None (left out) until the check has read them from the store."""
     return {
         **{
             f'agent_runner_device_self_check_failures_total{{reason="{key}"}}': found.get(key, 0)
             for key in SELF_CHECK_REASONS
         },
         **{
-            f'agent_runner_device_self_restarts_total{{reason="{key}"}}': restarts.get(key, 0)
+            f'agent_runner_device_self_restarts_total{{reason="{key}"}}': None
+            if restarts is None
+            else restarts.get(key, 0)
             for key in SELF_CHECK_REASONS
         },
     }
@@ -465,7 +478,7 @@ def test_device_counters_read_their_sources() -> None:
         "agent_runner_operator_github_connect_failures_total": 0,
         "agent_runner_device_reads_slow_total": 0,
         **NO_STARTS,
-        **self_check_values({}, {}),
+        **self_check_values({}, None),
     }
     audit.counters(context)[audit.VERIFY_FAILURES] += 3
     env = SimpleNamespace(start_failures=2, placements={"room": 4, "new_vm": 1}, room_checks={"full": 1, "room": 4})

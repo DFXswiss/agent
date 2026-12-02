@@ -199,6 +199,23 @@ def test_a_limit_outside_the_process_raises_the_alarm_but_never_restarts(reason:
     assert found.failures[reason] == 3
 
 
+def test_refusals_outside_the_process_never_count_towards_the_minute_of_a_restart() -> None:
+    """A series of `processes` refusals that runs on (alarm only) must not turn a single later `threads` refusal into a
+    restart: the minute counts from the first refusal of a limit of the process itself."""
+    out = "processes"
+    answers: list[str | None] = [out, out, out, out, out, out, "threads", out, "threads", "threads"]
+    clock = Clock()
+    log = io.StringIO()
+    found = check.SelfCheck(log, clock, lambda: 0.0, look_once=lambda: answers.pop(0))
+    _seen, due = rounds(found, clock, [0, 15, 30, 45, 60, 75, 90, 105, 120, 150])
+    assert due[:9] == [None] * 9  # one threads refusal at 90 s, 30 s of them at 120 s
+    assert due[9] == "threads"  # 60 s after the first threads refusal
+    assert log.getvalue().splitlines() == [
+        "runner.alert self_check_failed reason=processes",
+        "runner.alert self_restart reason=threads failed_s=60",
+    ]
+
+
 def test_at_most_three_restarts_an_hour() -> None:
     """A cause that comes back at once never restarts the daemon in a loop: the fourth restart within an hour is held
     back (logged once per series); an hour after the oldest one a restart is possible again."""
@@ -258,7 +275,8 @@ def test_the_task_looks_with_the_hosts_clock_until_the_daemon_stops_and_keeps_it
     asyncio.run(tasks.watch(context, look_once=lambda: None))  # not used: the daemon's check stays
     assert check.failures(context, "threads") > kept
     assert check.failures(Context(), "threads") == 0
-    assert check.restarts(Context(), "threads") == 0
+    assert check.restarts(Context(), "threads") is None  # not read from the store yet: left out of the metrics
+    assert check.restarts(context, "threads") == 0
     assert ("self-check", tasks.run) in [(spec.name, spec.run) for spec in tasks.TASKS]
     stopped = Context()
     stopped.stopping.set()
@@ -278,7 +296,7 @@ def test_the_task_stores_the_restart_and_asks_the_supervisor(runner_dsn: str) ->
     assert migrate(runner_dsn).status == "applied"
     walls = iter([1000.0, 2000.0])
 
-    async def body() -> tuple[list[str], tuple[dict[str, int], list[float]], tuple[Any, ...], int]:
+    async def body() -> tuple[list[str], tuple[dict[str, int], list[float]], tuple[Any, ...], int | None]:
         pool = await open_pool(runner_dsn)
         try:
             restarts: list[str] = []

@@ -761,6 +761,8 @@ TASKS = [TaskSpec("self-check", run)]
 
 
 def test_run_ends_with_75_when_the_process_can_no_longer_start_threads(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
     make_host: Callable[..., Any],
     env_for: Callable[..., dict[str, str]],
     runner_home: Path,
@@ -770,22 +772,30 @@ def test_run_ends_with_75_when_the_process_can_no_longer_start_threads(
     """2026-12-02: every work VM step failed for 27 minutes with `can't start new thread` until a person restarted the
     daemon. Now its check of itself ends it after a minute of refusals with exit 75, through the graceful stop (pool
     closed, store stopped), so launchd's `KeepAlive` starts a new process - also when closing the event loop cannot
-    start the thread `asyncio.run` wants for the default executor."""
+    start the thread `asyncio.run` wants for the default executor. The executor's threads were then never shut down,
+    and the interpreter's exit would wait for one that hangs: the exit watchdog stays armed and ends the process."""
     tools, calls = store_tools
     pkg = area_package({"selfcheck/tasks.py": RESTART_TASK})
-    captured = make_host(env_for(runner_home), cluster=tools, package=pkg)
+    ended: list[int] = []
+    monkeypatch.setattr(lifecycle, "EXIT_GRACE_S", 0.05)
+    captured = make_host(env_for(runner_home), cluster=tools, package=pkg, hard_exit=ended.append)
     start = threading.Thread.start
     try:
         assert run_cli(["run"], captured.host) == 75
     finally:
         threading.Thread.start = start  # type: ignore[method-assign]
+    deadline = time.monotonic() + 5
+    while not ended and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert ended == [75]
     text = captured.stderr.getvalue()
     assert "runner.alert self_check_failed reason=threads" in text
     assert "runner.alert self_restart reason=threads failed_s=60" in text
     assert "runner.supervisor restart_requested reason=threads" in text
     assert text.index("restart_requested") < text.index("runner.supervisor stopped")
     assert "runner.loop_close_failed code=75 error=RuntimeError at=" in text
-    assert "exit_forced" not in text
+    assert "runner.exit_forced code=75" in text
+    assert calls.count("stop pg") == 1  # the watchdog's stop of the store is the main path's, run once
     assert calls[-1] == "stop pg"
 
 

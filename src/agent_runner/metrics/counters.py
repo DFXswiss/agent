@@ -27,7 +27,8 @@ Session counters come from the guest's `GET /v1/metrics` (cgroup and journal cou
 RUN-15.md); a counter the guest does not send is left out for that session.
 
 Counters live in the daemon's memory: a restart starts them at 0 again, which Prometheus' `rate`/`increase` treat as
-a counter reset.
+a counter reset. The one exception is `agent_runner_device_self_restarts_total`, kept in the store: until the daemon
+has read it its value is None and the series is left out of the textfile.
 """
 
 from __future__ import annotations
@@ -58,7 +59,8 @@ PHASE_HELP = {
 class DeviceCounter:
     name: str
     help: str
-    read: Callable[[Any, int], float]
+    read: Callable[[Any, int], float | None]
+    """The value, or None while it is not known (the series is left out)."""
     labels: tuple[tuple[str, str], ...] = ()
 
     @property
@@ -131,11 +133,10 @@ def _operator_failures(context: Any, _dropped: int) -> int:
     return operator_github.state_for(context).failures
 
 
-def _self_check(read_count: Callable[[Any, str], int], reason: str) -> Callable[[Any, int], int]:
-    """A count of one reason of the daemon's check of itself (`selfcheck.check`: refused probes, restarts), 0 before
-    it ran."""
+def _self_check(read_count: Callable[[Any, str], int | None], reason: str) -> Callable[[Any, int], int | None]:
+    """A count of one reason of the daemon's check of itself (`selfcheck.check`: refused probes, restarts)."""
 
-    def read(context: Any, _dropped: int) -> int:
+    def read(context: Any, _dropped: int) -> int | None:
         return read_count(context, reason)
 
     return read
@@ -272,5 +273,5 @@ SESSION_COUNTERS = (
 )
 
 
-def device_values(context: Any, dropped: int) -> dict[str, float]:
+def device_values(context: Any, dropped: int) -> dict[str, float | None]:
     return {counter.key: counter.read(context, dropped) for counter in DEVICE_COUNTERS}
