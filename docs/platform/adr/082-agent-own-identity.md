@@ -336,7 +336,9 @@ ADR-071 §3; the recovering agent then holds the identity again.
       mean, the next release; counted apart), and the tool lists it without name or use. Further mailboxes and GitHub
       accounts that do not open say "nicht prüfbar" with the error catalog's text of the code the same way. The runner refuses such a
       record before it caches it (`credentials/cache.author_key`), so no session is offered it and no device re-seals
-      it; a mailbox that does not open is read for no session either.
+      it; a shared subscription already in the operator pool has its author checked again at every refresh, also
+      when its version did not change, and leaves the pool once its author is no writer any more
+      (`model/operator._shared_entry`); a mailbox that does not open is read for no session either.
     - **No silent replacement by the tool.** `pair`, `register` (also `--remote`), `register --own-account` (unless it
       resumes its own unfinished registration) and `recover` on a computer that holds a pairing (a `state.json`, also a
       damaged one) refuse with `already_paired` unless `--replace --reason <text>` is given; the reason opens the

@@ -92,7 +92,7 @@ from pathlib import Path
 from typing import Any
 
 from agent_runner.credentials import subscriptions
-from agent_runner.credentials.cache import CredentialUnavailable
+from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused
 from agent_runner.crypto.log.platform import PlatformState
 from agent_runner.model import limits
 from agent_runner.orgs.book import book_for
@@ -844,6 +844,13 @@ async def _shared_entry(context: Any, pool: Pool, record_id: str, owner: str) ->
         return False
     known = pool.uses.get(name)
     if known is not None and known.version == found.version and name in pool.shared:
+        # the same version is not opened again, but its author is checked again: one a new pairing replaced or the
+        # person revoked since is no writer any more, and the entry leaves the pool (ADR-082 section 9.14)
+        try:
+            await subscriptions.verify(context, record_id, owner, found.record)
+        except RecordRefused:
+            pool.note(f"shared:{record_id}", "invalid", f"shared_unusable id={record_id} reason=invalid")
+            return False
         return not _expired(pool, name)
     try:
         async with subscriptions.opened(context, found) as body:
