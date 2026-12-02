@@ -433,9 +433,38 @@ def test_a_long_commit_list_is_flagged_truncated(store_dsn: str, tmp_path: Path)
     run10(store_dsn, MockDouble(), tmp_path, body)
 
 
+@pytest.mark.parametrize("forks", [True, False])
+def test_a_signing_identity_that_writes_through_its_fork_may_write(
+    store_dsn: str, start_github: Any, tmp_path: Path, forks: bool
+) -> None:
+    """`identity.may_write` decides as the write types do (`fork.route`, HOT-33): a keyed record that may only read
+    the repository writes through its fork, so it may write while the repository allows forks and the refusal of a
+    committer without a key names it; without forks it may not, and the refusal names what a person can do."""
+    data = seeded()
+    data["users"][-1]["readonly"] = [REPO]  # octo-bot: the role triage
+    data["repositories"][0]["allow_forking"] = forks
+    github = start_github(world=data)
+
+    async def body(r: R10) -> None:
+        kit = Kit(r)
+        unkeyed = kit.hub.add(identity_body(token=TOKEN), owner=ALICE)
+        bot = kit.hub.add(bot_body(signing_key=user_signing_key(BOT_SEED)), owner=ORG_A, kind="org")
+        sid = await kit.start()
+        kit.change(sid, "fork\n")
+        op = await r.run(sid, "github.commit", {**COMMIT, "github_identity": unkeyed})
+        assert refused(op) == "identity_unavailable"
+        assert op.answer is not None
+        step = commit.USE_SIGNER.format(identity=bot, login="octo-bot", repo=REPO) if forks else commit.NO_SIGNER
+        assert op.answer["error"]["message"] == commit.NO_KEY + step
+        # nothing was written: the fork is created only when an operation with that identity executes (HOT-33)
+        assert not [path for path in github.paths() if not path.startswith("GET ")]
+
+    run10(store_dsn, github, tmp_path, body, keyed=False)
+
+
 def test_may_write_needs_a_write_right_and_is_kept(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
-    """`identity.may_write`: a record whose token may only read the repository, or whose request fails, may not write;
-    the answer is kept per record version and repository."""
+    """`identity.may_write`: a record that can write the repository neither itself nor through its fork, or whose
+    request fails, may not write; the answer is kept per record version and repository."""
     github = start_github(world=seeded())
 
     async def body(r: R10) -> None:

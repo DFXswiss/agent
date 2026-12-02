@@ -305,7 +305,8 @@ Operation types and parameter examples:
   branch of the repository the fork was made from, signs every new commit and moves the branch with force only while
   it is still where it was read (a lease; `expected_sha` pins it). Only a branch whose head this task created; a
   conflict moves nothing and names the paths - resolve it in the workspace, commit, push and rebase again (`upstream`
-  and `expected_sha` optional):
+  and `expected_sha` optional). The result names GitHub's `verification` of every commit it wrote (`written`): check
+  it after each rebase as after a push; a commit with `verified` false is a defect - tell the person:
   `{"type": "github.rebase", "params": {"repo": "example-user/example-repo", "branch": "fix-typo", "onto": "develop"}}`
 - `github.bundle` – the commit `ref` (the default branch when absent) and an optional `base` with their history as
   one Git bundle at `bundles/<owner>/<name>/git.bundle` of your workspace; this works for private repositories and

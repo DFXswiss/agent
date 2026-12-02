@@ -34,9 +34,12 @@ Goal: every commit a task makes is signed and verified by GitHub, or the operati
   where the merge criteria (ADR-094) live already.
 - Both refusals end with the next step: `github_identity <id> (<login>)` of a record the acting human may act with
   (`own`, or `task_org` enabled for the workgroup) that holds a signing key and whose token may write the repository
-  (`identity.keyed_writer`, `identity.may_write`: `GET /repos/{repo}` answers and leaves the push to the token, read
-  with the existing `fork.may_push` of the write types; the answer is kept by the client's existing response cache,
-  HOT-52, and the account check by its existing per-version memory), or, when there is none, what a person can do.
+  (`identity.keyed_writer`, `identity.may_write`: a write with the token goes somewhere as the write types decide it
+  with the existing `fork.route` of HOT-33 - to the repository itself, or through the identity's fork when it may
+  only read the repository, as `github.commit` and `github.push` then do by themselves; the answers are kept by the
+  client's existing response cache, HOT-52, and the account check by its existing per-version memory), or, when there
+  is none, what a person can do. A `signing: "none"` refused for a committer whose commits are signed names that
+  instead: commit again without `none` (`KEEP_SIGNED`).
 - Every path that creates a commit of a task goes through this check: `github.commit` (also `merge: true`, the merge
   and conflict resolution of ADR-084), `github.rebase` (its pre-check calls `commit_identity`; it has no `signing`
   parameter) and the **branch keeper** of HOT-43, whose merge commits on task branches were unsigned too: it now

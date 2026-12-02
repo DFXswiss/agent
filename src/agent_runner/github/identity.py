@@ -324,17 +324,17 @@ async def keyed(context: Any, operation: Any, session: Any, book: OrgBook, *, li
 
 
 async def may_write(context: Any, operation: Any, item: Keyed, repo: str) -> bool:
-    """The token is the record's account at GitHub (`check_account`, asked once per record version) and `GET
-    /repos/{repo}` with it answers and leaves the push to it (`fork.may_push`, as the write types read it). The answer
-    is kept by the client's response cache (HOT-52: asked again with `If-None-Match`, a `304` is not counted). Any
-    failure is False."""
+    """The token is the record's account at GitHub (`check_account`, asked once per record version) and a write to
+    `repo` with it goes somewhere, as the write types decide it (`fork.route`, HOT-33): to the repository itself, or
+    through the identity's fork when it may only read the repository. The answers are kept by the client's response
+    cache (HOT-52: asked again with `If-None-Match`, a `304` is not counted). Any failure is False."""
     data = item.data(str(operation.actor_id))
     try:
         await check_account(context, operation, data, item.found.version)
         async with ops.identity_client(context, operation, data) as client:
             answer = await client.request("GET", f"/repos/{repo}")
-            # the push right as the write types read it (`fork.may_push`, HOT-33): only an explicit `push` false is no
-            return fork.may_push(ops.obj(answer.data))
+            await fork.route(client, repo, ops.obj(answer.data))  # `repo_read_only` when neither is possible
+            return True
     except (CheckFailed, ops.NotConnected, GitHubError):
         return False
 
