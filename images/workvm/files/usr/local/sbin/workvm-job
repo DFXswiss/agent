@@ -498,10 +498,12 @@ def cmd_kill(job_id: str, name: str) -> None:
         die("invalid signal")
     state = state_of(directory)
     if state["state"] == "running":
-        # the request is kept with its signal: a supervisor that has not yet named the process group sends it itself
+        # The request is written first, then the state is read again (review of HOT-60): the supervisor writes its
+        # `running` state with the process group and then reads this file, so at least one of the two sends it.
         with open(os.path.join(directory, "kill"), "w", encoding="ascii") as handle:
             handle.write(name)
-        if state.get("pgid"):
+        state = state_of(directory)
+        if state["state"] == "running" and state.get("pgid"):
             with contextlib.suppress(ProcessLookupError):
                 os.killpg(int(state["pgid"]), SIGNALS[name])
     print(json.dumps({"job_id": job_id, "state": state["state"]}))

@@ -142,6 +142,8 @@ IN_USE = (
     "The work VM of the task is in use by another session (a call or a job of it is running); it was not released."
     " Wait until its work has ended, or release your own VM with scope session."
 )
+UNCLAIMED_SECONDS = 300.0
+"""How long the result of a mirror whose call answered `MIRRORING` serves the repetition (`_push_within`)."""
 MIRRORING = (
     "The workspace is still being mirrored into the work VM (this mirror takes longer than the call may wait, for"
     " example the first one of a large workspace); the command was not started. Call workvm_exec again: the mirror goes"
@@ -395,6 +397,20 @@ class Starting:
     failure: str | None = None
 
 
+@dataclass
+class ExecMirrors:
+    """The mirrors of `workvm_exec` that may outlast their call (`WorkVms._push_within`, HOT-60)."""
+
+    background: set[asyncio.Task[dict[str, int]]] = field(default_factory=set)
+    """Every mirror still running."""
+    pushing: dict[tuple[str, str], asyncio.Task[dict[str, int]]] = field(default_factory=dict)
+    """The mirror in flight per (work VM, session): a repetition joins it."""
+    answered: set[asyncio.Task[dict[str, int]]] = field(default_factory=set)
+    """Mirrors whose call answered `MIRRORING` before they ended."""
+    unclaimed: dict[tuple[str, str], tuple[dict[str, int], float]] = field(default_factory=dict)
+    """Per (work VM, session): the result of such a mirror once it ended, and when (`time.monotonic`)."""
+
+
 _START: ContextVar[Starting | None] = ContextVar("workvm_start", default=None)
 """The implicit start the current asyncio task runs (set by `WorkVms._start`), so the queue can name its ticket."""
 
@@ -470,10 +486,8 @@ class WorkVms:
         """Failed starts in a row of a stopped VM that was kept with its disk (`_keep_stopped`, HOT-42)."""
         self.outdated: str | None = None
         """The `ready` work image when it is outdated and its alarm was logged (HOT-60, `image_check`), else None."""
-        self.background: set[asyncio.Task[Any]] = set()
-        """Mirrors that go on after the call that began them answered (`_exec`, HOT-60)."""
-        self.pushing: dict[tuple[str, str], asyncio.Task[Any]] = {}
-        """The mirror of `workvm_exec` in flight per (work VM, session): a repetition joins it (`_push_within`)."""
+        self.mirrors = ExecMirrors()
+        """The mirrors of `workvm_exec` that may outlast their call (`_push_within`, HOT-60)."""
         self.left: list[WorkVm] | None = None
         """The live VMs when this daemon started (`left_over`, taken once)."""
         self.alarm = PassAlarm(self._alarm_line, "workvm")
@@ -2217,34 +2231,50 @@ class WorkVms:
         mirror that outlasted it (the first mirror of a large workspace, a start of the VM on the way) let the guest
         answer `timeout` and the command started later all the same, unseen: a repetition ran it twice. Now the call
         answers `unavailable` (`MIRRORING`) in time and starts nothing; the mirror goes on (`background`), so the
-        repetition joins it: a mirror still running for the VM and session is waited for, not queued again (review
-        of HOT-60), and then a new mirror sends what changed meanwhile. A mirror counts as a call in progress of its
-        VM until it ends, so no idle stop or release tears the VM down under it."""
+        repetition starts its command on that mirror (review of HOT-60): one still running for the VM and session is
+        waited for, and one that ended after its call answered and no call has used yet (`unclaimed`, at most
+        `UNCLAIMED_SECONDS` old) is taken as it is - never a new full export each time, which could outlast every
+        repetition. A file changed in the workspace in between reaches the VM with the next mirror. A mirror counts as a
+        call in progress of its VM until it ends, so no idle stop or release tears the VM down under it."""
         key = (vm.id, session.id)
-        running = self.pushing.get(key)
+        mirrors = self.mirrors
+        running = mirrors.pushing.get(key)
         if running is not None and not running.done():
             done, _ = await asyncio.wait({running}, timeout=max(0.0, _budget(requested, begun, ANSWER_RESERVE)))
             if not done:
                 raise CallFailed("unavailable", MIRRORING)
+            mirrors.unclaimed.pop(key, None)
+            return running.result()  # a failed mirror raises here, as for a call of its own
+        kept = mirrors.unclaimed.pop(key, None)
+        if kept is not None and time.monotonic() - kept[1] <= UNCLAIMED_SECONDS:
+            return kept[0]
         task = asyncio.ensure_future(self.push(env, vm, session, "."))
-        self.pushing[key] = task
-        self.background.add(task)
+        mirrors.pushing[key] = task
+        mirrors.background.add(task)
         self.calls[vm.id] += 1
         task.add_done_callback(partial(self._background_done, key, vm.id))
         done, _ = await asyncio.wait({task}, timeout=max(0.0, _budget(requested, begun, ANSWER_RESERVE)))
         if not done:
             self.deps.log(f"runner.workvm push_continues workvm_id={vm.id} session_id={session.id}")
+            mirrors.answered.add(task)  # its call answered without it: its result waits for the repetition
             raise CallFailed("unavailable", MIRRORING)
         return task.result()
 
-    def _background_done(self, key: tuple[str, str], workvm_id: str, task: asyncio.Task[Any]) -> None:
-        self.background.discard(task)
-        if self.pushing.get(key) is task:
-            del self.pushing[key]
+    def _background_done(self, key: tuple[str, str], workvm_id: str, task: asyncio.Task[dict[str, int]]) -> None:
+        mirrors = self.mirrors
+        mirrors.background.discard(task)
+        if mirrors.pushing.get(key) is task:
+            del mirrors.pushing[key]
         self.calls -= Counter({workvm_id: 1})
-        if not task.cancelled() and (error := task.exception()) is not None:
+        unclaimed = task in mirrors.answered
+        mirrors.answered.discard(task)
+        if task.cancelled():
+            return
+        if (error := task.exception()) is not None:
             code = error.code if isinstance(error, RunnerError) else type(error).__name__
             self.deps.log(f"runner.workvm push_failed error={code}")
+        elif unclaimed:
+            mirrors.unclaimed[key] = (task.result(), time.monotonic())
 
     async def _browse(
         self, env: Any, vm: WorkVm, session: LocalSession, arguments: Mapping[str, Any], begun: float

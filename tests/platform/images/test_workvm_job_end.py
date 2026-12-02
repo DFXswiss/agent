@@ -225,6 +225,18 @@ def test_a_kill_before_the_running_state_is_sent_by_the_supervisor(job: Any, mon
     assert (final["state"], final["reason"]) == ("killed", "kill")
 
 
+def test_a_kill_racing_the_running_state_is_not_lost(job: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review of HOT-60: `kill` read `running` without a process group, the supervisor then wrote its group and
+    looked for the kill file before `kill` wrote it - nobody sent the signal. Now `kill` writes the file first and
+    reads the state again."""
+    directory = job_dir(job, "j-00000000b006", None)
+    seen = iter([{"state": "running", "started_at": 1}, {"state": "running", "started_at": 1, "pgid": 777}])
+    monkeypatch.setattr(job, "state_of", lambda where: next(seen))
+    job.cmd_kill("j-00000000b006", "TERM")
+    assert (directory / "kill").read_text() == "TERM"
+    assert job.killed == [(777, signal.SIGTERM)]
+
+
 def test_a_job_runs_once_however_often_its_unit_starts(job: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     """needrestart started the unit of a finished job again: its command ran a second time."""
     directory = run(job, monkeypatch, "j-00000000b003", 0)

@@ -765,13 +765,13 @@ def test_exec_whose_mirror_outlasts_the_call_starts_nothing_and_the_mirror_goes_
         monkeypatch.setattr(vms, "push", slow_push)
         with pytest.raises(CallFailed) as caught:
             await vms.call(None, session(), "workvm_exec", {"command": "make test", "wait_seconds": 0.2})
-        waiting = len(vms.background)
+        waiting = len(vms.mirrors.background)
         in_progress = vms.calls[created["workvm_id"]]  # the mirror keeps the VM from an idle stop or a release
         with pytest.raises(CallFailed):  # a repetition during the mirror joins it, nothing is queued again
             await vms.call(None, session(), "workvm_exec", {"command": "make test", "wait_seconds": 0.2})
         started_mirrors = len(began)
         release.set()
-        while vms.background:
+        while vms.mirrors.background:
             await asyncio.sleep(0)
         again = await vms.call(None, session(), "workvm_exec", {"command": "make test", "wait_seconds": 0.2})
         return caught.value, waiting, in_progress, started_mirrors, mirrored, again
@@ -779,10 +779,41 @@ def test_exec_whose_mirror_outlasts_the_call_starts_nothing_and_the_mirror_goes_
     failed, waiting, in_progress, started_mirrors, mirrored, again = world.run(body)
     assert (failed.error, failed.message) == ("unavailable", manager_module.MIRRORING)
     assert (waiting, in_progress, started_mirrors) == (1, 1, 1)
-    assert mirrored == [".", "."]
+    # review of HOT-60: the repetition starts its command on the mirror that ended, no new export (which could outlast
+    # every repetition)
+    assert mirrored == ["."]
     assert [spec["command"] for spec in world.started] == ["make test"]  # only the repetition started it
     assert again["synced"] == {"files": 3, "bytes": 30, "deleted": 0}
     assert any(line.startswith("runner.workvm push_continues") for line in world.logs)
+
+
+def test_a_repetition_that_joins_a_mirror_starts_its_command_on_it(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review of HOT-60: a repetition that waited for the running mirror then started a new full export of its own;
+    when every export outlasts the budget, the command never started. Now it starts on the mirror it joined."""
+    monkeypatch.setattr(manager_module, "GUEST_MARGIN", 0.0)
+    monkeypatch.setattr(manager_module, "ANSWER_RESERVE", 0.0)
+
+    async def body(vms: WorkVms) -> tuple[int, dict[str, Any]]:
+        await request(vms)
+        exports: list[str] = []
+
+        async def export_of_0_3_s(env: Any, vm: Any, local: Any, root: str) -> dict[str, int]:
+            exports.append(root)
+            await asyncio.sleep(0.3)
+            return {"files": 1, "bytes": 1, "deleted": 0}
+
+        monkeypatch.setattr(vms, "push", export_of_0_3_s)
+        with pytest.raises(CallFailed):  # a budget of 0.2 s: the first call answers MIRRORING
+            await vms.call(None, session(), "workvm_exec", {"command": "make test", "wait_seconds": 0.2})
+        again = await vms.call(None, session(), "workvm_exec", {"command": "make test", "wait_seconds": 0.2})
+        return len(exports), again
+
+    exports, again = world.run(body)
+    assert exports == 1
+    assert again["synced"] == {"files": 1, "bytes": 1, "deleted": 0}
+    assert [spec["command"] for spec in world.started] == ["make test"]
 
 
 def test_a_work_image_of_other_sources_raises_the_alarm_until_a_current_one_is_ready(world: World) -> None:

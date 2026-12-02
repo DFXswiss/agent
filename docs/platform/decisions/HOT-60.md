@@ -195,6 +195,14 @@ every other end must say why.
    jobs only for `workvm_exec`. Left open, minor: a rebuild of a source tag already built the same day fails with
    `workvm_image_exists`, and a failing work image build is retried by every maintenance run without backoff; a file
    the workspace replaced by a symlink keeps its old copy in the VM (`plan_push` keeps skipped paths).
-11. **Open, outside this change.** The work image must be rebuilt (`agent-runner workvm image build`) for 2.–4. to
+11. **Review 1 of `c33aa8c` (rejected; run tr-e3be3566298f), both findings fixed.** A repetition of `workvm_exec`
+   that joined the running mirror then started a full export of its own, and when every export outlasted the budget
+   the command never started; now the repetition starts its command on the mirror it joined, or on one that ended
+   after its call answered (at most `UNCLAIMED_SECONDS`, 300 s, old) - a file changed in between follows with the
+   next mirror. `kill` could lose its signal when it read `running` without a process group just before the
+   supervisor named the group and looked for the kill file; now `kill` writes the file first and reads the state
+   again, so one of the two sends it. (`test_sampling_goes_on_without_hub_textfile_or_lima` fails on develop as well,
+   not only as root.)
+12. **Open, outside this change.** The work image must be rebuilt (`agent-runner workvm image build`) for 2.–4. to
    reach the VMs, the golden image for the guest message and its masked units. A restart of the runner still leaves
    the final `workvm.run` event of a job that ran across it unwritten, and a test run still ends with it (`restart`).
