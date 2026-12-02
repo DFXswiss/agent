@@ -3,6 +3,7 @@
 // server paging with "Load more", memoized rows, ARIA set positions and the live region after user actions only.
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { memo } from 'react';
+import { createPortal } from 'react-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createI18n } from '../../../src/core/i18n';
 import { I18nProvider } from '../../../src/ui/i18n';
@@ -403,6 +404,29 @@ describe('focus under live inflow', () => {
     expect(texts()).toEqual(['t7', 't6', 't5', 't4', 't3', 't2']);
     expect(screen.getByTestId('list.newer')).toHaveTextContent('2 newer entries – show');
     expect(document.activeElement).toBe(inner);
+  });
+
+  it('keeps the row whose dialog has focus: a portal outside the list (an (i) sheet, DEVICE-CPU)', () => {
+    /** A row that renders a focusable control into the document body (like `responsive/Explain.tsx`'s sheet). */
+    function Opener({ item }: { readonly item: Item }) {
+      return (
+        <>
+          <span data-testid="row.text">{item.text}</span>
+          {item.id === 'k2' && createPortal(<button data-testid="sheet">close</button>, document.body)}
+        </>
+      );
+    }
+    const view = mount({ items: newestFirst(6), Row: Opener });
+    view.update({ items: newestFirst(8), Row: Opener });
+    expect(texts()).toEqual(['t7', 't6', 't5', 't4', 't3', 't2']);
+    const sheet = screen.getByTestId('sheet');
+    expect(screen.getByTestId('list').contains(sheet)).toBe(false);
+    sheet.focus();
+    view.update({ items: newestFirst(10), Row: Opener });
+    // the row of the dialog stays (anchored), so the dialog stays open
+    expect(screen.getByTestId('list')).toHaveAttribute('data-mode', 'anchored');
+    expect(texts()).toEqual(['t7', 't6', 't5', 't4', 't3', 't2']);
+    expect(document.activeElement).toBe(screen.getByTestId('sheet'));
   });
 
   it('follows as before when focus is outside the list', () => {

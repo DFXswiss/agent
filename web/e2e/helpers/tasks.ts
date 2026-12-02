@@ -16,7 +16,7 @@ export const START_STEPS = [
 export async function freshUser(
   page: Page,
   origin: string,
-  device: { online?: boolean; poolReady?: number; free?: number } = {},
+  device: Parameters<typeof newDevice>[0] = {},
 ): Promise<Onboarded & { device: string }> {
   await addAuthenticator(page);
   const id = await newDevice(device);

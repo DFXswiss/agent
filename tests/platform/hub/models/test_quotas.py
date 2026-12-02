@@ -235,7 +235,7 @@ def test_the_quotas_of_an_org_with_own_and_operator_subscriptions(keys: Keys) ->
             windows=[window("five_hour", 10, format_time(soon)), window("weekly:Fable", 100, format_time(later))],
             fetched_at=format_time(now),
         ),
-        # the week fuller than the week of Fable: no factor for Fable
+        # the week fuller than the week of Fable: it limits Fable too (the week of Fable is a cap inside the week)
         _subscription(
             "max-06",
             "usable",
@@ -246,8 +246,7 @@ def test_the_quotas_of_an_org_with_own_and_operator_subscriptions(keys: Keys) ->
             ],
             fetched_at=format_time(now),
         ),
-        # the week used up: it blocks Fable (also without a known reset), the factors stay the 5 hours and the week of
-        # Fable
+        # the week used up: it blocks Fable (also without a known reset) and is the fullest window for Fable
         _subscription(
             "max-07",
             "usable",
@@ -305,24 +304,27 @@ def test_the_quotas_of_an_org_with_own_and_operator_subscriptions(keys: Keys) ->
         ("max-09", "usable", 100),
     ]
     assert found["operator"]["subscriptions"][1]["resets_at"] is None  # the seven-day window is the fullest
-    # for using Fable only (ADR-091 section 3a): the fullest of the factors - 5 hours and week of Fable, never the week
-    # of all models - and the release of the last used-up one of the 5 hours, the week and the week of Fable
+    # for using Fable only (ADR-091 section 3a, 2026-12-02): the fullest of the 5 hours, the week and the week of Fable
+    # - never freer than the general value - and the release of the last used-up one of them
     fable = {entry["label"]: entry["fable"] for entry in found["operator"]["subscriptions"]}
+    # the week of Fable fuller than the week (70 > 55): it binds Fable
     assert fable["max-02"] == {"used_percent": 70, "resets_at": format_time(later), "release": None}
     assert fable["max-05"] == {"used_percent": 100, "resets_at": format_time(later), "release": format_time(later)}
-    assert fable["max-06"] == {
-        "used_percent": 10,
-        "resets_at": format_time(later + timedelta(hours=2)),
-        "release": None,
-    }
-    assert fable["max-07"] == {"used_percent": 30, "resets_at": format_time(soon), "release": format_time(later)}
+    # the week fuller than the week of Fable (90 > 10): the week binds Fable as well, as in the general value (was 10)
+    assert fable["max-06"] == {"used_percent": 90, "resets_at": format_time(later), "release": None}
+    assert all(
+        entry["fable"]["used_percent"] >= entry["used_percent"]
+        for entry in found["operator"]["subscriptions"]
+        if entry["used_percent"] is not None
+    )
+    assert fable["max-07"] == {"used_percent": 100, "resets_at": format_time(later), "release": format_time(later)}
     # a used-up week without a known reset blocks too: its release is unknown, given as the time of the answer
     open_week = fable["max-08"]
-    assert (open_week["used_percent"], open_week["resets_at"]) == (30, format_time(soon))
+    assert (open_week["used_percent"], open_week["resets_at"]) == (100, None)
     assert now <= parse_time(open_week["release"]) <= keys.hub.clock()
     # beside a used-up 5 hours with a known reset: still the time of the answer, never that reset
     both = fable["max-09"]
-    assert (both["used_percent"], both["resets_at"]) == (100, format_time(soon))
+    assert (both["used_percent"], both["resets_at"]) == (100, None)
     assert both["release"] != format_time(soon)
     assert now <= parse_time(both["release"]) <= keys.hub.clock()
     assert fable["max-01"] == {"used_percent": None, "resets_at": None, "release": None}
