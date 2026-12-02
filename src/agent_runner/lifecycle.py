@@ -33,7 +33,7 @@ from agent_runner.errors import RunnerError
 from agent_runner.host import Host
 from agent_runner.identity import Identity, ensure_private_dir, remove_identity
 from agent_runner.logstamp import Stamped
-from agent_runner.store.cluster import restart_inherited, start_store, stop_store, store_exists
+from agent_runner.store.cluster import restart_inherited, start_store, stop_store, store_exists, store_owner
 from agent_runner.store.migrate import migrate
 from agent_runner.store.pool import open_store, server_connections, store_size
 from agent_runner.supervisor import Supervisor, SupervisorPolicy
@@ -115,46 +115,51 @@ def run_daemon(
     # HOT-61: enough open files for the largest build-out, before PostgreSQL (which inherits the limit) starts
     started = cast(TextIO, Stamped(host.stderr))
     open_files = files.start(connections, started)
-    if restart_inherited(config.pg_dir, host.cluster):  # HOT-61: the cluster takes this daemon's limits
-        started.write("runner.store restarted reason=inherited\n")
     # the cluster carries the daemon's pools, whose size follows the host (HOT-42, `store.pool.store_size`)
     wanted = server_connections(connections)
-    dsn = start_store(config.pg_dir, host.cluster, connections=wanted)
-    # one stop of the store, by the main path or the exit watchdog, whichever comes first (review of HOT-59)
-    stop = _once(functools.partial(stop_store, config.pg_dir, host.cluster))
-    try:
-        result = migrate(dsn)
-        announce("migrate", {"result": result.line})
-        if result.status == "failed":
-            raise RunnerError("migration_failed", result.step)
-        hooks = registry.shutdown_hooks(host.package)
-        for name in config.retired:  # a fixed capacity limit of an older runner.env: once per start, then ignored
-            announce("config.ignored", {"name": name, "reason": "fixed_limit_removed"})
-        announce("run", {"tasks": len(specs), "enrolled": "yes" if identity is not None else "no"})
-
-        timers: list[threading.Timer] = []
-
-        def arm(code: int) -> None:
-            timers.append(exit_watchdog(EXIT_GRACE_S, code, stop, host.stderr))
-
+    # the daemon restarts and starts its cluster alone - never under a command that uses it - and is then a user of
+    # it for its whole life: a command beside it never stops it (`store_owner`, `store_user`)
+    in_use = functools.partial(started.write, "runner.store waiting reason=in_use\n")
+    with store_owner(config.pg_dir, in_use) as share:
+        if restart_inherited(config.pg_dir, host.cluster):  # HOT-61: the cluster takes this daemon's limits
+            started.write("runner.store restarted reason=inherited\n")
+        dsn = start_store(config.pg_dir, host.cluster, connections=wanted)
+        share()
+        # one stop of the store, by the main path or the exit watchdog, whichever comes first (review of HOT-59)
+        stop = _once(functools.partial(stop_store, config.pg_dir, host.cluster))
         try:
-            return asyncio.run(
-                _serve(
-                    config,
-                    identity=identity,
-                    host=host,
-                    dsn=dsn,
-                    specs=specs,
-                    hooks=hooks,
-                    open_files=open_files,
-                    arm_exit=arm,
+            result = migrate(dsn)
+            announce("migrate", {"result": result.line})
+            if result.status == "failed":
+                raise RunnerError("migration_failed", result.step)
+            hooks = registry.shutdown_hooks(host.package)
+            for name in config.retired:  # a fixed capacity limit of an older runner.env: once per start, then ignored
+                announce("config.ignored", {"name": name, "reason": "fixed_limit_removed"})
+            announce("run", {"tasks": len(specs), "enrolled": "yes" if identity is not None else "no"})
+
+            timers: list[threading.Timer] = []
+
+            def arm(code: int) -> None:
+                timers.append(exit_watchdog(EXIT_GRACE_S, code, stop, host.stderr))
+
+            try:
+                return asyncio.run(
+                    _serve(
+                        config,
+                        identity=identity,
+                        host=host,
+                        dsn=dsn,
+                        specs=specs,
+                        hooks=hooks,
+                        open_files=open_files,
+                        arm_exit=arm,
+                    )
                 )
-            )
+            finally:
+                for timer in timers:  # the event loop ended in time: the process ends on its own way
+                    timer.cancel()
         finally:
-            for timer in timers:  # the event loop ended in time: the process ends on its own way
-                timer.cancel()
-    finally:
-        stop()
+            stop()
 
 
 def _once(action: Callable[[], None]) -> Callable[[], None]:

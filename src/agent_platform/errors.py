@@ -135,14 +135,11 @@ NEXT: dict[str, str] = {
         "This Mac has no tmux: run `agent-platform local install`, which installs it with Homebrew; without Homebrew "
         "install Homebrew (https://brew.sh) first."
     ),
-    "device_missing": (
-        "This Mac is no execution device of a workgroup yet (see `reason`): run `agent-platform local install`, which "
-        "adds it (one macOS dialog)."
-    ),
     "local_unavailable": (
         "The local session could not be started on this Mac (see `reason`): `socket_dir_unsafe` means the directory "
         "/tmp/dfx-agent-<uid> belongs to another account or is open to others - remove it and run the command again; "
-        "`tmux_failed` means tmux did not start the session - the task exists and fails by itself within a minute."
+        "`tmux_failed` means tmux did not start the session - the task says so; `claude_missing` means there is no "
+        "`claude` on the PATH - install Claude Code and run the command again."
     ),
     "kas_refused": (
         "The KAS API of the mail provider refused the stored KAS login or answered in a form this tool does not read "
@@ -176,6 +173,11 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "The pairing may have completed at the hub while its answer was lost, so the hub may list this agent as "
         "connected although it kept nothing. Ask your user to disconnect it in the settings (Connected agents), "
         "then pair again."
+    ),
+    ("invalid_argument", "org_ambiguous"): (
+        "More than one organization fits (`orgs` names them when known): name one with `--org <org_id>` and, for "
+        "another workgroup than its default one, `--wg <wg_id>`. `agent-platform org list` shows their names; in a "
+        "terminal `agent-platform local install` asks."
     ),
     ("invalid_argument", "owner_root"): (
         "Run `device add` as the account that is to own the device, not as root; if that account may use sudo "

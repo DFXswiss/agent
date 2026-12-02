@@ -109,6 +109,8 @@ SPEC_SESSION_FAILURES = (
     " vm_set_aside"
     # ADR-371 (contracts/changes/HOT-51.md): the hub's watchdog ended the session in a transitional state
     " stalled"
+    # ADR-308 second revision (contracts/changes/E-47-setup.md): no call of a local session's starter's agent
+    " local_unreachable"
 )
 # 03-api.md section 6.1 / 02-data-model.md section 4.
 SPEC_OUTBOX_KINDS = (
@@ -274,6 +276,10 @@ SPEC_EVENT_MATRIX = [
     ("session.file", "wg", "device", "device_assigned_wg_session"),
     ("session.status", "wg", "device", "device_assigned_wg_session"),
     ("session.error", "wg", "device", "device_assigned_wg_session"),  # KOR-40, ADR-064 section 5
+    # the text log of a local session, by its starter (ADR-308 second revision, contracts/changes/E-47-setup.md)
+    ("session.output", "wg", "user", "local_session_starter"),
+    ("session.tool", "wg", "user", "local_session_starter"),
+    ("session.status", "wg", "user", "local_session_starter"),
     ("operation.params", "wg", "device", "device_assigned_wg"),
     ("operation.result", "wg", "device", "device_assigned_wg"),
     ("platform.read", "wg", "device", "device_assigned_wg"),
