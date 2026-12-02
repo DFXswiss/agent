@@ -8,6 +8,7 @@ import { abandonRegistration } from '../../core/account/register';
 import type { AppSession } from '../../core/account/session';
 import type { Identity } from '../../core/crypto/keys';
 import { DeviceKeys } from '../../core/persist/device-key';
+import { pushSignOut } from '../push/start';
 
 const opened = new WeakMap<IDBFactory, Promise<DeviceKeys>>();
 
@@ -77,6 +78,8 @@ export async function rememberBrowser(
  * (`abandonRegistration`) and this browser signs out; true if the invitation is free again at once.
  */
 export async function withdrawRegistration(app: AppSession): Promise<boolean> {
+  // push off first, while the session can still delete this browser's row at the hub
+  await pushSignOut(app.client);
   const released = await abandonRegistration((method, target, options) => app.client.request(method, target, options));
   await app.signOut();
   return released;

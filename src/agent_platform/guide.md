@@ -397,7 +397,6 @@ agent-platform session stop --session <session_id>
 agent-platform session workvm --session <session_id>          # its work VM: state, size, runtime, command runs
 agent-platform session mac --session <session_id>             # its dedicated Macs: waiting, assigned (box), released
 agent-platform mac restore --device <device_id> --box mini-01  # emergency path: DFU restore of a box (its operators)
-agent-platform device profile --device <device_id> --target control --vm arp-48c7da54 --seconds 30  # py-spy (operators)
 agent-platform local install                     # this Mac: tmux and the "DFX Agent" icon on the desktop, no device
 agent-platform local start --attach              # a new local Claude Code session in tmux, registered as a task
 agent-platform local bridge                      # follows this account's local sessions (local start runs it)
@@ -425,9 +424,9 @@ agent-platform browser frames --session <session_id> --output live --follow [--k
 user's desktop. A double click asks for a text; that text is the new task and its first prompt, exactly as with `task
 create`, and the task runs on the platform like every other. The window is a tmux session on this computer with two
 panes: the task's text log from its beginning and live (above) and a prompt line (below; Enter sends, a line ending in
-`\` goes on, `/approve` and `/decline` answer an approval). It says in words when the hub is not reachable, when the
-task waits for a place to run and why, and when the session works, waits for an answer, finished its turn, failed or
-the task closed. Closing the window, sleep or a switched-off computer do not touch the task; `window open <task_id>`
+`\` goes on, a paste is one prompt, `/approve` and `/decline` answer an approval). It says in words when the hub is not
+reachable, when the task waits for a place to run and why, and when the session works, waits for an answer, its pull
+request waits for the merge, it waits for model quota, finished its turn, failed or the task closed. Closing the window, sleep or a switched-off computer do not touch the task; `window open <task_id>`
 shows it again, also for a task created elsewhere. `local …` is the other way: your user's own Claude Code on this
 computer (ADR-308).
 
@@ -781,6 +780,8 @@ endpoint allows is `limit_exceeded` until 00:00 UTC; a switched-off endpoint (pr
 ```sh
 agent-platform notifications list [--unread]
 agent-platform notifications read --all                          # or --id <id> (repeatable)
+agent-platform notifications push-devices                        # apps and browsers that get push notifications
+agent-platform notifications push-remove --id <subscription_id>  # stop push notifications to one of them
 agent-platform quotas                                            # unreadable_since: the login may not read them
 agent-platform quotas [--org <org_id>]                           # with --org: own and operator subscriptions, DFX access, release
 agent-platform subscriptions list                                # every Claude subscription: status, use, remaining quota

@@ -15,6 +15,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -49,8 +50,8 @@ class Mac:
     execs: list[list[str]] = field(default_factory=list)
     said: list[str] = field(default_factory=list)
     answers: list[Any] = field(default_factory=list)
-    """Lines typed in the terminal; an exception class is raised instead (EOFError: Ctrl-D), and so is EOFError when
-    nothing is left."""
+    """Lines typed in the terminal; an exception class is raised instead (EOFError: Ctrl-D, KeyboardInterrupt:
+    Ctrl-C), a function is called with this computer, and EOFError is raised when nothing is left."""
     tty: bool = True
     present: set[str] = field(default_factory=lambda: {TMUX})
     slept: list[float] = field(default_factory=list)
@@ -61,6 +62,8 @@ class Mac:
             answer = self.answers.pop(0) if self.answers else EOFError
             if isinstance(answer, type):
                 raise answer
+            if callable(answer):
+                answer(self)
             return str(answer)
 
         def run(argv: list[str], **_options: Any) -> subprocess.CompletedProcess[str]:
@@ -121,9 +124,20 @@ class Cut:
         self.account.call = call  # type: ignore[method-assign]
 
 
+BURST = window.burst
+"""The real check for a paste (`test_a_paste_is_one_text`); the other tests type line by line."""
+
+
 @pytest.fixture(autouse=True)
 def quick(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(window, "FOLLOW_WAIT_S", 0)
+    monkeypatch.setattr(window, "burst", lambda descriptor=0: False)
+
+
+def closed(mac: Mac) -> None:
+    """The terminal goes away: no terminal any more, and the input ends."""
+    mac.tty = False
+    raise EOFError
 
 
 # --- the program on the desktop ---
@@ -152,11 +166,13 @@ def test_install_puts_the_program_on_the_desktop(tool: Tool, hub: HubFake, accou
     mac.codes["install"] = 1
     with pytest.raises(PlatformError) as failed:
         window.window_install(account_, mac.make(), None, wg)
-    assert (failed.value.code, failed.value.fields["reason"]) == ("tmux_missing", "brew_failed")
+    assert (failed.value.code, failed.value.fields["reason"]) == ("tmux_missing", "window_brew_failed")
+    assert "`agent-platform window install` again" in failed.value.to_json()["next"]
     mac.present = set()
     with pytest.raises(PlatformError) as missing:
         window.window_install(account_, mac.make(), None, wg)
-    assert (missing.value.code, missing.value.fields["reason"]) == ("tmux_missing", "no_homebrew")
+    assert (missing.value.code, missing.value.fields["reason"]) == ("tmux_missing", "window_no_homebrew")
+    assert "local install" not in missing.value.to_json()["next"]
     # with several organizations the question names this program, not local sessions
     assert tool.run("org", "create", "--name", "Acme")[0] == 0
     asked = Mac(tmp_path, answers=["1"])
@@ -389,7 +405,21 @@ def test_log_names_other_people_and_what_it_cannot_open(
     files = {"kind": "prompt", "ts": "2026-12-02T10:00:00.000Z", "author": bob.id,
              "body": {"text": "See the file.", "attachments": [{"object": "x"}]}}  # fmt: skip
     shown = window.render(view, files)
-    assert shown == "\n[10:00:00] You wrote (1 file(s) attached, see the browser):\nSee the file.\n\n"
+    when = window.clock("2026-12-02T10:00:00.000Z")  # the computer's local time, as the window's own lines
+    assert shown == f"\n[{when}] You wrote (1 file(s) attached, see the browser):\nSee the file.\n\n"
+
+
+def test_times_are_the_local_time_of_this_computer(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TZ", "Europe/Zurich")
+    time.tzset()
+    try:
+        assert window.clock("2026-12-02T10:00:00.000Z") == "11:00:00"
+        assert window.clock("2026-07-02T10:00:00.000Z") == "12:00:00"
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+    assert window.clock("not a time") == ""
+    assert window.clock(None) == ""
 
 
 def test_log_says_every_situation_in_words(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:
@@ -401,8 +431,28 @@ def test_log_says_every_situation_in_words(tool: Tool, hub: HubFake, account: Us
          "The task waits for a place to run (capacity_exhausted): All devices are busy"),
         ({"state": "starting", "state_reason": None}, None, "The session is starting in its work VM."),
         ({"state": "working"}, None, "The session works."),
-        ({"state": "working"}, {"task_id": task, "category": "needs_decision"},
+        ({"state": "idle"}, {"task_id": task, "category": "needs_decision", "reason": "question"},
          "The session waits for an answer of a person: write it below"),
+        ({"state": "idle"}, {"task_id": task, "category": "needs_decision", "reason": "approval"},
+         "The session waits for an answer of a person: write it below (/approve or /decline for an approval)."),
+        ({"state": "idle"}, {"task_id": task, "category": "needs_decision", "reason": "merge"},
+         "The session finished its turn; its pull request waits for the merge."),
+        ({"state": "working"}, {"task_id": task, "category": "needs_decision", "reason": "quota_choice"},
+         f"The session waits for model quota; a person may let it go on with DFX access (agent-platform task"
+         f" model-consent --task {task}), otherwise it goes on by itself when the quota is back."),
+        ({"state": "idle"}, {"task_id": task, "category": "needs_decision", "reason": "assigned"},
+         "The task waits for the person it is assigned to."),
+        ({"state": "working"}, {"task_id": task, "category": "blocked", "reason": "quota_wait"},
+         "The session waits for model quota and goes on by itself when the quota is back."),
+        ({"state": "working"}, {"task_id": task, "category": "needs_decision", "reason": "github_connection"},
+         "The task waits for a decision of a person (github_connection); the browser shows which."),
+        ({"state": "idle"}, {"task_id": task, "category": "blocked", "reason": "operation_refused"},
+         "The task is stuck (operation_refused): somebody must push it; the browser shows what."),
+        # the record of another task, and a record that needs nobody, say nothing of their own
+        ({"state": "idle"}, {"task_id": uuid7(), "category": "needs_decision", "reason": "question"},
+         "The session finished its turn and waits for the next prompt."),
+        ({"state": "idle"}, {"task_id": task, "category": "done", "reason": "idle"},
+         "The session finished its turn and waits for the next prompt."),
         ({"state": "idle"}, None, "The session finished its turn and waits for the next prompt."),
         ({"state": "failed", "state_reason": "model_access_unavailable"}, None,
          "The session failed (model_access_unavailable): Connect the model access"),
@@ -446,6 +496,23 @@ def test_log_says_when_the_hub_is_unreachable_and_back(tool: Tool, hub: HubFake,
     assert "== agent.dfx.swiss refused it: hub_refused (forbidden)." in mac.text()
     with pytest.raises(PlatformError):
         window.window_log(signed_in(tool), mac.make(), "x", rounds=1)
+    # Ctrl-C in the log pane is said in words, and the log goes on
+    del hub.hooks[("GET", f"/v1/tasks/{task}")]
+    account_ = signed_in(tool)
+    real = account_.call
+    pressed = [True]
+
+    def interrupted(method: str, path: str, body: Any = None) -> dict[str, Any]:
+        if pressed and "/events" in path:
+            pressed.clear()
+            raise KeyboardInterrupt
+        return real(method, path, body)
+
+    account_.call = interrupted  # type: ignore[method-assign]
+    mac = Mac(tmp_path)
+    assert window.window_log(account_, mac.make(), task, rounds=2)["rounds"] == 2
+    assert window.INTERRUPTED in mac.text()
+    assert "Unreachable" in mac.text()
 
 
 def test_problem_words() -> None:
@@ -476,7 +543,8 @@ def test_a_prompt_of_the_window_is_the_prompt_of_task_prompt(
     assert {event["kind"] for event in shown} == {"prompt"}
     assert {event["author"] for event in shown} == {account.id}
     # queued as every prompt: the window does not claim to be first
-    assert mac.text().count("). The session takes it after the prompts that wait before it, as every prompt") == 3
+    assert mac.text().count("Sent. The session takes it after the prompts that wait before it, as every prompt") == 3
+    assert "position" not in mac.text()
     assert f"agent-platform task queue --task {task} lists them" in mac.text()
     assert mac.text().count("/approve or /decline [comment] answer an approval") == 2  # at the start and for /help
 
@@ -486,16 +554,65 @@ def test_input_keeps_a_prompt_that_was_not_sent(tool: Tool, hub: HubFake, accoun
     task = new_task(tool, wg, "Kept")
     account_ = signed_in(tool)
     Cut(account_, "/prompts", times=3)
-    answers = ["First", "Second", "Second", "", "", "", EOFError, KeyboardInterrupt]
+    # /help while a text is kept replaces nothing
+    answers = ["First", "/help", "Second", "Second", "", "", "", EOFError, KeyboardInterrupt, closed]
     mac = Mac(tmp_path, answers=answers, tty=True)
-    with pytest.raises(KeyboardInterrupt):  # the window is closed
-        window.window_input(account_, mac.make(), task)
+    assert window.window_input(account_, mac.make(), task)["sent"] == 1  # ends when the terminal is gone
     text = mac.text()
-    assert text.count("NOT sent: agent.dfx.swiss is not reachable (network or hub). Your text is kept") == 3
+    assert "Ctrl-C does not close this window" in text  # said in words, and the prompt line went on
+    # no answer of the hub: it may have arrived all the same, and the log above would show it
+    unsure = "NOT confirmed: agent.dfx.swiss is not reachable (network or hub). It may have arrived all the same"
+    assert text.count(unsure) == 3
+    assert text.count("Your text is kept: press Enter on an empty line to send it again") == 3
     # a new text that replaces the kept one says so; the same text again does not
     assert text.count("The text that was not sent is replaced by this one.") == 1
     assert "Ctrl-D does not close this window" in text
     assert chat(tool, task) == ["Kept", "Second"]  # sent with Enter on an empty line, once; "First" was replaced
+    # Ctrl-C while sending: not confirmed, kept, and the prompt line goes on
+    account_ = signed_in(tool)
+    real = account_.call
+    pressed = [True]
+
+    def interrupted(method: str, path: str, body: Any = None) -> dict[str, Any]:
+        if pressed and path.endswith("/prompts"):
+            pressed.clear()
+            raise KeyboardInterrupt
+        return real(method, path, body)
+
+    account_.call = interrupted  # type: ignore[method-assign]
+    mac = Mac(tmp_path, answers=["Third", ""], tty=False)
+    assert window.window_input(account_, mac.make(), task)["sent"] == 1
+    assert "NOT confirmed: Sending was interrupted with Ctrl-C. It may have arrived all the same" in mac.text()
+    assert chat(tool, task)[-1] == "Third"
+    # a refusal of the hub: not sent, with the hub's code and the next step
+    hub.hooks[("POST", f"/v1/tasks/{task}/prompts")] = lambda _body, _request: (403, {"error": "forbidden"})
+    mac = Mac(tmp_path, answers=["Refused"], tty=False)
+    assert window.window_input(signed_in(tool), mac.make(), task)["sent"] == 0
+    assert "NOT sent: agent.dfx.swiss refused it: hub_refused (forbidden)." in mac.text()
+    assert "Your text is kept: press Enter on an empty line" in mac.text()
+
+
+def test_piped_text_is_sent_when_the_input_ends(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:
+    """A text piped into the window (no terminal) ends with the input: the real check for a paste reports the end of a
+    pipe as readable, and the lines read until then are the text."""
+    wg = hub.orgs[next(iter(hub.orgs))].log.state.default_wg
+    reading, writing = os.pipe()
+    os.close(writing)
+    try:
+        assert BURST(reading) is True  # the end of a pipe is readable
+
+        def ended() -> bool:
+            return BURST(reading)
+
+        piped = Mac(tmp_path, answers=["Piped task", "with a second line"], tty=False)
+        created = window.window_new(signed_in(tool), piped.make(), wg, None, ended)
+        assert chat(tool, created["task_id"]) == ["Piped task\nwith a second line"]
+        assert created["opened"] == "none"  # no terminal and no Terminal app: the command is named
+        prompted = Mac(tmp_path, answers=["Piped prompt"], tty=False)
+        assert window.window_input(signed_in(tool), prompted.make(), created["task_id"], ended)["sent"] == 1
+        assert chat(tool, created["task_id"])[-1] == "Piped prompt"
+    finally:
+        os.close(reading)
 
 
 # --- the command line ---
@@ -536,6 +653,43 @@ def test_window_name_and_clean() -> None:
     with pytest.raises(PlatformError):
         window.window_name("s-x")
     assert window.clean("a\x1b[31mb\x07c\x9bd\n\te") == "a[31mbcd\n\te"
+
+
+def test_a_paste_is_one_text(tmp_path: Path) -> None:
+    """The lines of a paste arrive in one burst and stay one text; a line typed after Enter is a text of its own."""
+    waiting = [True, True, False]
+    mac = Mac(tmp_path, answers=["First line", "second line", "third line", "Next"])
+    assert window.read_text(mac.make(), lambda: waiting.pop(0)) == "First line\nsecond line\nthird line"
+    assert window.read_text(mac.make(), lambda: False) == "Next"
+    # the check itself: input that is waiting on the descriptor, and none
+    reading, writing = os.pipe()
+    try:
+        assert BURST(reading) is False
+        os.write(writing, b"more\n")
+        assert BURST(reading) is True
+    finally:
+        os.close(reading)
+        os.close(writing)
+    # the line editor of the questions is the standard library's, where Python has it
+    window.line_editor()
+
+
+def test_the_window_names_its_own_install_for_tmux_and_the_directory(tmp_path: Path) -> None:
+    task = uuid7()
+    lacking = Mac(tmp_path, present=set())
+    with pytest.raises(PlatformError) as missing:
+        window.window_list(lacking.make())
+    assert (missing.value.code, missing.value.fields["reason"]) == ("tmux_missing", "window_tmux")
+    assert "`agent-platform window install`" in missing.value.to_json()["next"]
+    unsafe = tmp_path / "unsafe"
+    (unsafe / f"dfx-agent-{os.getuid()}").mkdir(parents=True, mode=0o755)
+    (unsafe / f"dfx-agent-{os.getuid()}").chmod(0o755)
+    shared = Mac(unsafe)
+    with pytest.raises(PlatformError) as refused:
+        window.window_list(shared.make())
+    assert (refused.value.code, refused.value.fields["reason"]) == ("local_unavailable", "window_socket_dir_unsafe")
+    assert "The task on agent.dfx.swiss is not affected." in refused.value.to_json()["next"]
+    assert window.window_name(task) == f"w-{task}"
 
 
 def test_task_create_takes_a_given_task_id(tool: Tool, hub: HubFake, account: User) -> None:

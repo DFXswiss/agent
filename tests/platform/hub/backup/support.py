@@ -488,6 +488,20 @@ class Estate:
                 "INSERT INTO hub.mailbox_use (credential_id, owner_id, wgs, set_at) VALUES (%s, %s, %s, %s)",
                 (self.mailbox, writer.id, Jsonb([org]), now),
             ),
+            # a browser of the writer that gets push notifications (ADR-456)
+            (
+                "INSERT INTO hub.push_subscription (id, user_id, endpoint, service, p256dh, auth, lang, created_at,"
+                " updated_at) VALUES (%s, %s, %s, 'apple', %s, %s, 'de', %s, %s)",
+                (
+                    new_id(),
+                    writer.id,
+                    f"https://web.push.apple.com/{new_id()}",
+                    b"\x04" + secrets.token_bytes(64),
+                    secrets.token_bytes(16),
+                    now,
+                    now,
+                ),
+            ),
             # model access with fallback (KOR-50): a limit, a snapshot, an issuer, a key and its waiting cost
             (
                 "INSERT INTO hub.quota_limit (owner_id, at, until, readable, device_id, fetched_at)"

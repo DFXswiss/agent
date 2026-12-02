@@ -5,6 +5,9 @@
 - `notifications list`: `GET /v1/notifications?account=1` newest first (with the account-level rows, as the web);
   the hub has no unread filter, so `--unread` filters here; `unread` is the count of `GET /v1/me`.
 - `notifications read`: `POST /v1/notifications/read` with `{ids}` (at most 200) or `{all: true}`.
+- `notifications push-devices`: `GET /v1/me/push-subscriptions`, the installed apps and browsers that get push
+  notifications (malformed rows left out); `notifications push-remove --id`: `DELETE /v1/me/push-subscriptions/{id}`.
+  Subscribing is the browser's own step (its consent and its service worker), so the tool has no command for it.
 - `quotas`: `GET /v1/me/quotas`, the newest row per window (`five_hour`, `seven_day`, `weekly:<model>`), malformed rows
   left out, ordered five hours, week, then by model; no rows: not available. `unreadable_since` (KOR-40): since when
   the subscription refuses the read (a long-lived token of `claude setup-token` may not read quotas; sessions still
@@ -40,6 +43,7 @@ from agent_runner.crypto.ids import is_uuid7
 
 NOTIFICATIONS_PAGE = 50
 READ_MAX = 200
+PUSH_SERVICES = ("apple", "google", "mozilla", "microsoft")
 AUDIT_PAGE = 100
 ACTION_RE = re.compile(r"[a-z_]+(?:\.[a-z_]+)*")
 ACTION_MAX = 96
@@ -114,6 +118,28 @@ def notifications_read(account: Account, ids: list[str], every: bool) -> dict[st
     body: dict[str, Any] = {"all": True} if every else {"ids": [uuid_argument(item) for item in ids]}
     account.call("POST", "/v1/notifications/read", body)
     return {"read": "all" if every else len(ids)}
+
+
+def _push_row(row: dict[str, Any]) -> bool:
+    return (
+        isinstance(row.get("subscription_id"), str)
+        and row.get("service") in PUSH_SERVICES
+        and parsed_time(row.get("created_at")) is not None
+        and (row.get("last_used_at") is None or parsed_time(row.get("last_used_at")) is not None)
+    )
+
+
+def push_devices(account: Account) -> dict[str, Any]:
+    """The push subscriptions of the account (the installed apps and browsers that get push notifications)."""
+    answer = account.call("GET", "/v1/me/push-subscriptions")
+    rows = [row for row in rows_of(answer, "subscriptions") if _push_row(row)]
+    return {"subscriptions": rows}
+
+
+def push_remove(account: Account, subscription: str) -> dict[str, Any]:
+    """Remove one push subscription: that app or browser gets no push notification any more."""
+    account.call("DELETE", f"/v1/me/push-subscriptions/{segment(uuid_argument(subscription))}")
+    return {"removed": subscription}
 
 
 # --- quotas ---
@@ -299,6 +325,14 @@ def _notifications_read(account: Account, args: Any, context: Context) -> dict[s
     return notifications_read(account, args.id, args.all)
 
 
+def _push_devices(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    return push_devices(account)
+
+
+def _push_remove(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    return push_remove(account, args.id)
+
+
 def _quotas(account: Account, args: Any, context: Context) -> dict[str, Any]:
     if args.org is not None:
         return org_quotas(account, args.org)
@@ -341,6 +375,24 @@ def register(tree: Tree) -> None:
     )
     sub.add_argument("--id", action="append", default=[], help="notification ID, repeatable")
     sub.add_argument("--all", action="store_true", help="every notification")
+    tree.command(
+        group,
+        "push-devices",
+        _push_devices,
+        "the installed apps and browsers that get push notifications",
+        example="agent-platform notifications push-devices",
+        words="push geräte handy app browser abo benachrichtigungen devices phone subscriptions",
+        then="agent-platform notifications push-remove --id <subscription_id>",
+    )
+    sub = tree.command(
+        group,
+        "push-remove",
+        _push_remove,
+        "stop push notifications to one app or browser",
+        example="agent-platform notifications push-remove --id <subscription_id>",
+        words="push abschalten entfernen gerät handy stop remove device unsubscribe",
+    )
+    sub.add_argument("--id", required=True, help="subscription_id of `notifications push-devices`")
     sub = tree.command(
         tree.commands,
         "quotas",

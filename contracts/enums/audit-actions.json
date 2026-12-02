@@ -74,6 +74,14 @@
       "group": "notification"
     },
     {
+      "action": "notification.push_subscribe",
+      "group": "notification"
+    },
+    {
+      "action": "notification.push_unsubscribe",
+      "group": "notification"
+    },
+    {
       "action": "invite.lookup",
       "group": "invite"
     },
@@ -1107,6 +1115,14 @@
     },
     {
       "action": "read.me.mailboxes",
+      "group": "read"
+    },
+    {
+      "action": "read.push.key",
+      "group": "read"
+    },
+    {
+      "action": "read.me.push_subscriptions",
       "group": "read"
     },
     {
