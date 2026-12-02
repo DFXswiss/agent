@@ -83,6 +83,8 @@ operator's own key – never the hub's word) and `waiting` (now also organizatio
   migration `0023_no_approval`) and recomputes `org.platform_access` of every organization when the switch changes;
   the projection rebuild does the same. Turning the switch **off** again takes access from every organization without
   an explicit grant at once (new assignments are refused; existing ones stay until an admin removes them, as ADR-026).
+  *Since [ADR-XE50](XE50-platform-devices-serve-every-organization.md) platform access needs no assignment by an
+  admin: every certified platform device joins an organization with platform access by itself.*
 - **Invitations (f).** With `open_platform_invites` on, every user may create platform invitations
   (`POST /v1/platform/invites`, the screen, `agent-platform platform invite`); a user without the role lists and
   revokes only its **own** invitations. The invitation itself stays mandatory (§1 Punkt 1, E-18):

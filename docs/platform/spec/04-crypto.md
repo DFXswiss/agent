@@ -236,7 +236,7 @@ Entry hash = `b64u(SHA-256(canonical(entry)))` (whole entry including signatures
 | `ungrant` | `subject`, `wg` | admin; not for the default workgroup (leave org instead) |
 | `device_assign` | `device`, `wg`, `platform_seq` (platform devices: seq of `device_certify` in the platform log; org devices: absent) | admin; with `platform_seq` only if the org has platform access (ADR-026); not while `device` is assigned to the organization |
 | `device_unassign` | `device`, `wg` | admin; an explicit assignment of `device` to `wg` exists |
-| `device_assign_org` **(new, ADR-075)** | `device`, `platform_seq` (as `device_assign`) | admin; `device` not yet assigned to the organization; with `platform_seq` only if the org has platform access; the hub also requires that every active device member announced `log.org_assign` |
+| `device_assign_org` **(new, ADR-075)** | `device`, `platform_seq` (as `device_assign`) | admin; `device` not yet assigned to the organization; with `platform_seq` only if the org has platform access; the hub also requires that every active device member announced `log.org_assign`. **Or the platform device itself (ADR-XE50):** `by == device`, the device never was a principal of the org, `platform_seq` names a `device_certify` of `device` in the verifier's platform state and `sig` is valid under its signing key (`log_signature` otherwise); at the hub also platform access and a still valid certification (`log_rights`), and every active device announced `log.platform_join` (`409 peer_outdated`) |
 | `device_unassign_org` **(new, ADR-075)** | `device` | admin; `device` assigned to the organization |
 | `remove` | `subject` (user, device or agent) | admin, or `subject == by` (leave), or for an agent: its user or the user's agent (`acting(by)` is the parent); at least one admin must remain; removing a user removes its agent at the same `seq` (ADR-082) |
 | `agent_add` **(new, ADR-082)** | `subject` (agent ID), `user`, `pub{kem,sig}`, `gen`, `cert` | the user or the agent itself (`by == subject`, signed with `pub.sig`); `user` an active user; `cert = Ed25519_user(P‖"agent-cert\0"‖canonical({agent,gen,pub,user,v:1}))` valid under the user's key; `subject` never a principal of the org except the same agent returning with its user and its own `gen`; `gen` greater than every other agent generation of that user in the log; an active agent of the user with a lower `gen` is removed by this entry (its R owed in the batch); otherwise `log_agent` |
@@ -602,6 +602,12 @@ device then stores OK/WK from the package and requests wraps for later epochs vi
    organization's devices (they are recipients), every rotation wraps the new epoch for them. Such a device can read
    every workgroup of the org and the credentials of its members whether or not a task runs there: the assignment
    steers computing capacity for people, but the device itself holds the keys (stated in the assignment dialog).
+6. Without an admin (ADR-XE50, [E-50](../KONZEPT.md#e-50)): a certified platform device appends step 5 itself for
+   every organization with platform access in which it never was a principal - its own `device_assign_org`
+   (`by == device`, signed with the key of its certification, `POST /v1/device/platform-join`). The batch carries no
+   wrap: `OK`, every `WK` and the `CK` of the members who consented reach it by catch-up (§5.11) from every holder -
+   the devices already in the organization within one reconcile run, the members' clients at their next sync. An
+   admin's `remove` or `device_unassign_org` keeps the device out for good (it stays a principal of the log).
 
 ### 5.10 Grant, remove, unpair, rotate
 
@@ -759,7 +765,7 @@ Log: `seq_conflict`, `log_empty`, `log_chain`, `log_genesis`, `log_accept`, `log
 | XSS | CSP, no inline script, keys non-extractable after import | XSS can use keys while the page is open |
 | Compromised Claude Code session | Two sandbox layers (`05-runner.md` §4); no credentials, keys or network in the sandbox | Session can corrupt its own workspace and produce misleading output |
 | Compromised guest agent or VM | VM holds only its workgroup's plaintext and the in-memory model credential of running sessions; no device/scope keys; host only initiates connections | That workgroup's data and the provider credential in use |
-| Compromised runner device | per §5 the user trusts the device with plaintext | All workgroups assigned to the device; mitigated by assigning devices per workgroup and by decertification + rotation |
+| Compromised runner device | per §5 the user trusts the device with plaintext | All workgroups assigned to the device - for a platform device every organization with platform access it joined by itself (ADR-XE50); mitigated by assigning org devices per workgroup, by an admin removing a platform device from the organization, and by decertification + rotation |
 | Support person, the hub or a former support person (ADR-096) | release only by a signed entry of an admin or writer; wraps only to the root-certified keys of the current roster for a released workgroup, never `OK`/`CK`; support writes only prompts and the whiteboard under a `write` release; revocation rotates in the same batch; a role end makes the hub refuse the person at once and owes the rotation of the workgroups whose current epoch it held | what support read stays read; a hub that withholds a role end from clients and still serves the former person keeps it reading until the next rotation (as for decertified devices, hardening with KOR-55); support sees the org log's IDs and public keys |
 | Community (`14-community.md`, ADR-069) | messages end-to-end encrypted under the community key, signed by the author; authors pinned on first sight | Not confidential: every user (and an active hub, which can obtain the key like a new user) reads them; an active hub serving other author keys can forge messages for readers who have not pinned that author yet |
 | Replay of signed requests | time window 120 s + nonce store (reused `agent-request-v1` rules) | – |

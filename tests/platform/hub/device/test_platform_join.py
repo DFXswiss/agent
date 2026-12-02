@@ -1,0 +1,211 @@
+"""U-HUB-device-api (ADR-XE50, rule E-50): a certified platform device joins every organization with platform access by
+itself - `platform_join` of `GET /v1/device/state` names the organizations, `POST /v1/device/platform-join` appends
+the device's own `device_assign_org`, the device is assigned to every workgroup (a scheduling candidate) and the
+organization's device list says it joined by itself."""
+
+from __future__ import annotations
+
+import uuid
+from typing import Any
+
+import pytest
+
+from agent_hub.crypto.encoding import format_time
+from agent_hub.device.features import LOG_ORG_ASSIGN, LOG_PLATFORM_JOIN
+from agent_hub.errors import HubError
+from agent_hub.log.entries import sign_log_entry
+from agent_hub.platformjoin import store
+from tests.platform.hub.device.support import Fleet
+from tests.platform.hub.orgs.support import Actor, World
+
+TARGET = "/v1/device/platform-join"
+Json = dict[str, Any]
+
+
+def announce(world: World, device: Actor, *features: str) -> None:
+    """The features the device announced on its live channel."""
+    with world.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("UPDATE hub.device SET features = %s WHERE id = %s", (list(features), device.id))
+
+
+def ready(world: World, fleet: Fleet) -> tuple[Actor, int]:
+    """A certified platform device of this release."""
+    device, seq = fleet.platform_device()
+    announce(world, device, LOG_ORG_ASSIGN, LOG_PLATFORM_JOIN)
+    return device, seq
+
+
+def offered(fleet: Fleet, device: Actor) -> list[Json]:
+    state = fleet.client(device).get("/v1/device/state").json()
+    found: list[Json] = state.get("platform_join", [])
+    return found
+
+
+def join_entry(world: World, device: Actor, item: Json, **changes: object) -> Json:
+    head = item["log_head"]
+    body = {
+        "org": item["org_id"],
+        "seq": head["seq"] + 1,
+        "prev": head["hash"],
+        "type": "device_assign_org",
+        "by": device.id,
+        "ts": format_time(world.hub.clock()),
+        "v": 1,
+        "device": device.id,
+        "platform_seq": item["platform_seq"],
+        **changes,
+    }
+    return sign_log_entry(body, device.identity.sig)
+
+
+def post(fleet: Fleet, device: Actor, org: str, entry: Json, *, contract: bool = True) -> Any:
+    """`POST /v1/device/platform-join`; `contract` False for a body the contract refuses (the hub's own check)."""
+    extensions = {} if contract else {"contract": False}
+    return fleet.client(device).post(TARGET, json={"org_id": org, "entry": entry}, extensions=extensions)
+
+
+def test_a_platform_device_joins_by_itself(world: World, fleet: Fleet) -> None:
+    draft = world.private_org()
+    device, seq = ready(world, fleet)
+    items = offered(fleet, device)
+    assert [(item["org_id"], item["platform_seq"]) for item in items] == [(draft.id, seq)]
+    assert items[0]["log_head"]["seq"] == 0
+    entry = join_entry(world, device, items[0])
+    response = post(fleet, device, draft.id, entry)
+    assert response.status_code == 200, response.text
+    assert response.json()["head"]["seq"] == 1
+    # a repeat of the stored entry answers the stored head (a runner that lost the answer)
+    again = post(fleet, device, draft.id, entry)
+    assert (again.status_code, again.json()) == (200, response.json())
+    assert offered(fleet, device) == []
+    state = fleet.client(device).get("/v1/device/state").json()
+    assert draft.id in [item["org_id"] for item in state["orgs"]]
+    assert {"org_id": draft.id, "wg_id": draft.default_wg} in state["assigned"]
+    # a scheduling candidate of every workgroup, assigned through the organization
+    rows = world.rows(
+        "SELECT wg_id::text FROM hub.wg_device WHERE device_id = %s AND unassigned_seq IS NULL", device.id
+    )
+    assert [row[0] for row in rows] == [draft.default_wg]
+    audit = world.rows(
+        "SELECT actor_kind, actor_id::text FROM hub.audit WHERE action = 'log.device_assign_org' AND org_id = %s",
+        draft.id,
+    )
+    assert audit == [("device", device.id)]
+    devices = draft.founder.browser.get(f"/v1/orgs/{draft.id}/devices").json()["devices"]
+    assert [(item["device_id"], item["assigned_org"], item["serves"]) for item in devices] == [
+        (device.id, True, {"orgs": 1, "joined_by_itself": True, "sessions": 0, "vms": 0})
+    ]
+
+
+def test_nothing_is_offered_before_the_device_announced_the_feature(world: World, fleet: Fleet) -> None:
+    world.private_org()
+    device, _seq = fleet.platform_device()
+    announce(world, device, LOG_ORG_ASSIGN)
+    assert offered(fleet, device) == []
+    with world.hub.pool.connection() as connection:
+        assert store.joinable(connection, uuid.UUID(device.id), world.hub.config.platform_root_key) == []
+
+
+def test_an_org_with_a_device_of_an_older_release_waits(world: World, fleet: Fleet) -> None:
+    draft = world.private_org()
+    older, older_seq = fleet.platform_device()
+    announce(world, older, LOG_ORG_ASSIGN)
+    draft.add("device_assign", draft.founder, device=older.id, wg=draft.default_wg, platform_seq=older_seq)
+    assert draft.post(draft.founder, draft.wraps(draft.founder, "wg", draft.default_wg, 1, [older])).status_code == 200
+    device, seq = ready(world, fleet)
+    assert offered(fleet, device) == []
+    head = world.rows("SELECT log_head_seq, log_head_hash FROM hub.org WHERE id = %s", draft.id)[0]
+    item = {"org_id": draft.id, "platform_seq": seq, "log_head": {"seq": int(head[0]), "hash": str(head[1])}}
+    response = post(fleet, device, draft.id, join_entry(world, device, item))
+    assert (response.status_code, response.json()["error"]) == (409, "peer_outdated")
+    assert response.json()["detail"]["devices"] == [older.id]
+    announce(world, older, LOG_ORG_ASSIGN, LOG_PLATFORM_JOIN)
+    assert [entry["org_id"] for entry in offered(fleet, device)] == [draft.id]
+
+
+def test_an_org_without_platform_access_is_never_offered(world: World, fleet: Fleet) -> None:
+    draft = world.public_org()
+    device, seq = ready(world, fleet)
+    assert offered(fleet, device) == []
+    head = world.rows("SELECT log_head_seq, log_head_hash FROM hub.org WHERE id = %s", draft.id)[0]
+    item = {"org_id": draft.id, "platform_seq": seq, "log_head": {"seq": int(head[0]), "hash": str(head[1])}}
+    response = post(fleet, device, draft.id, join_entry(world, device, item))
+    assert (response.status_code, response.json()["error"]) == (403, "platform_access_denied")
+
+
+@pytest.mark.parametrize(
+    ("changes", "pointer"),
+    [
+        ({"type": "device_assign"}, "/entry/body/type"),
+        ({"by": "01900000-0000-7000-8000-00000000000a"}, "/entry/body/by"),
+        ({"platform_seq": 0}, "/entry/body/platform_seq"),
+        ({"seq": True}, "/entry/body/seq"),
+    ],
+)
+def test_only_the_devices_own_join_is_taken(world: World, fleet: Fleet, changes: Json, pointer: str) -> None:
+    draft = world.private_org()
+    device, _seq = ready(world, fleet)
+    item = offered(fleet, device)[0]
+    response = post(fleet, device, draft.id, join_entry(world, device, item, **changes), contract=False)
+    assert (response.status_code, response.json()["error"]) == (400, "request_invalid")
+    assert pointer in response.json()["detail"]["pointers"]
+
+
+def test_another_org_in_the_entry_is_refused(world: World, fleet: Fleet) -> None:
+    draft = world.private_org()
+    other = world.private_org()
+    device, _seq = ready(world, fleet)
+    item = next(found for found in offered(fleet, device) if found["org_id"] == draft.id)
+    response = post(fleet, device, other.id, join_entry(world, device, item))
+    assert (response.status_code, response.json()["error"]) == (400, "request_invalid")
+    assert response.json()["detail"]["pointers"] == ["/entry/body/org"]
+
+
+def test_a_body_that_is_no_object_is_refused(world: World, fleet: Fleet) -> None:
+    draft = world.private_org()
+    device, _seq = ready(world, fleet)
+    response = post(fleet, device, draft.id, {"body": [], "sig": "x"}, contract=False)
+    assert (response.status_code, response.json()["detail"]["pointers"]) == (400, ["/entry/body"])
+
+
+def test_a_malformed_entry_is_refused_with_the_format_code(world: World, fleet: Fleet) -> None:
+    draft = world.private_org()
+    device, _seq = ready(world, fleet)
+    entry = join_entry(world, device, offered(fleet, device)[0])
+    entry["body"]["ts"] = "yesterday"
+    response = post(fleet, device, draft.id, entry, contract=False)
+    assert (response.status_code, response.json()["error"]) == (400, "header_invalid")
+
+
+def test_an_org_device_or_a_decertified_device_cannot_join(world: World, fleet: Fleet) -> None:
+    draft = world.private_org()
+    device, seq = ready(world, fleet)
+    item = offered(fleet, device)[0]
+    fleet.platform.post({"type": "device_decertify", "device": device.id})
+    with world.hub.pool.connection() as connection:
+        assert store.joinable(connection, uuid.UUID(device.id), world.hub.config.platform_root_key) == []
+        assert store.certified_seq(connection, uuid.UUID(device.id), world.hub.config.platform_root_key) is None
+    response = post(fleet, device, draft.id, join_entry(world, device, item))
+    assert response.status_code in (401, 403)
+    org_device = world.device("org")
+    with world.hub.pool.connection() as connection, connection.transaction():
+        assert store.certified_seq(connection, uuid.UUID(org_device.id), world.hub.config.platform_root_key) is None
+        with pytest.raises(HubError) as refused:
+            store.join(
+                connection,
+                uuid.UUID(org_device.id),
+                uuid.UUID(draft.id),
+                join_entry(world, org_device, {**item, "platform_seq": seq}),
+                now=world.hub.clock(),
+                root_key=world.hub.config.platform_root_key,
+            )
+    assert refused.value.code == "forbidden"
+
+
+def test_a_device_whose_certification_names_another_device_is_not_certified(world: World, fleet: Fleet) -> None:
+    device, seq = ready(world, fleet)
+    other, _other_seq = ready(world, fleet)
+    with world.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("UPDATE hub.device SET certified_seq = %s WHERE id = %s", (seq, other.id))
+        assert store.certified_seq(connection, uuid.UUID(other.id), world.hub.config.platform_root_key) is None
+        assert store.certified_seq(connection, uuid.UUID(device.id), world.hub.config.platform_root_key) == seq

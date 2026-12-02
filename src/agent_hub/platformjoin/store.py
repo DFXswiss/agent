@@ -1,0 +1,151 @@
+"""A platform device joins every organization with platform access by itself (ADR-XE50, rule E-50).
+
+`joinable(connection, device, root_key)` lists, for an active platform device with a valid certification in the
+verified platform log, at most `PAGE` organizations
+
+- with platform access (`hub.org.platform_access`: private, an explicit `org_platform_access`, else the switch
+  `open_platform_access`; ADR-026, ADR-079),
+- in whose log the device was never a principal (no `hub.org_member` row: an admin's `remove` or
+  `device_unassign_org` keeps the device out for good, and an explicit assignment by an admin stays as it is), and
+- whose active devices have all announced `log.platform_join` and `log.org_assign` (an older runner would stop at the
+  entry; `agent_hub.orgs.append` refuses such a batch with `409 peer_outdated` anyway),
+
+oldest first, each with the head the entry must extend and the `platform_seq` of the device's certification. Nothing
+for an organization device, a device that has not announced the feature itself, or while the platform log is empty.
+
+`join(connection, device, org, entry, now, root_key)` appends exactly one entry: `device_assign_org` with
+`by == device == body.device` and the device's current `platform_seq`, signed by the device (`request_invalid` with the
+pointer otherwise; then the format check of every log entry, `header_invalid`, `non_ascii`). The append is the
+normal one (`append_batch` with the device as appender, no wraps, no events): L1-L8 with `platform_join` at the hub (platform access, valid certification), the projections, the audit row
+`log.device_assign_org` and `peer_outdated`. A repeat of an entry already stored (same hash) answers the stored head
+(`replayed`), so a runner that lost the answer does not see `seq_conflict`.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any, cast
+from uuid import UUID
+
+import psycopg
+
+from agent_hub.audit.recorder import unchanged
+from agent_hub.crypto.errors import CryptoError
+from agent_hub.device.features import LOG_ORG_ASSIGN, LOG_PLATFORM_JOIN
+from agent_hub.errors import HubError
+from agent_hub.log.entries import Head, check_log_entry, entry_hash
+from agent_hub.orgs import logs
+from agent_hub.orgs.append import Appender, AppendResult, append_batch, hub_error
+
+Connection = psycopg.Connection[Any]
+PAGE = 50
+"""Organizations per answer of `joinable`; the next device state names the next ones."""
+
+
+@dataclass(frozen=True)
+class Joined:
+    """The head after the join; `append` is None for a repeat of an entry already stored."""
+
+    head: Head
+    append: AppendResult | None
+
+
+def certified_seq(connection: Connection, device: UUID, root_key: bytes) -> int | None:
+    """The `platform_seq` of the device's valid certification (verified platform log), else None (an organization
+    device, a pending or decertified one)."""
+    row = connection.execute(
+        "SELECT certified_seq FROM hub.device WHERE id = %s AND kind = 'platform' AND state = 'active'", (device,)
+    ).fetchone()
+    if row is None or row[0] is None:
+        return None
+    platform = logs.platform_state(connection, root_key)
+    seq = int(row[0])
+    if platform is None or not platform.valid(seq):
+        return None
+    found = platform.certification(seq)
+    return seq if found is not None and found.device == str(device) else None
+
+
+def joinable(connection: Connection, device: UUID, root_key: bytes) -> list[dict[str, Any]]:
+    """The organizations the device may still join (module docstring), oldest first."""
+    seq = certified_seq(connection, device, root_key)
+    if seq is None:
+        return []
+    own = connection.execute(
+        "SELECT %s = ANY(features) FROM hub.device WHERE id = %s", (LOG_PLATFORM_JOIN, device)
+    ).fetchone()
+    if own is None or not own[0]:
+        return []
+    rows = connection.execute(
+        "SELECT o.id, o.log_head_seq, o.log_head_hash FROM hub.org o"
+        " WHERE o.platform_access"
+        " AND NOT EXISTS (SELECT 1 FROM hub.org_member m WHERE m.org_id = o.id AND m.principal_id = %s)"
+        " AND NOT EXISTS (SELECT 1 FROM hub.org_member m JOIN hub.device d ON d.id = m.principal_id"
+        "   WHERE m.org_id = o.id AND m.kind = 'device' AND m.removed_seq IS NULL"
+        "   AND NOT COALESCE(%s = ANY(d.features) AND %s = ANY(d.features), false))"
+        " ORDER BY o.created_at, o.id LIMIT %s",
+        (device, LOG_PLATFORM_JOIN, LOG_ORG_ASSIGN, PAGE),
+    ).fetchall()
+    return [
+        {"org_id": str(row[0]), "platform_seq": seq, "log_head": {"seq": int(row[1]), "hash": str(row[2])}}
+        for row in rows
+    ]
+
+
+def _invalid(*names: str) -> HubError:
+    return HubError("request_invalid", detail={"pointers": [f"/entry/body/{name}" for name in names]})
+
+
+def _check_entry(device: UUID, org: UUID, entry: dict[str, Any], seq: int) -> int:
+    """The entry is the device's own join of `org` with its current certification; returns its `seq`."""
+    body = entry.get("body")
+    if not isinstance(body, dict):
+        raise HubError("request_invalid", detail={"pointers": ["/entry/body"]})
+    expected = {"type": "device_assign_org", "by": str(device), "device": str(device), "org": str(org)}
+    wrong = sorted(name for name, value in expected.items() if body.get(name) != value)
+    if body.get("platform_seq") != seq:
+        wrong.append("platform_seq")
+    if wrong:
+        raise _invalid(*wrong)
+    found = body.get("seq")
+    if isinstance(found, bool) or not isinstance(found, int):
+        raise _invalid("seq")
+    return found
+
+
+def _stored(connection: Connection, org: UUID, entry: dict[str, Any]) -> Head | None:
+    row = connection.execute(
+        "SELECT seq FROM hub.membership_entry WHERE org_id = %s AND entry_hash = %s", (org, entry_hash(entry))
+    ).fetchone()
+    return None if row is None else Head(int(row[0]), entry_hash(entry))
+
+
+def join(
+    connection: Connection, device: UUID, org: UUID, entry: dict[str, Any], *, now: datetime, root_key: bytes
+) -> Joined:
+    """`POST /v1/device/platform-join` in the caller's transaction (module docstring)."""
+    seq = certified_seq(connection, device, root_key)
+    if seq is None:
+        raise HubError("forbidden")
+    expected_seq = _check_entry(device, org, entry, seq)
+    try:
+        check_log_entry(entry)
+    except CryptoError as error:
+        raise hub_error(error) from None
+    replay = _stored(connection, org, entry)
+    if replay is not None:
+        unchanged()  # a repeat answers the stored head; the join itself was audited (`log.device_assign_org`)
+        return Joined(replay, None)
+    result = append_batch(
+        connection,
+        org_id=org,
+        appender=Appender(str(device), "device"),
+        expected_seq=expected_seq,
+        entries=[entry],
+        wraps=[],
+        events=[],
+        now=now,
+        root_key=root_key,
+    )
+    return Joined(cast(Head, result.head), result)

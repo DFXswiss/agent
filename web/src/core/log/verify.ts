@@ -34,6 +34,10 @@
 //    different from the active release; `support_revoke {wg}` by the same principals while a release is active
 //    (archived workgroups included). Both `log_rights` otherwise. The revocation owes the rotation of the workgroup
 //    (`rotation.lost`).
+// Platform devices (ADR-XE50, E-50): a `device_assign_org` with `by == device` by a device that was never a principal
+// of the org is the device joining by itself (`platformJoin`): L4 under the signing key of the certification its
+// `platform_seq` names in the verifier's platform state (`log_signature` without one); at the hub also platform access
+// and a still valid certification (`log_rights`). Every other `device_assign_org` stays an admin entry.
 // `now` (hub receipt time, unix ms) switches on the checks only the hub can make at append time (invitation expiry,
 // platform access and a still valid certification for `device_assign` of a platform device). A reader replaying
 // the log checks neither. L9 is `checkExtends` (stored heads, `refreshLog`), L10 `needsRefresh`/`requireLh`.
@@ -483,6 +487,45 @@ function deviceAssignOrg(state: OrgState, body: Body, seq: number, ctx: Context)
   });
 }
 
+/** A platform device assigns itself to the organization (ADR-XE50): `device_assign_org` with `by == device` by a
+ * device that was never a principal of the org (an admin's `remove` or `device_unassign_org` keeps it out). */
+export function platformJoin(state: OrgState, body: Body): boolean {
+  return (
+    body.type === 'device_assign_org' &&
+    body.by === body.device &&
+    typeof body.by === 'string' &&
+    !state.principals.has(body.by)
+  );
+}
+
+/** `platformJoin`: L4 under the signing key of the certification `platform_seq` names in the verifier's platform
+ * state (`log_signature` without one), at the hub platform access and a valid certification (`log_rights`). */
+async function join(state: OrgState, body: Body, entry: Body, seq: number, ctx: Context): Promise<OrgState> {
+  const device = body.device as string;
+  const cert = Object.hasOwn(body, 'platform_seq')
+    ? (ctx.platform?.certification(body.platform_seq as number) ?? null)
+    : null;
+  if (cert === null || cert.device !== device || !(await signatureValid(cert.sig, entry.sig, logText(body))))
+    fail('log_signature');
+  rights(ctx.now === null || (ctx.platformAccess && ctx.platform!.valid(cert.seq)));
+  const principal: Principal = {
+    id: device,
+    kind: DEVICE,
+    role: DEVICE,
+    kem: cert.kem,
+    sig: cert.sig,
+    joinedSeq: seq,
+    removedSeq: null,
+    platformSeq: cert.seq,
+    consented: true,
+    ...PLAIN,
+  };
+  return state.with({
+    principals: withEntry(state.principals, device, principal),
+    orgAssignments: withEntry(state.orgAssignments, device, seq),
+  });
+}
+
 function deviceUnassignOrg(state: OrgState, body: Body): OrgState {
   const device = body.device as string;
   rights(state.orgAssigned(device));
@@ -599,6 +642,13 @@ export async function apply(
     after = await genesis(body, data, founder);
   } else if (body.type === 'accept') {
     after = await accept(state, body, data, seq, options.now ?? null);
+  } else if (platformJoin(state, body)) {
+    const ctx = {
+      platform: options.platform ?? null,
+      now: options.now ?? null,
+      platformAccess: !!options.platformAccess,
+    };
+    after = await join(state, body, data, seq, ctx);
   } else {
     // an agent adding itself is not a principal yet: its key is the one it brings (L8 does not apply)
     const self = body.type === 'agent_add' && body.by === body.subject;

@@ -34,6 +34,7 @@ def cap(
     pool: int = 0,
     per_vm: int = 0,
     disk: int | None = None,
+    host_free: int | None = None,
 ) -> Capacity:
     return Capacity(
         vm_memory_budget_mib=budget,
@@ -43,6 +44,7 @@ def cap(
         pool_ready=pool,
         sessions_per_vm=per_vm,
         disk_free_mib=disk,
+        optional={} if host_free is None else {"memory_free_mib": host_free},
     )
 
 
@@ -84,8 +86,30 @@ TABLE: list[tuple[str, list[Candidate], str, int | None]] = [
     ("tie between running VMs: smallest ID", [dev(B, vm="running"), dev(A, vm="running")], A, 2500),
     ("tie between stopped VMs: more free memory", [dev(A, vm="stopped", used=9), dev(B, vm="stopped")], B, 6500),
     ("no free slot and no VM: skipped", [dev(A, free=0, pool=2), dev(B, free=1)], B, 8000),
-    ("no free slot but a running VM: kept", [dev(A, free=0, vm="running"), dev(B, free=8)], A, 2500),
-    ("no free slot but a stopped VM: kept", [dev(A, free=0, vm="stopped"), dev(B, free=8)], A, 6500),
+    # ADR-XE50: a device with the capacity warning goes after every device without it, its VMs notwithstanding
+    ("no free slot but a running VM: the free device first", [dev(A, free=0, vm="running"), dev(B, free=8)], B, 8000),
+    ("no free slot but a stopped VM: the free device first", [dev(A, free=0, vm="stopped"), dev(B, free=8)], B, 8000),
+    ("no free slot but a running VM: kept when alone", [dev(A, free=0, vm="running")], A, 2500),
+    ("no free slot but a stopped VM: kept when alone", [dev(A, free=0, vm="stopped")], A, 6500),
+    # ADR-XE50: the most free RAM of the real host comes before the level, in steps of one session VM (8 GiB)
+    (
+        "more free host RAM beats a running VM",
+        [dev(A, vm="running", host_free=20000), dev(B, host_free=40000)],
+        B,
+        8000,
+    ),
+    (
+        "free host RAM within one VM: the running VM wins",
+        [dev(A, vm="running", host_free=33000), dev(B, host_free=40000)],
+        A,
+        2500,
+    ),
+    (
+        "a runner that reports no host RAM ranks after one that has free RAM",
+        [dev(A, vm="running"), dev(B, host_free=16384)],
+        B,
+        8000,
+    ),
     ("no free slot but a VM in another state: kept", [dev(A, free=0, vm="other"), dev(B, free=0)], A, 8000),
     ("offline device is never chosen", [dev(A, online=False, vm="running"), dev(B, free=1)], B, 8000),
     ("only offline devices", [dev(A, online=False), dev(B, online=False, vm="running")], "device_offline", None),

@@ -6,7 +6,9 @@
   verified `device.profile` of the org scope, `organization` when the verified log assigns it to the whole
   organization (`device_assign_org`, ADR-075 section 5); the hub's list (`GET /v1/orgs/{org}/devices`) only adds
   presence, version, capacity (with its counters and limits), the device's VMs with workgroup and sessions and the
-  hardware name its runner proposed (`name_hint`), and a device the log does not know is not shown. For an admin a
+  hardware name its runner proposed (`name_hint`) and, for a platform device, `serves` (ADR-XE50: the organizations it
+  serves, whether it joined this one by itself, its sessions and VMs), and a device the log does not know is not
+  shown. For an admin a
   device without a label gets that proposal as its label once, without a question (`label_unnamed`, `named`).
 - `device unassign`: `device_unassign` plus the rotation of R (`membership.submit`), then the credential-key check;
   with `--org` instead of `--wg` the end of an assignment to the whole organization (`device_unassign_org`, ADR-075).
@@ -92,7 +94,13 @@ def name_hint(value: object) -> str | None:
 
 def _hub_row(row: dict[str, Any]) -> dict[str, Any]:
     hint = name_hint(row.get("name_hint"))
-    return {**{key: row.get(key) for key in HUB_FIELDS}, **({} if hint is None else {"name_hint": hint})}
+    serves = row.get("serves")
+    return {
+        **{key: row.get(key) for key in HUB_FIELDS},
+        **({} if hint is None else {"name_hint": hint}),
+        # ADR-XE50: a platform device's organizations served, whether it joined this one by itself, its load
+        **({"serves": serves} if isinstance(serves, dict) else {}),
+    }
 
 
 def _hub_rows(account: Account, org: str) -> dict[str, dict[str, Any]]:

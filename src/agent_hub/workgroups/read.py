@@ -18,7 +18,9 @@
   state, presence (`last_seen_at` = the last heartbeat while connected), agent version, capacity, `capacity_low`, the
   workgroups it is assigned to, `assigned_org` (assigned to the whole organization) and `vms` (live VMs of the
   workgroups the user can read, with workgroup and occupying sessions, ordered by VM ID) and `name_hint` (as above);
-  newest enrolment first.
+  newest enrolment first. A platform device also carries `serves` (ADR-XE50, rule E-50): the number of organizations
+  it serves (it joins every organization with platform access by itself), whether it joined this one by itself, and
+  its occupying sessions and live VMs over every organization - counts only, nothing about other organizations.
 
 Both lists are bounded (ADR-086 section 2, `agent_hub.events.paging`): without `before`/`limit` at most `DEVICES_MAX`
 devices (the newest enrolments; `truncated: true` when cut, the candidates are ranked within them), or one page in
@@ -202,14 +204,20 @@ def org_devices(
         vms.setdefault(str(device), []).append(
             {"vm_id": vm_id, "wg_id": str(wg), "state": state, "sessions": int(sessions)}
         )
-    params: dict[str, Any] = {"org": org_id, "limit": window.limit + 1}
+    params: dict[str, Any] = {"org": org_id, "limit": window.limit + 1, "occupying": list(OCCUPYING)}
     rows, more = paging.cut(
         connection.execute(
             "SELECT d.id, d.kind, d.state, p.last_heartbeat_at, d.agent_version, d.capacity,"
             " ARRAY(SELECT a.wg_id FROM hub.wg_device a JOIN hub.wg w ON w.id = a.wg_id WHERE w.org_id = m.org_id"
             " AND a.device_id = d.id AND a.unassigned_seq IS NULL ORDER BY a.wg_id),"
             " EXISTS (SELECT 1 FROM hub.org_device o WHERE o.org_id = m.org_id AND o.device_id = d.id"
-            " AND o.unassigned_seq IS NULL), d.enrolled_at, d.name_hint"
+            " AND o.unassigned_seq IS NULL), d.enrolled_at, d.name_hint,"
+            " (SELECT count(*) FROM hub.org_member x WHERE x.principal_id = d.id AND x.removed_seq IS NULL),"
+            " EXISTS (SELECT 1 FROM hub.org_device o JOIN hub.membership_entry e ON e.org_id = o.org_id"
+            " AND e.seq = o.assigned_seq AND e.by_id = d.id WHERE o.org_id = m.org_id AND o.device_id = d.id"
+            " AND o.unassigned_seq IS NULL),"
+            " (SELECT count(*) FROM hub.session s WHERE s.device_id = d.id AND s.state = ANY(%(occupying)s)),"
+            " (SELECT count(*) FROM hub.vm v WHERE v.device_id = d.id AND v.state <> 'deleted')"
             " FROM hub.org_member m JOIN hub.device d ON d.id = m.principal_id"
             " LEFT JOIN hub.device_presence p ON p.device_id = d.id"
             f" WHERE m.org_id = %(org)s AND m.kind = 'device' AND m.removed_seq IS NULL{_keyset(window, params)}"
@@ -236,6 +244,22 @@ def org_devices(
                 "assigned_org": bool(row[7]),
                 "vms": vms.get(str(row[0]), []),
                 **_name_hint(row[9]),
+                **_serves(row),
             }
         )
     return {"devices": devices, **window.extra((rows[-1][8], str(rows[-1][0])) if more else None)}
+
+
+def _serves(row: tuple[Any, ...]) -> dict[str, Any]:
+    """`serves` of a platform device of `org_devices` (ADR-XE50): the organizations it serves, whether it joined this
+    one by itself, and its occupying sessions and live VMs over every organization; left out for an org device."""
+    if row[1] != "platform":
+        return {}
+    return {
+        "serves": {
+            "orgs": int(row[10]),
+            "joined_by_itself": bool(row[11]),
+            "sessions": int(row[12]),
+            "vms": int(row[13]),
+        }
+    }

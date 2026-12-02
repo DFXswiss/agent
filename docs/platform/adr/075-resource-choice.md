@@ -208,7 +208,8 @@ use the room of the running VMs first.
   (`hub.wrap`); until a key holder has added it the device is skipped with the reason `keys_pending`. Explicit
   assignments carry that wrap in their own batch.
 - Otherwise the device is skipped. Order: (level, most free slots, most free VM memory, smallest device ID), as
-  before. Every placement within one re-scheduling round is booked on the chosen device (a pending session; at
+  before. *Since [ADR-XE50](XE50-platform-devices-serve-every-organization.md) §4 the free room of the device comes
+  first: no capacity warning, then the most free RAM in steps of one session VM, then this order.* Every placement within one re-scheduling round is booked on the chosen device (a pending session; at
   level 3 also a slot and a VM of the workgroup), so equal inputs give equal choices and one free slot does not attract
   every waiting session.
 - With `sessions_per_vm = 0` every running VM always has room: the order is exactly that of 03-api §4.6.2 before.
@@ -246,7 +247,10 @@ belongs to exactly one workgroup for its life). Unassigning or archiving a workg
   After a decertification the admin batch owed by the org (04-crypto §4.7) is `device_unassign_org` (when assigned to
   the organization) plus `device_unassign` for every explicit assignment, plus R. "Exclusive for one workgroup" stays
   the per-workgroup `device_assign`. Clients decide which devices may receive keys only from signed entries of the
-  verified log, never from the hub's lists (`assigned_via`, `assigned_org` are display data). A new platform device serves no organization until an admin assigns it: Contradicts [E-50](../KONZEPT.md#e-50) (everything stored centrally), open in [KONZEPT part D](../KONZEPT.md#d-offen).
+  verified log, never from the hub's lists (`assigned_via`, `assigned_org` are display data). *Since
+  [ADR-XE50](XE50-platform-devices-serve-every-organization.md) ([E-50](../KONZEPT.md#e-50)) a certified platform
+  device needs no admin: it appends its own `device_assign_org` to every organization with platform access in which
+  it never was a principal; an admin's removal keeps it out.*
 - Rights and keys follow from "assigned": the device reads the org scope and every workgroup scope and is eligible for
   the credential key of every member (04-crypto §2, §6.3 W2). The rotation obligation R needs no new rule: after
   `device_unassign_org` it is every workgroup the device can no longer read and the org scope when nothing is left.

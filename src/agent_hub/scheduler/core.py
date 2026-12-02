@@ -20,9 +20,12 @@ workgroup exists (the former `AGENT_HUB_VMS_PER_WG` is ignored): the free resour
   (`Candidate.keys` False) is skipped as well (it could not open the task).
 - A platform device of an org whose credit is used up (`Candidate.unpaid`, KOR-31, ADR-062) is never chosen; own
   devices of the org still are.
-- The rest is ordered by (level, most free slots, most free VM memory budget, smallest device ID); the first one
-  wins. Before that order, a device whose inbox is still catching up on the workgroup's scope
-  (`Candidate.catching_up`: its last pull did not drain the scope, so a new prompt would wait behind older events)
+- The rest is ordered by the free room of the device first (ADR-XE50, rule E-50: sessions, and the work VMs that run
+  beside them, go to the device with the most free room): a device without the capacity warning (`Capacity.low`)
+  before one with it, then the most free RAM of the real host (`Capacity.space_rank`, in steps of one session VM,
+  `SPACE_STEP_MIB`; a runner that does not report it ranks 0), then (level, most free slots, most free VM
+  memory budget, smallest device ID); the first one wins. Before that order, a device whose inbox is still catching
+  up on the workgroup's scope (`Candidate.catching_up`: its last pull did not drain the scope, so a new prompt would wait behind older events)
   goes after every device with room (levels 1-3) and before the level-4 devices. It is still chosen when no other
   device has room: no waiting reason is given for it, because the pull skips the epochs the device never held
   (`agent_hub.device.pull`) and its catch-up is short, while a waiting task would only start later. Estimates:
@@ -50,6 +53,10 @@ ESTIMATE_RUNNING_MS = 2500
 ESTIMATE_STOPPED_MS = 6500
 ESTIMATE_POOL_MS = 3000
 ESTIMATE_CLONE_MS = 8000
+SPACE_STEP_MIB = 8192
+"""The free RAM of two devices counts as equal within one session VM (ADR-075 addendum 5: 8 GiB): within it the
+level decides (a running VM of the workgroup before a new one), so one workgroup does not start a VM on every device
+for a difference that would not hold one more VM."""
 NEW_VM_DISK_MIB = 20480
 """Free disk a new VM needs when the device reports `disk_free_mib` (the default `VM_DISK_GIB` of 20 GiB)."""
 DEVICE_OFFLINE = "device_offline"
@@ -141,6 +148,14 @@ class Capacity:
     def free_memory_mib(self) -> int:
         """The free part of the VM memory budget."""
         return max(self.vm_memory_budget_mib - self.vm_memory_used_mib, 0)
+
+    @property
+    def space_rank(self) -> int:
+        """The free room of the device in the order of the candidates (ADR-XE50, smaller first): minus the RAM the
+        real host has free beyond its reserve (`memory_free_mib`, ADR-364) in steps of `SPACE_STEP_MIB`; 0 for a runner
+        that does not report it (its order stays the one of ADR-075 §3)."""
+        free = self.optional.get("memory_free_mib")
+        return 0 if free is None else -(free // SPACE_STEP_MIB)
 
     @property
     def cpu_short(self) -> bool:
@@ -301,6 +316,8 @@ def ranked(candidates: Iterable[Candidate]) -> list[tuple[Candidate, Fit]]:
         key=lambda pair: (
             pair[1].level == LAST_RESORT,
             pair[0].catching_up,
+            pair[0].capacity.low,
+            pair[0].capacity.space_rank,
             pair[1].level,
             -pair[1].slots_free,
             -pair[0].capacity.free_memory_mib,

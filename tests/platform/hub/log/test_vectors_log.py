@@ -151,6 +151,42 @@ def test_orgwide_log_assigns_every_workgroup() -> None:
     assert not log.states[6].org_assigned(device)
 
 
+def test_platform_device_joins_by_itself() -> None:
+    """ADR-XE50 (E-50): a certified platform device assigns itself to the organization with its own certified key and
+    reads every workgroup, also a later one; after an admin took it out it stays a principal without workgroups."""
+    data = load("log")
+    ctx = context(data)
+    joined = data["platform_join"]
+    log = ctx.log({**joined, "founder": data["founder"]})
+    assert [{"seq": s.seq, "hash": s.head} for s in log.states] == joined["heads"]
+    assert [s.projection() for s in log.states] == joined["projections"]
+    assert [
+        {device: s.device_wgs(device) for device in expected}
+        for s, expected in zip(log.states, joined["device_wgs"], strict=True)
+    ] == joined["device_wgs"]
+    body = cast(dict[str, Any], log.entries[2]["body"])
+    device = str(body["device"])
+    assert body["by"] == device
+    assert verify.platform_join(log.states[1], body)
+    assert not verify.platform_join(log.states[8], body)
+    assert log.states[3].org_assigned(device)
+    assert log.states[3].can_read(device, "wg", str(cast(dict[str, Any], log.entries[3]["body"])["wg"]))
+    assert log.states[3].can_read(device, "org", log.states[3].org)
+    assert not log.states[4].org_assigned(device)
+    assert log.states[4].member(device) is not None
+    assert log.states[4].device_wgs(device) == []
+    names = {case["name"] for case in data["invalid"]}
+    assert {
+        "platform_join_wrong_key",
+        "platform_join_other_certification",
+        "platform_join_without_platform_seq",
+        "platform_join_without_platform_state",
+        "platform_join_after_admin_took_it_out",
+        "platform_join_without_platform_access",
+        "platform_join_decertified",
+    } <= names
+
+
 def test_con02_platform_log_valid() -> None:
     data = load("platform-log")
     log = platform.verify_platform_log(data["logs"]["platform"], data["root"])

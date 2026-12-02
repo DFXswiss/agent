@@ -43,6 +43,11 @@ Support (ADR-096): `support_grant {wg, access}` by an active admin or a user wit
 active release; `support_revoke {wg}` by the same principals while a release is active (archived workgroups
 included). Both `log_rights` otherwise. The revocation owes the rotation of the workgroup (`rotation.lost`).
 
+Platform devices (ADR-XE50, E-50): a `device_assign_org` with `by == device` by a device that was never a principal of
+the org is the device joining by itself (`platform_join`): L4 under the signing key of the certification its
+`platform_seq` names in the verifier's platform state (`log_signature` without one); at the hub also platform access
+and a still valid certification (`log_rights`). Every other `device_assign_org` stays an admin entry.
+
 `now` (hub receipt time) switches on the checks that only the hub can make at append time: invitation expiry and,
 for `device_assign` of a platform device, that the org has platform access (ADR-026, the hub answers
 `platform_access_denied` before; here `log_rights` as backstop) and that the certification named by `platform_seq`
@@ -458,6 +463,35 @@ def _rotate(state: OrgState, body: Body) -> OrgState:
     )
 
 
+def platform_join(state: OrgState, body: Body) -> bool:
+    """A platform device assigns itself to the organization (ADR-XE50): `device_assign_org` with `by == device` by a
+    device that was never a principal of the org (an admin's `remove` or `device_unassign_org` keeps it out)."""
+    by = body.get("by")
+    return body["type"] == "device_assign_org" and by == body.get("device") and state.principals.get(str(by)) is None
+
+
+def _join(state: OrgState, body: Body, entry: Body, seq: int, ctx: _Context) -> OrgState:
+    """`platform_join`: L4 under the signing key of the device's certification named by `platform_seq` in the
+    verifier's platform state (`log_signature` without one), at the hub also platform access and a still valid
+    certification (`log_rights`); the device becomes a principal assigned to the whole organization."""
+    device = cast(str, body["device"])
+    platform_seq = body.get("platform_seq")
+    cert = None if ctx.platform is None or platform_seq is None else ctx.platform.certification(cast(int, platform_seq))
+    if (
+        cert is None
+        or cert.device != device
+        or not signature_valid(b64u_decode(cert.sig), entry["sig"], log_text(body))
+    ):
+        fail("log_signature")
+    _rights(ctx.now is None or (ctx.platform_access and cast(PlatformState, ctx.platform).valid(cert.seq)))
+    principal = Principal(device, DEVICE, DEVICE, cert.kem, cert.sig, seq, platform_seq=cert.seq)
+    return replace(
+        state,
+        principals={**state.principals, device: principal},
+        org_assignments={**state.org_assignments, device: seq},
+    )
+
+
 def _agent_add(state: OrgState, body: Body, entry: Body, seq: int) -> OrgState:
     """`agent_add`: L4 under the user's key (`by == user`) or the agent's own key from the body (`by == subject`, the
     agent is no principal yet), L8 for an author that is a principal, then the agent rule (`log_agent`)."""
@@ -534,6 +568,8 @@ def apply(
         after = _accept(state, body, data, seq, now)
     elif body["type"] == "agent_add":
         after = _agent_add(state, body, data, seq)
+    elif platform_join(state, body):
+        after = _join(state, body, data, seq, _Context(platform, now, platform_access))
     else:
         author = state.principals.get(cast(str, body["by"]))
         if author is None or not signature_valid(b64u_decode(author.sig), data["sig"], log_text(body)):

@@ -13,7 +13,9 @@ Differences that follow from the hub being the appender, not a reader:
   the log rules run (ADR-026); the vector org is seeded as an org with platform access except for that case;
 - genesis cases go through `POST /v1/orgs` semantics (`create_org`), where the founder key is the caller's registered
   identity; `log_empty`, `L3_founder_not_pinned` (a reader's pinned key) and the reader rules L9/L10 have no hub
-  counterpart (the contract requires at least one entry; L10 at the hub is `header_invalid`, tested with events).
+  counterpart (the contract requires at least one entry; L10 at the hub is `header_invalid`, tested with events);
+- a platform device's own join (ADR-XE50) is checked against the hub's platform log, so the reader case without a
+  platform state has no hub counterpart, and the case without platform access is `platform_access_denied`.
 
 The `admit_*` variants (ADR-060) are appended to their prefix of the vector log `admit` against the platform log with
 the identity anchors; every vector principal is registered (erin under the ID derived from its platform invitation)
@@ -56,10 +58,11 @@ USERS = ("alice", "bob", "carol", "dave", "erin", "hub")
 DEVICES = ("device", "dev2", "pdev", "qdev")
 LABELS = {vectors.pid(label): label for label in (*USERS, *DEVICES, *vectors.AGENTS)} | {vectors.uid("erin"): "erin"}
 HUB_CODES = {"L1_seq_gap": "seq_conflict", "L1_duplicate_entry": "seq_conflict"}
-NOT_AT_THE_HUB = {"log_empty", "L3_founder_not_pinned"}
+NOT_AT_THE_HUB = {"log_empty", "L3_founder_not_pinned", "platform_join_without_platform_state"}
 NO_PLATFORM_ACCESS = {
     "assign_without_platform_access": "platform_access_denied",
     "assign_org_without_platform_access": "platform_access_denied",
+    "platform_join_without_platform_access": "platform_access_denied",
 }
 CASES = [case for case in VECTORS["invalid"] if case["op"] in ("verify_log", "append_log")]
 EXCLUDED = frozenset({vectors.pid("qdev")})
@@ -99,7 +102,7 @@ def vector_hub(migrated_db: HubDatabase, hub_pool: Pool, clock: FixedClock) -> I
     for label in DEVICES:
         insert_device(hub_pool, vectors.pid(label), vectors.identity(label), clock(), "platform")
     with hub_pool.connection() as connection, connection.transaction():
-        connection.execute("UPDATE hub.device SET features = '{log.admit,log.org_assign}'")
+        connection.execute("UPDATE hub.device SET features = '{log.admit,log.org_assign,log.platform_join}'")
     yield from start_hub(config, hub_pool, clock)
 
 

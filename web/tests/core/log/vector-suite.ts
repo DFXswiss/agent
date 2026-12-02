@@ -248,6 +248,31 @@ const POSITIVE: Record<string, (data: Any) => Promise<void>> = {
     same(created.canRead(device, 'wg', String(orgwide.entries[5]!.body.wg)), true, 'org device reads a later one');
     same(orgwide.states[6]!.orgAssigned(device), false, 'org assignment ended');
     same(orgwide.states[6]!.assigned(device, String(orgwide.entries[1]!.body.wg)), true, 'explicit stays');
+    // ADR-XE50 (E-50): a certified platform device joins the organization by itself, until an admin takes it out
+    const joined = await ctx.log({ ...data.platform_join, founder: data.founder });
+    same(
+      joined.states.map((s) => ({ seq: s.seq, hash: s.head })),
+      data.platform_join.heads,
+      'platform join heads',
+    );
+    same(
+      joined.states.map((s) => s.projection()),
+      data.platform_join.projections,
+      'platform join projections',
+    );
+    same(
+      joined.states.map((s, i) =>
+        Object.fromEntries(
+          Object.keys(data.platform_join.device_wgs[i]).map((dev) => [dev, s.deviceWgs(dev)]),
+        ),
+      ),
+      data.platform_join.device_wgs,
+      'platform join device workgroups',
+    );
+    const joinBody = joined.entries[2]!.body;
+    same(verify.platformJoin(joined.states[1]!, joinBody), true, 'joins by itself');
+    same(verify.platformJoin(joined.states[8]!, joinBody), false, 'never again after an admin took it out');
+    same(joined.states[3]!.orgAssigned(String(joinBody.device)), true, 'joined device assigned to the org');
     for (const item of data.extends) await checkExtends(item.head, ctx.entries(item));
     for (const item of data.excluded) {
       const state = (await ctx.platform(item))!;

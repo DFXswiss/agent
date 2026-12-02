@@ -1,0 +1,159 @@
+# ADR-XE50: A certified platform device serves every organization with platform access, without an assignment
+
+Status: Accepted (2026-12-02). Amends ADR-075 §3 and §5 (a platform device is no longer assigned only by an admin; the
+order of the devices) and ADR-079 §3 a (platform access no longer waits for an admin's assignment).
+
+- [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [E-11](../KONZEPT.md#e-11), [§3](../KONZEPT.md#k-3)
+- Deviates from DESIGN.md: no
+- Summary: A certified platform device joins every organization with platform access by itself (its own signed
+  `device_assign_org`), its keys come by the existing catch-up, the hub places sessions on the device with the most
+  free room, and the device list shows whom a platform device serves and how much runs on it
+
+## Context
+
+- Rule [E-50](../KONZEPT.md#e-50): everything is available on every device of the platform without a step per
+  device. On 2026-12-02 a second platform device came to the platform. It served only the organization an admin had
+  assigned it to (ADR-075 §5, ADR-079 §3 a); the private organizations of the members and the organizations of the
+  customers got nothing from it, and the hub could not place their sessions there while the first device was full.
+- Built state: a device is a recipient of an organization's keys (04-crypto.md §6.3 W2) and a scheduling candidate
+  only through a signed entry of an admin (`device_assign`, `device_assign_org`). Clients take the recipients from the
+  verified log, never from the hub's lists, so the hub alone cannot add a device anywhere.
+- Coordination: the task "E-50 Weg A" makes the personal credentials (`CK`) of every person available on every
+  platform device through a shared platform key. This ADR changes nothing about `CK`, so there is no second
+  mechanism for it (section 3).
+
+## Decision
+
+### 1. The device joins by itself
+
+- **Rule (L5, all verifiers: hub, runner, web client, agent tool).** A `device_assign_org` whose author is the device
+  itself (`by == device`) is valid when the device was never a principal of the organization and the entry is signed
+  with the signing key of the certification `platform_seq` names in the verifier's verified platform log
+  (`log_signature` otherwise: without a platform state, without `platform_seq`, another device's certification or
+  another key). At the hub the organization must have platform access (ADR-026, ADR-079: private, an explicit
+  `org_platform_access`, else the switch `open_platform_access`) and the certification must still be valid
+  (`log_rights`). The device then is a principal assigned to the whole organization, exactly as after an admin's
+  `device_assign_org`. Every other `device_assign_org` stays an admin entry. No new entry type, no new field of the
+  state, no migration (`agent_hub.log.verify.platform_join`, the runner copy, `web/src/core/log/verify.ts`).
+- **The hub offers, the device signs.** `GET /v1/device/state` names, for an active platform device with a valid
+  certification that announced `log.platform_join`, up to 50 organizations with platform access in which it was never
+  a principal and whose active devices all announced `log.platform_join` and `log.org_assign` (`platform_join`:
+  `{org_id, platform_seq, log_head}`, oldest first). The runner's reconcile step `platformjoin` (after the catch-up)
+  signs its own entry at that head and sends it to `POST /v1/device/platform-join` (`device`). The hub appends it with
+  the normal append (`append_batch`: L1-L8, projections, audit `log.device_assign_org`, `409 peer_outdated` while a
+  device of the organization has not announced `log.platform_join`) and publishes it like every append; the `log`
+  hint starts the catch-up of every holder and `log.appended` re-schedules the waiting tasks. A repeat of a stored
+  entry answers the stored head.
+- **An admin keeps the last word.** The device joins only an organization in which it was never a principal. An
+  admin who does not want it removes it (`remove`) or ends its assignment (`device_unassign_org`, with the rotation
+  R as before): it stays a principal (removed or without workgroups) and never comes back by itself. An admin's
+  explicit assignment of a device to some workgroups stays as it is (the device does not join that organization a
+  second time). An organization without platform access (`org_platform_access` `granted: false`, or the switch off
+  for a team organization without an entry) gets no platform device at all, as before.
+- **Existing assignments stay valid.** Nothing is rewritten; a device an admin assigned keeps that assignment.
+
+### 2. Keys: the existing catch-up, nothing new
+
+A device assigned to the whole organization is a W2 recipient of the current organization key `OK` and of every
+workgroup key `WK` (04-crypto.md §6.3, unchanged). After the join every holder adds the wraps it may create by the
+catch-up of §5.11, without anybody acting:
+
+- **the devices already in the organization** (runner step 80): the first platform device holds the keys of every
+  organization it serves, so a second device gets them within one reconcile run of the first one after the `log`
+  hint - seconds;
+- **the members' clients** (browser, agent tool) at their next sync: for an organization that no device served yet,
+  which is also the moment a member creates a task there.
+
+Until a wrap is there the scheduler skips the device for that workgroup (`keys_pending`, ADR-075 §3), so a task never
+starts on a device that cannot open it. The wraps are HPKE to the device's X25519 key from the verified platform log;
+the hub stores ciphertext only and cannot wrap.
+
+Why this is the simplest secure way, measured against the key model (04-crypto.md, key-model.md):
+
+- **Who authorizes.** Before: the platform root certifies the device, an admin's signature assigns it. Now: the root
+  certifies the device, the organization's platform access is signed (the founder's `genesis` for a private
+  organization, the root's `org_platform_access` or switch for a team organization), and the device's own key from
+  that certification signs the join. Every input is a signature every verifier checks against its own verified logs;
+  the hub's word decides nothing. The hub cannot add a device (it holds no device key) and cannot move a join to
+  another organization or position (the entry binds `org`, `seq`, `prev`).
+- **No new key, no new recipient class.** The device becomes an ordinary principal of the organization log, so every
+  existing rule applies unchanged: W1-W3, the rotation obligation R, the exclusion of decertified devices
+  (`PlatformState.excluded`), E5 for its events, the batch rules.
+- **Not chosen:** a shared key for organization and workgroup keys (the platform key of "Weg A" also for `OK`/`WK`):
+  it would be a second path to the same keys beside the catch-up that every organization device already uses, and it
+  would need a new recipient kind in every wrap rule. A recipient class "every certified platform device" without a
+  log entry (like the support roster of ADR-096): every event check, every device route and every projection would
+  need a second source of members. An admin's client that assigns every new platform device automatically
+  (`ensureDevice` extended): it needs an admin online, so an organization whose admins are away would never get the
+  device, which contradicts E-50.
+
+### 3. Personal credentials (`CK`): unchanged here
+
+The W2 rule for the `cred` scope is not changed: a device assigned to a workgroup of an organization in which the
+owner consented is eligible for the owner's `CK`, so a joined device is eligible like an assigned one, and holders
+wrap `CK` for it by the existing catch-up. Making `CK` available on every platform device, also for members admitted
+without consent (ADR-060), is the platform key of the task "E-50 Weg A"; it covers every platform device at once and
+needs nothing from this ADR. Once it is built, the per-device wraps of `CK` for platform devices are no longer needed
+for availability; whether they stay is that task's decision.
+
+### 4. Placement: the device with the most free room
+
+The order of the candidates (ADR-075 §3, `agent_hub.scheduler.core.ranked`) puts the free room of the device first:
+a device without the capacity warning (`capacity_low`) before one with it, then the most free RAM of the real host
+beyond its reserve (`memory_free_mib`, ADR-364), in steps of one session VM (8 GiB; a runner of an older release that
+does not report it ranks as if it had none free, so its order stays the one of ADR-075 §3), then the existing order
+(level, free slots, free VM memory, device ID). Within one
+step the level still decides, so a workgroup's running VM is used before a new VM is started elsewhere for a
+difference that would not hold one more VM. Work, browser and test VMs of a session run on the session's device
+(13-work-vm.md), so they follow the same choice. The waiting reasons, refusals (level 4) and the device a person
+chose are unchanged.
+
+### 5. Visible
+
+`GET /v1/orgs/{org}/devices` adds to every platform device `serves {orgs, joined_by_itself, sessions, vms}`: how
+many organizations it serves, whether it joined this organization by itself, and its occupying sessions and live VMs
+over every organization - counts only, nothing about other organizations. The device list of the web client shows
+it ("Serves N organizations with platform access · S sessions running in V VMs", and "Joined by itself, without an
+assignment by an admin").
+
+### 6. Rollout and the way back
+
+1. Hub and web client of this release first: until a runner announces `log.platform_join` nothing changes.
+2. Runner update on the platform devices: each announces the feature and, within one reconcile run (30 s, 50
+   organizations per run), joins every organization with platform access it never was a principal of; the devices
+   already there wrap the keys for it. Organizations with an organization device of an older release are offered only
+   once that device is updated (`peer_outdated` otherwise).
+3. Agent tools: an older agent tool refuses a log with such an entry (`log_signature`) until it is updated, as with
+   ADR-075; the update is a rollout step for its users. The web client comes with the hub.
+4. Way back: the entries stay in the logs. A runner, web client or agent tool older than this release cannot read
+   those logs any more, so the platform devices are not downgraded below it. An admin removes a device from an
+   organization as before; a decertification makes the hub mark every organization of the device
+   `rotation_pending`, and the next admin client sends `device_unassign_org` + R as for every platform device.
+
+### 7. What changes for trust (threat model, 04-crypto.md §9)
+
+- A platform device now holds the keys of every organization with platform access, not only of those whose admin
+  assigned it. That is the purpose of E-50: platform devices are run by the operator, and an organization with
+  platform access already trusts "a platform device" with the plaintext of what runs there (A7). The residual risk of
+  a compromised runner device grows from "the organizations that assigned it" to "every organization with platform
+  access"; the mitigation stays decertification plus rotation, and an admin may remove a platform device from the
+  organization for good.
+- The operator's certification now suffices to put a device into every such organization. Before, an admin's
+  signature was needed as well. A false certification (the root key) was already a total compromise of the platform
+  devices; the residual risk is unchanged in kind and stated here.
+- A taken-over hub can withhold `platform_join` (the device then serves fewer organizations) or name a wrong head
+  (the entry is refused); it cannot make a device join an organization without platform access, because every
+  verifier checks the signatures and the hub's own append checks the access.
+
+## Consequences
+
+- A new platform device serves every organization with platform access a few seconds after its runner is updated,
+  without an admin; the scheduler uses it as soon as it has the keys of a workgroup.
+- An admin's removal of a platform device holds for good; an organization that wants no platform device at all asks
+  the operator for `org_platform_access` `granted: false` (team organizations).
+- Logs with a join cannot be read by runners, web clients and agent tools of an older release (feature gate for
+  devices, rollout step for agent tools).
+
+## Deviation from DESIGN.md
+
+None beyond ADR-001.

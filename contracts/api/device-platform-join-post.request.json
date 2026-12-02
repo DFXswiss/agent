@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-platform-join-post.request.json",
+  "title": "POST /v1/device/platform-join request",
+  "description": "Body of POST /v1/device/platform-join (03-api.md section 6.1, ADR-XE50): a certified platform device joins an organization with platform access by itself; the entry is its own device_assign_org (by == device, platform_seq of its valid certification), signed with the key of that certification and extending the head named in platform_join of GET /v1/device/state.",
+  "type": "object",
+  "properties": {
+    "org_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "entry": {
+      "type": "object",
+      "description": "device_assign_org entry of the membership log signed by the device itself (04-crypto.md section 4.7)",
+      "properties": {
+        "body": {
+          "$ref": "../common.json#/$defs/log_body_device_assign_org"
+        },
+        "sig": {
+          "$ref": "../common.json#/$defs/b64u_64"
+        }
+      },
+      "required": [
+        "body",
+        "sig"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "org_id",
+    "entry"
+  ],
+  "additionalProperties": false
+}

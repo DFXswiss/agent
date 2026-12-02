@@ -136,7 +136,24 @@ export interface HubDevice {
   readonly vms?: readonly DeviceVm[];
   /** The hardware name the device's runner proposed (`name-hint.ts`), absent while none is known. */
   readonly name_hint?: string;
+  /** Platform devices (ADR-XE50, E-50): whom the device serves and how much runs on it (counts only). */
+  readonly serves?: DeviceServes;
 }
+
+/** `serves` of a platform device: organizations served, joined this one by itself, sessions and VMs on it. */
+export interface DeviceServes {
+  readonly orgs: number;
+  readonly joined_by_itself: boolean;
+  readonly sessions: number;
+  readonly vms: number;
+}
+
+const isDeviceServes = (value: unknown): value is DeviceServes =>
+  isRecord(value) &&
+  count(value.orgs) &&
+  typeof value.joined_by_itself === 'boolean' &&
+  count(value.sessions) &&
+  count(value.vms);
 
 /** The row with its proposal checked: a malformed `name_hint` is dropped, never the row. */
 function hubDevice(row: HubDevice): HubDevice {
@@ -157,7 +174,8 @@ const isHubDevice = (value: unknown): value is HubDevice =>
   Array.isArray(value.assigned_wgs) &&
   value.assigned_wgs.every((wg) => typeof wg === 'string') &&
   (value.assigned_org === undefined || typeof value.assigned_org === 'boolean') &&
-  (value.vms === undefined || (Array.isArray(value.vms) && value.vms.every(isDeviceVm)));
+  (value.vms === undefined || (Array.isArray(value.vms) && value.vms.every(isDeviceVm))) &&
+  (value.serves === undefined || isDeviceServes(value.serves));
 
 /**
  * One page of `GET /v1/orgs/{org}/devices` below `before` (null: the newest enrolments; `pages.ts`), pages of

@@ -81,6 +81,31 @@ def test_list_and_rename(tool: Tool, hub: HubFake, account: User) -> None:
     assert tool.run("device", "list", "--org", org)[1]["reason"] == "response_invalid"
 
 
+def test_list_shows_whom_a_platform_device_serves(tool: Tool, hub: HubFake, account: User) -> None:
+    """ADR-XE50: the hub's `serves` of a platform device (organizations, joined by itself, sessions, VMs) is shown."""
+    org = private_org(hub, account)
+    wg = hub.orgs[org].log.state.default_wg
+    device, _seq = assign(tool, hub, wg)
+    serves = {"orgs": 3, "joined_by_itself": False, "sessions": 2, "vms": 1}
+    row = {
+        "device_id": device,
+        "kind": "platform",
+        "state": "active",
+        "online": True,
+        "last_seen_at": None,
+        "agent_version": "1.0.0",
+        "capacity": {},
+        "capacity_low": False,
+        "assigned_wgs": [wg],
+        "assigned_org": False,
+        "vms": [],
+        "serves": serves,
+    }
+    hub.hooks[("GET", f"/v1/orgs/{org}/devices")] = lambda b, r: (200, {"devices": [row]})
+    listed = tool.run("device", "list", "--org", org)[1]["orgs"][0]
+    assert listed["devices"][0]["hub"]["serves"] == serves
+
+
 def test_list_names_devices_without_a_label_by_their_hardware_once(tool: Tool, hub: HubFake, account: User) -> None:
     org = private_org(hub, account)
     wg = hub.orgs[org].log.state.default_wg
