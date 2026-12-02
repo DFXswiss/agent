@@ -36,9 +36,8 @@ OTHER_CLAUDE_ID = "11111111-2222-4333-8444-666666666666"
 OTHER_SESSION = "01a1ee56-6000-7003-8f1b-3406910000aa"
 CONTRACTS = Path(__file__).resolve().parents[4] / "contracts"
 AT = "2026-11-21T12:00:05.000Z"
-TERMINAL_TEXT = "terminal-frame-7c1e9a"
-"""The screen text of an older guest's terminal record (E-46): unique, so finding it means it was stored (a short
-text such as "hi" also occurs in field names like `thinking_tokens`)."""
+TERMINAL_TEXT = "frame-of-an-old-terminal-record"
+"""The output of a terminal record of an older guest: it must never leave the device (KONZEPT E-46)."""
 # the journal loop of a daemon sees the handlers of every area; `usage` belongs to the model area (RUN-12)
 HANDLERS = {**SESSION_HANDLERS, **MODEL_HANDLERS}
 

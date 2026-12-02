@@ -80,6 +80,10 @@ PAGES: dict[str, tuple[str, bytes]] = {
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
+    # Chromium opens connections ahead that carry no request; without a read timeout their thread waits for the browser
+    # to close them and outlives the test (`threadcheck`, HOT-15)
+    timeout = 2
+
     def do_GET(self) -> None:
         path = self.path.split("?", 1)[0]
         if path == "/welcome":

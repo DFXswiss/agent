@@ -1,0 +1,9 @@
+{
+  "operation_id": "0193002d-0000-7000-8000-0000000000b3",
+  "type": "github.bundle",
+  "params": {
+    "repo": "example-org/example-repo",
+    "ref": "0123456789abcdef0123456789abcdef01234567",
+    "base": "develop"
+  }
+}

@@ -7,7 +7,8 @@
 // - "Finished today" (`done_since`, since local midnight) stands beside them and is not part of the sum: a finished task
 //   that is not closed also counts in "No agent".
 // - "Stuck" (`blocked`) is only a part of "No agent" (every `blocked` record is open), shown as "of which …".
-// - The numbers are summed over every organization of the user whose counters are known.
+// - The numbers are summed over every organization of the user whose counters are known; the list below a tile shows
+//   the tasks of the shown organization only, so where the tile counts more the list names the split (`tileSplit`).
 // - A tile names the list that shows exactly its tasks of one organization (`tileList`): an open tile the list of its
 //   overview (`OVERVIEW_LIST`), "Finished today" the list of the situation filter "done" (`situationList`).
 import {
@@ -67,6 +68,32 @@ export function tileCounts(
     blocked: sum('blocked'),
   };
   return { ...counts, open: counts.waiting + counts.no_agent + counts.working };
+}
+
+/** A tile's number split into the shown org (`here`, what its list shows) and every org of the tile (`total`). */
+export interface TileSplit {
+  readonly here: number;
+  readonly total: number;
+}
+
+/**
+ * The number of `tile` in `org` and in all `orgs` (06-web.md section 4.0: the list below a tile shows the shown org's
+ * tasks, the tile counts every org; where they differ the list says so); null while the counters of `org` are unknown.
+ * `lead` counts the entries that stand both in the tile and at the head of the list (the subscriptions that need
+ * their owner in "Needs a decision"), so the split adds up to the tile's number.
+ */
+export function tileSplit(
+  tile: Tile,
+  org: string,
+  orgs: readonly string[],
+  summaries: Readonly<Record<string, AttentionSummary>>,
+  lead = 0,
+): TileSplit | null {
+  const shown = summaries[org];
+  if (shown === undefined) return null;
+  const all = new Set([org, ...orgs]);
+  const total = [...all].reduce((sum, id) => sum + (summaries[id]?.[TILE_FIELD[tile]] ?? 0), 0);
+  return { here: shown[TILE_FIELD[tile]] + lead, total: total + lead };
 }
 
 /** The open tasks of one org's counters (the sum of its open tiles). */
