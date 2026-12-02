@@ -21,7 +21,12 @@ workgroup exists (the former `AGENT_HUB_VMS_PER_WG` is ignored): the free resour
 - A platform device of an org whose credit is used up (`Candidate.unpaid`, KOR-31, ADR-062) is never chosen; own
   devices of the org still are.
 - The rest is ordered by (level, most free slots, most free VM memory budget, smallest device ID); the first one
-  wins. Estimates: level 1 2500 ms, level 2 6500 ms, level 3 3000 ms with `pool_ready > 0` and 8000 ms without.
+  wins. Before that order, a device whose inbox is still catching up on the workgroup's scope
+  (`Candidate.catching_up`: its last pull did not drain the scope, so a new prompt would wait behind older events)
+  goes after every device with room (levels 1-3) and before the level-4 devices. It is still chosen when no other
+  device has room: no waiting reason is given for it, because the pull skips the epochs the device never held
+  (`agent_hub.device.pull`) and its catch-up is short, while a waiting task would only start later. Estimates:
+  level 1 2500 ms, level 2 6500 ms, level 3 3000 ms with `pool_ready > 0` and 8000 ms without.
 - Nothing usable: `capacity_exhausted`, or `keys_pending` when only devices without the key had room;
   `credit_exhausted` when an online device was skipped for the credit (the task waits and is placed once credit is
   added). With a chosen device (`pinned`) the reasons are `placement_offline` and `placement_full`; with a chosen VM
@@ -197,6 +202,9 @@ class Candidate:
     """A chosen VM (only its room counts); None when no VM is chosen or the chosen one is gone."""
     unpaid: bool = False
     """A platform device while the org's credit is used up (KOR-31, ADR-062): never chosen."""
+    catching_up: bool = False
+    """The device's inbox is still catching up on the workgroup's scope (its last pull did not drain it): another
+    device with room goes first."""
 
     def considered(self) -> list[Vm]:
         """The VMs whose room counts, in the order pending sessions use it (running, other, stopped; then by ID)."""
@@ -268,7 +276,14 @@ def ranked(candidates: Iterable[Candidate]) -> list[tuple[Candidate, Fit]]:
     usable = [(item, fit) for item, fit in found if fit.level > 0]
     return sorted(
         usable,
-        key=lambda pair: (pair[1].level, -pair[1].slots_free, -pair[0].capacity.free_memory_mib, pair[0].device_id),
+        key=lambda pair: (
+            pair[1].level == LAST_RESORT,
+            pair[0].catching_up,
+            pair[1].level,
+            -pair[1].slots_free,
+            -pair[0].capacity.free_memory_mib,
+            pair[0].device_id,
+        ),
     )
 
 
