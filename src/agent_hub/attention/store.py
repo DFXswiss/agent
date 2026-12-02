@@ -131,9 +131,11 @@ _INPUTS = (
     # the person a `todo` task waits for when it is not its owner (ADR-351)
     " CASE WHEN t.status = 'todo' AND t.assignee_id <> t.owner_id THEN t.assignee_id END,"
     # a pull request the task opened (a link of a session) that is neither merged nor closed (HOT-53, rule 6)
-    " EXISTS (SELECT 1 FROM hub.pr_link l WHERE l.task_id = t.id AND l.session_id IS NOT NULL AND l.outcome IS NULL)"
+    " EXISTS (SELECT 1 FROM hub.pr_link l WHERE l.task_id = t.id AND l.session_id IS NOT NULL AND l.outcome IS NULL),"
+    # the main session runs on its starter's own computer, which is no device (ADR-308 second revision)
+    " COALESCE(m.local_session, false)"
     " FROM hub.task t"
-    " LEFT JOIN LATERAL (SELECT id, state, state_reason, wait_until, dfx_choice FROM hub.session"
+    " LEFT JOIN LATERAL (SELECT id, state, state_reason, wait_until, dfx_choice, local_session FROM hub.session"
     " WHERE task_id = t.id AND depth = 0"
     " ORDER BY created_at DESC, id DESC LIMIT 1) m ON TRUE"
     " CROSS JOIN LATERAL (SELECT COALESCE(bool_or(depth = 0 AND state = 'working'), false) AS main_working,"
@@ -174,7 +176,8 @@ def read_inputs(connection: Connection, task_id: UUID | str, now: datetime) -> R
         connection.execute(_INPUTS, {"task": task_id, "running": list(RUNNING_OPERATION_STATES)}).fetchone(),
     )
     state, reason, state_at, main_id, main_state, main_reason, wait_until, dfx_choice, consent, org_id = row[:10]
-    turn, prompt, main_working, subagent_working, total, active, running, device, assigned_to, pulls_open = row[10:]
+    turn, prompt, main_working, subagent_working, total, active, running, device, assigned_to, pulls_open = row[10:20]
+    main_local = row[20]
     last_turn: tuple[Operation, ...] = ()
     if turn is not None:
         found = connection.execute(
@@ -207,6 +210,7 @@ def read_inputs(connection: Connection, task_id: UUID | str, now: datetime) -> R
         credit_exhausted=_credit_exhausted(connection, (main_state, main_reason, wait_until, org_id), now),
         assigned_to=assigned_to,
         pulls_open=bool(pulls_open),
+        main_local=bool(main_local),
     )
     return Read(inputs, int(total), int(active), state_at)
 

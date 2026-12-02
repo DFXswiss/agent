@@ -397,8 +397,9 @@ agent-platform session stop --session <session_id>
 agent-platform session workvm --session <session_id>          # its work VM: state, size, runtime, command runs
 agent-platform session mac --session <session_id>             # its dedicated Macs: waiting, assigned (box), released
 agent-platform mac restore --device <device_id> --box mini-01  # emergency path: DFU restore of a box (its operators)
-agent-platform local install                     # this Mac: tmux, the device, the "DFX Agent" icon on the desktop
+agent-platform local install                     # this Mac: tmux and the "DFX Agent" icon on the desktop, no device
 agent-platform local start --attach              # a new local Claude Code session in tmux, registered as a task
+agent-platform local bridge                      # follows this account's local sessions (local start runs it)
 agent-platform local list                        # the local sessions of this Mac
 agent-platform local open <session_id>           # attach a terminal to a local session again
 agent-platform local input <session_id> "Run the tests again."   # a text message to a live local session, from anywhere

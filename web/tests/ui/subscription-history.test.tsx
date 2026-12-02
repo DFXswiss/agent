@@ -1,6 +1,6 @@
 // U-WEB-ui-subscriptions (SUB-HISTORY, ADR-091 sections 3c and 3d): the course of "net free" at the very top of
 // `/subscriptions` – one line per provider (uPlot replaced here, drawn in the browser specs), the data table with the
-// exact values, the range switch (24 h, 7, 30, 90 days), the switch "Fable" of the page, loading, failure and reload,
+// exact values, the range switch (1 h, 5 h, 24 h, 7, 30, 90 days), the switch "Fable" of the page, loading, failure and reload,
 // the refresh, and answers that arrive after the page was left; the preview of the next 7 days with its switch, its
 // sentence, its rows in the data table and its milestones. The data come from the fake hub routes.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -9,7 +9,7 @@ import { createI18n } from '../../src/core/i18n';
 import { seriesWindow } from '../../src/core/monitoring/series';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setPhase } from '../../src/core/store/slices/session';
-import { historyRange } from '../../src/core/subscriptions/history';
+import { historyRange, historyTarget } from '../../src/core/subscriptions/history';
 import { PREVIEW_MS } from '../../src/core/subscriptions/preview';
 import { KIND } from '../../src/core/subscriptions/subscriptions';
 import { I18nProvider } from '../../src/ui/i18n';
@@ -230,6 +230,45 @@ describe('the course of "net free"', () => {
     expect(screen.getByTestId('subscriptions.preview.milestones')).toHaveTextContent(
       'Wann wieder frei – ohne weiteren Verbrauch',
     );
+  });
+
+  it('offers 1 and 5 hours in 5-minute steps before the four ranges, by click and by arrow key', async () => {
+    const t = await world();
+    t.client.on(HISTORY, () => course());
+    page(t);
+    const section = await screen.findByTestId('subscriptions.history');
+    await within(section).findByTestId('uplot');
+    // the course alone (the switch "Preview next 7 days" off): the table holds the measured steps only
+    fireEvent.click(within(section).getByTestId('subscriptions.preview.switch'));
+    const switcher = within(section).getByRole('radiogroup');
+    expect(
+      within(switcher)
+        .getAllByRole('radio')
+        .map((button) => button.textContent),
+    ).toEqual(['1 h', '5 h', '24 h', '7 days', '30 days', '90 days']);
+    // the default stays 24 h
+    expect(section).toHaveAttribute('data-range', '24h');
+    const hour = seriesWindow(historyRange('1h'), T0);
+    expect(historyTarget(hour)).toContain('&step=300');
+    fireEvent.click(within(section).getByTestId('subscriptions.history.range.1h'));
+    await waitFor(() => expect(t.client.of(HISTORY).at(-1)!.target).toBe(historyTarget(hour)));
+    await within(section).findByTestId('uplot');
+    fireEvent.click(within(section).getByTestId('monitoring.chart.table-toggle'));
+    const rows = within(section).getAllByTestId('monitoring.chart.table.row');
+    // 12 steps of 5 minutes; the newest two carry the measurement, the one before is a gap
+    expect(rows).toHaveLength(12);
+    expect(rows.slice(0, 3).map((row) => row.textContent!.endsWith('54%'))).toEqual([true, true, false]);
+    // the arrow keys: to 5 hours (60 steps), back past 1 hour to 90 days
+    fireEvent.keyDown(switcher, { key: 'ArrowRight' });
+    expect(section).toHaveAttribute('data-range', '5h');
+    expect(within(section).getByTestId('subscriptions.history.range.5h')).toHaveFocus();
+    const five = seriesWindow(historyRange('5h'), T0);
+    await waitFor(() => expect(t.client.of(HISTORY).at(-1)!.target).toBe(historyTarget(five)));
+    fireEvent.click(await within(section).findByTestId('monitoring.chart.table-toggle'));
+    expect(within(section).getAllByTestId('monitoring.chart.table.row')).toHaveLength(60);
+    fireEvent.keyDown(switcher, { key: 'ArrowLeft' });
+    fireEvent.keyDown(switcher, { key: 'ArrowLeft' });
+    expect(section).toHaveAttribute('data-range', '90d');
   });
 
   it('shows loading and failure, reloads, refreshes and drops answers after the page was left', async () => {

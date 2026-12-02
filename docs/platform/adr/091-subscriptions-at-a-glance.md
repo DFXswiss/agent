@@ -195,7 +195,8 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
    subscription of a provider was measured – none in the step and none in the 30 minutes (two rounds) before its end –
    is a gap, never a line over a time in which nothing was measured. The
    ranges and steps are those of the monitoring charts (24 h in 5 minutes, 7 days in 30 minutes, 30 days in 2 hours,
-   90 days in 6 hours); the chart is the monitoring's (uPlot on wide screens with legend and tooltip, a sparkline of
+   90 days in 6 hours), and before them 1 and 5 hours in 5 minutes (the step of the samples; added 2026-12-02); the
+   chart is the monitoring's (uPlot on wide screens with legend and tooltip, a sparkline of
    every line on a phone, the data table). It stands above the two categories of the page ("DFX Workspace", "View
    only"; 06-web.md §12.3b) with one line per category and provider – each the total that category shows (`sections`),
    each with its own gaps. Parity: `agent-platform subscriptions history --range --fable` (one line per category).
@@ -233,7 +234,7 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
      new endpoint, nothing stored.
    - **One time axis** (the open point of the task, decided here): the axis stays linear over the chosen range plus 168
      hours, whatever the range – for 24 hours the past is an eighth of the width, for 30 and 90 days the preview is a
-     narrow strip, for a short range (1 or 5 hours, if offered) the past is. The axis ticks are uPlot's for the whole
+     narrow strip, for the short ranges (1 and 5 hours) the past is. The axis ticks are uPlot's for the whole
      span, with the date beyond a day; the line "now" is labelled "now" at its top whenever the area of the preview
      leaves room for it, and the caption shrinks as above. A narrow part stays readable through the tooltip (in the
      preview it stands on the step the cursor is in, not on the nearest point), the data table and the milestones, and
