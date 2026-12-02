@@ -58,7 +58,8 @@ Decision for [E-51](../KONZEPT.md#e-51) (package CLD-01). (Numbered after its pu
    its next step, for example `capacity_exhausted`), starting in its work VM, works, waits for an answer of a person,
    finished its turn, failed (reason, next step, a prompt starts it again), closed (a prompt opens it again). A failed
    read says that agent.dfx.swiss is not reachable (or what it refused, from the closed lists of `errors`), that the
-   session goes on there and that the window tries again every 5 s, and says when it answers again. The prompt line
+   session goes on there and that the window tries again every 2 s (the poll interval of `task follow`), and then goes
+   on with the log once the hub answers again. The prompt line
    says "Sent" or "NOT sent" with the reason; the text is kept and Enter on an empty line sends it again.
 7. **Nothing stops the task from here.** The window has no stop, interrupt or close; closing it sends nothing. Ending
    the task is done as for every task (browser, `task close`, `session stop`).

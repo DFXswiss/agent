@@ -63,7 +63,10 @@ COLUMNS = "160"
 ROWS = "48"
 INPUT_ROWS = "6"
 FOLLOW_WAIT_S = 10
-RETRY_S = 5.0
+"""How long one read of the text log waits for news: the situation line is read again after each read, so a change of
+the task's state shows within this time (the 60 s default of `task follow` serves one call of an agent instead)."""
+RETRY_S = tasks.FOLLOW_POLL_S
+"""How often the text log asks the hub again while it does not answer: the poll interval of `task follow`."""
 HUB = "agent.dfx.swiss"
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 ASK_FIRST = "> "
