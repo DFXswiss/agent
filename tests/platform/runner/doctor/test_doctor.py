@@ -683,9 +683,17 @@ def test_status_of_a_working_device(case: Case) -> None:
         "INSERT INTO runner.vm (id, lima_name, golden_version, wg_id, org_id, state, control_token_hash, cpus,"
         " memory_mib, created_at) VALUES ('vm-00000001', 'arp-00000001', 'g1', %s, %s, 'running', 'x', 4, 8192, %s),"
         " ('vm-00000002', 'arp-00000002', 'g1', NULL, NULL, 'pool', 'x', 4, 8192, %s),"
-        " ('vm-00000003', 'arp-00000003', 'g1', NULL, NULL, 'deleted', 'x', 4, 8192, %s)",
-        pid("wg"), pid("org"), now, now, now,
+        " ('vm-00000003', 'arp-00000003', 'g1', %s, %s, 'deleted', 'x', 4, 8192, %s),"
+        " ('vm-00000004', 'arp-00000004', 'g1', %s, %s, 'stopped', 'x', 4, 8192, %s),"
+        " ('vm-00000005', 'arp-00000005', 'g1', %s, %s, 'running', 'x', 4, 8192, %s)",
+        pid("wg"), pid("org"), now, now, pid("wg"), pid("org"), now, pid("wg"), pid("org"), now,
+        pid("wg"), pid("org"), now,
     )  # fmt: skip
+    # closed for new sessions (`vm cordon`), by a requested replacement, by both; a deleted VM's cordon counts no more
+    for table, vm_id in (("vm_cordon", "vm-00000001"), ("vm_replace_request", "vm-00000001"),
+                         ("vm_replace_request", "vm-00000004"), ("vm_cordon", "vm-00000003")):  # fmt: skip
+        column = "cordoned_at" if table == "vm_cordon" else "requested_at"
+        case.sql(f"INSERT INTO runner.{table} (vm_id, {column}) VALUES (%s, %s)", vm_id, now)
     case.sql(
         "INSERT INTO runner.session (id, task_id, org_id, wg_id, vm_id, depth, state, created_at) VALUES"
         " (%s, %s, %s, %s, 'vm-00000001', 0, 'working', %s), (%s, %s, %s, %s, NULL, 1, 'stopped', %s)",
@@ -711,7 +719,12 @@ def test_status_of_a_working_device(case: Case) -> None:
     assert by_name["runner.status.outbox"] == [
         {"position": "known", "last_origin_seq": 3, "next_origin_seq": 4, "pushed_origin_seq": 1, "backlog": 2}
     ]
-    assert [vm["vm_id"] for vm in by_name["runner.status.vm"]] == ["vm-00000001", "vm-00000002"]
+    assert [(vm["vm_id"], vm["cordoned"]) for vm in by_name["runner.status.vm"]] == [
+        ("vm-00000001", "cordon,replace"),
+        ("vm-00000002", "no"),
+        ("vm-00000004", "replace"),
+        ("vm-00000005", "no"),
+    ]
     assert by_name["runner.status.vm"][1]["wg_id"] == "none"
     assert by_name["runner.status.session"] == [
         {"session_id": pid("s1"), "state": "working", "wg_id": pid("wg"), "vm_id": "vm-00000001", "depth": 0}

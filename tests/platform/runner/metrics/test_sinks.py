@@ -117,7 +117,7 @@ def snapshot(**overrides: Any) -> Snapshot:
                    memory_bytes=None, sessions={})  # fmt: skip
     stopped = replace(running, vm_id="vm-0000dead", state="stopped", probe_ok=None, sessions={}, cpu_ratio=None,
                       memory_bytes=None, disk_used_bytes=None, uptime_seconds=None, net_rx_bytes=None,
-                      net_tx_bytes=None)  # fmt: skip
+                      net_tx_bytes=None, cordoned=True)  # fmt: skip
     working = SessionEntry(S1, "vm-0a1b2c3d", "working", 300, 0.5, FULL, True, False)
     ended = SessionEntry(S2, "vm-0a1b2c3d", "stopped", 60, None, {**FULL, "egress_denied": None}, False, True)
     base = Snapshot(wall=1795600000.25, at=AT, device=device, vms=(running, pool, stopped), sessions=(working, ended))
@@ -131,7 +131,8 @@ def test_rendered_textfile_matches_the_promtool_checked_sample() -> None:
     """`fixtures/agent_runner.prom` is the sample `promtool check metrics` (Prometheus 3.11.0) passed on
     (board report RUN-15; the two gauges of the outbox scope queues were added by KOR-10 in the same form, checked by
     reading; the work VM start counters were added with their sample and passed `promtool check metrics` 3.11.0
-    again); the renderer must keep producing exactly it."""
+    again, and so did the gauge `agent_runner_vm_cordoned` with the room check result `cordoned`); the renderer must
+    keep producing exactly it."""
     text = textfile.render(textfile.metrics_of(snapshot()))
     assert text == (FIXTURES / "agent_runner.prom").read_text(encoding="utf-8")
 
@@ -167,6 +168,7 @@ def test_every_metric_has_help_and_type_and_labels_are_ids() -> None:
         "agent_runner_device_model_spend_usd", "agent_runner_vm_probe_ok", "agent_runner_vm_state",
         "agent_runner_vm_cpu_ratio", "agent_runner_vm_memory_bytes", "agent_runner_vm_memory_limit_bytes",
         "agent_runner_vm_disk_used_bytes", "agent_runner_vm_disk_limit_bytes", "agent_runner_vm_uptime_seconds",
+        "agent_runner_vm_cordoned",
         "agent_runner_vm_network_receive_bytes_total", "agent_runner_vm_network_transmit_bytes_total",
         "agent_runner_vm_sessions", "agent_runner_session_cpu_ratio", "agent_runner_session_memory_bytes",
         "agent_runner_session_memory_limit_bytes", "agent_runner_session_workspace_bytes",
@@ -425,7 +427,7 @@ def placement_values(placed: dict[str, int], checks: dict[str, int]) -> dict[str
 
 
 PLACEMENTS = ("preferred", "room", "restart", "replaced", "new_vm", "refused")
-ROOM_RESULTS = ("room", "full", "unmeasured", "size", "golden")
+ROOM_RESULTS = ("room", "full", "unmeasured", "size", "golden", "cordoned")
 
 
 def test_device_counters_read_their_sources() -> None:
