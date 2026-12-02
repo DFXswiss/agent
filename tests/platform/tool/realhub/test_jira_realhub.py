@@ -4,14 +4,16 @@ apply, re-run, update, every error form), and the history through the tool's MCP
 
 from __future__ import annotations
 
+import itertools
 import json
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from agent_platform import customfields, taskimport
-from agent_platform.errors import PlatformError
+from agent_hub.errors import HubError
+from agent_hub.tasks import fields as hub_fields
+from agent_platform import customfields
 
 from ..test_mcp import INIT, call, stdio
 from .support import Person, RealHub, pair, person, run_ok
@@ -245,21 +247,22 @@ def test_links_and_history(real: RealHub) -> None:
     assert (history["complete"], history["read_back_to"], history["unverified"]) == (True, None, 0)
     changes = [(e["field"], e["old"], e["new"], e["source"]) for e in history["entries"]]
     assert changes[0] == ("task", None, "captured", "audit")
-    for change in (
-        ("urgency", None, "high", "audit"),
-        ("title", None, "One", "event"),
-        ("title", "One", "One, renamed", "event"),
-        ("github_repo", None, "example-org/app", "event"),
-        ("topic", None, "Security", "audit"),
-        ("person", None, "Ada", "audit"),
-        ("ID", None, "SEC-007", "event"),
-        ("Phase", None, "Fix", "event"),
-        ("status", "todo", "completed", "audit"),
-        ("state", "open", "closed", "audit"),
-        ("status", "completed", "inProgress", "audit"),
-        ("state", "closed", "open", "audit"),
-    ):
-        assert change in changes, change
+    # oldest to newest, one set per command (the changes of one command share their moment)
+    steps: list[set[tuple[Any, ...]]] = [
+        {("urgency", None, "high", "audit"), ("title", None, "One", "event")},
+        {("title", "One", "One, renamed", "event"), ("github_repo", None, "example-org/app", "event")},
+        {("topic", None, "Security", "audit"), ("person", None, "Ada", "audit"), ("ID", None, "SEC-007", "event")},
+        {
+            ("Phase", None, "Fix", "event"),
+            ("status", "todo", "completed", "audit"),
+            ("state", "open", "closed", "audit"),
+        },
+        {("status", "completed", "inProgress", "audit")},
+        {("state", "closed", "open", "audit")},
+    ]
+    places = [[changes.index(change) for change in step] for step in steps]
+    for before, after in itertools.pairwise(places):
+        assert max(before) < min(after), (before, after, changes)
     links = [e for e in history["entries"] if e["field"] == "link"]
     assert [(e["old"] is None, (e["new"] or e["old"])["relation"]) for e in links] == [
         (True, "blocked-by"),
@@ -290,7 +293,7 @@ def test_saved_views(real: RealHub) -> None:
     ada, org, wg, topic = _setup(real)
     ids = _fields(ada, org, topic)
     bob = _invite(real, ada, org, wg, "Bob")
-    run_ok(ada.tool, "label", "create", "--org", org, "--name", "security")
+    label_id = run_ok(ada.tool, "label", "create", "--org", org, "--name", "security")["label_id"]
     for key, urgency in (("SEC-002", "low"), ("SEC-010", "high"), ("SEC-001", "urgent")):
         run_ok(
             ada.tool,
@@ -344,7 +347,7 @@ def test_saved_views(real: RealHub) -> None:
     )
     assert (shared["mode"], shared["filters"]) == (
         "table",
-        {"topic": topic, "labels": [shared["filters"]["labels"][0]]},
+        {"topic": topic, "labels": [label_id]},
     )
     private = run_ok(ada.tool, "task", "view", "save", "--org", org, "--name", "Mine", "--mine")
     assert (private["mode"], private["filters"], private["sort"]) == (
@@ -712,12 +715,14 @@ def test_import_of_a_list_kept_elsewhere(real: RealHub, tmp_path: Path, monkeypa
     assert (dry["key"], [row["action"] for row in dry["rows"]]) == ("ID", ["create", "create"])
     failed: list[str] = []
 
-    def fail(_account: Any, task: str, _status: str) -> None:
-        failed.append(task)
-        raise PlatformError("hub_unreachable")
+    def refuse(_context: Any, _user: Any, task: Any, _changes: Any) -> None:
+        failed.append(str(task))
+        raise HubError("forbidden")
 
-    monkeypatch.setattr(taskimport, "set_status", fail)
-    assert ada.tool.run(*base, "--apply")[1]["error"] == "hub_unreachable"
+    # the hub refuses the status write of the new task (its route, not the tool, is replaced)
+    monkeypatch.setattr(hub_fields, "put_fields", refuse)
+    refused = ada.tool.run(*base, "--apply")[1]
+    assert (refused["error"], refused["hub_error"]) == ("hub_refused", "forbidden")
     monkeypatch.undo()
     again = run_ok(ada.tool, *base, "--apply")
     assert [(row["action"], row["changes"], row["task_id"]) for row in again["rows"]][1] == (
@@ -771,8 +776,13 @@ def test_grouped_lists_and_views(real: RealHub) -> None:
     by_person = grouped("task", "list", "--org", org, "--group-by", "assignee")
     assert by_person[0][:2] == ("Ada", 1)
     assert by_person[-1][:2] == ("No person", 3)
+    run_ok(ada.tool, "task", "edit", "--task", loose, "--status", "inProgress")
     by_status = grouped("task", "overview", "--group-by", "status")
-    assert {row for _name, _count, rows in by_status for row in rows} >= {plain}
+    # in code order, not by name
+    assert [(name, count, set(rows)) for name, count, rows in by_status] == [
+        ("todo", 3, {fix, analysis, plain}),
+        ("inProgress", 1, {loose}),
+    ]
     wrong = (
         ("--group-by", "field:Phase"),
         ("--topic", topic, "--group-by", "field:Dringlichkeit"),
@@ -807,6 +817,15 @@ def test_grouped_lists_and_views(real: RealHub) -> None:
         ("Fix", ["Fix"]),
         ("No value", ["Loose"]),
     ]
+    # the view's topic filter changes: its field grouping no longer fits and is ignored, as the web does
+    phases = ("--org", org, "--name", "Phases", "--view", "Phases")
+    moved = run_ok(ada.tool, "task", "view", "save", *phases, "--topic", "none")
+    assert (moved["group_by"], moved["filters"]) == (saved["group_by"], {"topic": "none"})
+    ungrouped = run_ok(ada.tool, "task", "view", "apply", "--org", org, "--view", "Phases")
+    assert ("groups" not in ungrouped, [row["title"] for row in ungrouped["rows"]]) == (True, ["Plain"])
+    cleared = run_ok(ada.tool, "task", "view", "save", *phases, "--no-group-by", "--clear-collapsed")
+    kept = cleared["columns"]
+    assert ("group_by" not in cleared, "collapsed" not in cleared, kept) == (True, True, ["title", "status"])
     assert _error(ada, "task", "view", "save", "--org", org, "--name", "X", "--collapsed", "Open") == (
         "invalid_argument",
         "collapsed_invalid",
