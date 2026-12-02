@@ -225,15 +225,17 @@ side of the slow imports is HOT-52's):
 
 | 16 sessions, 8 working | develop | #394 | this change, switch interval 5 ms | this change (1 ms) |
 |---|---|---|---|---|
-| import of 11 762 files | 206.8 s | 12.5 s | 5.8 s | 1.3 s |
-| per file | 17.6 ms | 1.07 ms | 0.49 ms | 0.11 ms |
-| hook decisions during the import: median / longest | 336 / 4 814 ms | 3.7 / 22.1 ms | 4.0 / 15.3 ms | 3.4 / 8.7 ms |
+| import of 11 762 files (runs) | 206.8 s | 12.5 s | 5.8 / 2.2 / 4.0 s | 1.3 / 3.3 / 1.6 s |
+| per file (median) | 17.6 ms | 1.07 ms | 0.34 ms | 0.13 ms |
+| hook decisions during the import: longest | 4 814 ms | 22.1 ms | 15.3 / 5.0 / 26.2 ms | 8.7 / 16.8 / 12.6 ms |
 
 No lock of the control process holds the import back: every file is a handful of system calls (`walk` of its parent
 directories, create, `fchown`, `fchmod`, write, close), and after each call the import's thread needs the GIL again.
 A thread that computes - on develop sixteen scanner threads, after #394 those of the working sessions, with this
 change the one scanner thread - keeps it until the switch interval (5 ms) ends. With 16 sessions that was 35 to 50 ms
-per file in operation and 17.6 ms here. The control process therefore runs with a switch interval of 1 ms
+per file in operation and 17.6 ms here. How long the import takes depends on whether the scanner walks meanwhile, so
+the runs vary; the median of three fell from 4.0 s to 1.6 s with a shorter interval. The control process therefore
+runs with a switch interval of 1 ms
 (`control.SWITCH_SECONDS`): the same load cost no more CPU or switches (16/8: 533 against 540 per second, 0.200 against
 0.204 cores) and the longest hook decision of the window fell from 50.9 to 34.7 ms.
 

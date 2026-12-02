@@ -64,7 +64,7 @@ SWITCH_SECONDS = 0.001
 """The interpreter's switch interval in the control process (Python's default is 5 ms): a thread that comes back from
 a system call waits at most this long for the GIL while another thread computes, e.g. the workspace scanner's walk.
 A hook decision or a file import makes a system call for every step, so with 5 ms each step could wait up to 5 ms; an
-import of 11 762 files under load took 0.49 ms per file with 5 ms and 0.11 ms with 1 ms (HOT-55)."""
+import of 11 763 files under load took 4.0 s with 5 ms and 1.6 s with 1 ms (medians of three, HOT-55)."""
 SOCKET_MODE = 0o660
 UNKNOWN_VERSION = "unknown"
 _BOOT_ID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
