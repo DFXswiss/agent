@@ -177,6 +177,18 @@ test('"net free" over time stands at the top: a line per provider, its exact val
   await history.getByTestId('monitoring.chart.table-toggle').click();
   await expect(rows).toHaveCount(336);
   await expect(rows.first()).toContainText('10.6%');
+  // the short ranges in the hub's 5-minute steps: 1 hour in 12 steps, 5 hours in 60
+  for (const [range, steps] of [
+    ['1h', 12],
+    ['5h', 60],
+  ] as const) {
+    await history.getByTestId(`subscriptions.history.range.${range}`).click();
+    await expect(history).toHaveAttribute('data-range', range);
+    await expect(history.getByTestId('subscriptions.history.failed')).toHaveCount(0);
+    await history.getByTestId('monitoring.chart.table-toggle').click();
+    await expect(rows).toHaveCount(steps);
+    await expect(rows.first()).toContainText('10.6%');
+  }
   // the switch "Fable" of the page: the course of what is left for Fable
   await page.getByTestId('subscriptions.fable').check();
   await expect(history.getByTestId('monitoring.chart')).toContainText('Net free for Fable over time');
