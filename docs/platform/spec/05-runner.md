@@ -814,7 +814,9 @@ use it up to 100 %.
   hold a slot), `work` (work, browser and test run VMs: active = not stopped), later `ci`; the areas register their
   counts (`Admission.counters`). A request that waits holds a ticket (`Admission.waits`: kind, RAM, since): a work VM
   request in its queue, and a session the device refused for lack of capacity as a hold that keeps the age of the
-  first refusal until the hub's next attempt starts here (`refused`/`started`, at most `REFUSAL_HOLD_S`, 120 s). A new
+  first refusal until the hub's next attempt starts here, or a placement of the task ends with a VM without a new one
+  (a stay of §3.3.1, the older-golden fallback of §3.3: then no next attempt follows; `ensure_vm`)
+  (`refused`/`started`, at most `REFUSAL_HOLD_S`, 120 s). A new
   request may start only with the RAM the waiting requests ahead of it leave (`ahead_mib`, reason `turn`); with room
   for all, all start. Within a kind its own queue keeps the order (work VMs FIFO); CI requests carry a group
   (organisation, class) and the same rule holds between the groups.
@@ -832,7 +834,8 @@ use it up to 100 %.
   started again on demand) - for a workgroup VM, for a work VM request whose RAM is short before it waits, and every
   minute while the host's really free memory is below its reserve (`WorkVms.pressure_pass`, ADR-364).
 - A workgroup VM refused here fails its session with `capacity_exhausted` (`cpu`, `disk`, `turn` or no slot), the hub
-  places the next attempt - here or on another device where it fits; a work VM request waits in its queue (§3.7).
+  places the next attempt - here or on another device where it fits - unless the session stays on a preferred VM or
+  takes a VM of an older golden (§3.3, §3.3.1); a work VM request waits in its queue (§3.7).
 - **Visible**: `agent-runner status` prints `runner.status.admission kind= active= waiting=` per kind (from the store:
   the VM rows and the mirror `runner.workvm_wait`, which holds the work queue and the session holds with their kind),
   the metrics `agent_runner_admission_active{kind}` and `agent_runner_admission_waiting{kind}` (08 §3).
@@ -845,7 +848,7 @@ use it up to 100 %.
   (`vm_queue`). A session hold is one per kind and task (formerly one per kind, which named only the first refused
   task and counted one session however many were refused): each refused session keeps its own age and newest reason,
   `started` ends only its own hold, and the report marks it as a hold (`hold`: the hub places the session's next
-  attempt, here or on another device). The RAM kept for waiting requests (`Admission.reserving`: `ahead_mib` and the
+  attempt, here or on another device, unless the session was placed here meanwhile). The RAM kept for waiting requests (`Admission.reserving`: `ahead_mib` and the
   warm pool's `Pool.missing`) counts of the holds of a kind only the oldest - one VM's RAM, as the one hold per kind
   did before - because a refused session's next attempt often starts on another device.
 
