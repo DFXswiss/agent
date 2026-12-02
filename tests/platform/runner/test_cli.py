@@ -735,14 +735,26 @@ def test_the_exit_watchdog_survives_a_broken_log_and_store_stop() -> None:
 
 
 RESTART_TASK = """
-import itertools
+import asyncio, itertools, threading
 from agent_runner.registry import TaskSpec
 from agent_runner.selfcheck import tasks
 
+def refused(_thread):
+    raise RuntimeError("can't start new thread")
+
 async def run(context):
+    await asyncio.to_thread(lambda: None)  # the loop's default executor exists, as in the daemon
     ticks = itertools.count(0, 30)
-    # the system refuses every probe (threads); the clock moves 30 s per round: the third round restarts the daemon
-    await tasks.watch(context, probe_s=0.0, clock=lambda: float(next(ticks)), look_once=lambda: "threads")
+    looks = []
+
+    def look():
+        looks.append(1)
+        if len(looks) == 3:  # from here on the process can start no thread, as on the night of the finding
+            threading.Thread.start = refused
+        return "threads"
+
+    # the system refuses every probe; the clock moves 30 s per round: the third round restarts the daemon
+    await tasks.watch(context, probe_s=0.0, clock=lambda: float(next(ticks)), look_once=look)
 
 TASKS = [TaskSpec("self-check", run)]
 """
@@ -757,17 +769,43 @@ def test_run_ends_with_75_when_the_process_can_no_longer_start_threads(
 ) -> None:
     """2026-12-02: every work VM step failed for 27 minutes with `can't start new thread` until a person restarted the
     daemon. Now its check of itself ends it after a minute of refusals with exit 75, through the graceful stop (pool
-    closed, store stopped), so launchd's `KeepAlive` starts a new process."""
+    closed, store stopped), so launchd's `KeepAlive` starts a new process - also when closing the event loop cannot
+    start the thread `asyncio.run` wants for the default executor."""
     tools, calls = store_tools
     pkg = area_package({"selfcheck/tasks.py": RESTART_TASK})
     captured = make_host(env_for(runner_home), cluster=tools, package=pkg)
-    assert run_cli(["run"], captured.host) == 75
+    start = threading.Thread.start
+    try:
+        assert run_cli(["run"], captured.host) == 75
+    finally:
+        threading.Thread.start = start  # type: ignore[method-assign]
     text = captured.stderr.getvalue()
     assert "runner.alert self_check_failed reason=threads" in text
     assert "runner.alert self_restart reason=threads failed_s=60" in text
     assert "runner.supervisor restart_requested reason=threads" in text
     assert text.index("restart_requested") < text.index("runner.supervisor stopped")
+    assert "runner.loop_close_failed code=75 error=RuntimeError at=" in text
     assert "exit_forced" not in text
+    assert calls[-1] == "stop pg"
+
+
+def test_run_raises_when_the_loop_fails_before_the_daemon_decided_its_code(
+    monkeypatch: pytest.MonkeyPatch,
+    make_host: Callable[..., Any],
+    env_for: Callable[..., dict[str, str]],
+    runner_home: Path,
+    store_tools: tuple[ClusterTools, list[str]],
+) -> None:
+    """Only a failure after the daemon decided its exit code is set aside; one before it ends the run as before."""
+    tools, calls = store_tools
+
+    async def broken(*_args: object, **_keywords: object) -> int:
+        raise RuntimeError("the pool did not open")
+
+    monkeypatch.setattr(lifecycle, "_serve", broken)
+    captured = make_host(env_for(runner_home), cluster=tools)
+    assert run_cli(["run"], captured.host) == 1
+    assert "loop_close_failed" not in captured.stderr.getvalue()
     assert calls[-1] == "stop pg"
 
 

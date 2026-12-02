@@ -26,6 +26,7 @@ from agent_runner.metrics.snapshot import DeviceEntry, Snapshot, VmEntry
 from agent_runner.model.operator import Summary
 from agent_runner.orgs import audit
 from agent_runner.selfcheck.check import ATTRIBUTE as SELF_CHECK
+from agent_runner.selfcheck.check import REASONS as SELF_CHECK_REASONS
 from agent_runner.sessions import readwatch
 from agent_runner.startguard import counts as start_counts
 from agent_runner.store.pool import open_pool
@@ -96,9 +97,9 @@ def snapshot(**overrides: Any) -> Snapshot:
                   "agent_runner_workvm_start_ready_seconds_total": 4.125,
                   "agent_runner_workvm_step_failures_total": 0,
                   **{f'agent_runner_device_self_check_failures_total{{reason="{reason}"}}': 0
-                     for reason in ("threads", "open_files", "processes")},
+                     for reason in SELF_CHECK_REASONS},
                   **{f'agent_runner_device_self_restarts_total{{reason="{reason}"}}': 0
-                     for reason in ("threads", "open_files", "processes")},
+                     for reason in SELF_CHECK_REASONS},
                   **{f'agent_runner_vm_placements_total{{reason="{reason}"}}': {"room": 7, "new_vm": 2}.get(reason, 0)
                      for reason in counters.PLACEMENT_REASONS},
                   **{f'agent_runner_vm_room_checks_total{{result="{result}"}}': {"room": 7, "full": 1}.get(result, 0)
@@ -427,10 +428,15 @@ NO_STARTS = {
 
 def self_check_values(found: dict[str, int], restarts: dict[str, int]) -> dict[str, int]:
     """The refused probes and the restarts of the daemon's check of itself by reason (0 when not counted)."""
-    reasons = ("threads", "open_files", "processes")
     return {
-        **{f'agent_runner_device_self_check_failures_total{{reason="{key}"}}': found.get(key, 0) for key in reasons},
-        **{f'agent_runner_device_self_restarts_total{{reason="{key}"}}': restarts.get(key, 0) for key in reasons},
+        **{
+            f'agent_runner_device_self_check_failures_total{{reason="{key}"}}': found.get(key, 0)
+            for key in SELF_CHECK_REASONS
+        },
+        **{
+            f'agent_runner_device_self_restarts_total{{reason="{key}"}}': restarts.get(key, 0)
+            for key in SELF_CHECK_REASONS
+        },
     }
 
 
@@ -476,8 +482,8 @@ def test_device_counters_read_their_sources() -> None:
     workvm_service.install(context, workvms)
     # the daemon's check of itself: refused probes by reason
     vars(context)[SELF_CHECK] = SimpleNamespace(
-        failures={"threads": 4, "open_files": 0, "processes": 1},
-        restarts={"threads": 2, "open_files": 0, "processes": 0},
+        failures={"threads": 4, "open_files": 0, "open_files_in_system": 0, "processes": 1},
+        restarts={"threads": 2, "open_files": 0, "open_files_in_system": 0, "processes": 0},
     )
     for _ in range(3):
         start_counts.count(context)

@@ -231,7 +231,7 @@ DEVICE_COUNTERS = (
     *(
         DeviceCounter(
             "agent_runner_device_self_check_failures_total",
-            "Checks of the runner process the system refused by reason (threads, open_files, processes).",
+            "Probes of the runner process (a thread, a pipe, a process) the system refused, by reason.",
             _self_check(selfcheck.failures, reason),
             (("reason", reason),),
         )

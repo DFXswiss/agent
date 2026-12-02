@@ -54,7 +54,7 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
 - Internal supervisor: the daemon runs named tasks (`sync`, `ws`, `reconcile`, `vm-pool`, `vm-idle`, `guestlink`
   per VM - the journal loop in order and beside it its priority lane, which hands the calls a session waits for
   (`operation.request`, `platform.query`, `workvm.call`, `hub.relay`) to their handlers at once, after the start of
-  their turn; the alarm `runner.alert read_slow` above 30 s; HOT-46 -, `executor`, `metrics`, `quota`, `requests`, `catchup`, `retention` – every 10 min, batches of 5000 rows,
+  their turn; the alarm `runner.alert read_slow` above 30 s; HOT-46 -, `executor`, `metrics`, `self-check` (below), `quota`, `requests`, `catchup`, `retention` – every 10 min, batches of 5000 rows,
   §2.3; `loop-watch` – HOT-40: a stalled event loop is logged once per stall with the frames that block it,
   `runner.loop stalled seconds=<s> at=<frames>`, then `runner.loop resumed`; HOT-49: a stall above one second also
   writes `runner.alert loop_stalled seconds=<s> at=<frames>` once per stall, 08-monitoring.md §5). A task that raises is restarted with backoff
@@ -70,14 +70,18 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
   about 17 s after SIGTERM (a `limactl` call still running in a thread), before launchd's own kill at 20 s.
   Task `self-check` (`agent_runner.selfcheck`): every 15 s the daemon starts a thread, opens a pipe and starts
   `/usr/bin/true` in its event loop's thread. A refusal of the system (`threads`: `can't start new thread`;
-  `open_files`: `EMFILE`/`ENFILE`; `processes`: `EAGAIN`) writes `runner.alert self_check_failed reason=<reason>` once
-  per series and counts `agent_runner_device_self_check_failures_total{reason}`; still refused one minute after the
-  first refusal, the daemon writes `runner.alert self_restart reason= failed_s=`, stores the restart (`runner.sync_state`
-  key `self_restarts`, exported as `agent_runner_device_self_restarts_total{reason}` by every later daemon) and stops
-  like on SIGTERM but exits 75 (`Supervisor.restart`, `runner.supervisor restart_requested`); launchd's `KeepAlive`
-  starts a new process.
-  On 2026-12-02 the daemon reached the per-process thread limit and every work VM step failed for 27 minutes until a
-  person restarted it. A failure outside the process never restarts the daemon (HOT-59). The passes of the tasks `workvm`, `workvm_health`,
+  `open_files`: `EMFILE`; `open_files_in_system`: `ENFILE`; `processes`: `EAGAIN` of `fork`) writes `runner.alert
+  self_check_failed reason=<reason>` once per series and counts `agent_runner_device_self_check_failures_total{reason}`;
+  a series ends after three passing rounds in a row. When a limit of the process itself (`threads`, `open_files`) is
+  still refused one minute after the first refusal, the daemon writes `runner.alert self_restart reason= failed_s=`,
+  stores the restart (`runner.sync_state` key `self_restarts`, exported as `agent_runner_device_self_restarts_total
+  {reason}` by every later daemon) and stops like on SIGTERM but exits 75 (`Supervisor.restart`, `runner.supervisor
+  restart_requested`; when closing the event loop then fails for want of a thread, `runner.loop_close_failed` and the
+  code stays 75); launchd's `KeepAlive` starts a new process. At most three such restarts within an hour; one more
+  writes `runner.alert self_restart_held` instead. On 2026-12-02 the daemon reached the per-process thread limit and
+  every work VM step failed for 27 minutes until a person restarted it. A limit outside the process
+  (`open_files_in_system`, `processes`) and any other failure only raise the alarm and never restart the daemon
+  (HOT-59). The passes of the tasks `workvm`, `workvm_health`,
   `vm-pool` and `vm-idle` catch a failure per VM, pool entry and instance (`runner.workvm step_failed`) and per pass
   (`pass_failed`); the first failure of a pass raises `runner.alert pass_failing` once, also one of the whole device
   such as `errno=EMFILE`. The start reconciliation runs once per daemon, not again after a restart of the task; a
@@ -100,7 +104,8 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
 | `agent-runner uninstall [--keep-identity]` | stop service, delete VMs created by the runner, delete store; identity only without the flag |
 
 Output: one line per fact with fixed prefixes (`runner.status …`), JSON with `--json`; never secrets, tokens or
-decrypted content (repository rule). Exit codes: 0 ok, 1 failure, 2 usage.
+decrypted content (repository rule). Exit codes: 0 ok, 1 failure, 2 usage; `run` also 75 (`EX_TEMPFAIL`): the daemon
+ended itself for a restart (`self-check`, §1.1).
 
 ### 1.3 Configuration (`AGENT_RUNNER_*`, fail-closed)
 

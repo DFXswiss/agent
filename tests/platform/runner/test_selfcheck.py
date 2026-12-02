@@ -1,6 +1,6 @@
 """U-RUN-selfcheck (05-runner.md section 1.1): the daemon checks every 15 s that it can still start a thread, open a
-file and start a process, and ends itself for a restart after a minute of refusals (incident of 2026-12-02: the thread
-limit of the process, 27 minutes of failed work VM steps)."""
+file and start a process, and ends itself for a restart after a minute in which the limits of its own process refused
+it (incident of 2026-12-02: the thread limit of the process, 27 minutes of failed work VM steps)."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ import sys
 import textwrap
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -28,10 +29,11 @@ def test_refused_names_what_the_system_refused() -> None:
     assert check.refused(RuntimeError("can't create new thread at interpreter shutdown")) is None
     assert check.refused(RuntimeError("something else")) is None
     assert check.refused(OSError(errno.EMFILE, "Too many open files")) == "open_files"
-    assert check.refused(OSError(errno.ENFILE, "Too many open files in system")) == "open_files"
+    assert check.refused(OSError(errno.ENFILE, "Too many open files in system")) == "open_files_in_system"
     assert check.refused(BlockingIOError(errno.EAGAIN, "Resource temporarily unavailable")) == "processes"
     assert check.refused(OSError(errno.ENOENT, "missing")) is None
     assert check.refused(ValueError("x")) is None
+    assert set(check.RESTART_REASONS) < set(check.REASONS)
 
 
 def test_refused_follows_the_cause_and_the_context_a_bounded_way() -> None:
@@ -56,7 +58,7 @@ def test_refused_follows_the_cause_and_the_context_a_bounded_way() -> None:
 
 def test_every_probe_passes_on_a_healthy_process() -> None:
     assert check.probe() is None
-    assert [name for name, _step in check.PROBES] == list(check.REASONS)
+    assert [name for name, _step in check.PROBES] == ["threads", "open_files", "processes"]
 
 
 def test_a_probe_names_the_first_refusal_and_lets_other_failures_through() -> None:
@@ -143,47 +145,95 @@ class Clock:
         return self.now
 
 
-def test_a_minute_of_refusals_decides_one_restart() -> None:
-    answers: list[str | None] = [None, "threads", "threads", "processes", "threads", "threads", None, "open_files"]
-    clock = Clock()
-    log = io.StringIO()
-    found = check.SelfCheck(log, clock, look_once=lambda: answers.pop(0), restarts={"threads": 2, "other": 9})
-    assert found.restarts == {"threads": 2, "open_files": 0, "processes": 0}  # a stored reason it does not know: none
+def rounds(found: check.SelfCheck, clock: Clock, times: list[int]) -> tuple[list[str | None], list[str | None]]:
+    """`look()` at each time; the answers and `due` after each round."""
     seen, due = [], []
-    for at in (0, 15, 30, 45, 75, 90, 105, 120):
+    for at in times:
         clock.now = float(at)
         seen.append(found.look())
         due.append(found.due)
-    assert seen == [None, "threads", "threads", "processes", "threads", "threads", None, "open_files"]
-    assert due == [None, None, None, None, "threads", "threads", "threads", "threads"]  # 60 s after 15 s, once
-    assert found.restarts["threads"] == 3
-    assert found.failures == {"threads": 4, "open_files": 1, "processes": 1}
+    return seen, due
+
+
+def test_a_minute_of_refusals_decides_one_restart() -> None:
+    answers: list[str | None] = [None, "threads", "threads", None, "threads", "threads", "threads", None, None, None]
+    clock = Clock()
+    log = io.StringIO()
+    found = check.SelfCheck(
+        log, clock, lambda: 10000.0, look_once=lambda: answers.pop(0), restarts={"threads": 2, "other": 9}
+    )
+    assert found.restarts == {"threads": 2, "open_files": 0, "open_files_in_system": 0, "processes": 0}
+    seen, due = rounds(found, clock, [0, 15, 30, 45, 60, 75, 90, 105, 120, 135])
+    # one passing round within the series (at 45 s, a thread that ended freed a place) does not end it
+    assert seen == [None, "threads", "threads", None, "threads", "threads", "threads", None, None, None]
+    assert due == [None, None, None, None, None, "threads", "threads", "threads", "threads", "threads"]
+    assert (found.restarts["threads"], found.recent) == (3, [10000.0])
+    assert found.failures == {"threads": 5, "open_files": 0, "open_files_in_system": 0, "processes": 0}
     assert log.getvalue().splitlines() == [
         "runner.alert self_check_failed reason=threads",
         "runner.alert self_restart reason=threads failed_s=60",
-        "runner.selfcheck recovered failed_s=90",
-        "runner.alert self_check_failed reason=open_files",
+        "runner.selfcheck recovered failed_s=120",  # after three passing rounds in a row
     ]
 
 
-def test_a_passing_probe_ends_the_series_before_the_minute() -> None:
-    answers: list[str | None] = ["threads", None, "threads", "threads"]
+def test_three_passing_rounds_end_the_series_before_the_minute() -> None:
+    answers: list[str | None] = ["threads", None, None, None, "threads", "threads"]
     clock = Clock()
-    found = check.SelfCheck(io.StringIO(), clock, look_once=lambda: answers.pop(0))
-    for at in (0, 50, 55, 100):
-        clock.now = float(at)
-        found.look()
+    found = check.SelfCheck(io.StringIO(), clock, lambda: 0.0, look_once=lambda: answers.pop(0))
+    rounds(found, clock, [0, 15, 30, 45, 60, 105])
     assert found.due is None  # 45 s of the new series only
-    assert found.since == 55.0
+    assert found.since == 60.0
     assert found.restarts == dict.fromkeys(check.REASONS, 0)
 
 
+@pytest.mark.parametrize("reason", ["open_files_in_system", "processes"])
+def test_a_limit_outside_the_process_raises_the_alarm_but_never_restarts(reason: str) -> None:
+    """HOT-59: other processes hold the system's file table and the account's processes; a restart frees nothing."""
+    clock = Clock()
+    log = io.StringIO()
+    found = check.SelfCheck(log, clock, lambda: 0.0, look_once=lambda: reason)
+    seen, due = rounds(found, clock, [0, 60, 600])
+    assert seen == [reason, reason, reason]
+    assert due == [None, None, None]
+    assert log.getvalue().splitlines() == [f"runner.alert self_check_failed reason={reason}"]
+    assert found.failures[reason] == 3
+
+
+def test_at_most_three_restarts_an_hour() -> None:
+    """A cause that comes back at once never restarts the daemon in a loop: the fourth restart within an hour is held
+    back (logged once per series); an hour after the oldest one a restart is possible again."""
+    clock = Clock()
+    log = io.StringIO()
+    wall = {"now": 5000.0}
+    recent = [1000.0, 3000.0, 4000.0]  # the oldest one is more than an hour ago: it no longer counts
+    found = check.SelfCheck(log, clock, lambda: wall["now"], look_once=lambda: "open_files", recent=recent)
+    rounds(found, clock, [0, 60])
+    assert found.due == "open_files"  # two within the hour
+    assert found.recent == [3000.0, 4000.0, 5000.0]
+    held = check.SelfCheck(log, clock, lambda: wall["now"], look_once=lambda: "threads", recent=found.recent)
+    rounds(held, clock, [100, 160, 175])
+    assert held.due is None
+    assert log.getvalue().splitlines()[-1] == "runner.alert self_restart_held reason=threads restarts_1h=3"
+    assert log.getvalue().count("self_restart_held") == 1
+    wall["now"] = 6700.0  # the restart at 3000 left the hour
+    rounds(held, clock, [190])
+    assert held.due == "threads"
+
+
+def host(clock: Callable[[], float] = lambda: 0.0) -> SimpleNamespace:
+    async def sleep(_seconds: float) -> None:
+        await asyncio.sleep(0)
+
+    return SimpleNamespace(clock=clock, sleep=sleep)
+
+
 class Context:
-    def __init__(self, pool: Any = None) -> None:
+    def __init__(self, pool: Any = None, clock: Callable[[], float] = lambda: 0.0) -> None:
         self.log = io.StringIO()
         self.stopping = asyncio.Event()
         self.restart: Callable[[str], None] | None = None
         self.pool = pool
+        self.host = host(clock)
 
 
 def stop_after(context: Context, rounds: int, answer: str | None) -> Callable[[], str | None]:
@@ -198,14 +248,14 @@ def stop_after(context: Context, rounds: int, answer: str | None) -> Callable[[]
     return look
 
 
-def test_the_task_looks_until_the_daemon_stops_and_keeps_its_check() -> None:
+def test_the_task_looks_with_the_hosts_clock_until_the_daemon_stops_and_keeps_its_check() -> None:
     context = Context()
-    asyncio.run(tasks.watch(context, probe_s=0.0, look_once=stop_after(context, 2, "threads")))
+    asyncio.run(tasks.watch(context, look_once=stop_after(context, 2, "threads")))
     kept = check.failures(context, "threads")
     assert kept == 2
     # a restart of the task keeps the check of the daemon: its counters go on
     context.stopping.clear()
-    asyncio.run(tasks.watch(context, probe_s=0.0, look_once=lambda: None))  # not used: the daemon's check stays
+    asyncio.run(tasks.watch(context, look_once=lambda: None))  # not used: the daemon's check stays
     assert check.failures(context, "threads") > kept
     assert check.failures(Context(), "threads") == 0
     assert check.restarts(Context(), "threads") == 0
@@ -223,29 +273,36 @@ def ticking(step: int = 30) -> Callable[[], float]:
 
 def test_the_task_stores_the_restart_and_asks_the_supervisor(runner_dsn: str) -> None:
     """The restart is stored before the daemon is asked to end: the next daemon exports it
-    (`agent_runner_device_self_restarts_total`), also when the exhausted one could no longer write its metrics."""
+    (`agent_runner_device_self_restarts_total`) and keeps the bound of restarts within an hour, also when the exhausted
+    one could no longer write its metrics."""
     assert migrate(runner_dsn).status == "applied"
+    walls = iter([1000.0, 2000.0])
 
-    async def body() -> tuple[list[str], dict[str, int], dict[str, int], int]:
+    async def body() -> tuple[list[str], tuple[dict[str, int], list[float]], tuple[Any, ...], int]:
         pool = await open_pool(runner_dsn)
         try:
             restarts: list[str] = []
+            assert await tasks.load(pool) == ({}, [])
             for _ in range(2):  # two daemons one after the other
-                context = Context(pool)
+                context = Context(pool, ticking())
                 context.restart = restarts.append
-                await tasks.watch(context, probe_s=0.0, clock=ticking(), look_once=lambda: "threads")
+                await tasks.watch(context, wall=lambda: next(walls), look_once=lambda: "threads")
             stored = await tasks.load(pool)
-            async with pool.connection() as conn:  # an unreadable value counts as none
-                await conn.execute("UPDATE runner.sync_state SET value = 'x' WHERE key = %s", (check.STATE_KEY,))
-            broken = await tasks.load(pool)
-            return restarts, stored, broken, check.restarts(context, "threads")
+            broken = []
+            for value in ("x", "[]", '{"restarts": {"threads": "many"}, "recent": []}', '{"recent": []}'):
+                async with pool.connection() as conn:  # an unreadable value counts as none
+                    await conn.execute(
+                        "UPDATE runner.sync_state SET value = %s WHERE key = %s", (value, check.STATE_KEY)
+                    )
+                broken.append(await tasks.load(pool))
+            return restarts, stored, tuple(broken), check.restarts(context, "threads")
         finally:
             await pool.close()
 
     restarts, stored, broken, exported = asyncio.run(body())
     assert restarts == ["threads", "threads"]
-    assert stored == {"threads": 2, "open_files": 0, "processes": 0}
-    assert broken == {}
+    assert stored == ({"threads": 2, "open_files": 0, "open_files_in_system": 0, "processes": 0}, [1000.0, 2000.0])
+    assert broken == (({}, []),) * 4
     assert exported == 2
 
 
@@ -258,9 +315,9 @@ def test_a_failed_record_never_keeps_the_daemon_from_its_restart(runner_dsn: str
         context = Context(pool)
         restarts: list[str] = []
         context.restart = restarts.append
-        check_ = check.SelfCheck(context.log, ticking(), look_once=lambda: "open_files")
-        context.self_check = check_  # type: ignore[attr-defined]
-        await tasks.watch(context, probe_s=0.0)
+        found = check.SelfCheck(context.log, ticking(), lambda: 0.0, look_once=lambda: "open_files")
+        setattr(context, check.ATTRIBUTE, found)
+        await tasks.watch(context)
         return restarts, context.log.getvalue()
 
     restarts, text = asyncio.run(body())
@@ -269,9 +326,9 @@ def test_a_failed_record_never_keeps_the_daemon_from_its_restart(runner_dsn: str
 
 
 def test_without_a_store_or_a_supervisor_the_restart_is_only_logged() -> None:
-    context = Context()
-    asyncio.run(tasks.watch(context, probe_s=0.0, clock=ticking(), look_once=lambda: "processes"))
-    assert "runner.alert self_restart reason=processes failed_s=60" in context.log.getvalue()
-    assert check.restarts(context, "processes") == 1
-    assert asyncio.run(tasks.load(None)) == {}
-    asyncio.run(tasks.save(None, {"processes": 1}))  # nothing to write to
+    context = Context(clock=ticking())
+    asyncio.run(tasks.watch(context, look_once=lambda: "threads"))
+    assert "runner.alert self_restart reason=threads failed_s=60" in context.log.getvalue()
+    assert check.restarts(context, "threads") == 1
+    found = check.SelfCheck(context.log, ticking(), lambda: 0.0)
+    asyncio.run(tasks.save(None, found))  # nothing to write to

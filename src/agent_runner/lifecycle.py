@@ -30,6 +30,7 @@ from typing import Any, TextIO, cast
 from agent_runner import files, registry, service
 from agent_runner.config import POOL_SIZE, Config
 from agent_runner.errors import RunnerError
+from agent_runner.failplace import describe
 from agent_runner.host import Host
 from agent_runner.identity import Identity, ensure_private_dir, remove_identity
 from agent_runner.logstamp import Stamped
@@ -141,9 +142,11 @@ def run_daemon(
 
             # started before the event loop: arming it later needs no new thread (`ExitWatchdog`)
             watchdog = ExitWatchdog(EXIT_GRACE_S, stop, host.stderr)
-            try:
-                return asyncio.run(
-                    _serve(
+            served: list[int] = []
+
+            async def serve() -> int:
+                served.append(
+                    await _serve(
                         config,
                         identity=identity,
                         host=host,
@@ -154,6 +157,17 @@ def run_daemon(
                         arm_exit=watchdog.arm,
                     )
                 )
+                return served[0]
+
+            try:
+                return asyncio.run(serve())
+            except Exception as error:
+                if not served:
+                    raise
+                # the daemon decided its code; only closing the loop failed - `asyncio.run` starts a thread to shut
+                # down the default executor, which a process out of threads cannot (`selfcheck`): keep the code
+                started.write(f"runner.loop_close_failed code={served[0]} {describe(error)}\n")
+                return served[0]
             finally:
                 watchdog.cancel()  # the event loop ended in time: the process ends on its own way
         finally:
