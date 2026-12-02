@@ -464,9 +464,9 @@ def operator_root_params(instance_dir: str, on: bool) -> dict[str, str]:
     """`{OPERATOR_ROOT_PARAM: "on"|"off"}` when the instance's `lima.yaml` declares that parameter (a golden of the
     ADR-465 addendum), otherwise nothing: Lima refuses to start an instance with a parameter its template does not use,
     and the guest of an older golden would not read it (it keeps the root rule it was built with). A `lima.yaml` that
-    cannot be read is a `RunnerError` - `CONFIG_MISSING` when there is none (`VmEnv.guest_params` then checks whether the
-    instance still exists), `vm_config_unreadable` otherwise: the start must not go ahead without the parameter, or
-    the guest would boot with the value of an earlier start (fail closed)."""
+    cannot be read is a `RunnerError` - `CONFIG_MISSING` when there is none (`VmEnv.guest_params` then checks whether
+    the instance still exists), `vm_config_unreadable` otherwise: the start must not go ahead without the parameter,
+    or the guest would boot with the value of an earlier start (fail closed)."""
     path = Path(instance_dir) / "lima.yaml"
     try:
         text = path.read_text(encoding="utf-8")
