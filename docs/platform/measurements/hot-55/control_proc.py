@@ -38,12 +38,14 @@ if os.environ.get("REPRO_TRACE") == "1":
     tracemalloc.start(8)
 
 from agent_guest import control, sessions  # noqa: E402
+from agent_guest import tmux as tmux_mod  # noqa: E402
 from agent_guest.apisock import token_sha256  # noqa: E402
 from agent_guest.clock import iso_ms, uuid7  # noqa: E402
 from agent_guest.config import load_config  # noqa: E402
 from agent_guest.control_routes import capture as capture_mod  # noqa: E402
 from agent_guest.control_routes import hooks as hooks_mod  # noqa: E402
 from agent_guest.control_routes import turns as turns_mod  # noqa: E402
+from agent_guest.driver import ClaudeCodeDriver  # noqa: E402
 from agent_guest.state import Session  # noqa: E402
 
 ACTIVE = int(os.environ.get("REPRO_ACTIVE", "14"))
@@ -53,6 +55,11 @@ TOTAL = int(os.environ.get("REPRO_TOTAL", "1000000"))
 FILES = int(os.environ.get("REPRO_FILES", "1500"))
 DROP_AT = float(os.environ.get("REPRO_DROP_AT", "1e12"))
 ACTIVE_LATER = int(os.environ.get("REPRO_ACTIVE_LATER", "2"))
+WORKING = int(os.environ.get("REPRO_WORKING", "1000000"))
+RATE = float(os.environ.get("REPRO_RATE", "1"))
+CHECKOUT = os.environ.get("REPRO_CHECKOUT", "")
+WATCH = os.environ.get("REPRO_WATCH") == "1"
+TMUX_SOCKET = str(WORK / "tmux.sock")
 SESSIONS_FILE = WORK / "sessions.json"
 BEGIN = time.monotonic()
 rng = random.Random(7)
@@ -65,6 +72,41 @@ def target() -> int:
 class FakeTmux:
     def has_session(self, name: str) -> bool:
         return True
+
+
+MANAGERS: dict[str, Any] = {}
+"""The one session manager of the harness's watchers (``start_watcher``)."""
+
+
+def start_watcher(context: control.ControlContext, sid: str) -> None:
+    """The watcher of one running agent, as the session manager runs it (the real manager with the real intervals and
+    a tmux server of the harness with one ``sleep`` session per session; a status file that never appears). Older code
+    has a thread per watcher (``_watch``), newer one job on a shared thread (``_start_watch``)."""
+    if "manager" not in MANAGERS:
+        launch = WORK / "launch"
+        launch.mkdir(exist_ok=True)
+        MANAGERS["manager"] = sessions.SessionManager(
+            context,
+            system=None,  # type: ignore[arg-type]
+            tmux=tmux_mod.Tmux(socket=TMUX_SOCKET, scope=False),
+            driver=ClaudeCodeDriver("2.1.330"),
+            paths=sessions.Paths(sessions_root=str(WORK / "sessions"), launch_dir=str(launch)),
+        )
+    manager = MANAGERS["manager"]
+    manager.tmux._call(manager.tmux.argv("new-session", "-d", "-s", tmux_mod.session_name(sid), "--", "sleep", "1d"))
+    running = sessions._Running(status_file=str(WORK / "launch" / f"{sid}.0000.status"), started=time.monotonic())
+    if hasattr(manager, "_start_watch"):
+        manager._start_watch(sid, running)
+    else:
+        threading.Thread(target=manager._watch, args=(sid, running), name="agent-guest-session", daemon=True).start()
+
+
+def dump_threads(signum: int, frame: object) -> None:
+    """``<work>/threads-control.json``: native thread ID -> thread name (``measure.py`` groups by name)."""
+    names = {str(thread.native_id): thread.name for thread in threading.enumerate()}
+    temporary = WORK / "threads-control.tmp"
+    temporary.write_text(json.dumps(names), encoding="utf-8")
+    os.replace(temporary, WORK / "threads-control.json")
 
 
 sessions.credential_provisioned = lambda context, session_id: True
@@ -108,7 +150,10 @@ class Sim:
 
     def publish(self) -> None:
         with self.lock:
-            value = {sid: {"token": meta["token"], "workspace": meta["workspace"]} for sid, meta in self.active.items()}
+            value = {
+                sid: {"token": meta["token"], "workspace": meta["workspace"], "working": meta["working"]}
+                for sid, meta in self.active.items()
+            }
         temporary = SESSIONS_FILE.with_suffix(".tmp")
         temporary.write_text(json.dumps({"active": value, "created": self.created}), encoding="utf-8")
         os.replace(temporary, SESSIONS_FILE)
@@ -117,10 +162,17 @@ class Sim:
         sid = uuid7(time.time())
         base = WORK / "sessions" / sid
         work = base / "work"
-        work.mkdir(parents=True)
-        make_checkout(work)
+        if CHECKOUT:
+            work.parent.mkdir(parents=True)
+            shutil.copytree(CHECKOUT, work, symlinks=True)
+        else:
+            work.mkdir(parents=True)
+            make_checkout(work)
         token = f"tok-{sid}"
-        session = Session(sid, 0, token_sha256(token), "working", str(work), None, iso_ms(time.time()))
+        # the first WORKING sessions work (transcript, edits, hooks), the others wait for a prompt
+        working = self.created < WORKING
+        state = "working" if working else "idle"
+        session = Session(sid, 0, token_sha256(token), state, str(work), None, iso_ms(time.time()))
         self.context.state.save_session(session)
         events = capture_mod.SESSION_EVENTS
         events["sandbox_ready"](self.context, sid)
@@ -128,23 +180,38 @@ class Sim:
         claude = str(uuid.uuid4())
         project = base / "home" / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(work))
         project.mkdir(parents=True)
+        transcript = project / f"{claude}.jsonl"
         stop = threading.Event()
-        meta = {"token": token, "workspace": str(work), "stop": stop, "session": session}
-        thread = threading.Thread(target=self.agent, args=(sid, work, project / f"{claude}.jsonl", claude, stop))
+        meta = {"token": token, "workspace": str(work), "stop": stop, "session": session, "working": working}
+        thread = threading.Thread(
+            target=self.agent,
+            args=(sid, work, transcript, claude, stop),
+            kwargs={"working": working},
+            name="repro-agent",
+        )
         thread.daemon = True
         meta["thread"] = thread
         with self.lock:
             self.active[sid] = meta
             self.created += 1
         thread.start()
+        if WATCH:
+            start_watcher(self.context, sid)
         self.publish()
         return sid
 
-    def agent(self, sid: str, work: Path, transcript: Path, claude: str, stop: threading.Event) -> None:
+    def agent(
+        self, sid: str, work: Path, transcript: Path, claude: str, stop: threading.Event, *, working: bool = True
+    ) -> None:
+        """A working agent appends a round (prompt, text, tool use, tool result) every 0.5 to 1.5 s (REPRO_RATE
+        scales the rounds per second) and edits files; a waiting one wrote its first round and then waits."""
         local = random.Random(sid)
         n = 0
         with open(transcript, "a", encoding="utf-8") as handle:
             while not stop.is_set():
+                if not working and n:
+                    stop.wait()
+                    break
                 n += 1
                 stamp = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())
                 entries = []
@@ -213,7 +280,7 @@ class Sim:
                         edited.write_text(edited.read_text() + piece(300), encoding="utf-8")
                 if n % 10 == 0:
                     (work / f"new{n}.txt").write_text(piece(5000), encoding="utf-8")
-                stop.wait(local.uniform(0.5, 1.5))
+                stop.wait(local.uniform(0.5, 1.5) / RATE)
 
     def end_session(self, sid: str) -> None:
         with self.lock:
@@ -265,6 +332,10 @@ def install_capture(context: control.ControlContext) -> None:
 
 
 def main() -> int:
+    if os.environ.get("REPRO_SWITCH"):
+        # the interpreter's switch interval (default 5 ms): how long a thread that wants the GIL waits for one that
+        # computes; REPRO_SWITCH=0.001 tries a shorter one
+        sys.setswitchinterval(float(os.environ["REPRO_SWITCH"]))
     stop = threading.Event()
     service = control.ControlService(load_config())
     service.startup = [("repro_capture", install_capture)]
@@ -272,8 +343,9 @@ def main() -> int:
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda signum, frame: stop.set())
     signal.signal(signal.SIGUSR1, dump_trace)
+    signal.signal(signal.SIGUSR2, dump_threads)
     (WORK / "control.pid").write_text(str(os.getpid()))
-    threading.Thread(target=Sim(context).run, daemon=True).start()
+    threading.Thread(target=Sim(context).run, name="repro-sim", daemon=True).start()
     stop.wait()
     service.stop()
     return 0

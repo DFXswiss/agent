@@ -10,7 +10,10 @@ Lock order of the tasks area (every writer keeps it, so no two writers deadlock)
 per-task prompt lock (`agent_hub.tasks.service.add_prompt`, an advisory lock no other writer takes), then events
 (`append_events`: org rows, scope heads), then the task row (`lock_task`), then its session rows, then audit rows.
 Both `refresh_task` and `close_task` end with the refresh of the task's attention record (`agent_hub.attention.store`,
-ADR-076), which takes the audit lock before the attention row.
+ADR-076), which takes the audit lock before the attention row. A task that `refresh_task` leaves `idle` is then booked
+as done when its agent reported so in the turn that ended (`agent_hub.tasks.completion.agent_done`, HOT-53); that
+close locks the task's session rows after the attention refresh took the audit lock, like a person's close and the
+system's (`complete_if_done`): the global audit lock serialises these writers, so the order adds no deadlock.
 """
 
 from __future__ import annotations
@@ -25,7 +28,7 @@ import psycopg
 from agent_hub.attention import store as attention
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.sessions import rows
-from agent_hub.sessions.derive import CLOSED, INTERRUPTED_SQL, SCHEDULING, WORKING, MainSession, task_state
+from agent_hub.sessions.derive import CLOSED, IDLE, INTERRUPTED_SQL, SCHEDULING, WORKING, MainSession, task_state
 from agent_hub.sessions.effects import Effects
 
 Connection = psycopg.Connection[Any]
@@ -42,7 +45,7 @@ class Actor:
 
 
 HUB = Actor("hub")
-COMPLETED_BY = {"user": "user", "operator": "user", "session": "agent"}
+COMPLETED_BY = {"user": "user", "operator": "user", "session": "agent", "main_agent": "agent", "subagent": "agent"}
 """Who booked a closed task as completed (`task.completed_by`, HOT-53) by the kind of the closing actor; the hub and a
 device are the system."""
 
@@ -193,6 +196,11 @@ def refresh_task(
     )
     effects.org_frame(task.org_id, "task", rows.task_json(connection, task.id) or {})
     attention.refresh(connection, task.id, now, effects)
+    if task.state == IDLE:
+        # the turn ended: the agent may have booked its task as done in it (HOT-53, `agent_hub.tasks.completion`)
+        from agent_hub.tasks.completion import agent_done  # noqa: PLC0415 - the tasks area builds on this module
+
+        return agent_done(connection, task, now, effects) or task
     return task
 
 

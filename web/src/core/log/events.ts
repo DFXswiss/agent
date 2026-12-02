@@ -41,6 +41,7 @@ export const ORG_MEMBER_SELF = 'org_member_self';
 export const WG_WRITE = 'wg_write';
 export const DEVICE_ASSIGNED_WG = 'device_assigned_wg';
 export const DEVICE_ASSIGNED_WG_SESSION = 'device_assigned_wg_session';
+export const LOCAL_SESSION_STARTER = 'local_session_starter';
 export const WG_RELEASE = 'wg_release';
 export const RIGHTS: Readonly<Record<string, string>> = {
   [ORG_ADMIN]: 'author is an admin of the org',
@@ -49,6 +50,8 @@ export const RIGHTS: Readonly<Record<string, string>> = {
   [WG_WRITE]: 'author has write access to the workgroup',
   [DEVICE_ASSIGNED_WG]: 'author device is assigned to the workgroup',
   [DEVICE_ASSIGNED_WG_SESSION]: 'author device is assigned to the workgroup and the session runs on it',
+  [LOCAL_SESSION_STARTER]:
+    "author (an agent: its user) has write access to the workgroup and started the header's local session",
   [WG_RELEASE]: 'author is an admin of the org or has write access to the workgroup, which is not archived',
 };
 export const NOTIFY_ALLOWED: readonly string[] = ['whiteboard.entry'];
@@ -141,6 +144,10 @@ export const KIND_RULES: readonly KindRule[] = [
   ...['output', 'tool', 'hook', 'file', 'status', 'error'].map((name) =>
     rule(`session.${name}`, 'wg', [DEVICE], DEVICE_ASSIGNED_WG_SESSION, SESSION),
   ),
+  // the text log of a local session, written by its starter's agent on the starter's own computer (ADR-308)
+  ...['output', 'tool', 'status'].map((name) =>
+    rule(`session.${name}`, 'wg', [USER], LOCAL_SESSION_STARTER, SESSION, 'only for a local session'),
+  ),
   rule('operation.params', 'wg', [DEVICE], DEVICE_ASSIGNED_WG, { wg: 'scope_id', ref: 'operation' }),
   rule('operation.result', 'wg', [DEVICE], DEVICE_ASSIGNED_WG, { wg: 'scope_id', ref: 'operation' }),
   rule('platform.read', 'wg', [DEVICE], DEVICE_ASSIGNED_WG, { wg: 'scope_id', ref: 'read_target' }),
@@ -226,6 +233,9 @@ export function hasRight(kind: KindRule, state: OrgState, header: F.Fields, supp
       );
     case WG_RELEASE:
       return state.writable(scopeId) && state.canRelease(author, scopeId);
+    case LOCAL_SESSION_STARTER:
+      // readers: the write right; that the author started the session is the hub's binding (E7, `sessionStarter`)
+      return state.canWriteWg(author, scopeId);
     default: // device_assigned_wg, device_assigned_wg_session
       return state.assigned(author, scopeId) && state.writable(scopeId);
   }
@@ -343,7 +353,8 @@ export function checkEpoch(
  * The hub's checks: reader checks, E5 at receipt, E6, E7. `rotatedAt` is the receipt time of the entry that created
  * the scope's current epoch; `sessionDevice` the device the header's session runs on (null if unknown, which fails
  * E7 for session kinds); `support` the current support roster (ADR-096: a person that left support writes nothing
- * new). Clients use it to predict the hub's answer (e.g. before sending an outbox item).
+ * new); `sessionStarter` the person who started the header's session when it is a local session (ADR-308, second
+ * revision; null otherwise). Clients use it to predict the hub's answer (e.g. before sending an outbox item).
  */
 export async function checkEventHub(
   event: unknown,
@@ -353,6 +364,7 @@ export async function checkEventHub(
   sessionDevice: string | null,
   excluded: Iterable<string> = [],
   support: Roster = NO_ROSTER,
+  sessionStarter: string | null = null,
 ): Promise<F.Fields> {
   const skip = [...excluded];
   const { header, rule: found } = await checkEvent(event, log, { excluded: skip, support });
@@ -362,6 +374,8 @@ export async function checkEventHub(
     fail('author_not_writer');
   checkEpoch(state, header, now, rotatedAt, skip, support);
   if (found.right === DEVICE_ASSIGNED_WG_SESSION && sessionDevice !== header.author) fail('author_not_writer');
+  if (found.right === LOCAL_SESSION_STARTER && (sessionStarter === null || state.acting(author) !== sessionStarter))
+    fail('author_not_writer');
   return header;
 }
 

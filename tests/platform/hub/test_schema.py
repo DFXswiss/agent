@@ -146,8 +146,10 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("hub_instance", T),
         ("connected_at", TS),
         ("last_heartbeat_at", TS),
-        ("inbox_drained", A),  # migration 0061: the scopes the device's last pull drained
+        ("inbox_drained", A),  # migration 0063_device_pull_epochs: the scopes the device's last pull drained
     ],
+    # the newest VM start queue of a device (VM-QUEUE, migration 0064, 02-data-model.md section 2.8)
+    "device_vm_queue": [("device_id", U), ("ts", TS), ("counts", J), ("entries", J)],
     "device_enrollment": [("invite_id", T), ("device_id", U), ("request", J), ("created_at", TS), ("certified_at", TS)],
     "invite": [
         ("id", T),
@@ -304,7 +306,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     # 2.4.4 the numbering of an org's tasks (KOR-52, migration 0037)
     "task_counter": [("org_id", U), ("last", BI)],
     "task_transition": [("task_id", U), ("seq", INT), ("state", T), ("reason", T), ("at", TS), ("by_id", U)],
-    # links between two tasks (ADR-455 section 4, migration 0062_task_links): IDs, a kind code and a time
+    # links between two tasks (ADR-455 section 4, migration 0068_task_links): IDs, a kind code and a time
     "task_link": [
         ("id", U),
         ("org_id", U),
@@ -374,6 +376,9 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("recovery_cause", T),
         ("recovery_attempt", SI),
         ("placed_at", TS),
+        ("local_seen_at", TS),  # migration 0065: the last call of a local session's starter's agent (ADR-308)
+        ("local_control", T),  # migration 0065: a control kept for that call
+        ("draft_missing_since", TS),  # DRAFT-PR, migration 0066_pr_missing: the "no PR" mark of the session's task
     ],
     # 2.4.2 context checkpoints and pull-request links (KOR-33, ADR-072)
     "context_object": [
@@ -630,6 +635,20 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     ],
     # the release of a mailbox as its owner's client tells it (KOR-74, migration 0040, ADR-099 section 3)
     "mailbox_use": [("credential_id", U), ("owner_id", U), ("wgs", J), ("set_at", TS)],
+    # the hub's push key and the browsers with push notifications (migration 0067, ADR-456)
+    "push_key": [("id", SI), ("private_key", B), ("public_key", B), ("created_at", TS)],
+    "push_subscription": [
+        ("id", U),
+        ("user_id", U),
+        ("endpoint", T),
+        ("service", T),
+        ("p256dh", B),
+        ("auth", B),
+        ("lang", T),
+        ("created_at", TS),
+        ("updated_at", TS),
+        ("last_used_at", TS),
+    ],
     # the newest reading of every non-primary subscription (KOR-69, migration 0033, ADR-090)
     "subscription_quota": [
         ("credential_id", U),
@@ -667,7 +686,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("fetched_at", TS),
     ],
     "operator_quota": [("device_id", U), ("at", TS), ("snapshot", J), ("received_at", TS)],
-    # the course of the readings for the chart "net free" (SUB-HISTORY, migration 0061, ADR-091 section 3c)
+    # the course of the readings for the chart "net free" (SUB-HISTORY, migration 0062_subscription_history, ADR-091
+    # section 3c)
     "subscription_sample": [
         ("credential_id", U),
         ("owner_id", U),
@@ -951,7 +971,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "dfx_key_cost": ("device_id", "session_id"),
     "charge_person_daily": ("org_id", "day", "user_id", "kind"),
     "subscription_usage": ("credential_id", "slot", "user_id", "session_id"),
-    "subscription_sample": ("credential_id", "bucket"),  # SUB-HISTORY, migration 0061
+    "subscription_sample": ("credential_id", "bucket"),  # SUB-HISTORY, migration 0062_subscription_history
     "operator_sample": ("device_id", "label", "bucket"),
     "context_chunk": ("object_id", "chunk_index"),
     "attachment_chunk": ("object_id", "chunk_index"),
@@ -1087,6 +1107,7 @@ def test_every_other_table_has_a_single_column_primary_key(owner: psycopg.Connec
         ("dfx_key", "org_id, device_id) WHERE (revoked_at IS NULL"),
         ("task", "org_id, number"),  # KOR-52
         ("session", "task_id, agent_path"),
+        ("push_subscription", "endpoint"),  # migration 0067 (ADR-456)
     ],
 )
 def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns: str) -> None:
@@ -1120,11 +1141,13 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         ("subscription_need", "(owner_id)"),  # SUB-NEED, migration 0052
         ("subscription_usage", "(user_id, slot)"),  # KOR-75, migration 0042 (ADR-103)
         ("subscription_usage", "(owner_id)"),
-        ("subscription_sample", "(owner_id, bucket)"),  # SUB-HISTORY, migration 0061 (ADR-091 section 3c)
+        # SUB-HISTORY, migration 0062_subscription_history (ADR-091 section 3c)
+        ("subscription_sample", "(owner_id, bucket)"),
         ("subscription_sample", "(bucket)"),
         ("operator_sample", "(bucket)"),
         ("credential", "(owner_id, updated_at DESC, id DESC) WHERE (kind = 'mailbox'::text)"),  # KOR-74, migration 0040
         ("mailbox_use", "USING gin (wgs)"),
+        ("push_subscription", "(user_id, created_at)"),  # migration 0067 (ADR-456)
         ("pr_link", '(wg_id, created_at DESC, epoch DESC, tag COLLATE "C" DESC)'),
         ("task", "(org_id, owner_id, last_activity_at DESC, id DESC) WHERE (state <> 'closed'::text)"),  # KOR-52
         ("audit", "(on_behalf_of, seq DESC) WHERE (on_behalf_of IS NOT NULL)"),
@@ -1135,7 +1158,7 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         ("task", "(wg_id, status, last_activity_at DESC, id DESC)"),  # KOR-77, migration 0044 (ADR-107)
         ("task", "(wg_id, assignee_id, last_activity_at DESC, id DESC) WHERE (assignee_id IS NOT NULL)"),
         ("task", "(wg_id, topic_id, last_activity_at DESC, id DESC) WHERE (topic_id IS NOT NULL)"),
-        # ADR-455 section 4, migration 0062_task_links: one link of a kind per unordered pair
+        # ADR-455 section 4, migration 0068_task_links: one link of a kind per unordered pair
         ("task_link", "(LEAST(from_task_id, to_task_id), GREATEST(from_task_id, to_task_id), kind)"),
         ("task_link", "(from_task_id)"),
         ("task_link", "(to_task_id)"),
@@ -1245,6 +1268,7 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
                 "github.pull_status",
                 "vnc.open",
                 "mac.restore",
+                "process.profile",
             ],
         ),
         ("device_request", "state", ["pending", "delivered", "answered", "failed", "expired"]),
@@ -1256,6 +1280,8 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
             ["github", "anthropic_api_key", "claude_subscription", "mailbox", "dfx_debug", "personal_rules", "kas"],
         ),
         ("github_default", "scope", ["org", "wg"]),
+        ("push_subscription", "service", ["apple", "google", "mozilla", "microsoft"]),  # migration 0067 (ADR-456)
+        ("push_subscription", "lang", ["de", "en"]),
         ("metric_sample", "entity_kind", ["device", "vm", "session", "workvm"]),
         ("usage_counter", "cost_basis", ["provider", "list_price", "subscription_equivalent"]),
         (

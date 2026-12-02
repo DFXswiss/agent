@@ -14,8 +14,9 @@ implementation; the first failing check gives the code):
 5. E8 size (`size_exceeded`) and E4 author signature under the author's key at `lh` (`signature_invalid`);
 6. E5 the kind's right at `lh` (`author_not_writer`; no event is written into an archived workgroup);
 7. hub only: E5 again at receipt (`author_not_writer`), E6 epoch (`epoch_stale`), E7 the session runs on the
-   author device (`author_not_writer`). Readers accept any epoch they hold a key for. E9 (`event_conflict`) is
-   `check_replay`, run by the hub against the stored event with the same `id`.
+   author device - for the text log of a local session: the author (an agent: its user) started that local session
+   (ADR-308, second revision) - (`author_not_writer`). Readers accept any epoch they hold a key for. E9
+   (`event_conflict`) is `check_replay`, run by the hub against the stored event with the same `id`.
 
 An agent (ADR-082) writes with its user's rights: E3 treats it as a user, E5 resolves its rights through
 `OrgState.acting`, and the `ref` of its `member.profile` is its user.
@@ -54,6 +55,7 @@ ORG_MEMBER_SELF = "org_member_self"
 WG_WRITE = "wg_write"
 DEVICE_ASSIGNED_WG = "device_assigned_wg"
 DEVICE_ASSIGNED_WG_SESSION = "device_assigned_wg_session"
+LOCAL_SESSION_STARTER = "local_session_starter"
 WG_RELEASE = "wg_release"
 RIGHTS = {
     ORG_ADMIN: "author is an admin of the org",
@@ -62,6 +64,9 @@ RIGHTS = {
     WG_WRITE: "author has write access to the workgroup",
     DEVICE_ASSIGNED_WG: "author device is assigned to the workgroup",
     DEVICE_ASSIGNED_WG_SESSION: "author device is assigned to the workgroup and the session runs on it",
+    LOCAL_SESSION_STARTER: (
+        "author (an agent: its user) has write access to the workgroup and started the header's local session"
+    ),
     WG_RELEASE: "author is an admin of the org or has write access to the workgroup, which is not archived",
 }
 NOTIFY_ALLOWED = ("whiteboard.entry",)
@@ -147,6 +152,12 @@ KIND_RULES: tuple[KindRule, ...] = (
         KindRule(f"session.{name}", "wg", (DEVICE,), DEVICE_ASSIGNED_WG_SESSION, _SESSION)
         for name in ("output", "tool", "hook", "file", "status", "error")
     ),
+    # the text log of a local session, written by its starter's agent on the starter's own computer: no device
+    # (ADR-308, second revision)
+    *(
+        KindRule(f"session.{name}", "wg", (USER,), LOCAL_SESSION_STARTER, _SESSION, "only for a local session")
+        for name in ("output", "tool", "status")
+    ),
     KindRule("operation.params", "wg", (DEVICE,), DEVICE_ASSIGNED_WG, {"wg": "scope_id", "ref": "operation"}),
     KindRule("operation.result", "wg", (DEVICE,), DEVICE_ASSIGNED_WG, {"wg": "scope_id", "ref": "operation"}),
     KindRule("platform.read", "wg", (DEVICE,), DEVICE_ASSIGNED_WG, {"wg": "scope_id", "ref": "read_target"}),
@@ -229,8 +240,9 @@ def has_right(rule: KindRule, state: OrgState, header: Mapping[str, object], sup
         return state.member(author) is not None
     if rule.right == ORG_MEMBER_SELF:
         return state.member(author) is not None and header["ref"] == state.acting(author)
-    if rule.right == WG_WRITE:
-        # the member right first, then the support release (a member that is also support, ADR-096)
+    if rule.right in (WG_WRITE, LOCAL_SESSION_STARTER):
+        # the member right first, then the support release (a member that is also support, ADR-096); the text log of a
+        # local session needs the write right, that its author started the session is the hub's binding (E7)
         return state.can_write_wg(author, scope_id) or (
             header["kind"] in SUPPORT_KINDS and state.support_writes(support or {}, author, scope_id)
         )
@@ -326,10 +338,13 @@ def check_event_hub(
     session_device: str | None,
     excluded: Iterable[str] = (),
     support: Roster | None = None,
+    session_starter: str | None = None,
 ) -> dict[str, object]:
     """The hub's checks: reader checks, E5 at receipt, E6, E7. `rotated_at` is the receipt time of the entry that
     created the scope's current epoch; `session_device` the device the header's session runs on (None if the kind
-    has no session or the session is unknown, which fails E7 for session kinds); `support` the current support roster
+    has no session or the session is unknown, which fails E7 for session kinds); `session_starter` the person who
+    started the header's session when it is a local session (ADR-308, second revision: its starter's agent writes its
+    text log; None for every other session, which fails E7 for such an author); `support` the current support roster
     (ADR-096: a person that left support writes nothing new)."""
     skip, people = set(excluded), support or {}
     header, rule = check_event(event, log, excluded=skip, support=people)
@@ -339,6 +354,8 @@ def check_event_hub(
         fail("author_not_writer")
     check_epoch(state, header, now=now, rotated_at=rotated_at, excluded=skip, support=people)
     if rule.right == DEVICE_ASSIGNED_WG_SESSION and session_device != header["author"]:
+        fail("author_not_writer")
+    if rule.right == LOCAL_SESSION_STARTER and (session_starter is None or state.acting(author) != session_starter):
         fail("author_not_writer")
     return header
 

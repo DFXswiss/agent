@@ -7,6 +7,7 @@
     "wg_write": "author has write access to the workgroup",
     "device_assigned_wg": "author device is assigned to the workgroup",
     "device_assigned_wg_session": "author device is assigned to the workgroup and the session runs on it",
+    "local_session_starter": "author (an agent: its user) has write access to the workgroup and started the header's local session",
     "wg_release": "author is an admin of the org or has write access to the workgroup, which is not archived"
   },
   "notify_allowed": [
@@ -395,6 +396,48 @@
         "task": "set",
         "session": "set"
       }
+    },
+    {
+      "kind": "session.output",
+      "scope": "wg",
+      "authors": [
+        "user"
+      ],
+      "right": "local_session_starter",
+      "header": {
+        "wg": "scope_id",
+        "task": "set",
+        "session": "set"
+      },
+      "note": "only for a local session"
+    },
+    {
+      "kind": "session.tool",
+      "scope": "wg",
+      "authors": [
+        "user"
+      ],
+      "right": "local_session_starter",
+      "header": {
+        "wg": "scope_id",
+        "task": "set",
+        "session": "set"
+      },
+      "note": "only for a local session"
+    },
+    {
+      "kind": "session.status",
+      "scope": "wg",
+      "authors": [
+        "user"
+      ],
+      "right": "local_session_starter",
+      "header": {
+        "wg": "scope_id",
+        "task": "set",
+        "session": "set"
+      },
+      "note": "only for a local session"
     },
     {
       "kind": "operation.params",

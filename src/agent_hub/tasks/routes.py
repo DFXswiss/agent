@@ -28,7 +28,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints
 
 from agent_hub.agents.identity import actor
-from agent_hub.attention.derive import OVERVIEW
+from agent_hub.attention.derive import OVERVIEW, SITUATIONS
 from agent_hub.attention.read import readable_workgroups
 from agent_hub.contexts.routes import MAX_EPOCH, Tag, Uuid7
 from agent_hub.crypto.ids import is_uuid7
@@ -283,6 +283,7 @@ async def list_tasks(
     assignee: str | None = None,
     topic: str | None = None,
     overview: str | None = None,
+    situation: str | None = None,
 ) -> dict[str, Any]:
     if state is not None and state not in TASK_STATES:
         raise HubError("request_invalid", detail={"pointers": ["/state"]})
@@ -295,28 +296,37 @@ async def list_tasks(
         "before": before,
         "limit": count,
         "order": order or "created",
-        "ticket": _ticket_filter(status, urgency, assignee, topic, overview=overview),
+        "ticket": _ticket_filter(status, urgency, assignee, topic, overview=overview, situation=situation),
     }
     return await asyncio.to_thread(_list, context, user, path_id(wg), **options)
 
 
 def _ticket_filter(
-    status: str | None, urgency: str | None, assignee: str | None, topic: str | None, *, overview: str | None
+    status: str | None,
+    urgency: str | None,
+    assignee: str | None,
+    topic: str | None,
+    *,
+    overview: str | None,
+    situation: str | None = None,
 ) -> read.TicketFilter:
-    """The ticket filters of a query and the overview of the open tasks (`400 request_invalid` with the pointer for a
-    value outside its form)."""
+    """The ticket filters of a query and the overview or situation of the open tasks (`400 request_invalid` with the
+    pointer for a value outside its form)."""
     if status is not None:
         fields.check_code(status, fields.STATUSES, "/status")
     if urgency is not None:
         fields.check_code(urgency, fields.URGENCIES, "/urgency")
     if overview is not None:
         fields.check_code(overview, tuple(OVERVIEW), "/overview")
+    if situation is not None:
+        fields.check_code(situation, tuple(SITUATIONS), "/situation")
     return read.TicketFilter(
         status=status,
         urgency=urgency,
         assignee=_filter_id(assignee, "/assignee"),
         topic=_filter_id(topic, "/topic"),
         overview=overview,
+        situation=situation,
     )
 
 
@@ -344,11 +354,12 @@ async def task_counts(
     assignee: str | None = None,
     topic: str | None = None,
     overview: str | None = None,
+    situation: str | None = None,
 ) -> dict[str, Any]:
     """The counters of the task dashboard (ADR-108 section 1) over the readable workgroups of the org."""
     if state is not None and state not in TASK_STATES:
         raise HubError("request_invalid", detail={"pointers": ["/state"]})
-    ticket = _ticket_filter(status, urgency, assignee, topic, overview=overview)
+    ticket = _ticket_filter(status, urgency, assignee, topic, overview=overview, situation=situation)
     chosen = None if wg is None else body_id(wg, "/wg")
     user = cast(UUID, principal.principal_id)
     work = functools.partial(_counts, wg=chosen, state=state, ticket=ticket)

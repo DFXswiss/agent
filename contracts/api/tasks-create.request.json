@@ -91,7 +91,7 @@
     },
     "local_session": {
       "type": "boolean",
-      "description": "a local session on the caller's own Mac (ADR-308): only the task.meta event and placement.device_id without vm_id, never with orchestrator; default false"
+      "description": "a local session on the caller's own computer, which is no device (ADR-308 second revision): only the task.meta event, no placement, never with orchestrator; default false"
     }
   },
   "required": [

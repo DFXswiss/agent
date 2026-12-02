@@ -33,7 +33,7 @@ export const VIEW_PATTERNS = {
   monitoring: ['/o/:org/monitoring'],
   'monitoring.unassigned': ['/o/:org/monitoring/unassigned'],
   audit: ['/o/:org/audit'],
-  settings: ['/settings', '/subscriptions'],
+  settings: ['/settings', '/subscriptions', '/subscriptions/usage'],
   'platform-invites': ['/platform/invites'],
   security: ['/security'],
   invite: ['/invite'],

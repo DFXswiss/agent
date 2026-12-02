@@ -86,6 +86,7 @@ def test_after_reboot_check_is_read_only_and_refuses_without_root() -> None:
     assert """[ "$config" = "$account 700" ]""" in text
     assert 'report "lima_config_$account" ' in text
     assert '[ ! -L "$home/lima" ]' in text  # a slot account could point its lima/ at another slot's
+    assert 'report watcher_state fail "stale ${age}s"' in text  # an `ok` no running watcher wrote fails (HOT-57)
     assert "after-reboot-check.sh" in REHEARSAL.read_text(encoding="utf-8")
     done = subprocess.run(["/bin/sh", str(REBOOT), "--accounts", "x"], capture_output=True, text=True, check=False)
     assert (done.returncode, done.stderr) == (2, "after-reboot-check: --accounts needs a number\n")

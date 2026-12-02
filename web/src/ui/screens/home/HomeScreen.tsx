@@ -2,12 +2,15 @@
 // tasks, then the composer, then the subscriptions.
 //
 // - First the overview (`Overview.tsx`, `core/attention/tiles.ts`): one set of tiles over every org and workgroup the
-//   user reads – "Needs a decision", "No agent", "Running" (every open task in exactly one, their sum "open") and
-//   "Finished today". A tile is a switch (`?show=waiting|no_agent|working|done`, "Needs a decision" while the address
-//   names none): right below it the list of exactly its tasks of this org, a windowed list paged by the hub
+//   user reads – one per situation of the open tasks (HOT-53: "Waiting for an answer", "With a person", "Waiting for
+//   the merge", "Needs a decision", "Stuck", "Paused", "Result ready", "No agent started", "Running"; every open task in exactly one,
+//   their sum "open") and "Finished today". A tile is a switch
+//   (`?show=answer|person|merge|decision|stuck|paused|result|todo|working|done`,
+//   "Waiting for an answer" while the address names none): right below it the list of exactly its tasks of this org,
+//   a windowed list paged by the hub
 //   (`AttentionGroup.tsx`). The switch "By situation | By person" (section 4.0a, ADR-095 section 5; kept in the URL as
 //   `?by=person`) shows one row per person with their main agents instead of the list (`people/PeopleView.tsx`).
-// - The list of the tile "Needs a decision" starts with the user's subscriptions that need a login or a check for
+// - The list of the tile "Needs a decision" (`decision`) starts with the user's subscriptions that need a login or a check for
 //   humans (`SubscriptionRequests`, 2026-12-01), counted in the number of that tile (not in the sum of the open tasks:
 //   they are no task); they stay until the hub no longer names the need.
 // - Then a compact composer (section 4.1): the context line with the organization and the workgroup selector
@@ -43,7 +46,11 @@ import { SubscriptionRequests } from '../../subscriptions/SubscriptionRequests';
 import { useSubscriptions } from '../../subscriptions/useSubscriptions';
 
 /** The tile whose tasks are shown (`?show=`; anything else: the first tile). */
-export const shownTile = (value: string | null): Tile => (isTile(value) ? value : FIRST_TILE);
+/** The tiles of before HOT-53 that an old address or bookmark may name, and the tile that holds their tasks now. */
+const FORMER_TILES: Readonly<Record<string, Tile>> = { no_agent: 'stuck', waiting: 'answer' };
+
+export const shownTile = (value: string | null): Tile =>
+  isTile(value) ? value : (FORMER_TILES[value ?? ''] ?? FIRST_TILE);
 
 export function HomeScreen() {
   const { org } = useParams() as { readonly org: string };
@@ -97,7 +104,7 @@ export function HomeScreen() {
   const requests = subscriptions.rows === null ? 0 : ownerRequests(subscriptions.rows).length;
   // the tile counts every org, the list only this one: where they differ the list names the split right at its head
   // (the subscriptions stand in both, so they count on both sides)
-  const split = tileSplit(show, org, orgs, summaries, show === 'waiting' ? requests : 0);
+  const split = tileSplit(show, org, orgs, summaries, show === 'decision' ? requests : 0);
   const scope =
     split !== null && split.total > split.here
       ? t('attention.overview.list.scope', {
@@ -134,7 +141,7 @@ export function HomeScreen() {
           now={now}
           scope={scope}
           {...(show === 'done' && { extra: allTasks })}
-          {...(show === 'waiting' && {
+          {...(show === 'decision' && {
             lead: <SubscriptionRequests rows={subscriptions.rows} now={now} />,
             leading: requests,
           })}

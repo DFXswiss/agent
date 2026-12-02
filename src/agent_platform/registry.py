@@ -32,6 +32,7 @@ from agent_platform import (
     modes,
     optimize,
     ownmac,
+    procprofile,
     profiles,
     pulls,
     rules,
@@ -49,6 +50,7 @@ from agent_platform import (
     vnc,
     wgsettings,
     whiteboards,
+    window,
     workvm,
 )
 
@@ -66,6 +68,7 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     keywraps.register,
     workvm.register,
     mac.register,
+    procprofile.register,
     testruns.register,
     browser.register,
     billing.register,
@@ -73,6 +76,7 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     alone.register,
     ownmac.register,
     local.register,
+    window.register,
     connector.register,
     modelaccess.register,
     pulls.register,
