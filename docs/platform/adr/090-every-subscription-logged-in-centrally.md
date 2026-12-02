@@ -122,7 +122,7 @@ in centrally (`use.pool`) and then deletes that account's file, so no account si
 would count its own bound sessions). A session bound to a deleted file moves in place to another usable pool entry at
 its next renewal (2 s; no restart of the session, no new prompt). With no file left, the operator removes the
 variable; the daemon restart keeps every session (bindings are stored, the guests keep running). Then the process on
-the operator's computer that renews and copies the files is switched off.
+the operator's computer that renews and copies the files is switched off. Until then: Contradicts [E-50](../KONZEPT.md#e-50) (everything stored centrally), open in [KONZEPT part D](../KONZEPT.md#d-offen).
 
 ## Consequences
 - The hub additionally sees how many subscriptions a user holds, which is primary, the time and device of each
