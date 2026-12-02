@@ -24,6 +24,11 @@ every other end must say why.
      its supervisor: the job ends `killed` (exit 143) without a word, and the unit starts again, so the command runs a
      second time. A finished job that left a background process (`nohup ... &`) is started again by every later
      restart: its command ran again every 10 s while the first run's processes went on, and its state was overwritten.
+     The same in a test run of another task (01:39-01:47 MEZ): the log held `Could not get lock
+     /var/lib/dpkg/lock-frontend ... held by process ... (unattended-upgr)`, pytest broke off with "Session
+     terminated, killing shell... ...killed." (the SIGTERM of the restarted unit reaching the command's process
+     group), and the run reported 1,660 ms for about eight minutes: the restarted supervisor wrote a new state file
+     with a new `started_at`, so the duration counted only the second run.
    - **A job that ended normally was answered `killed`.** `state_of` read `running` from the state file and then asked
      `systemctl is-active`; a job whose supervisor wrote `exited` and left between the two was answered `killed` with
      exit code `null` (reproduced: `sleep 25; tail ...` answered `killed` after 25.0 s, its state file `exited 0`).
@@ -37,7 +42,9 @@ every other end must say why.
      runner first mirrors the workspace, then starts the job. The first mirror of a large workspace (11,693 files)
      after an implicit VM start, and a mirror with `wait_seconds: 0` (5 s), outlasted that budget: the guest answered
      `timeout`, `workvm_status` showed no job - and the runner started the command afterwards all the same
-     (reproduced twice: the job appeared 15 s after the timeout). A repetition runs the command twice.
+     (reproduced twice: the job appeared 15 s after the timeout). A repetition runs the command twice. In another
+     task the first command of every fresh work VM timed out for about two minutes while the workspace's
+     ~11,700 files were copied in.
    - **A restart of the runner** keeps the VMs of sessions and their jobs (HOT-42); the runner forgets which jobs it
      had started, so their final `workvm.run` event is not written - their result stays readable with
      `workvm_output`. Test runs end `error` with reason `restart` and their log (ADR-087 section 5; unchanged).
@@ -46,13 +53,17 @@ every other end must say why.
    `unattended-upgrades.service`, set `APT::Periodic` to 0 and remove `unattended-upgrades` and `needrestart`
    (the golden image removed both packages before; it now masks the units as well). Should a session install
    `needrestart` again, `/etc/needrestart/conf.d/90-workvm.conf` keeps it away from jobs, the control channel and
-   the platform browser. `images/no-auto-updates-check.sh` checks the **built** image at the smoke step of both builds
+   the platform browser. In `images/workvm/provision.sh` this is one block of its own (`log "no automatic package
+   updates (HOT-60)"`, before the packages) and one line that runs the check after the job helper's self-test, so it
+   merges with other changes of that file (HOT-61). `images/no-auto-updates-check.sh` checks the **built** image at the
+   smoke step of both builds
    (work image `SMOKE_SCRIPT`, golden step `updates`); a unit that is not masked or absent, an installed package or
    `APT::Periodic` asking for updates fails the build.
 3. **A job ends by itself, by `workvm_kill`, by its time limit - or says why.**
    - Its unit refuses a manual stop and so a restart (`RefuseManualStop=yes`); `workvm_kill` signals the process
      group as before, a shutdown still stops it. A start cannot be refused (systemd-run's own start would be, checked
-     in a work VM), so the supervisor runs a job once (file `supervised`): a second start of its unit runs nothing.
+     in a work VM), so the supervisor runs a job once (file `supervised`): a second start of its unit runs nothing
+     and leaves state file and output alone, so `started_at` and the duration stay those of the job.
    - The answers decide from the state file and the supervisor's PID with its start time (`/proc/PID/stat`), recorded
      in the state file - no `systemctl` call for a job of this helper. A `running` state whose supervisor is gone is
      read once more (the supervisor writes its final state before it exits) and only then recorded `killed` with
