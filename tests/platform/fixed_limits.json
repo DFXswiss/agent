@@ -483,6 +483,12 @@
    "DEFAULT_LOG_LIMIT": "page",
    "MAX_LOG_ENTRIES": "page"
   },
+  "src/agent_hub/push/webpush.py": {
+   "MAX_BODY": "external",
+   "MAX_ENDPOINT": "size",
+   "MAX_HOST": "external",
+   "MAX_PAYLOAD": "external"
+  },
   "src/agent_hub/requests/store.py": {
    "MAX_ENVELOPE_CT_CHARS": "size",
    "MAX_RESPONSES": "answer"
@@ -1558,6 +1564,9 @@
   },
   "contracts/api/main-agents.response.json": {
    "/properties/items/maxItems": "page"
+  },
+  "contracts/api/push-subscriptions-list.response.json": {
+   "/properties/subscriptions/maxItems": "open"
   },
   "contracts/api/me-agents-confirm.request.json": {
    "/properties/batches/items/properties/entries/maxItems": "answer",

@@ -16,12 +16,12 @@ import {
   lineParts,
   loadHistory,
 } from '../../core/subscriptions/history';
-import { providerName, type SubscriptionRow } from '../../core/subscriptions/subscriptions';
-import { Chart } from '../charts/Chart';
+import { preview, withPreview } from '../../core/subscriptions/preview';
+import { forFable, providerName, type SubscriptionRow } from '../../core/subscriptions/subscriptions';
 import { RangeSwitch } from '../charts/RangeSwitch';
 import { useAppEnv } from '../shell/context';
-import { useUnits } from '../screens/monitoring/units';
-import { percent, useTexts } from './texts';
+import { ChartWithPreview } from './FreePreview';
+import { useTexts } from './texts';
 import { REFRESH_MS } from './useSubscriptions';
 
 /** The course of a range with the time it was read (the end of its newest step's figures). */
@@ -63,21 +63,64 @@ function useHistory(rangeId: string) {
   return { read: found !== null && found.range === rangeId ? found : null, error, reload };
 }
 
-export function FreeChart({ rows, fable }: { readonly rows: readonly SubscriptionRow[]; readonly fable: boolean }) {
+/** The chart with, next to the range switch, the switch "Preview next 7 days" (on by default, ADR-091 section 3d): on,
+ *  the chart continues the course by how every line recovers if nothing more is used from now on, with one sentence of
+ *  explanation above it and the milestones below (`FreePreview.tsx`, `core/subscriptions/preview.ts`); off, the chart
+ *  is the course alone. `now` is the page's clock: the preview starts at it, as the list counts, and the milestones
+ *  count the time to a mark from it, as the page writes a release. */
+export function FreeChart({
+  rows,
+  fable,
+  now,
+}: {
+  readonly rows: readonly SubscriptionRow[];
+  readonly fable: boolean;
+  readonly now: number;
+}) {
   const { t } = useTexts();
-  const units = useUnits();
   const [rangeId, setRangeId] = useState(DEFAULT_HISTORY_RANGE);
   const range = historyRange(rangeId);
   const { read, error, reload } = useHistory(range.id);
-  // computed again with a new read, a new list of the page or the switch "Fable" – not with every tick of the clock
-  const data = useMemo(
+  // the preview of the next 7 days (ADR-091 section 3d): on by default, off the chart is the course alone
+  const [foresee, setForesee] = useState(true);
+  // the course: computed again with a new read, a new list of the page or the switch "Fable"
+  const chart = useMemo(
     () => (read === null ? null : historyChart(read.history, rows, fable, read.at)),
     [read, rows, fable],
+  );
+  // its preview from the page's clock, over the rows as the page shows them (`forFable`): its value at now is the
+  // figure the list shows at the same time, also when a window reset or a release lies between the read and now
+  const found = useMemo(() => {
+    if (chart === null) return null;
+    const lines = chart.series.map((series) => series.metric);
+    return { chart, ahead: preview(forFable(rows, fable), lines, now) };
+  }, [chart, rows, fable, now]);
+  // the data the chart draws: the course continued by the preview, or the course alone
+  const shown = useMemo(
+    () => (found === null ? null : { ...found, data: foresee ? withPreview(found.chart, found.ahead) : found.chart }),
+    [found, foresee],
   );
   const title = t(fable ? 'subscriptions.history.title.fable' : 'subscriptions.history.title');
   return (
     <section className="flex flex-col gap-2" data-testid="subscriptions.history" data-range={range.id}>
-      <RangeSwitch ranges={HISTORY_RANGES} value={range} onChange={setRangeId} testId="subscriptions.history.range" />
+      <div className="flex flex-wrap items-center gap-x-6 gap-y-1">
+        <RangeSwitch ranges={HISTORY_RANGES} value={range} onChange={setRangeId} testId="subscriptions.history.range" />
+        <label className="flex min-h-11 items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={foresee}
+            onChange={(event) => setForesee(event.target.checked)}
+            className="h-4 w-4"
+            data-testid="subscriptions.preview.switch"
+          />
+          {t('subscriptions.preview.switch')}
+        </label>
+      </div>
+      {foresee && (
+        <p className="text-sm text-gray-700" data-testid="subscriptions.preview.note">
+          {t('subscriptions.preview.note')}
+        </p>
+      )}
       {error !== null && (
         // the failure and loading texts of the monitoring charts (`EntityCharts`)
         <p role="alert" className="text-sm text-red-800" data-testid="subscriptions.history.failed" data-code={error}>
@@ -92,26 +135,23 @@ export function FreeChart({ rows, fable }: { readonly rows: readonly Subscriptio
           </button>
         </p>
       )}
-      {data === null ? (
+      {shown === null ? (
         error === null && (
           <p className="text-sm text-gray-600" data-testid="subscriptions.history.loading">
             {t('monitoring.chart.loading')}
           </p>
         )
       ) : (
-        <Chart
-          id="subscriptions-free"
+        <ChartWithPreview
           title={title}
-          data={data}
-          labels={data.series.map((series) => {
+          data={shown.data}
+          ahead={foresee ? shown.ahead : null}
+          now={now}
+          labels={shown.chart.series.map((series) => {
             // the category's name as its section shows it, then the provider
             const { category, provider } = lineParts(series.metric);
             return `${t(`subscriptions.section.${category}`)} · ${providerName(provider)}`;
           })}
-          format={percent}
-          formatTime={(seconds) => units.time(seconds * 1000)}
-          formatTick={units.tick}
-          yMax={100}
         />
       )}
     </section>
