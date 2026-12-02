@@ -14,9 +14,37 @@ export interface ChartProps {
   readonly formatTick: (seconds: number, spanSeconds: number) => string;
   /** The top of the y axis (a share in percent: 100); absent, the largest value with headroom. */
   readonly yMax?: number;
+  /** A preview after now (`ChartPreview`); absent, every point is measured. */
+  readonly preview?: ChartPreview | undefined;
+}
+
+/**
+ * A preview on the same time axis (ADR-091 section 3d, "My subscriptions"): the points from `from` on are not measured
+ * but foreseen. The chart draws them dashed as steps (a value holds until the next point) on a light background with
+ * the caption, a line "now" at `from` and a dot where a series first reaches the top of the axis; the tooltip, the
+ * legend and the data table mark them with `mark`, so the dashes are never the only sign of a preview.
+ */
+export interface ChartPreview {
+  /** Unix seconds of now: the first point of the preview. */
+  readonly from: number;
+  /** The caption of the preview's area, and its short form where the area is too narrow for it. */
+  readonly caption: string;
+  readonly short: string;
+  /** The label of the line at `from` and of its point ("now"). */
+  readonly now: string;
+  /** The mark of a foreseen point ("preview"). */
+  readonly mark: string;
+  /** The value whose first reach in the preview gets a dot (a share in percent: 100). */
+  readonly top: number;
 }
 
 /** Stroke colors of the series (canvas colors, not CSS: contrast ≥ 4.5 on white). */
 export const SERIES_COLORS = ['#1d4ed8', '#b45309', '#047857', '#7c3aed'] as const;
 
 export const colorOf = (index: number): string => SERIES_COLORS[index % SERIES_COLORS.length]!;
+
+/** The colours of a preview (canvas and SVG colours): its background, its caption (contrast ≥ 4.5 on that background)
+ *  and the line "now". */
+export const PREVIEW_FILL = '#eff6ff';
+export const PREVIEW_TEXT = '#1e40af';
+export const NOW_STROKE = '#111827';

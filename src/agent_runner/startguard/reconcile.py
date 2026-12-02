@@ -17,8 +17,9 @@ daemon restart starts the count again):
   background; `next=restart`, then `start_restarted ... from_vm= vm_id=`), and watched there from the start. When
   that is not possible, or the second start times out as well, it ends `failed` with `capacity_exhausted`: the hub
   creates the next attempt of the task at once (`agent_hub.sessions.retry`; the task never shows `failed` while an
-  attempt is possible). A subagent lives in its parent's VM and cannot start elsewhere: it ends `agent_start_failed`
-  as before. The ended start's guest session is stopped in the background.
+  attempt is possible). A subagent is not started a second time (its first instruction comes from the request that
+  started it, `Starter.restart`): it ends `agent_start_failed` as before. The ended start's guest session is stopped in
+  the background.
 
 What a start waited for on a workgroup VM on 1 December (`load_pct=40`): every session of a VM shares the one guest
 API process, which had a fixed 64 handlers, and a read tool holds its handler while it waits for the runner's answer

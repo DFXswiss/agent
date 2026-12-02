@@ -319,8 +319,9 @@ class Starter:
         session stays `agent_starting` (the hub's start states only go forward); a VM of the workgroup other than the
         old one is booked for it (`avoid`) - from then on the journal of the old VM no longer speaks for it -, the
         guest session on the old VM is stopped, and steps 2-4 run on the new VM; the next transition from the journal
-        names the new VM. False (logged `start_restart_failed`) when that is not possible: a subagent (it lives in its
-        parent's VM), a session of a test workgroup (its VM is its task's own), no other VM, or a failed step."""
+        names the new VM. False (logged `start_restart_failed`) when that is not possible: a subagent (its first
+        instruction comes from the request that started it, `subagents.controller.amend`, which a second start no
+        longer has), a session of a test workgroup (its VM is its task's own), no other VM, or a failed step."""
         env = self.env
         sid, old = session.id, session.vm_id
         if old is None or session.depth > 0 or vm_choice(desired):
