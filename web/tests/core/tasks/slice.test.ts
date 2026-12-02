@@ -141,6 +141,29 @@ describe('lists', () => {
     expect(taskList(store.getState().tasks, 'other', null).ids).toEqual([]);
   });
 
+  it('tracks accepted direct updates once per workgroup but not list pages or stale rows', () => {
+    const store = createStore();
+    listPage(store, {
+      wg: 'w',
+      state: null,
+      rows: [row('page', '2026-11-21T12:00:00.000Z')],
+      nextBefore: null,
+      first: true,
+    });
+    expect(store.getState().tasks.liveChanges).toEqual({});
+    putTasks(store, [
+      row('page', '2026-11-21T12:00:00.000Z', {
+        state: 'working',
+        last_activity_at: '2026-11-21T12:00:01.000Z',
+      }),
+      row('b', '2026-11-21T12:00:02.000Z'),
+      row('c', '2026-11-21T12:00:03.000Z', { wg_id: 'other' }),
+    ]);
+    expect(store.getState().tasks.liveChanges).toEqual({ w: 1, other: 1 });
+    putTasks(store, [row('page', '2026-11-21T12:00:00.000Z', { last_activity_at: '2026-11-21T11:00:00.000Z' })]);
+    expect(store.getState().tasks.liveChanges).toEqual({ w: 1, other: 1 });
+  });
+
   it('keeps the rows of a list by overview and takes no new one (the row does not say its overview, ADR-108)', () => {
     const store = createStore();
     const key = 'overview=no_agent';
