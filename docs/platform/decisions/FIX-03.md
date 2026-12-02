@@ -34,8 +34,9 @@ Goal: every commit a task makes is signed and verified by GitHub, or the operati
   where the merge criteria (ADR-094) live already.
 - Both refusals end with the next step: `github_identity <id> (<login>)` of a record the acting human may act with
   (`own`, or `task_org` enabled for the workgroup) that holds a signing key and whose token may write the repository
-  (`identity.keyed_writer`, `identity.may_write`: `GET /repos/{repo}` grants `push`, `maintain` or `admin`, kept 5
-  minutes per record version and repository), or, when there is none, what a person can do.
+  (`identity.keyed_writer`, `identity.may_write`: `GET /repos/{repo}` answers and leaves the push to the token, read
+  with the existing `fork.may_push` of the write types; kept 5 minutes per record version and repository), or, when
+  there is none, what a person can do.
 - Every operation that creates commits goes through this check: `github.commit` (also `merge: true`, the merge and
   conflict resolution of ADR-084) and `github.rebase` (its pre-check calls `commit_identity`; it has no `signing`
   parameter). The empty start commit of the open `allow_empty` change goes through `github.commit` as well, so it is

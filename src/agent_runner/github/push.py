@@ -124,6 +124,7 @@ async def push(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
 def verification(commit: object) -> dict[str, Any]:
     """`{verified, reason}` of a REST commit's `commit.verification` (FIX-03); a missing or odd answer is not verified
     (`reason` `unknown`)."""
+
     def member(value: object, name: str) -> object:
         return value.get(name) if isinstance(value, dict) else None
 
