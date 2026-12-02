@@ -64,11 +64,12 @@ Builds on [ADR-100](100-parallel-subscription-logins.md) §1 (an own mailbox per
 - Each result is `set_checked`, or `failed` with its reason: `kas_<code>` with `password_replaced` false (the
   provider answered with one of its documented faults: it refused the password, nothing changed) or `"unknown"`
   (`kas_unreachable`, `kas_response_invalid`, `kas_fault`: the call was sent but its answer did not arrive, did not
-  read or was a fault this tool does not know, so the provider may have replaced the password; running the command again for the subscription sets a known one), `store_failed` (the
-  password was replaced but not stored: `password_replaced` true; running the command again for the subscription sets
-  a new one), `check_failed` or `check_unfinished`. A failure never stops the next subscription. Any `failed` ends the
-  command with `kas_incomplete` (exit code 1) and the full list; a refused KAS login is `kas_refused` with the
-  provider's code before anything changed.
+  read or was a fault this tool does not know, so the provider may have replaced the password; running the command
+  again for the subscription sets a known one), `store_failed` (the password was replaced but not stored:
+  `password_replaced` true; running the command again for the subscription sets a new one), `check_failed` or
+  `check_unfinished`. A failure never stops the next subscription. Any `failed` ends the command with `kas_incomplete`
+  (exit code 1) and the full list; a refused KAS login is `kas_refused` with the provider's code before anything
+  changed.
 - The flood delay: every call waits the `KasFloodDelay` of the call before (at most 60 s); `flood_protection` (of
   `KasApi`, or of `KasAuth` while a call opens its session) waits 2 s and asks again, at most twice; an expired session
   (`kas_session_invalid`) is opened again once.
