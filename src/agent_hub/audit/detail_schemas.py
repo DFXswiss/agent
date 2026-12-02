@@ -325,6 +325,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "dfx_debug",
                         "personal_rules",
                         "kas",
+                        "loki",
                     ],
                 }
             ],
@@ -346,6 +347,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "dfx_debug",
                         "personal_rules",
                         "kas",
+                        "loki",
                     ],
                 }
             ],
@@ -715,6 +717,21 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "log.wg_create": {
         "properties": {"seq": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}]},
         "required": ["seq"],
+    },
+    "loki.read": {
+        "properties": {
+            "operation_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "owner_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "range_seconds": [{"type": "integer", "minimum": 1, "maximum": 86400}],
+            "limit": [{"type": "integer", "minimum": 1, "maximum": 1000}],
+            "entries": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
+            "result": [{"type": "string", "enum": ["ok", "params_invalid", "upstream_error", "timeout"]}],
+        },
+        "required": ["operation_id", "owner_id", "range_seconds", "limit", "entries", "result"],
     },
     "mail.read": {
         "properties": {
@@ -1550,7 +1567,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.github_identity": {"properties": {}, "required": []},
     "read.mailbox": {"properties": {}, "required": []},
     "read.me.agents": {"properties": {}, "required": []},
-    "read.me.orchestrator": {"properties": {}, "required": []},
     "read.me.audit": {"properties": {}, "required": []},
     "read.me.bundles.recovery": {"properties": {}, "required": []},
     "read.me.credential": {"properties": {}, "required": []},
@@ -1560,10 +1576,12 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.me.invitees": {"properties": {}, "required": []},
     "read.me": {"properties": {}, "required": []},
     "read.me.mailboxes": {"properties": {}, "required": []},
+    "read.me.orchestrator": {"properties": {}, "required": []},
     "read.me.quotas": {"properties": {}, "required": []},
+    "read.me.subscriptions.history": {"properties": {}, "required": []},
     "read.me.subscriptions": {"properties": {}, "required": []},
     "read.me.subscriptions.usage": {"properties": {}, "required": []},
-    "read.me.subscriptions.history": {"properties": {}, "required": []},
+    "read.modes": {"properties": {}, "required": []},
     "read.monitoring.overview": {"properties": {}, "required": []},
     "read.monitoring.series": {"properties": {}, "required": []},
     "read.notifications": {"properties": {}, "required": []},
@@ -1807,7 +1825,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.stream.terminal": {"properties": {}, "required": []},
     "read.subscription": {"properties": {}, "required": []},
     "read.support.releases": {"properties": {}, "required": []},
-    "read.modes": {"properties": {}, "required": []},
     "read.task.charges": {"properties": {}, "required": []},
     "read.task.contexts": {"properties": {}, "required": []},
     "read.task": {"properties": {}, "required": []},
@@ -2006,10 +2023,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "offline_since": [
                 {
                     "type": "string",
-                    "pattern": (
-                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])"
-                        "T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$"
-                    ),
+                    "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$",
                 }
             ]
         },
@@ -2028,10 +2042,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "until": [
                 {
                     "type": "string",
-                    "pattern": (
-                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])"
-                        "T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$"
-                    ),
+                    "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$",
                 },
                 {"type": "null"},
             ],
@@ -2094,10 +2105,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "not_before": [
                 {
                     "type": "string",
-                    "pattern": (
-                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])"
-                        "T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$"
-                    ),
+                    "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$",
                 }
             ],
         },
@@ -2287,10 +2295,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "at": [
                 {
                     "type": "string",
-                    "pattern": (
-                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])"
-                        "T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$"
-                    ),
+                    "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$",
                 }
             ],
         },

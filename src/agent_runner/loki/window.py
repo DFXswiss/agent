@@ -88,11 +88,11 @@ def _bad(params: Mapping[str, Any], now: datetime) -> list[str]:
         bad += ["start", "end"]
     if start < now - timedelta(days=MAX_AGE_DAYS):
         bad.append("start")
-    return sorted(set(bad))
+    return bad
 
 
 def check(params: Mapping[str, Any], now: datetime) -> None:
     """`params_invalid` with the pointers of the fields that break a rule (module docstring)."""
-    bad = _bad(params, now)
+    bad = sorted(set(_bad(params, now)))
     if bad:
         raise CheckFailed("params_invalid", pointers=[f"/params/{name}" for name in bad], message=INVALID)
