@@ -381,16 +381,16 @@ describe('task overview', () => {
           last_activity_at: at(9),
         }),
       );
-      const older = (state: 'waiting' | 'working') =>
+      const older = (state: 'waiting' | 'working' | 'closed') =>
         taskRow(t, {
           task_id: task,
           org_id: other.org,
           wg_id: other.defaultWg,
           state,
-          state_at: state === 'working' ? at(10) : at(1),
-          last_activity_at: state === 'working' ? at(10) : at(1),
+          state_at: state === 'waiting' ? at(1) : at(10),
+          last_activity_at: state === 'waiting' ? at(1) : at(10),
         });
-      let authoritativeStage: 'waiting' | 'working' = 'waiting';
+      let authoritativeStage: 'waiting' | 'working' | 'closed' = 'waiting';
       const activeRoute = `GET /v1/workgroups/${t.wg}/tasks`;
       const otherRoute = `GET /v1/workgroups/${other.defaultWg}/tasks`;
       t.client.on(activeRoute, () => ({ tasks: [], next_before: null }));
@@ -403,43 +403,56 @@ describe('task overview', () => {
           return { tasks: authoritativeStage === 'waiting' ? [older('waiting')] : [], next_before: null };
         if (stage === 'working')
           return { tasks: authoritativeStage === 'working' ? [older('working')] : [], next_before: null };
-        if (stage === 'no_agent' || stage === 'closed') return { tasks: [], next_before: null };
+        if (stage === 'closed')
+          return { tasks: authoritativeStage === 'closed' ? [older('closed')] : [], next_before: null };
+        if (stage === 'no_agent') return { tasks: [], next_before: null };
         throw new Error(`unexpected board request: ${target}`);
       });
       for (const scope of [t.org, t.wg, other.org, other.defaultWg])
         t.client.on(`GET /v1/scopes/${scope}/events`, () => ({ events: [], next_before: null }));
 
-      const cards = (stage: 'waiting' | 'working') =>
+      const cards = (stage: 'waiting' | 'working' | 'closed') =>
         within(screen.getByTestId(`tasks.board.stage.${stage}`))
           .queryAllByTestId('tasks.board.card')
           .filter((card) => card.getAttribute('data-task') === task);
+      const taskCards = () =>
+        screen.queryAllByTestId('tasks.board.card').filter((card) => card.getAttribute('data-task') === task);
       const stageCalls = (route: string, stage: string) =>
         t.client.of(route).filter((call) => {
           const params = new URL(call.target, 'https://hub.example').searchParams;
-          return params.get('overview') === stage && params.get('before') === null;
+          const requested = params.get('state') === 'closed' ? 'closed' : params.get('overview');
+          return requested === stage && params.get('before') === null;
         }).length;
+      const stages = ['waiting', 'working', 'no_agent', 'closed'] as const;
+      const stageCounts = () => stages.map((stage) => stageCalls(otherRoute, stage));
+      const expectOneRefresh = async (before: readonly number[]) => {
+        await waitFor(() => expect(stageCounts()).toEqual(before.map((count) => count + 1)));
+      };
 
       mount(t, 'en', '?view=board');
       await waitFor(() => expect(screen.getAllByTestId('tasks.board.card')).toHaveLength(50));
       fireEvent.click(screen.getByTestId('tasks.board.waiting.load-more'));
       await waitFor(() => expect(cards('waiting')).toHaveLength(1));
       const activeRequests = t.client.of(activeRoute).length;
-      const otherClosedRequests = t.client
-        .of(otherRoute)
-        .filter((call) => new URL(call.target, 'https://hub.example').searchParams.get('state') === 'closed').length;
+      const beforeClose = stageCounts();
 
+      authoritativeStage = 'closed';
+      act(() => vi.advanceTimersByTime(OTHER_ORGS_MS));
+
+      await expectOneRefresh(beforeClose);
+      await waitFor(() => expect(cards('closed')).toHaveLength(1));
+      expect(cards('waiting')).toHaveLength(0);
+      expect(taskCards()).toHaveLength(1);
+
+      const beforeOpen = stageCounts();
       authoritativeStage = 'working';
       act(() => vi.advanceTimersByTime(OTHER_ORGS_MS));
 
-      await waitFor(() => expect(stageCalls(otherRoute, 'working')).toBe(2));
+      await expectOneRefresh(beforeOpen);
       await waitFor(() => expect(cards('working')).toHaveLength(1));
-      expect(cards('waiting')).toHaveLength(0);
+      expect(cards('closed')).toHaveLength(0);
+      expect(taskCards()).toHaveLength(1);
       expect(t.client.of(activeRoute)).toHaveLength(activeRequests);
-      expect(
-        t.client
-          .of(otherRoute)
-          .filter((call) => new URL(call.target, 'https://hub.example').searchParams.get('state') === 'closed'),
-      ).toHaveLength(otherClosedRequests);
     } finally {
       vi.useRealTimers();
     }

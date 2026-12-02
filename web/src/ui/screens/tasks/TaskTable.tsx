@@ -200,7 +200,7 @@ export function TaskTable({
     () =>
       BOARD_STAGES.flatMap((stage) => {
         const key = stageKeys[stage];
-        return key !== undefined && byOverview(key) ? [key] : [];
+        return key !== undefined ? [key] : [];
       }),
     [stageKeys],
   );
