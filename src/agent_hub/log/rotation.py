@@ -5,8 +5,8 @@
 assigned workgroup) }. The `cred` scope is never in R (the owner's browser rotates `CK`, section 5.10). R depends
 only on the two membership states; platform decertification is handled by the hub (`rotation_pending`), not here.
 
-An entry can take access from more than its subject (ADR-082): the active agent of a user loses what its user loses,
-and an `agent_add` of a higher generation removes the user's previous agent. `losers` names them, `lost` is the union
+An entry can take access from more than its subject (ADR-082): the active agents of a user lose what their user
+loses, and an `agent_add` without `alongside` removes the user's previous agents (ADR-MULTI). `losers` names them, `lost` is the union
 of their R, and `self_owed` says when that R is owed by the others (`OrgState.pending`) instead of the batch: a
 principal that leaves (`remove` by the subject itself, or of a user by its own agent) or an admin that demotes itself
 (`role` by the user or its agent).
@@ -40,11 +40,11 @@ def entry_subject(body: Mapping[str, object]) -> str:
 
 
 def losers(before: OrgState, body: Mapping[str, object]) -> frozenset[str]:
-    """The principals that may lose access by the entry: its subject and the active agent (in `before`) of the subject,
-    or for `agent_add` of the agent's user (that agent is replaced)."""
+    """The principals that may lose access by the entry: its subject and the active agents (in `before`) of the
+    subject, or for `agent_add` of the agent's user (replaced unless the entry is `alongside`, ADR-MULTI; an agent
+    that keeps its access adds nothing to R)."""
     subject = entry_subject(body)
-    agent = before.agent_of(str(body.get("user", subject)))
-    return frozenset({subject} if agent is None else {subject, agent.id})
+    return frozenset({subject, *(agent.id for agent in before.agents_of(str(body.get("user", subject))))})
 
 
 def lost(before: OrgState, after: OrgState, body: Mapping[str, object]) -> frozenset[Scope]:

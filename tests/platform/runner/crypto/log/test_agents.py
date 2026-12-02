@@ -5,11 +5,13 @@ U-HUB-rights (ADR-082): agents as sub-principals of their users in the membershi
 
 from __future__ import annotations
 
+from typing import cast
+
 import pytest
 
 from agent_runner.crypto.encoding import parse_time
 from agent_runner.crypto.errors import CryptoError
-from agent_runner.crypto.log import platform, rotation, verify, wraps
+from agent_runner.crypto.log import catchup, platform, rotation, verify, wraps
 from agent_runner.crypto.log.batch import check_batch
 from agent_runner.crypto.log.state import ORG, WG
 from agent_runner.crypto.log.vectors import (
@@ -23,6 +25,7 @@ from agent_runner.crypto.log.vectors import (
     LogBuilder,
     agent_member,
     agents_builder,
+    alongside_builder,
     edge_builder,
     make_wrap,
     other_org_builder,
@@ -63,8 +66,8 @@ def test_an_agent_has_exactly_the_rights_of_its_user() -> None:
     assert not granted.assigned(bot2, W1)
     assert granted.device_wgs(bot2) == []
     final = log.state
-    assert final.agent_of(alice) == final.principals[bot]
-    assert final.agent_of(pid("carol")) is None
+    assert final.agents_of(alice) == [final.principals[bot]]
+    assert final.agents_of(pid("carol")) == []
     assert final.member(bot2) is None
     assert final.readable_scopes(bot5) == final.readable_scopes(bob) == sorted([(ORG, ORG_ID), (WG, W0)])
 
@@ -104,7 +107,7 @@ def test_an_agent_removed_with_its_user_comes_back_by_agent_add(by: str) -> None
     log.accept("bob", code_label="bob-again")
     log.agent_add(by, "bot5", "bob", 2)
     state = _verify(log.entries).state
-    assert state.agent_of(pid("bob")) == state.principals[pid("bot5")]
+    assert state.agents_of(pid("bob")) == [state.principals[pid("bot5")]]
     assert state.principals[pid("bot5")].joined_seq == 17
 
 
@@ -113,7 +116,7 @@ def test_an_agent_is_removed_with_its_user_and_not_revoked() -> None:
     bot5 = state.principals[pid("bot5")]
     assert (bot5.removed_seq, bot5.removed_with_user) == (14, True)
     assert wraps.revoked_agents([state]) == {pid("bot2"), pid("bot3")}
-    assert state.agent_of(pid("bob")) is None
+    assert state.agents_of(pid("bob")) == []
 
 
 def test_who_may_remove_an_agent_or_its_user() -> None:
@@ -185,6 +188,60 @@ def test_the_rotation_of_a_removed_or_replaced_agent_is_owed_by_its_user() -> No
     assert log.state.agent_owed == {(WG, W1): bob}  # alice's rotations cleared the others
     assert log.state.projection()["agent_owed"] == [{"scope": WG, "scope_id": W1, "user": bob}]
     assert "agent_owed" not in log.state_at(10).projection()
+
+
+def test_agents_added_alongside_stay_next_to_each_other() -> None:
+    """ADR-MULTI: `bot`, `bot8` and `bot9` of alice are active at once; revoking `bot8` leaves the two others."""
+    log = _verify(alongside_builder().entries)
+    alice, bob = pid("alice"), pid("bob")
+    both = log.state_at(4)
+    assert [agent.id for agent in both.agents_of(alice)] == [pid("bot"), pid("bot8"), pid("bot9")]
+    assert all(both.readable_scopes(agent.id) == both.readable_scopes(alice) for agent in both.agents_of(alice))
+    assert both.agent_owed == {}
+    assert wraps.revoked_agents([both]) == frozenset()
+    assert wraps.cred_readers([both], alice) == {alice, pid("bot"), pid("bot8"), pid("bot9")}
+    after = log.state_at(5)
+    assert [agent.id for agent in after.agents_of(alice)] == [pid("bot"), pid("bot9")]
+    assert after.principals[pid("bot8")].removed_by_owner
+    assert after.agent_owed == {(ORG, ORG_ID): alice, (WG, W0): alice}
+    final = log.state
+    assert final.agent_owed == {(ORG, ORG_ID): bob, (WG, W0): bob}  # alice's were rotated; bot10 replaced bot2
+    assert wraps.revoked_agents([final]) == {pid("bot8"), pid("bot2")}  # bot10 replaced bot2 in the old form
+    assert wraps.cred_readers([final], alice) == {alice, pid("bot"), pid("bot9")}
+    assert wraps.cred_readers([final], bob) == {bob, pid("bot10")}
+    flags = {
+        str(m["principal_id"]): m.get("alongside") for m in cast(list[dict[str, object]], final.projection()["members"])
+    }
+    assert (flags[pid("bot")], flags[pid("bot9")], flags[pid("bot10")]) == (None, True, None)
+
+
+def test_an_agent_added_alongside_supersedes_nobody_in_other_logs() -> None:
+    first = _verify(alongside_builder().entries[:5]).state
+    other = LogBuilder(pid("org/b"))
+    other.genesis(default_wg=pid("wg/b"))
+    other.agent_add("alice", "bot11", "alice", 4, alongside=True)
+    second = _verify(other.entries).state
+    assert wraps.revoked_agents([first, second]) == frozenset()
+    readers = wraps.cred_readers([first, second], pid("alice"))
+    assert readers == {pid("alice"), pid("bot"), pid("bot8"), pid("bot9"), pid("bot11")}
+    replacing = LogBuilder(pid("org/b"))
+    replacing.genesis(default_wg=pid("wg/b"))
+    replacing.agent_add("alice", "bot11", "alice", 4)  # the form before ADR-MULTI supersedes every lower generation
+    revoked = wraps.revoked_agents([first, _verify(replacing.entries).state])
+    assert revoked == {pid("bot"), pid("bot8"), pid("bot9")}
+
+
+def test_every_agent_of_a_user_gets_the_user_slots_and_is_removed_with_it() -> None:
+    entries = alongside_builder().entries[:5]
+    log = _verify(entries)
+    slots = catchup.agent_slots(log, [wraps.WrapSlot("org", ORG_ID, 1, pid("alice"))])
+    assert {slot.recipient for slot in slots} == {pid("bot"), pid("bot8"), pid("bot9")}
+    removed = LogBuilder(ORG_ID, list(entries))
+    removed.add("remove", "bob", subject=pid("bob"))
+    state = _verify(removed.entries).state
+    assert state.agents_of(pid("bob")) == []
+    assert state.principals[pid("bot2")].removed_with_user
+    assert [agent.id for agent in state.agents_of(pid("alice"))] == [pid("bot"), pid("bot8"), pid("bot9")]
 
 
 def test_a_removal_records_whether_the_owner_revoked_the_agent() -> None:

@@ -7,8 +7,8 @@ sections 4.7 and 5.10): entries, the rotation obligation and the wraps.
 
 1. L1-L8 for every entry (`verify.append_entries`; a wrong first `seq` is `seq_conflict`);
 2. the rotation obligation: R = the union of `R(state before, state after, p)` over the entries and every principal
-   `p` the entry may take access from (`rotation.losers`: the subject, the active agent of a user subject, the agent
-   an `agent_add` replaces, ADR-082), except a member that leaves by itself or an admin that demotes itself, also
+   `p` the entry may take access from (`rotation.losers`: the subject, the active agents of a user subject, the agents
+   an `agent_add` without `alongside` replaces, ADR-082, ADR-MULTI), except a member that leaves by itself or an admin that demotes itself, also
    through its agent (`rotation.self_owed`: it cannot rotate what it no longer reads; its R becomes
    `OrgState.pending`, ADR-058 section 3). If R is not empty the batch
    MUST contain exactly one `rotate` per element of R and no other `rotate`, each after the last entry that

@@ -20,9 +20,11 @@
 //
 // Agents (ADR-082 sections 1 and 9): an agent is a sub-principal of its user (`parent`), added by `agent_add` or the
 // `agent` member of `genesis`/`accept`. It has no role, access or assignment of its own: every right resolves
-// through `acting` (the parent of an agent, else the principal itself), so the active agent of a user reads exactly
-// what its user reads. An agent is active while it is not removed and its parent is an active member; `remove` of a
-// user removes its active agent at the same `seq` (`removedWithUser`); only such an agent may come back with its user.
+// through `acting` (the parent of an agent, else the principal itself), so each active agent of a user reads exactly
+// what its user reads; a user may have any number of them (`activeAgents`, ADR-MULTI: an agent added `alongside`
+// leaves the others as they are, one added without it replaces them). An agent is active while it is not removed and
+// its parent is an active member; `remove` of a user removes all its active agents at the same `seq`
+// (`removedWithUser`); only such an agent may come back with its user.
 // Agents never count as admins (`admins`).
 //
 // Support (ADR-096): `support_grant`/`support_revoke` release a workgroup to the support team (`support`: `wg ->
@@ -266,15 +268,22 @@ export interface Principal {
   readonly removedByOwner: boolean;
   /** Users: the agent that signed the user's `genesis`/`accept` (its revocation withdraws the consent). */
   readonly joinAgent: string | null;
+  /** Agents: added next to the user's other agents (ADR-MULTI); false: its addition replaced every earlier agent of
+   *  the user (ADR-082 section 1), in this log and - through a higher generation - in every other log. */
+  readonly alongside: boolean;
 }
 
 /** The fields of a new principal that only agents and agent-signed joins set. */
-export const PLAIN: Pick<Principal, 'parent' | 'gen' | 'removedWithUser' | 'removedByOwner' | 'joinAgent'> = {
+export const PLAIN: Pick<
+  Principal,
+  'parent' | 'gen' | 'removedWithUser' | 'removedByOwner' | 'joinAgent' | 'alongside'
+> = {
   parent: null,
   gen: null,
   removedWithUser: false,
   removedByOwner: false,
   joinAgent: null,
+  alongside: false,
 };
 
 /** An `invite` entry and what happened to it. */
@@ -432,9 +441,11 @@ export class OrgState implements OrgStateFields {
     return this.principals.get(principal)?.parent ?? principal;
   }
 
-  /** The active agent of `user`, else null (a user has at most one: a new agent replaces the active one). */
-  activeAgent(user: string): Principal | null {
-    return this.agentsOf(user).find((p) => this.member(p.id) !== null) ?? null;
+  /** The active agents of `user`, by generation (ADR-MULTI: any number). */
+  activeAgents(user: string): Principal[] {
+    return this.agentsOf(user)
+      .filter((p) => this.member(p.id) !== null)
+      .sort((a, b) => a.gen! - b.gen!);
   }
 
   /** Every agent (active or not) of `user`, in the order they were added (an index of the store of principals, which
@@ -603,6 +614,7 @@ export class OrgState implements OrgStateFields {
               gen: p.gen,
               removed_with_user: p.removedWithUser,
               removed_by_owner: p.removedByOwner,
+              ...(p.alongside ? { alongside: true } : {}),
             }),
         ...(this.orgAssignments.has(p.id) ? { org_assigned_seq: this.orgAssignments.get(p.id) } : {}),
       })),
@@ -712,13 +724,13 @@ export function entrySubject(body: Readonly<Record<string, unknown>>): string {
 }
 
 /**
- * The principals that may lose access by an entry (ADR-082): its subject and the active agent (in `before`) of the
- * subject, or for `agent_add` of the agent's user (that agent is replaced).
+ * The principals that may lose access by an entry (ADR-082): its subject and the active agents (in `before`) of the
+ * subject, or for `agent_add` of the agent's user (replaced unless the entry is `alongside`, ADR-MULTI; an agent that
+ * keeps its access adds nothing to R).
  */
 export function losers(before: OrgState, body: Readonly<Record<string, unknown>>): Set<string> {
   const subject = entrySubject(body);
-  const agent = before.activeAgent(String(body.user ?? subject));
-  return new Set(agent === null ? [subject] : [subject, agent.id]);
+  return new Set([subject, ...before.activeAgents(String(body.user ?? subject)).map((agent) => agent.id)]);
 }
 
 /** The union of R over `losers`; a `support_revoke` adds its workgroup (ADR-096: the support persons are not in the

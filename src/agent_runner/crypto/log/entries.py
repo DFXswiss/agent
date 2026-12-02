@@ -5,7 +5,8 @@ formats, signing texts, signatures and entry hashes.
 
 Entry `{"body": {...}, "sig": b64u}` (plus `"inv_sig"` exactly on `accept`). `genesis` and `accept` may carry the
 optional member `agent` `{id, pub{kem,sig}, gen, cert}` (ADR-082: the entry also adds the user's agent and is signed
-by the agent's key); `agent_add` adds an agent `{subject, user, pub{kem,sig}, gen, cert}`.
+by the agent's key); `agent_add` adds an agent `{subject, user, pub{kem,sig}, gen, cert}`. Both may carry
+`alongside: true` (ADR-MULTI): the agent is added next to the user's other agents instead of replacing them.
 `sig = Ed25519_by(P || label || canonical(body))` with label `log\\0` (membership) or `platform-log\\0` (platform).
 Entry hash `b64u(SHA-256(canonical(entry)))` over the whole entry including signatures; `prev` of the next entry is
 this hash.
@@ -91,12 +92,20 @@ def _gen(value: object) -> object:
     return require_int(value, 1, MAX_GEN)
 
 
+def _alongside(value: object) -> object:  # ADR-MULTI: present only as `true`
+    if value is not True:
+        fail("header_invalid")
+    return value
+
+
 def _agent(value: object) -> object:  # the optional `agent` member of `genesis` and `accept` (ADR-082)
-    agent = require_keys(value, _AGENT_KEYS)
+    alongside = isinstance(value, dict) and "alongside" in value
+    agent = require_keys(value, _AGENT_KEYS | {"alongside"} if alongside else _AGENT_KEYS)
     fields.uuid(agent["id"])
     _pub(agent["pub"])
     _gen(agent["gen"])
-    return _sig(agent["cert"])
+    _sig(agent["cert"])
+    return _alongside(agent["alongside"]) if alongside else agent["cert"]
 
 
 def _one_of(*allowed: str) -> Check:
@@ -251,6 +260,8 @@ def _type_fields(body: dict[str, object]) -> dict[str, Check]:
         own["platform_seq"] = _seq
     if kind in ("genesis", "accept") and "agent" in body:
         own["agent"] = _agent
+    if kind == "agent_add" and "alongside" in body:  # ADR-MULTI
+        own["alongside"] = _alongside
     return own
 
 

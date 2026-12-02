@@ -57,6 +57,7 @@ FEATURES = (
     "log.org_assign",
     "log.policy",
     "log.support",
+    "log.agents_alongside",
     "vm.choice",
     "github.ways",
     "github.identities",

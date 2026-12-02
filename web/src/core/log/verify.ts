@@ -103,6 +103,8 @@ interface NewAgent {
   readonly pub: { kem: string; sig: string };
   readonly gen: number;
   readonly cert: string;
+  /** ADR-MULTI: added next to the user's other agents. */
+  readonly alongside: boolean;
 }
 
 const memberOf = (body: Body): AgentMember | undefined => body.agent as AgentMember | undefined;
@@ -112,8 +114,10 @@ const certValid = (userSig: string, agent: NewAgent): Promise<boolean> =>
 
 /**
  * L5 of a new agent (`log_agent`) and the state with it: the user is an active user member, the subject is new (or
- * the same agent returning after its user rejoined), the certificate holds and the generation is higher than that of
- * every other agent of the user; an active agent of the user is replaced (removed at this `seq`).
+ * the same agent returning after its user rejoined) and the certificate holds. Without `alongside` the generation is
+ * higher than that of every other agent of the user and every active agent of the user is replaced (removed at this
+ * `seq`); with it (ADR-MULTI) the generation differs from every other agent's and is higher than that of every agent
+ * of the user added without `alongside`, and no other agent is touched.
  */
 async function addAgent(state: OrgState, agent: NewAgent, seq: number): Promise<OrgState> {
   const user = state.member(agent.user);
@@ -126,16 +130,14 @@ async function addAgent(state: OrgState, agent: NewAgent, seq: number): Promise<
       former.kem === agent.pub.kem &&
       former.sig === agent.pub.sig);
   const others = state.agentsOf(agent.user).filter((other) => other.id !== agent.id);
-  const valid =
-    user !== null &&
-    user.kind === USER &&
-    returning &&
-    others.every((other) => agent.gen > other.gen!) &&
-    (await certValid(user.sig, agent));
+  const ordered = agent.alongside
+    ? others.every((other) => agent.gen !== other.gen && (other.alongside || agent.gen > other.gen!))
+    : others.every((other) => agent.gen > other.gen!);
+  const valid = user !== null && user.kind === USER && returning && ordered && (await certValid(user.sig, agent));
   if (!valid) fail('log_agent');
-  const replaced = state.activeAgent(agent.user);
+  const replaced = agent.alongside ? [] : state.activeAgents(agent.user);
   let principals = state.principals;
-  if (replaced !== null) principals = withEntry(principals, replaced.id, { ...replaced, removedSeq: seq });
+  for (const found of replaced) principals = withEntry(principals, found.id, { ...found, removedSeq: seq });
   principals = withEntry(principals, agent.id, {
     ...PLAIN,
     id: agent.id,

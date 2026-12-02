@@ -26,15 +26,23 @@ Agents (ADR-082, `log_agent` for the agent rules): `genesis`/`accept` with the m
 key (`log_genesis`/`log_accept` otherwise; `inv_sig` unchanged) and add the agent; `agent_add` is signed by its user
 (`by == user`, L4/L8 as usual) or by the agent itself (`by == subject`, under `pub.sig` from the body). The agent rule
 (`log_agent`): `user` is an active user member; `by` is the user or the subject; the subject is no principal of the
-org, except an agent of the same user with the same keys and generation that was removed with its user; `gen` is
-greater than the generation of every other agent of the user in the log; `cert` is valid under the user's signing key
-in the state before the entry. An active agent of the user with a lower generation is replaced (removed at the same
-`seq`). An agent authors every other entry with the rights of its user (`OrgState.acting`); `remove` of a user
-removes its active agent at the same `seq`; an agent is removed by itself (leaving), its user (or the user's agent) or
-an admin; `remove`/`role` by a principal whose subject is the author's user counts as the user leaving or demoting
-itself (`rotation.self_owed`). When a user (or its agent) removes its agent, or an `agent_add` replaces it, the R of
-that agent is owed by the user (`OrgState.agent_owed`): the user or its active agent may `rotate` those scopes
-without the admin or write right; a `rotate` clears the scope from `agent_owed` and from `pending`.
+org, except an agent of the same user with the same keys and generation that was removed with its user; `cert` is
+valid under the user's signing key in the state before the entry. The generation and the effect depend on
+`alongside` (ADR-MULTI):
+
+- without it (the form of ADR-082 before ADR-MULTI): `gen` is greater than the generation of every other agent of the
+  user in the log, and every active agent of the user is replaced (removed at the same `seq`);
+- with `alongside: true`: `gen` differs from the generation of every other agent of the user in the log and is greater
+  than the generation of every agent of the user added without `alongside` (an agent such an entry superseded never
+  comes back); no other agent is touched, so a user has any number of active agents.
+
+An agent authors every other entry with the rights of its user (`OrgState.acting`); `remove` of a user removes all its
+active agents at the same `seq`; an agent is removed by itself (leaving), its user (or one of the user's agents) or an
+admin; `remove`/`role` by a principal whose subject is the author's user counts as the user leaving or demoting itself
+(`rotation.self_owed`). When a user (or its agent) removes its agent, or an `agent_add` replaces it, the R of that
+agent is owed by the user (`OrgState.agent_owed`): the user or any of its active agents may `rotate` those scopes
+without the admin or write right; a `rotate` clears the scope from `agent_owed` and from `pending`. The R of a removed
+agent does not shrink because other agents of its user stay: it held the keys itself.
 
 Support (ADR-096): `support_grant {wg, access}` by an active admin or a user with effective `write` on the workgroup
 (`OrgState.can_release`, an agent with its user's rights), the workgroup writable and the access different from the
@@ -86,8 +94,10 @@ def _signer(body: Body, own: str) -> str:
 
 
 def _add_agent(state: OrgState, user: str, agent: Body, seq: int) -> OrgState:
-    """The agent rule of ADR-082 sections 1 and 9.1 (`log_agent`); replaces the user's active agent."""
+    """The agent rule of ADR-082 sections 1 and 9.1 and ADR-MULTI (`log_agent`): without `alongside` the new agent
+    replaces every active agent of the user, with it the user's other agents stay."""
     agent_id, gen, pub = cast(str, agent["id"]), cast(int, agent["gen"]), cast(dict[str, str], agent["pub"])
+    alongside = agent.get("alongside") is True
     parent = state.member(user)
     former = state.principals.get(agent_id)
     # a new agent, or the same agent (keys, generation) coming back after it was removed together with its user
@@ -95,25 +105,30 @@ def _add_agent(state: OrgState, user: str, agent: Body, seq: int) -> OrgState:
     allowed = former is None or (
         former.removed_with_user and former.parent == user and former.gen == gen and (former.kem, former.sig) == keys
     )
-    newest = all(gen > cast(int, p.gen) for p in state.principals.values() if p.parent == user and p.id != agent_id)
+    others = [p for p in state.principals.values() if p.parent == user and p.id != agent_id]
+    if alongside:  # a generation is never reused and never older than an agent that replaced its predecessors
+        ordered = all(gen != p.gen and (p.alongside or gen > cast(int, p.gen)) for p in others)
+    else:
+        ordered = all(gen > cast(int, p.gen) for p in others)
     valid = (
         parent is not None
         and parent.kind == USER
         and allowed
-        and newest
+        and ordered
         and signature_valid(b64u_decode(parent.sig), agent["cert"], agent_format.cert_text(agent_id, pub, user, gen))
     )
     if not valid:
         fail("log_agent")
     principals = dict(state.principals)
-    replaced = state.agent_of(user)
-    if replaced is not None:
-        principals[replaced.id] = replace(replaced, removed_seq=seq)
-    principals[agent_id] = Principal(agent_id, AGENT, AGENT, pub["kem"], pub["sig"], seq, parent=user, gen=gen)
+    replaced = [] if alongside else state.agents_of(user)
+    for found in replaced:
+        principals[found.id] = replace(found, removed_seq=seq)
+    principals[agent_id] = Principal(
+        agent_id, AGENT, AGENT, pub["kem"], pub["sig"], seq, parent=user, gen=gen, alongside=alongside
+    )
     after = replace(state, principals=principals)
-    if replaced is None:
-        return after
-    return _owe(after, rotation.required_set(state, after, replaced.id), user)
+    owed = frozenset(scope for found in replaced for scope in rotation.required_set(state, after, found.id))
+    return _owe(after, owed, user) if owed else after
 
 
 def _owe(state: OrgState, scopes: frozenset[Scope], user: str) -> OrgState:
@@ -417,8 +432,7 @@ def _remove(state: OrgState, body: Body, seq: int) -> OrgState:
     # an agent removed by its user, the user's agent or itself is revoked in every log (`wraps.revoked_agents`)
     by_owner = found.parent is not None and state.acting(by) == found.parent
     principals = {**state.principals, subject: replace(found, removed_seq=seq, removed_by_owner=by_owner)}
-    agent = state.agent_of(subject)
-    if agent is not None:  # "with its user" (ADR-082 section 9.2)
+    for agent in state.agents_of(subject):  # "with its user" (ADR-082 section 9.2), every one of them (ADR-MULTI)
         principals[agent.id] = replace(agent, removed_seq=seq, removed_with_user=True)
     after = replace(
         state,
@@ -467,7 +481,9 @@ def _agent_add(state: OrgState, body: Body, entry: Body, seq: int) -> OrgState:
     _rights(by == subject or cast(Principal, author).active)
     if by not in (user, subject):
         fail("log_agent")
-    return _add_agent(state, user, {"id": subject, **{k: body[k] for k in ("pub", "gen", "cert")}}, seq)
+    return _add_agent(
+        state, user, {"id": subject, **{k: body[k] for k in ("pub", "gen", "cert", "alongside") if k in body}}, seq
+    )
 
 
 Transition = Callable[[OrgState, Body, int, _Context], OrgState]

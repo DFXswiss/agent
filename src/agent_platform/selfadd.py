@@ -3,11 +3,11 @@ step before every writing command (`upkeep.prepare`).
 
 An agent with its own identity is a sub-principal of its user in every log of the user. A log can lack it: the user
 was admitted by somebody else (`admit`), accepted an invitation in a browser, or founded an organization there. For
-every organization of `GET /v1/me` whose verified log has the user as an active member and has no active agent of the
-user, the tool appends `agent_add{by: itself}` with its certificate and generation (signed with its own key, L5). The
-agent holds no key of that organization yet: the keys follow by catch-up from their holders; the batch wraps only
-what the agent already holds (`agent_history`, the keys it learned). A log in which another active agent of the user
-is, is left alone; a refusal (for example a generation that log does not allow any more) is reported per org.
+every organization of `GET /v1/me` whose verified log has the user as an active member and not this agent, the tool
+appends `agent_add{by: itself, alongside: true}` with its certificate and generation (signed with its own key, L5;
+ADR-MULTI: the user's other agents in that log stay). The agent holds no key of that organization yet: the keys
+follow by catch-up from their holders; the batch wraps only what the agent already holds (`agent_history`, the keys
+it learned). A refusal (for example a generation that log does not allow any more) is reported per org.
 """
 
 from __future__ import annotations
@@ -25,9 +25,9 @@ from agent_runner.crypto.log.verify import VerifiedLog
 
 
 def missing(account: Account, log: VerifiedLog) -> bool:
-    """The user is an active member and has no active agent in the log."""
+    """The user is an active member and this agent is not an active agent of it in the log."""
     state = log.state
-    return state.member(account.user_id) is not None and state.agent_of(account.user_id) is None
+    return state.member(account.user_id) is not None and state.member(account.agent_id) is None
 
 
 def add(account: Account, org: str) -> dict[str, Any] | None:
@@ -39,6 +39,7 @@ def add(account: Account, org: str) -> dict[str, Any] | None:
         "pub": account.agent.public(),
         "gen": int(account.state["gen"]),
         "cert": account.cert,
+        "alongside": True,
     }
 
     def attempt() -> dict[str, Any] | None:

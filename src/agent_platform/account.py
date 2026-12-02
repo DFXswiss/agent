@@ -236,10 +236,11 @@ class Account:
 
     def agent_member(self) -> dict[str, object]:
         """The `agent` member of the user's `genesis`/`accept` in mode "own" (the agent signs the entry; ADR-082
-        section 1), else nothing."""
+        section 1; `alongside`: the user's other agents stay, ADR-MULTI), else nothing."""
         if self.identity is not None:
             return {}
-        member = {"id": self.agent_id, "pub": self.agent.public(), "gen": int(self.state["gen"]), "cert": self.cert}
+        gen = int(self.state["gen"])
+        member = {"id": self.agent_id, "pub": self.agent.public(), "gen": gen, "cert": self.cert, "alongside": True}
         return {"agent": member}
 
     def key_of(self, principal: str) -> bytes:

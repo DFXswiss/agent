@@ -280,6 +280,22 @@ def test_agents_log_valid_chain_and_projections() -> None:
     assert all(("parent" in m) is (m["kind"] == "agent") for m in members.values())
 
 
+def test_alongside_log_valid_chain_projections_and_readers() -> None:
+    """ADR-MULTI: the log with several agents per user reproduces its heads and projections, its revoked agents and
+    the credential readers of its final state."""
+    data = load("log")
+    ctx = context(data)
+    section = data["alongside_valid"]
+    log = ctx.log({**section, "founder": data["founder"]})
+    assert [{"seq": s.seq, "hash": s.head} for s in log.states] == section["heads"]
+    assert [s.projection() for s in log.states] == section["projections"]
+    assert sorted(wraps.revoked_agents([log.state])) == section["revoked_agents"]
+    for user, readers in section["cred_readers"].items():
+        assert sorted(wraps.cred_readers([log.state], user)) == readers
+    active = [m for m in section["projections"][4]["members"] if m.get("parent") and m["removed_seq"] is None]
+    assert len({m["parent"] for m in active}) < len(active)  # a user with several active agents
+
+
 def test_agent_wrap_cases_cred_readers_and_catch_up() -> None:
     data = load("log-wraps")
     ctx = context(data)

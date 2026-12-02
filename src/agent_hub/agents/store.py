@@ -12,9 +12,12 @@ ceremony created (the passkey gesture), at most `GESTURE_SECONDS` before - excep
 user's own hosted orchestrator, which the user's browser session confirms without that login (ADR-320 section 2,
 `hosted.skip_gesture`).
 
-One main orchestrator per user (concept idea 34, ADR-056 section 4): a user has at most one `confirmed` or `active`
-agent. The passkey confirmation of a new pairing revokes the previous one in the same transaction and records it in
-`replaces`; the unique index `agent_one_per_user` makes two at once impossible.
+Any number of orchestrators per user (ADR-MULTI, superseding concept idea 34 and ADR-056 section 4 on this point): a
+user may have any number of `confirmed` or `active` agents. A confirmation revokes no other agent; an agent ends only
+by an explicit revocation (`revoke`: the person in the settings or `agents revoke`, `session_ended` for an
+orchestrator on the platform, `unclaimed`) or by the recovery of an account without a passkey (`replaced`, the only
+remaining use of that reason: the recovery code takes the account over from a lost computer). `replaces` is kept for
+the rows written before.
 
 Own identity (ADR-082): a pairing confirmed in the new form receives no identity. The row keeps the user's delegation
 certificate `cert` over the agent's ID, keys and generation, the generation `gen` (one more than the highest the hub has
@@ -341,11 +344,10 @@ def approval_session(connection: Connection, user: UUID, key_id: str, pairing_id
 
 @dataclass(frozen=True)
 class Confirmed:
-    """The result of `confirm`: whether this call changed anything, the agents it replaced (revoked), whether the
-    pairing is a remote one, and the agent's public keys `(kem, sig)`."""
+    """The result of `confirm`: whether this call changed anything, whether the pairing is a remote one, and the
+    agent's public keys `(kem, sig)`."""
 
     changed: bool
-    replaced: tuple[UUID, ...] = ()
     remote: bool = False
     pub: tuple[bytes, bytes] = (b"", b"")
 
@@ -367,7 +369,7 @@ def has_passkey(connection: Connection, user: UUID) -> bool:
 
 
 def lock_user(connection: Connection, user: UUID) -> None:
-    """Serialise the confirmations of one user (the rule of one main orchestrator holds under concurrency)."""
+    """Serialise the confirmations of one user (generations and log batches stay ordered under concurrency)."""
     connection.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (PAIRING_LOCK, str(user)))
 
 
@@ -376,9 +378,9 @@ def confirm(
 ) -> Confirmed:
     """Confirm an open pairing for `user` by the browser session of the pairing-tagged login (the passkey gesture),
     or - `by_agent` - by the active agent of an account without a passkey (KOR-62: nobody's approval to ask; refused
-    with `403 forbidden` once the account has a passkey, concept idea 34). The user's previous confirmed or active
-    agent is revoked (`replaced`) and named in `replaces`. A repeat with identical values is idempotent (`changed`
-    False, nothing replaced). A remote pairing needs `handover_ct` (`400 handover_required`), a loopback pairing
+    with `403 forbidden` once the account has a passkey, concept idea 34). The user's other agents stay as they are
+    (ADR-MULTI: no agent is replaced or revoked by a confirmation). A repeat with identical values is idempotent
+    (`changed` False). A remote pairing needs `handover_ct` (`400 handover_required`), a loopback pairing
     refuses it (`400 handover_unexpected`). The new form (`own`) is checked by `check_own`; the old form (`bundle_ct`)
     only from the agent of an account without a passkey (a browser gets `409 client_outdated`). The log batches of
     the new form are the caller's (`agents.identity`)."""
@@ -425,22 +427,13 @@ def confirm(
     _check_session(connection, user, session_id, by_agent=by_agent)
     if body.own is not None:
         check_own(connection, user, body.pairing_id, pub, body.own)
-    previous = [
-        agent_id
-        for (agent_id,) in connection.execute(
-            "SELECT id FROM hub.agent WHERE user_id = %s AND state IN ('confirmed', 'active') ORDER BY id FOR UPDATE",
-            (user,),
-        ).fetchall()
-    ]
-    for agent_id in previous:
-        revoke(connection, user, agent_id, now, reason="replaced")
     own = body.own
     # a loopback agent claims at once; a remote agent gets the longer claim deadline from the confirmation on, an
     # orchestrator session its own (the handover still goes through the browser, the hub and the runner)
     deadline = "%s" if remote or session_id is not None else "LEAST(expires_at, %s)"
     connection.execute(
         "UPDATE hub.agent SET state = 'confirmed', user_id = %s, bundle_ct = %s, label_ct = %s, claim_hash = %s,"
-        " handover_ct = %s, confirmed_at = %s, source = NULL, source_net = NULL, replaces = %s,"
+        " handover_ct = %s, confirmed_at = %s, source = NULL, source_net = NULL,"
         " own_identity = %s, held_identity = %s, gen = %s, cert = %s, user_ct = %s,"
         f" expires_at = {deadline} WHERE id = %s",
         (
@@ -450,7 +443,6 @@ def confirm(
             body.claim_hash,
             body.handover_ct,
             now,
-            previous[-1] if previous else None,
             own is not None,
             own is None,
             None if own is None else own.gen,
@@ -461,7 +453,7 @@ def confirm(
         ),
     )
     _audit(connection, "agent.confirm", user, body.pairing_id, now, remote=remote)
-    return Confirmed(changed=True, replaced=tuple(previous), remote=remote, pub=pub)
+    return Confirmed(changed=True, remote=remote, pub=pub)
 
 
 def _check_session(connection: Connection, user: UUID, session_id: UUID | None, *, by_agent: bool) -> None:

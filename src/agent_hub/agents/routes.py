@@ -5,12 +5,12 @@
   check), else `404 pairing_unknown`; signed by a user (browser session or agent) also `gen`, the generation the
   user's certificate of this pairing must name (`store.next_gen`, ADR-082 section 9.1).
 - `POST /v1/me/agents` (browser session; agent of an account without a passkey): the user confirms with the session
-  of the pairing-tagged login (the passkey gesture). The new agent replaces the user's previous main orchestrator,
-  which is revoked at once (concept idea 34, `store.confirm`). The agent of an account without a passkey (an account
-  of an agent alone, KOR-62) confirms itself, with no gesture; the agent of an account with a passkey gets
+  of the pairing-tagged login (the passkey gesture). The new agent joins the user's other orchestrators; none of them
+  is revoked (ADR-MULTI, `store.confirm`). The agent of an account without a passkey (an account of an agent alone,
+  KOR-62) confirms another agent, with no gesture; the agent of an account with a passkey gets
   `403 forbidden`, an own-identity agent too (it holds no identity that could sign a certificate). The new form
   (ADR-082 section 2) carries `gen`, `cert`, `user_ct`, `batches` and `cred_wraps` instead of `bundle_ct`; the
-  confirmation, the replacement and every batch are stored in one transaction (`agents.identity.apply_batches`) and
+  confirmation and every batch are stored in one transaction (`agents.identity.apply_batches`) and
   the log frames are published after the commit. The old form (`bundle_ct`) is `409 client_outdated` for a browser.
 - `POST /v1/agent/identity` (agent key, `active`): an agent that still holds its user's identity converts itself
   (ADR-082 section 5) with `{gen, cert, user_ct, batches, cred_wraps}`; one transaction, audit `agent.identity`.
@@ -51,7 +51,6 @@ from pydantic import Field, StrictInt, StringConstraints
 
 from agent_hub.agents import accounts, hosted, orchestrator, store
 from agent_hub.agents.identity import Batch, apply_batches
-from agent_hub.agents.keys import key_id_of
 from agent_hub.agents.notify import account_change, remote_notice
 from agent_hub.agents.revocation import revoke_agents
 from agent_hub.auth.fields import B64u16Id, B64u32, BundleCt, Empty, Strict, Uuid7, decode
@@ -65,7 +64,7 @@ from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.notifications.rules import publish_rows
 from agent_hub.orgs.append import AppendResult
 from agent_hub.orgs.routes import publish_append
-from agent_hub.stream.publish import close_keys, hint
+from agent_hub.stream.publish import hint
 from agent_hub.workgroups.routes import path_id
 
 router = HubRouter()
@@ -279,10 +278,7 @@ def _confirm(context: HubContext, principal: Principal, body: AgentConfirm) -> d
             notices = account_change(connection, user, "agent_paired_remote", now, target=confirmation.pairing_id)
         elif changed_remote:
             notices = remote_notice(connection, user, now, confirmation.pairing_id)
-        hints = orchestrator.session_hints(connection, list(confirmed.replaced))
     publish_rows(notices)
-    close_keys(user, [key_id_of(agent) for agent in confirmed.replaced])
-    orchestrator.publish_hints(hints)
     for result in appended:
         publish_append(result)
     return {"agent_id": str(confirmation.pairing_id)}

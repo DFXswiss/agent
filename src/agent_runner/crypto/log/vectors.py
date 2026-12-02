@@ -38,7 +38,7 @@ CAPACITY = {
     "pool_ready": 2,
 }
 NAMES = ("alice", "bob", "carol", "dave", "erin", "device", "dev2", "pdev", "pdev-new", "qdev", "hub", "sam", "tom")
-AGENTS = ("bot", "bot2", "bot3", "bot4", "bot5", "bot6", "bot7")
+AGENTS = ("bot", "bot2", "bot3", "bot4", "bot5", "bot6", "bot7", "bot8", "bot9", "bot10", "bot11")
 """Labels of agents (ADR-082); their identities are listed with the actors."""
 
 
@@ -140,9 +140,11 @@ class LogBuilder:
         *,
         signer: str | None = None,
         cert: Json | None = None,
+        alongside: bool = False,
     ) -> Json:
         """`agent_add` of `agent` for `user` by `by` (the user or the agent itself); `cert` changes the arguments of
-        the certificate (`signer`, `agent`, `pub`, `user`, `gen` as labels or values)."""
+        the certificate (`signer`, `agent`, `pub`, `user`, `gen` as labels or values); `alongside` keeps the user's
+        other agents (ADR-MULTI)."""
         return self.add(
             "agent_add",
             by,
@@ -152,6 +154,7 @@ class LogBuilder:
             pub=pub(agent),
             gen=gen,
             cert=certificate(agent, user, gen, **(cert or {})),
+            **({"alongside": True} if alongside else {}),
         )
 
     def invite_user(self, by: str, label: str, role: str = "member", wgs: Mapping[str, str] | None = None) -> Json:
@@ -266,9 +269,10 @@ def certificate(
     )
 
 
-def agent_member(agent: str, user: str, gen: int, **cert: Any) -> Json:
-    """The `agent` member of `genesis`/`accept`: `{id, pub, gen, cert}`."""
-    return {"id": pid(agent), "pub": pub(agent), "gen": gen, "cert": certificate(agent, user, gen, **cert)}
+def agent_member(agent: str, user: str, gen: int, *, alongside: bool = False, **cert: Any) -> Json:
+    """The `agent` member of `genesis`/`accept`: `{id, pub, gen, cert}`, plus `alongside: true` (ADR-MULTI)."""
+    member = {"id": pid(agent), "pub": pub(agent), "gen": gen, "cert": certificate(agent, user, gen, **cert)}
+    return {**member, "alongside": True} if alongside else member
 
 
 def agent_label(agent_id: str) -> str:
@@ -506,6 +510,27 @@ def agents_builder() -> LogBuilder:
 AGENTS_COUNT = 20
 ORG_B = pid("org/b")
 WB = pid("wg/b")
+
+
+def alongside_builder() -> LogBuilder:
+    """A log with several agents per user (ADR-MULTI): alice founds the org through `bot` (the form before ADR-MULTI),
+    bob joins through `bot2` added `alongside`; alice adds `bot8` and `bot9` adds itself next to `bot`, all three
+    active; alice revokes `bot8` alone (`bot` and `bot9` stay), the owed rotations follow by `bot9` and `bot`; bob's
+    `bot10` without `alongside` still replaces `bot2`."""
+    log = LogBuilder()
+    log.genesis(agent="bot")  # 0 (bot gen 1, replacing form)
+    log.invite_user("alice", "bob")  # 1
+    log.accept("bob", agent=agent_member("bot2", "bob", 1, alongside=True))  # 2
+    log.agent_add("alice", "bot8", "alice", 2, alongside=True)  # 3 (bot stays)
+    log.agent_add("bot9", "bot9", "alice", 3, alongside=True)  # 4 (the agent adds itself; bot and bot8 stay)
+    log.add("remove", "alice", subject=pid("bot8"))  # 5 (revoked alone)
+    log.add("rotate", "bot9", scope="org", scope_id=ORG, epoch=2)  # 6
+    log.add("rotate", "bot", scope="wg", scope_id=W0, epoch=2)  # 7
+    log.agent_add("bob", "bot10", "bob", 3)  # 8 (replaces bot2)
+    return log
+
+
+ALONGSIDE_COUNT = 9
 
 
 def other_org_builder() -> LogBuilder:
@@ -1153,6 +1178,10 @@ def build_log() -> Json:
     invalid += agents_invalid
     support_valid, support_invalid = _support_log_part(ctx)
     invalid += support_invalid
+    alongside = alongside_builder()
+    ctx.logs["alongside"] = alongside.entries
+    alongside_valid, alongside_invalid = _alongside_log_part(ctx, alongside)
+    invalid += alongside_invalid
     return {
         "about": "Membership log of 04-crypto.md section 4.7: a valid chain with every entry type, its states, and "
         "one broken variant per rule L1-L10 (06-1) with the expected code. See README.md, 'Log vectors'.",
@@ -1168,6 +1197,7 @@ def build_log() -> Json:
             "orgwide": orgwide.entries,
             "agents": agents.entries,
             "support": support_builder().entries,
+            "alongside": alongside.entries,
         },
         "excluded": [
             {"platform": _platform_ref(), "log": _ref("main", 27), "excluded": []},
@@ -1199,12 +1229,81 @@ def build_log() -> Json:
         "orgwide": _orgwide_valid(orgwide, plat),
         "agents_valid": agents_valid,
         "support_valid": support_valid,
+        "alongside_valid": alongside_valid,
         "invalid": invalid,
     }
 
 
 def _agents_args(count: int, name: str = "agents", **extra: object) -> Json:
     return {"log": _ref(name, count), "founder": sig_pk("alice"), **extra}
+
+
+def _alongside_log_part(ctx: Context, alongside: LogBuilder) -> tuple[Json, list[Json]]:
+    """log.json, ADR-MULTI: the valid log with several agents per user (heads, projections, the revoked agents and the
+    credential readers of its final state) and the negatives of the `alongside` rule."""
+    verified = verify.verify_log(alongside.entries, sig_pk("alice"))
+    neg = ctx.negative
+
+    def broken(count: int, build: Callable[[LogBuilder], object]) -> Json:
+        prefix = LogBuilder(ORG, alongside.entries[:count])
+        build(prefix)
+        return _agents_args(count, "alongside", entries=prefix.entries[count:])
+
+    def raw_add(value: object) -> Callable[[LogBuilder], object]:
+        return lambda b: b.add(
+            "agent_add",
+            "alice",
+            subject=pid("bot11"),
+            user=uid("alice"),
+            pub=pub("bot11"),
+            gen=4,
+            cert=certificate("bot11", "alice", 4),
+            alongside=value,
+        )
+
+    invalid = [
+        neg(
+            "alongside_generation_taken",
+            "verify_log",
+            broken(4, lambda b: b.agent_add("alice", "bot11", "alice", 2, alongside=True)),
+            "log_agent",
+        ),
+        neg(
+            "alongside_older_than_replacing_agent",
+            "verify_log",
+            broken(9, lambda b: b.agent_add("bob", "bot11", "bob", 2, alongside=True)),
+            "log_agent",
+        ),
+        neg(
+            "alongside_revoked_agent_again",
+            "verify_log",
+            broken(6, lambda b: b.agent_add("alice", "bot8", "alice", 2, alongside=True)),
+            "log_agent",
+        ),
+        neg(
+            "alongside_agent_removes_agent_of_other_user",
+            "verify_log",
+            broken(5, lambda b: b.add("remove", "bot2", subject=pid("bot9"))),
+            "log_rights",
+        ),
+        neg("alongside_false", "verify_log", broken(5, raw_add(False)), "header_invalid"),
+        neg("alongside_not_boolean", "verify_log", broken(5, raw_add(1)), "header_invalid"),
+        neg(
+            "alongside_member_not_true",
+            "verify_log",
+            broken(2, lambda b: b.accept("bob", agent={**agent_member("bot2", "bob", 1), "alongside": "yes"})),
+            "header_invalid",
+        ),
+    ]
+    states = [verified.state]
+    section = {
+        "log": _ref("alongside", ALONGSIDE_COUNT),
+        "heads": [{"seq": s.seq, "hash": s.head} for s in verified.states],
+        "projections": [s.projection() for s in verified.states],
+        "revoked_agents": sorted(wraps.revoked_agents(states)),
+        "cred_readers": {pid(label): sorted(wraps.cred_readers(states, pid(label))) for label in ("alice", "bob")},
+    }
+    return section, invalid
 
 
 def _agent_log_part(ctx: Context, agents: LogBuilder) -> tuple[Json, list[Json]]:
