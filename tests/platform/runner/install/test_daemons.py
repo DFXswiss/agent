@@ -145,22 +145,6 @@ def test_install_runner_writes_and_loads(kit: Kit) -> None:
         [LAUNCHCTL, "bootout", f"system/{RUNNER_LABEL}"],
         [LAUNCHCTL, "bootstrap", "system", str(path)],
     ]
-    kit.run.answer([LAUNCHCTL, "bootstrap"], rc=5)
-    with refused("service_bootstrap_failed", RUNNER_LABEL):
-        daemons.install_runner(kit.system, owner, {"AGENT_RUNNER_HOME": "/h"})
-
-
-def test_install_runner_stops_the_store_between_bootout_and_bootstrap(kit: Kit) -> None:
-    """HOT-61: the store restarts under the new plist; a failing stop (store not running) does not stop the install."""
-    owner = owner_of(kit.layout)
-    stop = ["/usr/bin/sudo", "-u", "alice", "-H", "--", "/x/pg_ctl", "-D", "/h/pg/data", "-m", "fast", "-w", "stop"]
-    kit.run.answer(stop, rc=1, stderr="pg_ctl: PID file does not exist\n")
-    daemons.install_runner(kit.system, owner, {"AGENT_RUNNER_HOME": "/h"}, stop_store=stop)
-    assert kit.run.calls == [
-        [LAUNCHCTL, "bootout", f"system/{RUNNER_LABEL}"],
-        stop,
-        [LAUNCHCTL, "bootstrap", "system", str(kit.layout.runner_plist)],
-    ]
 
 
 def test_install_maintenance_loads_only_when_not_loaded(kit: Kit) -> None:

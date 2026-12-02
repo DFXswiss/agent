@@ -14,7 +14,7 @@ import os
 import plistlib
 import re
 import secrets
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -120,19 +120,11 @@ def kickstart(system: System, label: str) -> None:
     system.run([LAUNCHCTL, "kickstart", f"{DOMAIN}/{label}"])
 
 
-def install_runner(
-    system: System, owner: Owner, env: Mapping[str, str], *, stop_store: Sequence[str] | None = None
-) -> None:
-    """Write the runner's plist and (re)load it. `stop_store` (argv) runs between bootout and bootstrap: PostgreSQL
-    detaches from the daemon that started it and keeps that daemon's launchd limits across a restart of the runner, so
-    it is stopped there and the new daemon starts it under its own plist (`store.cluster.start_store`, HOT-61). Its
-    exit code is ignored (a stopped store is no error)."""
+def install_runner(system: System, owner: Owner, env: Mapping[str, str]) -> None:
+    """Write the runner's plist and (re)load it; the new daemon restarts a store an older one left running
+    (`store.cluster.restart_inherited`, HOT-61)."""
     write_plist(system.layout.runner_plist, runner_plist(system, owner, env))
-    bootout(system, RUNNER_LABEL)
-    if stop_store is not None:
-        system.run(list(stop_store))
-    if system.run([LAUNCHCTL, "bootstrap", DOMAIN, str(system.layout.runner_plist)]).returncode != 0:
-        raise RunnerError("service_bootstrap_failed", RUNNER_LABEL)
+    bootstrap(system, system.layout.runner_plist, RUNNER_LABEL)
 
 
 def install_maintenance(system: System) -> None:

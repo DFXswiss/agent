@@ -27,7 +27,7 @@ from agent_runner.errors import RunnerError
 from agent_runner.host import Host
 from agent_runner.identity import Identity, ensure_private_dir, remove_identity
 from agent_runner.logstamp import Stamped
-from agent_runner.store.cluster import start_store, stop_store, store_exists
+from agent_runner.store.cluster import restart_inherited, start_store, stop_store, store_exists
 from agent_runner.store.migrate import migrate
 from agent_runner.store.pool import open_store, server_connections, store_size
 from agent_runner.supervisor import Supervisor, SupervisorPolicy
@@ -98,7 +98,10 @@ def run_daemon(
     specs = registry.tasks(host.package)
     connections = store_size(config.store_connections, len(specs))
     # HOT-61: enough open files for the largest build-out, before PostgreSQL (which inherits the limit) starts
-    open_files = files.start(connections, cast(TextIO, Stamped(host.stderr)))
+    started = cast(TextIO, Stamped(host.stderr))
+    open_files = files.start(connections, started)
+    if restart_inherited(config.pg_dir, host.cluster):  # HOT-61: the cluster takes this daemon's limits
+        started.write("runner.store restarted reason=inherited\n")
     # the cluster carries the daemon's pools, whose size follows the host (HOT-42, `store.pool.store_size`)
     wanted = server_connections(connections)
     dsn = start_store(config.pg_dir, host.cluster, connections=wanted)

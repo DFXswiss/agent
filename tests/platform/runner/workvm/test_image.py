@@ -170,7 +170,7 @@ def rig(tmp_path: Path) -> Rig:
     )
 
 
-STEPS = ["create", "start", "bundle", "provision", "smoke", "seal", "stop", "rename"]
+STEPS = ["create", "start", "bundle", "provision", "reboot", "smoke", "seal", "stop", "rename"]
 BUILD = f"{PREFIX}wimg-build-abababab"
 FINAL = f"{PREFIX}wimg-20261123-ababab"
 
@@ -365,18 +365,20 @@ def test_socket_dir_only_removed_when_a_real_directory(rig: Rig, sock: str) -> N
     assert (rig.fake.home / built.name / "sock").is_symlink() == (sock == "link")
 
 
-def test_the_smoke_test_checks_the_write_through_disks() -> None:
-    """HOT-61: the rule runs again, then the build fails without a virtio disk or with one still in `write back`."""
+def test_the_smoke_test_checks_the_write_through_disks_after_a_reboot(rig: Rig) -> None:
+    """HOT-61: the build VM is stopped and started before the smoke test, which checks the mode the boot left (no
+    trigger of its own) and fails without a virtio disk or with one still in `write back`."""
     steps = image.SMOKE_SCRIPT.split(" && ")
-    check = [
-        "udevadm trigger --action=change --subsystem-match=block",
-        "udevadm settle",
-        "ls /sys/block/vd*/queue/write_cache",
-        "! grep -l back /sys/block/vd*/queue/write_cache",
-    ]
+    check = ["ls /sys/block/vd*/queue/write_cache", "! grep -l back /sys/block/vd*/queue/write_cache"]
     start = steps.index(check[0])
-    assert steps[start : start + 4] == check
+    assert steps[start : start + 2] == check
     assert start < steps.index("/usr/local/sbin/workvm-job selftest")
+    assert "udevadm" not in image.SMOKE_SCRIPT
+    rig.builder().build()
+    ops = [call[0] if call[0] != "shell" else " ".join(call[4:]) for call in rig.fake.calls]
+    provision = next(index for index, op in enumerate(ops) if "provision.sh" in op)
+    smoke = next(index for index, op in enumerate(ops) if "selftest" in op)
+    assert [op for op in ops[provision + 1 : smoke] if op in ("stop", "start")] == ["stop", "start"]
     for character in ("'", '"', "$"):
         assert character not in image.WRITE_THROUGH_CHECK
 

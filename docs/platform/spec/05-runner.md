@@ -29,10 +29,11 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
   half the compute under load, a 3 ms sleep took about 15 ms, writes 2.4 times slower. `Interactive` runs "with the
   same resource limitations as apps, that is to say, none". The maintenance daemon
   (`swiss.dfx.agent-runner.maintenance`) keeps the default limits. Children inherit the clamp of the process that
-  started them and PostgreSQL detaches (it survives a restart of the runner), so both install paths stop the store
-  between `bootout` and `bootstrap` (`service.stop_store`; own device: `daemons.install_runner(stop_store=…)` in the
-  `postinstall` of every installation and update, the update's `snapshot` stops it as well) and the new daemon starts
-  it under its own plist (`store.cluster.start_store`). The Lima host agents of running VMs keep the clamp until
+  started them and PostgreSQL detaches (it survives a restart of the runner), so the daemon restarts its own cluster
+  when it finds it running at its start, before `start_store` starts it as its child (`store.cluster.
+  restart_inherited`, log `runner.store restarted reason=inherited`): after an update, `agent-runner service install`
+  (also `--profile platform`), a start by hand and a launchd restart after a crash alike. A stop that fails ends the
+  start with `store_unavailable` (launchd's `KeepAlive` starts the daemon again). The Lima host agents of running VMs keep the clamp until
   their VM starts again (a VM start by the new daemon). `agent-runner doctor` warns `service_throttle throttled`
   while the installed plist lacks the key (§1.2).
 - Open files (HOT-61, `agent_runner.files`): launchd starts a daemon with 256 (soft; hard unlimited). The runner
@@ -42,7 +43,9 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
   their host share); limit = 4 × need, at least 10 240, in steps of 1 024. Both plist writers set
   `SoftResourceLimits.NumberOfFiles` (`files.plist_limit`: this host's memory and an upper bound of the default pool,
   64 tasks + one connection per GiB + 32; the hard limit stays unlimited), and the daemon raises its soft limit itself at start, before PostgreSQL starts
-  (`files.start`; a refused value falls back to `OPEN_MAX` 10 240). Start line `runner.files limit= need= wanted=`,
+  (`files.start`; a refused value falls back to `OPEN_MAX` 10 240). The cluster inherits that limit; its
+  `max_files_per_process` is set to 256 (`store.cluster.ensure_files`, one restart), so 500+ backends cannot fill the
+  system's file table (PostgreSQL's default is 1000 per backend). Start line `runner.files limit= need= wanted=`,
   stored as `open_files` in `runner.sync_state` for `doctor` (check `open_files`); below the need also `runner.alert
   open_files_limit_low`. Task `files-watch`: every 30 s the count of `/dev/fd`, `runner.alert open_files_high open=
   limit= percent=` once above 70 % (again after falling below 60 %). A task that fails with `EMFILE`/`ENFILE` (also as

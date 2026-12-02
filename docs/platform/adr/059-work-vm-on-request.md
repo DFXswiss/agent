@@ -195,7 +195,7 @@ of the image on the host. Switching the running work VMs to `write through` by h
 append 0.42 ms on average and at most 187 ms, the VM's own writes 985/s → 1 290/s, no kernel errors.
 
 **Decision.** The work image puts every virtio disk into write-through mode with a udev rule (boot and later disks,
-spec 13 §4); the image's smoke test runs the rule again and fails while a disk reports `write back`. **Given up:** after
+spec 13 §4); the image build stops and starts its VM before the smoke test, which fails while a disk reports `write back`. **Given up:** after
 a crash of the host the last writes of a work VM may be missing or its file system may need a repair. Work VMs are
 throwaway machines (decisions 8 and 11): a VM in doubt is replaced, whatever must survive goes back into the workspace.
 **Session VMs are not changed:** 37 flushes per second cost the host little, and their state must survive a power cut.

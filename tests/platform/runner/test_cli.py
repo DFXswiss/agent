@@ -26,7 +26,7 @@ import psycopg
 import pytest
 
 from agent_cli.pg import cluster_running
-from agent_runner import cli
+from agent_runner import cli, lifecycle
 from agent_runner.__main__ import main
 from agent_runner.cli import Output, run_cli
 from agent_runner.errors import RunnerError
@@ -415,8 +415,17 @@ def test_run_until_sigterm(
     store_tools: tuple[ClusterTools, list[str]],
     runner_dsn: str,
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     tools, calls = store_tools
+    restarted: list[Path] = []
+
+    def restart(pg_dir: Path, _tools: ClusterTools) -> bool:
+        restarted.append(pg_dir)
+        return True
+
+    # HOT-61: a cluster an older daemon left running is restarted before the store starts (here: reported so)
+    monkeypatch.setattr(lifecycle, "restart_inherited", restart)
     marker = tmp_path / "marker"
     (runner_home / "tmp").mkdir(parents=True, mode=0o700)
     os.chmod(runner_home, 0o700)
@@ -454,6 +463,8 @@ def test_run_until_sigterm(
     with psycopg.connect(runner_dsn) as conn:
         row = conn.execute("SELECT value FROM runner.sync_state WHERE key = 'open_files'").fetchone()
     assert row == (f"{started.group(1)} {started.group(2)}",)
+    assert restarted == [runner_home / "pg"]
+    assert err.index("runner.files limit=") < err.index("runner.store restarted reason=inherited")
 
 
 @pytest.mark.parametrize("left_over", ["0", "4"])

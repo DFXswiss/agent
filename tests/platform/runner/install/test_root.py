@@ -486,10 +486,6 @@ def test_postinstall_installs_enrolls_and_publishes(kit: Kit, keys: Keys) -> Non
         "runner status",
         "runner enroll",
         [LAUNCHCTL, "bootout", f"system/{RUNNER_LABEL}"],
-        # HOT-61: the store restarts under the new plist
-        as_owner(
-            str(layout.current / "postgresql/bin/pg_ctl"), "-D", str(home / "pg/data"), "-m", "fast", "-w", "stop"
-        ),
         [LAUNCHCTL, "bootstrap", "system", str(layout.runner_plist)],
         [LAUNCHCTL, "kickstart", f"system/{MAINTENANCE_LABEL}"],
         "runner status",

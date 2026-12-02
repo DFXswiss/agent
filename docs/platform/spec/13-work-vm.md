@@ -145,9 +145,10 @@ transcript (input and result) and in the read-only terminal (Claude Code's own r
   goes back into the workspace. A guest crash alone loses nothing (the data is on the host already).
   **Session VMs keep `write back`** and their flushes: together 37 per second in the same measurement, and their
   state (journals, checkpoints) must survive a power cut. Do not carry the rule over to the golden "for uniformity".
-- Build: `agent-runner workvm image build` (work account) → `limactl create` + `start` → provision → smoke (`docker
-  run --rm hello-world` skipped offline, `python3 --version`, `node --version`, every virtio disk in `write through`
-  after the rule ran again (`image.WRITE_THROUGH_CHECK`), `workvm-job selftest`) → stop →
+- Build: `agent-runner workvm image build` (work account) → `limactl create` + `start` → provision → reboot (stop +
+  start, so the smoke test sees what a clone's boot leaves) → smoke (`docker run --rm hello-world` skipped offline,
+  `python3 --version`, `node --version`, every virtio disk in `write through` (`image.WRITE_THROUGH_CHECK`),
+  `workvm-job selftest`) → stop →
   rename `<prefix>wimg-<yyyymmdd>-<6 hex>`; record `runner.workvm_image` `ready`. Clones are APFS clones.
 
 ## 5. Jobs inside the VM (`workvm-job`)
