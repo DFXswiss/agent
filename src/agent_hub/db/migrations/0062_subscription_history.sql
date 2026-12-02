@@ -1,4 +1,4 @@
--- 0061_subscription_history: the course of every subscription's readings for the chart of "My subscriptions"
+-- 0062_subscription_history: the course of every subscription's readings for the chart of "My subscriptions"
 -- (ADR-091 section 3c; 02-data-model.md section 2.8; 2026-12-02).
 --
 -- "My subscriptions" shows per provider "net x% free": the mean of the one figure of its subscriptions, computed in

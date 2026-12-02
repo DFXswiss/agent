@@ -366,6 +366,14 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   less the used share (free again after its reset); a total as the mean of the figures it counts, with each figure,
   the sum, the count and the subscriptions left out and why (`headlineParts`). The lines open and close with a button
   (`aria-expanded`). The card, the page and their texts load lazily. The settings link the page.
+  **"Net free" over time** (SUB-HISTORY, ADR-091 §3c, 2026-12-02): at the very top of the page, above the switches and
+  the categories, a line chart of the course of "net x% free" (`FreeChart`): one line per category and provider – the
+  total its line in the category shows ("DFX Workspace · Claude", "View only · Claude") –, y the share left (0–100 %),
+  x the time, the range switch of the monitoring charts (24 h, 7, 30, 90 days), legend and tooltip (uPlot), a
+  sparkline per line on a phone and the accessible data table (§9.1); it follows "Fable". The browser computes every
+  point with the page's code from the hub's samples (`GET /v1/me/subscriptions/history`); a step in which no
+  subscription of a line was measured in the step or at most 30 minutes before its end is a gap. Read when shown, when
+  the range changes and every minute; only the user reads it.
   **Never "not readable"** (SUB-NEED, 2026-12-01: ""nicht lesbar" darf es nicht geben"): a subscription that cannot
   be measured, or soon will not be, shows on the card and the page what is to be done, with its button
   and since when (`NeedLine`) – "Login needed – log in now · for 13 h", "Check needed – pass the check now", or "Login
