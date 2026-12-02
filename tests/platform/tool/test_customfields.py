@@ -169,7 +169,8 @@ def test_values_are_read_only_as_far_as_needed(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(cf, "READ_MAX", 2)
     with pytest.raises(PlatformError) as error:
         _values_hub(monkeypatch, []).of([TA, TB, "other"])
-    assert (error.value.code, error.value.fields) == ("scan_incomplete", {"read": 2})
+    assert (error.value.code, error.value.fields) == ("invalid_argument", {"reason": "scan_incomplete", "read": 2})
+    assert "narrow the command" in str(error.value.to_json()["next"])
 
     def older(*_args: Any, **_kwargs: Any) -> Tail:
         raise PlatformError("hub_refused", hub_error="request_invalid", status=400)

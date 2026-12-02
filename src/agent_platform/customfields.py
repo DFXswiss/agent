@@ -403,8 +403,9 @@ class Values:
     For at most `PER_TASK` tasks each task is read on its own (hub filter `task`, newest first, until one event opens
     or fits). For more, the workgroup's `task.fields` are read newest first, a page of `VALUES_PAGE` at a time, until
     every asked task has its newest one or the start is reached; the first event of a task seen is its newest. Beyond
-    `READ_MAX` events read it stops with `scan_incomplete` instead of answering with values it did not see. What was
-    read is kept for the next question (`read` counts the events). An older hub that refuses the kind has none."""
+    `READ_MAX` events read it stops (`invalid_argument`, reason `scan_incomplete`) instead of answering with values it
+    did not see. What was read is kept for the next question (`read` counts the events). An older hub that refuses the
+    kind has none."""
 
     def __init__(self, account: Account, org: str, wg: str) -> None:
         self.account, self.org, self.wg = account, org, wg
@@ -448,7 +449,7 @@ class Values:
         missing = [task for task in wanted if task not in self.found]
         while missing and not self.done:
             if self.read >= READ_MAX:
-                raise PlatformError("scan_incomplete", read=self.read)
+                raise PlatformError("invalid_argument", reason="scan_incomplete", read=self.read)
             tail = self._page({"kinds": VALUES_KIND}, self.before)
             self.read += len(tail.items)
             for item in reversed(tail.items):
@@ -664,9 +665,7 @@ def check_unique(
         raise invalid("unique_taken")
 
 
-def duplicated(
-    tasks: Iterable[tuple[str, Mapping[str, Any], Stored]], fields: Sequence[Mapping[str, Any]]
-) -> set[str]:
+def duplicated(tasks: Iterable[tuple[str, Mapping[str, Any], Stored]], fields: Sequence[Mapping[str, Any]]) -> set[str]:
     """The tasks among `tasks` whose value of a unique field another of them holds too ("not unique")."""
     holders: dict[tuple[str, str], list[str]] = {}
     for _wg, row, stored in tasks:
