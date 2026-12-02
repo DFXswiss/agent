@@ -11,6 +11,7 @@ import { newHeader, sealCredential } from '../../src/core/crypto/credential';
 import { unwrapKey } from '../../src/core/crypto/wrap';
 import { expect, test } from '../fixtures/test.ts';
 import { answerRequest } from '../helpers/operations.ts';
+import { appendPlatform } from '../helpers/platform.ts';
 import { freshUser } from '../helpers/tasks.ts';
 import { PageUser } from '../helpers/user.ts';
 import { navigateInApp } from '../helpers/whiteboard.ts';
@@ -78,12 +79,46 @@ test('lists own accounts, makes a further one primary and disconnects it', async
 test('connects a company account for the devices of the organization only', async ({ page, baseURL }) => {
   const user = await freshUser(page, baseURL!);
   const api = await PageUser.open(page, user.recoveryCode);
-  // the first task assigns the platform device to the default workgroup
+  // the same certified platform device is available for the person's own connection
   await navigateInApp(page, '/settings');
   await page.getByTestId('github.connect').click();
   await expect(page.getByTestId('github.devices.select')).toHaveValue(user.device);
   await page.getByTestId('github.flow.close').click();
   await navigateInApp(page, `/o/${user.org}/github`);
+  await expect(page.getByTestId('company-github.private')).toContainText('Company accounts cannot be used here');
+  await expect(page.getByTestId('company-github.add')).toHaveCount(0);
+  await page.getByTestId('org-switcher.current').click();
+  await page.getByTestId('org-switcher.create.open').click();
+  await page.getByTestId('org-switcher.create.name').fill('Acme AG');
+  await page.getByTestId('org-switcher.create.confirm').click();
+  await expect(page.getByTestId('org-switcher.current')).toHaveText('Acme AG');
+  const org = /\/o\/([0-9a-f-]{36})$/.exec(page.url())![1]!;
+  const me = (await api.request('GET', '/v1/me')) as {
+    orgs: { org_id: string; default_wg: string; private: boolean }[];
+  };
+  const companyOrg = me.orgs.find((item) => item.org_id === org)!;
+  expect(companyOrg.private).toBe(false);
+  const wg = companyOrg.default_wg;
+  await page.getByTestId('shell.nav.devices').click();
+  await expect(page.getByTestId('devices.platform.denied')).toBeVisible();
+  await appendPlatform(baseURL!, [{ type: 'org_platform_access', org, granted: true }]);
+  await page.reload();
+  await page.getByTestId('login.submit').click();
+  await expect(page.getByTestId('devices.assign.open')).toBeVisible();
+  await page.getByTestId('devices.assign.open').click();
+  await page.getByTestId('devices.assign.wg').selectOption(wg);
+  const candidate = page.locator(`[data-testid="devices.assign.candidate"][data-device="${user.device}"]`);
+  await expect(candidate).toHaveAttribute('data-verified', 'true');
+  await expect(page.getByTestId('devices.assign.confirm')).toBeDisabled();
+  await candidate.getByRole('radio').check();
+  await page.getByTestId('devices.assign.confirm').click();
+  await expect(page.getByTestId('devices.assign')).toHaveCount(0);
+  const log = await api.log(org);
+  expect(log.state.assigned(user.device, wg)).toBe(true);
+  expect(log.state.member(user.device)!.platformSeq).not.toBeNull();
+  const missing = await api.request('GET', `/v1/orgs/${org}/catch-up`);
+  expect(JSON.stringify(missing)).not.toContain(user.device);
+  await navigateInApp(page, `/o/${org}/github`);
   await expect(page.getByTestId('company-github.empty')).toBeVisible();
   await page.getByTestId('company-github.add').click();
   await page.getByTestId('company-github.add-panel.device-flow').click();
@@ -102,29 +137,29 @@ test('connects a company account for the devices of the organization only', asyn
       final: true,
     },
   ]);
-  expect(opened).toMatchObject({ kind: 'github.connect', body: { org_id: user.org } });
+  expect(opened).toMatchObject({ kind: 'github.connect', body: { org_id: org } });
   const item = page.getByTestId('company-github.item');
   await expect(item.getByTestId('company-github.label')).toContainText('acme-bot');
   const listed = (await api.request('GET', '/v1/me/github-identities')) as {
-    identities: { id: string; owner_kind: string; epoch: number }[];
+    identities: { id: string; owner_id: string; owner_kind: string; epoch: number }[];
   };
-  const company = listed.identities.find((identity) => identity.owner_kind === 'org')!;
-  expect(company.epoch).toBe(1);
+  const company = listed.identities.find((identity) => identity.owner_kind === 'org' && identity.owner_id === org)!;
+  expect(company).toMatchObject({ owner_id: org, owner_kind: 'org', epoch: 1 });
   expect(JSON.stringify(listed)).not.toContain('acme-bot');
-  // the workgroup's default: a company account of the organization (or the devices to update first, ADR-078 section 3)
-  const me = (await api.request('GET', '/v1/me')) as { orgs: { org_id: string; default_wg: string }[] };
-  const wg = me.orgs.find((org) => org.org_id === user.org)!.default_wg;
-  await navigateInApp(page, `/o/${user.org}/w/${wg}/settings`);
+  await expect(item.getByTestId('company-github.workgroups')).toContainText('Not enabled');
+  await item.getByTestId('company-github.workgroups.edit').click();
+  await item.locator(`[data-testid="company-github.workgroups.option"][data-wg="${wg}"]`).check();
+  await item.getByTestId('company-github.workgroups.save').click();
+  await expect(item.getByTestId('company-github.workgroups.form')).toHaveCount(0);
+  await expect(item.getByTestId('company-github.workgroups')).not.toContainText('Not enabled');
+  // the workgroup's default: a company account enabled for this workgroup (ADR-113 section 3)
+  await navigateInApp(page, `/o/${org}/w/${wg}/settings`);
   const select = page.getByTestId('wg-settings.github.select');
   await select.selectOption(company.id);
-  await expect
-    .poll(
-      async () =>
-        (await page.getByTestId('wg-settings.github.failed').count()) > 0 || (await select.inputValue()) === company.id,
-    )
-    .toBe(true);
+  await expect(select).toHaveValue(company.id);
   await select.selectOption('');
-  await navigateInApp(page, `/o/${user.org}/github`);
+  await expect(select).toHaveValue('');
+  await navigateInApp(page, `/o/${org}/github`);
   await item.getByTestId('company-github.remove').click();
   await page.getByTestId('company-github.remove.confirm').click();
   await expect(page.getByTestId('company-github.empty')).toBeVisible();

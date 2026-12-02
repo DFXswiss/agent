@@ -42,10 +42,7 @@ export function ConnectionBanner({ now = Date.now }: { readonly now?: () => numb
   if (state.kind === 'none' || text === null) return null;
   return (
     <>
-      <p
-        className={`px-4 py-1 text-sm ${STYLE[state.kind]} ${state.kind === 'live' ? 'lg:hidden' : ''}`}
-        data-testid={`shell.connection.${state.kind}`}
-      >
+      <p className={`px-4 py-1 text-sm lg:hidden ${STYLE[state.kind]}`} data-testid={`shell.connection.${state.kind}`}>
         {text}
       </p>
       <LiveRegion text={t(`shell.${state.kind}.announce`)} testId="shell.connection.announce" />

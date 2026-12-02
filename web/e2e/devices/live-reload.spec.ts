@@ -15,13 +15,21 @@ test('a session state sent while the channel was down shows after the reconnect'
   const task = await sendPrompt(page, 'What is 2+2?');
   const state = page.getByTestId('task.state');
   await expect(state).toHaveAttribute('data-state', 'starting');
-  await expect(page.getByTestId('shell.connection.reconnecting')).toBeVisible();
+  const reconnecting = page
+    .getByTestId('shell.connection.reconnecting')
+    .or(page.getByTestId('shell.sidebar.connection.reconnecting'));
+  await expect(reconnecting.filter({ visible: true })).toHaveCount(1);
+  await expect(page.getByTestId('shell.sidebar.connection.reconnecting')).toBeVisible();
+  await expect(page.getByTestId('shell.connection.reconnecting')).toBeHidden();
+  await expect(page.getByTestId('shell.connection.announce')).toHaveText('Connection lost, reconnecting');
   const session = await mainSession(task);
   await walk(session.session_id, [...START_STEPS, 'working'], { intervalMs: 20 });
   await expect(state).toHaveAttribute('data-state', 'starting');
   // the hub is reachable again: the reconnect's `hello` makes the page load the task with its sessions
   await page.unroute(STREAM);
-  await expect(page.getByTestId('shell.connection.reconnecting')).toHaveCount(0, { timeout: 40_000 });
+  await expect(page.getByTestId('shell.sidebar.connection.live')).toBeVisible({ timeout: 40_000 });
+  await expect(page.getByTestId('shell.connection.live')).toBeHidden();
+  await expect(page.getByTestId('shell.connection.announce')).toHaveText('Connection is live');
   await expect(state).toHaveAttribute('data-state', 'working');
   await expect(page.getByTestId('countdown.summary')).toContainText('Ready in');
 });

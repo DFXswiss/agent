@@ -87,10 +87,10 @@ test('failed: the catalog error and "Retry" sends the prompt again as a follow-u
   await freshUser(page, baseURL!, { poolReady: 2 });
   const task = await sendPrompt(page, 'Retry me');
   const first = await mainSession(task);
-  await walk(first.session_id, ['vm_assigning', 'failed'], { reason: 'vm_start_failed' });
+  await walk(first.session_id, [...START_STEPS, 'working', 'failed'], { reason: 'oom' });
   const failed = page.getByTestId('countdown.failed');
-  await expect(failed).toHaveAttribute('data-reason', 'vm_start_failed');
-  await expect(page.getByTestId('countdown.step.vm-assigning')).toHaveAttribute('data-status', 'failed');
+  await expect(failed).toHaveAttribute('data-reason', 'oom');
+  await expect(page.getByTestId('countdown.step.working')).toHaveAttribute('data-status', 'done');
   const prompts = page.waitForRequest((request) => request.url().endsWith(`/v1/tasks/${task}/prompts`));
   await page.getByTestId('countdown.retry').click();
   await prompts;
