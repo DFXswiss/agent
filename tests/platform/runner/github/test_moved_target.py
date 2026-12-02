@@ -87,12 +87,17 @@ async def session_with_pull(r: R10) -> tuple[str, Deliverer]:
     return sid, Deliverer(r.ok.kit.session_env)
 
 
-async def operation(r: R10, sid: str, op_type: str, op_state: str = "succeeded") -> None:
+PASSED = {"outcome": "passed"}
+
+
+async def operation(
+    r: R10, sid: str, op_type: str, op_state: str = "succeeded", params: dict[str, Any] | None = None
+) -> None:
     async with r.ok.env.pool.connection() as conn:
         await conn.execute(
             "INSERT INTO runner.operation (id, session_id, task_id, wg_id, type, state, params, result)"
             " VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
-            (uuid7(), sid, TASK, WG, op_type, op_state, json.dumps({}), json.dumps({})),
+            (uuid7(), sid, TASK, WG, op_type, op_state, json.dumps(params or {}), json.dumps({})),
         )
 
 
@@ -138,7 +143,14 @@ def draft_world() -> dict[str, Any]:
         "Tests wait for the final state.",
         # other forms of the same excuse
         "The base branch moved, so I will run the review later.",
-        "main has moved again, so the tests are deferred.",
+        "main has moved again; the tests are deferred.",
+        "develop moved again; I will run the tests later.",
+        "develop moved again: tests later.",
+        "develop moved, so I don't run tests now; I'll wait.",
+        "develop moved and conflicts; I resolve it later.",
+        "develop changed the migration numbers, so I renumbered mine to 0059; the reviews follow later in this task.",
+        "develop moved again, so I have no choice but to wait.",
+        "develop moved again, so I can't do anything but wait.",
         "Ich warte, bis develop stillsteht.",
         "develop hat sich bewegt, die Tests sind zurückgestellt.",
         "I am waiting until the target branch is stable.",
@@ -175,7 +187,10 @@ def test_the_excuse_is_found(text: str) -> None:
         "Keine Ausrede: develop hat sich bewegt, ich warte nicht darauf.",
         # the target branch named, but not as the reason to wait
         "I am waiting for the review subagent; develop moved meanwhile, which changes nothing for me.",
-        "develop changed the migration numbers, so I renumbered mine to 0059; the reviews follow later in this task.",
+        "develop changed the migration numbers, so I renumbered mine to 0059; the reviews are posted.",
+        "develop moved again, so I stop waiting and run the suite now.",
+        "develop moved and I deferred nothing.",
+        "develop moved meanwhile and I also ran the full suite, which finishes later.",
         "After the main branch changed its CI config I had to wait until the runner image was rebuilt.",
         "develop changed the migration numbers, so I renumbered mine to 0059, and the reviews follow later in this"
         " task.",
@@ -363,7 +378,7 @@ def test_legitimate_ends_are_left_alone(store_dsn: str, start_github: Any, tmp_p
         # finished work counts only in the turn it was done in: a platform prompt accepted after it starts a new turn
         await turn_ends(r, sid, EXCUSE)  # the person answered: the question is no longer open
         assert await moved_target.legitimate(env, sid) is False
-        await operation(r, sid, "review.verdict")
+        await operation(r, sid, "review.verdict", params=PASSED)
         assert await moved_target.legitimate(env, sid) is True
         async with r.ok.env.pool.connection() as conn:
             await conn.execute(
@@ -387,28 +402,30 @@ def test_legitimate_ends_are_left_alone(store_dsn: str, start_github: Any, tmp_p
 @pytest.mark.parametrize(
     "case",
     [
-        ("human.approval", "succeeded", True),
-        ("person.request", "executing", True),
-        ("human.question", "denied", False),  # a refused question asks nobody
-        ("task.complete", "succeeded", True),
-        ("task.complete", "rejected", False),
-        ("review.verdict", "succeeded", True),
-        ("test.run", "executing", True),  # the task waits for its test run
+        ("human.approval", "succeeded", {}, True),
+        ("person.request", "executing", {}, True),
+        ("human.question", "denied", {}, False),  # a refused question asks nobody
+        ("task.complete", "succeeded", {}, True),
+        ("task.complete", "rejected", {}, False),
+        ("review.verdict", "succeeded", PASSED, True),
+        # a rejected verdict leaves its findings open: "develop moved, so I fix the findings later" is found
+        ("review.verdict", "succeeded", {"outcome": "rejected"}, False),
+        ("test.run", "executing", {}, True),  # the task waits for its test run
         # a passed test run is no finished work: "the reviews wait for the final state" is still found
-        ("test.run", "succeeded", False),
+        ("test.run", "succeeded", {}, False),
     ],
 )
 def test_a_person_asked_finished_work_or_a_running_test_is_legitimate(
-    store_dsn: str, start_github: Any, tmp_path: Path, case: tuple[str, str, bool]
+    store_dsn: str, start_github: Any, tmp_path: Path, case: tuple[str, str, dict[str, Any], bool]
 ) -> None:
-    kind, op_state, legitimate = case
+    kind, op_state, params, legitimate = case
     github = start_github(world=draft_world())
     files = guest(tmp_path)
 
     async def body(r: R10) -> None:
         sid, deliverer = await session_with_pull(r)
         await turn_ends(r, sid, EXCUSE)
-        await operation(r, sid, kind, op_state)
+        await operation(r, sid, kind, op_state, params)
         expected = "legitimate" if legitimate else "found"
         assert await moved_target.check(deliverer, sid, pull_request(sid)) == expected
         assert len(files.prompts) == (0 if legitimate else 1)
@@ -432,7 +449,7 @@ def test_a_subagent_at_work_or_its_finished_work_is_legitimate(
         assert await moved_target.legitimate(env, sid) is True  # the subagent works
         await state(r, child, "idle")
         assert await moved_target.legitimate(env, sid) is False
-        await operation(r, child, "review.verdict")  # the subagent's verdict is the task's finished work
+        await operation(r, child, "review.verdict", params=PASSED)  # the subagent's verdict is the task's work
         assert await moved_target.check(deliverer, sid, pull_request(sid)) == "legitimate"
         assert await moved_target.legitimate(env, "01930005-0000-7000-8000-000000000077") is False
         assert files.prompts == []
@@ -464,7 +481,18 @@ def test_a_settled_turn_end_reads_no_drafts(
         for _ in range(3):
             assert await moved_target.check(deliverer, sid, pull_request(sid)) is None
         assert reads == []
-        await turn_ends(r, sid, EXCUSE)  # a new turn: read again
+        # a prompt accepted while that check ran - its clock read before the check stored its row, its transaction
+        # committed after: the new turn is not taken for settled (its start is not the one the check read)
+        async with r.ok.env.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE runner.session SET state = 'working', last_prompt_at ="
+                " (SELECT updated_at - interval '1 millisecond' FROM runner.moved_target WHERE session_id = %s)"
+                " WHERE id = %s",
+                (sid, sid),
+            )
+        await emit(r, sid, "session.output", {"message_id": uuid7(), "role": "assistant", "text": EXCUSE, "turn": 2})
+        await emit(r, sid, "session.hook", {"event": "Stop", "decision": "none"})
+        await state(r, sid, "idle")
         assert await moved_target.check(deliverer, sid, pull_request(sid)) == "found"
         assert reads
 

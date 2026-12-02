@@ -994,7 +994,11 @@ async def _settled(
             older = Pull(pull.branch, pull.head_sha, pull.base_ref, base_sha, base_sha)
             if base_sha == pull.base_sha:
                 older = pull
-            await _hand_over(deliverer, client, item, older, row, migrations=await recall(client, item, older, row))
+            note = await recall(client, item, older, row)
+            if row.outcome == FINDINGS and not note:
+                await _told(env, item, older)  # the branch fixed its findings meanwhile: nothing left to tell (ADR-497)
+            else:
+                await _hand_over(deliverer, client, item, older, row, migrations=note)
         return True, None
     if pull.merge_base_sha == pull.base_sha or acted is not None:
         # up to date, or acted on and told: nothing to do until the base moves again - one ref read per round (HOT-52)

@@ -252,6 +252,34 @@ def test_a_findings_notice_that_could_not_be_handed_over_is_told_after_the_base_
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
+def test_a_findings_notice_the_branch_fixed_by_itself_is_not_handed_over(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A findings notice that could not be handed over and whose findings the branch fixed on the same base tip is
+    marked told without a word (review of ADR-497: it would ask for a change that is no longer needed)."""
+    github = start_github(world=keyed_world(**{"db/mine.sql": "CREATE TABLE mine ();\n"}))
+    advance(github, "main", THEIRS)
+    files = guest(tmp_path)
+
+    async def refused(*_args: Any) -> bool:
+        return False
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await ready(r)
+        notify = keeper.notify
+        monkeypatch.setattr(keeper, "notify", refused)
+        assert await keeper.keep(deliverer, item(sid)) == keeper.FINDINGS
+        monkeypatch.setattr(keeper, "notify", notify)
+        advance(github, "feature", {"db/mine.sql": None, "db/0003_mine.sql": "CREATE TABLE mine ();\n"})
+        assert await keeper.keep(deliverer, item(sid)) is None
+        assert files.prompts == []
+        async with r.ok.env.pool.connection() as conn:
+            cur = await conn.execute("SELECT outcome, notified_at IS NOT NULL FROM runner.branch_keeper")
+            assert await cur.fetchall() == [("findings", True)]
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
 def test_a_base_that_took_a_migration_number_is_merged_into_the_branch_and_the_workspace(
     store_dsn: str, start_github: Any, tmp_path: Path
 ) -> None:

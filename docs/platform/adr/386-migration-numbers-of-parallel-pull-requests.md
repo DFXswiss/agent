@@ -148,6 +148,12 @@ branch's own changes (merge base to head) against the new base tip with the func
 No runner migration: the note is computed when the keeper acts and, for a notice handed over later, again from the
 three trees, or read back from the commit message of a merge the keeper made.
 
+Amended by [ADR-497](497-a-moved-target-branch-is-never-a-reason-to-wait.md) step 4b (2026-12-03): the keeper merges
+only when it renumbers. When the findings hold no rename it makes - a held rename, a changed base migration, a name
+that is not `NNNN_<name>.sql` - there is no merge; the row and notice `findings` (runner migration
+`0059_keeper_findings`) tell the session the change to make, once per set of findings, and a notice the branch caught up
+with by itself is dropped.
+
 ### 4. Harness rules (`images/harness/RULES.md`, "Migrations and references in parallel branches"; HOT-54 3/3)
 
 The harness tells every session:

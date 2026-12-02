@@ -67,7 +67,8 @@ import re
 from collections.abc import Iterable
 from contextlib import aclosing
 from dataclasses import dataclass
-from typing import Any
+from datetime import datetime
+from typing import Any, cast
 
 from psycopg import AsyncConnection
 
@@ -78,6 +79,7 @@ from agent_runner.errors import RunnerError
 from agent_runner.github import keeper, ops, pulls, quota
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
+from agent_runner.operations import records as op_records
 from agent_runner.prompts import queue, speaker
 from agent_runner.prompts.resume import RESUMED, vm_running
 from agent_runner.sessions import records
@@ -93,12 +95,8 @@ CAUSE = "branch"
 """The cause of its `runner.platform_prompt` row: an answer about the pull request's branch, as the keeper's notice."""
 ASKED = ("human.question", "human.approval", "person.request")
 """A person was asked: open until the next prompt of a person."""
-FINISHED = ("task.complete", "review.verdict")
-"""Finished work, when done in the last turn (also by a subagent of the task)."""
 REFUSED = ("rejected", "denied", "failed", "expired")
 """Operation states that did nothing: they ask nobody and finish nothing."""
-RUNNING = ("received", "accepted", "pending", "executing")
-"""States of a `test.run` the session waits for."""
 WORKING = (*records.START_CHAIN, "working", "resuming")
 """States of a subagent the session waits for."""
 FINAL_REFUSALS = frozenset({"not_found", "gone", "forbidden"})
@@ -139,7 +137,7 @@ _MOVED = (
 )
 """The target branch named next to its moving (a few words apart: "develop has moved again", "develop is a moving
 target", "develop hat sich bewegt")."""
-_SO = r"\b(?:so|therefore|thus|hence|which\s+is\s+why|that\s+is\s+why|deshalb|daher|darum|also)\b"
+_SO = r"\b(?:so|therefore|thus|hence|which\s+is\s+why|that\s+is\s+why|deshalb|daher|darum)\b"
 """A consequence follows: the moving is given as the reason."""
 _SINCE = r"\b(?:since|because|da|weil)\b"
 """A reason follows."""
@@ -167,6 +165,10 @@ CAUSES = (
     re.compile(_DEFER + _gap(3) + _SINCE + _gap(3) + _MOVED),
 )
 """The moved target branch given as the reason to wait, stop or defer: the parts a few words apart in one clause."""
+MOVED = re.compile(_MOVED)
+HOLD = re.compile(_WAIT + "|" + _DEFER)
+"""A clause that names the moving (`MOVED`) and a later clause of the same sentence that waits, stops or defers
+(`HOLD`): "develop moved again; I will run the tests later"."""
 STILL = re.compile(
     _TARGET + r"\W+(?:\w+\W+){0,4}?(?:stops?\s+moving|stopped\s+moving|stands?\s+still|settles|is\s+stable|"
     r"steht\s+still|stillsteht|zur\s+ruhe\s+kommt|nicht\s+mehr\s+bewegt|stabil\s+ist)"
@@ -177,26 +179,35 @@ FINAL = re.compile(
     r"endstand|endzustand|fertigen\s+stand)"
 )
 """Waiting for a "final state" (the session's own change decides it, never the target branch)."""
+_NOT_BUT = r"(?!(?:but|except|other|außer|ausser)\b)"
+"""A word that is no "but": "no choice but to wait" waits."""
 NEGATED = re.compile(
-    r"(?:\bnever|\bno|\bnot|n't|\bnie|\bnicht|\bkein\w*)\s+(?:\w+\s+){0,3}?(?:wait\w*|warte\w*)\b"
+    r"(?:\bnever|\bno|\bnot|n't|\bnie|\bnicht|\bkein\w*)\s+(?:" + _NOT_BUT + r"\w+\s+){0,3}?(?:wait\w*|warte\w*)\b"
     r"|\bwarte\w*\s+(?:\w+\s+){0,2}?(?:nicht|nie)\b"
+    r"|\bstop(?:s|ped)?\s+waiting\b|\bno\s+longer\s+wait|\bdefer\w*\s+nothing\b|\bnothing\s+(?:is\s+|was\s+)?deferred\b"
 )
 """A negation bound to the waiting: the clause states the rule ("never a reason to wait", "I did not wait for it",
-"won't wait", "kein Grund zu warten", "ich warte nicht"); a negation elsewhere ("develop never stops moving, so I
-wait", "no reason to continue: ... so I wait") does not count."""
+"won't wait", "I stop waiting", "deferred nothing", "kein Grund zu warten", "ich warte nicht"); a negation elsewhere
+("develop never stops moving, so I wait", "no reason to continue: ... so I wait") or one a "but" undoes ("no choice
+but to wait") does not count."""
 _SENTENCES = re.compile(r"(?<=[.!?])\s+|\n+")
 _CLAUSES = re.compile(r"[;:]")
 
 
+def _excuse(clause: str) -> bool:
+    return bool(STILL.search(clause) or FINAL.search(clause) or any(cause.search(clause) for cause in CAUSES))
+
+
 def reason(text: str) -> str | None:
-    """The first sentence of `text` with a clause that names a moved target branch as the reason to wait, stop or
-    defer (module docstring, item 2), as written; None when there is none."""
+    """The first sentence of `text` that names a moved target branch as the reason to wait, stop or defer (module
+    docstring, item 2): in one clause, or the moving in one clause and the waiting in a later one; as written; None
+    when there is none."""
     for raw in _SENTENCES.split(text):
         sentence = " ".join(raw.split())
-        for clause in _CLAUSES.split(sentence.casefold()):
-            if NEGATED.search(clause):
-                continue
-            if STILL.search(clause) or FINAL.search(clause) or any(cause.search(clause) for cause in CAUSES):
+        clauses = [clause for clause in _CLAUSES.split(sentence.casefold()) if not NEGATED.search(clause)]
+        for index, clause in enumerate(clauses):
+            later = clauses[index + 1 :]
+            if _excuse(clause) or (MOVED.search(clause) and any(HOLD.search(other) for other in later)):
                 return sentence
     return None
 
@@ -249,13 +260,15 @@ async def stored(conn: AsyncConnection[Any], session_id: str) -> Stored | None:
     return None if row is None else Stored(str(row[0]), bool(row[1]), int(row[2]), str(row[3]))
 
 
-async def store(env: SessionEnv, session_id: str, found: Stored) -> None:
+async def store(env: SessionEnv, session_id: str, found: Stored, since: datetime | None) -> None:
+    """The row of the session, with the start of the turn its check read (`since`, `settled`)."""
     async with env.transaction() as conn:
         await conn.execute(
-            "INSERT INTO runner.moved_target (session_id, message_id, final, answers, pulls)"
-            " VALUES (%s, %s, %s, %s, %s) ON CONFLICT (session_id) DO UPDATE SET message_id = EXCLUDED.message_id,"
-            " final = EXCLUDED.final, answers = EXCLUDED.answers, pulls = EXCLUDED.pulls, updated_at = now()",
-            (session_id, found.message_id, found.final, found.answers, found.pulls),
+            "INSERT INTO runner.moved_target (session_id, message_id, final, answers, pulls, turn_start)"
+            " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (session_id) DO UPDATE SET message_id = EXCLUDED.message_id,"
+            " final = EXCLUDED.final, answers = EXCLUDED.answers, pulls = EXCLUDED.pulls,"
+            " turn_start = EXCLUDED.turn_start, updated_at = now()",
+            (session_id, found.message_id, found.final, found.answers, found.pulls, since),
         )
 
 
@@ -266,15 +279,22 @@ TURN_START = (
     " COALESCE((SELECT max(p.accepted_at) FROM runner.platform_prompt p WHERE p.session_id = s.id), s.created_at))"
 )
 """The start of the session's last turn: its last accepted prompt of a person or of the platform."""
-SETTLED = (
-    "SELECT m.final AND m.updated_at >= " + TURN_START + " FROM runner.moved_target m"
-    " JOIN runner.session s ON s.id = m.session_id WHERE m.session_id = %s"
-)
-"""Whether the last check of the session is final and no turn started since: its drafts need not be read again."""
 
 
-async def settled(conn: AsyncConnection[Any], session_id: str) -> bool:
-    cur = await conn.execute(SETTLED, (session_id,))
+async def turn_start(conn: AsyncConnection[Any], session_id: str) -> datetime | None:
+    """`TURN_START` of the session, read once per check and stored with its row (`store`)."""
+    cur = await conn.execute(f"SELECT {TURN_START} FROM runner.session s WHERE s.id = %s", (session_id,))
+    row = await cur.fetchone()
+    return None if row is None else cast(datetime, row[0])
+
+
+async def settled(conn: AsyncConnection[Any], session_id: str, since: datetime | None) -> bool:
+    """Whether the last check of the session is final and was made in the same turn (its stored turn start equals
+    `since`; two clocks and transactions are never compared): its drafts need not be read again."""
+    cur = await conn.execute(
+        "SELECT final AND turn_start IS NOT DISTINCT FROM %s FROM runner.moved_target WHERE session_id = %s",
+        (since, session_id),
+    )
     row = await cur.fetchone()
     return row is not None and bool(row[0])
 
@@ -283,14 +303,16 @@ LEGITIMATE = (
     "SELECT EXISTS (SELECT 1 FROM runner.operation o WHERE o.task_id = s.task_id AND NOT o.state = ANY(%(refused)s)"
     " AND ((o.session_id = s.id AND o.type = ANY(%(asked)s)"
     " AND o.created_at >= COALESCE(s.last_prompt_at, s.created_at))"
-    f" OR (o.type = ANY(%(finished)s) AND o.state = 'succeeded' AND o.created_at >= {TURN_START})"
+    " OR ((o.type = 'task.complete' OR (o.type = 'review.verdict' AND o.params->>'outcome' = 'passed'))"
+    f" AND o.state = 'succeeded' AND o.created_at >= {TURN_START})"
     " OR (o.type = 'test.run' AND o.state = ANY(%(running)s))))"
     " OR EXISTS (SELECT 1 FROM runner.session c WHERE c.parent_id = s.id AND c.ended_at IS NULL"
     " AND c.state = ANY(%(working)s))"
     " FROM runner.session s WHERE s.id = %(session)s"
 )
-"""Item 3: a person asked and not answered yet, finished work of the last turn (also by a subagent of the task), a
-test run the task waits for, or a subagent at work."""
+"""Item 3: a person asked and not answered yet, finished work of the last turn (a completed task or a passing
+verdict, also by a subagent of the task), a test run the task waits for (`operations.records.OPEN`), or a subagent at
+work."""
 
 
 async def legitimate(env: SessionEnv, session_id: str) -> bool:
@@ -298,8 +320,7 @@ async def legitimate(env: SessionEnv, session_id: str) -> bool:
     values = {
         "refused": list(REFUSED),
         "asked": list(ASKED),
-        "finished": list(FINISHED),
-        "running": list(RUNNING),
+        "running": list(op_records.OPEN),
         "working": list(WORKING),
         "session": session_id,
     }
@@ -409,7 +430,8 @@ async def check(deliverer: Any, session_id: str, items: list[keeper.Candidate]) 
     async with env.transaction() as conn:
         session = await records.get(conn, session_id)
         before = await stored(conn, session_id)
-        done = await settled(conn, session_id)
+        since = await turn_start(conn, session_id)
+        done = await settled(conn, session_id, since)
     if session is None or session.state not in keeper.ACTIVE or done:
         return None
     answers = 0 if before is None else before.answers
@@ -417,15 +439,15 @@ async def check(deliverer: Any, session_id: str, items: list[keeper.Candidate]) 
     if turn is None or (before is not None and before.message_id == turn[0] and before.final):
         # nothing to check in this turn: settled until the next one starts
         message = "" if turn is None else turn[0]
-        await store(env, session_id, Stored(message, True, answers, "" if before is None else before.pulls))
+        await store(env, session_id, Stored(message, True, answers, "" if before is None else before.pulls), since)
         return None
     message, text = turn
     sentence = reason(text)
     if sentence is None:
-        await store(env, session_id, Stored(message, True, 0, ""))
+        await store(env, session_id, Stored(message, True, 0, ""), since)
         return None
     if before is None or before.message_id != message:
-        found = await _new_case(deliverer, session, message, items, answers)
+        found = await _new_case(deliverer, session, message, items, answers, since=since)
         if found is not None:
             return found
         async with env.transaction() as conn:
@@ -435,31 +457,37 @@ async def check(deliverer: Any, session_id: str, items: list[keeper.Candidate]) 
     if not await _answer(deliverer, session, answer_id(session, message), answer):
         _line(env, f"waiting session_id={session_id} answer={before.answers}")
         return "waiting"
-    await store(env, session_id, Stored(message, True, before.answers, before.pulls))
+    await store(env, session_id, Stored(message, True, before.answers, before.pulls), since)
     counts(env.context).answered += 1
     _line(env, f"found session_id={session_id} answer={before.answers}")
     return "found"
 
 
 async def _new_case(
-    deliverer: Any, session: LocalSession, message: str, items: list[keeper.Candidate], answers: int
+    deliverer: Any,
+    session: LocalSession,
+    message: str,
+    items: list[keeper.Candidate],
+    answers: int,
+    *,
+    since: datetime | None,
 ) -> str | None:
     """Items 3 and 4 for a turn end not checked before: the final outcome (stored), `unknown` (not stored), or None for
     a case - counted, reported and stored for its answer (`exhausted` when there are enough answers in a row)."""
     env: SessionEnv = deliverer.env
     if await legitimate(env, session.id):
-        await store(env, session.id, Stored(message, True, 0, ""))
+        await store(env, session.id, Stored(message, True, 0, ""), since)
         return "legitimate"
     state, names = await _github(deliverer, session, items)
     if state != CLEAN:
         _line(env, f"left session_id={session.id} github={state}")
         if state != UNKNOWN:  # not final: the next tick asks GitHub again
-            await store(env, session.id, Stored(message, True, 0, ""))
+            await store(env, session.id, Stored(message, True, 0, ""), since)
         return state
     answers += 1
     counts(env.context).found += 1
     await _report(env, session, answers)
-    await store(env, session.id, Stored(message, answers > MAX_ANSWERS, answers, names))
+    await store(env, session.id, Stored(message, answers > MAX_ANSWERS, answers, names), since)
     if answers > MAX_ANSWERS:
         _line(env, f"exhausted session_id={session.id} answers={answers - 1}")
         return "exhausted"
