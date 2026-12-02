@@ -1935,6 +1935,16 @@ Pipeline for every `request_operation`:
    `identity_forbidden`; one whose record is missing or does not open is held like a missing connection. The
    executors open exactly the resolved record. The runner announces the feature `github.identities` on its live
    channel.
+   **Private organization and company accounts (ADR-113).** In a private organization (the `private` flag of its
+   verified genesis; an organization whose log is not loaded counts as private) only the acting human's own record is
+   usable: no company record, no default, no operator's account; without the person's connection the operation is held
+   for it. In a team organization a company record of the task's organization is usable only in the workgroups it is
+   enabled for (`github_enablement` of the desired state, kept in the store; while a hub never sent it, every company
+   record stays usable); the operator's account stays the last fallback there. A `github.commit` whose author or
+   committer is a company record has that record as both, is signed with its key (`signing:"none"` is
+   `identity_forbidden`, a record without key `identity_unavailable`) and names the acting human first as
+   `Co-authored-by` with the login of that human's own primary identity (`identity_unavailable` without one). The
+   runner announces the feature `github.enablement`.
 4. Dedupe tag (`04-crypto.md` §4.10) with the current WK epoch.
 5. Encrypted `operation.params` event; `POST /v1/device/operations` (with `triggered_by` = the acting human and, for
    `github.*` types, `github_identity` = the resolved identity; KOR-47) (retry with backoff while the hub is

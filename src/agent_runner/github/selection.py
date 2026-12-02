@@ -9,8 +9,15 @@ as none. The values are only IDs; whether the acting human may use an identity i
 verified logs at every operation (`identity.usable`), so a hub that swaps a choice can only pick an identity that human
 may use anyway. A malformed value fails the reconcile step (`wire.ResponseInvalid`).
 
+The answer also names, per company record, the workgroups it is enabled for (`github_enablement[{identity_id,
+wg_id}]`, ADR-113). `store` replaces the stored list and marks it known; an answer without the field (a hub before
+ADR-113) leaves the list unknown, and `enabled` then answers True for every record (the rule of ADR-078 stays until
+the hub sends it). Like the choices, the list only narrows what the verified logs allow: a hub that adds a workgroup
+can only let a member of the organization use the organization's own account.
+
 Because the answer is kept in the store, a restarted daemon that cannot reach the hub never falls back to another
-account. `choices(conn, session)` and `defaults(conn, org_id, wg_id)` read it for the resolution.
+account. `choices(conn, session)`, `defaults(conn, org_id, wg_id)` and `enabled(conn, identity_id, wg_id)` read it for
+the resolution.
 """
 
 from __future__ import annotations
@@ -71,9 +78,25 @@ def parse_defaults(answer: Mapping[str, Any]) -> list[tuple[str, str, str]]:
     return found
 
 
+def parse_enablement(answer: Mapping[str, Any]) -> list[tuple[str, str]] | None:
+    """`(identity_id, wg_id)` of every enabled pair; None without the field (a hub before ADR-113)."""
+    if "github_enablement" not in answer:
+        return None
+    found = []
+    for item in wire.array(answer["github_enablement"], "github_enablement"):
+        data = wire.obj(item, "github_enablement")
+        found.append(
+            (
+                wire.uuid_text(data.get("identity_id"), "github_enablement"),
+                wire.uuid_text(data.get("wg_id"), "github_enablement"),
+            )
+        )
+    return found
+
+
 async def store(conn: AsyncConnection[Any], answer: Mapping[str, Any]) -> None:
-    """Replace the stored choices and defaults with the answer's (in the caller's transaction)."""
-    sessions, found = parse_sessions(answer), parse_defaults(answer)
+    """Replace the stored choices, defaults and enablement with the answer's (in the caller's transaction)."""
+    sessions, found, enabled_pairs = parse_sessions(answer), parse_defaults(answer), parse_enablement(answer)
     await conn.execute(
         "DELETE FROM runner.github_selection WHERE NOT (session_id = ANY(%s::uuid[]))", ([row[0] for row in sessions],)
     )
@@ -91,6 +114,26 @@ async def store(conn: AsyncConnection[Any], answer: Mapping[str, Any]) -> None:
             " ON CONFLICT (scope, scope_id) DO UPDATE SET identity_id = EXCLUDED.identity_id",
             (scope, scope_id, identity_id),
         )
+    if enabled_pairs is None:
+        return
+    await conn.execute("DELETE FROM runner.github_enablement")
+    for identity_id, wg_id in enabled_pairs:
+        await conn.execute(
+            "INSERT INTO runner.github_enablement (identity_id, wg_id) VALUES (%s, %s) ON CONFLICT DO NOTHING",
+            (identity_id, wg_id),
+        )
+    await conn.execute("INSERT INTO runner.github_enablement_known (id) VALUES (1) ON CONFLICT DO NOTHING")
+
+
+async def enabled(conn: AsyncConnection[Any], identity_id: str, wg_id: str) -> bool:
+    """The company record may act in the workgroup (module docstring: True while the list is unknown)."""
+    cur = await conn.execute(
+        "SELECT NOT EXISTS (SELECT 1 FROM runner.github_enablement_known)"
+        " OR EXISTS (SELECT 1 FROM runner.github_enablement WHERE identity_id = %s AND wg_id = %s)",
+        (identity_id, wg_id),
+    )
+    row = await cur.fetchone()
+    return bool(row is not None and row[0])
 
 
 async def _task_choice(conn: AsyncConnection[Any], task_id: str) -> str | None:
