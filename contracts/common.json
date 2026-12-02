@@ -578,7 +578,8 @@
         "claude_subscription",
         "mailbox",
         "dfx_debug",
-        "personal_rules"
+        "personal_rules",
+        "kas"
       ]
     },
     "request_kind": {
