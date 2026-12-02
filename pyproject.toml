@@ -21,6 +21,10 @@ dependencies = [
   "uvicorn[standard]>=0.32.0",
   "itsdangerous>=2.2.0",
   "cbor2>=5.6,<6",
+  # httpcore asks sniffio which event loop runs on every request and, without it, tries the import again each time
+  # (HOT-63: 14 % of the runner's loop thread in importlib). Here and not in the `platform` extra: the extras of
+  # develop keep their values (tests/platform/test_legacy_untouched.py), and every install of the runner has these.
+  "sniffio>=1.3",
 ]
 
 [project.optional-dependencies]
@@ -33,9 +37,6 @@ platform = [
   "psycopg[binary]>=3.2.0",
   "psycopg-pool>=3.2",
   "cryptography>=50",
-  # httpcore asks sniffio which event loop runs on every request and, without it, tries the import again each time
-  # (HOT-63: 14 % of the runner's loop thread in importlib).
-  "sniffio>=1.3",
 ]
 # Platform hub (src/agent_hub, docs/platform/spec/00-overview.md section 4; ADR-061): the only dependencies the hub
 # image installs (with `--no-deps` for the distribution itself). cbor2 and PyYAML are needed by the legacy agent_core

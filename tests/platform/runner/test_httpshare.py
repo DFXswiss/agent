@@ -88,8 +88,8 @@ def test_the_clients_made_per_call_pass_the_shared_context(monkeypatch: pytest.M
 def test_sniffio_is_installed_with_the_runner() -> None:
     """httpcore imports sniffio on every request; without it the import is attempted again each time (HOT-63)."""
     assert importlib.util.find_spec("sniffio") is not None
-    extras = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["optional-dependencies"]
-    assert any(item.startswith("sniffio") for item in extras["platform"])
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    assert any(item.startswith("sniffio") for item in project["dependencies"])  # every install of the runner
     package = ROOT / "scripts" / "macos-package"
     assert "sniffio>=1.3" in (package / "requirements.in").read_text(encoding="utf-8").splitlines()
     assert "sniffio==" in (package / "requirements.lock").read_text(encoding="utf-8")
