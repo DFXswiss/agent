@@ -29,7 +29,9 @@ message when one is reached, reporting caps never make monitoring blind), rules 
 ### 1. A child lives until its main agent ends it
 - **Start** as before: `subagent.request {purpose, prompt, model_id?, github_identity?}`, hub check H4, the child is a
   session of the same task on the parent's VM with its own sandbox, harness, hooks, sync, audit, monitoring and live
-  view. Its first instruction is the request (instruction ID = the operation ID).
+  view. Its first instruction is the request (instruction ID = the operation ID). *Changed (2026-12-02, ADR-075
+  addendum 9): the parent's VM is only the child's first preference; the child is placed by the rules of every
+  session and may get another VM of the workgroup. A resumed child stays on its own VM.*
 - **Turns.** When a turn of the child ends (`idle`), the child **keeps running**: its last assistant message becomes
   the result of that instruction, the parent gets a `subagent.finished` ping **per turn** (ping ID stable per child
   and instruction, `ref` = the child), and the child waits for the next instruction. Like a main session, an idle
@@ -83,7 +85,8 @@ message when one is reached, reporting caps never make monitoring blind), rules 
   VM's room (`AGENT_RUNNER_SESSIONS_PER_VM`, ADR-075 §1): a full VM refuses with `limit_exceeded` and the sentence
   naming that setting, never with a crash of the VM. *Replaced (2026-11-27, HOT-32, ADR-075 addendum 5): a child is
   never refused for the room of its VM - it belongs to running work; the reserve for children is kept when a new task
-  is placed (05-runner.md §3.3.1).*
+  is placed (05-runner.md §3.3.1). Changed again (2026-12-02, ADR-075 addendum 9): children no longer run in their
+  parent's VM by rule; a new child whose parent's VM has no room gets another VM of the workgroup.*
 - **Clear message.** A request over a limit ends `rejected` (runner pre-check) or `denied` (hub) with `limit_exceeded`
   and a sentence that names the limit, its value and the setting, e.g. "This task already has 50 running subagents,
   the limit of this platform (setting subagent_max_running). Stop one with subagent.stop or wait until one ends." The
