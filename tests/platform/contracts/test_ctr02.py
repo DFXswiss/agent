@@ -757,6 +757,7 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     "subagent.instruct": ("session_id prompt", "session_id instruction_id", "", None),
     "subagent.stop": ("session_id", "session_id state", "", None),
     "task.set_title": ("title", "", "", None),
+    "task.complete": ("result", "", "", None),
     # ADR-098 section 3 (contracts/changes/KOR-75.md)
     "task.mode": ("mode on quote", "mode on", "", None),
     # 13-work-vm.md section 2 (contracts/changes/KOR-29.md)
@@ -854,6 +855,7 @@ SPEC_TEXT_LIMITS = [
     ("subagent.request", "prompt", 32768),
     ("subagent.instruct", "prompt", 32768),
     ("task.set_title", "title", 120),
+    ("task.complete", "result", 280),
     ("human.question", "question", 4000),
     ("human.approval", "question", 4000),
     ("person.request", "text", 4000),

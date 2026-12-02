@@ -97,7 +97,9 @@ class ApiSockHandler(socketserver.StreamRequestHandler):
 
     def _answer(self, line: bytes) -> dict[str, Any]:
         try:
-            message = parse_json(line)
+            # not behind the gate for large bodies (routing.py): a line comes only from the local API process, at most
+            # MAX_LINE, and may be a hook decision, which must never wait for other parses (HOT-55)
+            message = parse_json(line, gated=False)
         except ValueError:
             return {"id": None, "ok": False, "error": "request_invalid"}
         ident = message.get("id") if isinstance(message, dict) else None

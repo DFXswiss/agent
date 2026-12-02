@@ -587,7 +587,8 @@ def link_pr(
     effects: Effects | None = None,
 ) -> bool:
     """Store the tag of a pull request the session created (module docstring); True for a replay. A subagent's pull
-    request is the task's as well: the runner registers each one with the session that opened it."""
+    request is the task's as well: the runner registers each one with the session that opened it. A new link refreshes
+    the task's attention record and its "no PR" mark (`effects`: their frames, sent by the caller after the commit)."""
     session = own_session(connection, view, device, session_id, main=False)
     known = connection.execute(
         "SELECT 1 FROM hub.scope_epoch WHERE scope = 'wg' AND scope_id = %s AND epoch = %s", (session.wg_id, epoch)
@@ -601,6 +602,10 @@ def link_pr(
     ).fetchone()
     if stored is not None:
         _device_audit(connection, session, device, now=now, action=PR_LINKED, tag=tag, epoch=epoch)
+        # an open pull request is an input of the attention record ("waiting for the merge", HOT-53)
+        from agent_hub.attention import store as attention  # noqa: PLC0415 - the attention area reads this table
+
+        attention.refresh(connection, session.task_id, now, effects or Effects())
         mark_frame(connection, effects, session.task_id)
         return False
     found = cast(tuple[Any, ...], _find(connection, session.wg_id, epoch, tag, lock=True))
@@ -611,6 +616,9 @@ def link_pr(
             (session.task_id, session.session_id, sealed, now, session.wg_id, epoch, tag),
         )
         _device_audit(connection, session, device, now=now, action=LINKED, tag=tag, epoch=epoch, replaced=True)
+        from agent_hub.attention import store as attention  # noqa: PLC0415 - the attention area reads this table
+
+        attention.refresh(connection, session.task_id, now, effects or Effects())
         for task_id in dict.fromkeys((session.task_id, found[3])):  # the person's task may have lost its link
             mark_frame(connection, effects, task_id)
         return False

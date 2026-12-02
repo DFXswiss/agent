@@ -1,6 +1,6 @@
-// U-WEB-core-attention-tiles: the one overview of all tasks on the start page (`core/attention/tiles.ts`) – every open
-// task counts in exactly one tile, the sum of the open tiles is every open task, "Finished today" and "of which stuck"
-// are no further share of it, a tile's list holds exactly the tasks the tile counts, and the numbers are summed over
+// U-WEB-core-attention-tiles: the one overview of all tasks on the start page (`core/attention/tiles.ts`, HOT-53: one
+// tile per situation) – every open task counts in exactly one tile, the sum of the open tiles is every open task,
+// "Finished today" (the tasks closed today, by whoever booked them) is no further share of it, a tile's list holds exactly the tasks the tile counts, and the numbers are summed over
 // every organization. The records cover every category and reason of contracts/enums/attention.json.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -24,7 +24,7 @@ import {
   type AttentionSummary,
   inList,
   NO_FILTER,
-  overviewOf,
+  situationOf,
 } from '../../../src/core/store/slices/attention';
 import { WEB_DIR } from '../../helpers';
 import { at, record } from './rows';
@@ -47,15 +47,25 @@ function records(org: string, copies: number): AttentionRow[] {
 /** The counters as the hub counts them (`agent_hub.attention.read.summary`): by record, `done_since` from `after`. */
 function summaryOf(rows: readonly AttentionRow[], after: string): AttentionSummary {
   const count = (test: (row: AttentionRow) => boolean) => rows.filter(test).length;
+  const closed = (row: AttentionRow) => row.category === 'done' && row.reason === 'closed';
   return {
     needs_decision: count((row) => row.category === 'needs_decision'),
     needs_decision_mine: 0,
     blocked: count((row) => row.category === 'blocked'),
     working: count((row) => row.category === 'working'),
     done_since: count((row) => row.category === 'done' && row.since >= after),
-    open_working: count((row) => overviewOf(row) === 'working'),
-    open_waiting: count((row) => overviewOf(row) === 'waiting'),
-    open_no_agent: count((row) => overviewOf(row) === 'no_agent'),
+    closed_since: count((row) => closed(row) && row.since >= after),
+    open_working: count((row) => row.category === 'working'),
+    open_waiting: count((row) => row.category === 'needs_decision'),
+    open_no_agent: count((row) => row.category === 'blocked' || (row.category === 'done' && !closed(row))),
+    open_answer: count((row) => situationOf(row) === 'answer'),
+    open_person: count((row) => situationOf(row) === 'person'),
+    open_merge: count((row) => situationOf(row) === 'merge'),
+    open_decision: count((row) => situationOf(row) === 'decision'),
+    open_stuck: count((row) => situationOf(row) === 'stuck'),
+    open_paused: count((row) => situationOf(row) === 'paused'),
+    open_result: count((row) => situationOf(row) === 'result'),
+    open_todo: count((row) => situationOf(row) === 'todo'),
   };
 }
 
@@ -82,52 +92,62 @@ describe('the one overview of all tasks', () => {
       expect(rows.filter((row) => tilesOf(row).includes(tile)).length).toBe(summary[TILE_FIELD[tile]]);
   });
 
-  it('sums to every open task, over every organization; "Finished today" and "stuck" are no share of it', () => {
+  it('gives each situation its reasons: an answer, a person, the merge, a decision, stuck, a result', () => {
+    const of = (category: string, reason: string) => situationOf({ category, reason });
+    expect(of('needs_decision', 'question')).toBe('answer');
+    expect(of('needs_decision', 'approval')).toBe('answer');
+    expect(of('needs_decision', 'assigned')).toBe('person');
+    expect(of('needs_decision', 'merge')).toBe('merge');
+    expect(of('needs_decision', 'credit_empty')).toBe('decision');
+    expect(of('needs_decision', 'a_later_reason')).toBe('decision');
+    expect(of('blocked', 'session_failed')).toBe('stuck');
+    expect(of('blocked', 'quota_wait')).toBe('paused');
+    expect(of('done', 'idle')).toBe('result');
+    expect(of('done', 'unstarted')).toBe('todo');
+    expect(of('done', 'closed')).toBeNull();
+    expect(of('working', 'queued')).toBe('working');
+    expect(of('a_later_category', 'x')).toBeNull();
+  });
+
+  it('sums to every open task, over every organization; "Finished today" is no share of it', () => {
     const a = records('a', 3);
     const b = records('b', 2);
     const summaries = { a: summaryOf(a, at(1)), b: summaryOf(b, at(1)) };
     const open = [...a, ...b].filter((row) => !(row.category === 'done' && row.reason === 'closed')).length;
     const counts = tileCounts(['a', 'b', 'unknown'], summaries)!;
     expect(counts.open).toBe(open);
-    expect(counts.waiting + counts.no_agent + counts.working).toBe(counts.open);
+    expect(OPEN_TILES.reduce((total, tile) => total + counts[tile], 0)).toBe(counts.open);
     expect(openCount(summaries.a) + openCount(summaries.b)).toBe(open);
-    // every stuck task is one of "No agent"
-    expect(counts.blocked).toBe([...a, ...b].filter((row) => row.category === 'blocked').length);
-    expect(counts.blocked).toBeLessThanOrEqual(counts.no_agent);
-    // "Finished today": the finished records since the bound, closed or not
-    expect(counts.done).toBe([...a, ...b].filter((row) => row.category === 'done' && row.since >= at(1)).length);
-    // 5 records per reason of the contracts; of the finished ones (idle, closed) 3 each from minute 1 on
-    const reasons = (category: string) => ENUMS.categories.find((item) => item.category === category)!.reasons.length;
-    const per = (category: string) => 5 * reasons(category);
-    expect(counts).toEqual({
-      waiting: per('needs_decision'),
-      no_agent: per('blocked') + 5,
-      working: per('working'),
-      done: 3 * reasons('done'),
-      open: per('needs_decision') + per('blocked') + 5 + per('working'),
-      blocked: per('blocked'),
-    });
+    // the situations split the three overviews of the hub
+    const sum = (field: keyof AttentionSummary) => summaries.a[field] + summaries.b[field];
+    expect(counts.answer + counts.person + counts.merge + counts.decision).toBe(sum('open_waiting'));
+    expect(counts.stuck + counts.paused + counts.result + counts.todo).toBe(sum('open_no_agent'));
+    expect(counts.working).toBe(sum('open_working'));
+    // "Finished today": the closed records since the bound, by whoever closed them
+    const closedToday = [...a, ...b].filter((row) => row.category === 'done' && row.reason === 'closed');
+    expect(counts.done).toBe(closedToday.filter((row) => row.since >= at(1)).length);
+    expect(counts.done).toBe(3);
   });
 
   it('splits a tile into the shown organization, whose tasks its list shows, and all of them', () => {
     // the owner's case: 57 in the tile, 55 in the list, 2 in the private organization
     const base = summaryOf([], at(0));
     const summaries = {
-      dfx: { ...base, open_no_agent: 55, open_working: 3 },
-      private: { ...base, open_no_agent: 2 },
+      dfx: { ...base, open_stuck: 55, open_working: 3 },
+      private: { ...base, open_stuck: 2 },
     };
     const orgs = ['dfx', 'private', 'unknown'];
-    expect(tileSplit('no_agent', 'dfx', orgs, summaries)).toEqual({ here: 55, total: 57 });
-    expect(tileCounts(orgs, summaries)!.no_agent).toBe(tileSplit('no_agent', 'dfx', orgs, summaries)!.total);
+    expect(tileSplit('stuck', 'dfx', orgs, summaries)).toEqual({ here: 55, total: 57 });
+    expect(tileCounts(orgs, summaries)!.stuck).toBe(tileSplit('stuck', 'dfx', orgs, summaries)!.total);
     // the same number where the other organizations count none of the tile
     expect(tileSplit('working', 'dfx', orgs, summaries)).toEqual({ here: 3, total: 3 });
     // the shown organization is counted once, also when the list of all names it
-    expect(tileSplit('no_agent', 'private', ['private', 'dfx'], summaries)).toEqual({ here: 2, total: 57 });
+    expect(tileSplit('stuck', 'private', ['private', 'dfx'], summaries)).toEqual({ here: 2, total: 57 });
     // nothing to say while the shown organization's counters are unknown
-    expect(tileSplit('no_agent', 'unknown', orgs, summaries)).toBeNull();
+    expect(tileSplit('stuck', 'unknown', orgs, summaries)).toBeNull();
     // the subscriptions at the head of "Needs a decision" stand in the tile and in the list: both sides count them
-    const waiting = tileSplit('waiting', 'dfx', orgs, summaries)!;
-    expect(tileSplit('waiting', 'dfx', orgs, summaries, 1)).toEqual({
+    const waiting = tileSplit('decision', 'dfx', orgs, summaries)!;
+    expect(tileSplit('decision', 'dfx', orgs, summaries, 1)).toEqual({
       here: waiting.here + 1,
       total: waiting.total + 1,
     });
@@ -140,18 +160,28 @@ describe('the one overview of all tasks', () => {
 
   it('names the tiles, the first one and the list of each', () => {
     const now = Date.parse('2026-12-01T15:30:00.000Z');
-    expect(TILES).toEqual(['waiting', 'no_agent', 'working', 'done']);
-    expect(FIRST_TILE).toBe('waiting');
+    expect(TILES).toEqual([
+      'answer',
+      'person',
+      'merge',
+      'decision',
+      'stuck',
+      'paused',
+      'result',
+      'todo',
+      'working',
+      'done',
+    ]);
+    expect(FIRST_TILE).toBe('answer');
     expect(isTile('done')).toBe(true);
-    expect(isTile('blocked')).toBe(false);
+    expect(isTile('no_agent')).toBe(false);
     expect(isTile(null)).toBe(false);
-    expect(tileList('waiting', 'u', now)).toEqual({ category: 'needs_decision', filter: NO_FILTER });
-    expect(tileList('no_agent', 'u', now)).toEqual({ category: 'no_agent', filter: NO_FILTER });
-    expect(tileList('working', 'u', now)).toEqual({ category: 'working', filter: NO_FILTER });
-    // "Finished today" is the situation filter "done": every owner, since local midnight
+    expect(tileList('merge', 'u', now)).toEqual({ category: 'situation:merge', filter: NO_FILTER });
+    expect(tileList('working', 'u', now)).toEqual({ category: 'situation:working', filter: NO_FILTER });
+    // "Finished today" is the situation filter "done": the closed tasks of every owner since local midnight
     expect(tileList('done', 'u', now)).toEqual(situationList('done', 'u', now));
     expect(tileList('done', 'u', now)).toEqual({
-      category: 'done',
+      category: 'closed',
       filter: { owner: null, after: formatTime(localMidnight(now)) },
     });
   });

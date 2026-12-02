@@ -61,6 +61,19 @@ def test_flood_protection_waits_and_asks_again_at_most_twice(fake: KasFake) -> N
     assert fake.actions().count("get_mailaccounts") == 3 + 3
 
 
+def test_flood_protection_of_the_session_waits_and_asks_again(fake: KasFake) -> None:
+    fake.faults["KasAuth"] = ["flood_protection"]
+    client = Kas(LOGIN, PASSWORD)
+    assert len(client.mail_accounts()) == 1
+    assert fake.actions() == ["KasAuth", "KasAuth", "get_mailaccounts"]
+    assert fake.pauses == [kas.FLOOD_WAIT_S]
+    fake.faults["KasAuth"] = ["flood_protection"] * 3
+    with pytest.raises(KasError) as refused:
+        Kas(LOGIN, PASSWORD).mail_accounts()
+    assert refused.value.code == "flood_protection"
+    assert fake.actions()[3:] == ["KasAuth"] * 3
+
+
 def test_an_expired_session_is_opened_again_once(fake: KasFake) -> None:
     client = Kas(LOGIN, PASSWORD)
     client.mail_accounts()
@@ -89,10 +102,18 @@ def test_set_password_sends_the_login_the_password_and_the_kept_autologin(fake: 
     with pytest.raises(KasError) as unknown:
         client.set_password(MailAccount("m0000003", (), None), "New-Password-3")
     assert unknown.value.code == "mail_login_not_found"
-    fake.raw["update_mailaccount"] = [(200, answer({"Response": {"KasFloodDelay": 0, "ReturnInfo": "FALSE"}}))]
-    with pytest.raises(KasError) as unread:
-        client.set_password(mail, "New-Password-4")
-    assert unread.value.code == "response_invalid"
+    with pytest.raises(KasError) as too_long:
+        client.set_password(MailAccount("m0000002", ("ben@example.org",), None), "x" * 31)
+    assert too_long.value.code == "password_syntax_incorrect"
+    # the provider's answer to a write: `ReturnString` TRUE, `ReturnInfo` nil (or absent); anything else is unread
+    written = {"KasFloodDelay": 0, "ReturnString": "TRUE"}
+    fake.raw["update_mailaccount"] = [(200, answer({"Response": written}))]
+    client.set_password(mail, "New-Password-4")
+    for refused_answer in ({"KasFloodDelay": 0, "ReturnString": "FALSE", "ReturnInfo": None}, {"KasFloodDelay": 0}):
+        fake.raw["update_mailaccount"] = [(200, answer({"Response": refused_answer}))]
+        with pytest.raises(KasError) as unread:
+            client.set_password(mail, "New-Password-5")
+        assert unread.value.code == "response_invalid"
 
 
 @pytest.mark.parametrize(
@@ -113,6 +134,21 @@ def test_a_refused_session_names_its_code(fake: KasFake, raw: tuple[int, bytes],
         Kas(LOGIN, PASSWORD).mail_accounts()
     assert refused.value.code == code
     assert PASSWORD not in str(refused.value)
+
+
+@pytest.mark.parametrize("code", sorted(kas.FAULTS - {kas.FLOOD, kas.SESSION_INVALID}))
+def test_every_fault_the_client_knows_is_passed_on(fake: KasFake, code: str) -> None:
+    """Each fault string of `FAULTS` (the two the client handles itself are tested above), answered to `KasAuth` and to
+    a `KasApi` call, reaches the caller as its code."""
+    fake.faults["KasAuth"] = [code]
+    with pytest.raises(KasError) as refused:
+        Kas(LOGIN, PASSWORD).mail_accounts()
+    assert refused.value.code == code
+    fake.faults["get_mailaccounts"] = [code]
+    with pytest.raises(KasError) as answered:
+        Kas(LOGIN, PASSWORD).mail_accounts()
+    assert answered.value.code == code
+    assert fake.actions() == ["KasAuth", "KasAuth", "get_mailaccounts"]
 
 
 ENVELOPE = b'<E:Envelope xmlns:E="http://schemas.xmlsoap.org/soap/envelope/"><E:Body>%s</E:Body></E:Envelope>'
@@ -153,12 +189,22 @@ def test_the_providers_encoding_is_decoded() -> None:
     ("info", "code"),
     [
         ({"Response": {"KasFloodDelay": 0}}, "response_invalid"),
+        ({"Response": {"KasFloodDelay": 0, "ReturnString": "FALSE", "ReturnInfo": []}}, "response_invalid"),
         ({"Other": {}}, "response_invalid"),
         ("TRUE", "response_invalid"),
-        ({"Response": {"KasFloodDelay": 0, "ReturnInfo": "TRUE"}}, "response_invalid"),
-        ({"Response": {"KasFloodDelay": 0, "ReturnInfo": ["x"]}}, "response_invalid"),
-        ({"Response": {"KasFloodDelay": 0, "ReturnInfo": [{"mail_login": "M1", "mail_adresses": "a"}]}}, None),
-        ({"Response": {"KasFloodDelay": 0, "ReturnInfo": [{"mail_login": "m1"}]}}, None),
+        ({"Response": {"KasFloodDelay": 0, "ReturnString": "TRUE", "ReturnInfo": "TRUE"}}, "response_invalid"),
+        ({"Response": {"KasFloodDelay": 0, "ReturnString": "TRUE", "ReturnInfo": ["x"]}}, "response_invalid"),
+        (
+            {
+                "Response": {
+                    "KasFloodDelay": 0,
+                    "ReturnString": "TRUE",
+                    "ReturnInfo": [{"mail_login": "M1", "mail_adresses": "a"}],
+                }
+            },
+            None,
+        ),
+        ({"Response": {"KasFloodDelay": 0, "ReturnString": "TRUE", "ReturnInfo": [{"mail_login": "m1"}]}}, None),
     ],
 )
 def test_mail_account_lists_the_client_does_not_read(fake: KasFake, info: object, code: str | None) -> None:
@@ -169,13 +215,19 @@ def test_mail_account_lists_the_client_does_not_read(fake: KasFake, info: object
 
 
 def test_an_empty_list_and_the_second_spelling_of_the_addresses(fake: KasFake) -> None:
-    fake.raw["get_mailaccounts"] = [(200, answer({"Response": {"KasFloodDelay": "x", "ReturnInfo": ""}}))]
+    empty = {"KasFloodDelay": "x", "ReturnString": "TRUE", "ReturnInfo": ""}
+    fake.raw["get_mailaccounts"] = [
+        (200, answer({"Response": empty})),
+        (200, answer({"Response": {**empty, "ReturnInfo": None}})),
+    ]
     client = Kas(LOGIN, PASSWORD)
     assert client.mail_accounts() == []
+    assert client.mail_accounts() == []  # no mail account at all: nil
     item = {"mail_login": "m1", "mail_addresses": "B@example.org,", "webmail_autologin": "maybe"}
-    fake.raw["get_mailaccounts"] = [(200, answer({"Response": {"KasFloodDelay": 0, "ReturnInfo": [item]}}))]
+    listed = {"KasFloodDelay": 0, "ReturnString": "TRUE", "ReturnInfo": [item]}
+    fake.raw["get_mailaccounts"] = [(200, answer({"Response": listed}))]
     assert client.mail_accounts() == [MailAccount("m1", ("b@example.org",), None)]
-    assert fake.pauses == [kas.MAX_DELAY_S]  # an unreadable delay is the longest wait
+    assert fake.pauses == [kas.MAX_DELAY_S, kas.MAX_DELAY_S]  # an unreadable delay is the longest wait
 
 
 @pytest.mark.parametrize(

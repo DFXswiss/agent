@@ -476,6 +476,27 @@ def test_a_browser_tool_goes_to_the_browsers() -> None:
     }
 
 
+def test_a_browser_tool_keeps_its_element_target() -> None:
+    env, workvms, browsers, macs = FakeEnv(), FakeWorkVms(), FakeWorkVms(), FakeWorkVms()
+    calls = Calls(cast(WorkVms, workvms), cast(Any, browsers), cast(Any, macs))
+    answer = answer_of(calls, env, "browser_click", {"target": "e12", "double": True})
+    assert answer == {"status": "ok", "result": {"tool": "browser_click"}}
+    assert browsers.calls == [(env, SESSION_A, "browser_click", {"target": "e12", "double": True})]
+    env = FakeEnv()
+    calls = Calls(cast(WorkVms, workvms), cast(Any, browsers), cast(Any, macs))
+    answer_of(calls, env, "browser_type", {"target": "mac", "text": "x"})
+    assert browsers.calls[-1] == (env, SESSION_A, "browser_type", {"target": "mac", "text": "x"})
+    assert (workvms.calls, macs.calls) == ([], [])
+
+
+def test_machine_names_the_work_vm_target_only() -> None:
+    assert journal.machine("workvm_exec", {"command": "x", "target": "mac"}) == "mac"
+    assert journal.machine("workvm_status", {"target": "vm"}) == "vm"
+    assert journal.machine("workvm_status", {}) is None
+    assert journal.machine("browser_click", {"target": "mac"}) is None
+    assert journal.machine("browser_select", {"target": "e3", "values": ["a"]}) is None
+
+
 async def settle(calls: Calls) -> None:
     while calls.tasks:
         await asyncio.gather(*list(calls.tasks))
@@ -706,6 +727,38 @@ def test_handler_answers_the_call_of_an_own_session(monkeypatch: pytest.MonkeyPa
     assert workvms.calls == [(env, SESSION_A, "workvm_output", {"job_id": JOB})]
     assert env.answers == [(PENDING, {"status": "ok", "result": {"tool": "workvm_output"}})]
     assert env.vms == [VM]
+
+
+@pytest.mark.parametrize(
+    ("tool", "arguments", "machine"),
+    [
+        ("browser_click", {"target": "mac"}, None),
+        ("browser_type", {"target": "e1", "text": "x"}, None),
+        ("workvm_status", {"target": "mac"}, "mac"),
+        ("workvm_status", {}, None),
+    ],
+)
+def test_handler_gives_the_profile_check_the_machine_target_only(
+    monkeypatch: pytest.MonkeyPatch, tool: str, arguments: Json, machine: str | None
+) -> None:
+    seen: list[tuple[str, str | None]] = []
+
+    async def check(_conn: object, _session: object, name: str, target: str | None = None) -> str:
+        seen.append((name, target))
+        return "refused by the profile"
+
+    monkeypatch.setattr(journal, "workvms_for", lambda context: FakeWorkVms())
+    monkeypatch.setattr(journal, "profile_check", SimpleNamespace(tool=check))
+    env = FakeEnv()
+
+    async def run() -> None:
+        await journal.workvm_call(FakeJournal(env, session()), cast(Any, None), record(body(tool, arguments)))
+        await settle(journal.calls_for(env.context))
+
+    asyncio.run(run())
+    assert seen == [(tool, machine)]
+    refusal = {"status": "error", "error": {"error": "forbidden", "message": "refused by the profile"}}
+    assert env.answers == [(PENDING, refusal)]
 
 
 def test_handler_ignores_a_session_of_another_vm(monkeypatch: pytest.MonkeyPatch) -> None:

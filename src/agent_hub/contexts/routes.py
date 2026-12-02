@@ -218,7 +218,8 @@ async def get_chunk(context: Context, principal: ActiveDevice, object: str, inde
 
 @router.post("/v1/device/pr-links", auth="device", right="device:session")
 async def post_pr_link(context: Context, principal: ActiveDevice, body: PrLinkRequest) -> dict[str, Any]:
-    now, effects = context.clock(), Effects()
+    now = context.clock()
+    effects = Effects()
     replayed = await _device_work(
         context,
         principal,

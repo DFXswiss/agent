@@ -1151,6 +1151,7 @@
   "src/agent_runner/subagents/controller.py": {
    "MAX_READS_PER_SESSION": "rate",
    "MAX_WAIT_S": "time",
+   "PLACE_WAIT_S": "time",
    "SETTLE_MAX_S": "time"
   },
   "src/agent_runner/subagents/limits.py": {
