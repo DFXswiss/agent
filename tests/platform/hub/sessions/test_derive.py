@@ -5,28 +5,30 @@ from __future__ import annotations
 
 import pytest
 
-from agent_hub.sessions.derive import ALLOWED, REFUSED, SAME, STARTUP, STATES, MainSession, step, task_state
-
-LIVE = {
-    "working": {"idle"},
-    "idle": {"working", "suspended"},
-    "suspended": {"resuming"},
-    "resuming": {"working", "suspended"},
-    "stopping": set(),
-}
+from agent_hub.sessions.derive import (
+    ALLOWED,
+    REFUSED,
+    SAME,
+    STARTUP,
+    STATES,
+    MainSession,
+    resync_step,
+    step,
+    task_state,
+)
 
 
 def expected_step(current: str, new: str) -> str:
+    """HOT-44: the runner's rules (`agent_runner.sessions.records.allowed`) - one table for hub and runner."""
     if new == current:
         return SAME
     if current in ("stopped", "failed"):
         return REFUSED
-    if new in ("stopping", "stopped", "failed"):
-        return ALLOWED
-    if current in STARTUP:
-        later = STARTUP[STARTUP.index(current) + 1 :]
-        return ALLOWED if new == "working" or new in later else REFUSED
-    return ALLOWED if new in LIVE[current] else REFUSED
+    if current == "stopping":
+        return ALLOWED if new in ("stopped", "failed") else REFUSED
+    if new in STARTUP:
+        return ALLOWED if current in STARTUP and STARTUP.index(new) > STARTUP.index(current) else REFUSED
+    return ALLOWED
 
 
 @pytest.mark.parametrize("current", STATES)
@@ -42,10 +44,19 @@ def test_every_pair_of_states(current: str, new: str) -> None:
         ("requested", "agent_starting", ALLOWED),
         ("vm_ready", "vm_assigning", REFUSED),
         ("prompt_delivering", "working", ALLOWED),
-        ("prompt_delivering", "idle", REFUSED),
-        ("working", "suspended", REFUSED),
-        ("suspended", "working", REFUSED),
+        # HOT-44: what the runner reports and the hub refused with `request_invalid` before
+        ("prompt_delivering", "idle", ALLOWED),  # an agent that comes up without a turn
+        ("working", "suspended", ALLOWED),  # a credit or model quota pause interrupts a running turn
+        ("working", "resuming", ALLOWED),
+        ("idle", "resuming", ALLOWED),
+        ("suspended", "working", ALLOWED),
+        ("suspended", "idle", ALLOWED),
+        ("resuming", "idle", ALLOWED),  # a resumed agent without a prompt
+        ("agent_starting", "suspended", ALLOWED),
+        ("working", "agent_starting", REFUSED),  # never back into the start chain
+        ("resuming", "sandbox_ready", REFUSED),
         ("stopping", "working", REFUSED),
+        ("stopping", "idle", REFUSED),
         ("stopping", "stopped", ALLOWED),
         ("stopped", "failed", REFUSED),
         ("failed", "stopped", REFUSED),
@@ -55,6 +66,19 @@ def test_every_pair_of_states(current: str, new: str) -> None:
 )
 def test_named_transitions(current: str, new: str, result: str) -> None:
     assert step(current, new) == result
+
+
+@pytest.mark.parametrize("current", STATES)
+@pytest.mark.parametrize("new", STATES)
+def test_a_resync_takes_the_full_state_unless_the_session_ends(current: str, new: str) -> None:
+    """HOT-44: the runner's full current state after a refused transition is taken from every state that has not
+    begun to end; `stopping` (often set by the hub itself) and the final states keep their rules."""
+    if current in ("stopping", "stopped", "failed"):
+        assert resync_step(current, new) == step(current, new)
+    else:
+        assert resync_step(current, new) == (SAME if new == current else ALLOWED)
+    assert resync_step(current, "dancing") == REFUSED
+    assert resync_step("dancing", new) == REFUSED
 
 
 def main(state: str, reason: str | None = None, placed: bool = True) -> MainSession:

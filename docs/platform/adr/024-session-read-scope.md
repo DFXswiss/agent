@@ -2,7 +2,7 @@
 
 Status: Superseded by ADR-089 (2026-11-25; accepted 2026-11-21)
 
-- KONZEPT: §8
+- [KONZEPT](../KONZEPT.md): §8
 - Deviates from DESIGN.md: no
 - Summary: Read scope of sessions (superseded by ADR-089)
 

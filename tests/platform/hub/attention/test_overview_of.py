@@ -12,7 +12,7 @@ from agent_hub.attention.derive import CATEGORIES, OVERVIEW, overview_of
     ("category", "reason", "expected"),
     [
         ("working", "working", "working"),
-        ("working", "quota_wait", "working"),
+        ("blocked", "quota_wait", "no_agent"),
         ("working", "queued", "working"),
         ("needs_decision", "question", "waiting"),
         ("needs_decision", "device_missing", "waiting"),

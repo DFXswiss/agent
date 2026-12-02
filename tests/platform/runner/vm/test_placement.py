@@ -18,7 +18,7 @@ import pytest
 
 from agent_runner.errors import RunnerError
 from agent_runner.vm import records, room
-from agent_runner.vm.lifecycle import VmManager
+from agent_runner.vm.lifecycle import Bond, VmManager
 from agent_runner.vm.pool import VmSettings
 from agent_runner.vm.room import Room
 
@@ -137,8 +137,9 @@ def test_a_vm_with_room_the_new_session_lands_in_the_same_vm(harness: Harness) -
 
 
 def test_a_full_preferred_vm_still_takes_the_subagent_and_the_log_shows_it(harness: Harness) -> None:
-    """A preferred VM (here the parent's VM of a subagent) is taken even when full - the task's work lives there and
-    refusing would refuse running work; it is measured, so the log shows the full VM. A new task goes elsewhere."""
+    """The parent's VM of a subagent is taken even when full - the subagent lives in its parent's VM and refusing
+    would refuse running work (HOT-48: `stay=subagent`); it is measured, so the log shows the full VM. A new task goes
+    elsewhere."""
     harness.add_golden()
     harness.settings = settings(pool_size=0)
     parent, child, other = new_session(harness), new_session(harness), new_session(harness)
@@ -148,7 +149,8 @@ def test_a_full_preferred_vm_still_takes_the_subagent_and_the_log_shows_it(harne
         measured(manager, rooms)
         vm = await manager.ensure_vm(ORG, WG_A, session_id=parent)
         rooms[vm.id] = FULL
-        subagent = await manager.ensure_vm(ORG, WG_A, session_id=child, prefer=[vm.id])
+        bond = Bond(child, str(uuid.uuid4()), 1)
+        subagent = await manager.ensure_vm(ORG, WG_A, session_id=child, prefer=[vm.id], bond=bond)
         new_task = await manager.ensure_vm(ORG, WG_A, session_id=other)
         return vm, subagent, new_task
 
@@ -156,10 +158,29 @@ def test_a_full_preferred_vm_still_takes_the_subagent_and_the_log_shows_it(harne
     assert subagent.id == vm.id
     assert new_task.id != vm.id
     preferred = placements(harness)[1]
-    assert (preferred["reason"], preferred["vm_id"], preferred["fits"], preferred["load_pct"]) == (
-        "preferred", vm.id, "no", 108,
+    assert (preferred["reason"], preferred["vm_id"], preferred["fits"], preferred["load_pct"], preferred["stay"]) == (
+        "preferred", vm.id, "no", 108, "subagent",
     )  # fmt: skip
     assert placements(harness)[2]["passed_over"] == f"{vm.id}:full"
+
+
+def test_a_start_set_up_again_avoids_the_vm_it_failed_on(harness: Harness) -> None:
+    """HOT-42: the start of a session that made no progress on its VM is set up again on another VM; `avoid` leaves
+    that VM out even when it is preferred and has room, and it does not count as lost."""
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+    first, second = new_session(harness), new_session(harness)
+
+    async def body(manager: VmManager) -> Any:
+        measured(manager, {})
+        vm = await manager.ensure_vm(ORG, WG_A, session_id=first)
+        return vm, await manager.ensure_vm(ORG, WG_A, session_id=second, prefer=[vm.id], avoid=[vm.id])
+
+    vm, placed = harness.run(body)
+    assert placed.id != vm.id
+    assert sessions(harness)[second] == (placed.id, "vm_assigning")
+    assert placements(harness)[-1]["reason"] == "new_vm"
+    assert ("vm.preference_skipped", {"vm_id": vm.id, "wg_id": WG_A}) in harness.logs
 
 
 def test_the_sessions_of_a_vm_are_grouped_by_their_task(harness: Harness) -> None:

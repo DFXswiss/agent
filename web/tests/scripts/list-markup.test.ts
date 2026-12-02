@@ -44,6 +44,15 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
   'src/ui/screens/whiteboard/WhiteboardScreen.tsx': { count: 1, reason: 'the fixed whiteboard levels (org, group…)' },
   'src/ui/composer/Composer.tsx': { count: 1, reason: 'chips of the composer (fixed suggestions)' },
+  'src/ui/composer/ModeChoice.tsx': {
+    count: 2,
+    reason: 'the working modes of the catalogue and the modes one needs (at most 64, ADR-098)',
+  },
+  'src/ui/modes/ModeChips.tsx': { count: 1, reason: 'the working modes that are on for a task (at most 64, ADR-098)' },
+  'src/ui/screens/task/TaskModes.tsx': {
+    count: 2,
+    reason: 'the working modes of a task and those of the catalogue it can switch on (at most 64, ADR-098)',
+  },
   'src/ui/composer/Attachments.tsx': { count: 1, reason: 'files attached to one prompt (at most 10, ADR-109)' },
   'src/ui/attachments/PromptAttachments.tsx': {
     count: 1,
@@ -193,7 +202,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 2,
     reason: 'the fixed chart ranges and the charts of one entity kind (closed lists)',
   },
-  'src/ui/terminal/TerminalView.tsx': { count: 2, reason: 'the fixed modes and replay speeds of the terminal' },
   'src/ui/task-tabs/terminal/ClaudeInput.tsx': {
     count: 1,
     reason: 'the notices above the Claude Code input: at most a failure and "offline" (KONZEPT E-43)',
@@ -330,6 +338,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason:
       "the user's own subscriptions (at most 40, subscriptions-list.response.json) by provider (a closed set), and " +
       'the counted windows of one subscription (5 hours and week, or the week of Fable: at most 3)',
+  },
+  'src/ui/subscriptions/SubscriptionRequests.tsx': {
+    count: 1,
+    reason:
+      "the user's own subscriptions that need a login or a check for humans (at most 40, subscriptions-list.response.json)",
   },
   'src/ui/subscriptions/UsageOverview.tsx': {
     count: 4,

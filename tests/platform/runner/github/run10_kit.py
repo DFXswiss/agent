@@ -64,7 +64,7 @@ class FilesGuest(OpGuest):
     root: Path = Path("/nonexistent")
     imports: list[tuple[str, str, bool]] = field(default_factory=list)
     exports: list[tuple[str, str, list[str] | None]] = field(default_factory=list)
-    export_override: Callable[[Callable[[bytes], object]], str] | None = None
+    export_override: Callable[[Callable[[bytes], Awaitable[object]]], str] | None = None
     import_answer: dict[str, Any] | None = None
     # Sizes of the pieces of every streamed import (a list per import; bytes bodies are not streamed).
     import_chunks: list[list[int]] = field(default_factory=list)
@@ -108,7 +108,12 @@ class FilesGuest(OpGuest):
             raise GuestRefused("files_import", STATUS[error.code], error.code) from None
 
     async def export_files(
-        self, sid: str, directory: str, write: Callable[[bytes], object], *, paths: Sequence[str] | None = None
+        self,
+        sid: str,
+        directory: str,
+        write: Callable[[bytes], Awaitable[object]],
+        *,
+        paths: Sequence[str] | None = None,
     ) -> str:
         self._call("export_files", (sid, directory, paths))
         self.exports.append((sid, directory, None if paths is None else list(paths)))
@@ -119,7 +124,7 @@ class FilesGuest(OpGuest):
         except files.FilesError as error:
             raise GuestRefused("files_export", STATUS[error.code], error.code) from None
         for chunk in exported.stream:
-            write(chunk)
+            await write(chunk)
         return exported.digest
 
 
@@ -196,7 +201,9 @@ def run10(
     allowed: Sequence[str] | None = (REPO,),
     guest: FilesGuest | None = None,
     token: str = TOKEN,
+    extra: Mapping[str, Any] | None = None,
 ) -> None:
+    """`extra`: more fields of the acting user's GitHub record (for example its `signing_key`)."""
     guest = guest or FilesGuest(root=root / "guest")
 
     async def main() -> None:
@@ -212,7 +219,7 @@ def run10(
             if allowed is not None:  # None: no settings event at all (the defaults)
                 await found.settings(list(allowed))
             async with session(env.pool) as conn:
-                await _store(conn, ALICE, "github", 1, make_record(github_body(token=token)))
+                await _store(conn, ALICE, "github", 1, make_record({**github_body(token=token), **(extra or {})}))
                 await store_scope_key(conn, env.sync.storage_key, ("cred", ALICE, 1), ck(), source="wrap")
             await body(R10(found, guest, github, root / "tmp"))
 

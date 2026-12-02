@@ -5,6 +5,7 @@ import type { ReactNode } from 'react';
 import type { StepStatus } from '../../core/tasks/countdown';
 import { formatEventTime } from '../../core/i18n';
 import { useI18n } from '../i18n';
+import '../../core/i18n/lazy/countdown';
 
 const RADIUS = 44;
 const CIRCUMFERENCE = 2 * Math.PI * RADIUS;

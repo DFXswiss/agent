@@ -19,9 +19,7 @@ MEMINFO = (
     "Buffers:           12345 kB\n"
     "SwapTotal:             0 kB\n"
 )
-PRESSURE = (
-    "some avg10=0.42 avg60=0.13 avg300=0.05 total=123456\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=789\n"
-)
+PRESSURE = "some avg10=0.42 avg60=0.13 avg300=0.05 total=123456\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=789\n"
 VMSTAT = "nr_free_pages 26214\noom_kill 2\npgfault 999\n"
 
 

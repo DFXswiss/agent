@@ -14,6 +14,11 @@ ADR-027 section 3 (additive). Decisions: [docs/platform/decisions/FIX-02.md](../
 - Result: new optional `a38 {run, head, signal?, timings_ms {queued, account, check, post, total}}`; new `$defs`
   `duration_ms`.
 
+## Operation `github.rebase` (`ops/`)
+New type `github.rebase` (class `write`, head-changing, no dedupe): parameters `repo`, `branch`, `onto`, `upstream`,
+`expected_sha`; result `{branch, onto, upstream, old_sha, new_sha, base_sha, commits, up_to_date, url}`; new `$defs`
+`params_github_rebase`, `result_github_rebase`. `events/objects.json` `body_operation_params` gains its alternative.
+
 ## Guest journal `session.state` (`guest/journal/record.json`)
 - New optional `stop_error` of the state change, only with `idle` after Claude Code's `StopFailure`: the error class
   (`rate_limit`, `overloaded`, `server_error`, `authentication_failed`, `billing_error`, `invalid_request`,
@@ -24,3 +29,6 @@ ADR-027 section 3 (additive). Decisions: [docs/platform/decisions/FIX-02.md](../
 Version 0.12.0: the contracts the guest bundles change. The runner sends `known` only to guests from 0.12.0
 (`guest_features.KNOWN_EXPORT`); an older guest cannot request `a38_review` (its bundled contracts refuse the
 parameter), so it never receives the new result field.
+
+Version 0.17.0: the bundled `ops/objects.json` gains `github.rebase`. An older guest refuses the type locally, as with
+`dfx.debug` (0.13.0).

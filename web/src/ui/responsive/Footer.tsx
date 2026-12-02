@@ -5,8 +5,12 @@ import { useI18n } from '../i18n';
 export function Footer() {
   const { t } = useI18n();
   return (
-    <footer className="border-t border-gray-200 px-4 text-sm" data-testid="shell.footer">
-      <Link className="inline-flex min-h-11 items-center underline" to="/security" data-testid="shell.footer.security">
+    <footer className="border-t border-gray-200 px-4 text-sm text-gray-600" data-testid="shell.footer">
+      <Link
+        className="inline-flex min-h-11 items-center text-blue-800 underline"
+        to="/security"
+        data-testid="shell.footer.security"
+      >
         {t('security.nav')}
       </Link>
     </footer>

@@ -39,7 +39,7 @@ import { forgetFragment, takeFragment } from './fragment';
 import { afterLookup, failedLookup, type Step } from './machine';
 import { OrgInvite } from './org/OrgInvite';
 
-const PRIMARY = 'min-h-11 rounded bg-gray-900 px-4 text-white disabled:opacity-60';
+const PRIMARY = 'min-h-11 rounded bg-blue-700 px-4 text-white disabled:opacity-60';
 
 export function InviteScreen() {
   const { app, credentials, origin } = useAppEnv();

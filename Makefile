@@ -22,7 +22,8 @@ RUNNER_TESTS = tests/platform/runner tests/platform/guest tests/platform/guest_l
 TOP_TESTS = $(sort $(wildcard tests/platform/test_*.py))
 
 .PHONY: platform-ci platform-ci-steps platform-ci-concurrent $(PLATFORM_CI_STEPS) platform-ci-linux \
-	platform-test-hub platform-test-runner contracts-version runner-crypto-copy runner-crypto-copy-check
+	platform-test-hub platform-test-runner platform-test-affected contracts-version runner-crypto-copy \
+	runner-crypto-copy-check
 
 platform-ci: $(PLATFORM_CI_STEPS)
 
@@ -49,8 +50,10 @@ platform-types:
 # files older than two hours are stale and removed (the work-package gates fetch fresh data before every run).
 # Workers of pytest-xdist (0 = one process, auto = one per core); `patch = subprocess` of .coveragerc-platform measures
 # every worker, `combine` merges their data with the main process and the Linux part (INF-01). LINUX_WAIT_SECONDS
-# bounds the wait for a Linux part that runs beside the tests.
-PLATFORM_TEST_WORKERS ?= 4
+# bounds the wait for a Linux part that runs beside the tests. The default leaves one core free (HOT-45: a worker per
+# core starved the control channel of the work VM): cores - 1, at least 1.
+CORES := $(shell nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 2)
+PLATFORM_TEST_WORKERS ?= $(shell n=$(CORES); [ "$$n" -gt 1 ] 2>/dev/null && echo $$((n - 1)) || echo 1)
 LINUX_WAIT_SECONDS = 1800
 
 # $(call platform_tests,<test paths>,<extra coverage report options>)
@@ -75,6 +78,13 @@ platform-test-hub:
 
 platform-test-runner:
 	$(call platform_tests,$(RUNNER_TESTS) $(TOP_TESTS),--omit='*/agent_hub/*')
+
+# The tests a merge of the base into a branch touches (HOT-43, scripts/affected_tests.py): the merge lane runs these
+# after the merge and the full platform-ci only before the merge into the base. SINCE: the branch before the merge.
+SINCE ?= HEAD^1
+platform-test-affected:
+	$(PYTHON) -m pytest $(PYTEST_ARGS) -n $(PLATFORM_TEST_WORKERS) -m "not linux and not live" \
+		$$($(PYTHON) scripts/affected_tests.py $(SINCE))
 
 platform-contracts:
 	$(PYTHON) -m pytest $(PYTEST_ARGS) -q tests/platform/test_contracts_version.py tests/platform/test_derived_files.py

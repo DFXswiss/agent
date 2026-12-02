@@ -139,6 +139,15 @@
           ],
           "description": "the rights profile of the task's main sessions (ADR-094 section 1), null without"
         },
+        "modes": {
+          "type": "array",
+          "items": {
+            "$ref": "../common.json#/$defs/task_mode"
+          },
+          "maxItems": 64,
+          "minItems": 1,
+          "description": "the working modes that are on for the task, by name (ADR-098 section 3); absent while none is on (and from older hubs)"
+        },
         "number": {
           "type": "integer",
           "minimum": 1,
@@ -196,6 +205,15 @@
             }
           ],
           "description": "the topic, the ref of a topic.profile event (ADR-107 section 3), null without one; absent from an older hub"
+        },
+        "completed_by": {
+          "type": "string",
+          "enum": [
+            "user",
+            "system",
+            "agent"
+          ],
+          "description": "who booked a closed task as completed (HOT-53): a person, the system after its pull requests ended, or its own agent; absent while the task is open and for a task closed before the hub recorded it"
         }
       },
       "required": [
@@ -264,8 +282,10 @@
               "type": "string",
               "enum": [
                 "operation",
-                "session"
-              ]
+                "session",
+                "user"
+              ],
+              "description": "user: the person a task captured for another person waits for (needs_decision/assigned, ADR-351)"
             },
             {
               "type": "null"
@@ -1005,7 +1025,9 @@
             "prompt.waiting_for_device",
             "support.release",
             "support.access",
-            "support.people"
+            "support.people",
+            "subscription.attention",
+            "task.reply"
           ]
         },
         "org_id": {
@@ -1017,7 +1039,7 @@
               "type": "null"
             }
           ],
-          "description": "null only for agent.account_change (an account-level notification, 11-agent-access.md section 8) and operator.request (a request to the operator, ADR-079)"
+          "description": "null only for agent.account_change (an account-level notification, 11-agent-access.md section 8), operator.request (a request to the operator, ADR-079) and subscription.attention (a subscription of the recipient needs a person, SUB-NEED)"
         },
         "wg_id": {
           "anyOf": [
@@ -1048,7 +1070,7 @@
               "type": "string",
               "pattern": "^[a-z_]{1,32}:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?:[A-Za-z0-9_:-]{0,128}$",
               "maxLength": 200,
-              "description": "agent.account_change: <action>:<acting agent ID or empty>:<target> (11-agent-access.md section 8)"
+              "description": "agent.account_change: <action>:<acting agent ID or empty>:<target> (11-agent-access.md section 8); subscription.attention: <blocker>:<subscription record ID>:<cause> (SUB-NEED)"
             },
             {
               "type": "string",
@@ -1059,6 +1081,10 @@
               "type": "string",
               "pattern": "^(subscription|api_key|platform|operator):(subscription|api_key|platform|operator):([0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z)?$",
               "description": "model.switched (KOR-50, ADR-081 section 5): <from access>:<to access>:<until or empty>, the session's model access changed because its access was used up, unusable or released (task_id: the session's task)"
+            },
+            {
+              "const": "completed",
+              "description": "task.reply (ADR-351): the task captured for another person was completed; a new message on its whiteboard carries the entry ID instead"
             },
             {
               "type": "null"
@@ -1219,6 +1245,12 @@
             }
           ]
         },
+        "cpus": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1024,
+          "description": "VM and work VM samples only, optional: the configured vCPUs"
+        },
         "guest_mem_total_bytes": {
           "$ref": "../common.json#/$defs/count",
           "description": "VM and work VM samples with memory inside the VM only (08-monitoring.md section 1.1): MemTotal inside the VM; the memory fields come together with mem_state"
@@ -1285,7 +1317,6 @@
             ]
           },
           "maxItems": 3,
-          "uniqueItems": true,
           "description": "why the VM needs attention: below the reserve, memory pressure, a process ended for lack of memory"
         }
       },
@@ -2403,6 +2434,17 @@
               "type": "null"
             }
           ]
+        },
+        "need": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/subscription_need"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "SUB-NEED: what the subscription needs before it can be measured again, null when it needs nothing; absent from an older hub"
         }
       },
       "required": [
@@ -2417,6 +2459,46 @@
       ],
       "additionalProperties": false,
       "description": "a subscription of the caller with its newest reading (null before the first one), the state the hub derives from it and the state for using Fable only (both null without a reading; fable_state absent from an older hub)"
+    },
+    "subscription_need": {
+      "type": "object",
+      "description": "SUB-NEED (05-runner.md section 10.6a): cause - why the subscription is or soon will be not measurable (token_expiring: a token the platform cannot renew ends soon; token_expired; token_refused: the provider refuses a token that has not ended; renewal_failed); blocker - what stops the platform, so a person must act (mailbox_missing, human_check, login_failed, manual: the subscription's own way of logging in needs its owner), null while the platform logs it in again by itself; since - since when it needs something",
+      "properties": {
+        "cause": {
+          "type": "string",
+          "enum": [
+            "token_expiring",
+            "token_expired",
+            "token_refused",
+            "renewal_failed"
+          ]
+        },
+        "blocker": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "mailbox_missing",
+                "human_check",
+                "login_failed",
+                "manual"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "since": {
+          "$ref": "../common.json#/$defs/time"
+        }
+      },
+      "required": [
+        "cause",
+        "blocker",
+        "since"
+      ],
+      "additionalProperties": false
     },
     "subscription_fable_state": {
       "type": "object",

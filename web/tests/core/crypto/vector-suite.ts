@@ -517,7 +517,8 @@ const POSITIVE: Record<string, (data: Any) => Promise<void>> = {
       same(fromUtf8(await event.openEvent(key, sealed, b(item.author_sig_pk))), item.body_json, 'event body');
       same(await event.verifyEvent(sealed, b(item.author_sig_pk)), sealed.header, 'verified header');
     }
-    same([data.limits.ct_max, data.limits.terminal_ct_max], [event.MAX_CT_BYTES, event.MAX_TERMINAL_CT_BYTES], 'E8');
+    // one limit for every kind (KONZEPT E-46: no terminal limit any more)
+    same(data.limits, { ct_max: event.MAX_CT_BYTES }, 'E8');
   },
   credential: async (data) => {
     const alice = await identity('alice');

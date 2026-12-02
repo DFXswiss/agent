@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-11-24; draft reviewed with fresh context before it was built)
 
-- KONZEPT: §5, E-18, E-19
+- [KONZEPT](../KONZEPT.md): [§5](../KONZEPT.md#k-5), [E-18](../KONZEPT.md#e-18), [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
 - Summary: Every member has a name: an admin-given provisional name (`member.name`) for members and invitations, the own name written on first open, never an ID as the main line
 

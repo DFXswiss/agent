@@ -1,6 +1,6 @@
 // The Sessions tab (06-web.md section 5.3) and the session detail (section 5.5) against the real hub: the tree of main
-// session and subagents (depth ≤ 2) with state, device and model; a node opens the detail with the tabs Terminal,
-// Chat (this session's outputs only, subagent output indented in the task chat) and Children.
+// session and subagents (depth ≤ 2) with state, device and model; a node opens the detail with the tabs Chat (default:
+// this session's outputs only, subagent output indented in the task chat), Children and Browser.
 import { expect, test } from '../fixtures/test.ts';
 import { mainSession, walk } from '../helpers/director.ts';
 import { childSession, sessionEvents } from '../helpers/sessions.ts';
@@ -40,8 +40,8 @@ test('shows the session tree and the detail of a subagent', async ({ page, baseU
   await childNode.getByTestId('sessions.link').first().click();
   await expect(page).toHaveURL(new RegExp(`/o/${user.org}/s/${child}$`));
   await expect(page.getByTestId('session.title')).toContainText('Subagent 1');
-  await expect(page.getByTestId('terminal.label')).toHaveText('Read-only view – prompts are entered in the chat');
-  await page.getByTestId('session.tabs.chat').click();
+  // the detail opens on the chat, the session's text protocol (KONZEPT E-46)
+  await expect(page.getByTestId('session.tabs.chat')).toHaveAttribute('aria-current', 'page');
   await expect(page.getByTestId('chat.output')).toHaveCount(1);
   await expect(page.getByTestId('chat.output')).toContainText('Child reports');
   await page.getByTestId('session.tabs.children').click();

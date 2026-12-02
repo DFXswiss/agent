@@ -5,9 +5,16 @@
 workgroup for a session, in the deterministic order of ADR-075 section 4 (05-runner.md section 3.3):
 
 1. the VMs of `prefer` in their order - the hub's `vm_id_pref` (a user's choice), then the VM of the parent session
-   (subagent) or of the `resume_from` session - when it is a live VM of **this** workgroup, regardless of its room
-   and size: running -> measured for the log, then used even when full (the work of the task lives there; refusing it
-   would refuse running work, HOT-32), stopped -> restart it (no golden replacement);
+   (subagent) or of the `resume_from` session, or for a resume the session's own VM - when it is a live VM of
+   **this** workgroup, regardless of its size: stopped -> restart it (no golden replacement); running -> measured by
+   the room check of new tasks (`vm.room`, step 2) and taken when it has room. Without room (HOT-48) the session
+   leaves it for the next preference or the steps below - a running VM with room, a stopped VM, a new VM - when
+   nothing live ties it there (`Bond`, `_stays`): it is a main session, no other session of its task works there,
+   and a resume that leaves its own VM has a complete checkpoint (`Retire.checkpoints`, the rule of the golden
+   switch; it continues from it, `prompts.resume`, `contexts.restore`, as after HOT-34). Otherwise it stays with the
+   reason (`subagent`, `task_active`, the checkpoint's hold such as `checkpoint_due`, `unbound` for a caller that
+   names no bond), and so does a session whose move found no VM (the code, e.g. `capacity_exhausted`): a running
+   session is never refused;
 2. for a new task: a running VM of the workgroup of the current size (`VM_CPUS` / `VM_MEMORY_MIB`) whose room is
    measured before the placement and still takes one more task as large as its largest one, with its subagents
    (`env.session_room`, `vm.room`: the reserve for the subagents of the tasks already there; no fixed number of
@@ -48,6 +55,9 @@ would hang there - but gets a running, stopped or new VM of a current guest; a r
 switch (restored from its checkpoint, `prompts.resume`). A VM whose instance turns out to be gone when it is restarted
 (`InstanceLost`, HOT-38) is deleted and the choice starts over without it.
 
+`avoid` names VMs the choice leaves out altogether (HOT-42: the VM a start of the session just failed on; the start
+is set up again on another VM of the workgroup or a new one, `sessions.start.Starter.restart`).
+
 A session of a test workgroup (`dedicated=<task>`, the hub's `vm_dedicated`, ADR-112) skips these steps: it takes a
 VM of `prefer` made for the same task (its parent's for a subagent, its own for a resume), else a fresh VM of the
 newest golden (pool or clone) that is made for this task only (`runner.vm.dedicated_task_id`). No other session ever
@@ -57,10 +67,13 @@ closed or its sessions ended.
 
 Every placement is logged with the chosen VM, its size, the room measured there, the VMs passed over with the
 reason (`full`, `unmeasured`, `size`) and the reason of the choice: `runner.vm.placement wg_id= vm_id= reason=
-preferred|room|restart|replaced|new_vm|refused cpus= memory_mib= fits= available_mib= need_mib= load_pct= passed_over=
-[code=]`, and counted for the metrics (`VmEnv.placements` by reason, `VmEnv.room_checks` by result;
-`agent_runner_vm_placements_total{reason}`, `agent_runner_vm_room_checks_total{result}`, 08-monitoring.md). A VM of a
-test task is logged like any other (`preferred` for the task's own, `new_vm` for a fresh one).
+preferred|room|restart|replaced|new_vm|moved|refused cpus= memory_mib= fits= available_mib= need_mib= load_pct=
+passed_over= [from= via=] [stay=] [code=]` - `moved` names the full preferred VM left (`from=`) and how the new one was
+found (`via=`), `stay=` why a session stayed on a preferred VM without room. Such a placement (`fits=no|unknown`)
+also writes the alert line `runner.alert vm_placed_full vm_id= wg_id= stay= fits= ...`. Placements are counted for
+the metrics (`VmEnv.placements` by reason, `VmEnv.room_checks` by result; `agent_runner_vm_placements_total{reason}`,
+`agent_runner_vm_room_checks_total{result}`, 08-monitoring.md). A VM of a test task is logged like any other
+(`preferred` for the task's own, `new_vm` for a fresh one).
 
 The choice runs under an
 asyncio lock per `wg_id`, and the session row names its VM (`records.assign_session`) before the lock is released, so
@@ -113,6 +126,7 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import NoReturn
 
+from agent_runner import registry
 from agent_runner.admission import SESSION, Demand
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink import cursor
@@ -147,6 +161,13 @@ class Placement:
     checked: list[str] = field(default_factory=list)
     reason: str = "refused"
     room: Room | None = None
+    moved_from: str | None = None
+    """The first preferred VM left without room (HOT-48)."""
+    stay: str | None = None
+    """Why the session stayed on a preferred VM without room."""
+    left: dict[str, VmRow] = field(default_factory=dict)
+    """The preferred VMs left without room, with their room in `rooms` (not measured again)."""
+    rooms: dict[str, Room] = field(default_factory=dict)
 
     def check(self, env: VmEnv, vm_id: str, result: str) -> None:
         """Count one room check (`room`, `full`, `unmeasured`, `size`) and keep a VM passed over."""
@@ -162,6 +183,18 @@ async def _ignore(_row: VmRow) -> None:
 def _aside_reason(vm_id: str, aside: set[str]) -> dict[str, str]:
     """The log detail of a preference skipped because its VM was set aside (HOT-34)."""
     return {"reason": "broken"} if vm_id in aside else {}
+
+
+@dataclass(frozen=True)
+class Bond:
+    """What ties the session being placed to the VMs of its preference (HOT-48): its task, its depth (a subagent lives
+    in its parent's VM) and, for a resume, its own VM `vm_id`, whose workspace goes along only in a complete
+    checkpoint."""
+
+    session_id: str
+    task_id: str
+    depth: int = 0
+    vm_id: str | None = None
 
 
 class InstanceLost(RunnerError):
@@ -232,7 +265,8 @@ class VmManager:
         """The heartbeat's `capacity`: the five base counters plus the counters and settings of ADR-075
         section 2 (`cpus` and `disk_free_mib` only when known); no free slot without a ready golden and a VM."""
         env = self.env
-        capacity = await self.capacity()
+        # a CPU over its bound admits no VM: the hub sees no room and the warning is true (ADR-364)
+        capacity = await env.capacity(self.pool.filling + self.reserved, cpu_short=not await env.admission.cpu_ok())
         vms, sessions = await records.load(env.db)
         free = capacity.heartbeat()
         if vms == 0 and await records.ready_golden(env.db) is None:
@@ -248,6 +282,8 @@ class VmManager:
         for name, value in (("cpus", env.cpus()), ("disk_free_mib", env.disk_free_mib())):
             if value is not None:
                 report[name] = value
+        for provider in registry.capacity_reports():
+            report.update(await provider(env.db))  # the areas' own counters (ADR-325: the dedicated Macs)
         return report
 
     async def touch(self, vm_id: str) -> None:
@@ -268,10 +304,14 @@ class VmManager:
         session_id: str | None = None,
         prefer: Sequence[str] = (),
         dedicated: str | None = None,
+        bond: Bond | None = None,
+        avoid: Sequence[str] = (),
     ) -> VmRow:
         """A running VM of the workgroup, booked for `session_id` (see the module docstring for the order); with
-        `dedicated` (a task of a test workgroup, ADR-112) a VM made for that task only. Every placement, also a
-        refused one, is logged (`vm.placement`) and counted (`placements`)."""
+        `dedicated` (a task of a test workgroup, ADR-112) a VM made for that task only. `bond` says what ties the
+        session to a preferred VM without room (HOT-48). The VMs of `avoid` are left out (HOT-42: the VM a start just
+        failed on - its session starts again elsewhere). Every placement, also a refused one, is logged
+        (`vm.placement`) and counted (`placements`)."""
         try:
             await asyncio.wait_for(self._reconciled.wait(), RECONCILE_WAIT_S)
         except TimeoutError:
@@ -280,7 +320,7 @@ class VmManager:
         async with self.lock(wg_id):
             try:
                 if dedicated is None:
-                    row = await self._choose(org_id, wg_id, prefer, placement)
+                    row = await self._choose(org_id, wg_id, prefer, placement, bond, avoid=frozenset(avoid))
                 else:
                     row = await self._dedicated(org_id, wg_id, prefer, dedicated, placement)
             except RunnerError as exc:
@@ -327,15 +367,50 @@ class VmManager:
         env.log("vm.dedicated", {"vm_id": row.id, "task_id": task_id, "golden_version": row.golden_version})
         return row
 
-    async def _choose(self, org_id: str, wg_id: str, prefer: Sequence[str], placement: Placement) -> VmRow:
-        """`_choose_once` again whenever the VM it took had lost its instance (HOT-38: that VM is deleted now)."""
+    async def _choose(
+        self,
+        org_id: str,
+        wg_id: str,
+        prefer: Sequence[str],
+        placement: Placement,
+        bond: Bond | None = None,
+        *,
+        avoid: frozenset[str] = frozenset(),
+    ) -> VmRow:
+        """`_choose_once` again whenever the VM it took had lost its instance (HOT-38: that VM is deleted now). A
+        session that left a full preferred VM and found no other one stays there with the code (HOT-48): a running
+        session is never refused."""
         while True:
             try:
-                return await self._choose_once(org_id, wg_id, prefer, placement)
+                return await self._choose_once(org_id, wg_id, prefer, placement, bond, avoid=avoid)
             except InstanceLost:
                 continue
+            except RunnerError as exc:
+                if placement.moved_from is None:
+                    raise
+                return await self._stay(placement, placement.left[placement.moved_from], exc.code)
 
-    async def _choose_once(self, org_id: str, wg_id: str, prefer: Sequence[str], placement: Placement) -> VmRow:
+    async def _stay(self, placement: Placement, row: VmRow, why: str) -> VmRow:
+        """The session stays on the preferred VM `row` without room for the reason `why` (HOT-48)."""
+        placement.reason, placement.room, placement.stay, placement.moved_from = (
+            "preferred",
+            placement.rooms[row.id],
+            why,
+            None,
+        )
+        await self.touch(row.id)
+        return row
+
+    async def _choose_once(
+        self,
+        org_id: str,
+        wg_id: str,
+        prefer: Sequence[str],
+        placement: Placement,
+        bond: Bond | None,
+        *,
+        avoid: frozenset[str] = frozenset(),
+    ) -> VmRow:
         env = self.env
         settings = env.settings
         # never a VM made for one task (ADR-112), never a guest below the minimum (HOT-38), never again a VM set aside
@@ -344,15 +419,18 @@ class VmManager:
         shared = [row for row in await records.of_workgroup(env.db, wg_id) if row.dedicated_task_id is None]
         usable = [row for row in shared if row.id not in aside]
         lost = len(shared) - len(usable)
-        live = await self._supported(usable)
+        # never the VM a start of the session just failed on (HOT-42: it starts again elsewhere)
+        live = [row for row in await self._supported(usable) if row.id not in avoid]
         placement.reason = "preferred"
-        found, gone = await self._preferred(prefer, live, wg_id, aside, placement)
+        found, gone = await self._preferred(prefer, live, wg_id, aside, placement, bond=bond)
         if found is not None:
             return found
         lost += gone
         # Room check before every placement (HOT-32): no fixed number of sessions per VM, the running VM's own measured
         # resources decide (`vm.room`); a VM of an older size takes no new session, it keeps the ones it has.
         for row in sorted((row for row in live if row.state == "running"), key=lambda row: row.id):
+            if row.id in placement.left:
+                continue  # a preferred VM left without room (HOT-48): measured and passed over already
             if not settings.current_size(row):
                 placement.check(env, row.id, "size")
                 continue
@@ -393,20 +471,36 @@ class VmManager:
         return await self._replacement_of_lost(golden, org_id, wg_id)
 
     async def _preferred(
-        self, prefer: Sequence[str], live: list[VmRow], wg_id: str, aside: set[str], placement: Placement
+        self,
+        prefer: Sequence[str],
+        live: list[VmRow],
+        wg_id: str,
+        aside: set[str],
+        placement: Placement,
+        *,
+        bond: Bond | None = None,
     ) -> tuple[VmRow | None, int]:
-        """Step 1: the first preferred VM that runs or restarts, and how many preferred VMs were lost on the way (set
-        aside by their failed restart or gone, HOT-34); those are removed from `live`."""
+        """Step 1: the first preferred VM that runs with room (or that the session may not leave) or restarts, and
+        how many preferred VMs were lost on the way (set aside by their failed restart or gone, HOT-34); those are
+        removed from `live`. A running one without room that the session may leave is kept in `placement.left`."""
         by_id = {row.id: row for row in live}
         lost = 0
         for vm_id in prefer:
             found = by_id.get(vm_id)
             if found is not None and found.state == "running":
-                # the work of the task lives there (its workspace, its parent): taken even when full, never refused;
-                # measured so the log shows a preferred VM that runs full (05-runner.md section 3.3.1)
-                placement.room = await self.env.session_room(found)
-                await self.touch(found.id)
-                return found, lost
+                if found.id in placement.left:
+                    continue  # named twice, or a choice started over (HOT-38): left already
+                # the room check of new tasks (05-runner.md section 3.3.1): a preferred VM is no exception (HOT-48)
+                room = placement.rooms[found.id] = await self.env.session_room(found)
+                why = None if room.fits else await self._stays(found, bond)
+                if room.fits or why is not None:
+                    placement.room, placement.stay = room, why
+                    await self.touch(found.id)
+                    return found, lost
+                placement.check(self.env, found.id, "full" if room.measured else "unmeasured")
+                placement.left[found.id] = found
+                placement.moved_from = placement.moved_from or found.id
+                continue
             if found is not None and found.state in STOPPED_STATES:
                 try:
                     return await self._restart(found), lost
@@ -419,6 +513,20 @@ class VmManager:
                 continue
             self.env.log("vm.preference_skipped", {"vm_id": vm_id, "wg_id": wg_id, **_aside_reason(vm_id, aside)})
         return None, lost
+
+    async def _stays(self, row: VmRow, bond: Bond | None) -> str | None:
+        """Why the session may not leave its preferred VM `row` without room (HOT-48), None when it may: a subagent
+        lives in its parent's VM; another session of its task that works there keeps the task together; a resume
+        leaves its own VM only with a complete checkpoint to continue from (the golden switch's rule, ADR-093)."""
+        if bond is None:
+            return "unbound"
+        if bond.depth > 0:
+            return "subagent"
+        if await records.task_active_on(self.env.db, row.id, bond.task_id, bond.session_id):
+            return "task_active"
+        if row.id != bond.vm_id:
+            return None
+        return (await self.retire.checkpoints(row, [bond.session_id]))[bond.session_id]
 
     async def _unless_aside(self, exc: RunnerError, row: VmRow) -> None:
         """Raise `exc` again unless the failed restart set the VM aside (HOT-34) or its row went away meanwhile; a VM
@@ -461,8 +569,11 @@ class VmManager:
         self, wg_id: str, session_id: str | None, row: VmRow | None, placement: Placement, *, code: str | None = None
     ) -> None:
         """Log and count one placement: the chosen VM, the room measured there, the VMs passed over and the reason
-        (`preferred`, `room`, `restart`, `replaced`, `new_vm`; `refused` with the code of the refusal)."""
+        (`preferred`, `room`, `restart`, `replaced`, `new_vm`, `moved` from a full preferred VM; `refused` with the
+        code of the refusal); a placement on a VM without room also writes an alert line (HOT-48)."""
         reason = placement.reason if row is not None else "refused"
+        if row is not None and placement.moved_from is not None:
+            reason = "moved"
         env = self.env
         env.placements[reason] = env.placements.get(reason, 0) + 1
         fields: dict[str, str | int] = {"wg_id": wg_id, "vm_id": "none" if row is None else row.id, "reason": reason}
@@ -473,9 +584,18 @@ class VmManager:
         if placement.room is not None:
             fields |= placement.room.fields()
         fields["passed_over"] = ",".join(placement.checked) or "none"
+        if reason == "moved":
+            fields |= {"from": str(placement.moved_from), "via": placement.reason}
+        if placement.stay is not None:
+            fields["stay"] = placement.stay
         if code is not None:
             fields["code"] = code
         env.log("vm.placement", fields)
+        if row is not None and placement.room is not None and not placement.room.fits:
+            alert: dict[str, str | int] = {"vm_id": row.id, "wg_id": wg_id, "stay": str(placement.stay)}
+            if session_id is not None:
+                alert["session_id"] = session_id
+            env.log("alert vm_placed_full", alert | placement.room.fields())
 
     async def _movable(self, row: VmRow) -> bool:
         """Whether every session of the stopped VM may move to another VM (no retire hook keeps it and
@@ -733,10 +853,11 @@ class VmManager:
         # fewest active first: waiting requests of another kind that go first keep the RAM they need
         demand = Demand(SESSION, vm_footprint_mib(env.settings.memory_mib))  # with its host share
         ahead = await env.admission.ahead_mib(demand, env.admission.hold(SESSION))
-        if ahead and capacity.budget_mib - capacity.used_mib - ahead < demand.memory_mib:
+        if ahead and capacity.room_now_mib - ahead < demand.memory_mib:
             raise RunnerError("capacity_exhausted", "turn")
-        if capacity.slots_free > 0:
-            if capacity.slots_free_now == 0:  # the work VM pool holds the room: it gives way (ADR-059 addendum 4)
+        # the real host decides, no count of slots (ADR-364): the VM fits into the measured room
+        if capacity.fits(demand.memory_mib):
+            if not capacity.fits(demand.memory_mib, now=True):  # idle work VMs hold the room: they give way
                 released = await env.reclaim(env.settings.memory_mib)
                 env.log("vm.slot_from_work_vms", {"released_mib": released})
             return
@@ -750,7 +871,7 @@ class VmManager:
             env.log("vm.slot_from_work_vms", {"released_mib": released})
             return
         if not evict:
-            raise RunnerError("capacity_exhausted")
+            raise RunnerError("capacity_exhausted", "memory")
         victim = lru_victim(
             await records.usage(env.db), exclude_wg=wg_id, now=env.now(), idle_seconds=env.settings.vm_idle_seconds
         )
@@ -765,7 +886,8 @@ class VmManager:
                         with contextlib.suppress(LimaNotFound):  # its instance was gone: the row is gone too
                             await self._stop(current)
                         return
-        raise RunnerError("capacity_exhausted")
+        # the host is really full: nothing idle gave room back (ADR-364)
+        raise RunnerError("capacity_exhausted", "memory")
 
     # -- stop and delete ---------------------------------------------------------------------------------------
 

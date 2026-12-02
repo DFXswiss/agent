@@ -2,7 +2,8 @@
 // task, ordered by `(ts, scope_seq)` (chat is ascending, section 12.4), plus system rows from the session rows:
 //
 // - every verified event of the task except `task.meta` (the title), `task.agent_name` (the agent's name, shown in the
-//   header), the watched kinds `session.terminal` and `browser.action`, and `session.hook` other than `deny`; the UI
+//   header), the watched kind `browser.action`, and `session.hook` other than `deny` (the full view of the tab "Claude
+//   Code", `full`, keeps every hook decision and the summaries of the routine ones, ADR-105 addendum); the UI
 //   renders the kinds it has a chat-item renderer for (`prompt`, `session.*`, `operation.*`, `workvm.*`, `test.run`,
 //   `browser.state`); of the `workvm.run` items of one job, the `test.run` items of one run and the `browser.state`
 //   items of one browser session only the latest is kept
@@ -29,9 +30,11 @@ import { pagesKey } from '../tasks/pages';
 import { latestRuns } from './workvm';
 import { foldWaiting, type WaitingCard } from '../github/waiting';
 
-/** The kinds of the chat's pull (everything a chat item may show; `session.terminal` is never pulled here). */
+/** The kinds of the chat's pull: everything a chat item may show – the text protocol of the task (KONZEPT E-46). */
 export const CHAT_KINDS = [
   'prompt',
+  // the text messages of the starter of a local session (ADR-308)
+  'session.input',
   'session.output',
   'session.tool',
   'session.file',
@@ -44,6 +47,7 @@ export const CHAT_KINDS = [
   'workvm.state',
   'test.run',
   'browser.state',
+  'mac.state',
 ] as const;
 
 /** The query of the paged chat events of a task (with `session`: of one session, the session chat). */
@@ -54,12 +58,7 @@ export const chatQuery = (task: string, session?: string): ListQuery => ({
 });
 
 export const SYSTEM_STATES: ReadonlySet<string> = new Set(['suspended', 'stopped', 'failed']);
-export const HIDDEN_KINDS: ReadonlySet<string> = new Set([
-  'task.meta',
-  'task.agent_name',
-  'session.terminal',
-  'browser.action',
-]);
+export const HIDDEN_KINDS: ReadonlySet<string> = new Set(['task.meta', 'task.agent_name', 'browser.action']);
 
 /** Rank of items at the same time: events by `scope_seq` first, then system rows. */
 const SYSTEM_SEQ = Number.MAX_SAFE_INTEGER;
@@ -102,10 +101,10 @@ function timeOr(value: unknown, fallback: number): number {
 
 const isDeny = (body: unknown): boolean => isRecord(body) && body.decision === 'deny';
 
-function eventItem(entry: EventEntry, nodes: ReadonlyMap<string, SessionNode>): TimelineItem | null {
+function eventItem(entry: EventEntry, nodes: ReadonlyMap<string, SessionNode>, full: boolean): TimelineItem | null {
   const header = entry.header!;
   const kind = header.kind as string;
-  if (HIDDEN_KINDS.has(kind) || (kind === 'session.hook' && !isDeny(entry.body))) return null;
+  if (HIDDEN_KINDS.has(kind) || (kind === 'session.hook' && !full && !isDeny(entry.body))) return null;
   const session = typeof header.session === 'string' && header.session !== '' ? header.session : null;
   const node = session === null ? undefined : nodes.get(session);
   return {
@@ -174,6 +173,8 @@ export interface TimelineInput {
   readonly session?: string;
   /** The boundary of the chat's paged list: events below it are not shown (`core/store/slices/pages.ts`). */
   readonly floor?: number;
+  /** The full view of the tab "Claude Code" (ADR-105 addendum): every hook decision, not only `deny`. */
+  readonly full?: boolean;
 }
 
 interface Parts {
@@ -224,7 +225,7 @@ function partsOf(input: TimelineInput): Parts {
 function itemOf(entry: EventEntry, input: TimelineInput, nodes: ReadonlyMap<string, SessionNode>): TimelineItem | null {
   if (entry.status === 'pending' || entry.status === 'locked' || entry.scopeSeq < (input.floor ?? 0)) return null;
   if (!belongs(entry, input.task.task_id)) return null;
-  const item = entry.status === 'verified' ? eventItem(entry, nodes) : unverifiableItem(entry);
+  const item = entry.status === 'verified' ? eventItem(entry, nodes, input.full === true) : unverifiableItem(entry);
   if (item === null || (input.session !== undefined && item.sessionId !== input.session)) return null;
   return item;
 }
@@ -331,9 +332,14 @@ function update(last: Built, input: TimelineInput): Built {
 /**
  * A selector of the timeline of `task` (optionally of one session), memoized on the scope's events, the task row and
  * the session rows, so a component re-renders only when one of them changed; a change of the events alone is merged
- * incrementally (`update`).
+ * incrementally (`update`). `full`: the full view of the tab "Claude Code" (`TimelineInput.full`).
  */
-export function selectTimeline(wg: string, task: string, session?: string): (state: StoreState) => TimelineItem[] {
+export function selectTimeline(
+  wg: string,
+  task: string,
+  session?: string,
+  full = false,
+): (state: StoreState) => TimelineItem[] {
   let last: Built | null = null;
   const empty: TimelineItem[] = [];
   const key = pagesKey({ org: '', scope: wg, query: chatQuery(task, session) });
@@ -345,7 +351,14 @@ export function selectTimeline(wg: string, task: string, session?: string): (sta
     const floor = boundaryOf(state.pages[key]);
     const same = last !== null && last.row === row && last.sessions === sessions && last.floor === floor;
     if (same && last!.scope === scope) return last!.items;
-    const input: TimelineInput = { scope, task: row, sessions, floor, ...(session !== undefined && { session }) };
+    const input: TimelineInput = {
+      scope,
+      task: row,
+      sessions,
+      floor,
+      full,
+      ...(session !== undefined && { session }),
+    };
     last = same ? update(last!, input) : build(input);
     return last.items;
   };

@@ -192,14 +192,25 @@ def test_old_receipts_are_pruned_except_the_newest_of_each_device(outbox: Outbox
     outbox.ok(outbox.usage(1, session), outbox.usage(2, session))
     outbox.ok(outbox.vm(1, new_vm()), device=outbox.scene.other_device)
     hub = outbox.hub
-    context = SimpleNamespace(clock=lambda: hub.clock() + timedelta(days=7, seconds=1), pool=hub.pool)
+    assert timedelta(hours=1) == jobs.RECEIPT_RETENTION  # HOT-37: the device's position answers older resends
+    assert jobs.prune_receipts(SimpleNamespace(clock=hub.clock, pool=hub.pool)) == 0  # younger than the retention
+    context = SimpleNamespace(clock=lambda: hub.clock() + timedelta(hours=1, seconds=1), pool=hub.pool)
     assert jobs.prune_receipts(context) == 1
     assert [row[0] for row in outbox.receipts()] == [2]
     assert [row[0] for row in outbox.receipts(outbox.scene.other_device)] == [1]
-    assert jobs.prune_receipts(SimpleNamespace(clock=hub.clock, pool=hub.pool)) == 0
     assert [job.name for job in jobs.JOBS] == ["outbox.prune_receipts"]
+    assert jobs.JOBS[0].interval_seconds == 600
     # a resend of a pruned origin_seq is a replay (ADR-030)
     assert outbox.statuses(outbox.usage(1, session, requests=5)) == [(1, "replayed", None)]
+
+
+def test_a_backlog_of_receipts_goes_in_batches(outbox: Outbox) -> None:
+    _task, session = outbox.session()
+    outbox.ok(*(outbox.usage(seq, session) for seq in range(1, 6)))
+    hub = outbox.hub
+    context = SimpleNamespace(clock=lambda: hub.clock() + timedelta(hours=2), pool=hub.pool)
+    assert jobs.prune_receipts(context, batch=2) == 4  # 2 + 2, then a short batch of 0
+    assert [row[0] for row in outbox.receipts()] == [5]
 
 
 def test_a_failing_effect_after_the_commit_is_logged_and_the_push_stays_stored(

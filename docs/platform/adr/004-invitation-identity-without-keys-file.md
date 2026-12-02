@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-11-21)
 
-- KONZEPT: §1, §2
+- [KONZEPT](../KONZEPT.md): §1, §2
 - Deviates from DESIGN.md: yes (§5, §7, §24.2, §25.3, §25.15)
 
 ## Context

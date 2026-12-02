@@ -202,7 +202,16 @@ describe('names', () => {
   });
 
   it('merges the names of several orgs, the first one wins', () => {
-    const merged = mergeNames([known, { ...NO_NAMES, members: new Map([[OWNER, 'Other'], [STRANGER, 'Ada']]) }]);
+    const merged = mergeNames([
+      known,
+      {
+        ...NO_NAMES,
+        members: new Map([
+          [OWNER, 'Other'],
+          [STRANGER, 'Ada'],
+        ]),
+      },
+    ]);
     expect([...merged.members]).toEqual([
       [OWNER, 'Grace'],
       [STRANGER, 'Ada'],

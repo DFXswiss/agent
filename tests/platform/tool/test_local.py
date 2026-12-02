@@ -1,10 +1,11 @@
-"""Local sessions of the agent tool (ADR-308, 11-agent-access.md section 8.4): `local install|start|list|open` with a
-`Local` whose programs, paths, terminal and clock are fakes and an account whose hub answers are scripted (the hub is
-mocked; `POST /v1/tasks` is checked for the local body)."""
+"""Local sessions of the agent tool (ADR-308, 11-agent-access.md section 8.4): `local install|start|list|open|input`
+with a `Local` whose programs, paths, terminal and clock are fakes and an account whose hub answers are scripted (the
+hub is mocked; `POST /v1/tasks` is checked for the local body)."""
 
 from __future__ import annotations
 
 import argparse
+import io
 import os
 import subprocess
 from collections.abc import Sequence
@@ -129,8 +130,9 @@ def test_start_registers_a_local_task_and_starts_claude_code_in_tmux(tmp_path: P
     socket = str(host.socket_path(os.getuid(), tmp_path))
     created = mac.run.calls[0]
     assert created[:8] == ["/opt/homebrew/bin/tmux", "-S", socket, "new-session", "-d", "-s", f"s-{SESSION}", "-c"]
-    assert created[8:11] == ["/work", "--", "/usr/local/bin/claude"]
-    assert created[11:] == [
+    # the session ID names Claude Code's transcript, the session's text log (E-46)
+    assert created[8:13] == ["/work", "--", "/usr/local/bin/claude", "--session-id", SESSION]
+    assert created[13:] == [
         ";", "set-option", "-t", f"s-{SESSION}", host.TASK_OPTION, body["task_id"],
         ";", "set-option", "-t", f"s-{SESSION}", host.USER_OPTION, USER,
     ]  # fmt: skip
@@ -269,6 +271,88 @@ def test_the_handlers_call_the_commands(tmp_path: Path, monkeypatch: pytest.Monk
     assert local._list(acc, args, context) == {"sessions": []}  # type: ignore[arg-type]
     assert local._open(acc, args, context)["opened"] == "attached"  # type: ignore[arg-type]
     assert local._install(acc, args, context)["icon"].endswith(host.COMMAND_FILE)  # type: ignore[arg-type]
+
+
+@dataclass
+class InputHub:
+    """The hub of `local input`: the session row, the answer of the input route and what was sent."""
+
+    row: dict[str, Any] = field(default_factory=lambda: {"session_id": SESSION, "wg_id": WG, "task_id": TASK})
+    answer: dict[str, Any] = field(default_factory=lambda: {"scope_seq": 7})
+    posted: list[Any] = field(default_factory=list)
+
+    def call(self, method: str, path: str, body: Any = None) -> dict[str, Any]:
+        self.posted.append((method, path, body))
+        return self.answer
+
+
+@pytest.fixture
+def input_hub(monkeypatch: pytest.MonkeyPatch) -> InputHub:
+    hub = InputHub()
+    monkeypatch.setattr(local, "session_row", lambda _account, session: {"session": {**hub.row}})
+    monkeypatch.setattr(local, "find_org", lambda _account, wg: ORG)
+
+    def sealed(_account: Any, org: str, scope: Any, kind: str, body: Any, **extra: str) -> dict[str, Any]:
+        return {"header": {"id": "e1", "org": org, "scope": list(scope), "kind": kind, **extra}, "body": body}
+
+    monkeypatch.setattr(local, "seal", sealed)
+    return hub
+
+
+def test_input_sends_a_text_message_to_the_session(input_hub: InputHub) -> None:
+    """The starter, or the starter's own agent (11-agent-access.md section 6), writes to a live local session from
+    anywhere: a sealed `session.input` naming the workgroup, task and session, sent to the session's input route."""
+    result = local.local_input(input_hub, SESSION, "Run the tests again.")  # type: ignore[arg-type]
+    assert result == {"session_id": SESSION, "task_id": TASK, "event_id": "e1", "scope_seq": 7}
+    method, path, body = input_hub.posted[0]
+    assert (method, path) == ("POST", f"/v1/sessions/{SESSION}/input")
+    assert body["event"]["header"] == {
+        "id": "e1",
+        "org": ORG,
+        "scope": ["wg", WG],
+        "kind": "session.input",
+        "wg": WG,
+        "task": TASK,
+        "session": SESSION,
+    }
+    assert body["event"]["body"] == {"text": "Run the tests again."}
+
+
+UNVERIFIED = ("hub_refused", "response_invalid")
+
+
+@pytest.mark.parametrize(
+    ("call", "change", "refusal"),
+    [
+        (("nope", "hi"), {}, ("invalid_argument", None)),
+        ((SESSION, "  "), {}, ("invalid_argument", "text")),
+        ((SESSION, "x" * (local.INPUT_MAX + 1)), {}, ("invalid_argument", "text")),
+        ((SESSION, "hi"), {"row": {"session_id": SESSION, "wg_id": "nope", "task_id": TASK}}, UNVERIFIED),
+        ((SESSION, "hi"), {"row": {"session_id": SESSION, "wg_id": WG}}, UNVERIFIED),
+        ((SESSION, "hi"), {"answer": {"scope_seq": True}}, UNVERIFIED),
+        ((SESSION, "hi"), {"answer": {}}, UNVERIFIED),
+    ],
+)
+def test_input_refusals(
+    input_hub: InputHub, call: tuple[str, str], change: dict[str, Any], refusal: tuple[str, str | None]
+) -> None:
+    for name, value in change.items():
+        setattr(input_hub, name, value)
+    with pytest.raises(PlatformError) as refused:
+        local.local_input(input_hub, *call)  # type: ignore[arg-type]
+    assert (refused.value.code, refused.value.fields.get("reason")) == refusal
+    assert refusal[0] in errors.CODES
+
+
+def test_the_input_handler_reads_the_text_or_stdin(input_hub: InputHub) -> None:
+    parser = cli.build_parser()
+    assert parser.parse_args(["local", "input", SESSION, "hi"]).handler is not None
+    stdin = io.StringIO("from stdin")
+    context = type("Context", (), {"environ": {}, "read_stdin": lambda _self: stdin.read()})()
+    acc: Any = input_hub
+    local._input(acc, argparse.Namespace(session=SESSION, text="hi"), context)
+    local._input(acc, argparse.Namespace(session=SESSION, text="-"), context)
+    assert [body["event"]["body"]["text"] for _m, _p, body in input_hub.posted] == ["hi", "from stdin"]
 
 
 def test_local_for_reads_the_environment(tmp_path: Path) -> None:

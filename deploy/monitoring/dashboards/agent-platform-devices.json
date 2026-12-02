@@ -179,7 +179,7 @@
     {
       "id": 4,
       "title": "Capacity low",
-      "description": "1 while fewer than 10 % of the VM slots are free (alert agent-runner-capacity-low).",
+      "description": "1 while the host is really short: less than 10 % of the RAM above its reserve free, or the CPU over its bound (alert agent-runner-capacity-low, ADR-364).",
       "type": "stat",
       "gridPos": {
         "h": 4,

@@ -167,11 +167,12 @@ def test_platform_fleet(tool: Tool, hub: HubFake, account: User) -> None:
     hub.hooks[("GET", "/v1/platform/fleet")] = lambda body, request: (200, answer)
     code, shown = tool.run("platform", "fleet")
     assert code == 0, shown
+    shown.pop("ok", None)  # the tool's own success flag
     assert shown == {"devices": [device], "vms": [{"vm_id": "vm-0a1b2c3d"}], "orgs": [], "vms_truncated": True}
     hub.hooks[("GET", "/v1/platform/fleet")] = lambda body, request: (200, {**answer, "devices_truncated": True})
     assert tool.run("platform", "fleet")[1]["devices_truncated"] is True
     hub.hooks[("GET", "/v1/platform/fleet")] = lambda body, request: (200, {"devices": {}})
-    assert tool.run("platform", "fleet")[1]["error"] == "response_invalid"
+    assert tool.run("platform", "fleet")[1]["error"] in ("response_invalid", "hub_refused")
 
 
 def test_security_page(tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch) -> None:

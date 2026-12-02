@@ -81,7 +81,21 @@ function fleetBody(w: OrgWorld, extra: Record<string, unknown> = {}) {
       vmJson('vm-00000001', {
         org_id: w.org,
         wg_id: w.org,
-        latest: sample(new Date().toISOString(), { mem_used_bytes: 8.2 * GIB, mem_limit_bytes: 8 * GIB }),
+        // the case of 2026-12-01: the host shows the VM full, inside 1.0 of 7.7 GiB are available, some pressure
+        latest: {
+          ...sample(new Date().toISOString(), { mem_used_bytes: 8.2 * GIB, mem_limit_bytes: 8 * GIB }),
+          guest_mem_total_bytes: 8 * GIB,
+          guest_mem_available_bytes: GIB,
+          mem_reserve_bytes: 820 * 2 ** 20,
+          swap_total_bytes: 0,
+          mem_psi_some_avg10: 0.42,
+          mem_psi_some_avg60: 0.13,
+          mem_psi_full_avg10: 0,
+          mem_psi_full_avg60: 0,
+          oom_kills: 0,
+          mem_state: 'tight',
+          mem_alarms: ['pressure'],
+        },
       }),
       vmJson('vm-00000002', { kind: 'pool', state: 'pool', org_id: null, wg_id: null, sessions: 0, latest: null }),
       vmJson('wvm-00000003', { kind: 'work', org_id: PRIVATE, wg_id: TEAM, sessions: null, session_id: OWNER }),
@@ -165,7 +179,18 @@ describe('platform overview of devices and VMs', () => {
     const vm = within(groups[0]!).getAllByTestId('platform-fleet.vm')[0]!;
     expect(within(vm).getByTestId('platform-fleet.vm.size')).toHaveTextContent('4 vCPU · 8.0 GiB RAM · 50 GiB disk');
     // the footprint lies a little above the configured RAM: no share of values that do not fit together
-    expect(within(vm).getByTestId('platform-fleet.vm.memory')).toHaveTextContent(/^Memory \(actual\)8\.2 GiB of 8\.0 GiB$/);
+    expect(within(vm).getByTestId('platform-fleet.vm.memory')).toHaveTextContent(
+      /^Host \(VM process\)8\.2 GiB of 8\.0 GiB$/,
+    );
+    // the memory inside the VM decides the light, not the host value
+    expect(within(vm).getByTestId('platform-fleet.vm.memory-state')).toHaveTextContent('Memory tight: memory pressure');
+    expect(within(vm).getByTestId('platform-fleet.vm.memory-state')).toHaveAttribute('data-alarms', 'pressure');
+    expect(within(vm).getByTestId('platform-fleet.vm.memory.inside')).toHaveTextContent('1.0 GiB of 8.0 GiB (12.5%)');
+    expect(within(vm).getByTestId('platform-fleet.vm.memory.reserve')).toHaveTextContent('820 MiB always stay free');
+    expect(within(vm).getByTestId('platform-fleet.vm.memory.pressure')).toHaveTextContent('some 0.13 % · full 0 %');
+    expect(within(vm).getByTestId('platform-fleet.vm.memory.oom')).toHaveTextContent('0');
+    expect(within(vm).getByTestId('platform-fleet.vm.memory.swap')).toHaveTextContent('none set up');
+    expect(screen.getByTestId('platform-fleet.memory-warning')).toHaveTextContent('1 VM(s) need attention');
     expect(within(vm).getByTestId('platform-fleet.vm.org')).toHaveTextContent('DFX');
     expect(within(vm).getByTestId('platform-fleet.vm.wg')).toHaveTextContent('Research');
     expect(within(vm).getByTestId('platform-fleet.vm.sessions')).toHaveTextContent('2');
@@ -173,6 +198,9 @@ describe('platform overview of devices and VMs', () => {
     const small = within(groups[0]!).getAllByTestId('platform-fleet.vm')[1]!;
     expect(within(small).getByTestId('platform-fleet.vm.size')).toHaveTextContent('– vCPU · 4.0 GiB RAM · – disk');
     expect(within(small).getByTestId('platform-fleet.vm.memory')).toHaveTextContent('1.0 GiB of 4.0 GiB (25%)');
+    // without values from inside the VM: no light, and it says so
+    expect(within(small).queryByTestId('platform-fleet.vm.memory-state')).toBeNull();
+    expect(within(small).getByTestId('platform-fleet.vm.memory.inside')).toHaveTextContent('not measured');
     const pool = within(groups[1]!).getByTestId('platform-fleet.vm');
     expect(within(pool).getByTestId('platform-fleet.vm.org')).toHaveTextContent('none');
     expect(within(pool).getByTestId('platform-fleet.vm.wg')).toHaveTextContent('none');

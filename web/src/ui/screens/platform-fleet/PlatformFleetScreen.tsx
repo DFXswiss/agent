@@ -293,7 +293,10 @@ function DeviceView(props: { readonly device: FleetDevice; readonly fleet: Fleet
           </span>
         )}
         {device.capacity_low && (
-          <span className="rounded bg-red-50 px-2 text-sm text-red-900" data-testid="platform-fleet.device.capacity-low">
+          <span
+            className="rounded bg-red-50 px-2 text-sm text-red-900"
+            data-testid="platform-fleet.device.capacity-low"
+          >
             {t('monitoring.capacity-low')}
           </span>
         )}
@@ -308,9 +311,7 @@ function DeviceView(props: { readonly device: FleetDevice; readonly fleet: Fleet
           {orNone(latest?.uptime_seconds ?? null, units.duration)}
         </Metric>
         <Metric label={t('platform-fleet.last-seen')} testId="platform-fleet.device.last-seen">
-          {device.last_seen_at === null
-            ? t('platform-fleet.never-seen')
-            : units.time(Date.parse(device.last_seen_at))}
+          {device.last_seen_at === null ? t('platform-fleet.never-seen') : units.time(Date.parse(device.last_seen_at))}
         </Metric>
         <Metric label={t('monitoring.cpu')} testId="platform-fleet.device.cpu">
           {cpu === null ? cpuText : t('platform-fleet.share', { value: cpuText, percent: units.percent(cpu) })}
@@ -373,10 +374,7 @@ function FleetView({ fleet }: { readonly fleet: Fleet }) {
   const { orgs, names } = useKnownNames();
   const online = fleet.devices.filter((item) => item.online).length;
   const pressed = alarmed(fleet.vms).length;
-  const entries = useMemo(
-    () => fleet.devices.map((device): DeviceEntry => ({ device, fleet, names })),
-    [fleet, names],
-  );
+  const entries = useMemo(() => fleet.devices.map((device): DeviceEntry => ({ device, fleet, names })), [fleet, names]);
   return (
     <>
       {orgs.map((org) => (

@@ -4229,7 +4229,7 @@
           "wg": "scope_id"
         },
         "kind": "task.meta",
-        "note": "only as result of the operation task.set_title",
+        "note": "only as result of the operation task.set_title or person.request",
         "right": "device_assigned_wg",
         "scope": "wg"
       },
@@ -4324,19 +4324,6 @@
           "wg": "scope_id"
         },
         "kind": "session.file",
-        "right": "device_assigned_wg_session",
-        "scope": "wg"
-      },
-      {
-        "authors": [
-          "device"
-        ],
-        "header": {
-          "session": "set",
-          "task": "set",
-          "wg": "scope_id"
-        },
-        "kind": "session.terminal",
         "right": "device_assigned_wg_session",
         "scope": "wg"
       },
@@ -4466,6 +4453,19 @@
         "kind": "browser.state",
         "right": "device_assigned_wg_session",
         "scope": "wg"
+      },
+      {
+        "authors": [
+          "device"
+        ],
+        "header": {
+          "session": "set",
+          "task": "set",
+          "wg": "scope_id"
+        },
+        "kind": "mac.state",
+        "right": "device_assigned_wg_session",
+        "scope": "wg"
       }
     ],
     "notify_allowed": [
@@ -4481,8 +4481,7 @@
       "wg_write": "author has write access to the workgroup"
     },
     "size_limits": {
-      "default_ct_bytes": 262144,
-      "session.terminal": 65536
+      "default_ct_bytes": 262144
     }
   },
   "replay": {

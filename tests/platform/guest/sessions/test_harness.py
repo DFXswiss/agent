@@ -99,12 +99,52 @@ def test_no_brief_for_other_profiles_and_for_subagents_of_an_analysis(changes: d
 def test_the_rules_of_the_image_have_the_section_of_the_brief(repo_root: Path) -> None:
     rules = harness.load_rules(str(repo_root / "images" / "harness" / "RULES.md"))
     assert "\n## Process analysis\n" in rules.text
+    assert "\n## Hosted orchestrator\n" in rules.text
+
+
+def test_the_main_session_of_the_hosted_orchestrator_is_told_to_orchestrate_only() -> None:
+    """ADR-320 section 3: the fixed instructions of the profile ``orchestrator`` for its main session only; no fact
+    line (the profile of that task never changes)."""
+    text = harness.render(RULES, facts(profile_name="orchestrator"), CONTEXT)
+    assert text.endswith("\n\n## Hosted orchestrator\n\n" + harness.ORCHESTRATOR_BRIEF + "\n")
+    assert 'the section "Hosted orchestrator" of the rules' in harness.ORCHESTRATOR_BRIEF
+    assert "do no other work yourself" in harness.ORCHESTRATOR_BRIEF
+    # the owner's directives of 2026-12-01 (ADR-320 section 3a)
+    assert "A new directive of the user becomes a task at once" in harness.ORCHESTRATOR_BRIEF
+    assert "implementation decisions yourself" in harness.ORCHESTRATOR_BRIEF
+    assert "for business decisions" in harness.ORCHESTRATOR_BRIEF
+    child = harness.render(RULES, facts(profile_name="orchestrator", parent_session_id=PARENT, depth=1), CONTEXT)
+    assert "## Hosted orchestrator" not in child
+    assert harness.fact_lines(facts(profile_name="orchestrator"), CONTEXT) == harness.fact_lines(facts(), CONTEXT)
 
 
 @pytest.mark.parametrize("context", ["", "  \n ", "a\x00b", "x" * (harness.MAX_CONTEXT_CHARS + 1)])
 def test_unusable_context_is_refused(context: str) -> None:
     with pytest.raises(harness.HarnessError):
         harness.render(RULES, facts(), context)
+
+
+def test_the_personal_rules_are_the_last_block_verbatim() -> None:
+    """ADR-344 section 4: after every block of the platform (also a restart notice), headings of the user included;
+    they are no fact lines."""
+    rules = "\n# My rules\n\n- Answer in German.\n## Style\nShort.\n\n"
+    text = harness.render(RULES, facts(restarted=True), CONTEXT, rules)
+    before, block = text.split("\n\n" + harness.PERSONAL_RULES_HEADING + "\n\n", 1)
+    assert "## Restarted session" in before
+    assert block == "# My rules\n\n- Answer in German.\n## Style\nShort.\n"
+    assert harness.PERSONAL_RULES_HEADING not in harness.render(RULES, facts(), CONTEXT)
+
+
+def test_the_rules_of_the_image_explain_the_personal_rules(repo_root: Path) -> None:
+    rules = harness.load_rules(str(repo_root / "images" / "harness" / "RULES.md"))
+    assert "\n## Personal rules of the task owner\n" in rules.text
+    assert f"`{harness.PERSONAL_RULES_HEADING}`" in rules.text
+
+
+@pytest.mark.parametrize("rules", ["", " \n\t", "a\x00b", "x" * (harness.MAX_PERSONAL_RULES_CHARS + 1)])
+def test_unusable_personal_rules_are_refused(rules: str) -> None:
+    with pytest.raises(harness.HarnessError):
+        harness.render(RULES, facts(), CONTEXT, rules)
 
 
 def test_tool_list_is_the_tool_list_of_the_contracts(contracts_dir: Path, schemas: SchemaSet) -> None:

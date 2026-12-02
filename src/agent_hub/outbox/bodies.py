@@ -74,6 +74,7 @@ OUTBOX_AUDIT_ACTIONS = (
     "mail.read",
     "dfx.read",
     "session.continued",
+    "ci.job",
 )
 """A copy of `contracts/enums/outbox-audit-actions.json` (a test compares them)."""
 OPERATION_ERROR_CODES = (
@@ -110,6 +111,8 @@ OPERATION_ERROR_CODES = (
     "workspace_dirty",
     "device_failed",
     "repo_read_only",
+    "mode_not_instructed",
+    "mode_needs",
 )
 """A copy of `contracts/enums/operation-error-codes.json` (a test compares them)."""
 
@@ -182,6 +185,8 @@ OperationErrorCode = Literal[
     "workspace_dirty",
     "device_failed",
     "repo_read_only",
+    "mode_not_instructed",
+    "mode_needs",
 ]
 
 
@@ -249,11 +254,14 @@ class SessionTransitionBody(Strict):
     """KOR-50, ADR-081 section 4: when a session suspended for `model_quota_exhausted` continues by itself."""
     dfx_choice: bool | None = None
     """KOR-50, ADR-081 section 3: DFX access would be available but the owner's setting does not allow it."""
+    resync: Literal[True] | None = None
+    """HOT-44: the runner's full current state of the session after the hub refused one of its transitions."""
 
     @model_validator(mode="after")
     def _optional_fields(self) -> SessionTransitionBody:
         _absent_not_null(
-            self, ("agent_version", "model_access", "model_id", "claude_session_id_present", "vm_id", "dfx_choice")
+            self,
+            ("agent_version", "model_access", "model_id", "claude_session_id_present", "vm_id", "dfx_choice", "resync"),
         )
         if self.state == "failed" and {"wait_until", "dfx_choice"} & self.model_fields_set:
             raise ValueError("a failed session does not wait")
@@ -383,7 +391,8 @@ class RuntimeBody(Strict):
 
     session_id: Uuid7
     vm_id: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9-]{1,62}$")]
-    vm_kind: Literal["session", "work"]
+    vm_kind: Literal["session", "work", "ci", "mac"]
+    """`ci`: a CI VM (spec 16 section 17), priced by its size like a work VM and booked to the session's task; `mac`: a dedicated Mac (ADR-325)."""
     size: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,31}$")]
     from_: Time = Field(alias="from")
     to: Time
@@ -410,10 +419,18 @@ class QuotaLimited(Strict):
     readable: bool
 
 
+class QuotaNeed(Strict):
+    """What the subscription needs before it can be measured again (05-runner.md section 10.6a): the cause and what
+    stops the platform (null: the platform logs it in again by itself)."""
+
+    cause: Literal["token_expiring", "token_expired", "token_refused", "renewal_failed"]
+    blocker: Literal["mailbox_missing", "human_check", "login_failed", "manual"] | None
+
+
 class QuotaBody(Strict):
     """`quota`: the windows of one owner as fetched by the device (each window at most once), or `unavailable: true`
     without windows when the usage endpoint refused the owner's token (KOR-05); either form may carry the latest
-    observed limit (`limited`, KOR-50)."""
+    observed limit (`limited`, KOR-50) and the subscription's need (`need`, only towards `subscriptions.api >= 4`)."""
 
     owner_id: Uuid7
     subscription_id: Uuid7 | None = None
@@ -424,10 +441,12 @@ class QuotaBody(Strict):
     limited: QuotaLimited | None = None
     account_ref: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")] | None = None
     """The account behind the measured token (HOT-39, ADR-081 section 8); only with windows."""
+    need: QuotaNeed | None = None
+    """What the subscription needs (2026-12-01); absent: nothing, or an older runner."""
 
     @model_validator(mode="after")
     def _windows_once(self) -> QuotaBody:
-        _absent_not_null(self, ("subscription_id", "unavailable", "limited", "account_ref"))
+        _absent_not_null(self, ("subscription_id", "unavailable", "limited", "account_ref", "need"))
         if self.account_ref is not None and self.unavailable is not None:
             raise ValueError("an unavailable quota names no account")
         # exactly one of the two forms of the contract: windows (at least one), or the marker without `windows`
@@ -715,6 +734,20 @@ class Continued(Strict):
     triggered_by: Uuid7 | None
 
 
+class CiJob(Strict):
+    """`ci.job` (spec 16 section 18.1): one step of the platform's own checks of a pull request head; IDs and closed
+    codes only."""
+
+    stage: Literal["accepted", "refused", "ended"]
+    event: Annotated[str, StringConstraints(pattern=r"^[a-z_]{1,64}$")]
+    basis: Literal["pull_request", "commit_pull_request", "repository_task"] | None
+    reason: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,63}$")] | None
+    result: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,31}$")] | None
+    size: Literal["standard", "large", "xlarge"] | None
+    duration_ms: Count | None
+    workvm_id: Annotated[str, StringConstraints(pattern=r"^wvm-[0-9a-f]{8}$")] | None
+
+
 AUDIT_DETAILS: dict[str, type[Strict]] = {
     "hook.denied": HookDenied,
     **{action: ReadCount for action in OUTBOX_AUDIT_ACTIONS if action.startswith("read.session.")},
@@ -733,6 +766,7 @@ AUDIT_DETAILS: dict[str, type[Strict]] = {
     "mail.read": MailRead,
     "dfx.read": DfxRead,
     "session.continued": Continued,
+    "ci.job": CiJob,
 }
 
 
@@ -771,6 +805,7 @@ class AuditBody(Strict):
         "mail.read",
         "dfx.read",
         "session.continued",
+        "ci.job",
     ]
     result: Literal["ok", "denied", "rejected", "duplicate", "failed"]
     task_id: Uuid7 | None = None

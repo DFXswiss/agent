@@ -16,7 +16,11 @@ export function selectKnownNames(orgs: readonly string[]): (state: StoreState) =
   let inputs: readonly unknown[] = [];
   let last: KnownNames = NO_NAMES;
   return (state) => {
-    const parts = orgs.map((org) => ({ org, directory: selectDirectory(org)(state), labels: selectDeviceLabels(org)(state) }));
+    const parts = orgs.map((org) => ({
+      org,
+      directory: selectDirectory(org)(state),
+      labels: selectDeviceLabels(org)(state),
+    }));
     const now = parts.flatMap((part) => [part.directory, part.labels]);
     if (now.length === inputs.length && now.every((value, index) => value === inputs[index])) return last;
     inputs = now;

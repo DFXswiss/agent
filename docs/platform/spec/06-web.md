@@ -29,7 +29,7 @@ plaintext of confidential content to the hub.
 | Language | TypeScript (strict, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`) | |
 | Build/dev | Vite | output §10 |
 | UI | React 18, React Router 6 (data router) | |
-| Styling | Tailwind 3 (compiled, no runtime CSS-in-JS) | |
+| Styling | Tailwind 3 (compiled, no runtime CSS-in-JS) | DFX Work theme in `tailwind.config.ts` (DFX colour scales under the Tailwind names `gray`/`blue`, Inter and Source Code Pro self-hosted under OFL in `src/assets/fonts/`) |
 | Terminal | `@xterm/xterm` + `@xterm/addon-fit` + `@xterm/addon-webgl` (fallback `@xterm/addon-canvas`) | read-only, §5.5 |
 | Markdown | `react-markdown` + `remark-gfm` (ADR-104: bare URLs and tables; no `rehype-raw`, `skipHtml: true`, links `rel="noopener noreferrer nofollow"` in a new tab, only `http(s):`/`mailto:` URLs; tables scroll in a focusable box of their own like code blocks) | chat outputs and whiteboards; plain texts (prompts, fallbacks, operation cards) link their bare URLs under the same rules |
 | Charts | `uplot` | monitoring, §9 |
@@ -133,9 +133,11 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 | `/o/:org/w/:wg/settings` | workgroup settings: repositories, protected branches, PR draft default (§8.1) | wg:read (edit: wg:write) |
 | `/o/:org/devices` | devices (§7.3) | org:member (edit: admin / private-org writer) |
 | `/o/:org/monitoring` | monitoring (§9.1) | org:member |
+| `/o/:org/monitoring/unassigned` | monitoring entries not assigned to a listed device or VM (§9.1) | org:member |
 | `/o/:org/audit` | audit (§9.2) | org:member (scope per `03-api.md` §4.11) |
 | `/o/:org/github` | company GitHub accounts of the organization (§8.1, KOR-47) | org:admin |
 | `/notifications` | notification center (§6.2) | user |
+| `/orchestrator` | the hosted orchestrator: progress while it is found, created and approved in the background, then its task page (ADR-320, 11-agent-access.md §11a) | user |
 | `/settings` | account: passkeys, recovery code, language, model access, credentials, GitHub, quotas, connected agents (§3.6, §8, §8.3) | user |
 | `/subscriptions` | every subscription of the user with its readings (§4.0 "My subscriptions", ADR-091) | user |
 | `/platform/invites` | platform invitations (§7.4) | platform:inviter |
@@ -304,11 +306,7 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   its live channel, the others are loaded again after a reconnect and every 30 s. The navigation entry Home (sidebar,
   navigation row, phone bottom bar) carries the count of decisions on the user's own tasks
   (`needs_decision_mine`) as a badge.
-- **Subscriptions** below the composer: the organization's
-  subscriptions ("Subscriptions: n available · m used up – next release 14:05", `GET /v1/orgs/{org}/quotas`, refreshed
-  every minute, a link to the section of §8.2; hidden without any subscription to list or when the hub cannot answer;
-  KOR-50, [ADR-081](../adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md) §6).
-- **My subscriptions** (KOR-68, [ADR-091](../adr/091-subscriptions-at-a-glance.md), rule E-30): below them a
+- **My subscriptions** (KOR-68, [ADR-091](../adr/091-subscriptions-at-a-glance.md), rule E-30): below the composer a
   card with every subscription of the user, measured centrally, showing everywhere what is LEFT ("82% free": 100 %
   less the used share, at least 0 %, a window whose reset has passed free again – `freePercent` of
   `core/credentials/quotas.ts`, the same in the sections of §8.2 and "Model access and quotas") – in three levels
@@ -317,11 +315,15 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   1. per provider ONE line: how many subscriptions ("10 subscriptions", "1 subscription"), "net 30% free" with a bar –
      the mean of the one figure of each usable or not usable subscription (a subscription only to look at – use
      "measure only" – is not counted; never the product of window totals: 5 h 100 % × week 0 % and 5 h 0 % × week 100 %
-     total 0 %); unreadable subscriptions are left out and named with their number ("1 not readable") –, "usable now: X
+     total 0 %); unreadable subscriptions are left out, and those that need their owner are named with their number
+     ("action needed: 1") –, "usable now: X
      of N" and, when one waits for a known one, the next release ("next release 14:05 (in 1 h 30 min)"). A
      subscription only to look at (`viewOnly`: no own sessions, no pool, no organization) counts in none of these: not
      in the net free, not in X or N, not among the unreadable ones, not in the next release; the line names them apart
-     ("2 view only"), and a provider with only such subscriptions shows no "usable now";
+     ("2 view only"), and a provider with only such subscriptions shows no "usable now". This line is the ONE count of
+     the subscriptions on the platform (ADR-091 §3b): the counter "Subscriptions: n available · m used up" that stood
+     right above it counted only the own subscription and the token files (`summary` of `GET /v1/orgs/{org}/quotas`)
+     and is gone, with that `summary`;
   2. a click opens the list of its subscriptions, per subscription ONE line: its name (and address), "usable" or "not
      usable", when it is usable again (not usable: the hub's release) or its tightest counted window resets (usable),
      as time of day and "in x h y min", a bar and "net x% free" – the product of the shares left of the counted windows
@@ -349,13 +351,27 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   when by the hub's `fable_state` – a used-up 5 hours, week or week of Fable blocks Fable –, the third level showing the
   5 hours and the week of Fable, and the week of all models only while it is what blocks; the card counts as the page
   with it off) and "least free first" (providers by their net free), and a table with
-  provider, account, name, status (logged in, not logged in with "Log in now", not readable with "Log in now" – both
-  for a further subscription –, cannot be opened), note, use, listed (record or token file), plan, free (the one
+  provider, account, name, status (logged in, not logged in with "Log in now" for a further subscription, cannot be
+  opened, or what a subscription needs), note, use, listed (record or token file), plan, free (the one
   figure: share left, usable or not; "x% · view only" for one only to look at, the mark alone without a reading) and
   reset (its time),
   measuring device, checked (time of the
   reading) and changed (time of the record). The card, the page and their texts load lazily. The settings link the
   page.
+  **Never "not readable"** (SUB-NEED, 2026-12-01: ""nicht lesbar" darf es nicht geben"): a subscription that cannot
+  be measured, or soon will not be, shows on the card, the page and in the table what is to be done, with its button
+  and since when (`NeedLine`) – "Login needed – log in now · for 13 h", "Check needed – pass the check now", or "Login
+  being renewed" while the platform logs it in by itself (no button) – and below why (the cause and what stops the
+  platform; the hub's `need` of `GET /v1/me/subscriptions`; an unreadable reading without one, from an older hub, asks
+  for a login); the provider line counts them ("action needed: 2") instead of "n not readable", and such a line is
+  never marked old. The button opens the login on the page: automatic for a subscription with its own mailbox, so the
+  provider's check for humans is shown right there (`HumanCheck`), else link and code; the own subscription's login is
+  in the settings (§8.2). `?login=<id>` opens a login at once (one click from "Needs a decision" or from the
+  notification `subscription.attention`, §6.2); every login starts a new check when the provider's one ran out. The
+  subscriptions that ask for a login or a check stand at the top of the list of the tile "Needs a decision" on the
+  home page (§4.0; the longest waiting first, counted in the number of that tile but not in the sum of the open tasks,
+  they are no task) as long as the hub names the need; a `subscription.attention`
+  notification arriving live (the stream is opened with `account=1`) loads them again at once.
 - **Who used how much** (KOR-75, [ADR-103](../adr/103-subscription-usage-per-person.md)): a section of the page
   `/subscriptions` below the table. The period is the running 5-hour window, the running week or a span of days the
   user chooses (at most 92; an invalid span is refused before any request). Per subscription a heading (an own one by
@@ -388,8 +404,8 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   nulls) only for a task pinned to the failed computer, otherwise nothing (the task moves by itself); `quota_choice` ("Your subscription is used up until 14:05 – continue with DFX access?") offers
   "Continue with DFX access" (`POST /v1/tasks/{task}/model-consent`) and, to the task's owner only, "Always" (the
   setting `fallback.own_to_dfx` of §8.2), with the note that DFX access is charged and that the task otherwise
-  continues by itself; `quota_wait` names the time ("Waiting for model quota – continues at 14:05") and needs nobody
-  (ADR-081 §5); every entry offers "Open task". Users without write access see the entry without controls.
+  continues by itself; `quota_wait` (category `blocked`: counted under "No agent", never "Running") names the time ("Waiting for model
+  quota – continues at 14:05") and needs nobody (ADR-081 §5); every entry offers "Open task". Users without write access see the entry without controls.
 - **New task**: the composer of §4.1 follows the overview in a compact form (context line with the workgroup selector
   and the prompt field), so a new task is always one step away; its suggestion chips are shown while the
   organization's counters count no open task and none finished today, otherwise behind "Suggestions". Users without
@@ -617,38 +633,38 @@ after a reconnect; without a switch, or when the audit cannot be read, nothing i
 
 ### 5.2a Claude Code (`/o/:org/t/:task`, default tab, [E-43](../KONZEPT.md#e-43), [ADR-105](../adr/105-claude-code-view-as-task-default.md))
 
-**Local sessions ([E-47](../KONZEPT.md#e-47), [ADR-308](../adr/308-local-agent-desktop-launcher.md) §8).** When the
-main session row says `local_session: true`, the session runs on its starter's own Mac. For its starter, while it has not
-ended, the screen itself takes the keyboard and paste (`openScreen(…, onInput)`: `disableStdin: false`, `onData`; the
-front screen is focused): typed data is collected for 40 ms and sent in order as `session.input` events
-(`core/sessions/input.ts`, `POST /v1/sessions/{id}/input`, at most 4096 characters per event); a refusal shows as a
-red `⎿` line (`task.terminal.local-session.failed`). There is no `ClaudeInput` and no chat composer (the chat shows
-`chat.local-session`), Esc is a key of the terminal. A line below the screen names `agent-platform local open <session>`;
-every other reader sees the screen read-only with the line `task.terminal.local-session.read-only`. After the session ended the
-tab is as for every task (a prompt starts a platform session).
-
-The page is indistinguishable from Claude Code started locally (acceptance of E-43):
+The full Claude Code session as text ([E-46](../KONZEPT.md#e-46); ADR-105 addendum of 2026-12-01, the owner's words
+"ich will das volle claude code, aber in text"). There is no terminal, no recorded screen and no terminal emulator: the
+tab renders the task's text log, the same timeline as the chat (§5.2, `core/chat/timeline.ts` `selectTimeline`), in
+the look of Claude Code started locally.
 
 - **Whole window:** the page is fixed over the window (`data-layout="terminal"`): one slim dark bar ("← Tasks", the
-  title, the tabs), below it the terminal of the main session (§5.5, read-only, always Follow; no label, no mode
-  controls; history and replay stay in the session detail). It follows a new main session after a resume or failover.
-  Theme, terminal font and line height 1 as a local terminal (`core/terminal/screen.ts` `THEME`, `xterm.ts`
-  `FONT_FAMILY`); the font fits 160 × 48 into the window, on a phone (< 768 px) the rows into its height, at least 9 px,
-  the columns scrolling inside the terminal.
-- **One input:** the TUI's input box is found on the screen after every write (the guest's rule: last `❯` row below a
-  `─` rule, up to the next rule). The input (`terminal.input`, `data-placement="box"`, `data-box="<top>-<bottom>"`) lies
-  exactly over these rows – rules and marker in the colours copied from the screen, text in the cell grid, growing
-  upwards with the text – so the TUI's status line below it stays visible and the page never shows two inputs. While
-  the screen has no box the same input is docked below the screen (`data-placement="docked"`). The text area covers the
-  box and at least 44 px (touch target); on a phone its text stays in view while the columns scroll.
-- **Keys:** Enter sends the same signed `prompt` as the chat; Shift+Enter and Alt+Enter start a line; Enter while an IME
-  composes is the IME's; Esc anywhere interrupts the turn (`interrupt`). A refused send or control and "offline" are
-  lines above the box (`⎿ …`, failures as alert). What stays different from local: ADR-105.
-- **Start:** until the main session works, and after its start failed, the start as terminal lines above the screen
-  (`terminal.start`: ✻ countdown or current step with elapsed time, the waiting reason with its action, the steps;
-  the catalog error and "Retry" for writers); before the main session exists the input is docked below.
-- Model access card and queue as in §5.2; readers see the TUI with its own box, no input, and a quiet "You have read
-  access".
+  title, the tabs), below it the text protocol (`task.terminal.protocol`, class `claude-protocol`): dark, terminal font,
+  Claude Code's colours and markers (`ui/task-tabs/terminal/theme.ts`), real selectable and searchable text, newest at
+  the bottom, earlier pages on demand. It follows a new main session after a resume or failover and grows live with the
+  events of the stream.
+- **Full view:** prompts, the assistant's messages, every tool call (folded; expanded: its input and result, long text
+  `CLIP_CHARS` at a time with "Show more" and "Download" of the whole text the event holds), file changes with their
+  patch, status and error lines, the start, and - unlike the chat, which shows only `deny` - every hook decision and the
+  summaries of the routine hook calls (`selectTimeline(..., full = true)`, `chat.hook` with `data-decision`).
+- **One input:** `ClaudeInput` docked at the bottom (`terminal.input`). Enter sends the same signed `prompt` as the
+  chat; Shift+Enter and Alt+Enter start a line; Enter while an IME composes is the IME's; Esc anywhere interrupts the
+  turn (`interrupt`). A refused send or control and "offline" are lines above the input (`⎿ …`, failures as alert).
+- **Start:** until the main session works, and after its start failed, the start as lines above the protocol
+  (`terminal.start`: ✻ countdown or current step with elapsed time, the waiting reason with its action, the steps; the
+  catalog error and "Retry" for writers).
+- Model access card and queue as in §5.2; readers see the protocol, no input, and a quiet "You have read access".
+
+**Local sessions ([E-47](../KONZEPT.md#e-47), [ADR-308](../adr/308-local-agent-desktop-launcher.md) §8).** When the
+main session row says `local_session: true`, the session runs on its starter's own Mac. The tab shows its text
+protocol like every other. While the session has not ended it takes no prompts; its starter writes text messages in
+the same input (`useComposer`: one `session.input` event per message, `core/sessions/input.ts`,
+`POST /v1/sessions/{id}/input`, at most 4096 characters, which the runner writes into the session with Enter) and sees
+`task.terminal.local-session.reopen` (`agent-platform local open <session>` reopens it locally); every other reader
+sees `task.terminal.local-session.read-only` and no input. The chat (§5.2) does the same with its composer
+(`chat.composer` with `data-local`, placeholder `task.chat.local-session.placeholder`, no files); every other reader
+sees `chat.local-session` instead of the composer. After the session ended the tabs are as for every task (a prompt
+starts a platform session).
 
 ### 5.2b Details (`/o/:org/t/:task?tab=details`, tab Details)
 
@@ -672,8 +688,8 @@ the task keeps working.
 - **Pull requests**: the linked pull requests with their state (the list of §5.6).
 - While the workgroup's key is missing (ADR-058 §2) the "being unlocked" line stands above the tab instead of replacing
   it: the metadata stays visible; the title shows as loading and the panel's sealed fields (description, GitHub
-  organisation, repository) as "–", as the panel shows them on the other tabs; the pull requests show the line in their
-  place and are read once the key is there.
+  organisation, repository) as "–", as the panel shows them on the other tabs; the section of the pull requests appears,
+  and reads them, once the key is there (one status line, not two).
 - Phone: one column, long values wrap; the tab never scrolls sideways at 375 px.
 
 ### 5.2 Chat (`/o/:org/t/:task?tab=chat`, tab Chat)
@@ -857,6 +873,10 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
 - **Feedback.** "Conflicts fixed, branch updated (merge commit …)" once the task's verified operation events hold a
   succeeded `github.push` to the pull request's head branch of a commit made by `github.commit` with `merge: true`
   (`core/pulls/fixed.ts`); the state is then read again until it shows the merge commit as head.
+- **Review verdict.** "Review passed on …" / "Review rejected on …" with the short head from the newest succeeded
+  `review.verdict` of the task on that pull request (repository and number of the device's result,
+  `core/pulls/verdict.ts`); when GitHub reports another head now, the row adds that the verdict does not cover the new
+  commits. Read from the same operation events as the feedback, no further hub request.
 - **Where.** The workgroup view `/o/:org/pulls` (default workgroup) and `/o/:org/w/:wg/pulls` with a workgroup bar,
   navigation entry "Pull requests" (phones: under "More"); the task tab "Pull requests"; in the situation view
   (§4.0) an entry whose task has links shows a compact line per pull request with "Fix conflicts" (states read only
@@ -1152,7 +1172,8 @@ newest `CK` after a rotation.
   no `fallback` (an older release).
 - **Model access of the organization** (section `model-quotas`, ADR-081 §6; titled "Model access and quotas" before
   KOR-68): `GET /v1/orgs/{org}/quotas` of the
-  active organization, named and chosen in place (below) – the summary ("Subscriptions: n available · m used up – next release 14:05"), the user's own
+  active organization, named and chosen in place (below) – first the card "My subscriptions" of the home page, whose
+  provider line is the one count of the subscriptions (ADR-091 §3b; the answer has no count of its own), the user's own
   subscription (its windows, or "Not readable" honestly, with the last observed limit time), the operator's
   subscriptions when the organization may use them (label, state, what is left of the binding window or "quota not
   readable", release or "used up until", last observed limit) and whether DFX access over OpenRouter is available.
@@ -1223,6 +1244,16 @@ device announced `subscriptions.parallel` (`subscriptionDevices().parallel`; oth
   in now/again" of a subscription with its own mailbox is automatic and goes only to such a device
   (`no_device_available` otherwise).
 
+### 8.2a Personal rules (ADR-344, rule E-48)
+
+Settings section "Personal rules" (`settings/personal-rules`, after the connected agents): one Markdown field with a
+character count (at most 20 000 characters, the count turns red above), "Save rules" and "Remove rules". The rules
+are the user's credential record `personal_rules` (`core/credentials/rules.ts`), sealed in the browser under the
+user's `CK` like every credential (§8.2); saving stores a new version without trailing white space, removing deletes
+the record. A record that does not open or holds a body outside the contract is named with its code and never shown;
+saving new rules replaces it. Every new session of the user reads the rules; running sessions keep theirs. The list of
+stored credentials (§8.2) shows the record with its length.
+
 ### 8.3 Connected agents (KOR-24, `11-agent-access.md`)
 
 - `/settings` → "Connected agents": `GET /v1/me/agents`, each with name and computer (opened from the sealed label),
@@ -1243,9 +1274,16 @@ device announced `subscriptions.parallel` (`subscriptionDevices().parallel`; oth
   uptime, reachability, state, free capacity), drill-down to VMs of own workgroups, then sessions (CPU, memory,
   tasks, workspace size, state, usage: tokens, cost, context %), below a session its work VMs (KOR-29: CPU, memory,
   disk, network, runtime, charts).
+- Unassigned entries (`/o/:org/monitoring/unassigned`): VMs whose device the overview does not list and sessions
+  without a known VM (mostly paused sessions without a VM and sessions being continued) are not shown on the
+  monitoring page. They have a subpage of their own, headed "Sessions and VMs without a running VM or without a listed
+  device", with the same rows, charts and live values (the same overview and `metrics` frames) and a link back. The
+  monitoring page reaches it through one quiet link with their number, "Not assigned (N)", absent while N = 0. View
+  type of the UI health report: `monitoring.unassigned`.
 - Volume (ADR-086 §1): the tree is flattened into rows (device, its VMs and their sessions while opened, each
-  session's work VM rows right after it, then the entries not linked to a listed device or VM) and shown as the windowed list `monitoring.tree`: 100 rows at first,
-  50 per move, at most 200 rendered; rows are memoized on their content. The ages ("Updated 5 s ago") count in their
+  session's work VM rows right after it; on the subpage the unassigned VMs and sessions the same way) and shown as the
+  windowed list `monitoring.tree`: 100 rows at first, 50 per move, at most 200 rendered; rows are memoized on their
+  content. The ages ("Updated 5 s ago") count in their
   own cells on one shared one-second clock; the tree re-renders only when its data changes or an entity turns stale.
   Task titles come from one selector for the whole list. When the hub cut the overview (at most 2 000 sessions,
   `truncated`, ADR-086 §2) the screen says "Showing the 2,000 most recently active of N sessions"; when it cut the
@@ -1305,7 +1343,10 @@ operating system, the checkout directory and the time: the rules that assign mod
 relative to `web/`, never at absolute module ids (HOT-18), and `make platform-ci-linux` builds on the runner device and in the Linux VM below another
 directory and fails unless the build hashes are equal. The
 `build-manifest.json` lists `{version, commit, files:[{path, sha256, size}], root_key_fingerprint}`; its sha256 is the
-**build hash**, published with each release.
+**build hash**, published with each release. A release build (`npm run build -- --release`) refuses the test key
+and a dirty tree and then runs `npm run build:check` itself, so the check of a pull request (`make platform-web`) runs
+exactly the checks of a release: reproducibility, the CSP/SRI rules with every lazily loaded chunk, the budget of
+section 12.2 and the manifest (HOT-47).
 
 ### 10.4 Compiled configuration
 
@@ -1354,8 +1395,8 @@ Run while signed in and unlocked; serialized per org; status visible in a small 
 
 ### 12.1 Layout
 
-- Mobile-first Tailwind; breakpoints `sm` 640, `md` 768, `lg` 1024 px. Below `md`: bottom navigation (Home, Tasks (the overview of §5.1a),
-  Notifications, Monitoring, More), full-width screens, drawers as full-screen sheets; from `lg`: left sidebar
+- Mobile-first Tailwind; breakpoints `sm` 640, `md` 768, `lg` 1024 px. Below `md`: bottom navigation (Home, Orchestrator (the hosted
+  orchestrator, ADR-320), Tasks (the overview of §5.1a), Notifications, More; Monitoring under More), full-width screens, drawers as full-screen sheets; from `lg`: left sidebar
   (orgs, workgroups) + content.
 - Touch targets ≥ 44 × 44 px; no hover-only functions; composer stays above the on-screen keyboard
   (`visualViewport`).
@@ -1400,11 +1441,40 @@ of the start page and the situation view (#272, #283) and the Claude Code view (
 225.8 KiB, above the guard; without the two areas it is 223.2 KiB, and the guard stays at 225 KiB. The task tickets
 (#274) and the attachments of prompts (#289) then took it to 229.3 KiB; the areas `attach`, `wg-settings` and
 `connect` are lazily added as well, which brings it to 223.5 KiB.
+`connect` are lazily added as well, which brings it to 223.5 KiB. The device names (#337, #338, #341), the name of the
+default workgroup (#334), the start page overview (#335) and the tab "Details" (#342) then took it to 227.9 KiB
+(measured with `npm run build:check` on 6432772); the areas `countdown`, `guest-error`, `resume`, `testrun`, `names`
+and `agents`, which only lazily loaded parts use, are lazily added as well, and the shell loads the code of its naming
+jobs (`core/org/device-names.ts`, `core/org/orgname.ts`) only when it starts them (#356; buildable from #359 on,
+HOT-47), which brings it to 220.3 KiB (measured on 0a5f69c4).
 ### 12.3 Accessibility
 
 Semantic HTML, labels for all inputs, focus visible, keyboard operable dialogs with focus trap, `aria-live` for
 toasts, countdown (announced every 5 s and on step change) and connection banner, contrast WCAG AA, `prefers-reduced-motion`
 respected (countdown ring without animation).
+
+### 12.3a Visual design (DFX Work)
+
+The Tailwind `gray` scale maps to the DFX neutrals: `50 #f6f8fc`, `100 #eef3fa`, `200 #dde5f0`, `300 #c5d0de`,
+`400 #8d98aa`, `500 #5f6b7a`, `600 #566174`, `700 #3b4658`, `800 #1d2a3d`, `900 #0b1426`, and `950 #051426`.
+The `blue` scale is `50 #e6f0ff`, `100 #d4e5ff`, `200 #b3d1ff`, `300 #5fa8ff`, `400 #3d8bfa`,
+`500 #1e6ef7`, `600 #1e6ef7`, `700 #1e6ef7`, `800 #0b57cf`, `900 #0a4080`, and `950 #081e3a`.
+Existing `bg-blue-700` primary buttons therefore use `#1e6ef7`, which has 4.55:1 contrast with white.
+Primary buttons use the existing pattern with `bg-blue-700`; toasts, tooltips, the text protocol of the task tab
+"Claude Code" (`.claude-protocol` in `src/index.css`, fixed colours that do not follow these scales), and command blocks
+stay dark.
+Existing `text-blue-800` links use `#0b57cf`, which has 6.4:1 contrast on white and 6.1:1 on `gray-50`.
+The Tailwind red, amber, green, purple, and indigo scales stay unchanged. The DFX status colours already match the
+Tailwind defaults, while the DFX accent red `#f5516c` does not provide AA contrast as text or below white text.
+
+Inter is the sans-serif font and Source Code Pro is the monospace font. Both are self-hosted under OFL.
+Buttons and list rows use an 8 px radius; cards use 12 px. The page background is `gray-50`, with white header and
+navigation surfaces. The header shows the DFX logo and the word "Agent". The desktop navigation follows the DFX
+Work sidebar with medium neutral links and an active entry in `blue-800` on `blue-50` for WCAG AA contrast.
+
+At application start the DFX loader is centred on `gray-50` until the first application, error, or unsupported page
+replaces it. When reduced motion is requested, the loader is paused on its first frame. This start loader is not the
+VM or session start indicator prohibited by principle 5.
 
 ### 12.4 Lists and time
 

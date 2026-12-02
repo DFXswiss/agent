@@ -1,12 +1,11 @@
 # ADR-059: Work VM on request – the session asks for its own Ubuntu VM and may do anything in it
 
 Status: Accepted (2026-11-23) · Decision of the client · Specification: `docs/platform/spec/13-work-vm.md` ·
+Threat model: `docs/platform/security/work-vm-threat-model.md`
 
-- KONZEPT: §3, §9, §10, §11, ideas 27, 28, 44, 46
+- [KONZEPT](../KONZEPT.md): [§3](../KONZEPT.md#k-3), [§9](../KONZEPT.md#k-9), [§10](../KONZEPT.md#k-10), [§11](../KONZEPT.md#k-11), [Idee 27](../KONZEPT.md#k-idee-27), [Idee 28](../KONZEPT.md#k-idee-28), [Idee 44](../KONZEPT.md#k-idee-44), [Idee 46](../KONZEPT.md#k-idee-46)
 - Deviates from DESIGN.md: no
 - Summary: Work VM on request: the session asks for its own isolated Ubuntu VM and may do anything inside it; internet only through the device's Cloudflare client, fail-closed (client's decision)
-
-Threat model: `docs/platform/security/work-vm-threat-model.md`
 
 ## Context
 A session on the platform refused to open a web page: it has no shell and no web access ([KONZEPT §10](../KONZEPT.md#k-10), 05-runner.md
@@ -154,6 +153,11 @@ resources, not by a fixed number (points 7-9):
    mirror is local); a request that does not fit waits. Because work VMs no longer reduce the free workgroup slots and
    the device reports its work VMs (`work_vms_running`), the hub keeps placing new sessions on the devices with room.
    Placing a work VM on another device than its session stays outside this ADR.
+
+Completed by ADR-364 (HOT-50, 2026-12-01): until then only the warm pool was reported as yielding, so idle task and
+session VMs held the room of a busy host (18 of 20 work VMs idle for more than ten minutes while sessions of another
+organization were refused). Now the idle ones yield as point 8 says, and they give way before a work VM request waits
+for RAM and while the host's really free memory is below its reserve.
 
 Specification: 05-runner.md §3.7 and §3.8, 13-work-vm.md §2, §6.1 and §7, 16-ci-runners.md §6.2 and §6.6. Not changed:
 the guest and the harness text (it still says "after 30 minutes without use"; the rule it gives - keep what must

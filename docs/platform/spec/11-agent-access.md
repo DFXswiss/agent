@@ -265,7 +265,8 @@ are in-app only (no e-mail or push in this version). The settings list marks suc
 Decision of the owner (2026-11-23, ADR-056 §4): an agent connected with its own key may do everything a person
 connected with a passkey may do. The pipeline admits an `active` agent on **every** route of the authentication
 classes `browser` and `agent` (and on anonymous routes), with the user's rights and without any filter on body or
-query. Equality is the default for routes added later. Exceptions (one list, each with its reason; only what needs
+query. Equality is the default for routes added later; rule [E-49](../KONZEPT.md#e-49) makes it binding for rights and
+attribution too, also for an agent with its own identity (§5.6). Exceptions (one list, each with its reason; only what needs
 the user's authenticator): `POST /v1/passkeys/register/begin`, `POST /v1/passkeys/register/finish` (creating a
 passkey is a WebAuthn `create()` ceremony; the agent tool opens the settings page in the user's browser instead),
 `POST /v1/me/recovery/begin` (starts a WebAuthn assertion; an agent replaces the recovery code with
@@ -361,8 +362,9 @@ commands and options as `agent-platform <group> --help` lists them):
 | `wg list|create|rename|grant|ungrant|archive|settings`, `wg placement [--device <id> [--vm <id>]|--auto]`, `repos list|allow|disallow --wg` | workgroups (`my_access`, `my_access_inherited`) and their default device (ADR-075), grants (`ungrant` acts on the explicit access only), the workgroup settings and allowed repositories |
 | `device list|assign|unassign|rename|invite`, `device assign --wg <id>|--org <id>`, `device unassign --org <id> --device <id>` | execution devices: the platform device from the verified platform log, an own computer through a device invitation; with their VMs and load, assigned to a workgroup or to the whole organization (ADR-075) |
 | `device add|remove --this-computer` | the computer the agent runs on as an own execution device (ADR-074): checks of the Mac (fixable ones opened, E-05), the release of the hub's download area verified with the release keys of this installation (`latest.json` signature and expiry, package digest), a device invitation (`--wg`, else the default workgroup), the code in a 0600 request file, **one** administrator dialog (`osascript`, the root script of `agent_runner.install.admin`; none when the caller already has the rights, E-27: as root the same script runs directly, after a successful `sudo -n true` under `sudo -n`; `admin` in the result names the way: `dialog`, `sudo`, `root`), then the public state `state.json` until the enrollment; `remove` unpairs (`remove` with rotations) and runs the helper's removal the same way (one dialog or none), printing `removed` and `leftovers`. `add` is run as the account that is to own the device (`invalid_argument` `owner_root`, `owner_not_regular` below user ID 501). Errors `mac_unsupported`, `release_unavailable`, `admin_cancelled`, `install_failed`, `device_installed`, `not_installed` |
-| `local install|start|list|open` (LCL-01, ADR-308, E-47) | local sessions on this Mac: `install` puts `DFX Agent.command` on the desktop (a double click opens Terminal with `local start --attach`), installing tmux with Homebrew and making the Mac a device (`device add`) when needed; `start [--wg <id>] [--attach]` creates a task with a local main session on this Mac (`POST /v1/tasks` with `local_session: true`) and the tmux session `s-<session>` running Claude Code on the private server `/tmp/dfx-agent-<uid>/tmux`, `--attach` attaches this terminal (closing it leaves Claude Code running); `list` names the local sessions (session, task, attached terminals); `open <session>` attaches this terminal or opens a Terminal window that does. Errors `tmux_missing`, `device_missing`, `local_unavailable` |
+| `local install|start|list|open` (LCL-01, ADR-308, E-47) | local sessions on this Mac: `install` puts `DFX Agent.command` on the desktop (a double click opens Terminal with `local start --attach`), installing tmux with Homebrew and making the Mac a device (`device add`) when needed; `start [--wg <id>] [--attach]` creates a task with a local main session on this Mac (`POST /v1/tasks` with `local_session: true`) and the tmux session `s-<session>` running `claude --session-id <session>` on the private server `/tmp/dfx-agent-<uid>/tmux` (its transcript is the session's text log on agent.dfx.swiss, E-46), `--attach` attaches this terminal (closing it leaves Claude Code running); `list` names the local sessions (session, task, attached terminals); `open <session>` attaches this terminal or opens a Terminal window that does. Errors `tmux_missing`, `device_missing`, `local_unavailable` |
 | `credentials list|set-api-key|set-mailbox|check|delete|rotate`, `claude login`, `github status|connect|disconnect|accounts|primary|remove|rewrap`, `github default set` | credentials sealed under `CK` on this computer, checks and logins through a device request, the `CK` rotation the web client's job runs; `github connect --token -` (ADR-065) reads an existing GitHub token from stdin only and sends it only inside the `github.connect` request sealed to the device, which checks and stores it; `github connect --from-gh` (KOR-65) does the same with the token of this computer's GitHub CLI login (`gh auth token --hostname github.com`; none: `github_login_missing`), so an agent connects GitHub without a browser in one command; `github connect --app oauth_app\|github_app` names the device flow (default: the device's preferred one, the OAuth App when set up); `github status` names login, scopes, source and whether the platform minted the token, `disconnect` whether the devices revoke it at GitHub |
+| `rules show|set|clear|sync` | the personal rules (ADR-344): `show` the stored text and version (`unverifiable` with a code when the record does not open), `set` stores Markdown from stdin (`invalid_argument`, reason `rules_invalid`, outside the contract), `clear` deletes them; `set`, `clear` and `sync` keep `~/.claude/rules/agent-dfx-swiss.md` (or `$CLAUDE_CONFIG_DIR/rules/`) in line for the Claude Code sessions of this computer, `claude watch` runs `sync` every round |
 | `github accounts`, `github connect --org|--identity|--signing-key`, `github primary|remove --identity`, `github default set --org|--wg`, `task create --github-identity`, `task github-identity` (KOR-47, ADR-078) | the GitHub identities like the web client: own accounts opened and checked on this computer, company accounts by metadata only (no client opens them, KM-35); a company connection's answered body is sealed under a fresh epoch of the organization's credential key for its devices and stored; defaults and the task's account; `task operations` names the account and the triggering human |
 | `diagnose [--task <id>]` | why a task does not start: device, assignment, model access, credentials (incl. expiry), last transition, with `reason` and `next` from fixed lists |
 | `task list|create|prompt|show|follow|close|operations|overview|charges|github-identity|model-consent` | tasks sealed and opened on the user's computer like the web client (`task.meta` with the derived title and `prompt` under the workgroup's current epoch, signed by the identity; reading runs the reader checks and opens with the user's own workgroup key; `--text -` reads stdin; the chat includes the work VM runs and states and the guest's `session.error` events, and folds the `waiting` status events of held operations into one card per reason and addressee (`for_user`, else the task owner) with its state and, for that person, the next step: `github connect`, or for a repository the connection does not reach (`github_access`, KOR-65) the `action` and the link (`url`) of the one step (install the GitHub App, request an organisation's approval, authorise SSO, create a token, open the repository) (ADR-066); `show` gives the task's runtime; `follow` returns the new chat events after a position and `next_after` for the next call, waiting up to `--wait` seconds for the first), the operations with their verified events, the overview of every readable workgroup, the task's charges per session (`GET /v1/tasks/{task}/charges`, KOR-31); `model-consent`: the task may continue on DFX access while its owner's own subscription is used up (`POST /v1/tasks/{task}/model-consent`, the card `quota_choice`, ADR-081 §5) |
@@ -581,6 +583,51 @@ task owner of a running main session for which `GET /v1/sessions/{id}/orchestrat
 | A session (or the user's agent) makes itself the orchestrator | request, confirmation and handover only from the task owner's browser session; the confirmation needs the pairing-tagged passkey login | – |
 | A session outside the private organization or on an org device | refused by the hub and not offered by the page | – |
 | Handover withheld or replayed | pairing single-use, claim deadline 120 s, claim bound to the agent key | denial only |
+
+## 11a. The hosted orchestrator (ADR-320)
+
+The menu entry **Orchestrator** (every signed-in user; desktop navigation below Home and Tasks, the phone's bottom bar)
+opens `/orchestrator`. The page shows only the progress ("Orchestrator wird gestartet …" and the step) and runs in the
+background (`core/agents/hosted.ts`):
+
+1. `GET /v1/me/orchestrator` (`user`, read audit `read.me.orchestrator`): `{orchestrator: null}` or `{task_id,
+   org_id, wg_id, task_state, created_at, session: {session_id, state, device_id} | null, agent: {agent_id, state} |
+   null}` – the newest main session of the task and that session's newest orchestrator agent (`state` as the agent
+   list shows it).
+2. None (or its task is closed): `POST /v1/tasks` in the default workgroup of the user's private organization (the
+   verified log, `privateOf`) with a fixed first prompt and `orchestrator: true`. The hub stores the row of
+   `hub.hosted_orchestrator` (one per user) and the task's snapshot of the built-in profile `orchestrator` in the
+   creating transaction, audit `task.create` with `orchestrator: true`; `409 id_conflict` (`detail.task_id`) while
+   another one is not closed, `409 orchestrator_unavailable` (`not_private`) outside the user's private organization,
+   `400 request_invalid` (`/orchestrator`) for a captured task or an analysis.
+3. The page waits for the main session (`working`/`idle`); a task whose main session ended gets the first prompt again.
+4. Unless the session's agent is active, the steps of §11 run without the dialog: request, keys, the browser's checks
+   (private organization, `fp`, `device_sig` under the device key of the verified platform log), the confirmation and
+   the signed handover. **No pairing-tagged login**: the hub accepts the confirmation of a pairing of the main session
+   of the user's own hosted orchestrator from the user's browser session (owner's decision, ADR-320 §2); every other
+   check of §11 stays. An expired sign-in is the normal sign-in (the route needs the unlocked identity).
+5. The page opens the task (`/o/{org}/t/{task}`, the Claude Code view).
+
+The task's profile `orchestrator` is never changed or cleared (`PUT /v1/tasks/{task}/agent-profile` → `403
+forbidden`, reason `orchestrator`). By the owner's decision of 2026-12-01 the orchestrator only captures tasks and
+manages other sessions (ADR-320 §3): its profile allows no operation type; the guest offers it no file tool, no
+`AskUserQuestion`, no web search and of the platform tools only `get_context`, `list_tasks`, `get_task`,
+`get_task_messages`, `get_notifications`, and its hook refuses every withheld tool; its agent tool runs only `task
+create|start|prompt|queue|show|follow|wait|list|overview|close` and `session show|stop|interrupt`; the hub admits its
+agent's writes only on `POST /v1/tasks`, `POST /v1/tasks/{task}/prompts`, `POST /v1/tasks/{task}/prompts/{event}/withdraw`,
+`POST /v1/tasks/{task}/close` and `POST /v1/sessions/{session}/control`, and the runner's relay the same; the profile
+is sent with every start of the agent, also a resume. The harness block "Hosted orchestrator" names the fixed
+instructions.
+
+**Lifetime.** A suspend of the hosted orchestrator's main session does not revoke its agent (the keys stay on the
+stopped VM's disk; the guest serves the tool again once the session runs). The runner keeps the claimed orchestrator's
+state sealed under the owner's `CK` on the device and puts it into the guest of the session's next VM after a VM switch
+(05-runner.md §17.7). Stopped and failed revoke as in §11.5.
+
+| Threat | Protection | Residual risk |
+|---|---|---|
+| A script in the user's unlocked tab makes the hosted session the orchestrator without a gesture | only the user's own hosted orchestrator's session, in the user's private organization, on a platform device, with the device's signature checked; the unlocked identity signs everything anyway | the confirmation of intent by a gesture is given up for this session kind (owner's decision) |
+| A device of another org reads the moved state | sealed under the owner's `CK`, kept only on the executing device, never at the hub | `CK`-eligible devices of the owner could open a copy they obtained |
 
 ## 12. Rollout and rollback
 

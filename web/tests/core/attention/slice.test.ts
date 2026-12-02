@@ -48,8 +48,9 @@ describe('validation', () => {
     expect(isAttentionRow(record('t'))).toBe(true);
     expect(isAttentionRow(record('t', { ref_kind: null, ref_id: null }))).toBe(true);
     expect(isAttentionRow(record('t', { ref_kind: 'session' }))).toBe(true);
+    expect(isAttentionRow(record('t', { reason: 'assigned', ref_kind: 'user' }))).toBe(true);
     expect(isAttentionRow(record('t', { reason: 'quota_choice', wait_until: at(5) }))).toBe(true);
-    expect(isAttentionRow(record('t', { reason: 'quota_wait', category: 'working', wait_until: null }))).toBe(true);
+    expect(isAttentionRow(record('t', { reason: 'quota_wait', category: 'blocked', wait_until: null }))).toBe(true);
     for (const bad of [
       { task_id: '' },
       { category: 'later' },
@@ -228,7 +229,7 @@ describe('the overview of the open tasks', () => {
     const cases: [Partial<AttentionRow>, Overview | null][] = [
       [{ category: 'working', reason: 'working' }, 'working'],
       [{ category: 'working', reason: 'queued' }, 'working'],
-      [{ category: 'working', reason: 'quota_wait' }, 'working'],
+      [{ category: 'blocked', reason: 'quota_wait' }, 'no_agent'],
       [{ category: 'needs_decision', reason: 'question' }, 'waiting'],
       [{ category: 'needs_decision', reason: 'approval' }, 'waiting'],
       [{ category: 'needs_decision', reason: 'device_missing' }, 'waiting'],
@@ -323,6 +324,10 @@ describe('narrowed groups', () => {
     expect(matches(mine, record('a'), { a: 'other' })).toBe(false);
     expect(matches(mine, record('a'), {})).toBe(false);
     expect(matches(mine, record('a', { category: 'blocked' }), { a: 'me' })).toBe(false);
+    // a task captured for another person waits for that person, not for its owner (ADR-351)
+    const assigned = (person: string) => record('p', { reason: 'assigned', ref_kind: 'user', ref_id: person });
+    expect(matches(mine, assigned('me'), { p: 'other' })).toBe(true);
+    expect(matches(mine, assigned('other'), { p: 'me' })).toBe(false);
     expect(matches(today, record('d', { category: 'done', since: at(2) }), {})).toBe(true);
     expect(matches(today, record('d', { category: 'done', since: at(1) }), {})).toBe(false);
   });

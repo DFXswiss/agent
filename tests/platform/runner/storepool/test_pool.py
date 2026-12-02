@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import os
 import threading
 import time
 from types import SimpleNamespace
@@ -17,14 +18,18 @@ from psycopg_pool import PoolTimeout
 from agent_runner.doctor import checks
 from agent_runner.errors import RunnerError
 from agent_runner.metrics import textfile
+from agent_runner.sessions.gate import QueueState
 from agent_runner.store import pool as store_pool
 from agent_runner.store.pool import (
     LOCK_WAITS_WARN,
     NAME,
     READ_CONNECTIONS,
     READ_NAME,
+    READ_WAIT_S,
     SESSION_CONNECTIONS,
     SIZE_KEY,
+    WARM_CONNECTIONS,
+    WRITE_WAIT_S,
     PoolStats,
     open_pool,
     open_store,
@@ -38,9 +43,32 @@ from agent_runner.sync.outbox import LOCK_ID as OUTBOX_LOCK_ID
 from ..metrics.test_sinks import snapshot
 
 
-def test_the_size_follows_the_setting_or_the_daemon_tasks() -> None:
-    assert store_size(None, 21) == 21 + SESSION_CONNECTIONS
-    assert store_size(12, 21) == 12
+def test_the_size_follows_the_setting_or_the_daemon_tasks_and_the_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    """HOT-42, owner 2026-12-01: no fixed share for the sessions - one connection per GiB of the host's memory (the
+    platform device of 512 GiB: 512, a Mac mini of 32 GB keeps the 32 of before)."""
+    assert store_size(None, 21, 512 * 1024) == 21 + 512
+    assert store_size(None, 21, 32 * 1024) == 21 + SESSION_CONNECTIONS
+    assert store_size(None, 21, 8 * 1024) == 21 + SESSION_CONNECTIONS  # never below the share of before
+    assert store_size(12, 21, 512 * 1024) == 12
+    monkeypatch.setattr(store_pool, "host_mib", lambda: 64 * 1024)
+    assert store_size(None, 21) == 21 + 64
+    # the read lane takes a quarter, at least READ_CONNECTIONS
+    assert store_pool.read_connections(533) == 133
+    assert store_pool.read_connections(20) == READ_CONNECTIONS
+    # the cluster is started with room for the pools, the commands beside the daemon and PostgreSQL's reserve
+    assert store_pool.server_connections(533) == 533 + store_pool.OUTSIDE_RESERVE + store_pool.SUPERUSER_RESERVE
+
+
+def test_the_hosts_memory_is_read_from_the_system(monkeypatch: pytest.MonkeyPatch) -> None:
+    pages = {"SC_PHYS_PAGES": 128 * 1024 * 1024, "SC_PAGE_SIZE": 4096}
+    monkeypatch.setattr(os, "sysconf", lambda name: pages[name])
+    assert store_pool.host_mib() == 512 * 1024
+
+    def broken(name: str) -> int:
+        raise ValueError(name)
+
+    monkeypatch.setattr(os, "sysconf", broken)
+    assert store_pool.host_mib() == 0
 
 
 def test_the_daemon_pools_have_a_read_lane_and_tell_doctor_their_size(store_dsn: str) -> None:
@@ -49,6 +77,8 @@ def test_the_daemon_pools_have_a_read_lane_and_tell_doctor_their_size(store_dsn:
         pool = await open_store(store_dsn, 20, log=log)
         reads = reader(pool)
         assert (pool.max_size, reads.max_size, reads.name) == (20 - READ_CONNECTIONS, READ_CONNECTIONS, READ_NAME)
+        # HOT-42: warm connections, and a peak waits in the pool's queue instead of failing after the default 30 s
+        assert (pool.min_size, pool.timeout, reads.timeout) == (WARM_CONNECTIONS, WRITE_WAIT_S, READ_WAIT_S)
         assert log.getvalue() == f"runner.store pool write={20 - READ_CONNECTIONS} read={READ_CONNECTIONS}\n"
         async with pool.connection() as conn:
             row = await (
@@ -60,7 +90,13 @@ def test_the_daemon_pools_have_a_read_lane_and_tell_doctor_their_size(store_dsn:
             )
             assert await cur.fetchone() == (NAME,)
             [main, lane] = stats(pool)
-            assert (main.name, main.in_use, main.size, lane.name, lane.in_use) == (NAME, 1, 16, READ_NAME, 0)
+            assert (main.name, main.in_use, main.size, lane.name, lane.in_use) == (
+                NAME,
+                1,
+                20 - READ_CONNECTIONS,
+                READ_NAME,
+                0,
+            )
         await pool.close()
         assert pool.closed
         assert reads.closed
@@ -157,6 +193,15 @@ def test_the_textfile_names_the_store_connections() -> None:
     assert 'agent_runner_store_connection_requests_waiting{pool="agent-runner"} 3' in text
     assert 'agent_runner_store_connection_timeouts_total{pool="agent-runner"} 1' in text
     assert "agent_runner_store_connections" not in textfile.render(textfile.metrics_of(snapshot()))
+
+
+def test_the_textfile_shows_the_queue_of_session_starts() -> None:
+    queue = QueueState(running=4, waiting=7, longest_wait_s=12.5)
+    text = textfile.render(textfile.metrics_of(snapshot(starts=queue)))
+    assert 'agent_runner_device_session_starts{state="running"} 4' in text
+    assert 'agent_runner_device_session_starts{state="waiting"} 7' in text
+    assert "agent_runner_device_session_start_wait_seconds_max 12.5" in text
+    assert "agent_runner_device_session_starts" not in textfile.render(textfile.metrics_of(snapshot()))
 
 
 def facts(**overrides: Any) -> checks.StoreFacts:

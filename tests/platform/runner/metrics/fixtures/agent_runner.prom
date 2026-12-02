@@ -19,22 +19,22 @@ agent_runner_device_outbox_held 0
 # HELP agent_runner_device_outbox_held_scopes Scopes whose outbox queue waits.
 # TYPE agent_runner_device_outbox_held_scopes gauge
 agent_runner_device_outbox_held_scopes 0
-# HELP agent_runner_device_vm_slots VM slots of the device memory budget (total).
+# HELP agent_runner_device_vm_slots VMs of the default size the RAM above the reserve holds (from the bytes, ADR-364).
 # TYPE agent_runner_device_vm_slots gauge
 agent_runner_device_vm_slots 8
-# HELP agent_runner_device_vm_slots_free Free VM slots.
+# HELP agent_runner_device_vm_slots_free VMs of the default size that fit into the really free room now (ADR-364).
 # TYPE agent_runner_device_vm_slots_free gauge
 agent_runner_device_vm_slots_free 6
 # HELP agent_runner_device_vm_memory_budget_bytes Memory budget for VMs.
 # TYPE agent_runner_device_vm_memory_budget_bytes gauge
 agent_runner_device_vm_memory_budget_bytes 68719476736
-# HELP agent_runner_device_vm_memory_used_bytes VM memory in use from the budget.
+# HELP agent_runner_device_vm_memory_used_bytes Memory the host really uses (vm_stat; the promise when unmeasured).
 # TYPE agent_runner_device_vm_memory_used_bytes gauge
 agent_runner_device_vm_memory_used_bytes 17179869184
 # HELP agent_runner_device_pool_ready Warm pool VMs ready for assignment.
 # TYPE agent_runner_device_pool_ready gauge
 agent_runner_device_pool_ready 1
-# HELP agent_runner_device_capacity_low 1 when less than 10 % of the VM slots are free.
+# HELP agent_runner_device_capacity_low 1 when the host is really short: under 10 % of the RAM above the reserve free, or CPU over its bound.
 # TYPE agent_runner_device_capacity_low gauge
 agent_runner_device_capacity_low 0
 # HELP agent_runner_device_vms_broken Workgroup VMs set aside after a failed restart (kept for the analysis, replaced for their sessions).
@@ -46,6 +46,9 @@ agent_runner_device_verify_failures_total 2
 # HELP agent_runner_device_metrics_dropped_total Metric samples dropped because they were older than 48 h before they could be pushed to the hub.
 # TYPE agent_runner_device_metrics_dropped_total counter
 agent_runner_device_metrics_dropped_total 0
+# HELP agent_runner_device_outbox_rejected_total Outbox items the hub refused (rejected); the runner log names kind, code and for sessions both states.
+# TYPE agent_runner_device_outbox_rejected_total counter
+agent_runner_device_outbox_rejected_total 0
 # HELP agent_runner_vm_start_failures_total Failed attempts to clone or start a Lima VM.
 # TYPE agent_runner_vm_start_failures_total counter
 agent_runner_vm_start_failures_total 1
@@ -69,12 +72,21 @@ agent_runner_operator_github_connects_total 0
 # HELP agent_runner_operator_github_connect_failures_total GitHub connections with the operator's GitHub token that failed.
 # TYPE agent_runner_operator_github_connect_failures_total counter
 agent_runner_operator_github_connect_failures_total 0
+# HELP agent_runner_device_reads_slow_total Platform calls of sessions (reads, work VM calls, operation requests) taken or answered more than 30 s late.
+# TYPE agent_runner_device_reads_slow_total counter
+agent_runner_device_reads_slow_total 0
 # HELP agent_runner_workvm_starts_total Work VMs started (from the warm pool or cloned on demand).
 # TYPE agent_runner_workvm_starts_total counter
 agent_runner_workvm_starts_total 3
 # HELP agent_runner_workvm_cold_starts_total Work VMs cloned and booted on demand (not from the warm pool).
 # TYPE agent_runner_workvm_cold_starts_total counter
 agent_runner_workvm_cold_starts_total 1
+# HELP agent_runner_device_start_timeouts_total Session starts ended because the agent made no progress or took too long (agent_start_timeout).
+# TYPE agent_runner_device_start_timeouts_total counter
+agent_runner_device_start_timeouts_total 0
+# HELP agent_runner_workvm_start_failures_total Work VM starts that failed in Lima or in the ready check (new, stopped and pool VMs).
+# TYPE agent_runner_workvm_start_failures_total counter
+agent_runner_workvm_start_failures_total 0
 # HELP agent_runner_workvm_start_queue_seconds_total Seconds work VM starts spent waiting in the capacity queue for a free slot, RAM and disk.
 # TYPE agent_runner_workvm_start_queue_seconds_total counter
 agent_runner_workvm_start_queue_seconds_total 0.5

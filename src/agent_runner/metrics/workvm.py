@@ -26,7 +26,8 @@ listing fails is left out of the host values (`runner.metrics workvm_list_failed
 Start phases (device counters of 08-monitoring.md section 3, read from `WorkVms.start_times`): the number of VM starts
 (`agent_runner_workvm_starts_total`), of those cloned on demand (`agent_runner_workvm_cold_starts_total`), and the
 summed seconds of each phase (`agent_runner_workvm_start_<phase>_seconds_total`, phases `queue`, `clone`, `boot`,
-`ready`), so a slow cold start can be attributed (`rate` of a phase over `rate` of the starts is its mean). Without the
+`ready`), so a slow cold start can be attributed (`rate` of a phase over `rate` of the starts is its mean), and the
+starts that failed (`agent_runner_workvm_start_failures_total`, HOT-42: new, stopped and pool VMs). Without the
 daemon's work VMs every value is 0.
 """
 
@@ -39,7 +40,7 @@ from datetime import datetime
 from typing import Any
 
 from agent_runner.metrics import vm
-from agent_runner.metrics.memory import VmMemory, Watch, parse_proc
+from agent_runner.metrics.memory import Judged, VmMemory, Watch, parse_proc
 from agent_runner.metrics.probes import Tools
 from agent_runner.vm.lima import Instance, LimaError
 from agent_runner.workvm import records
@@ -95,6 +96,11 @@ def starts(context: Any, _dropped: int) -> int:
 def cold_starts(context: Any, _dropped: int) -> int:
     """`agent_runner_workvm_cold_starts_total` (module docstring)."""
     return _start_times(context).cold
+
+
+def start_failures(context: Any, _dropped: int) -> int:
+    """`agent_runner_workvm_start_failures_total` (module docstring)."""
+    return _start_times(context).failures
 
 
 def start_seconds(phase: str) -> Callable[[Any, int], float]:

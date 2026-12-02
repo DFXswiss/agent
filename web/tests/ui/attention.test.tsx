@@ -1,12 +1,12 @@
 // U-WEB-ui-attention (the start page, KOR-39): the home of an organization in jsdom against the core test world – the
 // one overview of all tasks at the top (one set of tiles over every org, every open task in exactly one, their sum,
-// "Finished today", the list of exactly a tile's tasks right below, the other orgs), the entries of a list (reason in
-// plain words, owner, agent state, time in the list, helpers), the actions without opening the task (answer, approve /
-// decline with the exact prompt, try again, continue, connect, model settings, assign a computer or who can), read-only
-// users without controls, entries of unknown or unreadable tasks, the agent tree, the window of a long list, live
-// frames, reconnects, errors, the suggestions, the Home badge and the notification text. The Playwright specs run the
-// same page against the hub.
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+// "Finished today", the list of exactly a tile's tasks right below, the other orgs), the subscriptions that need their
+// owner first in "Needs a decision", the entries of a list (reason in plain words, owner, agent state, time in the
+// list, helpers), the actions without opening the task (answer, approve / decline with the exact prompt, try again,
+// continue, connect, model settings, assign a computer or who can), read-only users without controls, entries of
+// unknown or unreadable tasks, the agent tree, the window of a long list, live frames, reconnects, errors, the
+// suggestions, the Home badge and the notification text. The Playwright specs run the same page against the hub.
+import { act, cleanup as cleanupAll, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -29,7 +29,6 @@ import { AttentionBadge } from '../../src/ui/screens/home/Badge';
 import { HomeScreen, shownTile } from '../../src/ui/screens/home/HomeScreen';
 import { nav } from '../../src/ui/screens/home/nav';
 import { OTHER_ORGS_MS } from '../../src/ui/screens/home/Overview';
-import { REFRESH_MS as QUOTA_REFRESH_MS } from '../../src/ui/screens/home/QuotaCounter';
 import { NotificationText } from '../../src/ui/screens/notifications/text';
 import { durationLabel } from '../../src/ui/screens/tasks/TaskItem';
 import { AppEnvProvider } from '../../src/ui/shell/context';
@@ -231,6 +230,78 @@ describe('situation view', () => {
       'No agent is running.',
       'Nothing has finished today yet.',
     ]);
+  });
+
+  it('puts a subscription that needs its owner first into "Needs a decision" and counts it in its tile', async () => {
+    const SUB = '0190f000-0000-7000-8000-0000000006a1';
+    const at = '2026-11-21T00:00:00.000Z';
+    const need = { cause: 'token_expired', blocker: 'human_check', since: at };
+    const listed = (needs: boolean) => ({
+      subscriptions: [
+        {
+          id: SUB,
+          owner_id: 'x',
+          primary: false,
+          version: 1,
+          epoch: 1,
+          created_at: at,
+          updated_at: at,
+          reading: { fetched_at: at, device_id: null, unreadable: true, windows: [] },
+          need: needs ? need : null,
+        },
+      ],
+    });
+    const tile = () => screen.getByTestId('overview.count.waiting');
+    // only the subscription asks: the list is not empty, the tile counts it (2 tasks of the summary + 1), the sum of the
+    // open tasks does not (it is no task)
+    const t = await world();
+    t.client.on('GET /v1/me/subscriptions', () => listed(true));
+    t.client.on(`GET /v1/subscriptions/${SUB}`, () => {
+      throw new HubError('forbidden', 403);
+    });
+    const router = mount(t);
+    const group = screen.getByTestId('attention.group.needs_decision');
+    const entry = await within(group).findByTestId('attention.subscription');
+    expect(entry).toHaveAttribute('data-key', SUB);
+    expect(entry).toHaveTextContent('Check needed – pass the check now');
+    expect(within(entry).getByTestId('subscriptions.need.action')).toHaveAttribute(
+      'href',
+      `/subscriptions?login=${SUB}`,
+    );
+    await waitFor(() => expect(tile()).toHaveAttribute('data-count', '3'));
+    expect(screen.getByTestId('overview.total')).toHaveAttribute('data-count', '8');
+    expect(within(group).queryByTestId('attention.empty')).toBeNull();
+    // the list of another tile shows no subscription; the first tile shows it again
+    fireEvent.click(screen.getByTestId('overview.count.working'));
+    expect(router.state.location.search).toBe('?show=working');
+    expect(await screen.findByTestId('attention.empty')).toBeInTheDocument();
+    expect(screen.queryByTestId('attention.subscription')).toBeNull();
+    fireEvent.click(tile());
+    expect(await screen.findByTestId('attention.subscription')).toBeInTheDocument();
+    // with a task as well: the subscription stands first
+    const both = await world((w) => ({ needs_decision: [item(w, 'q', { reason: 'question' })] }));
+    both.client.on('GET /v1/me/subscriptions', () => listed(true));
+    both.client.on(`GET /v1/subscriptions/${SUB}`, () => {
+      throw new HubError('forbidden', 403);
+    });
+    cleanupAll();
+    mount(both);
+    const second = screen.getByTestId('attention.group.needs_decision');
+    const lead = await within(second).findByTestId('attention.subscriptions');
+    const list = await within(second).findByTestId('attention.list');
+    expect(lead.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // a subscription that needs nothing asks nobody: the empty list says so
+    const none = await world();
+    none.client.on('GET /v1/me/subscriptions', () => listed(false));
+    none.client.on(`GET /v1/subscriptions/${SUB}`, () => {
+      throw new HubError('forbidden', 403);
+    });
+    cleanupAll();
+    mount(none);
+    const third = screen.getByTestId('attention.group.needs_decision');
+    expect(await within(third).findByTestId('attention.empty')).toHaveTextContent('Nothing waits for a decision.');
+    await waitFor(() => expect(tile()).toHaveAttribute('data-count', '2'));
+    expect(within(third).queryByTestId('attention.subscription')).toBeNull();
   });
 
   it('answers a question from the view and reports a failed send', async () => {
@@ -524,8 +595,8 @@ describe('model quota (ADR-081)', () => {
         item(w, Q, { reason: 'quota_choice', ref_id: null, ref_kind: null, wait_until: UNTIL }),
         item(w, A, { reason: 'quota_choice', ref_id: null, ref_kind: null }, { owner_id: other }),
       ],
-      working: [
-        item(w, E, { category: 'working', reason: 'quota_wait', ref_id: null, ref_kind: null, wait_until: UNTIL }),
+      'overview:no_agent': [
+        item(w, E, { category: 'blocked', reason: 'quota_wait', ref_kind: 'session', wait_until: UNTIL }),
       ],
     }));
     t.client.on(`POST /v1/tasks/${Q}/model-consent`, () => ({ task_id: Q, model_consent: true }));
@@ -560,8 +631,9 @@ describe('model quota (ADR-081)', () => {
     expect(t.client.of('PUT /v1/me/settings')[0]!.body).toMatchObject({
       fallback: { own_to_dfx: true, operator_to_platform: true },
     });
-    // a task waiting for model quota goes on by itself: it is running and offers nothing to do
-    fireEvent.click(screen.getByTestId('overview.count.working'));
+    // a task waiting for model quota goes on by itself: no agent works on it, so it is never "Running" - it says
+    // why and until when, and offers nothing to do (2026-12-01)
+    fireEvent.click(screen.getByTestId('overview.count.no_agent'));
     await waitFor(() => expect(within(entry(E)).getByTestId('attention.item.reason')).toBeInTheDocument());
     expect(within(entry(E)).getByTestId('attention.item.reason')).toHaveTextContent(
       `Waiting for model quota – continues at ${clock(UNTIL)}`,
@@ -569,40 +641,15 @@ describe('model quota (ADR-081)', () => {
     expect(within(entry(E)).queryByTestId('attention.actions')).toBeNull();
   });
 
-  it('counts the subscriptions in the head of the view and hides the counter without any', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    const t = await world();
-    let answer: () => unknown = () => QUOTAS;
-    t.client.on(`GET /v1/orgs/${t.org}/quotas`, () => answer());
+  it('shows no second count of the subscriptions above "My subscriptions" (ADR-091 section 3b)', async () => {
+    const t = await world((w) => ({ needs_decision: [item(w, Q)] }));
+    // a hub of an older release still answers with its count of the own subscription and the token files
+    t.client.on(`GET /v1/orgs/${t.org}/quotas`, () => QUOTAS);
     mount(t);
-    const counter = await screen.findByTestId('attention.quotas');
-    expect(counter).toHaveTextContent(`Subscriptions: 2 available · 1 used up – next release ${clock(UNTIL)}`);
-    expect(counter).toHaveAttribute('href', '/settings#model-quotas');
-    answer = () => ({ ...QUOTAS, summary: { usable: 0, exhausted: 3, next_release: null } });
-    await act(async () => {
-      vi.advanceTimersByTime(QUOTA_REFRESH_MS);
-    });
-    await waitFor(() =>
-      expect(screen.getByTestId('attention.quotas')).toHaveTextContent('Subscriptions: 0 available · 3 used up'),
-    );
-    expect(screen.getByTestId('attention.quotas').className).toContain('text-red-800');
-    answer = () => ({ ...QUOTAS, summary: { usable: 0, exhausted: 0, next_release: null } });
-    await act(async () => {
-      vi.advanceTimersByTime(QUOTA_REFRESH_MS);
-    });
-    await waitFor(() => expect(screen.queryByTestId('attention.quotas')).toBeNull());
-    answer = () => QUOTAS;
-    await act(async () => {
-      vi.advanceTimersByTime(QUOTA_REFRESH_MS);
-    });
-    await screen.findByTestId('attention.quotas');
-    answer = () => {
-      throw new HubError('not_found', 404);
-    };
-    await act(async () => {
-      vi.advanceTimersByTime(QUOTA_REFRESH_MS);
-    });
-    await waitFor(() => expect(screen.queryByTestId('attention.quotas')).toBeNull());
+    await waitFor(() => expect(screen.getAllByTestId('attention.item')).toHaveLength(1));
+    expect(screen.queryByTestId('attention.quotas')).toBeNull();
+    expect(screen.queryByText(/available · \d+ used up/)).toBeNull();
+    expect(t.client.of(`GET /v1/orgs/${t.org}/quotas`)).toHaveLength(0);
   });
 });
 

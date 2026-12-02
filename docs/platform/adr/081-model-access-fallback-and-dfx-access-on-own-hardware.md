@@ -1,15 +1,14 @@
 # ADR-081: Model access with fallback, visible quotas and DFX access on own hardware
 
 Status: Accepted (2026-11-24, after a review of the draft with fresh context). Amends ADR-010 (selection), ADR-052 §4, §6 and Consequences (operator subscriptions:
-
-- KONZEPT: §4 Punkt 4, §6 Punkt 2, Idee 45, Idee 46, E-02, E-04, E-05, E-07, E-11, E-19, A4
-- Deviates from DESIGN.md: no
-- Summary: Model access with fallback, visible quotas and DFX access on own hardware: a used-up subscription is passed over within its cost class (never silently from own to paid DFX access: a setting or the card `quota_choice`), exhaustion confirmed by the provider and kept across restarts, waits that name their time and continue by themselves, quotas of own and operator subscriptions per organization, a limited provider key per org device booked from the provider's figures
-
 exhaustion moves running sessions, blocks survive a restart, the operator's subscriptions are polled), ADR-062 §1 and
 §3 (case "own hardware + DFX access" is reachable and is booked from the provider's figures) and ADR-076 §1 (two new
 attention reasons). §8 added 2026-11-30 (HOT-39): no own subscription of an account that is already an organization's
 subscription.
+
+- [KONZEPT](../KONZEPT.md): [§4 Punkt 4](../KONZEPT.md#k-4-b4), [§6 Punkt 2](../KONZEPT.md#k-6-b2), [Idee 45](../KONZEPT.md#k-idee-45), [Idee 46](../KONZEPT.md#k-idee-46), [E-02](../KONZEPT.md#e-02), [E-04](../KONZEPT.md#e-04), [E-05](../KONZEPT.md#e-05), [E-07](../KONZEPT.md#e-07), [E-11](../KONZEPT.md#e-11), [E-19](../KONZEPT.md#e-19), [A4](../KONZEPT.md#a-4)
+- Deviates from DESIGN.md: no
+- Summary: Model access with fallback, visible quotas and DFX access on own hardware: a used-up subscription is passed over within its cost class (never silently from own to paid DFX access: a setting or the card `quota_choice`), exhaustion confirmed by the provider and kept across restarts, waits that name their time and continue by themselves, quotas of own and operator subscriptions per organization, a limited provider key per org device booked from the provider's figures
 
 ## Context
 - Rule [E-02](../KONZEPT.md#e-02): the platform grows with devices **and model accesses** and reports clearly when
@@ -181,8 +180,9 @@ Reconcile step `model_fallback` (after `billing`, on every desired state and eve
   request was refused because the former subscription does not cover <model>. Continue the interrupted work."`.
 - **Human**: every switch writes the audit row `session.model_switched` (from/to access and model, cause, until;
   metadata only) and an in-app notification to the task's owner ("Modell gewechselt: … → …"); the task view shows the
-  line. A wait is the attention record of the task (ADR-076): `working/quota_wait` "Wartet auf Modellkontingent –
-  weiter um 14:05" when no person is needed, `needs_decision/quota_choice` "Dein Abo ist bis 14:05 erschöpft – mit
+  line. A wait is the attention record of the task (ADR-076): `blocked/quota_wait` "Wartet auf Modellkontingent –
+  weiter um 14:05" when no person is needed (counted under "No agent", never "Running": no agent works while it
+  waits; `working/quota_wait` before 2026-12-01), `needs_decision/quota_choice` "Dein Abo ist bis 14:05 erschöpft – mit
   DFX-Zugang weiterarbeiten?" when `dfx_choice` is set. The card offers "Mit DFX-Zugang weiterarbeiten" (`POST
   /v1/tasks/{task_id}/model-consent`, task writers; sets the task's consent, delivered as `model_consent` with the
   task's sessions; audited `task.model_consent`; CLI `agent-platform task model-consent --task ID`) and, to the
@@ -198,10 +198,14 @@ Reconcile step `model_fallback` (after `billing`, on every desired state and eve
   `ignored`), windows (or `readable: false`), `limited_at`, `until` – never a token. The hub keeps the newest snapshot
   per device (`hub.operator_quota`).
 - `GET /v1/orgs/{org_id}/quotas` (members of the org): the caller's own subscription, the operator's subscriptions when
-  the organization may use them (verified platform log, ADR-079), whether DFX access over OpenRouter is available, and
-  a summary (`usable`, `exhausted`, `next_release`). "Not readable" is shown honestly with the last observed limit
-  time. The web shows it in the organization settings ("Modellzugang und Kontingente") and as a counter in the
-  situation view; the CLI has `agent-platform quotas --org ORG` (E-04, `agent-parity.md`).
+  the organization may use them (verified platform log, ADR-079) and whether DFX access over OpenRouter is available.
+  "Not readable" is shown honestly with the last observed limit time. The web shows it in the organization settings
+  ("Modellzugang und Kontingente"); the CLI has `agent-platform quotas --org ORG` (E-04, `agent-parity.md`).
+  Corrected 2026-12-01 ([ADR-091](091-subscriptions-at-a-glance.md) §3b): the answer carried a summary (`usable`,
+  `exhausted`, `next_release`) over the own subscription and the token files, shown as the counter "Subscriptions: n
+  available · m used up" of the situation view; it never counted the further subscriptions the pool uses and
+  contradicted the provider line of "My subscriptions" right below it. Summary and counter are removed; the one count
+  is that provider line.
 - One rule per subscription (`agent_hub.models.quotas`, corrected 2026-11-26 with ADR-091 §3): its **binding window** is
   the window of the whole subscription with the highest use – a window whose reset has passed counts 0, the week on a
   tie (an operator subscription's `used_percent`/`resets_at` are those of it); it is **exhausted** by the rule of §2

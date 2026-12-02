@@ -18,13 +18,17 @@ Pre-check (after the identity resolution of ADR-078; no dedupe slot - every call
    `workspace_dirty`, push first); anything else is `workspace_dirty` naming up to 20 paths. The message tells the
    session to replace changes only after the person agreed.
 
-Executor: the trees of the merge base, the head and the base tip (`GET /git/commits/{sha}`, `GET
+Executor (HOT-43: in a slot of `heavy`, at most `LIMIT_S` seconds, else `timeout`; one log line per phase,
+`Progress`): the trees of the merge base, the head and the base tip (`GET /git/commits/{sha}`, `GET
 /git/trees/{tree}?recursive=1`; a truncated listing is `size_exceeded`), merged by `merge3.merge_entries`. The contents
 the result needs - every regular file of the result outside protected names, and the three versions of every file
-changed on both sides - come from the head's tarball, then the base's (each archive at most 512 MiB, read as untrusted
-through `tarsafe`), **each member checked against its blob SHA**; a member that is missing (protected names,
-`export-ignore`) or differs (`export-subst`) is read with `GET /git/blobs/{sha}` and checked as well (at most
-`MAX_BLOB_READS`, else `size_exceeded`). Contents are stored once per blob SHA in the scratch directory. Files changed
+changed on both sides - come first from the pre-check's export of the workspace (kept in the operation's scratch
+directory, already checked against the manifest), then, while more than `BLOB_READS_CHEAP` are missing, from the
+base's tarball and the head's (HOT-52: `archives.plain`, downloaded once per commit and kept, so every merge into the
+same base tip shares one download; each archive at most 512 MiB, read as untrusted through `tarsafe`), **each member
+checked against its blob SHA**; the rest is read with `GET /git/blobs/{sha}`, up to `BLOB_PARALLEL` at once, and
+checked as well (at most `MAX_BLOB_READS`, else `size_exceeded`). Contents are stored once per blob SHA in the scratch
+directory; a content GitHub sent once is never asked again (`quota.ResponseCache`). Files changed
 on both sides: `merge3.merge_text` for text (clean -> the merged version; conflict -> the version with markers,
 `content`, or for a protected name the head's version, `protected`), the head's version for anything else (`binary`,
 `protected` for a protected name). The merged regular files without protected names are written as one plain tar
@@ -47,15 +51,28 @@ import binascii
 import hashlib
 import io
 import os
-import sys
 import tarfile
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from agent_runner.github import access, checkout, gitobj, merge3, merge_prep, ops, snapshot, tarsafe
+from agent_runner import bulkio
+from agent_runner.github import (
+    access,
+    archives,
+    artefacts,
+    checkout,
+    gitobj,
+    heavy,
+    merge3,
+    merge_prep,
+    ops,
+    snapshot,
+    tarsafe,
+)
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.operations.extensions import (
@@ -71,6 +88,15 @@ from agent_runner.orgs.db import session as store_session
 MAX_CONFLICTS_LISTED = 1000
 MAX_PATHS_NAMED = 20
 MAX_BLOB_READS = 1000
+BLOB_READS_CHEAP = 20
+"""Missing contents read one by one before an archive is cheaper (HOT-52: one request instead of many)."""
+BLOB_PARALLEL = 8
+LIMIT_S = 600.0
+"""The time limit of the executor (HOT-43): a merge that takes longer fails with `timeout` instead of hanging."""
+TIMED_OUT = (
+    "The merge took longer than 10 minutes and was stopped; the workspace is unchanged unless the import had begun."
+    " Call github.merge_base again."
+)
 NOT_OPEN = "The pull request is not open."
 FORK = "The head branch of the pull request is in another repository (a fork); fixing its conflicts is not supported."
 NO_HISTORY = "The head and the base of the pull request have no common history."
@@ -157,21 +183,18 @@ def workspace_view(files: Mapping[str, tuple[str, str]]) -> dict[str, str]:
     }
 
 
-async def _exported(request: PrecheckRequest, repo: str) -> tuple[dict[str, str], list[str]]:
-    """`(path -> blob, skipped paths)` of the repository directory in the workspace (empty when it does not exist);
-    skipped are links, special and unreadable files and protected names the session created there."""
-    context, op_id = request.context, request.operation.id
-    snapshot.sweep(context)
-    scratch = snapshot.fresh(context, op_id)
+async def _export(request: PrecheckRequest, repo: str, scratch: Path) -> snapshot.Snapshot | None:
+    """One export of the repository directory into `scratch` (None when the directory does not exist)."""
+    context = request.context
     try:
         guest = await snapshot.guest_for(snapshot.env_of(context), request.session)
-        async with guest:
-            snap = await snapshot.take(guest, request.session.id, checkout.directory(repo), None, scratch)
+        async with guest, heavy.slot(context, "merge_base_export"):
+            return await snapshot.take(guest, request.session.id, checkout.directory(repo), None, scratch)
     except snapshot.NoGuest:
         raise CheckFailed("not_found", message="The session has no VM on this device.") from None
     except GuestRefused as error:
         if error.error == "not_found":
-            return {}, []
+            return None
         raise CheckFailed(snapshot.guest_code(error)[0], message="The workspace export failed.") from None
     except GuestError as error:
         raise CheckFailed(snapshot.guest_code(error)[0], message="The workspace export failed.") from None
@@ -179,8 +202,24 @@ async def _exported(request: PrecheckRequest, repo: str) -> tuple[dict[str, str]
         raise CheckFailed("size_exceeded", message="The workspace export is too large.") from None
     except snapshot.SnapshotInvalid:
         raise CheckFailed("upstream_error", message="The workspace export was not valid.") from None
-    finally:
-        snapshot.remove(context, op_id)
+
+
+async def _exported(request: PrecheckRequest, repo: str) -> tuple[dict[str, str], list[str]]:
+    """`(path -> blob, skipped paths)` of the repository directory in the workspace (empty when it does not exist);
+    skipped are links, special and unreadable files and protected names the session created there. The exported
+    contents stay in the operation's scratch directory (`blobs/`): the executor takes the head's files from there
+    instead of downloading the repository again (HOT-43); `snapshot.sweep` removes them when it never runs."""
+    context, op_id = request.context, request.operation.id
+    await bulkio.run(snapshot.sweep, context)
+    scratch = await bulkio.run(snapshot.fresh, context, op_id)
+    try:
+        snap = await _export(request, repo, scratch)
+    except BaseException:
+        await bulkio.run(snapshot.remove, context, op_id)
+        raise
+    if snap is None:
+        await bulkio.run(snapshot.remove, context, op_id)
+        return {}, []
     files = {path: found.blob for path, found in snap.files.items() if not tarsafe.protected(path)}
     skipped = [str(item["path"]) for item in snap.skipped] + sorted(set(snap.files) - set(files))
     return files, skipped
@@ -226,7 +265,8 @@ async def _protect(request: PrecheckRequest, github: GitHubClient, repo: str, pu
         if known.commit is None or await _pushed(github, repo, pull["head_sha"], known):
             return
         raise CheckFailed("workspace_dirty", message=UNPUSHED)
-    raise _dirty(sorted(path for path in set(files) | set(view) if files.get(path) != view.get(path)))
+    differ = (path for path in set(files) | set(view) if files.get(path) != view.get(path))
+    raise _dirty(sorted(path for path in differ if not artefacts.artefact(path)))
 
 
 async def check(request: PrecheckRequest) -> PrecheckResult:
@@ -240,7 +280,11 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
         merge_base = await _merge_base(github, repo, tip, pull["head_sha"])
         up_to_date = merge_base == tip
         if not up_to_date and not request.params.get("discard", False):
-            await _protect(request, github, repo, pull)
+            try:
+                await _protect(request, github, repo, pull)
+            except BaseException:
+                await bulkio.run(snapshot.remove, request.context, request.operation.id)
+                raise
     data = {**pull, "base_sha": tip, "merge_base_sha": merge_base, "up_to_date": up_to_date}
     return PrecheckResult(data=data)
 
@@ -257,6 +301,8 @@ class Store:
 
     def __post_init__(self) -> None:
         self.root.mkdir(mode=0o700, exist_ok=True)
+        # the contents the pre-check's export stored here (`snapshot.read_export`, each checked against its SHA)
+        self.known |= {path.name for path in self.root.iterdir() if ops.SHA_RE.fullmatch(path.name)}
 
     def path(self, sha: str) -> Path:
         return self.root / sha
@@ -302,20 +348,9 @@ def _copy(reader: Any, size: int, out: Any) -> str:
     return digest.hexdigest()
 
 
-async def _archive(github: GitHubClient, repo: str, sha: str, scratch: Path) -> Path:
-    """The tarball of a commit as a plain tar in the scratch directory."""
-    packed, plain = scratch / "archive.tar.gz", scratch / f"{sha}.tar"
-    with packed.open("wb") as out:
-        bounded = snapshot.Bounded(out, checkout.ARCHIVE_LIMIT)
-        await github.download(f"/repos/{repo}/tarball/{sha}", bounded.write, max_bytes=sys.maxsize)
-
-    def repack() -> None:
-        with packed.open("rb") as source, plain.open("wb") as target:
-            tarsafe.repack(source, target, limits=checkout.CONTENT_LIMITS)
-        packed.unlink()
-
-    await asyncio.to_thread(repack)
-    return plain
+async def _archive(context: Any, github: GitHubClient, repo: str, sha: str, scratch: Path) -> Path:
+    """The plain tar of a commit in the scratch directory (`archives.plain`: downloaded once, HOT-52)."""
+    return (await archives.plain(context, github, repo, sha, scratch / f"{sha}.tar")).path
 
 
 async def blob(github: GitHubClient, repo: str, sha: str) -> bytes:
@@ -397,21 +432,79 @@ def write_import(target: Path, files: Mapping[str, str], store: Store) -> None:
             out.addfile(tarsafe.member_info(path, "file", len(data)), io.BytesIO(data))
 
 
-async def _contents(
-    github: GitHubClient, repo: str, data: Mapping[str, Any], *, wanted: set[str], store: Store
-) -> None:
-    for sha in (data["head_sha"], data["base_sha"]):
-        if wanted <= store.known:
+async def _read_blobs(github: GitHubClient, repo: str, shas: list[str], store: Store) -> None:
+    """`GET /git/blobs/{sha}` for every SHA, at most `BLOB_PARALLEL` at once, each checked and stored."""
+    limit = asyncio.Semaphore(BLOB_PARALLEL)
+
+    async def one(sha: str) -> None:
+        async with limit:
+            content = await blob(github, repo, sha)
+        await bulkio.run(store.put, content)  # off the event loop's thread (HOT-52)
+
+    await asyncio.gather(*(one(sha) for sha in shas))
+
+
+class TooManyBlobs(Exception):
+    """More than `MAX_BLOB_READS` contents are still missing after the archives."""
+
+
+async def fill(
+    context: Any, github: GitHubClient, repo: str, commits: tuple[str, ...], *, wanted: set[str], store: Store
+) -> str:
+    """Fill `store` with every wanted content; the way it took (`source` of the log line, HOT-43, HOT-52).
+
+    The pre-check's export already holds the head's files (the workspace equals the head or a pushed state of it), so
+    usually only what the base changed is missing. Up to `BLOB_READS_CHEAP` missing contents are read one by one
+    (`GET /git/blobs`, each a request against the account's quota); more than that take the archives of `commits` in
+    order (`archives.plain`: one request, or none when the commit was read before - the tip of the base is shared by
+    every merge into it) until at most that many are missing, then the rest one by one (at most `MAX_BLOB_READS`,
+    else `TooManyBlobs`)."""
+    source = "local"
+    for sha in commits:
+        if len(wanted - store.known) <= BLOB_READS_CHEAP:
             break
-        plain = await _archive(github, repo, sha, store.root.parent)
-        await asyncio.to_thread(_take, store, plain, wanted)
-        plain.unlink()
+        source = "archive"
+        plain = await _archive(context, github, repo, sha, store.root.parent)
+        await bulkio.run(_take, store, plain, wanted)
+        await bulkio.run(plain.unlink)
     missing = sorted(wanted - store.known)
     if len(missing) > MAX_BLOB_READS:
-        raise OperationFailed("size_exceeded", message=TOO_MANY_BLOBS)
-    for sha in missing:
-        content = await blob(github, repo, sha)
-        store.put(content)
+        raise TooManyBlobs
+    if missing:
+        await _read_blobs(github, repo, missing, store)
+        source = "blobs" if source == "local" else source
+    return source
+
+
+async def _contents(
+    context: Any, github: GitHubClient, repo: str, data: Mapping[str, Any], *, wanted: set[str], store: Store
+) -> str:
+    """`fill` with the base's archive first (what is missing is mostly what the base changed), then the head's."""
+    try:
+        return await fill(context, github, repo, (data["base_sha"], data["head_sha"]), wanted=wanted, store=store)
+    except TooManyBlobs:
+        raise OperationFailed("size_exceeded", message=TOO_MANY_BLOBS) from None
+
+
+class Progress:
+    """Phase lines of one `github.merge_base` in the runner log (`runner.github merge_base_phase ...`): the phase,
+    the milliseconds since the start and a count, so a slow merge shows where its time goes."""
+
+    def __init__(self, ctx: OperationContext) -> None:
+        self.ctx = ctx
+        self.started = time.monotonic()
+        self.phases: list[str] = []
+
+    def elapsed_ms(self) -> int:
+        return int((time.monotonic() - self.started) * 1000)
+
+    def phase(self, name: str, **counts: object) -> None:
+        detail = "".join(f" {key}={value}" for key, value in counts.items())
+        self.phases.append(f"{name}:{self.elapsed_ms()}")
+        self.ctx.env.log(
+            f"runner.github merge_base_phase operation_id={self.ctx.operation.id} phase={name}"
+            f" elapsed_ms={self.elapsed_ms()}{detail}"
+        )
 
 
 async def _upload_hidden(
@@ -449,34 +542,70 @@ def _result(
     }
 
 
-async def merge_base(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
+@dataclass
+class Merged:
+    a: Files
+    b: Files
+    outcome: Outcome
+    files: dict[str, str]
+    imported: dict[str, int]
+
+
+async def _merge(ctx: OperationContext, github: GitHubClient, progress: Progress) -> Merged:
+    """Trees, contents, line merges and the import (module docstring), with phase lines."""
     params, data = ctx.params, ctx.data
     repo = str(params["repo"])
-    if data["up_to_date"]:
-        return _result(params, data, {}, {"files": 0, "bytes": 0})
     o = await tree_files(github, repo, data["merge_base_sha"])
     a = await tree_files(github, repo, data["head_sha"])
     b = await tree_files(github, repo, data["base_sha"])
     plan = await asyncio.to_thread(merge3.merge_entries, o, a, b)
-    snapshot.sweep(ctx.context)
-    scratch = snapshot.fresh(ctx.context, ctx.operation.id)
+    progress.phase("trees", files=len(a), content=len(plan.content))
+    await bulkio.run(snapshot.sweep, ctx.context)
+    scratch = snapshot.scratch_dir(ctx.context, ctx.operation.id)
+    # the pre-check's export, when there was one
+    await bulkio.run(scratch.mkdir, mode=0o700, parents=True, exist_ok=True)
     try:
-        store = Store(scratch / "blobs")
-        await _contents(github, repo, data, wanted=_needed(plan, o, a, b), store=store)
+        store = await bulkio.run(Store, scratch / "blobs")
+        wanted = _needed(plan, o, a, b)
+        local = len(wanted & store.known)
+        source = await _contents(ctx.context, github, repo, data, wanted=wanted, store=store)
+        progress.phase("contents", wanted=len(wanted), local=local, source=source)
         labels = merge3.Labels(data["head_ref"], data["base_ref"])
         outcome = await asyncio.to_thread(lambda: resolve(plan, o, a, b, store=store, labels=labels))
         files = workspace_view(outcome.result)
         packed = scratch / "import.tar"
         await asyncio.to_thread(write_import, packed, files, store)  # the guest's import limits apply
         await _upload_hidden(github, repo, outcome.result, (a, b), store)
+        progress.phase("merged", conflicts=len(outcome.conflicts))
         imported = await checkout.import_tar(ctx, checkout.directory(repo), packed)
+        progress.phase("imported", files=imported["files"])
     except tarsafe.UnsafeArchive as error:
         code = "upstream_error" if error.code == "archive_invalid" else error.code
         raise OperationFailed(code, message="The repository archive was refused.") from None
     except snapshot.TooLarge:
         raise OperationFailed("size_exceeded", message=checkout.TOO_LARGE) from None
     finally:
-        snapshot.remove(ctx.context, ctx.operation.id)
+        await bulkio.run(snapshot.remove, ctx.context, ctx.operation.id)
+    return Merged(a, b, outcome, files, imported)
+
+
+async def merge_base(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
+    params, data = ctx.params, ctx.data
+    repo = str(params["repo"])
+    if data["up_to_date"]:
+        await bulkio.run(snapshot.remove, ctx.context, ctx.operation.id)
+        return _result(params, data, {}, {"files": 0, "bytes": 0})
+    progress = Progress(ctx)
+    try:
+        async with heavy.slot(ctx.context, "merge_base", ctx.env.log):
+            progress.phase("started")
+            async with asyncio.timeout(LIMIT_S):
+                merged = await _merge(ctx, github, progress)
+    except TimeoutError:
+        await bulkio.run(snapshot.remove, ctx.context, ctx.operation.id)
+        progress.phase("timed_out")
+        raise OperationFailed("timeout", message=TIMED_OUT) from None
+    a, outcome, files, imported = merged.a, merged.outcome, merged.files, merged.imported
     changed = {
         path: _entry(outcome.result.get(path))
         for path in set(outcome.result) | set(a)
@@ -505,7 +634,7 @@ async def merge_base(ctx: OperationContext, github: GitHubClient) -> dict[str, A
         )
     ctx.env.log(
         f"runner.github merge_base operation_id={ctx.operation.id} conflicts={len(outcome.conflicts)}"
-        f" changed={len(changed)}"
+        f" changed={len(changed)} elapsed_ms={progress.elapsed_ms()} phases={','.join(progress.phases)}"
     )
     return _result(params, data, outcome.conflicts, imported)
 

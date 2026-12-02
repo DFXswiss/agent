@@ -7,9 +7,10 @@ caller's audit rows (lock order of `agent_hub.sessions.taskstate`). It
 1. finds the session (`404 not_found`) and checks that it runs on the reporting device (`403 forbidden`);
 2. checks the reason: `failed` needs a session failure reason, every other state none or an error code
    (`400 request_invalid`);
-3. checks the state machine (`agent_hub.sessions.derive.step`): the current state again is no change
-   (`Applied.changed` False), a refused step raises `TransitionRefused` (`400 request_invalid`: the outbox
-   acknowledges such an item as `rejected`);
+3. checks the state machine (`agent_hub.sessions.derive.step`; for the runner's full current state after a refused
+   transition, `resync`, `derive.resync_step`, HOT-44): the current state again is no change (`Applied.changed`
+   False), a refused step raises `TransitionRefused` with the hub's and the reported state (`400 request_invalid`: the
+   outbox acknowledges such an item as `rejected` and names the hub's state in its result);
 4. appends `session_transition` (`at` = device clock, `received_at` = hub clock, `reported_by`), updates the session
    (`state`, `state_reason`, `ready_at` = receive time of the first `prompt_delivering`, `first_working_at` = receive
    time of the first `working`, `ended_at` for `stopped`/`failed`, reported `agent_version`/`model_access`/
@@ -21,7 +22,7 @@ caller's audit rows (lock order of `agent_hub.sessions.taskstate`). It
    record carries the wait);
 5. records the `session` frame (row + transition), the `task` frame and the signal `task.state` in `Applied.effects`;
    a session that ends (`stopped`, `failed`) or is suspended revokes its main orchestrator (`session_ended`) in the
-   same transaction
+   same transaction - a suspend of a hosted orchestrator's main session does not (ADR-320 section 4) -
    and ends the streams of its key after the commit (`agent_hub.agents.orchestrator.end_session`, ADR-082 section
    6.6);
 6. after a `stopped`: lets `agent_hub.sessions.prompts.carry_over` start the next main session for the prompts the
@@ -47,7 +48,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.agents import orchestrator
+from agent_hub.agents import hosted, orchestrator
 from agent_hub.agents.keys import key_id_of
 from agent_hub.errors import HubError
 from agent_hub.scheduler import load
@@ -61,6 +62,7 @@ from agent_hub.sessions.derive import (
     STATES,
     STOPPED,
     SUSPENDED,
+    resync_step,
     step,
 )
 from agent_hub.sessions.effects import Effects
@@ -103,10 +105,13 @@ _ERROR_CODE_RE = re.compile(r"[a-z][a-z0-9_]{0,63}")
 
 
 class TransitionRefused(HubError):
-    """A transition the state machine does not allow (`400 request_invalid`)."""
+    """A transition the state machine does not allow (`400 request_invalid`); `current` is the session's state at the
+    hub and `new` the reported one (HOT-44: the push names `current` in the item's result and both are logged)."""
 
-    def __init__(self) -> None:
+    def __init__(self, current: str | None = None, new: str | None = None) -> None:
         super().__init__("request_invalid")
+        self.current = current
+        self.new = new
 
 
 @dataclass(frozen=True)
@@ -224,8 +229,9 @@ def record(
         target=("session", session.id),
     )
     effects.org_frame(task.org_id, "session", rows.session_frame(connection, session.id))
-    if ends or state == SUSPENDED:
-        # a suspended VM holds no orchestrator keys either: the place is never held by a dead agent (ADR-082 §9.9)
+    if ends or (state == SUSPENDED and not hosted.keeps_on_suspend(connection, session.id)):
+        # a suspended VM holds no orchestrator keys either: the place is never held by a dead agent (ADR-082 §9.9);
+        # the hosted orchestrator keeps its keys across a pause (ADR-320 section 4)
         for user, agent in orchestrator.end_session(connection, session.id, received_at):
             effects.close_keys(user, [key_id_of(agent)])
             # the guest ends the orchestrator and deletes its keys (`orchestrators` step `revoked`); a session with an
@@ -282,11 +288,13 @@ def apply(
     model_access: str | None = None,
     model_id: str | None = None,
     wait: tuple[datetime | None, bool] = NO_WAIT,
+    resync: bool = False,
 ) -> Applied:
     """Apply a reported transition in the caller's transaction (module docstring).
 
     `reported_by` is the reporting device (None only for a hub-internal caller); refusals raise `HubError`. `wait` is
-    the reported `(wait_until, dfx_choice)` (KOR-50).
+    the reported `(wait_until, dfx_choice)` (KOR-50). `resync` marks the runner's full current state after a refused
+    transition (HOT-44): it is taken from every state that has not begun to end (`derive.resync_step`).
     """
     if state not in STATES:
         raise HubError("request_invalid")
@@ -304,9 +312,9 @@ def apply(
     if reported_by is not None and str(session.device_id) != str(reported_by):
         raise HubError("forbidden")
     details = _details(agent_version, model_access, model_id)
-    result = step(session.state, state)
+    result = (resync_step if resync else step)(session.state, state)
     if result == REFUSED:
-        raise TransitionRefused()
+        raise TransitionRefused(session.state, state)
     actor = Actor("device", UUID(str(reported_by))) if reported_by is not None else Actor("hub")
     if result == SAME:
         return _rewait(connection, task, session, checked, wait=wait, at=at, received_at=received_at, actor=actor)

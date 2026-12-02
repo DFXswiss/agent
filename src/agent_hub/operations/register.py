@@ -42,10 +42,13 @@ registration runs in one transaction:
    = hub time, `by_id` NULL = the hub) and the audit row `operation.<state>` (actor: the requesting session as
    `main_agent`/`subagent` on behalf of the registration's `triggered_by` when it names an active member of the org,
    else of nobody; `device_id` the device, ADR-095 section 4; detail with the local check, `github_identity` and
-   `triggered_by`). An accepted `subagent.request` creates the child session (`agent_hub.operations.children`; its
-   `github_identity` is the registration's, else the parent session's, its `triggered_by` the registration's, ADR-083
-   section 2, its `agent_profile` the snapshot of `child_profile`, ADR-094 section 1,
-   named `analysis` on an analysis task, ADR-097 section 2) and answers its ID, and when the registration named a
+   `triggered_by`). An accepted `person.request` captures the task for the person (`agent_hub.tasks.requests`, ADR-351;
+   refused `params_invalid` before by H4a when its `person_request` is missing or names nobody it may reach) and answers
+   its ID (`request_task_id`). An accepted `subagent.request` creates the child session
+   (`agent_hub.operations.children`; its `github_identity` is the registration's, else the parent session's, its
+   `triggered_by` the registration's, ADR-083 section 2, its `agent_profile` the snapshot of `child_profile`, ADR-094
+   section 1, named `analysis` on an analysis task, ADR-097 section 2) and answers its ID, and when the registration
+   named a
    `child_profile` the child's effective profile (`child_profile`). A `subagent.request` naming
    a `github_identity` passes the feature gate of the org first (`409 peer_outdated`, nothing stored).
 
@@ -77,7 +80,7 @@ from agent_hub.github import identities
 from agent_hub.operations import children, dedupe, limits
 from agent_hub.operations.children import Parent
 from agent_hub.operations.steps import OperationRef, add_transition, audit_step
-from agent_hub.operations.types import HUMAN_TYPES, OPERATION_TYPES, SUBAGENT_REQUEST, window
+from agent_hub.operations.types import HUMAN_TYPES, OPERATION_TYPES, PERSON_REQUEST, SUBAGENT_REQUEST, window
 from agent_hub.orgs import rights
 from agent_hub.outbox.base import moment
 from agent_hub.outbox.bodies import OperationErrorCode, Time
@@ -87,6 +90,7 @@ from agent_hub.profiles import store as profiles
 from agent_hub.sessions.derive import CLOSED, FINAL
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import TaskRow, lock_task
+from agent_hub.tasks import requests
 
 Connection = psycopg.Connection[Any]
 OperationType = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z_]*(\.[a-z][a-z_]*)+$", max_length=64)]
@@ -123,6 +127,7 @@ class RegistrationRequest(Strict):
     github_identity: Uuid7 | None = None
     triggered_by: Uuid7 | None = None
     child_profile: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]{0,39}$")] | None = None
+    person_request: requests.PersonRequest | None = None
 
     def check_form(self) -> None:
         """The error code comes exactly with `local_check: "rejected"` (the contract's `oneOf`)."""
@@ -286,6 +291,9 @@ def _replay(connection: Connection, request: RegistrationRequest, params_event_i
         raise HubError("id_conflict")
     child = children.child_of(connection, operation)
     body = _answer(connection, decision[0], decision[1], row[8], child, with_profile=request.child_profile is not None)
+    captured = requests.request_task(connection, operation)
+    if captured is not None:
+        body["request_task_id"] = str(captured)
     unchanged()
     return Outcome({**body, "replayed": True})
 
@@ -378,6 +386,20 @@ def _refusal(
     return None if exceeded is None else ("denied", exceeded)
 
 
+def _person_refusal(connection: Connection, request: RegistrationRequest, task: TaskRow) -> tuple[str, str] | None:
+    """H4a: a `person.request` without its request or for nobody it may reach is `rejected` (ADR-351)."""
+    if request.type != PERSON_REQUEST:
+        return None
+    refused = requests.refusal(connection, request.person_request, task, _asker(connection, task, request))
+    return None if refused is None else ("rejected", refused)
+
+
+def _asker(connection: Connection, task: TaskRow, request: RegistrationRequest) -> UUID:
+    """The person a session acts for: the registration's `triggered_by` while an active member, else the owner."""
+    triggered_by = None if request.triggered_by is None else UUID(request.triggered_by)
+    return _person(connection, task, triggered_by) or task.owner_id
+
+
 def _decide(
     connection: Connection,
     request: RegistrationRequest,
@@ -398,6 +420,8 @@ def _decide(
         now=now,
         subagent_limits=subagent_limits,
     )
+    if refused is None:
+        refused = _person_refusal(connection, request, task)
     if refused is not None:
         return refused[0], refused[1], None
     if request.dedupe is None:
@@ -422,7 +446,11 @@ def register(
     if requested_at > now + FUTURE_SKEW:
         raise _invalid("/requested_at")
     session = _session(connection, UUID(request.session_id), device)
-    stored = append_events(connection, [request.params_event], str(device), now=now, root_key=root_key)[0]
+    events = [request.params_event]
+    if request.type == PERSON_REQUEST and request.person_request is not None and request.local_check == "passed":
+        requests.check_meta(request.person_request, session.wg_id)
+        events.append(request.person_request.meta_event)
+    stored = append_events(connection, events, str(device), now=now, root_key=root_key)[0]
     connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
     _check_header(request, stored)
     _check_session(request, session)
@@ -518,6 +546,19 @@ def register(
     outcome.body = _answer(
         connection, state, error_code, duplicate_of, child, with_profile=request.child_profile is not None
     )
+    if state == "accepted" and request.type == PERSON_REQUEST:
+        captured = requests.create(
+            connection,
+            task,
+            cast(requests.PersonRequest, request.person_request),  # the refusal checks required it
+            operation=operation,
+            session=parent.id,
+            device=device,
+            owner=_asker(connection, task, request),
+            now=now,
+            effects=outcome.effects,
+        )
+        outcome.body["request_task_id"] = str(captured)
     outcome.effects.org_frame(task.org_id, "operation", operation_row(connection, operation))
     attention.refresh(connection, task.id, now, outcome.effects)
     return outcome

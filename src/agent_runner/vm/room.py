@@ -53,6 +53,8 @@ def reserve_mib(total_mib: int) -> int:
     """The reserve of a VM of `total_mib`: `VM_FREE_FRACTION` of its RAM, rounded up. A new task is placed only while
     this stays free (`judge`), and the memory light of the monitoring is `full` below it (`metrics.memory`)."""
     return -(-total_mib * round(VM_FREE_FRACTION * 1000) // 1000)
+
+
 PENDING_MIB = 512
 """RAM reserved at least for a session placed on the VM that its guest does not report yet (a session of the DFX
 workgroup VM used 350-510 MB, 2026-11-26)."""

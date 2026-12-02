@@ -83,7 +83,7 @@ Extension points (modules of ``control_routes/``, ADR-027 section 4, discovered 
 
 * ``SESSION_EVENTS``: mapping event -> ``callback(context, session_id)`` for ``sandbox_ready``, ``agent_starting``
   (the tmux session exists) and ``agent_ended`` (the pane command ended, for whatever reason): the attachment points
-  of recorder, transcript and scanner (GST-05). A failing callback is logged and never changes the session.
+  of transcript and scanner (GST-05). A failing callback is logged and never changes the session.
 * ``CONTROL_ACTIONS``: mapping action -> ``handler(context, session_id)`` for the control actions other than
   ``stop`` (GST-06: ``interrupt``, ``suspend``); see ``control_routes/sessions.py``.
 
@@ -426,9 +426,14 @@ class SessionManager:
         except DriverError:
             raise SessionError("request_invalid") from None
         context = data["harness"]["context_markdown"]
+        rules = data["harness"].get("personal_rules")
         prompt = data.get("initial_prompt")
         texts = [context] if prompt is None else [context, prompt["text"]]
-        if not context.strip() or any("\x00" in text or not _encodable(text) for text in texts):
+        if rules is not None:
+            texts.append(rules)
+        if not context.strip() or (rules is not None and not rules.strip()):
+            raise SessionError("request_invalid")
+        if any("\x00" in text or not _encodable(text) for text in texts):
             raise SessionError("request_invalid")
 
     def _facts(self, data: Mapping[str, Any], restarted: bool) -> harness.SessionFacts:
@@ -456,7 +461,12 @@ class SessionManager:
             rules = harness.load_rules(self.paths.rules_file)
         except harness.HarnessError:
             raise SessionError("sandbox_failed") from None
-        text = harness.render(rules, self._facts(data, restarted), data["harness"]["context_markdown"])
+        text = harness.render(
+            rules,
+            self._facts(data, restarted),
+            data["harness"]["context_markdown"],
+            data["harness"].get("personal_rules"),
+        )
         model, prompt = data["model"], data.get("initial_prompt")
         start = _Start(
             token=new_token(),
@@ -1300,6 +1310,12 @@ def install(context: ControlContext, created: SessionManager) -> SessionManager:
     vars(context)[_MANAGER] = created
     context.on_close(created.close)
     return created
+
+
+def paths_of(context: ControlContext) -> Paths:
+    """The paths of the installed manager, else the golden image's defaults; never creates a manager."""
+    existing = vars(context).get(_MANAGER)
+    return existing.paths if isinstance(existing, SessionManager) else Paths()
 
 
 def manager(context: ControlContext) -> SessionManager:

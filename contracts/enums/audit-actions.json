@@ -402,6 +402,10 @@
       "group": "pr"
     },
     {
+      "action": "pr.outcome",
+      "group": "pr"
+    },
+    {
       "action": "attachment.stored",
       "group": "attachment"
     },
@@ -427,6 +431,10 @@
     },
     {
       "action": "runner.alert",
+      "group": "runner"
+    },
+    {
+      "action": "ci.job",
       "group": "runner"
     },
     {
@@ -575,6 +583,10 @@
     },
     {
       "action": "read.me.agents",
+      "group": "read"
+    },
+    {
+      "action": "read.me.orchestrator",
       "group": "read"
     },
     {
@@ -1024,6 +1036,22 @@
     {
       "action": "task.agent_profile",
       "group": "task"
+    },
+    {
+      "action": "task.mode_on",
+      "group": "task"
+    },
+    {
+      "action": "task.mode_off",
+      "group": "task"
+    },
+    {
+      "action": "task.mode_driver",
+      "group": "task"
+    },
+    {
+      "action": "read.modes",
+      "group": "read"
     },
     {
       "action": "read.workgroup.agent_profiles",

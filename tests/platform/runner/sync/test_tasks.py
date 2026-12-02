@@ -14,7 +14,7 @@ import pytest
 
 from agent_runner import registry
 from agent_runner.errors import RunnerError
-from agent_runner.sync import codes, extensions, hints, shutdown, tasks
+from agent_runner.sync import codes, extensions, hints, outbox, shutdown, tasks
 from agent_runner.sync.backoff import Backoff
 from agent_runner.sync.push import IDLE_POLL_S
 from agent_runner.sync.runtime import SyncOptions, runtime
@@ -22,7 +22,7 @@ from agent_runner.sync.ws import HEARTBEAT_S
 
 from .conftest import Harness, run
 from .fakehub import CONTRACTS
-from .test_outbox import fixture_body
+from .test_outbox import fixture_body, recording
 from .test_ws import until
 
 METRICS = fixture_body("metrics")
@@ -52,6 +52,48 @@ def test_sync_task_pushes_when_notified(harness: Harness) -> None:
             env.context.stopping.set()
             env.sync.pusher.notify()
             await asyncio.wait_for(task, 10)
+
+    run(body)
+
+
+def test_the_sync_task_purges_recordings_before_its_first_push(harness: Harness) -> None:
+    """E-46: the outbox items of a terminal recording that the hub never received go before the first push."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await env.enqueue("event", recording())
+            await env.enqueue("metrics", METRICS)
+            async with env.pool.connection() as conn, conn.transaction():
+                await outbox.set_state(conn, outbox.PUSHED, "0")
+            sync = runtime(env.context)
+            assert sync is not None
+            assert await tasks.purge_recordings(env.context, sync) == 1
+            assert await tasks.purge_recordings(env.context, sync) == 0
+            env.hub.scripted = [
+                (200, {"state": "pending", "last_origin_seq": 0}, {}),
+                (200, {"state": "active", "last_origin_seq": True}, {}),
+                (200, {"state": "active", "last_origin_seq": -1}, {}),
+            ]
+            for _ in range(3):
+                assert await tasks.purge_recordings(env.context, sync) is None
+            assert env.log().count("runner.sync recordings_purge_skipped error=position_unavailable\n") == 3
+            assert "runner.sync recordings_purged items=1\n" in env.log()
+            task = asyncio.ensure_future(tasks.run_sync(env.context))
+            await until(lambda: sorted(env.hub.stored) == [1])  # the metrics item, renumbered to 1
+            env.context.stopping.set()
+            env.sync.pusher.notify()
+            await asyncio.wait_for(task, 10)
+
+    run(body)
+
+
+def test_the_purge_is_skipped_when_the_hub_is_unreachable(harness: Harness) -> None:
+    async def body() -> None:
+        async with harness.env(options={"transport": _Broken()}) as env:
+            sync = runtime(env.context)
+            assert sync is not None
+            assert await tasks.purge_recordings(env.context, sync) is None
+            assert "runner.sync recordings_purge_skipped error=HubTransportError\n" in env.log()
 
     run(body)
 
@@ -214,6 +256,8 @@ def test_codes_equal_the_contracts() -> None:
     assert {c["code"] for c in errors if c["origin"] == "hub"} == codes.HUB_ERROR_CODES
     kinds = json.loads((CONTRACTS / "enums/outbox-item-kinds.json").read_text())["kinds"]
     assert list(codes.ITEM_KINDS) == kinds
+    states = json.loads((CONTRACTS / "enums/session-states.json").read_text())["states"]
+    assert list(codes.SESSION_STATES) == states
 
 
 def test_backoff() -> None:

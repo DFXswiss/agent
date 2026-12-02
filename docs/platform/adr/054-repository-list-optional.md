@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-11-23)
 
-- KONZEPT: §9
+- [KONZEPT](../KONZEPT.md): §9
 - Deviates from DESIGN.md: no
 - Summary: The workgroup repository list is optional: without one every repository the GitHub connection reaches is allowed (owner's decision, replaces the default of concept §9)
 

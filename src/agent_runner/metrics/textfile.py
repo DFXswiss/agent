@@ -25,12 +25,17 @@ deferred, ignored), `agent_runner_operator_subscription_sessions{file}` (the lab
 `.token`, chosen by the operator; never a token or an organization) and
 `agent_runner_operator_subscription_newest_change_age_seconds` (left out when no file was seen).
 
+The subscriptions this device measures that cannot be measured (2026-12-01, `quota.need.Watch`):
+`agent_runner_subscription_unmeasurable_seconds{subscription,cause,blocker}` - seconds since the record (its ID, no
+name) could last not be measured, with the cause and what stops the platform (`none` while it renews the login
+itself); a measurable record has no series. The alert `agent-runner-subscription-unmeasurable` fires after 30 minutes.
+
 The work VM slots (ADR-059 addendum 4; only on a device with work VMs, `Snapshot.workvm_slots`):
 `agent_runner_workvm_slots{state}` (`held`, `free`), `agent_runner_workvm_requests_waiting`,
 `agent_runner_workvm_stopped` and the capacity that admits new work VMs: `agent_runner_workvm_memory_free_bytes`,
 `agent_runner_workvm_cpu_load_ratio`, `agent_runner_workvm_disk_used_bytes`; the device's admission (05-runner.md
 section 3.8): `agent_runner_admission_active{kind}` and `agent_runner_admission_waiting{kind}` (`session`, `work`,
-`ci`).
+`ci`); the alarm of running work VMs that have not answered for 2 minutes, `agent_runner_workvm_unresponsive` (HOT-45).
 
 Memory inside the VMs (08-monitoring.md section 1.1; workgroup VMs `kind="agent"`, work VMs `kind="work"`, only
 those whose memory was read): `agent_runner_vm_guest_memory_{available,total,reserve}_bytes`,
@@ -40,7 +45,17 @@ those whose memory was read): `agent_runner_vm_guest_memory_{available,total,res
 
 The daemon's store connections (HOT-40, `store.pool.stats`; `pool` = `agent-runner`, `agent-runner-read`):
 `agent_runner_store_connections{pool,state}` (`in_use`, `idle`), `agent_runner_store_connections_max{pool}`,
-`agent_runner_store_connection_requests_waiting{pool}` and `agent_runner_store_connection_timeouts_total{pool}`.
+`agent_runner_store_connection_requests_waiting{pool}` and `agent_runner_store_connection_timeouts_total{pool}`; the
+queue of session starts and resumes (HOT-42, `sessions.gate`, once the session service exists):
+`agent_runner_device_session_starts{state}` (`running`, `waiting`) and
+`agent_runner_device_session_start_wait_seconds_max`.
+
+GitHub's quota (HOT-52, `github.quota`, once the daemon made a GitHub request):
+`agent_runner_github_requests_total{type,endpoint,outcome}` (`type`: the operation type, `keeper` or `other`;
+`endpoint`: method and path with names, numbers and SHAs replaced; `outcome`: `counted`, `not_modified`, `cached`),
+`agent_runner_github_session_requests_total{session}` (counted requests) and, per `account` (`account:<GitHub account
+ID>`) and `resource` (`core`, `graphql`, ...), `agent_runner_github_rate_limit`, `agent_runner_github_rate_remaining`
+and `agent_runner_github_rate_reset_timestamp_seconds`.
 """
 
 from __future__ import annotations
@@ -57,6 +72,7 @@ from agent_runner.metrics.memory import STATES as MEMORY_STATES
 from agent_runner.metrics.snapshot import SESSION_STATES, VM_STATES, Snapshot
 from agent_runner.model.operator import STATES as OPERATOR_STATES
 from agent_runner.model.operator import Summary
+from agent_runner.quota.need import Need
 
 FILE_NAME = "agent_runner.prom"
 TEMP_PREFIX = ".agent_runner.prom."
@@ -156,12 +172,28 @@ def _device(snapshot: Snapshot, spend: Mapping[str, float] | None) -> list[Metri
         "agent_runner_device_outbox_held", "Outbox items waiting in scope queues (no key or log head yet).", device.held
     )
     single("agent_runner_device_outbox_held_scopes", "Scopes whose outbox queue waits.", device.held_scopes)
-    single("agent_runner_device_vm_slots", "VM slots of the device memory budget (total).", capacity.slots_total)
-    single("agent_runner_device_vm_slots_free", "Free VM slots.", capacity.slots_free)
+    single(
+        "agent_runner_device_vm_slots",
+        "VMs of the default size the RAM above the reserve holds (from the bytes, ADR-364).",
+        capacity.slots_total,
+    )
+    single(
+        "agent_runner_device_vm_slots_free",
+        "VMs of the default size that fit into the really free room now (ADR-364).",
+        capacity.slots_free,
+    )
     single("agent_runner_device_vm_memory_budget_bytes", "Memory budget for VMs.", capacity.budget_mib * MIB)
-    single("agent_runner_device_vm_memory_used_bytes", "VM memory in use from the budget.", capacity.used_mib * MIB)
+    single(
+        "agent_runner_device_vm_memory_used_bytes",
+        "Memory the host really uses (vm_stat; the promise when unmeasured).",
+        capacity.used_mib * MIB,
+    )
     single("agent_runner_device_pool_ready", "Warm pool VMs ready for assignment.", capacity.pool_ready)
-    single("agent_runner_device_capacity_low", "1 when less than 10 % of the VM slots are free.", capacity.capacity_low)
+    single(
+        "agent_runner_device_capacity_low",
+        "1 when the host is really short: under 10 % of the RAM above the reserve free, or CPU over its bound.",
+        capacity.capacity_low,
+    )
     single(
         "agent_runner_device_vms_broken",
         "Workgroup VMs set aside after a failed restart (kept for the analysis, replaced for their sessions).",
@@ -205,7 +237,11 @@ def _workvm_slots(snapshot: Snapshot) -> list[Metric]:
     for kind, (count, waits) in sorted(slots.kinds.items()):
         active.add((("kind", kind),), count)
         queued.add((("kind", kind),), waits)
-    return [held, waiting, stopped, memory, cpu, disk, active, queued]
+    unresponsive = _gauge(
+        "agent_runner_workvm_unresponsive", "Running work VMs that have not answered for more than 2 minutes."
+    )
+    unresponsive.add((), slots.unresponsive)
+    return [held, waiting, stopped, memory, cpu, disk, active, queued, unresponsive]
 
 
 def _store(snapshot: Snapshot) -> list[Metric]:
@@ -223,7 +259,51 @@ def _store(snapshot: Snapshot) -> list[Metric]:
         size.add(pool, found.size)
         waiting.add(pool, found.waiting)
         timeouts.add(pool, found.timeouts)
-    return [used, size, waiting, timeouts]
+    return [used, size, waiting, timeouts, *_starts(snapshot)]
+
+
+def _starts(snapshot: Snapshot) -> list[Metric]:
+    """The queue of session starts and resumes (HOT-42); without samples before the session service exists."""
+    queue = snapshot.starts
+    starts = _gauge(
+        "agent_runner_device_session_starts", "Session starts and resumes running or waiting for their turn."
+    )
+    longest = _gauge(
+        "agent_runner_device_session_start_wait_seconds_max", "Longest wait of a session start or resume for its turn."
+    )
+    if queue is not None:
+        starts.add((("state", "running"),), queue.running)
+        starts.add((("state", "waiting"),), queue.waiting)
+        longest.add((), queue.longest_wait_s)
+    return [starts, longest]
+
+
+def _github(snapshot: Snapshot) -> list[Metric]:
+    """GitHub's quota (HOT-52, `github.quota`): requests by type of work, endpoint and outcome, counted requests per
+    session, and per account and resource the limit, the rest and the reset GitHub named last."""
+    requests = Metric(
+        "agent_runner_github_requests_total",
+        "counter",
+        "GitHub requests by type of work, endpoint and outcome (counted, not_modified, cached).",
+    )
+    sessions = Metric(
+        "agent_runner_github_session_requests_total", "counter", "GitHub requests counted against a quota per session."
+    )
+    limit = _gauge("agent_runner_github_rate_limit", "Requests per window of a GitHub account's quota.")
+    remaining = _gauge("agent_runner_github_rate_remaining", "Requests left in the window of a GitHub account's quota.")
+    reset = _gauge("agent_runner_github_rate_reset_timestamp_seconds", "Unix time the quota's window ends.")
+    found = snapshot.github
+    if found is not None:
+        for kind, endpoint, outcome, value in found.calls:
+            requests.add((("type", kind), ("endpoint", endpoint), ("outcome", outcome)), value)
+        for session, value in found.sessions:
+            sessions.add((("session", session),), value)
+        for account, resource, most, left, until in found.budgets:
+            labels: Labels = (("account", account), ("resource", resource))
+            limit.add(labels, most)
+            remaining.add(labels, left)
+            reset.add(labels, None if until is None else int(until))
+    return [requests, sessions, limit, remaining, reset]
 
 
 def _vms(snapshot: Snapshot) -> list[Metric]:
@@ -347,17 +427,36 @@ def _vm_memory(snapshot: Snapshot) -> list[Metric]:
     return list(gauges.values())
 
 
+def _unmeasurable(entries: Sequence[tuple[str, float, Need]], wall: float) -> list[Metric]:
+    """The subscriptions this device measures that cannot be measured (`quota.need.Watch`)."""
+    metric = _gauge(
+        "agent_runner_subscription_unmeasurable_seconds",
+        "Seconds since a subscription this device measures could last not be measured, by cause and blocker.",
+    )
+    for record, since, need in entries:
+        labels = (("subscription", record), ("cause", need.cause), ("blocker", need.blocker or "none"))
+        metric.add(labels, round(max(wall - since, 0.0), 3))
+    return [metric]
+
+
 def metrics_of(
-    snapshot: Snapshot, spend: Mapping[str, float] | None = None, operator: Summary | None = None
+    snapshot: Snapshot,
+    spend: Mapping[str, float] | None = None,
+    operator: Summary | None = None,
+    unmeasurable: Sequence[tuple[str, float, Need]] = (),
 ) -> list[Metric]:
     """Every metric of 08-monitoring.md section 3 for `snapshot` (device, store connections, work VM slots, VMs,
-    sessions in that order), then the operator's subscriptions when they are configured."""
+    sessions in that order), then the operator's subscriptions when they are configured and the subscriptions that
+    cannot be measured."""
     found = [
         *_device(snapshot, spend),
         *_store(snapshot),
+        *_github(snapshot),
         *_workvm_slots(snapshot),
         *_vms(snapshot),
         *_vm_memory(snapshot),
         *_sessions(snapshot),
     ]
-    return found if operator is None else [*found, *_operator(operator)]
+    if operator is not None:
+        found += _operator(operator)
+    return [*found, *_unmeasurable(unmeasurable, snapshot.wall)]

@@ -1,0 +1,15 @@
+{
+  "mac_id": "mac-0123abcd",
+  "state": "waiting",
+  "scope": "task",
+  "purpose": "Build the iOS app",
+  "box": null,
+  "model": null,
+  "chip": null,
+  "position": 2,
+  "reason": "erasing",
+  "until": null,
+  "started_at": "2026-11-26T18:00:00.000Z",
+  "ended_at": null,
+  "runtime_ms": 0
+}

@@ -3,12 +3,14 @@
 The step itself is `agent_hub.sessions.transitions.apply` (HUB-09) with the device as reporter: it checks
 `device:session` (`404 not_found` for an unknown session, `403 forbidden` for a session of another device), the reason
 of the state and the state machine (`400 request_invalid` for a refused step, which the push acknowledges as
-`rejected`); the current state again changes nothing. `at` is the device clock, the receive time is the push's.
-A transition that names its VM (`vm_id`, ADR-075: a workgroup may have several VMs on a device) sets `session.vm_id`
-unless that VM is known as another device's or another workgroup's; otherwise, on a device without the feature
-`vm.choice` (one VM per workgroup), an open session without a VM takes the active VM of its device and workgroup
-(`handlers_vm.link_session_vm`). `wait_until` and `dfx_choice` (KOR-50) are stored with a `suspended` transition of
-reason `model_quota_exhausted` only.
+`rejected`, the result names the hub's state of the session, HOT-44); the current state again changes nothing. A
+transition with `resync` (HOT-44) is the runner's full current state after such a refusal: the hub takes it from
+every state that has not begun to end (`agent_hub.sessions.derive.resync_step`). `at` is the device clock, the
+receive time is the push's. A transition that names its VM (`vm_id`, ADR-075: a workgroup may have several VMs on
+a device) sets `session.vm_id` unless that VM is known as another device's or another workgroup's; otherwise, on a
+device without the feature `vm.choice` (one VM per workgroup), an open session without a VM takes the active VM of
+its device and workgroup (`handlers_vm.link_session_vm`). `wait_until` and `dfx_choice` (KOR-50) are stored with a
+`suspended` transition of reason `model_quota_exhausted` only.
 """
 
 from __future__ import annotations
@@ -33,6 +35,7 @@ def handle(item: ItemContext, body: SessionTransitionBody) -> None:
         model_access=body.model_access,
         model_id=body.model_id,
         wait=(None if body.wait_until is None else moment(body.wait_until), bool(body.dfx_choice)),
+        resync=bool(body.resync),
     )
     if body.vm_id is not None:
         item.connection.execute(

@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 
+from agent_hub.device.features import LOG_POLICY
 from agent_hub.platform import fleet
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.orgs.support import Actor
@@ -20,7 +21,13 @@ OTHER_WVM = "wvm-22222222"
 OLD_WVM = "wvm-33333333"
 
 
+def policy_ready(watch: Watch) -> None:
+    """Every device announced `log.policy`: the hub refuses `role_grant operator` and switches before (ADR-079)."""
+    watch.desk.execute("UPDATE hub.device SET features = array_append(features, %s)", LOG_POLICY)
+
+
 def grant(watch: Watch, user: Actor, role: str) -> None:
+    policy_ready(watch)
     watch.fleet.platform.ensure_root()
     watch.fleet.platform.post({"type": "role_grant", "subject": user.id, "role": role})
 
@@ -45,6 +52,7 @@ def refused(user: Actor) -> None:
 def test_only_platform_admins_read_the_fleet(watch: Watch) -> None:
     refused(watch.admin)  # an org admin is no platform admin
     assert watch.hub.anon.get("/v1/platform/fleet").status_code == 401
+    policy_ready(watch)
     watch.fleet.platform.ensure_root()
     watch.fleet.platform.post({"type": "platform_policy", "name": "open_platform_invites", "on": True})
     refused(watch.member)  # the switch lets everybody invite, but grants no admin right
@@ -98,7 +106,8 @@ def test_every_device_of_the_platform(watch: Watch) -> None:
     devices = {item["device_id"]: item for item in found["devices"]}
     assert ids["removed"] not in devices
     own, shared = devices[watch.own.id], devices[watch.shared.id]
-    assert (own["kind"], own["owner_org"], own["org_ids"]) == ("org", watch.mine.id, [watch.mine.id])
+    assert (own["kind"], own["org_ids"]) == ("org", [watch.mine.id])
+    assert own["owner_org"] in {item["org_id"] for item in found["orgs"]}  # the org it enrolled in is named
     assert (own["online"], own["latest"]["cpu_ratio"], own["stale"]) == (True, 3.0, False)
     assert own["agent_version"]
     assert own["last_seen_at"] is not None

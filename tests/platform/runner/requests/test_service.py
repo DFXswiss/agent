@@ -584,6 +584,8 @@ def test_the_daemon_task_and_the_service_of_a_device_that_is_not_enrolled(store_
             "claude.login",
             "credential.check",
             "mailbox.check",
+            "mac.restore",
+            "vnc.open",
         }
         env.context.stopping.set()
         await task.run(env.context)

@@ -1,5 +1,6 @@
-// The rows of the monitoring tree (06-web.md section 9.1): a device, a VM, a session, a work VM, the "none" note under an open
-// node and the heading of the unlinked entries. A row renders only what its `TreeRow` carries (memoized by
+// The rows of the monitoring tree (06-web.md section 9.1): a device, a VM, a session, a work VM and the "none" note under
+// an open node, on the monitoring page and on the subpage of the unassigned entries alike. A row renders only what its
+// `TreeRow` carries (memoized by
 // `WindowedList` with `sameRow`); the screen gives the org and the toggle through `TreeContext`, the ages count in
 // their own cells (`Age`).
 import { createContext, type ReactNode, useContext, useId } from 'react';
@@ -276,8 +277,6 @@ function DeviceView({ row }: { readonly row: DeviceRow }) {
         </Metric>
         <Metric label={t('monitoring.capacity')} testId="monitoring.device.capacity">
           {t('monitoring.capacity.value', {
-            free: latest?.free_vm_slots ?? capacity.vm_slots_free,
-            total: capacity.vm_slots_total,
             memory: orNone(latest?.free_mem_bytes ?? null, units.bytes),
             pool: capacity.pool_ready,
           })}
@@ -298,11 +297,6 @@ function NoneView({ row }: { readonly row: NoneRow }) {
   return <>{t(row.of === 'device' ? 'monitoring.vms.none' : 'monitoring.sessions.none')}</>;
 }
 
-function OtherView() {
-  const { t } = useI18n();
-  return <h2 className="pt-2 font-medium">{t('monitoring.other')}</h2>;
-}
-
 /** One row of the tree (the `Row` of `WindowedList`). */
 export function TreeRowView({ item: row }: RowProps<TreeRow>) {
   switch (row.kind) {
@@ -316,8 +310,6 @@ export function TreeRowView({ item: row }: RowProps<TreeRow>) {
       return <WorkvmView row={row} />;
     case 'none':
       return <NoneView row={row} />;
-    case 'other':
-      return <OtherView />;
   }
 }
 
@@ -371,7 +363,5 @@ export function treeRowAttributes(row: TreeRow): RowAttributes {
             'data-testid': 'monitoring.vm.no-sessions',
             'data-vm': row.id,
           };
-    case 'other':
-      return { 'data-testid': 'monitoring.other' };
   }
 }

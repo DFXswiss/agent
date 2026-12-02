@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-11-26, KOR-76)
 
-- KONZEPT: [E-40](../KONZEPT.md#e-40), [E-25](../KONZEPT.md#e-25), [E-12](../KONZEPT.md#e-12)
+- [KONZEPT](../KONZEPT.md): [E-40](../KONZEPT.md#e-40), [E-25](../KONZEPT.md#e-25), [E-12](../KONZEPT.md#e-12)
 - Deviates from DESIGN.md: no
 - Summary: Stay signed in: on by default (checkbox on `/login`, "Forget on this browser" in the settings), the browser's non-extractable device key keeps the identity and `restore()` unlocks with it; the session renews itself with `POST /v1/session/renew`, signed by the still valid key, the same row to 30 days from the hub's clock (the 12 h passkey certificate unchanged); one tab renews under a Web Lock, the others take over from IndexedDB; sign-out deletes session and device-key entry
 

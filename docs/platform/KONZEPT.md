@@ -834,7 +834,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   nichts aus, alles läuft über Plattform-Operationen ([§10 Punkt 3](#k-10-b3)). Der delegierte Hauptorchestrator ist
   [Idee 34](#k-idee-34).
 - **Umsetzung:** offen – Zielbild, Wahl und Abbaupfad [ADR-098](adr/098-working-modes.md) (KOR-72); gebaut wird in
-  den dort in §9 genannten Paketen.
+  den dort in §9 genannten Paketen. Schritt 1 (Grundlage: Katalog, Wahl per Oberfläche, Werkzeug und Satz, Ausschalten,
+  Treiber-Rahmen, nur ein Testmodus) in KOR-75, [spec/18-working-modes.md](spec/18-working-modes.md).
 
 <a id="e-33"></a>
 
@@ -1054,7 +1055,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   der Auftraggeber nicht gewählt; was deshalb anders bleibt als lokal (Scrollen in der TUI, Tasten wie Umschalt+Tab,
   Pfeiltasten, Slash-Befehle), nennt [ADR-105](adr/105-claude-code-view-as-task-default.md) („What stays different“).
 - **Umsetzung:** gebaut – Task-Tab „Claude Code“ ([ADR-105](adr/105-claude-code-view-as-task-default.md),
-  [spec/06-web.md](spec/06-web.md) §5.2a, Nachweis [acceptance/E-43](acceptance/E-43/README.md)).
+  [spec/06-web.md](spec/06-web.md) §5.2a, Nachweis [acceptance/E-43](acceptance/E-43/README.md)); seit
+  [E-46](#e-46) zeigt der Tab das Textprotokoll im Stil von Claude Code statt der Terminalaufzeichnung.
 
 <a id="e-44"></a>
 
@@ -1109,8 +1111,12 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Bezug:** hebt die gespeicherte Terminalansicht ([ADR-016](adr/016-stored-read-only-terminal.md)) und die
   Claude-Code-Ansicht als Standard ([ADR-105](adr/105-claude-code-view-as-task-default.md)) auf, soweit sie auf einer
   Terminalaufzeichnung beruhen; die Ansicht einer Session zeigt ihr Textprotokoll.
-- **Umsetzung:** offen – Aufzeichnung in Gast, Runner, Hub und Web entfernen, vorhandene Aufzeichnungen löschen,
-  Prüfung gegen Rückfall (eigener PR).
+- **Umsetzung:** gebaut – Aufzeichnung in Gast, Runner, Hub und Web entfernt; der Tab „Claude Code“ und die
+  Session-Ansicht zeigen das Textprotokoll; vorhandene Aufzeichnungen löscht der Gast beim Start (Journal,
+  `terminal.cast`), der Runner vor seinem ersten Push (Outbox) und der Hub mit `agent-hub storage-cleanup --phase
+  terminal` aus #329 (HOT-37 Teil 2); lokale Sessions sind nach [E-47](#e-47) Text (Textprotokoll und Texteingabe,
+  [ADR-308](adr/308-local-agent-desktop-launcher.md)); die Prüfung gegen Rückfall ist
+  `tests/platform/test_text_only.py` ([contracts/changes/E-46.md](../../contracts/changes/E-46.md)).
 
 <a id="e-47"></a>
 
@@ -1120,9 +1126,12 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Regel:** Ein Icon auf dem macOS-Schreibtisch startet einen lokalen Agenten: Jeder Doppelklick legt eine neue,
   unabhängige tmux-Session an, startet darin Claude Code auf dem eigenen Rechner, öffnet das lokale Terminal und
   meldet die Session bei agent.dfx.swiss an, wo sie als Task sichtbar ist. Lokal und auf agent.dfx.swiss wird dieselbe
-  tmux-Session beobachtet und interaktiv gesteuert. Das Schließen des Terminalfensters beendet Claude Code nicht;
-  bestehende Sessions lassen sich jederzeit wieder öffnen, mehrere laufen parallel. Eine Auswahl bestehender Sessions
-  beim Start gehört nicht zu V1.
+  tmux-Session beobachtet und gesteuert: lokal im Terminal mit tmux, auf agent.dfx.swiss nach [E-46](#e-46) nur als
+  Text – das Textprotokoll von Claude Code (Ausgaben, Werkzeugaufrufe mit Ergebnissen) und eine Texteingabe, deren
+  Nachricht in dieselbe tmux-Session geschrieben und mit Enter abgeschickt wird; schreiben darf dort nur, wer die
+  Session gestartet hat. Die lokale Session wird nie als Terminal aufgezeichnet. Das Schließen des Terminalfensters
+  beendet Claude Code nicht; bestehende Sessions lassen sich jederzeit wieder öffnen, mehrere laufen parallel. Eine
+  Auswahl bestehender Sessions beim Start gehört nicht zu V1.
 - **Wortlaut:**
   > ## 1. Local Agent Desktop Launcher – V1
   >
@@ -1138,14 +1147,43 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   > - Mehrere Sessions können parallel ausgeführt werden.
   > - Eine Auswahl bestehender Sessions beim Start ist nicht Bestandteil von V1. Jeder Doppelklick startet eine neue
   >   Session.
-- **Bezug:** löst für lokal gestartete Sessions die Nur-lesen-Regel von [§6 Punkt 7](#k-6-b7) und
-  [E-43](#e-43) ab (Terminal nur lesbar, kein Tastaturweg; [ADR-016](adr/016-stored-read-only-terminal.md),
-  [ADR-105](adr/105-claude-code-view-as-task-default.md)); ergänzt [§3 Punkt 5](#k-3-b5) (Ausführung in Lima-VMs) und
+- **Bezug:** folgt [E-46](#e-46) (nur Text): auf agent.dfx.swiss weder Terminalansicht noch Tastaturweg, die
+  Steuerung im Browser ist eine Texteingabe; damit bleibt [§6 Punkt 7](#k-6-b7) (kein Tastaturweg ins Terminal) auch
+  für lokale Sessions gewahrt. Ergänzt [§3 Punkt 5](#k-3-b5) (Ausführung in Lima-VMs) und
   [§10](#k-10) (Harness und Ausführungsverbot) um die lokale Session auf dem Rechner des Nutzers, für den das
   Ausführungsverbot nach [A3](#a-3) nicht gilt; nutzt das eigene Gerät von [Idee 35](#k-idee-35). Für Sessions in
-  Plattform-VMs gelten §6 Punkt 7, E-43 und §10 unverändert. Präzisiert [E-32](#e-32) („nichts läuft lokal“): die
+  Plattform-VMs gelten §6 Punkt 7 und §10 unverändert. Präzisiert [E-32](#e-32) („nichts läuft lokal“): die
   lokale Session ist eine Arbeitsweise, die der Nutzer mit dem Doppelklick wählt.
-- **Umsetzung:** gebaut – [ADR-308](adr/308-local-agent-desktop-launcher.md) (LCL-01).
+- **Umsetzung:** gebaut – [ADR-308](adr/308-local-agent-desktop-launcher.md) (LCL-01); nach E-46 auf Textprotokoll
+  und Texteingabe umgestellt (LCL-02).
+
+<a id="e-49"></a>
+
+### E-49 – Ein KI-Agent ist seinem Nutzer gleichgestellt
+
+- **Datum:** 2026-12-01
+- **Regel:** Ein KI-Agent, der für einen Nutzer handelt, ist diesem Nutzer gleichgestellt: Was der Nutzer auf der
+  Plattform darf, darf sein Agent auf dieselbe Weise und mit derselben Wirkung – dieselben Rechte, dieselben
+  Prüfungen, dieselbe Zuordnung im Audit, im Verbrauch und bei GitHub (der Agent handelt für seinen Nutzer, und die
+  Folgen gehören dem Nutzer wie bei dessen eigener Anweisung). Das gilt für jede Identität, mit der der Agent
+  auftritt, auch für eine eigene Identität des Agenten. Eine Ungleichbehandlung ist nur erlaubt, wenn eine
+  geschriebene Ausnahme in dieser Datei oder in der Spezifikation den Fall und den Grund nennt; jede andere
+  Ungleichbehandlung ist ein Fehler und wird behoben. Dass ein Eingriff über den Agenten kam, darf angezeigt werden;
+  es mindert seine Wirkung nicht.
+- **Wortlaut:** „prüfe bitte mit einem eigenen agenten ob es im agent repo nicht unmissverständlich klar geregelt
+  ist, dass ein ki agent gleichberechtigt mit einem menschen sein muss, ich bin der meinung das haben wir klar als
+  anfgorderung definiert, wenn das nicht klar als regel drinsteht dann muss das ergänzt werden“
+- **Bezug:** fasst [E-04](#e-04) (der Agent kann alles, was ein Mensch mit Passkey in der Oberfläche kann),
+  [E-26](#e-26) (KI-Agenten sind Nutzer wie Menschen), [E-27](#e-27) (alles, auch ohne Mensch) und [A3](#a-3) (der
+  Agent hält die Identität seines Nutzers) zu einer Regel über Rechte und Zuordnung zusammen, nicht nur über
+  Funktionen; ergänzt [A15](#a-15): die Anweisung des Agenten trägt seinen Nutzer. Die geschriebenen Ausnahmen bleiben
+  und sind abschließend: die WebAuthn-Zeremonien, die einen Authenticator brauchen
+  ([spec/11-agent-access.md](spec/11-agent-access.md) §6); die Passkey-Zustimmung des Menschen zu einem neuen
+  Hauptorchestrator seines Kontos ([Idee 34](#k-idee-34), [A3](#a-3), [E-27](#e-27)); das Lösen einer Prüfung für
+  Menschen, das nie ein Agent übernimmt ([E-39](#e-39)).
+- **Umsetzung:** teils – die Funktionsgleichheit ist gebaut ([ADR-056](adr/056-delegated-agent-access.md),
+  `agent_hub/agents/scope.py`, [agent-parity.md](agent-parity.md)); zwei ungeschriebene Ungleichbehandlungen stehen
+  unter [Offene Abweichungen](#d-offen).
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
@@ -1298,14 +1336,16 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
 
 ### Offene Abweichungen
 
-Stand 2026-11-27. Was hier steht, widerspricht dem gebauten Stand noch und wird vom genannten Paket geschlossen.
+Stand 2026-12-01. Was hier steht, widerspricht dem gebauten Stand noch und wird vom genannten Paket geschlossen.
 
 | Regel / Stelle | Gebauter Stand heute | Schließt |
 |---|---|---|
 | [E-11](#e-11) übrige Freigaben | Team-Organisationen brauchen für DFX-Geräte weiter die Freigabe und Plattform-Einladungen die Rolle `inviter`, bis der Auftraggeber nennt, welche Schalter umgelegt werden (gebaut, [ADR-079](adr/079-no-approval-as-precondition.md); ein Startguthaben gibt es nicht, [E-14](#e-14), entschieden 2026-11-25); welche Organisationen die Betreiber-Abos nutzen, entscheidet er (Liste im Plattform-Log); das Betreiber-GitHub-Konto bleibt beim Betreiber | Entscheid des Auftraggebers, KOR-47 |
 | [E-34](#e-34), [A20](#a-20) CI-Runner | Kein CI-Dienst; selbst gehostete GitHub-Actions-Läufe laufen nicht über agent.dfx.swiss | Paket noch nicht vergeben (Entscheide [spec/16-ci-runners.md §13](spec/16-ci-runners.md#13-open-decisions)) |
 | [E-35](#e-35), [E-36](#e-36) Gemeinsame Kapazität ([A21](#a-21)) | Runner laufen auf eigenen Rechnern neben der Plattform; die Kapazität der Plattform zählt nur RAM | Paket noch nicht vergeben (Entscheide [spec/16-ci-runners.md §13](spec/16-ci-runners.md#13-open-decisions); [§6.6](spec/16-ci-runners.md#66-shared-capacity)) |
-| [E-34](#e-34), [E-35](#e-35) gerätegebundene Läufe | Gerätegebundene Läufe (Deploy) laufen heute auf einem Runner ausserhalb der Plattform; das widerspricht E-34 und E-35, und [A20](#a-20) erfasst sie nicht | Paket noch nicht vergeben (Entscheide [spec/16-ci-runners.md §13](spec/16-ci-runners.md#13-open-decisions), D-1) |
+| [E-34](#e-34), [E-35](#e-35) gerätegebundene Läufe | Gerätegebundene Läufe (Deploy) laufen heute auf einem Runner ausserhalb der Plattform; das widerspricht E-34 und E-35, und [A20](#a-20) erfasst sie nicht. Entschieden am 2026-11-27 (D-1 (c), [spec/16-ci-runners.md §13](spec/16-ci-runners.md#13-open-decisions)): signiertes Pull-Deployment – der Zielserver holt sein Update selbst, kein Runner auf ihm | Signiertes Pull-Deployment nach D-1 (c); Paket noch nicht vergeben |
 | [A13](#a-13) Default-Workgroup | Das Schreibrecht in der Default-Workgroup lässt sich nicht herabsetzen | KOR-55 |
 | [E-32](#e-32) Arbeitsweisen | Werkzeug `agent`, alter Hub und die Werkzeuge, mit denen die Plattform gebaut wird, laufen lokal; es gibt keine wählbare Arbeitsweise; A38 kann die Slots nicht auf Programme verschiedener Anbieter legen (nur Claude Code, [§4 Punkt 6](#k-4-b6)) | Pakete nach [ADR-098](adr/098-working-modes.md) §9 |
+| [E-49](#e-49) Texteingabe lokaler Sessions | Die Texteingabe einer lokalen Session ([E-47](#e-47)) nimmt der Hub nur an, wenn das Ereignis die Kennung des Starters selbst trägt; ein Agent seines Starters mit eigener Identität wird mit `input_forbidden` abgewiesen, und das Agentenwerkzeug hat keinen Befehl für diese Eingabe außer auf dem Mac der Session | Paket noch nicht vergeben |
+| [E-49](#e-49) Verbrauch je Person | Der Verbrauch eines Turns wird einer Person nur zugeordnet, wenn ein Prompt der Aufgabe ihre Kennung als Autor trägt; Prompts eines Agenten mit eigener Identität tragen dessen Kennung, sein Verbrauch bleibt ohne Person statt bei seinem Nutzer | Paket noch nicht vergeben |
 | Ideen 27–47, §16 | Stand je Idee in [spec/01-requirements.md](spec/01-requirements.md) Block R-16 | dort genannt |

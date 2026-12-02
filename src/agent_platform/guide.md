@@ -88,8 +88,8 @@ agent-platform guide --topic connect        # one section of this guide (`topics
 agent-platform task create --help           # the options of one command, its purpose and an example
 ```
 
-Commands whose output grows (lists, `task show`, `task follow`, `session terminal`, `audit`, `notifications list`)
-take `--limit N` (at most N items; for a chat or terminal the newest) and `--fields a,b` (only these keys of each
+Commands whose output grows (lists, `task show`, `task follow`, `audit`, `notifications list`)
+take `--limit N` (at most N items; for a chat the newest) and `--fields a,b` (only these keys of each
 item); a cut list is named with its full length under `limited`, and `task follow` then points `next_after` behind
 the last event it returned (a cut page of `audit`, `notifications list` or `task operations` has no `next_before`:
 page on without `--limit`). A mistyped command answers with its `usage` and `did_you_mean`; `search` with an error
@@ -298,6 +298,8 @@ agent-platform task create --wg <wg_id> --text -  < prompt.txt   # or --text "�
 # of model access goes on by itself once `claude connect` stored the subscription
 agent-platform task show --task <task_id>                        # the task and its chat, decrypted here
 agent-platform task prompt --task <task_id> --text "…"           # a further prompt to its session
+agent-platform task prompt --task <task_id> --text "…" --file report.pdf   # with files or images (at most 10)
+agent-platform task attachment --task <task_id> --object <object_id> --output report.pdf   # save an attached file
 agent-platform task follow --task <task_id> [--after <next_after>] [--wait 60]  # new answers; repeat with next_after
 agent-platform task wait --task <task_id> [--timeout 600]        # blocks until idle/closed/failed (at most 3600 s);
 # one result: state, reason, answer (last output, 4000 chars), pull_requests, timed_out, next_after
@@ -325,6 +327,18 @@ agent-platform task overview --status todo --urgency high --order urgency
 agent-platform task overview --overview no-agent   # open tasks: working | waiting (a question) | no-agent
 # the task dashboard: every task you may read in all organizations (or --org / --wg), with the counters per status
 # and urgency (counts); the same filters, --search and --order work for task list --wg|--org
+```
+
+**Reaching another person** (a question, an agreement, a hand-over): capture a task for that person; the platform
+tells them at once (notification, "Waiting for me" on the start page) and they answer on the task's whiteboard or
+complete the task. Read the answer here; never use GitHub comments to reach a person – GitHub carries only review
+findings and decisions about the content of a pull request.
+
+```sh
+agent-platform task capture --wg <wg_id> --title "Which release window suits you?" --assignee <user_id> --description -
+agent-platform task replies --task <task_id> --wait 600          # answered: someone else wrote, or completed
+agent-platform whiteboard add --org <org_id> --task <task_id> --text "Morning or afternoon?"   # a follow-up question
+agent-platform task replies --task <task_id> --after <next_after> --wait 600
 ```
 
 Status is `todo` (captured), `inProgress` (an agent was started, or set by hand) or `completed` (the task is closed;
@@ -380,12 +394,14 @@ agent-platform task prompt --task <task_id> --cancel <event_id>  # withdraw your
 agent-platform session show --session <session_id>
 agent-platform session interrupt --session <session_id>        # stop the current turn
 agent-platform session stop --session <session_id>
-agent-platform session terminal --session <session_id> [--after <next_after>]   # the terminal output as text
 agent-platform session workvm --session <session_id>          # its work VM: state, size, runtime, command runs
+agent-platform session mac --session <session_id>             # its dedicated Macs: waiting, assigned (box), released
+agent-platform mac restore --device <device_id> --box mini-01  # emergency path: DFU restore of a box (its operators)
 agent-platform local install                     # this Mac: tmux, the device, the "DFX Agent" icon on the desktop
 agent-platform local start --attach              # a new local Claude Code session in tmux, registered as a task
 agent-platform local list                        # the local sessions of this Mac
 agent-platform local open <session_id>           # attach a terminal to a local session again
+agent-platform local input <session_id> "Run the tests again."   # a text message to a live local session, from anywhere
 agent-platform test list --session <session_id>               # its test runs (or --task <task_id>), newest first
 agent-platform test show <run_id> --session <session_id>      # one run: state, summary, end of the output, log
 agent-platform test log <run_id> --session <session_id> [--offset 0] [--limit 65536]   # the full output, decrypted
@@ -396,6 +412,22 @@ agent-platform browser frames --session <session_id> --output pictures          
 agent-platform browser frames --session <session_id> --output live --follow [--kbps 1000] [--seconds 60]   # watch live
 ```
 
+**Working modes** (the field "Arbeitsweisen" of the task form and the chips of the task page, ADR-098): a mode adds a
+way of working to a task (for example `a38`). None is ever on by itself; choose one only when your user asks for it.
+
+```sh
+agent-platform modes list                                         # the catalogue: one line per mode, what it needs
+agent-platform task create --wg <wg_id> --text - --mode <mode>  < prompt.txt   # choose modes with the task
+agent-platform task mode on --task <task_id> --mode <mode>        # several --mode: in this order, needed ones first
+agent-platform task mode off --task <task_id> --mode <mode>       # off at once for new steps
+```
+
+`task show` lists the modes that are on (`modes`, and `modes_line` such as `Modes: test (tool, chosen by Ada)`). A mode
+that needs another that is off is refused with `mode_needs` and `missing`: switch on both in one call, the needed one
+first. Inside a platform session the hub refuses the switch (`mode_needs_instruction`): there only the operation
+`task.mode` with a quote of the person's instruction switches a mode on. Modes have no settings yet. In a chat program
+the tool `set_task_mode` (`task_id`, `mode`, `on`) does the same as `task mode on|off`.
+
 When an operation of a session needs GitHub and your user has no usable GitHub connection, or the connection does not
 reach the repository, the platform holds it and the chat of `task show` and `task follow` carries one event with a
 `waiting` card (`reason` `github_connection` or `github_access`, `operation_type`, `repo`, `operations`, `until_ms`,
@@ -405,7 +437,9 @@ for `github_access` the `action` and its link `url` (`install_app`, `approve_app
 `authorize_sso`, `new_token`: create a token there and store it with `--token -`, `check_access`: the account has no
 access). Tell your user the link when it needs their account at GitHub; the task goes on by itself once GitHub allows
 it. `reconnect: true` means the stored connection could not be used (expired or revoked). `task show` also gives the task's `runtime_s`, `session show`
-the session's `runtime_s` and whether the hub reaches its device (`device_reachable`).
+the session's `runtime_s` and whether the hub reaches its device (`device_reachable`). `task show` names the state of
+the task's agent as the web's tab "Details" does (`agent_state`: `working`, `waiting` for a person, `no_agent`,
+`closed`, or `unknown` while the hub has not sent its attention record) and the task's `last_change`.
 
 Sessions run lint, formatting and tests as test runs (operation `test.run`, each in a fresh VM). `test list` gives the
 runs (`run_id` `tr-…`, `state` `running|passed|failed|error|timed_out|cancelled`, `summary` counts, `duration_ms`,
@@ -413,6 +447,13 @@ runs (`run_id` `tr-…`, `state` `running|passed|failed|error|timed_out|cancelle
 a window of `--limit` bytes from `--offset` (`next_offset` goes on; `truncated` means only the last `stored_bytes` of
 `bytes` were kept), or with `--output FILE` the whole kept log. It also reads the full output of a long work VM command
 (its `j-…` job id from `session workvm`). A log that does not match its run is refused (`hub_refused`).
+
+A session that needs real Apple hardware orders a **dedicated Mac** (operation `mac.request`, ADR-325): a whole Mac mini
+of the device's stock, only for its task, erased completely before another task gets it. `session mac` gives the
+session's dedicated Macs (`mac_id` `mac-…`, `state` `waiting` with `position` and `reason`, `assigned` with `box`,
+`model`, `chip` and `until`, or `released` with `reason` and `runtime_ms`) and the runtime of the session's and the
+task's Macs. Commands on the Mac appear in `session workvm` and `test log` like work VM commands (`workvm_id` is the
+`mac_id`).
 
 **Process analysis** (the button "Prozesse optimieren" of the web client, ADR-097): a task that only reads the
 usage, audit, operations and metrics of the workgroups your user may read and answers with proposals; it changes
@@ -613,6 +654,22 @@ with `hub_error: peer_outdated` names the execution `devices` that need a newer 
 `task operations` names the account each operation acted with (`github_account`) and who triggered it
 (`triggered_by`).
 
+**Personal rules**
+
+```sh
+agent-platform rules show                                        # the rules every new session of your user reads
+agent-platform rules set < rules.md                              # Markdown on stdin, at most 20000 characters
+agent-platform rules clear
+agent-platform rules sync                                        # the copy for Claude Code on this computer
+```
+
+Personal rules (ADR-344, rule E-48): your user's standing instructions, like a personal `CLAUDE.md`, sealed under your
+user's credential key as the record `personal_rules`; the hub never reads them. Every new session of your user has
+them in its context: on DFX devices and own devices the runner puts them into the harness, and `rules sync` writes
+them to `~/.claude/rules/agent-dfx-swiss.md` (or `$CLAUDE_CONFIG_DIR/rules/`), which Claude Code reads at the start of
+every session on this computer. `rules set` and `rules clear` update that file at once, `claude watch` every round.
+A running session keeps the rules it started with.
+
 **Mailboxes**
 
 ```sh
@@ -771,8 +828,8 @@ are paused until credit is added, then paused tasks continue; own devices with o
 A used-up subscription is passed over: the next operator subscription, then DFX access over OpenRouter
 (`--fallback-platform`, on by default). From your user's own subscription the platform never moves to paid DFX access
 by itself (`--fallback`, off by default): the task waits until the subscription is released and continues by itself.
-`quotas --org` shows the subscriptions with their state, the next release (`summary.next_release`) and, where a quota
-cannot be read, the last time a limit was observed (`limited_at`). Change `--fallback` only on your user's word.
+`quotas --org` shows the subscriptions with their state, their release (`until`) and, where a quota cannot be read,
+the last time a limit was observed (`limited_at`); it gives no count (the one count is that of "My subscriptions"). Change `--fallback` only on your user's word.
 
 **Key changes the tool makes by itself.** A browser keeps the account's keys in order in the background; the tool
 does the same around its commands, so you never need to ask for it:
@@ -815,7 +872,8 @@ agent-platform task prompt --task <task_id> --approve [--text "Go ahead."]  # or
 agent-platform task model-consent --task <task_id>                       # quota_choice: continue on DFX access
 ```
 
-`working/quota_wait` waits for model quota and continues by itself at `wait_until`. `needs_decision/quota_choice`: the
+`blocked/quota_wait` waits for model quota and continues by itself at `wait_until` (no agent works on it meanwhile; a
+session waits only while no subscription it may use is usable). `needs_decision/quota_choice`: the
 owner's own subscription is used up until `wait_until`; `task model-consent` lets this task continue on DFX access
 (charged) at once, `settings set --fallback on` does so for every task of your user ("always").
 

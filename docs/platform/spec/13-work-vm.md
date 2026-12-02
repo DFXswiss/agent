@@ -1,5 +1,9 @@
 # 11 Work VM on request (ADR-059)
 
+> A whole physical Mac instead of a VM: **dedicated Mac**, `docs/platform/spec/17-dedicated-mac.md` (ADR-325). It
+> uses the tools of section 3 with `target: "mac"`, the job protocol of section 5, the records of section 8 and the
+> billing of section 7; everything else is in that chapter.
+
 Decision of the client of 2026-11-23 (ADR-059). A session requests its own isolated Ubuntu VM through a platform
 operation and may do anything inside it; the VM is tight towards everything but the internet and holds no
 credential. This section is binding for the runner (`agent`), the guest, the work image, the contracts and the hub
@@ -99,7 +103,8 @@ transcript (input and result) and in the read-only terminal (Claude Code's own r
   (FIX-02): the export names the keys of the last mirror's files (`known`), and the guest sends their content only
   when it changed (a guest before 0.12.0 sends every file). The mirrors of one VM and session run one after the other,
   so a call the session stopped waiting for and its repetition never export the workspace twice at once; the archive
-  checks run outside the runner's event loop. Each mirror logs `runner.workvm push` with the files, bytes, the bytes
+  checks and every file step - writing the export, reading the archive fed to the VM, removing the scratch files -
+  run outside the runner's event loop, in the bounded thread pool `agent_runner.bulkio` (HOT-49). Each mirror logs `runner.workvm push` with the files, bytes, the bytes
   that crossed the link (`transferred`) and `export_ms`, `apply_ms`, `total_ms`. `from_vm` needs `path` (a directory of the workspace): the files of
   `/workspace/<path>` in the VM – without `.git` directories, git-ignored files (`.gitignore` rules, also without a
   repository), links, special files and the protected names of 05 §5.3 – are merged into the workspace's `path`:
@@ -140,6 +145,13 @@ The runner runs every command over Lima's SSH (vsock) as `sudo /usr/local/sbin/w
 - `kill ID SIGNAL`, `list`.
 The VM is untrusted: the runner caps every answer it reads (header line ≤ 4 KiB, body ≤ `LIMIT`), validates the header
 against a closed schema and treats any other answer as `unavailable`.
+
+Priority (HOT-45): the control channel - `sshd-vsock@.service`, through which every call of the runner and the helper
+itself run, and Lima's guest agent - lives in `workvm-control.slice` (CPU and I/O weight 1000, nice -5, OOM score
+-900). Every job runs in `workvm-jobs.slice` (weight 10) with nice 10, best-effort I/O priority 7 and OOM score 500,
+and the slice is capped at vCPU − 1 (`CPUQuota`, at least one vCPU, set as a runtime property at the first job start).
+A job gets `PYTEST_XDIST_AUTO_NUM_WORKERS` = vCPU − 1 unless its session sets it (`pytest -n auto`). `wait` reads the
+state file while it waits and asks systemd once, for its answer.
 
 ## 6. The outside boundary (threat model `docs/platform/security/work-vm-threat-model.md`)
 ### 6.1 Slot accounts
@@ -287,7 +299,8 @@ machine-id at first boot (cloud-init new instance-id).
   active state any more), `task_closed` (the device state names the session's task closed, `task_closed: true`: the
   reconcile step `workvm` deletes every VM of the task at once, KOR-43; when the stop hint ends the task's session
   first, its VMs go with the session, `task_closed` when the runner already knew the task closed, else `session_ended`), `failed` (start failure, unhealthy helper),
-  `restart` (the runner started and found it: no resume, KONZEPT idea 44), `run_ended` (the VM of one test run, §12),
+  `restart` (the runner started and found a run, browser or login VM, a start or deletion the restart cut off, or a VM
+  without instance; the work VMs of the sessions go on, HOT-42), `run_ended` (the VM of one test run, §12),
   `credit_exhausted` (a run VM whose run the credit ended), `browser_closed`, `browser_idle` and `vm_lost` (browser VMs,
   §13.2), `session_paused` (before ADR-059 addendum 4: a stopped VM that stood `WORKVM_IDLE_SECONDS` or gave its
   slot to a waiting request; no longer written). Runs still `running` at teardown are recorded with
@@ -301,7 +314,12 @@ machine-id at first boot (cloud-init new instance-id).
   `credit_exhausted`). A stopped VM holds no slot, no RAM and costs no runtime; the next call or `workvm.request` of
   the session starts it again (state `created` again; without credit: `credit_exhausted` / `unavailable`) through the
   queue, in its own slot once that slot is free and its RAM fits; a VM that does not start is deleted (`failed`) and a
-  new one obtained. It is deleted after `WORKVM_KEEP_STOPPED_SECONDS` stopped.
+  new one obtained - unless Lima's start failed for a reason of a busy device (its host agent came up too late or
+  ended during the start, already tried three times by `Lima.start`): then the VM stays stopped with its disk and the
+  call or request is answered `upstream_error` (retryable) with that reason, up to three times in a row (HOT-42). It
+  is deleted after `WORKVM_KEEP_STOPPED_SECONDS` stopped. The runner runs at most one `limactl start` per CPU of
+  the host at once (workgroup and work VMs; the platform device: 36), no fixed number; a failed start counts in
+  `agent_runner_workvm_start_failures_total` (alert `agent-runner-vm-start-failed`).
 - Implicit request: `workvm_exec` and `workvm_browse` of a session without a VM create a standard task VM first
   (same limits, queue and boundary checks as `workvm.request`; announced by the `workvm.state` `starting` event, so
   the panel counts down, and recorded by the `created` event with `implicit: true`).
@@ -356,6 +374,17 @@ machine-id at first boot (cloud-init new instance-id).
   as before and is not counted.
 - Scale: one device holds `floor((RAM − reserve − workgroup VMs) / 8 GiB)` standard work VMs (512 GiB, 32 GiB reserve:
   60); more parallel agents need more execution devices (ADR-059 decision 11).
+- Installed slots (HOT-45): the daemon offers the slot accounts that exist, from `wvm00` on, up to what the RAM could
+  hold. A device installed with fewer accounts than its RAM holds (an older installation) works with those and logs
+  `runner.workvm slots_short installed= possible=` at the start - before, it counted the RAM's number and its
+  boundary check failed for the missing accounts. `agent-runner workvm install` adds the missing accounts.
+- Health and alarm (HOT-45): the daemon task `workvm_health` asks every running work VM's job helper (`list`, 20 s)
+  every 30 s; test runs report their polls too. A VM that has not answered for 2 minutes raises the alarm once: log
+  line `runner.alert workvm_unresponsive workvm_id= slot= scope= silent_s=`, audit `runner.alert` `{alert:
+  "workvm_unresponsive", value: <seconds>}` with target the work VM, and the device gauge
+  `agent_runner_workvm_unresponsive` (08-monitoring.md section 3). The next answer ends it (`runner.workvm
+  answers_again workvm_id= silent_s=`). The teardown of such a VM does not ask it for its open runs (they are recorded
+  `lost`), so a release no longer waits for calls that time out.
 
 ## 8. Data and events
 - Runner migration 0012: `runner.workvm (id PK, lima_name UNIQUE, slot, scope, task_id, session_id NULL, org_id,
@@ -461,8 +490,15 @@ and exit code are kept outside the VM. The work VM stays unrestricted (E-08).
 - The runner polls the job every 5 s. The time limit is enforced on the runner's clock (the job is killed with `KILL`,
   `timed_out`), additionally by `RuntimeMaxSec` in the VM. A session that ends (`session_ended`), a task that closes
   (`task_closed`) and credit that runs out (`credit_exhausted`) end the run `cancelled` within one poll.
+- Every poll mirrors the new output to the host (at most 1 MiB per poll, the last `LOG_MAX_MIB` kept), so the log
+  never needs the VM again (HOT-45). A poll without an answer (30 s) does not end the run: the runner asks again, the
+  alarm of §7 rises after 2 minutes of silence, and only after 15 minutes without any answer the run ends `error`
+  (`vm_lost`, log line `runner.testrun unresponsive run_id= silent_s=`), with what was mirrored as its tail and log. A
+  job whose end was reported keeps its result when only the rest of its output does not come over. A job the VM no
+  longer knows ends the run at once (`vm_lost`).
 - Always, in a `finally` shielded from cancellation: the tail is read, the complete output stored as a log (§12.3,
-  at most 300 s), the VM deleted (`run_ended`, or the cancel reason), then the row and the final event written.
+  at most 300 s; from the host mirror when it holds all of it, else from the VM and, when the VM cannot deliver, from
+  the mirror), the VM deleted (`run_ended`, or the cancel reason), then the row and the final event written.
 - `runner.test_run` (migration 0022) keeps every run (`running` until it ended, then its result). After a restart every
   run still `running` ends `error` (`restart`) with its final event, and the pipeline fails the operation found
   `executing` (`timeout`): a run is never executed twice. The log stays (ADR-087 §5): the daemon task `workvm` first

@@ -41,4 +41,14 @@ describe('lint configuration', () => {
     expect(test!.messages.map((message) => message.ruleId)).not.toContain('i18n/no-literal-text');
     // loading the typed lint configuration takes seconds on a busy machine
   }, 60_000);
+
+  it('refuses a destructured lazily loaded module, which the integrity check cannot read (HOT-47)', async () => {
+    const eslint = new ESLint({ cwd: WEB_DIR });
+    const rules = async (code: string) =>
+      (await eslint.lintText(code, { filePath: 'src/core/x.ts' }))[0]!.messages.map((message) => message.ruleId);
+    expect(await rules("void import('./a').then(({ b }) => b());\n")).toContain('no-restricted-syntax');
+    expect(await rules("void import('./a').then(function ({ b }) {\n  b();\n});\n")).toContain('no-restricted-syntax');
+    expect(await rules("void import('./a').then((a) => a.b());\n")).not.toContain('no-restricted-syntax');
+    expect(await rules('void Promise.resolve({ b: 1 }).then(({ b }) => b);\n')).not.toContain('no-restricted-syntax');
+  }, 60_000);
 });

@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-11-23)
 
-- KONZEPT: §5, §6; 07 §3, §4
+- [KONZEPT](../KONZEPT.md): [E-22](../KONZEPT.md#e-22); 00 §5, §6; 07 §3, §4
 - Deviates from DESIGN.md: no
 - Summary: One repository: agent-core is merged into agent (history kept, no path changes); one distribution with a separate `hub` extra; one coverage gate
 
@@ -86,7 +86,9 @@ Status: Accepted (2026-11-23)
   `develop`; `agent-core-prd.yaml`: the same for `main`; `auto-release-pr.yaml`: a release pull request after every
   push to `develop`) come along unchanged but switched off: each job runs only in the former repository
   (`if: github.repository == 'DFXswiss/agent-core'`). A push to `develop` of this repository delivers nothing; the
-  owner can switch them on later (remove the condition, add the secrets, extend the receiver's allow-list).
+  owner can switch them on later (remove the condition, add the secrets, extend the receiver's allow-list). (Since
+  2026-12-01 `auto-release-pr.yaml` runs in this repository again, only here and in no fork
+  (`if: github.repository == 'DFXswiss/agent'`); the two image workflows stay switched off.)
 - The repository `agent-core` is archived after the switch (repository administrator).
 
 ## Alternatives considered

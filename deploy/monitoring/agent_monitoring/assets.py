@@ -29,7 +29,15 @@ RULE_UIDS = (
     "agent-runner-session-oom",
     "agent-runner-sync-fatal",
     "agent-runner-hub-disconnected",
+    "agent-hub-database-per-task",
     "agent-runner-vm-broken",
+    "agent-runner-store-pool-timeouts",
+    "agent-runner-vm-start-failed",
+    "agent-runner-agent-start-timeout",
+    "agent-runner-reads-slow",
+    "agent-runner-outbox-rejected",
+    "agent-runner-subscription-unmeasurable",
+    "agent-runner-workvm-unresponsive",
 )
 DEVICE_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 METRIC_RE = re.compile(r"\bagent_runner_[a-z0-9_]+\b")

@@ -12,10 +12,10 @@
 
 VM memory inside the VM (MemAvailable, PSI, OOM kills, swap) comes from the guest's answer and from the work VMs'
 `/proc` (`agent_runner.metrics.memory`); one `memory.Watch` judges every VM's light and logs `runner.alert vm_memory`
-when a VM enters an alarm. VM CPU: the guest's `cpu_usage_usec` delta (exact, 1.0 = one core) when two answers exist, else the VZ process'
-`%cpu` from `ps`. Uptime: the VZ process' elapsed time, else the guest's uptime. A sink that fails is logged
-(`runner.metrics textfile_failed|outbox_failed error=<type>`) and the round still counts; nothing here depends on the
-hub being reachable.
+when a VM enters an alarm. VM CPU: the guest's `cpu_usage_usec` delta (exact, 1.0 = one core) when two answers
+exist, else the VZ process' `%cpu` from `ps`. Uptime: the VZ process' elapsed time, else the guest's uptime. A sink
+that fails is logged (`runner.metrics textfile_failed|outbox_failed error=<type>`) and the round still counts;
+nothing here depends on the hub being reachable.
 """
 
 from __future__ import annotations
@@ -27,13 +27,17 @@ from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from typing import Any
 
+from agent_runner.github import client as github_client
+from agent_runner.github.quota import Sample
 from agent_runner.metrics import counters, device, memory, outbox, textfile, vm, workvm
 from agent_runner.metrics.parsers import GuestMetrics
 from agent_runner.metrics.probes import Tools
 from agent_runner.metrics.session import SessionEntry, SessionTracker, session_rows
 from agent_runner.metrics.snapshot import PROBED_STATES, DeviceEntry, Snapshot, VmEntry
 from agent_runner.model.operator import Summary, pool_for
+from agent_runner.quota import need
 from agent_runner.quota.openrouter import spend_metrics
+from agent_runner.sessions.service import start_queue
 from agent_runner.store.pool import reader
 from agent_runner.store.pool import stats as pool_stats
 from agent_runner.sync import outbox as sync_outbox
@@ -47,6 +51,12 @@ MIB = 1024 * 1024
 USEC = 1_000_000
 
 
+def github_sample(context: Any) -> Sample | None:
+    """GitHub's quota of the daemon (HOT-52); None before its first GitHub request made the settings."""
+    found = getattr(context, github_client.ATTRIBUTE, None)
+    return found.sample() if isinstance(found, github_client.GitHubSettings) else None
+
+
 class Sampler:
     def __init__(self, context: Any, tools: Tools, wall: Callable[[], float] = time.time) -> None:
         self.context = context
@@ -56,7 +66,12 @@ class Sampler:
         self.sink = outbox.OutboxSink()
         self.vm_cpu: dict[str, tuple[int, float]] = {}
         self.final_sent: set[str] = set()
-        self.memory = memory.Watch(lambda: self.context.host.clock(), self.runner_line)
+        self.memory = memory.Watch(self._clock, self.runner_line)
+
+    def _clock(self) -> float:
+        """The host's monotonic clock (read at each call: tests replace the context's clock)."""
+        clock: float = self.context.host.clock()
+        return clock
 
     def runner_line(self, text: str) -> None:
         self.context.log.write(f"runner.{text}\n")
@@ -190,6 +205,8 @@ class Sampler:
             workvms=workvms,
             workvm_slots=await workvm.slots(context),
             store=store,
+            starts=start_queue(context),
+            github=github_sample(context),
         )
 
     def hub_sessions(self, entries: tuple[SessionEntry, ...]) -> list[SessionEntry]:
@@ -215,7 +232,12 @@ class Sampler:
                     textfile.write_atomic,
                     directory,
                     textfile.render(
-                        textfile.metrics_of(snap, spend=spend_metrics(self.context), operator=self.operator())
+                        textfile.metrics_of(
+                            snap,
+                            spend=spend_metrics(self.context),
+                            operator=self.operator(),
+                            unmeasurable=need.unmeasurable(self.context),
+                        )
                     ),
                 )
             except OSError as exc:

@@ -52,6 +52,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("fallback_operator_to_platform", BOOL),
     ],
     "identity_bundle": [("user_id", U), ("slot", T), ("ct", B), ("updated_at", TS)],
+    # the hosted orchestrator of a user (ADR-320, migration 0053)
+    "hosted_orchestrator": [("user_id", U), ("task_id", U), ("created_at", TS)],
     "passkey": [
         ("credential_id", B),
         ("user_id", U),
@@ -290,6 +292,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("urgency", T),
         ("assignee_id", U),
         ("topic_id", U),
+        ("request_operation_id", U),  # ADR-351, migration 0054
+        ("completed_by", T),  # HOT-53, migration 0058: who booked a closed task as completed
     ],
     # 2.4.4 the numbering of an org's tasks (KOR-52, migration 0037)
     "task_counter": [("org_id", U), ("last", BI)],
@@ -396,6 +400,9 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("created_at", TS),
         ("sealed", T),  # KOR-48, migration 0028: the AEAD body naming the pull request (04-crypto.md section 4.11a)
         ("linked_by", U),  # KOR-48, migration 0028: the user who linked it by its address
+        ("outcome", T),  # HOT-53, migration 0058: what became of it (merged, closed)
+        ("outcome_at", TS),
+        ("outcome_seen_at", TS),
     ],
     "session_transition": [
         ("session_id", U),
@@ -521,6 +528,22 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("updated_by", U),
         ("updated_at", TS),
     ],
+    # the working modes of tasks (KOR-75, migration 0057, ADR-098)
+    "task_mode": [
+        ("task_id", U),
+        ("mode", T),
+        ("version", INT),
+        ("state", T),
+        ("chosen_by", U),
+        ("way", T),
+        ("op_id", U),
+        ("origin_task", U),
+        ("changed_at", TS),
+        ("changed_by", U),
+        ("reason", T),
+        ("driver_state", J),
+        ("settings_sealed", J),
+    ],
     "device_request": [
         ("id", U),
         ("user_id", U),
@@ -558,7 +581,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("received_at", TS),
         # the session of a work VM sample (KOR-29, migration 0012)
         ("session_id", U),
-        # the vCPUs of a VM or work VM sample (platform overview) and the memory inside it (migration 0058)
+        # the vCPUs of a VM or work VM sample (platform overview) and the memory inside it (migration 0059)
         ("cpus", SI),
         ("guest_mem_total_bytes", BI),
         ("guest_mem_available_bytes", BI),
@@ -576,6 +599,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     "metric_rollup_cursor": [("id", SI), ("received_through", TS)],
     # how far the audit job summarised the session's own events per scope (KOR-40, migration 0015, ADR-063)
     "event_audit_cover": [("scope_id", U), ("covered_seq", BI)],
+    # what the terminal cleanup removed per scope (HOT-37, migration 0051, ADR-111 section 2)
+    "event_pruned": [("scope_id", U), ("events", BI), ("seq_xor", BI), ("bytes", BI), ("updated_at", TS)],
     # the subscription refuses the read of its quotas (KOR-40, migration 0016)
     "quota_unreadable": [("owner_id", U), ("since", TS), ("device_id", U)],
     # the use of a further subscription as its owner's client tells it (KOR-69, migration 0034, ADR-090 section 3)
@@ -612,6 +637,16 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("account_ref", T),
         ("seen_at", TS),
         ("source", T),
+    ],
+    # what a subscription needs before it can be measured again (SUB-NEED, migration 0052)
+    "subscription_need": [
+        ("credential_id", U),
+        ("owner_id", U),
+        ("cause", T),
+        ("blocker", T),
+        ("since", TS),
+        ("fetched_at", TS),
+        ("device_id", U),
     ],
     # model access with fallback (KOR-50, migration 0025, ADR-081)
     "quota_limit": [
@@ -865,6 +900,7 @@ APPEND_ONLY = (
 
 PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "identity_bundle": ("user_id", "slot"),
+    "hosted_orchestrator": ("user_id",),
     "request_nonce": ("key_id", "nonce"),
     "membership_entry": ("org_id", "seq"),
     "org_member": ("org_id", "principal_id"),
@@ -884,6 +920,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "credential_notice": ("device_id", "owner_id", "kind"),
     "github_default": ("scope", "scope_id"),
     "agent_profile": ("scope", "scope_id", "name"),
+    "task_mode": ("task_id", "mode"),
     "metric_sample": ("entity_kind", "entity_id", "ts"),
     "metric_rollup": ("entity_kind", "entity_id", "ts"),
     "quota_snapshot": ("owner_id", "window"),
@@ -970,8 +1007,16 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
         " ORDER BY p.proname"
     ).fetchall()
     # the append-only guard, the numbering triggers of the main agents (KOR-52, migration 0037) and the status rule of
-    # the ticket fields (KOR-77, migration 0044)
-    assert functions == [("refuse_change",), ("session_agent_path",), ("task_number",), ("task_status",)]
+    # the ticket fields (KOR-77, migration 0044), and the one way terminal output leaves the event table (HOT-37,
+    # migration 0051), prepared the same for the browser's pictures (HOT-37, migration 0051)
+    assert functions == [
+        ("prune_browser",),
+        ("prune_terminal",),
+        ("refuse_change",),
+        ("session_agent_path",),
+        ("task_number",),
+        ("task_status",),
+    ]
 
 
 def test_only_the_live_state_of_the_browser_is_unlogged(owner: psycopg.Connection[Any]) -> None:
@@ -1042,12 +1087,14 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         ("task_attention", "(org_id, category, since DESC, task_id DESC)"),
         ("task_attention", "(wg_id, category, since)"),
         ("task_attention", "(owner_id, category, wg_id)"),
+        ("task_mode", "(chosen_by) WHERE (state = 'on'::text)"),
         ("event", "(task_id, received_at DESC) WHERE (kind = 'prompt'::text)"),
         ("credential", "(owner_id, kind) WHERE is_primary"),
         ("credential", "(owner_id, updated_at DESC, id DESC) WHERE (kind = 'claude_subscription'::text)"),
         ("subscription_quota", "(owner_id)"),
         ("subscription_account", "(account_ref)"),  # HOT-39, migration 0047
         ("subscription_account", "(owner_id)"),
+        ("subscription_need", "(owner_id)"),  # SUB-NEED, migration 0052
         ("subscription_usage", "(user_id, slot)"),  # KOR-75, migration 0042 (ADR-103)
         ("subscription_usage", "(owner_id)"),
         ("credential", "(owner_id, updated_at DESC, id DESC) WHERE (kind = 'mailbox'::text)"),  # KOR-74, migration 0040
@@ -1129,7 +1176,10 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
         ("platform_role", "role", ["inviter", "operator", "support"]),
         ("support_release", "access", ["read", "write"]),
         ("task_attention", "category", ["needs_decision", "blocked", "working", "done"]),
-        ("task_attention", "ref_kind", ["operation", "session"]),
+        ("task_attention", "ref_kind", ["operation", "session", "user"]),  # ADR-351
+        ("task_mode", "state", ["on", "off"]),
+        ("task_mode", "way", ["web", "tool", "sentence", "inherited"]),
+        ("task_mode", "reason", ["person", "session", "chooser_left"]),
         ("session_ping", "kind", ["whiteboard.entry", "subagent.finished", "operation.finished"]),
         (
             "notification",
@@ -1150,14 +1200,30 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
                 "support.release",
                 "support.access",
                 "support.people",
+                "subscription.attention",
+                "task.reply",  # ADR-351
             ],
         ),
         (
             "device_request",
             "kind",
-            ["github.connect", "claude.login", "credential.check", "mailbox.check", "github.pull_status", "vnc.open"],
+            [
+                "github.connect",
+                "claude.login",
+                "credential.check",
+                "mailbox.check",
+                "github.pull_status",
+                "vnc.open",
+                "mac.restore",
+            ],
         ),
         ("device_request", "state", ["pending", "delivered", "answered", "failed", "expired"]),
+        # the change notices know every credential kind, the personal rules too (ADR-344, migration 0055)
+        (
+            "credential_notice",
+            "kind",
+            ["github", "anthropic_api_key", "claude_subscription", "mailbox", "dfx_debug", "personal_rules"],
+        ),
         ("github_default", "scope", ["org", "wg"]),
         ("metric_sample", "entity_kind", ["device", "vm", "session", "workvm"]),
         ("usage_counter", "cost_basis", ["provider", "list_price", "subscription_equivalent"]),
@@ -1234,8 +1300,9 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
         granted = _privileges(owner, migrated_db.writer_role, table)
         if table == "schema_version":
             assert granted == {"SELECT"}
-        elif table in ("event_audit_cover", "task_counter"):
-            # a cursor the audit job moves (ADR-063) and the task numbers, never reused (KOR-52): never removed
+        elif table in ("event_audit_cover", "task_counter", "event_pruned"):
+            # a cursor the audit job moves (ADR-063), the task numbers, never reused (KOR-52), and the counts of the
+            # pruned terminal output (HOT-37): never removed
             assert granted == {"SELECT", "INSERT", "UPDATE"}
         elif table in APPEND_ONLY:
             assert granted == {"SELECT", "INSERT"}, table
@@ -1258,7 +1325,8 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
     assert database_acl is not None
     assert not re.search(r"[{,]=", database_acl[0])
     assert f"{migrated_db.writer_role}=c/" in database_acl[0]
-    for function in ("refuse_change", "task_number", "session_agent_path", "task_status"):
+    functions = ("refuse_change", "task_number", "session_agent_path", "task_status", "prune_terminal", "prune_browser")
+    for function in functions:
         function_acl = owner.execute("SELECT proacl::text FROM pg_proc WHERE proname = %s", (function,)).fetchone()
         assert function_acl is not None
         assert function_acl[0] is not None
