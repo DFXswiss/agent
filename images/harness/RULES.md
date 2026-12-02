@@ -317,9 +317,10 @@ repository whose base branch declares `.agent/migrations.json`:
   bytes from the base branch and put the change into a new migration.
 - When the platform names a finding of your branch's migrations with the number to take - taken, used twice, a gap or
   a name that is not `NNNN_<name>.sql`; in the status `agent/migrations` of the pull request, on the "Pull requests"
-  page or in a notice of the platform about the branch - rename that migration of your branch to that number (keep the
-  order of your branch's migrations when the notice names several), and update only the references to it in files
-  your branch adds or changes. When the notice says the platform renumbered a migration in a merge commit already,
+  page or in a notice of the platform about the branch - rename that migration of your branch to that number, and
+  update only the references to it in files your branch adds or changes. When your branch has several new migrations
+  in that series, renumber all of them to `free`, `free + 1`, ... in the order they must run: that order wins over a
+  single number a status names (a notice of the platform about the branch names the numbers in that order already). When the notice says the platform renumbered a migration in a merge commit already,
   nothing is needed for that migration; follow the rest of the notice, for example check out the branch again when it
   says so.
 - While renumbering or resolving a merge, never change a reference to a migration or to an ADR that is on the base

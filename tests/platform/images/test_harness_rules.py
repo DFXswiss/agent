@@ -222,6 +222,8 @@ MANDATORY = [
     "taken, used twice, a gap or a name that is not `NNNN_<name>.sql`",
     "rename that migration of your branch to that number",
     "update only the references to it in files your branch adds or changes",
+    "renumber all of them to `free`, `free + 1`, ... in the order they must run: that order wins over a single number a"
+    " status names",
     "follow the rest of the notice, for example check out the branch again when it says so",
     "While renumbering or resolving a merge, never change a reference to a migration or to an ADR that is on the base"
     " branch; change one only when your instruction asks for it.",
