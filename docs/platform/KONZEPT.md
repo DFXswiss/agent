@@ -1245,8 +1245,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
   und davor: „ich will meinen mac freihalten und über tmux eine claude session steuern die auf agent […] läuft aber
   eben genau nicht auf meinem gerät“
-- **Bezug:** ergänzt [E-47](#e-47) um die Cloud-Variante: Die lokale Session (eigenes Claude Code auf dem eigenen
-  Rechner) bleibt als eigene Arbeitsweise mit ihrem Icon bestehen; das neue Programm ist ein zweites Icon. Folgt
+
+  und am selben Tag, auf die Frage, ob das Icon „DFX Agent“ der lokalen Session (E-47) vorerst bleibt: „das kann weg“
+- **Bezug:** **ersetzt [E-47](#e-47)**: Die lokale Session (eigenes Claude Code auf dem eigenen Rechner, das Icon
+  „DFX Agent“, die Bridge und ihre Befehle) wird entfernt; das neue Programm tritt an die Stelle ihres Icons. Folgt
   [E-46](#e-46): Das Fenster zeigt das Textprotokoll der Session, das die Plattform ohnehin als Text speichert und
   überträgt; es wird nichts aufgezeichnet, kein Bildschirm- oder Terminalinhalt verlässt den Rechner oder die VM.
   **Ändert [§6 Punkt 7](#k-6-b7) in der Form von [E-43](#e-43)** (zur Bestätigung mit dem Merge): Nach E-43 ist die
