@@ -44,7 +44,9 @@ they differ (CON-04).
 A change of the contracts the guest validates against (below `guest/` and `mcp/`, and the parts of other files they
 reference) also adds `src/agent_guest/contract_changes/<NAME>.json` with `python scripts/guest_version.py --record
 <NAME> --summary "<one sentence>"`: the guest version is derived from these files, and the runner gives the new fields
-only to guests with the change (`guest_features.Change("<NAME>")`, ADR-491).
+only to guests with the change (`guest_features.Change("<NAME>")`, ADR-491). NAME is the ticket or ADR of the change,
+with a suffix when one ticket has several pull requests (`HOT-52-waiting`), so two pull requests never add the same
+file.
 
 ## Rules
 

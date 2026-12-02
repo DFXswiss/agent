@@ -239,7 +239,10 @@ def record(base_root: Path, head_root: Path, name: str, summary: str | None) -> 
     if summary is None:
         if not path.is_file():
             raise ValueError(f"{name}.json is new: --summary is required")
-        document = json.loads(path.read_bytes())
+        try:
+            document = json.loads(path.read_bytes())
+        except ValueError:
+            document = None
         summary = document.get("summary") if isinstance(document, dict) else None
         if not isinstance(summary, str):
             raise ValueError(f"{name}.json has no summary: give --summary")
@@ -263,7 +266,7 @@ def main(argv: Sequence[str] | None = None, root: Path = REPO_ROOT) -> int:
             if args.record is not None:
                 print(f"wrote {record(base_root, root, args.record, args.summary).relative_to(root).as_posix()}")
             findings = check(base_root, root)
-    except (Missing, ValueError) as exc:
+    except (Missing, OSError, ValueError) as exc:
         print(f"guest_version: {exc}")
         return 2
     for line in findings:

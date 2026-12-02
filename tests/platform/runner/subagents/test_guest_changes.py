@@ -47,8 +47,15 @@ def test_what_a_guest_of_a_golden_record_supports(ledger: Path) -> None:
     new = ("0.32.0", ["HOT-2"])  # merged first, HOT-2 is the 32nd version: HOT-1 is still missing
     assert guest_features.supports(new, Change("HOT-2")) is True
     assert guest_features.supports(new, Change("HOT-1")) is False
-    assert guest_features.supports(new, (0, 32, 0)) is True
     assert guest_features.supports(("0.30.0", []), (0, 31, 0)) is False
+    # a gate never names a version after the base: that number belongs to whichever change was merged first
+    assert guest_features.LAST_VERSION_GATE == contract_version.base() == (0, 31, 0)
+    message = 'guest version gate 0.32.0: a gate after 0.31.0 names its change, Change("<NAME>") (ADR-491)'
+    for gate in ((0, 32, 0), (1, 0, 0)):
+        with pytest.raises(ValueError, match="^guest version gate "):
+            guest_features.supports(new, gate)
+    with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
+        guest_features.knows("0.40.0", (0, 32, 0))
 
 
 def test_the_changes_come_from_the_golden_of_the_vm(ledger: Path, store_dsn: str) -> None:

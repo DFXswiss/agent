@@ -23,6 +23,7 @@ import json
 import os
 import re
 import runpy
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -157,10 +158,18 @@ def test_two_pull_requests_merge_in_either_order(tmp_path: Path, capsys: pytest.
     merged = set()
     for first, second in (("a", "b"), ("b", "a")):
         assert git(repo, "checkout", "-q", "-B", "develop", base).returncode == 0
-        for branch in (first, second):
+        assert git(repo, "update-ref", "refs/remotes/origin/develop", base).returncode == 0
+        for branch, version in ((first, "0.32.0"), (second, "0.33.0")):
+            # the pull request as it stands, checked against develop as it stands: its merge base is still `base`
+            assert git(repo, "checkout", "-q", branch).returncode == 0
+            assert SCRIPT.main([], root=repo) == 0
+            assert capsys.readouterr().out == "agent_guest 0.32.0\n"
+            assert git(repo, "checkout", "-q", "develop").returncode == 0
             done = git(repo, "merge", "--no-ff", "-q", "-m", f"Merge {branch}.", branch)
             assert done.returncode == 0, done.stdout + done.stderr  # no conflict, nothing to resolve
-            # the next pull request is checked against the moved develop as it stands, without a change of its own
+            # the merge commit against the develop it was merged into: one change more, one version higher
+            assert SCRIPT.main(["--base", "HEAD^1"], root=repo) == 0
+            assert capsys.readouterr().out == f"agent_guest {version}\n"
             assert git(repo, "update-ref", "refs/remotes/origin/develop", "HEAD").returncode == 0
         assert SCRIPT.main(["--base", base], root=repo) == 0
         assert capsys.readouterr().out == "agent_guest 0.33.0\n"
@@ -292,9 +301,10 @@ def test_record_writes_the_change_of_the_pull_request(tmp_path: Path) -> None:
     SCRIPT.record(old, new, "HOT-2", None)  # again after a later edit: the summary stays
     assert json.loads(path.read_text(encoding="utf-8"))["summary"] == "first takes y."
     assert SCRIPT.check(old, new) == []
-    write(path, "[]")
-    with pytest.raises(ValueError, match=r"^HOT-2\.json has no summary: give --summary$"):
-        SCRIPT.record(old, new, "HOT-2", None)
+    for broken in ("[]", "{"):
+        write(path, broken)
+        with pytest.raises(ValueError, match=r"^HOT-2\.json has no summary: give --summary$"):
+            SCRIPT.record(old, new, "HOT-2", None)
 
 
 # -- the command and the base ---------------------------------------------------------------------------------------
@@ -315,6 +325,9 @@ def test_the_command_reports_and_records(tmp_path: Path, capsys: pytest.CaptureF
     out = capsys.readouterr().out
     assert out.startswith("guest_version: git archive --format=tar no-such-revision")
     assert out.endswith("(the check compares with the base: fetch origin/develop)\n")
+    shutil.rmtree(repo / SCRIPT.LEDGER)  # a head without the directory of the change files
+    assert SCRIPT.main(["--record", "HOT-2", "--summary", "S.", "--base", base], root=repo) == 2
+    assert capsys.readouterr().out.startswith("guest_version: [Errno 2] No such file or directory: ")
     plain = tree(tmp_path / "plain")  # no git history at all: nothing to compare with, and it says so
     assert SCRIPT.main([], root=plain) == 2
     assert capsys.readouterr().out.startswith("guest_version: git merge-base origin/develop HEAD failed: ")

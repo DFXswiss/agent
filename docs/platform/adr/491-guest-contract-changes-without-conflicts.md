@@ -39,7 +39,9 @@ that it produces no conflicts."
    `contracts/guest/` and `contracts/mcp/` and every part of another bundled file they reference - adds
    `src/agent_guest/contract_changes/<NAME>.json`, `{"summary": "<one sentence>", "parts": [<changed parts>]}`, with
    `python scripts/guest_version.py --record <NAME> --summary "<one sentence>"`. NAME is the ticket or ADR of the change
-   (`[A-Z0-9][A-Za-z0-9._-]{0,63}`), so two pull requests never add the same file. A change of the guest the runner must
+   (`[A-Z0-9][A-Za-z0-9._-]{0,63}`), with a suffix when one ticket has several pull requests (`HOT-52-waiting`), so two
+   pull requests never add the same file; two that still did would conflict in it, loudly, and the second takes another
+   name. A change of the guest the runner must
    tell apart without a contract change is a change file with no parts. A change file on `develop` is never changed or
    removed.
 2. **The version is derived.** `agent_guest.contract_version` reads `contract_changes/base.json` (`0.31.0`, the last
@@ -56,7 +58,8 @@ that it produces no conflicts."
 4. **Gates name the change.** The gates up to 0.31.0 stay versions. A gate of a later change is
    `guest_features.Change("<NAME>")`: a pull request does not pick a version for its gate, so the rule cannot collide
    between parallel pull requests, and the gate stays right whichever pull request is merged first. `Change` refuses a
-   name without a change file of the runner's tree when the module is imported.
+   name without a change file of the runner's tree when the module is imported, and a version gate after the version
+   of `base.json` is refused (`ValueError` in `guest_features.knows`), so a gate of the former kind cannot slip in.
 5. **The golden record holds its changes.** `runner.golden.guest_changes` (runner migration
    `0058_golden_guest_changes`) holds the names of the changes of the golden's guest, written by the build and by the
    adoption of a shared cache. `current_guest` answers a `Change` from it and a version gate from `guest_version` as
