@@ -38,6 +38,7 @@ from agent_runner.encoding import b64u_decode, b64u_encode
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.client import JournalRecord
 from agent_runner.guestlink.errors import GuestError
+from agent_runner.httpshare import tls_context
 from agent_runner.orchestrator import store
 from agent_runner.orchestrator.env import OrchestratorEnv, orchestrator_for
 from agent_runner.orchestrator.scope import relay_allowed
@@ -224,7 +225,11 @@ async def forward(env: OrchestratorEnv, relay: Relay) -> dict[str, Any]:
         return _error("too_large")
     headers = {**relay.headers, "Accept-Encoding": "identity"}
     async with httpx.AsyncClient(
-        transport=env.transport, follow_redirects=False, timeout=env.timeout, trust_env=False
+        transport=env.transport,
+        follow_redirects=False,
+        timeout=env.timeout,
+        trust_env=False,
+        verify=tls_context(trust_env=False),  # one per process, not one per relay (HOT-63)
     ) as client:
         request = client.build_request(relay.method, env.hub_url + relay.target, headers=headers, content=relay.body)
         try:
