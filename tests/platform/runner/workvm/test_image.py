@@ -172,6 +172,8 @@ def rig(tmp_path: Path) -> Rig:
 
 STEPS = ["create", "start", "bundle", "provision", "smoke", "seal", "stop", "rename"]
 BUILD = f"{PREFIX}wimg-build-abababab"
+
+
 def test_build_in_self_mode(rig: Rig) -> None:
     final = f"{PREFIX}wimg-20261123-{image.source_tag(rig.template.parent)}"  # HOT-60: the source tag, not random
     built = rig.builder().build()

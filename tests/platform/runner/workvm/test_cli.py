@@ -847,7 +847,8 @@ def test_image_build_in_self_mode_exports_nothing(image_cli: Any) -> None:
     assert found is not None
     assert list(image_cli.exports.iterdir()) == []
     listed = image_cli("list", AGENT_RUNNER_WORKVM_SLOTS_SELF="1", AGENT_RUNNER_TEST_MODE="1")[1].splitlines()[0]
-    assert listed.startswith(f"runner.workvm.image.source tag={found.group(1)[-12:]} ready={found.group(1)} state=current")
+    name = found.group(1)
+    assert listed.startswith(f"runner.workvm.image.source tag={name[-12:]} ready={name} state=current")
 
 
 def test_image_build_failure_is_logged(image_cli: Any, runner_home: Path) -> None:
@@ -867,7 +868,8 @@ def test_image_list_without_store(image_cli: Any) -> None:
     code, out, err = image_cli("list")
     assert (code, err) == (0, "")
     source, count = out.splitlines()
-    assert re.fullmatch(r"runner\.workvm\.image\.source tag=[0-9a-f]{12} ready=- state=missing enabled=(yes|no)", source)
+    pattern = r"runner\.workvm\.image\.source tag=[0-9a-f]{12} ready=- state=missing enabled=(yes|no)"
+    assert re.fullmatch(pattern, source)
     assert count == "runner.workvm.images count=0"
 
 

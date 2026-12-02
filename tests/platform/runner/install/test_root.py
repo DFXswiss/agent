@@ -1150,24 +1150,32 @@ def work_images(state: str, *, enabled: bool = True, ok: bool = True) -> str:
     return runner_doc({**source, "state": state, "enabled": enabled}, ok=ok)
 
 
+LISTED = ["workvm image list"]
+BUILT = ["workvm image list", "workvm image build"]
+
+
 @pytest.mark.parametrize(
-    ("listing", "build", "result", "commands"),
+    "case",
     [
-        (work_images("current"), None, "ready", ["workvm image list"]),
-        (work_images("outdated", enabled=False), None, "off", ["workvm image list"]),
-        (work_images("unknown"), None, "source_missing", ["workvm image list"]),
-        (work_images("outdated", ok=False), None, "unknown", ["workvm image list"]),
-        (work_images("outdated"), runner_doc(), "built", ["workvm image list", "workvm image build"]),
-        (work_images("missing"), runner_doc(), "built", ["workvm image list", "workvm image build"]),
-        (work_images("outdated"), runner_doc(ok=False), "build_failed", ["workvm image list", "workvm image build"]),
+        (work_images("current"), None, "ready", LISTED),
+        (work_images("outdated", enabled=False), None, "off", LISTED),
+        (work_images("unknown"), None, "source_missing", LISTED),
+        (work_images("outdated", ok=False), None, "unknown", LISTED),
+        (work_images("outdated"), runner_doc(), "built", BUILT),
+        (work_images("missing"), runner_doc(), "built", BUILT),
+        (work_images("outdated"), runner_doc(ok=False), "build_failed", BUILT),
     ],
 )
 def test_an_outdated_work_image_is_built_as_the_owner(
-    kit: Kit, keys: Keys, listing: str, build: str | None, result: str, commands: list[str]
+    kit: Kit, keys: Keys, case: tuple[str, str | None, str, list[str]]
 ) -> None:
-    """Before HOT-60 the maintenance built only the golden: the work VMs kept the image of the day of the setup."""
+    """Before HOT-60 the maintenance built only the golden: the work VMs kept the image of the day of the setup.
+    `case`: the `workvm image list` answer, the `workvm image build` answer, the result, the commands run."""
+    listing, build, result, commands = case
     make_current(kit.layout, keys)
-    replies = {"workvm image list": listing} | ({} if build is None else {"workvm image build": build})
+    replies: dict[str, str | list[str]] = {"workvm image list": listing}
+    if build is not None:
+        replies["workvm image build"] = build
     seen = runner_commands(kit.run, replies)
     assert root.ensure_work_image(context(kit)) == result
     assert seen == commands

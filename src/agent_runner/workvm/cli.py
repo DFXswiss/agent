@@ -646,7 +646,8 @@ def cmd_image_list(_args: argparse.Namespace, ctx: Any) -> int:
     with vm_cli.existing_store(config, ctx) as dsn:
         rows = [] if dsn is None else image.list_images(dsn)
     tag = image.own_tag(config.workvm_template or service.default_template())
-    ready = next((row.name for row in sorted(rows, key=lambda row: row.built_at, reverse=True) if row.state == "ready"), None)
+    newest_first = sorted(rows, key=lambda row: row.built_at, reverse=True)
+    ready = next((row.name for row in newest_first if row.state == "ready"), None)
     ctx.out.fact(
         "workvm.image.source",
         {

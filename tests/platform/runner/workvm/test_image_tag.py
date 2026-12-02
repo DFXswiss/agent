@@ -46,14 +46,15 @@ def test_the_tag_is_stable_and_follows_exactly_the_work_images_sources(tmp_path:
     assert image.source_tag(images) == tag
     # every source of the work image changes it
     seen = {tag}
-    for change in (
-        lambda: (images / "workvm" / "files" / "workvm-job").write_text("helper 2\n", encoding="utf-8"),
-        lambda: (images / "workvm" / "files" / "workvm-jobs.slice").write_text("[Slice]\n", encoding="utf-8"),
-        lambda: (images / "workvm.yaml").write_text("vmType: vz\ncpus: 2\n", encoding="utf-8"),
-        lambda: (images / "no-auto-updates-check.sh").write_text("#!/bin/bash\nexit 0\n", encoding="utf-8"),
-        lambda: (images / "versions.json").write_text(json.dumps({**versions, "node": "24.2.0"}), encoding="utf-8"),
-    ):
-        change()
+    changes: list[tuple[Path, str]] = [
+        (images / "workvm" / "files" / "workvm-job", "helper 2\n"),
+        (images / "workvm" / "files" / "workvm-jobs.slice", "[Slice]\n"),
+        (images / "workvm.yaml", "vmType: vz\ncpus: 2\n"),
+        (images / "no-auto-updates-check.sh", "#!/bin/bash\nexit 0\n"),
+        (images / "versions.json", json.dumps({**versions, "node": "24.2.0"})),
+    ]
+    for path, content in changes:
+        path.write_text(content, encoding="utf-8")
         found = image.source_tag(images)
         assert found not in seen
         seen.add(found)
