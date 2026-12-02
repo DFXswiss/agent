@@ -219,7 +219,7 @@ describe('sampleAt', () => {
 describe('rowsAt and historyChart', () => {
   const answer = {
     subscriptions: [
-      // 5 hours 40 % × week 10 % used: 54 % left; with Fable 5 hours × week of Fable 50 %: 30 %
+      // 5 hours 40 % × week 10 % used: 54 % left; with Fable 5 hours × the fuller week (of Fable, 50 %): 30 %
       {
         id: 'own',
         samples: [sample(T - 13 * MIN, [win('five_hour', 40), win('seven_day', 10), win('weekly:Fable', 50)])],

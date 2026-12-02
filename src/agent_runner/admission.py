@@ -210,8 +210,12 @@ class Admission:
             ahead += ticket.memory_mib if first else 0
         return ahead
 
+    def cpu_within(self, load: float) -> bool:
+        """Whether the host's CPU `load` (per core) admits a new VM: at most `cpu_load_max`."""
+        return load <= self.cpu_load_max
+
     async def cpu_ok(self) -> bool:
-        return await self.cpu_load() <= self.cpu_load_max
+        return self.cpu_within(await self.cpu_load())
 
     async def judge(self, demand: Demand, device: Device, own: Ticket | None = None) -> Verdict:
         """Whether `demand` may start now on `device` (module docstring); call it under `lock`."""
