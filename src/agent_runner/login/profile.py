@@ -5,7 +5,8 @@
 - `platform` (DFX platform devices): installs the `login` extra when it is missing (`pip install playwright>=1.65`
   with this installation's interpreter) and Chromium into `<runner home>/ms-playwright` (`playwright install
   chromium`, idempotent), both as the runner account when the caller is root, and writes `LOGIN_AUTOMATION=on` into
-  the LaunchDaemon environment (the daemon finds that Chromium through `sandbox.use_browsers`);
+  the LaunchDaemon environment (the daemon finds that Chromium through `sandbox.use_browsers`); as root it also
+  installs the pinned py-spy for the operator's profiles (`profiling.install.ensure`, 05-runner.md section 5.6);
 - `org` (devices of an organisation): writes `LOGIN_AUTOMATION=off`;
 - no profile: the default follows the device kind recorded at enrollment (`config.load_config`).
 
@@ -28,6 +29,7 @@ from agent_runner import service
 from agent_runner.config import Config
 from agent_runner.errors import RunnerError
 from agent_runner.host import CommandRunner, Host
+from agent_runner.profiling import install as profiling_install
 
 PROFILES = ("platform", "org")
 EXTRA_MODULE = "playwright"
@@ -76,9 +78,11 @@ def apply(
     user: str | None = None,
     run: CommandRunner = run_install,
     find_spec: Callable[[str], Any] = importlib.util.find_spec,
+    profiler: Callable[[str], object] = profiling_install.ensure,
 ) -> Config:
     """`config` with the profile's `LOGIN_AUTOMATION` (unless set explicitly); `platform` installs the extra and its
-    Chromium for the runner account `user` (resolved like `service install --user`)."""
+    Chromium for the runner account `user` (resolved like `service install --user`) and, as root, the pinned py-spy
+    with its wrapper and sudoers rule (`profiler`, `profiling.install.ensure`)."""
     if profile is None:
         return config
     if profile not in PROFILES:
@@ -86,10 +90,11 @@ def apply(
     automation = profile == "platform"
     if automation and not host.under_pytest:
         prepared, name = service.prepare(config, host, user)
-        steps = install_steps(
-            prepared.home, name if host.geteuid() == 0 else None, with_package=not extra_installed(find_spec)
-        )
+        root = host.geteuid() == 0
+        steps = install_steps(prepared.home, name if root else None, with_package=not extra_installed(find_spec))
         install_extra(steps, run)
+        if root:
+            profiler(name)
     if config.login_automation_set:
         return config
     return dataclasses.replace(config, login_automation=automation, login_automation_set=True)

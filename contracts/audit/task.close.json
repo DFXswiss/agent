@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/audit/task.close.json",
   "title": "audit detail task.close",
-  "description": "detail of audit rows with action task.close: task closed - by a person (by user), by the hub, or booked as completed by the system because the pull requests it opened all ended (by system, reason pulls_done, HOT-53: their number, and the epoch, opaque tag, outcome and GitHub's time of the last one that ended). Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "description": "detail of audit rows with action task.close: task closed - by a person (by user), by the hub, booked as completed by the system because the pull requests it opened all ended (by system, reason pulls_done, HOT-53: their number, and the epoch, opaque tag, outcome and GitHub's time of the last one that ended), or booked as completed by its own agent at the end of the turn in which its main session requested task.complete (by agent, reason agent_done, HOT-53: the operation, whose sealed parameters hold the agent's one sentence of result). Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
   "type": "object",
   "properties": {
     "by": {
@@ -10,13 +10,15 @@
       "enum": [
         "user",
         "hub",
-        "system"
+        "system",
+        "agent"
       ]
     },
     "reason": {
       "type": "string",
       "enum": [
-        "pulls_done"
+        "pulls_done",
+        "agent_done"
       ]
     },
     "pulls": {
@@ -37,6 +39,9 @@
     },
     "at": {
       "$ref": "../common.json#/$defs/time"
+    },
+    "operation": {
+      "$ref": "../common.json#/$defs/uuid"
     }
   },
   "required": [
