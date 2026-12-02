@@ -127,8 +127,9 @@ chose are unchanged.
 `GET /v1/orgs/{org}/devices` adds to every platform device `serves {orgs, joined_by_itself, sessions, vms}`: in how
 many organizations it has an active assignment, whether it joined this organization by itself, and its occupying
 sessions and live VMs over every organization - counts only, nothing about other organizations. The device list of
-the web client shows it ("Organizations served: N · sessions: S · VMs: V", and "Joined by itself, without an
-assignment by an admin"). A device of an older release that stays a member of an organization (also a decertified
+the web client shows the organizations ("Organizations served: N", and "Joined by itself, without an assignment by an
+admin"); how much runs on the device it already names in the details "Running VMs" and "Active sessions", so it does
+not repeat them (06-web §12.3b). A device of an older release that stays a member of an organization (also a decertified
 one an admin has not removed yet) keeps that organization from being offered for joins (`peer_outdated`) until it is
 updated or removed.
 

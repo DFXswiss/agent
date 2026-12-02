@@ -17,7 +17,7 @@
   "no-workgroups": "Not assigned to a workgroup",
   "capacity": "{used} of {total} GiB memory in use",
   "capacity-low": "Capacity low",
-  "serves": "Organizations served: {orgs} · sessions: {sessions} · VMs: {vms}",
+  "serves": "Organizations served: {orgs}",
   "serves.joined": "Joined by itself, without an assignment by an admin",
   "decertified": "No longer certified",
   "cancel": "Cancel",
