@@ -220,7 +220,7 @@ children numbered by `created_at`, `id`); the partial index `task_open_owner` (`
 
 | Table | Columns | Notes |
 |---|---|---|
-| `metric_sample` | (`entity_kind`,`entity_id`,`ts`) PK; `entity_kind` CHECK in (`device`,`vm`,`session`); `device_id`; `cpu_ratio` real (1.0 = one core); `mem_used_bytes`, `mem_limit_bytes`, `disk_used_bytes`, `disk_limit_bytes`, `net_rx_bytes`, `net_tx_bytes` (counters), `uptime_seconds`, `reachable` bool, `state` text (a VM set aside after a failed restart: `broken`), `free_vm_slots` int NULL, `free_mem_bytes` bigint NULL, `cpus` smallint NULL (configured vCPUs of a VM or work VM sample, platform overview `03-api.md` §4.11), the memory inside a VM or work VM (`guest_mem_total_bytes`, `guest_mem_available_bytes`, `mem_reserve_bytes`, `swap_total_bytes` bigint, `mem_psi_{some,full}_avg{10,60}` real, `oom_kills` bigint, `mem_state` text `ok`/`tight`/`full`, `mem_alarms` text[] of `reserve`/`pressure`/`oom`; `08-monitoring.md` §1.1), all NULL for other entities (migration 0061) | raw, kept 7 h (HOT-37, ADR-111 §3) |
+| `metric_sample` | (`entity_kind`,`entity_id`,`ts`) PK; `entity_kind` CHECK in (`device`,`vm`,`session`); `device_id`; `cpu_ratio` real (1.0 = one core); `mem_used_bytes`, `mem_limit_bytes`, `disk_used_bytes`, `disk_limit_bytes`, `net_rx_bytes`, `net_tx_bytes` (counters), `uptime_seconds`, `reachable` bool, `state` text (a VM set aside after a failed restart: `broken`), `free_vm_slots` int NULL, `free_mem_bytes` bigint NULL, `cpus` smallint NULL (configured vCPUs of a VM or work VM sample, platform overview `03-api.md` §4.11), the memory inside a VM or work VM (`guest_mem_total_bytes`, `guest_mem_available_bytes`, `mem_reserve_bytes`, `swap_total_bytes` bigint, `mem_psi_{some,full}_avg{10,60}` real, `oom_kills` bigint, `mem_state` text `ok`/`tight`/`full`, `mem_alarms` text[] of `reserve`/`pressure`/`oom`; `08-monitoring.md` §1.1), all NULL for other entities (migration 0064) | raw, kept 7 h (HOT-37, ADR-111 §3) |
 | `metric_rollup` | same key with `ts` = 5-minute bucket; avg and max columns for gauges, last value for counters | kept 90 days; built every 5 min |
 | `usage_counter` | `session_id` PK, `requests`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, `thinking_tokens`, `cost_micro_usd` bigint, `cost_basis` CHECK in (`provider`,`list_price`,`subscription_equivalent`), `context_used_tokens`, `context_window_tokens`, `last_provider` text NULL, `updated_at` | |
 | `quota_snapshot` | (`owner_id`,`window`) PK, `used_percent` real, `resets_at`, `severity` NULL, `fetched_at`, `device_id` | windows `five_hour`, `seven_day`, `weekly:<model>`; an `unavailable` report of the polling device deletes the owner's rows fetched at or before it (KOR-05) |
@@ -321,7 +321,11 @@ addendum HOT-24; HOT-38: the column `vm.dedicated_task_id` – the task a VM of 
 (migration 0044, ADR-112, `05-runner.md` §3.10) and `vm_replace_request` – the VMs an operator asked to replace with
 `agent-runner vm replace`, `(vm_id, requested_at)`, removed once the VM is gone (migration 0045, §3.5); ADR-110 §6
 (migration 0046): the column `operation.dfx_admitted_at` – when the runner's pre-check admitted a `dfx.debug` query, the
-only queries the bounds count) and added columns are listed in
+only queries the bounds count; HOT-43 (migration 0048, ADR-352 §3): `branch_keeper` – one row per session, pull
+request and base tip the branch keeper acted on (`outcome` `merged`, `stale`, `conflict`, `behind`, and since migration
+0057 `merging` while it moves the branch), the merge commit, the conflicting paths and when the notice was handed over,
+and the cause `branch` of `platform_prompt`; review of HOT-43 (migration 0057): the column `workspace_state.artefacts` –
+the build artefacts the remembered tree tracks) and added columns are listed in
 [`../spec-deviations.md`](../spec-deviations.md#02-data-model).
 
 ## 5. Guest journal (SQLite, `/var/lib/agent-guest/journal.db`, owner root (the `agent-guest-control` process), 0600; the unprivileged `agent-guest-api` process writes only through `api.sock`)

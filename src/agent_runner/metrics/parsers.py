@@ -32,7 +32,7 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from agent_runner.metrics.memory import VmMemory
@@ -270,6 +270,16 @@ class GuestSession:
     values: Mapping[str, int | None]
 
 
+GUEST_SERVICES = ("control", "api")
+"""The guest services whose memory `GET /v1/metrics` may report (`services`, HOT-55)."""
+
+
+@dataclass(frozen=True)
+class GuestService:
+    rss_bytes: int
+    threads: int
+
+
 @dataclass(frozen=True)
 class GuestMetrics:
     vm: Mapping[str, int]
@@ -277,6 +287,21 @@ class GuestMetrics:
     sessions: tuple[GuestSession, ...]
     memory: VmMemory | None = None
     """Memory inside the VM (`agent_runner.metrics.memory`); its optional parts None when the guest omits them."""
+    services: Mapping[str, GuestService] = field(default_factory=dict)
+    """Memory of the guest services (HOT-55); empty for a guest image that does not report it."""
+
+
+def _services(value: object) -> dict[str, GuestService]:
+    if value is None:
+        return {}
+    if not isinstance(value, dict) or not set(value) <= set(GUEST_SERVICES):
+        raise ProbeError("guest")
+    found: dict[str, GuestService] = {}
+    for name, item in value.items():
+        if not isinstance(item, dict) or set(item) != {"rss_bytes", "threads"}:
+            raise ProbeError("guest")
+        found[name] = GuestService(_count(item["rss_bytes"]), _count(item["threads"]))
+    return found
 
 
 def _count(value: object) -> int:
@@ -311,7 +336,8 @@ def parse_guest_metrics(data: Mapping[str, Any]) -> GuestMetrics:
     if len({item.session_id for item in parsed}) != len(parsed):
         raise ProbeError("guest")
     values = {name: _count(vm.get(name)) for name in VM_FIELDS}
-    return GuestMetrics(values, float(load), parsed, _guest_memory(vm, values))
+    services = _services(data.get("services"))
+    return GuestMetrics(values, float(load), parsed, _guest_memory(vm, values), services)
 
 
 def _optional_count(vm: Mapping[str, Any], name: str) -> int | None:

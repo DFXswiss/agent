@@ -761,6 +761,7 @@ agent-platform quotas                                            # unreadable_si
 agent-platform quotas [--org <org_id>]                           # with --org: own and operator subscriptions, DFX access, release
 agent-platform subscriptions list                                # every Claude subscription: status, use, remaining quota
 agent-platform subscriptions usage --period week                # per subscription: who used how much of it in the window
+agent-platform subscriptions history --range 7d [--fable]        # "net free" per provider over time (null: not measured)
 agent-platform subscriptions add --name "Team" [--note "..."]    # logged in on a platform device; answers the link
 agent-platform subscriptions add --name "Mail" --automatic [--email <address>]  # through the mailbox, no browser
 agent-platform subscriptions add --name "Ada" --automatic --org <org_id>   # side by side: its own slot, used by that org
@@ -826,9 +827,12 @@ with its own mailbox. When the subscriptions' addresses are mail accounts of one
 own is refused, `owner_only`): your user stores the KAS login once with `credentials set-kas` (password on stdin,
 sealed like every credential; `credentials list` shows the login only). The command lists the provider's mail accounts
 and matches every subscription without an own mailbox by its address, exactly and ignoring case; one that matches no
-mail account, or two, stays `unchanged`. **Warning: without `--dry-run` it replaces the password of every matched mail
-account at the provider** - a mail program or person still using the old password is locked out. Run `--dry-run`
-first and show your user the plan; then, one subscription at a time, it sets a new random password (nothing else of
+mail account, or two, stays `unchanged`, and so does one whose mail account already serves a stored own mailbox
+(`in_use`), is matched by another named subscription too (`shared`; name one of them with `--id`) or does not name
+its webmail autologin switch (`autologin_unknown`). While a subscription or mailbox record does not open, nothing
+changes (`records_unverifiable`; `unverifiable` names the records to repair or remove). **Warning: without
+`--dry-run` it replaces the password of every matched mail account at the provider** - a mail program or person still
+using the old password is locked out. Run `--dry-run` first and show your user the plan; then, one subscription at a time, it sets a new random password (nothing else of
 the mail account changes, and no unmatched mail account is touched), stores the own mailbox (IMAP host
 `<KAS login>.kasserver.com`, port 993) and lets a device check it. Each subscription ends `unchanged`, `set_checked`
 or `failed` with its reason; any failure is the error `kas_incomplete` with the same list, and the others are done. A

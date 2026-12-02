@@ -172,6 +172,9 @@ SPEC_RULES = {
     "agent-runner-subscription-unmeasurable": "0m",
     "agent-runner-workvm-unresponsive": "0m",  # HOT-45: the runner counts the two minutes
     "agent-runner-vm-memory": "5m",  # 08 section 1.1
+    "agent-runner-workvm-boundary": "0m",  # HOT-57: the runner checks every minute itself
+    "agent-runner-guest-memory-high": "15m",  # HOT-55
+    "agent-runner-guest-memory-growing": "30m",  # HOT-55: the lowest value of an hour against two hours earlier
 }
 
 
@@ -322,6 +325,12 @@ def test_rule_expressions_follow_the_sketches_of_section_5() -> None:
     assert evaluator("agent-runner-outbox-rejected") == {"type": "gt", "params": [0]}
     assert expr("agent-runner-workvm-unresponsive") == "max by (server) (agent_runner_workvm_unresponsive)"
     assert evaluator("agent-runner-workvm-unresponsive") == {"type": "gt", "params": [0]}
+    assert expr("agent-runner-workvm-boundary") == "max by (server) (1 - agent_runner_workvm_boundary_ok)"
+    assert evaluator("agent-runner-workvm-boundary") == {"type": "gt", "params": [0]}
+    assert expr("agent-runner-guest-memory-high") == "sum by (server, vm) (agent_runner_vm_guest_service_memory_bytes)"
+    assert evaluator("agent-runner-guest-memory-high") == {"type": "gt", "params": [300000000]}
+    assert "[1h:1m] offset 2h" in expr("agent-runner-guest-memory-growing")
+    assert evaluator("agent-runner-guest-memory-growing") == {"type": "gt", "params": [100000000]}
     assert evaluator("agent-runner-sync-fatal") == {"type": "gt", "params": [0]}
     assert evaluator("agent-runner-hub-disconnected") == {"type": "lt", "params": [1]}
     assert expr("agent-runner-subscription-unmeasurable") == (
@@ -392,6 +401,7 @@ def test_promtool_cases_check_the_end_of_every_for_window() -> None:
         "agent-runner-reads-slow",
         "agent-runner-outbox-rejected",
         "agent-runner-workvm-unresponsive",
+        "agent-runner-workvm-boundary",
     }
     assert pairs == set(assets.RULE_UIDS) - without_for
 

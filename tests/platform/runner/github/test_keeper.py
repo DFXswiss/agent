@@ -11,8 +11,6 @@ import asyncio
 import io
 import json
 import stat
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -22,8 +20,9 @@ from typing import Any
 import pytest
 
 from agent_runner.billing import pause as credit
+from agent_runner.crypto.encoding import b64u_encode
 from agent_runner.crypto.ids import uuid7
-from agent_runner.github import keeper, merge_prep, snapshot, tasks
+from agent_runner.github import keeper, merge_prep, signing, snapshot, tasks
 from agent_runner.github.client import GitHubError
 from agent_runner.guestlink.errors import GuestUnreachable
 from agent_runner.prompts.resume import RESUMED
@@ -47,15 +46,18 @@ class PromptGuest(FilesGuest):
 
 @dataclass
 class Deliverer:
+    """The deliverer's parts the keeper uses: a real lock per session and the sessions whose prompt waits for it."""
+
     env: Any
     resumed: list[str] = field(default_factory=list)
     locked: list[str] = field(default_factory=list)
     answer: str = RESUMED
+    locks: dict[str, asyncio.Lock] = field(default_factory=dict)
+    wanted: set[str] = field(default_factory=set)
 
-    @asynccontextmanager
-    async def lock(self, session_id: str) -> AsyncIterator[None]:
+    def lock(self, session_id: str) -> asyncio.Lock:
         self.locked.append(session_id)
-        yield
+        return self.locks.setdefault(session_id, asyncio.Lock())
 
     @property
     def resumer(self) -> Deliverer:
@@ -97,6 +99,24 @@ async def ready(r: R10) -> tuple[str, Deliverer]:
     return sid, Deliverer(r.ok.kit.session_env)
 
 
+SEED = bytes(range(32))
+SIGNED = {
+    "signing_key": {
+        "alg": "ssh-ed25519",
+        "seed": b64u_encode(SEED),
+        "public": signing.public_line(SEED, "agent"),
+    }
+}
+"""The acting user's signing key: the keeper signs its merge commit with it (review of HOT-43)."""
+
+
+def keyed_world(**extra_files: Any) -> dict[str, Any]:
+    """`world()` with the signing key registered at the account, so GitHub verifies the keeper's commit."""
+    data = world(**extra_files)
+    data["users"][0]["ssh_signing_keys"] = [signing.public_line(SEED, "agent")]
+    return data
+
+
 def guest(tmp_path: Path) -> PromptGuest:
     return PromptGuest(root=tmp_path / "guest")
 
@@ -108,7 +128,7 @@ def item(sid: str) -> keeper.Candidate:
 def test_a_clean_base_is_merged_into_the_branch_and_the_workspace(
     store_dsn: str, start_github: Any, tmp_path: Path
 ) -> None:
-    github = start_github(world=world())
+    github = start_github(world=keyed_world())
     head = repo(github).refs["refs/heads/feature"]
     tip = advance(github, "main", {"docs/new.md": "new\n"})
     files = guest(tmp_path)
@@ -119,7 +139,13 @@ def test_a_clean_base_is_merged_into_the_branch_and_the_workspace(
             assert await keeper.candidates(conn) == [item(sid)]
         assert await keeper.keep(deliverer, item(sid)) == keeper.MERGED
         merged = repo(github).refs["refs/heads/feature"]
-        assert repo(github).objects.commit(merged).parents == (head, tip)
+        made = repo(github).objects.commit(merged)
+        assert made.parents == (head, tip)
+        # signed with the identity's key over exactly the commit GitHub stores (review of HOT-43)
+        assert (made.author.name, made.committer.email) == ("octo-user", "101+octo-user@users.noreply.github.com")
+        verification = repo(github).verification(merged)
+        assert (verification.verified, verification.reason) == (True, "valid")
+        assert not deliverer.locks[sid].locked()  # the switch gave the session's lock back
         assert files_of(github, merged)["docs/new.md"][1] == b"new\n"
         assert files_of(github, merged)[APP][1] == b"x = 2\n"  # the branch's own change stays
         assert repo(github).item(1).state == "open"  # never merged into the base
@@ -141,7 +167,7 @@ def test_a_clean_base_is_merged_into_the_branch_and_the_workspace(
         assert op.result is not None
         assert op.result["up_to_date"] is True
 
-    run10(store_dsn, github, tmp_path, body, guest=files)
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
 def test_conflicts_are_reported_at_once(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
@@ -161,7 +187,7 @@ def test_conflicts_are_reported_at_once(store_dsn: str, start_github: Any, tmp_p
             cur = await conn.execute("SELECT outcome, conflicts FROM runner.branch_keeper")
             assert await cur.fetchall() == [("conflict", ["src/app.py"])]
 
-    run10(store_dsn, github, tmp_path, body, guest=files)
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
 def test_work_not_on_the_branch_is_never_merged_over(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
@@ -178,7 +204,7 @@ def test_work_not_on_the_branch_is_never_merged_over(store_dsn: str, start_githu
         assert (root_of(r, sid) / "mine.txt").read_text() == "not pushed\n"
         assert "did not merge" in files.prompts[0][2]
 
-    run10(store_dsn, github, tmp_path, body, guest=files)
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
 def test_a_suspended_session_is_resumed_for_the_notice(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
@@ -202,7 +228,7 @@ def test_a_suspended_session_is_resumed_for_the_notice(store_dsn: str, start_git
             cur = await conn.execute("SELECT notified_at IS NOT NULL FROM runner.branch_keeper")
             assert await cur.fetchall() == [(True,)]
 
-    run10(store_dsn, github, tmp_path, body, guest=files)
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
 def test_nothing_happens_during_a_turn_or_when_up_to_date(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
@@ -220,7 +246,7 @@ def test_nothing_happens_during_a_turn_or_when_up_to_date(store_dsn: str, start_
         assert await keeper.keep(deliverer, keeper.Candidate("01930005-0000-7000-8000-000000000077", REPO, 1)) is None
         assert files.prompts == []
 
-    run10(store_dsn, github, tmp_path, body, guest=files)
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
 def test_a_round_skips_what_it_may_not_do(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
@@ -238,10 +264,10 @@ def test_a_round_skips_what_it_may_not_do(store_dsn: str, start_github: Any, tmp
             await keeper.keep(deliverer, item(sid))
         await keeper.run_once(deliverer)  # logged, the round goes on
         assert any("keeper skipped" in line and "reason=no_actor" in line for line in r.ok.lines)
-        assert deliverer.locked == [sid]
+        assert deliverer.locked == []  # a skipped round never takes the session's lock
         assert files.prompts == []
 
-    run10(store_dsn, github, tmp_path, body, guest=files)
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
 def test_a_repository_outside_the_list_and_protected_branches_are_left_alone(
@@ -260,7 +286,7 @@ def test_a_repository_outside_the_list_and_protected_branches_are_left_alone(
             await keeper.keep(deliverer, item(sid))
         assert files.prompts == []
 
-    run10(store_dsn, github, tmp_path, body, guest=files)
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
 DECLARATION = json.dumps({"series": [{"name": "db", "dir": "db"}]})
@@ -273,7 +299,7 @@ def test_a_migration_number_the_base_took_is_renamed_in_the_merge_commit(
 ) -> None:
     """HOT-54: #370 took runner 0049 after #320 had taken it; the keeper now renames the branch's own migration."""
     notes = "Uses 0002_mine; 0002_mine_v2 is another name.\n"
-    github = start_github(world=world(**{MINE: "CREATE TABLE mine ();\n", "docs/notes.md": notes}))
+    github = start_github(world=keyed_world(**{MINE: "CREATE TABLE mine ();\n", "docs/notes.md": notes}))
     advance(github, "main", THEIRS)
     files = guest(tmp_path)
 
@@ -297,7 +323,7 @@ def test_a_migration_number_the_base_took_is_renamed_in_the_merge_commit(
         assert "updated in the branch's own files: docs/notes.md" in text
         assert any("migrations=yes" in line for line in r.ok.lines)
 
-    run10(store_dsn, github, tmp_path, body, guest=files)
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
 def test_a_collision_the_keeper_cannot_merge_names_the_free_number(
@@ -322,7 +348,7 @@ def test_a_collision_the_keeper_cannot_merge_names_the_free_number(
 def test_a_notice_handed_over_later_names_the_collision_again(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    github = start_github(world=world(**{MINE: "mine\n"}))
+    github = start_github(world=keyed_world(**{MINE: "mine\n"}))
     advance(github, "main", THEIRS)
     files = guest(tmp_path)
 
@@ -349,13 +375,13 @@ def test_a_notice_handed_over_later_names_the_collision_again(
         assert "did not merge" in text
         assert "rename it to 0003_mine.sql" in text
 
-    run10(store_dsn, github, tmp_path, body, guest=files)
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
 def test_work_not_on_the_branch_with_a_collision_is_never_renamed_over(
     store_dsn: str, start_github: Any, tmp_path: Path
 ) -> None:
-    github = start_github(world=world(**{MINE: "mine\n"}))
+    github = start_github(world=keyed_world(**{MINE: "mine\n"}))
     head = repo(github).refs["refs/heads/feature"]
     advance(github, "main", THEIRS)
     files = guest(tmp_path)
@@ -370,7 +396,7 @@ def test_work_not_on_the_branch_with_a_collision_is_never_renamed_over(
         assert "did not merge" in text
         assert "db 0002_mine.sql: 0002 is taken on main; rename it to 0003_mine.sql" in text
 
-    run10(store_dsn, github, tmp_path, body, guest=files)
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
 def test_a_merge_notice_that_failed_is_handed_over_with_its_renames(
@@ -378,7 +404,7 @@ def test_a_merge_notice_that_failed_is_handed_over_with_its_renames(
 ) -> None:
     """The keeper's own merge makes the branch up to date with the tip; a notice that could not be handed over then is
     still handed over later, with the renames from the merge commit message."""
-    github = start_github(world=world(**{MINE: "mine\n"}))
+    github = start_github(world=keyed_world(**{MINE: "mine\n"}))
     advance(github, "main", THEIRS)
     files = guest(tmp_path)
     notify = keeper.notify
@@ -401,13 +427,13 @@ def test_a_merge_notice_that_failed_is_handed_over_with_its_renames(
         assert await keeper.keep(deliverer, item(sid)) is None
         assert len(files.prompts) == 1
 
-    run10(store_dsn, github, tmp_path, body, guest=files)
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
 def test_an_untold_merge_is_told_with_the_next_notice_when_the_base_moved_again(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    github = start_github(world=world(**{MINE: "mine\n"}))
+    github = start_github(world=keyed_world(**{MINE: "mine\n"}))
     advance(github, "main", THEIRS)
     files = guest(tmp_path)
     notify = keeper.notify
@@ -431,13 +457,13 @@ def test_an_untold_merge_is_told_with_the_next_notice_when_the_base_moved_again(
             cur = await conn.execute("SELECT notified_at IS NOT NULL FROM runner.branch_keeper ORDER BY created_at")
             assert await cur.fetchall() == [(True,), (True,)]
 
-    run10(store_dsn, github, tmp_path, body, guest=files)
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
 def test_an_untold_stale_merge_still_asks_to_check_out_the_branch(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    github = start_github(world=world(**{MINE: "mine\n"}))
+    github = start_github(world=keyed_world(**{MINE: "mine\n"}))
     advance(github, "main", THEIRS)
     files = guest(tmp_path)
     notify = keeper.notify
@@ -447,7 +473,7 @@ def test_an_untold_stale_merge_still_asks_to_check_out_the_branch(
         calls.append(args)
         return False if len(calls) == 1 else await notify(*args)
 
-    async def no_import(*_args: Any) -> bool:
+    async def no_import(*_args: Any, **_kw: Any) -> bool:
         return False
 
     monkeypatch.setattr(keeper, "notify", flaky)
@@ -464,7 +490,7 @@ def test_an_untold_stale_merge_still_asks_to_check_out_the_branch(
         assert "could not be updated: check out the branch again (github.checkout with ref feature)" in text
         assert "db/0002_mine.sql -> db/0003_mine.sql" in text
 
-    run10(store_dsn, github, tmp_path, body, guest=files)
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
 def test_a_notice_the_branch_caught_up_with_by_itself_is_not_handed_over(
@@ -495,7 +521,7 @@ def test_a_notice_the_branch_caught_up_with_by_itself_is_not_handed_over(
 def test_a_session_a_credit_pause_holds_is_not_merged_over(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    github = start_github(world=world(**{MINE: "mine\n"}))
+    github = start_github(world=keyed_world(**{MINE: "mine\n"}))
     head = repo(github).refs["refs/heads/feature"]
     advance(github, "main", THEIRS)
     files = guest(tmp_path)
@@ -514,7 +540,7 @@ def test_a_session_a_credit_pause_holds_is_not_merged_over(
         [(_to, _id, text, _line)] = files.prompts
         assert "db/0002_mine.sql -> db/0003_mine.sql" in text
 
-    run10(store_dsn, github, tmp_path, body, guest=files)
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
 @dataclass
@@ -623,7 +649,7 @@ async def ready_with_modes(r: R10) -> tuple[str, Deliverer]:
 
 
 def test_the_merge_into_the_workspace_keeps_the_execute_bits(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
-    github = start_github(world=world(**{"tool.sh": {"content": "echo tool\n", "mode": "100755"}}))
+    github = start_github(world=keyed_world(**{"tool.sh": {"content": "echo tool\n", "mode": "100755"}}))
     advance(github, "main", {"base.sh": {"content": "echo base\n", "mode": "100755"}})
     files = guest(tmp_path)
 
@@ -639,11 +665,11 @@ def test_the_merge_into_the_workspace_keeps_the_execute_bits(store_dsn: str, sta
             0o600,
         ]
 
-    run10(store_dsn, github, tmp_path, body, guest=files)
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
 def test_a_chmod_not_on_the_branch_is_never_merged_over(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
-    github = start_github(world=world(**{"tool.sh": {"content": "echo tool\n", "mode": "100755"}}))
+    github = start_github(world=keyed_world(**{"tool.sh": {"content": "echo tool\n", "mode": "100755"}}))
     head = repo(github).refs["refs/heads/feature"]
     advance(github, "main", {"docs/new.md": "new\n"})
     files = guest(tmp_path)
@@ -655,7 +681,7 @@ def test_a_chmod_not_on_the_branch_is_never_merged_over(store_dsn: str, start_gi
         assert repo(github).refs["refs/heads/feature"] == head
         assert stat.S_IMODE((root_of(r, sid) / "tool.sh").stat().st_mode) == 0o600
 
-    run10(store_dsn, github, tmp_path, body, guest=files)
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
 @pytest.mark.parametrize("case", ["prepared", "export_fails", "skipped"])
@@ -664,7 +690,7 @@ def test_a_workspace_that_cannot_be_shown_equal_to_the_head_is_never_merged_over
 ) -> None:
     """`workspace_is_head`: a pending merge preparation, an export that fails and a workspace entry the export skipped
     each keep the keeper from merging (`behind`)."""
-    github = start_github(world=world())
+    github = start_github(world=keyed_world())
     head = repo(github).refs["refs/heads/feature"]
     advance(github, "main", {"docs/new.md": "new\n"})
     files = guest(tmp_path)
@@ -688,13 +714,13 @@ def test_a_workspace_that_cannot_be_shown_equal_to_the_head_is_never_merged_over
         assert await keeper.keep(deliverer, item(sid)) == keeper.BEHIND
         assert repo(github).refs["refs/heads/feature"] == head
 
-    run10(store_dsn, github, tmp_path, body, guest=files)
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
 def test_an_import_that_fails_after_the_merge_is_stale(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    github = start_github(world=world(**{"tool.sh": {"content": "echo tool\n", "mode": "100755"}}))
+    github = start_github(world=keyed_world(**{"tool.sh": {"content": "echo tool\n", "mode": "100755"}}))
     head = repo(github).refs["refs/heads/feature"]
     advance(github, "main", {"docs/new.md": "new\n"})
     files = guest(tmp_path)
@@ -710,4 +736,4 @@ def test_an_import_that_fails_after_the_merge_is_stale(
         assert repo(github).refs["refs/heads/feature"] != head  # merged at GitHub, the workspace not refreshed
         assert not (root_of(r, sid) / "docs" / "new.md").exists()
 
-    run10(store_dsn, github, tmp_path, body, guest=files)
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)

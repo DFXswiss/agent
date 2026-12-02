@@ -827,9 +827,12 @@ with its own mailbox. When the subscriptions' addresses are mail accounts of one
 own is refused, `owner_only`): your user stores the KAS login once with `credentials set-kas` (password on stdin,
 sealed like every credential; `credentials list` shows the login only). The command lists the provider's mail accounts
 and matches every subscription without an own mailbox by its address, exactly and ignoring case; one that matches no
-mail account, or two, stays `unchanged`. **Warning: without `--dry-run` it replaces the password of every matched mail
-account at the provider** - a mail program or person still using the old password is locked out. Run `--dry-run`
-first and show your user the plan; then, one subscription at a time, it sets a new random password (nothing else of
+mail account, or two, stays `unchanged`, and so does one whose mail account already serves a stored own mailbox
+(`in_use`), is matched by another named subscription too (`shared`; name one of them with `--id`) or does not name
+its webmail autologin switch (`autologin_unknown`). While a subscription or mailbox record does not open, nothing
+changes (`records_unverifiable`; `unverifiable` names the records to repair or remove). **Warning: without
+`--dry-run` it replaces the password of every matched mail account at the provider** - a mail program or person still
+using the old password is locked out. Run `--dry-run` first and show your user the plan; then, one subscription at a time, it sets a new random password (nothing else of
 the mail account changes, and no unmatched mail account is touched), stores the own mailbox (IMAP host
 `<KAS login>.kasserver.com`, port 993) and lets a device check it. Each subscription ends `unchanged`, `set_checked`
 or `failed` with its reason; any failure is the error `kas_incomplete` with the same list, and the others are done. A

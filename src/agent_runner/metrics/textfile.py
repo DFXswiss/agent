@@ -15,6 +15,11 @@ The total of the VM slots is `agent_runner_device_vm_slots`, not the `agent_runn
 `_total` is reserved for counters and `promtool check metrics`, which section 7 runs on this file, refuses a gauge with
 it (decisions/RUN-15.md).
 
+The guest services of a VM (HOT-55; only when its guest reports them, `GET /v1/metrics` `services`):
+`agent_runner_vm_guest_service_memory_bytes{vm,wg,service}` and `agent_runner_vm_guest_service_threads{vm,wg,service}`
+with `service` `control` or `api`. The alerts `agent-runner-guest-memory-high` (both together above 300 MB)
+and `agent-runner-guest-memory-growing` (steady growth) watch them.
+
 `agent_runner_device_model_spend_usd{window}` (platform key, daily) comes from the spend query of RUN-12
 (`quota.openrouter.spend_metrics`, passed by the sampler as `spend`); without fresh spend data the metric is left out
 (decisions/RUN-15.md, decisions/RUN-12.md).
@@ -35,7 +40,8 @@ The work VM slots (ADR-059 addendum 4; only on a device with work VMs, `Snapshot
 `agent_runner_workvm_stopped` and the capacity that admits new work VMs: `agent_runner_workvm_memory_free_bytes`,
 `agent_runner_workvm_cpu_load_ratio`, `agent_runner_workvm_disk_used_bytes`; the device's admission (05-runner.md
 section 3.8): `agent_runner_admission_active{kind}` and `agent_runner_admission_waiting{kind}` (`session`, `work`,
-`ci`); the alarm of running work VMs that have not answered for 2 minutes, `agent_runner_workvm_unresponsive` (HOT-45).
+`ci`); the alarm of running work VMs that have not answered for 2 minutes, `agent_runner_workvm_unresponsive` (HOT-45);
+whether the network boundary of the work VMs holds, `agent_runner_workvm_boundary_ok` (1/0, HOT-57).
 
 Memory inside the VMs (08-monitoring.md section 1.1; workgroup VMs `kind="agent"`, work VMs `kind="work"`, only
 those whose memory was read): `agent_runner_vm_guest_memory_{available,total,reserve}_bytes`,
@@ -241,7 +247,12 @@ def _workvm_slots(snapshot: Snapshot) -> list[Metric]:
         "agent_runner_workvm_unresponsive", "Running work VMs that have not answered for more than 2 minutes."
     )
     unresponsive.add((), slots.unresponsive)
-    return [held, waiting, stopped, memory, cpu, disk, active, queued, unresponsive]
+    boundary = _gauge(
+        "agent_runner_workvm_boundary_ok",
+        "1 while the network boundary of the work VMs holds (filter and its watcher), 0 otherwise.",
+    )
+    boundary.add((), 1 if slots.boundary_ok else 0)
+    return [held, waiting, stopped, memory, cpu, disk, active, queued, unresponsive, boundary]
 
 
 def _store(snapshot: Snapshot) -> list[Metric]:
@@ -320,6 +331,10 @@ def _vms(snapshot: Snapshot) -> list[Metric]:
         "rx": Metric("agent_runner_vm_network_receive_bytes_total", "counter", "Bytes received by the VM."),
         "tx": Metric("agent_runner_vm_network_transmit_bytes_total", "counter", "Bytes sent by the VM."),
         "sessions": _gauge("agent_runner_vm_sessions", "Sessions of the VM by state."),
+        "service_mem": _gauge(
+            "agent_runner_vm_guest_service_memory_bytes", "Resident memory of a guest service inside the VM."
+        ),
+        "service_threads": _gauge("agent_runner_vm_guest_service_threads", "Threads of a guest service inside the VM."),
     }
     for vm in snapshot.vms:
         labels: Labels = (("vm", vm.vm_id), ("wg", vm.wg_id or ""))
@@ -337,6 +352,9 @@ def _vms(snapshot: Snapshot) -> list[Metric]:
         gauges["tx"].add(labels, vm.net_tx_bytes)
         for state in SESSION_STATES:
             gauges["sessions"].add((*labels, ("state", state)), vm.sessions.get(state, 0))
+        for service, values in sorted(vm.guest_services.items()):
+            gauges["service_mem"].add((*labels, ("service", service)), values.rss_bytes)
+            gauges["service_threads"].add((*labels, ("service", service)), values.threads)
     return list(gauges.values())
 
 

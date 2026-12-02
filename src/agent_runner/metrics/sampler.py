@@ -133,6 +133,7 @@ class Sampler:
             cpus=row.cpus,
             broken=broken,
             memory=self.memory.judge(row.id, guest.memory if guest is not None else None),
+            guest_services=dict(guest.services) if guest is not None else {},
         )
 
     async def snapshot(self) -> Snapshot:

@@ -46,7 +46,7 @@ from pathlib import Path
 from types import FrameType
 from typing import Any
 
-from agent_guest import __version__, registry
+from agent_guest import __version__, memory, registry
 from agent_guest.apisock import ApiSockServer
 from agent_guest.authguard import AuthGuard
 from agent_guest.clock import Clock, SystemClock
@@ -57,7 +57,14 @@ from agent_guest.schema import SchemaError, SchemaSet
 from agent_guest.state import INACTIVE_STATES, Pending, State, StateError
 
 PRUNE_SECONDS = 600.0
-POLL_SECONDS = 0.05
+POLL_SECONDS = 0.5
+"""``serve_forever``'s wait between two looks at a stop request; a connection is accepted at once regardless (HOT-55:
+three servers looked twenty times a second each)."""
+SWITCH_SECONDS = 0.001
+"""The interpreter's switch interval in the control process (Python's default is 5 ms): a thread that comes back from
+a system call waits at most this long for the GIL while another thread computes, e.g. the workspace scanner's walk.
+A hook decision or a file import makes a system call for every step, so with 5 ms each step could wait up to 5 ms; an
+import of 11 763 files under load took 4.0 s with 5 ms and 1.6 s with 1 ms (medians of three, HOT-55)."""
 SOCKET_MODE = 0o660
 UNKNOWN_VERSION = "unknown"
 _BOOT_ID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
@@ -300,6 +307,7 @@ class ControlService:
         self.stopped = threading.Event()
         self._threads: list[threading.Thread] = []
         self._servers: list[socketserver.BaseServer] = []
+        self._trimmer: memory.Trimmer | None = None
         self.context: ControlContext | None = None
 
     def start(self) -> ControlContext:
@@ -337,6 +345,8 @@ class ControlService:
             journal.close()
             raise
         self.context = context
+        # freed heap of the threads goes back to the kernel (memory.py, HOT-55)
+        self._trimmer = memory.start_trimmer()
         for name, target in (
             ("control", lambda: control.serve_forever(POLL_SECONDS)),
             ("api", lambda: api.serve_forever(POLL_SECONDS)),
@@ -380,6 +390,8 @@ class ControlService:
                 self.context.journal.close(flush=True)
             except JournalError as error:
                 sys.stderr.write(f"agent-guest-control: hook summaries at stop failed: {error.code}\n")
+        if self._trimmer is not None:
+            self._trimmer.stop()
         for thread in self._threads:
             thread.join(5)
         self._close_servers()
@@ -397,6 +409,8 @@ def main(argv: Sequence[str] | None = None, environ: Mapping[str, str] | None = 
     # The handlers come first: a SIGTERM as soon as the sockets answer (systemd stop right after the start) must end
     # the service cleanly, not kill the process with the default action.
     previous = {sig: signal.signal(sig, on_signal) for sig in (signal.SIGTERM, signal.SIGINT)}
+    interval = sys.getswitchinterval()
+    sys.setswitchinterval(SWITCH_SECONDS)
     try:
         try:
             service = ControlService(load_config(environ))
@@ -411,6 +425,7 @@ def main(argv: Sequence[str] | None = None, environ: Mapping[str, str] | None = 
     finally:
         for sig, handler in previous.items():
             signal.signal(sig, handler)
+        sys.setswitchinterval(interval)
     return 0
 
 

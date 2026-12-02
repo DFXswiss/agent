@@ -43,7 +43,9 @@ Small decisions of the RUN-15 package (08-monitoring.md §1–§4, §7; 05-runne
    counter grows by at least as much (still dropped).
 7. `workspace_bytes` is the GST-05 scanner walk (`WorkspaceScanner._walk`: regular files of the session user, no
    symlinks, no `.git`, ≤ 100 000 entries), cached 60 s per session (a walk every 15 s could exceed the runner's 2 s
-   budget on large workspaces).
+   budget on large workspaces). Since HOT-55 a session with a running capture reports the size its scanner's last
+   pass found (`WorkspaceScanner.walked_bytes`, no walk of its own; while the session waits for a prompt that pass is
+   the one after its turn); the 60 s cache is left for sessions without a capture in this process.
 8. Only active sessions are listed (≤ 64, by ID); the runner keeps the last values of an ended session itself. The
    guest writes no `metrics` journal records (the runner pulls `GET /v1/metrics`, 08 §2), so the runner registers no
    handler for that kind.

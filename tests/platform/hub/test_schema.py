@@ -593,7 +593,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("received_at", TS),
         # the session of a work VM sample (KOR-29, migration 0012)
         ("session_id", U),
-        # the vCPUs of a VM or work VM sample (platform overview) and the memory inside it (migration 0061)
+        # the vCPUs of a VM or work VM sample (platform overview) and the memory inside it (migration 0064)
         ("cpus", SI),
         ("guest_mem_total_bytes", BI),
         ("guest_mem_available_bytes", BI),

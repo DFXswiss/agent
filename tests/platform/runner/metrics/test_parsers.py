@@ -232,3 +232,33 @@ def test_guest_answers_outside_the_contract_are_refused(change: str) -> None:
     CHANGES[change](data)
     with pytest.raises(ProbeError):
         parsers.parse_guest_metrics(data)
+
+
+def test_guest_metrics_with_the_services_of_hot_55() -> None:
+    data = guest_answer()
+    assert parsers.parse_guest_metrics(data).services == {}  # an older guest reports none
+    data["services"] = {"control": {"rss_bytes": 31_000_000, "threads": 12}, "api": {"rss_bytes": 0, "threads": 1}}
+    parsed = parsers.parse_guest_metrics(data)
+    assert parsed.services == {
+        "control": parsers.GuestService(31_000_000, 12),
+        "api": parsers.GuestService(0, 1),
+    }
+
+
+@pytest.mark.parametrize(
+    "services",
+    [
+        [],
+        {"other": {"rss_bytes": 1, "threads": 1}},
+        {"control": []},
+        {"control": {"rss_bytes": 1}},
+        {"control": {"rss_bytes": 1, "threads": 1, "extra": 1}},
+        {"control": {"rss_bytes": -1, "threads": 1}},
+        {"api": {"rss_bytes": 1, "threads": 1.5}},
+    ],
+)
+def test_guest_services_outside_the_contract_are_refused(services: Any) -> None:
+    data = guest_answer()
+    data["services"] = services
+    with pytest.raises(ProbeError):
+        parsers.parse_guest_metrics(data)
