@@ -1,7 +1,7 @@
 // The local server of `npm run local` (local/proxy.ts) against a fake hub: local files versus forwarded paths, the
 // hub's page with the local body and the hub's headers, unchanged headers and cookies, streams, WebSocket upgrades,
 // and the hub's address lookup. No request reaches the real hub.
-import { lookup as systemLookup, type LookupAddress } from 'node:dns';
+import type { LookupAddress } from 'node:dns';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { request as httpsRequest } from 'node:https';
 import type { IncomingMessage } from 'node:http';
@@ -17,6 +17,7 @@ import {
   createLocalServer,
   EVENTS_PATH,
   forwardHeaders,
+  isLoopback,
   publicLookup,
   readIn,
   route,
@@ -68,33 +69,51 @@ describe('address lookup of the hub', () => {
     expect(queries).toEqual(['localhost', 'localhost']);
   });
 
-  it('falls back to the system resolver when the public one fails or has no address', async () => {
+  it('asks the system resolver when the public one has no address, and only it after the public one failed', async () => {
     const names: string[] = [];
     const fallback = ((hostname: string, _options: unknown, callback: (e: null, a: string, f: number) => void) => {
       names.push(hostname);
       callback(null, '198.51.100.1', 4);
     }) as unknown as LookupFunction;
-    expect(
-      await lookupResult(
-        publicLookup(async () => [], fallback),
-        false,
-      ),
-    ).toEqual(['198.51.100.1', 4]);
-    expect(
-      await lookupResult(
-        publicLookup(() => Promise.reject(new Error('down')), fallback),
-        false,
-      ),
-    ).toEqual(['198.51.100.1', 4]);
-    expect(names).toEqual(['localhost', 'localhost']);
-    const system = await lookupResult(
-      publicLookup(() => Promise.reject(new Error('down'))),
+    let empty = 0;
+    const noAddress = publicLookup(async () => (empty++, []), fallback);
+    expect(await lookupResult(noAddress, false)).toEqual(['198.51.100.1', 4]);
+    expect(await lookupResult(noAddress, false)).toEqual(['198.51.100.1', 4]);
+    expect(empty).toBe(2);
+    // a blocked public resolver costs one timeout, not one per connection
+    let blocked = 0;
+    const failing = publicLookup(() => (blocked++, Promise.reject(new Error('timeout'))), fallback);
+    expect(await lookupResult(failing, false)).toEqual(['198.51.100.1', 4]);
+    expect(await lookupResult(failing, true)).toEqual(['198.51.100.1', 4]);
+    expect(blocked).toBe(1);
+    expect(names).toHaveLength(4);
+  });
+
+  it('refuses an answer of the system resolver that is this machine, so a hosts entry cannot loop', async () => {
+    const down = () => Promise.reject(new Error('blocked'));
+    const answering = (address: string | LookupAddress[], error: NodeJS.ErrnoException | null = null) =>
+      ((_hostname: string, _options: unknown, callback: (...args: unknown[]) => void) =>
+        callback(error, address, 4)) as unknown as LookupFunction;
+    const refused = { code: 'ELOOP', message: 'localhost resolves to this machine; remove its hosts entry' };
+    await expect(lookupResult(publicLookup(down, answering('127.0.0.1')), false)).rejects.toMatchObject(refused);
+    const mixed: LookupAddress[] = [
+      { address: '198.51.100.2', family: 4 },
+      { address: '::1', family: 6 },
+    ];
+    await expect(lookupResult(publicLookup(down, answering(mixed)), true)).rejects.toMatchObject(refused);
+    const remote: LookupAddress[] = [{ address: '198.51.100.2', family: 4 }];
+    expect(await lookupResult(publicLookup(down, answering(remote)), true)).toEqual([remote, 4]);
+    const missing: NodeJS.ErrnoException = Object.assign(new Error('not found'), { code: 'ENOTFOUND' });
+    await expect(lookupResult(publicLookup(down, answering('', missing)), false)).rejects.toBe(missing);
+    // the real system resolver: localhost is this machine
+    await expect(lookupResult(publicLookup(down), false)).rejects.toMatchObject(refused);
+    expect(['127.0.0.1', '127.255.0.9', '::1', '198.51.100.2', '2001:db8::1'].map(isLoopback)).toEqual([
       true,
-    );
-    const expected = await new Promise<LookupAddress[]>((resolve) =>
-      systemLookup('localhost', { all: true }, (_e, addresses) => resolve(addresses)),
-    );
-    expect((system as [LookupAddress[]])[0]).toEqual(expected);
+      true,
+      true,
+      false,
+      false,
+    ]);
   });
 });
 

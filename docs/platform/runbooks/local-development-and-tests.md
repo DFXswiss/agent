@@ -80,9 +80,10 @@ What it does:
   hub's `GET /v1/config`, or from `VITE_PLATFORM_ROOT_KEY` when set) and rebuilds on every change of `web/`; the window
   reloads itself after each rebuild;
 - serves that build over HTTPS on `127.0.0.1:8443` and forwards every other path (`/v1/…`, streams, WebSockets,
-  `/agents.md`) unchanged to the hub, resolved through public DNS (1.1.1.1, at most 2 s, else the system resolver), so
-  even a hosts entry for the hub's name cannot loop back; the page keeps the hub's own status and security headers
-  (CSP), so it behaves like production;
+  `/agents.md`) unchanged to the hub, resolved through public DNS (one query to 1.1.1.1 of at most 2 s; where that is
+  blocked, the system resolver for the rest of the run, whose answer is refused if it is this machine, so a hosts entry
+  for the hub's name cannot make the server forward to itself); the page keeps the hub's own status and security
+  headers (CSP), so it behaves like production;
 - creates once a self-signed certificate for `agent.dfx.swiss` in `~/.agent-dfx-swiss-local/tls/`;
 - opens Chrome with its own profile `~/.agent-dfx-swiss-local/chrome-profile/` (never your normal profile), where only
   `agent.dfx.swiss` resolves to the local server (`--host-resolver-rules`) and only that certificate is accepted

@@ -18,6 +18,7 @@ import {
   main,
   parseArgs,
   PUBLIC_DNS,
+  DNS_TIMEOUT_MS,
   run,
   stateDir,
   USAGE,
@@ -97,6 +98,8 @@ describe('hub access', () => {
     const address = await new Promise((resolve) => upstream.lookup(HUB_HOST, {}, (_e, a) => resolve(a)));
     expect(address).toBe('192.0.2.1');
     expect(calls).toEqual([PUBLIC_DNS, HUB_HOST, { ttl: true }]);
+    // one server and one try: a blocked resolver costs one timeout
+    expect([PUBLIC_DNS, DNS_TIMEOUT_MS]).toEqual([['1.1.1.1'], 2000]);
   });
 });
 

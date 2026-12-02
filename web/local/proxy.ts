@@ -8,7 +8,7 @@ import { lookup as systemLookup, type LookupAddress, type LookupOptions } from '
 import { readFileSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createServer, request, type RequestOptions, type Server } from 'node:https';
-import type { LookupFunction } from 'node:net';
+import { BlockList, isIPv6, type LookupFunction } from 'node:net';
 import { extname, join, resolve, sep } from 'node:path';
 import { pipeline, type Duplex } from 'node:stream';
 import { fileURLToPath } from 'node:url';
@@ -61,10 +61,35 @@ export interface Address {
 
 export type Resolve4 = (hostname: string) => Promise<Address[]>;
 
+const LOOPBACK = new BlockList();
+LOOPBACK.addSubnet('127.0.0.0', 8, 'ipv4');
+LOOPBACK.addAddress('::1', 'ipv6');
+
+/** Whether `address` is this machine (127.0.0.0/8 or ::1). */
+export const isLoopback = (address: string): boolean => LOOPBACK.check(address, isIPv6(address) ? 'ipv6' : 'ipv4');
+
+type LookupCallback = Parameters<LookupFunction>[2];
+
+/**
+ * `callback` for an answer of the system resolver, refusing an address of this machine: a hosts entry or a local DNS
+ * override of the hub's name (an older setup) would otherwise make the local server forward to itself.
+ */
+export function refuseLoopback(hostname: string, callback: LookupCallback): LookupCallback {
+  return (error, address, family) => {
+    if (error) return callback(error, address, family);
+    const addresses = typeof address === 'string' ? [address] : address.map((entry) => entry.address);
+    if (!addresses.some(isLoopback)) return callback(null, address, family);
+    const loop: NodeJS.ErrnoException = new Error(`${hostname} resolves to this machine; remove its hosts entry`);
+    loop.code = 'ELOOP';
+    callback(loop, address, family);
+  };
+}
+
 /**
  * A `lookup` for the connections to the hub: the first IPv4 address from `resolve4` (public DNS), kept for its time to
- * live, else the system resolver. Public DNS, because a hosts entry or a local DNS override of the hub's name (an older
- * setup) would make the server forward to itself; the mapping of `npm run local` exists only inside its Chrome.
+ * live. When the public resolver fails once (a network that blocks it), the system resolver answers from then on, and
+ * an address of this machine from it is refused. Public DNS first, because it cannot see a hosts entry of the hub's
+ * name; the name mapping of `npm run local` exists only inside its Chrome.
  */
 export function publicLookup(
   resolve4: Resolve4,
@@ -72,20 +97,26 @@ export function publicLookup(
   now: () => number = Date.now,
 ): LookupFunction {
   const cache = new Map<string, { readonly address: string; readonly until: number }>();
-  return (hostname: string, options: LookupOptions, callback: Parameters<LookupFunction>[2]) => {
+  let publicFailed = false;
+  return (hostname: string, options: LookupOptions, callback: LookupCallback) => {
     const answer = (address: string) => {
       const all: LookupAddress[] = [{ address, family: 4 }];
       return options.all ? callback(null, all) : callback(null, address, 4);
     };
+    const system = () => fallback(hostname, options, refuseLoopback(hostname, callback));
     const cached = cache.get(hostname);
     if (cached && cached.until > now()) return answer(cached.address);
+    if (publicFailed) return system();
     resolve4(hostname).then(
       ([record]) => {
-        if (record === undefined) return fallback(hostname, options, callback);
+        if (record === undefined) return system();
         cache.set(hostname, { address: record.address, until: now() + record.ttl * 1000 });
         return answer(record.address);
       },
-      () => fallback(hostname, options, callback),
+      () => {
+        publicFailed = true;
+        system();
+      },
     );
   };
 }

@@ -14,9 +14,9 @@ import { HUB_ORIGIN, rootKeyFor, watchBuild, type Watcher } from './build.ts';
 import { connectOptions, createLocalServer, publicLookup, type Address, type Upstream } from './proxy.ts';
 
 export const DEFAULT_PORT = 8443;
-/** Public resolvers for the hub's address (the system resolver is the fallback). */
-export const PUBLIC_DNS = ['1.1.1.1', '2606:4700:4700::1111'];
-/** How long one query to them may take before the system resolver answers instead. */
+/** The public resolver for the hub's address: one server, so one try takes at most `DNS_TIMEOUT_MS`. */
+export const PUBLIC_DNS = ['1.1.1.1'];
+/** How long the one query to it may take before the system resolver answers instead (for the rest of the run). */
 export const DNS_TIMEOUT_MS = 2000;
 
 export interface Options {
@@ -93,8 +93,9 @@ export interface DnsResolver {
 }
 
 /**
- * The production hub, its address from the public resolvers: one try with a short timeout, so a network that blocks
- * them falls back to the system resolver at once (local/proxy.ts `publicLookup`, which keeps an answer for its TTL).
+ * The production hub, its address from the public resolver: one server and one try, so a lookup waits at most
+ * `DNS_TIMEOUT_MS`; after a failure the system resolver answers for the rest of the run (local/proxy.ts
+ * `publicLookup`, which keeps a public answer for its TTL and refuses a system answer that is this machine).
  */
 export function hubUpstream(resolver: DnsResolver = new Resolver({ timeout: DNS_TIMEOUT_MS, tries: 1 })): Upstream {
   resolver.setServers(PUBLIC_DNS);
