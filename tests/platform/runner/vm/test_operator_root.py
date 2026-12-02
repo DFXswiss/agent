@@ -113,6 +113,32 @@ def test_a_restart_of_a_vanished_instance_is_still_rebuilt(harness: Harness, cac
     assert not any(fields.get("code") == "vm_config_unreadable" for _, fields in harness.logs)
 
 
+@pytest.mark.parametrize("cached", [True, False])
+def test_an_existing_configuration_that_cannot_be_read_fails_the_start(harness: Harness, cached: bool) -> None:
+    """A `lima.yaml` that is there but cannot be read is no vanished instance: `vm_config_unreadable`, no second
+    lookup, and the start never goes ahead without the parameter."""
+    harness.fake.lima_yaml = LIMA_YAML_OPERATOR_ROOT
+    harness.add_golden()
+    row = harness.run(lambda manager: manager.pool.fill_one(GOLDEN_REF))
+    path = harness.fake.directory(row.lima_name) / "lima.yaml"
+    path.unlink()
+    path.mkdir()  # exists, but cannot be read as a file
+
+    async def body(manager: VmManager) -> Any:
+        if not cached:
+            manager.env.dirs.clear()
+        else:
+            await manager.env.instance_dir(row.lima_name)
+        lookups = sum(1 for argv, _ in harness.fake.calls if argv[0] == "list")
+        with pytest.raises(RunnerError) as refused:
+            await manager.env.guest_params(row.lima_name)
+        return refused.value.code, sum(1 for argv, _ in harness.fake.calls if argv[0] == "list") - lookups
+
+    code, lookups = harness.run(body, reconcile=False)
+    assert code == "vm_config_unreadable"
+    assert lookups == (0 if cached else 1)
+
+
 def test_a_failed_lookup_never_starts_without_the_parameter(harness: Harness) -> None:
     """Fail closed: when `limactl list` fails, the start does not go ahead without the parameter (the guest would boot
     with the value of an earlier start), and a warm VM counts as stale."""
