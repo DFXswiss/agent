@@ -258,6 +258,51 @@ def test_a_commit_without_changes_is_refused_before_registration(
     run10(store_dsn, github, tmp_path, body)
 
 
+def test_an_allowed_empty_commit_keeps_the_parent_tree(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
+    """EMPTY-COMMIT (from #415): `allow_empty: true` turns the refusal `no_changes` into the start commit a task opens
+    its draft pull request with - the parent's tree, no blob and no tree posted, only the commit; `false` or another
+    value is refused by the formal check, and with a change the field changes nothing."""
+    github = start_github(world=world())
+    main = repo(github).refs["refs/heads/main"]
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        root = await checked_out(r, sid)
+        params = {"repo": REPO, "branch": "work", "message": "Open the draft pull request."}
+        for wrong in (False, "true", 1):
+            assert refused(await r.run(sid, "github.commit", {**params, "allow_empty": wrong})) == "params_invalid"
+        assert refused(await r.run(sid, "github.commit", params)) == "no_changes"
+        start = len(r.journal())
+        done = await r.run(sid, "github.commit", {**params, "allow_empty": True})
+        assert done.state == "succeeded", done.answer
+        assert done.result is not None
+        assert SCHEMAS.errors("ops/github.commit.result.json", done.result) == []
+        parent_tree = repo(github).objects.commit(main).tree
+        assert (done.result["parent_sha"], done.result["tree_sha"], done.result["files_changed"]) == (
+            main,
+            parent_tree,
+            0,
+        )
+        # the parent commit and its tree are read (or still cached from the refused call); only the commit is posted
+        assert [line for line in r.journal()[start:] if line.startswith("POST")] == [f"POST /repos/{REPO}/git/commits"]
+        made = repo(github).objects.commit(done.result["commit_sha"])
+        assert (made.tree, list(made.parents), made.message) == (parent_tree, [main], "Open the draft pull request.")
+        assert files_of(github, done.result["commit_sha"]) == files_of(github, main)
+        assert "refs/heads/work" not in repo(github).refs  # no ref update
+        assert r.scratch() == []
+        # the empty commit with `paths` below which nothing changed
+        below = await r.run(sid, "github.commit", {**params, "allow_empty": True, "paths": [README], "message": "P."})
+        assert below.result is not None, below.answer
+        assert (below.result["tree_sha"], below.result["files_changed"]) == (parent_tree, 0)
+        (root / "notes.txt").write_text("new\n")
+        changed = await r.run(sid, "github.commit", {**params, "allow_empty": True, "message": "Add notes."})
+        assert changed.result is not None, changed.answer
+        assert changed.result["files_changed"] == 1
+        assert files_of(github, changed.result["commit_sha"])["notes.txt"] == (gitobj.FILE_MODE, b"new\n")
+
+    run10(store_dsn, github, tmp_path, body)
+
+
 def test_every_spelling_of_a_repository_shares_one_directory(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
     """KOR-10 (AUD-02 NB-04): GitHub names are case-insensitive, so are the allow-list and the dedupe; the checkout
     goes to `repos/<owner>/<name>` in lower case, names it in `dir`, and a commit in another spelling exports it."""

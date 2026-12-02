@@ -291,6 +291,37 @@ def test_a_signing_key_signs_exactly_the_commit_github_stores(
     run10(store_dsn, github, tmp_path, body)
 
 
+def test_an_allowed_empty_commit_is_signed_like_every_commit(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
+    """EMPTY-COMMIT (from #415): the start commit of `allow_empty: true` keeps the parent's tree and goes through the
+    same attribution and signing as a commit with changes - signed with the committer's key, verified by GitHub."""
+    github = start_github(world=seeded())
+
+    async def body(r: R10) -> None:
+        kit = Kit(r)
+        await kit.key(ALICE)
+        keyed = kit.hub.add(identity_body(signing_key=signing_key()), owner=ALICE)
+        sid = await r.session()
+        await kit.checkout(sid)
+        start = {**COMMIT, "github_identity": keyed, "message": "Open the draft pull request."}
+        assert refused(await r.run(sid, "github.commit", start)) == "no_changes"
+        op = await r.run(sid, "github.commit", {**start, "allow_empty": True})
+        assert op.state == "succeeded", op.answer
+        assert op.result is not None
+        assert op.result["files_changed"] == 0
+        sha = op.result["commit_sha"]
+        made = double_commit(github, sha)
+        assert list(made.parents) == [op.result["parent_sha"]]
+        assert made.tree == double_commit(github, op.result["parent_sha"]).tree == op.result["tree_sha"]
+        assert made.signature is not None
+        person = signing.Person("octo-user", "101+octo-user@users.noreply.github.com", WHEN)
+        text = signing.commit_text(made.tree, list(made.parents), person, person, "Open the draft pull request.")
+        assert signing.signed_commit_id(text, made.signature) == sha
+        verification = github.double.world.repo("octo-org", "hello").verification(sha)
+        assert (verification.verified, verification.reason) == (True, "valid")
+
+    run10(store_dsn, github, tmp_path, body)
+
+
 def test_a_key_of_the_same_account_signs_when_the_committer_record_has_none(
     store_dsn: str, start_github: Any, tmp_path: Path
 ) -> None:
