@@ -10,10 +10,10 @@ figure of the monitoring showed the count; the first sign was the outage.
   on Linux, `pti_threadnum` of `proc_pidinfo(PROC_PIDTASKINFO)` on macOS (libproc, no `fork`, no subprocess - at the
   limit the daemon could start none), else the interpreter's own threads (`threading.active_count`). The metrics
   task exports it as `agent_runner_process_threads` (alert `agent-runner-threads-high`).
-- The task `threads-watch` counts every `CHECK_S` and writes `runner.alert threads_high threads=<n>
-  threshold=<ALERT_THREADS>` once when the count passes `ALERT_THREADS` (an eighth of the macOS limit: a steady
-  daemon holds a few hundred - the default executor, one waiting thread per running subprocess, the `bulkio` threads
-  of the steps that run at once), again only after it fell below `REARM_THREADS`.
+- The task `threads-watch` counts every `files.CHECK_S` (the period of `files-watch`) and writes `runner.alert
+  threads_high threads=<n> threshold=<ALERT_THREADS>` once when the count passes `ALERT_THREADS` (an eighth of the
+  macOS limit: a steady daemon holds a few hundred - the default executor, one waiting thread per running
+  subprocess, the `bulkio` threads of the steps that run at once), again only after it fell below `REARM_THREADS`.
 - `exhausted(exc)`: the exception (or what caused it) is a failure to start a thread. `failplace.describe` names it
   (`reason=threads_exhausted`) in every `task_failed`, `pass_failed`, `pass_failing` and `step_failed` line, and the
   supervisor writes `runner.alert threads_exhausted task=<name> threads=<n>` on every failure of a task with it
@@ -30,11 +30,12 @@ import threading
 from collections.abc import Callable
 from typing import Any
 
+from agent_runner import files
+
 TASK_DIR = "/proc/self/task"
 ALERT_THREADS = 2048
 """The count that raises `threads_high`: an eighth of macOS's 16 384 threads per process, far above a steady daemon."""
 REARM_THREADS = 1536
-CHECK_S = 30.0
 PROC_PIDTASKINFO = 4
 EXHAUSTED_TEXT = "can't start new thread"
 """The message of CPython's `RuntimeError` when the system refuses a thread (`threading.Thread.start`)."""
@@ -133,7 +134,8 @@ class Watch:
             self.log.flush()
 
 
-async def watch(context: Any, *, check_s: float = CHECK_S, **options: Any) -> None:
+async def watch(context: Any, *, check_s: float = files.CHECK_S, **options: Any) -> None:
+    """Look every `check_s` (the period of `files-watch`) until the daemon stops."""
     found = Watch(context.log, **options)
     while not context.stopping.is_set():
         found.check()
