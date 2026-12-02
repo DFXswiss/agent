@@ -332,7 +332,10 @@ only queries the bounds count; HOT-43 (migration 0048, ADR-352 §3): `branch_kee
 request and base tip the branch keeper acted on (`outcome` `merged`, `stale`, `conflict`, `behind`, and since migration
 0057 `merging` while it moves the branch; since ADR-497 a clean base without a finding of the branch's migration
 numbers gets no row), the merge commit, the conflicting paths and when the notice was handed over, and the cause
-`branch` of `platform_prompt` (also the answer of `github.moved_target`, ADR-497); review of HOT-43 (migration 0057): the column `workspace_state.artefacts` –
+`branch` of `platform_prompt` (also the answer of `github.moved_target`, ADR-497); ADR-497 (migration
+`0058_moved_target`): `moved_target` - per main session the last turn end checked for a moved target branch as its
+reason (the ID of its last assistant message), whether that check is final, the answers in a row and the pull requests
+named in the answer; review of HOT-43 (migration 0057): the column `workspace_state.artefacts` –
 the build artefacts the remembered tree tracks) and added columns are listed in
 [`../spec-deviations.md`](../spec-deviations.md#02-data-model).
 

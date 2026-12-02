@@ -50,9 +50,10 @@ is removed (`tests/platform/images/test_harness_rules.py`), and no sentence of t
 ### 2. The branch keeper sends nothing for a moved base alone
 
 - **Clean and nothing to fix** (no conflict, no finding of the branch's migration numbers, ADR-386): no merge, no row,
-  no notice; the base tip is remembered, so the next round costs one ref read (log `runner.github keeper quiet`). A
-  working, idle or suspended session hears nothing and its branch keeps its head - tests, reports and reviews it
-  finished stay valid.
+  no notice, and the workspace is not exported; the base tip and the branch head are remembered, so the next round
+  costs two ref reads until one of them moves - a later commit of the branch may conflict with that base tip, and that
+  conflict is told (log `runner.github keeper quiet`). A working, idle or suspended session hears nothing and its
+  branch keeps its head - tests, reports and reviews it finished stay valid.
 - **Conflict**: the notice as before, saying exactly what to do (`github.merge_base`, resolve, commit, push), then to
   run the checks the repository's rules require for the new head and go on - never to wait for the base to stop.
 - **The base took migration numbers of the branch** (ADR-386 sections 1 and 3): the branch must change anyway, so the
@@ -73,13 +74,15 @@ A case is:
 1. the session is `idle` or `suspended` and its last turn ended normally (`Stop`);
 2. its final text has a sentence that names the target branch moving (or standing still) together with waiting,
    deferring or not testing, or that waits for a "final state" (narrow patterns, English and German, tested with the
-   observed sentences and with legitimate ones); a sentence with a negation ("never", "no reason") states the rule
-   and is no excuse;
-3. the turn asked no person and finished nothing: no `human.question`, `human.approval`, `person.request` or
-   `task.complete` since the start of its last turn (its last accepted prompt of a person or of the platform);
-4. GitHub reports no conflict for the session's open pull requests (`mergeable` false or `mergeable_state` `dirty` is
-   a conflict being resolved; closed or merged is nothing to work on; unknown, no identity, a refusal or the account's
-   quota below its reserve leave the session for the next tick).
+   observed sentences and with legitimate ones); a sentence whose negation is bound to the reason or the waiting
+   ("never a reason", "no reason to wait", "never wait") states the rule and is no excuse;
+3. the turn asked no person and finished nothing: no `human.question`, `human.approval`, `person.request`,
+   `task.complete`, `review.verdict` or passing `test.run` since the start of its last turn (its last accepted prompt
+   of a person or of the platform);
+4. GitHub reports no conflict for the session's open pull requests and at least one is still a draft (`mergeable`
+   false or `mergeable_state` `dirty` is a conflict being resolved; every open one out of draft is finished work;
+   closed, merged or outside the workgroup's repositories is nothing to work on - all final; unknown, no identity, a
+   refusal or the account's quota below its reserve leave the session for the next tick).
 
 Each case is counted once per turn end (metric `agent_runner_device_target_moved_idle_total`) and reported as audit
 `runner.alert` `{alert: target_moved_idle, value: <answers in a row>}` with the task and the session, which the people
@@ -102,8 +105,9 @@ that this decision does not make; the text check is kept narrow and is only one 
   the owner remains; the human who merges sees the state GitHub reports.
 - Not covered: a session that stops for this reason without saying it in a sentence the patterns know, or that
   negates its excuse in the same sentence; subagent sessions (their parent is checked); pull requests opened by a
-  person or on another device; the in-memory memory of checked turns and the answer limit start again after a restart
-  of the daemon.
+  person or on another device. The checked turn ends and the answers in a row are stored (runner migration
+  `0058_moved_target`), so a restart of the daemon neither counts nor answers a turn end again; the metric itself
+  counts since the daemon started, like every device counter.
 
 ## Open points for the owner
 

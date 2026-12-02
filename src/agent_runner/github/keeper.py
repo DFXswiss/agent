@@ -22,14 +22,14 @@ then the round does nothing for the candidate (`skipped reason=prompt_waiting`) 
    the person of the session's last turn (`credentials.acting.turn_actor`, as for the continuations of HOT-28);
    none, or no usable identity, is a round without action; the workgroup's repository list and protected branches
    apply (`operations.settings`);
-2. a base tip seen before for the pull request (`Seen`, in memory) is checked with one `GET /git/ref` only: unchanged
-   means nothing to do. Otherwise `GET /pulls/{n}`: open, not merged, head in the same repository; the base tip from
-   its ref and the merge base (`merge_base._tip`, `merge_base._merge_base`); the merge base equal to the tip is up to
-   date. A base tip the keeper already acted on for this session and pull request (`runner.branch_keeper`) is not acted
-   on again - only its notice is handed over if that failed before, also once the keeper's own merge made the branch
-   up to date with it (a conflict or behind notice the branch caught up with by itself, or one of an older base tip, is
-   dropped). The notes of
-   merges of the keeper on older tips whose notices were never handed over come with the next notice;
+2. a base tip seen before for the pull request (`Seen`, in memory) is checked with one `GET /git/ref` only (after a
+   quiet round, step 4a, also the branch head: two): unchanged means nothing to do. Otherwise `GET /pulls/{n}`:
+   open, not merged, head in the same repository; the base tip from its ref and the merge base (`merge_base._tip`,
+   `merge_base._merge_base`); the merge base equal to the tip is up to date. A base tip the keeper already acted on
+   for this session and pull request (`runner.branch_keeper`) is not acted on again - only its notice is handed over
+   if that failed before, also once the keeper's own merge made the branch up to date with it (a conflict or behind
+   notice the branch caught up with by itself, or one of an older base tip, is dropped). The notes of merges of the
+   keeper on older tips whose notices were never handed over come with the next notice;
 3. the merge as `github.merge_base` computes it (`merge3.merge_entries` on the three trees, the line merge of every
    file both sides changed), reading only the contents of those files (`GET /git/blobs`, at most
    `merge_base.MAX_BLOB_READS`);

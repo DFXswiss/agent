@@ -638,7 +638,13 @@ def test_the_keeper_merges_many_base_files_from_the_kept_archive(
     async def body(r: R10) -> None:
         sid, deliverer = await ready(r)
         assert await keeper.keep(deliverer, item(sid)) == keeper.MERGED
-        assert not any("/git/blobs/" in path for path in r.journal())
+        # none of the many base files is read one by one (only the few files of the migration finding are)
+        objects = repo(github).objects
+        docs = {e.sha for path, e in objects.files(objects.commit(repo(github).refs["refs/heads/main"]).tree).items()
+                if path.startswith("docs/")}  # fmt: skip
+        read = {path.rsplit("/", 1)[1] for path in r.journal() if "/git/blobs/" in path}
+        assert docs
+        assert not read & docs
         assert (root_of(r, sid) / "docs" / "07.md").read_text() == "7\n"
         assert repo(github).refs["refs/heads/feature"] != repo(github).refs["refs/heads/main"]
 

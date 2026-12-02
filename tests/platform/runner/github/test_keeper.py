@@ -559,6 +559,69 @@ def test_an_untold_stale_merge_still_asks_to_check_out_the_branch(
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
+def test_an_untold_stale_merge_comes_with_the_next_conflict_notice(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    github = start_github(world=keyed_world(**{MINE: "mine\n"}))
+    advance(github, "main", THEIRS)
+    files = guest(tmp_path)
+    notify = keeper.notify
+    calls: list[Any] = []
+
+    async def flaky(*args: Any) -> bool:
+        calls.append(args)
+        return False if len(calls) == 1 else await notify(*args)
+
+    async def no_import(*_args: Any, **_kw: Any) -> bool:
+        return False
+
+    monkeypatch.setattr(keeper, "notify", flaky)
+    monkeypatch.setattr(keeper, "refresh", no_import)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await ready(r)
+        assert await keeper.keep(deliverer, item(sid)) == keeper.STALE
+        assert files.prompts == []
+        advance(github, "main", {APP: "x = 3\n"})  # the base moves again, now with a conflict
+        assert await keeper.keep(deliverer, item(sid)) == keeper.CONFLICT
+        [(_to, _id, text, _line)] = files.prompts
+        assert "Conflicting files (1): src/app.py" in text
+        assert "could not be updated: check out the branch again (github.checkout with ref feature)" in text
+        assert "db/0002_mine.sql -> db/0003_mine.sql" in text
+        async with r.ok.env.pool.connection() as conn:
+            cur = await conn.execute("SELECT notified_at IS NOT NULL FROM runner.branch_keeper ORDER BY created_at")
+            assert await cur.fetchall() == [(True,), (True,)]
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_an_untold_merge_is_told_when_the_branch_caught_up_with_a_newer_base(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    github = start_github(world=keyed_world(**{MINE: "mine\n"}))
+    advance(github, "main", THEIRS)
+    files = guest(tmp_path)
+    notify = keeper.notify
+    calls: list[Any] = []
+
+    async def flaky(*args: Any) -> bool:
+        calls.append(args)
+        return False if len(calls) == 1 else await notify(*args)
+
+    monkeypatch.setattr(keeper, "notify", flaky)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await ready(r)
+        assert await keeper.keep(deliverer, item(sid)) == keeper.MERGED
+        advance(github, "main", {"docs/later.md": "later\n"})
+        repo(github).refs["refs/heads/feature"] = repo(github).refs["refs/heads/main"]  # merged by the session
+        assert await keeper.keep(deliverer, item(sid)) is None
+        [(_to, _id, text, _line)] = files.prompts
+        assert "renumbered them in the merge commit, in their order: db/0002_mine.sql -> db/0003_mine.sql" in text
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
 def test_a_notice_the_branch_caught_up_with_by_itself_is_not_handed_over(
     store_dsn: str, start_github: Any, tmp_path: Path
 ) -> None:
