@@ -8,12 +8,13 @@ import { describe, expect, it } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
 import { LOCALES, type Locale } from '../../src/core/i18n/locale';
 import { createStore } from '../../src/core/store';
-import { setSession } from '../../src/core/store/slices/me';
+import { setSession, signedOut } from '../../src/core/store/slices/me';
 import { setActiveOrg, setPhase } from '../../src/core/store/slices/session';
 import { I18nProvider } from '../../src/ui/i18n';
 import { type NavEntry, navEntries } from '../../src/ui/nav';
 import { BAR_IDS, BottomNav } from '../../src/ui/responsive/BottomNav';
-import { nav, subscriptionsHidden } from '../../src/ui/screens/subscriptions/nav';
+import { nav as orchestratorNav } from '../../src/ui/screens/orchestrator/nav';
+import { nav } from '../../src/ui/screens/subscriptions/nav';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { Nav } from '../../src/ui/shell/Nav';
 
@@ -64,9 +65,11 @@ describe('subscriptions navigation entry', () => {
         order: 17,
         to: '/subscriptions',
         labelKey: 'subscriptionsnav.nav',
-        hidden: subscriptionsHidden,
+        hidden: signedOut,
       },
     ]);
+    // one signed-in check for both entries of signed-in users
+    expect(orchestratorNav[0]!.hidden).toBe(signedOut);
     const ids = navEntries().map((entry) => entry.id);
     expect(ids.indexOf('subscriptions')).toBe(ids.indexOf('orchestrator') + 1);
     expect(BAR_IDS).not.toContain('subscriptions');
@@ -122,10 +125,17 @@ describe('subscriptions navigation entry', () => {
   });
 
   it('is hidden while signed out', () => {
-    expect(subscriptionsHidden(createStore().getState())).toBe(true);
+    expect(signedOut(createStore().getState())).toBe(true);
     shell('/o/o1', { signedIn: false });
-    expect(screen.queryByTestId('shell.nav.subscriptions')).toBeNull();
+    // the navigation itself is there (Home, Tasks), only the entries of signed-in users are not
+    const desktop = screen.getByTestId('shell.nav');
+    expect(within(desktop).getByTestId('shell.nav.home')).toBeInTheDocument();
+    expect(within(desktop).getByTestId('shell.nav.tasks')).toBeInTheDocument();
+    expect(within(desktop).queryByTestId('shell.nav.orchestrator')).toBeNull();
+    expect(within(desktop).queryByTestId('shell.nav.subscriptions')).toBeNull();
     fireEvent.click(screen.getByTestId('shell.bottom.more'));
-    expect(screen.queryByTestId('shell.more.subscriptions')).toBeNull();
+    const sheet = screen.getByTestId('shell.more');
+    expect(within(sheet).getByTestId('shell.more.settings')).toBeInTheDocument();
+    expect(within(sheet).queryByTestId('shell.more.subscriptions')).toBeNull();
   });
 });
