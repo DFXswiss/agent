@@ -44,6 +44,9 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | stay-signed-in | shell, screens/login, settings/passkeys (rule E-40: a browser that stays signed in renews its session by itself) | (renews a browser session; an agent's own key does not expire and needs no renewal) | n/a |
 | me-view | shell | `status` | done |
 | settings-language | settings/language | `settings set --locale` | done |
+| push-devices | settings/push (every push subscription of the account, stored on the hub: push service, since, last used; this browser's own row marked) | `notifications push-devices` | done |
+| push-remove | settings/push (stop push notifications to one app or browser of the account, also another device's) | `notifications push-remove --id` | done |
+| push-subscribe | settings/push, shell (switch push on for this browser: the browser's consent, its service worker, the hub's key and the subscription, renewed at every start of the app) | (a browser's own subscription: an agent has no service worker and no push service, it reads `notifications list`) | n/a |
 | settings-model | settings/model (also the two fallback settings of ADR-081: own subscription used up → DFX access, default off; operator subscriptions used up → DFX access over OpenRouter, default on) | `settings set --model-access --model --fallback --fallback-platform` | done |
 | settings-billing | settings/billing (credit balance, prices, credit history, consumption per day and workgroup, KOR-31) | `billing --org` | done |
 | task-charges | screens/task (tab "Costs": charges per session and the total, KOR-31) | `task charges --task` | done |
@@ -301,6 +304,10 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | `POST /v1/community/wraps` | community-key |
 | `GET /v1/notifications` | notifications-list |
 | `POST /v1/notifications/read` | notifications-read |
+| `GET /v1/push/key` | push-subscribe |
+| `GET /v1/me/push-subscriptions` | push-devices, push-remove, push-subscribe |
+| `POST /v1/me/push-subscriptions` | push-subscribe |
+| `DELETE /v1/me/push-subscriptions/{id}` | push-remove |
 | `GET /v1/operations/{operation}` | operations, triggered-by |
 | `POST /v1/orgs` | org-create |
 | `GET /v1/orgs/{org}/attention` | attention-view, attention-list, home-overview-list |

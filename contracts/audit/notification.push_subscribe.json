@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/notification.push_subscribe.json",
+  "title": "audit detail notification.push_subscribe",
+  "description": "detail of audit rows with action notification.push_subscribe: a user stored a browser's push subscription (target push_subscription): its push service and whether the row is new (false: the endpoint was known and its keys or language were renewed). Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "service": {
+      "type": "string",
+      "enum": [
+        "apple",
+        "google",
+        "mozilla",
+        "microsoft"
+      ]
+    },
+    "created": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "service",
+    "created"
+  ],
+  "additionalProperties": false
+}
