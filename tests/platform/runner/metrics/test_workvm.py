@@ -206,7 +206,7 @@ def answering(returncode: int, stdout: str, truncated: bool = False) -> Any:
 
 
 def test_read_memory_of_a_work_vm() -> None:
-    """08-monitoring.md section 1.1, ADR-059 addendum 6: one `cat` of three kernel files, bounded; a kernel without PSI
+    """08-monitoring.md section 1.1, ADR-059 addendum 7: one `cat` of three kernel files, bounded; a kernel without PSI
     (`cat` exits 1) still counts; a failing, cut or empty answer and a VM that does not answer have no values."""
     shell = answering(0, PROC)
     found = asyncio.run(workvm_metrics.read_memory(shell))

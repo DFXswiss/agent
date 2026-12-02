@@ -11,7 +11,7 @@ entry carries the configured vCPUs, memory and disk.
 Memory inside a running work VM (08-monitoring.md section 1.1): the host value says nothing about pressure, and a work
 VM has no guest control process, so each round the runner reads `/proc/meminfo`, `/proc/pressure/memory` and
 `/proc/vmstat` with one `cat` through `limactl shell` (`read_memory`, 2 s, all VMs at once). That is the only command
-the monitoring runs in a work VM: it reads three kernel files and writes nothing (ADR-059 addendum 6; addendum 1 stays:
+the monitoring runs in a work VM: it reads three kernel files and writes nothing (ADR-059 addendum 7; addendum 1 stays:
 nothing is installed or watched inside the VM). A VM that does not answer has no memory values that
 round.
 
