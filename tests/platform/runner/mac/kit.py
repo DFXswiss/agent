@@ -142,6 +142,7 @@ class MacWorld:
     transferred: list[int] = field(default_factory=list)
     old_guest: Exception | None = None
     also_omit: list[str] = field(default_factory=list)
+    executable: set[str] | None = None
     imports: list[tuple[str, bytes, bool]] = field(default_factory=list)
     export_error: Exception | None = None
     import_error: Exception | None = None
