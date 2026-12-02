@@ -10,7 +10,7 @@ import { createI18n, type Locale } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
 import type { PushEnv } from '../../src/core/push/device';
 import { I18nProvider } from '../../src/ui/i18n';
-import { pushRegistration, pushSignOut, usePushStart } from '../../src/ui/push/start';
+import { pushRegistration, pushSignOut, signOutHere, usePushStart } from '../../src/ui/push/start';
 import { LazyPushSection, section } from '../../src/ui/settings/sections/push';
 import { PushView } from '../../src/ui/settings/sections/push/PushView';
 import { AppEnvProvider } from '../../src/ui/shell/context';
@@ -351,6 +351,22 @@ describe('push at sign-out', () => {
     expect(t.hub.rows).toEqual([]);
     expect(mine.unsubscribe).toHaveBeenCalled();
     expect(window.localStorage.getItem('agent-push-off')).toBe('1');
+    window.localStorage.clear();
+  });
+
+  it('signs out only after push was switched off', async () => {
+    const t = world();
+    pageWith(t);
+    t.container.registered = true;
+    const mine = t.manager.existing(t.hub.key, 'https://push.example/send/mine');
+    t.hub.rows.push({ ...ROW, subscription_id: 'me', endpoint: mine.endpoint });
+    Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: t.container });
+    const signOut = vi.fn(async () => {
+      expect(t.hub.rows).toEqual([]);
+      expect(mine.unsubscribe).toHaveBeenCalled();
+    });
+    await signOutHere({ client: t.hub, signOut });
+    expect(signOut).toHaveBeenCalledOnce();
     window.localStorage.clear();
   });
 

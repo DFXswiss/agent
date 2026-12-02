@@ -2,7 +2,11 @@
 // the push code loaded (`core/push/open.ts`, a lazy chunk, 06-web.md section 12.2): it checks the worker for an update,
 // posts the subscription again in the interface language and opens the page of a clicked notification with the router.
 // A browser without the worker loads nothing. `pushSignOut` switches push off for this browser before a sign-out, at
-// most `SIGN_OUT_WAIT_MS` long, so a slow hub never holds the sign-out up.
+// most `SIGN_OUT_WAIT_MS` long, so a slow hub never holds the sign-out up: the subscription is deleted at the hub while
+// the session still exists, so no notifications of the account reach a browser that signed out. Every path that
+// deliberately ends the person's session in this browser goes through it – `signOutHere` (push off, then sign out), or
+// `pushSignOut` itself before a hub step that ends the session (removing the passkey of this session, withdrawing a
+// registration, rejecting a passkey). Renewing the session of the same person keeps push on.
 import { useEffect } from 'react';
 import type { PushClient, PushLang } from '../../core/push/api';
 
@@ -46,4 +50,10 @@ export async function pushSignOut(client: PushClient, wait = SIGN_OUT_WAIT_MS): 
     }),
   ]);
   clearTimeout(timer);
+}
+
+/** Switches push off for this browser, then ends the session here (module comment). */
+export async function signOutHere(app: { readonly client: PushClient; signOut(): Promise<void> }): Promise<void> {
+  await pushSignOut(app.client);
+  await app.signOut();
 }

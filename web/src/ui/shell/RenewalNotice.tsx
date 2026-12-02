@@ -7,6 +7,7 @@ import { CeremonyCancelled } from '../../core/account/ceremony';
 import { signIn } from '../../core/account/login';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
+import { signOutHere } from '../push/start';
 import { useAppEnv } from './context';
 import { errorCode } from './errors';
 
@@ -23,7 +24,8 @@ export function useRenewal(onRenewed: () => void = () => undefined) {
     try {
       const result = await signIn({ anon: app.anon, credentials, origin });
       if (result.userId !== app.userId) {
-        await app.signOut();
+        // another person: this account ends here, with its push (a renewal of the same person keeps push on)
+        await signOutHere(app);
         setStatus('other-user');
         navigate('/login', { replace: true });
         return;

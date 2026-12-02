@@ -7,7 +7,7 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { settingsSections, type SettingsSection } from '../registries/settings-sections';
 import { useI18n } from '../i18n';
-import { pushSignOut } from '../push/start';
+import { signOutHere } from '../push/start';
 import { useAppEnv } from '../shell/context';
 
 export function SettingsScreen({ sections = settingsSections() }: { readonly sections?: readonly SettingsSection[] }) {
@@ -17,8 +17,7 @@ export function SettingsScreen({ sections = settingsSections() }: { readonly sec
   const [leaving, setLeaving] = useState(false);
   const signOut = async () => {
     setLeaving(true);
-    await pushSignOut(app.client);
-    await app.signOut();
+    await signOutHere(app);
     navigate('/login', { replace: true });
   };
   return (
