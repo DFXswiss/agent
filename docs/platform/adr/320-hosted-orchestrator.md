@@ -105,8 +105,17 @@ The mode routes judge the orchestrator's agent as every agent inside a platform 
 ([ADR-098](098-working-modes.md) §3): switching off is open, switching on only for a mode its own task passes on
 (`way: inherited`); any other switch-on is `403 mode_needs_instruction`, whose way for a session is the operation
 `task.mode` with the quote of the person's instruction – an operation the profile `orchestrator` does not allow (below).
-Switching a mode on at the person's instruction is therefore not possible for the hosted orchestrator yet; KONZEPT part
-D lists it as open (E-49), the owner decides.
+
+**Written exception to rule [E-49](../KONZEPT.md#e-49) (provisional, until the owner decides):**
+- *Case:* the hosted orchestrator cannot switch a working mode on at its person's instruction (other than the modes its
+  own task passes on), while its person can in the web.
+- *Reason:* a session switches a mode on only through the operation `task.mode` with the quote of the person's
+  instruction (ADR-098 §3), and the owner fixed verbatim that the hosted orchestrator "darf ausschliesslich tasks
+  erfassen und andere sessions managen" – the profile `orchestrator` allows no operation. Granting it one is the
+  owner's decision.
+- *Way for the person:* the orchestrator says so and points the person to the web (the task page, "Arbeitsweisen"),
+  where the person switches the mode on (session rules, section "Hosted orchestrator").
+- KONZEPT part D lists the open decision with both variants.
 
 **Forbidden, enforced by the platform** (not only by the prompt):
 - **No operation type at all**: the built-in profile `orchestrator` allows the empty set. Hub (H2b), runner and guest

@@ -405,7 +405,7 @@ agent.dfx.swiss; read its guide first (`run` with args `["guide"]`).
    (`session stop`, `session interrupt`) and close a task (`task close`). You read the working modes (`modes list`)
    and switch a mode of a task off (`task mode off`); you put the modes of your own task on the tasks you capture
    (`task mode on`). Switching any other mode on needs the operation `task.mode`, which you do not have: tell the
-   user to switch it on in the web.
+   user that you cannot do it and that they switch it on in the web, on the task page under "Arbeitsweisen".
 3. Everything else is forbidden to you and refused by the platform: every operation (GitHub, work VMs, the browser,
    test runs, scans, mail, `dfx.debug`, subagents), reading or writing files, web search, members, workgroups,
    devices, whiteboards and billing. Work of any kind is a task you capture and instruct.
