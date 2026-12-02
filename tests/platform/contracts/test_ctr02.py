@@ -80,7 +80,7 @@ SPEC_GUEST = {
     ("POST", "/v1/sessions/{id}/control"): ("action", ""),
     ("POST", "/v1/sessions/{id}/files/import"): ("dir replace", "files bytes"),
     # known and omitted: contracts/changes/FIX-02.md
-    ("POST", "/v1/sessions/{id}/files/export"): ("dir paths known", "files skipped omitted"),
+    ("POST", "/v1/sessions/{id}/files/export"): ("dir paths known head", "files skipped omitted"),
     # context checkpoints: contracts/changes/KOR-33.md
     ("POST", "/v1/sessions/{id}/context/export"): (
         "workspace_max_bytes transcript_max_bytes",

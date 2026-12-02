@@ -28,7 +28,8 @@ TOOL = _forward.workvm_tool(
     "the command creates come back with workvm_sync direction from_vm. The size of the VM comes from the script the "
     "command runs: a comment line 'agent-resources: cpus=8 memory=16GiB' in its first 20 lines (in a package.json "
     'the key "agent-resources" next to "scripts", in a Makefile the comment above the target); a smaller VM is '
-    "replaced when no job runs in it, and without a declaration you get standard (4 CPU / 8 GiB): the result's "
+    "replaced when no job runs in it (its background processes, services and files only in the VM end, so run the "
+    "declaring script first), and without a declaration you get standard (4 CPU / 8 GiB): the result's "
     "resources says which size and why. For an own VM of a subagent use request_operation type workvm.request. "
     'With target "mac" the command runs on your dedicated Mac instead (a whole Mac mini with Xcode, ordered with '
     "request_operation type mac.request; the workvm_* tools take the same target).",

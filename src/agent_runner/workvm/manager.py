@@ -585,7 +585,8 @@ class WorkVms:
             async with bulkio.scratch_dir(self.deps.scratch) as scratch:
                 target = Path(scratch) / "declared.tar"
                 try:
-                    await _export(env, session, ".", target, paths=wanted)
+                    # only the bytes a declaration is read from (`READ_LIMIT`): a large binary is not sent whole
+                    await _export(env, session, ".", target, paths=wanted, head=resources.READ_LIMIT)
                 except CallFailed as failed:
                     if failed.error == "params_invalid":  # a path the guest does not export: no declaration
                         return {}
@@ -1154,12 +1155,15 @@ class WorkVms:
             current = await records.get(self.deps.db, vm.id)
             if current is None or current.state == "deleted":
                 return True
-            if unless_busy and current.state not in ("running", "stopped"):
-                return False
-            # marked first: a call that begins now finds the VM not running and starts nothing in it (`ensure_running`)
+            if unless_busy and (
+                current.state not in ("running", "stopped") or self.calls[vm.id] or await self._busy(current)
+            ):
+                return False  # in use: it stays as it was, never marked
+            # a call that begins now finds the VM not running and starts nothing in it (`ensure_running`)
             await records.update(self.deps.db, vm.id, state="deleting")
-            if unless_busy and (self.calls[vm.id] or (current.state == "running" and await self._busy(current))):
-                await records.update(self.deps.db, vm.id, state=current.state)  # in use: it stays as it was
+            if unless_busy and self.calls[vm.id]:
+                # a call began while the state changed: it saw the VM as it was, so the VM stays
+                await records.update(self.deps.db, vm.id, state=current.state)
                 return False
             if current.state == "running":
                 await self._settle_runs(current, at_teardown=True)
@@ -1798,10 +1802,15 @@ class WorkVms:
             except OperationFailed as failed:
                 raise CallFailed("params_invalid", str(failed.message)) from None
         previous: str | None = None
+        scope: str | None = None  # of the VM replaced: its replacement keeps it (a main session's own session VM)
         while isinstance(
-            found := await self._call_vm(session, tool, arguments, begun, choice=choice, previous=previous), TooSmall
+            found := await self._call_vm(
+                session, tool, arguments, begun, choice=choice, previous=previous, scope=scope
+            ),
+            TooSmall,
         ):
             previous = previous or found.vm.size
+            scope = scope or found.vm.scope
             assert choice is not None  # only a call with a choice finds its VM too small
             try:
                 await self.check_new(session, size=choice.size)  # the new VM may start before the old one goes
@@ -1875,6 +1884,7 @@ class WorkVms:
         *,
         choice: Choice | None = None,
         previous: str | None = None,
+        scope: str | None = None,
     ) -> WorkVm | dict[str, Any] | TooSmall:
         """The VM of a call: a stopped one is started again; `workvm_exec` and `workvm_browse` without one start it or
         join the start in flight (its `starting` answer while it goes on) - with the size of `choice` (`workvm_exec`,
@@ -1899,7 +1909,7 @@ class WorkVms:
         start = self._in_flight(session, vm)
         found: WorkVm | dict[str, Any] | None = vm
         if tool in IMPLICIT_TOOLS and (vm is None or start is not None):
-            found = await self._implicit(session, _join_seconds(tool, arguments, begun), choice, previous)
+            found = await self._implicit(session, _join_seconds(tool, arguments, begun), choice, previous, scope)
         elif start is not None:
             raise CallFailed("unavailable", NOT_RUNNING)
         if found is None:
@@ -1920,20 +1930,29 @@ class WorkVms:
         return await records.for_session(self.deps.db, task_id=session.task_id, session_id=session.id)
 
     def _in_flight(self, session: LocalSession, vm: WorkVm | None) -> Starting | None:
-        """The implicit start of the session's scope while it runs, unless the session works in another VM."""
-        start = self.starting.get(_start_key(session))
+        """The implicit start of the session's scope while it runs (also a main session's own one, ADR-390), unless the
+        session works in another VM."""
+        start = self.starting.get(_start_key(session, "session")) or self.starting.get(_start_key(session))
         return start if start is not None and (vm is None or vm.id == start.vm.id) else None
 
     async def _implicit(
-        self, session: LocalSession, wait: float, choice: Choice | None = None, previous: str | None = None
+        self,
+        session: LocalSession,
+        wait: float,
+        choice: Choice | None = None,
+        previous: str | None = None,
+        scope: str | None = None,
     ) -> WorkVm | dict[str, Any] | None:
         """A VM of the size of `choice` (standard without one) for a tool call without one: the start of the scope that
         is in flight is joined - a start of a smaller size is cancelled first and a new one begins (ADR-390) -, else a
         new one begins (`_begin`) - unless the last start of the scope failed while no call waited for it: that failure
         is answered first, once. The call waits for the start at most `wait` seconds, then answers `starting` (a guest
         before `START_ANSWER` does not know that answer: it gets `NOT_RUNNING` as the tool error `unavailable`); the
-        start goes on without the call."""
-        key = _start_key(session)
+        start goes on without the call. `scope` is the scope of the VM it replaces (ADR-390): a main session's own
+        session VM is replaced by a session VM, and its start in flight is joined."""
+        key = _start_key(session, scope)
+        if _start_key(session, "session") in self.starting:
+            key = _start_key(session, "session")
         size = POOL_SIZE if choice is None else choice.size
         while (start := self.starting.get(key)) is not None and resources.larger(size, start.vm.size, SIZE_ORDER):
             self.deps.log(f"runner.workvm start_resized workvm_id={start.vm.id} size={start.vm.size} needed={size}")
@@ -1943,7 +1962,7 @@ class WorkVms:
             failed = self.start_failed.pop(key, None)
             if failed is not None:
                 raise CallFailed("unavailable", str(failed.failure))
-            start = self._begin(session, size)
+            start = self._begin(session, size, key)
             if previous is not None:  # it replaces a smaller VM: its first job records `enlarged` (`call`)
                 self.enlarged[start.vm.id] = previous
         done, _ = await asyncio.wait({start.task}, timeout=wait)
@@ -1964,11 +1983,11 @@ class WorkVms:
             raise CallFailed("unavailable", start.failure)
         return await self._vm_of(session)
 
-    def _begin(self, session: LocalSession, size: str = POOL_SIZE) -> Starting:
-        """Remember the start of the scope (a VM of `size`) and run it as its own task; the marker goes when the task
-        ends, however it ends. No `await` between the lookup in `_implicit` and the insertion, so concurrent calls never
-        start twice."""
-        key = _start_key(session)
+    def _begin(self, session: LocalSession, size: str = POOL_SIZE, key: tuple[str, str] | None = None) -> Starting:
+        """Remember the start of the scope `key` (default `_start_key`; a VM of `size`) and run it as its own task; the
+        marker goes when the task ends, however it ends. No `await` between the lookup in `_implicit` and the
+        insertion, so concurrent calls never start twice."""
+        key = key or _start_key(session)
         start = Starting(self._starting(session, key[0], new_workvm_id(), size))
         start.task = asyncio.ensure_future(self._start(session, start))
         self.starting[key] = start
@@ -2087,7 +2106,9 @@ class WorkVms:
         choice: Choice,
     ) -> dict[str, Any]:
         synced: dict[str, int] | None = None
-        if arguments.get("sync", "to_vm") == "to_vm":
+        # the first job on a VM that replaced a smaller one gets the workspace even with `sync: none` (ADR-390): the
+        # new VM's /workspace is empty
+        if arguments.get("sync", "to_vm") == "to_vm" or choice.reason == resources.ENLARGED:
             pushed = await self.push(env, vm, session, ".")
             synced = {"files": pushed["files"], "bytes": pushed["bytes"], "deleted": pushed["deleted"]}
         command = str(arguments["command"])
@@ -2379,9 +2400,11 @@ def _join_seconds(tool: str, arguments: Mapping[str, Any], begun: float) -> floa
     return max(0.0, min(START_JOIN_SECONDS, _budget(requested, begun, reserve)))
 
 
-def _start_key(session: LocalSession) -> tuple[str, str]:
-    """The scope of a session's implicit VM, as `_vm_of` resolves it: a subagent's own session VM, else the task VM."""
-    return ("session", session.id) if session.parent_id is not None else ("task", session.task_id)
+def _start_key(session: LocalSession, scope: str | None = None) -> tuple[str, str]:
+    """The scope of a session's implicit VM, as `_vm_of` resolves it: a subagent's own session VM, and a main session's
+    own one when it replaces its own session VM (`scope`, ADR-390); else the task VM."""
+    own = session.parent_id is not None or scope == "session"
+    return ("session", session.id) if own else ("task", session.task_id)
 
 
 async def _to_the_end(coroutine: Awaitable[None]) -> None:
@@ -2502,7 +2525,10 @@ async def _export(
     missing_ok: bool = False,
     known: Sequence[str] | None = None,
     paths: Sequence[str] | None = None,
+    head: int | None = None,
 ) -> None:
+    """Export `root` of the session's workspace into `target`; `known` (FIX-02) and `head` (only the first bytes of
+    each file, ADR-390) are left out again for a guest that refuses them (`OLD_GUEST_REFUSALS`)."""
     from agent_runner.github import snapshot  # noqa: PLC0415 - the github area imports the operation pipeline
     from agent_runner.guestlink.errors import GuestError, GuestRefused  # noqa: PLC0415
 
@@ -2512,11 +2538,11 @@ async def _export(
             if paths is None:
                 await guest.export_files(session.id, root, sink.write, known=known)
             else:  # only the listed files (the resource declarations, ADR-390)
-                await guest.export_files(session.id, root, sink.write, paths=paths)
+                await guest.export_files(session.id, root, sink.write, paths=paths, head=head)
     except GuestRefused as error:
         target.unlink(missing_ok=True)
-        if known is not None and error.error in OLD_GUEST_REFUSALS:
-            await _export(env, session, root, target, missing_ok=missing_ok)
+        if (known is not None or head is not None) and error.error in OLD_GUEST_REFUSALS:
+            await _export(env, session, root, target, missing_ok=missing_ok, paths=paths)
             return
         if missing_ok and error.error == "not_found":
             return

@@ -24,7 +24,7 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
 |---|---|---|---|
 | `workvm.request` | `{size?: "standard"\|"large"\|"xlarge", scope?: "task"\|"session", command?, cwd?}` | `{workvm_id, state, scope, size, cpus, memory_mib, disk_gib, created, ready_ms, resources?}` | none (idempotent: an existing VM of the scope that is large enough is returned with `created:false`) |
 | `workvm.release` | `{scope?: "task"\|"session"}` | `{released, workvm_id?}` | none (idempotent: nothing to release is `released:false`) |
-| `test.run` (KOR-43, §12) | `{kind, command, cwd?, timeout_seconds?, size?}` | `{run_id, state, exit_code, duration_ms, ready_ms, summary, log, tail, reason, resources}` | none at the hub; the runner joins a run of the same session on the same workspace while it runs (§12) |
+| `test.run` (KOR-43, §12) | `{kind, command, cwd?, timeout_seconds?, size?}` | `{run_id, state, exit_code, duration_ms, ready_ms, summary, log, tail, reason, resources?}` (`resources` is absent only for a run an older runner began and this one ended after a restart, and for a guest before 0.21.0) | none at the hub; the runner joins a run of the same session on the same workspace while it runs (§12) |
 | `browser.open` / `browser.close` (KOR-44, §13) | `{url?, idle_seconds?}` / `{}` | `{browser_id, created, state, workvm_id, ready_ms, idle_seconds, url, title}` / `{closed, browser_id, actions, reason}` | none (idempotent per session, §13.1) |
 
 - Sizes: `standard` 4 CPU / 8192 MiB / 50 GiB (default), `large` 8 / 16384 / 100, `xlarge` 16 / 32768 / 200. A size
@@ -111,12 +111,13 @@ simple command:
 | `bash\|sh\|zsh\|dash\|ksh FILE`, `python FILE`, `node\|tsx\|ts-node\|bun\|deno run\|ruby\|perl\|php\|Rscript\|lua\|pwsh FILE`, a path (`./ci.sh`) | the header of FILE (a shell's FILE needs a file extension or a `/`, an interpreter's a file extension: `python app` and `node ./server` name a directory or a module); `bash -c TEXT` resolves TEXT; `bash -eo pipefail FILE` skips the option's name |
 | `npm\|yarn\|pnpm [run] NAME` (`npm test`, `--prefix`, `-C`, `--dir`, `--cwd` before or after NAME, up to `--`; the value of `--loglevel`, `--registry`, `--network-timeout` and the like is no NAME) | the `agent-resources` entry of NAME in that `package.json`, else NAME's own command resolved the same way (at most 4 levels) |
 | `make [TARGET…]` (`-C`, `-f`) | above each target's rule, else the file's own; no target: `.DEFAULT_GOAL`, else the first rule |
-| `pytest`, `python -m pytest` | the header of the `-c`/`--config-file` file, else of the first of `pytest.ini`, `.pytest.ini`, `pyproject.toml` with `[tool.pytest.ini_options]`, `tox.ini` with `[pytest]`, `setup.cfg` with `[tool:pytest]` upwards from `--rootdir`, else from the common ancestor of the path arguments (`.`, or words with a `/`, `::` or `.py` whose last part is a directory or a `.py` file - a number, a file of another kind or a hidden file is an option's value; a file stands for its directory, `path::test` for its path), else from the working directory |
+| `pytest`, `python -m pytest` | the header of the `-c`/`--config-file` file, else of the first of `pytest.ini`, `.pytest.ini`, `pyproject.toml` with `[tool.pytest.ini_options]`, `tox.ini` with `[pytest]`, `setup.cfg` with `[tool:pytest]` upwards from the common ancestor of the path arguments, as pytest finds it (`.`, or words with a `/`, `::` or `.py` whose last part is a directory or a `.py` file - a number, a file of another kind or a hidden file is an option's value; without such a word the bare names, `pytest tests`; a file stands for its directory, `path::test` for its path), else from the working directory; `--rootdir` does not choose the file |
 
 Anything else (a program on the PATH, inline code, a path outside `/workspace`, a `--workspace` of npm) has no
 declaration. Several declarations in one command need the largest value of each. The files are read from the
-session's workspace through the guest's export of listed paths (`files/export {dir: ".", paths}`; `test.run` reads
-its own export).
+session's workspace, not from the VM, through the guest's export of listed paths, each only up to 1 MiB
+(`files/export {dir: ".", paths, head: 1048576}`; a guest before 0.21.0 refuses `head` and is asked again without it;
+`test.run` reads its own export). A file that exists only in the VM has no declaration.
 
 **Choice** – the smallest size of `standard`, `large`, `xlarge` that gives every declared value (at least the
 requested `size`). A declaration no size of the device can give fails: `params_invalid` of `workvm_exec`,
@@ -129,12 +130,16 @@ needs more than its largest work VM, …".
   error=resized`) and started again with the larger size. `workvm_browse` runs no script and starts `standard`; its
   starting answer has no `resources`.
 - **Existing VM too small**: a running or stopped VM of the call's scope that is smaller is replaced (deleted, reason
-  `resized`; the next VM starts with the chosen size and gets a fresh mirror of the workspace). First the new VM must
-  be allowed (credit, size limit, work image: `check_new`); otherwise nothing is deleted and the call fails with that
-  reason. The check runs under the VM's lock after the VM is marked `deleting`, so a call that begins then starts
-  nothing in it: while a call or a job is in progress in it, or while it is starting or being removed, it is kept as
-  it was and the call fails `unavailable` with the sentence of the declaration, "…a VM never shrinks or ends a
-  running job. Let the job end or kill it, then call again".
+  `resized`; the next VM starts with the chosen size, in the scope of the replaced one, and its first job gets a full
+  mirror of the workspace, also with `sync: none`). First the new VM must be allowed (credit, size limit, work image:
+  `check_new`); otherwise nothing is deleted and the call fails with that reason. Under the VM's lock it is checked
+  first: while a call or a job is in progress in it, or while it is starting or being removed, it is kept as it was,
+  never marked, and the call fails `unavailable` with the sentence of the declaration, "…a VM never shrinks or ends a
+  running job. Let the job end or kill it, then call again"; then it is marked `deleting` (a call that begins now
+  starts nothing in it) and a call that began meanwhile keeps it as well, as `stop` does. The replacement ends what
+  is left in the VM besides jobs - background processes, services, containers and files only in the VM (the owner's
+  decision of ADR-390: the size comes from the script automatically); the tool description tells agents to run the
+  declaring script before they start such work.
 - **No declaration**: `standard`, never silent: recorded and shown as "No resource declaration - standard 4 CPU /
   8 GiB." (or the size of the VM the job runs on).
 
@@ -143,7 +148,8 @@ workvm_resources`): `declared` (`{cpus, memory_mib, disk_gib, sources: ["path:li
 (`declared`, `not_declared`, `enlarged` – a smaller VM or requested size was replaced), `message`. It is in the
 tool result, the `workvm.run` / `test.run` event (the job view of the web) and the result of `workvm.request` with
 `command`; the runner logs `runner.workvm sized` / `runner.testrun sized`. A guest before 0.21.0 gets results without
-`resources` and cannot send `command` (`guest_features.RESOURCES`).
+`resources` and cannot send `command` (`guest_features.RESOURCES`); a test run an older runner began has none either,
+so the field is optional in the contract.
 
 ## 3. Tools in the session (03-api.md §8.1)
 
@@ -182,7 +188,8 @@ transcript (input and result) and in the read-only terminal (Claude Code's own r
   output, else the bytes from `offset` (at most `limit`, default 32768). `output_start` is the byte offset of the
   returned text, `output_bytes` the total so far.
 - Background work: `wait_seconds: 0` returns at once; processes started in the background (`&`, `nohup`, `setsid`)
-  survive the end of the job (`KillMode=process`); `systemctl` services are real services of the VM.
+  survive the end of the job (`KillMode=process`); `systemctl` services are real services of the VM. They end with
+  the VM: release, idle teardown, session end, and the replacement of a VM too small for a job's declaration (§2.1).
 - `workvm_kill`: `signal` `TERM` (default), `INT`, `HUP` or `KILL` to every process of the job.
 - `workvm_status`: `workvm` null or `{workvm_id, state, scope, size, cpus, memory_mib, disk_gib, created_at,
   last_used_at, started_at?, queue_position?}` and the last 50 jobs `{job_id, command, state, exit_code, started_at,

@@ -66,6 +66,9 @@ def test_parse_reads_every_key_and_unit() -> None:
         ("cpus=8 memory=1GiB disk=100", "disk must be from 1GiB to 65536GiB (disk=100GiB)"),
         ("cpus=8 memory=1GiB disk=0GiB", "disk must be from 1GiB to 65536GiB (disk=100GiB)"),
         ("cpus=8 memory=1GiB disk=65537GiB", "disk must be from 1GiB to 65536GiB (disk=100GiB)"),
+        # a number far too long for every bound (and for `int`) is an error, not a crash
+        ("cpus=" + "9" * 5000 + " memory=1GiB", "the number of cpus is too large"),
+        ("cpus=8 memory=1" + "0" * 13 + "GiB", "the number of memory is too large"),
     ],
 )
 def test_an_invalid_declaration_names_the_file_and_the_line(text: str, detail: str) -> None:
@@ -157,6 +160,10 @@ def test_package_json_names_the_entry_of_the_script() -> None:
     assert found.sources == ("web/package.json:7",)
     assert (found.cpus, found.memory_mib) == (8, 16384)
     assert resources.package("web/package.json", data, "lint") == (None, None)
+    # a byte-order mark is no part of the file (as for a script's header)
+    marked, command = resources.package("web/package.json", b"\xef\xbb\xbf" + data, "test")
+    assert command == "jest"
+    assert marked == found
 
 
 def test_package_json_without_entries_gives_the_command() -> None:
@@ -245,7 +252,16 @@ def test_makefile_without_rules_or_declarations() -> None:
 
 @pytest.mark.parametrize(
     ("cwd", "expected"),
-    [("/workspace", ""), ("/workspace/", ""), ("/workspace/a/b", "a/b"), ("/workspace/a/../b", "b"), ("/tmp", None)],
+    [
+        ("/workspace", ""),
+        ("/workspace/", ""),
+        ("/workspace/a/b", "a/b"),
+        ("/workspace/a/../b", "b"),
+        ("/tmp", None),
+        ("/workspace/../etc", None),
+        ("/workspace/a/../../root", None),
+        ("workspace", None),
+    ],
 )
 def test_relative(cwd: str, expected: str | None) -> None:
     assert resources.relative(cwd) == expected
@@ -297,6 +313,9 @@ def test_a_script_named_by_its_interpreter_or_its_path() -> None:
     # a shell cannot run a directory: its script with a `/` is read without an extension
     assert declared("bash tools/app", workspace.files) == need(2, 2048, "tools/app:1")
     assert declared("python -u -W ignore tools/run.py --flag", files) == need(4, 8192, "tools/run.py:1")
+    # `-I` (isolated mode) takes no argument; `-X` and `-W` take one
+    assert declared("python3 -I tools/run.py", files) == need(4, 8192, "tools/run.py:1")
+    assert declared("python -I -X dev -W error tools/run.py", files) == need(4, 8192, "tools/run.py:1")
     assert declared("/workspace/tools/run.py", files, cwd="/workspace/x") == need(4, 8192, "tools/run.py:1")
 
 
@@ -369,6 +388,18 @@ def test_operators_cd_subshells_and_redirections() -> None:
     assert declared("{ cd repo && bash ci.sh; }", files) == need(8, 16384, "repo/ci.sh:2")
     assert declared("{ cd repo; } && bash ci.sh", files) == need(8, 16384, "repo/ci.sh:2")
     assert declared("if true; then cd repo; fi; bash ci.sh", files) == need(8, 16384, "repo/ci.sh:2")
+    # the options of cd and pushd are no directory; a number is a directory unless it is a redirection's descriptor
+    for command in (
+        "cd -P repo && ./ci.sh",
+        "cd -- repo && ./ci.sh",
+        "cd -L -P -- repo && ./ci.sh",
+        "pushd -n repo; ./ci.sh",
+    ):
+        assert declared(command, files) == need(8, 16384, "repo/ci.sh:2"), command
+    dated = {"2024/ci.sh": SCRIPT}
+    assert declared("cd 2024 >/dev/null && ./ci.sh", dated) == need(8, 16384, "2024/ci.sh:2")
+    assert declared("cd 2024 2>/dev/null && ./ci.sh", dated) == need(8, 16384, "2024/ci.sh:2")
+    assert declared("cd 2024 2>/dev/null&& ./ci.sh", dated) == need(8, 16384, "2024/ci.sh:2")
 
 
 def test_comments_line_continuations_and_here_documents() -> None:
@@ -551,13 +582,22 @@ def test_pytest_starts_from_its_path_arguments_like_pytest() -> None:
     assert declared("pytest --reruns 3 --html report.html repos/x/tests", files) == x
     assert declared("pytest --html reports/r.html repos/x/tests/", files) == x
     assert declared("pytest --cov-config repos/.coveragerc repos/x/tests", files) == x
-    assert declared("pytest tests", files) == need(1, 1024, "pytest.ini:1")  # a bare name: from the working directory
+    assert declared("pytest tests", files) == need(1, 1024, "pytest.ini:1")  # tests/ has none: upwards
     assert declared("pytest repos/x repos/y", files) == need(1, 1024, "pytest.ini:1")  # their common ancestor
     assert declared("pytest repos/x .", files) == need(1, 1024, "pytest.ini:1")
-    assert declared("pytest --rootdir repos/y repos/x", files) == need(2, 2048, "repos/y/pytest.ini:1")
-    assert declared("pytest --rootdir=repos/y", files) == need(2, 2048, "repos/y/pytest.ini:1")
-    assert declared("pytest --rootdir", files) is None
+    # `--rootdir` sets the rootdir, not the configuration file (as pytest)
+    assert declared("pytest --rootdir repos/y repos/x", files) == x
+    assert declared("pytest --rootdir=repos/y", files) == need(1, 1024, "pytest.ini:1")
+    assert declared("pytest --rootdir", files) == need(1, 1024, "pytest.ini:1")
     assert declared("pytest /tmp/tests", files) is None
+    assert declared("pytest ../outside", files) is None
+    # a bare name is a path when nothing looks more like one (pytest takes every argument that exists)
+    bare = {**files, "tests/pytest.ini": b"# agent-resources: cpus=8 memory=16GiB\n[pytest]\n"}
+    assert declared("pytest tests", bare) == need(8, 16384, "tests/pytest.ini:1")
+    assert declared("python -I -m pytest -q tests", bare) == need(8, 16384, "tests/pytest.ini:1")
+    assert declared("pytest tests repos/x/t", bare) == x  # a word that looks like a path wins
+    assert declared("pytest --reruns 3 tests", bare) == need(8, 16384, "tests/pytest.ini:1")  # a number is none
+    assert declared("pytest -p no:cacheprovider tests k=v", bare) == need(8, 16384, "tests/pytest.ini:1")
 
 
 def test_one_read_per_wrapper_level() -> None:

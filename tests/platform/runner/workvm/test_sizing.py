@@ -19,7 +19,7 @@ from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.store.migrate import migrate
 from agent_runner.subagents import guest_features
 from agent_runner.workvm import manager as manager_module
-from agent_runner.workvm import records
+from agent_runner.workvm import records, resources
 from agent_runner.workvm.manager import CallFailed, WorkVms
 from agent_runner.workvm.testrun import Store
 from agent_runner.workvm.testrun import TestRuns as Runs
@@ -105,6 +105,7 @@ def test_an_implicit_start_takes_the_size_the_script_declares(world: World) -> N
     assert states(world) == [("starting", "large", None), ("created", "large", None)]
     assert [event["resources"] for event in run_events(world)] == [LARGE_BODY, LARGE_BODY]
     assert world.reads == [(".", ["ci.sh"])]
+    assert world.heads == [resources.READ_LIMIT]  # only the bytes a declaration is read from, not a whole binary
     assert world.exports == []  # the declaration is read apart from the mirror
     assert any(line.endswith('size=large reason=declared declared="cpus=8 memory=16GiB"') for line in world.logs)
 
@@ -169,6 +170,10 @@ def test_a_smaller_idle_vm_is_replaced_and_the_job_says_it_was_enlarged(world: W
     first, second = world.run(body)
     assert first["resources"] == NONE_BODY
     assert second["resources"] == {**LARGE_BODY, "reason": "enlarged", "message": ENLARGED}
+    # the new VM's /workspace is empty: its first job gets the workspace although it asked for `sync: none`
+    assert "synced" not in first
+    assert "synced" in second
+    assert world.exports == ["."]
     [vm] = live(world)
     assert vm.size == "large"
     assert ("deleted", "standard", "resized") in states(world)
@@ -177,6 +182,107 @@ def test_a_smaller_idle_vm_is_replaced_and_the_job_says_it_was_enlarged(world: W
     world.run(lambda vms: vms.call(None, session(), "workvm_exec", run("jest")))
     assert run_events(world)[-1]["resources"]["message"] == "No resource declaration - large 8 CPU / 16 GiB."
     assert [vm.size for vm in live(world)] == ["large"]
+    assert world.exports == ["."]  # a later job with `sync: none` is not mirrored
+
+
+def test_a_main_sessions_own_vm_is_replaced_by_an_own_vm(world: World) -> None:
+    """A main session that works in its own session VM keeps working in its own one, not in the task VM."""
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        await guest(vms)
+        await vms.request(session(), {"scope": "session"})
+        return await vms.call(None, session(), "workvm_exec", run("bash ci.sh"))
+
+    result = world.run(body)
+    assert result["resources"]["reason"] == "enlarged"
+    [vm] = live(world)
+    assert (vm.scope, vm.session_id, vm.size) == ("session", session().id, "large")
+
+
+def test_a_second_call_joins_the_own_start_of_a_main_session(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The own session VM's replacement starts cold: a second call joins that start, it begins no task VM."""
+    monkeypatch.setattr(manager_module, "START_JOIN_SECONDS", 0.05)
+    gate = Gate()
+
+    async def body(vms: WorkVms) -> list[dict[str, Any]]:
+        await guest(vms)
+        await vms.request(session(), {"scope": "session"})
+        vms.deps.base_for = gate.base_for
+        answers = [await vms.call(None, session(), "workvm_exec", run("bash ci.sh"))]
+        answers.append(await vms.call(None, session(), "workvm_browse", {"url": "https://example.test/"}))
+        gate.event.set()
+        for start in list(vms.starting.values()):
+            await asyncio.wait({start.task})
+        return answers
+
+    first, second = world.run(body)
+    assert (first["state"], second["state"]) == ("starting", "starting")
+    assert first["workvm_id"] == second["workvm_id"]
+    [vm] = live(world)
+    assert (vm.id, vm.scope, vm.size) == (first["workvm_id"], "session", "large")
+
+
+def test_the_declaration_of_an_older_guest_is_read_without_head(world: World) -> None:
+    """A guest before 0.21.0 refuses `head` (its schema does not know it): the files are read again in full."""
+    world.old_guest = GuestRefused("files_export", 400, "request_invalid")
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        await guest(vms)
+        return await vms.call(None, session(), "workvm_exec", run("bash ci.sh"))
+
+    result = world.run(body)
+    assert result["resources"] == LARGE_BODY
+    assert world.heads == [resources.READ_LIMIT, None]
+
+
+def test_a_vm_in_use_is_never_marked_deleting(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The busy check runs under the VM's lock before the VM is marked: a running job keeps it as it was."""
+    marked: list[str] = []
+    update = records.update
+
+    async def recorded(db: Any, workvm_id: str, **fields: Any) -> Any:
+        if fields.get("state") == "deleting":
+            marked.append(workvm_id)
+        return await update(db, workvm_id, **fields)
+
+    monkeypatch.setattr(records, "update", recorded)
+
+    async def body(vms: WorkVms) -> None:
+        await guest(vms)
+        await vms.call(None, session(), "workvm_exec", run("sleep 600", wait_seconds=0))  # stays running
+        with pytest.raises(CallFailed):
+            await vms.call(None, session(), "workvm_exec", run("bash ci.sh"))
+
+    world.run(body)
+    assert marked == []
+    assert [vm.state for vm in live(world)] == ["running"]
+
+
+def test_a_call_that_begins_while_the_vm_is_marked_keeps_it(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """As `stop`: a call counted while the state changed saw the VM running, so it is not deleted."""
+    update = records.update
+    holder: dict[str, WorkVms] = {}
+
+    async def racing(db: Any, workvm_id: str, **fields: Any) -> Any:
+        done = await update(db, workvm_id, **fields)
+        if fields.get("state") == "deleting":
+            holder["vms"].calls[workvm_id] += 1  # a call began meanwhile
+        return done
+
+    monkeypatch.setattr(records, "update", racing)
+
+    async def body(vms: WorkVms) -> CallFailed:
+        holder["vms"] = vms
+        await guest(vms)
+        await vms.call(None, session(), "workvm_exec", run("jest"))
+        with pytest.raises(CallFailed) as caught:
+            await vms.call(None, session(), "workvm_exec", run("bash ci.sh"))
+        return caught.value
+
+    failed = world.run(body)
+    assert failed.error == "unavailable"
+    assert [(vm.state, vm.size) for vm in live(world)] == [("running", "standard")]
+    assert ("deleted", "standard", "resized") not in states(world)
 
 
 def test_a_smaller_vm_with_a_running_job_is_kept_and_the_call_says_why(world: World) -> None:
@@ -196,8 +302,8 @@ def test_a_smaller_vm_with_a_running_job_is_kept_and_the_call_says_why(world: Wo
 
 
 def test_a_smaller_vm_with_a_call_in_progress_stays_as_it_was(world: World) -> None:
-    """The check runs under the VM's lock after it is marked `deleting` (a call that begins then finds no running VM),
-    and a call in progress keeps it: the VM goes back to its state and nothing is deleted."""
+    """The check runs under the VM's lock before it is marked `deleting`: a call in progress keeps it as it was and
+    nothing is deleted."""
 
     async def body(vms: WorkVms) -> tuple[CallFailed, str]:
         await guest(vms)

@@ -4,10 +4,7 @@ Status: Accepted (2026-12-01)
 
 - [KONZEPT](../KONZEPT.md): [§3](../KONZEPT.md#k-3), [§5](../KONZEPT.md#k-5)
 - Deviates from DESIGN.md: no
-- Summary: A script declares in its own code the CPUs and memory (and optionally disk) it needs
-  (`agent-resources: cpus=8 memory=16GiB`); the runner reads that declaration before it chooses or obtains the work VM
-  - implicit start, `workvm.request` and `test.run` alike -, replaces a VM of the scope that is too small, and records
-  the declared need, the chosen size and the reason on every job; no declaration stays `standard`, visibly
+- Summary: A script declares in its own code the CPUs and memory (and optionally disk) it needs (`agent-resources: cpus=8 memory=16GiB`); the runner reads that declaration before it chooses or obtains the work VM (implicit start, `workvm.request` and `test.run` alike), replaces a VM of the scope that is too small, and records the declared need, the chosen size and the reason on every job; no declaration stays `standard`, visibly
 
 Builds on ADR-059 (work VM on request) and ADR-080 (test runs). Supersedes the sketch "F2 - free sizes for work VMs" of
 ADR-364 (pull request #364) where they differ: the size is not a parameter an agent has to remember, it is part of
@@ -41,9 +38,12 @@ never be corrected.
    the requested `size`. A declaration the device can never give fails loud with the largest size it has.
 4. **Implicit start and `workvm.request` both use it.** `workvm.request` takes the optional `command` and `cwd` the VM
    is for. A running or stopped VM of the scope that is smaller is replaced (deleted with the new reason `resized`,
-   then a VM of the needed size is obtained; the new VM gets a full mirror of the workspace, so the sync guarantee
-   holds). While a call or a job is in progress in it, it is kept and the request fails with the sentence of the
-   declaration: a VM never shrinks and a running job is never ended. A smaller implicit start in flight is cancelled
+   then a VM of the needed size is obtained in the same scope; the first job on the new VM gets a full mirror of the
+   workspace, also with `sync: none`, so the sync guarantee holds). While a call or a job is in progress in it, it is
+   kept and the request fails with the sentence of the declaration: a VM never shrinks and a running job is never
+   ended. What is left in the VM besides jobs - background processes, services, containers, files only in the VM -
+   ends with it: the owner asked that the size be chosen automatically from the script, and a VM cannot grow in
+   place; the tool description tells agents to run the declaring script before such work. A smaller implicit start in flight is cancelled
    and started again larger. One VM per scope stays the rule (a second VM of the scope would break the mirror and the
    tool routing of ADR-059).
 5. **No silent default.** Without a declaration the job runs on `standard` (or the VM it already has), recorded and

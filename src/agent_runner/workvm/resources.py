@@ -47,14 +47,13 @@ command, as far as it can be resolved deterministically:
 - `make [TARGET...]` (`-C`, `-f`): the declaration above each target's rule, else the file's own; no target is the
   default goal (`.DEFAULT_GOAL`, else the first rule);
 - `pytest` and `python -m pytest`: the header of the `-c`/`--config-file` file, else of the configuration file pytest
-  finds upwards from `--rootdir`, else from the common ancestor of its path arguments (`_looks_like_path`), else from
-  the working directory
-  (`pytest.ini`, `.pytest.ini`, `pyproject.toml` with `[tool.pytest.ini_options]`, `tox.ini` with `[pytest]`,
-  `setup.cfg` with `[tool:pytest]`).
+  finds upwards from the common ancestor of its path arguments (`_pytest_start`), else from the working directory
+  (`--rootdir` does not choose it): `pytest.ini`, `.pytest.ini`, `pyproject.toml` with `[tool.pytest.ini_options]`,
+  `tox.ini` with `[pytest]`, `setup.cfg` with `[tool:pytest]`.
 
 Anything else (a program on the PATH, inline code, a path outside `/workspace`) has no declaration. Several commands
-with declarations need the largest value of each (`Need.merge`). Files are read from the workspace (the work VM's
-`/workspace`); a file the workspace does not have has no declaration.
+with declarations need the largest value of each (`Need.merge`). Files are read from the session's workspace (the
+files `workvm_sync` mirrors into the VM's `/workspace`), not from the VM: a file only in the VM has no declaration.
 
 **Choice** (`choose`): the smallest size of `SIZE_ORDER` that gives every declared value; no declaration: `standard`,
 recorded and shown as such (`not_declared`); a declaration no size of the device can give fails (`TooLarge`).
@@ -97,6 +96,8 @@ _LINE = "\x1e"
 _ASSIGNMENT = re.compile(r"^[^:=#\s][^:=]*?\s*(?:::=|:::=|:=|\?=|\+=|!=|=)")
 """A Makefile variable assignment (`VAR ::= 1`, `VAR := 1`, `VAR ?= 1`): no rule, whatever colons it has."""
 _REM = re.compile(r"(?i)rem(?=\s)")
+_DIGITS = 12
+"""Digits of a declared number at most (every bound has fewer)."""
 _ITEM = re.compile(r"^([a-z]+)=([0-9]+)([A-Za-z]*)$")
 _RULE = re.compile(r"^([^\s:=#][^:=]*?)\s*::?(?!=)")
 _GOAL = re.compile(r"^\.DEFAULT_GOAL\s*[:?+]?=\s*(\S+)")
@@ -107,6 +108,9 @@ _INTERPRETERS = frozenset(
 )
 _INLINE = frozenset({"-e", "-p", "--eval", "--print", "-c", "-Command", "-command"})
 _WITH_ARGUMENT = frozenset({"-r", "--require", "--import", "--loader", "-I", "-W", "-X"})
+"""Options of an interpreter (`node -r`, `ruby -I`) that take the next word."""
+_PYTHON_WITH_ARGUMENT = frozenset({"-W", "-X", "--check-hash-based-pycs"})
+"""Options of Python that take the next word (`-I` is isolated mode and takes none)."""
 _PREFIXES = frozenset({"sudo", "env", "time", "nice", "nohup", "exec", "command", "timeout", "npx", "pnpx"})
 _RUNNERS = frozenset({"uv", "poetry", "pipenv", "pdm"})
 _GROUPING = frozenset({"{", "}", "!", "if", "then", "else", "elif", "fi", "do", "done", "while", "until"})
@@ -251,7 +255,10 @@ def parse(text: str, path: str, line: int) -> Need:
         match = _ITEM.fullmatch(item)
         if match is None:
             raise DeclarationError(path, line, f"'{item}' is not key=value (cpus=8, memory=16GiB, disk=100GiB)")
-        key, number, unit = match.group(1), int(match.group(2)), match.group(3)
+        key, digits, unit = match.group(1), match.group(2), match.group(3)
+        if len(digits.lstrip("0")) > _DIGITS:  # far above every bound; `int` refuses very long numbers
+            raise DeclarationError(path, line, f"the number of {key} is too large")
+        number = int(digits)
         if key in values:
             raise DeclarationError(path, line, f"{key} is given twice")
         values[key] = _value(key, number, unit, path, line)
@@ -335,8 +342,8 @@ def header(path: str, data: bytes) -> Need | None:
 
 def package(path: str, data: bytes, script: str) -> tuple[Need | None, str | None]:
     """The `agent-resources` entry of `script` in a `package.json` (every entry is checked) and the script's command;
-    a file that is not a JSON object has neither."""
-    text = data[:READ_LIMIT].decode("utf-8", errors="replace")
+    a file that is not a JSON object has neither (a UTF-8 byte-order mark at its start is no part of it)."""
+    text = data[:READ_LIMIT].decode("utf-8-sig", errors="replace")
     try:
         document = json.loads(text)
     except ValueError:
@@ -430,11 +437,14 @@ def _make_default(path: str, lines: Sequence[str], rule_lines: set[int]) -> Need
 
 
 def relative(cwd: str) -> str | None:
-    """The workspace path of a working directory of the work VM (`""`: the root), None outside `/workspace`."""
+    """The workspace path of a working directory of the work VM (`""`: the root), None outside `/workspace` (also
+    when `..` leads out of it: the path is normalised first)."""
+    if not cwd.startswith("/"):
+        return None
+    cwd = posixpath.normpath(cwd)
     if cwd != WORKSPACE and not cwd.startswith(WORKSPACE + "/"):
         return None
-    rest = posixpath.normpath(cwd[len(WORKSPACE) :].lstrip("/") or ".")
-    return "" if rest == "." else rest
+    return cwd[len(WORKSPACE) :].lstrip("/")
 
 
 def join(base: str | None, path: str) -> str | None:
@@ -502,9 +512,9 @@ def _tokens(command: str) -> list[str] | None:  # noqa: PLR0912 - one branch per
             word = (word or "") + char
             index += 1
         else:
-            if word is not None:
+            if word is not None and not (char in "<>" and word.isdigit()):  # `2>`: the descriptor is no word
                 tokens.append(word)
-                word = None
+            word = None
             if char == "#":  # a comment, up to the line end
                 newline = command.find("\n", index)
                 index = length if newline < 0 else newline
@@ -641,9 +651,7 @@ class _Resolver:
                     elif char == ")" and stack:
                         cwd = stack.pop()
             elif isinstance(token, _Operator):
-                # a redirection and its target (`> out.log`, `2>&1`: the descriptor before it goes as well)
-                if words and words[-1].isdigit():
-                    words.pop()
+                # a redirection and its target (`> out.log`; the descriptor of `2>&1` is no word, `_tokens`)
                 skip = True
             else:
                 words.append(token)
@@ -655,8 +663,13 @@ class _Resolver:
         words = _strip(words)
         if not words:
             return cwd, None
-        head, target = words[0], (words[1] if len(words) > 1 else None)
+        head = words[0]
         if head in ("cd", "pushd", "popd"):
+            rest = words[1:]
+            while rest and rest[0].startswith(("-", "+")) and rest[0] != "-":  # `cd -P dir`, `cd -- dir`, `pushd -n`
+                if rest.pop(0) == "--":
+                    break
+            target = rest[0] if rest else None
             if head == "pushd":
                 self.dirs.append(cwd)
             moved = self.previous if target == "-" else join(cwd, target) if target is not None else None
@@ -729,7 +742,7 @@ class _Resolver:
                 return None
             if not word.startswith("-"):
                 return await self._file(word, cwd, named="interpreter")
-            index += 2 if word in _WITH_ARGUMENT else 1
+            index += 2 if word in _PYTHON_WITH_ARGUMENT else 1
         return None
 
     async def _interpreter(self, head: str, rest: list[str], cwd: str | None) -> Need | None:
@@ -853,9 +866,8 @@ def _script_of(tool: str, names: Sequence[str]) -> str | None:
 def _looks_like_path(word: str) -> bool:
     """A pytest argument that names tests: `.`, or a word with a `/`, a node ID (`::`) or a Python file whose last
     part is a directory or a `.py` file. The value of an option the list does not know is no path: a number
-    (`--reruns 3`), a file of another kind (`--html reports/r.html`) or a hidden file (`--cov-config t/.coveragerc`);
-    neither is a bare name (`tests`): pytest would find the same configuration from the working directory upwards in
-    the usual layout."""
+    (`--reruns 3`), a file of another kind (`--html reports/r.html`) or a hidden file (`--cov-config t/.coveragerc`).
+    A bare name (`tests`) is a weaker sign (`_pytest_start`)."""
     if word == ".":
         return True
     last = posixpath.basename(word.split("::", 1)[0].rstrip("/"))
@@ -865,25 +877,30 @@ def _looks_like_path(word: str) -> bool:
 
 
 def _pytest_start(rest: Sequence[str], cwd: str | None) -> str | None:
-    """Where pytest starts to look for its configuration: `--rootdir`, else the common ancestor of its path arguments
-    (`_looks_like_path`; a file stands for its directory, a node ID `path::test` for its path), else the working
-    directory; None outside the workspace."""
-    paths: list[str] = []
+    """Where pytest starts to look for its configuration, as pytest does: the common ancestor of its path arguments (a
+    file stands for its directory, a node ID `path::test` for its path), else the working directory; None outside the
+    workspace. The arguments that look like a path (`_looks_like_path`) count; without one, the bare names (`pytest
+    tests`: pytest takes every argument that exists). `--rootdir` sets the rootdir, not the configuration file."""
+    strong: list[str] = []
+    bare: list[str] = []
     index = 0
     while index < len(rest):
         word = rest[index]
-        option, _, value = word.partition("=")
-        if option == "--rootdir":
-            return join(cwd, value or (rest[index + 1] if index + 1 < len(rest) else ""))
-        if word in _PYTEST_WITH_VALUE:
+        if word in _PYTEST_WITH_VALUE or word == "--rootdir":
             index += 2
             continue
-        if not word.startswith("-") and _looks_like_path(word):
-            path = join(cwd, word.split("::", 1)[0])
-            if path is None:
-                return None
-            paths.append(posixpath.dirname(path) if _EXTENSION.search(path) else path)
+        if not word.startswith("-"):
+            if _looks_like_path(word):
+                strong.append(word)
+            elif not word.isdigit() and _EXTENSION.search(word) is None and "=" not in word:
+                bare.append(word)
         index += 1
+    paths: list[str] = []
+    for word in strong or bare:
+        path = join(cwd, word.split("::", 1)[0])
+        if path is None:
+            return None
+        paths.append(posixpath.dirname(path) if _EXTENSION.search(path) else path)
     if not paths:
         return cwd
     common = posixpath.commonpath(paths) if all(paths) else ""

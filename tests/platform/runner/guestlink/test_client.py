@@ -227,7 +227,7 @@ def test_files_import_and_export() -> None:
         chunks: list[bytes] = []
         async with mock(handler) as client:
             imported = await client.import_files(SESSION, "work", b"abc", replace=True)
-            got = await client.export_files(SESSION, "work", collector(chunks), paths=["a.txt"])
+            got = await client.export_files(SESSION, "work", collector(chunks), paths=["a.txt"], head=4096)
             await client.export_files(SESSION, "out", collector(chunks))
             await client.export_files(SESSION, ".", collector(chunks), known=["0" * 32])
         return imported, got, b"".join(chunks)
@@ -241,7 +241,7 @@ def test_files_import_and_export() -> None:
     assert seen[0].url.params["replace"] == "true"
     assert seen[0].headers["Content-Type"] == "application/x-tar"
     assert seen[0].content == b"abc"
-    assert json.loads(seen[1].content) == {"dir": "work", "paths": ["a.txt"]}
+    assert json.loads(seen[1].content) == {"dir": "work", "paths": ["a.txt"], "head": 4096}
     assert json.loads(seen[2].content) == {"dir": "out"}
 
 

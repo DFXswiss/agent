@@ -330,12 +330,17 @@ class FakeGuest:
         *,
         known: Sequence[str] | None = None,
         paths: Sequence[str] | None = None,
+        head: int | None = None,
     ) -> str:
         if paths is not None:  # the files of a resource declaration (ADR-390): recorded apart from the mirrors
             self.world.reads.append((directory, list(paths)))
+            self.world.heads.append(head)
             if self.world.read_error is not None:
                 raise self.world.read_error
-            await write(export_tar({path: data for path, data in self.world.workspace.items() if path in paths}))
+            if head is not None and self.world.old_guest is not None:
+                raise self.world.old_guest  # a guest before `head` refuses the field
+            listed = {path: data[:head] for path, data in self.world.workspace.items() if path in paths}
+            await write(export_tar(listed))
             return "sha"
         self.world.exports.append(directory)
         self.world.known.append(None if known is None else len(known))
@@ -400,6 +405,8 @@ class World:
     """Exports of listed paths (`files/export {dir, paths}`): the resource declarations of a command (ADR-390)."""
     read_error: Exception | None = None
     """The refusal of such an export."""
+    heads: list[int | None] = field(default_factory=list)
+    """Per such export: the `head` it asked for (None: whole files)."""
     export_error: Exception | None = None
     import_error: Exception | None = None
     logs: list[str] = field(default_factory=list)
