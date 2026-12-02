@@ -1,6 +1,6 @@
 # Agent – visuelles Handbuch
 
-Die Handbuchbilder zeigen die Oberfläche mit synthetischen Testdaten und vergleichen `develop` bei `83cd5936` mit [PR #299](https://github.com/DFXswiss/agent/pull/299) bei `fb8f850e`. Auf Desktop verbindet ein weisser 64-Pixel-Balken das DFX-Logo mit dem rechten Fensterrand. Die Seiteninhalte beginnen darunter.
+Die Handbuchbilder zeigen die Oberfläche mit synthetischen Testdaten und vergleichen `develop` bei `83cd5936` mit [PR #299](https://github.com/DFXswiss/agent/pull/299) bei `f88d7c17`. Auf Desktop verbindet ein weisser 64-Pixel-Balken das DFX-Logo mit dem rechten Fensterrand. Die Seiteninhalte beginnen darunter.
 
 ## Anmeldung
 
