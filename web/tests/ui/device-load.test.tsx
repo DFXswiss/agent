@@ -280,7 +280,7 @@ describe('device load', () => {
     expect(stale.getByTestId('load.vm.status')).toHaveTextContent('RAM: unavailable');
     expect(stale.getByTestId('load.vm.host')).toHaveTextContent('unavailable');
     expect(stale.getByTestId('load.vm.available')).toHaveTextContent('unavailable');
-    expect(stale.getByTestId('load.vm.job')).toHaveTextContent('Nothing runs');
+    expect(stale.getByTestId('load.vm.job')).toHaveTextContent('Running nowunavailable'); // not "Nothing runs"
     const unprobed = within(vmRow('wvm-0000000f'));
     expect(unprobed.getByTestId('load.vm.host')).toHaveTextContent('3.0 GiB');
     expect(unprobed.getByTestId('load.vm.available')).toHaveTextContent('unavailable');
@@ -353,6 +353,26 @@ describe('device load', () => {
     fireEvent.click(within(part('workvm')).getByTestId('load.part.toggle'));
     expect(screen.getByTestId('load.no-vms')).toHaveTextContent('No VMs of this kind on the device.');
     expect(screen.getByTestId('load.no-vms')).toHaveAttribute('data-part', 'workvm');
+  });
+
+  it('says that nothing runs only from a fresh sample', async () => {
+    await setup({
+      body: (w, now) => {
+        const body = loadOverview(w, now);
+        return {
+          ...body,
+          workvms: body.workvms.map((item) =>
+            item.workvm_id === 'wvm-0000000e'
+              ? { ...item, stale: false, latest: sample(now - 5000, { ...IN_VM, job_kind: null }) }
+              : item,
+          ),
+        };
+      },
+    });
+    await screen.findAllByTestId('load.device');
+    fireEvent.click(within(part('workvm')).getByTestId('load.part.toggle'));
+    expect(within(vmRow('wvm-0000000e')).getByTestId('load.vm.job')).toHaveTextContent('Running nowNothing runs');
+    expect(within(vmRow('wvm-0000000e')).queryByTestId('load.vm.job-id')).toBeNull();
   });
 
   it('says when there are no devices', async () => {

@@ -176,11 +176,15 @@ describe('what runs in a work VM', () => {
     expect(runningJob(workvm({ job_kind: 'test' }), T0)).toEqual({ id: null, kind: 'test', since: null });
   });
 
-  it('knows nothing without a running job or a fresh sample', () => {
-    expect(runningJob(workvm(), T0)).toBeNull();
+  it('says that nothing runs only from a fresh sample that names no job', () => {
     expect(runningJob(workvm({ job_kind: null }), T0)).toBeNull();
-    expect(runningJob(workvm({ job_kind: 'ci' }), T0 + 61_000)).toBeNull();
-    expect(runningJob(workvm({}, { latest: null }), T0)).toBeNull();
+  });
+
+  it('does not know without a fresh sample or from an older runner', () => {
+    expect(runningJob(workvm(), T0)).toBeUndefined(); // an older runner: no job_kind at all
+    expect(runningJob(workvm({ job_kind: 'ci' }), T0 + 61_000)).toBeUndefined();
+    expect(runningJob(workvm({ job_kind: null }), T0 + 61_000)).toBeUndefined();
+    expect(runningJob(workvm({}, { latest: null }), T0)).toBeUndefined();
   });
 });
 

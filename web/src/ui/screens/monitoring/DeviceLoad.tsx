@@ -199,20 +199,25 @@ function Tasks({ row }: { readonly row: LoadVmRow }) {
   );
 }
 
-/** What runs in a work VM now: the kind of job, since when, and the job ID of a command. */
+/**
+ * What runs in a work VM now: the kind of job, since when, and the job ID of a command; "Nothing runs" only from a
+ * fresh sample, "unavailable" without one.
+ */
 function Job({ item, now }: { readonly item: MonitoredWorkvm; readonly now: number }) {
   const { t } = useI18n();
   const units = useUnits();
   const job = runningJob(item, now);
   return (
     <Metric label={t('deviceload.vm.job')} testId="load.vm.job">
-      {job === null
-        ? t('deviceload.vm.job.none')
-        : t('deviceload.vm.job.value', {
-            kind: t(JOB_KINDS[job.kind]),
-            time: job.since === null ? t('deviceload.unavailable') : units.time(Date.parse(job.since)),
-          })}
-      {job !== null && job.id !== null && (
+      {job === undefined
+        ? t('deviceload.unavailable')
+        : job === null
+          ? t('deviceload.vm.job.none')
+          : t('deviceload.vm.job.value', {
+              kind: t(JOB_KINDS[job.kind]),
+              time: job.since === null ? t('deviceload.unavailable') : units.time(Date.parse(job.since)),
+            })}
+      {job !== undefined && job !== null && job.id !== null && (
         <span className="ml-1 font-mono text-xs" data-testid="load.vm.job-id">
           {job.id}
         </span>
