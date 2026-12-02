@@ -272,14 +272,17 @@ other VMs ran `pytest -n 12`. Memory had no such problem: it is admitted by the 
    runners (an older hub closes a heartbeat with the new counters).
 7. **Builds.** The golden build (`agent-runner image build`) and the work image build (`agent-runner workvm image
    build`) run in their own process - an operator's command or the scheduled maintenance run - and start a real VM. They
-   pass the same admission through a hold in the store (`runner.vcpu_hold`, migration `0057_vcpu_hold`, `vm.holds`):
-   the build asks with its vCPUs and memory and waits; the daemon grants holds under its admission lock when they fit
-   now (`VmManager.hold_pass`, every 5 s), a waiting hold keeps a ticket so newer requests leave it the room, a granted
-   hold counts like a running VM everywhere until the build deletes it, and the hold of a build whose process ended
-   goes. Only the daemon knows the VMs it is starting, so a build never grants itself while a daemon runs; without one
-   (no store connection of `application_name` `agent-runner`) nothing else starts and the build grants itself once its
-   vCPUs fit beside every VM. A hold not granted within an hour ends the build with `capacity_exhausted` `cpu`. The work
-   image build VM is started with the size its hold reserves (a standard work VM), not the template's.
+   pass the same admission through a hold in the store (`runner.vcpu_hold`, migration `0057_vcpu_hold`, `vm.holds`),
+   one per build process (`<kind>-<pid>`): the build asks with its vCPUs and memory and waits; the daemon grants holds
+   under its admission lock when they fit now (`VmManager.hold_pass`, every 5 s), a waiting hold keeps a ticket so
+   newer requests leave it the room, a granted hold counts like a running VM everywhere until the build deletes it,
+   and the hold of a build whose process ended goes. Only the daemon knows the VMs it is starting, so a build never
+   grants itself while a daemon runs. Without one (no store connection of `application_name` `agent-runner`) the build
+   grants itself once its vCPUs fit beside every VM and every granted hold, looking and granting in one transaction
+   under an advisory lock, so two builds never both take the last vCPUs; a daemon that starts passes that lock once
+   before its first admission decision (`Admission.after_builds`) and so counts every grant a build made itself. A
+   hold not granted within an hour ends the build with `capacity_exhausted` `cpu`. The work image build VM is started
+   with the size its hold reserves (a standard work VM), not the template's.
 
 ### Consequences
 

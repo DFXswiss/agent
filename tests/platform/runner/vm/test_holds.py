@@ -115,43 +115,76 @@ def test_a_build_alone_fits_beside_every_vm_that_is_not_stopped(store_dsn: str) 
 
 def test_a_build_waits_for_the_daemons_grant_and_deletes_its_hold(store_dsn: str) -> None:
     """With a daemon (a connection of `application_name` `agent-runner` to this store) the build never grants itself:
-    it polls until the daemon granted its hold, builds, and deletes the hold on every way out."""
+    it polls until the daemon granted its hold, builds, and deletes the hold on every way out. Two builds of one kind
+    hold one each (`<kind>-<pid>`): neither takes over nor deletes the other's."""
+    mine = holds.holder_of(holds.GOLDEN_HOLDER, os.getpid())
+    add(store_dsn, holds.holder_of(holds.GOLDEN_HOLDER, 4242), pid=4242, state="granted")  # a build that runs
+    other = (holds.holder_of(holds.GOLDEN_HOLDER, 4242), "granted")
     states: list[list[tuple[str, str]]] = []
     with psycopg.connect(store_dsn, autocommit=True, application_name=holds.DAEMON) as daemon:
 
         def sleep(seconds: float) -> None:
             assert seconds == holds.POLL_S
             states.append(rows(store_dsn))
-            daemon.execute("UPDATE runner.vcpu_hold SET state = 'granted' WHERE holder = 'golden-build'")
+            daemon.execute("UPDATE runner.vcpu_hold SET state = 'granted' WHERE holder = %s", (mine,))
 
-        with holds.held(store_dsn, "golden-build", cpus=4, memory_mib=8192, alone=lambda conn: True, sleep=sleep):
+        with holds.held(store_dsn, holds.GOLDEN_HOLDER, cpus=4, memory_mib=8192, alone=lambda conn: True, sleep=sleep):
             states.append(rows(store_dsn))
-    assert states == [[("golden-build", "waiting")], [("golden-build", "granted")]]
-    assert rows(store_dsn) == []
+    assert states == [[(mine, "waiting"), other], [(mine, "granted"), other]]
+    assert rows(store_dsn) == [other]
 
 
 def test_without_a_daemon_the_build_grants_its_own_hold_once_it_fits(store_dsn: str) -> None:
     looks: list[bool] = [False, True]
     slept: list[float] = []
+    mine = holds.holder_of(holds.WORKVM_IMAGE_HOLDER, os.getpid())
 
     def alone(conn: Any) -> bool:
         return looks.pop(0)
 
-    with holds.held(store_dsn, "workvm-image-build", cpus=4, memory_mib=8192, alone=alone, sleep=slept.append):
-        assert rows(store_dsn) == [("workvm-image-build", "granted")]
+    with holds.held(store_dsn, holds.WORKVM_IMAGE_HOLDER, cpus=4, memory_mib=8192, alone=alone, sleep=slept.append):
+        assert rows(store_dsn) == [(mine, "granted")]
     assert (slept, rows(store_dsn)) == ([holds.POLL_S], [])
 
 
+def test_a_build_grants_itself_only_under_the_lock_a_starting_daemon_passes(store_dsn: str) -> None:
+    """Two builds without a daemon never both take the last vCPUs: the look and the grant are one transaction under
+    `SELF_GRANT_LOCK`. A daemon that starts passes that lock before its first decision (`barrier`), so it waits for a
+    build that is granting itself and then counts that grant."""
+    order: list[str] = []
+    with psycopg.connect(store_dsn) as other:
+        other.execute("SELECT pg_advisory_lock(%s)", (holds.SELF_GRANT_LOCK,))  # another build is granting itself
+
+        async def daemon() -> None:
+            db = await open_pool(store_dsn)
+            try:
+                await holds.barrier(db)
+                order.append("daemon passed")
+            finally:
+                await db.close()
+
+        async def both() -> None:
+            waiting = asyncio.ensure_future(daemon())
+            await asyncio.sleep(0.5)
+            order.append("build granted")
+            other.execute("SELECT pg_advisory_unlock(%s)", (holds.SELF_GRANT_LOCK,))
+            other.commit()
+            await waiting
+
+        asyncio.run(both())
+    assert order == ["build granted", "daemon passed"]
+
+
 def test_a_hold_that_is_not_granted_in_time_ends_the_build_and_goes(store_dsn: str) -> None:
-    """The device stays full: after `timeout` the build ends with `capacity_exhausted` `cpu`; a stale hold of a build
-    of the same name (a crash) is taken over, never doubled."""
-    add(store_dsn, "golden-build", pid=1, cpus=2, state="granted")
+    """The device stays full: after `timeout` the build ends with `capacity_exhausted` `cpu`; a stale hold of an ended
+    process with the same ID (a crash) is taken over, never doubled."""
+    add(store_dsn, holds.holder_of(holds.GOLDEN_HOLDER, 4242), pid=4242, cpus=2, state="granted")
     ticks = iter([0.0, 0.0, 30.0, 61.0])
     with (
         pytest.raises(RunnerError) as caught,
         holds.held(
             store_dsn,
-            "golden-build",
+            holds.GOLDEN_HOLDER,
             cpus=4,
             memory_mib=8192,
             alone=lambda conn: False,

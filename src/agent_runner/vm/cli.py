@@ -74,14 +74,14 @@ def register(subparsers: Any) -> None:
     cli_replace.register(subparsers)
 
 
-def build_hold(dsn: str, holder: str, *, cpus: int, memory_mib: int) -> contextlib.AbstractContextManager[None]:
-    """The hold of a build VM of `cpus` vCPUs and `memory_mib` (`vm.holds.held`, ADR-364 addendum 1): the daemon grants
-    it under its admission, or - when no daemon runs - the build itself once the vCPUs fit beside every VM."""
+def build_hold(dsn: str, kind: str, *, cpus: int, memory_mib: int) -> contextlib.AbstractContextManager[None]:
+    """The hold of the build VM of `kind` (`cpus` vCPUs, `memory_mib`; `vm.holds.held`, ADR-364 addendum 1): the daemon
+    grants it under its admission, or - when no daemon runs - the build itself once the vCPUs fit beside every VM."""
 
     def alone(conn: Any) -> bool:
         return holds.fits_alone(conn, holds.host_cores(), cpus, SIZES[POOL_SIZE][0])
 
-    return holds.held(dsn, holder, cpus=cpus, memory_mib=memory_mib, alone=alone)
+    return holds.held(dsn, kind, cpus=cpus, memory_mib=memory_mib, alone=alone)
 
 
 def make_lima(config: Config, env: Any) -> lima.Lima:

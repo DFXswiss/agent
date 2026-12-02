@@ -513,12 +513,16 @@ class Pool:
         *,
         on_change: Callable[[], None],
         reserved: Callable[[], int],
+        in_flight: Callable[[], dict[str, int]] = dict,
     ) -> None:
         self.env = env
         self.provisioner = provisioner
         self.filling = 0
         self._on_change = on_change
         self._reserved = reserved
+        # What the claims of `reserved` hold beyond VMs of the default size (a restart of an older size, ADR-364
+        # addendum 1): `VmEnv.capacity`'s `in_flight_cpus` and `in_flight_mib`.
+        self._in_flight = in_flight
         # Held from a capacity check to its claim (`filling` here, `VmManager.reserved` for clones and restarts): the
         # check awaits the store, so without it two claimants could both take the last free slot. It is the device's
         # one transaction (`Admission.lock`), so the work VMs never claim the same RAM meanwhile.
@@ -530,7 +534,7 @@ class Pool:
             return 0
         ready = len(await records.live(self.env.db, "pool"))
         wanted = self.env.settings.pool_size - ready - self.filling
-        capacity = await self.env.capacity(self.filling + self._reserved())
+        capacity = await self.env.capacity(self.filling + self._reserved(), **self._in_flight())
         # only room nobody holds or waits for: a warm VM is no reason to make work VMs give way (ADR-059 addendum 4),
         # and the waiting requests of the device's admission keep what they need (05-runner.md section 3.8)
         tickets = self.env.admission.live()

@@ -230,18 +230,25 @@ class VmManager:
         self.on_lost: Callable[[VmRow], Awaitable[object]] = _ignore
         self.retire = retire if retire is not None else Retire()
         self.provisioner = Provisioner(env)
-        self.pool = Pool(env, self.provisioner, on_change=self.wake_refill, reserved=lambda: self.reserved)
+        self.pool = Pool(
+            env,
+            self.provisioner,
+            on_change=self.wake_refill,
+            reserved=lambda: self.reserved,
+            in_flight=self._in_flight,
+        )
         # Slots claimed by a running restart or hot-path clone, each with its `(cpus, memory_mib)`: a restart claims the
         # size of its row, which may be an older one (counted as used until it finished).
         self._claims: list[tuple[int, int]] = []
         # The admission tickets of the builds whose holds wait for their vCPUs (`hold_pass`), by holder.
         self._hold_tickets: dict[str, Ticket] = {}
         # the workgroup VMs admitted and still in flight count for every kind (the device's one admission)
-        env.admission.pending = lambda: self.pool.filling * vm_footprint_mib(env.settings.memory_mib) + sum(
-            vm_footprint_mib(memory) for _cpus, memory in self._claims
+        env.admission.pending = lambda: (
+            self.pool.filling * vm_footprint_mib(env.settings.memory_mib)
+            + sum(vm_footprint_mib(memory) for _cpus, memory in self._claims)
         )
-        env.admission.pending_cpus = lambda: self.pool.filling * env.settings.cpus + sum(
-            cpus for cpus, _memory in self._claims
+        env.admission.pending_cpus = lambda: (
+            self.pool.filling * env.settings.cpus + sum(cpus for cpus, _memory in self._claims)
         )
         env.admission.counters[SESSION] = self.active
         env.admission.store = env.db
@@ -299,6 +306,7 @@ class VmManager:
             env.log("vm.hold_dropped", {"holder": holder})
         granted = 0
         async with self.pool.slot_lock:
+            await env.admission.after_builds(env.db)
             waiting = await holds.waiting(env.db)
             for hold in waiting:
                 capacity = await self.capacity()
@@ -306,7 +314,9 @@ class VmManager:
                     break
                 if await holds.grant(env.db, hold.holder):
                     granted += 1
-                    env.log("vm.hold_granted", {"holder": hold.holder, "cpus": hold.cpus, "memory_mib": hold.memory_mib})
+                    env.log(
+                        "vm.hold_granted", {"holder": hold.holder, "cpus": hold.cpus, "memory_mib": hold.memory_mib}
+                    )
             still = {hold.holder: hold for hold in await holds.waiting(env.db)}
             admission = env.admission
             for holder, ticket in list(self._hold_tickets.items()):
@@ -960,6 +970,7 @@ class VmManager:
         disk = env.disk_free_mib()
         if disk is not None and disk < env.settings.disk_gib * 1024:
             raise RunnerError("capacity_exhausted", "disk")
+        await env.admission.after_builds(env.db)
         capacity = await self.capacity()
         # fewest active first: waiting requests of another kind that go first keep the RAM and vCPUs they need
         demand = Demand(SESSION, vm_footprint_mib(memory_mib), cpus=cpus)  # with its host share

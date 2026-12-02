@@ -40,6 +40,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from agent_runner.vm import holds
 from agent_runner.vm.capacity import cpu_load_per_core
 
 SESSION = "session"
@@ -128,8 +129,17 @@ class Admission:
         """MiB admitted for workgroup VMs that are not in the store yet (clones in flight; set by the VM manager)."""
         self.pending_cpus: Callable[[], int] = _nothing
         """Their vCPUs (set by the VM manager)."""
+        self._after_builds = False
         self.store: Any = None
         """The store for the mirror of the waiting requests (set by the VM area); None: no mirror."""
+
+    async def after_builds(self, db: Any) -> None:
+        """Once per daemon, before its first admission decision: wait until no build is granting its own hold (a build
+        without a daemon does, `vm.holds`), so every hold a build granted itself is in the store when this daemon
+        counts; from then on every build sees the daemon and waits for its grant (ADR-364 addendum 1)."""
+        if not self._after_builds:
+            await holds.barrier(db)
+            self._after_builds = True
 
     # -- the waiting requests --------------------------------------------------------------------------------------
 

@@ -18,7 +18,7 @@ import pytest
 
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink import cursor
-from agent_runner.vm import lifecycle, records
+from agent_runner.vm import holds, lifecycle, records
 from agent_runner.vm.capacity import Usage
 from agent_runner.vm.lifecycle import VmManager
 from agent_runner.vm.pool import VmSettings
@@ -458,12 +458,14 @@ def test_the_holds_of_builds_are_granted_in_turn_and_wait_with_a_ticket(harness:
         builds = [(ticket.kind, ticket.cpus) for ticket in manager.env.admission.live() if ticket.kind == "build"]
         with pytest.raises(RunnerError) as caught:
             await manager.ensure_vm(ORG, WG_B)
+        again = await manager.hold_pass()  # still full: the waiting build keeps its one ticket
+        kept = [(ticket.kind, ticket.cpus) for ticket in manager.env.admission.live() if ticket.kind == "build"]
         harness.sql("DELETE FROM runner.vcpu_hold WHERE holder = 'golden-build'")  # the first build ended
         second = await manager.hold_pass()
         left = [ticket.kind for ticket in manager.env.admission.live() if ticket.kind == "build"]
-        return first, builds, caught.value.name, second, left
+        return first, builds, caught.value.name, again, kept, second, left
 
-    assert harness.run(body) == (1, [("build", 4)], "turn", 1, [])
+    assert harness.run(body) == (1, [("build", 4)], "turn", 0, [("build", 4)], 1, [])
     assert harness.sql("SELECT holder, state FROM runner.vcpu_hold ORDER BY holder") == [
         {"holder": "workvm-image-build", "state": "granted"}
     ]
@@ -471,6 +473,44 @@ def test_the_holds_of_builds_are_granted_in_turn_and_wait_with_a_ticket(harness:
     assert ("vm.hold_dropped", {"holder": "crashed-build"}) in harness.logs
     assert names.count("vm.hold_granted") == 2
     assert ("vm.hold_waiting", {"holder": "workvm-image-build", "cpus": 4, "reason": "cpu"}) in harness.logs
+
+
+def test_a_hold_whose_build_ended_meanwhile_is_not_granted(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The build deleted its waiting hold between the pass's look and its grant: nothing is granted, nothing waits."""
+    harness.cores = 36
+    harness.sql(
+        "INSERT INTO runner.vcpu_hold (holder, pid, cpus, memory_mib, state, since)"
+        " VALUES ('golden-build-1', %s, 4, 8192, 'waiting', %s)",
+        (os.getpid(), NOW),
+    )
+    grant = holds.grant
+
+    async def ended_first(db: Any, holder: str) -> bool:
+        harness.sql("DELETE FROM runner.vcpu_hold WHERE holder = %s", (holder,))
+        return await grant(db, holder)
+
+    monkeypatch.setattr(holds, "grant", ended_first)
+
+    async def body(manager: VmManager) -> Any:
+        return await manager.hold_pass(), [ticket.kind for ticket in manager.env.admission.live()]
+
+    assert harness.run(body) == (0, [])
+    assert not any(name == "vm.hold_granted" for name, _ in harness.logs)
+
+
+def test_the_pool_refill_counts_a_restart_of_an_older_size_with_its_own_vcpus(harness: Harness) -> None:
+    """ADR-364 addendum 1: 10 cores leave 8 vCPUs; a restart of a VM of 8 vCPUs in flight holds all of them, so the
+    warm pool stays empty although a VM of the default size (4) would fit beside a restart of that size."""
+    harness.add_golden()
+    harness.cores = 10
+
+    async def body(manager: VmManager) -> Any:
+        manager._claims.append((8, 8192))
+        held = await manager.refill()
+        manager._claims.clear()
+        return held, await manager.refill()
+
+    assert harness.run(body) == (0, 1)
 
 
 @pytest.mark.parametrize("busy", [True, False])

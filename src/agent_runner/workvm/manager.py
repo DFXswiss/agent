@@ -969,6 +969,7 @@ class WorkVms:
         ADR-364 addendum 1; the RAM above `MEMORY_RESERVE_MIB` they leave; less what waiting requests of other kinds
         that go first need - `own` is the request's place), and that free RAM and those free vCPUs. The disk quota is
         `_disk_fits`; the slot accounts only isolate. Call it under `slot_lock` (the admission's transaction)."""
+        await self.deps.admission.after_builds(self.deps.db)  # a build's own grant is in the store (`vm.holds`)
         free = Free(await self.deps.free_memory_mib(), await self.deps.free_cpus())
         # the VM's memory and its host share (its Lima helper, `vm.capacity.VM_HOST_MIB`), counted at its start
         verdict = await self.deps.admission.judge(
