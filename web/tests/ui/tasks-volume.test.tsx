@@ -146,6 +146,53 @@ describe('task list window', () => {
 });
 
 describe('bounded title search', () => {
+  it('continues across an advancing and exhausted empty board stage, then stops a later no-op', async () => {
+    const t = await taskWorld();
+    const stages = ['waiting', 'working', 'no_agent', 'closed'] as const;
+    const initial = rowsOf(t, 0, stages.length);
+    const match = rowsOf(t, stages.length, 1)[0]!;
+    const stageOf = (target: string) => {
+      const params = new URL(target, 'https://hub.example').searchParams;
+      return params.get('state') === 'closed' ? 'closed' : params.get('overview')!;
+    };
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, (_body, target) => {
+      const stage = stageOf(target);
+      const cursor = before(target);
+      if (cursor === null) {
+        const index = stages.indexOf(stage as (typeof stages)[number]);
+        return {
+          tasks: [initial[index]!],
+          next_before: stage === 'waiting' || stage === 'working' ? `${stage}-1` : null,
+        };
+      }
+      if (stage === 'waiting' && cursor === 'waiting-1') return { tasks: [], next_before: 'waiting-2' };
+      if (stage === 'waiting' && cursor === 'waiting-2') return { tasks: [], next_before: null };
+      if (stage === 'working' && cursor === 'working-1') return { tasks: [match], next_before: cursor };
+      throw new Error(`unexpected page ${stage}:${cursor}`);
+    });
+    putEvents(
+      t.store,
+      t.wg,
+      [...initial, match].map((row, index) =>
+        meta(t, index + 1, row.task_id, row === match ? 'Later match' : `Other ${index}`),
+      ),
+    );
+    mount(t, `/o/${t.org}/tasks?view=board`, <OverviewScreen />, '/o/:org/tasks');
+    await waitFor(() => expect(screen.getAllByTestId('tasks.row')).toHaveLength(stages.length));
+    fireEvent.change(screen.getByTestId('tasks.search'), { target: { value: 'later' } });
+    await waitFor(() => expect(titles()).toEqual(['Later match']));
+    expect(
+      t.client
+        .of(`GET /v1/workgroups/${t.wg}/tasks`)
+        .filter((call) => before(call.target) !== null)
+        .map((call) => [stageOf(call.target), before(call.target)]),
+    ).toEqual([
+      ['waiting', 'waiting-1'],
+      ['waiting', 'waiting-2'],
+      ['working', 'working-1'],
+    ]);
+  });
+
   it(`shares one ${SCAN_PAGES}-page request across the real board stage lists and continues on Search further`, async () => {
     const t = await taskWorld();
     const stages = ['waiting', 'working', 'no_agent', 'closed'] as const;

@@ -149,7 +149,7 @@ function ListSummary({ item, choose }: { readonly item: TaskItemData; readonly c
       <span className="dw-task-cell text-sm text-gray-700">
         <span className="dw-task-cell-label">{t('tasks.columns.workgroup')}</span>
         <span data-testid="tasks.row.wg" data-wg={item.row.wg_id}>
-          {item.workgroup ?? t('tasks.wg.unnamed')}
+          {item.workgroup}
         </span>
       </span>
       <span className="dw-task-cell">
@@ -215,7 +215,7 @@ function BoardSummary({ item, choose }: { readonly item: TaskItemData; readonly 
         </button>
       </div>
       <span className="dw-task-cell text-sm text-gray-700" data-testid="tasks.row.wg" data-wg={item.row.wg_id}>
-        {item.workgroup ?? t('tasks.wg.unnamed')}
+        {item.workgroup}
       </span>
       <span className="dw-task-card-meta">
         <span data-testid="tasks.row.owner">{owner}</span>

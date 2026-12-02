@@ -162,6 +162,57 @@ describe('task overview', () => {
     ]);
   });
 
+  it('shows resolved task labels and fallbacks in the List and Board presentations', async () => {
+    const t = await taskWorld();
+    const task = 'presentation-fallbacks';
+    const topic = await idOf('presentation-topic');
+    const nameEventId = `${t.wg}-2`;
+    putEvents(t.store, t.org, [
+      event(t, t.org, 1, { kind: 'topic.profile', ref: topic, author: t.me.id }, { name: 'Planning' }),
+    ]);
+    putEvents(t.store, t.wg, [
+      event(t, t.wg, 1, { kind: 'task.meta', task, author: t.me.id }, { title: 'Plan the fallback states' }),
+    ]);
+    const row = taskRow(t, { task_id: task, name_event_id: nameEventId, number: 7, topic_id: topic });
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, (_body, target) => {
+      const params = new URL(target, 'https://hub.example').searchParams;
+      const stage = params.get('state') === 'closed' ? 'closed' : params.get('overview');
+      return { tasks: stage === null || stage === 'waiting' ? [row] : [], next_before: null };
+    });
+    for (const scope of [t.org, t.wg]) {
+      t.client.on(`GET /v1/scopes/${scope}/events`, () => ({ events: [], next_before: null }));
+    }
+
+    mount(t);
+    const listRow = await screen.findByTestId('tasks.row');
+    expect(within(listRow).getByTestId('tasks.row.wg')).toHaveTextContent('Workgroup');
+    expect(within(listRow).getByTestId('tasks.row.topic')).toHaveTextContent('Topic: Planning');
+    expect(within(listRow).getByTestId('tasks.row.agent.name')).toHaveTextContent('Loading the name…');
+    expect(within(listRow).getByTestId('tasks.row.agent.name')).toHaveAttribute('data-status', 'missing');
+    expect(within(listRow).getByTestId('tasks.row.agent.name')).toHaveClass('text-gray-500');
+
+    act(() => {
+      putEvents(t.store, t.wg, [
+        event(
+          t,
+          t.wg,
+          2,
+          { id: nameEventId, kind: 'task.agent_name', task, author: t.me.id },
+          { name: 'Planning agent' },
+        ),
+      ]);
+    });
+    await waitFor(() =>
+      expect(within(listRow).getByTestId('tasks.row.agent.name')).toHaveTextContent('Planning agent'),
+    );
+    expect(within(listRow).getByTestId('tasks.row.agent.name')).toHaveAttribute('data-status', 'given');
+    expect(within(listRow).getByTestId('tasks.row.agent.name')).not.toHaveClass('text-gray-500');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Board' }));
+    const card = await screen.findByTestId('tasks.board.card');
+    expect(within(card).getByTestId('tasks.row.wg')).toHaveTextContent('Workgroup');
+  });
+
   it('reloads the authoritative open board lists after a live attention change', async () => {
     const { t } = await world();
     mount(t, 'en', '?view=board');
