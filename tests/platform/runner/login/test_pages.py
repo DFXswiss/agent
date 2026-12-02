@@ -61,9 +61,15 @@ OPEN_BESIDE_AN_ANSWER = {
         f'<div><iframe src="{FRAME}" style="width:300px;height:65px;border:0"></iframe></div>'
         '<input type="hidden" name="cf-turnstile-response" value="0.filled-elsewhere">'
     ),
+    "bare frame beside a solved widget": (
+        WIDGETS["solved turnstile"]
+        + '<iframe src="https://newassets.hcaptcha.com/captcha/v1/static/hcaptcha.html" '
+        'style="width:300px;height:65px;border:0"></iframe>'
+    ),
 }
 """A visible unsolved widget next to an answer that is not its own: an old solved widget, a filled response field
-outside it (reCAPTCHA v3 fills one without a person), or a frame whose own container holds no answer."""
+outside it (reCAPTCHA v3 fills one without a person), a frame whose own container holds no answer, or a frame without
+a container that shares its parent with a solved widget (that parent holds another widget: it is no container)."""
 EMAIL_PAGE = (
     '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Claude</title></head><body><main>'
     '<form><input type="email" name="email" autocomplete="email" value="subscriber@example.test">'
@@ -134,14 +140,16 @@ def test_an_answer_that_is_not_its_own_solves_no_widget(case: str) -> None:
     assert (found.kind, found.why) == ("challenge", "widget")
 
 
-def test_a_frame_right_in_the_body_has_no_container_of_its_own() -> None:
-    """The body is never a widget's container: a filled field anywhere in it solves no frame."""
+@pytest.mark.parametrize("parent", ["document.body", "document.documentElement"])
+def test_a_frame_right_in_the_body_or_the_root_has_no_container_of_its_own(parent: str) -> None:
+    """Neither the body nor the root element is a widget's container: a filled field anywhere in them solves no
+    frame."""
     build = (
         "const frame = document.createElement('iframe');"
         f"frame.src = '{FRAME}'; frame.style.cssText = 'width:300px;height:65px;border:0';"
         "const field = document.createElement('input');"
         "field.type = 'hidden'; field.name = 'cf-turnstile-response'; field.value = '0.filled-elsewhere';"
-        "document.body.append(frame, field);"
+        f"{parent}.append(frame, field);"
     )
     found = classify(fixture("en"), build)
     assert (found.kind, found.why) == ("challenge", "widget")

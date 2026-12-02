@@ -7,9 +7,10 @@ auth-page double - and returns `{kind, url, view, code, boxes}`:
   challenge titles "Just a moment", "Sicherheitsüberprüfung", "Verify you are human"), with `why` = `title`, `stage`,
   `heading` or `widget`. Once the address was sent (the `check_email` state below), a widget left in the page that
   is invisible (smaller than 16 CSS pixels) or already solved (a filled `cf-turnstile-response`,
-  `g-recaptcha-response` or `h-captcha-response` inside that widget's own container; an answer elsewhere in the page
-  solves no widget) blocks nothing and the page is `check_email`; a challenge title, stage or heading, and any visible
-  unsolved widget, stay `challenge`;
+  `g-recaptcha-response` or `h-captcha-response` inside that widget's own container - its widget class, else its
+  parent, and only when that element holds no other widget and is not the body or the root; an answer elsewhere in
+  the page solves no widget) blocks nothing and the page is `check_email`; a challenge title, stage or heading, and any
+  visible unsolved widget, stay `challenge`;
 - `code`: the code page of the OAuth callback (`code` = the shown `code#state`, else built from the address);
 - `authorize`: the OAuth authorize page with its allow button (marked `authorize`);
 - `register`: inputs of a new account - full name (`name`), date of birth (`birth`, or `birth-day`, `birth-month`,
@@ -68,16 +69,20 @@ CLASSIFY = r"""(() => {
     'verifizierungscode|bestätigungscode|login code|anmeldecode', 'i');
   const waiting = !email && (!!mailCode || sent.test(body));
   const challenge = /just a moment|sicherheitsüberprüfung|verify you are human|attention required/i;
-  const widgets = all('iframe[src*="challenges.cloudflare.com"], iframe[src*="hcaptcha.com"], ' +
-    'iframe[src*="recaptcha"], .cf-turnstile, .g-recaptcha, .h-captcha');
+  const widgetSelector = 'iframe[src*="challenges.cloudflare.com"], iframe[src*="hcaptcha.com"], ' +
+    'iframe[src*="recaptcha"], .cf-turnstile, .g-recaptcha, .h-captcha';
+  const widgets = all(widgetSelector);
   const sized = (el) => {
     const box = el.getBoundingClientRect();
     return box.width >= 16 && box.height >= 16;
   };
-  // a widget is solved only by its own answer: the response field inside its container (never one elsewhere)
+  // a widget is solved only by its own answer: a response field inside its own container, an element that holds no
+  // other widget (never the body or the root element); an answer anywhere else solves nothing
   const solved = (el) => {
     const host = el.closest('.cf-turnstile, .g-recaptcha, .h-captcha') || el.parentElement;
+    const other = (item) => item !== el && !item.contains(el) && !el.contains(item);
     return !!host && host !== document.body && host !== document.documentElement &&
+      !Array.from(host.querySelectorAll(widgetSelector)).some(other) &&
       Array.from(host.querySelectorAll('input[name="cf-turnstile-response"], ' +
         'textarea[name="g-recaptcha-response"], textarea[name="h-captcha-response"]')).some((field) => !!field.value);
   };
