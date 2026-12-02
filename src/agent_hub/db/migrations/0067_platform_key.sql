@@ -1,4 +1,4 @@
--- 0064_platform_key: the platform key `PK_e` and the users' credential keys sealed for it (rule E-50, ADR-470,
+-- 0067_platform_key: the platform key `PK_e` and the users' credential keys sealed for it (rule E-50, ADR-470,
 -- 04-crypto.md section 4.15, 02-data-model.md section 2.7).
 --
 -- `platform_key` holds the root-signed certificate of each epoch (the X25519 public key `kem` and the platform-log head
