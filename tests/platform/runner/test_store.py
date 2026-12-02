@@ -365,6 +365,7 @@ TABLES = {
         "started_at",
         "ended_at",
         "result",
+        "resources",  # 0056 (ADR-390): the size the run got and why
     ],
     # 0028 (KOR-44, ADR-085): platform browser sessions
     "browser_session": [
@@ -408,7 +409,7 @@ TABLES = {
         "commit_sha",
         "created_at",
     ],
-    "workspace_state": ["session_id", "dir", "digest", "commit_sha", "branch", "updated_at"],
+    "workspace_state": ["session_id", "dir", "digest", "commit_sha", "branch", "updated_at", "artefacts"],
     # GitHub identities (KOR-47, migration 0017)
     "github_identity_cache": ["id", "owner_id", "owner_kind", "is_primary", "version", "record"],
     "github_selection": ["session_id", "task_id", "github_identity", "task_github_identity"],

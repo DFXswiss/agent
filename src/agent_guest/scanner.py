@@ -10,13 +10,18 @@ a ``rel_path``) are skipped.
 
 * ``start()`` - loads the index file ``<base>/capture-index.json`` (root 0600, written after every change, so a
   restart of the control process reports what changed meanwhile) or, without one, takes the current tree as the
-  baseline without reporting it (files the runner imported before the agent started are not session changes)
-* ``scan()`` - every ``SCAN_SECONDS``: compares mtime and size with the index; a changed file of at most
+  baseline without reporting it (files the runner imported before the agent started are not session changes);
+  ``True`` when it loaded the index
+* ``scan()`` - one full walk: compares mtime and size with the index; a changed file of at most
   ``HASH_LIMIT`` bytes is hashed (SHA-256) and reported when its content differs; larger files are neither hashed
   nor reported (05 section 6.4). New files are ``write``, changed ones ``edit``, vanished ones ``delete``.
-  Deletions are only reported after a complete walk (at most ``MAX_ENTRIES`` entries, ``MAX_DEPTH`` levels).
+  Deletions are only reported after a complete walk (at most ``MAX_ENTRIES`` entries, ``MAX_DEPTH`` levels). The
+  capture walks after a start from an index, every ``RECONCILE_SECONDS`` (a reconciliation: the control process's
+  own check of what the session did not report) and at the end of the session (``control_routes/capture.py``).
 * ``check(path, op=None)`` - one workspace-relative path now (PostToolUse of ``Write``/``Edit`` with its op, or a file
   hint); always hashes (up to ``HASH_LIMIT``), so a change that kept mtime and size is still found.
+  ``check_hints(paths)`` checks file hints the same way, but never waits for a walk or an import that holds the
+  scanner (``False``: nothing checked).
 
 The known state changes only together with the journal records: a failed journal write restores it, so nothing is
 lost for good. Names that are no UTF-8 are skipped (they could not be journaled).
@@ -24,7 +29,9 @@ lost for good. Names that are no UTF-8 are skipped (they could not be journaled)
 A record is ``session.file {path, op, sha256, size, patch?}`` and only written for a change not reported before. The
 patch is a unified diff against the last known content when both versions are UTF-8 text of at most
 ``TEXT_CACHE_FILE`` bytes (a new file is diffed against nothing) and the diff has at most ``PATCH_LIMIT`` bytes; the
-known contents of one session are kept in memory up to ``TEXT_CACHE_TOTAL`` bytes.
+known contents of one session are kept in memory up to ``TEXT_CACHE_TOTAL`` bytes, those of all sessions of the process
+up to ``TEXT_CACHE_BUDGET`` (``TextBudget``, HOT-55), each session at most an equal share of it; ``release()`` gives a
+session's share back when its capture ends.
 
 Floods (HOT-06, ADR-057):
 
@@ -56,8 +63,9 @@ import sys
 import tempfile
 import threading
 import time
+import weakref
 from collections.abc import Callable, Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass
 from typing import Any
 
@@ -65,10 +73,18 @@ from agent_guest.journal import Journal
 from agent_guest.limits import FILES, FileLimits
 
 SCAN_SECONDS = 5.0
+"""The tick of the capture's hint job: the file hints of PostToolUse are checked at least this often."""
+RECONCILE_SECONDS = 300.0
+"""The default interval of the reconciliation walk of a running session (``AGENT_GUEST_RECONCILE_SECONDS``)."""
 HASH_LIMIT = 10 * 1024 * 1024
 PATCH_LIMIT = 64 * 1024
 TEXT_CACHE_FILE = 256 * 1024
-TEXT_CACHE_TOTAL = 16 * 1024 * 1024
+TEXT_CACHE_TOTAL = 4 * 1024 * 1024
+"""Known contents one session's scanner keeps for patches (HOT-55: was 16 MiB per session without a total, which held
+up to 224 MiB of file contents in the control process with 14 sessions)."""
+TEXT_CACHE_BUDGET = 32 * 1024 * 1024
+"""Known contents all scanners of the control process keep together (``TextBudget``); a file beyond it is reported
+without a patch on its next change, as one beyond ``TEXT_CACHE_FILE`` always was."""
 MAX_ENTRIES = 100_000
 MAX_DEPTH = 64
 MAX_REL_PATH = 4096
@@ -209,6 +225,64 @@ def make_patch(rel: str, old: bytes | None, new: bytes | None, created: bool = F
     return patch if len(patch.encode("utf-8")) <= PATCH_LIMIT else None
 
 
+class TextBudget:
+    """The bytes of known contents all scanners of a process may keep together (thread-safe).
+
+    Every scanner of a session ``join``s and ``leave``s; one scanner may hold at most an equal share of the limit
+    (``limit // members``), so the sessions that started first cannot take everything and leave the later ones
+    without patches. A scanner that holds more than its share after others joined keeps it until its texts change;
+    it takes nothing more beyond its share."""
+
+    def __init__(self, limit: int = TEXT_CACHE_BUDGET) -> None:
+        self.limit = limit
+        self.used = 0
+        self.members = 0
+        self._lock = threading.Lock()
+
+    def join(self) -> None:
+        with self._lock:
+            self.members += 1
+
+    def leave(self) -> None:
+        with self._lock:
+            self.members = max(0, self.members - 1)
+
+    def _share(self) -> int:
+        """The most one member may hold (the caller holds the lock)."""
+        return self.limit // max(1, self.members)
+
+    def share(self) -> int:
+        """The most one member may hold."""
+        with self._lock:
+            return self._share()
+
+    def take(self, size: int, held: int = 0) -> bool:
+        """Reserve ``size`` bytes for a member that holds ``held`` already; False (nothing reserved) when they do not
+        fit into the limit or the member's share."""
+        with self._lock:
+            if self.used + size > self.limit or held + size > self._share():
+                return False
+            self.used += size
+            return True
+
+    def give(self, size: int) -> None:
+        """Return ``size`` bytes (a negative size takes them back unconditionally: a restored state)."""
+        with self._lock:
+            self.used = max(0, self.used - size)
+
+
+TEXT_BUDGET = TextBudget()
+
+
+def _give_back(budget: TextBudget, held: list[int]) -> None:
+    """``held``: the bytes a scanner holds and whether it is still a member (1) of the budget."""
+    budget.give(held[0])
+    held[0] = 0
+    if held[1]:
+        held[1] = 0
+        budget.leave()
+
+
 @dataclass(frozen=True)
 class Known:
     mtime_ns: int
@@ -252,6 +326,7 @@ class WorkspaceScanner:
         *,
         limits: Limits = DEFAULT_LIMITS,
         monotonic: Callable[[], float] = time.monotonic,
+        budget: TextBudget | None = None,
     ) -> None:
         self.journal = journal
         self.session_id = session_id
@@ -259,9 +334,17 @@ class WorkspaceScanner:
         self.uid = uid
         self.limits = limits
         self.monotonic = monotonic
+        self.budget = TEXT_BUDGET if budget is None else budget
         self.known: dict[str, Known] = {}
+        self.walked_bytes: int | None = None
+        """The summed size of the files the last pass or the baseline walked (``workspace_bytes`` of the metrics,
+        HOT-55); None before the first walk (a start from the index file walks nothing)."""
         self._texts: dict[str, bytes] = {}
         self._text_bytes = 0
+        # The bytes this scanner holds of the budget; a scanner dropped without ``release`` gives them back.
+        self._held = [0, 1]
+        self.budget.join()
+        weakref.finalize(self, _give_back, self.budget, self._held)
         self._window_start: float | None = None
         self._window_files = 0
         self._window_bytes = 0
@@ -346,34 +429,49 @@ class WorkspaceScanner:
 
     # -- public -------------------------------------------------------------------------------------------------
 
-    def start(self) -> None:
-        """Index file or baseline (nothing reported)."""
+    def start(self, walking: Callable[[], AbstractContextManager[object]] = nullcontext) -> bool:
+        """Index file or baseline (nothing reported); ``True`` when the index file was loaded (a restart of the control
+        process or a resumed session: the tree may have changed since it was written). A baseline walks inside
+        ``walking()`` (the capture's turn among the walks of the process); loading the index walks nothing."""
         with self._lock:
             if self._load_index():
-                return
+                return True
             found: dict[str, Known] = {}
+            walked = [0]
 
             def visit(fd: int, rel: str, status: os.stat_result) -> None:
+                walked[0] += status.st_size
                 hashed = self._hash(fd, rel)
                 if hashed is not None:
                     found[rel] = Known(hashed[1].st_mtime_ns, hashed[1].st_size, hashed[0])
                     self._remember(rel, hashed[2])
 
-            self._walk(visit)
+            with walking():
+                self._walk(visit)
+            # the size of the baseline is the workspace's until the first reconciliation (``walked_bytes``)
+            self.walked_bytes = walked[0]
             self.known = found
             self._save_index()
+            return False
 
     def scan(self) -> int:
         """One pass; returns the number of records written."""
         with self._lock:
             return self._scan()
 
+    def busy(self) -> bool:
+        """Whether a pass, a check or an import (``materializing``) holds the scanner now (HOT-55: the one scanners'
+        thread of the capture skips a busy scanner instead of waiting for it)."""
+        return self._lock.locked()
+
     def _scan(self) -> int:
         seen: set[str] = set()
         records: list[dict[str, Any]] = []
+        walked = [0]
 
         def visit(fd: int, rel: str, status: os.stat_result) -> None:
             seen.add(rel)
+            walked[0] += status.st_size
             known = self.known.get(rel)
             if known is not None and (known.mtime_ns, known.size) == (status.st_mtime_ns, status.st_size):
                 return
@@ -383,6 +481,7 @@ class WorkspaceScanner:
 
         with self._staged():
             complete = self._walk(visit)
+            self.walked_bytes = walked[0]
             if complete:
                 for rel in sorted(set(self.known) - seen):
                     records.append(self._forget(rel))
@@ -478,10 +577,28 @@ class WorkspaceScanner:
 
     def check(self, rel: str, op: str | None = None) -> bool:
         """Report ``rel`` now if its content changed; ``op`` (``write``/``edit``) as given by the hook."""
-        if not valid_rel(rel) or excluded(rel) or (op is not None and op not in OPS):
+        if not _checkable(rel, op):
             return False
+        with self._lock:
+            return self._check(rel, op)
+
+    def check_hints(self, rels: Sequence[str]) -> bool:
+        """``check`` every path of ``rels`` (file hints) unless a pass, a check or an import holds the scanner now: then
+        ``False`` and nothing is checked, so the capture's hint job never waits behind a walk."""
+        if not self._lock.acquire(blocking=False):
+            return False
+        try:
+            for rel in rels:
+                if _checkable(rel, None):
+                    self._check(rel, None)
+        finally:
+            self._lock.release()
+        return True
+
+    def _check(self, rel: str, op: str | None) -> bool:
+        """``check`` of a checkable path under the scanner lock."""
         parent, _, name = rel.rpartition("/")
-        with self._lock, self._staged():
+        with self._staged():
             record, exists = None, False
             try:
                 fd = open_dir(self.base, [WORK, *parent.split("/")] if parent else [WORK])
@@ -553,10 +670,28 @@ class WorkspaceScanner:
     def _remember(self, rel: str, content: bytes | None) -> None:
         previous = self._texts.pop(rel, None)
         if previous is not None:
-            self._text_bytes -= len(previous)
-        if content is not None and self._text_bytes + len(content) <= TEXT_CACHE_TOTAL:
+            self._set_text_bytes(self._text_bytes - len(previous))
+        if (
+            content is not None
+            and self._text_bytes + len(content) <= TEXT_CACHE_TOTAL
+            and self.budget.take(len(content), self._text_bytes)
+        ):
             self._texts[rel] = content
             self._text_bytes += len(content)
+            self._held[0] = self._text_bytes
+
+    def _set_text_bytes(self, value: int) -> None:
+        """Set the cached bytes of this scanner and give the difference back to (or take it from) the budget."""
+        self.budget.give(self._text_bytes - value)
+        self._text_bytes = value
+        self._held[0] = value
+
+    def release(self) -> None:
+        """Drop the cached texts (the session's capture ended); their bytes go back to the process budget."""
+        with self._lock:
+            self._texts = {}
+            self._set_text_bytes(0)
+            _give_back(self.budget, self._held)
 
     @contextmanager
     def _staged(self) -> Iterator[None]:
@@ -567,7 +702,9 @@ class WorkspaceScanner:
         try:
             yield
         except BaseException:
-            self.known, self._texts, self._text_bytes = known, texts, text_bytes
+            self.known, self._texts = known, texts
+            # The restored texts were held before: their bytes are taken back even beyond the budget (briefly).
+            self._set_text_bytes(text_bytes)
             self._window_start, self._window_files, self._window_bytes = window
             raise
 
@@ -601,6 +738,11 @@ class WorkspaceScanner:
             for record in records:
                 self.journal.insert(db, "session.file", record, self.session_id)
         self._save_index()
+
+
+def _checkable(rel: str, op: str | None) -> bool:
+    """A path ``check`` looks at: a valid ``rel_path`` outside excluded directories, with a known op (or none)."""
+    return valid_rel(rel) and not excluded(rel) and (op is None or op in OPS)
 
 
 def _exists(dir_fd: int, name: str) -> bool:

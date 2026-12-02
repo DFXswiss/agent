@@ -8,6 +8,7 @@ update, and the command line with its JSON output."""
 from __future__ import annotations
 
 import dataclasses
+import fcntl
 import json
 import os
 import plistlib
@@ -22,10 +23,11 @@ from typing import Any
 import pytest
 
 from agent_runner.install import daemons, release, root, runnerctl, update
-from agent_runner.install.layout import MAINTENANCE_LABEL, PACKAGE_ID, RUNNER_LABEL
+from agent_runner.install.layout import MAINTENANCE_LABEL, PACKAGE_ID, RUNNER_LABEL, Layout
 from agent_runner.install.release import Manifest
 from agent_runner.install.state import Maintenance, read_json, write_state
 from agent_runner.install.system import System
+from agent_runner.vm import demand
 
 from .conftest import (
     COMMIT,
@@ -1135,6 +1137,21 @@ def test_a_golden_with_other_pins_is_built_as_the_owner(kit: Kit, keys: Keys, re
     assert all(call[:3] == [SUDO, "-u", "alice"] for call in kit.run.calls)
 
 
+def test_an_own_device_builds_its_golden_only_on_demand(kit: Kit, keys: Keys) -> None:
+    """An own device that only runs local sessions builds no golden (rule of HOT-50, `vm.on_demand`); once a VM session
+    asked for one (the marker below the runner's home) it is built and renewed like on every device."""
+    make_current(kit.layout, keys)
+    ctx = context(kit)
+    assert root.ensure_golden(ctx, "org") == demand.ON_DEMAND
+    assert kit.run.calls == []
+    ctx.home.mkdir(parents=True, exist_ok=True)
+    demand.mark(ctx.home)
+    other = {**READY, "claude_version": "2.1.329"}
+    seen = runner_commands(kit.run, {"image list": runner_doc(other), "image build": runner_doc()})
+    assert root.ensure_golden(ctx, "org") == "built"
+    assert seen == ["image list", "image build"]
+
+
 def test_a_failed_golden_list_is_an_error(kit: Kit, keys: Keys) -> None:
     make_current(kit.layout, keys)
     runner_commands(kit.run, {"image list": runner_doc(ok=False)})
@@ -1188,6 +1205,99 @@ def installed(kit: Kit, keys: Keys, **extra: Any) -> None:
     safe_chain(kit.layout)
     record_owner(kit)
     known_user(kit.run)
+
+
+WATCHER_PRINT = [LAUNCHCTL, "print", "system/swiss.dfx.agent-runner.pf"]
+WATCHER_BOOTOUT = [LAUNCHCTL, "bootout", "system/swiss.dfx.agent-runner.pf"]
+
+
+def watcher_installed(kit: Kit) -> Path:
+    plist = kit.layout.watcher_plist
+    daemons.write_plist(plist, {"Label": "swiss.dfx.agent-runner.pf"})
+    return plist
+
+
+def test_the_watcher_label_is_the_one_workvm_install_writes() -> None:
+    from agent_runner.install.layout import WATCHER_LABEL  # noqa: PLC0415
+    from agent_runner.workvm import firewall  # noqa: PLC0415
+
+    assert WATCHER_LABEL == firewall.DAEMON_LABEL
+    assert Layout().watcher_plist == Path(firewall.DAEMON_PATH)
+
+
+def test_maintenance_leaves_a_running_watcher_and_a_device_without_one_alone(kit: Kit) -> None:
+    recorder = Recorder()
+    assert root.ensure_watcher(kit.system, recorder.sleep) == "absent"
+    assert kit.run.calls == []
+    watcher_installed(kit)
+    kit.run.answer(WATCHER_PRINT, stdout=RUNNING)
+    assert root.ensure_watcher(kit.system, recorder.sleep) == "running"
+    assert kit.run.called(LAUNCHCTL, "bootstrap") == []
+
+
+def test_maintenance_loads_an_installed_watcher_that_is_not_loaded(kit: Kit) -> None:
+    """HOT-57: the watcher's plist is installed, but launchd does not run it (the state after the update). The
+    maintenance daemon (root) boots out what launchd still knows, waits until it is gone, bootstraps it and waits until
+    it runs."""
+    plist = watcher_installed(kit)
+    kit.run.answers(
+        WATCHER_PRINT,
+        [
+            (0, "\tstate = waiting\n", ""),
+            (0, "\tstate = waiting\n", ""),
+            (113, "", ""),
+            (113, "", ""),
+            (0, RUNNING, ""),
+        ],
+    )
+    recorder = Recorder()
+    assert root.ensure_watcher(kit.system, recorder.sleep) == "repaired"
+    assert kit.run.called(LAUNCHCTL, "bootout") == [WATCHER_BOOTOUT]
+    assert kit.run.called(LAUNCHCTL, "bootstrap") == [[LAUNCHCTL, "bootstrap", "system", str(plist)]]
+    assert recorder.sleeps == [root.WATCHER_POLL_S] * 2
+
+
+def test_maintenance_leaves_the_watcher_alone_while_workvm_install_holds_its_lock(kit: Kit) -> None:
+    """HOT-57: `workvm install|uninstall` holds the watcher's lock while it reloads it; the maintenance daemon then
+    neither boots it out nor bootstraps it (it would break the reload), and repairs it on its next run."""
+    watcher_installed(kit)
+    kit.run.answer(WATCHER_PRINT, rc=113)
+    kit.layout.watcher_lock.parent.mkdir(parents=True, exist_ok=True)
+    held = os.open(kit.layout.watcher_lock, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        assert root.ensure_watcher(kit.system, Recorder().sleep) == "busy"
+    finally:
+        os.close(held)
+    assert kit.run.called(LAUNCHCTL, "bootout") == []
+    assert kit.run.called(LAUNCHCTL, "bootstrap") == []
+    assert Layout().watcher_lock == Path("/var/run/agent.workvm.lock")
+    from agent_runner.workvm import firewall  # noqa: PLC0415
+
+    assert Layout().watcher_lock == Path(firewall.LOCK_PATH)
+
+
+def test_maintenance_cannot_repair_without_its_lock_file(kit: Kit) -> None:
+    watcher_installed(kit)
+    kit.run.answer(WATCHER_PRINT, rc=113)
+    kit.layout.watcher_lock.mkdir(parents=True)  # a directory where the lock file belongs
+    assert root.ensure_watcher(kit.system, Recorder().sleep) == "repair_failed"
+    assert kit.run.called(LAUNCHCTL, "bootstrap") == []
+
+
+def test_maintenance_reports_a_watcher_it_cannot_repair(kit: Kit, keys: Keys) -> None:
+    watcher_installed(kit)
+    kit.run.answer(WATCHER_PRINT, rc=113)
+    recorder = Recorder()
+    assert root.ensure_watcher(kit.system, recorder.sleep) == "repair_failed"
+    assert recorder.sleeps == [root.WATCHER_POLL_S] * root.WATCHER_POLLS
+    # a job launchd never lets go (it stays `waiting`): both waits end after their polls, never endlessly
+    kit.run.answer(WATCHER_PRINT, stdout="\tstate = waiting\n")
+    stuck = Recorder()
+    assert root.ensure_watcher(kit.system, stuck.sleep) == "repair_failed"
+    assert stuck.sleeps == [root.WATCHER_POLL_S] * (2 * root.WATCHER_POLLS)
+    installed(kit, keys)
+    assert maintain(kit, keys, Recorder())["workvm_watcher"] == "repair_failed"
 
 
 def test_maintain_without_an_installation(kit: Kit, keys: Keys) -> None:
@@ -1244,6 +1354,7 @@ def test_a_revoked_key_alone_removes_nothing(kit: Kit, keys: Keys) -> None:
         "golden": "not_enrolled",
         "host_tools": "not_pinned",
         "update": "download_failed",
+        "workvm_watcher": "absent",
     }
     assert seen == ["status", "status"]
     assert recorder.events == []
@@ -1264,6 +1375,7 @@ def test_maintain_ensures_the_golden_checks_for_updates_and_publishes(kit: Kit, 
         "golden": "ready",
         "host_tools": "not_pinned",
         "update": "download_failed",
+        "workvm_watcher": "absent",
     }
     assert seen == ["status", "image list", "status"]
     assert as_owner(TMUTIL, "addexclusion", str(vm)) in kit.run.calls
@@ -1326,6 +1438,7 @@ def test_maintain_without_a_runner_answer(kit: Kit, keys: Keys) -> None:
         "golden": "not_enrolled",
         "host_tools": "download_failed",
         "update": "not_enrolled",
+        "workvm_watcher": "absent",
     }
     assert kit.fetch.urls == ["https://registry.example/claude.tgz"]
     found = state(kit)

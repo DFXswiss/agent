@@ -691,12 +691,13 @@
     },
     "body_session_input": {
       "type": "object",
-      "description": "a text message the starter of a local session writes in the browser (ADR-308, KONZEPT E-46: text, no keystrokes): the runner of the starter's Mac writes it into the tmux session and presses Enter",
+      "description": "a text message the starter of a local session writes in the browser (ADR-308, KONZEPT E-46: text, no keystrokes): the starter's agent on the starter's own computer (`agent-platform local bridge`, ADR-308 second revision) writes it into the tmux session and presses Enter; no control characters but line break and tab (an ESC, a carriage return or the end of a bracketed paste would act as keys)",
       "properties": {
         "text": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 4096
+          "maxLength": 4096,
+          "pattern": "^[^\u0000-\u0008\u000b-\u001f\u007f-\u009f]+$"
         }
       },
       "required": [
@@ -1292,6 +1293,30 @@
             },
             "params": {
               "$ref": "../ops/objects.json#/$defs/params_task_set_title"
+            },
+            "idempotency_key": {
+              "$ref": "#/$defs/idempotency_key"
+            }
+          },
+          "required": [
+            "operation_id",
+            "type",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "task.complete"
+            },
+            "params": {
+              "$ref": "../ops/objects.json#/$defs/params_task_complete"
             },
             "idempotency_key": {
               "$ref": "#/$defs/idempotency_key"
@@ -2289,6 +2314,9 @@
         },
         "log": {
           "$ref": "../ops/objects.json#/$defs/log_ref"
+        },
+        "resources": {
+          "$ref": "../ops/objects.json#/$defs/workvm_resources"
         }
       },
       "required": [
@@ -2495,7 +2523,8 @@
                 "failed",
                 "restart",
                 "session_paused",
-                "credit_exhausted"
+                "credit_exhausted",
+                "resized"
               ]
             },
             {
@@ -2606,6 +2635,9 @@
         },
         "reason": {
           "$ref": "../ops/objects.json#/$defs/test_run_reason"
+        },
+        "resources": {
+          "$ref": "../ops/objects.json#/$defs/workvm_resources"
         }
       },
       "required": [

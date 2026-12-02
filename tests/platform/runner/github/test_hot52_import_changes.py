@@ -13,8 +13,9 @@ from typing import Any
 from agent_runner.github import merge_base
 from agent_runner.github.merge_base import Store
 
+from .conftest import REPO
 from .run10_kit import R10, run10
-from .test_merge_base import APP, REPO, advance, root_of, world
+from .test_merge_base import APP, advance, root_of, world
 
 
 def ready_workspace(r: R10, sid: str) -> Path:
@@ -40,6 +41,7 @@ def test_a_merge_imports_only_what_the_base_brought(store_dsn: str, start_github
         assert (root / "docs" / "new.md").read_text() == "new\n"
         assert (root / APP).read_text() == "x = 2\n"
         assert (root / "README.md").stat().st_ino == untouched  # not written again
+        assert op.answer is not None
         assert (op.answer["result"]["files"], op.answer["result"]["bytes"]) == (
             3,
             len("hello\nworld\n") + len("x = 2\n") + len("new\n"),
@@ -66,6 +68,7 @@ def test_a_guest_without_imports_of_changes_gets_the_whole_tree(
             "docs/new.md",
             APP,
         ]
+        assert op.answer is not None
         assert (op.answer["result"]["files"], op.answer["result"]["bytes"]) == (
             3,
             len("hello\nworld\n") + len("x = 2\n") + len("new\n"),

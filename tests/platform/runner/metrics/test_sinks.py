@@ -285,6 +285,30 @@ def test_samples_match_the_outbox_contract() -> None:
     assert outbox.samples_of(fatal, DEVICE_ID, [])[0]["state"] == "sync_fatal"
     unknown = SessionEntry(S1, "vm-0a1b2c3d", "requested", 0, None, None, False, False)
     assert outbox.samples_of(snap, DEVICE_ID, [unknown])[-1]["mem_used_bytes"] is None
+    assert "vm_queue" not in device  # no admission read: no queue reported
+
+
+def test_the_device_sample_carries_the_vm_start_queue() -> None:
+    """VM-QUEUE: the device sample carries the admission's report, and only the device sample."""
+    queue = {
+        "counts": {"session": 0, "work": 1, "ci": 0},
+        "entries": [
+            {
+                "kind": "work",
+                "task_id": "01930000-0000-7000-8000-0000000000a1",
+                "memory_mib": 8192,
+                "cpus": 4,
+                "since": "2026-11-21T11:59:00.000Z",
+                "reason": "turn",
+                "hold": False,
+            }
+        ],
+    }
+    snap = snapshot(vm_queue=queue)
+    samples = outbox.samples_of(snap, DEVICE_ID, snap.sessions)
+    assert SchemaSet(str(REPO / "contracts")).errors("outbox/metrics.json", {"samples": samples}) == []
+    assert samples[0]["vm_queue"] == queue
+    assert all("vm_queue" not in sample for sample in samples[1:])
 
 
 class FakePusher:
@@ -401,7 +425,7 @@ def placement_values(placed: dict[str, int], checks: dict[str, int]) -> dict[str
 
 
 PLACEMENTS = ("preferred", "room", "restart", "replaced", "new_vm", "refused")
-ROOM_RESULTS = ("room", "full", "unmeasured", "size")
+ROOM_RESULTS = ("room", "full", "unmeasured", "size", "golden")
 
 
 def test_device_counters_read_their_sources() -> None:
@@ -493,3 +517,21 @@ def test_the_operator_subscriptions_are_listed_by_state_and_file_without_tokens(
     assert "agent_runner_operator_subscription_files" in text
     assert "agent_runner_operator_subscription_sessions{" not in text
     assert "agent_runner_operator_subscription_newest_change_age_seconds " not in text
+
+
+def test_the_guest_services_of_a_vm_are_gauges_for_the_alerts() -> None:
+    """HOT-55: `agent-runner-guest-memory-high` and `-growing` watch these gauges; a VM whose guest reports no
+    services has no series."""
+    from agent_runner.metrics.parsers import GuestService  # noqa: PLC0415
+
+    found = snapshot()
+    services = {"control": GuestService(31_000_000, 12), "api": GuestService(22_000_000, 5)}
+    found = replace(found, vms=(replace(found.vms[0], guest_services=services), *found.vms[1:]))
+    text = textfile.render(textfile.metrics_of(found))
+    labels = f'vm="vm-0a1b2c3d",wg="{WG}"'
+    assert f'agent_runner_vm_guest_service_memory_bytes{{{labels},service="api"}} 22000000' in text
+    assert f'agent_runner_vm_guest_service_memory_bytes{{{labels},service="control"}} 31000000' in text
+    assert f'agent_runner_vm_guest_service_threads{{{labels},service="control"}} 12' in text
+    assert "# TYPE agent_runner_vm_guest_service_memory_bytes gauge" in text
+    series = [line for line in text.splitlines() if line.startswith("agent_runner_vm_guest_service_memory_bytes{")]
+    assert len(series) == 2

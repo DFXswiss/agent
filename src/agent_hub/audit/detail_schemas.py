@@ -324,6 +324,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mailbox",
                         "dfx_debug",
                         "personal_rules",
+                        "kas",
                     ],
                 }
             ],
@@ -344,6 +345,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mailbox",
                         "dfx_debug",
                         "personal_rules",
+                        "kas",
                     ],
                 }
             ],
@@ -394,6 +396,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "github.pull_status",
                         "vnc.open",
                         "mac.restore",
+                        "process.profile",
                     ],
                 }
             ],
@@ -414,6 +417,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "github.pull_status",
                         "vnc.open",
                         "mac.restore",
+                        "process.profile",
                     ],
                 }
             ],
@@ -434,6 +438,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "github.pull_status",
                         "vnc.open",
                         "mac.restore",
+                        "process.profile",
                     ],
                 }
             ],
@@ -454,6 +459,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "github.pull_status",
                         "vnc.open",
                         "mac.restore",
+                        "process.profile",
                     ],
                 }
             ],
@@ -474,6 +480,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "github.pull_status",
                         "vnc.open",
                         "mac.restore",
+                        "process.profile",
                     ],
                 }
             ],
@@ -1561,6 +1568,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.me.quotas": {"properties": {}, "required": []},
     "read.me.subscriptions": {"properties": {}, "required": []},
     "read.me.subscriptions.usage": {"properties": {}, "required": []},
+    "read.me.subscriptions.history": {"properties": {}, "required": []},
     "read.monitoring.overview": {"properties": {}, "required": []},
     "read.monitoring.series": {"properties": {}, "required": []},
     "read.notifications": {"properties": {}, "required": []},
@@ -1983,6 +1991,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "device_failed",
                         "vm_set_aside",
                         "stalled",
+                        "local_unreachable",
                     ],
                 }
             ],
@@ -2036,6 +2045,20 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["from_access", "to_access", "from_model", "to_model", "cause", "until"],
     },
     "session.orchestrator": {"properties": {}, "required": []},
+    "session.pr_missing": {
+        "properties": {
+            "since": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])"
+                        "T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
+                }
+            ]
+        },
+        "required": ["since"],
+    },
     "session.pr_linked": {
         "properties": {"epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}]},
         "required": ["epoch"],
@@ -2083,6 +2106,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "device_failed",
                         "vm_set_aside",
                         "stalled",
+                        "local_unreachable",
                     ],
                 }
             ],
@@ -2127,6 +2151,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "device_failed",
                         "vm_set_aside",
                         "stalled",
+                        "local_unreachable",
                     ],
                 }
             ],
@@ -2275,8 +2300,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     },
     "task.close": {
         "properties": {
-            "by": [{"type": "string", "enum": ["user", "hub", "system"]}],
-            "reason": [{"type": "string", "enum": ["pulls_done"]}],
+            "by": [{"type": "string", "enum": ["user", "hub", "system", "agent"]}],
+            "reason": [{"type": "string", "enum": ["pulls_done", "agent_done"]}],
             "pulls": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],
             "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
             "tag": [{"type": "string", "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"}],
@@ -2289,6 +2314,9 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$"
                     ),
                 }
+            ],
+            "operation": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
             ],
         },
         "required": ["by"],

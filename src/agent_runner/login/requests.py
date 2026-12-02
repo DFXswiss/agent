@@ -227,7 +227,11 @@ class HumanCheck:
     With `vnc` (the root asked for it, ADR-106) the check first answers `{step: "needs_human", vnc_available}` and,
     when the sandbox has a screen, offers it to the owner (`agent_runner.vnc.screens`, kind `login`, this request) until
     the check is gone or given up. While a VNC connection is open the owner works on the screen itself: no pictures are
-    sent and the check keeps waiting (`verify_wait` starts again on every look)."""
+    sent and the check keeps waiting (`verify_wait` starts again on every look).
+
+    The runner log names how the check ended, with the kind of the page seen last and, for a challenge, what made it
+    one (`kind=… why=…`): `verify_passed` (the page left the check), `verify_timeout`, `verify_relayed`, or
+    `verify_frames_used`."""
 
     def __init__(
         self, flow: Flow, opts: LoginOptions, *, extended: bool, progress: automation.Progress, vnc: bool = False
@@ -245,6 +249,7 @@ class HumanCheck:
         if picture is None or picture.digest == self.shown:
             return
         if self.frames >= VERIFY_FRAMES:
+            _line(self.flow, f"verify_frames_used frames={self.frames}")
             raise AutomationFailed("human_check")
         self.frames += 1
         self.shown = picture.digest
@@ -281,7 +286,7 @@ class HumanCheck:
     async def __call__(self, sandbox: Sandbox, page: Page) -> None:
         if not self.extended:
             raise AutomationFailed("human_check")
-        _line(self.flow, "verify_started")
+        _line(self.flow, f"verify_started {_seen(page)}")
         offer = await self.offer(sandbox)
         try:
             await self.wait(sandbox, page, offer)
@@ -293,22 +298,31 @@ class HumanCheck:
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self.opts.verify_wait
         await self.show(sandbox)
+        seen = page
         while True:
             follow = await self.flow.wait_follow_up(min(self.opts.verify_tick, max(deadline - loop.time(), 0.0)))
             outcome = "none" if follow is None else await self.click(sandbox, page, follow)
             if outcome == "relay":
+                _line(self.flow, f"verify_relayed {_seen(seen)}")
                 raise AutomationFailed("human_check")
             watched = offer is not None and offer.viewers > 0
             if outcome == "clicked" or watched:  # only the owner gives the check its time again
                 deadline = loop.time() + self.opts.verify_wait
-            if (await automation.classify(sandbox)).kind != "challenge":
-                _line(self.flow, "verify_passed")
+            seen = await automation.classify(sandbox)
+            if seen.kind != "challenge":  # the page left the check: the login goes on with this page
+                _line(self.flow, f"verify_passed {_seen(seen)}")
                 await self.progress("verified")
                 return
             if loop.time() >= deadline:
+                _line(self.flow, f"verify_timeout {_seen(seen)} frames={self.frames}")
                 raise AutomationFailed("human_check")
             if not watched:
                 await self.show(sandbox)
+
+
+def _seen(page: Page) -> str:
+    """The page of a check for the runner log: its kind and, for a challenge, what made it one."""
+    return f"kind={page.kind}" if page.why is None else f"kind={page.kind} why={page.why}"
 
 
 def _fraction(value: object) -> bool:

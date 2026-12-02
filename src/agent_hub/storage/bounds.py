@@ -22,7 +22,18 @@ from types import MappingProxyType
 
 KINDS = ("retention", "latest", "entity", "record")
 
-GROWING = frozenset({"event", "context_chunk", "context_object", "outbox_receipt", "metric_sample", "metric_rollup"})
+GROWING = frozenset(
+    {
+        "event",
+        "context_chunk",
+        "context_object",
+        "outbox_receipt",
+        "metric_sample",
+        "metric_rollup",
+        "subscription_sample",
+        "operator_sample",
+    }
+)
 """The tables that grow with time, not with use: each needs a `retention` rule."""
 
 BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
@@ -45,6 +56,14 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "outbox_receipt": ("retention", "1 h below the device's position (outbox.prune_receipts)"),
         "metric_sample": ("retention", "raw samples 7 h (monitoring rollup pass)"),
         "metric_rollup": ("retention", "5-minute rollups 90 days (monitoring rollup pass)"),
+        "subscription_sample": (
+            "retention",
+            "one reading per subscription and 5-minute bucket, 90 days (subscriptions.prune_history)",
+        ),
+        "operator_sample": (
+            "retention",
+            "one reading per token file and 5-minute bucket, 90 days (subscriptions.prune_history)",
+        ),
         "ceremony": ("retention", "passkey ceremonies live 300 s, purged after a day"),
         "request_nonce": ("retention", "request nonces expire with their time window"),
         "browser_live": ("latest", "the newest live frame of a watched browser, replaced by the next"),
@@ -58,6 +77,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "event_audit_cover": ("latest", "one row per scope: how far the audit job summarised"),
         "scope_head": ("latest", "one row per scope: its newest seq"),
         "device_stream": ("latest", "one row per device: its outbox position"),
+        "device_vm_queue": ("latest", "one row per device: its newest VM start queue (at most 100 entries)"),
         "task_counter": ("latest", "one row per org: the next task number"),
         "task_attention": ("latest", "one row per task: its attention state"),
         "task_mode": ("latest", "one row per task and mode ever chosen: its newest state (ADR-098)"),

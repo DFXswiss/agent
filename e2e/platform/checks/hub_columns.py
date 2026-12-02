@@ -199,6 +199,9 @@ mailbox_use: credentials | credential_id:uuid owner_id:uuid wgs:json set_at:time
 quota_unreadable: metrics | owner_id:uuid since:time device_id:uuid
 quota_limit: metrics | owner_id:uuid at:time until:time readable:flag device_id:uuid fetched_at:time
 operator_quota: metrics | device_id:uuid at:time snapshot:json received_at:time
+subscription_sample: metrics | credential_id:uuid owner_id:uuid bucket:time at:time reading:json state:json
+  fable_state:json
+operator_sample: metrics | device_id:uuid label:operator bucket:time at:time entry:json
 dfx_issuer: billing | device_id:uuid announced_at:time
 dfx_key: billing | request_id:uuid org_id:uuid device_id:uuid requested_at:time issuer_device_id:uuid key_ref:code
   envelope:code@ciphertext issued_at:time booked_micro_usd:number booked_at:time revoked_at:time closed_at:time
@@ -218,6 +221,7 @@ session: tasks | id:uuid task_id:uuid org_id:uuid wg_id:uuid owner_id:uuid devic
   agent_path:code@mainagents
   local_session:flag
   recovery_of:uuid recovery_cause:code recovery_attempt:number placed_at:time
+  local_seen_at:time local_control:code draft_missing_since:time@contexts
 session_ping: notifications | id:uuid session_id:uuid kind:code level:code ref:code created_at:time
   delivered_at:time
 session_transition: tasks | session_id:uuid seq:number state:code reason:code at:time received_at:time

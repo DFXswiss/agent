@@ -10,7 +10,9 @@ Pre-check (before the dedupe tag, so the snapshot decides the dedupe fields):
 2. **one** export snapshot of `repos/<owner>/<name>` (the commit's `paths` below it) into `tmp/op-<id>`
    (`snapshot.take`);
 3. the new tree (`plan`): without `paths` the snapshot is the complete set of regular files - every regular file of the
-   parent missing in it is deleted; with `paths` only files at or below a listed path are compared. **Modes** (HOT-62):
+   parent missing in it is deleted; with `paths` only files at or below a listed path are compared. A build or test
+   artefact the parent does not track (`artefacts.untracked`: `__pycache__/`, `*.pyc`, `node_modules/`, `.venv/`, …;
+   HOT-43, ADR-352 §1) is never added; an artefact the parent tracks stays a normal file. **Modes** (HOT-62):
    a file gets the mode it has in the workspace (the export names git's `100644` or `100755` for each file), and a
    change of the mode alone is a change - a session sets or removes the execute bit with `chmod` in the workspace or
    in its work VM. For a file the parent already has, this holds while the directory holds git's modes
@@ -27,7 +29,9 @@ Pre-check (before the dedupe tag, so the snapshot decides the dedupe fields):
    files, each changed file at most 10 MiB, together at most 50 MiB (`size_exceeded`); the deterministic secret patterns
    in every added or modified file (`secret_detected`; files that do not change are not scanned - a secret that is
    already in the parent is not added by this commit); a snapshot without any change is refused with `no_changes`
-   (KOR-10: an empty tree change would reach GitHub, which answers `422`);
+   (KOR-10: an empty tree change would reach GitHub, which answers `422`) unless `allow_empty` is true: then the commit
+   keeps the parent's tree (no tree is posted) - the signed initial commit a task opens its draft pull request with
+   before it writes code (docs/pull-request-lifecycle.md, "Draft publication");
 5. the export is deleted and only the blobs to upload are kept (`snapshot.trim`); plan and scan run in a worker
    thread, so a large repository never blocks the daemon;
 6. dedupe fields `parent_sha` and `tree_sha` (the local root tree SHA); the executor's data: parent, parent tree, tree
@@ -55,8 +59,11 @@ organization), author and committer must be the same record (`identity_forbidden
 of that account - the record's own or, as above (FIX-02), another record's of the same account (`signing:"none"` is
 `identity_forbidden`; without any such key `identity_unavailable`), and the acting
 user - the person who gave the instruction - is the first co-author, once, whether `co_authors` names that person or
-not (`Co-authored-by: <login> <noreply address>` of that person's own primary identity; without one
-`identity_unavailable`: the person connects an own account first). Further co-authors follow as above. The pull
+not (`Co-authored-by: <login> <noreply address>` of that person's own primary identity, `people.account`). A person
+without such an identity - none at all, only a copy of the operator's account, or one of the same GitHub account as
+the committer - is left out of the trailers, and the commit goes on: the commit is the company account's either way,
+and a missing own account of the person never blocks the tasks of a company account (Release 45). Further co-authors
+follow as above (a named co-author without an own identity stays `identity_unavailable`). The pull
 request of such a task is opened by the same company account (the acting identity of every `github.*` type). The
 operator's account used as the E-06 fallback (usable only as `identity.OPERATOR` and holding the operator's token,
 `source:"operator"`; only for a person without an own account, never in a private organization) is no company account
@@ -81,13 +88,13 @@ after a retryable failure for the next attempt; the snapshot never leaves the de
 
 from __future__ import annotations
 
-import asyncio
 import base64
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote
 
+from agent_runner import bulkio
 from agent_runner.contexts import gittree
 from agent_runner.credentials import acting, identities
 from agent_runner.credentials.cache import RecordRefused
@@ -99,7 +106,6 @@ from agent_runner.github import (
     checkout,
     fork,
     gitobj,
-    heavy,
     identity,
     merge3,
     merge_base,
@@ -131,16 +137,15 @@ MAX_TOTAL = COMMIT_LIMITS["total_bytes"]
 SNAPSHOT_MISSING = "The workspace snapshot of the commit is missing."
 UNAVAILABLE = "A GitHub identity of the commit is not connected on this device."
 NOT_INSTRUCTING = "A co-author must be a human who instructed this task."
-NO_COAUTHOR = "A co-author has no own GitHub identity that can be named."
+NO_COAUTHOR = (
+    "A co-author has no own GitHub identity that can be named. Next step: commit without that co-author, or that"
+    " person connects an own GitHub account first."
+)
 NO_KEY = "The committer identity holds no signing key."
 COMPANY_SAME = "A commit of a company account has that account as author and committer."
 COMPANY_SIGNED = "A commit of a company account is signed with the key of that account."
 COMPANY_NO_KEY = (
     "The company account holds no signing key: an admin of the organization connects it again with a signing key."
-)
-COMPANY_NO_PERSON = (
-    "A commit of a company account names the person who gave the instruction as co-author: that person connects an"
-    " own GitHub account first."
 )
 OTHER_SIGNER = "The signing record names another GitHub account than the committer now."
 MERGE_PENDING = (
@@ -305,7 +310,7 @@ async def _snapshot(request: PrecheckRequest, repo: str, scratch: Any) -> snapsh
     except snapshot.NoGuest:
         raise CheckFailed("not_found", message="The session has no VM on this device.") from None
     try:
-        async with guest, heavy.slot(request.context, "commit_export"):
+        async with guest:
             return await snapshot.take(guest, request.session.id, checkout.directory(repo), paths, scratch)
     except GuestError as error:
         code, _ = snapshot.guest_code(error)
@@ -468,8 +473,13 @@ async def commit_identity(request: PrecheckRequest) -> dict[str, Any]:
         if human not in humans:  # the acting user is always one: the author of the turn's prompt
             raise CheckFailed("identity_forbidden", message=NOT_INSTRUCTING)
         found = await people.account(request.context, human)
-        if found is None:
-            raise _unavailable(COMPANY_NO_PERSON if company and human == resolved.acting_user else NO_COAUTHOR)
+        if company and human == resolved.acting_user:
+            # named when the person has an own account apart from the committing one; never a refusal (module
+            # docstring): the commit is the company account's either way
+            if found is None or found[0] == committer["account"]:
+                continue
+        elif found is None:
+            raise _unavailable(NO_COAUTHOR)
         co_authors.append({"name": found[1], "email": signing.noreply(*found)})
     signer: dict[str, Any] | None = committer["data"]
     if not committer["signing"] and params.get("signing") != "none":
@@ -510,7 +520,7 @@ async def _prepared(request: PrecheckRequest, repo: str, branch: str) -> merge_p
 async def _marked(
     github: GitHubClient, repo: str, scratch: Any, merged: merge_commit.MergePlan, *, prep: merge_prep.Prep, sides: Any
 ) -> None:
-    bad, suspects = await asyncio.to_thread(merge_commit.marked, scratch, merged, prep)
+    bad, suspects = await bulkio.run(merge_commit.marked, scratch, merged, prep)
     merge_commit.refuse_marked(bad)
     if not suspects:
         return
@@ -521,7 +531,7 @@ async def _marked(
             if path in files:
                 lines |= merge3.marker_lines(await merge_base.blob(github, repo, files[path][1]))
         known[path] = frozenset(lines)
-    bad, _ = await asyncio.to_thread(merge_commit.marked, scratch, merged, prep, known)
+    bad, _ = await bulkio.run(merge_commit.marked, scratch, merged, prep, known)
     merge_commit.refuse_marked(bad)
 
 
@@ -546,28 +556,29 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
             snap = await _snapshot(request, repo, scratch)
             kept = snap.modes and await _modes_kept(request, repo)
             if prep is None:
-                found = await asyncio.to_thread(lambda: plan(base, snap, request.params.get("paths"), kept=kept))
+                found = await bulkio.run(lambda: plan(base, snap, request.params.get("paths"), kept=kept))
                 upload = [entry["sha"] for entry in found.entries if entry["sha"] is not None]
             else:
                 decisions = {item["path"]: item["choice"] for item in request.params.get("decisions", [])}
-                merged = await asyncio.to_thread(
-                    lambda: merge_commit.plan(base, theirs, snap, prep, decisions, kept=kept)
-                )
+                merged = await bulkio.run(lambda: merge_commit.plan(base, theirs, snap, prep, decisions, kept=kept))
                 await _marked(github, repo, scratch, merged, prep=prep, sides=(base, theirs))
                 found = merged.plan
                 upload = sorted({merged.new[path][1] for path in merged.upload})
-            if found.files_changed == 0 and prep is None:
+            if found.files_changed == 0 and prep is None and request.params.get("allow_empty") is True:
+                found = Plan(parent_tree, [], 0)
+            elif found.files_changed == 0 and prep is None:
                 below = " below the listed paths" if request.params.get("paths") else ""
                 message = (
                     f"The workspace directory {checkout.directory(repo)} has no changes{below} against the branch."
                 )
                 raise CheckFailed("no_changes", message=message)
             uploaded = [entry for entry in found.entries if entry["sha"] in upload]
-            await asyncio.to_thread(scan, scratch, uploaded)
+            await bulkio.run(scan, scratch, uploaded)
             snapshot.trim(scratch, set(upload))
         except BaseException:
             snapshot.remove(context, op_id)
             raise
+    tracked = {**theirs, **base}
     data: dict[str, Any] = {
         "parent_sha": parent,
         "parent_tree": parent_tree,
@@ -575,11 +586,14 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
         "entries": found.entries,
         "files_changed": found.files_changed,
         "commit": attribution,
-        # with the execute bits where the directory holds git's modes (HOT-62), as the workspace protection compares
+        # what the commit holds: the snapshot without the artefacts its parents do not track (`new_tree`), with the
+        # execute bits where the directory holds git's modes (HOT-62), as the workspace protection compares
         "workspace_digest": merge_prep.digest(
             ((path, item.blob) for path, item in snap.files.items()),
+            tracked,
             {path for path, item in snap.files.items() if item.mode == gitobj.EXEC_MODE} if kept else frozenset(),
         ),
+        "workspace_artefacts": list(merge_prep.tracked_artefacts(snap.files, tracked)),
     }
     if routed is not None:
         data["fork"] = routed
@@ -629,7 +643,8 @@ async def _create(ctx: OperationContext, github: GitHubClient, scratch: Any) -> 
         digest = data.get("workspace_digest")
         directory = checkout.directory(str(ctx.params["repo"]))
         if isinstance(digest, str):  # the committed snapshot is a known state of the workspace (`merge_base`)
-            known = merge_prep.Known(digest, commit, str(ctx.params["branch"]))
+            tracked = tuple(str(path) for path in data.get("workspace_artefacts", []))
+            known = merge_prep.Known(digest, commit, str(ctx.params["branch"]), tracked)
             await merge_prep.remember(conn, ctx.session.id, directory, known)
         # the commit's tree, a base for checkpoints once it is pushed (HOT-37)
         await gittree.record_commit(

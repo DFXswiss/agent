@@ -13,10 +13,16 @@ active member with an unrevoked access; archived workgroups stay readable) - in 
   list order.
   With `overview` instead of `category` the list holds the open tasks of one overview (`working`, `waiting`,
   `no_agent`; `agent_hub.attention.derive.OVERVIEW`): the records of its categories without `done/closed`, in the
-  order of these categories (they share it).
+  order of these categories (they share it). With `situation` (HOT-53; `agent_hub.attention.derive.SITUATIONS`) the
+  list holds the open tasks of one situation: the records of its category with its reasons; `situation=closed` the
+  closed tasks (`done/closed`, newest first - with `since` the tasks finished since then).
 - `summary`: `needs_decision`, `needs_decision_mine`, `blocked`, `working` and `done_since` (the `done` records with
-  `since` at or after the parameter, default the last 24 hours), and the overview of the open tasks: `open_working`,
-  `open_waiting` and `open_no_agent` (every open task in exactly one of them, `overview_counts`).
+  `since` at or after the parameter, default the last 24 hours; a closed task's `since` is its close, by whoever booked
+  it), `closed_since` (the part of them that is closed: "Finished today", the list `situation=closed`), the overview
+  of the open tasks: `open_working`, `open_waiting` and `open_no_agent` (every open task in exactly one of them,
+  `overview_counts`), and the situations of the open tasks: `open_answer`, `open_person`, `open_merge`,
+  `open_decision`, `open_stuck`, `open_paused`, `open_result`, `open_todo` and `open_working` (every open task in
+  exactly one of them as well).
 """
 
 from __future__ import annotations
@@ -36,8 +42,11 @@ from agent_hub.attention.derive import (
     DONE,
     NEEDS_DECISION,
     OVERVIEW,
+    SITUATIONS,
     WORKING,
     overview_of,
+    situation_of,
+    situation_reasons,
 )
 from agent_hub.attention.store import ROW_COLUMNS, ROW_FIELDS, attention_json
 from agent_hub.device.tasks import decode_cursor, encode_cursor
@@ -73,16 +82,25 @@ def list_attention(
     before: str | None,
     limit: int,
     overview: str | None = None,
+    situation: str | None = None,
 ) -> dict[str, Any]:
-    """One category - or one overview of the open tasks (`overview`, instead of `category`) - of the org's records with
-    their task rows (module docstring); the caller checked `org:member` and passes exactly one of both."""
-    categories = [cast(str, category)] if overview is None else list(OVERVIEW[overview])
+    """One category - or one overview of the open tasks (`overview`), or one situation (`situation`), instead of
+    `category` - of the org's records with their task rows (module docstring); the caller checked `org:member` and
+    passes exactly one of the three."""
+    if situation is not None:
+        categories = [DONE if situation == CLOSED_LIST else SITUATIONS[situation][0]]
+    else:
+        categories = [cast(str, category)] if overview is None else list(OVERVIEW[overview])
     ascending = CATEGORIES[categories[0]][0] == ASCENDING  # the categories of an overview share their order
     clauses = ["a.org_id = %s", "a.category = ANY(%s)", "a.wg_id = ANY(%s)"]
     params: list[Any] = [org, categories, readable_workgroups(connection, org, user)]
     if overview is not None:
         clauses.append("NOT (a.category = %s AND a.reason = %s)")
         params.extend([DONE, CLOSED])
+    if situation is not None:
+        clause, values = situation_clause(situation)
+        clauses.append(clause)
+        params.extend(values)
     if mine:
         clauses.append("(a.owner_id = %s AND a.reason <> %s OR a.reason = %s AND a.ref_id = %s)")
         params.extend([user, ASSIGNED[1], ASSIGNED[1], user])
@@ -111,8 +129,11 @@ def list_attention(
 
 def overview_counts(connection: Connection, org: UUID, wgs: list[UUID]) -> dict[str, int]:
     """The open tasks of the workgroups by overview (`agent_hub.attention.derive.overview_of`): every record of an open
-    task counts in exactly one of `open_working`, `open_waiting` and `open_no_agent`."""
+    task counts in exactly one of `open_working`, `open_waiting` and `open_no_agent` - and by situation
+    (`situation_of`) in exactly one of `open_answer`, `open_person`, `open_merge`, `open_decision`, `open_stuck`,
+    `open_paused`, `open_result`, `open_todo` and `open_working` (the situation `working` is the overview `working`)."""
     counts = dict.fromkeys(OVERVIEW, 0)
+    situations = dict.fromkeys(SITUATIONS, 0)
     found = connection.execute(
         "SELECT category, reason, count(*) FROM hub.task_attention WHERE org_id = %s AND wg_id = ANY(%s)"
         " GROUP BY category, reason",
@@ -122,7 +143,26 @@ def overview_counts(connection: Connection, org: UUID, wgs: list[UUID]) -> dict[
         name = overview_of(category, reason)
         if name is not None:
             counts[name] += int(count)
-    return {f"open_{name}": count for name, count in counts.items()}
+        situation = situation_of(category, reason)
+        if situation is not None:
+            situations[situation] += int(count)
+    return {
+        **{f"open_{name}": count for name, count in situations.items()},
+        **{f"open_{name}": count for name, count in counts.items()},
+    }
+
+
+CLOSED_LIST = "closed"
+"""The list value `situation=closed`: the closed tasks (`done/closed`), the list of "Finished today" with `since`."""
+LIST_SITUATIONS = (*SITUATIONS, CLOSED_LIST)
+
+
+def situation_clause(situation: str, alias: str = "a") -> tuple[str, list[Any]]:
+    """The SQL condition (with its parameters) of the records of one situation (`situation_reasons`) or of the closed
+    tasks (`CLOSED_LIST`)."""
+    category, reasons, negated = (DONE, [CLOSED], False) if situation == CLOSED_LIST else situation_reasons(situation)
+    clause = f"{alias}.category = %s AND {'NOT ' if negated else ''}{alias}.reason = ANY(%s)"
+    return f"({clause})", [category, reasons]
 
 
 def summary(connection: Connection, org: UUID, user: UUID, since: datetime | None, now: datetime) -> dict[str, int]:
@@ -133,7 +173,8 @@ def summary(connection: Connection, org: UUID, user: UUID, since: datetime | Non
         "SELECT count(*) FILTER (WHERE category = %(nd)s), count(*) FILTER (WHERE category = %(nd)s"
         " AND (owner_id = %(user)s AND reason <> %(assigned)s OR reason = %(assigned)s AND ref_id = %(user)s)),"
         " count(*) FILTER (WHERE category = %(blocked)s),"
-        " count(*) FILTER (WHERE category = %(working)s), count(*) FILTER (WHERE category = %(done)s)"
+        " count(*) FILTER (WHERE category = %(working)s), count(*) FILTER (WHERE category = %(done)s),"
+        " count(*) FILTER (WHERE category = %(done)s AND reason = %(closed)s)"
         " FROM hub.task_attention WHERE org_id = %(org)s AND wg_id = ANY(%(wgs)s)"
         " AND (category <> %(done)s OR since >= %(after)s)",
         {
@@ -141,6 +182,7 @@ def summary(connection: Connection, org: UUID, user: UUID, since: datetime | Non
             "blocked": BLOCKED,
             "working": WORKING,
             "done": DONE,
+            "closed": CLOSED,
             "user": user,
             "assigned": ASSIGNED[1],
             "org": org,
@@ -148,6 +190,6 @@ def summary(connection: Connection, org: UUID, user: UUID, since: datetime | Non
             "after": done_after,
         },
     ).fetchone()
-    names = ("needs_decision", "needs_decision_mine", "blocked", "working", "done_since")
+    names = ("needs_decision", "needs_decision_mine", "blocked", "working", "done_since", "closed_since")
     counters = dict(zip(names, (int(value) for value in cast(tuple[int, ...], row)), strict=True))
     return {**counters, **overview_counts(connection, org, wgs)}

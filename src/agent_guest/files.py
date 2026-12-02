@@ -681,6 +681,8 @@ class _Export:
     """``known`` of the request (None: send every file)."""
     left_out: list[str] = field(default_factory=list)
     """The files whose content was left out because their key was known (the manifest's ``omitted``)."""
+    head: int | None = None
+    """``head`` of the request: only the first bytes of each file (None: the whole file)."""
 
     def count(self, more: int = 1) -> None:
         self.entries += more
@@ -702,9 +704,10 @@ class _Export:
         digest = hashlib.sha256()
         size = 0
         with tempfile.SpooledTemporaryFile(max_size=SPOOL_MEMORY, dir=self.stage) as spool:
-            while True:
+            while self.head is None or size < self.head:
+                want = CHUNK if self.head is None else min(CHUNK, self.head - size)
                 try:
-                    data = os.read(fd, CHUNK)
+                    data = os.read(fd, want)
                 except OSError:
                     self.skip(path, "unreadable")
                     return
@@ -853,10 +856,16 @@ class Exported:
 
 
 def export_tar(
-    session: Session, directory: str, paths: Sequence[str] | None = None, known: Sequence[str] | None = None
+    session: Session,
+    directory: str,
+    paths: Sequence[str] | None = None,
+    known: Sequence[str] | None = None,
+    first_bytes: int | None = None,
 ) -> Exported:
     """Export ``directory`` of the session's workspace (``.``: the whole workspace), or the listed ``paths`` below it;
-    without the content of the ``known`` files (see the module docstring)."""
+    without the content of the ``known`` files (see the module docstring); with ``first_bytes`` (the request's
+    ``head``) only the first bytes of each file (the manifest's size and sha256 are those of the bytes sent; ADR-390
+    reads a script's first lines)."""
     parts = [] if directory == WHOLE_WORKSPACE else segments(directory)
     for path in paths or ():
         segments(path)
@@ -876,6 +885,7 @@ def export_tar(
                     archive,
                     limit=MAX_EXPORT_BYTES,
                     known_keys=None if known is None else frozenset(known),
+                    head=first_bytes,
                 )
                 if paths is None:
                     export.children(root, "", 0)

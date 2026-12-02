@@ -903,6 +903,25 @@
       "owner": "LCL-01"
     },
     {
+      "method": "POST",
+      "path": "/v1/sessions/{session}/local",
+      "name": "session-local",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "task:write"
+      ],
+      "path_params": {
+        "session": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/session-local.request.json",
+      "response": "api/session-local.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "LCL-01"
+    },
+    {
       "method": "GET",
       "path": "/v1/sessions/{session}",
       "name": "session-get",
@@ -3227,6 +3246,23 @@
       "read_resource": "me.subscriptions.usage",
       "streaming": false,
       "owner": "KOR-75"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/me/subscriptions/history",
+      "name": "subscriptions-history",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/subscriptions-history.request.json",
+      "response": "api/subscriptions-history.response.json",
+      "read_resource": "me.subscriptions.history",
+      "streaming": false,
+      "owner": "SUB-HISTORY"
     },
     {
       "method": "GET",

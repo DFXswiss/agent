@@ -36,7 +36,7 @@ from urllib.parse import quote
 
 from agent_runner import bulkio
 from agent_runner.contexts import gittree
-from agent_runner.github import access, archives, gitobj, heavy, merge_prep, ops, snapshot, tarsafe
+from agent_runner.github import access, archives, gitobj, merge_prep, ops, snapshot, tarsafe
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.operations.extensions import (
@@ -182,8 +182,7 @@ async def checkout(ctx: OperationContext, github: GitHubClient) -> dict[str, Any
     await bulkio.run(snapshot.sweep, ctx.context)
     scratch = await bulkio.run(snapshot.fresh, ctx.context, ctx.operation.id)
     try:
-        async with heavy.slot(ctx.context, "checkout", ctx.env.log):
-            imported, (files, executable), found = await _fetch_and_import(ctx, github, repo, sha, scratch)
+        imported, (files, executable), found = await _fetch_and_import(ctx, github, repo, sha, scratch)
     except snapshot.TooLarge:
         raise OperationFailed("size_exceeded", message=TOO_LARGE) from None
     except tarsafe.UnsafeArchive as error:
@@ -198,8 +197,7 @@ async def checkout(ctx: OperationContext, github: GitHubClient) -> dict[str, Any
         await merge_prep.end(conn, ctx.session.id, repo)
         # with the execute bits where the guest keeps them (HOT-62): the directory then holds git's modes
         kept = executable if ctx.data.get("modes") is True else frozenset()
-        known = merge_prep.Known(merge_prep.digest(files.items(), kept))
-        await merge_prep.remember(conn, ctx.session.id, target, known)
+        await merge_prep.remember(conn, ctx.session.id, target, merge_prep.known_of(files, executable=kept))
         # what git holds of the directory now: checkpoints leave it out (HOT-37)
         await gittree.record_checkout(conn, ctx.session.id, gittree.Base(target, repo, sha, branch, files))
     ctx.env.log(
@@ -216,7 +214,7 @@ async def _fetch_and_import(
     executable paths, the stats."""
     found = await archives.plain(ctx.context, github, repo, sha, scratch / "import.tar")
     imported = await import_tar(ctx, directory(repo), found.path)
-    files = await asyncio.to_thread(listed, found.path)
+    files = await bulkio.run(listed, found.path)  # a whole-repository walk: in the growing pool (review of HOT-43)
     return imported, files, found
 
 

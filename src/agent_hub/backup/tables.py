@@ -160,6 +160,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("subscription_use", "owner_id = ANY(%(users)s)"),
     TableRule("subscription_account", "owner_id = ANY(%(users)s)"),  # HOT-39, ADR-081 section 8
     TableRule("subscription_need", "owner_id = ANY(%(users)s)"),  # SUB-NEED, 05-runner.md section 10.6a
+    # the course of the readings of the org's users' subscriptions (ADR-091 section 3c)
+    TableRule("subscription_sample", "owner_id = ANY(%(users)s)"),
     # the tokens per person on each subscription of the org's users (ADR-103)
     TableRule("subscription_usage", "owner_id = ANY(%(users)s)"),
     TableRule("mailbox_use", "owner_id = ANY(%(users)s)"),  # KOR-74, ADR-099 section 3
@@ -167,6 +169,7 @@ RULES: tuple[TableRule, ...] = (
     # the per-device DFX keys of the org (envelope ciphertext only) and the cost waiting for a key's booking
     TableRule("quota_limit", "owner_id = ANY(%(users)s)"),
     TableRule("operator_quota", DEVICE_ROWS),
+    TableRule("operator_sample", DEVICE_ROWS),  # the course of the token files' readings (ADR-091 section 3c)
     TableRule("dfx_issuer", DEVICE_ROWS),
     TableRule("dfx_key", ORG_ROWS),
     TableRule("dfx_key_cost", ORG_ROWS),
@@ -205,6 +208,7 @@ EXCLUDED: Mapping[str, str] = {
     "schema_version": "the target is migrated by `agent-hub migrate`; the header names the applied migrations",
     "ceremony": "passkey ceremonies live 300 s and are purged after a day; open ceremonies end with the old hub",
     "device_presence": "runtime state: a device is online again once it reconnects to the restored hub",
+    "device_vm_queue": "runtime state: a device's newest VM start queue, sent again with its next sample (VM-QUEUE)",
     "browser_watch": "runtime state: watch leases end within 30 s and the open streams write them again (KOR-44)",
     "browser_live": "runtime state: the latest live frame of a watched browser, replaced by the next one (KOR-44)",
     "ui_health_daily": "anonymous hub-wide counters of the web clients (ADR-086 section 5): no org's data",

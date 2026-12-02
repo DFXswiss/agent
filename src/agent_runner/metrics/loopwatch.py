@@ -11,15 +11,26 @@ A stall of more than one second is a bug (HOT-49: the host has no shortage of CP
 than `ALERT_S` - one tick plus one second the loop did not run - the thread writes once per stall
 `runner.alert loop_stalled seconds=<s> at=<frames>` (08-monitoring.md section 5, runner alerts outside the
 textfile), also for a stall that ends before `STALL_S`.
-"""
+
+The same thread watches the daemon's own memory (HOT-63: a client per guest call grew the process by 10 to 14 MB/s to
+4 GB, and with it every `fork` and the stalls of the loop). Every `MEMORY_EVERY_S` it reads the process's peak resident
+memory (`getrusage`, no `fork`, no event loop); when the peak grew by `MEMORY_GROWTH_BYTES` or more within
+`MEMORY_WINDOW_S`, it writes once `runner.alert memory_growing rss_bytes=<peak> grown_bytes=<growth> seconds=<s>`, and
+`runner.memory settled rss_bytes=<peak>` once the growth in the window is below half of it again. At the growth of
+HOT-63 the alert comes within half a minute, gigabytes before the loop stalls; a steady daemon never grows that fast.
+The peak only rises: growth below an earlier peak (after a collection gave memory back) is not seen. A failure of the
+memory check never ends the stall watch."""
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import resource
 import sys
 import threading
 import time
 import traceback
+from collections import deque
 from collections.abc import Callable
 from typing import Any, TextIO
 
@@ -28,6 +39,9 @@ STALL_S = 2.0
 ALERT_S = TICK_S + 1.0
 CHECK_S = 0.25
 FRAMES = 6
+MEMORY_EVERY_S = 5.0
+MEMORY_WINDOW_S = 30.0
+MEMORY_GROWTH_BYTES = 256 * 1024 * 1024
 
 
 def _short(path: str) -> str:
@@ -45,6 +59,56 @@ def frames_of(thread_id: int) -> str:
         return "-"
     stack = traceback.extract_stack(frame)[-FRAMES:]
     return " <- ".join(f"{_short(item.filename)}:{item.lineno} {item.name}" for item in reversed(stack))
+
+
+def peak_rss_bytes() -> int:
+    """The process's peak resident memory; `ru_maxrss` counts bytes on macOS and KiB on Linux."""
+    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    return int(peak if sys.platform == "darwin" else peak * 1024)
+
+
+class MemoryWatch:
+    """The growth of the process's memory (module docstring)."""
+
+    def __init__(
+        self,
+        line: Callable[..., None],
+        clock: Callable[[], float],
+        *,
+        read: Callable[[], int] = peak_rss_bytes,
+        every_s: float = MEMORY_EVERY_S,
+        window_s: float = MEMORY_WINDOW_S,
+        growth_bytes: int = MEMORY_GROWTH_BYTES,
+    ) -> None:
+        self.line = line
+        self.clock = clock
+        self.read = read
+        self.every_s = every_s
+        self.window_s = window_s
+        self.growth_bytes = growth_bytes
+        self.samples: deque[tuple[float, int]] = deque()
+        self.due = clock()
+        self.growing = False
+
+    def check(self) -> None:
+        now = self.clock()
+        if now < self.due:
+            return
+        self.due = now + self.every_s
+        peak = self.read()
+        self.samples.append((now, peak))
+        while self.samples[0][0] < now - self.window_s:
+            self.samples.popleft()
+        since, first = self.samples[0]
+        grown = peak - first
+        if grown >= self.growth_bytes and not self.growing:
+            self.growing = True
+            self.line(
+                f"memory_growing rss_bytes={peak} grown_bytes={grown} seconds={now - since:.0f}", prefix="runner.alert"
+            )
+        elif grown < self.growth_bytes / 2 and self.growing:
+            self.growing = False
+            self.line(f"settled rss_bytes={peak}", prefix="runner.memory")
 
 
 class LoopWatch:
@@ -67,6 +131,7 @@ class LoopWatch:
         self.beat = clock()
         self.stalled: float | None = None
         self.alerted: float | None = None
+        self.memory = MemoryWatch(self.line, clock)
         self.done = threading.Event()
         self.thread = threading.Thread(target=self._watch, name="loop-watch", daemon=True)
 
@@ -90,6 +155,13 @@ class LoopWatch:
     def _watch(self) -> None:
         while not self.done.wait(self.check_s):
             self.check()
+            self.check_memory()
+
+    def check_memory(self) -> None:
+        """The memory check (module docstring); its failure never ends the stall watch beside it (it tries again when
+        its next sample is due)."""
+        with contextlib.suppress(Exception):
+            self.memory.check()
 
 
 async def watch(context: Any, *, tick_s: float = TICK_S, **options: Any) -> None:

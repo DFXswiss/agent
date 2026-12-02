@@ -54,6 +54,7 @@ from urllib.parse import urlencode, urlsplit
 import httpx
 
 from agent_runner.github import quota
+from agent_runner.httpshare import tls_context
 
 TOKEN_RE = re.compile(r"^[!-~]{1,4096}$")
 """A GitHub token as stored and sent: printable ASCII without spaces, at most 4096 characters."""
@@ -349,7 +350,13 @@ class GitHubClient:
         self.wall = wall
         self.sleep = sleep
         self.gate = gate
-        self._client = httpx.AsyncClient(transport=transport, follow_redirects=False, timeout=timeout, trust_env=False)
+        self._client = httpx.AsyncClient(
+            transport=transport,
+            follow_redirects=False,
+            timeout=timeout,
+            trust_env=False,
+            verify=tls_context(trust_env=False),  # one per process, not one per client (HOT-63)
+        )
 
     @property
     def cache_key(self) -> str:

@@ -1,0 +1,344 @@
+// U-WEB-subscriptions (history, SUB-HISTORY, ADR-091 section 3c): the course of "net free" – the answer of
+// `GET /v1/me/subscriptions/history` checked item by item (token files only of granted organizations, the newest per
+// step), the measurement of a row up to a step's end (its newest, whatever its age, or a token file named like it), and
+// the chart computed with the page's own totals: one line per provider, the switch "Fable", gaps for steps in which no
+// subscription of a provider was measured.
+import { describe, expect, it } from 'vitest';
+import { RANGES, seriesWindow, type SeriesWindow } from '../../../src/core/monitoring/series';
+import { HubError } from '../../../src/core/net/signedFetch';
+import {
+  DEFAULT_HISTORY_RANGE,
+  fresh,
+  HISTORY_RANGES,
+  historyChart,
+  historyRange,
+  historyTarget,
+  lineOf,
+  lineParts,
+  loadHistory,
+  measuredLines,
+  parseHistory,
+  rowsAt,
+  sampleAt,
+  STALE_MS,
+} from '../../../src/core/subscriptions/history';
+import { FULLEST, type SubscriptionRow } from '../../../src/core/subscriptions/subscriptions';
+
+const T = Date.parse('2026-12-02T12:00:00.000Z');
+const MIN = 60_000;
+const iso = (at: number) => new Date(at).toISOString();
+const ORG = '0190f000-0000-7000-8000-0000000000aa';
+const OTHER = '0190f000-0000-7000-8000-0000000000bb';
+/** Six 5-minute steps from 11:30 to 12:00. */
+const WINDOW: SeriesWindow = { from: T - 30 * MIN, to: T, step: 300 };
+
+const win = (name: string, used: number, resets: number | null = T + 3 * 3600_000) => ({
+  window: name,
+  used_percent: used,
+  resets_at: resets === null ? null : iso(resets),
+  severity: null,
+});
+
+const state = (usable: boolean, binding: string | null = null) => ({ usable, binding, release: null });
+
+const sample = (at: number, windows: unknown[], usable = true, fable = usable, overrides = {}) => ({
+  at: iso(at),
+  reading: { fetched_at: iso(at), device_id: ORG, unreadable: false, windows },
+  state: state(usable),
+  fable_state: state(fable),
+  ...overrides,
+});
+
+const entry = (label: string, at: number, used: number | null, overrides: Record<string, unknown> = {}) => ({
+  label,
+  state: 'usable',
+  readable: true,
+  used_percent: used,
+  resets_at: null,
+  limited_at: null,
+  until: null,
+  fetched_at: iso(at),
+  fable: { used_percent: used, resets_at: null, release: null },
+  ...overrides,
+});
+
+const row = (key: string, overrides: Partial<SubscriptionRow> = {}): SubscriptionRow => ({
+  key,
+  provider: 'claude',
+  source: 'record',
+  primary: false,
+  name: null,
+  note: null,
+  email: null,
+  status: 'logged_in',
+  code: null,
+  use: { pool: true, orgs: [] },
+  state: null,
+  reading: null,
+  usage: null,
+  fableUsage: null,
+  fableWindows: null,
+  changedAt: null,
+  need: null,
+  mailbox: false,
+  ...overrides,
+});
+
+const codeOf = (run: () => unknown) => {
+  try {
+    run();
+  } catch (error) {
+    return (error as HubError).code;
+  }
+  return 'none';
+};
+
+describe('ranges and the read', () => {
+  it('offers 1 and 5 hours in 5-minute steps, then the ranges of the monitoring read from the rollups', () => {
+    expect(HISTORY_RANGES.map((range) => range.id)).toEqual(['1h', '5h', '24h', '7d', '30d', '90d']);
+    expect(HISTORY_RANGES.slice(2)).toEqual(RANGES.filter((range) => range.rollup));
+    expect(HISTORY_RANGES.slice(2).every((range) => RANGES.includes(range))).toBe(true);
+    // the hub's smallest step and at most `MAX_POINTS` (400) steps: 12 and 60
+    expect(HISTORY_RANGES.map((range) => range.seconds / range.step)).toEqual([12, 60, 288, 336, 360, 360]);
+    expect(HISTORY_RANGES.every((range) => range.step >= 300 && range.step % 300 === 0)).toBe(true);
+    // the monitoring's own 1 h stays in raw 15-second steps
+    expect(historyRange('1h').step).toBe(300);
+    expect(RANGES.find((range) => range.id === '1h')!.step).toBe(15);
+    expect(historyRange('5h').seconds).toBe(18_000);
+    expect(seriesWindow(historyRange('5h'), T + 1000)).toEqual({
+      from: T + 300_000 - 18_000_000,
+      to: T + 300_000,
+      step: 300,
+    });
+    expect(historyRange('7d').step).toBe(1800);
+    expect(historyRange('1y').id).toBe(DEFAULT_HISTORY_RANGE);
+    expect(historyTarget(WINDOW)).toBe(
+      '/v1/me/subscriptions/history?since=2026-12-02T11%3A30%3A00.000Z&until=2026-12-02T12%3A00%3A00.000Z&step=300',
+    );
+  });
+
+  it('reads the range up to now with the granted organizations', async () => {
+    const asked: string[] = [];
+    const store = {
+      getState: () => ({ me: { userId: null, profile: null }, orgs: { platform: null } }),
+    };
+    const context = {
+      store,
+      client: {
+        request: async (_method: string, target: string) => {
+          asked.push(target);
+          return { subscriptions: [], operator: [{ org_id: ORG, subscriptions: [] }] };
+        },
+      },
+    } as never;
+    const found = await loadHistory(context, historyRange('24h'), T + 1000);
+    expect(found.window).toEqual(seriesWindow(historyRange('24h'), T + 1000));
+    expect(asked).toEqual([historyTarget(found.window)]);
+    expect(found.files.size).toBe(0); // no role `operator`: no token file
+  });
+});
+
+describe('parseHistory', () => {
+  it('refuses a malformed answer and leaves out malformed items and samples', () => {
+    expect(codeOf(() => parseHistory(null, WINDOW, []))).toBe('unavailable');
+    expect(codeOf(() => parseHistory({ subscriptions: [] }, WINDOW, []))).toBe('unavailable');
+    expect(codeOf(() => parseHistory({ operator: [] }, WINDOW, []))).toBe('unavailable');
+    const found = parseHistory(
+      {
+        subscriptions: [
+          'noise',
+          { id: 7 },
+          {
+            id: 'a',
+            samples: [
+              sample(T - 5 * MIN, [win('five_hour', 10)]),
+              sample(T - 20 * MIN, [win('five_hour', 30)]),
+              'noise',
+              { ...sample(T, []), at: 'noon' },
+              { ...sample(T, []), at: T },
+              { ...sample(T, []), reading: null },
+              { ...sample(T, []), state: null },
+              { ...sample(T, []), fable_state: null },
+            ],
+          },
+          { id: 'a', samples: [sample(T, [])] },
+          { id: 'b', samples: 'noise' },
+        ],
+        operator: [],
+      },
+      WINDOW,
+      [],
+    );
+    expect([...found.records.keys()]).toEqual(['a', 'b']);
+    // oldest first
+    expect(found.records.get('a')!.map((item) => item.at)).toEqual([T - 20 * MIN, T - 5 * MIN]);
+    expect(found.records.get('a')![0]!.usage).toEqual({ state: 'usable', binding: null, release: null });
+    expect(found.records.get('b')).toEqual([]);
+  });
+
+  it('keeps the token files of granted organizations, the newest per step', () => {
+    const files = (label: string, ...ats: number[]) => ({
+      label,
+      samples: ats.map((at) => ({ at: iso(at), entry: entry(label, at, 20) })),
+    });
+    const found = parseHistory(
+      {
+        subscriptions: [],
+        operator: [
+          'noise',
+          { org_id: 3 },
+          { org_id: ORG, subscriptions: [files('seat-a', T - 9 * MIN, T - 7 * MIN), 'noise', { label: 4 }] },
+          // the same label in a second granted org: per step the newest of both
+          { org_id: OTHER, subscriptions: [files('seat-a', T - 8 * MIN, T - 1 * MIN)] },
+          { org_id: 'not-granted', subscriptions: [files('seat-z', T - 2 * MIN)] },
+          { org_id: ORG },
+          {
+            org_id: ORG,
+            subscriptions: [
+              { label: 'seat-b', samples: [{ at: 'noon', entry: entry('seat-b', T, 1) }, { at: iso(T) }, 'noise'] },
+            ],
+          },
+        ],
+      },
+      WINDOW,
+      [ORG, OTHER],
+    );
+    expect([...found.files.keys()]).toEqual(['seat-a', 'seat-b']);
+    expect(found.files.get('seat-a')!.map((item) => item.at)).toEqual([T - 7 * MIN, T - MIN]);
+    expect(found.files.get('seat-b')).toEqual([]);
+  });
+});
+
+describe('sampleAt', () => {
+  const samples = [{ at: T - 50 * MIN }, { at: T - 12 * MIN }];
+  it('takes the newest sample before the end, whatever its age', () => {
+    expect(sampleAt(samples, T - 10 * MIN)).toEqual({ at: T - 12 * MIN });
+    expect(sampleAt(samples, T + 600 * MIN)).toEqual({ at: T - 12 * MIN });
+    expect(sampleAt(samples, T - 12 * MIN)).toEqual({ at: T - 50 * MIN });
+    expect(sampleAt(samples, T - 55 * MIN)).toBeNull();
+    expect(sampleAt([], T)).toBeNull();
+  });
+
+  it('calls a sample fresh in its step or at most half an hour before the end of the step', () => {
+    expect(fresh({ at: T - 12 * MIN }, T - 15 * MIN, T - 10 * MIN)).toBe(true);
+    expect(fresh({ at: T - 12 * MIN }, T - 5 * MIN, T)).toBe(true);
+    expect(fresh({ at: T - 12 * MIN }, T + 15 * MIN, T + 20 * MIN)).toBe(false); // 32 minutes old
+    expect(fresh({ at: T - 12 * MIN }, T + 13 * MIN, T + 18 * MIN)).toBe(true); // exactly 30 minutes
+    expect(STALE_MS).toBe(30 * MIN);
+    expect(fresh(null, T, T + MIN)).toBe(false);
+  });
+});
+
+describe('rowsAt and historyChart', () => {
+  const answer = {
+    subscriptions: [
+      // 5 hours 40 % × week 10 % used: 54 % left; with Fable 5 hours × the fuller week (of Fable, 50 %): 30 %
+      {
+        id: 'own',
+        samples: [sample(T - 13 * MIN, [win('five_hour', 40), win('seven_day', 10), win('weekly:Fable', 50)])],
+      },
+      // not usable: 0 %
+      { id: 'used', samples: [sample(T - 13 * MIN, [win('five_hour', 100)], false)] },
+      { id: 'look', samples: [sample(T - 13 * MIN, [win('five_hour', 0)])] },
+    ],
+    operator: [
+      {
+        org_id: ORG,
+        subscriptions: [
+          { label: 'seat-a', samples: [{ at: iso(T - 4 * MIN), entry: entry('seat-a', T - 4 * MIN, 20) }] },
+          { label: 'Team', samples: [{ at: iso(T - 13 * MIN), entry: entry('Team', T - 13 * MIN, 60) }] },
+        ],
+      },
+    ],
+  };
+  const history = parseHistory(answer, WINDOW, [ORG]);
+  const rows = [
+    row('own', { primary: true, use: 'own' }),
+    row('used'),
+    row('look', { use: { pool: false, orgs: [] } }),
+    row('team', { name: 'team' }),
+    row('nameless'),
+    row('operator:seat-a', { source: 'operator', name: 'seat-a' }),
+    // a token file listed now that has no sample in the range
+    row('operator:seat-new', { source: 'operator', name: 'seat-new' }),
+    row('other', { provider: 'openai' }),
+  ];
+
+  it('shows every row as it was measured in the step', () => {
+    const found = rowsAt(history, rows, T);
+    const byKey = new Map(found.map((item) => [item.key, item]));
+    expect(byKey.get('own')!.reading!.windows).toHaveLength(3);
+    expect(byKey.get('used')!.usage!.state).toBe('exhausted');
+    // a record named like a token file has its reading (ignoring case) while it has none of its own
+    expect(byKey.get('team')!.reading!.windows).toEqual([{ window: FULLEST, usedPercent: 60, resetsAt: null }]);
+    expect(byKey.get('team')!.fableWindows).toEqual([{ window: FULLEST, usedPercent: 60, resetsAt: null }]);
+    expect(byKey.get('nameless')!.reading).toBeNull();
+    expect(byKey.get('operator:seat-a')!.usage).toEqual({ state: 'usable', binding: FULLEST, release: null });
+    expect(byKey.get('operator:seat-new')!.reading).toBeNull();
+    expect(byKey.get('other')).toMatchObject({ reading: null, usage: null, fableUsage: null, fableWindows: null });
+    // before every measurement: nothing
+    expect(rowsAt(history, rows, T - 25 * MIN).every((item) => item.reading === null)).toBe(true);
+    expect(measuredLines(history, rows, T - 5 * MIN, T)).toEqual(new Set(['workspace:claude', 'view:claude']));
+    expect(measuredLines(history, rows, T - 30 * MIN, T - 25 * MIN)).toEqual(new Set());
+  });
+
+  it('counts an old reading as the page does while another subscription of the provider is measured', () => {
+    const old = parseHistory(
+      {
+        subscriptions: [
+          // exhausted, its device offline for two hours (the newest sample before the range)
+          { id: 'a', samples: [sample(T - 120 * MIN, [win('five_hour', 100)], false)] },
+          // measured now: 100 % left
+          { id: 'b', samples: [sample(T - 4 * MIN, [win('five_hour', 0)])] },
+        ],
+        operator: [],
+      },
+      WINDOW,
+      [],
+    );
+    const both = [row('a'), row('b')];
+    // the page shows (0 + 100) / 2 = 50 %; before b is measured nothing was measured recently: gaps
+    expect(historyChart(old, both, false, T).series[0]!.values).toEqual([null, null, null, null, null, 50]);
+  });
+
+  it('draws one line per category and provider with the totals of the page and gaps without a measurement', () => {
+    const data = historyChart(history, rows, false, T);
+    expect(data.x).toEqual([30, 25, 20, 15, 10, 5].map((minutes) => (T - minutes * MIN) / 1000));
+    // "DFX Workspace" first, then "View only", as the page's categories
+    expect(data.series.map((series) => series.metric)).toEqual(['workspace:claude', 'workspace:openai', 'view:claude']);
+    const [claude, openai, view] = data.series;
+    // 11:30–11:45 nothing; 11:45–11:55: own 54 %, used 0 %, Team 40 %; 11:55–12:00 also seat-a 80 %
+    expect(claude!.values.slice(0, 3)).toEqual([null, null, null]);
+    expect(claude!.values[3]).toBeCloseTo((54 + 0 + 40) / 3);
+    expect(claude!.values[4]).toBeCloseTo((54 + 0 + 40) / 3);
+    expect(claude!.values[5]).toBeCloseTo((54 + 0 + 40 + 80) / 4);
+    expect(openai!.values).toEqual([null, null, null, null, null, null]);
+    // "View only": the one only to look at, 100 % left, in its own total
+    expect(view!.values).toEqual([null, null, null, 100, 100, 100]);
+    // the switch "Fable": own 30 %, Team and seat-a by their fullest factor
+    const fable = historyChart(history, rows, true, T).series[0]!;
+    expect(fable.values[5]).toBeCloseTo((30 + 0 + 40 + 80) / 4);
+  });
+
+  it('names a line by its category and provider', () => {
+    expect(lineOf('view', 'claude')).toBe('view:claude');
+    expect(lineParts('workspace:my:provider')).toEqual({ category: 'workspace', provider: 'my:provider' });
+  });
+
+  it('counts a reset that passed by the end of the step (or now), as the page does', () => {
+    const resets = T - 2 * MIN;
+    const passed = parseHistory(
+      { subscriptions: [{ id: 'own', samples: [sample(T - 8 * MIN, [win('five_hour', 90, resets)])] }], operator: [] },
+      WINDOW,
+      [],
+    );
+    const own = [row('own', { use: 'own' })];
+    expect(historyChart(passed, own, false, T).series[0]!.values.slice(4)).toEqual([10, 100]);
+    expect(historyChart(passed, own, false, T - 3 * MIN).series[0]!.values[5]).toBe(10);
+    expect(historyChart(passed, [], false, T)).toEqual({ x: data6(), series: [] });
+  });
+});
+
+function data6(): number[] {
+  return [30, 25, 20, 15, 10, 5].map((minutes) => (T - minutes * MIN) / 1000);
+}

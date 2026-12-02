@@ -3,7 +3,7 @@
 * ``POST /v1/sessions/{id}/files/import?dir=<relative dir>&replace=true|false`` - body ``application/x-tar`` with a
   ``Content-Length`` of at most 512 MiB (``413 size_exceeded`` before anything is read) -> ``{files, bytes}``;
   ``&changes=true`` (only with ``replace=true``, HOT-52 stage 4) imports only changes (``files.import_changes``)
-* ``POST /v1/sessions/{id}/files/export {dir, paths?, known?}`` (body at most ``files.MAX_EXPORT_REQUEST``) ->
+* ``POST /v1/sessions/{id}/files/export {dir, paths?, known?, head?}`` (body at most ``files.MAX_EXPORT_REQUEST``) ->
   ``application/x-tar`` with ``X-Manifest-Sha256``
 
 The import is the workspace scanner's baseline, never ``session.file`` records (``Capture.import_guard``, HOT-06).
@@ -59,7 +59,13 @@ def import_files(context: ControlContext, request: Request) -> Response:
 def export_files(context: ControlContext, request: Request) -> Response:
     session = _session(context, request.params["id"])
     try:
-        exported = files.export_tar(session, request.data["dir"], request.data.get("paths"), request.data.get("known"))
+        exported = files.export_tar(
+            session,
+            request.data["dir"],
+            request.data.get("paths"),
+            request.data.get("known"),
+            request.data.get("head"),
+        )
     except files.FilesError as error:
         raise HttpError(error.code) from None
     return Response(

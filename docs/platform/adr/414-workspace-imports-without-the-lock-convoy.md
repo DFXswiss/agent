@@ -4,7 +4,7 @@ Status: Accepted (2026-12-02)
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
-- Summary: Importing a repository of 11 700 files into a session's workspace took 6 to 9 minutes on 2026-12-02 (35 to 50 ms per file), also when only 5 files had changed. Measured: the guest's import code needs 0.6 s for it alone, but up to 15.7 ms per file as soon as one busy Python thread runs in the same process - every system call gives the interpreter lock up and waits up to CPython's switch interval of 5 ms to get it back (a lock convoy). The guest's control process and the runner's daemon now switch every 0.2 ms; the import opens each directory once instead of every parent for every file; and `github.merge_base` sends only the files the merge changes (`files/import?changes=true`, guest 0.25.0), checked against what the workspace holds, instead of the whole tree
+- Summary: Importing a repository of 11 700 files into a session's workspace took 6 to 9 minutes on 2026-12-02 (35 to 50 ms per file), also when only 5 files had changed. Measured: the guest's import code needs 0.6 s for it alone, but up to 15.7 ms per file as soon as one busy Python thread runs in the same process - every system call gives the interpreter lock up and waits up to CPython's switch interval of 5 ms to get it back (a lock convoy). The guest's control process and the runner's daemon now switch every 0.2 ms; the import opens each directory once instead of every parent for every file; and `github.merge_base` sends only the files the merge changes (`files/import?changes=true`, guest 0.32.0), checked against what the workspace holds, instead of the whole tree
 
 Implements HOT-52 stage 4. The owner, on 2026-12-02 with the figures of release 44: "Der Import in den Workspace des
 Gasts braucht 6 bis 9 Minuten für 11 700 Dateien, also 35 bis 50 ms je Datei, auch wenn sich nur 5 Dateien geändert
@@ -46,12 +46,13 @@ on disk, a session user) on the 11 758 files of this repository (62 MB, a 72 MB 
 
 ## Decision
 
-1. **Switch interval** (`agent_guest.control.SWITCH_INTERVAL_S`, `agent_runner.lifecycle.SWITCH_INTERVAL_S`): both
-   long-running processes call `sys.setswitchinterval(0.0002)` at their start. A thread that waits for the lock gets
-   it after 0.2 ms instead of 5 ms; the busy threads lose a few per cent of their throughput.
+1. **Switch interval** (`agent_guest.control.SWITCH_SECONDS`, `agent_runner.lifecycle.SWITCH_INTERVAL_S`): both
+   long-running processes call `sys.setswitchinterval(0.0002)` at their start (the guest's control process had set
+   1 ms since HOT-55; this lowers it). A thread that waits for the lock gets it after 0.2 ms instead of 5 ms; the busy
+   threads lose a few per cent of their throughput.
 2. **One open per directory** (`files._Chain`): the import keeps the directories of the member before open and opens
    only what is new below them; at most `MAX_DEPTH` descriptors.
-3. **Imports of changes** (`files.import_changes`, `files/import?dir=...&replace=true&changes=true`, guest 0.25.0):
+3. **Imports of changes** (`files.import_changes`, `files/import?dir=...&replace=true&changes=true`, guest 0.32.0):
    the first member `.agent-import-changes.json` names every path the import writes or deletes with the git blob its
    file must have now (`null`: none); the other members are the written files. Inside the scanner's lock every named
    file is checked (another content, a link, a directory or a file of another owner: `state_conflict`, nothing
@@ -88,7 +89,7 @@ the whole tree at about a minute and a half - the checkout is the next to send o
 
 - An import, a checkout and the export before a commit no longer wait 5 ms per system call for the interpreter lock;
   a merge of few changes writes few files.
-- A guest before 0.25.0 refuses `changes=true` (`request_invalid`); the runner then imports the whole tree. Such a
+- A guest before 0.32.0 refuses `changes=true` (`request_invalid`); the runner then imports the whole tree. Such a
   guest keeps its 5 ms switch interval and its walk per file until its image is updated; the runner's switch
   interval applies at once.
 - Not covered: `github.checkout` still sends the whole tree (the workspace may hold anything; it gets decisions 1 and

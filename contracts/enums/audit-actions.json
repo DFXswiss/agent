@@ -386,6 +386,10 @@
       "group": "runner"
     },
     {
+      "action": "session.pr_missing",
+      "group": "runner"
+    },
+    {
       "action": "session.context_saved",
       "group": "session"
     },
@@ -1019,6 +1023,10 @@
     },
     {
       "action": "read.me.subscriptions.usage",
+      "group": "read"
+    },
+    {
+      "action": "read.me.subscriptions.history",
       "group": "read"
     },
     {

@@ -74,8 +74,10 @@ else
 fi
 sleep 5 # two watcher rounds
 state=$(cat /var/run/agent.workvm.state 2>/dev/null)
+# the watcher rewrites its state every 2 s: an older file is left by a watcher that no longer runs (HOT-57)
+age=$(( $(date +%s) - $(stat -f %m /var/run/agent.workvm.state 2>/dev/null || echo 0) ))
 case "$state" in
-  ok\ *) report watcher_state pass "$state" ;;
+  ok\ *) if [ "$age" -le 30 ]; then report watcher_state pass "$state"; else report watcher_state fail "stale ${age}s"; fi ;;
   *) report watcher_state fail "state=${state:-none}" ;;
 esac
 if [ -n "$(pfctl -a "$anchor" -sr 2>/dev/null)" ]; then report anchor_loaded pass "$anchor"; else report anchor_loaded fail empty; fi

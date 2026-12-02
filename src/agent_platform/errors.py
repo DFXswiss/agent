@@ -135,14 +135,26 @@ NEXT: dict[str, str] = {
         "This Mac has no tmux: run `agent-platform local install`, which installs it with Homebrew; without Homebrew "
         "install Homebrew (https://brew.sh) first."
     ),
-    "device_missing": (
-        "This Mac is no execution device of a workgroup yet (see `reason`): run `agent-platform local install`, which "
-        "adds it (one macOS dialog)."
-    ),
     "local_unavailable": (
         "The local session could not be started on this Mac (see `reason`): `socket_dir_unsafe` means the directory "
         "/tmp/dfx-agent-<uid> belongs to another account or is open to others - remove it and run the command again; "
-        "`tmux_failed` means tmux did not start the session - the task exists and fails by itself within a minute."
+        "`tmux_failed` means tmux did not start the session - the task says so; `claude_missing` means there is no "
+        "`claude` on the PATH - install Claude Code and run the command again."
+    ),
+    "kas_refused": (
+        "The KAS API of the mail provider refused the stored KAS login or answered in a form this tool does not read "
+        "(see `reason`), so nothing was changed. Check the login with `agent-platform credentials list` and store it "
+        "again with `agent-platform credentials set-kas --login <login>` (password on stdin); `unreachable` means "
+        "the provider could not be reached: run the command again later."
+    ),
+    "kas_incomplete": (
+        "At least one subscription failed (see `subscriptions`: `result` `failed` with its `reason`); the others are "
+        "done. `kas_<code>` with `password_replaced` false: the provider refused the new password, the mail account is "
+        'unchanged; with `password_replaced` "unknown" (`kas_unreachable`, `kas_response_invalid`, `kas_fault`) the '
+        "provider may have replaced it already, run the command again with `--id` to set a known one. `store_failed`: "
+        "the password was replaced at the provider but not stored, run the command again with `--id`. `check_failed` "
+        "or `check_unfinished`: the mailbox is stored but a device could not sign in to it yet; check it with "
+        "`agent-platform subscriptions mailbox --id <subscription_id> --check`."
     ),
 }
 CODES = frozenset(NEXT)
@@ -161,6 +173,11 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "The pairing may have completed at the hub while its answer was lost, so the hub may list this agent as "
         "connected although it kept nothing. Ask your user to disconnect it in the settings (Connected agents), "
         "then pair again."
+    ),
+    ("invalid_argument", "org_ambiguous"): (
+        "More than one organization fits (`orgs` names them when known): name one with `--org <org_id>` and, for "
+        "another workgroup than its default one, `--wg <wg_id>`. `agent-platform org list` shows their names; in a "
+        "terminal `agent-platform local install` asks."
     ),
     ("invalid_argument", "owner_root"): (
         "Run `device add` as the account that is to own the device, not as root; if that account may use sudo "
@@ -198,6 +215,23 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         'A check for humans is done by a person: the user clicks into the picture in the web ("Meine Abos") or takes '
         "the screen over with `agent-platform vnc`, both with this tool signed in as the user; an agent may only give "
         "the automation up (`subscriptions check --relay`)."
+    ),
+    ("invalid_argument", "owner_only"): (
+        "This command replaces passwords at the mail provider, so only the account's own identity runs it: run it with "
+        "this tool holding that identity (`agent-platform status` names the mode), not with an agent identity of its "
+        "own."
+    ),
+    ("invalid_argument", "kas_missing"): (
+        "No KAS login is stored: store it once with `printf '%s' \"$KAS_PASSWORD\" | agent-platform credentials "
+        "set-kas --login <login>`, then run the command again."
+    ),
+    ("invalid_argument", "kas_target"): (
+        "`--all-missing` and `--dry-run` go only with `--from-kas`. Name exactly one target of `--from-kas`: "
+        "`--id <subscription_id>` or `--all-missing`; no other mailbox option, `--clear` or `--check` goes with it."
+    ),
+    ("invalid_argument", "kas"): (
+        "The KAS login is 1 to 32 lower case letters and digits (`--login`), the password 1 to 1024 characters on "
+        "stdin."
     ),
     ("invalid_argument", "vnc_target"): (
         "Name exactly one screen: `--login <request_id>` (a Claude login waiting for a check for humans), "

@@ -1,7 +1,7 @@
 // Text messages to a local session (KONZEPT E-46 and E-47, ADR-308 sections 6 and 8): its starter writes in the chat;
 // each message is one `session.input` event – a `wg` event of the user naming the task and the session, sealed like a
-// prompt (`sealWg`) – sent with `POST /v1/sessions/{session}/input {event}`. The runner of the starter's Mac writes the
-// text into the tmux session and presses Enter. No keystrokes and no terminal recording: what the browser shows of a
+// prompt (`sealWg`) – sent with `POST /v1/sessions/{session}/input {event}`. The starter's agent on the starter's own
+// computer (`agent-platform local bridge`) writes the text into the tmux session and presses Enter. No keystrokes and no terminal recording: what the browser shows of a
 // local session is its text log (`session.output`, `session.tool`).
 import type { SessionEntry, TaskRow } from '../store/slices/tasks';
 import type { TasksContext } from '../tasks/pull';

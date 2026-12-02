@@ -1,0 +1,118 @@
+// The course of "net x% free" at the top of "My subscriptions", above the categories (ADR-091 section 3c, 2026-12-02;
+// `core/subscriptions/history.ts`): a line per category and provider the page lists – "DFX Workspace · Claude", "View
+// only · Claude" – (y the share left in percent, 0 to 100 %; x the time), the range switch of the monitoring charts (1 h, 5 h, 24 h, 7, 30, 90 days), the legend and the tooltip with the exact
+// value and time (uPlot, wide screens), a sparkline of every line on a phone, and the accessible data table; a step
+// without a measurement is a gap. It follows the switch "Fable" of the page. Read when shown, when the range changes and
+// every `REFRESH_MS`; the figures are computed again with every new list of the page.
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { requestErrorCode } from '../../core/requests/client';
+import {
+  DEFAULT_HISTORY_RANGE,
+  type History,
+  HISTORY_RANGES,
+  historyChart,
+  historyRange,
+  lineParts,
+  loadHistory,
+} from '../../core/subscriptions/history';
+import { providerName, type SubscriptionRow } from '../../core/subscriptions/subscriptions';
+import { Chart } from '../charts/Chart';
+import { RangeSwitch } from '../charts/RangeSwitch';
+import { useAppEnv } from '../shell/context';
+import { useUnits } from '../screens/monitoring/units';
+import { percent, useTexts } from './texts';
+import { REFRESH_MS } from './useSubscriptions';
+
+/** The course of a range with the time it was read (the end of its newest step's figures). */
+interface Read {
+  readonly range: string;
+  readonly history: History;
+  readonly at: number;
+}
+
+function useHistory(rangeId: string) {
+  const { app } = useAppEnv();
+  const [found, setFound] = useState<Read | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [round, setRound] = useState(0);
+  useEffect(() => {
+    let live = true;
+    const read = () => {
+      const at = app.tasks.now();
+      return loadHistory(app.tasks, historyRange(rangeId), at).then(
+        (history) => {
+          if (!live) return;
+          setFound({ range: rangeId, history, at });
+          setError(null);
+        },
+        (failure: unknown) => live && setError(requestErrorCode(failure)),
+      );
+    };
+    void read();
+    const timer = setInterval(() => void read(), REFRESH_MS);
+    return () => {
+      live = false;
+      clearInterval(timer);
+    };
+  }, [app, rangeId, round]);
+  const reload = useCallback(() => {
+    setError(null);
+    setRound((value) => value + 1);
+  }, []);
+  return { read: found !== null && found.range === rangeId ? found : null, error, reload };
+}
+
+export function FreeChart({ rows, fable }: { readonly rows: readonly SubscriptionRow[]; readonly fable: boolean }) {
+  const { t } = useTexts();
+  const units = useUnits();
+  const [rangeId, setRangeId] = useState(DEFAULT_HISTORY_RANGE);
+  const range = historyRange(rangeId);
+  const { read, error, reload } = useHistory(range.id);
+  // computed again with a new read, a new list of the page or the switch "Fable" – not with every tick of the clock
+  const data = useMemo(
+    () => (read === null ? null : historyChart(read.history, rows, fable, read.at)),
+    [read, rows, fable],
+  );
+  const title = t(fable ? 'subscriptions.history.title.fable' : 'subscriptions.history.title');
+  return (
+    <section className="flex flex-col gap-2" data-testid="subscriptions.history" data-range={range.id}>
+      <RangeSwitch ranges={HISTORY_RANGES} value={range} onChange={setRangeId} testId="subscriptions.history.range" />
+      {error !== null && (
+        // the failure and loading texts of the monitoring charts (`EntityCharts`)
+        <p role="alert" className="text-sm text-red-800" data-testid="subscriptions.history.failed" data-code={error}>
+          {t('monitoring.chart.failed', { title, code: error })}{' '}
+          <button
+            type="button"
+            className="min-h-11 underline"
+            onClick={reload}
+            data-testid="subscriptions.history.reload"
+          >
+            {t('subscriptions.reload')}
+          </button>
+        </p>
+      )}
+      {data === null ? (
+        error === null && (
+          <p className="text-sm text-gray-600" data-testid="subscriptions.history.loading">
+            {t('monitoring.chart.loading')}
+          </p>
+        )
+      ) : (
+        <Chart
+          id="subscriptions-free"
+          title={title}
+          data={data}
+          labels={data.series.map((series) => {
+            // the category's name as its section shows it, then the provider
+            const { category, provider } = lineParts(series.metric);
+            return `${t(`subscriptions.section.${category}`)} · ${providerName(provider)}`;
+          })}
+          format={percent}
+          formatTime={(seconds) => units.time(seconds * 1000)}
+          formatTick={units.tick}
+          yMax={100}
+        />
+      )}
+    </section>
+  );
+}
