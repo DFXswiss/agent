@@ -39,10 +39,10 @@ however many events of older epochs the scope holds, and the runner's cursor mov
 
 `pull_page` also names the scopes of the request that are drained: no matching event is left after the returned ones.
 A scope after the one that ended the page is only probed: it is drained when it has no matching event left; the first
-such scope that still has events, and every scope after it, is not. For a pull in the runner's form (cursors, no `kinds`) the route
-stores them with `record_drained` in `device_presence.inbox_drained` (in a transaction of its own, after the read);
-the scheduler prefers a device that drained the workgroup's scope (`agent_hub.scheduler.load`). A connect clears the
-list (`agent_hub.stream.presence.connect`).
+such scope that still has events, and every scope after it, is not. For a pull in the runner's form (cursors, no
+`kinds`) the route stores them with `record_drained` in `device_presence.inbox_drained` (in a transaction of its own,
+after the read); the scheduler prefers a device that drained the workgroup's scope (`agent_hub.scheduler.load`). A
+connect clears the list (`agent_hub.stream.presence.connect`).
 """
 
 from __future__ import annotations
