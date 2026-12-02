@@ -23,6 +23,7 @@ import {
 } from '../../../src/core/credentials/subscriptions';
 import { isLabel, validRequestBody } from '../../../src/core/requests/bodies';
 import { HubError } from '../../../src/core/net/signedFetch';
+import { blockOrg } from '../../../src/core/store/slices/orgs';
 import { actor, TS } from '../log/world';
 import { sealed } from '../github/identity-hub';
 import { A, B, body, C, ORG, reading, TOKEN, world } from './sub-hub';
@@ -151,6 +152,16 @@ describe('loadSubscriptions', () => {
     expect(codes[C]).toBe('author_not_writer');
     expect(codes[wrongKey]).toBe('unverifiable');
     expect(codes[stale]).toBe('epoch_stale');
+  });
+
+  it('gives no verdict on an author the logs do not name while a log is missing', async () => {
+    // ADR-082 section 9.14: with every log the record is "not verifiable"; with a log blocked it is not checked yet
+    const { t, hub } = await world();
+    await hub.add(C, body(), { author: await actor('stranger') });
+    const entry = async () => (await loadSubscriptions(t.context)).find((item) => item.id === C)!;
+    expect(await entry()).toMatchObject({ status: 'unverifiable', code: 'author_not_writer' });
+    blockOrg(t.store, t.org, { code: 'log_fork', stored: null, served: null, lh: null });
+    expect(await entry()).toMatchObject({ status: 'unchecked', code: 'author_not_writer', name: null, use: null });
   });
 
   it('refuses a malformed list and an unknown user', async () => {

@@ -21,6 +21,7 @@
   "status.not_logged_in": "Not logged in",
   "status.login_needed": "Login needed – the provider no longer accepts the login",
   "status.unverifiable": "Not verifiable – not counted as usable, no session uses it",
+  "status.unchecked": "Not checked yet – not every log of your organizations is loaded; look again later",
   "login-now": "Log in now",
   "login-again": "Log in again",
   "edit": "Name and note",

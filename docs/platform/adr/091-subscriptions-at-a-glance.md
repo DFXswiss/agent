@@ -29,7 +29,9 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
    shows "not verifiable (code)" ("nicht prüfbar", §3); one the browser cannot load now (the hub or the own keys do
    not answer, or an unknown author while a log of the user's orgs or the platform log is missing or blocked) is no
    verdict: it keeps its reading and the hub's need, but the hub's state of it is no signed word of the owner and
-   counts as usable nowhere until the record opens. For the holder of the platform role `operator` in the verified platform log only,
+   counts as usable nowhere until the record opens. The card of the subscription logins in the settings, which loads
+   its records itself, says "Noch nicht geprüft" for an unknown author while a log is missing (`unchecked`) and offers
+   no step on it. For the holder of the platform role `operator` in the verified platform log only,
    the token-file subscriptions are read from `GET /v1/orgs/{org}/quotas` of the organizations the log grants them, once
    per label (the newest read wins; an organization whose answer fails is left out); the hub gives only their fullest
    window, shown as such. A token file whose name equals the name of an own record (ignoring case) is that

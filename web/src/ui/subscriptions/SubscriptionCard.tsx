@@ -52,7 +52,8 @@ export function SubscriptionCard({ item, onChanged }: { readonly item: Subscript
     });
   };
   const title = item.primary ? t('subscription-login.primary') : (item.name ?? t('subscription-login.unnamed'));
-  const changeable = !item.primary && item.status !== 'unverifiable';
+  // a record that does not open (or is not checked yet) offers no change; one not checked yet offers nothing at all
+  const changeable = !item.primary && item.status !== 'unverifiable' && item.status !== 'unchecked';
   const loginClass = item.status === 'not_logged_in' || item.status === 'login_needed' ? PRIMARY : BUTTON;
   const removable = !item.primary && item.status === 'unverifiable' && open === 'none';
   return (

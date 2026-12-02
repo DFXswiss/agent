@@ -53,7 +53,7 @@ import { authorKey } from '../github/connection';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { type RequestsContext, RequestError, requestErrorCode } from '../requests/client';
-import { orgEntry } from '../store/slices/orgs';
+import { logsIncomplete } from '../store/slices/orgs';
 
 export const KIND = 'claude_subscription';
 export const OPERATOR_ROLE = 'operator';
@@ -500,13 +500,10 @@ export async function loadSubscriptions(context: LoadContext): Promise<Subscript
       if (context.store.getState().orgs.byId[org]?.log == null) await context.refreshLog(org).catch(() => false);
     // an author the logs do not know is a verdict only when every log of the user's orgs is there and not blocked and
     // the platform log is (the keys of a device that wrote a record come from them); otherwise no verdict now
-    const { orgs } = context.store.getState();
-    const logsMissing =
-      orgs.platform === null ||
-      meOrgs(profile).some((item) => {
-        const entry = orgEntry(orgs, item.org_id);
-        return entry.log === null || entry.blocked !== null;
-      });
+    const logsMissing = logsIncomplete(
+      context.store.getState().orgs,
+      meOrgs(profile).map((item) => item.org_id),
+    );
     // without the own keys (or a session) no record can be opened now: each keeps the hub's view, never nothing
     let keysLoaded = true;
     const keys =

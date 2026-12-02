@@ -21,6 +21,7 @@
   "status.not_logged_in": "Nicht angemeldet",
   "status.login_needed": "Anmeldung nötig – der Anbieter nimmt die Anmeldung nicht mehr an",
   "status.unverifiable": "Nicht prüfbar – zählt nicht als nutzbar, keine Sitzung nutzt es",
+  "status.unchecked": "Noch nicht geprüft – nicht alle Protokolle Ihrer Organisationen sind geladen; später erneut ansehen",
   "login-now": "Jetzt anmelden",
   "login-again": "Erneut anmelden",
   "edit": "Bezeichnung und Notiz",
