@@ -169,12 +169,18 @@ def _run_id(value: str) -> None:
 
 def run_show(account: Account, run: str, session: str | None, task: str | None) -> dict[str, Any]:
     """One test run (`tr-…`, key `run`) or work VM job (`j-…` of a `workvm.run` event, key `job`), with its memory
-    timeline once it ended."""
+    timeline once it ended. A job without a `workvm.run` event - a CI check's job, named by its audit row `ci.job`
+    (CPU-HEALTH) - has `job` null and only its timeline, when the hub keeps one of the task (and of the session if
+    named)."""
     jobs = JOB_ID.fullmatch(run) is not None
     if not jobs:
         _run_id(run)
     found = _read(account, session, task, jobs=jobs)
     pair = found.items.get(run)
+    if pair is None and jobs:
+        memory = run_memory(account, run)
+        if memory is not None and memory.get("task_id") == found.task and session in (None, memory.get("session_id")):
+            return {"task_id": found.task, "job": None, "memory": memory, **_counts(found)}
     if pair is None:
         raise PlatformError("not_found", run_id=run)
     event, body = pair
@@ -360,7 +366,8 @@ def _numbers(points: list[list[Any]], index: int) -> list[float]:
 
 def run_memory(account: Account, ident: str) -> dict[str, Any] | None:
     """The memory timeline of a test run (`tr-…`) or work VM job (`j-…`): `GET /v1/monitoring/job` as the hub keeps it
-    (MEMORY-HEALTH), with a summary - points, missed points, the largest job bytes, the smallest available bytes, the
+    (MEMORY-HEALTH), with a summary - points, missed points (every value null; a measured point may still lack one
+    value), the largest job bytes, the smallest available bytes, the
     largest pressure, the most cores the job used between two points (CPU-HEALTH), the cgroup's peak and whether the OOM
     killer hit the job; None when the hub has none (a run of an older work image, a run that has not ended, or a hub
     before MEMORY-HEALTH)."""
@@ -378,7 +385,7 @@ def run_memory(account: Account, ident: str) -> dict[str, Any] | None:
         **answer,
         "summary": {
             "points": len(samples),
-            "missing": len(samples) - len(job),
+            "missing": sum(1 for point in samples if all(value is None for value in point[1:])),
             "max_job_bytes": max(job, default=None),
             "min_available_bytes": min(available, default=None),
             "max_psi_some_avg10": max(pressure, default=None),

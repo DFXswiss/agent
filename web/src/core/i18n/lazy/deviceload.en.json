@@ -35,6 +35,7 @@
   "vm.host-cpu": "Cores used on the host",
   "vm.vcpus": "vCPUs assigned",
   "vm.busy": "Busy",
+  "vm.job-busy": "Busy of the job limit (vCPUs − 1)",
   "vm.cpu-wait": "CPU wait",
   "vm.load": "Load (1 min)",
   "vm.load.value": "{load} on {vcpus} vCPUs",

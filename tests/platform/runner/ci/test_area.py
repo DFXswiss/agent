@@ -8,6 +8,7 @@ import asyncio
 import io
 import tarfile
 from collections.abc import Awaitable, Callable, Mapping
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +18,7 @@ from psycopg.types.json import Jsonb
 from agent_runner.admission import CI
 from agent_runner.ci.area import UNPACK_SCRIPT, Area, bearer
 from agent_runner.ci.link import LinkRefused
+from agent_runner.crypto.encoding import format_time
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.store.migrate import migrate
 from agent_runner.workvm import records
@@ -180,6 +182,36 @@ def test_a_check_runs_on_the_head_in_a_fresh_ci_vm_billed_to_the_pull_request(wo
     assert logs[0][3].startswith("ck-")
     assert any(line.startswith("runner.ci check_ended") and "state=passed" in line for line in world.logs)
     assert not any(PASSING in line or REPO in line for line in world.logs)
+
+
+def test_a_slow_log_capture_does_not_shift_the_check_s_timeline(world: World, spool: Path) -> None:
+    """MEMORY-HEALTH: the timeline's window is the job's own start and end on the runner's clock, never moved by a log
+    capture that took minutes (the VM's own times then lie outside the window's slack and would be dropped)."""
+    world.scripts[PASSING] = (TAIL, "exited", 0)
+    world.reported = []
+    world.timelines["*"] = {
+        "interval_ms": 5000,
+        "step_ms": 5000,
+        "started_at": 1,  # a VM clock far off: the runner's window counts
+        "ended_at": 2,
+        "peak_bytes": 4096,
+        "oom_kills": 0,
+        "samples": [[0, 1024, 8192, 0, 0, 0]],
+    }
+    world.now = START
+
+    async def capture(vm: Any, identity: Any, job_id: str, total: int, ref: str) -> dict[str, Any]:
+        world.now = START + timedelta(minutes=5)  # the capture of a large log
+        return {"log_ref": "lg-1", "bytes": total}
+
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> dict[str, Any]:
+        check_id = (await area.handle("check", request()))["check_id"]
+        return await _ended(area, check_id)
+
+    answer = _run(world, body, spool=spool, capture=capture)
+    [item] = world.reported
+    assert item["job_id"] == answer["job_id"]
+    assert (item["started_at"], item["ended_at"]) == (format_time(START), format_time(START))
 
 
 def test_the_unpack_strips_github_s_top_directory() -> None:

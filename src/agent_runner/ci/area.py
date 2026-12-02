@@ -181,6 +181,8 @@ class Check:
     log: dict[str, Any] | None = None
     workvm_id: str | None = None
     job_id: str | None = None
+    job_started_at: datetime | None = None
+    """When the job started (the runner's clock), the start of its timeline's window (MEMORY-HEALTH)."""
     cancel: str | None = None
     ended_at: float | None = None
     task: asyncio.Task[None] | None = None
@@ -385,7 +387,7 @@ class Area:
         if started is None or started.returncode != 0:
             found.end("error", reason="start_failed")
             return
-        found.job_id = job_id
+        found.job_id, found.job_started_at = job_id, self.workvms.deps.now()
         deadline = self.clock() + found.spec.timeout_seconds
         while True:
             try:
@@ -447,10 +449,11 @@ class Area:
             except Exception as error:  # the status keeps the state; the log line keeps the fact
                 self.log(f"runner.ci capture_failed check_id={found.check_id} error={type(error).__name__}")
 
-    async def _remember(self, vm: WorkVm, found: Check, job_id: str) -> None:
+    async def _remember(self, vm: WorkVm, found: Check, job_id: str, ended: datetime) -> None:
         """The memory timeline of the check's job to the hub before its VM goes (MEMORY-HEALTH, `jobmemory`), under
-        the session that bears the check; it began `duration_ms` before now."""
-        ended = self.workvms.deps.now()
+        the session that bears the check: the runner's window is the job's start and `ended` (taken before the log
+        capture, which may take minutes); without a start time it began `duration_ms` before `ended`."""
+        started = found.job_started_at or ended - timedelta(milliseconds=found.duration_ms)
         await jobmemory.remember(
             self.workvms.deps.shell_for(vm),
             self.workvms.deps.report_memory,
@@ -459,7 +462,7 @@ class Area:
             run_id=None,
             workvm_id=vm.id,
             session_id=found.owner.session_id,
-            started_at=ended - timedelta(milliseconds=found.duration_ms),
+            started_at=min(started, ended),
             ended_at=ended,
         )
 
@@ -467,10 +470,11 @@ class Area:
         """Keep the log and the memory timeline, delete the VM (runs on every path, module docstring step 4)."""
         if found.state not in FINAL:
             found.end("error", reason="vm_lost")  # the task was cancelled while the job ran
+        ended = self.workvms.deps.now()  # the job's end, before the log capture takes its time
         try:
             if found.job_id is not None:
                 await self._keep(vm, found, found.job_id)
-                await self._remember(vm, found, found.job_id)
+                await self._remember(vm, found, found.job_id, ended)
         finally:
             await self.workvms.delete(vm, reason="ci_ended")
             found.ended_at = self.clock()

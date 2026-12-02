@@ -99,7 +99,8 @@ def test_a_stale_sample_and_a_work_vm(watch: Watch) -> None:
     found = overview(watch)
     assert next(item for item in found["vms"] if item["vm_id"] == vm)["status"] == {"memory": None, "cpu": None}
     [workvm] = found["workvms"]
-    assert workvm["status"] == {"memory": "ok", "cpu": "at_limit"}
+    # 92 % of 4 vCPUs is more than the 3 its jobs may use: the share of the job limit is capped at 1
+    assert workvm["status"] == {"memory": "ok", "cpu": "at_limit", "job_busy_ratio": 1.0}
     latest = workvm["latest"]
     assert (latest["host_mem_bytes"], latest["host_cpu_ratio"]) == (7000, 1.5)
     assert (latest["job_id"], latest["job_kind"], latest["job_started_at"]) == (
@@ -114,8 +115,9 @@ def test_a_work_vm_is_busy_against_its_job_limit(watch: Watch) -> None:
     _, session = watch.session(watch.own, watch.mine.default_wg)
     watch.sample("workvm", "wvm-0a1b2c3e", watch.own, session=session, **MEMORY, **{**CPU, "cpu_busy_ratio": 0.6})
     [workvm] = overview(watch)["workvms"]
-    assert workvm["status"] == {"memory": "ok", "cpu": "tight"}
-    assert workvm["latest"]["cpu_busy_ratio"] == 0.6  # the sample keeps the measured value
+    # the status names the figure the level was judged on; the sample keeps the measured value
+    assert workvm["status"] == {"memory": "ok", "cpu": "tight", "job_busy_ratio": 0.8}
+    assert workvm["latest"]["cpu_busy_ratio"] == 0.6
 
 
 @pytest.mark.parametrize(

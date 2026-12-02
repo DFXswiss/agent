@@ -136,7 +136,8 @@
       "memory_alerts": [],
       "status": {
         "memory": "tight",
-        "cpu": "at_limit"
+        "cpu": "at_limit",
+        "job_busy_ratio": 1
       }
     }
   ]

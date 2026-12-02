@@ -105,9 +105,12 @@ describe('a VM on the device', () => {
       vcpus: 4,
       status: 'at_limit',
       busy: 0.92,
+      jobBusy: null, // the fixture's hub names no share of the job limit
       wait: 0.25,
       load1: 7.5,
     });
+    const judged = workvm({}, { status: { memory: 'tight', cpu: 'at_limit', job_busy_ratio: 1 } });
+    expect(vmCpu(judged, T0).jobBusy).toBe(1);
   });
 
   it('has no value without a fresh sample, never 0', () => {
@@ -120,6 +123,7 @@ describe('a VM on the device', () => {
       vcpus: null,
       status: null,
       busy: null,
+      jobBusy: null,
       wait: null,
       load1: null,
     });
@@ -130,7 +134,7 @@ describe('a VM on the device', () => {
     const ram = vmRam(workvm({ mem_probe: 'unavailable' }), T0);
     expect(ram).toEqual({ ...ram, host: 8.5 * GIB, assigned: 8 * GIB, available: null, status: null, oomKills: null });
     const cpu = vmCpu(workvm({ cpu_probe: 'unavailable' }), T0);
-    expect(cpu).toEqual({ host: 3.6, vcpus: null, status: null, busy: null, wait: null, load1: null });
+    expect(cpu).toEqual({ host: 3.6, vcpus: null, status: null, busy: null, jobBusy: null, wait: null, load1: null });
   });
 
   it('reads an older hub and an older runner as unknown', () => {
@@ -143,7 +147,15 @@ describe('a VM on the device', () => {
       availableShare: null,
       oomKills: null,
     });
-    expect(vmCpu(older, T0)).toEqual({ host: null, vcpus: null, status: null, busy: null, wait: null, load1: null });
+    expect(vmCpu(older, T0)).toEqual({
+      host: null,
+      vcpus: null,
+      status: null,
+      busy: null,
+      jobBusy: null,
+      wait: null,
+      load1: null,
+    });
     expect(vmRam(workvm({ mem_total_bytes: 0 }), T0).availableShare).toBeNull();
   });
 });

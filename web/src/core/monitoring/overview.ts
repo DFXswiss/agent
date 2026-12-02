@@ -17,7 +17,9 @@
 // - **CPU health and the host share** of a VM and a work VM (CPU-HEALTH, DEVICE-LOAD, 08-monitoring.md sections 1 and
 //   6): the guest's busy share, CPU pressure, load and vCPUs, what the VM holds of its device (`host_mem_bytes`,
 //   `host_cpu_ratio`), a work VM's running job, a device's `device_load`, and the hub's `status` of the item
-//   (`{memory, cpu}`: ok, tight, at_limit or null); an older hub omits all of them. A session names its workgroup VM
+//   (`{memory, cpu}`: ok, tight, at_limit or null; a work VM's adds the busy share of its job limit the level was
+//   judged on); an older hub omits all of them. A live `metrics` frame carries the status and memory alerts of its
+//   sample, which replace the item's with the sample, so a badge always belongs to the values shown beside it. A session names its workgroup VM
 //   (`vm_id`) when the hub knows it.
 import { HubError } from '../net/signedFetch';
 import { isCapacity, type Capacity } from '../org/capacity';
@@ -122,6 +124,11 @@ export type StatusLevel = (typeof STATUS_LEVELS)[number];
 export interface VmStatus {
   readonly memory: StatusLevel | null;
   readonly cpu: StatusLevel | null;
+  /**
+   * A work VM's busy share the CPU level was judged on: the share of the vCPUs its jobs may use (#374); absent for a
+   * workgroup VM and from an older hub.
+   */
+  readonly job_busy_ratio?: number | null;
 }
 
 /** The optional memory health fields of a sample (number or null when present). */
@@ -204,6 +211,8 @@ export interface MonitoredVm extends Sampled {
   readonly memory_alerts: readonly MemoryAlert[];
   /** The hub's status of the VM; null from an older hub. */
   readonly status: VmStatus | null;
+  /** The `ts` of the live sample whose status and alerts a `metrics` frame brought (absent: those of the read). */
+  readonly judged?: string;
 }
 
 export interface MonitoredSession extends Sampled {
@@ -227,6 +236,8 @@ export interface MonitoredWorkvm extends Sampled {
   readonly memory_alerts: readonly MemoryAlert[];
   /** The hub's status of the work VM; null from an older hub. */
   readonly status: VmStatus | null;
+  /** The `ts` of the live sample whose status and alerts a `metrics` frame brought (absent: those of the read). */
+  readonly judged?: string;
 }
 
 export interface Overview {
@@ -294,10 +305,23 @@ const isLevel = (value: unknown): value is StatusLevel => (STATUS_LEVELS as read
 /** The hub's `status` of an item; null when absent or malformed (an older hub), an unknown level is null. */
 export function vmStatus(value: unknown): VmStatus | null {
   if (!isRecord(value)) return null;
+  const busy = value.job_busy_ratio;
   return {
     memory: isLevel(value.memory) ? value.memory : null,
     cpu: isLevel(value.cpu) ? value.cpu : null,
+    ...(busy !== undefined && {
+      job_busy_ratio: typeof busy === 'number' && Number.isFinite(busy) && busy >= 0 && busy <= 1 ? busy : null,
+    }),
   };
+}
+
+/**
+ * The busy share of the vCPUs a work VM's jobs may use, as the hub judged its CPU level on it (`status.job_busy_ratio`);
+ * null for a workgroup VM, an older hub or without a measured busy share.
+ */
+export function jobBusyOf(item: Sampled): number | null {
+  const status = 'status' in item ? (item.status as VmStatus | null) : null;
+  return status?.job_busy_ratio ?? null;
 }
 
 /** The known reasons of an item's `memory_alerts`, in the contract's order (none when absent or malformed). */
@@ -449,17 +473,32 @@ export interface LiveSample {
   readonly entity_kind: EntityKind;
   readonly entity_id: string;
   readonly sample: MetricSample;
+  /** A VM's or work VM's status and memory alerts of this very sample (CPU-HEALTH); absent from an older hub. */
+  readonly status?: VmStatus | null;
+  readonly memory_alerts?: readonly MemoryAlert[];
 }
 
 const KINDS: readonly string[] = ['device', 'vm', 'session', 'workvm'];
 
-/** The samples of a `metrics` frame (`{samples:[{entity_kind, entity_id, sample}]}`); malformed ones are left out. */
+/**
+ * The samples of a `metrics` frame (`{samples:[{entity_kind, entity_id, sample, status?, memory_alerts?}]}`);
+ * malformed ones are left out.
+ */
 export function frameSamples(data: unknown): LiveSample[] {
   if (!isRecord(data) || !Array.isArray(data.samples)) return [];
-  return data.samples.filter(
-    (item): item is LiveSample =>
-      isRecord(item) && KINDS.includes(item.entity_kind as string) && isText(item.entity_id) && isSample(item.sample),
-  );
+  const found: LiveSample[] = [];
+  for (const item of data.samples) {
+    if (!isRecord(item) || !KINDS.includes(item.entity_kind as string) || !isText(item.entity_id)) continue;
+    if (!isSample(item.sample)) continue;
+    found.push({
+      entity_kind: item.entity_kind as EntityKind,
+      entity_id: item.entity_id,
+      sample: item.sample,
+      ...(item.status !== undefined && { status: vmStatus(item.status) }),
+      ...(item.memory_alerts !== undefined && { memory_alerts: memoryAlerts(item.memory_alerts) }),
+    });
+  }
+  return found;
 }
 
 type Monitored = MonitoredDevice | MonitoredVm | MonitoredSession | MonitoredWorkvm;
@@ -482,10 +521,22 @@ const listOf = (overview: Overview, kind: EntityKind): readonly Monitored[] =>
         ? overview.sessions
         : overview.workvms;
 
-/** `item` with `sample` as its newest sample, if it is newer than the current one (else `item` itself). */
-function withSample<T extends Sampled>(item: T, sample: MetricSample): T {
+/**
+ * `item` with the live sample as its newest sample, if it is newer than the current one (else `item` itself); a VM's
+ * or work VM's status and memory alerts come with it when the frame carries them, so a badge never belongs to an
+ * older sample than the values beside it.
+ */
+function withSample<T extends Sampled>(item: T, live: LiveSample): T {
+  const { sample } = live;
   if (item.latest !== null && Date.parse(sample.ts) <= Date.parse(item.latest.ts)) return item;
-  return { ...item, previous: item.latest, latest: sample, stale: false };
+  const judged = 'status' in item && live.status !== undefined && live.memory_alerts !== undefined;
+  return {
+    ...item,
+    previous: item.latest,
+    latest: sample,
+    stale: false,
+    ...(judged && { status: live.status, memory_alerts: live.memory_alerts, judged: sample.ts }),
+  };
 }
 
 /** The key of an entity in `unknown` lists: `<kind> <id>`. */
@@ -513,14 +564,15 @@ export function applySamples(
   };
   const unknown: string[] = [];
   let changed = false;
-  for (const { entity_kind: kind, entity_id: id, sample } of samples) {
+  for (const live of samples) {
+    const { entity_kind: kind, entity_id: id } = live;
     const list = all[kind] as Monitored[];
     const index = list.findIndex((item) => idOf(kind, item) === id);
     if (index < 0) {
       unknown.push(entityKey(kind, id));
       continue;
     }
-    const next = withSample(list[index]!, sample);
+    const next = withSample(list[index]!, live);
     if (next !== list[index]) {
       list[index] = next;
       changed = true;
@@ -539,7 +591,11 @@ const tsOf = (sample: MetricSample): number => Date.parse(sample.ts);
 function carry<T extends Sampled>(old: T | undefined, item: T): T {
   if (old === undefined || old.latest === null) return item;
   if (item.latest === null || tsOf(item.latest) < tsOf(old.latest)) {
-    return { ...item, latest: old.latest, previous: old.previous, stale: old.stale };
+    // the newer live sample stays, and with it the status and alerts a frame brought for that very sample
+    const vm = old as Partial<MonitoredWorkvm>;
+    const own = vm.judged !== undefined && vm.judged === old.latest.ts;
+    const judged = own && { status: vm.status, memory_alerts: vm.memory_alerts, judged: vm.judged };
+    return { ...item, latest: old.latest, previous: old.previous, stale: old.stale, ...judged };
   }
   return { ...item, previous: tsOf(item.latest) === tsOf(old.latest) ? old.previous : old.latest };
 }

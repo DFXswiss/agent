@@ -166,7 +166,9 @@ teardown does not ask it, HOT-45). Read it with `GET /v1/monitoring/job?id=<tr-�
 `agent-platform test show <tr-…|j-…>` (its `memory`, with a summary) and in the web on the card of an ended test run
 and of an ended work VM job (`workvm.run`), with charts of the job's memory, the VM's memory pressure and the job's
 CPU. A CI check's job (`j-…`) is named by its audit row `ci.job` (stage `ended`, detail `job_id`), whose row in the
-web's audit view opens the same timeline.
+web's audit view opens the same timeline; `agent-platform test show <j-…> --task <task>` gives it with `job` null (a
+CI job has no `workvm.run` event). The runner's window of a CI job is its start and end, taken before the log
+capture.
 
 ## 5. Grafana assets (`agent`: `deploy/monitoring/`)
 
@@ -253,7 +255,10 @@ Status of a VM (CPU-HEALTH, DEVICE-LOAD): the overview gives every VM and work V
 (`CPU_SATURATED_BUSY`) or PSI cpu some above 20 % (`CPU_SATURATED_PRESSURE`), `tight` above 70 % (`CPU_TIGHT_BUSY`) or
 5 % (`CPU_TIGHT_PRESSURE`); a work VM's busy share counts against the vCPUs its jobs may use (the job slice keeps
 `WORKVM_RESERVED_VCPUS` = 1 for the guest, #374: busy × vCPUs / (vCPUs − 1), at most 100 %, `job_busy`), so a job
-that uses all it may is `at_limit`. The VM's charts include the CPU health series.
+that uses all it may is `at_limit`; a work VM's status names that figure (`job_busy_ratio`), which the web shows
+beside the busy share of all vCPUs. The live `metrics` frames carry the `status` and `memory_alerts` of each VM's
+and work VM's sample, so a badge always belongs to the values shown beside it. The VM's charts include the CPU health
+series.
 
 Device load (DEVICE-LOAD): the web's admin page "Device load" (only for org admins; `device_load` itself holds device
 totals per category, no VM, session or org, and reaches the members like the device's other totals) shows, per platform device of the

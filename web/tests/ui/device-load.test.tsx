@@ -144,7 +144,7 @@ function loadOverview(w: OrgWorld, now: number) {
           job_kind: 'exec',
           job_started_at: new Date(now - 120_000).toISOString(),
         }),
-        { memory: 'tight', cpu: 'at_limit' },
+        { memory: 'tight', cpu: 'at_limit', job_busy_ratio: 1 },
       ),
       workvm('wvm-0000000e', sample(now - 120_000, { ...IN_VM, host_mem_bytes: 4 * GIB }), null, true),
       workvm(
@@ -330,11 +330,14 @@ describe('device load', () => {
     expect(fresh.getByTestId('load.vm.host')).toHaveTextContent('3.60 cores');
     expect(fresh.getByTestId('load.vm.assigned')).toHaveTextContent('4');
     expect(fresh.getByTestId('load.vm.busy')).toHaveTextContent('92%');
+    // the figure the badge was judged on: the share of the 3 vCPUs its jobs may use (#374)
+    expect(fresh.getByTestId('load.vm.job-busy')).toHaveTextContent('Busy of the job limit (vCPUs − 1)100%');
     expect(fresh.getByTestId('load.vm.cpu-wait')).toHaveTextContent('25.3%');
     expect(fresh.getByTestId('load.vm.load')).toHaveTextContent('7.50');
     const unprobed = within(vmRow('wvm-0000000f'));
     expect(unprobed.getByTestId('load.vm.status')).toHaveTextContent('CPU: unavailable');
     expect(unprobed.getByTestId('load.vm.busy')).toHaveTextContent('unavailable');
+    expect(unprobed.getByTestId('load.vm.job-busy')).toHaveTextContent('unavailable');
     // arrow keys move the choice back to RAM
     fireEvent.keyDown(screen.getByTestId('load.mode.cpu'), { key: 'ArrowLeft' });
     expect(screen.getByTestId('load.mode.ram')).toHaveAttribute('aria-checked', 'true');
@@ -402,6 +405,8 @@ describe('status badges on the monitoring tree', () => {
     });
     expect(within(work).getByTestId('monitoring.workvm.status.memory')).toHaveTextContent('RAM: tight');
     expect(within(work).getByTestId('monitoring.workvm.status.cpu')).toHaveTextContent('CPU: at the limit');
+    expect(within(work).getByTestId('monitoring.workvm.job-busy')).toHaveTextContent('100%');
+    expect(within(vm).queryByTestId('monitoring.vm.job-busy')).toBeNull(); // a workgroup VM has no job limit
     // no levels: no badge; a failed CPU probe: not measurable
     const unprobed = screen.getAllByTestId('monitoring.workvm').find((node) => node.dataset.workvm === 'wvm-0000000f')!;
     expect(within(unprobed).queryByTestId('monitoring.workvm.status.memory')).toBeNull();

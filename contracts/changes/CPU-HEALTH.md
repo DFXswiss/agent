@@ -37,6 +37,14 @@ device load are read from the newest sample only (no series).
 `api/monitoring-overview.response.json`: every item of `vms` and `workvms` gets the optional `status`
 (`api/objects.json#/$defs/vm_status`: `memory` and `cpu`, each `ok`, `tight`, `at_limit` or null), every item of
 `sessions` the optional `vm_id` (the workgroup VM the session lives in, null without one). An older hub omits them.
+A work VM's `status` adds the optional `job_busy_ratio` (0..1 or null): the busy share of the vCPUs its jobs may use
+(vCPUs - 1, #374), the figure its CPU level was judged on.
+
+## Live `metrics` frames: status and memory alerts of the sample (additive)
+
+`ws/sse/objects.json#/$defs/data_metrics`: an item of a VM or work VM gets the optional `status`
+(`api/objects.json#/$defs/vm_status`) and `memory_alerts` of that sample, so the web replaces the badge together with
+the values. An older hub omits them; the web then keeps the item's status of the last overview read.
 
 ## Job timeline: the job's CPU time (changed before release)
 

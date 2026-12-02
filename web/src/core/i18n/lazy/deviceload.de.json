@@ -35,6 +35,7 @@
   "vm.host-cpu": "Genutzte Kerne auf dem Host",
   "vm.vcpus": "Zugewiesene vCPUs",
   "vm.busy": "Ausgelastet",
+  "vm.job-busy": "Ausgelastet am Job-Limit (vCPUs − 1)",
   "vm.cpu-wait": "CPU-Wartezeit",
   "vm.load": "Last (1 min)",
   "vm.load.value": "{load} auf {vcpus} vCPUs",

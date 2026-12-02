@@ -1609,6 +1609,7 @@
    "/$defs/metric_sample/properties/cpu_psi_some_avg10/anyOf/0/maximum": "integer",
    "/$defs/metric_sample/properties/load1/anyOf/0/maximum": "integer",
    "/$defs/metric_sample/properties/vcpus/anyOf/0/maximum": "integer",
+   "/$defs/vm_status/properties/job_busy_ratio/anyOf/0/maximum": "integer",
    "/$defs/memory_alerts/maxItems": "answer",
    "/$defs/metric_sample/properties/mem_psi_full_avg10/anyOf/0/maximum": "integer",
    "/$defs/metric_sample/properties/mem_psi_some_avg10/anyOf/0/maximum": "integer",

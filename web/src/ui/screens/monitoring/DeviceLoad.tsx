@@ -255,6 +255,11 @@ function CpuValues({ row }: { readonly row: LoadVmRow }) {
       <Metric label={t('deviceload.vm.busy')} testId="load.vm.busy">
         {or(cpu.busy, units.percent)}
       </Metric>
+      {row.of === 'workvm' && (
+        <Metric label={t('deviceload.vm.job-busy')} testId="load.vm.job-busy">
+          {or(cpu.jobBusy, units.percent)}
+        </Metric>
+      )}
       <Metric label={t('deviceload.vm.cpu-wait')} testId="load.vm.cpu-wait">
         {or(cpu.wait, units.percent)}
       </Metric>

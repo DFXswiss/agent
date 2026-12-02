@@ -1173,6 +1173,19 @@
         },
         "cpu": {
           "$ref": "#/$defs/vm_status_level"
+        },
+        "job_busy_ratio": {
+          "description": "work VM only (optional): the busy share the CPU level was judged on - the share of the vCPUs its jobs may use (vCPUs - 1, #374), 0..1; null without a measured busy share",
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [

@@ -197,6 +197,21 @@ def test_show_of_a_work_vm_job_carries_its_memory_timeline(tool: Tool, hub: HubF
     }
     assert tool.run("test", "show", "j-0000000000cc", "--session", session)[1]["memory"] is None
     assert tool.run("test", "show", "j-0000000000dd", "--session", session)[1]["error"] == "not_found"
+    # CPU-HEALTH: a CI check's job has no `workvm.run` event, only its timeline (named by the audit row `ci.job`)
+    ci = {**timeline, "job_id": "j-0000000000ee", "task_id": task, "session_id": session}
+    ci["samples"] = [[0, None, 4096, None, None, 10], [5000, None, None, None, None, None]]
+    views(hub).jobs["j-0000000000ee"] = ci
+    code, shown = tool.run("test", "show", "j-0000000000ee", "--task", task)
+    assert code == 0, shown
+    assert (shown["task_id"], shown["job"], shown["memory"]["job_id"]) == (task, None, "j-0000000000ee")
+    # a point that lacks only the job's bytes was measured; only the point without any value was missed
+    assert (shown["memory"]["summary"]["points"], shown["memory"]["summary"]["missing"]) == (2, 1)
+    assert tool.run("test", "show", "j-0000000000ee", "--session", session)[1]["job"] is None
+    # a timeline of another task or session is not this task's job
+    views(hub).jobs["j-0000000000ee"] = {**ci, "session_id": "01930000-0000-7000-8000-0000000000ff"}
+    assert tool.run("test", "show", "j-0000000000ee", "--session", session)[1]["error"] == "not_found"
+    views(hub).jobs["j-0000000000ee"] = {**ci, "task_id": "01930000-0000-7000-8000-0000000000fe"}
+    assert tool.run("test", "show", "j-0000000000ee", "--task", task)[1]["error"] == "not_found"
 
 
 def test_place_refusals(tool: Tool, hub: HubFake, account: User) -> None:

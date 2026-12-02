@@ -6,13 +6,15 @@
 // - a work VM or workgroup ("session") VM shows what it holds on the device (`host_mem_bytes`, `host_cpu_ratio`), what
 //   it was given (`mem_limit_bytes`, `vcpus`) and its status with the values measured inside it (`vmRam`, `vmCpu`). A
 //   VM without a fresh sample (none, older than `STALE_MS`, or the hub's stale flag) has no value at all, and one whose
-//   probe did not answer has no in-VM value: those are null - shown as "unavailable", never as 0;
+//   probe did not answer has no in-VM value: those are null - shown as "unavailable", never as 0. A work VM also
+//   shows the busy share of the vCPUs its jobs may use, the figure its CPU status was judged on (`jobBusy`);
 // - a work VM names its task and what runs in it now (`runningJob`); a workgroup VM the tasks of the sessions that live
 //   in it (`sessions[].vm_id`, `tasksByVm`).
 import {
   CPU_PARTS,
   type DeviceLoad,
   freshness,
+  jobBusyOf,
   type JobKind,
   type MonitoredSession,
   type MonitoredVm,
@@ -80,7 +82,13 @@ export interface VmCpu {
   readonly host: number | null;
   readonly vcpus: number | null;
   readonly status: StatusLevel | null;
+  /** The busy share of all the VM's vCPUs. */
   readonly busy: number | null;
+  /**
+   * A work VM: the busy share of the vCPUs its jobs may use (vCPUs - 1, #374), the figure the hub judged the CPU
+   * status on; null for a workgroup VM or an older hub.
+   */
+  readonly jobBusy: number | null;
   /** CPU pressure inside the VM (share of the last 10 s some task waited for a CPU). */
   readonly wait: number | null;
   readonly load1: number | null;
@@ -94,9 +102,9 @@ const NO_RAM: VmRam = {
   availableShare: null,
   oomKills: null,
 };
-const NO_CPU: VmCpu = { host: null, vcpus: null, status: null, busy: null, wait: null, load1: null };
+const NO_CPU: VmCpu = { host: null, vcpus: null, status: null, busy: null, jobBusy: null, wait: null, load1: null };
 
-const statusOf = (status: VmStatus | null, part: keyof VmStatus): StatusLevel | null =>
+const statusOf = (status: VmStatus | null, part: 'memory' | 'cpu'): StatusLevel | null =>
   status === null ? null : status[part];
 
 /** Whether the VM has a fresh sample at `now` (module comment). */
@@ -132,6 +140,7 @@ export function vmCpu(item: AnyVm, now: number): VmCpu {
     vcpus: sample.vcpus ?? null,
     status: statusOf(item.status, 'cpu'),
     busy: sample.cpu_busy_ratio ?? null,
+    jobBusy: jobBusyOf(item),
     wait: sample.cpu_psi_some_avg10 ?? null,
     load1: sample.load1 ?? null,
   };

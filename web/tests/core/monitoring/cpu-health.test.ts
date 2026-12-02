@@ -13,7 +13,17 @@ import {
   parseJobTimeline,
   type JobSample,
 } from '../../../src/core/monitoring/job';
-import { cpuHealth, isDeviceLoad, isSample, parseOverview, vmStatus } from '../../../src/core/monitoring/overview';
+import {
+  applySamples,
+  carryOver,
+  cpuHealth,
+  frameSamples,
+  isDeviceLoad,
+  isSample,
+  jobBusyOf,
+  parseOverview,
+  vmStatus,
+} from '../../../src/core/monitoring/overview';
 import { chartData, chartsOf, CPU_CHARTS, CPU_METRIC_UNITS, type Point } from '../../../src/core/monitoring/series';
 import { formatLoad } from '../../../src/core/monitoring/units';
 import { WEB_DIR } from '../../helpers';
@@ -93,8 +103,58 @@ describe('status of a VM and a work VM, the VM of a session', () => {
     const overview = parseOverview(JSON.parse(readFileSync(FIXTURE, 'utf8')));
     expect(overview.devices[0]!.latest!.device_load!.cpu.cores).toBe(10);
     expect(overview.vms[0]!.status).toEqual({ memory: 'ok', cpu: 'ok' });
-    expect(overview.workvms[0]!.status).toEqual({ memory: 'tight', cpu: 'at_limit' });
+    expect(overview.workvms[0]!.status).toEqual({ memory: 'tight', cpu: 'at_limit', job_busy_ratio: 1 });
     expect(overview.workvms[0]!.latest).toMatchObject({ job_kind: 'exec', job_id: 'j-0a1b2c3d4e5f', vcpus: 4 });
+  });
+
+  it('reads the busy share of a work VM job limit, a malformed one as none', () => {
+    expect(vmStatus({ memory: 'ok', cpu: 'tight', job_busy_ratio: 0.8 })).toEqual({
+      memory: 'ok',
+      cpu: 'tight',
+      job_busy_ratio: 0.8,
+    });
+    expect(vmStatus({ memory: 'ok', cpu: null, job_busy_ratio: null })!.job_busy_ratio).toBeNull();
+    expect(vmStatus({ memory: 'ok', cpu: 'ok', job_busy_ratio: 1.5 })!.job_busy_ratio).toBeNull();
+    expect(vmStatus({ memory: 'ok', cpu: 'ok', job_busy_ratio: '0.5' })!.job_busy_ratio).toBeNull();
+    const overview = parseOverview(JSON.parse(readFileSync(FIXTURE, 'utf8')));
+    expect(jobBusyOf(overview.workvms[0]!)).toBe(1); // 92 % of 4 vCPUs is above the 3 its jobs may use
+    expect(jobBusyOf(overview.vms[0]!)).toBeNull();
+    expect(jobBusyOf(overview.devices[0]!)).toBeNull();
+  });
+
+  it('takes the status and alerts of a live sample with it, and keeps them over an older read', () => {
+    const overview = parseOverview(JSON.parse(readFileSync(FIXTURE, 'utf8')));
+    const work = overview.workvms[0]!;
+    const vm = overview.vms[0]!;
+    const later = Date.parse(work.latest!.ts) + 15_000;
+    const frame = {
+      samples: [
+        {
+          entity_kind: 'workvm',
+          entity_id: work.workvm_id,
+          sample: sample(later, { cpu_busy_ratio: 0.3, vcpus: 4, cpu_probe: 'ok' }),
+          status: { memory: 'ok', cpu: 'ok', job_busy_ratio: 0.4 },
+          memory_alerts: [],
+        },
+        // an older hub: the sample without its status keeps the item's
+        { entity_kind: 'vm', entity_id: vm.vm_id, sample: sample(Date.parse(vm.latest!.ts) + 15_000) },
+        { entity_kind: 'device', entity_id: 'x', sample: { ts: 'broken' } },
+      ],
+    };
+    const live = frameSamples(frame);
+    expect(live).toHaveLength(2);
+    expect(live[0]!.status).toEqual({ memory: 'ok', cpu: 'ok', job_busy_ratio: 0.4 });
+    const applied = applySamples(overview, live).overview;
+    expect(applied.workvms[0]!.status).toEqual({ memory: 'ok', cpu: 'ok', job_busy_ratio: 0.4 });
+    expect(applied.workvms[0]!.memory_alerts).toEqual([]);
+    expect(applied.workvms[0]!.latest!.cpu_busy_ratio).toBe(0.3);
+    expect(applied.vms[0]!.status).toEqual(vm.status);
+    // a read that is older than the live sample keeps the live sample and the status that belongs to it
+    const carried = carryOver(applied, overview);
+    expect(carried.workvms[0]!.latest!.ts).toBe(applied.workvms[0]!.latest!.ts);
+    expect(carried.workvms[0]!.status).toEqual({ memory: 'ok', cpu: 'ok', job_busy_ratio: 0.4 });
+    // a frame with the same sample again changes nothing
+    expect(applySamples(applied, live).overview).toBe(applied);
   });
 
   it('gives an older hub no status and keeps the vm_id of a session when named', () => {

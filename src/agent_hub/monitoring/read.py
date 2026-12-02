@@ -262,11 +262,14 @@ def job_busy(busy: float, vcpus: int | None) -> float:
 
 def vm_status(
     sample: Mapping[str, Any] | None, alerts: Sequence[str], now: datetime, kind: str = "vm"
-) -> dict[str, str | None]:
+) -> dict[str, Any]:
     """The memory and CPU status of a VM or work VM (CPU-HEALTH, DEVICE-LOAD): `ok`, `tight` or `at_limit` from its
     newest sample (thresholds in the constants above; a memory alert is `at_limit`; a work VM's busy share against its
-    job limit, `job_busy`), null when that sample is stale or was not measured - never a guess."""
-    found: dict[str, str | None] = {"memory": None, "cpu": None}
+    job limit, `job_busy`, which a work VM's status names as `job_busy_ratio` so the page shows the figure the level was
+    judged on), null when that sample is stale or was not measured - never a guess."""
+    found: dict[str, Any] = {"memory": None, "cpu": None}
+    if kind == "workvm":
+        found["job_busy_ratio"] = None
     if sample is None or is_stale(sample, now):
         return found
     if sample.get("mem_probe") == "ok":
@@ -279,6 +282,7 @@ def vm_status(
         busy, some = sample["cpu_busy_ratio"], sample["cpu_psi_some_avg10"]
         if kind == "workvm" and busy is not None:
             busy = job_busy(busy, sample["vcpus"])
+            found["job_busy_ratio"] = round(busy, 4)
 
         def over(busy_limit: float, pressure_limit: float) -> bool:
             return (busy is not None and busy > busy_limit) or (some is not None and some > pressure_limit)

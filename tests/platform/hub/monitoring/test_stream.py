@@ -68,6 +68,30 @@ def test_frames_carry_fresh_samples_to_the_orgs_that_see_them(watch: Watch, publ
     assert own["sample"]["cpu_ratio"] == 2.5
 
 
+def test_a_vm_s_frame_carries_the_status_of_its_sample(watch: Watch, published: MemoryPublisher) -> None:
+    """CPU-HEALTH: a live VM or work VM sample comes with the status and memory alerts of that very sample, as the
+    overview computes them, so the page never shows a new value beside an older badge; a device has none."""
+    measured: dict[str, Any] = {
+        "mem_total_bytes": 1000,
+        "mem_available_bytes": 50,
+        "mem_psi_some_avg10": 0.0,
+        "mem_probe": "ok",
+    }
+    cpu: dict[str, Any] = {"cpu_busy_ratio": 0.6, "cpu_psi_some_avg10": 0.0, "vcpus": 4, "cpu_probe": "ok"}
+    vm = watch.vm(watch.own, watch.mine.default_wg)
+    _, session = watch.session(watch.own, watch.mine.default_wg)
+    watch.sample("vm", vm, watch.own, **measured, **cpu)
+    roomy = {**measured, "mem_available_bytes": 600}
+    watch.sample("workvm", "wvm-0a1b2c3d", watch.own, session=session, **roomy, **cpu)
+    watch.sample("device", watch.own.id, watch.own)
+    publish_metrics(watch.hub.app.state.hub)
+    found = {sample["entity_id"]: sample for item in metrics(published) for sample in item.data["samples"]}
+    assert (found[vm]["status"], found[vm]["memory_alerts"]) == ({"memory": "at_limit", "cpu": "ok"}, ["available_low"])
+    workvm = found["wvm-0a1b2c3d"]
+    assert (workvm["status"], workvm["memory_alerts"]) == ({"memory": "ok", "cpu": "tight", "job_busy_ratio": 0.8}, [])
+    assert "status" not in found[watch.own.id]
+
+
 def test_the_stream_filter_lets_a_member_see_only_readable_frames(watch: Watch, published: MemoryPublisher) -> None:
     watch.sample("device", watch.own.id, watch.own)
     for wg in (watch.mine.default_wg, watch.hidden):

@@ -1,8 +1,9 @@
 // The memory health of a VM and a work VM on its row (06-web.md section 9.1, 08-monitoring.md sections 1 and 4.1): the
 // badge of the hub's `memory_alerts` with its reasons, and the values MemAvailable of MemTotal and the memory pressure
 // (PSI some / full over 10 s) measured inside the guest. An older hub sends neither: no badge and no values. The same
-// for the CPU health (CPU-HEALTH): busy share, CPU pressure, load of the vCPUs.
-import { cpuHealth, type MemoryAlert, memoryHealth, type Sampled } from '../../../core/monitoring/overview';
+// for the CPU health (CPU-HEALTH): busy share, CPU pressure, load of the vCPUs, and for a work VM the busy share of
+// the vCPUs its jobs may use, which its CPU status was judged on.
+import { cpuHealth, jobBusyOf, type MemoryAlert, memoryHealth, type Sampled } from '../../../core/monitoring/overview';
 import { useI18n } from '../../i18n';
 import '../../../core/i18n/lazy/deviceload';
 import { Metric, orNone } from './parts';
@@ -64,6 +65,7 @@ export function CpuValues(props: { readonly item: Sampled; readonly prefix: stri
   const { t } = useI18n();
   const units = useUnits();
   const health = cpuHealth(props.item.latest);
+  const jobBusy = jobBusyOf(props.item);
   if (health === null) return null;
   if (health.probe === 'unavailable')
     return (
@@ -76,6 +78,11 @@ export function CpuValues(props: { readonly item: Sampled; readonly prefix: stri
       <Metric label={t('deviceload.vm.busy')} testId={`${props.prefix}.cpu-health`}>
         {orNone(health.busy, units.percent)}
       </Metric>
+      {jobBusy !== null && (
+        <Metric label={t('deviceload.vm.job-busy')} testId={`${props.prefix}.job-busy`}>
+          {units.percent(jobBusy)}
+        </Metric>
+      )}
       <Metric label={t('deviceload.vm.cpu-wait')} testId={`${props.prefix}.cpu-wait`}>
         {orNone(health.psiSome, units.percent)}
       </Metric>
