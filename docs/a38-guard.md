@@ -591,7 +591,7 @@ Read what the guard recorded before inferring a blocker from queue states or che
 
 Reasons that need a change on the branch rather than an approval:
 
-- `policy classifies workflow jobs absent from the current head`: the base policy names a workflow job the head does not have, usually because the branch is behind its base. Bring the branch up to date with its base; a maintainer approval does not clear this reason.
+- `policy classifies workflow jobs absent from the current head`: the base policy names a workflow job the head does not have, usually because the branch is behind its base. Bring the branch up to date with its base. Do not clear it with a maintainer approval: an approval makes the head's outdated `.github/a38.json` the active policy and also lets the pull request's workflow and `.github/pr-guard.json` changes through ([Approving a policy migration](#approving-a-policy-migration)).
 
 To reassess one pull request now, dispatch the default-branch workflow once with the input `pr`, for example `gh workflow run a38-guard.yml --repo OWNER/NAME -f pr=N`. That needs Actions write access on the target repository. A review approval starts no guard run and the schedule may run late; do not post a recheck comment instead (see [Statuses and events](#statuses-and-events)).
 
