@@ -34,5 +34,6 @@ The hub cannot restore an identity (it never holds one). Operator-assisted recov
 
 ## 3. Prevention (tell users)
 - Pair agents only from your own computer, only right after asking your agent to connect.
-- Disconnect agents you no longer use; the list shows your one main orchestrator, the ones it replaced and when each
-  was last used. Pairing a new one with your passkey disconnects the old one at once.
+- Disconnect agents you no longer use; the list shows every orchestrator of yours (local and on the platform) with its
+  kind, computer and last use. Pairing a new one disconnects no other one (ADR-432): a suspected stolen agent key is
+  ended only by "Disconnect" on that entry (or `agents revoke`), or by "Disconnect all agents".
