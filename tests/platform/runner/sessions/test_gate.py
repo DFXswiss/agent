@@ -67,11 +67,13 @@ def test_a_brake_lets_at_most_its_number_run_the_others_wait_in_order() -> None:
             "start_queued kind=start session_id=s4 position=3 running=2",
         ]
         clock.now += 1.25
+        # the oldest request that still waits; it clears once nothing waits (review of HOT-42)
+        assert gate.state() == QueueState(running=2, waiting=3, longest_wait_s=1.25)
         release.set()
         await asyncio.gather(*tasks)
         assert order == ["s0", "s1", "s2", "s3", "s4"]
         assert "start_admitted kind=start session_id=s2 waited_ms=1250" in lines
-        assert gate.state() == QueueState(running=0, waiting=0, longest_wait_s=1.25)
+        assert gate.state() == QueueState(running=0, waiting=0, longest_wait_s=0.0)
 
     asyncio.run(body())
 

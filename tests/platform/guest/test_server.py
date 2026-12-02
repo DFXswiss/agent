@@ -240,7 +240,7 @@ def waits_for_the_runner(context: Any, request: Request) -> Response:
 def test_calls_waiting_for_a_slow_runner_leave_handlers_for_the_handshake(
     guest_config: GuestConfig, short_tmp: Path
 ) -> None:
-    """HOT-42, vm-39b49870 on 1 December: the runner answered the reads slowly, every one of the 64 handlers of the
+    """HOT-42, one workgroup VM on 1 December: the runner answered the reads slowly, every one of the 64 handlers of the
     VM's API process waited for it, and the starting agent's `initialize`/`tools/list` got `503` - `tools_ready`
     minutes late at a load of 40 %. The handlers are now measured on the VM (`capacity`, no fixed number): 100 calls
     that wait for the runner all keep waiting - none is refused - and a request that never waits is answered."""

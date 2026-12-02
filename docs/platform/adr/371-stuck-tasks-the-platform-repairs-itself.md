@@ -141,8 +141,8 @@ What existed (and is reused, not duplicated):
   answered too slowly, the notice addon's decision hook failed 21 times, the guest ended six working sessions with
   `failed`/`hook_unavailable` and stopped their units – and the runner logged six `record_skipped kind=session.state
   error=ValueError`, so hub and runner kept them `working`; the owner's requirement, in short: the runner never
-  discards a state report of the guest, an unreadable one makes the session failed, never working). The cause: the runner's own list of
-  failure reasons (`agent_runner.sessions.records.FAILURE_REASONS`) lacked `hook_unavailable` (and `device_failed`,
+  discards a state report of the guest, an unreadable one makes the session failed, never working). The cause: the
+  runner's own list of failure reasons (`agent_runner.sessions.records.FAILURE_REASONS`) lacked `hook_unavailable` (and `device_failed`,
   `stalled`), so `advance` refused the guest's report. The list now equals `contracts/enums/session-failure-reasons.json`
   (a test compares them), and a `session.state` report of a session on the VM that cannot be read or applied ends the
   session `failed`/`guest_unreachable` (fact line `runner.journal state_unreadable`) instead of being skipped; §1 starts

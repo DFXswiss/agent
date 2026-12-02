@@ -122,8 +122,20 @@ class ApiSockHandler(socketserver.StreamRequestHandler):
         return {"id": ident, "ok": True, "result": result}
 
 
-class _Gone(Exception):
-    """A pooled connection the other end closed while it was idle (end of file instead of an answer)."""
+def _gone(connection: _Connection) -> bool:
+    """Whether the other end closed an idle pooled connection (a peek without waiting reads the end of file or fails);
+    nothing is read from a live one."""
+    sock = connection.socket
+    timeout = sock.gettimeout()
+    try:
+        sock.setblocking(False)
+        return sock.recv(1, socket.MSG_PEEK) == b""
+    except BlockingIOError:
+        return False
+    except OSError:
+        return True
+    finally:
+        sock.settimeout(timeout)
 
 
 class _Connection:
@@ -187,23 +199,32 @@ class ApiClient:
                 connection, reused = self._acquire(limit, fresh=fresh)
             except OSError:
                 raise ApiSockError("unavailable") from None
+            if reused and _gone(connection):
+                # a pooled connection whose other end went away while it was idle (the control process started
+                # again): nothing was sent on it - the pool is emptied and a new connection is taken (HOT-42)
+                connection.close()
+                self.close()
+                fresh = True
+                continue
             try:
                 connection.socket.sendall(request)
-                line = connection.reader.readline(MAX_LINE + 1)
-                if not line and reused:
-                    raise _Gone
-                answer = parse_json(line)
-                if not isinstance(answer, dict) or answer.get("id") != ident:
-                    raise ValueError("answer does not match the request")
-            except (_Gone, BrokenPipeError, ConnectionResetError):
+            except (BrokenPipeError, ConnectionResetError):
+                # the send itself failed: the request did not reach the control process, once more on a new one
                 connection.close()
                 if reused:
-                    # a pooled connection whose other end went away while it was idle (the control process started
-                    # again): the request never reached it - it is sent once more on a new connection (HOT-42)
                     self.close()
                     fresh = True
                     continue
                 raise ApiSockError("unavailable") from None
+            except OSError:
+                connection.close()
+                raise ApiSockError("unavailable") from None
+            try:
+                # once sent, the op may have run: an end of file or a reset now is `unavailable`, never a resend
+                # (an `append` must not run twice; review of HOT-42)
+                answer = parse_json(connection.reader.readline(MAX_LINE + 1))
+                if not isinstance(answer, dict) or answer.get("id") != ident:
+                    raise ValueError("answer does not match the request")
             except (OSError, ValueError):
                 connection.close()
                 raise ApiSockError("unavailable") from None
