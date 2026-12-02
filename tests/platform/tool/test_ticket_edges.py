@@ -150,6 +150,33 @@ def test_import_people_and_labels() -> None:
     assert _reason(error) == "labels_too_many"
 
 
+def test_person_names_prefer_the_person_and_fall_back_to_its_agent() -> None:
+    class Principal:
+        def __init__(self, kind: str) -> None:
+            self.kind = kind
+
+    class State:
+        def __init__(self) -> None:
+            kinds = {"u1": "user", "a1": "agent", "a2": "agent", "d1": "device"}
+            self.principals = {principal: Principal(kind) for principal, kind in kinds.items()}
+
+        def acting(self, principal: str) -> str:
+            return {"a1": "u1", "a2": "u2"}.get(principal, principal)
+
+    class Directory:
+        def __init__(self) -> None:
+            self.state = State()
+            self.members = {"u1": "Ada", "a1": "Ada's agent", "a2": "Bob", "d1": "Mac", "gone": "Old"}
+
+        def org_log(self, _org: str) -> Directory:
+            return self
+
+        def names(self, _org: str) -> Directory:
+            return self
+
+    assert tickets.person_names(Directory(), ORG) == {"u1": "Ada", "u2": "Bob"}  # type: ignore[arg-type]
+
+
 def test_checks_the_parser_guards(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(PlatformError) as error:
         taskviews.view_save(None, ORG, "X", mode="board")  # type: ignore[arg-type]

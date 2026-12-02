@@ -35,7 +35,7 @@ from dataclasses import dataclass
 from typing import Any, cast
 from urllib.parse import parse_qsl, urlencode
 
-from agent_platform import customfields, identities, tickets
+from agent_platform import customfields, identities, labels, tickets
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
@@ -264,7 +264,12 @@ def _org_rows(account: Account, org: str, wgs: list[str], query: Dashboard) -> l
     hub = dict(parse_qsl(tickets.list_query(account, org, query.filters).lstrip("&")))
     sealed = query.filters is not None and query.filters.sealed()
     names = account.names(org).workgroups
-    label = tickets.label_of(account, org, query.filters)
+    label = None
+    if query.filters is not None and query.filters.label is not None:
+        # over several organizations: one without that label has no task with it
+        label = labels.find(labels.labels(account, org), query.filters.label)
+        if label is None:
+            return []
     rows: list[dict[str, Any]] = []
     for wg in wgs:
         metas_of = metas(account, org, wg)

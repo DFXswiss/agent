@@ -100,18 +100,72 @@ def test_view_arguments() -> None:
     for wrong in ("", "title,title", "title,x"):
         _refused("column_invalid", taskviews.parse_columns, wrong)
     assert taskviews.parse_widths(["title=300", "number=40"]) == {"title": 300, "number": 40}
-    for width in ("title=39", "title=2001", "title=x", "title", "nope=100"):
+    assert taskviews.parse_widths(["title=20", "number=2000"]) == {"title": 20, "number": 2000}
+    for width in ("title=19", "title=2001", "title=x", "title", "nope=100"):
         with pytest.raises(PlatformError):
             taskviews.parse_widths([width])
+
+
+INTEGER = {"id": F1, "name": "Severity", "type": "integer"}
+DATE = {"id": F1, "name": "Due", "type": "date"}
+CHOICE = {"id": F1, "name": "Phase", "type": "multi", "options": [{"id": O1, "label": "Fix"}]}
+
+
+def test_field_filters() -> None:
+    assert taskviews.field_filter(INTEGER, "1..5") == {"min": 1, "max": 5}
+    assert taskviews.field_filter(INTEGER, "..5") == {"max": 5}
+    assert taskviews.field_filter(INTEGER, "3") == {"min": 3, "max": 3}
+    assert taskviews.field_filter(DATE, "2026-01-01..") == {"from": "2026-01-01"}
+    assert taskviews.field_filter(CHOICE, "fix;Fix") == {"options": [O1]}
+    assert taskviews.field_filter({"type": "bool"}, "Ja") == {"bool": "yes"}
+    assert taskviews.field_filter({"type": "bool"}, "nein") == {"bool": "no"}
+    assert taskviews.field_filter({"type": "bool"}, "EMPTY") == {"bool": "empty"}
+    assert taskviews.field_filter({"type": "text"}, " sec ") == {"text": "sec"}
+    for field, spec in (
+        (INTEGER, ".."),
+        (INTEGER, "x..3"),
+        (INTEGER, str(2**60)),
+        (DATE, "2026-02-30"),
+        (CHOICE, ";"),
+        ({"type": "bool"}, "maybe"),
+        ({"type": "text"}, " "),
+    ):
+        _refused("field_filter_invalid", taskviews.field_filter, field, spec)
+    _refused("option_unknown", taskviews.field_filter, CHOICE, "Other")
+
+
+def test_rows_against_the_filters_of_a_view() -> None:
+    row = {"org_id": A, "wg_id": B, "labels": [L1, C], "values": {F1: 3, F2: [O1]}}
+    assert taskviews.row_matches(row, {})
+    assert taskviews.row_matches(row, {"orgs": [A], "workgroups": [B], "labels": [L1]})
+    assert not taskviews.row_matches(row, {"orgs": [C]})
+    assert not taskviews.row_matches(row, {"workgroups": [C]})
+    assert not taskviews.row_matches(row, {"labels": [L1, F1]})  # every one of them
+    assert taskviews.row_matches(row, {"fields": {F1: {"min": 1, "max": 3}, F2: {"options": [O1]}, C: "x"}})
+    assert not taskviews.row_matches(row, {"fields": {F1: {"min": 4}}})
+    assert not taskviews.row_matches({**row, "fields_locked": True}, {"fields": {F1: {"min": 1}}})
+    match = taskviews.value_matches
+    assert match({"bool": "empty"}, None)
+    assert not match({"bool": "empty"}, False)
+    assert match({"bool": "no"}, False)
+    assert not match({"bool": "yes"}, None)
+    assert not match({"max": 3}, "3")
+    assert match({"from": "2026-01-01", "to": "2026-12-31"}, "2026-06-01")
+    assert not match({"from": "2026-01-01"}, "2025-12-31")
+    assert not match({"to": "2026-01-01"}, 3)
+    assert match({"options": [O1]}, O1)
+    assert not match({"options": [O1]}, None)
+    assert match({"text": "SEC"}, "sec-001")
+    assert not match({"text": "x"}, 3)
 
 
 def test_the_dashboard_of_a_view() -> None:
     view = {
         **VIEW,
-        "filters": {"status": "todo", "repo": "o/r", "labels": [L1, 3], "mine": True, "search": "x", "fields": {}},
+        "filters": {"status": "todo", "github_repo": "o/r", "overview": "no_agent", "mine": True, "search": "x"},
         "sort": {"column": "urgency", "direction": "desc"},
     }
-    query, wanted, ignored = taskviews.dashboard("org", view)
+    query, ignored = taskviews.dashboard("org", view)
     assert (query.org, query.wg, query.mine, query.search, query.order, query.details) == (
         "org",
         None,
@@ -121,10 +175,10 @@ def test_the_dashboard_of_a_view() -> None:
         True,
     )
     assert query.filters is not None
-    assert (query.filters.status, query.filters.github_repo) == ("todo", "o/r")
-    assert (wanted, ignored) == ([L1], ["fields"])
-    plain, wanted, ignored = taskviews.dashboard("org", {**VIEW, "filters": {"wg": A}, "sort": VIEW["sort"]})
-    assert (plain.org, plain.wg, plain.filters, plain.order, wanted, ignored) == (None, A, None, "activity", [], [])
+    assert (query.filters.status, query.filters.github_repo, query.filters.overview) == ("todo", "o/r", "no-agent")
+    assert ignored == []
+    plain, ignored = taskviews.dashboard("org", {**VIEW, "filters": {"orgs": [A], "later": 1}, "sort": VIEW["sort"]})
+    assert (plain.org, plain.filters, plain.order, ignored) == (None, None, "activity", ["later"])
 
 
 def test_cells_and_their_order() -> None:
@@ -142,10 +196,10 @@ def test_cells_and_their_order() -> None:
         "labels": [L1, "gone"],
         "values": {F1: O1},
     }
-    assert taskviews.cell(row, "repository", names) == "o/r"
-    assert taskviews.cell(row, "person", names) == "Ada"
-    assert taskviews.cell({**row, "assignee_id": "u2"}, "person", names) == "u2"
-    assert taskviews.cell({**row, "assignee_id": None}, "person", names) is None
+    assert taskviews.cell(row, "github_repo", names) == "o/r"
+    assert taskviews.cell(row, "assignee", names) == "Ada"
+    assert taskviews.cell({**row, "assignee_id": "u2"}, "assignee", names) == "u2"
+    assert taskviews.cell({**row, "assignee_id": None}, "assignee", names) is None
     assert taskviews.cell(row, "labels", names) == ["security", "gone"]
     assert taskviews.cell(row, f"field:{F1}", names) == "Fix"
     assert taskviews.cell(row, f"field:{F2}", names) is None
@@ -165,6 +219,10 @@ def test_cells_and_their_order() -> None:
     empty = [{**row, "task_id": A, "labels": []}, {**row, "task_id": B}]
     assert [item["task_id"] for item in taskviews.projected(empty, view, names)] == [B, A]
     assert taskviews.projected(rows[:1], view, names) == [{"task_id": A, "number": 2, "title": "T"}]
+    # codes in their order, not by their text
+    view["sort"] = {"column": "urgency", "direction": "desc"}
+    urgent = [{**row, "task_id": task, "urgency": code} for task, code in ((A, "low"), (B, "urgent"), (C, "normal"))]
+    assert [item["task_id"] for item in taskviews.projected(urgent, view, names)] == [B, C, A]
 
 
 # --- the import file ---
@@ -423,8 +481,15 @@ def test_history_from_the_audit_rows() -> None:
         ("topic", "not recorded", B),
     ]
     captured = _join()
-    captured.audit([_row("2026-12-01T10:00:00.000Z", "task.create", {"origin": "browser", "captured": True})])
-    assert [e["new"] for e in captured.sorted()] == ["captured", "todo"]
+    captured.audit(
+        [
+            _row("2026-12-01T10:00:00.000Z", "task.close", {"by": "hub"}, actor_kind="hub", actor_id=None),
+            _row("2026-12-01T10:00:01.000Z", "task.create", {"origin": "browser", "captured": True}),
+        ]
+    )
+    # the creation comes first; an actor without an ID has no name
+    shown = [(e["new"], e["actor"]) for e in captured.sorted()]
+    assert shown == [("captured", "Ada"), ("todo", "Ada"), ("closed", None)]
 
 
 def _event(seq: int, kind: str, body: dict[str, Any] | None, author: str = "u1") -> dict[str, Any]:

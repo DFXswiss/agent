@@ -56,15 +56,20 @@ def labels(account: Account, org: str) -> dict[str, Label]:
     return newest_labels(open_item(account, org, (ORG, org), item, ring=ring) for item in items)
 
 
+def find(found: Mapping[str, Label], ref: str) -> str | None:
+    """The ID of the label named `ref` (its ID, or its name case-insensitive), None when there is none."""
+    return next((key for key, label in found.items() if key == ref or folded(label["name"]) == folded(ref)), None)
+
+
 def resolve(found: Mapping[str, Label], ref: str, *, offered: bool = False) -> str:
-    """The ID of the label named `ref` (its ID, or its name case-insensitive); `label_unknown` otherwise, and
-    `label_archived` for an archived one when it is to be `offered` for a new use."""
-    for label_id, label in found.items():
-        if label_id == ref or folded(label["name"]) == folded(ref):
-            if offered and label["archived"]:
-                raise invalid("label_archived")
-            return label_id
-    raise invalid("label_unknown")
+    """The ID of the label named `ref` (`find`); `label_unknown` otherwise, and `label_archived` for an archived one
+    when it is to be `offered` for a new use."""
+    label_id = find(found, ref)
+    if label_id is None:
+        raise invalid("label_unknown")
+    if offered and found[label_id]["archived"]:
+        raise invalid("label_archived")
+    return label_id
 
 
 def named(found: Mapping[str, Label], ids: Iterable[str]) -> list[dict[str, Any]]:

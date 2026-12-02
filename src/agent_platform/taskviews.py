@@ -1,27 +1,28 @@
 """Saved views of the task dashboard in the agent tool (ADR-455 sections 5 and 6; twin of the web's "Views" beside the
 switch "List | Table"): `task view save|list|apply|delete`.
 
-A view is a sealed org-scope `view.profile` event with the view ID as `ref` and the body `{name, shared, mode, filters,
-columns, sort, widths?, deleted?}`: `mode` `list` or `table`; `filters` the dashboard's filters (`wg`, `state`,
-`overview`, `status`, `urgency`, `assignee`, `topic`, `github_org`, `repo`, `labels`, `mine`, `search`; a filter the
-tool does not know - a custom field filter of the web, for example - is kept and named in `ignored_filters` when
-applied);
-`columns` the ordered column keys (`COLUMNS` and `field:<field id>`); `sort` `{column, direction}`; `widths` column key
--> pixels.
+A view is a sealed org-scope `view.profile` event (`body_view_profile` of `contracts/events/objects.json`) with the view
+ID as `ref` and the body `{name, shared, mode, filters, columns, sort, widths?, deleted?}`: `mode` `list` or `table`;
+`filters` the dashboard's filters (`view_filters`: `orgs`, `workgroups`, `state`, `overview`, `status`, `urgency`,
+`assignee`, `topic`, `github_org`, `github_repo`, `labels` - every one of them -, `fields` - field ID -> `{min, max,
+from, to, options, bool, text}` -, `mine`, `search`; a filter this tool does not know is named in `ignored_filters`
+when applied); `columns` the ordered column keys (`COLUMNS` and `field:<field id>`); `sort` `{column, direction}`;
+`widths` column key -> 20-2000 pixels.
 
 - **Owned by its author:** the first event of a `ref` names its owner; the newest event of that `ref` by the owner (or
   an agent account of the owner's person) wins, any other is ignored. `deleted: true` removes it from the lists.
 - **Private or shared:** `shared: false` lists it only for its owner, `shared: true` for every member. Private means
   "not listed for others": it is sealed under the organization key, so hidden from the hub, not from a member.
-- **Apply** runs the dashboard (`task overview`) of the view's organization with its filters (status, urgency, person
-  and topic at the hub; repository, labels, search and "only mine" here) and answers its rows projected to the view's
-  columns, sorted by its sort column (a hub order where there is one, else here; empty values last).
+- **Apply** runs the dashboard (`task overview`) with the view's filters (status, urgency, person and topic at the hub;
+  organizations, workgroups, repository, labels, custom fields, search and "only mine" here) and answers its rows
+  projected to the view's columns, sorted by its sort column (a hub order where there is one, else here; empty values
+  last).
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 from agent_platform import customfields, labels, tickets
@@ -30,7 +31,7 @@ from agent_platform.commands import Context, Tree
 from agent_platform.customfields import folded, invalid, new_kind_events, posted
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import open_item, seal, uuid_argument
-from agent_platform.sessions import OPEN, TASK_STATES, Dashboard, task_overview
+from agent_platform.sessions import TASK_STATES, Dashboard, task_overview
 from agent_runner.crypto.ids import is_uuid7, uuid7
 from agent_runner.crypto.log.state import ORG
 
@@ -42,23 +43,25 @@ COLUMNS = (
     "title",
     "status",
     "urgency",
-    "person",
+    "assignee",
     "topic",
     "github_org",
-    "repository",
+    "github_repo",
     "labels",
     "workgroup",
     "created",
-    "last_activity",
+    "activity",
 )
 FIELD_PREFIX = "field:"
-DEFAULT_COLUMNS = ("number", "title", "status", "urgency", "person", "topic")
-DEFAULT_SORT = {"column": "last_activity", "direction": "desc"}
-HUB_ORDERS = {"last_activity": "activity", "created": "created", "urgency": "urgency"}
+DEFAULT_COLUMNS = ("number", "title", "status", "urgency", "assignee", "topic")
+DEFAULT_SORT = {"column": "activity", "direction": "desc"}
+HUB_ORDERS = {"activity": "activity", "created": "created", "urgency": "urgency"}
 NAME_RE = re.compile("[^\r\n]{1,100}")
-WIDTH_MIN, WIDTH_MAX = 40, 2000
+SEARCH_RE = re.compile("[^\r\n]{1,200}")
+WIDTH_MIN, WIDTH_MAX = 20, 2000
 FILTER_KEYS = (
-    "wg",
+    "orgs",
+    "workgroups",
     "state",
     "overview",
     "status",
@@ -66,11 +69,15 @@ FILTER_KEYS = (
     "assignee",
     "topic",
     "github_org",
-    "repo",
+    "github_repo",
     "labels",
+    "fields",
     "mine",
     "search",
 )
+RANKS: dict[str, tuple[str, ...]] = {"urgency": tickets.URGENCIES, "status": tickets.STATUSES}
+"""Columns of codes sorted in their order (low before urgent, todo before completed), not by their text."""
+RANGE = ".."
 ROW_KEYS = {
     "number": "number",
     "title": "title",
@@ -78,10 +85,10 @@ ROW_KEYS = {
     "urgency": "urgency",
     "topic": "topic",
     "github_org": "github_org",
-    "repository": "github_repo",
+    "github_repo": "github_repo",
     "workgroup": "workgroup",
     "created": "created_at",
-    "last_activity": "last_activity_at",
+    "activity": "last_activity_at",
 }
 
 
@@ -183,6 +190,9 @@ def view_list(account: Account, org: str) -> dict[str, Any]:
     return {"org_id": org, "views": rows}
 
 
+# --- the arguments of `task view save` ---
+
+
 def parse_sort(text: str | None) -> dict[str, str]:
     """`--sort column:asc|desc` (default the latest activity first)."""
     if text is None:
@@ -214,34 +224,125 @@ def parse_widths(given: Iterable[str]) -> dict[str, int]:
     return found
 
 
+def _bounds(spec: str, parse: Any) -> dict[str, Any]:
+    """`a..b` (either side may be empty) or one value `a` (both bounds) as parsed bounds."""
+    low, sep, high = spec.partition(RANGE)
+    if not sep:
+        high = low
+    found = {"low": parse(low.strip()) if low.strip() else None, "high": parse(high.strip()) if high.strip() else None}
+    if found["low"] is None and found["high"] is None:
+        raise invalid("field_filter_invalid")
+    return found
+
+
+def _integer(text: str) -> int:
+    try:
+        value = int(text)
+    except ValueError:
+        raise invalid("field_filter_invalid") from None
+    if not customfields.fits({"type": "integer"}, value):
+        raise invalid("field_filter_invalid")
+    return value
+
+
+def _date(text: str) -> str:
+    if not customfields.fits({"type": "date"}, text):
+        raise invalid("field_filter_invalid")
+    return text
+
+
+def field_filter(field: Mapping[str, Any], spec: str) -> dict[str, Any]:
+    """The `view_field_filter` of `--field-filter <name>=<spec>`: `min..max` for an integer field, `from..to` for a
+    date field (either side may be empty; one value is both), option labels separated by `;` for a choice field (any
+    of them), yes/no/empty for a yes/no field, a text that the value contains for a text field."""
+    kind = field["type"]
+    if kind in ("integer", "date"):
+        bounds = _bounds(spec, _integer if kind == "integer" else _date)
+        names = ("min", "max") if kind == "integer" else ("from", "to")
+        pairs = zip(names, (bounds["low"], bounds["high"]), strict=True)
+        return {name: value for name, value in pairs if value is not None}
+    if kind in customfields.CHOICES:
+        options = [customfields.find_option(field, part)["id"] for part in spec.split(";") if part.strip()]
+        if not options:
+            raise invalid("field_filter_invalid")
+        return {"options": list(dict.fromkeys(options))}
+    if kind == "bool":
+        if folded(spec) == "empty":
+            return {"bool": "empty"}
+        flag = customfields.yes_no(spec)
+        if flag is None:
+            raise invalid("field_filter_invalid")
+        return {"bool": "yes" if flag else "no"}
+    text = spec.strip()
+    if not customfields.fits({"type": "text"}, text):
+        raise invalid("field_filter_invalid")
+    return {"text": text}
+
+
+def field_filters(account: Account, org: str, topic: str | None, given: Sequence[str]) -> dict[str, dict[str, Any]]:
+    """Field ID -> filter of `--field-filter <name>=<spec>` (the fields of the view's topic when it names one, else of
+    every topic of the organization; a name two topics share is `field_ambiguous`)."""
+    if not given:
+        return {}
+    defined = customfields.definitions(account, org)
+    fields = defined.get(topic, []) if topic not in (None, tickets.NONE) else [f for fs in defined.values() for f in fs]
+    found: dict[str, dict[str, Any]] = {}
+    for name, spec in customfields.assignments(given):
+        matches = [field for field in fields if field["id"] == name or folded(field["name"]) == folded(name)]
+        if len(matches) > 1:
+            raise invalid("field_ambiguous")
+        if not matches:
+            raise invalid("field_unknown")
+        found[matches[0]["id"]] = field_filter(matches[0], spec)
+    return found
+
+
+def _ids(values: Sequence[str], known: Iterable[str], reason: str) -> list[str]:
+    found = list(dict.fromkeys(uuid_argument(value) for value in values))
+    if not set(found) <= set(known):
+        raise invalid(reason)
+    return found
+
+
 def checked_filters(account: Account, org: str, given: Mapping[str, Any]) -> dict[str, Any]:
-    """The filters of `task view save` as the view stores them (None and empty ones left out; labels as IDs)."""
+    """The filters of `task view save` as the view stores them (`view_filters`; empty ones left out, labels and
+    custom fields as IDs)."""
     found: dict[str, Any] = {}
-    if given.get("wg") is not None:
-        wg = uuid_argument(str(given["wg"]))
-        if wg not in account.org_log(org).state.workgroups:
-            raise invalid("wg_not_in_org")
-        found["wg"] = wg
+    if given.get("orgs"):
+        found["orgs"] = _ids(given["orgs"], [str(o["org_id"]) for o in account.me()["orgs"]], "org_unknown")
+    if given.get("workgroups"):
+        places = found.get("orgs") or [org]
+        known = [wg for place in places for wg in account.org_log(place).state.workgroups]
+        found["workgroups"] = _ids(given["workgroups"], known, "wg_not_in_org")
     if given.get("state") is not None:
-        if given["state"] not in (OPEN, *TASK_STATES):
+        if given["state"] not in TASK_STATES:
             raise invalid("state_invalid")
         found["state"] = given["state"]
-    hub = tickets.Filters(
-        status=given.get("status"),
-        urgency=given.get("urgency"),
-        assignee=given.get("assignee"),
-        topic=given.get("topic"),
-        overview=given.get("overview"),
-    ).query(account, org)
-    found.update({key: value.replace("_", "-") if key == "overview" else value for key, value in hub.items()})
-    for key in ("github_org", "repo", "search"):
-        if given.get(key):
-            found[key] = str(given[key])
+    found.update(
+        tickets.Filters(
+            status=given.get("status"),
+            urgency=given.get("urgency"),
+            assignee=given.get("assignee"),
+            topic=given.get("topic"),
+            overview=given.get("overview"),
+        ).query(account, org)
+    )
+    github = {key: str(given[key]) for key in ("github_org", "github_repo") if given.get(key)}
+    tickets.checked_meta(github)  # the forms of `task.meta`
+    found.update(github)
     if given.get("labels"):
-        known = labels.labels(account, org)
-        found["labels"] = list(dict.fromkeys(labels.resolve(known, name) for name in given["labels"]))
+        known_labels = labels.labels(account, org)
+        found["labels"] = list(dict.fromkeys(labels.resolve(known_labels, name) for name in given["labels"]))
+    fields = field_filters(account, org, found.get("topic"), given.get("fields") or [])
+    if fields:
+        found["fields"] = fields
     if given.get("mine"):
         found["mine"] = True
+    if given.get("search"):
+        search = str(given["search"]).strip()
+        if SEARCH_RE.fullmatch(search) is None:
+            raise invalid("search_invalid")
+        found["search"] = search
     return found
 
 
@@ -300,22 +401,26 @@ def view_delete(account: Account, org: str, view: str) -> dict[str, Any]:
     return {"org_id": org, "view_id": ref, "deleted": True}
 
 
-def dashboard(org: str, view: Mapping[str, Any]) -> tuple[Dashboard, list[str], list[str]]:
-    """The dashboard query of a view, the label IDs it filters by (applied to the rows) and the filters it ignores."""
+# --- applying a view ---
+
+
+def dashboard(org: str, view: Mapping[str, Any]) -> tuple[Dashboard, list[str]]:
+    """The dashboard query of a view (its organization, or every organization when it names `orgs`, which are then
+    applied to the rows) and the filters it ignores."""
     filters = view["filters"]
     ignored = sorted(key for key in filters if key not in FILTER_KEYS)
+    overview = filters.get("overview")
     found = tickets.Filters(
         status=filters.get("status"),
         urgency=filters.get("urgency"),
         assignee=filters.get("assignee"),
         topic=filters.get("topic"),
         github_org=filters.get("github_org"),
-        github_repo=filters.get("repo"),
-        overview=filters.get("overview"),
+        github_repo=filters.get("github_repo"),
+        overview=overview.replace("_", "-") if isinstance(overview, str) else None,
     )
     query = Dashboard(
-        org=None if filters.get("wg") else org,
-        wg=filters.get("wg"),
+        org=None if filters.get("orgs") else org,
         state=filters.get("state"),
         mine=filters.get("mine") is True,
         search=str(filters.get("search") or ""),
@@ -323,15 +428,49 @@ def dashboard(org: str, view: Mapping[str, Any]) -> tuple[Dashboard, list[str], 
         order=HUB_ORDERS.get(view["sort"]["column"], "activity"),
         details=True,
     )
-    wanted = [str(label) for label in filters.get("labels") or [] if isinstance(label, str)]
-    return query, wanted, ignored
+    return query, ignored
+
+
+def value_matches(rule: Mapping[str, Any], value: object) -> bool:
+    """Whether a custom field value passes a `view_field_filter` (every key of it)."""
+    checks: list[bool] = []
+    if "bool" in rule:
+        checks.append(value is None if rule["bool"] == "empty" else value is (rule["bool"] == "yes"))
+    if "min" in rule or "max" in rule:
+        number = value if customfields.fits({"type": "integer"}, value) else None
+        checks.append(number is not None and rule.get("min", number) <= number <= rule.get("max", number))
+    if "from" in rule or "to" in rule:
+        day = value if isinstance(value, str) and customfields.fits({"type": "date"}, value) else None
+        checks.append(day is not None and rule.get("from", day) <= day <= rule.get("to", day))
+    if "options" in rule:
+        held = set(value) if isinstance(value, list) else {value}
+        checks.append(bool(held & set(rule["options"])))
+    if "text" in rule:
+        checks.append(isinstance(value, str) and folded(rule["text"]) in folded(value))
+    return all(checks)
+
+
+def row_matches(row: Mapping[str, Any], filters: Mapping[str, Any]) -> bool:
+    """The filters a view applies to the dashboard's rows here: organizations, workgroups, labels (every one) and
+    custom fields (a row whose values are locked passes no field filter)."""
+    if filters.get("orgs") and row.get("org_id") not in filters["orgs"]:
+        return False
+    if filters.get("workgroups") and row.get("wg_id") not in filters["workgroups"]:
+        return False
+    if not set(filters.get("labels") or []) <= set(row.get("labels", [])):
+        return False
+    rules = filters.get("fields") or {}
+    if rules and row.get("fields_locked"):
+        return False
+    values = row.get("values", {})
+    return all(value_matches(rule, values.get(field)) for field, rule in rules.items() if isinstance(rule, dict))
 
 
 def cell(row: Mapping[str, Any], column: str, names: Mapping[str, Any]) -> object:
     """The value of `column` for a dashboard row (`names`: people, labels and field definitions)."""
     if column in ROW_KEYS:
         return row.get(ROW_KEYS[column])
-    if column == "person":
+    if column == "assignee":
         person = row.get("assignee_id")
         return names["people"].get(person, person) if isinstance(person, str) else None
     if column == "labels":
@@ -360,7 +499,11 @@ def projected(rows: list[dict[str, Any]], view: Mapping[str, Any], names: Mappin
         {"task_id": row["task_id"], **{column: cell(row, column, names) for column in view["columns"]}} for row in rows
     ]
     sort = view["sort"]
-    keyed = [(cell(row, sort["column"], names), item) for row, item in zip(rows, shown, strict=True)]
+    ranks = RANKS.get(sort["column"], ())
+    keyed = [
+        (ranks.index(value) if value in ranks else value, item)
+        for value, item in ((cell(row, sort["column"], names), item) for row, item in zip(rows, shown, strict=True))
+    ]
     present = [pair for pair in keyed if pair[0] is not None and pair[0] != []]
     empty = [item for value, item in keyed if value is None or value == []]
     present.sort(key=lambda pair: sort_key(pair[0]), reverse=sort["direction"] == "desc")
@@ -372,12 +515,12 @@ def view_apply(account: Account, org: str, view: str) -> dict[str, Any]:
     found = listed(views(account, uuid_argument(org)))
     ref = find_view(found, view)
     chosen = found[ref]
-    query, wanted, ignored = dashboard(org, chosen)
+    query, ignored = dashboard(org, chosen)
     result = task_overview(account, query)
-    rows = [row for row in result["tasks"] if not wanted or set(wanted) & set(row.get("labels", []))]
+    rows = [row for row in result["tasks"] if row_matches(row, chosen["filters"])]
     defined = customfields.definitions(account, org)
     names = {
-        "people": account.names(org).members,
+        "people": tickets.person_names(account, org),
         "labels": labels.labels(account, org),
         "fields": {field["id"]: field for fields in defined.values() for field in fields},
     }
@@ -396,7 +539,8 @@ def view_apply(account: Account, org: str, view: str) -> dict[str, Any]:
 
 def _filters(args: Any) -> dict[str, Any]:
     return {
-        "wg": args.wg,
+        "orgs": args.filter_org or [],
+        "workgroups": args.wg or [],
         "state": args.state,
         "overview": args.overview,
         "status": args.status,
@@ -404,8 +548,9 @@ def _filters(args: Any) -> dict[str, Any]:
         "assignee": args.assignee,
         "topic": args.topic,
         "github_org": args.github_org,
-        "repo": args.repo,
+        "github_repo": args.repo,
         "labels": args.label or [],
+        "fields": args.field_filter or [],
         "mine": args.mine,
         "search": args.search,
     }
@@ -452,16 +597,17 @@ def register(tree: Tree) -> None:
         words="ansicht speichern tabelle spalten filter sortierung teilen view save table columns filter sort share",
         then="agent-platform task view apply --org <org_id> --view Security",
     )
-    sub.add_argument("--org", required=True)
+    sub.add_argument("--org", required=True, help="the organization that keeps the view")
     sub.add_argument("--name", required=True, help="one line, at most 100 characters")
     sub.add_argument("--view", help="replace this view of the user's own (its ID or name) instead of a new one")
     sub.add_argument("--shared", action="store_true", help="list it for every member (default only for the user)")
     sub.add_argument("--mode", choices=MODES, help="list or table (default table when --columns is given)")
     sub.add_argument("--columns", help=f"column keys, comma-separated: {', '.join(COLUMNS)}, field:<field_id>")
-    sub.add_argument("--sort", help="column:asc or column:desc (default last_activity:desc)")
-    sub.add_argument("--width", action="append", metavar="COLUMN=PIXELS", help="a column's width, repeatable")
-    sub.add_argument("--wg", help="only this workgroup")
-    sub.add_argument("--state", choices=[*TASK_STATES, OPEN])
+    sub.add_argument("--sort", help="column:asc or column:desc (default activity:desc)")
+    sub.add_argument("--width", action="append", metavar="COLUMN=PIXELS", help="a column's width (20-2000), repeatable")
+    sub.add_argument("--filter-org", action="append", metavar="ORG_ID", help="only these organizations, repeatable")
+    sub.add_argument("--wg", action="append", metavar="WG_ID", help="only these workgroups, repeatable")
+    sub.add_argument("--state", choices=TASK_STATES)
     sub.add_argument("--overview", choices=tickets.OVERVIEWS)
     sub.add_argument("--status", choices=tickets.STATUSES)
     sub.add_argument("--urgency", choices=tickets.URGENCIES)
@@ -469,7 +615,13 @@ def register(tree: Tree) -> None:
     sub.add_argument("--topic", help="a topic ID, or none")
     sub.add_argument("--github-org")
     sub.add_argument("--repo", help="owner/name")
-    sub.add_argument("--label", action="append", help="a label's name or ID, repeatable (tasks with any of them)")
+    sub.add_argument("--label", action="append", help="a label's name or ID, repeatable (tasks with every one of them)")
+    sub.add_argument(
+        "--field-filter",
+        action="append",
+        metavar="NAME=SPEC",
+        help="a custom field: min..max, from..to, option;option, yes|no|empty or a text; repeatable",
+    )
     sub.add_argument("--mine", action="store_true", help="only tasks the user created")
     sub.add_argument("--search", help="part of the title")
     sub = tree.command(

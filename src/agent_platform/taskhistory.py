@@ -68,12 +68,19 @@ class Join:
 
     def __init__(self, account: Account, org: str) -> None:
         self.state = account.org_log(org).state
-        self.people = account.names(org).members
+        self.people = tickets.person_names(account, org)
         self.topics = tickets.topics(account, org)
         self.defined = customfields.definitions(account, org)
         self.fields = {field["id"]: field for fields in self.defined.values() for field in fields}
         self.labels = labels.labels(account, org)
-        self.entries: list[tuple[Any, int, dict[str, Any]]] = []
+        self.entries: list[tuple[int, Any, int, dict[str, Any]]] = []
+
+    def name_of(self, principal: object) -> str | None:
+        """The person's name of a user, or of the person an agent account acts for (None when unknown)."""
+        if not isinstance(principal, str):
+            return None
+        person = self.state.acting(principal) if principal in self.state.principals else principal
+        return self.people.get(person)
 
     def person(self, user: object) -> object:
         return self.people.get(user, user) if isinstance(user, str) else user
@@ -98,11 +105,12 @@ class Join:
             "new": change[1],
             "source": extra["source"],
         }
-        self.entries.append((parse_time(at), len(self.entries), entry))
+        self.entries.append((0 if extra.get("creation") else 1, parse_time(at), len(self.entries), entry))
 
     def sorted(self) -> list[dict[str, Any]]:
-        """Oldest first; entries of the same time in the order they were added (audit rows before events)."""
-        return [entry for _when, _n, entry in sorted(self.entries, key=lambda item: (item[0], item[1]))]
+        """The creation first (its sealed first `task.meta` is signed a moment before the hub's audit row), then oldest
+        first; entries of the same time in the order they were added (audit rows before events)."""
+        return [item[-1] for item in sorted(self.entries, key=lambda item: item[:3])]
 
     # --- the audit rows ---
 
@@ -112,7 +120,7 @@ class Join:
         return {
             "actor_id": row.get("actor_id"),
             "actor_kind": kind,
-            "actor": self.people.get(person) if isinstance(person, str) else None,
+            "actor": self.name_of(person),
             "by_agent": kind in AGENT_ACTORS or isinstance(row.get("agent_id"), str),
         }
 
@@ -123,13 +131,14 @@ class Join:
             at = row["at"]
             if action == "task.create":
                 made = "imported" if detail.get("imported") else "captured" if detail.get("captured") else "created"
-                self.add(at, actor, "task", (None, made), source="audit")
+                self.add(at, actor, "task", (None, made), source="audit", creation=True)
                 current["status"] = "todo" if made != "created" else "inProgress"
                 if "urgency" in detail:  # a hub of ADR-455 records the initial values
                     current.update({key: detail.get(key) for key in ("urgency", "assignee_id", "topic_id")})
                 for key, name in PLAIN.items():
                     if current[key] not in (None, NOT_RECORDED):
-                        self.add(at, actor, name, (None, self.plain(key, current[key])), source="audit")
+                        initial = (None, self.plain(key, current[key]))
+                        self.add(at, actor, name, initial, source="audit", creation=True)
             elif action == "task.fields":
                 for key, name in PLAIN.items():
                     if key in detail:
@@ -150,11 +159,10 @@ class Join:
     def event_actor(self, author: str) -> dict[str, Any]:
         principal = self.state.principals.get(author)
         kind = principal.kind if principal is not None else None
-        person = self.state.acting(author) if principal is not None else None
         return {
             "actor_id": author,
             "actor_kind": kind,
-            "actor": self.people.get(person) if isinstance(person, str) else None,
+            "actor": self.name_of(author) if principal is not None else None,
             "by_agent": kind == AGENT,
         }
 

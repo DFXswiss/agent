@@ -390,9 +390,10 @@ Saved views keep the dashboard's filters, columns and sort on the hub (private, 
 
 ```sh
 agent-platform task view save --org <org_id> --name "Security" --shared --topic <topic_id> --sort number:asc
-# --columns number,title,status,urgency,person,topic,github_org,repository,labels,workgroup,created,last_activity
-# or field:<field_id>; --mode list|table, --width <column>=<pixels>, the filters of task overview, --view <own view>
-# to replace one
+# --columns number,title,status,urgency,assignee,topic,github_org,github_repo,labels,workgroup,created,activity
+# or field:<field_id>; --mode list|table, --width <column>=<pixels>, the filters of task overview (--wg and --label
+# repeatable, --filter-org), --field-filter "Severity=3..7" (also from..to, option;option, yes|no|empty, a text),
+# --view <own view> to replace one
 agent-platform task view list --org <org_id>
 agent-platform task view apply --org <org_id> --view Security    # the rows of the view's columns, in its sort
 agent-platform task view delete --org <org_id> --view Security

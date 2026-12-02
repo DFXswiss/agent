@@ -54,7 +54,7 @@ def test_custom_fields_and_labels(real: RealHub) -> None:
     assert list(ids) == ["ID", "Dringlichkeit", "Aktiv", "Phase"]
     for argv, reason in (
         (("--name", "id", "--type", "text"), "field_name_taken"),
-        (("--name", "X", "--type", "single"), "options_invalid"),
+        (("--name", "X", "--type", "integer", "--min", "5", "--max", "1"), "field_range_invalid"),
         (("--name", "X", "--type", "text", "--min", "1"), "field_range_invalid"),
     ):
         assert _error(ada, "topic", "field", "add", "--org", org, "--topic", topic, *argv) == (
@@ -222,7 +222,7 @@ def test_links_and_history(real: RealHub) -> None:
         "link_self",
     )
     removed = run_ok(ada.tool, "task", "unlink", "--task", two, "--link", made["link_id"])
-    assert removed == {"ok": True, "task_id": two, "link_id": made["link_id"], "removed": True}
+    assert (removed["task_id"], removed["link_id"], removed["removed"]) == (two, made["link_id"], True)
     assert _error(ada, "task", "unlink", "--task", two, "--link", made["link_id"]) == ("not_found", "link_unknown")
 
     run_ok(ada.tool, "task", "edit", "--task", one, "--title", "One, renamed", "--repo", "example-org/app")
@@ -293,7 +293,7 @@ def test_saved_views(real: RealHub) -> None:
         bob.tool, "task", "capture", "--wg", wg, "--title", "Bob's", "--topic", topic, "--field", "ID=SEC-900"
     )
     run_ok(bob.tool, "task", "close", "--task", str(bobs["task_id"]))
-    columns = f"field:{ids['ID']},title,urgency,labels,person,repository,number"
+    columns = f"field:{ids['ID']},title,urgency,labels,assignee,github_repo,number"
     shared = run_ok(
         ada.tool,
         "task",
@@ -319,14 +319,18 @@ def test_saved_views(real: RealHub) -> None:
         "table",
         {"topic": topic, "labels": [shared["filters"]["labels"][0]]},
     )
-    private = run_ok(ada.tool, "task", "view", "save", "--org", org, "--name", "Mine", "--mine", "--state", "open")
-    assert private["mode"] == "list"
+    private = run_ok(ada.tool, "task", "view", "save", "--org", org, "--name", "Mine", "--mine")
+    assert (private["mode"], private["filters"], private["sort"]) == (
+        "list",
+        {"mine": True},
+        {"column": "activity", "direction": "desc"},
+    )
     applied = run_ok(ada.tool, "task", "view", "apply", "--org", org, "--view", "security")
     assert [row[f"field:{ids['ID']}"] for row in applied["rows"]] == ["SEC-001", "SEC-002", "SEC-010"]
     assert applied["rows"][0]["labels"] == ["security"]
     assert applied["columns"] == columns.split(",")
     assert applied["ignored_filters"] == []
-    assert len(run_ok(ada.tool, "task", "view", "apply", "--org", org, "--view", "Mine")["rows"]) == 4
+    assert len(run_ok(ada.tool, "task", "view", "apply", "--org", org, "--view", "Mine")["rows"]) == 5
     assert [view["name"] for view in run_ok(ada.tool, "task", "view", "list", "--org", org)["views"]] == [
         "Mine",
         "Security",
@@ -367,7 +371,8 @@ def test_saved_views(real: RealHub) -> None:
         row["title"]
         for row in run_ok(ada.tool, "task", "view", "apply", "--org", org, "--view", shared["view_id"])["rows"]
     ]
-    assert names == ["Task SEC-001", "Task SEC-010", "Task SEC-002"]
+    # urgent, high, the two of normal urgency (Bob's and the hidden one), low
+    assert (len(names), names[:2], names[-1]) == (5, ["Task SEC-001", "Task SEC-010"], "Task SEC-002")
     run_ok(ada.tool, "task", "view", "delete", "--org", org, "--view", "Mine")
     assert [v["name"] for v in run_ok(ada.tool, "task", "view", "list", "--org", org)["views"]] == ["Security (desc)"]
     for argv, reason in (
@@ -378,8 +383,59 @@ def test_saved_views(real: RealHub) -> None:
     ):
         assert _error(ada, "task", "view", "save", "--org", org, *argv) == ("invalid_argument", reason), argv
     wg_view = run_ok(ada.tool, "task", "view", "save", "--org", org, "--name", "WG", "--wg", wg, "--status", "todo")
-    assert wg_view["filters"] == {"wg": wg, "status": "todo"}
+    assert wg_view["filters"] == {"workgroups": [wg], "status": "todo"}
     assert len(run_ok(ada.tool, "task", "view", "apply", "--org", org, "--view", "WG")["rows"]) == 4
+    # a custom field filter and the other filters of a view
+    fields = run_ok(
+        ada.tool,
+        "task",
+        "view",
+        "save",
+        "--org",
+        org,
+        "--name",
+        "Keys",
+        "--topic",
+        topic,
+        "--field-filter",
+        "ID=sec-00",
+        "--filter-org",
+        org,
+        "--assignee",
+        "none",
+        "--repo",
+        "example-org/app",
+        "--search",
+        "Task",
+        "--state",
+        "idle",
+        "--overview",
+        "no-agent",
+    )
+    assert fields["filters"] == {
+        "orgs": [org],
+        "state": "idle",
+        "overview": "no_agent",
+        "assignee": "none",
+        "topic": topic,
+        "github_repo": "example-org/app",
+        "fields": {ids["ID"]: {"text": "sec-00"}},
+        "search": "Task",
+    }
+    assert run_ok(ada.tool, "task", "view", "apply", "--org", org, "--view", "Keys")["rows"] == []
+    keys = ("--name", "Keys2", "--field-filter", "ID=sec-00", "--topic", topic)
+    run_ok(ada.tool, "task", "view", "save", "--org", org, *keys)
+    assert len(run_ok(ada.tool, "task", "view", "apply", "--org", org, "--view", "Keys2")["rows"]) == 2
+    # without a topic, a field name of two topics is ambiguous
+    other = str(run_ok(ada.tool, "topic", "create", "--org", org, "--name", "Other")["topic_id"])
+    run_ok(ada.tool, "topic", "field", "add", "--org", org, "--topic", other, "--name", "id", "--type", "text")
+    for argv, reason in (
+        (("--field-filter", "ID=x"), "field_ambiguous"),
+        (("--field-filter", "Nope=1"), "field_unknown"),
+        (("--filter-org", "01930000-0000-7000-8000-000000000000"), "org_unknown"),
+        (("--search", "a\nb"), "search_invalid"),
+    ):
+        assert _error(ada, "task", "view", "save", "--org", org, "--name", "X", *argv) == ("invalid_argument", reason)
 
 
 CSV = """ID,title,Dringlichkeit,Aktiv,assignee,status,repo,labels,Notes
@@ -456,8 +512,9 @@ def test_import(real: RealHub, tmp_path: Path) -> None:
         ("update", ["labels"]),
         ("unchanged", []),
     ]
-    now = run_ok(ada.tool, "task", "show", "--task", created["SEC-001"])["task"]
-    assert (now["title"], now["assignee_id"], {r["name"]: r["value"] for r in now["fields"]}["Dringlichkeit"]) == (
+    shown = run_ok(ada.tool, "task", "show", "--task", created["SEC-001"])
+    now = shown["task"]
+    assert (shown["title"], now["assignee_id"], {r["name"]: r["value"] for r in now["fields"]}["Dringlichkeit"]) == (
         "Rotate all keys",
         bob.id,
         4,
@@ -472,7 +529,8 @@ def _import_more(ada: Person, place: tuple[str, str, str], task: str, tmp_path: 
     org, wg, topic = place
     # a file without some columns: only its columns count; a row without a key creates a task
     partial = tmp_path / "partial.json"
-    partial.write_text(json.dumps([{"ID": "SEC-003", "Dringlichkeit": "", "Aktiv": "yes"}, {"title": "No key"}]))
+    rows = [{"ID": "SEC-003", "Dringlichkeit": "", "Aktiv": "yes"}, {"title": "No key", "urgency": "High"}]
+    partial.write_text(json.dumps(rows), encoding="utf-8")
     done = run_ok(ada.tool, "task", "import", "--wg", wg, "--topic", topic, "--file", str(partial), "--apply")
     assert [(row["action"], row["changes"]) for row in done["rows"]] == [
         ("update", ["Dringlichkeit", "Aktiv"]),
@@ -480,6 +538,12 @@ def _import_more(ada: Person, place: tuple[str, str, str], task: str, tmp_path: 
     ]
     values = {r["name"]: r["value"] for r in run_ok(ada.tool, "task", "show", "--task", task)["task"]["fields"]}
     assert (values["Dringlichkeit"], values["Aktiv"]) == (None, True)
+    # only the title differs: no new custom fields
+    retitle = tmp_path / "retitle.json"
+    retitle.write_text(json.dumps([{"ID": "SEC-003", "title": "Remove all old tokens"}]), encoding="utf-8")
+    again = run_ok(ada.tool, "task", "import", "--wg", wg, "--topic", topic, "--file", str(retitle), "--apply")
+    assert [(row["action"], row["changes"]) for row in again["rows"]] == [("update", ["title"])]
+    assert run_ok(ada.tool, "task", "show", "--task", task)["title"] == "Remove all old tokens"
     # a key held by a task of another workgroup
     elsewhere = str(run_ok(ada.tool, "wg", "create", "--org", org, "--name", "Elsewhere")["wg_id"])
     run_ok(ada.tool, "task", "capture", "--wg", elsewhere, "--title", "Far", "--topic", topic, "--field", "ID=SEC-777")
@@ -531,7 +595,7 @@ def _import_errors(ada: Person, place: tuple[str, str], path: Path, tmp_path: Pa
     for argv, reason in (
         (("--file", str(tmp_path / "missing.csv")), "file_unreadable"),
         (("--file", str(path), "--key", "Dringlichkeit"), "key_invalid"),
-        (("--file", str(path), "--repo-owner", "-bad"), "github_org_invalid"),
+        (("--file", str(path), "--repo-owner", "bad_owner"), "github_org_invalid"),
     ):
         assert _error(ada, "task", "import", "--wg", wg, "--topic", topic, "--ignore-column", "notes", *argv) == (
             "invalid_argument",

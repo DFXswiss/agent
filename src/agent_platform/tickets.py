@@ -41,7 +41,7 @@ from agent_platform.hub import segment
 from agent_platform.orgs import find_org
 from agent_platform.reader import scope_events
 from agent_runner.crypto.ids import uuid7
-from agent_runner.crypto.log.state import ORG, USER, WG
+from agent_runner.crypto.log.state import AGENT, ORG, USER, WG
 
 STATUSES = ("todo", "inProgress", "completed")
 URGENCIES = ("low", "normal", "high", "urgent")
@@ -225,6 +225,21 @@ def row_fields(row: Mapping[str, Any], topic_names: Mapping[str, str]) -> dict[s
 
 
 # --- people ---
+
+
+def person_names(account: Account, org: str) -> dict[str, str]:
+    """User ID -> the name the member directory shows for that person: its own or an admin-given name, else the name
+    its agent account gave itself (an agent with an identity of its own, ADR-082, writes the profile of its user)."""
+    state = account.org_log(org).state
+    found: dict[str, str] = {}
+    agents: dict[str, str] = {}
+    for member, name in account.names(org).members.items():
+        principal = state.principals.get(member)
+        if principal is not None and principal.kind == USER:
+            found[member] = name
+        elif principal is not None and principal.kind == AGENT:
+            agents.setdefault(state.acting(member), name)
+    return {**agents, **found}
 
 
 def assignee_id(account: Account, org: str, value: str | None) -> str | None:

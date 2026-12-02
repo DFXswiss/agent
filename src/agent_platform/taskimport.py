@@ -39,7 +39,7 @@ from agent_platform.eventio import post_event, seal, uuid_argument
 from agent_platform.hub import segment
 from agent_platform.orgs import find_org
 from agent_runner.crypto.ids import uuid7
-from agent_runner.crypto.log.state import USER, WG
+from agent_runner.crypto.log.state import WG
 
 STANDARD = ("title", "description", "status", "urgency", "assignee", "repo", "labels")
 STATUS_WORDS = {
@@ -189,12 +189,7 @@ class Known:
         self.account, self.org, self.wg, self.topic = account, org, wg, topic
         self.fields = customfields.definitions(account, org, topic).get(topic, [])
         self.by_id = {item["id"]: item for item in self.fields}
-        state = account.org_log(org).state
-        self.people = {
-            member: name
-            for member, name in account.names(org).members.items()
-            if (found := state.member(member)) is not None and found.kind == USER
-        }
+        self.people = tickets.person_names(account, org)
         self.labels = labels.labels(account, org)
         self.tasks = customfields.topic_tasks(account, org, topic)
         self.meta = tickets.ticket_meta(account, org, wg)

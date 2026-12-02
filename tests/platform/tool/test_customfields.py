@@ -65,7 +65,7 @@ def test_checked_field_accepts_every_type() -> None:
         ({"id": F1, "name": "X", "type": "integer", "min": 5, "max": 4}, "field_range_invalid"),
         ({"id": F1, "name": "X", "type": "text", "options": []}, "options_invalid"),
         ({"id": F1, "name": "X", "type": "single"}, "options_invalid"),
-        ({"id": F1, "name": "X", "type": "single", "options": []}, "options_invalid"),
+        ({"id": F1, "name": "X", "type": "multi", "options": [{"id": O1, "label": "A"}] * 101}, "options_invalid"),
         ({"id": F1, "name": "X", "type": "single", "options": ["a"]}, "option_invalid"),
         ({"id": F1, "name": "X", "type": "single", "options": [{"id": "x", "label": "A"}]}, "option_invalid"),
         ({"id": F1, "name": "X", "type": "single", "options": [{"id": O1, "label": " "}]}, "option_invalid"),
@@ -112,10 +112,15 @@ def test_newest_definitions_and_values() -> None:
         {"task": task, "body": {"values": {"x": 1}}},
         {"task": task, "body": {"values": [], "labels": []}},
         {"task": other, "locked": True},
-        {"task": task, "body": {"labels": ["no"]}},
+        {"task": task, "body": {"values": {}, "labels": ["no"]}},
     ]
     assert cf.newest_values(stored) == {task: cf.Stored({F1: 3}, [L1]), other: cf.Stored({}, [], locked=True)}
-    assert cf.stored_values({}) == cf.EMPTY
+    assert cf.stored_values({"values": {}, "labels": []}) == cf.EMPTY
+    # both keys are required (`body_task_fields`)
+    assert cf.stored_values({"values": {}}) is None
+    assert cf.stored_values({"labels": []}) is None
+    too_many = {uuid7(): 1 for _ in range(cf.VALUES_MAX + 1)}
+    _refused("values_too_many", cf.write, None, ("o", "w", "t"), too_many, [])
 
 
 def test_find_field_and_option() -> None:
@@ -134,7 +139,7 @@ def test_new_and_changed_fields() -> None:
     number = cf.new_field(cf.FieldSpec(name="N", type="integer", min=1, max=3))
     assert (number["min"], number["max"]) == (1, 3)
     assert cf.new_field(cf.FieldSpec(name="K", type="text", unique=True))["unique"] is True
-    _refused("options_invalid", cf.new_field, cf.FieldSpec(name="P", type="single"))
+    assert cf.new_field(cf.FieldSpec(name="P", type="single"))["options"] == []  # options may follow later
     _refused("field_range_invalid", cf.new_field, cf.FieldSpec(name="T", type="text", min=1))
 
     changed = cf.changed_field(

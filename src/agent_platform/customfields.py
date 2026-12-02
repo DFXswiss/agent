@@ -43,11 +43,13 @@ VALUES_KIND = "task.fields"
 TYPES = ("integer", "single", "multi", "text", "date", "bool")
 CHOICES = ("single", "multi")
 NAME_RE = re.compile("[^\r\n]{1,60}")
-TEXT_RE = re.compile("[^\r\n]{0,1000}")
+TEXT_RE = re.compile("[^\r\n]{1,1000}")
 DATE_RE = re.compile("[0-9]{4}-[0-9]{2}-[0-9]{2}")
 FIELDS_MAX = 50
 OPTIONS_MAX = 100
 LABELS_MAX = 20
+VALUES_MAX = 100
+"""At most this many values in one `task.fields` (a task keeps the values of the topics it moved through)."""
 INTEGER_MAX = 2**53 - 1
 YES = ("yes", "ja", "true")
 NO = ("no", "nein", "false")
@@ -131,7 +133,7 @@ def _checked_options(field: Mapping[str, Any], kind: object) -> dict[str, list[d
         if options is not None:
             raise invalid("options_invalid")
         return {}
-    if not isinstance(options, list) or not 1 <= len(options) <= OPTIONS_MAX:
+    if not isinstance(options, list) or len(options) > OPTIONS_MAX:
         raise invalid("options_invalid")
     found = [_checked_option(option) for option in options]
     labels = [folded(option["label"]) for option in found]
@@ -382,7 +384,7 @@ EMPTY = Stored({}, [])
 
 def stored_values(body: Mapping[str, Any]) -> Stored | None:
     """The values and labels of an opened `task.fields` body, None when it does not fit."""
-    values, labels = body.get("values", {}), body.get("labels", [])
+    values, labels = body.get("values"), body.get("labels")  # both required (`body_task_fields`)
     if not isinstance(values, dict) or not isinstance(labels, list):
         return None
     if not all(is_uuid7(key) for key in values) or not all(is_uuid7(label) for label in labels):
@@ -530,6 +532,8 @@ def with_labels(current: Sequence[str], added: Iterable[str], removed: Iterable[
 def write(account: Account, place: tuple[str, str, str], values: Mapping[str, Any], labels: Sequence[str]) -> None:
     """A new `task.fields` with the full set for the task `place` = (org, wg, task)."""
     org, wg, task = place
+    if len(values) > VALUES_MAX:
+        raise invalid("values_too_many")
     body = {"values": dict(values), "labels": list(labels)}
     posted(account, seal(account, org, (WG, wg), VALUES_KIND, body, wg=wg, task=task))
 
