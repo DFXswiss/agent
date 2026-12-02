@@ -305,7 +305,8 @@ def register(tree: Tree) -> None:
         group,
         "history",
         _history,
-        'the course of "net free" per provider over 24 hours, 7, 30 or 90 days (the chart of "My subscriptions")',
+        'the course of "net free" per category and provider over 24 hours, 7, 30 or 90 days (the chart of'
+        ' "My subscriptions")',
         example="agent-platform subscriptions history --range 7d",
         words="verlauf netto frei kurve diagramm zeitraum abos history course net free chart range subscriptions",
     )
