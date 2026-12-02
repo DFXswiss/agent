@@ -4,7 +4,7 @@ sections 1, 4 and 6)."""
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -118,6 +118,24 @@ def test_a_work_vm_is_busy_against_its_job_limit(watch: Watch) -> None:
     # the status names the figure the level was judged on; the sample keeps the measured value
     assert workvm["status"] == {"memory": "ok", "cpu": "tight", "job_busy_ratio": 0.8}
     assert workvm["latest"]["cpu_busy_ratio"] == 0.6
+
+
+@pytest.mark.parametrize(
+    ("alerts", "expected"),
+    [
+        # an OOM kill within the window is `at_limit` though the newest sample could not measure the memory
+        (["oom_kill"], {"memory": "at_limit", "cpu": "ok"}),
+        # without an alert such a sample has no memory status, never a guess
+        ([], {"memory": None, "cpu": "ok"}),
+    ],
+)
+def test_an_alert_outlives_an_unmeasured_sample(alerts: list[str], expected: dict[str, str | None]) -> None:
+    now = datetime.now(UTC)
+    sample = {"ts": format_time(now - timedelta(seconds=5)), **MEMORY, "mem_probe": "unavailable", **CPU}
+    assert read.vm_status(sample, alerts, now) == expected
+    # a stale sample has no status at all, alert or not
+    stale = {**sample, "ts": format_time(now - timedelta(seconds=read.STALE_SECONDS + 30))}
+    assert read.vm_status(stale, alerts, now) == {"memory": None, "cpu": None}
 
 
 @pytest.mark.parametrize(

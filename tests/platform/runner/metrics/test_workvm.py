@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 
 from agent_guest.schema import SchemaSet
-from agent_runner.metrics import cpu, memory, outbox
+from agent_runner.metrics import cpu, memory, outbox, probes
 from agent_runner.metrics import vm as metrics_vm
 from agent_runner.metrics import workvm as workvm_metrics
 from agent_runner.metrics.vm import HostVm
@@ -208,7 +208,7 @@ def test_the_memory_probe_of_a_work_vm(answer: ShellResult | Exception, probe: s
         assert reading is None or reading.counters is None
     else:
         assert reading == cpu.parse_proc(FILES)
-    assert calls == [(list(memory.WORKVM_ARGV), memory.PROBE_TIMEOUT_S, memory.PROBE_LIMIT)]
+    assert calls == [(list(memory.WORKVM_ARGV), probes.PROBE_TIMEOUT_S, memory.PROBE_LIMIT)]
 
 
 def test_a_starting_work_vm_has_no_memory_probe(world: World, monkeypatch: pytest.MonkeyPatch) -> None:

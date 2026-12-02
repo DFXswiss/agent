@@ -82,6 +82,7 @@
       "type": "array",
       "items": {
         "type": "array",
+        "description": "[offset_ms, job_bytes, available_bytes, psi_some_avg10, psi_full_avg10, job_cpu_usec] as the runner sent it (outbox/objects.json#/$defs/job_memory_point): the hub stored only points whose offset is an integer, whose byte and CPU values are integers or null and whose pressures are 0..1 or null (a producer rule, CTR-02 item 14)",
         "items": {
           "anyOf": [
             {

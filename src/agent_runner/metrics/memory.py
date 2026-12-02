@@ -15,8 +15,10 @@ VM really runs at its memory limit shows only inside the guest:
 Session VMs (`runner.vm`, pool included) report the values in the guest's `GET /v1/metrics` (`from_guest`); work VMs
 (`runner.workvm`) have no guest agent: the runner reads these files and those of the CPU health (`cpu.py`)
 over the existing control channel of the work VM (`limactl shell`, the channel of the job helper) with one `tail -n
-+1` of six files, whose headers separate them (`WORKVM_ARGV`, `sections`, `parse_proc`), bounded by
-`PROBE_TIMEOUT_S`. Every value a guest sends is untrusted and checked (a count within `MAX_COUNT`, a ratio within 0..1).
++1` of six files, whose headers separate them (`WORKVM_ARGV`, `sections`, `parse_proc`), bounded by the host
+probes' `probes.PROBE_TIMEOUT_S` (a busy VM that answers later is `unavailable` for that round; the next round asks
+again, so the sampling round never waits longer). Every value a guest sends is untrusted and checked (a count within
+`MAX_COUNT`, a ratio within 0..1).
 
 `Memory.probe` names the outcome of a sample: `ok` (MemTotal and MemAvailable measured; PSI and the OOM counter may
 still be null where the kernel does not offer them) or `unavailable` (the VM did not answer in time, refused, answered
@@ -34,9 +36,6 @@ from typing import Any
 
 MAX_COUNT = 2**53 - 1
 KIB = 1024
-PROBE_TIMEOUT_S = 5.0
-"""How long the runner waits for a work VM's answer; a busy VM that answers later is `unavailable` for that round
-(the next round asks again), so the sampling round never waits longer."""
 PROBE_LIMIT = 64 * 1024
 """Output bytes of the work VM probe at most (the six files have a few KiB together)."""
 MEMINFO, PRESSURE_MEMORY, VMSTAT = "/proc/meminfo", "/proc/pressure/memory", "/proc/vmstat"

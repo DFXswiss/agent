@@ -264,7 +264,8 @@ def vm_status(
     sample: Mapping[str, Any] | None, alerts: Sequence[str], now: datetime, kind: str = "vm"
 ) -> dict[str, Any]:
     """The memory and CPU status of a VM or work VM (CPU-HEALTH, DEVICE-LOAD): `ok`, `tight` or `at_limit` from its
-    newest sample (thresholds in the constants above; a memory alert is `at_limit`; a work VM's busy share against its
+    newest sample (thresholds in the constants above; a memory alert is `at_limit`, also when the newest sample did
+    not measure the memory; a work VM's busy share against its
     job limit, `job_busy`, which a work VM's status names as `job_busy_ratio` so the page shows the figure the level was
     judged on), null when that sample is stale or was not measured - never a guess."""
     found: dict[str, Any] = {"memory": None, "cpu": None}
@@ -278,6 +279,10 @@ def vm_status(
         low = share is not None and share < MEMORY_TIGHT_RATIO
         tight = low or (some is not None and some > MEMORY_TIGHT_PRESSURE)
         found["memory"] = _level(bool(alerts), tight)
+    elif alerts:
+        # an OOM kill within the window is a fact of its own sample, not of the newest one: it stays `at_limit` even
+        # when the newest sample could not measure the memory
+        found["memory"] = "at_limit"
     if sample.get("cpu_probe") == "ok":
         busy, some = sample["cpu_busy_ratio"], sample["cpu_psi_some_avg10"]
         if kind == "workvm" and busy is not None:

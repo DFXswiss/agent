@@ -2,7 +2,8 @@
 // memory and CPU, each "enough reserve", "tight" or "at the limit" from the VM's newest fresh measured sample - as
 // badges, on the VM's row of the monitoring tree next to its memory alerts and on its row of the device load. A level
 // the hub could not give (no fresh measured sample) is "unavailable" where a badge is asked for it, and left out of
-// the row of the tree; an older hub gives none (no badge).
+// the row of the tree; an older hub gives none (no badge). A row of the tree whose sample turned stale since the hub
+// judged it shows no badge either (the level was a state of then, not of now).
 import type { StatusLevel, VmStatus } from '../../../core/monitoring/overview';
 import { useI18n } from '../../i18n';
 import '../../../core/i18n/lazy/deviceload';

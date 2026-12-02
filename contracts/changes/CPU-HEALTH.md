@@ -52,7 +52,10 @@ the values. An older hub omits them; the web then keeps the item's status of the
 `outbox/objects.json#/$defs/job_memory_point` and the `samples` of `api/monitoring-job.response.json` get a sixth value,
 `job_cpu_usec` (`cpu.stat usage_usec` of the job's cgroup so far; null when not read): a point is now
 `[offset_ms, job_bytes, available_bytes, psi_some_avg10, psi_full_avg10, job_cpu_usec]`. MEMORY-HEALTH introduced the
-point in the same pull request; no released runner, hub or web knows the five-value form.
+point in the same pull request; no released runner, hub or web knows the five-value form. The type of each position
+(integer offset; integer or null bytes and CPU time; pressures 0..1 or null) is a producer rule the hub checks
+(`agent_hub/outbox/bodies.py`, `_point_ok`): the contract whitelist has no `prefixItems` (CTR-02 item 14), and both
+schemas' descriptions name the rule.
 
 ## Audit `ci.job`: the check's job (additive)
 

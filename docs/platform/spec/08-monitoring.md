@@ -257,14 +257,16 @@ shows as a badge on its row: `available_low` - MemAvailable below 10 % of MemTot
 
 Status of a VM (CPU-HEALTH, DEVICE-LOAD): the overview gives every VM and work VM `status` = `{memory, cpu}`, each
 `ok`, `tight` or `at_limit` from its newest fresh measured sample, null without one (`vm_status`, constants in
-`agent_hub/monitoring/read.py`): memory `at_limit` with a memory alert, `tight` with MemAvailable below 25 %
+`agent_hub/monitoring/read.py`): memory `at_limit` with a memory alert (also when the fresh sample could not measure
+the memory: an OOM kill within the window stays a fact), `tight` with MemAvailable below 25 %
 (`MEMORY_TIGHT_RATIO`) or PSI some above 0.1 % (`MEMORY_TIGHT_PRESSURE`); CPU `at_limit` above 90 % busy
 (`CPU_SATURATED_BUSY`) or PSI cpu some above 20 % (`CPU_SATURATED_PRESSURE`), `tight` above 70 % (`CPU_TIGHT_BUSY`) or
 5 % (`CPU_TIGHT_PRESSURE`); a work VM's busy share counts against the vCPUs its jobs may use (the job slice keeps
 `WORKVM_RESERVED_VCPUS` = 1 for the guest, #374: busy × vCPUs / (vCPUs − 1), at most 100 %, `job_busy`), so a job
 that uses all it may is `at_limit`; a work VM's status names that figure (`job_busy_ratio`), which the web shows
 beside the busy share of all vCPUs. The live `metrics` frames carry the `status` and `memory_alerts` of each VM's
-and work VM's sample, so a badge always belongs to the values shown beside it. The VM's charts include the CPU health
+and work VM's sample, so a badge always belongs to the values shown beside it; a row whose sample has turned stale
+since shows no badge, alert or job-limit share (a judgement of then is no state of now). The VM's charts include the CPU health
 series.
 
 Device load (DEVICE-LOAD): the web's admin page "Device load" (only for org admins; `device_load` itself holds device

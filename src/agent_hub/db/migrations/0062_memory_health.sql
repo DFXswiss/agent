@@ -1,4 +1,4 @@
--- 0061_memory_health: memory health of every VM and the memory timeline of every job (MEMORY-HEALTH; agent
+-- 0062_memory_health: memory health of every VM and the memory timeline of every job (MEMORY-HEALTH; agent
 -- docs/platform/spec/08-monitoring.md sections 1, 4 and 4.1, 02-data-model.md section 2.8).
 --
 -- Samples of a workgroup VM or work VM carry what the runner measured inside the guest: MemTotal, MemAvailable, the
@@ -9,7 +9,7 @@
 --
 -- `job_memory`: one row per job of a work VM (a `test.run` or a command of `workvm_exec`) with the memory timeline its
 -- job helper sampled inside the VM from start to end: `samples` is a JSON array of `[offset_ms, job_bytes,
--- available_bytes, psi_some_avg10, psi_full_avg10, job_cpu_usec]` (the sixth value from 0062_cpu_health; all values
+-- available_bytes, psi_some_avg10, psi_full_avg10, job_cpu_usec]` (the sixth value from 0063_cpu_health; all values
 -- but the offset NULL: a missed sample), `peak_bytes` the cgroup's
 -- `memory.peak`, `oom_kills` its `memory.events oom_kill`. Plaintext metadata (IDs, times, byte counts), no command and
 -- no output. Kept 90 days like the rollups (pruned by the rollup pass).

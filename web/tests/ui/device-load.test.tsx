@@ -414,6 +414,45 @@ describe('status badges on the monitoring tree', () => {
     const stale = screen.getAllByTestId('monitoring.workvm').find((node) => node.dataset.workvm === 'wvm-0000000e')!;
     expect(within(stale).queryByTestId('monitoring.workvm.status.cpu')).toBeNull();
   });
+
+  it('leaves out the judgements of a sample that turned stale since the hub judged it', async () => {
+    // the hub judged the work VM while its sample was fresh; two minutes later the levels, the alert and the busy share
+    // of the job limit are no state of now: no badge, no alert, no share - the measured values stay, greyed
+    await setup({
+      path: (w) => `/o/${w.org}/monitoring`,
+      body: (w, now) => {
+        const body = loadOverview(w, now);
+        return {
+          ...body,
+          workvms: body.workvms.map((item) =>
+            item.workvm_id === 'wvm-0000000e'
+              ? {
+                  ...item,
+                  stale: false,
+                  memory_alerts: ['oom_kill'],
+                  status: { memory: 'at_limit', cpu: 'at_limit', job_busy_ratio: 1 },
+                }
+              : item,
+          ),
+        };
+      },
+    });
+    const device = (await screen.findAllByTestId('monitoring.device')).find((node) => node.dataset.device === DEV)!;
+    fireEvent.click(within(device).getByTestId('monitoring.device.vms-toggle'));
+    const vm = screen.getAllByTestId('monitoring.vm').find((node) => node.dataset.vm === 'vm-0a1b2c3d')!;
+    fireEvent.click(within(vm).getByTestId('monitoring.vm.sessions-toggle'));
+    const aged = await waitFor(() => {
+      const found = screen.getAllByTestId('monitoring.workvm').find((node) => node.dataset.workvm === 'wvm-0000000e');
+      expect(found).toBeDefined();
+      return found!;
+    });
+    expect(aged).toHaveAttribute('data-stale', 'true');
+    expect(within(aged).queryByTestId('monitoring.workvm.status.memory')).toBeNull();
+    expect(within(aged).queryByTestId('monitoring.workvm.status.cpu')).toBeNull();
+    expect(within(aged).queryByTestId('monitoring.workvm.memory-alerts')).toBeNull();
+    expect(within(aged).queryByTestId('monitoring.workvm.job-busy')).toBeNull();
+    expect(within(aged).getByTestId('monitoring.workvm.cpu-health')).toHaveTextContent('30%');
+  });
 });
 
 describe('rows of the device load', () => {

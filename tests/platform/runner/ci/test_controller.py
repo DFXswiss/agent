@@ -215,6 +215,26 @@ def test_an_agent_pull_request_is_checked_and_its_statuses_follow_the_checks(tmp
     assert not any(REPO in line or "pytest" in line for line in logs)
 
 
+def test_an_ended_check_is_audited_once_and_only_under_a_task(tmp_path: Path) -> None:
+    """`_audit_end`: a run already audited is not audited again (its job named once), and a head without attribution
+    has no task to audit under."""
+    control, link, _github, _clock, _logs = _controller(tmp_path)
+    _tick(control)
+    link.finish("ck-000000000001")
+    _tick(control, poll=False)
+    head = control.heads[(REPO, 7)]
+    ended = next(run for run in head.runs if run.state == "passed")
+    assert ended.audited
+    before = len(link.audits)
+    asyncio.run(control._audit_end(head, ended, duration_ms=1, workvm_id=None, job_id="j-00000000000b"))
+    assert len(link.audits) == before  # audited once
+    other = next(run for run in head.runs if not run.audited)
+    head.attribution = None
+    asyncio.run(control._audit_end(head, other, duration_ms=1, workvm_id=None, job_id="j-00000000000c"))
+    assert len(link.audits) == before  # no task to audit under
+    assert not other.audited
+
+
 def test_a_pull_request_a_person_opened_is_refused_once_under_the_fixed_task(tmp_path: Path) -> None:
     control, link, github, _clock, logs = _controller(tmp_path)
     github.open = [Pull(9, SHA, "develop")]

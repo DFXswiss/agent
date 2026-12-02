@@ -2,7 +2,9 @@
 // badge of the hub's `memory_alerts` with its reasons, and the values MemAvailable of MemTotal and the memory pressure
 // (PSI some / full over 10 s) measured inside the guest. An older hub sends neither: no badge and no values. The same
 // for the CPU health (CPU-HEALTH): busy share, CPU pressure, load of the vCPUs, and for a work VM the busy share of
-// the vCPUs its jobs may use, which its CPU status was judged on.
+// the vCPUs its jobs may use, which its CPU status was judged on. The badge and that share are judgements of now: the
+// row leaves them out while its sample is stale (like the device load, `core/monitoring/load.ts`); the values stay,
+// greyed with their age.
 import { cpuHealth, jobBusyOf, type MemoryAlert, memoryHealth, type Sampled } from '../../../core/monitoring/overview';
 import { useI18n } from '../../i18n';
 import '../../../core/i18n/lazy/deviceload';
@@ -59,13 +61,14 @@ export function MemoryValues(props: { readonly item: Sampled; readonly prefix: s
 
 /**
  * The CPU health of the newest sample (CPU-HEALTH): the busy share of the vCPUs, the CPU pressure and the load of the
- * vCPUs measured inside the guest (nothing without CPU health).
+ * vCPUs measured inside the guest (nothing without CPU health). The work VM's busy share of its job limit is a
+ * judgement of now like the status badges: only while the sample is fresh (`judged`), else it is left out.
  */
-export function CpuValues(props: { readonly item: Sampled; readonly prefix: string }) {
+export function CpuValues(props: { readonly item: Sampled; readonly prefix: string; readonly judged: boolean }) {
   const { t } = useI18n();
   const units = useUnits();
   const health = cpuHealth(props.item.latest);
-  const jobBusy = jobBusyOf(props.item);
+  const jobBusy = props.judged ? jobBusyOf(props.item) : null;
   if (health === null) return null;
   if (health.probe === 'unavailable')
     return (
