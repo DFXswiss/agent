@@ -17,10 +17,10 @@ from typing import Any
 
 import pytest
 
+from agent_guest import scanner as scanner_module
 from agent_guest import tmux
 from agent_guest.apisock import token_sha256
 from agent_guest.control import ControlContext
-from agent_guest.control_routes import capture as capture_routes
 from agent_guest.control_routes.capture import Capture, WalkTurn
 from agent_guest.control_routes.hooks import FILE_HINTS
 from agent_guest.scanner import WorkspaceScanner
@@ -117,7 +117,7 @@ def test_the_reconciliation_interval_is_honoured(
         """Move the clock and wake the worker (a job of its own makes it look at the due times again)."""
         clock.now = now
         done = threading.Event()
-        created.scans.schedule("probe", lambda: done.set())
+        created.scans.schedule("probe", done.set)
         assert done.wait(5)
         time.sleep(0.05)
 
@@ -375,7 +375,8 @@ def test_an_urgent_turn_goes_before_a_waiting_one() -> None:
     for thread in (holder, waiting, urgent):
         thread.join(5)
     assert order == ["running", "last pass", "reconciliation"]
-    assert turn._urgent == 0 and not turn._walking
+    assert turn._urgent == 0
+    assert not turn._walking
 
 
 def test_the_scanner_reports_whether_it_started_from_its_index(context: ControlContext, tmp_path: Path) -> None:
@@ -399,6 +400,5 @@ def test_check_hints_never_waits_and_skips_paths_check_refuses(context: ControlC
     assert not scanner.busy()
 
 
-def test_the_capture_of_the_process_uses_the_configured_interval(context: ControlContext) -> None:
-    assert capture_routes.RECONCILE_SECONDS == 300.0
-    assert Capture(context, terminal()).reconcile_seconds == 300.0
+def test_the_default_interval_is_the_scanners(context: ControlContext) -> None:
+    assert Capture(context, terminal()).reconcile_seconds == scanner_module.RECONCILE_SECONDS == 300.0
