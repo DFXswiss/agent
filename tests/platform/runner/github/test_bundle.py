@@ -166,7 +166,8 @@ def test_the_head_of_a_pull_request_from_a_renamed_fork_comes_from_the_target(
     fork_head, base = sha(github, "fix", "other-user/hello-fork"), sha(github, "main")
     target = github.double.world.repo("octo-org", "hello")
     fork = github.double.world.repo("other-user", "hello-fork")
-    assert target is not None and fork is not None
+    assert target is not None
+    assert fork is not None
 
     async def body(r: R10) -> None:
         sid = await r.session()
@@ -229,8 +230,7 @@ def test_refusals_of_the_precheck_and_of_the_fetch(
     async def body(r: R10) -> None:
         sid = await r.session()
         unknown = await r.run(sid, "github.bundle", {"repo": REPO, "ref": "feature", "base": "nope"})
-        assert unknown.answer is not None and unknown.answer["status"] == "rejected"
-        assert unknown.error_code == "not_found"
+        assert refused(unknown) == "not_found"
         github.faults({"route": "POST /{owner}/{repo}.git/git-upload-pack", "kind": "error", "status": 502, "times": 4})
         failing = await r.run(sid, "github.bundle", {"repo": REPO})
         assert (failing.state, failing.error_code, failing.attempt) == ("failed", "upstream_error", 4)

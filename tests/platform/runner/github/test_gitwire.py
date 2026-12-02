@@ -126,7 +126,6 @@ def test_a_malformed_answer_is_wire_invalid(raw: bytes) -> None:
     answer = gitwire.Answer(lambda _data: None)
     with pytest.raises(gitwire.WireInvalid):
         answer.feed(raw)
-        answer.close()
 
 
 @pytest.mark.parametrize(
@@ -155,7 +154,7 @@ def test_the_double_refuses_requests_it_does_not_serve() -> None:
     without_done = gitwire.fetch_request([SHA]).replace(b"0009done\n", b"")
     with pytest.raises(gitpack.FetchError, match="want and done"):
         gitpack.parse_fetch(without_done)
-    assert gitpack.error("upload-pack: not our ref x") == b"0022ERR upload-pack: not our ref x\n"
+    assert gitpack.error("upload-pack: not our ref x") == b"0023ERR upload-pack: not our ref x\n"
 
 
 @pytest.mark.skipif(shutil.which("git") is None, reason="needs git")

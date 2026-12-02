@@ -602,7 +602,6 @@ class GitHubClient:
         except httpx.HTTPError as error:
             raise GitHubError("unreachable", retryable=True, cause=type(error).__name__) from None
 
-
     async def upload_pack(self, repo: str, body: bytes, write: Callable[[bytes], Awaitable[None] | None]) -> int:
         """A Git fetch (smart HTTP, protocol version 2, HOT-58): `POST <web>/<repo>.git/git-upload-pack` with `body`
         (`gitwire.fetch_request`), the answer streamed into `write`; the number of bytes. The token goes as HTTP Basic
