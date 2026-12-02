@@ -179,6 +179,26 @@ def test_old_and_unreadable_measurements_and_passed_resets(tool: Tool, hub: HubF
     assert shown["12:00"] == pytest.approx(50.0)
 
 
+def test_a_release_that_passed_and_the_step_that_holds_now(tool: Tool, hub: HubFake, account: User) -> None:
+    """As the web: a record used up until a release that has passed counts as usable again (the hub's list computes the
+    state when it is read), and the step that holds now is computed, and its age measured, at now."""
+    primary, team, _look = seed(hub, account)
+    # used up until 12:06 (5 hours at 100 %, reset 12:06): 0 % in the step to 12:05, free again at now (12:07)
+    used_up = sample(at(1), win("five_hour", 100, at(6)), usable=False, fable=False)
+    used_up["state"] = used_up["fable_state"] = {"usable": False, "release": text(at(6))}
+    # used up without a known release: stays at 0 %
+    unknown = sample(at(1), win("five_hour", 100), usable=False, fable=False)
+    state_of(hub).history = answer([{"id": primary, "samples": [used_up]}, {"id": team, "samples": [unknown]}])
+    shown = points(tool.run("subscriptions", "history")[1])
+    assert (shown["12:00"], shown["12:05"]) == (pytest.approx(0.0), pytest.approx(50.0))
+    assert points(tool.run("subscriptions", "history", "--fable")[1])["12:05"] == pytest.approx(50.0)
+    # 7 days in steps of 30 minutes: the newest measurement at 11:40 is 27 minutes old at now (12:07), 50 at the end
+    # of its step (12:30) - the step that holds now still has the page's figure, no gap
+    state_of(hub).history = answer([{"id": primary, "samples": [sample(at(-20), win("five_hour", 25, at(300)))]}])
+    week = points(tool.run("subscriptions", "history", "--range", "7d")[1])
+    assert (week["11:30"], week["12:00"]) == (pytest.approx(75.0), pytest.approx(75.0))
+
+
 def test_token_files_count_for_the_operator_of_a_granted_organization(tool: Tool, hub: HubFake, account: User) -> None:
     _primary, team, _look = seed(hub, account)
     # a record that does not open (another epoch): no name, so no token file is matched to it

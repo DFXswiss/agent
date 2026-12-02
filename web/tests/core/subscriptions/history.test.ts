@@ -21,6 +21,7 @@ import {
   rowsAt,
   sampleAt,
   STALE_MS,
+  stateAt,
 } from '../../../src/core/subscriptions/history';
 import { FULLEST, type SubscriptionRow } from '../../../src/core/subscriptions/subscriptions';
 
@@ -323,6 +324,76 @@ describe('rowsAt and historyChart', () => {
     expect(historyChart(passed, own, false, T).series[0]!.values.slice(4)).toEqual([10, 100]);
     expect(historyChart(passed, own, false, T - 3 * MIN).series[0]!.values[5]).toBe(10);
     expect(historyChart(passed, [], false, T)).toEqual({ x: data6(), series: [] });
+  });
+
+  it('counts a used-up record usable again once its release has passed, as the list does; a token file keeps its state', () => {
+    const released = T - 2 * MIN;
+    const used = { usable: false, binding: 'five_hour', release: iso(released) };
+    const passed = parseHistory(
+      {
+        subscriptions: [
+          {
+            id: 'own',
+            samples: [
+              sample(T - 8 * MIN, [win('five_hour', 100, released)], false, false, {
+                state: used,
+                fable_state: used,
+              }),
+            ],
+          },
+          // used up without a known release: stays at 0 %
+          { id: 'unknown', samples: [sample(T - 8 * MIN, [win('five_hour', 100, null)], false)] },
+        ],
+        operator: [
+          {
+            org_id: ORG,
+            subscriptions: [
+              {
+                label: 'seat-a',
+                samples: [
+                  {
+                    at: iso(T - 8 * MIN),
+                    entry: entry('seat-a', T - 8 * MIN, 100, { state: 'exhausted', until: iso(released) }),
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+      WINDOW,
+      [ORG],
+    );
+    const own = [row('own', { use: 'own' })];
+    // before the release 0 %, after it the reset window is free again: 100 %, the figure the page shows now
+    expect(historyChart(passed, own, false, T).series[0]!.values.slice(4)).toEqual([0, 100]);
+    expect(historyChart(passed, own, true, T).series[0]!.values.slice(4)).toEqual([0, 100]);
+    expect(historyChart(passed, own, false, T - 3 * MIN).series[0]!.values[5]).toBe(0);
+    expect(historyChart(passed, [row('unknown')], false, T).series[0]!.values[5]).toBe(0);
+    const file = [row('operator:seat-a', { source: 'operator', name: 'seat-a' })];
+    expect(historyChart(passed, file, false, T).series[0]!.values[5]).toBe(0);
+    expect(stateAt(null, T)).toBeNull();
+    expect(stateAt({ state: 'exhausted', binding: 'five_hour', release: T }, T)).toEqual({
+      state: 'usable',
+      binding: null,
+      release: null,
+    });
+    expect(stateAt({ state: 'exhausted', binding: 'five_hour', release: T + 1 }, T)!.state).toBe('exhausted');
+  });
+
+  it('measures the step that holds now at now: no gap just after a step boundary', () => {
+    // the 7-day steps of 30 minutes, one minute after a boundary: the window ends 29 minutes in the future
+    const now = T + MIN;
+    const week: SeriesWindow = { from: T - 30 * MIN, to: T + 30 * MIN, step: 1800 };
+    const measured = parseHistory(
+      { subscriptions: [{ id: 'own', samples: [sample(T - 9 * MIN, [win('five_hour', 0)])] }], operator: [] },
+      week,
+      [],
+    );
+    // measured 10 minutes before now (39 before the end of its step): still the page's figure, no gap
+    expect(historyChart(measured, [row('own')], false, now).series[0]!.values).toEqual([100, 100]);
+    // half an hour later without a new measurement: a gap
+    expect(historyChart(measured, [row('own')], false, T + 25 * MIN).series[0]!.values).toEqual([100, null]);
   });
 });
 

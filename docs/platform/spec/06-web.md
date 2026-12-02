@@ -373,8 +373,10 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   total its line in the category shows ("DFX Workspace · Claude", "View only · Claude") –, y the share left (0–100 %),
   x the time, the range switch of the monitoring charts (24 h, 7, 30, 90 days), legend and tooltip (uPlot), a
   sparkline per line on a phone and the accessible data table (§9.1); it follows "Fable". The browser computes every
-  point with the page's code from the hub's samples (`GET /v1/me/subscriptions/history`); a step in which no
-  subscription of a line was measured in the step or at most 30 minutes before its end is a gap. Read when shown, when
+  point with the page's code from the hub's samples (`GET /v1/me/subscriptions/history`), at the step's end – now for
+  the step that holds now, so its point is the total the categories show; a record used up until a release that has
+  passed by then is usable again, as the page's list computes it –; a step in which no subscription of a line was
+  measured in the step or at most 30 minutes before its end (now for the current step) is a gap. Read when shown, when
   the range changes and every minute; only the user reads it.
   **Never "not readable"** (SUB-NEED, 2026-12-01: ""nicht lesbar" darf es nicht geben"): a subscription that cannot
   be measured, or soon will not be, shows on the card and the page what is to be done, with its button

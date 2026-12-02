@@ -343,3 +343,26 @@ def test_the_history_lists_the_own_records_and_the_granted_token_files(keys: Key
     )
     assert refused.status_code == 400
     assert refused.json()["error"] == "request_invalid"
+
+
+def test_a_token_file_the_devices_no_longer_list_counts_in_no_point(keys: Keys) -> None:
+    """The page lists only the files of the devices' current snapshots: a file measured in the span and then dropped
+    from the snapshot is no longer in the answer, so the web and the CLI count the same files."""
+    meter = keys.bill.meter
+    writer = meter.scene.writer
+    keys.bill.platform(keys.issuer)
+    _grant_operator_subscriptions(keys)
+    since = bucket_start(meter.hub.clock()) - timedelta(hours=1)
+    query = {"since": format_time(since), "until": format_time(since + timedelta(hours=1)), "step": "1800"}
+    seat_a = _subscription("seat-a", "usable", fetched_at=format_time(since + timedelta(minutes=5)))
+    measured = since + timedelta(minutes=10)
+    seat_c = _subscription("seat-c", "usable", fetched_at=format_time(measured))
+    _snapshot(keys, format_time(measured), seat_a, seat_c)
+
+    def labels() -> list[str]:
+        [org] = _history(writer, **query).json()["operator"]
+        return [item["label"] for item in org["subscriptions"]]
+
+    assert labels() == ["seat-a", "seat-c"]
+    _snapshot(keys, format_time(since + timedelta(minutes=20)), seat_a)
+    assert labels() == ["seat-a"]

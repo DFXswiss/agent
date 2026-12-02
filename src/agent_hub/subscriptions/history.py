@@ -29,7 +29,8 @@ browser computes the figure for every point of the chart with the code of the pa
   /v1/me/subscriptions`), by ID. `operator`: per organization the caller is an active member of
   (`agent_hub.orgs.logs.member_orgs`) and the verified platform log grants the operator's subscriptions, the token files
   of its active platform devices (the scope of `GET /v1/orgs/{org}/quotas`) per label, the newest of its devices per
-  step (the sample before the span only for a file of a device's current snapshot: the files the page lists);
+  step, only for the files of the devices' current snapshots (the files the page lists: a removed file counts in no
+  point, on the page as in the CLI);
   organizations by ID, labels by name. The browser decides gaps (a step in which no subscription of a provider
   was measured recently).
 """
@@ -84,11 +85,18 @@ OWN_SAMPLES = (
     f" s.fable_state FROM hub.subscription_sample s WHERE s.owner_id = %(user)s AND{IN_SPAN.format(table='s')}"
     f" ORDER BY s.credential_id, {STEP_OF.format(table='s')}, s.at DESC"
 )
+CURRENT_FILES = (
+    "SELECT q.device_id, e.value->>'name' AS label FROM hub.operator_quota q CROSS JOIN LATERAL"
+    f" jsonb_array_elements(q.snapshot) e WHERE q.device_id IN ({OPERATOR_DEVICES.replace('%s', '%(org)s')})"
+)
+"""The token files of the organization's devices' current snapshots: the files the page lists."""
 OPERATOR_SAMPLES = (
     f"SELECT DISTINCT ON (o.label, {STEP_OF.format(table='o')}) o.label, o.at, o.entry FROM hub.operator_sample o"
     f" WHERE o.device_id IN ({OPERATOR_DEVICES.replace('%s', '%(org)s')}) AND{IN_SPAN.format(table='o')}"
+    f" AND o.label IN (SELECT c.label FROM ({CURRENT_FILES}) c)"
     f" ORDER BY o.label, {STEP_OF.format(table='o')}, o.at DESC"
 )
+"""Per token file the page lists (`CURRENT_FILES`, by label) the newest sample of each step, of any of the devices."""
 OWN_BEFORE = (
     "SELECT c.id, b.at, b.reading, b.state, b.fable_state FROM hub.credential c CROSS JOIN LATERAL ("
     "SELECT s.at, s.reading, s.state, s.fable_state FROM hub.subscription_sample s WHERE s.credential_id = c.id"
@@ -97,9 +105,7 @@ OWN_BEFORE = (
 )
 """Per own record its newest sample before the span (through the primary key, one row each)."""
 OPERATOR_BEFORE = (
-    "SELECT DISTINCT ON (f.label) f.label, b.at, b.entry FROM ("
-    "SELECT q.device_id, e.value->>'name' AS label FROM hub.operator_quota q CROSS JOIN LATERAL"
-    f" jsonb_array_elements(q.snapshot) e WHERE q.device_id IN ({OPERATOR_DEVICES.replace('%s', '%(org)s')})) f"
+    f"SELECT DISTINCT ON (f.label) f.label, b.at, b.entry FROM ({CURRENT_FILES}) f"
     " CROSS JOIN LATERAL (SELECT o.at, o.entry FROM hub.operator_sample o WHERE o.device_id = f.device_id"
     " AND o.label = f.label AND o.bucket <= %(since)s AND o.at < %(since)s ORDER BY o.bucket DESC LIMIT 1) b"
     " ORDER BY f.label, b.at DESC"

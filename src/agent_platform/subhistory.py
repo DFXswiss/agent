@@ -10,12 +10,13 @@ while the hub's state counts it as not usable; one without a measurement and an 
 categories are those of the page: `workspace` ("DFX Workspace", every subscription sessions may use) and `view` ("View
 only", use "measure only"), each with its own total and its own gaps. A subscription counts in a step with its newest
 measurement up to the step's end, whatever its age, as on the page (the hub also gives the newest one before the range);
-a step in which no subscription was measured - none in the step and none at most `STALE_MS` before its end - is `null`
-(a gap). The token files of the organizations the verified platform log grants the operator's subscriptions count for
-the holder of the platform role `operator` (a file named like an own subscription - its record's own name, the primary
-one's sealed name - is that subscription, as on the page). The answer: the range, its span and step, and per category
-that holds a subscription and provider (`lines`) its points `{at, free_percent}` (the start of the step). A malformed
-answer of the hub is `response_invalid`.
+a step in which no subscription was measured - none in the step and none at most `STALE_MS` before its end, now for the
+step that holds now - is `null` (a gap); a record used up until a release that has passed by then counts as usable
+again, as the page's list computes it. The token files of the organizations the verified platform log grants the
+operator's subscriptions count for the holder of the platform role `operator` (a file named like an own subscription -
+its record's own name, the primary one's sealed name - is that subscription, as on the page). The answer: the range,
+its span and step, and per category that holds a subscription and provider (`lines`) its points `{at, free_percent}`
+(the start of the step). A malformed answer of the hub is `response_invalid`.
 """
 
 from __future__ import annotations
@@ -77,14 +78,22 @@ def _windows(value: object) -> list[tuple[str, float, int | None]]:
     return found
 
 
-def _state(value: object) -> str:
+def _state(value: object) -> tuple[str, int | None]:
+    """The hub's state of a record and the release of a used-up one (None when unknown)."""
     if not isinstance(value, dict) or not isinstance(value.get("usable"), bool):
         raise unverified("response_invalid")
-    return "usable" if value["usable"] else "exhausted"
+    return ("usable", None) if value["usable"] else ("exhausted", _ms(value.get("release")))
 
 
 def _measured(
-    at: int, unreadable: bool, windows: list[Any], *, usage: str | None, fable: str | None, fable_windows: Any
+    at: int,
+    unreadable: bool,
+    windows: list[Any],
+    *,
+    usage: str | None,
+    fable: str | None,
+    fable_windows: Any,
+    releases: tuple[int | None, int | None] = (None, None),
 ) -> dict[str, Any]:
     return {
         "at": at,
@@ -93,6 +102,8 @@ def _measured(
         "usage": usage,
         "fable_usage": fable,
         "fable_windows": fable_windows,
+        "release": releases[0],
+        "fable_release": releases[1],
     }
 
 
@@ -104,8 +115,16 @@ def record_sample(value: object) -> dict[str, Any]:
     if at is None or not isinstance(reading.get("unreadable"), bool):
         raise unverified("response_invalid")
     windows = _windows(reading.get("windows"))
-    usage, fable = _state(value.get("state")), _state(value.get("fable_state"))
-    return _measured(at, reading["unreadable"], windows, usage=usage, fable=fable, fable_windows=None)
+    (usage, release), (fable, fable_release) = _state(value.get("state")), _state(value.get("fable_state"))
+    return _measured(
+        at,
+        reading["unreadable"],
+        windows,
+        usage=usage,
+        fable=fable,
+        fable_windows=None,
+        releases=(release, fable_release),
+    )
 
 
 def file_sample(value: object) -> dict[str, Any] | None:
@@ -137,6 +156,11 @@ def figure(sample: dict[str, Any] | None, fable: bool, now: int) -> float | None
     if sample is None or sample["unreadable"]:
         return None
     usage = sample["fable_usage"] if fable else sample["usage"]
+    release = sample["fable_release"] if fable else sample["release"]
+    # a record used up until a release that has passed by `now` is usable again (`stateAt` of the web: the hub's list
+    # computes the state at the time it is read); a token file keeps its snapshot's state, as the page shows it
+    if usage == "exhausted" and release is not None and release <= now:
+        usage = "usable"
     if usage == "exhausted":
         return 0.0
     if usage is None:
@@ -260,10 +284,12 @@ def _point(rows: list[tuple[Any, ...]], start: int, end: int, fable: bool, now: 
     """The total of one category in the step `[start, end)`: the mean of the figures of its subscriptions with their
     newest measurement, null when none of them was measured recently."""
     counted, measuring = [], False
+    # the step that holds now ends in the future: it is computed, and its age measured, at now
+    at = min(end, now)
     for _entry, own, named in rows:
-        sample = sample_at(own, end) or sample_at(named, end)
-        measuring = measuring or fresh(sample, start, end)
-        found = figure(sample, fable, min(end, now))
+        sample = sample_at(own, at) or sample_at(named, at)
+        measuring = measuring or fresh(sample, start, at)
+        found = figure(sample, fable, at)
         if found is not None:
             counted.append(found)
     return {"at": _text(start), "free_percent": sum(counted) / len(counted) if counted and measuring else None}
