@@ -9,7 +9,7 @@ version in the browser.action record.
 {downloads: [{text, href, ext}], truncated}: visible links to files (extensions in `ext`, default csv, tsv, json, xml, txt, pdf, zip, gz, xlsx, xls, or a download attribute) under `selector`; `match` filters text or href; at most limit (default 100, at most 500). A link whose URL does not parse cannot be downloaded and is left out.
 
 ```js
-/*dfx-bu:downloads@a5be1545*/(async()=>{
+/*dfx-bu:downloads@83a5db39*/(async()=>{
 const clip = (s, n) => {
 s = String(s).replace(/\s+/g, ' ').trim();
 return s.length > n ? s.slice(0, n - 1) + '…' : s;
@@ -28,7 +28,7 @@ return s.display !== 'none' && s.visibility !== 'hidden' && s.opacity !== '0';
 const LIMIT = 20000;
 const ROOM = 64;
 const count = (v, dflt, max) => {
-const n = Math.trunc(Number(v));
+const n = typeof v === 'number' || typeof v === 'string' ? Math.trunc(Number(v)) : NaN;
 return n >= 1 ? Math.min(n, max) : dflt;
 };
 const url = (href) => {
@@ -79,7 +79,7 @@ return { downloads: out, truncated: fit(out, LIMIT - ROOM) || more };
 {items: [{field: value}], truncated}: one object per visible element of `item` (CSS) under `selector`; `fields` maps a name to a CSS selector inside the item, "sel@attr" for an attribute (href and src as absolute URLs, null when they do not parse), "sel*" for the texts of all matches, "" for the item itself; at most limit (default 200, at most 1000).
 
 ```js
-/*dfx-bu:items@b1837b15*/(async()=>{
+/*dfx-bu:items@6e116256*/(async()=>{
 const clip = (s, n) => {
 s = String(s).replace(/\s+/g, ' ').trim();
 return s.length > n ? s.slice(0, n - 1) + '…' : s;
@@ -98,7 +98,7 @@ return s.display !== 'none' && s.visibility !== 'hidden' && s.opacity !== '0';
 const LIMIT = 20000;
 const ROOM = 64;
 const count = (v, dflt, max) => {
-const n = Math.trunc(Number(v));
+const n = typeof v === 'number' || typeof v === 'string' ? Math.trunc(Number(v)) : NaN;
 return n >= 1 ? Math.min(n, max) : dflt;
 };
 const url = (href) => {
@@ -156,7 +156,7 @@ return { items: out, truncated: fit(out, LIMIT - ROOM) || more };
 {links: [{text, href}], truncated}: visible links under `selector`; `match` filters text or href (case-insensitive regular expression), same_origin:true keeps this site only (a link whose URL does not parse is not of this site); at most limit (default 100, at most 500).
 
 ```js
-/*dfx-bu:links@89861ec9*/(async()=>{
+/*dfx-bu:links@286664fb*/(async()=>{
 const clip = (s, n) => {
 s = String(s).replace(/\s+/g, ' ').trim();
 return s.length > n ? s.slice(0, n - 1) + '…' : s;
@@ -175,7 +175,7 @@ return s.display !== 'none' && s.visibility !== 'hidden' && s.opacity !== '0';
 const LIMIT = 20000;
 const ROOM = 64;
 const count = (v, dflt, max) => {
-const n = Math.trunc(Number(v));
+const n = typeof v === 'number' || typeof v === 'string' ? Math.trunc(Number(v)) : NaN;
 return n >= 1 ? Math.min(n, max) : dflt;
 };
 const url = (href) => {
@@ -242,10 +242,10 @@ w: innerWidth, h: innerHeight, sx: scrollX, sy: scrollY, pw: d.scrollWidth, ph: 
 
 ## pager
 
-{next, prev, next_control, prev_control}: the URL of the next and previous page (rel=next/prev, then a visible link or button whose text, aria-label or title is Next, ›, », Weiter ...), and whether a usable control exists. A usable button without a URL (a script pager) gives next null with next_control true: click it with browser_click. A disabled control or none gives null and false. A control counts as disabled when it or a parent element is disabled, aria-disabled="true" or of class disabled (the Bootstrap pattern <li class="disabled"><a href="#">Next</a>). A link that only points back to this page (href "#" or the same URL with another #fragment) gives next null with next_control true. A URL longer than 4000 characters is given as null with the control true (click the control instead), so the answer stays within LIMIT.
+{next, prev, next_control, prev_control}: the URL of the next and previous page (rel=next/prev, then a visible link or button whose text, aria-label or title is Next, ›, », Weiter ...), and whether a usable control exists. A usable button without a URL (a script pager) gives next null with next_control true: click it with browser_click. A disabled control or none gives null and false. A control counts as disabled when it or a parent element is disabled, aria-disabled="true" or of class disabled (the Bootstrap pattern <li class="disabled"><a href="#">Next</a>). A link that only points back to this page (href "#" or the same URL with another #fragment) or that is not an http or https URL (javascript:, mailto:, which browser_navigate cannot open) gives next null with next_control true. A URL longer than 4000 characters is given as null with the control true (click the control instead), so the answer stays within LIMIT.
 
 ```js
-/*dfx-bu:pager@e0b211cc*/(async()=>{
+/*dfx-bu:pager@354cba9e*/(async()=>{
 const clip = (s, n) => {
 s = String(s).replace(/\s+/g, ' ').trim();
 return s.length > n ? s.slice(0, n - 1) + '…' : s;
@@ -259,8 +259,8 @@ return s.display !== 'none' && s.visibility !== 'hidden' && s.opacity !== '0';
 return(async (a) => {
 const cap = (u) => (u && u.length > 4000 ? null : u);
 const off = (e) => !!e.closest('[disabled],[aria-disabled=true],.disabled');
-const here = (u) => u && u.split('#')[0] === location.href.split('#')[0];
-const target = (u) => (here(u) ? null : u || null);
+const here = (u) => u.split('#')[0] === location.href.split('#')[0];
+const target = (u) => (u && /^https?:/i.test(u) && !here(u) ? u : null);
 const pick = (rel, words) => {
 const r = document.querySelector(`a[rel~=${rel}][href],link[rel~=${rel}][href]`);
 if (r && !off(r)) return [target(r.href), true];
@@ -284,7 +284,7 @@ return { next: cap(next), prev: cap(prev), next_control: nextControl, prev_contr
 {tables: [{index, id, caption, headers, rows, total_rows}], truncated}: the visible tables at or under `selector` (a selector that names a table, e.g. #example, reads that table; or table number `index`) with their visible rows, header cells from thead or the first row of th, at most max_rows rows each (default 200, at most 1000); total_rows counts the visible body rows that have text (rows whose cells are all empty are left out). Within LIMIT, tables are kept in page order while their own fields fit and rows are cut where the room ends; truncated says rows or tables were left out.
 
 ```js
-/*dfx-bu:tables@3010b218*/(async()=>{
+/*dfx-bu:tables@546e94a5*/(async()=>{
 const clip = (s, n) => {
 s = String(s).replace(/\s+/g, ' ').trim();
 return s.length > n ? s.slice(0, n - 1) + '…' : s;
@@ -303,7 +303,7 @@ return s.display !== 'none' && s.visibility !== 'hidden' && s.opacity !== '0';
 const LIMIT = 20000;
 const ROOM = 64;
 const count = (v, dflt, max) => {
-const n = Math.trunc(Number(v));
+const n = typeof v === 'number' || typeof v === 'string' ? Math.trunc(Number(v)) : NaN;
 return n >= 1 ? Math.min(n, max) : dflt;
 };
 const fit = (list, room) => {
@@ -365,7 +365,7 @@ return { tables: kept, truncated };
 {url, title, chars, truncated, text}: the visible text of `selector` (default main/article/body) as compact markdown lines: headings with #, list items with -, table rows with |; at most max_chars (default 6000, at most 16000). script, style, noscript, template, svg and math are skipped (svg and math elements have no innerText). A prose line that repeats the line before it is given once; table rows and list items are always kept, also when they repeat.
 
 ```js
-/*dfx-bu:text@fc30b150*/(async()=>{
+/*dfx-bu:text@9905255c*/(async()=>{
 const clip = (s, n) => {
 s = String(s).replace(/\s+/g, ' ').trim();
 return s.length > n ? s.slice(0, n - 1) + '…' : s;
@@ -384,7 +384,7 @@ return s.display !== 'none' && s.visibility !== 'hidden' && s.opacity !== '0';
 const LIMIT = 20000;
 const ROOM = 64;
 const count = (v, dflt, max) => {
-const n = Math.trunc(Number(v));
+const n = typeof v === 'number' || typeof v === 'string' ? Math.trunc(Number(v)) : NaN;
 return n >= 1 ? Math.min(n, max) : dflt;
 };
 return(async (a) => {

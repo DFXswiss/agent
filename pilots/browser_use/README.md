@@ -25,13 +25,13 @@ uses the `browser_*` tools alone.
 | The record keeps 1024 characters of the expression | `src/agent_runner/workvm/browser.py:95` (`EVENT_TEXT_LIMIT`), `:158-188` (`describe`) | reused; the header `/*dfx-bu:<name>@<sha8>*/` is new and fits into it |
 | `page_info` fields | browser-harness `src/browser_harness/helpers.py:207-231` | adapted (MIT, `THIRD_PARTY.md`) |
 | Visibility test of `shown` | browser-harness `src/browser_harness/helpers.py:603-631` (`wait_for_element`) | adapted (MIT, `THIRD_PARTY.md`) |
-| Shared `clip`, `shown`, `root`, `limit`, `count`, `url`, `fit` | `pilots/browser_use/helpers.js:20-90` (`count` `:54-61`, `url` `:63-73`) | new (`shown` adapted, above) |
-| `page_info` | `pilots/browser_use/helpers.js:92-102` | adapted (above) |
-| `text`, `links`, `tables`, `items`, `pager`, `downloads` | `pilots/browser_use/helpers.js:104-145`, `:147-173`, `:175-222`, `:224-257`, `:259-289`, `:291-317` | new |
+| Shared `clip`, `shown`, `root`, `limit`, `count`, `url`, `fit` | `pilots/browser_use/helpers.js:20-91` (`count` `:54-62`, `url` `:64-74`) | new (`shown` adapted, above) |
+| `page_info` | `pilots/browser_use/helpers.js:93-103` | adapted (above) |
+| `text`, `links`, `tables`, `items`, `pager`, `downloads` | `pilots/browser_use/helpers.js:105-146`, `:148-174`, `:176-223`, `:225-258`, `:260-291`, `:293-319` | new |
 | Expression builder with record header (`_compact`, `_opening`, `parse`, `load`, `render`, `identify`, `catalog`, `markdown`, `outputs`, `main`) | `pilots/browser_use/build.py:55`, `:70`, `:85`, `:119`, `:134`, `:147`, `:153`, `:164`, `:176`, `:183` | new |
 | Comparison: public fetch, scenarios, truth, prompts, scoring, coverage, report | `pilots/browser_use/bench.py:43`, `:59`, `:100-146`, `:192-220`, `:223-333`, `:263`, `:345`; data in `bench/` | new |
 | Test dependency `playwright>=1.65` (Chromium for the helper tests) | `pyproject.toml:31` (extra `test`) | new |
-| Tests of the review fixes (#460): no waiting helper, `shown` fallback, limits, unparsable links, a selector that names the table, repeated rows; fixtures `/pager-parent`, `/pager-rel-disabled`, `/broken`, `/repeat`; `CI` makes a missing Chromium fail | `tests/pilots/test_browser_use_helpers.py:202`, `:207`, `:214`, `:228`, `:240`, `:245`; fixtures `:128-138`; pager cases `:406-412`; coverage calls `:481-488`; `launch` `:145` | new |
+| Tests of the review fixes (#460, #483): no waiting helper, `shown` fallback, limits (also booleans and other non-numbers), unparsable links, a selector that names the table, repeated rows, a script or mail link as pager; fixtures `/pager-parent`, `/pager-script`, `/pager-rel-disabled`, `/broken`, `/repeat`; `CI` makes a missing Chromium fail | `tests/pilots/test_browser_use_helpers.py:204`, `:209`, `:216`, `:231`, `:243`, `:248`; fixtures `:128-140`; pager cases `:409-421`; coverage calls `:490-499`; `launch` `:147` | new |
 | Machine `target` only for work VM tools (`machine` and its two callers) | `src/agent_runner/workvm/journal.py:373-379`, `:325-330`, `:404` | fix of existing code |
 
 ## Contents
