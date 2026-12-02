@@ -393,7 +393,8 @@ describe('status badges on the monitoring tree', () => {
     const vm = screen.getAllByTestId('monitoring.vm').find((node) => node.dataset.vm === 'vm-0a1b2c3d')!;
     expect(within(vm).getByTestId('monitoring.vm.status.memory')).toHaveTextContent('RAM: enough reserve');
     expect(within(vm).getByTestId('monitoring.vm.status.cpu')).toHaveTextContent('CPU: enough reserve');
-    expect(within(vm).getByTestId('monitoring.vm.cpu-health')).toHaveTextContent('30%');
+    // a workgroup VM's busy time stands once, in its "CPU" cell (cores); a work VM keeps its busy share (below)
+    expect(within(vm).queryByTestId('monitoring.vm.cpu-health')).toBeNull();
     expect(within(vm).getByTestId('monitoring.vm.cpu-wait')).toHaveTextContent('1%');
     expect(within(vm).getByTestId('monitoring.vm.load')).toHaveTextContent('1.25 on 4 vCPUs');
     await waitFor(() => expect(screen.getAllByTestId('monitoring.vm.sessions-toggle')[0]).toBeInTheDocument());

@@ -42,7 +42,7 @@ export function MemoryValues(props: { readonly item: Sampled; readonly prefix: s
   if (health.probe === 'unavailable')
     return (
       <Metric label={t('monitoring.memory-pressure')} testId={`${props.prefix}.memory-health`}>
-        {t('monitoring.memory-probe.unavailable')}
+        {t('monitoring.probe.unavailable')}
       </Metric>
     );
   return (
@@ -56,11 +56,18 @@ export function MemoryValues(props: { readonly item: Sampled; readonly prefix: s
 }
 
 /**
- * The CPU health of the newest sample (CPU-HEALTH): the busy share of the vCPUs, the CPU pressure and the load of the
- * vCPUs measured inside the guest (nothing without CPU health). The work VM's busy share of its job limit is a
- * judgement of now like the status badges: only while the sample is fresh (`judged`), else it is left out.
+ * The CPU health of the newest sample (CPU-HEALTH): the busy share of the vCPUs (`busy`), the CPU pressure and the load
+ * of the vCPUs measured inside the guest (nothing without CPU health). A workgroup VM leaves the busy share out: its
+ * row's "CPU" cell already shows the same in-guest busy time in cores, so it stands once; a work VM's "CPU" cell is the
+ * host's cost of the VM, another figure. The work VM's busy share of its job limit is a judgement of now like the status
+ * badges: only while the sample is fresh (`judged`), else it is left out.
  */
-export function CpuValues(props: { readonly item: Sampled; readonly prefix: string; readonly judged: boolean }) {
+export function CpuValues(props: {
+  readonly item: Sampled;
+  readonly prefix: string;
+  readonly judged: boolean;
+  readonly busy: boolean;
+}) {
   const { t } = useI18n();
   const units = useUnits();
   const health = cpuHealth(props.item.latest);
@@ -68,15 +75,17 @@ export function CpuValues(props: { readonly item: Sampled; readonly prefix: stri
   if (health === null) return null;
   if (health.probe === 'unavailable')
     return (
-      <Metric label={t('deviceload.vm.busy')} testId={`${props.prefix}.cpu-health`}>
-        {t('monitoring.memory-probe.unavailable')}
+      <Metric label={t('deviceload.vm.cpu-wait')} testId={`${props.prefix}.cpu-health`}>
+        {t('monitoring.probe.unavailable')}
       </Metric>
     );
   return (
     <>
-      <Metric label={t('deviceload.vm.busy')} testId={`${props.prefix}.cpu-health`}>
-        {orNone(health.busy, units.percent)}
-      </Metric>
+      {props.busy && (
+        <Metric label={t('deviceload.vm.busy')} testId={`${props.prefix}.cpu-health`}>
+          {orNone(health.busy, units.percent)}
+        </Metric>
+      )}
       {jobBusy !== null && (
         <Metric label={t('deviceload.vm.job-busy')} testId={`${props.prefix}.job-busy`}>
           {units.percent(jobBusy)}

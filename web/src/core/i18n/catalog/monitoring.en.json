@@ -88,7 +88,7 @@
   "memory-alert.oom_kill": "process ended by the OOM killer",
   "memory-pressure": "Memory pressure (10 s)",
   "memory-pressure.value": "some {some} / full {full}",
-  "memory-probe.unavailable": "Not measurable in the VM",
+  "probe.unavailable": "Not measurable in the VM",
   "chart.available": "Available memory",
   "chart.pressure": "Memory pressure",
   "metric.mem_available_bytes": "Available",

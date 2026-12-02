@@ -195,7 +195,7 @@ function WorkvmView({ row }: { readonly row: WorkvmRow }) {
       <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         <Resources item={item} prefix="monitoring.workvm" />
         <MemoryValues item={item} prefix="monitoring.workvm" />
-        <CpuValues item={item} prefix="monitoring.workvm" judged={!row.stale} />
+        <CpuValues item={item} prefix="monitoring.workvm" judged={!row.stale} busy />
         <Metric label={t('monitoring.uptime')} testId="monitoring.workvm.uptime">
           {orNone(item.latest?.uptime_seconds ?? null, units.duration)}
         </Metric>
@@ -233,7 +233,7 @@ function VmView({ row }: { readonly row: VmRow }) {
       <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         <Resources item={vm} prefix="monitoring.vm" />
         <MemoryValues item={vm} prefix="monitoring.vm" />
-        <CpuValues item={vm} prefix="monitoring.vm" judged={!row.stale} />
+        <CpuValues item={vm} prefix="monitoring.vm" judged={!row.stale} busy={false} />
         <Metric label={t('monitoring.uptime')} testId="monitoring.vm.uptime">
           {orNone(vm.latest?.uptime_seconds ?? null, units.duration)}
         </Metric>

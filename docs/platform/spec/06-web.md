@@ -1330,9 +1330,10 @@ stored credentials (§8.2) shows the record with its length.
   disk, network, runtime, charts).
 - Memory and CPU health of a VM and a work VM (MEMORY-HEALTH, CPU-HEALTH, 08-monitoring.md §1 and §6): on its row the
   badge of the hub's `memory_alerts` with its reasons, the status badges "RAM: …" and "CPU: …" (enough reserve, tight,
-  at the limit; `status`), the memory pressure, the busy share, the CPU wait, the load of the vCPUs and, for a work VM,
-  the busy share of its job limit (vCPUs − 1); its memory stands once, in the row's "Memory" cell (MemTotal -
-  MemAvailable inside the guest, of the VM's size); a probe that failed reads "Not measurable in the VM". The badges, the alert and the job-limit share are judgements of the sample: a row whose sample turned stale
+  at the limit; `status`), the memory pressure, the CPU wait, the load of the vCPUs and, for a work VM, the busy share
+  of its vCPUs and of its job limit (vCPUs − 1); its memory stands once, in the row's "Memory" cell (MemTotal -
+  MemAvailable inside the guest, of the VM's size), and so does a workgroup VM's busy time, in its "CPU" cell (a work
+  VM's "CPU" cell is the host's cost of the VM, another figure); a probe that failed reads "Not measurable in the VM". The badges, the alert and the job-limit share are judgements of the sample: a row whose sample turned stale
   shows none of them. The charts include the memory and CPU health series.
 - Device load (DEVICE-LOAD, `?view=load`, only for admins of the organization; the monitoring page links to it for
   them): a switch RAM | CPU; per device one stacked bar of its RAM or cores and its categories (kernel, work VMs,
