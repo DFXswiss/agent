@@ -378,7 +378,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   passkey anlegen, alles andere macht sein ki agent!“ – dazu: „ich weiss nicht was ein terminal ist“
 - **Bezug:** ergänzt [Grundprinzip](#k-gp) (Einstieg ohne Konfiguration), [§4 Punkt 2](#k-4-b2) und
   [Idee 34](#k-idee-34).
-- **Umsetzung:** gebaut – [ADR-056](adr/056-delegated-agent-access.md) (KOR-24), Anleitung [agents.md](agents.md).
+- **Umsetzung:** gebaut – [ADR-056](adr/056-delegated-agent-access.md) (KOR-24), Anleitung [guide.md](../../src/agent_platform/guide.md) (ausgeliefert als
+  `https://agent.dfx.swiss/agents.md`, ADR-492).
 
 <a id="e-04"></a>
 
@@ -715,7 +716,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Bezug:** ergänzt [E-04](#e-04) und [Idee 34](#k-idee-34).
 - **Umsetzung:** gebaut – `agent-platform guide` (kurzer Einstieg), `search`, `guide --topic`, `--limit`/`--fields`
   und der lokale MCP-Server `mcp` mit `install-connector` (KOR-63, [Entscheidungen](decisions/KOR-63.md)),
-  Anleitung [agents.md](agents.md).
+  Anleitung [guide.md](../../src/agent_platform/guide.md).
 
 <a id="e-27"></a>
 

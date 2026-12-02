@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { defineConfig, type UserConfig } from 'vite';
 import { noLibraryGlobals } from './build/globals.ts';
 import { chunkGroups } from './build/chunks.ts';
+import { agentGuide } from './build/guide.ts';
 import { buildManifest, compiledRootKey, rootKeyFingerprint } from './build/manifest.ts';
 import { lazyIntegrity, sri } from './build/sri.ts';
 
@@ -25,10 +26,11 @@ export default defineConfig((): UserConfig => {
     define: { 'import.meta.env.VITE_PLATFORM_ROOT_KEY': JSON.stringify(rootKey) },
     root: WEB_DIR,
     base: '/',
-    // public/ holds only agents.md, the guide for AI agents (a byte-identical copy of docs/platform/agents.md, ADR-056
-    // section 8), delivered by the hub as `/agents.md`.
-    publicDir: 'public',
+    // No public/ directory: the only file it held, the guide for AI agents, is emitted from its one source
+    // src/agent_platform/guide.md by agentGuide() (build/guide.ts, ADR-492) and delivered by the hub as `/agents.md`.
+    publicDir: false,
     plugins: [
+      agentGuide(),
       lazyIntegrity(),
       react(),
       noLibraryGlobals(),

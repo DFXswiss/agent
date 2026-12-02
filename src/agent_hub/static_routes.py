@@ -7,8 +7,9 @@ of 06-web.md section 2.4 (status 200) and, for any other path outside `/v1/` and
 client shows its not-found screen. Unknown API and asset paths get the JSON `404 not_found`; without a build the page
 is `503 unavailable`. `GET /build-manifest.json` delivers the build manifest unchanged and revalidated (`no-cache`):
 the security page hashes its exact bytes into the build hash (06-web.md sections 10.3 and 10.5); without a build it is
-the JSON `404 not_found`. `GET /agents.md` delivers the guide for AI agents of the build (`docs/platform/agents.md`,
-copied into the build by the web client; ADR-056) as `text/markdown`, revalidated; without it the JSON
+the JSON `404 not_found`. `GET /agents.md` delivers the guide for AI agents of the build (its one source
+`src/agent_platform/guide.md`, emitted into the build by the web client; ADR-056, ADR-492) as `text/markdown`,
+revalidated; without it the JSON
 `404 not_found`. The security headers (CSP) are set by `agent_hub.http.headers` on every response.
 """
 
