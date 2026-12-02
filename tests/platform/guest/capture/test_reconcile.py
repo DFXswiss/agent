@@ -629,6 +629,27 @@ def test_a_start_during_a_pending_last_pass_waits_for_the_index_it_writes(
     assert files(context, A) == [("background.txt", "write")]  # once
 
 
+def test_a_reconciliation_waits_while_an_urgent_turn_is_pending() -> None:
+    """No walk runs, but a last pass or a baseline is about to take the turn: a reconciliation does not go first."""
+    turn = WalkTurn()
+    granted = threading.Event()
+
+    def reconcile() -> None:
+        with turn.turn():
+            granted.set()
+
+    with turn._ready:
+        turn._urgent = 1  # an urgent turn is pending
+    waiter = threading.Thread(target=reconcile)
+    waiter.start()
+    assert not granted.wait(0.1)
+    with turn._ready:
+        turn._urgent = 0  # it walked and is done
+    turn.wake()
+    waiter.join(5)
+    assert granted.is_set()
+
+
 def test_a_turn_is_granted_only_when_it_is_free() -> None:
     """An abort that turns false again after it ended the wait never adds a second walk."""
     turn = WalkTurn()
