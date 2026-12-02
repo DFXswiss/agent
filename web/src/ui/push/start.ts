@@ -1,0 +1,49 @@
+// Push on a signed-in page: only when this browser has the push worker registered (someone switched push on here) is
+// the push code loaded (`core/push/open.ts`, a lazy chunk, 06-web.md section 12.2): it checks the worker for an update,
+// posts the subscription again in the interface language and opens the page of a clicked notification with the router.
+// A browser without the worker loads nothing. `pushSignOut` switches push off for this browser before a sign-out, at
+// most `SIGN_OUT_WAIT_MS` long, so a slow hub never holds the sign-out up.
+import { useEffect } from 'react';
+import type { PushClient, PushLang } from '../../core/push/api';
+
+export const SIGN_OUT_WAIT_MS = 3_000;
+
+/** The push worker's registration of this page, or undefined (also without service workers). */
+export function pushRegistration(): Promise<ServiceWorkerRegistration | undefined> {
+  return navigator.serviceWorker?.getRegistration('/').catch(() => undefined) ?? Promise.resolve(undefined);
+}
+
+export function usePushStart(client: PushClient | null, lang: PushLang, navigate: (path: string) => void): void {
+  useEffect(() => {
+    if (client === null) return;
+    let live = true;
+    let stop = (): void => undefined;
+    void pushRegistration().then((found) => {
+      if (found === undefined || !live) return;
+      // a plain module parameter, so the integrity check can read the import (HOT-47); a chunk that cannot be loaded
+      // leaves the page without push until the next start
+      return import('../../core/push/open')
+        .then((push) => {
+          if (live) stop = push.startPage(client, found, lang, navigate);
+        })
+        .catch(() => undefined);
+    });
+    return () => {
+      live = false;
+      stop();
+    };
+  }, [client, lang, navigate]);
+}
+
+/** Switches push off for this browser before a sign-out (module comment). */
+export async function pushSignOut(client: PushClient, wait = SIGN_OUT_WAIT_MS): Promise<void> {
+  if ((await pushRegistration()) === undefined) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([
+    import('../../core/push/device').then((push) => push.disablePush(push.browserPush(client))).catch(() => undefined),
+    new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, wait);
+    }),
+  ]);
+  clearTimeout(timer);
+}

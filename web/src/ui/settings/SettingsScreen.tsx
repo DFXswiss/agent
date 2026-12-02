@@ -1,11 +1,13 @@
 // `/settings` (06-web.md sections 2.4, 3.6, 8): the frame with the discovered sections
 // (`settings/sections/<area>/index.tsx`, ADR-027 section 4: passkeys, recovery code, model access, credentials, GitHub,
 // quotas come from later packages) and "Sign out" (`POST /v1/session/end`, IndexedDB session entries deleted, memory
-// cleared, section 2.6).
+// cleared, section 2.6). Push of this browser is switched off first (`pushSignOut`): its subscription is deleted at the
+// hub while the session still exists, so no notifications of the account reach a browser that signed out.
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { settingsSections, type SettingsSection } from '../registries/settings-sections';
 import { useI18n } from '../i18n';
+import { pushSignOut } from '../push/start';
 import { useAppEnv } from '../shell/context';
 
 export function SettingsScreen({ sections = settingsSections() }: { readonly sections?: readonly SettingsSection[] }) {
@@ -15,6 +17,7 @@ export function SettingsScreen({ sections = settingsSections() }: { readonly sec
   const [leaving, setLeaving] = useState(false);
   const signOut = async () => {
     setLeaving(true);
+    await pushSignOut(app.client);
     await app.signOut();
     navigate('/login', { replace: true });
   };
