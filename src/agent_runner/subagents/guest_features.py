@@ -40,7 +40,7 @@ OLDER_CODES = {"repo_read_only": "repo_not_accessible"}
 """Operation error codes of a newer contract -> the code an older guest knows."""
 START_ANSWER = (0, 11, 0)
 """The first guest version that knows the answer of a work VM that is still starting (13-work-vm.md section 3)."""
-FILE_MODES = (0, 22, 0)
+FILE_MODES = (0, 23, 0)
 """The first guest version whose `files/import` keeps the owner execute bit and whose `files/export` names each file's
 `mode` (HOT-62)."""
 

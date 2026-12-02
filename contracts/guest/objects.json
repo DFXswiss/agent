@@ -260,7 +260,7 @@
           "$ref": "../common.json#/$defs/sha256_hex"
         },
         "mode": {
-          "description": "HOT-62: git's mode of the file, 100755 when its owner execute bit is set, else 100644. Every guest from 0.22.0 names it; an older guest leaves it out.",
+          "description": "HOT-62: git's mode of the file, 100755 when its owner execute bit is set, else 100644. Every guest from 0.23.0 names it; an older guest leaves it out.",
           "type": "string",
           "enum": [
             "100644",
