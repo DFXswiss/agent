@@ -422,6 +422,9 @@ class Starting:
     failure: str | None = None
     resized: bool = False
     """Cancelled because a call needs a larger VM (ADR-390): what it left goes with reason `resized`."""
+    ended: str | None = None
+    """The teardown reason of a cancellation for another cause (`_cancel_starts`): `released` when its session gave its
+    own scope up (`workvm.release`, or `workvm.request` of the task VM); else what it left goes with reason `failed`."""
 
 
 _START: ContextVar[Starting | None] = ContextVar("workvm_start", default=None)
@@ -596,7 +599,8 @@ class WorkVms:
         # a subagent always gets its own VM: the VM's /workspace mirrors one workspace (decisions #19 M7)
         scope = "session" if session.parent_id is not None else str(params.get("scope", "task"))
         if scope == "task" and session.parent_id is None:
-            await self._leave_own_scope(session)  # the session asked for the task VM: its calls look there again
+            # the session asked for the task VM: its calls look there again, its own start in flight is given up
+            await self._leave_own_scope(session, reason="released")
         started = self.deps.now()
         own = session.id if scope == "session" else None
         existing = await records.for_scope(self.deps.db, task_id=session.task_id, session_id=own)
@@ -1258,21 +1262,24 @@ class WorkVms:
 
     async def release(self, session: LocalSession, params: Mapping[str, Any]) -> dict[str, Any]:
         own = session.id if params.get("scope", "task") == "session" else None
+        cancelled = None
         if own is not None and session.parent_id is None:
-            await self._leave_own_scope(session)  # a main session that gives its own VM back works in the task VM
+            # a main session that gives its own VM back works in the task VM; its own VM still starting goes as well
+            cancelled = await self._leave_own_scope(session, reason="released")
         vm = await records.for_scope(self.deps.db, task_id=session.task_id, session_id=own)
         if vm is None:
-            return {"released": False}
+            return {"released": False} if cancelled is None else {"released": True, "workvm_id": cancelled.vm.id}
         await self.delete(vm, reason="released")
         return {"released": True, "workvm_id": vm.id}
 
-    async def _leave_own_scope(self, session: LocalSession) -> None:
+    async def _leave_own_scope(self, session: LocalSession, *, reason: str | None = None) -> Starting | None:
         """The session leaves its own scope - a main session works in the task VM again (`_own_scope`, ADR-390): a
-        start of its own scope still in flight is cancelled (`_cancel_starts`), and its own scope and its kept start
-        failure are forgotten."""
-        await self._cancel_starts([("session", session.id)])
+        start of its own scope still in flight is cancelled (`_cancel_starts`; what it left goes with `reason`, else
+        `failed`), and its own scope and its kept start failure are forgotten. Returns the start it cancelled."""
+        cancelled = await self._cancel_starts([("session", session.id)], reason=reason)
         self.own_scope.discard(session.id)
         self.start_failed.pop(("session", session.id), None)
+        return cancelled[0] if cancelled else None
 
     async def delete(self, vm: WorkVm, *, reason: str, unless_busy: bool = False) -> bool:
         """Tear the VM down (temporary VMs, ADR-059 decision 8): record its runs, keep their logs, delete it, record
@@ -1934,15 +1941,18 @@ class WorkVms:
             if task_vm is not None:
                 await self.delete(task_vm, reason=reason)
 
-    async def _cancel_starts(self, keys: Sequence[tuple[str, str]]) -> None:
+    async def _cancel_starts(self, keys: Sequence[tuple[str, str]], *, reason: str | None = None) -> list[Starting]:
         """Cancel the implicit starts in flight of these scopes and wait until each has ended: a cancelled start tears
-        down what it left (`_end_start`, one `deleted` event) and keeps no failure (`_start_done`)."""
-        tasks = [start.task for key in keys if (start := self.starting.get(key)) is not None]
-        for task in tasks:
-            if not task.cancelling():  # a start already being cancelled is only waited for
-                task.cancel()
-        if tasks:
-            await asyncio.wait(tasks)
+        down what it left (`_end_start`, one `deleted` event, with `reason` when given, else `failed`) and keeps no
+        failure (`_start_done`). Returns the starts it cancelled."""
+        starts = [start for key in keys if (start := self.starting.get(key)) is not None]
+        for start in starts:
+            if not start.task.cancelling():  # a start already being cancelled is only waited for
+                start.ended = start.ended or reason
+                start.task.cancel()
+        if starts:
+            await asyncio.wait([start.task for start in starts])
+        return starts
 
     async def left_over(self) -> list[WorkVm]:
         """The live VMs at the start of the daemon (taken before the test-run reconciliation, `tasks.py`), taken once
@@ -2421,7 +2431,7 @@ class WorkVms:
                 session, scope=scope, size=size, implicit=True, workvm_id=start.vm.id, triggered_by=stamp
             )
         except BaseException:  # a failure, an unexpected error or the cancellation: the countdown ends, then re-raised
-            reason = "resized" if start.resized else "failed"
+            reason = "resized" if start.resized else start.ended or "failed"
             await _to_the_end(
                 asyncio.create_task(self._end_start(start.vm, reason=reason), name=f"{TEARDOWN}{start.vm.id}")
             )

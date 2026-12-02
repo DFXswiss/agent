@@ -444,6 +444,46 @@ def test_requesting_the_task_vm_cancels_the_own_replacement_in_flight(
     assert status["workvm"]["workvm_id"] == task_vm["workvm_id"]
     assert job.get("exit_code") == 0  # the job ran (in the only live VM, the task VM)
     assert [(vm.scope, vm.size) for vm in live(world)] == [("task", "standard")]
+    assert states(world)[-1] == ("deleted", "large", "released")  # the own start given up, not failed
+
+
+def test_releasing_the_own_vm_while_it_starts_cancels_it_and_says_released(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #461: `workvm.release` of the own scope while its replacement still starts cancels that start (no
+    failure is kept), answers `released` with its ID, records the teardown as `released`, and the session works in the
+    task VM again."""
+    monkeypatch.setattr(manager_module, "START_JOIN_SECONDS", 0.05)
+    gate = Gate()
+
+    async def body(vms: WorkVms) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any], str]:
+        await guest(vms)
+        task_vm = await vms.request(session(), {})
+        await vms.request(session(), {"scope": "session"})
+
+        async def broken(slot: int, image: str) -> str:
+            await gate.base_for(slot, image)
+            raise RuntimeError("clone failed")
+
+        vms.deps.base_for = broken
+        vms.deps.sleep = poll
+        starting = await vms.call(None, session(), "workvm_exec", run("bash ci.sh"))
+        released = await vms.release(session(), {"scope": "session"})
+        gate.event.set()
+        assert vms.starting == {}
+        assert vms.start_failed == {}
+        assert vms.own_scope == set()
+        status = await vms.call(None, session(), "workvm_status", {})
+        job = await vms.call(None, session(), "workvm_exec", run("jest"))
+        return starting, released, status, job, task_vm["workvm_id"]
+
+    starting, released, status, job, task_vm_id = world.run(body)
+    assert starting["state"] == "starting"
+    assert released == {"released": True, "workvm_id": starting["workvm_id"]}
+    assert status["workvm"]["workvm_id"] == task_vm_id
+    assert job.get("exit_code") == 0
+    assert [(vm.scope, vm.size) for vm in live(world)] == [("task", "standard")]
+    assert states(world)[-1] == ("deleted", "large", "released")
 
 
 def test_an_own_scope_ends_with_its_session(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
