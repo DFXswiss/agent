@@ -6,7 +6,8 @@ is never recorded, piped or copied.
 Attached through ``SESSION_EVENTS`` of GST-02 (``sessions.py``), no change to the session manager:
 
 * ``sandbox_ready`` - the workspace scanner starts (index file or baseline, ``scanner.py``) with its thread: every
-  ``SCAN_SECONDS`` it checks the file hints of PostToolUse (``control_routes/hooks.py:FILE_HINTS``) and scans
+  ``SCAN_SECONDS`` it checks the file hints of PostToolUse (``control_routes/hooks.py:FILE_HINTS``) and scans; while
+  the session waits for a prompt (``QUIET_STATES``) only once, and a long walk stretches the wait (``SCAN_SHARE``)
 * ``agent_starting`` - the tmux session exists: the transcript follower (``transcript.py``) of this run starts; the
   transcript file names the Claude session (``transcript.tui_up``); the move to ``prompt_delivering`` is the
   delivery watcher's alone (``delivery.py``: TUI up and platform tools listed, HOT-09)
@@ -59,6 +60,12 @@ from agent_guest.transcript import POLL_SECONDS, TranscriptFollower
 RUNNING_STATES = frozenset({"agent_starting", "prompt_delivering", "working", "idle"})
 # States in which a session's workspace may change; any other state ends its capture.
 CAPTURE_STATES = RUNNING_STATES | {"sandbox_ready", "resuming"}
+QUIET_STATES = frozenset({"idle"})
+"""States in which the agent waits for a prompt and changes no files: the workspace is scanned once after the session
+entered one, then not again until it leaves it (HOT-55: idle sessions cost the control process nothing)."""
+SCAN_SHARE = 10
+"""A walk of the workspace takes at most one tenth of the time: after a walk of t seconds the next pass waits at least
+``SCAN_SHARE * t`` (a workspace of 100 000 files walks in seconds)."""
 MAX_PATH = 4096
 RECORDING_FILES = ("terminal.cast",)
 """Files an older guest image recorded into a session directory (E-46); ``purge_recordings`` removes them."""
@@ -190,13 +197,23 @@ class Capture:
         self.ensure_scanner(session_id)
 
     def _scan_loop(self, session: Session, scanner: WorkspaceScanner, stop: threading.Event) -> None:
-        while not stop.wait(self.scan_seconds):
+        """A pass every ``scan_seconds`` while the agent can change files; while it waits (``QUIET_STATES``) one pass
+        after the turn ended and none after it; a long walk stretches the wait so that walking takes at most
+        ``1 / SCAN_SHARE`` of the time (HOT-55)."""
+        wait = self.scan_seconds
+        quiet = False
+        while not stop.wait(wait):
             current = self.context.state.session(session.id)
             if current is None or current.state not in CAPTURE_STATES:
                 # Ended without agent_ended (stopped before the start, or attached again after a restart).
                 self.agent_ended(session.id)
                 return
+            if current.state in QUIET_STATES and quiet:
+                continue
+            started = self.monotonic()
             _logged("workspace scan", lambda: self.scan(session, scanner))
+            quiet = current.state in QUIET_STATES
+            wait = max(self.scan_seconds, SCAN_SHARE * (self.monotonic() - started))
 
     def scan(self, session: Session, scanner: WorkspaceScanner) -> None:
         prefix = session.workspace.rstrip("/") + "/"
@@ -291,6 +308,15 @@ def capture(context: ControlContext) -> Capture:
         if isinstance(existing, Capture):
             return existing
         return install(context, Capture(context, sessions.manager(context).tmux))
+
+
+def running_capture(context: ControlContext, session_id: str) -> SessionCapture | None:
+    """The capture of ``session_id`` if this control process has one (never creates the capture)."""
+    existing = vars(context).get(_CAPTURE)
+    if not isinstance(existing, Capture):
+        return None
+    with existing._lock:
+        return existing.sessions.get(session_id)
 
 
 def _event(handler: Callable[[Capture, str], None]) -> Callable[[ControlContext, str], None]:

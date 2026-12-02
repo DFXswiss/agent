@@ -94,6 +94,48 @@ The fix run ended at t = 652 s, when the platform removed the work VM; its phase
 t = 552 s on. Model requests in the same time: develop 8663 in 893 s, fix 7555 in 652 s (the fix serves at least as
 many requests).
 
+## CPU of the control process (follow-up, 2026-12-02)
+
+**Observation in operation:** `agent-guest-control` used about 1.6 cores in each VM with active sessions, 36 % of a
+core in a VM with a single session.
+
+**Measurement:** the real `ControlService` with the real capture, a session-manager watcher per session against a
+real tmux session and the metrics collector every 15 s; 12 sessions that wait for a prompt (state `idle`, nothing
+writes), each with a checkout of this repository (11 733 files) and a transcript of 200 records; work VM with 4 vCPU,
+Python 3.12.3. CPU of the process every 10 s for 180 s, 20 s after the start-up; a `py-spy` profile of 60 s in between.
+
+| 12 idle sessions | develop | fix |
+|---|---|---|
+| CPU (cores, mean of 18 samples) | 1.143 (1.02 - 1.29) | 0.012 (0.010 - 0.014) |
+| threads | 41 | 42 |
+| profile samples in 60 s (50 per second and thread) | 9437 | 75 |
+
+Where develop spends it (`py-spy`, leaf functions): 88.5 % in `WorkspaceScanner._walk_dir` and 2.9 % in `open_dir`
+(the workspace scanner walks every file of every workspace every 5 s, also while the session waits), 2.1 % in
+`TranscriptFollower._candidates` (every follower lists the transcript directory every 0.2 s), the rest in waits and
+the watcher's `tmux has-session` every 2 s. In the fix the profile holds almost only waits (`Condition.wait`,
+`select`) and the watcher's `tmux` call.
+
+What grew with the number of sessions: the scanner's walk (per session, proportional to its file count) and the
+follower's poll. What grew with the running time: every acknowledgement of the journal updated with
+`WHERE seq <= ? AND acked_at IS NULL`, which visits every retained record (24 hours of records) each time.
+
+**Fix:**
+
+- `control_routes/capture.py`: a session that waits for a prompt (`idle`) is scanned once after its turn ended and
+  then not again until it works again; the agent's end makes the last pass as before, so nothing written in between
+  is lost, it is reported at the next turn or at the end. A walk that takes t seconds makes the next pass wait at
+  least `10 t` (`SCAN_SHARE`), so a large workspace takes at most a tenth of a core while the agent works.
+- `transcript.py`: the follower polls every 0.2 s while the transcript grows or a record waits for its hook, and
+  doubles its wait up to 2 s after 10 s without new data (`QUIET_POLL_SECONDS`, `ACTIVE_SECONDS`).
+- `metrics.py`: the workspace size of a session with a running capture is the size its scanner's last walk found
+  (`walked_bytes`) instead of a walk of its own every 60 s.
+- `journal.py`: an acknowledgement updates only the records after the last acknowledged one; one at or behind it
+  does nothing.
+
+Still per session and not changed here: the session manager's watcher (status file every 0.25 s, `tmux has-session`
+every 2 s, about 0.1 % of a core per session in the fix run).
+
 ## Tests that guard it
 
 `tests/platform/guest/test_memory_bound.py`: the scanners of 30 sessions with 1.4 MiB each stay within the budget and

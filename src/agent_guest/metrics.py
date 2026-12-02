@@ -64,6 +64,7 @@ from typing import Any
 
 from agent_guest import memory
 from agent_guest.control import ControlContext
+from agent_guest.control_routes import capture as capture_routes
 from agent_guest.routing import HttpError
 from agent_guest.sandbox.unit import UNIT_PREFIX
 from agent_guest.scanner import TextBudget, WorkspaceScanner
@@ -507,6 +508,10 @@ class Collector:
             )
 
     def workspace_bytes(self, context: ControlContext, session: Session) -> int:
+        # the capture's scanner walks the same files: its last pass is the value, no second walk (HOT-55)
+        running = capture_routes.running_capture(context, session.id)
+        if running is not None and running.scanner.walked_bytes is not None:
+            return _count(running.scanner.walked_bytes)
         now = self.sources.monotonic()
         cached = self.workspace.get(session.id)
         if cached is not None and now - cached[0] < WORKSPACE_TTL:

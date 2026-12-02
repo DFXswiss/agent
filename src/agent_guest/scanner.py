@@ -312,6 +312,9 @@ class WorkspaceScanner:
         self.monotonic = monotonic
         self.budget = TEXT_BUDGET if budget is None else budget
         self.known: dict[str, Known] = {}
+        self.walked_bytes: int | None = None
+        """The summed size of the files the last pass walked (``workspace_bytes`` of the metrics, HOT-55); None before
+        the first pass."""
         self._texts: dict[str, bytes] = {}
         self._text_bytes = 0
         # The bytes this scanner holds of the budget; a scanner dropped without ``release`` gives them back.
@@ -427,9 +430,11 @@ class WorkspaceScanner:
     def _scan(self) -> int:
         seen: set[str] = set()
         records: list[dict[str, Any]] = []
+        walked = [0]
 
         def visit(fd: int, rel: str, status: os.stat_result) -> None:
             seen.add(rel)
+            walked[0] += status.st_size
             known = self.known.get(rel)
             if known is not None and (known.mtime_ns, known.size) == (status.st_mtime_ns, status.st_size):
                 return
@@ -439,6 +444,7 @@ class WorkspaceScanner:
 
         with self._staged():
             complete = self._walk(visit)
+            self.walked_bytes = walked[0]
             if complete:
                 for rel in sorted(set(self.known) - seen):
                     records.append(self._forget(rel))
