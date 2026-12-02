@@ -43,7 +43,9 @@ Decisions:
    `github.merge_base` reports a `chmod` not committed yet as `workspace_dirty`: against the head a file whose mode
    differs from the head's, against the remembered state (the last import or committed snapshot) its digest, which then
    names the execute bits (`+x` after the blob in `merge_prep.digest`, written by `github.checkout`, `github.merge_base`,
-   `github.commit` and the branch keeper). The branch keeper does not merge over such a change either. Remembered states
+   `github.commit` and the branch keeper). A `chmod` committed but not pushed yet matches the remembered state and gets
+   the push refusal like any other committed change. The branch keeper does not merge over such a change either.
+   Remembered states
    of a directory without git's modes stay content-only, so no stored digest needs a migration.
 
 Not changed (checked): context checkpoints and restores already kept execute bits (KOR-33); the files a checkpoint

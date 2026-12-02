@@ -50,7 +50,6 @@ MAX_FILE_BYTES = 512 * 1024 * 1024
 MAX_FILES = 100_000
 MAX_MANIFEST_BYTES = 64 * 1024 * 1024
 MANIFEST = ".agent-export-manifest.json"
-MODES = frozenset({gitobj.FILE_MODE, gitobj.EXEC_MODE})
 SKIP_REASONS = frozenset({"symlink", "special", "unreadable"})
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
@@ -234,7 +233,7 @@ def _file(item: object) -> tuple[str, int, str, str | None]:
     valid_size = type(size) is int and 0 <= size <= MAX_FILE_BYTES
     if not isinstance(path, str) or not valid_size or not isinstance(sha, str) or not _SHA256_RE.fullmatch(sha):
         raise SnapshotInvalid("manifest file")
-    if "mode" in item and not (isinstance(mode, str) and mode in MODES):
+    if "mode" in item and not (isinstance(mode, str) and mode in gitobj.REGULAR_MODES):
         raise SnapshotInvalid("manifest file")
     return path, size, sha, mode
 

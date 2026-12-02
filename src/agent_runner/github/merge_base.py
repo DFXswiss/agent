@@ -283,19 +283,18 @@ async def _protect(request: PrecheckRequest, github: GitHubClient, repo: str, pu
     async with store_session(request.context.pool) as conn:
         kept = await checkout.modes_kept(conn, request.session.id, repo)
         known = await merge_prep.remembered(conn, request.session.id, checkout.directory(repo))
-    if current == merge_prep.digest(view.items()):
-        moved = mode_changes(modes, head) if kept else []
-        if moved:
-            raise _dirty(moved)
+    # in a directory that holds git's modes a mode differing from the head's is a change as well (HOT-62)
+    moved = set(mode_changes(modes, head)) if kept else set()
+    if current == merge_prep.digest(view.items()) and not moved:
         return
-    # the remembered state of a directory that holds git's modes names its execute bits as well (HOT-62)
+    # the remembered state of such a directory names its execute bits as well, so a committed `chmod` that is not
+    # pushed yet reaches the push check like any other committed change
     executable = frozenset(path for path, mode in modes.items() if mode == gitobj.EXEC_MODE) if kept else frozenset()
     if known is not None and merge_prep.digest(files.items(), executable) == known.digest:
         if known.commit is None or await _pushed(github, repo, pull["head_sha"], known):
             return
         raise CheckFailed("workspace_dirty", message=UNPUSHED)
-    differ = {path for path in set(files) | set(view) if files.get(path) != view.get(path)}
-    differ |= set(mode_changes(modes, head)) if kept else set()
+    differ = {path for path in set(files) | set(view) if files.get(path) != view.get(path)} | moved
     raise _dirty(sorted(path for path in differ if not artefacts.artefact(path)))
 
 

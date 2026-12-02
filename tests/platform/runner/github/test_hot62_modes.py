@@ -350,6 +350,35 @@ def test_a_chmod_after_the_branch_moved_is_a_change_as_well(store_dsn: str, star
     run10(store_dsn, github, tmp_path, body)
 
 
+def test_a_committed_chmod_not_pushed_yet_asks_for_the_push(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
+    """Only a mode changed, committed but not pushed: the content equals the head, yet the refusal is the push one,
+    not the one for changes that are not committed; once pushed the merge goes ahead."""
+    github = start_github(world=pull_world(**{"tool.sh": {"content": "echo tool\n", "mode": "100755"}}))
+    advance(github, "main", {"other.txt": "other\n"})
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        await guest_version(r, NEW_GUEST)
+        assert (await r.run(sid, "github.checkout", {"repo": REPO, "ref": "feature"})).state == "succeeded"
+        root = r.guest.work(sid) / DIR
+        (root / "tool.sh").chmod(0o600)
+        made = await r.run(sid, "github.commit", {"repo": REPO, "branch": "feature", "message": "Not executable."})
+        assert made.state == "succeeded", made.answer
+        assert made.result is not None
+        unpushed = await r.run(sid, "github.merge_base", {"repo": REPO, "number": 1})
+        assert refused(unpushed) == "workspace_dirty"
+        assert unpushed.answer["error"]["message"] == merge_base.UNPUSHED  # type: ignore[index]
+        pushed = await r.run(
+            sid, "github.push", {"repo": REPO, "branch": "feature", "commit_sha": made.result["commit_sha"]}
+        )
+        assert pushed.state == "succeeded", pushed.answer
+        merged = await r.run(sid, "github.merge_base", {"repo": REPO, "number": 1})
+        assert merged.state == "succeeded", merged.answer
+        assert (mode(root / "tool.sh"), (root / "other.txt").read_text()) == (0o600, "other\n")
+
+    run10(store_dsn, github, tmp_path, body)
+
+
 def test_the_digest_marks_executable_files() -> None:
     files = [("run.sh", "a" * 40), ("README.md", "b" * 40)]
     assert merge_prep.digest(files) == merge_prep.digest(files, frozenset())

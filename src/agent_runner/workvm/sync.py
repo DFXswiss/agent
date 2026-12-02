@@ -73,7 +73,7 @@ from pathlib import Path
 from typing import IO, Any, BinaryIO
 
 from agent_runner.errors import RunnerError
-from agent_runner.github import tarsafe
+from agent_runner.github import gitobj, tarsafe
 
 MAX_ENTRIES = 100_000
 MAX_BYTES = 512 * 1024 * 1024
@@ -90,9 +90,6 @@ PUSH_DIR_MODE = 0o755
 MERGE_FILE_MODE = 0o600
 MERGE_EXEC_MODE = 0o700
 MERGE_DIR_MODE = 0o700
-FILE_MODE = "100644"
-EXEC_MODE = "100755"
-MODES = frozenset({FILE_MODE, EXEC_MODE})
 EXEC_SUFFIX = "+x"
 """The suffix of an executable file's value in a mirror manifest (`mirror_value`)."""
 INVALID = "workvm_sync_invalid"
@@ -120,7 +117,7 @@ class FileEntry:
 
     @property
     def executable(self) -> bool:
-        return self.mode == EXEC_MODE
+        return self.mode == gitobj.EXEC_MODE
 
 
 @dataclass(frozen=True)
@@ -289,7 +286,7 @@ def _export_file(item: Any) -> tuple[str, FileEntry]:
     if not isinstance(item, dict) or set(item) - {"mode"} != {"path", "size", "sha256"}:
         raise _invalid("manifest_invalid")
     path, size, sha, mode = item["path"], item["size"], item["sha256"], item.get("mode")
-    if "mode" in item and not (isinstance(mode, str) and mode in MODES):
+    if "mode" in item and not (isinstance(mode, str) and mode in gitobj.REGULAR_MODES):
         raise _invalid("manifest_invalid")
     if not isinstance(path, str) or not valid_path(path) or _git(path):
         raise _invalid("manifest_invalid")

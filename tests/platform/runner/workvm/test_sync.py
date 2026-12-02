@@ -18,7 +18,7 @@ import pytest
 
 from agent_guest import policy
 from agent_runner.errors import RunnerError
-from agent_runner.github import tarsafe
+from agent_runner.github import gitobj, tarsafe
 from agent_runner.workvm import sync
 
 NOW = 1_800_000_000.0
@@ -744,7 +744,7 @@ def moded(files: Mapping[str, bytes], executable: Sequence[str] = ()) -> dict[st
     """The manifest of a guest from HOT-62: every file names its git mode."""
     manifest = manifest_of(files)
     for item in manifest["files"]:
-        item["mode"] = sync.EXEC_MODE if item["path"] in executable else sync.FILE_MODE
+        item["mode"] = gitobj.EXEC_MODE if item["path"] in executable else gitobj.FILE_MODE
     return manifest
 
 
