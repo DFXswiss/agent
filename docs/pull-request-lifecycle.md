@@ -18,7 +18,7 @@ A draft plus local tests is still **not** Ready for review and **not** completed
 
 ## Draft publication
 
-A task that will change a repository opens its draft pull request **before any code is written**. Its first step is: create the feature branch from the base, create **one signed initial commit** (an empty commit is allowed), **push** it, and **open a draft pull request**. Only then does the task write files in that checkout. A task that only reads or researches opens no pull request.
+A task that will change a repository opens its draft pull request **before any code is written**. Its first step is: create the feature branch from the base, create **one signed initial commit** (an empty commit is allowed), **push** it, and **open a draft pull request**. Only then does the task write files in that checkout. A task that only reads or researches opens no pull request. That initial commit is the task's **first signed task commit**: where another document says the draft is published immediately after the first signed task commit (for example `AGENTS.md` and the agent-base line of `CONTRIBUTING.md`), it means this initial commit, made before any code.
 
 Waiting for the first commit is not enough: sessions that committed late wrote code for 30 to 60 minutes without a pull request (observed 2026-12-02), so the draft comes first. When a task nevertheless already holds a signed task commit, or has already written files, without a draft, it pushes and opens the draft immediately.
 
