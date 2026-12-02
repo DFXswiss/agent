@@ -926,6 +926,23 @@ def test_what_runs_in_a_vm_taken_up_after_a_restart_is_unknown_until_none_runs(w
     assert world.run(body) == [True, True, True, True, True, False, True, False, False, False]
 
 
+def test_the_slot_pass_ends_unsure_for_a_vm_whose_instance_stopped(world: World) -> None:
+    async def body(vms: WorkVms) -> tuple[bool, bool, str]:
+        first = await request(vms)
+        fresh = WorkVms(vms.deps)
+        await fresh.reconcile()
+        vm = await records.get(vms.deps.db, first["workvm_id"])
+        assert vm is not None
+        before = vm.id in fresh.unsure
+        world.instances[vm.lima_name] = "Stopped"  # its instance stopped: no command of the old daemon runs
+        await fresh.slot_pass()
+        after = await records.get(vms.deps.db, vm.id)
+        assert after is not None
+        return before, vm.id in fresh.unsure, after.state
+
+    assert world.run(body) == (True, False, "stopped")
+
+
 def test_a_vm_taken_up_while_its_slot_cannot_be_listed_is_unsure_when_it_ran(world: World) -> None:
     async def body(vms: WorkVms) -> bool:
         first = await request(vms)

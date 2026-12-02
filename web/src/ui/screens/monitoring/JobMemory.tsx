@@ -48,7 +48,7 @@ function Timeline({ timeline }: { readonly timeline: JobTimeline }) {
         id="job-memory"
         title={t('testrun.memory.title')}
         data={jobChartData(timeline)}
-        labels={[t('testrun.memory.job'), t('testrun.memory.available')]}
+        labels={[t('testrun.memory.job'), t('monitoring.metric.mem_available_bytes')]}
         format={units.bytes}
         formatTime={(seconds) => units.time(seconds * 1000)}
         formatTick={units.tick}
@@ -58,9 +58,9 @@ function Timeline({ timeline }: { readonly timeline: JobTimeline }) {
       </span>
       <Chart
         id="job-pressure"
-        title={t('testrun.pressure.title')}
+        title={t('monitoring.chart.pressure')}
         data={jobPressureChartData(timeline)}
-        labels={[t('testrun.pressure.some'), t('testrun.pressure.full')]}
+        labels={[t('monitoring.metric.mem_psi_some_avg10'), t('monitoring.metric.mem_psi_full_avg10')]}
         format={units.percent}
         formatTime={(seconds) => units.time(seconds * 1000)}
         formatTick={units.tick}
@@ -90,7 +90,7 @@ function MemoryPanel({ id }: { readonly id: string }) {
   }, [app, id]);
   return (
     <div id={`job-memory-${id}`} className="flex flex-col gap-2" data-testid="job.memory" data-status={entry.status}>
-      {entry.status === 'loading' && <p className="text-sm text-gray-600">{t('testrun.memory.loading')}</p>}
+      {entry.status === 'loading' && <p className="text-sm text-gray-600">{t('monitoring.chart.loading')}</p>}
       {entry.status === 'missing' && (
         <div className="flex flex-wrap items-center gap-2">
           <p className="text-sm text-gray-600" data-testid="job.memory.none">

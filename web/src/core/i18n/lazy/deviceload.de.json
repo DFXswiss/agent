@@ -3,7 +3,6 @@
   "forbidden": "Nur Admins der Organisation sehen die Gerätelast.",
   "mode.label": "Anzeigen",
   "mode.ram": "RAM",
-  "measured": "Gemessen {time}",
   "unavailable": "nicht verfügbar",
   "device.unavailable": "Für dieses Gerät ist keine Last gemessen.",
   "total.ram": "{total} RAM",

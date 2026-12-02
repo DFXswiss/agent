@@ -1016,7 +1016,7 @@
           ]
         },
         "job_kind": {
-          "description": "DEVICE-LOAD (optional; workvm only): what runs in the work VM now - exec or browse (a command), test (a test run's VM), ci (a CI check's VM), unknown (the runner restarted while the VM ran and has not yet seen whether a command of before still runs); null = nothing",
+          "description": "DEVICE-LOAD (optional; workvm only): what runs in the work VM now - exec or browse (a command), test (a test run's VM), ci (a CI check's VM), unknown (what runs is no job the runner knows: a browser or login VM, or a VM it took up after a restart before it saw that no command of before still runs); null = nothing",
           "anyOf": [
             {
               "type": "string",

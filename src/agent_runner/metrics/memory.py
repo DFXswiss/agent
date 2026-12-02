@@ -105,7 +105,7 @@ def measured(total: int | None, available: int | None, **values: Any) -> Memory:
 
 
 def _available(vm: Mapping[str, Any], total: int | None) -> int | None:
-    """MemAvailable of a guest's answer. A guest older than MEMORY-HEALTH (0.27.0 and before; a workgroup VM keeps the
+    """MemAvailable of a guest's answer. A guest older than MEMORY-HEALTH (0.28.0 and before; a workgroup VM keeps the
     guest of the image it was built from) sends no `mem_available_bytes`, but its `mem_used_bytes` is already MemTotal -
     MemAvailable measured inside it (`agent_guest.metrics`): MemAvailable is then their difference, so such a VM keeps
     its measured memory until it is rebuilt (its pressure and OOM kills stay null)."""

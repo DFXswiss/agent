@@ -237,8 +237,9 @@ describe('device load', () => {
     const device = (await screen.findAllByTestId('load.device')).find((node) => node.dataset.device === DEV)!;
     expect(within(device).getByTestId('load.device.name')).toHaveTextContent('Made-up Mac mini');
     expect(within(device).getByTestId('load.device.total')).toHaveTextContent('64 GiB RAM');
-    expect(within(device).getByTestId('load.device.measured')).toHaveTextContent(/^Measured \d{2}:\d{2}:\d{2}\.\d{3}$/);
-    expect(within(device).queryByTestId('load.device.age')).toBeNull(); // the measurement time stands once
+    // the age of the newest sample, as on every row of the monitoring tree
+    expect(within(device).getByTestId('load.device.age')).toHaveTextContent(/^Updated .+ ago$/);
+    expect(within(device).getByTestId('load.device.age')).toHaveAttribute('data-stale', 'false');
     const bar = within(device).getByTestId('load.bar');
     // the bar is the colour key of the rows: the amounts and shares stand once, on the rows
     expect(bar).toHaveAttribute('aria-label', 'Split of the RAM');
@@ -292,7 +293,7 @@ describe('device load', () => {
     expect(zero).toHaveTextContent('0 B (unavailable)');
     const silent = screen.getAllByTestId('load.device').find((node) => node.dataset.device === DEV4)!;
     expect(within(silent).getByTestId('load.device.unavailable')).toBeInTheDocument();
-    expect(within(silent).queryByTestId('load.device.measured')).toBeNull();
+    expect(within(silent).getByTestId('load.device.age')).toHaveTextContent('No data');
     expect(within(silent).queryByTestId('load.device.total')).toBeNull();
 
     // the workgroup VM names the tasks of its sessions
@@ -371,7 +372,8 @@ describe('device load', () => {
     expect(within(device).getByTestId('load.device.unavailable')).toHaveTextContent('No load measured on this device.');
     expect(within(device).queryByTestId('load.bar')).toBeNull();
     expect(screen.queryAllByTestId('load.part').filter((node) => node.dataset.device === DEV)).toEqual([]);
-    expect(within(device).getByTestId('load.device.measured')).toBeInTheDocument(); // when it was last measured
+    expect(within(device).getByTestId('load.device.age')).toHaveAttribute('data-stale', 'true'); // greyed, with its age
+    expect(within(device).getByTestId('load.device.age')).toHaveTextContent(/^Stale – last value/);
   });
 
   it('says that nothing runs only from a fresh sample', async () => {

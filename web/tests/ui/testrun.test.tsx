@@ -454,20 +454,18 @@ describe('memory timeline of a test run', () => {
     fireEvent.click(open);
     expect(open).toHaveAttribute('aria-expanded', 'true');
     expect(open).toHaveAttribute('aria-controls', screen.getByTestId('job.memory').id);
-    expect(screen.getByTestId('job.memory')).toHaveTextContent('Loading the memory timeline…');
+    expect(screen.getByTestId('job.memory')).toHaveTextContent('Loading chart…');
     await waitFor(() => expect(screen.getByTestId('job.memory')).toHaveAttribute('data-status', 'ready'));
     expect(w.t.client.of('GET /v1/monitoring/job')[0]!.target).toBe(`/v1/monitoring/job?id=${REF}`);
     expect(screen.getByTestId('job.memory.peak')).toHaveTextContent('Peak 3.0 GiB');
     expect(screen.queryByTestId('job.memory.oom')).toBeNull();
     const memoryChart = document.querySelector<HTMLElement>('[data-chart="job-memory"]')!;
-    expect(await within(memoryChart).findByTestId('uplot')).toHaveTextContent(
-      'Memory of the run: Run, Available in the VM',
-    );
+    expect(await within(memoryChart).findByTestId('uplot')).toHaveTextContent('Memory of the run: Run, Available');
     // the VM's memory pressure: its highest value and the chart of PSI some and full
     expect(screen.getByTestId('job.pressure.peak')).toHaveTextContent('Highest pressure 5%');
     const pressure = document.querySelector<HTMLElement>('[data-chart="job-pressure"]')!;
     expect(await within(pressure).findByTestId('uplot')).toHaveTextContent(
-      'Memory pressure in the VM: Some tasks waited, All tasks waited',
+      'Memory pressure: Some stalled, Fully stalled',
     );
     // the CPU between the points: none around the missed point (a gap, never 0), so no chart and no peak
     expect(screen.getByTestId('job.cpu.peak')).toHaveTextContent('Peak –');

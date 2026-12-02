@@ -40,7 +40,6 @@ import { OverviewNotes, selectTitles, TREE_MAX_ROWS, TREE_PAGE, TREE_SIZE, useMo
 import '../../../core/i18n/lazy/deviceload';
 import '../../../core/i18n/lazy/identities';
 import '../../../core/i18n/lazy/pulls';
-import '../../../core/i18n/lazy/testrun';
 
 /** The text of each kind of work VM job: a command and a browser job are the chat's `workvm.run` kinds. */
 const JOB_KINDS = {
@@ -110,7 +109,6 @@ function Bar({ row }: { readonly row: LoadDeviceRow }) {
 
 function DeviceView({ row }: { readonly row: LoadDeviceRow }) {
   const { t } = useI18n();
-  const units = useUnits();
   const amount = useAmount(row.mode);
   const { item, load } = row;
   return (
@@ -126,11 +124,7 @@ function DeviceView({ row }: { readonly row: LoadDeviceRow }) {
             })}
           </span>
         )}
-        {item.latest !== null && (
-          <span className="text-xs text-gray-600" data-testid="load.device.measured">
-            {t('deviceload.measured', { time: units.time(Date.parse(item.latest.ts)) })}
-          </span>
-        )}
+        <Age item={item} testId="load.device.age" />
       </div>
       {load === null ? (
         <p className="text-sm text-gray-600" data-testid="load.device.unavailable">
@@ -245,7 +239,7 @@ function LoadRamValues({ row }: { readonly row: LoadVmRow }) {
       <Metric label={t('deviceload.vm.assigned-ram')} testId="load.vm.assigned">
         {or(ram.assigned, units.bytes)}
       </Metric>
-      <Metric label={t('testrun.memory.available')} testId="load.vm.available">
+      <Metric label={t('monitoring.metric.mem_available_bytes')} testId="load.vm.available">
         {ram.available === null
           ? t('deviceload.unavailable')
           : t('deviceload.value', {

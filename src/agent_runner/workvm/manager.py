@@ -1906,6 +1906,7 @@ class WorkVms:
             )
         if stopped is None:
             return False
+        self.unsure -= {vm.id}  # its instance stopped: no command of the old daemon runs in it any more
         await self._emit_state(stopped, "stopped", reason="failed")
         self._wake()
         return True

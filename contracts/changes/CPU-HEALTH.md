@@ -23,8 +23,8 @@ pressure out; an older guest sends none of them, and the runner then reports the
 - VM and work VM (DEVICE-LOAD): `host_mem_bytes` (what the VM holds of the device's RAM) and `host_cpu_ratio` (cores of
   the device its VZ process uses);
 - work VM (DEVICE-LOAD): `job_id` (`j-…` of the newest running command), `job_kind` (`exec`, `browse`, `test`, `ci`,
-  `unknown` - the runner restarted while the VM ran and has not yet seen whether a command of before still runs -,
-  null) and `job_started_at` - no command text;
+  `unknown` - what runs is no job the runner knows: a browser or login VM, or a VM it took up after a restart before
+  it saw that no command of before still runs -, null) and `job_started_at` - no command text;
 - device (DEVICE-LOAD): `device_load` (`#/$defs/device_load`: `ram` in bytes - total, wired, workvm, sessionvm, lima,
   runner, system, unassigned, cache, free - and `cpu` in cores - cores, workvm, sessionvm, lima, runner, system,
   unassigned, free).

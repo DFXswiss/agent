@@ -638,8 +638,8 @@ session puts there itself is its own business (addendum 1).
   channel, 5 s at most; `unavailable` when it does not answer), so `mem_used_bytes` is MemTotal - MemAvailable of the
   VM and the samples carry MemAvailable, PSI, OOM kills, the busy share of its vCPUs, CPU pressure, load and vCPUs; the
   overview flags `memory_alerts` and gives its `status`. The sample also names what runs in it now (`job_id`,
-  `job_kind`, `job_started_at`; from the runs the runner started - a VM taken up after a restart of the runner is
-  `unknown` until a look at its jobs finds none running) and what it holds on the device (`host_mem_bytes`, `host_cpu_ratio`; for a slot
+  `job_kind`, `job_started_at`; from the runs the runner started - a browser or login VM, and a VM taken up after a
+  restart of the runner until a look at its jobs finds none running, are `unknown`, never "nothing") and what it holds on the device (`host_mem_bytes`, `host_cpu_ratio`; for a slot
   account's VM from its VZ process). The job helper (`workvm-job`, section 5) samples every job's own memory and CPU
   time, the VM's MemAvailable and PSI every 5 s from start to end into `/var/lib/workvm/jobs/ID/memory.jsonl` and
   answers `workvm-job memory ID` with that timeline (peak and OOM kills of the job's cgroup); the runner sends it to

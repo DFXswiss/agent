@@ -41,7 +41,7 @@ holds), `mem_psi_some_avg10`, `mem_psi_full_avg10` (ratios), `mem_psi_some_total
 (counters), `oom_kills_total` (counter; a restart of the VM resets it, read like the other counters) and `mem_probe`:
 `ok`, or `unavailable` when the VM did not answer in time or sent no memory health - then every memory value is null,
 never 0 and never an older value (`agent_runner/metrics/memory.py`). A workgroup VM whose guest is older than this
-(0.27.0 and before) sends only its MemTotal and its used memory (MemTotal - MemAvailable, measured inside it): its
+(0.28.0 and before) sends only its MemTotal and its used memory (MemTotal - MemAvailable, measured inside it): its
 MemAvailable is their difference and its pressure and OOM kills are null until the VM is rebuilt.
 
 **CPU health of every VM (CPU-HEALTH).** The same probe, with the same rules, gives the CPU inside the guest

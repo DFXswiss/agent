@@ -3,7 +3,6 @@
   "forbidden": "Only admins of the organization see the device load.",
   "mode.label": "Show",
   "mode.ram": "RAM",
-  "measured": "Measured {time}",
   "unavailable": "unavailable",
   "device.unavailable": "No load measured on this device.",
   "total.ram": "{total} RAM",

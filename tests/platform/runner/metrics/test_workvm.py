@@ -288,6 +288,10 @@ def test_the_current_job_of_a_work_vm() -> None:
     assert workvm_metrics.current_job(ci_vm, {}) == (None, "ci", START)
     # taken up after a restart: a command of the old daemon may run, unknown to `runs` - never "nothing"
     assert workvm_metrics.current_job(row, {}, {row.id}) == (None, "unknown", None)
+    # the platform browser's and a login flow's VM: their work is no job of `runs`, but something runs
+    for scope in ("browser", "login"):
+        owned = SimpleNamespace(id="wvm-0a1b2c40", scope=scope, created_at=START)
+        assert workvm_metrics.current_job(owned, {}) == (None, "unknown", None)
     assert workvm_metrics.current_job(row, runs, {row.id}) == ("j-000000000002", "browse", later)
 
 

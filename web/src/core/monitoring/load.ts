@@ -158,7 +158,7 @@ export interface RunningJob {
 
 /**
  * What runs in a work VM now, from its fresh sample: null when nothing runs, undefined when it is not known (no fresh
- * sample, a sample of an older runner without `job_kind`, or `unknown`: the runner restarted while the VM ran) -
+ * sample, a sample of an older runner without `job_kind`, or `unknown`: no job the runner knows) -
  * "unavailable", never "nothing runs".
  */
 export function runningJob(item: MonitoredWorkvm, now: number): RunningJob | null | undefined {

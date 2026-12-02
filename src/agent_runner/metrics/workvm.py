@@ -49,7 +49,7 @@ from agent_runner.metrics.probes import PROBE_TIMEOUT_S, Tools
 from agent_runner.vm.lima import Instance, LimaError
 from agent_runner.workvm import records
 from agent_runner.workvm.jobs import Shell
-from agent_runner.workvm.manager import CI_SCOPE, RUN_SCOPE, Run, SlotState, StartTimes
+from agent_runner.workvm.manager import BROWSER_SCOPE, CI_SCOPE, LOGIN_SCOPE, RUN_SCOPE, Run, SlotState, StartTimes
 from agent_runner.workvm.service import existing
 
 LIST_TIMEOUT_S = 10.0
@@ -86,8 +86,8 @@ class WorkvmEntry:
     job_id: str | None = None
     """The newest running command of `workvm_exec` in the VM (`j-…`, the device load page), else None."""
     job_kind: str | None = None
-    """What runs: `exec` or `browse` (a command), `test` (a test run's VM), `ci` (a CI check's VM), `unknown` (taken
-    up after a restart, `current_job`); None: nothing."""
+    """What runs: `exec` or `browse` (a command), `test` (a test run's VM), `ci` (a CI check's VM), `unknown` (not
+    known as a job, `current_job`); None: nothing."""
     job_started_at: datetime | None = None
     """Since when it runs (the command's start, else the VM's creation for a test run or CI VM)."""
 
@@ -95,7 +95,11 @@ class WorkvmEntry:
 JOB_SCOPES = {RUN_SCOPE: "test", CI_SCOPE: "ci"}
 """Work VMs that exist for one job: their job is the VM itself."""
 UNKNOWN_JOB = "unknown"
-"""`job_kind` of a VM whose jobs the runner does not know (`current_job`): the device load page shows "unavailable"."""
+"""`job_kind` of a VM whose work the runner does not know as a job (`current_job`): the device load page shows
+"unavailable", never "nothing runs"."""
+UNKNOWN_SCOPES = frozenset({BROWSER_SCOPE, LOGIN_SCOPE})
+"""VMs whose work is no job of `runs`: the platform browser's recorded Chromium and a login flow run in them as long as
+they live, so what runs in them is `unknown`, never "nothing"."""
 
 
 def current_job(
@@ -103,13 +107,13 @@ def current_job(
 ) -> tuple[str | None, str | None, datetime | None]:
     """`(job_id, kind, started_at)` of what runs in the work VM now (`WorkvmEntry.job_*`): the newest run this daemon
     started in it; `unknown` for a VM taken up after a restart while a command of the old daemon may still run in it
-    (`WorkVms.unsure`), never "nothing"; a run's own command ends `runs` once its final state was read (`_record`, at
-    the latest by the next idle pass)."""
+    (`WorkVms.unsure`) and for a browser or login VM (`UNKNOWN_SCOPES`), never "nothing"; a run's own command ends
+    `runs` once its final state was read (`_record`, at the latest by the next idle pass)."""
     running = [(run.started_at, job_id, run) for job_id, run in runs.items() if run.workvm_id == row.id]
     if running:
         started, job_id, run = max(running, key=lambda item: (item[0], item[1]))
         return job_id, run.kind, started
-    if row.id in unsure:
+    if row.id in unsure or row.scope in UNKNOWN_SCOPES:
         return None, UNKNOWN_JOB, None
     kind = JOB_SCOPES.get(row.scope)
     return (None, kind, row.created_at) if kind is not None else (None, None, None)
