@@ -22,6 +22,10 @@
       "group": "auth"
     },
     {
+      "action": "auth.registration_failed",
+      "group": "auth"
+    },
+    {
       "action": "auth.session_end",
       "group": "auth"
     },

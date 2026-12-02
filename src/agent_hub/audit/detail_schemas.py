@@ -236,6 +236,14 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["passkey_id", "invite_id"],
     },
+    "auth.registration_failed": {
+        "properties": {
+            "invite_id": [{"type": "string", "pattern": "^[A-Za-z0-9_-]{21}[AQgw]$"}],
+            "kind": [{"type": "string", "enum": ["user", "device"]}],
+            "reason": [{"type": "string", "enum": ["prf_missing", "withdrawn"]}],
+        },
+        "required": ["invite_id", "kind", "reason"],
+    },
     "auth.session_end": {
         "properties": {"key_id": [{"type": "string", "pattern": "^session\\.[0-9a-f]{32}$"}]},
         "required": ["key_id"],

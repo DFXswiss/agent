@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/auth.registration_failed.json",
+  "title": "audit detail auth.registration_failed",
+  "description": "detail of audit rows with action auth.registration_failed: the registered user withdrew an unfinished registration through an invitation (DELETE /v1/me/registration), written next to invite.release; the target is the invitation. reason is what the hub sees itself before the rows are deleted: prf_missing when no passkey of the user ever stored its slot with a PRF output, else withdrawn. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "invite_id": {
+      "$ref": "../common.json#/$defs/invite_id"
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "user",
+        "device"
+      ]
+    },
+    "reason": {
+      "type": "string",
+      "enum": [
+        "prf_missing",
+        "withdrawn"
+      ]
+    }
+  },
+  "required": [
+    "invite_id",
+    "kind",
+    "reason"
+  ],
+  "additionalProperties": false
+}

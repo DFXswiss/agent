@@ -7,14 +7,15 @@
   who accepted another invitation, 04-crypto.md section 5.2a), holds a platform role or owns a task is kept.
   Audit: `invite.release` (actor `hub`). `abandon_registration` releases the same way at once, on request of the
   registered user (`DELETE /v1/me/registration`, KOR-22: the new passkey gave no PRF output, so the account could
-  not unlock and the registration is withdrawn); actor `user`.
+  not unlock and the registration is withdrawn); actor `user`, plus `auth.registration_failed` with the reason
+  (`prf_missing` or `withdrawn`), so operations can count failed registrations without reading logs.
 - `auth.ceremony_purge`: ceremonies are deleted one day after their creation (02-data-model.md section 2.1).
 """
 
 from __future__ import annotations
 
 from datetime import timedelta
-from typing import Any
+from typing import Any, cast
 
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.auth.ceremonies import purge_ceremonies
@@ -84,15 +85,25 @@ def _release(connection: Any, invite_id: str, user_id: Any, kind: str, audit: Au
     append_audit(connection, audit)
 
 
+# Whether one of the user's passkeys ever stored its slot with a PRF output (`PUT /v1/me/bundles/passkey:…`).
+PRF_SEEN = "SELECT EXISTS (SELECT 1 FROM hub.passkey WHERE user_id = %(user)s AND prf_seen)"
+
+
 def abandon_registration(context: Any, user_id: Any) -> dict[str, Any]:
     """Withdraw the signed-in user's unfinished registration: everything the user stored is deleted and the invitation
-    is usable again. `403 forbidden` when there is none (a finished account, or a user without an invitation)."""
+    is usable again. `403 forbidden` when there is none (a finished account, or a user without an invitation).
+
+    Besides `invite.release` the failed registration gets its own row `auth.registration_failed` with the reason the
+    hub sees itself, before the rows are deleted: `prf_missing` when no passkey of the user ever stored its slot with a
+    PRF output (the case of KOR-22), else `withdrawn`."""
     now = context.clock()
     with transaction(context.pool) as connection:
         found = connection.execute(OWN, {"user": user_id}).fetchone()
         if found is None:
             raise HubError("forbidden")
         invite_id, kind = found
+        # `SELECT EXISTS` always returns one row
+        (prf_seen,) = cast(tuple[bool], connection.execute(PRF_SEEN, {"user": user_id}).fetchone())
         audit = AuditRow(
             at=now,
             actor_kind="user",
@@ -104,6 +115,19 @@ def abandon_registration(context: Any, user_id: Any) -> dict[str, Any]:
             detail={"invite_id": invite_id, "kind": kind},
         )
         _release(connection, invite_id, user_id, kind, audit)
+        append_audit(
+            connection,
+            AuditRow(
+                at=now,
+                actor_kind="user",
+                actor_id=user_id,
+                action="auth.registration_failed",
+                result="ok",
+                target_kind="invite",
+                target_id=invite_id,
+                detail={"invite_id": invite_id, "kind": kind, "reason": "withdrawn" if prf_seen else "prf_missing"},
+            ),
+        )
     return {}
 
 

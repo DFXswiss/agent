@@ -182,11 +182,44 @@ def test_the_registered_user_withdraws_an_unfinished_registration(
         invite,
         {"invite_id": invite, "kind": "user"},
     )
+    # its own row with the reason the hub saw: no passkey of the user ever stored a slot with a PRF output
+    [(actor_kind, actor, target_kind, target, detail)] = rows(
+        hub,
+        "SELECT actor_kind, actor_id, target_kind, target_id, detail FROM hub.audit"
+        " WHERE action = 'auth.registration_failed'",
+    )
+    assert (actor_kind, str(actor), target_kind, target, detail) == (
+        "user",
+        account.user_id,
+        "invite",
+        invite,
+        {"invite_id": invite, "kind": "user", "reason": "prf_missing"},
+    )
     # the same link registers again right away
     again = browser.register(invite)
     assert again.user_id != account.user_id
     # the deleted session is gone with the user
     assert browser.client(session).delete("/v1/me/registration").status_code == 401
+
+
+def test_a_withdrawal_after_a_prf_passkey_is_counted_as_withdrawn(
+    browser: FakeBrowser, orphan: tuple[str, Account]
+) -> None:
+    """REG-01: the reason comes from the hub's own record, not from the browser."""
+    hub = browser.hub
+    invite, account = orphan
+    session = browser.login(account)
+    with hub.pool.connection() as connection:
+        connection.execute("UPDATE hub.passkey SET prf_seen = true WHERE user_id = %s", (uuid.UUID(account.user_id),))
+    assert browser.client(session).delete("/v1/me/registration").status_code == 200
+    assert rows(hub, "SELECT detail FROM hub.audit WHERE action = 'auth.registration_failed'") == [
+        ({"invite_id": invite, "kind": "user", "reason": "withdrawn"},)
+    ]
+    # the 24 h orphan job writes no such row
+    browser.register(seed_invite(hub))
+    hub.clock.advance(DAY)
+    assert release(hub) == 1
+    assert rows(hub, "SELECT count(*) FROM hub.audit WHERE action = 'auth.registration_failed'") == [(1,)]
 
 
 @pytest.mark.parametrize("finished", ["used", "member", "role", "released"])

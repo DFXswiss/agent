@@ -69,6 +69,7 @@ AUDIT_ACTIONS = frozenset(
         "auth.recovery",
         "auth.refused",
         "auth.register",
+        "auth.registration_failed",
         "auth.session_end",
         "auth.session_renew",
         "community.key_create",
