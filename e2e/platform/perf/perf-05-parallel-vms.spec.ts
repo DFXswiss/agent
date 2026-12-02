@@ -14,7 +14,8 @@
 // estimates of the burst of 30 are recorded against the path each session took; B-20 – membership appends
 // (`POST /v1/orgs/{org}/log`, the org row `FOR UPDATE`) idle and while 30 sessions push terminal events into the same
 // org (`FOR SHARE` on that row), then all 30 sessions are stopped at once while 29 of them still write, with the hub's
-// refusals (429/5xx) and PostgreSQL's deadlocks of the window; B-19 – the terminal storage of the 30 sessions.
+// refusals (429/5xx) and PostgreSQL's deadlocks of the window. (B-19, the terminal storage, went with the terminal
+// recording, KONZEPT E-46.)
 import { expect, test } from '../fixtures/test.ts';
 import { navigate, runnerCli } from '../fixtures/identity.ts';
 import { onboard, platformDevice, uuid } from '../fixtures/platform.ts';
@@ -30,17 +31,7 @@ import {
   startMarks,
   tapStream,
 } from './latency.ts';
-import {
-  assignPlatformDevice,
-  failedStatus,
-  hubLog,
-  load,
-  paced,
-  probeWhile,
-  series,
-  terminalStorage,
-  timed,
-} from './parallel.ts';
+import { assignPlatformDevice, failedStatus, hubLog, load, paced, probeWhile, series, timed } from './parallel.ts';
 
 /** Workgroups with one session each (07-testing.md section 2.2); `E2E_PERF_PARALLEL` only for trial runs. */
 const PARALLEL = Number(process.env.E2E_PERF_PARALLEL ?? '30');
@@ -278,11 +269,6 @@ test('@PERF-05 @needs-vm 30 workgroups start one session each at once: all work,
       })
       .toBe(PARALLEL);
     const window = await hubLog(orchestrator, mark);
-    const storage = await terminalStorage(
-      orchestrator,
-      'PERF-05',
-      rows.map((row) => row.session_id),
-    );
 
     const label = (name: string) => `${name} (${PARALLEL} parallel)`;
     await series(orchestrator, 'perf05-appends', label('membership append idle'), idleAppends);
@@ -321,7 +307,6 @@ test('@PERF-05 @needs-vm 30 workgroups start one session each at once: all work,
         perf03: latency.summary,
         marks_load: marksLoad,
         window: { requests: window.requests, deadlocks: window.deadlocks },
-        storage: storage.summary,
         load: { before, during },
       })}`,
     );

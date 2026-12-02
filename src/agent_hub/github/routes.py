@@ -7,6 +7,7 @@
 | `PUT /v1/github-identities/{id}` | `user`: an own record, or a company record by an active admin of the org |
 | `DELETE /v1/github-identities/{id}` | `user`: an own record, or a company record by an active admin of the org |
 | `PUT /v1/github-identities/{id}/primary` | `user`: an own record becomes the primary one |
+| `PUT /v1/github-identities/{id}/workgroups` | `user`: org admins enable a company record for workgroups (ADR-113) |
 | `PUT /v1/github-defaults/{scope}/{scope_id}` | `user`: org admins; for a workgroup also its writers |
 | `PUT /v1/tasks/{task}/github-identity` | `wg:write` on the task's workgroup |
 | `GET /v1/device/github-identities?owner_id=` | `device_eligible`: the metadata of every record of the owner |
@@ -31,7 +32,8 @@ each changed or deleted one; a read of one record leaves the notice, which may s
 The task choice (`PUT /v1/tasks/{task}/github-identity`, also `github_identity` of `POST /v1/tasks`) must be usable
 by the caller (`403 identity_forbidden`) and passes the feature gate unless it is cleared; it appends
 `task.github_identity`, sends the `task` frame and the hint `reconcile {}` to the devices of the task's live
-sessions. A changed default sends `reconcile {}` to the reader devices of the organization. After a committed record
+sessions. A changed default or enablement sends `reconcile {}` to the reader devices of the organization. After a
+committed record
 change the noticed devices get `credentials {owner_id}`, the recipients of a new org credential key epoch `wraps {}`.
 """
 
@@ -111,6 +113,13 @@ class ChoiceBody(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     identity_id: Uuid | None
+
+
+class EnablementBody(BaseModel):
+    """Body of `PUT /v1/github-identities/{id}/workgroups`: every workgroup the company record is enabled for."""
+
+    model_config = ConfigDict(extra="forbid")
+    wg_ids: list[Uuid] = Field(max_length=identities.MAX_ENABLED)
 
 
 async def _in_transaction[T](context: HubContext, work: Callable[[Any], T]) -> T:
@@ -255,6 +264,27 @@ async def put_default(
     return {}
 
 
+@router.put("/v1/github-identities/{id}/workgroups", auth="browser", right="user")
+async def put_enablement(
+    context: Context, principal: CurrentPrincipal, id: str, body: EnablementBody
+) -> dict[str, Any]:
+    user, record_id, now = user_id(principal), _path(id), context.clock()
+    root_key = context.config.platform_root_key
+    wanted = [UUID(wg) for wg in body.wg_ids]
+    if len(set(wanted)) != len(wanted):
+        raise HubError("request_invalid", detail={"pointers": ["/wg_ids"]})
+
+    def work(connection: Any) -> list[UUID]:
+        org = identities.set_enablement(
+            connection, identity_id=record_id, wg_ids=wanted, user=user, now=now, root_key=root_key
+        )
+        return [] if org is None else sorted(org_device_ids(connection, org, root_key), key=str)
+
+    for device in await _in_transaction(context, work):
+        hint(device, "reconcile", {})
+    return {}
+
+
 def set_task_identity(
     connection: Any, user: UUID, task_id: UUID, identity: UUID | None, *, now: Any, root_key: bytes
 ) -> Effects:
@@ -262,7 +292,7 @@ def set_task_identity(
     task = task_for_write(connection, user, task_id)
     effects = Effects()
     if identity is not None:
-        identities.require_usable(connection, identity, user)
+        identities.require_usable(connection, identity, user, org_id=task.org_id, wg_id=task.wg_id)
         identities.require_feature(connection, task.org_id, root_key)
     current = connection.execute("SELECT github_identity FROM hub.task WHERE id = %s", (task.id,)).fetchone()
     if current[0] == identity:

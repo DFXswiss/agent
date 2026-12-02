@@ -26,7 +26,6 @@ KINDS = (
     "session.tool",
     "session.hook",
     "session.file",
-    "session.terminal",
     "usage",
     "operation.request",
     "platform.query",

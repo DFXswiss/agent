@@ -27,6 +27,8 @@ const UPDATED_RE = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-
 const NUMBER_MAX = 2 ** 31 - 1;
 /** GitHub's `mergeable_state` (display only): a lower-case word. */
 const MERGEABLE_STATE_RE = /^[a-z_]{1,32}$/;
+/** A GitHub login (`contracts/ops/objects.json` `github_login`). */
+const LOGIN_RE = /^[A-Za-z0-9-]{1,39}(\[bot\])?$/;
 
 /** Codes of a migration finding (HOT-54, `contracts/requests/objects.json` `migration_check`). */
 export const MIGRATION_CODES = ['changed', 'name', 'taken', 'duplicate', 'gap'] as const;
@@ -77,6 +79,8 @@ export type PullState =
       readonly base_ref: string;
       readonly url: string;
       readonly updated_at: string;
+      /** The GitHub login that opened the pull request (ADR-113); null or absent when unknown (an older device). */
+      readonly opened_by?: string | null;
       readonly migrations?: MigrationCheck;
     }
   | { readonly repo: string; readonly number: number; readonly found: false; readonly code: PullCode };
@@ -166,7 +170,8 @@ export function isPullState(value: unknown): value is PullState {
     );
   return (
     value.found === true &&
-    keysAre(value, FOUND_KEYS, ['migrations']) &&
+    keysAre(value, FOUND_KEYS, ['opened_by', 'migrations']) &&
+    (value.opened_by === undefined || value.opened_by === null || matches(value.opened_by, LOGIN_RE)) &&
     (value.migrations === undefined || isMigrationCheck(value.migrations)) &&
     typeof value.title === 'string' &&
     value.title.length <= 1024 &&

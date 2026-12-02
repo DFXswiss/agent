@@ -1,6 +1,10 @@
 # ADR-078: GitHub identities – several accounts, choice per operation, session and task, defaults per organization and workgroup, author, committer, signature and co-authors
 
-Status: Accepted (2026-11-24)
+Status: Accepted (2026-11-24); amended by [ADR-113](113-github-account-private-org-and-company.md) (2026-12-01): in a
+private organization only the own record of the person who gave the instruction acts (no company record, no default,
+no operator's account); in a team organization a company record acts only in the workgroups an admin enabled it for;
+a commit of a company record has it as author and committer, is signed with its key and names that person as
+`Co-authored-by`.
 
 - [KONZEPT](../KONZEPT.md): [Idee 31](../KONZEPT.md#k-idee-31), [Idee 37](../KONZEPT.md#k-idee-37), [Idee 42](../KONZEPT.md#k-idee-42), [§16 Punkt 7](../KONZEPT.md#k-16-b7)
 - Deviates from DESIGN.md: yes (as ADR-015)

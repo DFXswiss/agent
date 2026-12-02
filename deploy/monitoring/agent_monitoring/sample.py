@@ -19,6 +19,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
+from agent_runner.github.quota import Sample
 from agent_runner.metrics import counters, textfile
 from agent_runner.metrics.device import DeviceValues
 from agent_runner.metrics.parsers import GuestService
@@ -42,7 +43,14 @@ SPEND = {"day": 1.25}
 def snapshot(wall: float, step: int = 0, capacity_low: bool = False) -> Snapshot:
     """The sample at Unix time `wall`; counters grow with `step`."""
     capacity = Capacity(
-        budget_mib=65536, used_mib=16384, slots_total=8, slots_free=0 if capacity_low else 6, pool_ready=1
+        budget_mib=65536,
+        used_mib=16384,
+        slots_total=8,
+        slots_free=0 if capacity_low else 6,
+        pool_ready=1,
+        # the RAM a new VM may take (HOT-50): none when the capacity is low, else what the free slots need
+        room_mib=0 if capacity_low else 49152,
+        room_now_mib=0 if capacity_low else 49152,
     )
     device = DeviceEntry(
         values=DeviceValues(1.5, 10 * GIB, 32 * GIB, 100 * GIB, 1000 * GIB, 5, 6, 3600, True),
@@ -151,6 +159,12 @@ def snapshot(wall: float, step: int = 0, capacity_low: bool = False) -> Snapshot
         workvm_slots=slots,
         store=store,
         starts=QueueState(running=1 if step else 0, waiting=0, longest_wait_s=0.0),
+        # GitHub's quota of one account (HOT-52): requests of a task's operation and of the branch keeper
+        github=Sample(
+            calls=(("github.commit", "contents", "counted", 4 + step), ("keeper", "pulls", "not_modified", 9 + step)),
+            sessions=((WORKING, 4 + step),),
+            budgets=(("account:1001", "core", 5000, 4987 - step, wall + 1800.0),),
+        ),
     )
 
 

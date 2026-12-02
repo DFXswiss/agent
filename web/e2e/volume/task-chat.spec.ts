@@ -43,6 +43,7 @@ export const COVERS = [
   'chat:session.error',
   'chat:session.file',
   'chat:session.hook',
+  'chat:session.input',
   'chat:session.output',
   'chat:session.status',
   'chat:session.tool',

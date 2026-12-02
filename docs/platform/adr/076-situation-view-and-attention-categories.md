@@ -41,6 +41,9 @@ Status: Accepted (2026-11-24)
 | `working` | "Running" (newest first) | the phase: `queued` "Waiting for a computer", `starting` "Starting", `working` "Working", `operation` "Running an action", `subagents` "Helpers are working" |
 | `done` | "Recently finished" (newest first) | `idle` "Finished – waiting for you to close or continue", `closed` "Closed" |
 
+Note (2026-12-02): the words a card shows for its state are those of 06-web.md section 4.0 "One state per card"
+("Result ready – waiting for you" for `idle`, …); the words of this table remain the reasons' plain words beside them.
+
 ### 2. Derivation (deterministic, first rule that applies)
 Inputs: the task row, its main session (newest of depth 0) with the end of its previous turn (its last `idle` before
 its newest `working`; the guest may request an operation a moment before it reports `working`, so the start of the
