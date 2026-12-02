@@ -15,5 +15,5 @@ commit and the base commit present: what `agent a38 run` needs for the local CI 
 and for the head of a pull request from a fork, while no credential reaches the session or the work VM.
 
 ## Guest
-The bundled `ops/objects.json` gains `github.bundle`, so the guest version rises. An older guest refuses the type
-locally, as with `github.rebase` (0.17.0).
+Version 0.22.0: the bundled `ops/objects.json` gains `github.bundle`. An older guest refuses the type locally, as
+with `github.rebase` (0.17.0).
