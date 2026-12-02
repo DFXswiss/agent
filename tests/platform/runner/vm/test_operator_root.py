@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -23,7 +24,14 @@ import pytest
 from agent_guest import profiler
 from agent_runner.errors import RunnerError
 from agent_runner.vm.lifecycle import VmManager
-from agent_runner.vm.pool import OPERATOR_ROOT_PARAM, UNREADABLE, operator_root_booted, operator_root_params
+from agent_runner.vm.lima import LimaError
+from agent_runner.vm.pool import (
+    CONFIG_MISSING,
+    OPERATOR_ROOT_PARAM,
+    UNREADABLE,
+    operator_root_booted,
+    operator_root_params,
+)
 from agent_runner.vm.records import GoldenRef
 from tests.platform.guest import pyspy_fake
 
@@ -63,10 +71,65 @@ def test_operator_root_params_only_for_a_template_that_declares_it(
 
 
 def test_operator_root_params_of_an_unreadable_configuration_fail_the_start(tmp_path: Path) -> None:
-    """Fail closed: never a start without the parameter, which would boot the value of an earlier start."""
-    with pytest.raises(RunnerError) as refused:
+    """Fail closed: never a start without the parameter, which would boot the value of an earlier start; a missing
+    file has a code of its own (the caller checks whether the instance still exists)."""
+    with pytest.raises(RunnerError) as missing:
         operator_root_params(str(tmp_path), False)
-    assert refused.value.code == "vm_config_unreadable"
+    assert missing.value.code == CONFIG_MISSING
+    (tmp_path / "lima.yaml").mkdir()  # exists, but cannot be read as a file
+    with pytest.raises(RunnerError) as unreadable:
+        operator_root_params(str(tmp_path), False)
+    assert unreadable.value.code == "vm_config_unreadable"
+
+
+@pytest.mark.parametrize("cached", [True, False])
+def test_a_restart_of_a_vanished_instance_is_still_rebuilt(harness: Harness, cached: bool) -> None:
+    """HOT-38 stays as it was: an instance deleted outside the runner is reported by the start itself
+    (`LimaNotFound`), also when the runner still holds its old directory - never taken for an unreadable `lima.yaml`
+    and set aside as broken."""
+    harness.fake.lima_yaml = LIMA_YAML_OPERATOR_ROOT
+    harness.settings = dataclasses.replace(SETTINGS, operator_root=True, pool_size=0)
+    harness.add_golden()
+
+    async def stopped(manager: VmManager) -> Any:
+        row = await manager.ensure_vm(ORG, WG_A)
+        return await manager.stop_vm(row.id)
+
+    old = harness.run(stopped)
+    directory = harness.fake.directory(old.lima_name)
+    harness.fake.instances.pop(old.lima_name)
+    shutil.rmtree(directory)
+
+    async def body(manager: VmManager) -> Any:
+        manager._reconciled.set()
+        if cached:
+            manager.env.dirs[old.lima_name] = str(directory)  # as reconcile and the sampler leave it
+        return await manager.ensure_vm(ORG, WG_A, prefer=[old.id])
+
+    fresh = harness.run(body, reconcile=False)
+    assert fresh.id != old.id
+    assert {vm["id"]: vm["state"] for vm in harness.vms()}[old.id] == "deleted"
+    assert harness.sql("SELECT vm_id FROM runner.vm_broken") == []  # gone, not set aside (HOT-34)
+    assert not any(fields.get("code") == "vm_config_unreadable" for _, fields in harness.logs)
+
+
+def test_a_failed_lookup_never_starts_without_the_parameter(harness: Harness) -> None:
+    """Fail closed: when `limactl list` fails, the start does not go ahead without the parameter (the guest would boot
+    with the value of an earlier start), and a warm VM counts as stale."""
+    harness.fake.lima_yaml = LIMA_YAML_OPERATOR_ROOT
+    harness.add_golden()
+    row = harness.run(lambda manager: manager.pool.fill_one(GOLDEN_REF))
+    failed = (1, "", "FATA[0000] boom\n")  # the fake answers the next `limactl list` with it, once
+
+    async def body(manager: VmManager) -> Any:
+        manager.env.dirs.clear()
+        harness.fake.fail["list"] = failed
+        with pytest.raises(LimaError):
+            await manager.env.guest_params(row.lima_name)
+        harness.fake.fail["list"] = failed
+        return await manager.env.operator_root_stale(row.lima_name)
+
+    assert harness.run(body, reconcile=False) is True
 
 
 def test_a_restart_with_an_unreadable_configuration_does_not_start(harness: Harness) -> None:

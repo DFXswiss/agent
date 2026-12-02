@@ -97,6 +97,8 @@ _OPERATOR_ROOT_VALUE_RE = re.compile(
     r"^[ \t]+" + OPERATOR_ROOT_PARAM + r":[ \t]*(?:\"([^\"\n]*)\"|'([^'\n]*)'|([^\s#\"']*))[ \t]*(?:#[^\n]*)?$",
     re.MULTILINE,
 )
+CONFIG_MISSING = "vm_config_missing"
+"""`operator_root_params` of a directory without `lima.yaml` (`VmEnv.guest_params`)."""
 UNREADABLE = "?"
 """`operator_root_booted` of a `lima.yaml` or a declared value that cannot be read: never the device's value, so the VM
 counts as stale (fail closed)."""
@@ -308,22 +310,38 @@ class VmEnv:
 
     async def guest_params(self, name: str) -> dict[str, str]:
         """The Lima parameters of every start of instance `name` besides the control token: `operator_root_params` of
-        its `lima.yaml` (`vm_config_unreadable` when that file cannot be read); none when the instance cannot be looked
-        up, so the start itself reports that it is missing (`LimaNotFound`, HOT-38)."""
+        its `lima.yaml`. None for an instance that no longer exists, so the start itself reports it (`LimaNotFound`,
+        HOT-38) - also when only the cached directory (`dirs`) still named it: a `lima.yaml` that is missing there is
+        looked up once more. A failed lookup (`LimaError`) and a `lima.yaml` that exists but cannot be read
+        (`vm_config_unreadable`) fail the start: it never goes ahead without the parameter (fail closed)."""
+        cached = name in self.dirs
         try:
             directory = await self.instance_dir(name)
-        except RunnerError:
+        except LimaError:
+            raise
+        except RunnerError:  # vm_instance_missing
             return {}
-        params: dict[str, str] = await self.blocking(operator_root_params, directory, self.settings.operator_root)
+        try:
+            params: dict[str, str] = await self.blocking(operator_root_params, directory, self.settings.operator_root)
+        except RunnerError as exc:
+            if exc.code != CONFIG_MISSING:
+                raise
+            if not cached:
+                raise RunnerError("vm_config_unreadable") from None
+            self.dirs.pop(name, None)  # the cached directory of an instance deleted meanwhile: look it up again
+            return await self.guest_params(name)
         return params
 
     async def operator_root_stale(self, name: str) -> bool:
         """True when the guest of instance `name` booted with another operator-root value than the device's now, or its
-        value cannot be read (`operator_root_booted`); False for a golden without the parameter or an instance that
-        cannot be looked up (its client cannot be reached either, so `take` deletes it all the same)."""
+        value cannot be read (`operator_root_booted`), or the lookup failed (`LimaError`: fail closed); False for a
+        golden without the parameter or an instance that no longer exists (its client cannot be reached either, so
+        `take` deletes it all the same)."""
         try:
             directory = await self.instance_dir(name)
-        except RunnerError:
+        except LimaError:
+            return True
+        except RunnerError:  # vm_instance_missing
             return False
         booted = await self.blocking(operator_root_booted, directory)
         return booted is not None and booted != ("on" if self.settings.operator_root else "off")
@@ -446,10 +464,14 @@ def operator_root_params(instance_dir: str, on: bool) -> dict[str, str]:
     """`{OPERATOR_ROOT_PARAM: "on"|"off"}` when the instance's `lima.yaml` declares that parameter (a golden of the
     ADR-465 addendum), otherwise nothing: Lima refuses to start an instance with a parameter its template does not use,
     and the guest of an older golden would not read it (it keeps the root rule it was built with). A `lima.yaml` that
-    cannot be read is `RunnerError("vm_config_unreadable")`: the start must not go ahead without the parameter, or the
-    guest would boot with the value of an earlier start (fail closed)."""
+    cannot be read is a `RunnerError` - `CONFIG_MISSING` when there is none (`VmEnv.guest_params` then checks whether the
+    instance still exists), `vm_config_unreadable` otherwise: the start must not go ahead without the parameter, or
+    the guest would boot with the value of an earlier start (fail closed)."""
+    path = Path(instance_dir) / "lima.yaml"
     try:
-        text = (Path(instance_dir) / "lima.yaml").read_text(encoding="utf-8")
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        raise RunnerError(CONFIG_MISSING) from None
     except OSError:
         raise RunnerError("vm_config_unreadable") from None
     if _OPERATOR_ROOT_DECLARED_RE.search(text) is None:
