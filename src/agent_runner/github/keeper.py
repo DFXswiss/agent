@@ -8,13 +8,13 @@ pull requests landed on `develop` between its push at 11:59 and the next look).
 succeeded, its own repository, not a fork) whose task still has a live main session - the newest one, which gets the
 notice and whose workspace is kept.
 
-**One round** (`run_once`, every `TICK_S`) acts only while that session is `idle` or `suspended` - never during a turn,
-and never while a credit or model pause holds it (the notice could not be handed over). An instruction of a person
-always comes first (review of HOT-43): GitHub reads, the export and the merge run without the deliverer's lock of the
-session; the lock is taken only for the short switch - the ref update, the workspace import and the notice - and only
-when nobody waits for it, and the keeper gives way at every safe point to a prompt that arrived (`Deliverer.wanted`,
-an open delivery, any prompt since the export: `_marker`); then the round does nothing for the candidate
-(`skipped reason=prompt_waiting`) and the next round tries again:
+**One round** (`run_once`, `TICK_S` after the previous round ended) acts only while that session is `idle` or
+`suspended` - never during a turn, and never while a credit or model pause holds it (the notice could not be handed
+over). An instruction of a person always comes first (review of HOT-43): GitHub reads, the export and the merge run
+without the deliverer's lock of the session; the lock is taken only for the short switch - the ref update, the
+workspace import and the notice - and only when nobody waits for it, and the keeper gives way at every safe point to a
+prompt that arrived (`Deliverer.wanted`, an open delivery, any prompt since the export: `_marker`); then the round does
+nothing for the candidate (`skipped reason=prompt_waiting`) and the next round tries again:
 
 1. the identity: the ADR-078 resolution of an operation of the task (`github.identity.resolve`) whose acting user is
    the person of the session's last turn (`credentials.acting.turn_actor`, as for the continuations of HOT-28);
@@ -958,7 +958,8 @@ RUNNING = "branch_keeper_running"
 
 
 def running(context: Any) -> set[tuple[str, str, int]]:
-    """The candidates whose round is in progress in this daemon (a round of a later tick leaves them alone)."""
+    """The candidates whose round is in progress in this daemon (a call of `run_once` before an earlier one ended
+    leaves them alone; the daemon's loop never makes such a call)."""
     found = getattr(context, RUNNING, None)
     if isinstance(found, set):
         return found
@@ -969,7 +970,8 @@ def running(context: Any) -> set[tuple[str, str, int]]:
 
 async def _one(deliverer: Any, item: Candidate) -> None:
     """One candidate's round; every failure is logged and ends only this candidate's round. A candidate whose round
-    of an earlier tick still runs is left alone (two rounds never work on one pull request: one merge, one row)."""
+    still runs (a call of `run_once` before an earlier one ended) is left alone (two rounds never work on one pull
+    request: one merge, one row)."""
     env: SessionEnv = deliverer.env
     busy = running(env.context)
     if item.key() in busy:
@@ -990,8 +992,9 @@ async def _one(deliverer: Any, item: Candidate) -> None:
 
 
 async def run_once(deliverer: Any) -> None:
-    """One round over every candidate (module docstring), all candidates side by side: a slow one delays no other,
-    and none holds the session's lock for longer than its switch."""
+    """One round over every candidate (module docstring), all candidates side by side: it ends only when every
+    candidate's round ended, so a slow one delays the next tick, and none holds the session's lock for longer than its
+    switch."""
     env: SessionEnv = deliverer.env
     async with env.transaction() as conn:
         found = await candidates(conn)
