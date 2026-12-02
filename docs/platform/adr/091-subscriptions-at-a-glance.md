@@ -94,7 +94,8 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
      of a model 75 % free looked partly green while it could not be used; then the figure was the smallest window, so
      5 hours 50 % and week 50 % read 50 % instead of 25 %; the provider line first showed totals per window and the
      mean of the binding windows.
-   - **Table.** Per subscription the one figure ("Free": share left and usable or not; "x% · view only" for one only
+   - **Table** (removed 2026-12-02, point 6: it showed the subscriptions a second time; its fields are on the third
+     level). Per subscription the one figure ("Free": share left and usable or not; "x% · view only" for one only
      to look at) and its time ("Reset"); "Log in now" for a further subscription that is not logged in or not
      readable.
    - "least free first" orders the providers by what is left of their headline. Nothing missing is shown as 0 %. A
@@ -113,10 +114,18 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
    first", off by default, kept like it while the page is open. The card of the home page has no switch and shows what
    the page shows with it off.
    - **Off:** no Fable information anywhere – the week of Fable (`weekly:<model>` whose model names Fable, e.g. "Week
-     Fable") is left out of every level and the table. Everything is counted on 5 hours × week by the hub's `state`
+     Fable") is left out of every level. Everything is counted on 5 hours × week by the hub's `state`
      (§3).
-   - **On:** every figure on all three levels is computed only on what is left for Fable. The factors of a
-     subscription are the **5 hours and the week of Fable** – the week of Fable instead of the week of all models
+   - **On:** every figure on all three levels is computed only on what is left for Fable. **Corrected 2026-12-02**
+     (the owner's report: the total jumped from "net 9.8% free" off to "net 47.3% free" on for the same 15
+     subscriptions – a bug): Fable use counts in the 5 hours, the week of all models and the week of Fable, and the
+     week of Fable is a cap inside the week (below), so a subscription's Fable figure is **5 hours × the fuller of the
+     week and the week of Fable** (`factors`, `windowProduct` of `web/src/core/subscriptions/subscriptions.ts`), never
+     freer than its general 5 hours × week; a token file's `fable` is the fullest of all three (`agent_hub.models.quotas`).
+     The switch reads "Fable only (5h, week and week of Fable)", and every (i) names the windows its view combines.
+     The text that follows up to "Does the week of all models block Fable?" records the decision of 2026-11-30 that
+     this replaces – it dropped the week of all models from the figure while it was not used up. Old text: the factors
+     of a subscription are the **5 hours and the week of Fable** – the week of Fable instead of the week of all models
      (decision of 2026-11-30); the 5 hours count because they block Fable too. Usable or not and when come from the
      hub's second state `fable_state` of `GET /v1/me/subscriptions`: a subscription is exhausted for Fable while its
      5 hours, its week of all models or its week of Fable is at 100 % or more with a reset in the future – or without a
@@ -191,7 +200,7 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
 
 4. **Where.** A card on the home page (the situation view of the landing organization, which needs no choice since
    KOR-68 stage 0), the same three levels, with a link to the page `/subscriptions` (the switches, the
-   table) and from the settings. The card and the page load lazily; the first load of the app does not grow. Without
+   categories of point 6) and from the settings. The card and the page load lazily; the first load of the app does not grow. Without
    any subscription the card and the page say so and lead to "Add subscription"; a subscription that is not logged in
    offers "Log in now". These two are where the login dialogs of ADR-090 hang in; until then they name the agent
    tool's command.

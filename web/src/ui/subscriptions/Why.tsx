@@ -12,6 +12,7 @@ import {
   type Factor,
   headlineParts,
   type HeadlinePart,
+  isFable,
   type LeftOut,
   type SubscriptionRow,
   uncountedWindows,
@@ -125,10 +126,13 @@ function useFactorText() {
 export function WhyAccount({
   row,
   figure,
+  fable,
   now,
 }: {
   readonly row: SubscriptionRow;
   readonly figure: AccountFree;
+  /** The switch "Fable": which windows the figure combines. */
+  readonly fable: boolean;
   readonly now: number;
 }) {
   const { t, rowName, netText, windowName, release } = useTexts();
@@ -154,14 +158,19 @@ export function WhyAccount({
           </p>
         </>
       ) : (
-        <p data-testid="subscriptions.why.other">{t('subscriptions.why.other', { state: row.state! })}</p>
+        // a token file names its state; a record measured by a token file of its name has none of its own
+        <p data-testid="subscriptions.why.other">
+          {row.state === null
+            ? t('subscriptions.why.other.record')
+            : t('subscriptions.why.other', { state: row.state })}
+        </p>
       )}
       {state !== 'usable' && counted.length > 0 && <p>{t('subscriptions.why.windows')}</p>}
       {counted.length > 0 && (
         <ul className="list-disc pl-5">
           {counted.map((factor) => (
             <Item key={factor.window} testId="subscriptions.why.factor">
-              {factorText(factor)}
+              {factor.binds ? factorText(factor) : t('subscriptions.why.factor.within', { factor: factorText(factor) })}
             </Item>
           ))}
         </ul>
@@ -169,15 +178,28 @@ export function WhyAccount({
       {state === 'usable' && (
         <p className="font-semibold tabular-nums" data-testid="subscriptions.why.formula">
           {t('subscriptions.why.formula', {
-            formula: counted.map((factor) => percent(factor.free)).join(' × '),
+            formula: counted
+              .filter((factor) => factor.binds)
+              .map((factor) => percent(factor.free))
+              .join(' × '),
             p: percent(figure.freePercent),
           })}
         </p>
       )}
-      {counted.some((factor) => factor.window.startsWith('weekly:')) && (
+      {/* which windows this view combines (the switch "Fable", ADR-091 section 3a): a token file – also the one a
+          record of its name is measured by (it brings its windows for Fable, `fileFable`), also without a window –
+          names its one fullest window */}
+      {row.source === 'operator' || row.fableWindows !== null ? (
+        <p data-testid="subscriptions.why.file">
+          {t(fable ? 'subscriptions.why.file.fable' : 'subscriptions.why.file')}
+        </p>
+      ) : !fable ? (
+        <p data-testid="subscriptions.why.general">{t('subscriptions.why.general')}</p>
+      ) : counted.some((factor) => isFable(factor.window)) ? (
         <p data-testid="subscriptions.why.fable">{t('subscriptions.why.fable')}</p>
+      ) : (
+        <p data-testid="subscriptions.why.fable">{t('subscriptions.why.fable.none')}</p>
       )}
-      {row.source === 'operator' && <p data-testid="subscriptions.why.file">{t('subscriptions.why.file')}</p>}
       {uncounted.length > 0 && (
         <p data-testid="subscriptions.why.uncounted">
           {t('subscriptions.why.uncounted', { windows: uncounted.map((found) => windowName(found.window)).join(', ') })}
@@ -221,7 +243,9 @@ export function WhyWindow({
             })
           : t('subscriptions.why.window.used', { used: percent(factor.usedPercent), free: percent(factor.free) })}
       </p>
-      <p>{t('subscriptions.why.window.factor')}</p>
+      <p data-testid="subscriptions.why.window.role">
+        {t(factor.binds ? 'subscriptions.why.window.factor' : 'subscriptions.why.window.within')}
+      </p>
       <Measured row={row} now={now} />
     </Explain>
   );
@@ -239,6 +263,7 @@ export function WhyTotal({
   rows,
   free,
   view,
+  fable,
   now,
   testId,
 }: {
@@ -247,6 +272,8 @@ export function WhyTotal({
   /** The total as the line shows it. */
   readonly free: number;
   readonly view: boolean;
+  /** The switch "Fable": which windows every figure combines. */
+  readonly fable: boolean;
   readonly now: number;
   readonly testId: string;
 }) {
@@ -257,6 +284,9 @@ export function WhyTotal({
   const shown = netText(free);
   return (
     <Explain figure={shown} title={t('subscriptions.why.title', { figure: shown, name })} testId={testId}>
+      <p data-testid="subscriptions.why.mode">
+        {t(fable ? 'subscriptions.why.mode.fable' : 'subscriptions.why.mode.general')}
+      </p>
       <p>{t('subscriptions.why.mean')}</p>
       <ul className="list-disc pl-5">
         {counted.map((part) => (
