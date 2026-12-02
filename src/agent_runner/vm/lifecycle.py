@@ -198,11 +198,12 @@ class Placement:
     reason: str = "refused"
     room: Room | None = None
     moved_from: str | None = None
-    """The first preferred VM left without room (HOT-48)."""
+    """The first preferred VM left without room or closed for new sessions (HOT-48)."""
     stay: str | None = None
-    """Why the session stayed on a preferred VM without room."""
+    """Why the session stayed on a preferred VM without room or closed for new sessions."""
     left: dict[str, VmRow] = field(default_factory=dict)
-    """The preferred VMs left without room, with their room in `rooms` (not measured again)."""
+    """The preferred VMs left without room or closed for new sessions, with their room in `rooms` (not measured again;
+    a stopped closed one has none)."""
     rooms: dict[str, Room] = field(default_factory=dict)
     cordoned: dict[str, str] = field(default_factory=dict)
     """The VMs of the workgroup closed for new sessions, with the reason (`records.cordoned`: `cordon`, `replace`)."""
@@ -471,7 +472,8 @@ class VmManager:
     ) -> VmRow:
         """`_choose_once` again whenever the VM it took had lost its instance (HOT-38: that VM is deleted now). A
         session that left a full preferred VM and found no other one stays there with the code (HOT-48): a running
-        session is never refused."""
+        session is never refused. A closed stopped VM restarted as that last resort whose instance turns out to be gone
+        is deleted, left out and the choice starts over without it, like every other lost instance."""
         while True:
             try:
                 return await self._choose_once(org_id, wg_id, prefer, placement, bond, avoid=avoid)
@@ -480,19 +482,26 @@ class VmManager:
             except RunnerError as exc:
                 if placement.moved_from is None:
                     raise
-                return await self._stay(placement, placement.left[placement.moved_from], exc.code)
+                row = placement.left[placement.moved_from]
+                try:
+                    return await self._stay(placement, row, exc.code)
+                except InstanceLost:
+                    del placement.left[row.id]
+                    placement.moved_from = next(iter(placement.left), None)
 
     async def _stay(self, placement: Placement, row: VmRow, why: str) -> VmRow:
         """The session stays on the preferred VM `row` it had left for the reason `why` (HOT-48): without room, closed
         for new sessions, or - a new subagent - of an older size or golden, whose room is measured now for the log
-        (ADR-075 addendum 9); a closed stopped VM is restarted for it, the last resort (addendum 10)."""
+        (ADR-075 addendum 9); a closed stopped VM is restarted for it, the last resort (addendum 10). The placement
+        names the stay only once the VM is taken: a failed restart leaves no `stay=` on the refusal."""
         room = placement.rooms.get(row.id)
         if room is None and row.state not in STOPPED_STATES:
             room = placement.rooms[row.id] = await self.env.session_room(row)
-        placement.reason, placement.room, placement.stay, placement.moved_from = ("preferred", room, why, None)
         if row.state in STOPPED_STATES:
-            return await self._restart(row)
-        await self.touch(row.id)
+            row = await self._restart(row)
+        else:
+            await self.touch(row.id)
+        placement.reason, placement.room, placement.stay, placement.moved_from = ("preferred", room, why, None)
         return row
 
     async def _choose_once(
@@ -772,8 +781,8 @@ class VmManager:
         self, wg_id: str, session_id: str | None, row: VmRow | None, placement: Placement, *, code: str | None = None
     ) -> None:
         """Log and count one placement: the chosen VM, the room measured there, the VMs passed over and the reason
-        (`preferred`, `room`, `restart`, `replaced`, `new_vm`, `moved` from a full preferred VM; `refused` with the
-        code of the refusal); a placement on a VM without room also writes an alert line (HOT-48)."""
+        (`preferred`, `room`, `restart`, `replaced`, `new_vm`, `moved` from a full or closed preferred VM; `refused`
+        with the code of the refusal); a placement on a VM without room also writes an alert line (HOT-48)."""
         reason = placement.reason if row is not None else "refused"
         if row is not None and placement.moved_from is not None:
             reason = "moved"

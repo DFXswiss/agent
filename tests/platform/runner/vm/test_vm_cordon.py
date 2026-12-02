@@ -36,7 +36,7 @@ from .test_golden_switch_store import StoreHook, accept, context_row
 from .test_lifecycle import ensure, stop_vm_of
 from .test_placement import ROOM, measured, new_session, placements, sessions, set_state, settings
 from .test_preferred_room import alerts, complete, paused, resume_bond, two_vms
-from .test_vm_replace import replace, request, running_vm
+from .test_vm_replace import lose, replace, request, running_vm
 
 TASK = "01930003-0000-7000-8000-000000000001"
 
@@ -309,6 +309,33 @@ def test_a_closed_stopped_vm_is_restarted_for_a_tied_session_and_as_the_last_res
         "preferred", "capacity_exhausted", "cordon", f"{stopped.id}:cordoned",
     )  # fmt: skip
     assert "fits" not in line  # a stopped VM is not measured
+
+
+def test_a_last_resort_vm_whose_instance_is_gone_is_left_out_and_the_choice_starts_over(harness: Harness) -> None:
+    """The last-resort restart of a closed stopped VM finds its instance gone (HOT-38): the VM is deleted and the
+    choice starts over without it, ending with the code of the missing VM (`capacity_exhausted`), not
+    `vm_start_failed`, and the refusal names no stay."""
+    with_golden(harness)
+    stopped = stop_vm_of(harness)
+    cordon(harness, stopped.id)
+    harness.sql("UPDATE runner.golden SET state = 'retired'")
+    lose(harness, stopped)
+
+    async def body(manager: VmManager) -> str:
+        manager._reconciled.set()  # a daemon that runs: the reconciliation was before the instance went
+        StoreHook().install(manager)
+        session = paused(harness, stopped.id)
+        complete(harness, session)
+        with pytest.raises(RunnerError) as caught:
+            await manager.ensure_vm(ORG, WG_A, prefer=[stopped.id], bond=resume_bond(harness, session))
+        return caught.value.code
+
+    assert harness.run(body, reconcile=False) == "capacity_exhausted"
+    assert harness.sql("SELECT state FROM runner.vm WHERE id = %s", (stopped.id,)) == [{"state": "deleted"}]
+    line = placements(harness)[-1]
+    assert (line["reason"], line["code"]) == ("refused", "capacity_exhausted")
+    assert "stay" not in line
+    assert ("vm.instance_missing", {"vm_id": stopped.id, "lima_name": stopped.lima_name}) in harness.logs
 
 
 # -- `vm replace`, restarts, the end of the state ------------------------------------------------------------------
