@@ -238,6 +238,9 @@ def test_a_token_file_sample_names_its_entry_after_each_later_reset() -> None:
     ]
     # nothing resets before `until`: no `later`
     assert "later" not in history.file_sample(at, entry, at + timedelta(minutes=5))
+    # a sample written before the snapshot entry was kept (the computed entry): given as it is
+    computed = sample["entry"]
+    assert history.file_sample(at, computed, at + timedelta(hours=1)) == {"at": format_time(at), "entry": computed}
 
 
 def test_a_primary_record_limited_without_an_end_names_no_release(keys: Keys) -> None:

@@ -249,15 +249,23 @@ function measured(row: SubscriptionRow, sample: RecordSample | FileSample | null
 
 /** The newest measurement of a row of the page before `end` (module comment). */
 function sampleOf(history: History, row: SubscriptionRow, end: number): RecordSample | FileSample | null {
-  if (row.source === 'operator') return sampleAt(history.files.get(row.key.slice('operator:'.length)) ?? [], end);
+  if (row.source === 'operator') return fileAt(history.files.get(row.key.slice('operator:'.length)) ?? [], end);
   const own = sampleAt(history.records.get(row.key) ?? [], end);
   // a token file named like the record is that subscription: its reading when the record has none of its own
   return own ?? (row.name === null ? null : fileByName(history, row.name, end));
 }
 
+/** The newest read sample of a token file before `end`, a sample of a device that never read it only without one:
+ *  the page keeps the newest read of a label, whatever came after it. */
+const fileAt = (samples: readonly FileSample[], end: number): FileSample | null =>
+  sampleAt(
+    samples.filter((sample) => sample.sub.fetchedAt !== null),
+    end,
+  ) ?? sampleAt(samples, end);
+
 function fileByName(history: History, name: string, end: number): FileSample | null {
   for (const [label, samples] of history.files) {
-    if (label.toLowerCase() === name.toLowerCase()) return sampleAt(samples, end);
+    if (label.toLowerCase() === name.toLowerCase()) return fileAt(samples, end);
   }
   return null;
 }

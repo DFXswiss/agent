@@ -9,8 +9,9 @@
 -- - `subscription_sample`: one row per subscription record (the primary record and the further ones) and 5-minute
 --   bucket of its measurement time (the newest measurement of the bucket wins; the devices measure every 15 minutes).
 --   The row goes with its record.
--- - `operator_sample`: the same per token file of a platform device (its entry of `GET /v1/orgs/{{org}}/quotas`, the
---   braces are doubled for `agent_hub.db.migrate.compose`), per device, label and bucket.
+-- - `operator_sample`: the same per token file of a platform device (its snapshot entry with its windows, from which
+--   the answer computes its entry of `GET /v1/orgs/{{org}}/quotas`; the braces are doubled for
+--   `agent_hub.db.migrate.compose`), per device, label and bucket.
 --
 -- Both are kept for 90 days, as the 5-minute rollups of the monitoring (job `subscriptions.prune_history`).
 -- Every change is additive: the previous hub code starts on this schema and never reads the tables.

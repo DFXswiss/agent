@@ -178,6 +178,9 @@ def record_operator(connection: Connection, device: UUID, snapshot: list[dict[st
 def file_sample(at: datetime, entry: dict[str, Any], until: datetime) -> dict[str, Any]:
     """The sample of a token file: its entry at its time and, from each later reset of its windows before `until` on,
     the entry then (`later`, only where it changes; module docstring)."""
+    if "windows" not in entry:
+        # a sample written before the snapshot entry was kept (the computed entry of `GET /v1/orgs/{org}/quotas`)
+        return {"at": format_time(at), "entry": entry}
     found: dict[str, Any] = {"at": format_time(at), "entry": operator_entry(entry, at)}
     resets = sorted({parse_time(window["resets_at"]) for window in entry["windows"] if window["resets_at"] is not None})
     later: list[dict[str, Any]] = []

@@ -451,6 +451,48 @@ describe('rowsAt and historyChart', () => {
     expect(reads.files.get('seat-a')!.map((item) => item.sub.usedPercent)).toEqual([10]);
   });
 
+  it('orders later entries, keeps a read sample over later unread ones and breaks a tie by the measurement', () => {
+    const later = (from: number, used: number) => ({ from: iso(from), entry: entry('seat-a', T - 8 * MIN, used) });
+    const file = [row('operator:seat-a', { source: 'operator', name: 'seat-a' })];
+    const unread = (at: number) => ({ at: iso(at), entry: entry('seat-a', at, null, { fetched_at: null }) });
+    const history = parseHistory(
+      {
+        subscriptions: [],
+        operator: [
+          {
+            org_id: ORG,
+            subscriptions: [
+              {
+                label: 'seat-a',
+                samples: [
+                  // later entries given out of order: the newest from before the time counts
+                  {
+                    at: iso(T - 28 * MIN),
+                    entry: entry('seat-a', T - 28 * MIN, 90),
+                    later: [later(T - 22 * MIN, 50), later(T - 26 * MIN, 70)],
+                  },
+                  // a device that never read the file reports later, in the following steps: the read one stays
+                  unread(T - 18 * MIN),
+                  unread(T - 8 * MIN),
+                  unread(T - 7 * MIN),
+                ],
+              },
+            ],
+          },
+        ],
+      },
+      WINDOW,
+      [ORG],
+    );
+    const samples = history.files.get('seat-a')!;
+    expect(samples[0]!.later.map((item) => item.sub.usedPercent)).toEqual([70, 50]);
+    // two unread ones in one step: the newer measurement
+    expect(samples.map((item) => item.at)).toEqual([T - 28 * MIN, T - 18 * MIN, T - 7 * MIN]);
+    expect(entryAt(samples[0]!, T - 25 * MIN).usedPercent).toBe(70);
+    // 11:30–11:35 at 11:35: 30 % (after the reset of 11:34), then 50 %: the read one of 11:32, never an unread one
+    expect(historyChart(history, file, false, T).series[0]!.values).toEqual([30, 50, 50, 50, 50, 50]);
+  });
+
   it('measures the step that holds now at now: no gap just after a step boundary', () => {
     // the 7-day steps of 30 minutes, one minute after a boundary: the window ends 29 minutes in the future
     const now = T + MIN;
