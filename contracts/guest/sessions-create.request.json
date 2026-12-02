@@ -40,7 +40,7 @@
         },
         "skills": {
           "type": "array",
-          "description": "the organization's skill set of this start (ADR-433 section 4; guest 0.28.0 and later): installed read-only and root-owned at $CLAUDE_CONFIG_DIR/skills/<name>/ before sandbox_ready, replacing any earlier set; absent: no skills directory. The names are unique; the decoded files of the set are at most 1048576 bytes together",
+          "description": "the organization's skill set of this start (ADR-433 section 4; guest 0.29.0 and later): installed read-only and root-owned at $CLAUDE_CONFIG_DIR/skills/<name>/ before sandbox_ready, replacing any earlier set; absent: no skills directory. The names are unique; the decoded files of the set are at most 1048576 bytes together",
           "items": {
             "$ref": "../skills/manifest.json#/$defs/skill"
           },

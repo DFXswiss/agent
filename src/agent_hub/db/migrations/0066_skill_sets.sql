@@ -1,4 +1,4 @@
--- 0062_skill_sets: organization skill sets (ADR-433 section 5; 02-data-model.md section 2.6).
+-- 0066_skill_sets: organization skill sets (ADR-433 section 5; 02-data-model.md section 2.6).
 --
 -- A session start whose organization skill source could not be used fails `skills_unavailable`; the runner's audit row
 -- `session.skills` then notifies the admins of the organization with the new notification kind `skills.failed`

@@ -1325,7 +1325,7 @@ the pool whose binding ended, and for any other access. Deltas of different subs
   `settings.skills` event per organization and `ref` (`runner.skill_settings`, migration `0058_skill_settings`; a body
   outside the contract is refused like every inbound check). The request amender `skills.org` (`on_resume`) runs at
   every start and resume: the source of the session's workgroup (its override, else the organization's source; none:
-  nothing is added); the guest must be 0.27.0 or later; the source is pinned (`GET /repos/{repo}/commits/{ref}`)
+  nothing is added); the guest must be 0.29.0 or later; the source is pinned (`GET /repos/{repo}/commits/{ref}`)
   with the task owner's own GitHub connection (`credentials.acting.opened_for_start`), the listed skill directories
   are read and checked (`agent_runner/skills/manifest.py`) and kept per commit in `<runner home>/skill-sets/`, and
   the set goes as `harness.skills` to the guest, which installs it root-owned and read-only at
