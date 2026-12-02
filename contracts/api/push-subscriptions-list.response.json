@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/push-subscriptions-list.response.json",
+  "title": "GET /v1/me/push-subscriptions response",
+  "description": "Body of a successful response to GET /v1/me/push-subscriptions (03-api.md section 4.9): every push subscription of the caller, oldest first; never the endpoint itself, only its SHA-256 (hex), by which a browser finds its own row.",
+  "type": "object",
+  "properties": {
+    "subscriptions": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "$ref": "#/$defs/row"
+      }
+    }
+  },
+  "required": [
+    "subscriptions"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "row": {
+      "type": "object",
+      "properties": {
+        "subscription_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "service": {
+          "type": "string",
+          "enum": [
+            "apple",
+            "google",
+            "mozilla",
+            "microsoft"
+          ]
+        },
+        "created_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "last_used_at": {
+          "oneOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "endpoint_sha256": {
+          "$ref": "../common.json#/$defs/sha256_hex"
+        }
+      },
+      "required": [
+        "subscription_id",
+        "service",
+        "created_at",
+        "last_used_at",
+        "endpoint_sha256"
+      ],
+      "additionalProperties": false
+    }
+  }
+}
