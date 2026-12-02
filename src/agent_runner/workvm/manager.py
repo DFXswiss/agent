@@ -2109,7 +2109,7 @@ class WorkVms:
             # concurrent job is not the first one
             marked = self._claim(vm.id) if tool == "workvm_exec" else None
             # a job records `enlarged` only through the mark it claimed - also the job of the call that replaced the
-            # smaller VM (`_implicit` and `request` put the mark on its replacement): a concurrent job may claim it first
+            # smaller VM (`_implicit` and `request` put the mark on its replacement): a concurrent job may take it first
             ran = self._ran(need, vm, marked if tool == "workvm_exec" else previous)
             try:
                 result = await self._tool(env, vm, session, tool, arguments=arguments, begun=begun, choice=ran)
