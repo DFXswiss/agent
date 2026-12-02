@@ -25,7 +25,7 @@ walk is the control process's own check that misses nothing beyond them, so it i
   A last pass or a baseline goes before every reconciliation that waits for its turn, and a reconciliation of the
   ending session that waits gives up: a last pass waits at most for the one walk running at that moment (with an
   import into that walk's session, which holds the session's scanner for its pre-scan and move) and for the last
-  passes and baselines of sessions that end or start at the same time. A last pass holds the session's start
+  passes and baselines of sessions that end or start while it waits. A last pass holds the session's start
   (``_starting``) until it is done, so a start or an import of the session meanwhile waits for the index it writes.
   The pre-scan of an import
   (``WorkspaceScanner.materializing``, ADR-057) belongs to the import, which the platform requests, and does not take

@@ -757,5 +757,5 @@ def test_check_hints_never_waits_and_skips_paths_check_refuses(context: ControlC
     assert not scanner.busy()
 
 
-def test_the_default_interval_is_the_scanners(context: ControlContext) -> None:
-    assert Capture(context, terminal()).reconcile_seconds == scanner_module.RECONCILE_SECONDS == 300.0
+def test_the_default_interval_is_the_scanners(make: Callable[..., Capture]) -> None:
+    assert make().reconcile_seconds == scanner_module.RECONCILE_SECONDS == 300.0

@@ -1173,9 +1173,8 @@ the pool whose binding ended, and for any other access. Deltas of different subs
   within 5 s. One walk runs at a time in the guest (the pre-scan of an import excepted, ADR-057); the reconciliations
   of the sessions take turns in the order they are due, and the last pass of an ending session goes before every
   waiting reconciliation: it waits at most for the walk running at that moment (with an import into that walk's
-  session) and for the last passes and baselines of sessions that end or start at the same time. A session that
-  waits for
-  a prompt (`idle`) is reconciled once after its turn and again only when its transcript grows, it works again or it
+  session) and for the last passes and baselines of sessions that end or start while it waits. A session that waits
+  for a prompt (`idle`) is reconciled once after its turn and again only when its transcript grows, it works again or it
   ends (HOT-55); a file a background job of the agent writes meanwhile is reported then. A walk of t seconds makes the
   next reconciliation wait at least 10 t. A tree the platform imports (`files/import`: `github.checkout`, results of a
   work VM) becomes the scanner's baseline and is never reported file by file (pending changes are reported before
