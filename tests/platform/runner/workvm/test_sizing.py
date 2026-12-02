@@ -531,6 +531,15 @@ def test_a_larger_call_after_the_session_or_task_ended_starts_nothing(
     assert ("created", "large", None) not in states(world)
 
 
+def test_cancelling_a_scope_without_a_start_cancels_nothing(world: World) -> None:
+    """`_cancel_starts` of a scope with no start in flight waits for nothing and names no start."""
+
+    async def body(vms: WorkVms) -> list[Any]:
+        return list(await vms._cancel_starts([("task", "no-such-task")]))
+
+    assert world.run(body) == []
+
+
 def test_a_release_during_a_resize_also_ends_the_larger_start(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     """Review 2 of #461: a call needing a larger VM is resizing the own start when the session releases its own VM;
     the larger start the call begins goes as well (before its countdown began), the resized one keeps `resized`, and
