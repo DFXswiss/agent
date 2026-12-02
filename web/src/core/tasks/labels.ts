@@ -67,12 +67,7 @@ export interface LabelInput {
 }
 
 /** Creates a label (a new ID) or changes `id`; returns the label ID. Any member of the org. */
-export async function writeLabel(
-  context: TasksContext,
-  org: string,
-  input: LabelInput,
-  id?: string,
-): Promise<string> {
+export async function writeLabel(context: TasksContext, org: string, input: LabelInput, id?: string): Promise<string> {
   const name = labelName(input.name);
   if (name === null || (input.color !== null && !isColor(input.color))) throw new SendError('request_invalid');
   const body = { name, ...(input.color !== null && { color: input.color }), ...(input.archived && { archived: true }) };
