@@ -9,7 +9,8 @@ Pre-check (`check`, no connection needed, refuses only an operation without acti
 (`acting_user`) and the identity the resolution picks now (`identity.resolve`; its data, so the registration names
 it); none when nothing resolves or the hub cannot be asked.
 
-Executor (`execute`, no GitHub request):
+Executor (`execute`; its only GitHub requests are the account checks of keyed records, `GET /user` once per record
+version, FIX-03):
 
 - `acting_user`, `current` (the identity of the pre-check, null when none);
 - `identities`: every identity the device knows that the acting user may use (`identity.usable`) and that opens with

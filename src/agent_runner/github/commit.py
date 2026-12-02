@@ -47,11 +47,12 @@ account** the acting user may use - the acting user's primary record or a cached
 registered at that account, so GitHub verifies the commit. Without any such key the commit is refused
 `identity_unavailable` (`NO_KEY`), never left unsigned. `signing:"none"` leaves it unsigned only while the workgroup's
 settings allow unsigned commits (`unsigned_commits`, default false), else it is `identity_forbidden`
-(`UNSIGNED_POLICY`). Both refusals name the next step (`_next_step`): the record to commit with instead - one the
-acting user may act with that holds a signing key and may write the repository (`identity.keyed_writer`) - or what a
-person can do. The signer is the record whose key signs. The data keeps author
-and committer as `{name: login, email: <id>+<login>@users.noreply.github.com}`, the co-authors likewise, the signing
-choice and the committer identity (`signer`, to open its key at execution); never a token or key.
+(`UNSIGNED_POLICY`). Both refusals name the next step: for `none` with a committer whose commits are signed, to leave
+`none` out (`KEEP_SIGNED`); otherwise (`_next_step`) the record to commit with instead - one the acting user may act
+with that holds a signing key and may write the repository (`identity.keyed_writer`) - or what a person can do. The
+signer is the record whose key signs. The data keeps author and committer as `{name: login, email:
+<id>+<login>@users.noreply.github.com}`, the co-authors likewise, the signing choice and the committer identity
+(`signer`, to open its key at execution); never a token or key.
 
 **Commit of a company account** (ADR-113 section 3): when the author or the committer is a company record (owner an
 organization), author and committer must be the same record (`identity_forbidden`), the commit is signed with a key
@@ -154,6 +155,7 @@ UNSIGNED_POLICY = (
 USE_SIGNER = (
     " Next step: commit with github_identity {identity} ({login}), which holds a signing key and may write {repo}."
 )
+KEEP_SIGNED = ' Next step: commit without signing "none": the commits of {login} are signed.'
 NO_SIGNER = (
     " Next step: the person who gave the instruction connects a GitHub account with a signing key, or an admin of the"
     " organization enables a company account with a signing key for this workgroup."
@@ -491,16 +493,22 @@ async def commit_identity(request: PrecheckRequest) -> dict[str, Any]:
         elif found is None:
             raise _unavailable(NO_COAUTHOR)
         co_authors.append({"name": found[1], "email": signing.noreply(*found)})
-    signer: dict[str, Any] | None = committer["data"]
     unsigned = params.get("signing") == "none"
-    if unsigned and not request.settings.unsigned_commits:
-        # FIX-03: an unsigned commit needs the request's `none` and the workgroup's permission
-        raise CheckFailed("identity_forbidden", message=UNSIGNED_POLICY + await _next_step(request, book, committer))
-    if unsigned:
-        signer = None
-    elif not committer["signing"]:
+    allowed = unsigned and request.settings.unsigned_commits
+    signer: dict[str, Any] | None = committer["data"] if committer["signing"] else None
+    if signer is None and not allowed:
         # the committer's own record holds no key: a record of the same account that does signs (FIX-02)
         signer = await account_signer(request, book, resolved, committer["account"])
+    if unsigned and not allowed:
+        # FIX-03: an unsigned commit needs the request's `none` and the workgroup's permission; the next step is to
+        # leave `none` out when the committer's commits are signed, else the identity that signs
+        if signer is not None:
+            step = KEEP_SIGNED.format(login=committer["name"])
+        else:
+            step = await _next_step(request, book, committer)
+        raise CheckFailed("identity_forbidden", message=UNSIGNED_POLICY + step)
+    if unsigned:
+        signer = None
     if signer is None and not unsigned:
         # FIX-03: never silently unsigned; a company commit is always signed with a key of that account (ADR-113)
         first = COMPANY_NO_KEY if company else NO_KEY

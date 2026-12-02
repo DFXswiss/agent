@@ -7,6 +7,7 @@ cause of the missing identity of 2026-12-02); the push and the rebase name GitHu
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import io
 from pathlib import Path
@@ -17,11 +18,13 @@ import httpx
 import pytest
 
 from agent_runner.credentials import identities
+from agent_runner.credentials.identities import Identity
 from agent_runner.github import commit, heavy, identity, merge_base, push
 from agent_runner.github.client import GitHubOptions
 from agent_runner.orgs.db import session as store_session
 from agent_runner.orgs.keys import store_scope_key
 from agent_runner.sessions import records as session_records
+from agent_runner.subagents import guest_features
 
 from ..credentials.identity_kit import ORG_A, IdentityHub, choose, deliver, identity_body
 from ..credentials.kit import ALICE, ck
@@ -102,6 +105,12 @@ def test_a_commit_that_cannot_be_signed_is_refused_with_the_identity_to_use(
         assert op.answer is not None
         step = commit.USE_SIGNER.format(identity=bot, login="octo-bot", repo=REPO)
         assert op.answer["error"]["message"] == commit.NO_KEY + step
+        # `signing: "none"` without the workgroup's permission, by a committer whose commits cannot be signed: the
+        # refusal names the identity that signs, not "leave none out"
+        op = await r.run(sid, "github.commit", {**COMMIT, "github_identity": unkeyed, "signing": "none"})
+        assert refused(op) == "identity_forbidden"
+        assert op.answer is not None
+        assert op.answer["error"]["message"] == commit.UNSIGNED_POLICY + step
         assert not [path for path in github.paths() if path.startswith("POST") and "git/commits" in path]
         # the named identity commits signed, and GitHub verifies it
         op = await r.run(sid, "github.commit", {**COMMIT, "github_identity": bot})
@@ -124,7 +133,9 @@ def test_unsigned_needs_the_request_and_the_workgroup(store_dsn: str, start_gith
         op = await r.run(sid, "github.commit", {**COMMIT, "signing": "none"})
         assert refused(op) == "identity_forbidden"
         assert op.answer is not None
-        assert op.answer["error"]["message"].startswith(commit.UNSIGNED_POLICY)
+        # the committer's commits are signed: the next step is to leave `none` out, not to connect a key
+        keep = commit.KEEP_SIGNED.format(login="octo-user")
+        assert op.answer["error"]["message"] == commit.UNSIGNED_POLICY + keep
         await r.ok.settings([REPO], unsigned_commits=True)
         op = await r.run(sid, "github.commit", {**COMMIT, "signing": "none"})
         assert op.state == "succeeded", op.answer
@@ -295,6 +306,79 @@ def test_the_commits_of_a_pull_request_with_their_verification(
 )
 def test_verification_reads_githubs_answer_or_says_unknown(answer: object, expected: dict[str, Any]) -> None:
     assert push.verification(answer) == expected
+
+
+def test_an_odd_parent_ends_the_walk_of_the_push_without_failing_it() -> None:
+    """`push.brought` reads after the branch moved: a parent GitHub answers as no object ends the walk."""
+    first, second = "a" * 40, "b" * 40
+    answers = {first: {"commit": {"verification": {"verified": True, "reason": "valid"}}, "parents": ["odd"]}}
+
+    class Client:
+        async def request(self, _method: str, path: str) -> Any:
+            return SimpleNamespace(data=answers[path.rsplit("/", 1)[1]])
+
+    client: Any = Client()
+    found = asyncio.run(push.brought(client, REPO, first, None, {first, second}))
+    assert found == [{"sha": first, "verification": {"verified": True, "reason": "valid"}}]
+
+
+def test_a_guest_before_0_27_receives_no_verification_fields(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`guest_features.without_verification` and `answer_for`: a guest before `VERIFICATION` validates answers
+    against its older contracts - the push's list `commits` and the rebase's `written` are left out, the rebase's
+    count `commits` stays; a current guest gets them."""
+    checked = {"verified": True, "reason": "valid"}
+    pushed = {"status": "succeeded", "result": {"branch": "b", "commits": [{"sha": "a" * 40, "verification": checked}]}}
+    rebased = {"status": "succeeded", "result": {"commits": 2, "written": [{"sha": "a" * 40, "verification": checked}]}}
+    assert guest_features.without_verification(pushed) == {"status": "succeeded", "result": {"branch": "b"}}
+    assert guest_features.without_verification(rebased) == {"status": "succeeded", "result": {"commits": 2}}
+    failed = {"status": "failed", "error": {"code": "not_found"}}
+    assert guest_features.without_verification(failed) == failed
+    versions = {"vm-old": "0.26.0", "vm-new": "0.27.0"}
+
+    async def current_guest(_db: Any, vm_id: str | None, version: tuple[int, int, int] = (0, 3, 0)) -> bool:
+        return vm_id is None or guest_features.knows(versions[vm_id], version)
+
+    monkeypatch.setattr(guest_features, "current_guest", current_guest)
+    nothing: Any = None
+    assert asyncio.run(guest_features.answer_for(nothing, "vm-old", pushed))["result"] == {"branch": "b"}
+    assert asyncio.run(guest_features.answer_for(nothing, "vm-new", pushed)) == pushed
+
+
+def test_one_scan_for_keyed_writers_per_pre_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`identity.keyed_writer` in a pre-check (`SCANS`): the first answer for a repository is reused - also for a
+    refusal's next step that leaves another record out - and scanned again only when the kept writer is the record
+    left out; without a pre-check nothing is kept."""
+    writer = identity.Keyed(Identity("w", ORG_A, "org", False, 1, {}), identity.TASK_ORG, 103, "octo-bot")
+    scanned: list[bool] = []
+
+    async def keyed(*_args: Any, listed: bool = False) -> list[identity.Keyed]:
+        scanned.append(listed)
+        return [writer]
+
+    async def may_write(*_args: Any) -> bool:
+        return True
+
+    monkeypatch.setattr(identity, "keyed", keyed)
+    monkeypatch.setattr(identity, "may_write", may_write)
+    nothing: Any = None
+
+    def find(repo: str, skip: str | None = None) -> identity.Keyed | None:
+        return asyncio.run(identity.keyed_writer(nothing, nothing, nothing, nothing, repo, skip=skip))
+
+    assert find(REPO) is writer  # no pre-check: scanned, nothing kept
+    token = identity.SCANS.set({})
+    try:
+        assert find(REPO) is writer
+        assert len(scanned) == 2
+        assert find(REPO, skip="other") is writer  # kept
+        assert len(scanned) == 2
+        assert find(REPO, skip="w") is None  # the kept writer is left out: scanned again (cached, then listed)
+        assert scanned[2:] == [False, True]
+        identity.SCANS.get()["octo-org/none"] = None  # type: ignore[index]
+        assert find("octo-org/none", skip="any") is None  # nobody writes it: no scan
+        assert len(scanned) == 4
+    finally:
+        identity.SCANS.reset(token)
 
 
 def test_the_commit_pre_check_logs_its_phases_as_a_merge_base_does() -> None:

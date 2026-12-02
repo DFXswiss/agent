@@ -121,13 +121,14 @@ async def push(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
     return result if forked is None else {**result, "fork": forked}
 
 
+def member(value: object, name: str) -> object:
+    """`value[name]` of an object, None for anything else: an odd answer after the branch moved never fails it."""
+    return value.get(name) if isinstance(value, dict) else None
+
+
 def verification(commit: object) -> dict[str, Any]:
     """`{verified, reason}` of a REST commit's `commit.verification` (FIX-03); a missing or odd answer is not verified
     (`reason` `unknown`)."""
-
-    def member(value: object, name: str) -> object:
-        return value.get(name) if isinstance(value, dict) else None
-
     found = member(member(commit, "commit"), "verification")
     reason = member(found, "reason")
     if not isinstance(found, dict):
@@ -150,7 +151,7 @@ async def brought(
         found = await _commit(github, repo, current)
         out.append({"sha": current, "verification": verification(found)})
         parents = found.get("parents")
-        first = ops.obj(parents[0]).get("sha") if isinstance(parents, list) and parents else None
+        first = member(parents[0], "sha") if isinstance(parents, list) and parents else None
         current = first if isinstance(first, str) and ops.SHA_RE.fullmatch(first) else None
     return out
 

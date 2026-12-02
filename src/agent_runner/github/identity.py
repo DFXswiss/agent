@@ -351,17 +351,34 @@ async def signs_for(context: Any, operation: Any, item: Keyed, account: object) 
     return True
 
 
+SCANS: ContextVar[dict[str, Keyed | None] | None] = ContextVar("github_keyed_writers", default=None)
+"""The writers `keyed_writer` found in the running pre-check, by repository (`resolved` opens it): the resolution's
+preference and a refusal's next step scan once."""
+
+
 async def keyed_writer(
     context: Any, operation: Any, session: Any, book: OrgBook, repo: str, *, skip: str | None = None
 ) -> Keyed | None:
     """The first record the acting user may act with (`own` or `task_org`; the operator's account only stands in for
-    a person without an own account) that holds a signing key and may write `repo`; `skip`: a record ID left out."""
+    a person without an own account) that holds a signing key and may write `repo`; `skip`: a record ID left out. In a
+    pre-check the first answer for `repo` is kept (`SCANS`) and reused whenever it is not the record left out."""
+    scans = SCANS.get()
+    if scans is not None and repo in scans:
+        kept = scans[repo]
+        if kept is None or kept.found.id != skip:
+            return kept
+    found = None
     for listed in (False, True):  # the cached records first; the owners' lists at the hub only when none qualifies
         for item in await keyed(context, operation, session, book, listed=listed):
             acts = item.source in (OWN, TASK_ORG) and item.found.id != skip
             if acts and await may_write(context, operation, item, repo):
-                return item
-    return None
+                found = item
+                break
+        if found is not None:
+            break
+    if scans is not None and skip is None:
+        scans[repo] = found
+    return found
 
 
 async def own_signs(context: Any, operation: Any, session: Any, book: OrgBook, own: Resolved) -> bool:
@@ -479,16 +496,20 @@ def resolved(check: Check) -> Check:
 
     @functools.wraps(check)
     async def run(request: PrecheckRequest) -> PrecheckResult:
+        scans = SCANS.set({})  # one scan for keyed writers per pre-check (FIX-03)
         try:
-            found = await resolve(request)
-        except HubTransportError:
-            raise CheckFailed("upstream_error", message=HUB_FAILED) from None
-        await check_account(request.context, request.operation, found.data(), found.version)
-        token = CURRENT.set(found)
-        try:
-            result = await check(request)
+            try:
+                found = await resolve(request)
+            except HubTransportError:
+                raise CheckFailed("upstream_error", message=HUB_FAILED) from None
+            await check_account(request.context, request.operation, found.data(), found.version)
+            token = CURRENT.set(found)
+            try:
+                result = await check(request)
+            finally:
+                CURRENT.reset(token)
         finally:
-            CURRENT.reset(token)
+            SCANS.reset(scans)
         return PrecheckResult(dedupe=result.dedupe, data={**result.data, **found.data()})
 
     return run
