@@ -476,7 +476,8 @@ def test_a_prompt_of_the_window_is_the_prompt_of_task_prompt(
     assert {event["kind"] for event in shown} == {"prompt"}
     assert {event["author"] for event in shown} == {account.id}
     # queued as every prompt: the window does not claim to be first
-    assert mac.text().count("). The session takes it after the prompts that wait before it, as every prompt") == 3
+    assert mac.text().count("Sent. The session takes it after the prompts that wait before it, as every prompt") == 3
+    assert "position" not in mac.text()
     assert f"agent-platform task queue --task {task} lists them" in mac.text()
     assert mac.text().count("/approve or /decline [comment] answer an approval") == 2  # at the start and for /help
 
@@ -486,7 +487,8 @@ def test_input_keeps_a_prompt_that_was_not_sent(tool: Tool, hub: HubFake, accoun
     task = new_task(tool, wg, "Kept")
     account_ = signed_in(tool)
     Cut(account_, "/prompts", times=3)
-    answers = ["First", "Second", "Second", "", "", "", EOFError, KeyboardInterrupt]
+    # /help while a text is kept replaces nothing
+    answers = ["First", "/help", "Second", "Second", "", "", "", EOFError, KeyboardInterrupt]
     mac = Mac(tmp_path, answers=answers, tty=True)
     with pytest.raises(KeyboardInterrupt):  # the window is closed
         window.window_input(account_, mac.make(), task)
