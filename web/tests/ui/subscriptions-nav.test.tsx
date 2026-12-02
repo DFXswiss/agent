@@ -1,0 +1,126 @@
+// U-WEB-ui-subscriptions-nav (KOR-68): the navigation entry "Subscriptions" ("Abos") of the page "My subscriptions" –
+// discovered right below Orchestrator, in the desktop navigation and on a phone under "More" (the bottom bar keeps its
+// fixed slots), marked as the current page only on `/subscriptions`, labelled in every locale and hidden while signed
+// out.
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { createMemoryRouter, RouterProvider } from 'react-router-dom';
+import { describe, expect, it } from 'vitest';
+import { createI18n } from '../../src/core/i18n';
+import { LOCALES, type Locale } from '../../src/core/i18n/locale';
+import { createStore } from '../../src/core/store';
+import { setSession } from '../../src/core/store/slices/me';
+import { setActiveOrg, setPhase } from '../../src/core/store/slices/session';
+import { I18nProvider } from '../../src/ui/i18n';
+import { type NavEntry, navEntries } from '../../src/ui/nav';
+import { BAR_IDS, BottomNav } from '../../src/ui/responsive/BottomNav';
+import { nav, subscriptionsHidden } from '../../src/ui/screens/subscriptions/nav';
+import { AppEnvProvider } from '../../src/ui/shell/context';
+import { Nav } from '../../src/ui/shell/Nav';
+
+const ME = '0190f000-0000-7000-8000-0000000000e1';
+
+/** The discovered entries of the bar plus the new one, without their own badge components (not under test here). */
+function entries(): NavEntry[] {
+  return navEntries()
+    .filter((entry) => ['home', 'orchestrator', 'tasks', 'subscriptions'].includes(entry.id))
+    .map((entry) => ({ ...entry, Badge: undefined }));
+}
+
+function shell(path: string, options: { signedIn?: boolean; locale?: Locale } = {}) {
+  const store = createStore();
+  if (options.signedIn ?? true) setSession(store, ME, { keyId: 'k', expiresAt: Date.now() + 3_600_000 });
+  setPhase(store, 'unlocked');
+  setActiveOrg(store, 'o1');
+  const list = entries();
+  const element = (
+    <>
+      <Nav entries={list} />
+      <BottomNav entries={list} />
+    </>
+  );
+  const router = createMemoryRouter(
+    [
+      { path: '/subscriptions', element },
+      { path: '/orchestrator', element },
+      { path: '/o/:org', element },
+    ],
+    { initialEntries: [path] },
+  );
+  render(
+    <AppEnvProvider value={{ app: { store } as never, credentials: {} as never, origin: 'https://hub.example' }}>
+      <I18nProvider value={createI18n(options.locale ?? 'en')}>
+        <RouterProvider router={router} />
+      </I18nProvider>
+    </AppEnvProvider>,
+  );
+  return { router };
+}
+
+describe('subscriptions navigation entry', () => {
+  it('is discovered right below Orchestrator and links to /subscriptions', () => {
+    expect(nav).toEqual([
+      { id: 'subscriptions', order: 17, to: '/subscriptions', labelKey: 'subscriptionsnav.nav', hidden: subscriptionsHidden },
+    ]);
+    const ids = navEntries().map((entry) => entry.id);
+    expect(ids.indexOf('subscriptions')).toBe(ids.indexOf('orchestrator') + 1);
+    expect(BAR_IDS).not.toContain('subscriptions');
+  });
+
+  it('has a label in every locale', () => {
+    const labels = Object.fromEntries(LOCALES.map((locale) => [locale, createI18n(locale).t('subscriptionsnav.nav')]));
+    expect(labels).toEqual({ de: 'Abos', en: 'Subscriptions' });
+  });
+
+  it('is current in the desktop navigation only on /subscriptions', async () => {
+    const { router } = shell('/subscriptions');
+    const desktop = screen.getByTestId('shell.nav');
+    const link = within(desktop).getByTestId('shell.nav.subscriptions');
+    expect(link).toHaveAttribute('href', '/subscriptions');
+    expect(link).toHaveTextContent('Subscriptions');
+    expect(link).toHaveAttribute('aria-current', 'page');
+    expect(within(desktop).getByTestId('shell.nav.home')).not.toHaveAttribute('aria-current');
+    expect(within(desktop).getByTestId('shell.nav.orchestrator')).not.toHaveAttribute('aria-current');
+    // the entries keep their order: Home, Tasks, Orchestrator, Subscriptions
+    expect(within(desktop).getAllByRole('link').map((item) => item.dataset.testid)).toEqual([
+      'shell.nav.home',
+      'shell.nav.tasks',
+      'shell.nav.orchestrator',
+      'shell.nav.subscriptions',
+    ]);
+    await act(async () => router.navigate('/orchestrator'));
+    expect(screen.getByTestId('shell.nav.subscriptions')).not.toHaveAttribute('aria-current');
+    expect(screen.getByTestId('shell.nav.orchestrator')).toHaveAttribute('aria-current', 'page');
+  });
+
+  it('is under "More" on a phone, current on /subscriptions, and opens the page', async () => {
+    const { router } = shell('/o/o1');
+    const bar = screen.getByTestId('shell.bottom');
+    expect(within(bar).queryByTestId('shell.bottom.subscriptions')).toBeNull();
+    fireEvent.click(within(bar).getByTestId('shell.bottom.more'));
+    const sheet = screen.getByTestId('shell.more');
+    const entry = within(sheet).getByTestId('shell.more.subscriptions');
+    expect(entry).toHaveAttribute('href', '/subscriptions');
+    expect(entry).toHaveTextContent('Subscriptions');
+    expect(entry).not.toHaveAttribute('aria-current');
+    fireEvent.click(entry);
+    expect(router.state.location.pathname).toBe('/subscriptions');
+    expect(screen.queryByTestId('shell.more')).toBeNull();
+    fireEvent.click(screen.getByTestId('shell.bottom.more'));
+    expect(screen.getByTestId('shell.more.subscriptions')).toHaveAttribute('aria-current', 'page');
+  });
+
+  it('shows the German label "Abos"', () => {
+    shell('/subscriptions', { locale: 'de' });
+    expect(screen.getByTestId('shell.nav.subscriptions')).toHaveTextContent('Abos');
+    fireEvent.click(screen.getByTestId('shell.bottom.more'));
+    expect(screen.getByTestId('shell.more.subscriptions')).toHaveTextContent('Abos');
+  });
+
+  it('is hidden while signed out', () => {
+    expect(subscriptionsHidden(createStore().getState())).toBe(true);
+    shell('/o/o1', { signedIn: false });
+    expect(screen.queryByTestId('shell.nav.subscriptions')).toBeNull();
+    fireEvent.click(screen.getByTestId('shell.bottom.more'));
+    expect(screen.queryByTestId('shell.more.subscriptions')).toBeNull();
+  });
+});
