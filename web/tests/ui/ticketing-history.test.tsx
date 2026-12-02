@@ -2,11 +2,14 @@
 // task's audit rows and its sealed events, the actors, every kind of value, a failed and a partial reading.
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
+import { signCert } from '../../src/core/crypto/agent';
 import { HubError } from '../../src/core/net/signedFetch';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
+import { setLog } from '../../src/core/store/slices/orgs';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { tab } from '../../src/ui/task-tabs/history';
 import { HistoryTab } from '../../src/ui/task-tabs/history/HistoryTab';
+import { actor } from '../core/log/world';
 import { taskRow, type TaskWorld } from '../core/tasks/world';
 import { defs, entry, label, mount, OTHER, STRANGER, TASK, THIRD, ticketWorld, TOPIC } from './ticketing-kit';
 
@@ -106,6 +109,7 @@ describe('the history tab', () => {
     expect(screen.queryByTestId('task.history.empty')).toBeNull();
     expect(what()).toEqual([
       'Captured the task',
+      'Ticket status: – → To do',
       'Ticket status: To do → Completed',
       'Ticket status: Completed → To do',
       'Reopened the task',
@@ -128,14 +132,31 @@ describe('the history tab', () => {
       expect.stringContaining('locked'),
     ]);
     expect(who()[0]).toBe('Ada');
-    expect(who()[1]).toBe('An agent');
-    expect(who()[2]).toBe('An execution device');
-    expect(who()[4]).toBe('The platform');
+    expect(who()[1]).toBe('Ada');
+    expect(who()[2]).toBe('An agent');
+    expect(who()[3]).toBe('An execution device');
+    expect(who()[5]).toBe('The platform');
     // an author the directory does not name
-    expect(who()[12]).not.toBe('Ada');
+    expect(who()[13]).not.toBe('Ada');
     expect(screen.getAllByTestId('task.history.by-agent')).toHaveLength(2);
     expect(screen.getAllByTestId('task.history.entry')[0]).toHaveAttribute('data-source', 'audit');
     expect(screen.getAllByTestId('task.history.time')[0]).toHaveAttribute('dateTime', '2026-11-21T12:00:01.000Z');
+  });
+
+  it('names the person behind an agent account, marked "by agent"', async () => {
+    const t = await world();
+    const bot = await actor('bot');
+    const pub = bot.identity.public();
+    const cert = await signCert(t.me.identity.sig.privateKey, { agent: bot.id, pub, user: t.me.id, gen: 1 });
+    t.world.add(bot);
+    await t.world.batch(t.me, [{ type: 'agent_add', subject: bot.id, user: t.me.id, pub, gen: 1, cert }]);
+    setLog(t.store, t.org, t.world.log!);
+    const rows = [row(t, 1, 'task.fields', { urgency: 'high' }, { actor_id: bot.id, actor_kind: 'agent' })];
+    t.client.on(`GET /v1/orgs/${t.org}/audit`, () => ({ rows, next_before: null, actors: {} }));
+    mount(t, <HistoryTab orgId={t.org} taskId={TASK} />);
+    await waitFor(() => expect(screen.getByTestId('task.history.list')).toBeInTheDocument());
+    expect(who()).toEqual(['Ada']);
+    expect(screen.getByTestId('task.history.by-agent')).toBeInTheDocument();
   });
 
   it('reports a failed reading, retries, and says how far a partial reading went', async () => {
@@ -155,7 +176,11 @@ describe('the history tab', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Erneut versuchen' }));
     expect(screen.getByTestId('task.history.loading')).toBeInTheDocument();
     expect(await screen.findByTestId('task.history.partial')).toHaveTextContent('1');
-    expect(what()).toEqual(['Hat die Aufgabe angelegt', expect.stringContaining('Hoch')]);
+    expect(what()).toEqual([
+      'Hat die Aufgabe angelegt',
+      expect.stringContaining('In Arbeit'),
+      expect.stringContaining('Hoch'),
+    ]);
   });
 
   it('says when nothing was recorded, reads without the organization log and waits for the task row', async () => {

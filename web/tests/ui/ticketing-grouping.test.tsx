@@ -124,7 +124,7 @@ async function world(more = false) {
   ]);
   t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, (_body, target) => ({
     tasks: target.includes(`topic=${TOPIC}`)
-      ? [rowA, rowB]
+      ? [rowA, rowB, rowC]
       : target.includes('before=')
         ? []
         : [rowA, rowB, rowC, rowD],
@@ -203,8 +203,8 @@ describe('grouping the dashboard (ADR-455 section 5a)', () => {
     await waitFor(() => expect(within(by).getByText('Phase')).toBeInTheDocument());
     expect(within(by).queryByText('Old phase')).toBeNull();
     expect(within(by).queryByText('Key')).toBeNull();
-    // an option the field does not have is named as unknown
-    await choose(fieldColumn(PHASE), ['▾Analyse (1)', '▾Unknown option (1)']);
+    // an option the field does not have is named as unknown; a task without a value is in "No value"
+    await choose(fieldColumn(PHASE), ['▾Analyse (1)', '▾Unknown option (1)', '▾No value (1)']);
     // the topic filter cleared: the field no longer applies, so nothing is grouped
     fireEvent.change(screen.getByTestId('tickets.filter.topic'), { target: { value: '' } });
     await waitFor(() => expect(screen.queryByTestId('tasks.groups')).toBeNull());

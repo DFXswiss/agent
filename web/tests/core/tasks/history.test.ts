@@ -109,6 +109,7 @@ describe('the audit rows', () => {
     const entries = historyEntries([...rows].reverse(), [], people);
     expect(brief(entries)).toEqual([
       ['created', NONE, NONE],
+      ['status', NONE, code('inProgress')],
       ['urgency', NONE, code('high')],
       ['person', NONE, { type: 'person', id: PERSON }],
       ['status', code('inProgress'), code('completed')],
@@ -142,11 +143,15 @@ describe('the audit rows', () => {
     );
     expect(brief(captured)).toEqual([
       ['captured', NONE, NONE],
+      ['status', NONE, code('todo')],
       ['status', code('todo'), code('inProgress')],
       ['topic', UNRECORDED, { type: 'topic', id: TOPIC }],
     ]);
     const imported = historyEntries([audit(1, 'task.create', { imported: true, captured: false })], [], people);
-    expect(brief(imported)).toEqual([['imported', NONE, NONE]]);
+    expect(brief(imported)).toEqual([
+      ['imported', NONE, NONE],
+      ['status', NONE, code('todo')],
+    ]);
     // without a create row the previous values are not recorded
     expect(brief(historyEntries([audit(1, 'task.fields', { status: 'todo' })], [], people))).toEqual([
       ['status', UNRECORDED, code('todo')],
@@ -187,6 +192,7 @@ describe('the audit rows', () => {
     );
     expect(brief(closed)).toEqual([
       ['captured', NONE, NONE],
+      ['status', NONE, code('todo')],
       ['closed', NONE, NONE],
       ['status', code('todo'), code('completed')],
       ['status', code('completed'), code('inProgress')],
@@ -202,6 +208,7 @@ describe('the audit rows', () => {
     );
     expect(brief(done)).toEqual([
       ['created', NONE, NONE],
+      ['status', NONE, code('inProgress')],
       ['status', code('inProgress'), code('completed')],
       ['closed', NONE, NONE],
     ]);
@@ -245,13 +252,43 @@ describe('the sealed events', () => {
     expect(entries[0]).toMatchObject({ actorKind: 'user', byAgent: false });
   });
 
+  it('names locked, not the value before the lock, as the old value after a locked event of the same kind', () => {
+    const LOCKED = { type: 'locked' };
+    const events = [
+      event(1, 'task.meta', { title: 'First', description: 'Kept' }),
+      event(2, 'task.fields', { values: { f1: 1, f2: 'x' }, labels: ['l1'] }),
+      event(3, 'task.meta', null, { status: 'locked' }),
+      event(4, 'task.fields', null, { status: 'locked' }),
+      // after the lock: every value the event holds, even an equal one, comes from "locked"; a value it no longer
+      // holds goes from "locked" to none; a task.meta without a field leaves it as it was
+      event(5, 'task.meta', { title: 'First' }),
+      event(6, 'task.fields', { values: { f1: 1 }, labels: ['l1'] }),
+      // the lock is over: the next events compare as usual
+      event(7, 'task.meta', { title: 'First' }),
+      event(8, 'task.fields', { values: { f1: 1 }, labels: ['l1'] }),
+    ];
+    expect(brief(historyEntries([], events, people))).toEqual([
+      ['title', NONE, { type: 'text', text: 'First' }],
+      ['description', NONE, { type: 'text', text: 'Kept' }],
+      ['field:f1', NONE, { type: 'value', field: 'f1', value: 1 }],
+      ['field:f2', NONE, { type: 'value', field: 'f2', value: 'x' }],
+      ['labels', { type: 'labels', ids: [] }, { type: 'labels', ids: ['l1'] }],
+      ['sealed', NONE, LOCKED],
+      ['sealed', NONE, LOCKED],
+      ['title', LOCKED, { type: 'text', text: 'First' }],
+      ['field:f1', LOCKED, { type: 'value', field: 'f1', value: 1 }],
+      ['field:f2', LOCKED, NONE],
+      ['labels', LOCKED, { type: 'labels', ids: ['l1'] }],
+    ]);
+  });
+
   it('joins both sources by time', () => {
     const entries = historyEntries(
       [audit(5, 'task.close'), audit(1, 'task.create', {})],
       [event(9, 'task.meta', { title: 'Title' }, { second: 3 })],
       people,
     );
-    expect(entries.map((item) => item.key)).toEqual(['a1 created', 'e9 title', 'a5 closed', 'a5 status']);
+    expect(entries.map((item) => item.key)).toEqual(['a1 created', 'a1 status', 'e9 title', 'a5 closed', 'a5 status']);
   });
 
   it('selects the verified or locked task.meta and task.fields of a task in scope_seq order', async () => {

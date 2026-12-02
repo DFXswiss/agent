@@ -57,6 +57,8 @@
   "value.clear-named": "{name} leeren",
   "table.duplicates": "Nur nicht eindeutige",
   "table.show-more": "{count} weitere zeigen",
+  "table.rename": "Name der Spalte {name}",
+  "filter.several": "{count} gewählt",
   "labels.duplicate": "Ein anderes Label der Organisation hat diesen Namen bereits.",
   "links.conflict": "Diese beiden Aufgaben sind bereits so verknüpft. Eine Verknüpfung „hängt zusammen mit“ gilt in beide Richtungen.",
   "links.quota": "Eine Aufgabe kann höchstens 1.000 Verknüpfungen haben. Entferne zuerst eine Verknüpfung.",

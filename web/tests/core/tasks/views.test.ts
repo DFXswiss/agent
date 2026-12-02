@@ -15,6 +15,9 @@ import { COLLAPSED_MAX } from '../../../src/core/tasks/grouping';
 import { sendErrorCode } from '../../../src/core/tasks/send';
 import type { ColumnFilter } from '../../../src/core/tasks/table';
 import {
+  COLUMN_TITLE_MAX,
+  columnTitle,
+  columnTitles,
   DEFAULT_SORT,
   deleteView,
   filtersBody,
@@ -73,6 +76,7 @@ const BODY: ViewBody = {
   columns: ['number', 'title', 'field:f1'],
   sort: { column: 'created', direction: 'asc' },
   widths: { title: 300 },
+  titles: {},
   groupBy: null,
   collapsed: [],
 };
@@ -124,6 +128,8 @@ describe('reading the filters', () => {
         labels: ['l1', 'l2'],
         mine: true,
         search: 'invoice',
+        title: 'keys',
+        not_unique: true,
       }),
     ).toEqual({
       orgs: ['o1'],
@@ -140,7 +146,10 @@ describe('reading the filters', () => {
       fields: [],
       mine: true,
       search: 'invoice',
+      title: 'keys',
+      notUnique: true,
     });
+    expect(parseFilters({ title: 5, not_unique: 'yes' })).toEqual(NO_VIEW_FILTERS);
   });
 
   it('reads each custom field filter as a column filter and drops one with nothing usable', () => {
@@ -193,6 +202,8 @@ describe('writing the filters', () => {
       fields: [text('f1', ' Ref ')],
       mine: true,
       search: ' invoice ',
+      title: ' keys ',
+      notUnique: true,
     };
     expect(filtersBody(all)).toEqual({
       orgs: ['o1'],
@@ -209,10 +220,21 @@ describe('writing the filters', () => {
       fields: { f1: { text: 'Ref' } },
       mine: true,
       search: 'invoice',
+      title: 'keys',
+      not_unique: true,
     });
-    // a malformed organisation, repository or search stays out
-    const bad = filtersBody({ ...all, github_org: '-acme', github_repo: 'no-slash', search: 'two\nlines' });
-    expect(['github_org', 'github_repo', 'search'].filter((name) => name in bad)).toEqual([]);
+    // a malformed organisation, repository, search or title stays out
+    const bad = filtersBody({
+      ...all,
+      github_org: '-acme',
+      github_repo: 'no-slash',
+      search: 'two\nlines',
+      title: 'two\nlines',
+    });
+    expect(['github_org', 'github_repo', 'search', 'title'].filter((name) => name in bad)).toEqual([]);
+    expect('title' in filtersBody({ ...all, title: 'x'.repeat(SEARCH_MAX + 1) })).toBe(false);
+    expect('title' in filtersBody({ ...all, title: '  ' })).toBe(false);
+    expect('not_unique' in filtersBody({ ...all, notUnique: false })).toBe(false);
     expect('search' in filtersBody({ ...all, search: 'x'.repeat(SEARCH_MAX + 1) })).toBe(false);
     expect(filtersBody({ ...all, search: 'x'.repeat(SEARCH_MAX) }).search).toHaveLength(SEARCH_MAX);
     expect('search' in filtersBody({ ...all, search: '   ' })).toBe(false);
@@ -267,6 +289,7 @@ describe('the view body', () => {
       columns: [],
       sort: null,
       widths: {},
+      titles: {},
       groupBy: null,
       collapsed: [],
     });
@@ -301,6 +324,19 @@ describe('the view body', () => {
       ],
     ] as const;
     for (const [sort, expected] of sorts) expect(parseView({ ...BODY, sort })!.sort).toEqual(expected);
+  });
+
+  it('reads and writes the display names of the columns: known columns, 1-60 characters on one line', () => {
+    expect(
+      parseView({
+        ...WRITTEN,
+        titles: { title: ' Name ', assignee: 'Zuständig', nope: 'X', status: '', number: 'a\nb', 'field:f1': 5 },
+      })!.titles,
+    ).toEqual({ title: 'Name', assignee: 'Zuständig' });
+    expect(parseView({ ...WRITTEN, titles: 'x' })!.titles).toEqual({});
+    expect(columnTitle('x'.repeat(COLUMN_TITLE_MAX))).toHaveLength(COLUMN_TITLE_MAX);
+    expect(columnTitle('x'.repeat(COLUMN_TITLE_MAX + 1))).toBeNull();
+    expect(columnTitles({ github_repo: 'Repo' })).toEqual({ github_repo: 'Repo' });
   });
 
   it('reads the grouping and its collapsed groups (ADR-455 section 5a); none without a grouping of the contract', () => {
@@ -446,5 +482,8 @@ describe('loading, saving and deleting', () => {
     expect(await sent(5)).toEqual({ ref: V2, body: WRITTEN });
     await saveView(t.context, t.org, { ...BODY, groupBy: 'field:f1', collapsed: ['todo'] }, V2);
     expect(await sent(6)).toEqual({ ref: V2, body: WRITTEN });
+    // the display names of the columns, only well-formed ones
+    await saveView(t.context, t.org, { ...BODY, titles: { title: ' Name ', assignee: '', nope: 'X' } }, V2);
+    expect(await sent(7)).toEqual({ ref: V2, body: { ...WRITTEN, titles: { title: 'Name' } } });
   });
 });

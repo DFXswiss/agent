@@ -1,7 +1,8 @@
 // Saved views of the task dashboard (ADR-455 section 6): the org-scope kind `view.profile`, header `ref` = the view ID,
 // sealed under the org key, kept on the hub (E-50: the same views in every browser). Body `body_view_profile` of
-// contracts/events/objects.json: `{name, shared, mode, filters, columns, sort, widths?, group_by?, collapsed?,
-// deleted?}` (`group_by` and `collapsed`: the grouping of section 5a, `grouping.ts`).
+// contracts/events/objects.json: `{name, shared, mode, filters, columns, sort, widths?, titles?, group_by?, collapsed?,
+// deleted?}` (`titles`: column key → display name; `group_by` and `collapsed`: the grouping of section 5a,
+// `grouping.ts`).
 //
 // - Owned by its author: the newest verified event of a `ref` written by the person of the author of the `ref`'s first
 //   event wins (an agent of that person writes for it); an event of another member is ignored. `deleted: true` removes
@@ -9,8 +10,8 @@
 // - Private or shared: a private view is listed only for its author, a shared one for every member, who may apply it or
 //   save it as their own. Private means "not listed for others": the body is sealed under the org key.
 // - The filters are the contract's `view_filters`: only the set ones are written; a custom field's filter is
-//   `fields[<field id>]` (`min`/`max`, `from`/`to`, `options`, `bool` or `text`); the browser's text filters of the
-//   title, the organisation and the repository column are no filters of a view and stay out.
+//   `fields[<field id>]` (`min`/`max`, `from`/`to`, `options`, `bool` or `text`); the table's filter of the title
+//   column is `title`, "Only not unique" is `not_unique: true`.
 import type { OrgState } from '../log/state';
 import { isRecord } from '../registry';
 import type { EventEntry } from '../store/slices/events';
@@ -50,6 +51,10 @@ export interface ViewFilters {
   readonly fields: readonly ColumnFilter[];
   readonly mine: boolean;
   readonly search: string;
+  /** The table's filter of the title column (contained, any case; "" = none). */
+  readonly title: string;
+  /** Only the tasks whose unique text another task holds as well ("not unique"). */
+  readonly notUnique: boolean;
 }
 
 export const NO_VIEW_FILTERS: ViewFilters = {
@@ -67,6 +72,8 @@ export const NO_VIEW_FILTERS: ViewFilters = {
   fields: [],
   mine: false,
   search: '',
+  title: '',
+  notUnique: false,
 };
 
 export interface ViewBody {
@@ -78,6 +85,8 @@ export interface ViewBody {
   /** null: the default order (`DEFAULT_SORT`). */
   readonly sort: TableSort | null;
   readonly widths: Readonly<Record<string, number>>;
+  /** Column key → the name the table shows for it (e.g. "Name" for `title`). */
+  readonly titles: Readonly<Record<string, string>>;
   /** The grouping of the list and the table (ADR-455 section 5a; null: none). */
   readonly groupBy: string | null;
   /** The keys of the collapsed groups. */
@@ -126,6 +135,8 @@ export function parseFilters(value: unknown): ViewFilters {
     fields,
     mine: value.mine === true,
     search: isText(value.search) ? value.search : '',
+    title: isText(value.title) ? value.title : '',
+    notUnique: value.not_unique === true,
   };
 }
 
@@ -160,6 +171,7 @@ export function filtersBody(filters: ViewFilters): Record<string, unknown> {
     }),
   );
   const search = filters.search.trim();
+  const title = filters.title.trim();
   return {
     ...Object.fromEntries(LISTS.flatMap((name) => (filters[name].length > 0 ? [[name, filters[name]]] : []))),
     ...Object.fromEntries(
@@ -174,6 +186,8 @@ export function filtersBody(filters: ViewFilters): Record<string, unknown> {
     ...(Object.keys(fields).length > 0 && { fields }),
     ...(filters.mine && { mine: true }),
     ...(search !== '' && search.length <= SEARCH_MAX && !/[\r\n]/.test(search) && { search }),
+    ...(title !== '' && title.length <= SEARCH_MAX && !/[\r\n]/.test(title) && { title }),
+    ...(filters.notUnique && { not_unique: true }),
   };
 }
 
@@ -184,6 +198,26 @@ function parseSort(value: unknown): TableSort | null {
   if (direction !== 'asc' && direction !== 'desc') return null;
   const sort: TableSort = { column: value.column, direction };
   return sort.column === DEFAULT_SORT.column && sort.direction === DEFAULT_SORT.direction ? null : sort;
+}
+
+/** The longest display name of a column. */
+export const COLUMN_TITLE_MAX = 60;
+
+/** A column's display name as kept (trimmed, 1-60 characters on one line), null for none. */
+export function columnTitle(input: string): string | null {
+  const title = input.trim();
+  return title.length >= 1 && title.length <= COLUMN_TITLE_MAX && !/[\r\n]/.test(title) ? title : null;
+}
+
+/** The display names of a body or a table (column keys and well-formed names only). */
+export function columnTitles(value: unknown): Record<string, string> {
+  if (!isRecord(value)) return {};
+  return Object.fromEntries(
+    Object.entries(value).flatMap(([column, title]): [string, string][] => {
+      const kept = isColumn(column) && isText(title) ? columnTitle(title) : null;
+      return kept === null ? [] : [[column, kept]];
+    }),
+  );
 }
 
 /** The view of a body, null when it has no name or is deleted. */
@@ -202,6 +236,7 @@ export function parseView(body: unknown): ViewBody | null {
     columns: texts(body.columns).filter(isColumn),
     sort: parseSort(body.sort),
     widths: widths as Record<string, number>,
+    titles: columnTitles(body.titles),
     groupBy: isGroupBy(body.group_by) ? body.group_by : null,
     collapsed: isGroupBy(body.group_by) ? collapsedKeys(texts(body.collapsed)) : [],
   };
@@ -269,6 +304,7 @@ function viewBody(view: ViewBody) {
   // COLLAPSED_MAX) only when there are some
   const grouped = isGroupBy(view.groupBy);
   const collapsed = grouped ? collapsedKeys(view.collapsed) : [];
+  const titles = columnTitles(view.titles);
   return {
     name: view.name,
     shared: view.shared,
@@ -277,6 +313,7 @@ function viewBody(view: ViewBody) {
     columns: view.columns,
     sort: view.sort ?? DEFAULT_SORT,
     widths: view.widths,
+    ...(Object.keys(titles).length > 0 && { titles }),
     ...(grouped && { group_by: view.groupBy }),
     ...(collapsed.length > 0 && { collapsed }),
   };

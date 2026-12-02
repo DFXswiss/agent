@@ -16,7 +16,7 @@ import type { Label } from '../../src/core/tasks/labels';
 import { DEFAULT_CONFIG, fieldColumn, type TableConfig } from '../../src/core/tasks/table';
 import { I18nProvider } from '../../src/ui/i18n';
 import type { GroupProps } from '../../src/ui/screens/tasks/Grouping';
-import { TABLE_ROWS, TableView } from '../../src/ui/screens/tasks/TableView';
+import { retitle, TABLE_ROWS, TableView } from '../../src/ui/screens/tasks/TableView';
 import { NO_FILTERS, type TicketFilterValues } from '../../src/ui/screens/tasks/TicketFilters';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
@@ -183,6 +183,8 @@ const ALL: TableConfig = {
   sort: null,
   widths: {},
   filters: [],
+  titles: {},
+  notUnique: false,
 };
 
 interface Seen {
@@ -403,6 +405,49 @@ describe('the table view', () => {
     sortBy('Urgency');
     expect(order()).toEqual([A, B]);
     expect(screen.queryByTestId('table.load-all')).toBeNull();
+  });
+
+  it('renames column headers and filters by number, workgroup, creation and last activity', async () => {
+    const { t } = await world();
+    const seen = mount(t, { config: { ...ALL, columns: ['number', 'title', 'workgroup', 'created', 'activity'] } });
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    const names = () => screen.getAllByTestId('table.header').map((item) => item.textContent);
+    // the Columns menu renames a header; an empty name gives the column its own name back
+    fireEvent.click(screen.getByTestId('table.columns'));
+    const rename = (column: string) =>
+      within(screen.getAllByTestId('table.columns.item').find((item) => item.dataset.column === column)!).getByTestId(
+        'table.columns.title',
+      );
+    expect(rename('title')).toHaveAttribute('placeholder', 'Title');
+    expect(rename('title')).toHaveAccessibleName('Name of the column Title');
+    fireEvent.change(rename('title'), { target: { value: 'Name' } });
+    expect(seen.config.titles).toEqual({ title: 'Name' });
+    expect(names()).toEqual(['#', 'Name', 'Workgroup', 'Created', 'Last activity']);
+    fireEvent.change(rename('title'), { target: { value: '  ' } });
+    expect(seen.config.titles).toEqual({});
+    expect(names()[1]).toBe('Title');
+    fireEvent.click(screen.getByTestId('table.columns'));
+    // the number by a range
+    fireEvent.change(screen.getByTestId('table.filter.number.min'), { target: { value: '2' } });
+    await waitFor(() => expect(rows().map((item) => item.dataset.task)).toEqual([B]));
+    fireEvent.change(screen.getByTestId('table.filter.number.min'), { target: { value: '' } });
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    // the workgroup by its name
+    fireEvent.click(screen.getByTestId('table.filter.workgroup'));
+    const option = screen.getByTestId('table.filter.workgroup.option');
+    expect(option.parentElement).toHaveTextContent('Default');
+    fireEvent.click(option);
+    expect(seen.config.filters).toEqual([{ column: 'workgroup', kind: 'options', values: [t.wg] }]);
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    fireEvent.click(option);
+    // creation and last activity by day
+    fireEvent.change(screen.getByTestId('table.filter.created.min'), { target: { value: '2026-11-22' } });
+    await waitFor(() => expect(screen.queryAllByTestId('table.row')).toHaveLength(0));
+    fireEvent.change(screen.getByTestId('table.filter.created.min'), { target: { value: '2026-11-21' } });
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    expect(screen.getByTestId('table.filter.activity.max')).toHaveAttribute('type', 'date');
+    expect(screen.getByTestId('table.filter.number.max')).toHaveAttribute('type', 'number');
+    expect(retitle({ title: 'Name', status: 'Status' }, 'status', 'State')).toEqual({ title: 'Name', status: 'State' });
   });
 
   it('marks a unique value two tasks hold as "not unique" and filters for it (ADR-455 section 2)', async () => {

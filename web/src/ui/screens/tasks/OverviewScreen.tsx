@@ -42,6 +42,8 @@ import { ViewsBar } from './ViewsBar';
 import '../../../core/i18n/lazy/ticketing';
 
 const FIELD = 'flex w-full min-w-0 items-center gap-2 sm:w-auto';
+/** The choice shown while a saved view picked several organizations or workgroups. */
+const SEVERAL = '*several';
 const SELECT = 'min-h-11 min-w-0 max-w-full flex-1 rounded border border-gray-300 px-2 sm:flex-none';
 
 interface Place {
@@ -99,14 +101,14 @@ export function OverviewScreen() {
   const selectAll = useMemo(() => selectLogs(allKey), [allKey]);
   const logs = useStore(selectAll, app.store);
   const directories = useDirectories(all);
-  const [chosenOrg, setChosenOrg] = useState('');
+  const [chosenOrgs, setChosenOrgs] = useState<readonly string[]>([]);
   const directory = useDirectory(org, state !== null);
   const now = useNow(true, 30_000);
   const [params, setParams] = useSearchParams();
   const asked = params.get('situation');
   const situation = isSituation(asked) ? asked : null;
   const [filter, setFilter] = useState<string | null>(null);
-  const [chosen, setChosen] = useState('');
+  const [chosen, setChosen] = useState<readonly string[]>([]);
   const [mine, setMine] = useState(false);
   const [search, setSearch] = useState('');
   const [tickets, setTickets] = useState<TicketFilterValues>(NO_FILTERS);
@@ -125,22 +127,24 @@ export function OverviewScreen() {
       ? null
       : ([...topicsBy].find(([, topics]) => topics.some((topic) => topic.id === tickets.topic))?.[0] ?? null);
   const fields = useFieldDefs(topicOrg ?? org, topicOrg === null ? null : tickets.topic);
-  // the organizations with a verified log (the others appear once verified); one when chosen
+  // the organizations with a verified log (the others appear once verified); the chosen ones (one or, from a view,
+  // several) when there are some
   const verified = all.filter((id) => logs.has(id));
-  const shown = verified.includes(chosenOrg) ? [chosenOrg] : verified;
+  const picks = chosenOrgs.filter((id) => verified.includes(id));
+  const shown = picks.length === 0 ? verified : picks;
   const places: Place[] =
     userId === null
       ? []
       : shown.flatMap((id) => readableWorkgroups(logs.get(id)!, userId).map((wg) => ({ org: id, wg })));
-  // a workgroup that is no longer readable or shown (rights or the organization changed meanwhile) falls back to all
-  const place = places.find((item) => item.wg === chosen) ?? null;
-  const wgs = place === null ? places.map((item) => item.wg) : [place.wg];
-  const listOrgs = place === null ? shown : [place.org];
+  // the chosen workgroups still readable and shown (rights or the organization changed meanwhile: else all)
+  const picked = places.filter((item) => chosen.includes(item.wg));
+  const wgs = (picked.length === 0 ? places : picked).map((item) => item.wg);
+  const listOrgs = picked.length === 0 ? shown : [...new Set(picked.map((item) => item.org))];
   // the table orders by its sort (the hub's order where it has one, else the browser's over the latest activity)
   const listOrder = mode === 'table' ? ((hubOrder(table.sort) as Order | null) ?? 'activity') : order;
   const key = hubKey(filter, tickets, listOrder);
   const listFilters = useMemo(() => labelFilters(labels), [labels]);
-  const loaded = useTaskCounts(listOrgs, key, place?.wg ?? null, wgs);
+  const loaded = useTaskCounts(listOrgs, key, picked, wgs);
   // the grouping of the list and the table (ADR-455 section 5a)
   // a field grouping applies only by a single-choice field of the topic filter (a stored view's other one groups nothing)
   const groupBy = groupingFor(grouping.by, fields);
@@ -180,29 +184,31 @@ export function OverviewScreen() {
   const filtered =
     shown.length !== verified.length ||
     filter !== null ||
-    place !== null ||
+    picked.length > 0 ||
     mine ||
     search.trim() !== '' ||
     labels.length > 0 ||
     table.filters.length > 0 ||
     ticketFiltered(tickets);
   const reset = () => {
-    setChosenOrg('');
+    setChosenOrgs([]);
     setFilter(null);
-    setChosen('');
+    setChosen([]);
     setMine(false);
     setSearch('');
     setTickets(NO_FILTERS);
     setLabels([]);
-    setTable({ ...table, filters: [] });
+    setTable({ ...table, filters: [], notUnique: false });
   };
+  // the table's text filter of the title column (a view's `title`)
+  const titleFilter = table.filters.find((item) => item.column === 'title' && item.kind === 'text');
   // the dashboard as a saved view (ADR-455 section 6) and back: the list keeps its order as the view's order, the table
   // its sort; the table's filters of custom fields are the view's field filters
   const current: Omit<ViewBody, 'name' | 'shared'> = {
     mode,
     filters: {
-      orgs: chosenOrg === '' ? [] : [chosenOrg],
-      workgroups: chosen === '' ? [] : [chosen],
+      orgs: picks,
+      workgroups: picked.map((item) => item.wg),
       state: filter ?? '',
       overview: tickets.overview,
       status: tickets.status,
@@ -215,10 +221,13 @@ export function OverviewScreen() {
       fields: table.filters.filter((item) => fieldOf(item.column) !== null),
       mine,
       search,
+      title: titleFilter?.kind === 'text' ? titleFilter.text : '',
+      notUnique: table.notUnique,
     },
     columns: table.columns,
     sort: mode === 'table' ? table.sort : { column: order, direction: 'desc' },
     widths: table.widths,
+    titles: table.titles,
     groupBy: applied.by,
     collapsed: applied.collapsed,
   };
@@ -226,8 +235,9 @@ export function OverviewScreen() {
     const chosenFilters = view.filters;
     setActiveView(view.id);
     setMode(view.mode);
-    setChosenOrg(chosenFilters.orgs[0] ?? '');
-    setChosen(chosenFilters.workgroups[0] ?? '');
+    // every organization and workgroup of the view (a view may name several)
+    setChosenOrgs(chosenFilters.orgs);
+    setChosen(chosenFilters.workgroups);
     setFilter(chosenFilters.state === '' ? null : chosenFilters.state);
     setTickets({
       overview: chosenFilters.overview,
@@ -247,7 +257,12 @@ export function OverviewScreen() {
       columns: view.columns.length === 0 ? DEFAULT_CONFIG.columns : view.columns,
       sort: view.sort,
       widths: view.widths,
-      filters: chosenFilters.fields,
+      filters: [
+        ...chosenFilters.fields,
+        ...(chosenFilters.title === '' ? [] : [{ column: 'title', kind: 'text' as const, text: chosenFilters.title }]),
+      ],
+      titles: view.titles,
+      notUnique: chosenFilters.notUnique,
     });
     setGrouping({ by: view.groupBy, collapsed: view.collapsed });
   };
@@ -346,11 +361,16 @@ export function OverviewScreen() {
             <select
               id={orgId}
               className={SELECT}
-              value={shown.length === 1 ? shown[0] : ''}
-              onChange={(event) => setChosenOrg(event.target.value)}
+              value={picks.length > 1 ? SEVERAL : shown.length === 1 ? shown[0] : ''}
+              onChange={(event) => setChosenOrgs(event.target.value === '' ? [] : [event.target.value])}
               data-testid="tasks.filter.org"
             >
               <option value="">{t('tasks.filter.org.all')}</option>
+              {picks.length > 1 && (
+                <option value={SEVERAL} disabled>
+                  {t('ticketing.filter.several', { count: picks.length })}
+                </option>
+              )}
               {verified.map((id) => (
                 <option key={id} value={id}>
                   {orgName(id)}
@@ -366,11 +386,16 @@ export function OverviewScreen() {
           <select
             id={wgId}
             className={SELECT}
-            value={place?.wg ?? ''}
-            onChange={(event) => setChosen(event.target.value)}
+            value={picked.length > 1 ? SEVERAL : (picked[0]?.wg ?? '')}
+            onChange={(event) => setChosen(event.target.value === '' ? [] : [event.target.value])}
             data-testid="tasks.filter.wg"
           >
             <option value="">{t('tasks.filter.wg.all')}</option>
+            {picked.length > 1 && (
+              <option value={SEVERAL} disabled>
+                {t('ticketing.filter.several', { count: picked.length })}
+              </option>
+            )}
             {places.map((item) => (
               <option key={item.wg} value={item.wg}>
                 {several ? `${orgName(item.org)} · ${wgName(item.org, item.wg)}` : wgName(item.org, item.wg)}

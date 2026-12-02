@@ -260,7 +260,14 @@ describe('order', () => {
 
 describe('settings', () => {
   it('shows, hides and moves columns and keeps widths in range', () => {
-    expect(DEFAULT_CONFIG).toEqual({ columns: DEFAULT_COLUMNS, sort: null, widths: {}, filters: [] });
+    expect(DEFAULT_CONFIG).toEqual({
+      columns: DEFAULT_COLUMNS,
+      sort: null,
+      widths: {},
+      filters: [],
+      titles: {},
+      notUnique: false,
+    });
     expect(toggleColumn(['a', 'b'], 'a')).toEqual(['b']);
     expect(toggleColumn(['a', 'b'], 'c')).toEqual(['a', 'b', 'c']);
     expect(moveColumn(['a', 'b', 'c'], 'x', 1)).toEqual(['a', 'b', 'c']);

@@ -177,6 +177,45 @@ describe('the dashboard of ADR-455', () => {
     await waitFor(() => expect(titles()).toHaveLength(2));
   });
 
+  it('keeps the title filter, "Only not unique" and the column names in a view and applies them again', async () => {
+    const { t } = await world();
+    const OWN = '0190f000-0000-7000-8000-0000000000d7';
+    putEvents(t.store, t.org, [
+      event(
+        t,
+        t.org,
+        { kind: 'view.profile', ref: OWN },
+        {
+          name: 'Keys',
+          shared: false,
+          mode: 'table',
+          filters: { topic: TOPIC, title: 'Rot', not_unique: true },
+          columns: ['title', fieldColumn(FIELD)],
+          sort: { column: 'title', direction: 'asc' },
+          titles: { title: 'Name', [fieldColumn(FIELD)]: 'Key' },
+        },
+      ),
+    ]);
+    mount(t);
+    await waitFor(() => expect(titles()).toHaveLength(2));
+    fireEvent.change(screen.getByTestId('views.select'), { target: { value: OWN } });
+    await waitFor(() =>
+      expect(screen.getAllByTestId('table.header').map((item) => item.textContent)).toEqual(['Name▲', 'Key']),
+    );
+    expect(screen.getByTestId('table.filter.title')).toHaveValue('Rot');
+    await waitFor(() => expect(screen.getAllByTestId('table.row')).toHaveLength(1));
+    // saved as a copy: every one of them is kept
+    fireEvent.click(screen.getByTestId('views.save-as'));
+    fireEvent.change(screen.getByTestId('views.name'), { target: { value: 'Copy' } });
+    fireEvent.click(screen.getByTestId('views.submit'));
+    await waitFor(async () => expect(await written(t)).toHaveLength(1));
+    const [copy] = await written(t);
+    expect(copy).toMatchObject({
+      filters: { topic: TOPIC, title: 'Rot', not_unique: true },
+      titles: { title: 'Name', [fieldColumn(FIELD)]: 'Key' },
+    });
+  });
+
   it('manages the labels of the organization', async () => {
     const { t } = await world();
     mount(t);

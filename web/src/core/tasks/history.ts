@@ -11,7 +11,8 @@
 // 2. The task's signed `task.meta` and `task.fields` events (`GET /v1/scopes/{wg}/events?kinds=…&task=`), verified and
 //    opened by the event reader like every event. Consecutive bodies are compared field by field: title, description,
 //    GitHub organisation and repository (a body without a field leaves it unchanged, as a device's title does), every
-//    custom value and the labels. An event the reader holds no key for shows as `locked`, never as empty.
+//    custom value and the labels. An event the reader holds no key for shows as `locked`, never as empty, and the next
+//    readable event of its kind names `locked` as the old value of everything it holds (not the value before the lock).
 // 3. The other task of a link row that is not in the store is looked up once (`GET /v1/tasks/{task}`): one the hub
 //    refuses is named "a task you cannot read".
 //
@@ -52,6 +53,7 @@ export type HistoryValue =
 const NONE: HistoryValue = { type: 'none' };
 const UNRECORDED: HistoryValue = { type: 'unrecorded' };
 const COMPLETED: HistoryValue = { type: 'code', value: 'completed' };
+const LOCKED: HistoryValue = { type: 'locked' };
 
 /** What changed: an event of the task (`created`, `captured`, `imported`, `closed`, `reopened`, `linked`,
  * `unlinked`, `sealed` for a locked event), a hub field, a sealed field, `labels`, or `field:<id>`. */
@@ -120,7 +122,10 @@ function auditEntries(rows: readonly AuditRow[], people: HistoryPeople): History
     if (row.action === 'task.create') {
       const captured = detail.captured === true || detail.imported === true;
       add(detail.imported === true ? 'imported' : captured ? 'captured' : 'created', NONE, NONE);
-      previous.set('status', { type: 'code', value: captured ? 'todo' : 'inProgress' });
+      // the initial status: a captured task starts as todo, a task with an agent as inProgress
+      const status: HistoryValue = { type: 'code', value: captured ? 'todo' : 'inProgress' };
+      add('status', NONE, status);
+      previous.set('status', status);
       // a newer hub records the initial codes (the urgency always): absent person or topic is none
       if (typeof detail.urgency !== 'string') continue;
       for (const [name, field] of HUB_FIELDS.slice(1)) {
@@ -170,6 +175,8 @@ const fieldValue = (field: string, value: FieldValue | undefined): HistoryValue 
 function eventEntries(entries: readonly EventEntry[], people: HistoryPeople): HistoryEntry[] {
   const meta = new Map<string, string>();
   let set: TaskFieldSet = { values: {}, labels: [] };
+  // the kinds whose newest event so far was locked
+  const lockedKinds = new Set<string>();
   const out: HistoryEntry[] = [];
   for (const entry of entries) {
     const header = entry.header!;
@@ -184,14 +191,17 @@ function eventEntries(entries: readonly EventEntry[], people: HistoryPeople): Hi
     const add = (field: string, old: HistoryValue, next: HistoryValue) =>
       out.push({ ...base, key: `e${entry.scopeSeq} ${field}`, field, old, new: next });
     if (entry.status === 'locked') {
-      add('sealed', NONE, { type: 'locked' });
+      add('sealed', NONE, LOCKED);
+      // what the locked event changed is unknown: the next readable event of its kind starts from `locked`
+      lockedKinds.add(header.kind as string);
       continue;
     }
+    const afterLock = lockedKinds.delete(header.kind as string);
     if (header.kind === TITLE_KIND) {
       for (const field of META_FIELDS) {
         const value = isRecord(entry.body) ? entry.body[field] : undefined;
-        if (typeof value !== 'string' || value === (meta.get(field) ?? '')) continue;
-        add(field, text(meta.get(field) ?? ''), text(value));
+        if (typeof value !== 'string' || (!afterLock && value === (meta.get(field) ?? ''))) continue;
+        add(field, afterLock ? LOCKED : text(meta.get(field) ?? ''), text(value));
         meta.set(field, value);
       }
       continue;
@@ -199,11 +209,11 @@ function eventEntries(entries: readonly EventEntry[], people: HistoryPeople): Hi
     const next = parseSet(entry.body);
     for (const field of new Set([...Object.keys(set.values), ...Object.keys(next.values)])) {
       const [old, value] = [set.values[field], next.values[field]];
-      if (JSON.stringify(old) === JSON.stringify(value)) continue;
-      add(`field:${field}`, fieldValue(field, old), fieldValue(field, value));
+      if (!afterLock && JSON.stringify(old) === JSON.stringify(value)) continue;
+      add(`field:${field}`, afterLock ? LOCKED : fieldValue(field, old), fieldValue(field, value));
     }
-    if (set.labels.join() !== next.labels.join()) {
-      add('labels', { type: 'labels', ids: set.labels }, { type: 'labels', ids: next.labels });
+    if (afterLock || set.labels.join() !== next.labels.join()) {
+      add('labels', afterLock ? LOCKED : { type: 'labels', ids: set.labels }, { type: 'labels', ids: next.labels });
     }
     set = next;
   }

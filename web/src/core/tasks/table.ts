@@ -12,8 +12,8 @@
 //   a range (integers and dates) or yes / no / empty.
 // - Order: a hub order where it exists (`HUB_ORDERS`: activity, created, urgency – newest or most urgent first); every
 //   other order sorts the loaded rows here (`sortRows`, empty values last).
-// - The table's settings (`TableConfig`): the ordered columns, the order, the widths and the column filters; a saved
-//   view keeps them (`views.ts`).
+// - The table's settings (`TableConfig`): the ordered columns, the order, the widths, the column filters, the display
+//   names of the columns and "Only not unique"; a saved view keeps them (`views.ts`).
 import type { TaskRow } from '../store/slices/tasks';
 import type { StoreState } from '../store/store';
 import { selectTitle } from './directory';
@@ -213,9 +213,20 @@ export interface TableConfig {
   readonly sort: TableSort | null;
   readonly widths: Readonly<Record<string, number>>;
   readonly filters: readonly ColumnFilter[];
+  /** Column key → the name the header shows instead of the built-in or field name. */
+  readonly titles: Readonly<Record<string, string>>;
+  /** Only the rows whose unique text another loaded row holds as well ("Only not unique"). */
+  readonly notUnique: boolean;
 }
 
-export const DEFAULT_CONFIG: TableConfig = { columns: DEFAULT_COLUMNS, sort: null, widths: {}, filters: [] };
+export const DEFAULT_CONFIG: TableConfig = {
+  columns: DEFAULT_COLUMNS,
+  sort: null,
+  widths: {},
+  filters: [],
+  titles: {},
+  notUnique: false,
+};
 
 /** `columns` with `column` shown or hidden (a new one at the end). */
 export const toggleColumn = (columns: readonly string[], column: string): string[] =>

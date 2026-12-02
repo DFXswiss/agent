@@ -59,7 +59,6 @@ import {
   type SortKey,
   sortRows,
   type TableConfig,
-  TEXT_COLUMNS,
   toggleColumn,
   valuesKnown,
   WIDTH_DEFAULT,
@@ -76,6 +75,7 @@ import {
   EMPTY_META,
 } from '../../../core/tasks/tickets';
 import { NONE } from '../../../core/tasks/filters';
+import { COLUMN_TITLE_MAX, columnTitle } from '../../../core/tasks/views';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import type { StoreState } from '../../../core/store/store';
 import { useNow } from '../../countdown/useNow';
@@ -188,7 +188,10 @@ function shownColumns(config: TableConfig, fields: readonly FieldDef[]): string[
 
 /** Header, filter and cell texts of one table. */
 interface Names {
+  /** The name a column shows: its display name (`TableConfig.titles`), else `base`. */
   readonly column: (column: string) => string;
+  /** The built-in name of a column, or its field's name. */
+  readonly base: (column: string) => string;
   readonly person: (row: TaskRow, id: string) => string;
   readonly topic: (row: TaskRow, id: string) => string;
   readonly labels: (row: TaskRow, ids: readonly string[]) => string;
@@ -235,7 +238,17 @@ function sortKey(t: (key: string) => string, names: Names, row: TaskRow, column:
   return cellText(t, names, row, column, value).toLocaleLowerCase();
 }
 
-/** Show, hide and move the columns. */
+/** `titles` with the display name of `column` set (an empty name gives the column its own name back). */
+export function retitle(
+  titles: Readonly<Record<string, string>>,
+  column: string,
+  title: string,
+): Record<string, string> {
+  const others = Object.fromEntries(Object.entries(titles).filter(([key]) => key !== column));
+  return title.trim() === '' ? others : { ...others, [column]: title };
+}
+
+/** Show, hide, move, size and rename the columns. */
 function ColumnChooser({
   available,
   config,
@@ -301,6 +314,17 @@ function ColumnChooser({
                     >
                       {t('ticketing.table.right')}
                     </button>
+                    <input
+                      className={`${INPUT} max-w-40`}
+                      value={config.titles[column] ?? ''}
+                      placeholder={names.base(column)}
+                      maxLength={COLUMN_TITLE_MAX}
+                      aria-label={t('ticketing.table.rename', { name: names.base(column) })}
+                      onChange={(event) =>
+                        onConfig({ ...config, titles: retitle(config.titles, column, event.target.value) })
+                      }
+                      data-testid="table.columns.title"
+                    />
                     {(['narrower', 'wider'] as const).map((change) => (
                       <button
                         key={change}
@@ -522,19 +546,17 @@ function ColumnFilterInput({
       </select>
     );
   }
-  if (TEXT_COLUMNS.has(column) || field?.type === 'text') {
-    return (
-      <input
-        type="search"
-        className={INPUT}
-        aria-label={t('ticketing.table.filter-named', { name })}
-        value={current?.kind === 'text' ? current.text : ''}
-        onChange={(event) => set({ column, kind: 'text', text: event.target.value })}
-        data-testid={testId}
-      />
-    );
-  }
-  return null;
+  // every other column holds a text: title, GitHub organisation, repository and text fields (`TEXT_COLUMNS`)
+  return (
+    <input
+      type="search"
+      className={INPUT}
+      aria-label={t('ticketing.table.filter-named', { name })}
+      value={current?.kind === 'text' ? current.text : ''}
+      onChange={(event) => set({ column, kind: 'text', text: event.target.value })}
+      data-testid={testId}
+    />
+  );
 }
 
 /** An editor of one cell; `onDone` closes it. */
@@ -787,9 +809,12 @@ export function TableView(props: TableViewProps) {
     () => new Map(fields.map((field): [string, FieldDef] => [fieldColumn(field.id), field])),
     [fields],
   );
-  const names: Names = useMemo(
-    () => ({
-      column: (column) => defs.get(column)?.name ?? t(`ticketing.column.${column}`),
+  const displayNames = config.titles;
+  const names: Names = useMemo(() => {
+    const base = (column: string) => defs.get(column)?.name ?? t(`ticketing.column.${column}`);
+    return {
+      column: (column) => columnTitle(displayNames[column] ?? '') ?? base(column),
+      base,
       person: (row, id) => personName(t, directories.get(row.org_id)!, id),
       topic: (row, id) => topicLabel(t, topicsBy.get(row.org_id)!, id),
       labels: (row, ids) =>
@@ -802,9 +827,8 @@ export function TableView(props: TableViewProps) {
       workgroup: (row) => directories.get(row.org_id)!.workgroups.get(row.wg_id) ?? t('tasks.wg.unnamed'),
       time: (value) => formatEventTime(parseTime(value), { locale, timeZone: localTimeZone(), now }),
       field: (column) => defs.get(column) ?? null,
-    }),
-    [defs, t, directories, topicsBy, props.labels, locale, now],
-  );
+    };
+  }, [defs, t, directories, topicsBy, props.labels, locale, now, displayNames]);
   const cells = useStore(
     useMemo(() => selectCells(view.rows, columns), [view.rows, columns]),
     app.store,
@@ -833,12 +857,16 @@ export function TableView(props: TableViewProps) {
       ),
     [columns, names, cells, view.rows],
   );
-  const [onlyDuplicates, setOnlyDuplicates] = useState<readonly string[]>([]);
-  // every loaded row that passes "Only not unique" – none is ever cut; the page renders `limit` of them at a time
-  const filtered = useMemo(() => {
-    const kept = onlyDuplicates.filter((column) => duplicates.has(column));
-    return sorted.filter((row) => kept.every((column) => duplicates.get(column)!.has(row.task_id)));
-  }, [sorted, onlyDuplicates, duplicates]);
+  // every loaded row that passes "Only not unique" (a value of a shown unique column another row holds) – none is ever
+  // cut; the page renders `limit` of them at a time
+  const notUnique = config.notUnique;
+  const filtered = useMemo(
+    () =>
+      notUnique && duplicates.size > 0
+        ? sorted.filter((row) => [...duplicates.values()].some((tasks) => tasks.has(row.task_id)))
+        : sorted,
+    [sorted, notUnique, duplicates],
+  );
   const [limit, setLimit] = useState(TABLE_ROWS);
   // the rows whose labels and custom values are not known yet (not read, or locked): shown as loading, not as empty
   const unknown = useStore(
@@ -1056,14 +1084,8 @@ export function TableView(props: TableViewProps) {
                       <input
                         type="checkbox"
                         className="h-5 w-5"
-                        checked={onlyDuplicates.includes(column)}
-                        onChange={(event) =>
-                          setOnlyDuplicates(
-                            event.target.checked
-                              ? [...onlyDuplicates, column]
-                              : onlyDuplicates.filter((item) => item !== column),
-                          )
-                        }
+                        checked={notUnique}
+                        onChange={(event) => onConfig({ ...config, notUnique: event.target.checked })}
                         data-testid="table.filter.duplicates"
                       />
                       {t('ticketing.table.duplicates')}

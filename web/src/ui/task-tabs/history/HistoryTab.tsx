@@ -1,6 +1,7 @@
 // Tab "History" of a task (ADR-455 section 1): who changed which field when, old → new, oldest first – the join of the
 // task's audit rows and its verified `task.meta` / `task.fields` events (`core/tasks/history.ts`). Each entry names the
-// actor (a person by the member directory, an agent marked "by agent", a device, the platform), the time, the field and
+// actor (a person by the member directory – for an agent account the person behind it, marked "by agent" –, an agent
+// session, a device, the platform), the time, the field and
 // both values; created, captured or imported, closed, reopened, linked and unlinked read as sentences. A sealed value
 // the browser holds no key for shows as "locked", an initial value an older hub did not record as "not recorded". When
 // the audit had more pages than are read, the tab says how far it read.
@@ -101,7 +102,8 @@ export function HistoryTab({ orgId, taskId }: TaskTabProps) {
     if (entry.actor === null) return t('ticketing.history.platform');
     if (entry.actorKind === DEVICE) return t('ticketing.history.device');
     if (entry.actorKind === 'main_agent' || entry.actorKind === 'subagent') return t('ticketing.history.agent');
-    return personName(t, directory, entry.actor);
+    // an agent account writes for its person: the person is named (the entry is marked "by agent")
+    return personName(t, directory, state === null ? entry.actor : state.acting(entry.actor));
   };
   const fieldName = (field: string): string => {
     if (field.startsWith('field:')) return defs.get(field.slice(6))?.name ?? t('ticketing.field.unknown');

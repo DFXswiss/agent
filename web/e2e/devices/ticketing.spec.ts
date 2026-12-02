@@ -199,9 +199,14 @@ test('defines fields, labels and links, shows the history and the table of the l
   for (let step = 0; step < 3; step += 1) await item('Repository').getByTestId('table.columns.left').click();
   for (let step = 0; step < 2; step += 1) await item('Dringlichkeit').getByTestId('table.columns.left').click();
   await item('Status').getByTestId('table.columns.right').click();
+  // the column names of the list: Repo, Name, Zuständig (kept in the view)
+  const byColumn = (column: string) => page.locator(`[data-testid="table.columns.item"][data-column="${column}"]`);
+  await byColumn('github_repo').getByTestId('table.columns.title').fill('Repo');
+  await byColumn('title').getByTestId('table.columns.title').fill('Name');
+  await byColumn('assignee').getByTestId('table.columns.title').fill('Zuständig');
   await page.getByTestId('table.columns').click();
   const headers = page.getByTestId('table.header');
-  await expect(headers).toHaveText(['ID', 'Repository', 'Title', 'Dringlichkeit', 'Person', 'Status', 'Aktiv']);
+  await expect(headers).toHaveText(['ID', 'Repo', 'Name', 'Dringlichkeit', 'Zuständig', 'Status', 'Aktiv']);
   const table = page.getByTestId('table.row');
   await expect(table).toHaveCount(2);
   // sort by Dringlichkeit ascending, then descending
@@ -251,13 +256,13 @@ test('defines fields, labels and links, shows the history and the table of the l
   await expect(page.getByTestId('tasks.overview')).toHaveAttribute('data-mode', 'list');
   await page.getByTestId('views.select').selectOption({ label: 'Security list (shared)' });
   await expect(page.getByTestId('tasks.overview')).toHaveAttribute('data-mode', 'table');
-  // the view kept the order too: Dringlichkeit descending
+  // the view kept the column names and the order too: Dringlichkeit descending
   await expect(page.getByTestId('table.header')).toHaveText([
     'ID',
-    'Repository',
-    'Title',
+    'Repo',
+    'Name',
     'Dringlichkeit▼',
-    'Person',
+    'Zuständig',
     'Status',
     'Aktiv',
   ]);

@@ -57,6 +57,8 @@
   "value.clear-named": "Clear {name}",
   "table.duplicates": "Only not unique",
   "table.show-more": "Show {count} more",
+  "table.rename": "Name of the column {name}",
+  "filter.several": "{count} chosen",
   "labels.duplicate": "Another label of the organization has this name already.",
   "links.conflict": "These two tasks are already linked this way. A \"relates to\" link counts in both directions.",
   "links.quota": "A task can have at most 1,000 links. Remove a link before adding another.",

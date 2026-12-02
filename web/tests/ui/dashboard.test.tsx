@@ -199,6 +199,58 @@ describe('task dashboard', () => {
     expect(screen.getByTestId('tasks.filter.org')).toHaveValue('');
   });
 
+  it('applies a saved view of several organizations and workgroups (ADR-455 section 6)', async () => {
+    const { t, beta } = await world();
+    const VIEW = '0190f000-0000-7000-8000-0000000000d9';
+    putEvents(t.store, t.org, [
+      event(
+        t.org,
+        t.org,
+        9,
+        { kind: 'view.profile', ref: VIEW, author: t.me.id },
+        {
+          name: 'Both',
+          shared: false,
+          mode: 'list',
+          filters: { orgs: [t.org, beta.org], workgroups: [t.wg, beta.defaultWg] },
+          columns: [],
+          sort: { column: 'activity', direction: 'desc' },
+        },
+      ),
+    ]);
+    mount(t);
+    await waitFor(() => expect(titles()).toHaveLength(3));
+    fireEvent.change(screen.getByTestId('views.select'), { target: { value: VIEW } });
+    // both organizations and both workgroups apply, not only the first of each
+    expect(screen.getByTestId('tasks.filter.org')).toHaveValue('*several');
+    expect(screen.getByTestId('tasks.filter.wg')).toHaveValue('*several');
+    expect(within(screen.getByTestId('tasks.filter.wg')).getByRole('option', { name: '2 chosen' })).toBeDisabled();
+    await waitFor(() => expect(titles()).toEqual(['Weekly report', 'Write docs', 'Fix payments']));
+    // the counters of exactly the two workgroups
+    await waitFor(() =>
+      expect(countCalls(t).map((call) => call.target)).toEqual(
+        expect.arrayContaining([
+          `/v1/orgs/${t.org}/tasks/counts?wg=${t.wg}`,
+          `/v1/orgs/${beta.org}/tasks/counts?wg=${beta.defaultWg}`,
+        ]),
+      ),
+    );
+    // saved again: both are kept
+    fireEvent.click(screen.getByTestId('views.save-as'));
+    fireEvent.change(screen.getByTestId('views.name'), { target: { value: 'Copy' } });
+    t.client.on('POST /v1/events', () => ({ results: [{ id: 'x', scope_id: t.org, scope_seq: 50 }] }));
+    fireEvent.click(screen.getByTestId('views.submit'));
+    await waitFor(() => expect(t.client.of('POST /v1/events')).toHaveLength(1));
+    // one workgroup chosen again: the choice of several is gone
+    fireEvent.change(screen.getByTestId('tasks.filter.wg'), { target: { value: t.wg } });
+    await waitFor(() => expect(titles()).toEqual(['Weekly report', 'Fix payments']));
+    expect(screen.getByTestId('tasks.filter.org')).toHaveValue('*several');
+    fireEvent.change(screen.getByTestId('tasks.filter.org'), { target: { value: '' } });
+    fireEvent.change(screen.getByTestId('tasks.filter.wg'), { target: { value: '' } });
+    await waitFor(() => expect(titles()).toHaveLength(3));
+    expect(within(screen.getByTestId('tasks.filter.wg')).queryByRole('option', { name: '2 chosen' })).toBeNull();
+  });
+
   it('filters by a click on a counter, clears with a second click, and sorts', async () => {
     const { t } = await world();
     mount(t);
