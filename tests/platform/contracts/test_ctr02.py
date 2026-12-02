@@ -78,7 +78,7 @@ SPEC_GUEST = {
     ),
     ("POST", "/v1/sessions/{id}/prompts"): ("prompt_id text speaker", "state"),  # speaker: ADR-083
     ("POST", "/v1/sessions/{id}/control"): ("action", ""),
-    ("POST", "/v1/sessions/{id}/files/import"): ("dir replace", "files bytes"),
+    ("POST", "/v1/sessions/{id}/files/import"): ("dir replace changes", "files bytes"),
     # known and omitted: contracts/changes/FIX-02.md
     ("POST", "/v1/sessions/{id}/files/export"): ("dir paths known", "files skipped omitted"),
     # context checkpoints: contracts/changes/KOR-33.md
