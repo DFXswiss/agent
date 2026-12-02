@@ -75,7 +75,7 @@ export function CpuValues(props: {
   if (health === null) return null;
   if (health.probe === 'unavailable')
     return (
-      <Metric label={t('deviceload.vm.cpu-wait')} testId={`${props.prefix}.cpu-health`}>
+      <Metric label={t('monitoring.metric.cpu_psi_some_avg10')} testId={`${props.prefix}.cpu-health`}>
         {t('monitoring.probe.unavailable')}
       </Metric>
     );
@@ -91,7 +91,7 @@ export function CpuValues(props: {
           {units.percent(jobBusy)}
         </Metric>
       )}
-      <Metric label={t('deviceload.vm.cpu-wait')} testId={`${props.prefix}.cpu-wait`}>
+      <Metric label={t('monitoring.metric.cpu_psi_some_avg10')} testId={`${props.prefix}.cpu-wait`}>
         {orNone(health.psiSome, units.percent)}
       </Metric>
       <Metric label={t('monitoring.metric.load1')} testId={`${props.prefix}.load`}>

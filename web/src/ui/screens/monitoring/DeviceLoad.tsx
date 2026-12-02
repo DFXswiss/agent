@@ -267,7 +267,7 @@ function LoadCpuValues({ row }: { readonly row: LoadVmRow }) {
       <Metric label={t('deviceload.vm.host-cpu')} testId="load.vm.host">
         {or(cpu.host, units.cores)}
       </Metric>
-      <Metric label={t('deviceload.vm.vcpus')} testId="load.vm.assigned">
+      <Metric label={t('monitoring.metric.vcpus')} testId="load.vm.assigned">
         {or(cpu.vcpus, units.number)}
       </Metric>
       <Metric label={t('monitoring.metric.cpu_busy_ratio')} testId="load.vm.busy">
@@ -278,7 +278,7 @@ function LoadCpuValues({ row }: { readonly row: LoadVmRow }) {
           {or(cpu.jobBusy, units.percent)}
         </Metric>
       )}
-      <Metric label={t('deviceload.vm.cpu-wait')} testId="load.vm.cpu-wait">
+      <Metric label={t('monitoring.metric.cpu_psi_some_avg10')} testId="load.vm.cpu-wait">
         {or(cpu.wait, units.percent)}
       </Metric>
       <Metric label={t('monitoring.metric.load1')} testId="load.vm.load">
