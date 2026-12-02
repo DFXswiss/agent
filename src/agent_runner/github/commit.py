@@ -153,7 +153,9 @@ OTHER_SIGNER = "The signing record names another GitHub account than the committ
 UNSIGNED_POLICY = (
     'Unsigned commits are not allowed in this workgroup: signing "none" needs the workgroup setting unsigned_commits.'
 )
-USE_SIGNER = " Next step: commit with github_identity {identity} ({login}), which holds a signing key and may write {repo}."
+USE_SIGNER = (
+    " Next step: commit with github_identity {identity} ({login}), which holds a signing key and may write {repo}."
+)
 NO_SIGNER = (
     " Next step: the person who gave the instruction connects a GitHub account with a signing key, or an admin of the"
     " organization enables a company account with a signing key for this workgroup."
