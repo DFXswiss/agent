@@ -26,8 +26,10 @@ wraps; the platform log only for an admin of an org with platform devices or for
 A failing step never fails the command: the result gets `upkeep` only when a step did something or failed, with
 `removed_agents` (`{org_id, agent_id, changed, seq, rotated}`), `agent_added` (`{org_id, seq}`), `rotated` (`{org_id,
 scope, scope_id, epoch}`), `unassigned_devices`, `credentials` (the check's result when it rotated, is blocked or
-waits), `wrapped` and `errors` (`{step, org_id?, error, ...fields}`). `org rotate`, `org catch-up` and `credentials
-rotate` are these jobs themselves and do not run them around.
+waits), `unconfirmed_orgs` (`trust.pending`: the organizations an agent of the user joined that wait for the person's
+confirmation, `org catch-up --trust`, ADR-082 section 9.1 as amended), `wrapped` and `errors` (`{step, org_id?, error,
+...fields}`). `org rotate`, `org catch-up` and `credentials rotate` are these jobs themselves and do not run them
+around.
 """
 
 from __future__ import annotations
@@ -36,7 +38,7 @@ import sys
 from collections.abc import Callable
 from typing import Any
 
-from agent_platform import credkey, keywraps, membership, revoke, selfadd
+from agent_platform import credkey, keywraps, membership, revoke, selfadd, trust
 from agent_platform.account import Account
 from agent_platform.errors import PlatformError
 
@@ -82,7 +84,8 @@ def prepare(account: Account, report: Report) -> None:
         _note(report, "agent_add", org, refusal)
     if added:
         report["agent_added"] = added
-    for org in _orgs(account, report):
+    orgs = _orgs(account, report)
+    for org in orgs:
         try:
             if not owes(account, org):
                 continue
@@ -93,6 +96,13 @@ def prepare(account: Account, report: Report) -> None:
         report.setdefault("rotated", []).extend({"org_id": org, **item} for item in done["rotated"])
         if done["unassigned_devices"]:
             report.setdefault("unassigned_devices", []).extend(done["unassigned_devices"])
+    try:
+        waiting = trust.pending(account, orgs)
+    except PlatformError as error:
+        _note(report, "trust", None, error)
+        waiting = []
+    if waiting:  # the person is asked, org by org; nothing confirms by itself (ADR-082 section 9.1 as amended)
+        report["unconfirmed_orgs"] = waiting
     try:
         checked = credkey.rotate_if_owed(account)
     except PlatformError as error:

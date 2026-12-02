@@ -267,9 +267,9 @@ export interface Principal {
   /** Users: the agent that signed the user's `genesis`/`accept` (its revocation withdraws the consent). */
   readonly joinAgent: string | null;
   /**
-   * Users whose join an agent signed: the signer of the latest `agent_add` of the user since (the user itself, or the
-   * added agent); it carries the consent once `joinAgent` is superseded, never once its owner revoked `joinAgent`
-   * (ADR-082 section 9.1 as amended).
+   * Users: the signer of the latest `trust` of the user (the user itself, or its agent): the user confirmed this
+   * membership explicitly; it carries the consent while it is the user or an agent that is not revoked, also when the
+   * agent of the join is revoked (ADR-082 section 9.1 as amended).
    */
   readonly anchor: string | null;
 }

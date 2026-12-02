@@ -305,6 +305,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'agents the account paired, each an explicit pairing by the user',
   },
+  'src/ui/settings/sections/agents/Unconfirmed.tsx': {
+    count: 1,
+    reason: 'organisations the user belongs to that wait for its confirmation (a handful)',
+  },
   'src/ui/screens/community/MessageActions.tsx': { count: 1, reason: 'the actions on one message (closed list)' },
   'src/ui/screens/community/parts.tsx': {
     count: 1,

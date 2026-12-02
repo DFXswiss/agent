@@ -1078,6 +1078,10 @@
       "group": "log"
     },
     {
+      "action": "log.trust",
+      "group": "log"
+    },
+    {
       "action": "support.people",
       "group": "support"
     },

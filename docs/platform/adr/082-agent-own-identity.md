@@ -215,34 +215,40 @@ ADR-071 §3; the recovering agent then holds the identity again.
    in any log; such an agent is no credential reader (`cred_readers`), the user's clients remove it from every log
    where it is still active, and a log whose only proof of the user (`genesis`/`accept`) was signed by such an agent
    is not trusted by the user's clients and gives no consent (no device of that org becomes a credential reader).
-   *Amendment (2026-12-02):* a **replacement** is not a **revocation**. Every later `agent_add` of the user in that
-   log anchors the membership anew (`anchor`: the entry's signer, the user or the new agent itself under the
-   certificate the user signed; an anchor of the user's own key stays). When the agent of the join is only superseded
-   (a higher generation of the user, never removed by its owner in any log), readers judge the consent by that anchor
-   instead: the user, or an agent that is not revoked. A re-pairing (the successor is added to each of the user's logs
-   by the user's clients) therefore keeps the devices of every org the former agent joined as credential readers;
-   before, it silently dropped them, and the user's own GitHub connection stopped reaching every task device of such an
-   org that is in no other org of the user (E-50). The user's clients therefore no longer remove a merely superseded
-   agent (one never removed by its owner in a verified log and not revoked at the hub for another reason than
-   `replaced`): the agent tool's self-add and the browser's `agents` job add the current agent there instead, which
-   replaces it (`selfadd.replaceable`, `agents/sync.ts`); the clean-up removes only agents that are revoked otherwise.
-   An org whose join agent was **removed by its owner** (the user, an agent of the user or itself: "Disconnect",
-   `agents revoke`, the clean-up of a revoked agent) never consents again, whoever adds an agent there later - also the mandatory `agent_add` batch of a re-pairing or the agent tool's own `agent_add`,
-   which are automatic and no decision of the user about that org: a revocation is how a user answers an agent that
-   may have joined an org the user never wanted. The user restores the consent of such an org only by a deliberate
-   act, a rejoin with an own invitation. Nothing else changes: a superseded agent cannot add itself again (generation
-   rule), an `agent_add` needs the user's certificate and is signed by the user or the added agent only (no other
-   member can move the anchor), and a membership the user joined by its own key needs no anchor. A Disconnect (the
-   browser's `revokeAgent`, `agents revoke`) removes the agent from the logs **before** the hub revokes it, so the
-   revocation is a fact of the logs and not only of the hub's list; a pairing confirmation removes a user's active
-   agent that is revoked otherwise before it adds the new one. Remaining risk: an agent that is superseded by a
-   re-pairing without being revoked keeps the orgs it joined consenting through the successor, and once the successor
-   is added, a former agent is no principal of any log any more and can no longer be revoked there - only leaving such
-   an org (and joining again with an own invitation) withdraws its consent. A user who suspects an agent disconnects
-   it before pairing again. A hub that refuses the removal batch and also misreports the reason can still keep such an
-   org consenting through a later replacement in another browser; it can withhold log entries in any case. Until the
-   successor is in the log the old rule holds; a credential rotation (`credentials rotate`) then wraps the user's `CK`
-   for the devices that are readers again.
+   *Amendment (2026-12-02): the person's explicit confirmation of an organization.* Revoking an agent - a
+   replacement by a re-pairing as well as a Disconnect - also ends the consent of every organization that agent joined
+   for its user (the agent signed the user's `genesis`/`accept`): their devices are no credential readers of the user
+   any more, and the user's own GitHub connection stops reaching a task device of such an organization that is in no
+   other organization of the user (E-50). The user gets such an organization back **only through an explicit,
+   user-signed confirmation of that organization**: the log entry `trust {subject}` (§4.7 of `04-crypto.md`), signed by
+   the user or by the user's current agent under the certificate the user signed (`acting(by) == subject`, `subject`
+   an active user member), sets `anchor` to its signer; the consent of a membership whose join agent is revoked is then
+   judged by that anchor - the user, or an agent that is not revoked (`wraps.anchored`). A client writes it only after
+   the person confirmed that organization by name: in the web app under Settings → Connected agents → "Organizations
+   to confirm" (`core/org/trust.ts`, the dialog names the organization), in the agent tool with
+   `agent-platform org catch-up --org <org_id> --trust` (`status` lists the organizations that wait,
+   `wraps.unconfirmed`, and the upkeep names them before every writing command, `unconfirmed_orgs`). Until then the
+   organization stays out of `cred_readers`; after it, the catch-up wraps the user's current `CK` to its devices, so no
+   credential rotation is needed. Nothing confirms by itself: the agent's own `agent_add` (the tool's self-add), the
+   `agent_add` batch of a re-pairing and the clean-up that removes a revoked agent from the logs never set an anchor.
+   An anchor whose signer is revoked later (the confirming agent is superseded too) gives no consent any more; one of
+   the user's own key stays. No other principal can confirm for the user: another member, an admin, a device, an agent
+   of another user, a removed or superseded agent (`log_rights`). The clean-up's removal of a superseded agent never
+   blocks a later confirmation: the anchor is judged independently of how the join agent was revoked. A membership the
+   user joined by its own key needs no confirmation, and a user admitted without its own join (ADR-060) cannot
+   consent this way - it joins again with its own invitation. The hub accepts `trust` only while every active device of
+   the organization announced `log.trust` (`409 peer_outdated`, as for `log.support`). When a device stays no reader,
+   `github.request_connection` and an operation that needs the user's own connection answer `identity_unavailable` at
+   once and name this confirmation (command and web path) as the repair (`identity.NOT_READER`).
+
+   *Rejected: automatic re-anchoring.* A first fix let any later `agent_add` of the user in that log anchor the
+   membership anew, so a re-pairing kept those organizations consenting by itself. The review of that design showed
+   the attack it reopens: a compromised agent joins an organization the user never wanted (it can sign the user's
+   `accept` of an invitation it obtained); the user notices and revokes or replaces the agent, which ends that
+   consent - and the successor's automatic self-add or the mandatory `agent_add` batch of the next re-pairing would
+   re-trust exactly that organization without the person ever looking at it, handing the user's credential key to its
+   devices again. Both steps are automatic and no decision of the person about that organization, so neither may
+   restore consent; only the person's confirmation of the organization by name does.
 2. **No dormancy.** `remove` of a user removes its active agent at the same `seq` ("with its user"). The same agent
    may come back when the user rejoins (`agent` member of `accept`, or `agent_add` with its own generation), never an
    agent that was removed otherwise.

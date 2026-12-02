@@ -142,14 +142,12 @@ describe('hubAgents', () => {
       row('e', 'revoked'),
       row('f', 'expired'),
       row('g', 'confirmed'),
-      row('h', 'revoked', { revoked_reason: 'replaced' }),
     ];
     expect(await hubAgents(rows, 'me', sig)).toEqual({
-      revoked: new Set(['e', 'f', 'h']),
-      ended: new Set(['e', 'f']), // a replacement is no revocation (ADR-082 section 9.1 as amended)
+      revoked: new Set(['e', 'f']),
       active: { id: 'c', gen: 4, add: null },
     });
-    expect(await hubAgents([], 'me', sig)).toEqual({ revoked: new Set(), ended: new Set(), active: null });
+    expect(await hubAgents([], 'me', sig)).toEqual({ revoked: new Set(), active: null });
   });
 });
 
@@ -192,7 +190,7 @@ describe('the agents job', () => {
     expect(state.agentOwed.size).toBe(0);
   });
 
-  it('replaces an agent superseded in another org by the new one there with its certificate', async () => {
+  it('removes an agent superseded in another org, then adds the new one there with its certificate', async () => {
     const { t, rows, addOrg, sync } = await setup();
     const [first, second] = [await actor('bot one'), await actor('bot two')];
     t.world.add(first, second);
@@ -204,9 +202,9 @@ describe('the agents job', () => {
     sync(other);
     rows.push(row(second.id, 'active', { gen: 2 }), row(first.id, 'revoked', { revoked_reason: 'replaced' }));
     const context = jobContext(t);
-    // the superseded agent is replaced by the add (ADR-082 section 9.1 as amended: a removal would be a revocation)
     expect(await syncAgents(context, runOf(t))).toBe(true);
-    expect(types(t, t.world)).toEqual([['agent_add', 'rotate', 'rotate']]);
+    expect(await syncAgents(context, runOf(t))).toBe(true);
+    expect(types(t, t.world)).toEqual([['remove', 'rotate', 'rotate'], ['agent_add']]);
     const state = orgEntry(t.store.getState().orgs, t.org).log!.state;
     expect(state.activeAgent(t.me.id)!.id).toBe(second.id);
     expect(t.world.currentKey(second.id, 'org', t.org)).toBe(t.world.currentKey(t.me.id, 'org', t.org));
@@ -306,9 +304,8 @@ describe('agentsPlanner and agentAddOf', () => {
   const added = (subject: string, gen: number, user = 'me') => ({
     body: { type: 'agent_add', subject, user, gen, pub: { kem: 'k', sig: 's' }, cert: 'c' },
   });
-  const hub = (active: { id: string; gen: number } | null, revoked: string[] = [], ended: string[] = []) => ({
+  const hub = (active: { id: string; gen: number } | null, revoked: string[] = []) => ({
     revoked: new Set(revoked),
-    ended: new Set(ended),
     active,
   });
 
@@ -344,29 +341,6 @@ describe('agentsPlanner and agentAddOf', () => {
     const older = principal('n', { gen: 1 });
     const withOlder = fake('o1', [older], older);
     expect(agentsPlanner(hub({ id: 'b', gen: 2 }), [withOlder, elsewhere])(withOlder, 'me')!.entries).toHaveLength(1);
-  });
-
-  it('replaces a superseded active agent instead of removing it, and removes a revoked one', () => {
-    const elsewhere = fake('o2', [], null, [added('b', 2)]);
-    const old = principal('old', { gen: 1 });
-    const withOld = fake('o1', [old], old);
-    const add = { type: 'agent_add', subject: 'b', user: 'me', pub: { kem: 'k', sig: 's' }, gen: 2, cert: 'c' };
-    const remove = { entries: [{ type: 'remove', subject: 'old' }] };
-    // superseded (the hub revoked it as replaced): the add of the current agent replaces it
-    expect(agentsPlanner(hub({ id: 'b', gen: 2 }, ['old']), [withOld, elsewhere])(withOld, 'me')).toEqual({
-      entries: [add],
-    });
-    // revoked at the hub for another reason, or removed by its owner elsewhere: removed
-    expect(agentsPlanner(hub({ id: 'b', gen: 2 }, ['old'], ['old']), [withOld, elsewhere])(withOld, 'me')).toEqual(
-      remove,
-    );
-    const cut = fake('o3', [principal('old', { gen: 1, removedSeq: 2, removedByOwner: true })], null);
-    expect(agentsPlanner(hub({ id: 'b', gen: 2 }, ['old']), [withOld, elsewhere, cut])(withOld, 'me')).toEqual(remove);
-    // disconnected in this browser: removed although the hub says it was replaced
-    const mine = new Set(['old']);
-    expect(agentsPlanner(hub({ id: 'b', gen: 2 }, ['old']), [withOld, elsewhere], mine)(withOld, 'me')).toEqual(remove);
-    // superseded, but no agent to add: removed
-    expect(agentsPlanner(hub(null, ['old']), [withOld, elsewhere])(withOld, 'me')).toEqual(remove);
   });
 
   it('reads the agent member of genesis and accept', async () => {

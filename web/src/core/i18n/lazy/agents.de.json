@@ -39,5 +39,12 @@
   "dialog.cleaning": "Der Agent wird aus deinen Organisationen entfernt …",
   "runs.ownComputer": "Läuft auf seinem Computer mit eigenem Schlüssel",
   "held": "Erhielt beim Verbinden eine Kopie deines Kontoschlüssels",
-  "runs.session": "Auf DFX-Hardware, in einer Session einer deiner Aufgaben"
+  "runs.session": "Auf DFX-Hardware, in einer Session einer deiner Aufgaben",
+  "unconfirmed.title": "Organisationen bestätigen",
+  "unconfirmed.about": "Ein Agent, den du ersetzt oder getrennt hast, ist diesen Organisationen für dich beigetreten. Ihre Geräte erhalten deine Zugangsdaten erst wieder, wenn du jede Organisation bestätigst. Bestätige nur Organisationen, die du kennst und denen du selbst beigetreten bist.",
+  "unconfirmed.confirm": "Bestätigen",
+  "unconfirmed.dialog.title": "{name} bestätigen?",
+  "unconfirmed.dialog.body": "Du bestätigst, dass du {name} bewusst angehörst. Ihre Geräte erhalten dann wieder deine Zugangsdaten. Kennst du diese Organisation nicht, bestätige sie nicht, sondern verlasse sie.",
+  "unconfirmed.dialog.confirm": "{name} bestätigen",
+  "unconfirmed.dialog.failed": "Die Organisation konnte nicht bestätigt werden: {reason}"
 }

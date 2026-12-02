@@ -24,7 +24,18 @@ import { fail } from '../crypto/errors';
 import * as F from '../crypto/fields';
 import { verifyWrap } from '../crypto/wrap';
 import { refusalCode } from './entries';
-import { AGENT, compareText, DEVICE, NO_ROSTER, ORG, type OrgState, type Principal, type Roster, WG } from './state';
+import {
+  AGENT,
+  compareText,
+  DEVICE,
+  NO_ROSTER,
+  ORG,
+  type OrgState,
+  type Principal,
+  type Roster,
+  USER,
+  WG,
+} from './state';
 import type { VerifiedLog } from './verify';
 
 export const CRED = 'cred';
@@ -89,31 +100,37 @@ export function revokedAgents(states: Iterable<OrgState>): Set<string> {
   );
 }
 
-/** The agents removed by their user, an agent of their user or themselves in any of `states` (a revocation). */
-export function removedByOwner(states: Iterable<OrgState>): Set<string> {
-  return new Set(
-    [...states].flatMap((state) => [...state.principals.values()].filter((p) => p.removedByOwner).map((p) => p.id)),
-  );
+/**
+ * The user's membership gives consent (ADR-082 section 9.1 as amended): joined by its own key, or by an agent that is
+ * not revoked, or confirmed explicitly by the user (`trust`, its `anchor`: the user or an agent that is not revoked). A
+ * re-pairing, an agent adding itself or a clean-up never confirms; only the person does, org by org.
+ */
+export function anchored(member: Principal, revoked: Set<string>): boolean {
+  const { joinAgent, anchor } = member;
+  return joinAgent === null || !revoked.has(joinAgent) || (anchor !== null && !revoked.has(anchor));
 }
 
 /**
- * The user's membership gives consent by its signer (ADR-082 section 9.1 as amended): its own key; else an agent that
- * is not revoked, first the one that joined, then the latest anchor (`agent_add` of the user since). An org that an
- * agent joined which its owner revoked never consents again, whoever adds an agent there later: that join may be one
- * the user never wanted.
+ * The orgs among `states` in which the user `owner` joined by its own entry through an agent that is revoked since and
+ * has not confirmed its membership (`trust`): their devices are no readers of its `CK` until it does.
  */
-export function anchored(member: Principal, revoked: Set<string>, byOwner: Set<string>): boolean {
-  const joined = member.joinAgent;
-  if (joined === null || !revoked.has(joined)) return true;
-  return !byOwner.has(joined) && member.anchor !== null && !revoked.has(member.anchor);
+export function unconfirmed(states: Iterable<OrgState>, owner: string): string[] {
+  const list = [...states];
+  const revoked = revokedAgents(list);
+  return list
+    .filter((state) => {
+      const member = state.member(owner);
+      return member !== null && member.kind === USER && member.consented && !anchored(member, revoked);
+    })
+    .map((state) => state.org)
+    .sort(compareText);
 }
 
 /**
  * For a user: the owner, its active agents that are not revoked, and every active device assigned to a workgroup in
  * which the owner has explicit access, over all orgs in which the owner joined by its own entry (an org that admitted
  * the owner without its consent gets no credential key, ADR-060; neither does one whose join of the owner a revoked
- * agent signed, ADR-082, unless that agent was only superseded and a later `agent_add` of the owner there anchored the
- * membership anew, `anchored`). For an organization among `states` (the credential key of its company accounts, KM-35,
+ * agent signed, ADR-082, unless the owner confirmed that membership since, `anchored`). For an organization among `states` (the credential key of its company accounts, KM-35,
  * ADR-078): every active device assigned to a workgroup of it – devices only, no user, no agent.
  */
 export function credReaders(states: Iterable<OrgState>, owner: string, excluded: Iterable<string> = []): Set<string> {
@@ -125,13 +142,12 @@ export function credReaders(states: Iterable<OrgState>, owner: string, excluded:
   }
   const found = new Set([owner]);
   const revoked = revokedAgents(list);
-  const byOwner = removedByOwner(list);
   for (const state of list) {
     const user = state.member(owner);
     if (user === null) continue;
     const agent = state.activeAgent(owner);
     if (agent !== null && !revoked.has(agent.id)) found.add(agent.id);
-    if (!user.consented || !anchored(user, revoked, byOwner)) continue;
+    if (!user.consented || !anchored(user, revoked)) continue;
     for (const device of state.principals.keys()) {
       if (!skip.has(device) && credDevice(state, owner, device)) found.add(device);
     }

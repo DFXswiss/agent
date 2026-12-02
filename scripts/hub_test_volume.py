@@ -201,7 +201,15 @@ def insert_user(connection: Connection, actor: Actor, at: datetime) -> None:
     )
 
 
-FEATURES = ("log.admit", "log.org_assign", "log.policy", "log.support", "vm.choice", "github.identities")
+FEATURES = (
+    "log.admit",
+    "log.org_assign",
+    "log.policy",
+    "log.support",
+    "log.trust",
+    "vm.choice",
+    "github.identities",
+)
 """What the seeded devices announced, like a current runner (`agent_runner.sync.ws.FEATURES`): the volume specs
 append platform-log entries that wait for every active device's feature (ADR-060, ADR-096)."""
 

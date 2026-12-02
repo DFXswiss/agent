@@ -1,0 +1,143 @@
+"""`agent-platform org catch-up --org <org_id> --trust` (ADR-082 section 9.1 as amended, `agent_platform.trust`): the
+organizations an agent of the user joined for it and that wait for the person's confirmation since that agent was
+superseded, the `trust` entry the command plans only for such an organization before its catch-up, and the reminder
+the upkeep gives before every writing command. The logs are built with the reference builders
+(`agent_runner.crypto.log.vectors`) and verified by the copied verifier."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from agent_platform import credkey, keywraps, membership, revoke, selfadd, trust, upkeep
+from agent_platform.errors import PlatformError
+from agent_runner.crypto.log import vectors as v
+from agent_runner.crypto.log.verify import VerifiedLog, verify_log
+
+ALICE = v.pid("alice")
+Json = dict[str, Any]
+
+
+def founded_by_agent() -> VerifiedLog:
+    """alice's org, founded through her agent `bot` (the agent signed her `genesis`)."""
+    log = v.LogBuilder()
+    log.genesis(agent="bot")
+    return verify_log(log.entries, v.sig_pk("alice"))
+
+
+def superseding() -> VerifiedLog:
+    """alice's second org, in which her agent `bot6` (generation 2) supersedes `bot`."""
+    log = v.LogBuilder(v.ORG_B)
+    log.genesis(default_wg=v.WB)
+    log.agent_add("alice", "bot6", "alice", 2)
+    return verify_log(log.entries, v.sig_pk("alice"))
+
+
+@dataclass
+class Stub:
+    """An account of alice with verified logs and the org names; an org without a log is not readable now."""
+
+    logs: dict[str, VerifiedLog]
+    named: dict[str, str] = field(default_factory=dict)
+    listed: list[str] | None = None
+    user_id: str = ALICE
+
+    def me(self) -> Json:
+        return {"orgs": [{"org_id": org} for org in (self.listed or self.logs)] + ["no record"]}
+
+    def org_log(self, org: str) -> VerifiedLog:
+        if org not in self.logs:
+            raise PlatformError("hub_refused", hub_error="not_member")
+        return self.logs[org]
+
+    def names(self, org: str) -> SimpleNamespace:
+        if org not in self.named:
+            raise PlatformError("hub_unreachable")
+        return SimpleNamespace(org=self.named[org])
+
+
+def planned(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, list[dict[str, object]] | None]]:
+    """`membership.submit` replaced: the planned entries per org (nothing is built or sent)."""
+    seen: list[tuple[str, list[dict[str, object]] | None]] = []
+
+    def submit(account: Any, org: str, planner: Callable[..., Any]) -> None:
+        seen.append((org, planner(account.org_log(org), account.user_id)))
+
+    monkeypatch.setattr(membership, "submit", submit)
+    return seen
+
+
+def test_an_org_a_superseded_agent_joined_waits_for_the_persons_confirmation() -> None:
+    stub = Stub({v.ORG: founded_by_agent(), v.ORG_B: superseding()}, {v.ORG: "Acme"})
+    command = f"agent-platform org catch-up --org {v.ORG} --trust"
+    assert trust.pending(stub) == [{"org_id": v.ORG, "name": "Acme", "command": command}]  # type: ignore[arg-type]
+    # without the superseding log nothing is revoked: nothing waits
+    assert trust.pending(Stub({v.ORG: founded_by_agent()})) == []  # type: ignore[arg-type]
+    # an org whose log cannot be read now is left out; its name may be unknown
+    unread = Stub({v.ORG: founded_by_agent(), v.ORG_B: superseding()}, listed=[v.ORG, v.ORG_B, v.W1])
+    assert trust.pending(unread) == [{"org_id": v.ORG, "name": None, "command": command}]  # type: ignore[arg-type]
+
+
+def test_org_trust_plans_the_trust_entry_only_where_it_waits(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen = planned(monkeypatch)
+    stub = Stub({v.ORG: founded_by_agent(), v.ORG_B: superseding()}, {v.ORG: "Acme", v.ORG_B: "Beta"})
+    done = trust.org_trust(stub, v.ORG)  # type: ignore[arg-type]
+    assert seen == [(v.ORG, [{"type": "trust", "subject": ALICE}])]
+    assert done == {"org_id": v.ORG, "changed": False, "name": "Acme"}
+    # an org that does not wait (alice joined it by her own key): nothing is planned
+    assert trust.org_trust(stub, v.ORG_B)["changed"] is False  # type: ignore[arg-type]
+    assert seen[-1] == (v.ORG_B, None)
+    with pytest.raises(PlatformError) as malformed:
+        trust.org_trust(stub, "not-an-id")  # type: ignore[arg-type]
+    assert malformed.value.code == "invalid_argument"
+
+
+def test_the_upkeep_names_the_orgs_that_wait_and_reports_a_failing_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(revoke, "cleanup", lambda account: [])
+    monkeypatch.setattr(selfadd, "add_everywhere", lambda account: ([], []))
+    monkeypatch.setattr(upkeep, "_orgs", lambda account, report: [])
+    monkeypatch.setattr(credkey, "rotate_if_owed", lambda account: {"status": "not_owed"})
+    waiting = [{"org_id": v.ORG, "name": "Acme", "command": f"agent-platform org catch-up --org {v.ORG} --trust"}]
+    monkeypatch.setattr(trust, "pending", lambda account, orgs: waiting)
+    report: Json = {}
+    upkeep.prepare(None, report)  # type: ignore[arg-type]
+    assert report == {"unconfirmed_orgs": waiting}
+    monkeypatch.setattr(trust, "pending", lambda account, orgs: [])
+    report = {}
+    upkeep.prepare(None, report)  # type: ignore[arg-type]
+    assert report == {}
+
+    def refused(account: Any, orgs: list[str]) -> list[Json]:
+        raise PlatformError("hub_unreachable")
+
+    monkeypatch.setattr(trust, "pending", refused)
+    report = {}
+    upkeep.prepare(None, report)  # type: ignore[arg-type]
+    assert report == {"errors": [{"step": "trust", "error": "hub_unreachable"}]}
+
+
+def test_catch_up_with_trust_confirms_first_and_without_it_never(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str] = []
+
+    def confirmed(account: Any, org: str) -> Json:
+        calls.append(f"trust {org}")
+        return {"org_id": org, "changed": True, "seq": 3, "rotated": [], "name": "Acme"}
+
+    def caught_up(account: Any, org: str) -> Json:
+        calls.append(f"catch-up {org}")
+        return {"org_id": org, "offered": 1, "wrapped": 1}
+
+    monkeypatch.setattr(trust, "org_trust", confirmed)
+    monkeypatch.setattr(keywraps, "org_catch_up", caught_up)
+    trusting = SimpleNamespace(org=v.ORG, trust=True)
+    done = keywraps._catch_up(None, trusting, None)  # type: ignore[arg-type]
+    assert done == {"org_id": v.ORG, "offered": 1, "wrapped": 1, "trusted": True, "name": "Acme"}
+    assert calls == [f"trust {v.ORG}", f"catch-up {v.ORG}"]
+    calls.clear()
+    plain = keywraps._catch_up(None, SimpleNamespace(org=v.ORG, trust=False), None)  # type: ignore[arg-type]
+    assert plain == {"org_id": v.ORG, "offered": 1, "wrapped": 1}
+    assert calls == [f"catch-up {v.ORG}"]

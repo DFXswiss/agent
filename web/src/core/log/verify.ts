@@ -34,6 +34,8 @@
 //    different from the active release; `support_revoke {wg}` by the same principals while a release is active
 //    (archived workgroups included). Both `log_rights` otherwise. The revocation owes the rotation of the workgroup
 //    (`rotation.lost`).
+//    `trust {subject}` (ADR-082 section 9.1 as amended): the user, or its active agent (`acting(by) == subject`),
+//    confirms its membership explicitly; `anchor` becomes the signer (`log_rights` otherwise). Nothing else anchors.
 // `now` (hub receipt time, unix ms) switches on the checks only the hub can make at append time (invitation expiry,
 // platform access and a still valid certification for `device_assign` of a platform device). A reader replaying
 // the log checks neither. L9 is `checkExtends` (stored heads, `refreshLog`), L10 `needsRefresh`/`requireLh`.
@@ -162,7 +164,7 @@ function owe(state: OrgState, scopes: Iterable<string>, user: string): OrgState 
 }
 
 /** `agent_add`: by the user or by the agent itself (nobody else holds a certificate for this key). */
-async function agentAdd(state: OrgState, body: Body, seq: number): Promise<OrgState> {
+function agentAdd(state: OrgState, body: Body, seq: number): Promise<OrgState> {
   if (body.by !== body.user && body.by !== body.subject) fail('log_agent');
   const agent: NewAgent = {
     id: body.subject as string,
@@ -171,20 +173,19 @@ async function agentAdd(state: OrgState, body: Body, seq: number): Promise<OrgSt
     gen: body.gen as number,
     cert: body.cert as string,
   };
-  const after = await addAgent(state, agent, seq);
-  return reanchor(after, agent.user, body.by as string);
+  return addAgent(state, agent, seq);
 }
 
 /**
- * A user's membership whose join an agent signed (`joinAgent`) is anchored anew by every later `agent_add` of the user
- * (ADR-082 section 9.1 as amended): `anchor` becomes the entry's signer, the user or the new agent itself, which carries
- * the user's certificate; an anchor of the user's own key stays. `joinAgent` stays as it is: the readers never count an
- * org whose join agent its owner revoked (`credReaders`). A membership the user joined by its own key needs no anchor.
+ * `trust {subject}`: the user, or its active agent acting for it, confirms the user's membership in this org (ADR-082
+ * section 9.1 as amended); `anchor` becomes the signer. The clients write it only after the person confirmed the org
+ * by name; an `agent_add`, a re-pairing or a clean-up never anchors.
  */
-function reanchor(state: OrgState, user: string, signer: string): OrgState {
-  const member = state.principals.get(user)!;
-  if (member.joinAgent === null || member.anchor === user) return state;
-  return state.with({ principals: withEntry(state.principals, user, { ...member, anchor: signer }) });
+function trust(state: OrgState, body: Body): OrgState {
+  const subject = body.subject as string;
+  const member = state.member(subject);
+  rights(member !== null && member.kind === USER && state.acting(body.by as string) === subject);
+  return state.with({ principals: withEntry(state.principals, subject, { ...member!, anchor: body.by as string }) });
 }
 
 /** The agent of the `agent` member of a user's `genesis`/`accept`. */
@@ -580,6 +581,7 @@ const OTHERS: Record<string, Transition> = {
   agent_add: (state, body, seq) => agentAdd(state, body, seq),
   support_grant: (state, body, seq) => supportGrant(state, body, seq),
   support_revoke: (state, body) => supportRevoke(state, body),
+  trust: (state, body) => trust(state, body),
 };
 
 function applyType(state: OrgState, body: Body, seq: number, ctx: Context): OrgState | Promise<OrgState> {

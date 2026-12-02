@@ -14,8 +14,7 @@
 //    but whose answer was lost is answered alike, not `id_conflict`.
 // 4. `confirmationBatches`: per organization of the user (`GET /v1/me`), one append batch built from the verified log
 //    by `buildBatch` (`agent_add` by the user; when the user's previous main orchestrator is in that log it has a
-//    lower generation and is replaced at the same `seq` - or removed first when it is revoked otherwise than by a
-//    replacement, `endedAgents`, ADR-082 section 9.1 as amended -, so the batch also rotates R and wraps the new epochs for every
+//    lower generation and is replaced at the same `seq`, so the batch also rotates R and wraps the new epochs for every
 //    remaining reader; every epoch the browser holds of every scope the user reads is wrapped to the new agent), and
 //    `cred_wraps`: every epoch of the user's `CK` the browser opens, wrapped to the agent.
 // 5. `confirmPairing`: `POST /v1/me/agents`, signed by the session of the pairing-tagged login ceremony. The log job of
@@ -55,19 +54,18 @@ import { formatTime } from '../encoding/time';
 import type { Prefs } from '../account/prefs';
 import { ownKeys } from '../credentials/records';
 import { handledFor, rememberHandled, rotateCredentialKey } from '../credentials/rotation';
-import { exclusive, verifiedLogs } from '../jobs/credential-rewrap';
+import { exclusive } from '../jobs/credential-rewrap';
 import { buildWraps } from '../log/catchup';
 import type { Entry, LogFields } from '../log/entries';
 import { buildBatch, type BuiltBatch } from '../log/rotation';
 import { epochKey } from '../log/state';
-import { compareSlots, CRED, removedByOwner, type WrapRecord } from '../log/wraps';
+import { compareSlots, CRED, type WrapRecord } from '../log/wraps';
 import { HubError, type SignedClient } from '../net/signedFetch';
 import { actorOf, BATCH_ATTEMPTS, keyRing, verifiedPlatform } from '../org/batch';
 import { isRecord } from '../registry';
 import type { AgentEntry } from '../store/slices/agents';
 import { addKeys, orgEntry } from '../store/slices/orgs';
 import type { Store } from '../store/store';
-import { disconnectedAgents } from './disconnected';
 import type { PairingLink } from './link';
 
 import type { Pairing } from './lookup';
@@ -186,21 +184,6 @@ export function profileOrgs(store: Store): string[] {
 }
 
 /**
- * The user's agents that are revoked otherwise than by a replacement: disconnected in this browser, revoked or expired
- * at the hub for another reason than `replaced` (the loaded list), or removed by their owner in a verified log.
- */
-export function endedAgents(store: Store): Set<string> {
-  const listed = (store.getState().agents.entries ?? []).filter(
-    (entry) => entry.state === 'expired' || (entry.state === 'revoked' && entry.revokedReason !== 'replaced'),
-  );
-  return new Set([
-    ...listed.map((entry) => entry.agentId),
-    ...disconnectedAgents(),
-    ...removedByOwner(verifiedLogs(store).map((log) => log.state)),
-  ]);
-}
-
-/**
  * The batches of every org of the user and the `CK` wraps to the agent (module comment, step 4); an org without a
  * verified log refuses with its code (`log_empty`, the code of a blocked org).
  */
@@ -218,17 +201,12 @@ export async function confirmationBatches(context: ConfirmContext, prepared: Pre
   const ts = formatTime(context.now());
   const batches: ConfirmBatch[] = [];
   const built = new Map<string, BuiltBatch>();
-  const ended = endedAgents(store);
   for (const org of profileOrgs(store)) {
     const actor = actorOf(store, org);
-    // an active agent that was revoked (not only replaced) leaves the log first: the add must not replace it, since a
-    // replacement keeps the consent of an org it joined (ADR-082 section 9.1 as amended)
-    const active = actor.log?.state.activeAgent(userId) ?? null;
-    const remove: LogFields[] = active !== null && ended.has(active.id) ? [{ type: 'remove', subject: active.id }] : [];
     const result = await buildBatch({
       log: actor.log,
       author: { id: userId, identity: actor.identity },
-      entries: [...remove, add],
+      entries: [add],
       keys: keyRing(store, org),
       platform: verifiedPlatform(store),
       ts,

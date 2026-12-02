@@ -99,9 +99,9 @@ class Principal:
     join_agent: str | None = None
     """Users: the agent that signed the user's `genesis`/`accept` (its revocation withdraws the consent)."""
     anchor: str | None = None
-    """Users whose join an agent signed: the signer of the latest `agent_add` of the user since (the user itself, or
-    the added agent); it carries the consent once `join_agent` is superseded, never once its owner revoked
-    `join_agent` (ADR-082 section 9.1 as amended)."""
+    """Users: the signer of the latest `trust` of the user (the user itself, or its agent): the user confirmed this
+    membership explicitly; it carries the consent while it is the user or an agent that is not revoked, also when the
+    agent of the join is revoked (ADR-082 section 9.1 as amended)."""
 
     @property
     def active(self) -> bool:

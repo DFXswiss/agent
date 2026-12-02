@@ -155,6 +155,8 @@ const LOG_TYPE_FIELDS: Record<string, Record<string, Check>> = {
   // the release of a workgroup to the support team (ADR-096)
   support_grant: { wg: F.uuid, access: WG_ACCESS },
   support_revoke: { wg: F.uuid },
+  // the user's explicit confirmation of its membership (ADR-082 section 9.1 as amended)
+  trust: { subject: F.uuid },
 };
 const INVITE_COMMON: Record<string, Check> = { invite_id: inviteId, pk_inv: key, kind: oneOf('user', 'device') };
 const INVITE_USER: Record<string, Check> = {
@@ -381,7 +383,8 @@ export type LogFields =
       wgs: Record<string, 'read' | 'write'>;
     }
   | { type: 'support_grant'; wg: string; access: 'read' | 'write' }
-  | { type: 'support_revoke'; wg: string };
+  | { type: 'support_revoke'; wg: string }
+  | { type: 'trust'; subject: string };
 
 /** Where the next entry goes: the org and the head it extends (`null` before genesis). */
 export interface Position {

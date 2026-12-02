@@ -7,10 +7,9 @@
 //   not remote). `own_identity`, `held_identity`, `gen`, `revoked_reason` and `session_id` (ADR-082; the orchestrator
 //   session on DFX hardware) are false/null in a row of a hub that does not send them; `pub` and `cert` (when the hub sends them) only for the job. `fetchAgentRows` is the checked list without labels (the background job `agents`).
 // - `revokeAgent` (`revoke.ts`, loaded when somebody disconnects): `DELETE /v1/me/agents/{id}`; `revokeAllAgents`: `DELETE /v1/me/agents` (→ the number revoked).
-//   The log clean-up runs first (`cleanUp`: the log job of every org of the user, which runs the job `agents` – the
-//   disconnected agent is removed from every log by its owner with its rotations – and the credential-key rotation
-//   after it, ADR-082 sections 4 and 9.1), then the hub revokes it (also when the clean-up failed), then the list is
-//   loaded again.
+//   Both take effect at once at the hub; the list is loaded again afterwards, then the log clean-up runs at once
+//   (`cleanUp`: the log job of every org of the user, which runs the job `agents` – the revoked agent is removed from
+//   every log with its rotations – and the credential-key rotation after it, ADR-082 section 4).
 // - `agentChanges`: how many notifications say that the user's agents changed elsewhere (`agent_paired_remote`, a
 //   remote pairing confirmed in another client; `agent_revoked`); a new one makes the shell load the list again, so
 //   the banner of a remote main orchestrator (ADR-067 section 4.4) appears in every open client, not only after the

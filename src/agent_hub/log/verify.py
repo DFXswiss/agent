@@ -29,11 +29,12 @@ key (`log_genesis`/`log_accept` otherwise; `inv_sig` unchanged) and add the agen
 org, except an agent of the same user with the same keys and generation that was removed with its user; `gen` is
 greater than the generation of every other agent of the user in the log; `cert` is valid under the user's signing key
 in the state before the entry. An active agent of the user with a lower generation is replaced (removed at the same
-`seq`). An `agent_add` also anchors anew a membership of its user that an agent joined (`anchor` becomes the entry's
-signer, the user or the added agent; an anchor of the user's own key stays; ADR-082 section 9.1 as amended). An agent
-authors every other entry with the rights of its user (`OrgState.acting`); `remove` of a user removes its active agent
-at the same `seq`; an agent is removed by itself (leaving), its user (or the user's agent) or an admin; `remove`/`role`
-by a principal whose subject is the author's user counts as the user leaving or demoting itself (`rotation.self_owed`).
+`seq`). An agent authors every other entry with the rights of its user (`OrgState.acting`); `remove` of a user removes
+its active agent at the same `seq`; an agent is removed by itself (leaving), its user (or the user's agent) or an admin;
+`remove`/`role` by a principal whose subject is the author's user counts as the user leaving or demoting itself
+(`rotation.self_owed`). `trust {subject}` (ADR-082 section 9.1 as amended): the user (or its active agent, `acting(by)
+== subject`) confirms its membership in this org explicitly; `anchor` becomes the entry's signer (`log_rights` for
+anybody else, or a subject that is no active user member). Nothing else anchors a membership.
 When a user (or its agent) removes its agent, or an `agent_add` replaces it, the R of that agent is owed by the user
 (`OrgState.agent_owed`): the user or its active agent may `rotate` those scopes without the admin or write right; a
 `rotate` clears the scope from `agent_owed` and from `pending`.
@@ -469,20 +470,17 @@ def _agent_add(state: OrgState, body: Body, entry: Body, seq: int) -> OrgState:
     _rights(by == subject or cast(Principal, author).active)
     if by not in (user, subject):
         fail("log_agent")
-    after = _add_agent(state, user, {"id": subject, **{k: body[k] for k in ("pub", "gen", "cert")}}, seq)
-    return _reanchor(after, user, by)
+    return _add_agent(state, user, {"id": subject, **{k: body[k] for k in ("pub", "gen", "cert")}}, seq)
 
 
-def _reanchor(state: OrgState, user: str, signer: str) -> OrgState:
-    """A user's membership whose join an agent signed (`join_agent`) is anchored anew by every later `agent_add` of the
-    user (ADR-082 section 9.1 as amended): `anchor` becomes the entry's signer, the user or the new agent itself, which
-    carries the user's certificate; an anchor of the user's own key stays. `join_agent` stays as it is: the readers
-    never count an org whose join agent its owner revoked (`wraps.cred_readers`). A membership the user joined by its
-    own key needs no anchor."""
-    member = state.principals[user]
-    if member.join_agent is None or member.anchor == user:
-        return state
-    return replace(state, principals={**state.principals, user: replace(member, anchor=signer)})
+def _trust(state: OrgState, body: Body) -> OrgState:
+    """`trust {subject}`: the user, or its active agent acting for it, confirms the user's membership in this org
+    (ADR-082 section 9.1 as amended); `anchor` becomes the signer. The clients write it only after the person confirmed
+    the org by name; an `agent_add`, a re-pairing or a clean-up never anchors."""
+    by, subject = cast(str, body["by"]), cast(str, body["subject"])
+    member = state.member(subject)
+    _rights(member is not None and member.kind == USER and state.acting(by) == subject)
+    return replace(state, principals={**state.principals, subject: replace(cast(Principal, member), anchor=by)})
 
 
 Transition = Callable[[OrgState, Body, int, _Context], OrgState]
@@ -505,6 +503,7 @@ _OTHERS: dict[str, Transition] = {
     "rotate": lambda state, body, _s, _c: _rotate(state, body),
     "support_grant": lambda state, body, seq, _c: _support_grant(state, body, seq),
     "support_revoke": lambda state, body, _s, _c: _support_revoke(state, body),
+    "trust": lambda state, body, _s, _c: _trust(state, body),
 }
 
 

@@ -170,59 +170,57 @@ def test_genesis_and_accept_record_the_agent_that_signed_them() -> None:
     assert set(agent_member("bot2", "bob", 1)) == {"id", "pub", "gen", "cert"}
 
 
-def test_a_later_agent_add_of_the_user_anchors_its_membership_anew() -> None:
-    """ADR-082 section 9.1 as amended: a re-pairing (the successor added by the user or by itself) never ends the
-    consent of an org the former agent joined; a membership the user joined by its own key needs no anchor; an org
-    joined by an agent its owner revoked never consents again."""
-    log = _verify(agents_builder().entries)
-    alice, bob, carol, device = pid("alice"), pid("bob"), pid("carol"), pid("device")
-    joined = log.state_at(12).principals[bob]
-    assert (joined.join_agent, joined.anchor) == (pid("bot2"), None)
-    anchored = log.state_at(13).principals[bob]  # bob added bot5 with his own key
-    assert (anchored.join_agent, anchored.anchor) == (pid("bot2"), bob)
-    projected = [
-        next(
-            m
-            for m in cast(list[dict[str, object]], log.state_at(s).projection()["members"])
-            if m["principal_id"] == bob
-        )
-        for s in (12, 13)
-    ]
-    assert "anchor" not in projected[0]
-    assert projected[1]["anchor"] == bob
-    own = log.state_at(12).principals[carol]  # carol joined herself; bot4 adding itself anchors nothing
-    assert (own.join_agent, own.anchor) == (None, None)
-    rejoined = log.state.principals[bob]  # the rejoin through bot5 is its own proof
-    assert (rejoined.join_agent, rejoined.anchor) == (pid("bot5"), None)
-    # alice's successor adds itself to the org `bot` joined for her: the org's devices read her `CK` again
+def test_only_the_users_explicit_confirmation_anchors_a_membership_an_agent_joined() -> None:
+    """ADR-082 section 9.1 as amended: an org that a since revoked agent joined for alice consents again only after
+    alice (or her current agent acting for her) confirmed it with `trust`; an `agent_add` - the successor adding
+    itself or the re-pair batch - never confirms, and a removal of the old agent by its owner blocks nothing."""
+    alice, device = pid("alice"), pid("device")
     other = _verify(other_org_builder().entries).state
-    assert device not in wraps.cred_readers([log.state, other], alice)
-    by_itself = agents_builder()
-    by_itself.agent_add("bot6", "bot6", "alice", 2)  # 20
-    state = _verify(by_itself.entries).state
-    assert (state.principals[alice].join_agent, state.principals[alice].anchor) == (pid("bot"), pid("bot6"))
-    assert wraps.cred_readers([state, other], alice) == {alice, pid("bot6"), device}
-    # ...and once that agent is superseded too (generation 3 elsewhere), the consent waits for the next anchor
-    newer = other_org_builder()
-    newer.agent_add("alice", "bot7", "alice", 3)
-    newest = _verify(newer.entries).state
-    assert device not in wraps.cred_readers([state, newest], alice)
-    # alice adds her successor with her own key: that anchor stays, also against a later agent adding itself
-    by_user = agents_builder()
-    by_user.agent_add("alice", "bot6", "alice", 2)  # 20
-    by_user.agent_add("bot7", "bot7", "alice", 3)  # 21
-    kept = _verify(by_user.entries).state
-    assert kept.principals[alice].anchor == alice
-    assert wraps.cred_readers([kept, newest], alice) == {alice, pid("bot7"), device}
-    # the agent that joined for alice was revoked by her: no later `agent_add`, hers or an agent's, brings it back
-    for adder in ("alice", "bot6"):
-        revoked = agents_builder()
-        revoked.add("remove", "alice", subject=pid("bot"))  # 20
-        revoked.agent_add(adder, "bot6", "alice", 2)  # 21
-        cut = _verify(revoked.entries).state
-        assert cut.principals[pid("bot")].removed_by_owner
-        assert cut.principals[alice].anchor == pid(adder)
-        assert wraps.cred_readers([cut], alice) == wraps.cred_readers([cut, other], alice) == {alice, pid("bot6")}
+    plain = _verify(agents_builder().entries).state
+    assert plain.principals[alice].anchor is None
+    confirmed = {}
+    for adder in ("bot6", "alice"):  # the successor adds itself, or the re-pair batch adds it
+        log = agents_builder()
+        log.agent_add(adder, "bot6", "alice", 2)  # 20
+        state = _verify(log.entries).state
+        assert state.principals[alice].anchor is None
+        assert device not in wraps.cred_readers([state, other], alice)
+        assert wraps.unconfirmed([state, other], alice) == [ORG_ID]
+        log.add("trust", adder, subject=alice)  # 21, the person confirmed the org by name
+        trusted = _verify(log.entries)
+        assert trusted.state.principals[alice].anchor == pid(adder)
+        assert wraps.cred_readers([trusted.state, other], alice) == {alice, pid("bot6"), device}
+        assert wraps.unconfirmed([trusted.state, other], alice) == []
+        projected = next(
+            m
+            for m in cast(list[dict[str, object]], trusted.state.projection()["members"])
+            if m["principal_id"] == alice
+        )
+        assert projected["anchor"] == pid(adder)
+        confirmed[adder] = trusted.state
+    # an anchor of an agent that is superseded in turn confirms nothing any more; the user's own confirmation stays
+    third = other_org_builder()
+    third.agent_add("alice", "bot7", "alice", 3)
+    superseding = _verify(third.entries).state
+    assert device not in wraps.cred_readers([confirmed["bot6"], superseding], alice)
+    assert device in wraps.cred_readers([confirmed["alice"], superseding], alice)
+    # the clean-up removed `bot` by its owner: the explicit confirmation still makes the org consent again
+    cleaned = agents_builder()
+    cleaned.add("remove", "alice", subject=pid("bot"))  # 20
+    cleaned.agent_add("alice", "bot6", "alice", 2)  # 21
+    assert device not in wraps.cred_readers([_verify(cleaned.entries).state, other], alice)
+    cleaned.add("trust", "alice", subject=alice)  # 22
+    assert device in wraps.cred_readers([_verify(cleaned.entries).state, other], alice)
+    # nobody else confirms for alice: another member, an admin for another user, an agent of another user
+    for by, subject in (("bob", "alice"), ("alice", "bob"), ("bot5", "alice"), ("alice", "device")):
+        foreign = agents_builder()
+        foreign.add("trust", by, subject=pid(subject))
+        with pytest.raises(CryptoError) as refused:
+            _verify(foreign.entries)
+        assert refused.value.code == "log_rights", (by, subject)
+    # a membership joined by the user's own key or an agent that is not revoked needs no confirmation
+    assert wraps.unconfirmed([plain], alice) == []
+    assert wraps.unconfirmed([plain, other], pid("bob")) == []
 
 
 def test_the_agents_log_is_appended_at_the_hub() -> None:

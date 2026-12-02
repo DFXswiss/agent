@@ -56,7 +56,7 @@ from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.invites import audit_invite_use
 from agent_hub.crypto.encoding import b64u_decode, canonical
 from agent_hub.crypto.errors import CryptoError
-from agent_hub.device.features import LOG_ORG_ASSIGN, LOG_SUPPORT, outdated_devices
+from agent_hub.device.features import LOG_ORG_ASSIGN, LOG_SUPPORT, LOG_TRUST, outdated_devices
 from agent_hub.errors import ERROR_STATUSES, HubError
 from agent_hub.events.store import StoredEvent, append_events
 from agent_hub.log.batch import BatchResult, check_batch
@@ -311,6 +311,7 @@ def require_org_assign_feature(
 
 
 SUPPORT_TYPES = frozenset({"support_grant", "support_revoke"})
+TRUST_TYPES = frozenset({"trust"})
 
 
 def require_support_feature(
@@ -318,14 +319,28 @@ def require_support_feature(
 ) -> None:
     """ADR-096: `409 peer_outdated` (with `detail.devices`) for a batch with a support entry while an active device of
     the org has not announced `log.support`, and for a batch that adds a device (other than by its own `accept`) to an
-    org whose log already holds one: an older runner would stop at the unknown entry type."""
-    if not any(cast(Body, entry["body"])["type"] in SUPPORT_TYPES for entry in after.entries):
+    org whose log already holds one: an older runner would stop at the unknown entry type. The same for `trust` and
+    `log.trust` (ADR-082 section 9.1 as amended)."""
+    for types, feature in ((SUPPORT_TYPES, LOG_SUPPORT), (TRUST_TYPES, LOG_TRUST)):
+        _require_entry_feature(connection, before, after, bodies, types=types, feature=feature)
+
+
+def _require_entry_feature(
+    connection: Connection,
+    before: VerifiedLog,
+    after: VerifiedLog,
+    bodies: Sequence[Body],
+    *,
+    types: frozenset[str],
+    feature: str,
+) -> None:
+    if not any(cast(Body, entry["body"])["type"] in types for entry in after.entries):
         return
     accepted = {str(body["subject"]) for body in bodies if body["type"] == "accept" and body.get("kind") == DEVICE}
     devices = members(after.state)[1] - accepted
-    if not any(body["type"] in SUPPORT_TYPES for body in bodies):
+    if not any(body["type"] in types for body in bodies):
         devices -= members(before.state)[1]
-    outdated = outdated_devices(connection, devices, LOG_SUPPORT)
+    outdated = outdated_devices(connection, devices, feature)
     if outdated:
         raise HubError("peer_outdated", detail={"devices": outdated[:MAX_DETAIL_DEVICES]})
 

@@ -1311,6 +1311,10 @@ stored credentials (§8.2) shows the record with its length.
   only a hint; the state shown is always the hub's list.
 - An agent that runs in a session on DFX hardware (`session_id`) is shown "On DFX hardware, in a session of one of your
   tasks"; it is revoked with the reason `session_ended` when the session ends (`11-agent-access.md` §11).
+- "Organizations to confirm" (ADR-082 §9.1 as amended, `core/org/trust.ts`): the orgs an agent the user replaced or
+  disconnected had joined for the user (`unconfirmed` over the verified logs), each by its verified name; "Confirm"
+  opens a dialog that names the org again, and only its confirm button appends the user's `trust` entry. Until then
+  the org's devices are no readers of the user's credential key; the catch-up job then wraps it to them.
 - The audit view (§9.2) marks rows with `agent_id` "by agent <name>" ("by agent" when the name is not the user's).
 - "Security activity" (`GET /v1/me/audit`) is a windowed list like §9.2 (100 rows at first, 50 per move or page, at
   most 200 rendered, "Load more" with the hub's cursor).

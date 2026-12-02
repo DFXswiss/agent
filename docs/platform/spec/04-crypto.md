@@ -241,6 +241,7 @@ Entry hash = `b64u(SHA-256(canonical(entry)))` (whole entry including signatures
 | `remove` | `subject` (user, device or agent) | admin, or `subject == by` (leave), or for an agent: its user or the user's agent (`acting(by)` is the parent); at least one admin must remain; removing a user removes its agent at the same `seq` (ADR-082) |
 | `agent_add` **(new, ADR-082)** | `subject` (agent ID), `user`, `pub{kem,sig}`, `gen`, `cert` | the user or the agent itself (`by == subject`, signed with `pub.sig`); `user` an active user; `cert = Ed25519_user(P‖"agent-cert\0"‖canonical({agent,gen,pub,user,v:1}))` valid under the user's key; `subject` never a principal of the org except the same agent returning with its user and its own `gen`; `gen` greater than every other agent generation of that user in the log; an active agent of the user with a lower `gen` is removed by this entry (its R owed in the batch); otherwise `log_agent` |
 | `rotate` | `scope` org\|wg, `scope_id`, `epoch` (= current + 1) | org: admin; wg: admin or wg writer |
+| `trust` **(new, ADR-082 §9.1 as amended)** | `subject` | `acting(by) == subject` (the user itself or its active agent); `subject` an active user member; sets `anchor` of `subject` to `by`, the person's explicit confirmation of the org (below); the hub also requires that every active device member announced `log.trust` |
 | `support_grant` **(new, ADR-096)** | `wg`, `access` read\|write | an admin or a user with effective `write` on `wg` (`acting(by)`); `wg` exists and is not archived; `access` differs from the active release (a new grant changes read ↔ write) |
 | `support_revoke` **(new, ADR-096)** | `wg` | an admin or a user with effective `write` on `wg`; an active release of `wg` (archived workgroups included); R = {(`wg`, `wg`)} always |
 | `admit` **(new, ADR-060)** | `subject`, `pub{kem,sig}`, `platform_seq`, `id_sig` (`""` or 64-byte b64u), `by_platform_seq`, `by_id_sig` (`""` or 64-byte b64u), `role` admin\|member, `wgs{wg: read\|write}` | admin; every `wgs` workgroup writable and not the default one (`log_rights`); then (`log_admit`) `subject` not an active principal (a former **user** with the same keys may be admitted again) and two identity anchors in the platform log (§4.8): the subject's `pub` at `platform_seq` with `id_sig`, and the admitting admin's keys (state before the entry) at `by_platform_seq` with `by_id_sig`; no platform state: `log_admit`. Effect as `accept` of a user invitation with `role` and `wgs`, but the principal has **not consented** (below). At the hub additionally: `pub` is the subject's registered identity of an active user, certifications still valid (`log_admit`), the batch wraps the current org epoch and default-workgroup epoch for the subject (`log_admit`), every active device of the org announced `log.admit` (`409 peer_outdated`) |
@@ -255,11 +256,11 @@ agent's key and adds the agent with the `agent_add` rule. An agent principal has
 (`acting(by)` for every right of an author; never for `subject`), is a reader of every scope its user reads and of the
 user's `cred` scope, and never has a role, access or assignment of its own. `revoked_agents(states)` – superseded by a
 higher generation in any log, or removed other than with its user – are no credential readers, and an org whose user
-entry was signed by such an agent gives no consent – unless that agent was only superseded (never removed by its
-owner in any log) and a later `agent_add` of the user in that log anchored the membership anew: `anchor` is that
-entry's signer (the user, or the added agent; an anchor of the user's own key stays), and the consent is judged by it,
-the user or an agent that is not revoked (ADR-082 §9.1, amendment). A join agent removed by its owner never lets its
-org consent again; once a successor anchored the membership, only leaving the org withdraws that consent.
+entry was signed by such an agent gives no consent – until the user confirms that org explicitly: `trust {subject}`
+sets `anchor` to its signer (the user, or the user's current agent), and the consent is then judged by the anchor, the
+user or an agent that is not revoked (`anchored`; ADR-082 §9.1 as amended). No `agent_add` sets an anchor - neither the
+agent's own nor the user's re-pair batch - and nor does the removal of a revoked agent; `unconfirmed(states, owner)`
+names the orgs that wait for the confirmation.
 
 **Support (ADR-096):** a person of the **support roster** of the verifier's platform state (§4.8) reads every epoch
 of a workgroup with an active release (W2 recipient, §6.3; wrapped by a holder of the org, never by support) and, under

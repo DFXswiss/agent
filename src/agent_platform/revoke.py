@@ -1,11 +1,10 @@
 """Real revocation of an agent (ADR-082 sections 4 and 9; twin of the web client's revocation and its background
 clean-up).
 
-- `agents revoke --id <agent>` of another agent of the user (an old orchestrator): the agent is removed from every log
-  of the user in which it is still active (`remove{subject: agent}` with the rotation of its R and the wraps of the new
-  epochs for every remaining reader, `membership.submit`), so the logs record the revocation by its owner (ADR-082
-  section 9.1 as amended), then the hub refuses its key (`DELETE /v1/me/agents/{id}`, also when a removal failed),
-  then the user's `CK` is rotated and the user's records are re-encrypted
+- `agents revoke --id <agent>` of another agent of the user (an old orchestrator): the hub refuses its key at once
+  (`DELETE /v1/me/agents/{id}`), then the agent is removed from every log of the user in which it is still active
+  (`remove{subject: agent}` with the rotation of its R and the wraps of the new epochs for every remaining reader,
+  `membership.submit`), then the user's `CK` is rotated and the user's records are re-encrypted
   (`credkey.rotate_if_owed`: the agent was a credential reader and lost it). Nothing new is wrapped to its key.
 - `agents revoke --id <this agent>`: an agent with its own identity first leaves every log in which it is active
   (`remove{subject: self, by: self}`: its R becomes `pending` and is rotated by its user's other clients or the
@@ -14,10 +13,7 @@ clean-up).
 - `cleanup`, an upkeep step before every writing command (`upkeep.prepare`): every agent of the user other than this
   one that is still active in a verified log but revoked - superseded or removed in any verified log
   (`revoked_agents`), or revoked at the hub (`GET /v1/me/agents`, read only when such an agent exists) - is removed
-  from that log with its R, as the browser's background job does; except an agent this one replaces instead
-  (`selfadd.replaceable`: only superseded, in a log where this agent may be added, `selfadd.can_add`; the next upkeep
-  step adds this agent there), since a removal counts as a revocation (ADR-082 section 9.1 as amended). The agents
-  `agents revoke` names are removed in any case, and only they.
+  from that log with its R, as the browser's background job does.
 
 An account that holds the user's identity (mode "user") is no principal of the logs: revoking itself only revokes it
 at the hub.
@@ -27,7 +23,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from agent_platform import credkey, membership, selfadd
+from agent_platform import credkey, membership
 from agent_platform.account import OWN, Account
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of, uuid_argument
@@ -92,13 +88,11 @@ def cleanup(account: Account, only: set[str] | None = None) -> list[dict[str, An
     revoked = set(revoked_agents(log.state for log in logs)) | (only or set())
     if any(agent not in revoked for agents in others.values() for agent in agents):
         revoked |= _hub_revoked(account)
-    replace = selfadd.replaceable(account, logs) - (only or set())
-    by_org = {log.state.org: log for log in logs}
     return [
         {**remove(account, org, agent), "agent_id": agent}
         for org, agents in sorted(others.items())
         for agent in agents
-        if agent in revoked and not (agent in replace and selfadd.can_add(account, by_org[org]))
+        if agent in revoked
     ]
 
 
@@ -121,11 +115,8 @@ def agents_revoke(account: Account, agent: str | None, every: bool) -> dict[str,
     result: dict[str, Any] = {}
     if agent is not None and not itself:
         target = uuid_argument(agent)
-        try:  # the logs record the revocation first (ADR-082 section 9.1 as amended); the key is refused in any case
-            removed = cleanup(account, {target})
-        finally:
-            account.call("DELETE", f"/v1/me/agents/{segment(target)}")
-        result = {"revoked": 1, "agent_id": target, "removed": removed}
+        account.call("DELETE", f"/v1/me/agents/{segment(target)}")
+        result = {"revoked": 1, "agent_id": target, "removed": cleanup(account, {target})}
     if every:
         result = {
             "removed": cleanup(account, {a for found in _others(account, _logs(account)).values() for a in found})

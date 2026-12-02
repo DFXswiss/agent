@@ -5,26 +5,6 @@
 import { describe, expect, it } from 'vitest';
 import { agentChanges, fetchAgentRows, loadAgents } from '../../../src/core/agents/list';
 import { revokeAgent, revokeAllAgents } from '../../../src/core/agents/revoke';
-import { disconnectedAgents } from '../../../src/core/agents/disconnected';
-import { type AgentEntry, setAgents } from '../../../src/core/store/slices/agents';
-
-const listedEntry: AgentEntry = {
-  agentId: 'x',
-  state: 'active',
-  label: null,
-  createdAt: 'x',
-  confirmedAt: 'x',
-  claimedAt: null,
-  lastUsedAt: null,
-  revokedAt: null,
-  replaces: null,
-  remote: false,
-  ownIdentity: true,
-  heldIdentity: false,
-  gen: 1,
-  revokedReason: null,
-  sessionId: null,
-};
 import { sealLabel } from '../../../src/core/crypto/agent';
 import { Identity } from '../../../src/core/crypto/keys';
 import { HubError } from '../../../src/core/net/signedFetch';
@@ -155,7 +135,7 @@ describe('loadAgents', () => {
 });
 
 describe('revoking', () => {
-  it('runs the log job of every org first, then disconnects one or all, then reloads', async () => {
+  it('disconnects one or all, reloads and runs the log job of every org right after it', async () => {
     const calls: string[] = [];
     let answer: unknown = { revoked: 2 };
     const w = await agentWorld((method, target) => {
@@ -174,42 +154,15 @@ describe('revoking', () => {
     answer = {};
     expect(await revokeAllAgents(context)).toBe(0);
     expect(calls.slice(0, 8)).toEqual([
-      'log org-a',
-      'log org-b',
       `DELETE /v1/me/agents/${AGENT}`,
       'GET /v1/me/agents',
       'log org-a',
       'log org-b',
       'DELETE /v1/me/agents',
       'GET /v1/me/agents',
+      'log org-a',
+      'log org-b',
     ]);
-    expect(disconnectedAgents().has(AGENT)).toBe(true);
-  });
-
-  it('revokes at the hub also when the clean-up fails, then passes the failure on', async () => {
-    const calls: string[] = [];
-    const w = await agentWorld((method, target) => {
-      calls.push(`${method} ${target}`);
-      return method === 'GET' ? { agents: [] } : { revoked: 1 };
-    });
-    ensureOrg(w.store, 'org-a');
-    const context = {
-      ...w.context,
-      refreshLog: async () => {
-        throw new Error('log');
-      },
-    };
-    await expect(revokeAgent(context, AGENT)).rejects.toThrow('log');
-    await expect(revokeAllAgents(context)).rejects.toThrow('log');
-    expect(calls).toEqual([`DELETE /v1/me/agents/${AGENT}`, 'DELETE /v1/me/agents']);
-  });
-
-  it('notes every listed agent as disconnected before it disconnects all', async () => {
-    const w = await agentWorld((method) => (method === 'GET' ? { agents: [] } : { revoked: 1 }));
-    const listed = { ...listedEntry, agentId: 'listed-agent' };
-    setAgents(w.store, [listed]);
-    expect(await revokeAllAgents({ ...w.context, refreshLog: async () => true })).toBe(1);
-    expect(disconnectedAgents().has('listed-agent')).toBe(true);
   });
 });
 
