@@ -4,8 +4,9 @@
 //   an archived field shows only where the task holds a value; a value whose field or option is archived, or that no
 //   longer fits the definition, is shown with a hint and kept until someone changes it;
 // - a unique text field: before a value is written every task of the topic in the readable workgroups is scanned
-//   (`findHolders`); a value another task holds is refused, and a value two tasks hold already (a race) shows
-//   "not unique";
+//   (`checkUnique`); a value another task holds is refused, as is any value when the scan could not finish, and a value
+//   two tasks hold already (a race) shows "not unique";
+// - an archived field takes no new value; "Clear" removes the value it holds;
 // - the values of fields the topic does not define (the task moved to another topic) under "Fields of another topic";
 // - "Fields of this topic" opens the definitions (`FieldsDialog.tsx`), any member;
 // - the labels as chips, "Edit labels" for writers and "Manage labels" (`LabelsDialog.tsx`).
@@ -14,6 +15,7 @@ import { readableWorkgroups } from '../../../core/tasks/overview';
 import {
   type FieldDef,
   type FieldValue,
+  checkUnique,
   findHolders,
   inputValue,
   withLabels,
@@ -34,6 +36,7 @@ import {
   useDefsByTopic,
   useLabels,
   useTaskFieldSet,
+  valueError,
   valueHints,
   valueText,
 } from '../tasks/fieldkit';
@@ -103,11 +106,7 @@ function FieldLine({
       const next = inputValue(def, input, value);
       const topic = taskTopic(row);
       if (def.unique === true && typeof next === 'string' && topic !== null) {
-        const holders = await findHolders(app.tasks, { wgs, topic, field: def.id, value: next, task: row.task_id });
-        if (holders.tasks.length > 0) {
-          setCode('duplicate');
-          return;
-        }
+        await checkUnique(app.tasks, { wgs, topic, field: def.id, value: next, task: row.task_id });
       }
       await onSave(next);
       setRaw(null);
@@ -149,6 +148,19 @@ function FieldLine({
               data-testid="task.custom.edit"
             >
               {t('ticketing.value.edit')}
+            </button>
+          )}
+          {/* an archived field takes no new value, but the one it holds can be cleared */}
+          {writer && def.archived === true && value !== undefined && (
+            <button
+              type="button"
+              className={BUTTON}
+              disabled={busy}
+              onClick={() => void save('')}
+              aria-label={t('ticketing.value.clear-named', { name: def.name })}
+              data-testid="task.custom.clear"
+            >
+              {t('ticketing.value.clear')}
             </button>
           )}
         </dd>
@@ -194,11 +206,7 @@ function FieldLine({
       )}
       {code !== null && (
         <p className="text-sm text-red-800" role="alert" data-testid="task.custom.error" data-code={code}>
-          {code === 'duplicate'
-            ? t('ticketing.value.duplicate')
-            : code === 'request_invalid'
-              ? t('ticketing.value.invalid')
-              : t('ticketing.value.failed', { reason: error(code).title })}
+          {valueError(t, (failed) => error(failed).title, code)}
         </p>
       )}
     </div>

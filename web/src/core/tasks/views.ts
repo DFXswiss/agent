@@ -17,7 +17,7 @@ import type { EventEntry } from '../store/slices/events';
 import { orgEntry } from '../store/slices/orgs';
 import type { StoreState } from '../store/store';
 import { isDate } from './fields';
-import { COLLAPSED_MAX, isGroupBy } from './grouping';
+import { collapsedKeys, isGroupBy } from './grouping';
 import { refEntries, writeOrgEvent } from './org-events';
 import { pullOnce, type TasksContext } from './pull';
 import { SendError } from './send';
@@ -203,7 +203,7 @@ export function parseView(body: unknown): ViewBody | null {
     sort: parseSort(body.sort),
     widths: widths as Record<string, number>,
     groupBy: isGroupBy(body.group_by) ? body.group_by : null,
-    collapsed: isGroupBy(body.group_by) ? texts(body.collapsed) : [],
+    collapsed: isGroupBy(body.group_by) ? collapsedKeys(texts(body.collapsed)) : [],
   };
 }
 
@@ -264,19 +264,23 @@ export async function saveView(context: TasksContext, org: string, view: ViewBod
 }
 
 /** The body as written: the fields of `ViewBody`, the contract's filters and an order always (the default one). */
-const viewBody = (view: ViewBody) => ({
-  name: view.name,
-  shared: view.shared,
-  mode: view.mode,
-  filters: filtersBody(view.filters),
-  columns: view.columns,
-  sort: view.sort ?? DEFAULT_SORT,
-  widths: view.widths,
-  // the grouping only when one is chosen, its collapsed groups only when there are some (at most COLLAPSED_MAX)
-  ...(view.groupBy !== null && { group_by: view.groupBy }),
-  ...(view.groupBy !== null &&
-    view.collapsed.length > 0 && { collapsed: [...new Set(view.collapsed)].slice(0, COLLAPSED_MAX) }),
-});
+function viewBody(view: ViewBody) {
+  // the grouping only when one of the contract is chosen, its collapsed groups (contract keys, each once, at most
+  // COLLAPSED_MAX) only when there are some
+  const grouped = isGroupBy(view.groupBy);
+  const collapsed = grouped ? collapsedKeys(view.collapsed) : [];
+  return {
+    name: view.name,
+    shared: view.shared,
+    mode: view.mode,
+    filters: filtersBody(view.filters),
+    columns: view.columns,
+    sort: view.sort ?? DEFAULT_SORT,
+    widths: view.widths,
+    ...(grouped && { group_by: view.groupBy }),
+    ...(collapsed.length > 0 && { collapsed }),
+  };
+}
 
 /** Deletes the own view (a newer version with `deleted: true`). */
 export async function deleteView(context: TasksContext, org: string, view: SavedView): Promise<void> {

@@ -9,7 +9,7 @@ import { useId, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   EMPTY_SET,
-  findHolders,
+  checkUnique,
   inputValue,
   sameSet,
   type TaskFieldSet,
@@ -22,7 +22,7 @@ import { sendErrorCode } from '../../../core/tasks/send';
 import { type PreparedCapture, prepareCapture, sendCapture } from '../../../core/tasks/tickets';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
-import { FieldInput, type RawValue, rawOf, useFieldDefs, useLabels } from './fieldkit';
+import { FieldInput, type RawValue, rawOf, useFieldDefs, useLabels, valueError } from './fieldkit';
 import { useOrgView } from './hooks';
 import { LabelPicker } from './LabelsDialog';
 import { EMPTY_VALUES, INPUT, TicketForm, type TicketValues } from './TicketForm';
@@ -84,17 +84,7 @@ export function CaptureForm({
         const value = set.values[def.id];
         if (def.unique !== true || typeof value !== 'string' || state === null || userId === null) continue;
         const wgsOfOrg = readableWorkgroups(state, userId);
-        const holders = await findHolders(app.tasks, {
-          wgs: wgsOfOrg,
-          topic: values.topic,
-          field: def.id,
-          value,
-          task: null,
-        });
-        if (holders.tasks.length > 0) {
-          setCode('duplicate');
-          return;
-        }
+        await checkUnique(app.tasks, { wgs: wgsOfOrg, topic: values.topic, field: def.id, value, task: null });
       }
       const prepared =
         kept?.input === input
@@ -231,11 +221,10 @@ export function CaptureForm({
       )}
       {code !== null && (
         <p className="text-sm text-red-800" role="alert" data-testid="tickets.capture.error" data-code={code}>
-          {code === 'duplicate'
-            ? t('ticketing.value.duplicate')
-            : code === 'request_invalid'
-              ? t('tickets.capture.invalid')
-              : t('tickets.capture.failed', { reason: error(code).title })}
+          {valueError(t, (failed) => error(failed).title, code, {
+            invalid: 'tickets.capture.invalid',
+            failed: 'tickets.capture.failed',
+          })}
         </p>
       )}
       <div className="flex flex-wrap gap-2">

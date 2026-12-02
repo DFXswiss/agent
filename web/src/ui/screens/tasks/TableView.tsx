@@ -24,7 +24,8 @@ import type { OrgState } from '../../../core/log/state';
 import {
   type FieldDef,
   type FieldValue,
-  findHolders,
+  checkUnique,
+  duplicateTasks,
   inputValue,
   loadTaskFields,
   selectTaskFields,
@@ -83,7 +84,7 @@ import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { personName } from '../../names/names';
 import { useAppEnv } from '../../shell/context';
-import { FieldInput, type RawValue, rawOf, valueHints, valueText } from './fieldkit';
+import { FieldInput, type RawValue, rawOf, valueError, valueHints, valueText } from './fieldkit';
 import { useDirectories } from './hooks';
 import { LabelPicker } from './LabelsDialog';
 import { scanPages, useSearchScan } from './scan';
@@ -548,17 +549,7 @@ function CellEditor({
       if (field !== null) {
         const next = inputValue(field, raw, value ?? undefined);
         if (field.unique === true && typeof next === 'string') {
-          const holders = await findHolders(app.tasks, {
-            wgs,
-            topic: row.topic_id!,
-            field: field.id,
-            value: next,
-            task: row.task_id,
-          });
-          if (holders.tasks.length > 0) {
-            setCode('duplicate');
-            return;
-          }
+          await checkUnique(app.tasks, { wgs, topic: row.topic_id!, field: field.id, value: next, task: row.task_id });
         }
         await writeTaskFields(app.tasks, row, withValue(set, field.id, next));
       } else if (column === 'labels') {
@@ -679,11 +670,7 @@ function CellEditor({
       </div>
       {code !== null && (
         <p className="text-xs text-red-800" role="alert" data-testid="table.edit.error" data-code={code}>
-          {code === 'duplicate'
-            ? t('ticketing.value.duplicate')
-            : code === 'request_invalid'
-              ? t('ticketing.value.invalid')
-              : t('ticketing.value.failed', { reason: error(code).title })}
+          {valueError(t, (failed) => error(failed).title, code)}
         </p>
       )}
     </form>
@@ -802,7 +789,25 @@ export function TableView(props: TableViewProps) {
       sort.direction,
     );
   }, [view.rows, sort, columns, cells, names, t]);
-  const shown = useMemo(() => sorted.slice(0, TABLE_ROWS), [sorted]);
+  // a unique text column: the loaded rows whose value another loaded row holds too (two writers at the same moment,
+  // ADR-455 section 2) show "not unique", and "Only not unique" keeps just them
+  const duplicates = useMemo(
+    () =>
+      new Map(
+        columns.flatMap((column, index): [string, ReadonlySet<string>][] =>
+          names.field(column)?.unique === true
+            ? [[column, duplicateTasks(view.rows.map((row) => [row.task_id, cells.get(row.task_id)![index]]))]]
+            : [],
+        ),
+      ),
+    [columns, names, cells, view.rows],
+  );
+  const [onlyDuplicates, setOnlyDuplicates] = useState<readonly string[]>([]);
+  const shown = useMemo(() => {
+    const kept = onlyDuplicates.filter((column) => duplicates.has(column));
+    const rows = sorted.filter((row) => kept.every((column) => duplicates.get(column)!.has(row.task_id)));
+    return rows.slice(0, TABLE_ROWS);
+  }, [sorted, onlyDuplicates, duplicates]);
   // the grouping (ADR-455 section 5a): the shown rows in groups, each keeping the table's order
   const group = props.group ?? null;
   const groupBy = group?.by ?? null;
@@ -851,7 +856,10 @@ export function TableView(props: TableViewProps) {
           const value = values[index] ?? null;
           const field = names.field(column);
           const text = cellText(t, names, row, column, value);
-          const hints = field !== null && value !== null ? valueHints(field, value as FieldValue) : [];
+          const hints = [
+            ...(field !== null && value !== null ? valueHints(field, value as FieldValue) : []),
+            ...(duplicates.get(column)?.has(row.task_id) === true ? ['duplicate'] : []),
+          ];
           const edit = writer && (EDITABLE.has(column) || (field !== null && field.archived !== true));
           const open = editing?.task === row.task_id && editing.column === column;
           return (
@@ -986,6 +994,24 @@ export function TableView(props: TableViewProps) {
                     labelFilter={props.labelFilter}
                     onLabelFilter={props.onLabelFilter}
                   />
+                  {duplicates.has(column) && (
+                    <label className="flex min-h-11 items-center gap-1 text-xs">
+                      <input
+                        type="checkbox"
+                        className="h-5 w-5"
+                        checked={onlyDuplicates.includes(column)}
+                        onChange={(event) =>
+                          setOnlyDuplicates(
+                            event.target.checked
+                              ? [...onlyDuplicates, column]
+                              : onlyDuplicates.filter((item) => item !== column),
+                          )
+                        }
+                        data-testid="table.filter.duplicates"
+                      />
+                      {t('ticketing.table.duplicates')}
+                    </label>
+                  )}
                 </td>
               ))}
             </tr>

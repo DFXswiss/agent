@@ -303,14 +303,17 @@ describe('the view body', () => {
     for (const [sort, expected] of sorts) expect(parseView({ ...BODY, sort })!.sort).toEqual(expected);
   });
 
-  it('reads the grouping and its collapsed groups (ADR-455 section 5a); none without a known grouping', () => {
-    expect(parseView({ ...WRITTEN, group_by: 'topic', collapsed: ['t1', 5, 'none'] })).toMatchObject({
+  it('reads the grouping and its collapsed groups (ADR-455 section 5a); none without a grouping of the contract', () => {
+    expect(parseView({ ...WRITTEN, group_by: 'topic', collapsed: [V1, 5, 't1', 'none', V1] })).toMatchObject({
       groupBy: 'topic',
-      collapsed: ['t1', 'none'],
+      collapsed: [V1, 'none'],
     });
-    expect(parseView({ ...WRITTEN, group_by: 'field:f1' })).toMatchObject({ groupBy: 'field:f1', collapsed: [] });
-    for (const group_by of ['kanban', 'field:', 7]) {
-      expect(parseView({ ...WRITTEN, group_by, collapsed: ['t1'] })).toMatchObject({ groupBy: null, collapsed: [] });
+    expect(parseView({ ...WRITTEN, group_by: `field:${V2}`, collapsed: 'x' })).toMatchObject({
+      groupBy: `field:${V2}`,
+      collapsed: [],
+    });
+    for (const group_by of ['kanban', 'field:', 'field:f1', 7]) {
+      expect(parseView({ ...WRITTEN, group_by, collapsed: [V1] })).toMatchObject({ groupBy: null, collapsed: [] });
     }
   });
 
@@ -424,17 +427,24 @@ describe('loading, saving and deleting', () => {
     await deleteView(t.context, t.org, { ...BODY, id: V1, author: t.me.id });
     expect(await sent(2)).toEqual({ ref: V1, body: { ...WRITTEN, deleted: true } });
     expect(await rejects(() => saveView(t.context, t.org, { ...BODY, name: ' ' }))).toBe('request_invalid');
-    // the grouping with its collapsed groups (each once, at most COLLAPSED_MAX); none without collapsed groups
-    const many = Array.from({ length: COLLAPSED_MAX + 5 }, (_, index) => `k${index}`);
-    await saveView(t.context, t.org, { ...BODY, groupBy: 'topic', collapsed: ['t1', 't1', ...many] }, V2);
+    // the grouping with its collapsed groups (contract keys, each once, at most COLLAPSED_MAX = 200)
+    const many = Array.from(
+      { length: COLLAPSED_MAX + 5 },
+      (_, index) => `0190f000-0000-7000-8000-${index.toString(16).padStart(12, '0')}`,
+    );
+    await saveView(t.context, t.org, { ...BODY, groupBy: 'topic', collapsed: ['none', 'none', 'gone', ...many] }, V2);
     expect(await sent(3)).toEqual({
       ref: V2,
-      body: { ...WRITTEN, group_by: 'topic', collapsed: ['t1', ...many].slice(0, COLLAPSED_MAX) },
+      body: { ...WRITTEN, group_by: 'topic', collapsed: ['none', ...many].slice(0, COLLAPSED_MAX) },
     });
-    await saveView(t.context, t.org, { ...BODY, groupBy: 'status', collapsed: [] }, V2);
+    expect(((await sent(3)).body as { collapsed: string[] }).collapsed).toHaveLength(200);
+    // no collapsed groups: none written; only keys of the contract count
+    await saveView(t.context, t.org, { ...BODY, groupBy: 'status', collapsed: ['gone'] }, V2);
     expect(await sent(4)).toEqual({ ref: V2, body: { ...WRITTEN, group_by: 'status' } });
-    // collapsed groups without a grouping are not written
-    await saveView(t.context, t.org, { ...BODY, collapsed: ['t1'] }, V2);
+    // collapsed groups without a grouping, or a grouping the contract does not know, are not written
+    await saveView(t.context, t.org, { ...BODY, collapsed: ['todo'] }, V2);
     expect(await sent(5)).toEqual({ ref: V2, body: WRITTEN });
+    await saveView(t.context, t.org, { ...BODY, groupBy: 'field:f1', collapsed: ['todo'] }, V2);
+    expect(await sent(6)).toEqual({ ref: V2, body: WRITTEN });
   });
 });

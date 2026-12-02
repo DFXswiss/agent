@@ -350,6 +350,14 @@ describe('the table view', () => {
     fireEvent.pointerUp(handle);
     fireEvent.pointerMove(handle, { clientX: 400 });
     expect(seen.config.widths.title).toBe(210);
+    // a browser captures the pointer on the handle (jsdom has no pointer capture)
+    const captured: unknown[] = [];
+    Object.assign(handle, { setPointerCapture: (id: unknown) => captured.push(id) });
+    fireEvent.pointerDown(handle, { clientX: 200, pointerId: 7 });
+    fireEvent.pointerMove(handle, { clientX: 180 });
+    fireEvent.pointerUp(handle);
+    expect(captured).toHaveLength(1);
+    expect(seen.config.widths.title).toBe(190);
     fireEvent.click(screen.getByTestId('table.columns'));
     expect(screen.queryByTestId('table.columns.list')).toBeNull();
   });
@@ -376,6 +384,8 @@ describe('the table view', () => {
       ['Aktiv', B],
       ['Created', A],
       ['Due', A],
+      // a text field sorts by its text
+      ['ID', A],
       ['Labels', A],
       ['#', A],
     ] as const) {
@@ -390,6 +400,32 @@ describe('the table view', () => {
     sortBy('Urgency');
     expect(order()).toEqual([A, B]);
     expect(screen.queryByTestId('table.load-all')).toBeNull();
+  });
+
+  it('marks a unique value two tasks hold as "not unique" and filters for it (ADR-455 section 2)', async () => {
+    const { t } = await world();
+    mount(t);
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    const duplicates = () => screen.queryAllByTestId('table.hint').filter((node) => node.dataset.hint === 'duplicate');
+    expect(duplicates()).toHaveLength(0);
+    // only the unique text column offers the filter
+    const only = screen.getAllByTestId('table.filter.duplicates');
+    expect(only).toHaveLength(1);
+    fireEvent.click(only[0]!);
+    expect(only[0]).toBeChecked();
+    expect(screen.queryAllByTestId('table.row')).toHaveLength(0);
+    // two writers at the same moment: B now holds A's key too (trimmed, any case)
+    act(() =>
+      putEvents(t.store, t.wg, [
+        event(t, t.wg, { kind: 'task.fields', task: B }, { values: { [F.id]: ' sec-001' }, labels: [] }),
+      ]),
+    );
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    expect(duplicates()).toHaveLength(2);
+    expect(duplicates()[0]).toHaveTextContent('not unique');
+    fireEvent.click(screen.getByTestId('table.filter.duplicates'));
+    expect(screen.getByTestId('table.filter.duplicates')).not.toBeChecked();
+    expect(rows()).toHaveLength(2);
   });
 
   it('keeps the rows of a sort by a column that is not shown', async () => {

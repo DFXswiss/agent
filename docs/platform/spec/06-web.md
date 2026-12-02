@@ -669,6 +669,8 @@ switch – a board – can sit beside):
   yes/no fields yes, no or empty – in the browser over the opened values with the bounded search.
 - Inline edit where the user may write the task: status, urgency, person, topic (`PUT /v1/tasks/{task}/fields`), title
   and repository (a new `task.meta`), labels and custom fields (a new `task.fields`, a unique text checked first).
+- A unique text column marks the loaded rows whose value another loaded row holds too (two writers at the same moment)
+  as "not unique", and its header offers "Only not unique" (`table.filter.duplicates`), which keeps just those rows.
 - The list of the owner – ID, Repo, Name, Dringlichkeit, Zuständig, Status, Aktiv – is this table with a topic whose
   fields are "ID" (unique text), "Dringlichkeit" (integer 1–10) and "Aktiv" (yes/no); German column words of the
   built-ins are "Name" (title), "Repo", "Zuständig" (person), "Status", "Prio" (urgency).
@@ -695,9 +697,9 @@ agent of the owner writes for the owner). The body is `body_view_profile` of `co
 set filters (organization and workgroup, state, open-task group, status, urgency, person, topic, GitHub organisation
 and repository, labels – every one of them –, the filters of custom fields, "only mine", the title search), the column
 keys of `view_column` and an order always (the list's order, or the table's sort; the latest activity first when none
-is chosen), and the grouping with its collapsed groups when one is chosen (`group_by`, `collapsed`: the keys of the
-collapsed groups, a code, an ID or `none`); the table's text filters of title, organisation and repository are no part
-of a view.
+is chosen), and the grouping with its collapsed groups when one is chosen (`group_by` of `view_group_by`; `collapsed`:
+at most 200 keys of `view_group_key` – a status or urgency code, a UUID or `none` –, each once, others left out); the
+table's text filters of title, organisation and repository and "Only not unique" are no part of a view.
 
 ### 5.1b Resume notice (task page, KOR-33, ADR-072 §7)
 
@@ -795,9 +797,12 @@ the task keeps working.
   new sealed `task.fields` with the full set of values and labels (`POST /v1/events`); integer (range), single and
   multiple choice, text, date, yes/no. An archived field shows only where the task holds a value; a value whose field
   or option is archived or that no longer fits the definition shows with a hint ("archived field", "archived option",
-  "does not match the field's definition") and is kept. A unique text is checked before it is written: every task of
+  "does not match the field's definition") and is kept. An archived field takes no new value; "Clear"
+  (`task.custom.clear`) removes the one it holds. A unique text is checked before it is written: every task of
   the topic in the readable workgroups is listed (hub filter `topic`, every page) and their `task.fields` opened; a value
-  another task holds (trimmed, any case) is refused, and a value two tasks hold already shows "not unique". Values of
+  another task holds (trimmed, any case) is refused, and when the scan cannot read every task of the topic nothing is
+  written ("could not be checked for uniqueness", also in "Capture task" and the table); a value two tasks hold already
+  shows "not unique". Values of
   fields the current topic does not define stay under "Fields of another topic". "Fields of this topic" opens the
   definitions (any member): add a field (name, type), rename, set the range, mark a text unique, add, rename and
   archive options, archive or restore a field; "Save fields" writes the full set. Labels of the organization (sealed
@@ -806,7 +811,9 @@ the task keeps working.
   "relates to", "duplicates", "is duplicated by") with the other task's number and title; "Remove" for writers
   (`DELETE /v1/tasks/{task}/links/{link}`); "Add link": the kind and a task picked by number or by title (the bounded
   title search of §5.1a over the readable workgroups), `POST /v1/tasks/{task}/links` (the inverse kinds are written on
-  the other task). A hub without the routes (404) shows "The hub does not support links between tasks yet."
+  the other task). A hub without the routes (404) shows "The hub does not support links between tasks yet." The hub's
+  `409 conflict` (the pair is linked so already; a "relates to" link counts in both directions, so its reverse pair is
+  the same link) and `413 quota_exceeded` with `detail.quota.scope` `task` (at most 1000 links per task) read as such.
 - **Pull requests**: the linked pull requests with their state (the list of §5.6).
 - While the workgroup's key is missing (ADR-058 §2) the "being unlocked" line stands above the tab instead of replacing
   it: the metadata stays visible; the title shows as loading and the panel's sealed fields (description, GitHub
@@ -821,8 +828,8 @@ Not a store of its own: the join of the task's audit rows (`GET /v1/orgs/{org}/a
 most 20 pages of 200 rows – beyond that the tab says how far it read) and its verified `task.meta` and `task.fields`
 events (`GET /v1/scopes/{wg}/events?kinds=task.meta,task.fields&task=`). Entries: created, captured or imported
 (`task.create`, with the initial urgency, person and topic of a newer hub; an older task shows them as "not recorded"),
-status, urgency, person and topic (`task.fields` rows: the new value, the old one is the previous value), closed,
-reopened, links added and removed (`task.link`, `task.unlink`), and from the events title, description, GitHub
+status, urgency, person and topic (`task.fields` rows: the new value, the old one is the previous value), closed (the
+status becomes completed unless it was already), reopened (a status leaving completed), links added and removed (`task.link`, `task.unlink`), and from the events title, description, GitHub
 organisation and repository, every custom value (named by the topic's definitions) and the labels. Each entry names
 who (a person from the member directory, an agent marked "by agent", a device, the platform) and when; an event the
 browser holds no key for shows as "locked", never as empty. A link names the other task by its number; the other task

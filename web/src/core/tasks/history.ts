@@ -6,7 +6,8 @@
 //    paged back to the start – at most `HISTORY_PAGES` pages of `HISTORY_LIMIT` rows (`loadHistory` says whether it
 //    reached the start). Used: `task.create` (created, captured or imported, with the initial urgency, person and topic
 //    a newer hub records; without them those are "not recorded"), `task.fields` (status, urgency, person, topic: the new
-//    value; the old one is the previous value in the history), `task.close`, `task.link` and `task.unlink`.
+//    value; the old one is the previous value in the history), `task.close` (the status becomes completed; a later
+//    other status reads as a reopen), `task.link` and `task.unlink`.
 // 2. The task's signed `task.meta` and `task.fields` events (`GET /v1/scopes/{wg}/events?kinds=…&task=`), verified and
 //    opened by the event reader like every event. Consecutive bodies are compared field by field: title, description,
 //    GitHub organisation and repository (a body without a field leaves it unchanged, as a device's title does), every
@@ -50,6 +51,7 @@ export type HistoryValue =
 
 const NONE: HistoryValue = { type: 'none' };
 const UNRECORDED: HistoryValue = { type: 'unrecorded' };
+const COMPLETED: HistoryValue = { type: 'code', value: 'completed' };
 
 /** What changed: an event of the task (`created`, `captured`, `imported`, `closed`, `reopened`, `linked`,
  * `unlinked`, `sealed` for a locked event), a hub field, a sealed field, `labels`, or `field:<id>`. */
@@ -138,7 +140,14 @@ function auditEntries(rows: readonly AuditRow[], people: HistoryPeople): History
         previous.set(field, value);
       }
     } else if (row.action === 'task.close') {
+      // a closed task is completed (ADR-107): its status becomes completed unless a status change said so already,
+      // so a later status other than completed reads as a reopen
       add('closed', NONE, NONE);
+      const status = previous.get('status')!;
+      if (status.type !== 'code' || status.value !== 'completed') {
+        add('status', status, COMPLETED);
+        previous.set('status', COMPLETED);
+      }
     } else if (row.action === 'task.link' || row.action === 'task.unlink') {
       const kind = detail.kind;
       const other = detail.other_task_id;

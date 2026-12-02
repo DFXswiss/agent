@@ -110,6 +110,7 @@ describe('the history tab', () => {
       'Ticket status: Completed → To do',
       'Reopened the task',
       'Closed the task',
+      'Ticket status: To do → Completed',
       'Added the link: is blocked by #12',
       'Removed the link: relates to a task you cannot read',
       'Removed the link: is duplicated by Another task',
@@ -131,7 +132,7 @@ describe('the history tab', () => {
     expect(who()[2]).toBe('An execution device');
     expect(who()[4]).toBe('The platform');
     // an author the directory does not name
-    expect(who()[11]).not.toBe('Ada');
+    expect(who()[12]).not.toBe('Ada');
     expect(screen.getAllByTestId('task.history.by-agent')).toHaveLength(2);
     expect(screen.getAllByTestId('task.history.entry')[0]).toHaveAttribute('data-source', 'audit');
     expect(screen.getAllByTestId('task.history.time')[0]).toHaveAttribute('dateTime', '2026-11-21T12:00:01.000Z');

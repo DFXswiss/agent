@@ -138,6 +138,33 @@ describe('the links of a task', () => {
     expect(screen.queryByTestId('task.links.add')).toBeNull();
   });
 
+  it('says why the hub refused a link: linked so already, or the task has its 1000 links', async () => {
+    const { t, own } = await world();
+    t.client.on(`GET /v1/tasks/${TASK}/links`, () => ({ links: [] }));
+    let refusal = new HubError('conflict', 409);
+    t.client.on(`POST /v1/tasks/${TASK}/links`, () => {
+      throw refusal;
+    });
+    show(t, own);
+    expect(await screen.findByTestId('task.links.empty')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('task.links.open'));
+    fireEvent.change(screen.getByTestId('task.links.search'), { target: { value: 'alpha' } });
+    const pick = async () => {
+      await waitFor(() => expect(screen.getAllByTestId('task.links.candidate')).toHaveLength(1));
+      fireEvent.click(screen.getAllByTestId('task.links.candidate')[0]!);
+      return screen.findByTestId('task.links.error');
+    };
+    // the reverse pair of a "relates to" link is the same link
+    let error = await pick();
+    expect(error).toHaveAttribute('data-code', 'conflict');
+    expect(error).toHaveTextContent('already linked this way. A "relates to" link counts in both directions.');
+    refusal = new HubError('quota_exceeded', 413, { quota: { scope: 'task', limit: 1000 } });
+    fireEvent.click(screen.getAllByTestId('task.links.candidate')[0]!);
+    await waitFor(() => expect(screen.getByTestId('task.links.error')).toHaveAttribute('data-code', 'link_quota'));
+    error = screen.getByTestId('task.links.error');
+    expect(error).toHaveTextContent('A task can have at most 1,000 links.');
+  });
+
   it('explains an older hub, a failed reading, and shows links read-only to a reader', async () => {
     const { t, own } = await world();
     // no route for the links: the hub answers 404

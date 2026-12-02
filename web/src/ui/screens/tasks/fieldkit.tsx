@@ -98,6 +98,31 @@ export function rawOf(def: FieldDef, value: FieldValue | undefined): RawValue {
 
 type T = (key: string, params?: Readonly<Record<string, string | number>>) => string;
 
+/**
+ * The text of a refused value: another task of the topic holds it, the uniqueness could not be checked (not every task
+ * of the topic was read), it does not fit (`invalid`), or the failure's catalog title in `failed`.
+ */
+export function valueError(
+  t: T,
+  title: (code: string) => string,
+  code: string,
+  keys: { readonly invalid: string; readonly failed: string } = {
+    invalid: 'ticketing.value.invalid',
+    failed: 'ticketing.value.failed',
+  },
+): string {
+  switch (code) {
+    case 'duplicate':
+      return t('ticketing.value.duplicate');
+    case 'unique_unchecked':
+      return t('ticketing.value.unchecked');
+    case 'request_invalid':
+      return t(keys.invalid);
+    default:
+      return t(keys.failed, { reason: title(code) });
+  }
+}
+
 /** The text of a value (option labels, yes/no); `def` null: a field no definition names. */
 export function valueText(t: T, def: FieldDef | null, value: FieldValue): string {
   const option = (id: string) => def?.options?.find((item) => item.id === id)?.label ?? t('ticketing.option.unknown');

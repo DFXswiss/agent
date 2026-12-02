@@ -119,6 +119,8 @@ describe('the audit rows', () => {
       ['person', { type: 'person', id: PERSON }, NONE],
       ['topic', NONE, { type: 'topic', id: TOPIC }],
       ['closed', NONE, NONE],
+      // a closed task is completed
+      ['status', code('todo'), code('completed')],
       ['linked', NONE, { type: 'link', side: 'blocked-by', other: OTHER }],
       ['unlinked', { type: 'link', side: 'relates', other: OTHER }, NONE],
     ]);
@@ -160,6 +162,7 @@ describe('the audit rows', () => {
       audit(5, 'task.close', {}, { actor_id: null, actor_kind: 'hub' }),
       audit(6, 'task.close'),
     ];
+    // the oldest close also completes the status (the same row: not by an agent)
     expect(historyEntries(rows, [], people).map((item) => item.byAgent)).toEqual([
       true,
       true,
@@ -167,6 +170,40 @@ describe('the audit rows', () => {
       true,
       false,
       false,
+      false,
+    ]);
+  });
+
+  it('completes the status on a close and reads a later other status as a reopen', () => {
+    const closed = historyEntries(
+      [
+        audit(4, 'task.close'),
+        audit(3, 'task.fields', { status: 'inProgress' }),
+        audit(2, 'task.close'),
+        audit(1, 'task.create', { captured: true }),
+      ],
+      [],
+      people,
+    );
+    expect(brief(closed)).toEqual([
+      ['captured', NONE, NONE],
+      ['closed', NONE, NONE],
+      ['status', code('todo'), code('completed')],
+      ['status', code('completed'), code('inProgress')],
+      ['reopened', NONE, NONE],
+      ['closed', NONE, NONE],
+      ['status', code('inProgress'), code('completed')],
+    ]);
+    // set to completed first (which closes the task): the close adds no second status change
+    const done = historyEntries(
+      [audit(3, 'task.close'), audit(2, 'task.fields', { status: 'completed' }), audit(1, 'task.create', {})],
+      [],
+      people,
+    );
+    expect(brief(done)).toEqual([
+      ['created', NONE, NONE],
+      ['status', code('inProgress'), code('completed')],
+      ['closed', NONE, NONE],
     ]);
   });
 });
@@ -214,7 +251,7 @@ describe('the sealed events', () => {
       [event(9, 'task.meta', { title: 'Title' }, { second: 3 })],
       people,
     );
-    expect(entries.map((item) => item.key)).toEqual(['a1 created', 'e9 title', 'a5 closed']);
+    expect(entries.map((item) => item.key)).toEqual(['a1 created', 'e9 title', 'a5 closed', 'a5 status']);
   });
 
   it('selects the verified or locked task.meta and task.fields of a task in scope_seq order', async () => {

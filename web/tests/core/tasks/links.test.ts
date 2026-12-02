@@ -123,6 +123,25 @@ describe('addLink and removeLink', () => {
     }
   });
 
+  it('names the bound of links per task and passes every other refusal on', async () => {
+    const t = await taskWorld();
+    const request = linkRequest(T0, TASK, OTHER, 'relates');
+    const refuse = (error: HubError) =>
+      t.client.on(`POST /v1/tasks/${TASK}/links`, () => {
+        throw error;
+      });
+    refuse(new HubError('quota_exceeded', 413, { quota: { scope: 'task', limit: 1000 } }));
+    expect(await rejects(addLink(t.context, request))).toBe('link_quota');
+    // another quota, a quota without a scope, a detail without a quota: the hub's code as it is
+    for (const detail of [{ quota: { scope: 'org' } }, { quota: 'x' }, 'x', null]) {
+      refuse(new HubError('quota_exceeded', 413, detail));
+      expect(await rejects(addLink(t.context, request))).toBe('quota_exceeded');
+    }
+    // the reverse pair of a relates link (or the same pair and kind) under another ID
+    refuse(new HubError('conflict', 409));
+    expect(await rejects(addLink(t.context, request))).toBe('conflict');
+  });
+
   it('removes a link by its ID', async () => {
     const t = await taskWorld();
     t.client.on(`DELETE /v1/tasks/${TASK}/links/a%2Fb`, () => ({}));

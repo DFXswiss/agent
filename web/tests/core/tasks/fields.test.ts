@@ -12,6 +12,8 @@ import { type EventEntry, putEvents } from '../../../src/core/store/slices/event
 import { taskList, type TaskRow } from '../../../src/core/store/slices/tasks';
 import {
   checkDefs,
+  checkUnique,
+  duplicateTasks,
   EMPTY_SET,
   type FieldDef,
   FIELDS_MAX,
@@ -382,6 +384,18 @@ describe('values', () => {
     expect(inputValue(MULTI, ['z'], 'z')).toEqual(['z']);
   });
 
+  it('clears the value of an archived field but refuses a new one', () => {
+    for (const def of [INT, TEXT, SINGLE, BOOL].map((item) => ({ ...item, archived: true }))) {
+      expect(inputValue(def, '  ')).toBeNull();
+      expect(() => inputValue(def, def.type === 'single' ? 's' : def.type === 'bool' ? 'true' : '5')).toThrow(
+        'request_invalid',
+      );
+    }
+    const multi = { ...MULTI, archived: true };
+    expect(inputValue(multi, [])).toBeNull();
+    expect(() => inputValue(multi, ['a'])).toThrow('request_invalid');
+  });
+
   it('replaces values and labels and compares sets', () => {
     const set: TaskFieldSet = { values: { a: 1, b: ['x'] }, labels: ['l1'] };
     expect(withValue(set, 'a', 2)).toEqual({ values: { b: ['x'], a: 2 }, labels: ['l1'] });
@@ -533,5 +547,42 @@ describe('findHolders', () => {
     v.client.on(`GET /v1/scopes/${v.wg}/events`, () => ({ events: [], next_before: null }));
     expect(await findHolders(v.context, { ...query, wgs: [v.wg] })).toEqual({ tasks: [], complete: false });
     expect(count).toBe(UNIQUE_PAGES + 1);
+  });
+
+  it('refuses a held value and, when the scan could not finish, any value (checkUnique)', async () => {
+    const t = await taskWorld();
+    t.client
+      .on(`GET /v1/workgroups/${t.wg}/tasks`, () => page([row(t, { task_id: 't1', topic_id: TOPIC })], null))
+      .on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null }));
+    putEvents(t.store, t.wg, [
+      entry(t, t.wg, 1, { kind: 'task.fields', task: 't1' }, { values: { ref: 'SEC-001' }, labels: [] }),
+    ]);
+    const query = { wgs: [t.wg], topic: TOPIC, field: 'ref', value: 'sec-001', task: null };
+    expect(await rejects(checkUnique(t.context, query))).toBe('duplicate');
+    await expect(checkUnique(t.context, { ...query, value: 'SEC-002' })).resolves.toBeUndefined();
+    // the holder itself may keep its value
+    await expect(checkUnique(t.context, { ...query, task: 't1' })).resolves.toBeUndefined();
+    const u = await taskWorld();
+    u.client.on(`GET /v1/workgroups/${u.wg}/tasks`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    expect(await rejects(checkUnique(u.context, { ...query, wgs: [u.wg] }))).toBe('unique_unchecked');
+  });
+
+  it('names the tasks of a list holding one value (a race of two writers)', () => {
+    expect([
+      ...duplicateTasks([
+        ['t1', ' SEC-001'],
+        ['t2', 'sec-001 '],
+        ['t3', 'SEC-002'],
+        ['t4', ''],
+        ['t5', '  '],
+        ['t6', 7],
+        ['t7', null],
+        ['t8', 'SEC-002 '],
+        ['t9', 'SEC-003'],
+      ]),
+    ]).toEqual(['t1', 't2', 't3', 't8']);
+    expect(duplicateTasks([]).size).toBe(0);
   });
 });

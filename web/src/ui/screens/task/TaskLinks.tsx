@@ -180,7 +180,9 @@ function AddLink({
       )}
       {code !== null && (
         <p className="text-sm text-red-800" role="alert" data-testid="task.links.error" data-code={code}>
-          {t('ticketing.links.failed', { reason: error(code).title })}
+          {code === 'conflict' || code === 'link_quota'
+            ? t(`ticketing.links.${code === 'conflict' ? 'conflict' : 'quota'}`)
+            : t('ticketing.links.failed', { reason: error(code).title })}
         </p>
       )}
     </div>

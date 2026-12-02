@@ -12,7 +12,9 @@
 // - A value that no longer fits its definition (`valueFits`: a type or a range changed) is kept and shown with a hint;
 //   `inputValue` refuses to write a new value that does not fit (`request_invalid`).
 // - Unique text (`unique: true`): the hub cannot compare sealed values, so `findHolders` scans every task of the topic
-//   in the readable workgroups (hub filter `topic`, every page) and their `task.fields` before a value is written.
+//   in the readable workgroups (hub filter `topic`, every page) and their `task.fields` before a value is written;
+//   `checkUnique` refuses a value another task holds and, when the scan could not finish, refuses to write at all.
+//   Two writers at the same moment can still collide: `duplicateTasks` names the tasks of a list holding one value.
 // - `loadTaskFields` reads the `task.fields` pages of listed rows like the titles (`list.ts` `pullMissing`, bounded).
 import { uuid7 } from '../encoding/ids';
 import { HubError } from '../net/signedFetch';
@@ -268,21 +270,25 @@ export function valueFits(def: FieldDef, value: FieldValue): boolean {
 }
 
 /**
- * The value of a form input for `def` (null: clear the field), or `request_invalid` when it does not fit: an integer
+ * The value of a form input for `def` (null: clear the field, also of an archived field, which takes no new value),
+ * or `request_invalid` when it does not fit: an integer
  * in its range, an option ID that is not archived, option IDs, a text of 1–1000 characters on one line, a date, or
  * `true`/`false`. `previous` is the task's current value: an archived option it already holds may stay.
  */
 export function inputValue(def: FieldDef, raw: string | readonly string[], previous?: FieldValue): FieldValue | null {
   const kept = (id: string) =>
     (def.options ?? []).some((option) => option.id === id && (option.archived !== true || held(previous, id)));
+  // an archived field takes no new value; its value can only be cleared
   if (Array.isArray(raw)) {
     if (def.type !== 'multi') invalid();
     if (raw.length === 0) return null;
+    if (def.archived === true) invalid();
     if (!raw.every(kept) || new Set(raw).size !== raw.length) invalid();
     return [...raw];
   }
   const text = (raw as string).trim();
   if (text === '') return null;
+  if (def.archived === true) invalid();
   let value: FieldValue = text;
   if (def.type === 'integer') value = /^[+-]?\d+$/.test(text) ? Number(text) : NaN;
   if (def.type === 'bool') value = text === 'true' ? true : text === 'false' ? false : NaN;
@@ -399,4 +405,25 @@ export async function findHolders(
     })
     .map((row) => row.task_id);
   return { tasks, complete };
+}
+
+/**
+ * The check before a unique text is written: `duplicate` when another task of the topic holds the value,
+ * `unique_unchecked` when not every task of the topic could be read (a value is never written unchecked).
+ */
+export async function checkUnique(context: TasksContext, query: Parameters<typeof findHolders>[1]): Promise<void> {
+  const holders = await findHolders(context, query);
+  if (holders.tasks.length > 0) throw new SendError('duplicate');
+  if (!holders.complete) throw new SendError('unique_unchecked');
+}
+
+/** The tasks among `values` (task ID → value) whose text another of them holds too (trimmed, any case). */
+export function duplicateTasks(values: Iterable<readonly [string, unknown]>): ReadonlySet<string> {
+  const byText = new Map<string, string[]>();
+  for (const [task, value] of values) {
+    if (typeof value !== 'string' || value.trim() === '') continue;
+    const text = uniqueText(value);
+    byText.set(text, [...(byText.get(text) ?? []), task]);
+  }
+  return new Set([...byText.values()].filter((tasks) => tasks.length > 1).flat());
 }

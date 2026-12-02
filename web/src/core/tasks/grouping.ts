@@ -8,22 +8,33 @@
 // - Order of the groups: status and urgency follow their code order (todo, inProgress, completed; urgent, high, normal,
 //   low), every other grouping is sorted by the group's name; `none` is always last. Inside a group the rows keep the
 //   order they were given in (the list's order or the table's sort).
-// - A saved view keeps the grouping (`group_by`) and the collapsed groups (`collapsed`, their keys).
+// - A saved view keeps the grouping (`group_by`, contract `view_group_by`) and the collapsed groups (`collapsed`, at
+//   most 200 keys of `view_group_key`: a status or urgency code, a UUIDv7 or `none`).
 import type { TaskRow } from '../store/slices/tasks';
 import type { StoreState } from '../store/store';
-import { cellValue, fieldOf } from './table';
+import { cellValue } from './table';
 import { STATUSES, URGENCIES } from './tickets';
 
 /** The groupings besides `field:<id>` (a single-choice field). */
 export const GROUP_BYS = ['topic', 'labels', 'status', 'urgency', 'assignee'] as const;
 /** The key of the group of the rows without a value. */
 export const NO_VALUE = 'none';
-/** The most collapsed groups a view keeps. */
-export const COLLAPSED_MAX = 100;
+/** The most collapsed groups a view keeps (`body_view_profile.collapsed`). */
+export const COLLAPSED_MAX = 200;
 
-/** Whether `value` is a grouping: one of `GROUP_BYS` or `field:<id>`. */
-export const isGroupBy = (value: unknown): value is string =>
-  typeof value === 'string' && ((GROUP_BYS as readonly string[]).includes(value) || (fieldOf(value) ?? '') !== '');
+const UUID7 = '[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
+const GROUP_BY_RE = new RegExp(`^(${GROUP_BYS.join('|')}|field:${UUID7})$`);
+const GROUP_KEY_RE = new RegExp(`^(${[...STATUSES, ...URGENCIES, NO_VALUE].join('|')}|${UUID7})$`);
+
+/** Whether `value` is a grouping of the contract (`view_group_by`): one of `GROUP_BYS` or `field:<UUIDv7>`. */
+export const isGroupBy = (value: unknown): value is string => typeof value === 'string' && GROUP_BY_RE.test(value);
+
+/** Whether `value` is the key of a group of the contract (`view_group_key`). */
+export const isGroupKey = (value: unknown): value is string => typeof value === 'string' && GROUP_KEY_RE.test(value);
+
+/** The collapsed groups as a view keeps them: contract keys only, each once, at most `COLLAPSED_MAX`. */
+export const collapsedKeys = (keys: readonly unknown[]): string[] =>
+  [...new Set(keys.filter(isGroupKey))].slice(0, COLLAPSED_MAX);
 
 /** The groups `row` belongs to under `by` (at least one: `none` without a value). */
 export function groupKeys(state: StoreState, row: TaskRow, by: string): readonly string[] {

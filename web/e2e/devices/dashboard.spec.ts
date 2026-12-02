@@ -129,7 +129,10 @@ test('the dashboard lists, counts, filters and sorts the tasks of every organiza
 
   // a changed status moves the counters (the row frame reaches the dashboard)
   await page.getByTestId('tickets.filter.status').selectOption('');
-  await rows.filter({ hasText: 'Weekly report' }).click();
+  // the row's link, as a person taps it: a row below the fold renders its content (`content-visibility: auto`) only
+  // once scrolled into view, and a click on the bare row before that follows no link (the views, grouping and labels
+  // controls of ADR-455 put this row below the fold of a phone)
+  await rows.filter({ hasText: 'Weekly report' }).getByRole('link').first().click();
   // the task's fields are in the header of every tab but "Claude Code", the first one (KONZEPT E-43)
   await page.getByTestId('task.tabs.chat').click();
   await page.getByTestId('task.fields.status').selectOption('inProgress');

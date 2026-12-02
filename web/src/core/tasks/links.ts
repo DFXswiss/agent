@@ -5,7 +5,8 @@
 // - `loadLinks`: `GET /v1/tasks/{task}/links` → the links of the task (`direction` `out` or `in` seen from it); an older
 //   hub without the route answers 404, which is `unsupported` (the page says the hub does not support links yet).
 // - `addLink`: `POST /v1/tasks/{from}/links` `{link_id, to_task_id, kind}` (`task:write` on `from`); the prepared
-//   request keeps its `link_id`, so a retry is the same link.
+//   request keeps its `link_id`, so a retry is the same link. `409 conflict`: the pair is linked so already (a
+//   `relates` link counts both ways); `413 quota_exceeded` with `detail.quota.scope` task: the 1000 links of a task.
 // - `removeLink`: `DELETE /v1/tasks/{task}/links/{link}` (`task:write` on either task).
 import { uuid7 } from '../encoding/ids';
 import { HubError } from '../net/signedFetch';
@@ -90,9 +91,26 @@ export function linkRequest(now: number, task: string, other: string, choice: Li
   };
 }
 
-/** Sends a prepared link (send it again unchanged to retry). */
+/** Whether a refusal is the hub's bound of the links of one task (`413 quota_exceeded`, `detail.quota.scope` task). */
+const linkQuota = (error: unknown): boolean =>
+  error instanceof HubError &&
+  error.code === 'quota_exceeded' &&
+  isRecord(error.detail) &&
+  isRecord(error.detail.quota) &&
+  error.detail.quota.scope === 'task';
+
+/**
+ * Sends a prepared link (send it again unchanged to retry). The same pair and kind under another ID – also the reverse
+ * pair of a `relates` link – is the hub's `409 conflict`; a task at its bound of links is `link_quota`.
+ */
 export async function addLink(context: TasksContext, request: LinkRequest): Promise<void> {
-  const answer = await context.client.request('POST', linksPath(request.from), { body: request.body });
+  let answer: unknown;
+  try {
+    answer = await context.client.request('POST', linksPath(request.from), { body: request.body });
+  } catch (error) {
+    if (linkQuota(error)) throw new SendError('link_quota');
+    throw error;
+  }
   if (!isRecord(answer) || !isRecord(answer.link) || answer.link.link_id !== request.body.link_id) {
     throw new HubError('unavailable', 200);
   }

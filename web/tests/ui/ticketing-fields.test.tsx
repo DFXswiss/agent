@@ -496,6 +496,40 @@ describe('the custom fields and labels of a task', () => {
     expect(within(line('f-code')).getByTestId('task.custom.input')).toBeInTheDocument();
   });
 
+  it('clears the value of an archived field, which takes no new value', async () => {
+    const { t, row } = await world({ 'f-old': 'kept', 'f-points': 3 });
+    t.client.on('POST /v1/events', accept(t.wg));
+    panel(t, row);
+    expect(within(line('f-old')).queryByTestId('task.custom.edit')).toBeNull();
+    const clear = within(line('f-old')).getByTestId('task.custom.clear');
+    expect(clear).toHaveAccessibleName('Clear Old');
+    fireEvent.click(clear);
+    await waitFor(() => expect(t.client.of('POST /v1/events')).toHaveLength(1));
+    await waitFor(() => expect(within(line('f-old')).getByTestId('task.custom.clear')).toBeEnabled());
+    expect(within(line('f-old')).queryByTestId('task.custom.error')).toBeNull();
+  });
+
+  it('offers a reader no "Clear" of an archived field', async () => {
+    const { t, row } = await world({ 'f-old': 'kept' });
+    panel(t, row, false);
+    expect(within(line('f-old')).queryByTestId('task.custom.clear')).toBeNull();
+  });
+
+  it('writes no unique text when not every task of the topic could be read', async () => {
+    const { t, row } = await world({ 'f-code': 'C-1' });
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    panel(t, row);
+    fireEvent.click(within(line('f-code')).getByTestId('task.custom.edit'));
+    fireEvent.change(within(line('f-code')).getByTestId('task.custom.input'), { target: { value: 'C-2' } });
+    fireEvent.click(within(line('f-code')).getByTestId('task.custom.save'));
+    const error = await within(line('f-code')).findByTestId('task.custom.error');
+    expect(error).toHaveAttribute('data-code', 'unique_unchecked');
+    expect(error).toHaveTextContent('could not be checked for uniqueness. Nothing was saved');
+    expect(t.client.of('POST /v1/events')).toHaveLength(0);
+  });
+
   it('edits the labels, reports refusals and opens the dialogs', async () => {
     const { t, row } = await world({ 'f-points': 2 }, ['l3']);
     let refuse: HubError | null = new HubError('forbidden', 403);

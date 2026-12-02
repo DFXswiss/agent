@@ -5,11 +5,13 @@ import { describe, expect, it } from 'vitest';
 import { type EventEntry, putEvents } from '../../../src/core/store/slices/events';
 import type { TaskRow } from '../../../src/core/store/slices/tasks';
 import {
+  collapsedKeys,
   COLLAPSED_MAX,
   GROUP_BYS,
   groupKeys,
   groupRows,
   isGroupBy,
+  isGroupKey,
   NO_VALUE,
   selectGroupKeys,
   toggleCollapsed,
@@ -18,6 +20,8 @@ import { taskRow, type TaskWorld, taskWorld } from './world';
 
 const TOPIC = '0190f000-0000-7000-8000-0000000000c1';
 const PERSON = '0190f000-0000-7000-8000-0000000000aa';
+/** A UUIDv7 of `index`. */
+const uuid = (index: number) => `0190f000-0000-7000-8000-${index.toString(16).padStart(12, '0')}`;
 
 function entry(t: TaskWorld, seq: number, task: string, body: unknown): EventEntry {
   return {
@@ -37,13 +41,22 @@ const row = (t: TaskWorld, overrides: Record<string, unknown> = {}) =>
   taskRow(t, { state: 'idle', main_session_id: null, ...overrides }) as TaskRow;
 
 describe('groupings', () => {
-  it('knows the groupings and a field grouping', () => {
+  it('knows the groupings and the group keys of the contract', () => {
     expect(GROUP_BYS.every(isGroupBy)).toBe(true);
-    expect(isGroupBy('field:f1')).toBe(true);
-    expect(isGroupBy('field:')).toBe(false);
-    expect(isGroupBy('title')).toBe(false);
-    expect(isGroupBy(5)).toBe(false);
-    expect(COLLAPSED_MAX).toBe(100);
+    expect(isGroupBy(`field:${TOPIC}`)).toBe(true);
+    for (const wrong of ['field:f1', 'field:', 'title', 'topics', ` topic`, 5]) expect(isGroupBy(wrong)).toBe(false);
+    for (const key of ['todo', 'inProgress', 'completed', 'low', 'normal', 'high', 'urgent', NO_VALUE, PERSON]) {
+      expect(isGroupKey(key)).toBe(true);
+    }
+    for (const wrong of ['gone', 'TODO', '0190f000-0000-4000-8000-0000000000aa', 7])
+      expect(isGroupKey(wrong)).toBe(false);
+    expect(COLLAPSED_MAX).toBe(200);
+  });
+
+  it('keeps the collapsed groups of a view: contract keys only, each once, at most COLLAPSED_MAX', () => {
+    expect(collapsedKeys(['todo', 'gone', 5, 'todo', NO_VALUE, PERSON])).toEqual(['todo', NO_VALUE, PERSON]);
+    const many = Array.from({ length: COLLAPSED_MAX + 5 }, (_, index) => uuid(index));
+    expect(collapsedKeys(many)).toEqual(many.slice(0, COLLAPSED_MAX));
   });
 });
 
