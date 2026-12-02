@@ -1,0 +1,88 @@
+// Answers of `GET /v1/tasks/{task}/consumption` (ADR-477) for the web tests: a task with a main session, a subagent
+// that was never measured and a work VM, two models and the rest without a model.
+const AI = {
+  requests: 4,
+  input_tokens: 1000,
+  output_tokens: 200,
+  cache_read_tokens: 5000,
+  cache_write_tokens: 300,
+  thinking_tokens: 50,
+  tokens: 6500,
+};
+export const CPU = { core_seconds: 90, mean_cores: 1.2, peak_cores: 2, measured_seconds: 75 };
+export const MEMORY = { mean_bytes: 2048, peak_bytes: 4096, gib_hours: 0.25, measured_seconds: 75 };
+export const MAIN = '0190f000-0000-7000-8000-00000000aaaa';
+export const CHILD = '0190f000-0000-7000-8000-00000000bbbb';
+
+export function consumptionBody(task: string, overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    task_id: task,
+    at: '2026-11-21T12:00:00.000Z',
+    measured_at: '2026-11-21T11:59:45.000Z',
+    sample_seconds: 15,
+    total: {
+      sessions: 2,
+      workvms: 1,
+      ...AI,
+      value_micro_usd: 2_500_000,
+      value_bases: ['list_price', 'subscription_equivalent'],
+      charged_micro_usd: 445_200,
+      runtime_ms: 4_800_000,
+      workvm_measured_ms: 60_000,
+      cpu: CPU,
+      memory: MEMORY,
+    },
+    models: [
+      { model_id: 'claude-opus-5-5', ...AI, value_micro_usd: 2_000_000 },
+      { model_id: null, ...AI, value_micro_usd: 500_000 },
+    ],
+    sessions: [
+      {
+        session_id: CHILD,
+        parent_session_id: MAIN,
+        depth: 1,
+        role: 'subagent',
+        state: 'stopped',
+        model_id: null,
+        created_at: '2026-11-21T11:00:00.000Z',
+        ended_at: '2026-11-21T11:20:00.000Z',
+        runtime_ms: 1_200_000,
+        ...AI,
+        value_micro_usd: 500_000,
+        cost_basis: 'list_price',
+        charged_micro_usd: 0,
+        cpu: null,
+        memory: null,
+      },
+      {
+        session_id: MAIN,
+        parent_session_id: null,
+        depth: 0,
+        role: 'main',
+        state: 'working',
+        model_id: 'claude-opus-5-5',
+        created_at: '2026-11-21T10:00:00.000Z',
+        ended_at: null,
+        runtime_ms: 3_600_000,
+        ...AI,
+        value_micro_usd: 2_000_000,
+        cost_basis: 'subscription_equivalent',
+        charged_micro_usd: 445_200,
+        cpu: CPU,
+        memory: MEMORY,
+      },
+    ],
+    workvms: [
+      {
+        workvm_id: 'wvm-0a1b2c3d',
+        session_id: MAIN,
+        measured_ms: 60_000,
+        first_at: '2026-11-21T11:00:00.000Z',
+        last_at: '2026-11-21T11:05:00.000Z',
+        cpu: CPU,
+        memory: MEMORY,
+      },
+    ],
+    ...overrides,
+  };
+}

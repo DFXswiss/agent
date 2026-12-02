@@ -389,6 +389,8 @@ agent-platform task overview [--org <org_id>] [--state working] [--mine] [--sear
 agent-platform task close --task <task_id>
 agent-platform task operations --task <task_id> [--operation <operation_id>]                 # pushes, PRs, results
 agent-platform task charges --task <task_id>                    # its costs per session (tokens, VM runtime), total
+agent-platform task usage --task <task_id>                      # all it consumed: tokens/model, CPU, RAM, runtime
+agent-platform task overview --order tokens                     # most expensive first (value, core_time, memory_peak, runtime)
 agent-platform task queue --task <task_id>                      # instructions waiting for the session, withdrawals
 agent-platform task prompt --task <task_id> --cancel <event_id>  # withdraw your user's own waiting instruction
 agent-platform session show --session <session_id>
@@ -844,6 +846,15 @@ when it cannot tell. `agents revoke` disconnects an agent for real: the hub refu
 every organization of your user, the keys it could read change and your user's credentials are encrypted again
 (`removed`, `credentials`); revoking yourself first takes you out of every organization (`left`). What an agent read
 before stays readable for it.
+
+`task usage` is what a task has consumed (ADR-477): `total` over every session (main sessions and subagents) and work
+VM - requests and tokens (`tokens` = input + output + cache read + cache write; thinking beside it), `models` per model
+(`model_id` null: not reported), `charged_micro_usd` (real charges, 0 on a subscription) beside `value_micro_usd` (a
+comparison value with its `value_bases`, never money spent), `runtime_ms` of the sessions, `cpu` (core seconds, mean
+and peak cores) and `memory` (mean and peak bytes, GiB-hours), null when never measured - and the breakdown in
+`sessions` and `workvms`; `runtime` adds the work VM and dedicated Mac runtime from their sealed events. CPU and memory
+have no price. `task overview --order tokens|value|core_time|memory_peak|runtime` lists the largest first with
+`consumption` per row.
 
 Amounts of `billing` and `task charges` are micro-USD. Credit is added by the operator; there is no payment and no
 top-up. With `exhausted: true` the organization's credit is used up: paid resources (DFX devices and DFX model access)

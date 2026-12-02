@@ -20,8 +20,10 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { type AgentState, agentState, overviewHint } from '../../../core/attention/agent-state';
+import { rowFigures } from '../../../core/consumption/figures';
 import { parseTime } from '../../../core/encoding/time';
-import { formatEventTime, localTimeZone } from '../../../core/i18n';
+import { formatEventTime, formatMoney, formatNumber, localTimeZone } from '../../../core/i18n';
+import { formatBytes, formatDuration } from '../../../core/monitoring/units';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import type { Directory, Title } from '../../../core/tasks/directory';
 import { AgentName, type AgentNameIds } from '../../agents/AgentName';
@@ -80,6 +82,27 @@ export function durationLabel(locale: string, ms: number): string {
 }
 
 const ROW = 'flex min-h-11 flex-col gap-1 px-2 py-2 sm:flex-row sm:items-center sm:gap-3';
+
+/**
+ * The consumption figures of a row of a list ordered by one of them (ADR-477 section 4): tokens, the comparison value
+ * (never money charged), CPU core time, memory peak and runtime of the sessions; nothing for a row without them.
+ */
+function RowFigures({ row }: { readonly row: TaskRow }) {
+  const { t, locale } = useI18n();
+  const figures = rowFigures(row.consumption);
+  if (figures === null) return null;
+  return (
+    <span className="text-xs text-gray-700" data-testid="tasks.row.consumption">
+      {t('tasks.row.consumption', {
+        tokens: formatNumber(figures.tokens, locale),
+        value: formatMoney(figures.value / 1_000_000, locale),
+        core: formatDuration(figures.core_time / 1000),
+        memory: formatBytes(figures.memory_peak, locale),
+        runtime: formatDuration(figures.runtime / 1000),
+      })}
+    </span>
+  );
+}
 
 /** Everything one row shows. */
 export interface TaskItemData {
@@ -178,6 +201,7 @@ function Columns({
             </span>
           )}
         </span>
+        <RowFigures row={row} />
       </span>
       <AnalysisBadge row={row} testId="tasks.row.analysis" />
       {workgroup !== null && (

@@ -301,6 +301,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'transitions of one operation (at most 100, hub operations/read.py)',
   },
+  'src/ui/task-tabs/consumption/ConsumptionTab.tsx': {
+    count: 1,
+    reason: 'the models of one task (one row per model the task used, a handful; ADR-477)',
+  },
   'src/ui/settings/sections/agents/index.tsx': {
     count: 1,
     reason: 'agents the account paired, each an explicit pairing by the user',

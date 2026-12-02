@@ -139,7 +139,7 @@ def test_task_usage(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> 
 
 
 def test_the_consumption_orders_of_the_task_lists() -> None:
-    rows = [
+    rows: list[dict[str, Any]] = [
         {"task_id": "a", "consumption": {"tokens": 5, "runtime": 1}},
         {"task_id": "b", "consumption": {"tokens": 9, "runtime": 1}},
         {"task_id": "c"},

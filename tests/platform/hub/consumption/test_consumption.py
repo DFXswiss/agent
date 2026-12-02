@@ -67,7 +67,8 @@ def _execute(hub: Any, query: str, *params: object) -> None:
 
 def _rows(hub: Any, query: str, *params: object) -> list[tuple[Any, ...]]:
     with hub.pool.connection() as connection:
-        return connection.execute(query, params).fetchall()
+        found: list[tuple[Any, ...]] = connection.execute(query, params).fetchall()
+    return found
 
 
 def add_task(watch: Watch, wg: str | None = None) -> str:
