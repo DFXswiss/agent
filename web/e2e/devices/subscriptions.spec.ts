@@ -132,7 +132,8 @@ test('"net free" over time stands at the top: a line per provider, its exact val
   ]);
   await expect(page.getByTestId('claude.connected')).toBeVisible();
   // the measurement the hub keeps as a sample of the course: 5 hours 59 % × week 18 % left = net 10.6 %; for Fable
-  // 5 hours 59 % × week of Fable 50 % = 29.5 %
+  // 5 hours 59 % × the fuller of the week (18 %) and the week of Fable (50 %) = 10.6 % as well (ADR-091 §3a, corrected
+  // 2026-12-02: the week of Fable is a cap inside the week)
   await reportQuotas(user.device, api.userId, [
     { window: 'five_hour', used_percent: 41, resets_in_s: 3 * 3600 },
     { window: 'seven_day', used_percent: 82, resets_in_s: 6 * 86400 },
@@ -237,7 +238,7 @@ test('"net free" over time stands at the top: a line per provider, its exact val
   // the switch "Fable" of the page: the course of what is left for Fable
   await page.getByTestId('subscriptions.fable').check();
   await expect(history.getByTestId('monitoring.chart')).toContainText('Net free for Fable over time');
-  await expect(history.getByTestId('monitoring.chart.table.row').first()).toContainText('29.5%');
+  await expect(history.getByTestId('monitoring.chart.table.row').first()).toContainText('10.6%');
   expect(await layoutProblems(page)).toEqual([]);
   // the preview follows "Fable" as the list does: its value at now is the figure the list shows
   await toggle.check();
