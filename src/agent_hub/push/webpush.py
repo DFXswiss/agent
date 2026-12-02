@@ -88,7 +88,9 @@ def service_of(endpoint: str) -> str | None:
     """The push service of an endpoint, None for an endpoint the hub does not send to. The host is the whole network
     location (no user, no port, not even `:443`, so the VAPID audience is the origin) in lower case, made of DNS labels
     of letters, digits and hyphens only and no IDNA label (`xn--`): a host an HTTP client sends to without failing."""
-    if len(endpoint) > MAX_ENDPOINT or not endpoint.isascii() or any(char.isspace() for char in endpoint):
+    # no control character or space anywhere: urlsplit drops some of them before it parses
+    unprintable = any(char <= " " or char == "\x7f" for char in endpoint)
+    if len(endpoint) > MAX_ENDPOINT or not endpoint.isascii() or unprintable:
         return None
     try:
         parts = urlsplit(endpoint)
