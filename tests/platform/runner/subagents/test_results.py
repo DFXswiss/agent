@@ -224,7 +224,7 @@ def test_a_pending_call_is_answered_once_and_parallel_reads_are_bounded(rig: Rig
         for n in range(8):
             controller.spawn_query(row, session, f"w-{n}", "get_operation", {"operation_id": "x", "wait_seconds": 30})
         for n in range(4):
-            controller.spawn_query(row, session, f"r-{n}", "list_tasks", {})
+            controller.spawn_query(row, session, f"v-{n}", "list_tasks", {})
         for _ in range(5):
             await asyncio.sleep(0)
         assert not any("query_refused" in line for line in found.lines[lines:])
