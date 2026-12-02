@@ -6,8 +6,8 @@
 // `useComposer` holds text, sending, controls and the failure; the input of the task tab "Claude Code"
 // (`task-tabs/terminal/ClaudeInput.tsx`, KONZEPT E-43) uses it as well, so both send the same signed prompt.
 // For the starter of a live local session (KONZEPT E-47, ADR-308) the same input sends a text message instead
-// (`session.input`, `core/sessions/input.ts`), without files; the runner of the starter's Mac writes it into the
-// session.
+// (`session.input`, `core/sessions/input.ts`), without files; the starter's agent on the starter's own computer writes
+// it into the session.
 import { type KeyboardEvent, useId, useRef, useState } from 'react';
 import { controlSession, type ControlAction, sendPrompt } from '../../../core/chat/actions';
 import { inputSendable, localSession, sendInput } from '../../../core/sessions/input';
