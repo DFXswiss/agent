@@ -81,6 +81,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "event_audit_cover": ("latest", "one row per scope: how far the audit job summarised"),
         "scope_head": ("latest", "one row per scope: its newest seq"),
         "device_stream": ("latest", "one row per device: its outbox position"),
+        "device_vm_queue": ("latest", "one row per device: its newest VM start queue (at most 100 entries)"),
         "task_counter": ("latest", "one row per org: the next task number"),
         "task_attention": ("latest", "one row per task: its attention state"),
         "task_mode": ("latest", "one row per task and mode ever chosen: its newest state (ADR-098)"),
