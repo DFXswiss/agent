@@ -35,8 +35,11 @@ text they read from the hub, and the text the person writes goes to the hub as a
 from __future__ import annotations
 
 import argparse
+import contextlib
+import importlib
 import json
 import re
+import select
 import shlex
 import time
 from collections.abc import Callable
@@ -52,6 +55,8 @@ from agent_platform.commands import Context, Tree, text_argument
 from agent_platform.diagnose import REASONS, start_stuck, task_next
 from agent_platform.errors import PlatformError
 from agent_platform.orgs import find_org
+from agent_runner.crypto.encoding import parse_time
+from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7, uuid7
 
 COMMAND_FILE = "DFX Cloud Task.command"
@@ -74,13 +79,17 @@ HUB = "agent.dfx.swiss"
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 ASK_FIRST = "> "
 ASK_MORE = "  "
+PASTE_S = 0.05
+"""How soon the next line must be there to belong to the same paste (a person types slower than that after Enter)."""
+INTERRUPTED = "Ctrl-C does not close this window; close the Terminal window (the task goes on).\n"
 HEADER = (
     "Task {task} on agent.dfx.swiss. The session runs there, not on this computer: closing this window does not stop"
-    " it.\n\n"
+    " it. Times are this computer's.\n\n"
 )
 HELP = (
     "Write a prompt and press Enter to send it to the task's session on agent.dfx.swiss; end a line with \\ to go on"
-    " in the next line. /approve or /decline [comment] answer an approval, /help shows this. Closing this window"
+    " in the next line, a paste is one prompt. /approve or /decline [comment] answer an approval, /help shows this."
+    " Closing this window"
     " does not stop the task: open it again with `agent-platform window open {task}`.\n"
 )
 
@@ -98,9 +107,14 @@ def clean(text: str) -> str:
     return _CONTROL.sub("", text)
 
 
-def _socket(local: localcmd.Local) -> Path:
-    """The windows' tmux server, beside the local sessions' one in the same private directory."""
-    return local.socket().parent / SOCKET_NAME
+def _server(local: localcmd.Local) -> tuple[str, Path]:
+    """The tmux program and the windows' tmux server, beside the local sessions' one in the same private directory; a
+    missing tmux or an unsafe directory is refused with a reason of the window (`window_tmux`,
+    `window_socket_dir_unsafe`), whose next step names `window install`, not the local session."""
+    try:
+        return local.tmux(), local.socket().parent / SOCKET_NAME
+    except PlatformError as error:
+        raise PlatformError(error.code, reason=f"window_{error.fields.get('reason', 'tmux')}") from None
 
 
 def _tmux(local: localcmd.Local, binary: str, socket: Path, *args: str) -> Any:
@@ -109,15 +123,49 @@ def _tmux(local: localcmd.Local, binary: str, socket: Path, *args: str) -> Any:
     )
 
 
-def read_text(local: localcmd.Local) -> str:
-    """One text from the terminal: Enter ends it, a line ending in `\\` goes on in the next line; '' for an empty line.
-    EOFError when the input ended."""
+def burst(descriptor: int = 0) -> bool:
+    """Whether more input is waiting on `descriptor` right now: the next line of a paste, which arrives in one burst
+    while a person types a new line only after Enter."""
+    return bool(select.select([descriptor], [], [], PASTE_S)[0])
+
+
+def line_editor() -> None:
+    """The terminal's line editor for the questions (`readline`, where Python has it): lines longer than the
+    terminal's own line limit and a paste with line breaks reach `input` whole."""
+    with contextlib.suppress(ImportError):
+        importlib.import_module("readline")
+
+
+More = Callable[[], bool] | None
+"""Whether the next line belongs to the same text (`burst` on standard input when None)."""
+
+
+def read_text(local: localcmd.Local, more: More = None) -> str:
+    """One text from the terminal: Enter ends it, a line ending in `\\` goes on in the next line, and the lines of a
+    paste (they arrive together, `more`) stay one text; '' for an empty line. EOFError when the input ended."""
+    more = more or burst
     lines: list[str] = []
     while True:
-        line = local.ask(ASK_MORE if lines else ASK_FIRST)
-        if not line.endswith("\\"):
-            return "\n".join([*lines, line])
-        lines.append(line[:-1])
+        try:
+            line = local.ask(ASK_MORE if lines else ASK_FIRST)
+        except EOFError:
+            if not lines:
+                raise
+            return "\n".join(lines)  # the input ended after a text (a pipe): the text counts, the next read ends
+        if line.endswith("\\"):
+            lines.append(line[:-1])
+            continue
+        lines.append(line)
+        if not more():
+            return "\n".join(lines)
+
+
+def clock(stamp: object) -> str:
+    """The time of an event on this computer's clock, as the window's own lines say it; '' for none."""
+    try:
+        return time.strftime("%H:%M:%S", time.localtime(parse_time(stamp).timestamp()))
+    except CryptoError:
+        return ""
 
 
 def problem(error: PlatformError) -> str:
@@ -141,9 +189,9 @@ def window_install(account: Account, local: localcmd.Local, org: str | None, wg:
     if localhost.tmux_binary(local.exists, local.which) is None:
         brew = localcmd._brew(local)
         if brew is None:
-            raise PlatformError("tmux_missing", reason="no_homebrew")
+            raise PlatformError("tmux_missing", reason="window_no_homebrew")
         if local.run([brew, "install", "tmux"], check=False).returncode != 0:
-            raise PlatformError("tmux_missing", reason="brew_failed")
+            raise PlatformError("tmux_missing", reason="window_brew_failed")
         steps.append("tmux")
     path = local.home / "Desktop" / COMMAND_FILE
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -155,20 +203,24 @@ def window_install(account: Account, local: localcmd.Local, org: str | None, wg:
     return {"program": str(path), "org_id": found_org, "wg_id": chosen, "done": steps}
 
 
-def window_new(account: Account, local: localcmd.Local, wg: str | None, text: str | None) -> dict[str, Any]:
+def window_new(
+    account: Account, local: localcmd.Local, wg: str | None, text: str | None, more: More = None
+) -> dict[str, Any]:
     """A new task whose text and first prompt is the person's text, then its window (module docstring)."""
     _org, chosen = localcmd.choose_workgroup(account, local, None, wg, PURPOSE)
-    created = _create(account, local, chosen, _ask(local) if text is None else text)
+    created = _create(account, local, chosen, _ask(local, more) if text is None else text)
     task = created["task_id"]
     local.say(f"Task created: {created['title']} ({task}). It runs on {HUB}; this window only shows and prompts it.\n")
     return {**created, **window_open(account, local, task)}
 
 
-def _ask(local: localcmd.Local) -> str:
-    """The text of a new task, asked in the terminal until it is not blank; `invalid_argument` when the input ends."""
-    local.say(f"What should the new task on {HUB} do? (Enter sends; end a line with \\ to go on)\n")
+def _ask(local: localcmd.Local, more: More) -> str:
+    """The text of a new task, asked in the terminal until it is not blank (a paste is one text, `read_text`);
+    `invalid_argument` when the input ends."""
+    line_editor()
+    local.say(f"What should the new task on {HUB} do? (Enter sends; end a line with \\ to go on; a paste is one text)\n")
     try:
-        while not (text := read_text(local)).strip():
+        while not (text := read_text(local, more)).strip():
             pass
     except EOFError:
         raise PlatformError("invalid_argument", reason="text") from None
@@ -214,8 +266,7 @@ def window_open(account: Account, local: localcmd.Local, task: str) -> dict[str,
         script = f'tell application "Terminal" to do script {json.dumps(command)}'
         local.run([localcmd.OSASCRIPT, "-e", script, "-e", 'tell application "Terminal" to activate'], check=False)
         return {"task_id": task, "window": name, "opened": "terminal"}
-    binary = local.tmux()
-    socket = _socket(local)
+    binary, socket = _server(local)
     target = localhost.target(name)
     chain = [binary, "-S", str(socket)]
     if _tmux(local, binary, socket, "has-session", "-t", f"={name}").returncode == 0:
@@ -235,8 +286,8 @@ def window_open(account: Account, local: localcmd.Local, task: str) -> dict[str,
 
 def window_list(local: localcmd.Local) -> dict[str, Any]:
     """The windows of this computer: task and attached terminals."""
-    binary = local.tmux()
-    done = _tmux(local, binary, _socket(local), "list-sessions", "-F", "#{session_name} #{session_attached}")
+    binary, socket = _server(local)
+    done = _tmux(local, binary, socket, "list-sessions", "-F", "#{session_name} #{session_attached}")
     windows = []
     for line in done.stdout.splitlines() if done.returncode == 0 else []:
         name, _space, attached = line.partition(" ")
@@ -276,7 +327,7 @@ def _line(when: str, text: str) -> str:
 
 def render(view: View, event: dict[str, Any]) -> str:
     """One event of the text log as the window shows it; '' for one it leaves out (hook records)."""
-    kind, when = event["kind"], str(event.get("ts", ""))[11:19]
+    kind, when = event["kind"], clock(event.get("ts"))
     if event.get("locked"):
         return _line(when, f"(a {kind} this computer cannot open: the workgroup key is missing here)")
     if kind in BLOCKS:
@@ -357,11 +408,39 @@ STATES = {
 }
 WORKS = "The session works."
 WAITS = "The session waits for an answer of a person: write it below (/approve or /decline for an approval)."
+RECORDS = {
+    ("needs_decision", "question"): WAITS,
+    ("needs_decision", "approval"): WAITS,
+    ("needs_decision", "merge"): "The session finished its turn; its pull request waits for the merge.",
+    ("needs_decision", "quota_choice"): (
+        "The session waits for model quota; a person may let it go on with DFX access (agent-platform task"
+        " model-consent --task {task}), otherwise it goes on by itself when the quota is back."
+    ),
+    ("needs_decision", "assigned"): "The task waits for the person it is assigned to.",
+    ("blocked", "quota_wait"): "The session waits for model quota and goes on by itself when the quota is back.",
+}
+"""What the hub's attention record of the task (`agent_hub.attention.derive`, the start page's situations) means for
+the person at the window, by category and reason."""
+CATEGORIES = {
+    "needs_decision": "The task waits for a decision of a person ({reason}); the browser shows which.",
+    "blocked": "The task is stuck ({reason}): somebody must push it; the browser shows what.",
+}
+"""The words for every other reason of the two categories that need a person."""
+
+
+def _record(row: dict[str, Any], record: object) -> str | None:
+    """The words of the task's attention record (`RECORDS`, else `CATEGORIES`), None for a record of another task or
+    of a category that needs nobody (`working`, `done`)."""
+    if not isinstance(record, dict) or record.get("task_id") != row.get("task_id"):
+        return None
+    key = (str(record.get("category")), str(record.get("reason")))
+    found = RECORDS.get(key) or CATEGORIES.get(key[0])
+    return None if found is None else found.format(task=row.get("task_id"), reason=key[1])
 
 
 def situation(answer: dict[str, Any]) -> str:
     """The task's situation in one plain sentence (state, its reason and the next step); a closed task is closed even
-    when a question was left open, any other one that waits for a person says so."""
+    when a question was left open; any other one that waits for a person or is stuck says why (`_record`)."""
     row = answer["task"]
     state = row.get("state")
     if state == "scheduling":
@@ -369,8 +448,9 @@ def situation(answer: dict[str, Any]) -> str:
     if state == "failed":
         reason = row.get("state_reason") or "no reason given"
         return f"The session failed ({reason}): {task_next(row)} A prompt written below starts it again."
-    if state != "closed" and tasks.agent_state(row, answer.get("attention")) == "waiting":
-        return WAITS
+    said = None if state == "closed" else _record(row, answer.get("attention"))
+    if said is not None:
+        return said
     if start_stuck(answer, datetime.now(UTC)):
         return f"The session's start is stuck: {REASONS['session_start_stuck']}"
     return STATES.get(str(state), WORKS)
@@ -381,35 +461,62 @@ def window_log(account: Account, local: localcmd.Local, task: str, rounds: int |
     `rounds` ends it after so many reads (tests), else it runs until the window closes."""
     window_name(task)
     local.say(HEADER.format(task=task))
-    view: View | None = None
-    after, shown, count = 0, "", 0
+    log = Log(account, local, task)
+    count = 0
     while rounds is None or count < rounds:
         count += 1
         try:
-            found = tasks.task_follow(account, task, after, FOLLOW_WAIT_S if after else 0)
-            answer = tasks.task_answer(account, task)
-            view = view or View(account, find_org(account, str(answer["task"]["wg_id"])))
+            log.read()
+        except KeyboardInterrupt:
+            local.say(INTERRUPTED)
+    return {"task_id": task, "rounds": count, "next_after": log.after}
+
+
+@dataclass
+class Log:
+    """The text log of one task as the window reads it: the position read so far, the line said last and the view."""
+
+    account: Account
+    local: localcmd.Local
+    task: str
+    after: int = 0
+    shown: str = ""
+    view: View | None = None
+
+    def say(self, line: str, stamp: str = "") -> None:
+        """Says the situation `line` when it is not the one said last."""
+        if line != self.shown:
+            self.local.say(f"{line}{stamp}\n")
+            self.shown = line
+
+    def read(self) -> None:
+        """One read: the new events and the situation, or what failed and a pause before the next try."""
+        try:
+            found = tasks.task_follow(self.account, self.task, self.after, FOLLOW_WAIT_S if self.after else 0)
+            answer = tasks.task_answer(self.account, self.task)
+            view = self.view or View(self.account, find_org(self.account, str(answer["task"]["wg_id"])))
         except PlatformError as error:
-            line = f"== {problem(error)} The session goes on there; this window tries again every {RETRY_S:.0f} s."
-            if line != shown:
-                local.say(f"{line} ({time.strftime('%H:%M:%S', time.localtime(local.now()))})\n")
-                shown = line
-            local.sleep(RETRY_S)
-            continue
+            now = time.strftime("%H:%M:%S", time.localtime(self.local.now()))
+            retry = f"The session goes on there; this window tries again every {RETRY_S:.0f} s."
+            self.say(f"== {problem(error)} {retry}", f" ({now})")
+            self.local.sleep(RETRY_S)
+            return
+        self.view = view
         for event in found["events"]:
-            local.say(render(view, event))
-        after = found["next_after"]
-        line = f"== {situation(answer)}"
-        if line != shown:
-            local.say(f"{line}\n")
-            shown = line
-    return {"task_id": task, "rounds": count, "next_after": after}
+            self.local.say(render(view, event))
+        self.after = found["next_after"]
+        self.say(f"== {situation(answer)}")
 
 
 # --- the prompt line (pane `window input`) ---
 
 
 KEPT = "press Enter on an empty line to send it again, or write a new text instead."
+UNSURE = (
+    "NOT confirmed: {why} It may have arrived all the same - the log above shows it when it did, so look there before"
+    " you send it again. Your text is kept: "
+)
+"""A send whose answer did not come (no answer of the hub, or Ctrl-C while sending): it may have reached the hub."""
 QUEUED = (
     "The session takes it after the prompts that wait before it, as every prompt"
     " (agent-platform task queue --task {task} lists them)."
@@ -424,15 +531,20 @@ def _prompt_text(text: str) -> str | None:
     return None if word == "/help" else text
 
 
-def window_input(account: Account, local: localcmd.Local, task: str) -> dict[str, Any]:
-    """Reads prompts until the input ends and sends each to the task (module docstring)."""
+def window_input(account: Account, local: localcmd.Local, task: str, more: More = None) -> dict[str, Any]:
+    """Reads prompts until the input ends and sends each to the task (module docstring); Ctrl-C and, in a terminal,
+    Ctrl-D are said in words and the prompt line goes on."""
     window_name(task)
+    line_editor()
     local.say(HELP.format(task=task))
     pending: str | None = None
     sent = 0
     while True:
         try:
-            text = read_text(local)
+            text = read_text(local, more)
+        except KeyboardInterrupt:
+            local.say(INTERRUPTED)
+            continue
         except EOFError:
             if not local.isatty():
                 return {"task_id": task, "sent": sent}
@@ -442,21 +554,28 @@ def window_input(account: Account, local: localcmd.Local, task: str) -> dict[str
             if pending is None:
                 continue
             text = pending
-        elif pending is not None and pending != text:
-            local.say("The text that was not sent is replaced by this one.\n")
         prompt = _prompt_text(text)
         if prompt is None:
             local.say(HELP.format(task=task))
             continue
+        if pending is not None and pending != text:
+            local.say("The text that was not sent is replaced by this one.\n")
         try:
             done = tasks.task_prompt(account, task, prompt)
         except PlatformError as error:
             pending = text
-            local.say(f"NOT sent: {problem(error)} Your text is kept: {KEPT}\n")
+            unsure = error.code == "hub_unreachable"
+            local.say(UNSURE.format(why=problem(error)) if unsure else f"NOT sent: {problem(error)} Your text is kept: ")
+            local.say(f"{KEPT}\n")
+            continue
+        except KeyboardInterrupt:
+            pending = text
+            local.say(UNSURE.format(why="Sending was interrupted with Ctrl-C."))
+            local.say(f"{KEPT}\n")
             continue
         pending = None
         sent += 1
-        local.say(f"Sent (position {done.get('scope_seq')}). {QUEUED.format(task=task)}\n")
+        local.say(f"Sent. {QUEUED.format(task=task)} (event {done.get('scope_seq')} of the workgroup's log)\n")
 
 
 # --- command line ---
