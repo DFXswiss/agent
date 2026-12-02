@@ -236,16 +236,15 @@ def test_the_amender_refuses_a_child_the_platform_did_not_request(rig: Rig) -> N
         assert request == {"harness": {"context_markdown": "x"}}
         with pytest.raises(RunnerError, match="subagent_not_requested"):
             await session_request.amend(env.context, child, request)
-        spec = controller_module.ChildSpec(uuid7(), parent.id, parent.task_id, parent.vm_id, "p", "q")
+        spec = controller_module.ChildSpec(uuid7(), parent.id, parent.task_id, "p", "q")
         found.controller.specs[child.id] = dataclasses.replace(spec, parent_id=uuid7())
         with pytest.raises(RunnerError):
             await session_request.amend(env.context, child, request)
         found.controller.specs[child.id] = dataclasses.replace(spec, task_id=uuid7())
         with pytest.raises(RunnerError):
             await session_request.amend(env.context, child, request)
-        # a new child whose parent's VM kept no reserve starts on another VM of the workgroup (ADR-364 addendum 1)
-        found.controller.specs[child.id] = dataclasses.replace(spec, vm_id="vm-other")
-        await session_request.amend(env.context, child, request)
+        # a new child whose parent's VM kept no reserve starts on another VM of the workgroup (ADR-364 addendum 1): the
+        # request names no VM, the child's own VM is whatever the placement chose
         found.controller.specs[child.id] = spec
         await session_request.amend(env.context, child, request)
         assert request["limits"]["runtime_max_sec"] == 8 * 3600  # no runtime setting: a main session's
@@ -254,6 +253,33 @@ def test_the_amender_refuses_a_child_the_platform_did_not_request(rig: Rig) -> N
         assert request["limits"]["runtime_max_sec"] == 1800
         with pytest.raises(RunnerError):
             await session_request.amend(SimpleNamespace(), child, request)
+
+    run(rig, body)
+
+
+def test_the_request_of_a_child_is_kept_until_its_agent_started(rig: Rig) -> None:
+    """ADR-364 addendum 1 point 7: a stalled child start is set up again on another VM and its request completed again
+    (`amend`), so the request stays while the child is `agent_starting`; it goes once the child moved on or ended."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        controller = found.controller
+        parent = await found.stored(await found.parent())
+        child = dataclasses.replace(parent, id=uuid7(), depth=1, parent_id=parent.id)
+        spec = controller_module.ChildSpec(uuid7(), parent.id, parent.task_id, "p", "q")
+        controller.specs[child.id] = spec
+        controller.observed(dataclasses.replace(child, state="agent_starting"))
+        assert controller.specs[child.id] == spec
+        controller.observed(dataclasses.replace(child, state="working"))
+        assert child.id not in controller.specs
+        controller.specs[child.id] = spec
+        controller._forget_ended([child.id], {child.id: "agent_starting"})  # still starting: kept
+        assert controller.specs[child.id] == spec
+        controller._forget_ended([child.id], {})  # ended meanwhile (not listed any more): dropped
+        assert child.id not in controller.specs
+        controller.specs[child.id] = spec
+        await controller.forget_started(child.id)  # no row: dropped
+        assert child.id not in controller.specs
 
     run(rig, body)
 

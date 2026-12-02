@@ -195,16 +195,18 @@ def test_preferences_come_first_and_only_vms_of_the_workgroup_count(harness: Har
         await add_row(manager, "vm-00000004", state="assigning")
         harness.session("vm-00000001", WG_A, "working")
         booked = new_session(harness)
-        # a caller that names no bond keeps a full preferred VM (`stay=unbound`), and the session is booked on it
+        # a caller that names no bond is a new session: it leaves a full preferred VM like one (ADR-364 addendum 1),
+        # even with a session working there, and is booked on the VM with room
         chosen = await manager.ensure_vm(ORG, WG_A, session_id=booked, prefer=["vm-00000001"])
         # a VM of another workgroup, an unknown VM and one that is not running or stopped are skipped
         skipped = await manager.ensure_vm(ORG, WG_A, prefer=["vm-00000003", "vm-0000dead", "vm-00000004"])
         return chosen.id, vm_of(harness, booked), skipped.id
 
-    assert harness.run(rows_only(body), reconcile=False) == ("vm-00000001", "vm-00000001", "vm-00000002")
+    assert harness.run(rows_only(body), reconcile=False) == ("vm-00000002", "vm-00000002", "vm-00000002")
     skips = [fields["vm_id"] for name, fields in harness.logs if name == "vm.preference_skipped"]
     assert skips == ["vm-00000003", "vm-0000dead", "vm-00000004"]
-    assert next(fields.get("stay") for name, fields in harness.logs if name == "vm.placement") == "unbound"
+    first = next(fields for name, fields in harness.logs if name == "vm.placement")
+    assert (first["reason"], first["from"], first["via"], first.get("stay")) == ("moved", "vm-00000001", "room", None)
 
 
 def test_a_preferred_stopped_vm_is_restarted_even_with_an_older_golden(harness: Harness) -> None:

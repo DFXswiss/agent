@@ -163,7 +163,7 @@ def test_a_new_subagent_leaves_its_parents_full_vm_for_a_new_one(harness: Harnes
     )  # fmt: skip
     assert "stay" not in moved
     assert placements(harness)[2]["reason"] == "room"
-    assert not [name for name, _ in harness.logs if name == "alert vm_placed_full"]
+    assert not [name for name, _ in harness.logs if name == "alert vm_full_wait"]
 
 
 def test_a_start_set_up_again_avoids_the_vm_it_failed_on(harness: Harness) -> None:

@@ -294,11 +294,13 @@ class Starter:
         session stays `agent_starting` (the hub's start states only go forward); a VM of the workgroup other than the
         old one is booked for it (`avoid`) - from then on the journal of the old VM no longer speaks for it -, the
         guest session on the old VM is stopped, and steps 2-4 run on the new VM; the next transition from the journal
-        names the new VM. False (logged `start_restart_failed`) when that is not possible: a subagent (it lives in its
-        parent's VM), a session of a test workgroup (its VM is its task's own), no other VM, or a failed step."""
+        names the new VM. A new subagent is set up again the same way: it has its own empty workspace and may run on
+        another VM than its parent (ADR-364 addendum 1; its request is completed by the subagent area as at its start).
+        False (logged `start_restart_failed`) when that is not possible: a session of a test workgroup (its VM is its
+        task's own), no other VM, or a failed step."""
         env = self.env
         sid, old = session.id, session.vm_id
-        if old is None or session.depth > 0 or vm_choice(desired):
+        if old is None or vm_choice(desired):
             env.line(f"start_restart_failed session_id={sid} code=not_movable")
             return False
         try:
@@ -316,6 +318,10 @@ class Starter:
                 await self._provision(guest, sid, credential)
         except StartFailed as exc:
             env.line(f"start_restart_failed session_id={sid} code={exc.reason}")
+            return False
+        except RunnerError as exc:
+            # a request amender refused (e.g. a child the subagent area no longer knows: `subagent_not_requested`)
+            env.line(f"start_restart_failed session_id={sid} code={exc.code}")
             return False
         env.line(f"start_restarted session_id={sid} from_vm={old} vm_id={row.id}")
         return True

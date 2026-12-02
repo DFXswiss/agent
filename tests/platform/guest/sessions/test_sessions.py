@@ -232,8 +232,9 @@ def test_subagent_session_and_subscription_access(
     argv = launch(session_paths)["argv"]
     props = [argv[i + 1] for i, arg in enumerate(argv) if arg == "-p"]
     assert "RuntimeMaxSec=30min" in props
-    assert props[-5:] == [
+    assert props[-6:] == [
         "MemoryMax=1073741824",
+        "MemorySwapMax=512M",
         "CPUQuota=100%",
         "TasksMax=64",
         "RuntimeMaxSec=1800",

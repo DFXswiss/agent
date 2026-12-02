@@ -4,8 +4,8 @@ No fixed number of sessions per VM (decision of the client, 2026-11-26; the form
 ADR-075 addendum 2). Before a **new task** is placed on a running VM, the runner measures that VM (HOT-32), read from
 its guest (`GET /v1/metrics`, the same answer the monitoring samples, 08-monitoring.md section 2; 2 s). The new task
 fits while one more task as large as the largest task on the VM now - its main session **and its subagents**
-together, measured - still fits; that keeps the room the tasks already there need for their subagents (subagents run
-in the VM of their task and are never refused for room, `subagents.limits`):
+together, measured - still fits; that keeps the room the tasks already there need for their subagents (a new subagent
+prefers the VM of its task and leaves it like any new session when it has no room, `lifecycle`):
 
 - RAM: `MemAvailable` of the VM (`mem_total_bytes - mem_used_bytes`) less what the largest task uses now (the sum of
   `memory.current` of its sessions that have not ended; sessions grouped by their task, `tasks`) still leaves the
@@ -14,7 +14,10 @@ in the VM of their task and are never refused for room, `subagents.limits`):
   anschlag laufen sondern müssen immer reserve frei haben".
 - Pressure: a VM whose kernel reports memory pressure (`/proc/pressure/memory`, `some avg60` above
   `PRESSURE_SOME_THRESHOLD` or any `full avg60`) has no room, whatever its numbers say: its tasks already wait for
-  memory. A guest that sends no pressure values (an older one) is judged by the memory alone.
+  memory. So has a VM that uses more than `SWAP_USED_MIB` of its swap (zram, ADR-364 addendum 1 point 4): reclaim
+  in the background moves cold pages there without stalls, so `MemAvailable` rises while part of the work sits in
+  swap - swap is a net, not room. A guest that sends no pressure or swap values (an older one) is judged by the memory
+  alone.
 - CPU: the VM's 1-minute load plus the share of the largest task (the load per open session times its sessions - the
   guest reports no CPU rate per session, so the load is shared evenly), per vCPU of the VM's **own** vCPUs
   (`runner.vm.cpus`), at most `VM_LOAD_MAX_PERCENT` (default 85 %). The finding of 2026-11-27 - 11 sessions, load 4.3
@@ -30,10 +33,11 @@ memory is fixed when it boots, the balloon is not exposed: ADR-075 addendum 3); 
 of `lifecycle` goes on - a stopped VM of the workgroup, then a new VM within the device's admission (05-runner.md
 section 3.8, ADR-364), else `capacity_exhausted` and the hub places the next attempt (ADR-013, ADR-049). The same rule
 holds for a new subagent: it gets its parent's VM only while that VM keeps its reserve, else another VM of the
-workgroup (`lifecycle`).
+workgroup (`lifecycle`); a resume tied to a VM without room waits for room (`vm_full`).
 
 `memory_state` names the state of a VM's memory for monitoring and alerts with the same thresholds (`ok`: the
-reserve is free and no pressure; `low`: below the reserve or under pressure - the VM takes no new session; `critical`:
+reserve is free, no pressure and no swap in use; `low`: below the reserve, under pressure or using swap - the VM takes
+no new session; `critical`:
 below `CRITICAL_FRACTION` or stalled completely (`full`) - sessions there may be ended by the kernel).
 
 A VM whose guest does not answer within `GUEST_TIMEOUT_S` is **not measured** (`Room.measured` False): for a new task
@@ -67,6 +71,9 @@ holds two more tasks of that size growing (subagents, a build) before the VM get
 PRESSURE_SOME_THRESHOLD = 0.1
 """`some avg60` of `/proc/pressure/memory` (percent) above which a VM takes no new session: a VM with room shows 0.00;
 the VM at the limit of 2026-12-01 showed 0.13."""
+SWAP_USED_MIB = 256
+"""Swap in use (zram) above which a VM takes no new session (`pressured`): a little stays from an earlier peak, more
+means part of the work of the VM sits in swap."""
 CRITICAL_FRACTION = 0.1
 """Available memory below this share of the RAM is `critical` (`memory_state`): the kernel reclaims hard and may end
 processes (the alert threshold of 08-monitoring.md)."""
@@ -131,7 +138,10 @@ def reserve_bytes(total: int) -> int:
 
 
 def pressured(metrics: GuestMetrics) -> bool:
-    """Whether the VM's kernel reports memory pressure (`PRESSURE_SOME_THRESHOLD`, any `full`); False without values."""
+    """Whether the VM's kernel reports memory pressure (`PRESSURE_SOME_THRESHOLD`, any `full`) or the VM uses more
+    than `SWAP_USED_MIB` of its swap; False without such values."""
+    if (metrics.health.get("swap_used_bytes") or 0) > SWAP_USED_MIB * MIB:
+        return True
     pressure = metrics.pressure
     if not pressure:
         return False

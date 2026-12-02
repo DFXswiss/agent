@@ -7,15 +7,17 @@ workgroup for a session, in the deterministic order of ADR-075 section 4 (05-run
 1. the VMs of `prefer` in their order - the hub's `vm_id_pref` (a user's choice), then the VM of the parent session
    (subagent) or of the `resume_from` session, or for a resume the session's own VM - when it is a live VM of
    **this** workgroup, regardless of its size: stopped -> restart it (no golden replacement); running -> measured by
-   the room check of new tasks (`vm.room`, step 2) and taken when it has room. Without room (HOT-48) the session
-   leaves it for the next preference or the steps below - a running VM with room, a stopped VM, a new VM - when
-   nothing live ties it there (`Bond`, `_stays`): it is a new subagent (its own empty workspace; ADR-364 addendum 1:
-   a VM below its reserve is filled no further, also not by subagents), or a main session of which no other session
-   of its task works there, and a resume that leaves its own VM has a complete checkpoint (`Retire.checkpoints`, the
-   rule of the golden switch; it continues from it, `prompts.resume`, `contexts.restore`, as after HOT-34). Otherwise
-   it stays with the reason (`subagent_resume` for a resumed subagent, whose conversation exists only there,
-   `task_active`, the checkpoint's hold such as `checkpoint_due`, `unbound` for a caller that names no bond), and so
-   does a session whose move found no VM (the code, e.g. `capacity_exhausted`): a running session is never refused;
+   the room check of new tasks (`vm.room`, step 2) and taken when it has room. A VM without room - below its reserve,
+   under memory pressure or not measured - never gets a start (ADR-364 addendum 1). A new session (a new task, a new
+   main session of a task, a new subagent with its own empty workspace) leaves it for the next preference or the
+   steps below - a running VM with room, a stopped VM, a new VM -, also when sessions of its task work there; so does
+   a resume of a main session with a complete checkpoint (`Retire.checkpoints`, the rule of the golden switch; it
+   continues from it, `prompts.resume`, `contexts.restore`, as after HOT-34). A resume tied to its own VM (`Bond`,
+   `_stays`: `subagent_resume` for a resumed subagent, whose conversation exists only there, `task_active`, the
+   checkpoint's hold such as `checkpoint_due`) is not started there: it is refused with `vm_full` and the reason as
+   `stay=`, and `prompts.resume` waits for room (the prompt stays queued; the hub's watchdog ends a resume that waits
+   too long, HOT-51). A resume that left its own VM and found no other one waits the same way (`vm_full`); a new
+   session that found none is refused with the code (e.g. `capacity_exhausted`, the hub places the next attempt);
 2. for a new task: a running VM of the workgroup of the current size (`VM_CPUS` / `VM_MEMORY_MIB`) whose room is
    measured before the placement and still takes one more task as large as its largest one, with its subagents
    (`env.session_room`, `vm.room`: the reserve for the subagents of the tasks already there; no fixed number of
@@ -70,8 +72,9 @@ Every placement is logged with the chosen VM, its size, the room measured there,
 reason (`full`, `unmeasured`, `size`) and the reason of the choice: `runner.vm.placement wg_id= vm_id= reason=
 preferred|room|restart|replaced|new_vm|moved|refused cpus= memory_mib= fits= available_mib= need_mib= load_pct=
 passed_over= [from= via=] [stay=] [code=]` - `moved` names the full preferred VM left (`from=`) and how the new one was
-found (`via=`), `stay=` why a session stayed on a preferred VM without room. Such a placement (`fits=no|unknown`)
-also writes the alert line `runner.alert vm_placed_full vm_id= wg_id= stay= fits= ...`. Placements are counted for
+found (`via=`), `stay=` why a resume refused with `vm_full` is tied to its VM without room; such a refusal also writes
+the alert line `runner.alert vm_full_wait vm_id= wg_id= stay= fits= ...` (the VM it waits for). Placements are counted
+for
 the metrics (`VmEnv.placements` by reason, `VmEnv.room_checks` by result; `agent_runner_vm_placements_total{reason}`,
 `agent_runner_vm_room_checks_total{result}`, 08-monitoring.md). A VM of a test task is logged like any other
 (`preferred` for the task's own, `new_vm` for a fresh one).
@@ -179,7 +182,9 @@ class Placement:
     moved_from: str | None = None
     """The first preferred VM left without room (HOT-48)."""
     stay: str | None = None
-    """Why the session stayed on a preferred VM without room."""
+    """Why a resume refused with `vm_full` is tied to its VM without room (or the code its move found nothing with)."""
+    tied: str | None = None
+    """The VM without room a resume refused with `vm_full` waits for."""
     left: dict[str, VmRow] = field(default_factory=dict)
     """The preferred VMs left without room, with their room in `rooms` (not measured again)."""
     rooms: dict[str, Room] = field(default_factory=dict)
@@ -408,28 +413,25 @@ class VmManager:
         avoid: frozenset[str] = frozenset(),
     ) -> VmRow:
         """`_choose_once` again whenever the VM it took had lost its instance (HOT-38: that VM is deleted now). A
-        session that left a full preferred VM and found no other one stays there with the code (HOT-48): a running
-        session is never refused."""
+        session that left a full preferred VM and found no other one never goes back to it (ADR-364 addendum 1): a new
+        session is refused with the code (e.g. `capacity_exhausted`, the hub places the next attempt), a resume that
+        left its own VM waits for room (`vm_full` with the code as its detail, `prompts.resume`)."""
         while True:
             try:
                 return await self._choose_once(org_id, wg_id, prefer, placement, bond, avoid=avoid)
             except InstanceLost:
                 continue
             except RunnerError as exc:
-                if placement.moved_from is None:
+                if placement.moved_from is None or bond is None or bond.vm_id != placement.moved_from:
                     raise
-                return await self._stay(placement, placement.left[placement.moved_from], exc.code)
-
-    async def _stay(self, placement: Placement, row: VmRow, why: str) -> VmRow:
-        """The session stays on the preferred VM `row` without room for the reason `why` (HOT-48)."""
-        placement.reason, placement.room, placement.stay, placement.moved_from = (
-            "preferred",
-            placement.rooms[row.id],
-            why,
-            None,
-        )
-        await self.touch(row.id)
-        return row
+                tied = placement.moved_from
+                placement.room, placement.stay, placement.tied, placement.moved_from = (
+                    placement.rooms[tied],
+                    exc.code,
+                    tied,
+                    None,
+                )
+                raise RunnerError("vm_full", exc.code) from None
 
     async def _choose_once(
         self,
@@ -522,12 +524,16 @@ class VmManager:
                     continue  # named twice, or a choice started over (HOT-38): left already
                 # the room check of new tasks (05-runner.md section 3.3.1): a preferred VM is no exception (HOT-48)
                 room = placement.rooms[found.id] = await self.env.session_room(found)
-                why = None if room.fits else await self._stays(found, bond)
-                if room.fits or why is not None:
-                    placement.room, placement.stay = room, why
+                if room.fits:
+                    placement.room = room
                     await self.touch(found.id)
                     return found, lost
                 placement.check(self.env, found.id, "full" if room.measured else "unmeasured")
+                why = await self._stays(found, bond)
+                if why is not None:
+                    # ADR-364 addendum 1: never a start on a VM below its reserve - the resume waits for room
+                    placement.room, placement.stay, placement.tied = room, why, found.id
+                    raise RunnerError("vm_full", why)
                 placement.left[found.id] = found
                 placement.moved_from = placement.moved_from or found.id
                 continue
@@ -545,19 +551,20 @@ class VmManager:
         return None, lost
 
     async def _stays(self, row: VmRow, bond: Bond | None) -> str | None:
-        """Why the session may not leave its preferred VM `row` without room (HOT-48), None when it may: a new
-        subagent has its own empty workspace and nothing on its parent's VM, so it leaves a VM without its reserve
-        like a main session (ADR-364 addendum 1); a resumed one has its conversation only there and no checkpoint
-        (`subagent_resume`); another session of its task that works there keeps the task together; a resume leaves
-        its own VM only with a complete checkpoint to continue from (the golden switch's rule, ADR-093)."""
-        if bond is None:
-            return "unbound"
+        """Why a resume may not leave its own VM `row` without room (HOT-48), None when the session may leave it. A new
+        session - a new task, a new main session of a task, a new subagent with its own empty workspace - has nothing
+        on the VM and always leaves (ADR-364 addendum 1: a VM below its reserve is filled no further, also not for a
+        task that works there). A resume of a session on its own VM is tied to it while its conversation exists only
+        there: a resumed subagent (no checkpoint, `subagent_resume`), a main session of which another session of its
+        task works there (`task_active`), or one without a complete checkpoint (the checkpoint's hold such as
+        `checkpoint_due`, the golden switch's rule, ADR-093). Such a resume is not started there: it waits for room
+        (`vm_full`, `_preferred`)."""
+        if bond is None or bond.vm_id != row.id:
+            return None
         if bond.depth > 0:
-            return None if bond.vm_id is None else "subagent_resume"
+            return "subagent_resume"
         if await records.task_active_on(self.env.db, row.id, bond.task_id, bond.session_id):
             return "task_active"
-        if row.id != bond.vm_id:
-            return None
         return (await self.retire.checkpoints(row, [bond.session_id]))[bond.session_id]
 
     async def _unless_aside(self, exc: RunnerError, row: VmRow) -> None:
@@ -602,7 +609,8 @@ class VmManager:
     ) -> None:
         """Log and count one placement: the chosen VM, the room measured there, the VMs passed over and the reason
         (`preferred`, `room`, `restart`, `replaced`, `new_vm`, `moved` from a full preferred VM; `refused` with the
-        code of the refusal); a placement on a VM without room also writes an alert line (HOT-48)."""
+        code of the refusal); a resume that waits for room on its VM (`vm_full`) also writes an alert line (ADR-364
+        addendum 1)."""
         reason = placement.reason if row is not None else "refused"
         if row is not None and placement.moved_from is not None:
             reason = "moved"
@@ -623,11 +631,14 @@ class VmManager:
         if code is not None:
             fields["code"] = code
         env.log("vm.placement", fields)
-        if row is not None and placement.room is not None and not placement.room.fits:
-            alert: dict[str, str | int] = {"vm_id": row.id, "wg_id": wg_id, "stay": str(placement.stay)}
+        if code == "vm_full":
+            # both places that refuse with `vm_full` name the VM and its room (`_preferred`, `_choose`)
+            assert placement.tied is not None
+            assert placement.room is not None
+            alert: dict[str, str | int] = {"vm_id": placement.tied, "wg_id": wg_id, "stay": str(placement.stay)}
             if session_id is not None:
                 alert["session_id"] = session_id
-            env.log("alert vm_placed_full", alert | placement.room.fields())
+            env.log("alert vm_full_wait", alert | placement.room.fields())
 
     async def _movable(self, row: VmRow) -> bool:
         """Whether every session of the stopped VM may move to another VM (no retire hook keeps it and

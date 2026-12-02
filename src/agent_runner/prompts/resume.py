@@ -6,7 +6,11 @@
 1. `resuming` (transition);
 2. a VM of the workgroup is made ready again (`VmManager.ensure_vm` preferring the session's own VM, then the task's
    chosen VM, ADR-075 section 6; a VM stopped by the VM idle rule is restarted; its own VM without room is left when
-   its checkpoint is complete, `Bond`, HOT-48; else a new VM). On a VM other than
+   its checkpoint is complete, `Bond`, HOT-48; else a new VM). A session that may not leave its own VM without room
+   (no complete checkpoint, another session of its task working there, a child) is never resumed there (ADR-364
+   addendum 1): the placement answers `vm_full`, the resume answers `retry` (`resume_deferred ... reason=vm_full`, not
+   counted as an attempt) and the prompt waits until the VM has room again or the hub's watchdog ends the wait
+   (HOT-51). On a VM other than
    the session's (deleted, replaced by a new golden, another VM of the workgroup) the session's directories and
    transcript are not there: the session moves to that VM and is restored there from its newest context checkpoint by
    the request amenders (`contexts.restore`, ADR-072 section 7), or - when that is not possible - takes the reported
@@ -36,8 +40,10 @@ A repeated resume of a session the guest already resumed is answered by the gues
 
 A **child session** (`depth` > 0, ADR-088 section 1) is resumed the same way by the subagent area with its parent and
 depth (the guest's identity of the session) and the caller's `amend(session, request)`, which adds what a child's
-start had (resource limits, harness line). A child lives in its parent's VM, so it is never moved: when its VM cannot
-be made ready again, the resume fails `vm_start_failed`.
+start had (resource limits, harness line). A child's conversation exists only on its own VM (it has no checkpoint),
+so a resume never moves it: without room there it waits (`vm_full`), and when its VM cannot be made ready again, the
+resume fails `vm_start_failed`. Its own VM need not be its parent's (a new child leaves a parent's VM without room,
+ADR-364 addendum 1).
 
 The steps reuse the start's building blocks (`sessions.start.Starter`: VM and guest checks, model choice, harness
 context, guest calls), so a resumed session gets exactly what a started one gets.
@@ -82,7 +88,9 @@ MAX_ATTEMPTS = 10
 """Resume attempts of one session that end `guest_unreachable` (unreachable, unhealthy or reassigned guest) before
 the session fails with that reason."""
 UNEXPECTED = "agent_start_failed"
-VM_REASONS = frozenset({"vm_start_failed", "capacity_exhausted", "vm_set_aside"})
+VM_FULL = "vm_full"
+"""The session's own VM has no room and the session may not leave it (`VmManager._stays`): the resume waits."""
+VM_REASONS = frozenset({"vm_start_failed", "capacity_exhausted", "vm_set_aside", VM_FULL})
 RESTART_LINE = (
     "- Restarted session: this task had an earlier session. Read the earlier messages of the task with"
     " mcp__platform__get_task_messages (task_id {task_id}) before you continue."
@@ -174,6 +182,10 @@ class Resumer:
         try:
             await self._resume(session, desired, amend, made)
         except StartFailed as exc:
+            if exc.reason == VM_FULL:
+                # ADR-364 addendum 1: no resume on a VM below its reserve; it waits for room, not counted as an attempt
+                env.line(f"resume_deferred session_id={sid} reason=vm_full")
+                return RETRY
             attempts = self.attempts.get(sid, 0) + 1
             self.attempts[sid] = attempts
             if exc.reason == "guest_unreachable" and attempts < MAX_ATTEMPTS:
@@ -213,7 +225,7 @@ class Resumer:
             raise StartFailed(exc.code if exc.code in VM_REASONS else "vm_start_failed") from None
         moved = row.id != session.vm_id
         if moved and session.depth > 0:
-            raise StartFailed("vm_start_failed")  # a child lives in its parent's VM
+            raise StartFailed("vm_start_failed")  # a child's conversation exists only on its own VM
         if moved:
             # another VM: the session's directories and transcript are not there; it is restored there (KOR-33). The
             # row keeps the old VM until the guest took the request (a retry restores again).

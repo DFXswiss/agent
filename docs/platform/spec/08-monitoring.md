@@ -92,7 +92,7 @@ than 48 h are dropped before push, counted in `agent_runner_device_metrics_dropp
 | `agent_runner_vm_network_receive_bytes_total` / `_transmit_bytes_total` | counter | `vm`, `wg` |
 | `agent_runner_vm_sessions` | gauge | `vm`, `wg`, `state` |
 | `agent_runner_vm_memory_available_bytes` (`MemAvailable` inside the VM, from the guest), `agent_runner_vm_memory_reserve_bytes` (what a placement leaves available at least: the larger of 25 % and 2 GiB; ADR-364 addendum 1) | gauge | `vm`, `wg` |
-| `agent_runner_vm_memory_state` (1 for the state of the memory inside the VM: `ok`, `low` - below the reserve or PSI `some avg60` above 0.1 % or any `full`, the VM takes no new session -, `critical` - below 10 % available or `full avg60` above 0; `vm.room.memory_state`) | gauge | `vm`, `wg`, `state` |
+| `agent_runner_vm_memory_state` (1 for the state of the memory inside the VM: `ok`, `low` - below the reserve, PSI `some avg60` above 0.1 % or any `full`, or more than 256 MiB of swap in use, the VM takes no new session -, `critical` - below 10 % available or `full avg60` above 0; `vm.room.memory_state`) | gauge | `vm`, `wg`, `state` |
 | `agent_runner_vm_memory_pressure_ratio` (PSI of `/proc/pressure/memory` in the VM; left out from a guest without PSI) | gauge | `vm`, `wg`, `kind` (`some`, `full`), `window` (`10s`, `60s`) |
 | `agent_runner_vm_oom_kills_total` (`oom_kill` of `/proc/vmstat` in the VM, since its boot) | counter | `vm`, `wg` |
 | `agent_runner_vm_swap_bytes` (swap of the VM) | gauge | `vm`, `wg`, `state` (`total`, `used`) |
@@ -150,9 +150,9 @@ Alert rules (all `severity` + `component="agent-platform"`):
 Every line of the runner log (`runner.err.log`) starts with its time, `ts=<RFC 3339 UTC with milliseconds>`, as its
 first `key=value` field (HOT-42, `agent_runner.logstamp`), so a fact line can be placed in time and parsed.
 
-Runner alerts outside the textfile: `runner.alert <name>` log lines - among them `vm_placed_full` (a session placed on
-a preferred VM without room because something live ties it there or its move found no VM, with the reason `stay=`;
-05-runner.md §3.3.1, HOT-48) -, some also outbox audit rows
+Runner alerts outside the textfile: `runner.alert <name>` log lines - among them `vm_full_wait` (a resume tied to its
+VM waits because that VM has no room, with the reason `stay=`; no session is placed on a VM without room any more,
+05-runner.md §3.3.1, ADR-364 addendum 1; formerly `vm_placed_full`, HOT-48) -, some also outbox audit rows
 `runner.alert {alert,value}` at the hub: `origin_seq_conflict` (also `agent_runner_device_sync_fatal`),
 `outbox_items_lost` (audit; items lost after a hub restore below the runner's 1 h outbox retention, `05-runner.md`
 §2.3, KOR-10), `outbox_conflict_recovered` (audit; items the store lost in a power cut while the hub had them, the

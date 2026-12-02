@@ -76,6 +76,7 @@ EXPECTED_PROPERTIES = [
     "NoExecPaths=/",
     f"ExecPaths=/opt/claude/claude {PY} {DYNLOAD} {LIBS[1]} {LIBS[0]}",
     "MemoryMax=4G",
+    "MemorySwapMax=512M",  # a hard bound with zram in the VM (ADR-364 addendum 1 point 4)
     "CPUQuota=200%",
     "TasksMax=256",
     "IOAccounting=yes",

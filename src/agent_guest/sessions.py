@@ -693,6 +693,7 @@ class SessionManager:
         limits = start.limits
         extra = [
             f"MemoryMax={limits['memory_max']}",
+            unit.SWAP_MAX,
             f"CPUQuota={limits['cpu_quota']}%",
             f"TasksMax={limits['tasks_max']}",
             f"RuntimeMaxSec={limits['runtime_max_sec']}",

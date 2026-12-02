@@ -17,8 +17,10 @@ daemon restart starts the count again):
   background; `next=restart`, then `start_restarted ... from_vm= vm_id=`), and watched there from the start. When
   that is not possible, or the second start times out as well, it ends `failed` with `capacity_exhausted`: the hub
   creates the next attempt of the task at once (`agent_hub.sessions.retry`; the task never shows `failed` while an
-  attempt is possible). A subagent lives in its parent's VM and cannot start elsewhere: it ends `agent_start_failed`
-  as before. The ended start's guest session is stopped in the background.
+  attempt is possible). A new subagent is set up again the same way (it has its own empty workspace and may run on
+  another VM than its parent, ADR-364 addendum 1); when that fails too it ends `agent_start_failed`, which its parent
+  learns. The ended
+  start's guest session is stopped in the background.
 
 What a start waited for on a workgroup VM on 1 December (`load_pct=40`): every session of a VM shares the one guest
 API process, which had a fixed 64 handlers, and a read tool holds its handler while it waits for the runner's answer
@@ -120,25 +122,32 @@ async def agent_start_timeout(run: Run) -> None:
         counts.count(run.context)
         session = starting[sid]
         restarted = _restarted(run.context)
-        if session.depth == 0 and sid not in restarted:
+        if sid not in restarted:
             # the runner sets the start up again itself, on another VM, in the background (it may clone a VM)
             restarted.add(sid)
             env.line(f"agent_start_timeout session_id={sid} waited_s={waited} next=restart")
             service.schedule(sid, _start_again(run.context, service, session))
             continue
-        await _end(run.context, env, sid, REASON if session.depth > 0 else RETRY_REASON, waited)
+        await _end(run.context, env, sid, _reason(session), waited)
+
+
+def _reason(session: LocalSession) -> str:
+    """The end of a start that could not be set up again: a main session `capacity_exhausted` (the hub places the next
+    attempt), a subagent `agent_start_failed` (its parent learns it and may ask again)."""
+    return REASON if session.depth > 0 else RETRY_REASON
 
 
 async def _start_again(context: Any, service: SessionService, session: LocalSession) -> None:
-    """`Starter.restart` on another VM; when that is not possible the session ends with `capacity_exhausted`, so the
-    hub creates the next attempt of the task (it never shows `failed` while an attempt is possible)."""
+    """`Starter.restart` on another VM; when that is not possible the session ends (`_reason`): a main session with
+    `capacity_exhausted`, so the hub creates the next attempt of the task (it never shows `failed` while an attempt is
+    possible)."""
     env = service.env
     async with env.transaction() as conn:
         current = await records.get(conn, session.id)
     if current is None or current.state != "agent_starting":
         return  # the journal moved it on since the step read it: nothing to set up again
     if not await service.starter.restart(current, desired_of(env, current)):
-        await _end(context, env, session.id, RETRY_REASON, None)
+        await _end(context, env, session.id, _reason(current), None)
 
 
 async def _end(context: Any, env: Any, sid: str, reason: str, waited: int | None) -> None:

@@ -182,16 +182,17 @@ the words "VM-Plätze" and the old warning are gone. `agent-runner` keeps `promi
 > about this: the VZ process holds the whole VM after a while.
 >
 > 1. **Reserve rule.** After a placement the VM keeps the larger of 25 % of its RAM and 2 GiB available
->    (`vm.room.RESERVE_FRACTION`, `RESERVE_MIB`; 2 GiB for the 8 GiB VMs of today, 8 GiB for a VM of 32 GiB). A VM whose
->    kernel reports memory pressure (PSI `some avg60` above 0.1 % or any `full avg60`) takes no new session whatever its
->    numbers say. Why 2 GiB: with it the VM of 2026-12-01 would have taken none of its last six sessions (each left
+>    (`vm.room.RESERVE_FRACTION`, `RESERVE_MIB`; 2 GiB for the 8 GiB VMs of today, about 8 GiB for a VM of 32 GiB - a
+>    quarter of the RAM its kernel reports, a little below the configured size). A VM whose kernel reports memory
+>    pressure (PSI `some avg60` above 0.1 % or any `full avg60`) or that uses more than 256 MiB of its swap
+>    (`SWAP_USED_MIB`, point 4) takes no new session whatever its numbers say. Why 2 GiB: with it the VM of 2026-12-01 would have taken none of its last six sessions (each left
 >    less than 2 GiB), it showed pressure at 1.0 GiB, and 2 GiB is the room of two more tasks of the measured largest
 >    size growing (subagents, a build) before the VM gets there. Why 25 % on larger VMs: their tasks are larger, and a
 >    fixed 2 GiB would be 6 % of 32 GiB. Not enough room: the session gets another running VM with room, a stopped VM
 >    or a new VM (05-runner.md §3.3).
 > 2. **Subagents.** A new subagent has its own empty workspace and reaches its parent only through the runner, so a
 >    parent's VM below the reserve is left like any VM (`reason=moved`; formerly `stay=subagent`). A resumed subagent
->    has its conversation only on its VM and no checkpoint: it stays (`stay=subagent_resume`), logged and alerted.
+>    has its conversation only on its VM and no checkpoint: it waits there for room (point 7).
 > 3. **Running VMs.** The rule is measured at every placement, so a VM that falls below its reserve or shows pressure
 >    while it runs takes no new session from that moment, and a resumed main session with a complete checkpoint wakes on
 >    another VM (`reason=moved`, HOT-48). A running VM cannot get more memory: Lima's `vz` fixes the RAM at the start and
@@ -202,8 +203,12 @@ the words "VM-Plätze" and the old warning are gone. `agent-runner` keeps `promi
 >    4 GiB, zstd; `images/files/etc/systemd/zram-generator.conf`). Under a sudden peak the kernel then pages out
 >    instead of ending a session's process; zstd packs such memory about 3:1, so 2 GiB of swap in an 8 GiB VM cost about
 >    0.7 GiB of RAM when full. No swap file on the VM disk: that is the host's disk, and paging there slows every VM of
->    the device. Swap is a net, not capacity: a VM that uses it shows pressure and takes no new session. Work VMs are
->    whole machines of their task with 8-32 GiB and are left as they are.
+>    the device. Swap is a net, not capacity: a VM that uses more than 256 MiB of it takes no new session and shows
+>    `low` (point 1; background reclaim moves cold pages to zram without stalls, so PSI alone would not show it). Each
+>    session keeps a hard bound: `MemoryMax=4G` plus `MemorySwapMax=512M` (`agent_guest.sandbox.unit.SWAP_MAX`), so a
+>    runaway session cannot take the whole zram from the others. Whether the image really brings zram up shows in
+>    `agent_runner_vm_swap_bytes{state="total"}` per VM (0: no swap device); a check in the image build or the guest
+>    health is a follow-up. Work VMs are whole machines of their task with 8-32 GiB and are left as they are.
 > 5. **Measurements, monitoring and alert.** The guest reports its memory pressure (PSI `some`/`full` `avg10`/`avg60`),
 >    `oom_kills` (`/proc/vmstat`) and swap in `GET /v1/metrics` (contracts/changes/HOT-50-reserve.md, guest 0.22.0).
 >    The runner exports per VM `agent_runner_vm_memory_available_bytes`, `agent_runner_vm_memory_reserve_bytes`,
@@ -230,6 +235,27 @@ the words "VM-Plätze" and the old warning are gone. `agent-runner` keeps `promi
 >    `test_a_restart_after_an_agent_ended_on_a_full_vm_lands_in_a_vm_that_keeps_its_reserve`). Detecting a session
 >    whose agent or unit is gone within seconds and starting it again is HOT-51 (its own pull request), not this
 >    addendum.
+> 7. **No start in a VM without its reserve (2026-12-02).** At 02:45 local a session VM of 8 GiB had 0.4 GiB free
+>    and 16 session units, its two guest services held 2.1 GiB, and new subagents were still placed there
+>    (`reason=preferred … fits=unknown passed_over=none stay=subagent`, the code before this addendum). The instruction
+>    of that night: a start in a VM without reserve must not happen any more, and when a subagent has to go to another
+>    VM than its main session for that, it must work. The review of this addendum found three ways the first version
+>    still did it, all closed now (`vm.lifecycle`, 05-runner.md §3.3.1):
+>    - A session whose move off a full VM found no other VM stayed there (`stay=capacity_exhausted`). A new session
+>      is now refused with that code (the hub places the next attempt of a main session); a resume waits.
+>    - Another session of the task working on the VM kept even a new main session there (`stay=task_active`). Only a
+>      resume on its own VM is tied now; a new session always leaves.
+>    - A resume tied to its VM (`subagent_resume`, `task_active`, a checkpoint not complete) was started there. It is
+>      refused with `vm_full` now and waits for room: the prompt stays queued (`resume_deferred reason=vm_full`, not
+>      counted as an attempt; a child's instruction fails retryable), alert line `runner.alert vm_full_wait`. The hub's
+>      watchdog ends a resume that waits longer than 20 minutes (`stalled`), and HOT-51 starts the task again on a VM
+>      with room.
+>    A guest that does not answer its metrics within 2 s (`fits=unknown`) counts as no room for all of these. A subagent
+>    on another VM than its parent works: placement, workspace, guest, credential, tools, instructions, pings and
+>    resume all go by the child's own VM. What failed was a stalled start: the start guard set up again only main
+>    sessions and ended a child `agent_start_failed`. A new child's start is now set up again on another VM the same
+>    way, with its request kept until its agent started (`subagents.controller.forget_started`). The one exception left
+>    is a test workgroup's task VM (ADR-112), which gets no room check yet.
 
 ## Consequences
 

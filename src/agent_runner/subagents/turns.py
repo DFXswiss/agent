@@ -188,7 +188,7 @@ class Turns:
             return None
         if child.state in SUSPENDED:
             async with self.lock(TASK_LOCK + child.task_id):
-                # never refused for room: the child belongs to running work of its task (HOT-32)
+                # without room on its VM the resume waits (`retry`, ADR-364 addendum 1): the instruction is retryable
                 outcome = await self.resumer.resume(child, self.c.resume_request)
             if outcome == RETRY:
                 raise OperationFailed("upstream_error", retryable=True, message=UNREACHABLE)

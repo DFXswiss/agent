@@ -282,3 +282,22 @@ def test_a_vm_under_memory_pressure_takes_no_new_session(pressure: tuple[float, 
 def test_the_memory_state_of_a_vm(used_gib: float, pressure: tuple[float, float] | None, state: str) -> None:
     """One state with the thresholds of the placement, for monitoring and the alert (ADR-364 addendum 1)."""
     assert room.memory_state(measured(used_gib, 0.0, pressure=pressure)) == state
+
+
+@pytest.mark.parametrize(
+    ("swap_used_mib", "fits", "state"),
+    [
+        (None, True, "ok"),  # an older guest without swap values: the memory alone decides
+        (0, True, "ok"),
+        (256, True, "ok"),  # at the bound: a little stays from an earlier peak
+        (257, False, "low"),  # part of the work sits in swap: no new session, whatever `MemAvailable` says
+    ],
+)
+def test_a_vm_using_its_swap_takes_no_new_session(swap_used_mib: int | None, fits: bool, state: str) -> None:
+    """Review of ADR-364 addendum 1: background reclaim moves cold pages to zram without stalls, so PSI stays low and
+    `MemAvailable` rises while part of the work sits in swap - swap is a net, not room (`SWAP_USED_MIB`)."""
+    base = measured(2, 1.0, pressure=(0.0, 0.0))
+    health = {} if swap_used_mib is None else {"swap_total_bytes": 2 * GIB, "swap_used_bytes": swap_used_mib * MIB}
+    found = GuestMetrics(base.vm, base.load1, base.sessions, base.pressure, health)
+    assert room.judge(found, cpus=4, load_max=0.85).fits is fits
+    assert room.memory_state(found) == state

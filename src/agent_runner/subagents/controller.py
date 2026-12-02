@@ -5,20 +5,22 @@
 - **Start** (`start_child`, the executor of `subagent.request`, `executors.py`): only after the hub accepted the
   operation and named the child (`child_session_id`). The child is started through the session start of RUN-04
   (`SessionService.schedule_start`) with `depth = parent.depth + 1`, the parent as `parent_session_id`, the parent's
-  task, owner, VM and model (or the requested, checked `model_id`). The hub lists the child only later: its model
-  access follows the owner's preference, fallback settings and the task's consent of the parent's entry in the desired
-  state, so it moves to another allowed access exactly as its main session does (`child_desired`, HOT-31; without
-  that entry the parent's recorded access and the defaults). A requested `model_id` is required: the child takes only
-  an access whose catalog serves it (a DeepSeek model: `platform`), and when no allowed access can serve it the
-  operation fails before the start with the reason (`model_refusal`: `model_not_allowed`, or `budget_exceeded`); a
-  child that only waits for a used-up access fails `model_quota_exhausted` at its start. The request amender (`amend`,
-  `session_request.py`) gives it the initial prompt `"Purpose: <purpose>\\n\\n<prompt>"` (prompt ID = operation ID)
-  with the child's sender line (ADR-083 section 1, `prompts.speaker.for_child`: written by the parent session, which
-  works on an instruction of the acting user of the `subagent.request`, `operation.actor_id`),
-  the resource limits (`rules.child_limits`: `RuntimeMaxSec` = the runtime setting when set) and the harness line of
-  05 section 13; a session with `depth` > 0 that this controller did not ask for is never started (the amender
-  refuses it, the start fails). The operation's result is `{session_id}` once the start ran; a child whose start
-  failed is `failed` like any session. The request is the child's first instruction (`turns.Turns.record_request`).
+  task, owner and model (or the requested, checked `model_id`); it prefers the parent's VM and leaves it like any new
+  session when that VM has no room (ADR-364 addendum 1), and a stalled start is set up again on another VM
+  (`startguard`, the request is kept until the agent started, `forget_started`). The hub lists the child only later: its
+  model access follows the owner's preference, fallback settings and the task's consent of the parent's entry in the
+  desired state, so it moves to another allowed access exactly as its main session does (`child_desired`, HOT-31;
+  without that entry the parent's recorded access and the defaults). A requested `model_id` is required: the child takes
+  only an access whose catalog serves it (a DeepSeek model: `platform`), and when no allowed access can serve it the
+  operation fails before the start with the reason (`model_refusal`: `model_not_allowed`, or `budget_exceeded`); a child
+  that only waits for a used-up access fails `model_quota_exhausted` at its start. The request amender (`amend`,
+  `session_request.py`) gives it the initial prompt `"Purpose: <purpose>\\n\\n<prompt>"` (prompt ID = operation ID) with
+  the child's sender line (ADR-083 section 1, `prompts.speaker.for_child`: written by the parent session, which works on
+  an instruction of the acting user of the `subagent.request`, `operation.actor_id`), the resource limits
+  (`rules.child_limits`: `RuntimeMaxSec` = the runtime setting when set) and the harness line of 05 section 13; a
+  session with `depth` > 0 that this controller did not ask for is never started (the amender refuses it, the start
+  fails). The operation's result is `{session_id}` once the start ran; a child whose start failed is `failed` like any
+  session. The request is the child's first instruction (`turns.Turns.record_request`).
 - **Full child** (ADR-088 section 1, `turns.py`): a child whose VM runs a guest that knows ADR-088
   (`guest_features.current_guest`) keeps running after a turn: the parent is pinged per turn, follow-up instructions
   (`subagent.instruct`) are handed over one per turn, an idle child is suspended after the device's idle time
@@ -113,6 +115,8 @@ from agent_runner.vm import records as vm_records
 from agent_runner.vm.records import VmRow
 
 ATTRIBUTE = "subagent_controller"
+STARTING = "agent_starting"
+"""The start state in which a child's request is kept (`forget_started`)."""
 TICK_S = 1.0
 GRACE_S = 2.0
 SETTLE_S = 2.0
@@ -185,12 +189,13 @@ async def model_refusal(env: Any, desired: Desired) -> tuple[str, str] | None:
 
 @dataclass(frozen=True)
 class ChildSpec:
-    """What the platform asked for: the operation, the parent and its VM, purpose and prompt."""
+    """What the platform asked for: the operation, the parent, purpose and prompt. Kept from the request until the
+    child's agent started (`forget_started`): a stalled start is set up again on another VM with the same request
+    (`startguard`, ADR-364 addendum 1)."""
 
     operation_id: str
     parent_id: str
     task_id: str
-    vm_id: str | None
     purpose: str
     prompt: str
     actor_id: str | None = None
@@ -270,7 +275,6 @@ class Subagents:
             operation_id=op.id,
             parent_id=parent.id,
             task_id=parent.task_id,
-            vm_id=parent.vm_id,
             purpose=str(ctx.params["purpose"]),
             prompt=str(ctx.params["prompt"]),
             actor_id=op.actor_id,
@@ -282,10 +286,19 @@ class Subagents:
             with contextlib.suppress(Exception):
                 await asyncio.shield(self.service.tasks[child])
         finally:
-            self.specs.pop(child, None)
+            await self.forget_started(child)
         self.line(f"started child_session_id={child} parent_session_id={parent.id} operation_id={op.id}")
         self.wake()
         return {"session_id": child}
+
+    async def forget_started(self, child: str) -> None:
+        """Drop the request of `child` once its start ended, unless its agent is still starting (`agent_starting`): the
+        start guard may set that start up again on another VM, and the request is completed again from it (`amend`).
+        A child that moves on is dropped by `observed`, one that ends by `reconcile`."""
+        async with store_session(self.env.db) as conn:
+            found = await records.get(conn, child)
+        if found is None or found.state != STARTING:
+            self.specs.pop(child, None)
 
     async def _in_task_vm(self, parent: LocalSession) -> bool:
         """The parent runs in a VM made for its task (`runner.vm.dedicated_task_id`, ADR-112)."""
@@ -325,7 +338,10 @@ class Subagents:
     # -- life of the children ------------------------------------------------------------------------------------
 
     def observed(self, session: LocalSession) -> None:
-        """A `session.state` record of a child was handled (journal transaction): note an idle start, wake the loop."""
+        """A `session.state` record of a child was handled (journal transaction): note an idle start, drop the request
+        of a child whose agent started (`forget_started`), wake the loop."""
+        if session.state != STARTING and session.id not in self.service.tasks:
+            self.specs.pop(session.id, None)
         if session.state == "idle":
             self.idle_since.setdefault(session.id, self.env.clock())
         self.wake()
@@ -712,7 +728,9 @@ class Subagents:
             local = [session for session in await records.listed(conn) if session.depth > 0]
             known = await records.known_ids(conn, list(wanted))
             busy = await store.busy_tasks(conn)
+            recorded = await records.known_ids(conn, list(self.specs))
         local_ids = {session.id for session in local}
+        self._forget_ended(recorded, {session.id: session.state for session in local})
         for item in wanted.values():
             if (item.org_id, item.wg_id) not in assigned:
                 continue
@@ -740,6 +758,12 @@ class Subagents:
                 self.service.schedule_stop(session.id, "unassigned")
             elif session.state in INTERRUPTED:
                 await self._interrupted(session)
+
+    def _forget_ended(self, recorded: Iterable[str], states: Mapping[str, str]) -> None:
+        """Drop the kept requests (`forget_started`) of recorded children whose start task ended and whose agent is no
+        longer starting - also of a child that ended meanwhile (`states` holds the children that have not ended)."""
+        for sid in [sid for sid in recorded if sid not in self.service.tasks and states.get(sid) != STARTING]:
+            self.specs.pop(sid, None)
 
     async def _orphan(self, item: Desired) -> None:
         """A child the hub created that this device never started (its request ended before the start)."""

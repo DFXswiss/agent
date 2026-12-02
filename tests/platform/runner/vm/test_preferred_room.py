@@ -1,9 +1,9 @@
-"""U-RUN-vm HOT-48 (05-runner.md section 3.3.1 "Preferred VMs"): a preferred VM gets the room check of new tasks. A
-session leaves a preferred VM without room for a running VM with room, a stopped VM or a new VM when nothing live ties
-it there - a main session, no other session of its task working there, and a resume that leaves its own VM has a
-complete checkpoint (judged by the real `contexts.store` rows); a new subagent leaves it as well (ADR-364 addendum 1).
-A resumed subagent, a task still working there, an incomplete checkpoint or a move that finds no VM keep the VM; the
-placement says why and writes an alert line.
+"""U-RUN-vm HOT-48 (05-runner.md section 3.3.1 "Preferred VMs"): a preferred VM gets the room check of new tasks, and
+no session starts or resumes on a VM without room (ADR-364 addendum 1). A new session - a new main session, also of a
+task working there, a new subagent - leaves it for a running VM with room, a stopped VM or a new VM, and is refused
+with the code when there is none; a resume leaves its own VM with a complete checkpoint (judged by the real
+`contexts.store` rows). A resume tied to its VM - a resumed subagent, a task still working there, an incomplete
+checkpoint - and a resume whose move finds no VM wait (`vm_full`); the placement says why and writes an alert line.
 
 Lima is the fake of `guests.py`, the store a real PostgreSQL database; the room of a VM is set per test (`vm.room`
 itself is covered in `test_room.py`).
@@ -14,9 +14,12 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
+import pytest
+
+from agent_runner.errors import RunnerError
 from agent_runner.vm import room
 from agent_runner.vm.lifecycle import Bond, VmManager
-from agent_runner.vm.room import Room
+from agent_runner.vm.room import UNMEASURED, Room
 
 from .guests import NOW, ORG, WG_A, Harness
 from .test_choice import add_row, rows_only
@@ -59,7 +62,7 @@ def resume_bond(harness: Harness, session_id: str) -> Bond:
 
 
 def alerts(harness: Harness) -> list[dict[str, str | int]]:
-    return [fields for name, fields in harness.logs if name == "alert vm_placed_full"]
+    return [fields for name, fields in harness.logs if name == "alert vm_full_wait"]
 
 
 def two_vms(harness: Harness, rooms: dict[str, Room]) -> Any:
@@ -166,8 +169,9 @@ def test_a_second_preferred_vm_with_room_takes_the_session(harness: Harness) -> 
     )  # fmt: skip
 
 
-def test_an_incomplete_checkpoint_keeps_the_vm_and_the_alert_says_why(harness: Harness) -> None:
-    """A resume whose newest checkpoint is still due would lose work on another VM: it stays, logged and alerted."""
+def test_an_incomplete_checkpoint_waits_for_room_and_the_alert_says_why(harness: Harness) -> None:
+    """A resume whose newest checkpoint is still due would lose work on another VM, and its own VM has no room: it is
+    not started there (ADR-364 addendum 1, point 7) - refused with `vm_full`, nothing booked, logged and alerted."""
     harness.add_golden()
     harness.settings = settings(pool_size=0)
     rooms: dict[str, Room] = {}
@@ -179,78 +183,111 @@ def test_an_incomplete_checkpoint_keeps_the_vm_and_the_alert_says_why(harness: H
         accept(harness, session)
         context_row(harness, session, due_at=NOW)
         booked = new_session(harness)  # the booking is the start's; the session ID is only for the log
-        chosen = await manager.ensure_vm(
-            ORG, WG_A, session_id=booked, prefer=[full], bond=resume_bond(harness, session)
-        )
-        return full, booked, chosen.id
+        with pytest.raises(RunnerError) as caught:
+            await manager.ensure_vm(ORG, WG_A, session_id=booked, prefer=[full], bond=resume_bond(harness, session))
+        return full, booked, caught.value.code, caught.value.name, dict(manager.env.placements)
 
-    full, booked, chosen = harness.run(body)
-    assert chosen == full
+    full, booked, code, name, counted = harness.run(body)
+    assert (code, name) == ("vm_full", "checkpoint_due")
+    assert vm_of(harness, booked) is None
     line = placements(harness)[-1]
-    assert (line["reason"], line["fits"], line["stay"]) == ("preferred", "no", "checkpoint_due")
+    assert (line["reason"], line["vm_id"], line["code"], line["stay"], line["fits"], line["passed_over"]) == (
+        "refused", "none", "vm_full", "checkpoint_due", "no", f"{full}:full",
+    )  # fmt: skip
+    assert counted["refused"] == 1
     assert alerts(harness) == [
         {"vm_id": full, "wg_id": WG_A, "stay": "checkpoint_due", "session_id": booked, **FULL.fields()}
     ]
 
 
-def test_a_new_subagent_leaves_a_full_vm_a_resumed_one_and_a_working_task_keep_it(harness: Harness) -> None:
-    """ADR-364 addendum 1: a VM below its reserve is filled no further, also not by subagents (the finding of
-    2026-12-01: `fits=no ... stay=subagent`). A new subagent has its own empty workspace and nothing on its parent's
-    VM: it goes to the VM with room. A resumed subagent has its conversation only on its VM and no checkpoint
-    (`subagent_resume`); a new session of a task whose other session works on the full VM stays with it. A suspended
-    session of the task holds nothing."""
+def test_new_sessions_leave_a_full_vm_and_resumes_tied_to_it_wait(harness: Harness) -> None:
+    """ADR-364 addendum 1: a VM below its reserve gets no start at all (the finding of 2026-12-01, `fits=no ...
+    stay=subagent`, and of 2026-12-02 02:45, `fits=unknown ... stay=subagent`). A new subagent and a new main session
+    of a task whose other session works on the full VM have nothing there: both go to the VM with room. A resumed
+    subagent (`subagent_resume`, no checkpoint) and a resumed main session of that working task (`task_active`) are tied
+    to the VM: they wait (`vm_full`). An unmeasured VM (`fits=unknown`) counts the same."""
     harness.add_golden()
     harness.settings = settings(pool_size=0)
     rooms: dict[str, Room] = {}
 
     async def body(manager: VmManager) -> Any:
         full, other = await two_vms(harness, rooms)(manager)
+        rooms[full] = UNMEASURED
         parent = paused(harness, full)
         task = task_of(harness, parent)
         harness.sql("UPDATE runner.session SET state = 'working' WHERE id = %s", (parent,))
         child = await manager.ensure_vm(ORG, WG_A, prefer=[full], bond=Bond(str(uuid.uuid4()), task, 1))
-        resumed = await manager.ensure_vm(ORG, WG_A, prefer=[full], bond=Bond(str(uuid.uuid4()), task, 1, full))
+        waits = []
+        for bond in (Bond(str(uuid.uuid4()), task, 1, full), Bond(str(uuid.uuid4()), task, 0, full)):
+            with pytest.raises(RunnerError) as caught:
+                await manager.ensure_vm(ORG, WG_A, prefer=[full], bond=bond)
+            waits.append((caught.value.code, caught.value.name))
         sibling = await manager.ensure_vm(ORG, WG_A, prefer=[full], bond=Bond(str(uuid.uuid4()), task))
-        harness.sql("UPDATE runner.session SET state = 'suspended' WHERE id = %s", (parent,))
-        later = await manager.ensure_vm(ORG, WG_A, prefer=[full], bond=Bond(str(uuid.uuid4()), task))
-        return full, other, child.id, resumed.id, sibling.id, later.id
+        return full, other, child.id, waits, sibling.id
 
-    full, other, child, resumed, sibling, later = harness.run(body)
-    assert child == other != full
-    assert resumed == sibling == full
-    assert later != full
+    full, other, child, waits, sibling = harness.run(body)
+    assert child == sibling == other != full
+    assert waits == [("vm_full", "subagent_resume"), ("vm_full", "task_active")]
     lines = placements(harness)[-4:]
-    assert [(line["reason"], line.get("stay")) for line in lines] == [
-        ("moved", None),
-        ("preferred", "subagent_resume"),
-        ("preferred", "task_active"),
-        ("moved", None),
+    assert [(line["reason"], line.get("stay"), line.get("fits")) for line in lines] == [
+        ("moved", None, "yes"),
+        ("refused", "subagent_resume", "unknown"),
+        ("refused", "task_active", "unknown"),
+        ("moved", None, "yes"),
     ]
     assert (lines[0]["from"], lines[0]["via"]) == (full, "room")
-    assert [alert["stay"] for alert in alerts(harness)] == ["subagent_resume", "task_active"]
+    assert [(alert["vm_id"], alert["stay"]) for alert in alerts(harness)] == [
+        (full, "subagent_resume"),
+        (full, "task_active"),
+    ]
 
 
-def test_a_session_whose_move_finds_no_vm_stays_and_is_never_refused(harness: Harness) -> None:
-    """No other VM with room and no ready golden for a new one (`capacity_exhausted`): the session stays on the full
-    VM, as before HOT-48, instead of failing; the code is the reason."""
+def test_a_new_session_whose_move_finds_no_vm_is_refused(harness: Harness) -> None:
+    """No other VM with room and no ready golden for a new one: a new session is refused with the code
+    (`capacity_exhausted`, the hub places the next attempt) - it never goes back to the full VM."""
 
     async def body(manager: VmManager) -> Any:
         await add_row(manager, "vm-00000001")
         measured(manager, {"vm-00000001": FULL})
-        chosen = await manager.ensure_vm(
-            ORG, WG_A, prefer=["vm-00000001"], bond=Bond(str(uuid.uuid4()), str(uuid.uuid4()))
-        )
-        return chosen.id, dict(manager.env.placements)
+        with pytest.raises(RunnerError) as caught:
+            await manager.ensure_vm(ORG, WG_A, prefer=["vm-00000001"], bond=Bond(str(uuid.uuid4()), str(uuid.uuid4())))
+        return caught.value.code, caught.value.name, dict(manager.env.placements)
 
-    chosen, counted = harness.run(rows_only(body), reconcile=False)
-    assert chosen == "vm-00000001"
+    code, name, counted = harness.run(rows_only(body), reconcile=False)
+    assert (code, name) == ("capacity_exhausted", "golden")
     line = placements(harness)[-1]
-    assert (line["reason"], line["stay"], line["fits"], line["passed_over"]) == (
-        "preferred", "capacity_exhausted", "no", "vm-00000001:full",
+    assert (line["reason"], line["code"], line["passed_over"]) == ("refused", "capacity_exhausted", "vm-00000001:full")
+    assert "stay" not in line
+    assert counted == {"refused": 1}
+    assert alerts(harness) == []
+
+
+def test_a_resume_that_left_its_full_vm_and_found_none_waits(harness: Harness) -> None:
+    """A resume with a complete checkpoint leaves its full VM; when no other VM can take it (the other one full, no
+    ready golden) it waits for room (`vm_full` with the code as its reason) instead of starting on the full VM."""
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+    rooms: dict[str, Room] = {}
+
+    async def body(manager: VmManager) -> Any:
+        full, other = await two_vms(harness, rooms)(manager)
+        rooms[other] = FULL
+        harness.sql("UPDATE runner.golden SET state = 'retired'")
+        StoreHook().install(manager)
+        session = paused(harness, full)
+        complete(harness, session)
+        with pytest.raises(RunnerError) as caught:
+            await manager.ensure_vm(ORG, WG_A, prefer=[full], bond=resume_bond(harness, session))
+        return full, other, caught.value.code, caught.value.name
+
+    full, other, code, name = harness.run(body)
+    assert (code, name) == ("vm_full", "capacity_exhausted")
+    line = placements(harness)[-1]
+    assert (line["reason"], line["code"], line["stay"], line["passed_over"]) == (
+        "refused", "vm_full", "capacity_exhausted", f"{full}:full,{other}:full",
     )  # fmt: skip
     assert "from" not in line
-    assert counted == {"preferred": 1}
-    assert alerts(harness) == [{"vm_id": "vm-00000001", "wg_id": WG_A, "stay": "capacity_exhausted", **FULL.fields()}]
+    assert [(alert["vm_id"], alert["stay"]) for alert in alerts(harness)] == [(full, "capacity_exhausted")]
 
 
 def test_a_restart_after_an_agent_ended_on_a_full_vm_lands_in_a_vm_that_keeps_its_reserve(harness: Harness) -> None:

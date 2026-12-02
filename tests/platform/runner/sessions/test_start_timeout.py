@@ -164,19 +164,40 @@ def test_even_a_progressing_start_ends_after_the_longest_start(rig: Rig) -> None
     run(rig, body)
 
 
-def test_a_subagent_that_does_not_start_fails_as_before(rig: Rig) -> None:
-    """A subagent lives in its parent's VM and cannot start elsewhere: `agent_start_failed`, no new attempt."""
+def test_a_stalled_subagent_is_set_up_again_on_another_vm_then_fails(rig: Rig) -> None:
+    """ADR-364 addendum 1, point 7: a new subagent may run on another VM than its parent, so its stalled start is set up
+    again elsewhere like a main session's (formerly it ended `agent_start_failed` at once); when that start makes no
+    progress either it ends `agent_start_failed` - its parent learns it, the hub places no attempt for a child."""
 
     async def body(env: Any) -> None:
         found, _service, now = await started(env)
         child = session_id(2)
         report = await Starter(found.session_env).start(desired(2, depth=1, parent_session_id=session_id()))
         assert report.started
+        old = (await found.stored(child)).vm_id
         reconcile._restarted(env.context).add(session_id())  # the main session is not the subject here
         await step(env)
         now[0] += AGENT_START_TIMEOUT_S
         found.guest.cpu_usec = {}  # the guest answers, but does not report the session: no progress
         await step(env)
+        moved = await found.stored(child)
+        assert (moved.state, moved.vm_id != old) == ("agent_starting", True)
+        assert f"runner.session start_restarted session_id={child} from_vm={old} vm_id={moved.vm_id}" in found.lines
+        await step(env)  # watched again from now on
+        now[0] += AGENT_START_TIMEOUT_S
+        await step(env)
+        assert (await found.transitions(child))[-1] == ("failed", "agent_start_failed")
+
+    run(rig, body)
+
+
+def test_a_child_whose_restart_cannot_be_set_up_fails_agent_start_failed(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        found, service, _now = await started(env)
+        child = session_id(2)
+        assert (await Starter(found.session_env).start(desired(2, depth=1, parent_session_id=session_id()))).started
+        found.vms.error = RunnerError("capacity_exhausted", "golden")
+        await reconcile._start_again(env.context, service, await found.stored(child))
         assert (await found.transitions(child))[-1] == ("failed", "agent_start_failed")
 
     run(rig, body)
@@ -218,21 +239,30 @@ def test_a_start_set_up_again_is_left_alone_when_the_journal_moved_it_on(rig: Ri
 
 
 def test_what_the_runner_cannot_set_up_again(rig: Rig) -> None:
-    """A subagent (its parent's VM), a session of a test workgroup (its task's own VM), a VM that cannot be had and a
-    guest that is not ready: `Starter.restart` answers False and says why."""
+    """A session of a test workgroup (its task's own VM), one without a VM, a VM that cannot be had, a guest that is not
+    ready and a request amender that refuses (a child the subagent area no longer knows): `Starter.restart` answers
+    False and says why."""
 
     async def body(env: Any) -> None:
         found, _service, _now = await started(env)
         sid = session_id()
         session = await found.stored(sid)
         starter = Starter(found.session_env)
-        assert not await starter.restart(replace(session, depth=1), desired())
         assert not await starter.restart(session, desired(vm_dedicated=True))
         assert not await starter.restart(replace(session, vm_id=None), desired())
-        assert found.lines.count(f"runner.session start_restart_failed session_id={sid} code=not_movable") == 3
+        assert found.lines.count(f"runner.session start_restart_failed session_id={sid} code=not_movable") == 2
         found.guest.fail["health"] = guest_unreachable()
         assert not await starter.restart(session, desired())
         assert f"runner.session start_restart_failed session_id={sid} code=guest_unreachable" in found.lines
+        del found.guest.fail["health"]
+
+        class Refusing:
+            async def amend(self, _context: Any, _session: Any, _request: Any) -> None:
+                raise RunnerError("subagent_not_requested")
+
+        found.session_env.amenders.append(Refusing())  # type: ignore[arg-type]
+        assert not await starter.restart(await found.stored(sid), desired())
+        assert f"runner.session start_restart_failed session_id={sid} code=subagent_not_requested" in found.lines
 
     run(rig, body)
 
