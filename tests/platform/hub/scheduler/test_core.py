@@ -4,6 +4,7 @@ section 4.6.2 as a table; several VMs per workgroup, limits, booking, keys and a
 from __future__ import annotations
 
 import itertools
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -240,6 +241,29 @@ def test_order_with_vms_does_not_depend_on_the_input_order() -> None:
     decisions = {choose(list(permutation)) for permutation in itertools.permutations(candidates)}
     assert decisions == {Placement(device_id=B, estimate_ms=2500)}
     assert [item.device_id for item in order(candidates)] == [B, A, C]
+
+
+def test_a_device_catching_up_goes_after_every_device_with_room() -> None:
+    """The incident of a newly added device: its inbox still pages through the workgroup's events, so a prompt placed
+    there would wait behind them; another device with room goes first, however good the first one's fit is."""
+    behind = dev(A, vm="running", free=8)
+    caught_up = replace(behind, device_id=B, catching_up=False)
+    assert choose([replace(behind, catching_up=True), dev(B, free=1)]) == Placement(B, 8000)
+    assert choose([replace(behind, catching_up=True), replace(caught_up, vms=())]) == Placement(B, 8000)
+    assert [item.device_id for item in order([replace(behind, catching_up=True), dev(B, vm="stopped", free=1)])] == [
+        B,
+        A,
+    ]
+    # it is still chosen when it is the only device with room: no waiting reason, the task starts there
+    assert choose([replace(behind, catching_up=True)]) == Placement(A, 2500)
+    assert choose([replace(behind, catching_up=True), dev(B, free=0)]) == Placement(A, 2500)
+    # and before a device that refused the workgroup and has no free slot (level 4: no room measured)
+    refused = dev(B, vm="running", free=0, refused=True)
+    assert choose([refused, replace(dev(A, free=1), catching_up=True)]) == Placement(A, 8000)
+    # among devices that all catch up, the ordinary order decides
+    assert choose([replace(dev(A, free=1), catching_up=True), replace(dev(B, free=5), catching_up=True)]) == Placement(
+        B, 8000
+    )
 
 
 def test_categories_cover_every_waiting_reason() -> None:
