@@ -384,6 +384,16 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   less the used share (free again after its reset); a total as the mean of the figures it counts, with each figure,
   the sum, the count and the subscriptions left out and why (`headlineParts`). The lines open and close with a button
   (`aria-expanded`). The card, the page and their texts load lazily. The settings link the page.
+  **"Net free" over time** (SUB-HISTORY, ADR-091 §3c, 2026-12-02): at the very top of the page, above the switches and
+  the categories, a line chart of the course of "net x% free" (`FreeChart`): one line per category and provider – the
+  total its line in the category shows ("DFX Workspace · Claude", "View only · Claude") –, y the share left (0–100 %),
+  x the time, the range switch (1 h, 5 h, 24 h, 7, 30, 90 days), legend and tooltip (uPlot), a
+  sparkline per line on a phone and the accessible data table (§9.1); it follows "Fable". The browser computes every
+  point with the page's code from the hub's samples (`GET /v1/me/subscriptions/history`), at the step's end – now for
+  the step that holds now, so its point is the total the categories show; a record used up until a release that has
+  passed by then is usable again, as the page's list computes it –; a step in which no subscription of a line was
+  measured in the step or at most 30 minutes before its end (now for the current step) is a gap. Read when shown, when
+  the range changes and every minute; only the user reads it.
   **Never "not readable"** (SUB-NEED, 2026-12-01: ""nicht lesbar" darf es nicht geben"): a subscription that cannot
   be measured, or soon will not be, shows on the card and the page what is to be done, with its button
   and since when (`NeedLine`) – "Login needed – log in now · for 13 h", "Check needed – pass the check now", or "Login
@@ -523,7 +533,10 @@ situation view – scope `org` –, the current one in the workgroup view – sc
 preset 7) and, for scope `org`, the sentence "Der Bericht ist für alle Mitglieder der Workgroup <name> sichtbar und
 kann Summen aller Workgroups enthalten, die du lesen kannst." "Starten" sends the task through the ordinary send
 sequence (§4.3) with the fixed title and prompt of `contracts/tasks/analysis.json` in the UI language and
-`analysis {scope, since, until}`, then opens it. `peer_outdated` names the devices to update. Analysis tasks carry the
+`analysis {scope, since, until}`, then opens it. `peer_outdated` names the devices to update. A task whose row names
+`no_pr_at` (ten minutes after its first change of a repository without a pull request, while it has none linked that
+is open or merged; contracts/changes/DRAFT-PR.md) carries the red badge "kein PR" / "No PR" in the task lists and the
+situation view once the list's clock reaches that time, with the time as tooltip. Analysis tasks carry the
 badge "Analyse" in lists and on the task page; the task's profile (`analysis`) is shown without the change button
 (with the sentence that an analysis only reads and a way to start an ordinary task). On every output of an analysis
 task the chat offers "Übernehmen": the person chooses the workgroup's or the organization's whiteboard (only where

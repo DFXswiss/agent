@@ -148,6 +148,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("last_heartbeat_at", TS),
         ("inbox_drained", A),  # migration 0063_device_pull_epochs: the scopes the device's last pull drained
     ],
+    # the newest VM start queue of a device (VM-QUEUE, migration 0064, 02-data-model.md section 2.8)
+    "device_vm_queue": [("device_id", U), ("ts", TS), ("counts", J), ("entries", J)],
     "device_enrollment": [("invite_id", T), ("device_id", U), ("request", J), ("created_at", TS), ("certified_at", TS)],
     "invite": [
         ("id", T),
@@ -366,6 +368,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("placed_at", TS),
         ("local_seen_at", TS),  # migration 0065: the last call of a local session's starter's agent (ADR-308)
         ("local_control", T),  # migration 0065: a control kept for that call
+        ("draft_missing_since", TS),  # DRAFT-PR, migration 0066_pr_missing: the "no PR" mark of the session's task
     ],
     # 2.4.2 context checkpoints and pull-request links (KOR-33, ADR-072)
     "context_object": [
@@ -1267,6 +1270,7 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
                 "github.pull_status",
                 "vnc.open",
                 "mac.restore",
+                "process.profile",
             ],
         ),
         ("device_request", "state", ["pending", "delivered", "answered", "failed", "expired"]),

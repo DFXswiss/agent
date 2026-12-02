@@ -89,9 +89,16 @@ def browsers(tmp_path: Path) -> str:
     return f"PLAYWRIGHT_BROWSERS_PATH={tmp_path / 'base' / 'home' / 'ms-playwright'}"
 
 
+def no_profiler(account: str) -> None:
+    raise AssertionError(f"py-spy is installed only by root ({account})")
+
+
 def test_the_platform_profile_installs_a_missing_extra_and_enables_the_automation(tmp_path: Path) -> None:
     runs = Runs()
-    applied = profile.apply(home_config(tmp_path), "platform", host_for(tmp_path), run=runs, find_spec=lambda _n: None)
+    host = host_for(tmp_path)
+    applied = profile.apply(
+        home_config(tmp_path), "platform", host, run=runs, find_spec=lambda _n: None, profiler=no_profiler
+    )
     assert (applied.login_automation, applied.login_automation_set) == (True, True)
     assert runs.calls == [
         [sys.executable, "-m", "pip", "install", "playwright>=1.65"],
@@ -100,9 +107,20 @@ def test_the_platform_profile_installs_a_missing_extra_and_enables_the_automatio
 
 
 def test_as_root_the_installer_runs_as_the_runner_account(tmp_path: Path) -> None:
+    """Root also installs the pinned py-spy, its wrapper and sudoers rule for that account (05-runner.md 5.6)."""
     runs = Runs((0,))
     host = host_for(tmp_path, euid=0)
-    profile.apply(home_config(tmp_path), "platform", host, user="svc", run=runs, find_spec=lambda _n: object())
+    profiled: list[str] = []
+    profile.apply(
+        home_config(tmp_path),
+        "platform",
+        host,
+        user="svc",
+        run=runs,
+        find_spec=lambda _n: object(),
+        profiler=profiled.append,
+    )
+    assert profiled == ["svc"]
     assert runs.calls == [
         [
             "sudo",

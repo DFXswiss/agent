@@ -1,11 +1,12 @@
 """Guest half of `probe_tui_start.py`: Claude Code TUI start with and without Landlock (PRB-01, WP-M0-14).
 
 Runs as root inside a probe clone of the golden image (`python3 -E -s tui_guest.py RUNS TIMEOUT`; the host half
-hands it in as a one-time Lima system provisioning step, because the Lima default user of a hardened clone may not
-run anything as root). Every run creates a throw-away session of the sandbox self-test (`selftest.
-ThrowawaySessions`, own user and directories, a pre-seeded `.claude.json` like a real session), builds the
-session's command line with the real driver (`ClaudeCodeDriver.argv`; the probe appends the prompt itself, which the
-platform no longer does since ADR-068, so `transcript_ms` keeps its meaning) and starts it in a detached tmux pane:
+hands it in as a one-time Lima system provisioning step, designed when the Lima default user of a hardened clone
+could not run anything as root; since ADR-465 section 6 it can). Every run creates a throw-away session of the
+sandbox self-test (`selftest.ThrowawaySessions`, own user and directories, a pre-seeded `.claude.json` like a real
+session), builds the session's command line with the real driver (`ClaudeCodeDriver.argv`; the probe appends the
+prompt itself, which the platform no longer does since ADR-068, so `transcript_ms` keeps its meaning) and starts it
+in a detached tmux pane:
 
 * `landlock` - exactly the start of a session: `systemd-run` with every unit property around the Landlock launcher
   (`unit.build`);
