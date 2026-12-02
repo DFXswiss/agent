@@ -828,7 +828,11 @@ def test_image_build_then_list(image_cli: Any) -> None:
     assert exported.stat().st_mode & 0o777 == 0o644
     code, out, err = image_cli("list")
     assert (code, err) == (0, "")
-    first, count = out.splitlines()
+    source, first, count = out.splitlines()
+    # HOT-60: a `--name` build carries no source tag, so it is not the image of the runner's sources
+    assert re.fullmatch(
+        r"runner\.workvm\.image\.source tag=[0-9a-f]{12} ready=wp-c-wimg-v1 state=outdated enabled=(yes|no)", source
+    )
     assert re.fullmatch(
         r"runner\.workvm\.image name=wp-c-wimg-v1 state=ready built_at=\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", first
     )
@@ -839,8 +843,11 @@ def test_image_build_in_self_mode_exports_nothing(image_cli: Any) -> None:
     code, out, _ = image_cli("build", AGENT_RUNNER_WORKVM_SLOTS_SELF="1", AGENT_RUNNER_TEST_MODE="1")
     assert code == 0
     assert "step=export" not in out
-    assert re.search(r"name=wp-c-wimg-\d{8}-[0-9a-f]{6} state=ready", out)
+    found = re.search(r"name=(wp-c-wimg-\d{8}-[0-9a-f]{12}) state=ready", out)  # HOT-60: the source tag
+    assert found is not None
     assert list(image_cli.exports.iterdir()) == []
+    listed = image_cli("list", AGENT_RUNNER_WORKVM_SLOTS_SELF="1", AGENT_RUNNER_TEST_MODE="1")[1].splitlines()[0]
+    assert listed.startswith(f"runner.workvm.image.source tag={found.group(1)[-12:]} ready={found.group(1)} state=current")
 
 
 def test_image_build_failure_is_logged(image_cli: Any, runner_home: Path) -> None:
@@ -852,12 +859,16 @@ def test_image_build_failure_is_logged(image_cli: Any, runner_home: Path) -> Non
     assert "apt-get failed" in log.read_text(encoding="utf-8")
     assert log.stat().st_mode & 0o777 == 0o600
     assert image_cli.fake.instances == {}
-    assert image_cli("list")[1] == "runner.workvm.images count=0\n"
+    assert image_cli("list")[1].splitlines()[-1] == "runner.workvm.images count=0"
 
 
 def test_image_list_without_store(image_cli: Any) -> None:
     image_cli.exists["value"] = False
-    assert image_cli("list") == (0, "runner.workvm.images count=0\n", "")
+    code, out, err = image_cli("list")
+    assert (code, err) == (0, "")
+    source, count = out.splitlines()
+    assert re.fullmatch(r"runner\.workvm\.image\.source tag=[0-9a-f]{12} ready=- state=missing enabled=(yes|no)", source)
+    assert count == "runner.workvm.images count=0"
 
 
 def test_image_lima_is_the_runner_lima() -> None:

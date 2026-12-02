@@ -1141,6 +1141,39 @@ def test_a_failed_golden_list_is_an_error(kit: Kit, keys: Keys) -> None:
         root.ensure_golden(context(kit))
 
 
+# --- the work image of the active payload (HOT-60) ------------------------------------------------------------------
+
+
+def work_images(state: str, *, enabled: bool = True, ok: bool = True) -> str:
+    """A `workvm image list` answer whose ready image is `state` against the payload's sources."""
+    source = {"fact": "runner.workvm.image.source", "tag": "0123456789ab", "ready": "dfx-wimg-20261125-20f7d8"}
+    return runner_doc({**source, "state": state, "enabled": enabled}, ok=ok)
+
+
+@pytest.mark.parametrize(
+    ("listing", "build", "result", "commands"),
+    [
+        (work_images("current"), None, "ready", ["workvm image list"]),
+        (work_images("outdated", enabled=False), None, "off", ["workvm image list"]),
+        (work_images("unknown"), None, "source_missing", ["workvm image list"]),
+        (work_images("outdated", ok=False), None, "unknown", ["workvm image list"]),
+        (work_images("outdated"), runner_doc(), "built", ["workvm image list", "workvm image build"]),
+        (work_images("missing"), runner_doc(), "built", ["workvm image list", "workvm image build"]),
+        (work_images("outdated"), runner_doc(ok=False), "build_failed", ["workvm image list", "workvm image build"]),
+    ],
+)
+def test_an_outdated_work_image_is_built_as_the_owner(
+    kit: Kit, keys: Keys, listing: str, build: str | None, result: str, commands: list[str]
+) -> None:
+    """Before HOT-60 the maintenance built only the golden: the work VMs kept the image of the day of the setup."""
+    make_current(kit.layout, keys)
+    replies = {"workvm image list": listing} | ({} if build is None else {"workvm image build": build})
+    seen = runner_commands(kit.run, replies)
+    assert root.ensure_work_image(context(kit)) == result
+    assert seen == commands
+    assert all(call[:3] == [SUDO, "-u", "alice"] for call in kit.run.calls)
+
+
 # --- the maintenance round ------------------------------------------------------------------------------------------
 
 
@@ -1241,6 +1274,7 @@ def test_a_revoked_key_alone_removes_nothing(kit: Kit, keys: Keys) -> None:
     assert result == {
         "result": "maintained",
         "golden": "not_enrolled",
+        "work_image": "not_enrolled",
         "host_tools": "not_pinned",
         "update": "download_failed",
     }
@@ -1255,16 +1289,20 @@ def test_maintain_ensures_the_golden_checks_for_updates_and_publishes(kit: Kit, 
     installed(kit, keys)
     [vm] = lima(kit, "dfx-golden")
     kit.run.answer(RUNNER_PRINT, stdout=RUNNING)
-    seen = runner_commands(kit.run, {"status": status_doc(), "image list": runner_doc(READY)})
+    seen = runner_commands(
+        kit.run,
+        {"status": status_doc(), "image list": runner_doc(READY), "workvm image list": work_images("current")},
+    )
     recorder = Recorder()
     result = maintain(kit, keys, recorder)
     assert result == {
         "result": "maintained",
         "golden": "ready",
+        "work_image": "ready",
         "host_tools": "not_pinned",
         "update": "download_failed",
     }
-    assert seen == ["status", "image list", "status"]
+    assert seen == ["status", "image list", "workvm image list", "status"]
     assert as_owner(TMUTIL, "addexclusion", str(vm)) in kit.run.calls
     assert kit.fetch.urls == [HUB + "/downloads/runner/latest.json"]
     memory = Maintenance.load(layout.maintenance_file)
@@ -1323,6 +1361,7 @@ def test_maintain_without_a_runner_answer(kit: Kit, keys: Keys) -> None:
     assert result == {
         "result": "maintained",
         "golden": "not_enrolled",
+        "work_image": "not_enrolled",
         "host_tools": "download_failed",
         "update": "not_enrolled",
     }

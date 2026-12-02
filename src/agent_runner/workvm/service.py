@@ -50,7 +50,7 @@ from agent_runner.sync.http import HubClient, HubTransportError
 from agent_runner.vm import records as vm_records
 from agent_runner.vm.capacity import Usage, compute, measured_used_mib, physical_memory_mib
 from agent_runner.vm.lima import Lima
-from agent_runner.workvm import accounts, firewall, records, volume
+from agent_runner.workvm import accounts, firewall, image, records, volume
 from agent_runner.workvm.browser import Browsers, BrowserSettings
 from agent_runner.workvm.browser_live import Link, LiveStreams, spawn_process
 from agent_runner.workvm.jobs import WorkVmError
@@ -478,6 +478,7 @@ def workvms_for(context: Any) -> WorkVms | None:
         hub_lease=lambda: lease.held(runtime_client(context), service.env.desired),
         volume_ok=VolumeCheck(config.workvm_slots_self),
         alert=Alarm(context),
+        image_tag=image.own_tag(config.workvm_template or default_template()),
     )
     return install(context, WorkVms(deps))
 

@@ -37,7 +37,7 @@ every other end must say why.
      answer to `cancelled` (reason `cancelled`): a run nobody cancelled.
    - **HOT-45 never reached the VMs.** The work image is built by hand (`agent-runner workvm image build`); the image
      in use predates HOT-45, so its job helper has no `workvm-jobs.slice`, no priority and the 100 ms `systemctl`
-     loop. Nothing compared the image with the runner.
+     loop. Nothing compared the image with the runner (point 4).
    - **`workvm_exec` "did not answer in time" without a job.** The guest waits `wait_seconds` + 5 s, at most 33 s. The
      runner first mirrors the workspace, then starts the job. The first mirror of a large workspace (11,693 files)
      after an implicit VM start, and a mirror with `wait_seconds: 0` (5 s), outlasted that budget: the guest answered
@@ -75,12 +75,34 @@ every other end must say why.
      `workvm.run` event and the test run's tail and log without a contract change (the answers' schemas are closed and
      older guests validate them).
    - The supervisor ignores SIGHUP and lowers its own OOM score to -900; the command keeps the unit's 500.
-4. **An outdated work image raises the alarm.** The helper has `HELPER_VERSION` (2) and the command `version`; the
-   runner asks every VM that becomes ready. Another version (or a helper without the command) logs
-   `runner.alert workvm_image_outdated image=... helper=... expected=...` once per image and sets the gauge
-   `agent_runner_workvm_image_outdated` until a VM of a current image becomes ready; the VM is used all the same. The
-   work image's smoke step checks the version. A change of the helper the runner depends on raises `HELPER_VERSION`
-   in both places (`tests/platform/images/test_workvm_job_end.py` compares them).
+4. **An outdated work image is noticed and rebuilt (class).** Confirmed in operation (2026-12-02, 02:20 MEZ):
+   `runner.workvm_image` knew only the image of 2026-11-25; a fresh VM had the helper of that day and no
+   `workvm-jobs.slice`, `workvm-control.slice` or `workvm-vnc`. Four commits had changed the image since (HOT-45 #374,
+   the VNC helper #276, ...). The release rebuilds the golden (`install.root.ensure_golden`), never the work image.
+   - **The image carries its state:** its name is `wimg-<yyyymmdd>-<source tag>`, the source tag the first 12 hex
+     digits of SHA-256 over `images/workvm.yaml`, everything below `images/workvm/`, `images/no-auto-updates-check.sh`
+     and the pins of `images/versions.json` the provisioning reads (`node`, `node_tarball_url`,
+     `node_tarball_sha256`) - the rule of the golden's cache tag (`workvm.image.source_tag`). What only the golden is
+     made of (`images/golden.yaml`, `images/provision/`, other pins) changes nothing. No migration: the name is
+     already stored; an image before HOT-60 (random suffix) or a `--name` build has no tag and counts as outdated.
+   - **It is reported:** the daemon compares the newest `ready` image with the tag of its own `images/` at its start
+     (`reconcile`) and with every look at the slots: log line `runner.alert workvm_image_outdated image=...
+     image_tag=... source_tag=...` once per image, gauge `agent_runner_workvm_image_outdated`; `agent-runner doctor`
+     warns `workvm_image outdated` (or `no_image`); `workvm image list` prints `runner.workvm.image.source tag=...
+     ready=... state=current|outdated|missing enabled=yes|no`. The VMs keep using the old image until a new one is
+     `ready`.
+   - **The update path builds it:** the root maintenance (`install.root.maintain`, every run and after every update)
+     runs `ensure_work_image` next to `ensure_golden`: on a device with work VMs it builds the work image as the owner
+     when the ready one is not `current` (`built`, `build_failed`; `off` without work VMs) and returns `work_image`.
+   - The helper keeps `HELPER_VERSION` (2) and `workvm-job version`; the work image's smoke step checks it, so an image
+     with the source tag of a stand also has that stand's helper.
+   - **The earlier findings against this cause.** The outdated image explains only part: its helper polled
+     `systemctl` every 100 ms (more false `killed` answers) and ran jobs without priority (the control channel starved
+     under load, so more "did not answer in time"). Independent of the image's age and still present in a freshly
+     built image of develop: automatic package updates with `needrestart` restarting job units (a fresh build only
+     postpones the first catch-up run by a day), the race of `state_of` (2 of 40 normal ends also with the HOT-45
+     helper), the mirror that outlasts the guest's budget and the `from_vm` return path. To be reproduced again with the
+     rebuilt image once it is in operation.
 5. **`workvm_exec` answers in time and says whether to repeat.** The mirror before the command is waited for only
    within the guest's budget. When it takes longer, the call answers `unavailable` ("the command was not started.
    Call workvm_exec again") in time and starts nothing; the mirror goes on in the background, so the repetition finds

@@ -35,12 +35,16 @@ then (with slot accounts) `runner.workvm.volume name=<name> mountpoint=<where it
 in self mode (TEST_MODE, no host filter) and without slots it prints no boundary.
 
 `image build` needs configured slots. It builds from `WORKVM_TEMPLATE` (default `images/workvm.yaml`) in the
-runner's own Lima home (`image_lima`, replaced by tests) as `<prefix>wimg-<yyyymmdd>-<6 hex>` (`--name` replaces
-`<yyyymmdd>-<6 hex>`), exports the disk to `service.IMAGES_DIR` unless in self mode, and records the image `ready` in
+runner's own Lima home (`image_lima`, replaced by tests) as `<prefix>wimg-<yyyymmdd>-<source tag>` (`image.source_tag`,
+HOT-60; `--name` replaces `<yyyymmdd>-<source tag>`), exports the disk to `service.IMAGES_DIR` unless in self mode, and
+records the image `ready` in
 the runner store (started for the command when it does not run, like `agent-runner image build`). One fact per step
 `runner.workvm.image step=<step> name=<instance> seconds=<s>`, then `runner.workvm.image name=<name> state=ready
 seconds=<s>`; Lima's stderr tail of a failed step goes to `$AGENT_RUNNER_HOME/log/image.log` (0600). `image list`
-prints `runner.workvm.image name=<name> state=<state> built_at=<UTC>` per row and `runner.workvm.images count=<n>`.
+prints `runner.workvm.image.source tag=<the runner's source tag> ready=<newest ready image|-> state=current|outdated|
+missing|unknown enabled=yes|no` first (HOT-60; the root maintenance builds a new image when it is not `current` on a
+device with work VMs), then `runner.workvm.image name=<name> state=<state> built_at=<UTC>` per row and
+`runner.workvm.images count=<n>`.
 
 Commands and file writes go through `Machine` (`default_machine()`, replaced by tests; legacy injection style,
 07-testing.md section 1); the effective UID comes from `Host.geteuid`.
@@ -630,10 +634,28 @@ def cmd_image_build(args: argparse.Namespace, ctx: Any) -> int:
     return EXIT_OK
 
 
+def work_vms_enabled(config: Config) -> bool:
+    """The device runs work VMs: self mode, or its slot accounts are installed (`doctor.cli.workvm_slots`)."""
+    from agent_runner.doctor.cli import workvm_slots  # noqa: PLC0415 - the doctor imports this area
+
+    return workvm_slots(config) > 0
+
+
 def cmd_image_list(_args: argparse.Namespace, ctx: Any) -> int:
     config: Config = ctx.config(require=frozenset())
     with vm_cli.existing_store(config, ctx) as dsn:
         rows = [] if dsn is None else image.list_images(dsn)
+    tag = image.own_tag(config.workvm_template or service.default_template())
+    ready = next((row.name for row in sorted(rows, key=lambda row: row.built_at, reverse=True) if row.state == "ready"), None)
+    ctx.out.fact(
+        "workvm.image.source",
+        {
+            "tag": tag or "unknown",
+            "ready": ready or "-",
+            "state": image.freshness(tag, ready) if tag is not None else "unknown",
+            "enabled": work_vms_enabled(config),
+        },
+    )
     for row in rows:
         ctx.out.fact(
             "workvm.image",

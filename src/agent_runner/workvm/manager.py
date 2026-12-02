@@ -92,7 +92,7 @@ from agent_runner.subagents import guest_features
 from agent_runner.subagents.guest_features import START_ANSWER, current_guest
 from agent_runner.vm.capacity import vm_footprint_mib
 from agent_runner.vm.lima import Instance, Lima, LimaError
-from agent_runner.workvm import firewall, jobs, records, sync
+from agent_runner.workvm import firewall, image, jobs, records, sync
 from agent_runner.workvm.jobs import JobView, Shell, WorkVmError
 from agent_runner.workvm.records import Pooled, WorkVm
 
@@ -279,7 +279,7 @@ class SlotState:
     unresponsive: int = 0
     """Running work VMs that have not answered for `UNRESPONSIVE_SECONDS` (the alarm, HOT-45)."""
     image_outdated: int = 0
-    """1 when the last work VM that became ready has a job helper other than `jobs.HELPER_VERSION` (HOT-60)."""
+    """1 when the `ready` work image was built from other sources than the runner's own (`image.freshness`, HOT-60)."""
 
 
 class _Gone(Exception):
@@ -317,6 +317,8 @@ class Deps:
     """The volume of the slot homes hangs at its mount point (HOT-25; always in self mode)."""
     alert: Callable[[WorkVm, int], Awaitable[None]] = field(default_factory=lambda: _no_alert)
     """Raises the alarm of a work VM that has not answered for `UNRESPONSIVE_SECONDS` (VM, seconds; HOT-45)."""
+    image_tag: str | None = None
+    """The source tag of the runner's own `images/` tree (`image.own_tag`, HOT-60); None: the image is not compared."""
 
 
 RUN_HEAD = 2048
@@ -457,8 +459,7 @@ class WorkVms:
         self.resume_failures: dict[str, int] = {}
         """Failed starts in a row of a stopped VM that was kept with its disk (`_keep_stopped`, HOT-42)."""
         self.outdated: str | None = None
-        """The work image of the last VM that became ready when its job helper is not `jobs.HELPER_VERSION` (HOT-60;
-        `_check_helper`), else None."""
+        """The `ready` work image when it is outdated and its alarm was logged (HOT-60, `image_check`), else None."""
         self.background: set[asyncio.Task[Any]] = set()
         """Mirrors that go on after the call that began them answered (`_exec`, HOT-60)."""
         deps.admission.counters[WORK] = self.active
@@ -818,7 +819,7 @@ class WorkVms:
             disk_used_gib=await records.disk_in_use(self.deps.db, SIZES[POOL_SIZE][2]),
             kinds=await self.deps.admission.summary(),
             unresponsive=self.unresponsive(),
-            image_outdated=int(self.outdated is not None),
+            image_outdated=int(await self.image_check() is not None),
         )
 
     def _row(
@@ -1064,27 +1065,31 @@ class WorkVms:
         while True:
             result = await shell(jobs.list_argv(), stdin=None, timeout=10.0, limit=jobs.LIST_LIMIT)
             if result.returncode == 0:
-                await self._check_helper(vm, shell)
                 return
             if self.deps.now() >= deadline:
                 raise WorkVmError("workvm_not_ready")
             await self.deps.sleep(0.5)
 
-    async def _check_helper(self, vm: WorkVm, shell: Shell) -> None:
-        """Compare the job helper of a VM that became ready with `jobs.HELPER_VERSION` (HOT-60): an image built from
-        older `images/` runs without the fixes of the VM side. The VM is used all the same (its helper still works);
-        the alarm is the log line `runner.alert workvm_image_outdated` (once per image) and the gauge
-        `agent_runner_workvm_image_outdated` until a VM of a current image became ready."""
-        found = jobs.parse_version(await shell(jobs.version_argv(), stdin=None, timeout=10.0, limit=64))
-        if found == jobs.HELPER_VERSION:
+    async def image_check(self) -> str | None:
+        """Compare the `ready` work image with the runner's own sources (`image.freshness`, HOT-60): an image built
+        from other `images/` lacks the VM side of the runner's fixes (HOT-45 never reached the VMs). The image is used
+        all the same; the alarm is the log line `runner.alert workvm_image_outdated` (once per image) and the gauge
+        `agent_runner_workvm_image_outdated`; the root maintenance builds a new one. Returns the outdated image's name
+        (None: current, no image yet or no own tag). Runs at the daemon's start (`reconcile`) and with every look at the
+        slots (`slot_state`)."""
+        tag = self.deps.image_tag
+        ready = await records.ready_image(self.deps.db)
+        if tag is None or image.freshness(tag, ready) != image.OUTDATED:
             self.outdated = None
-            return
-        if self.outdated != vm.image:
+            return None
+        assert ready is not None
+        if self.outdated != ready:
             self.deps.log(
-                f"runner.alert workvm_image_outdated image={vm.image} helper={found or 'unknown'}"
-                f" expected={jobs.HELPER_VERSION}: rebuild it with `agent-runner workvm image build`"
+                f"runner.alert workvm_image_outdated image={ready} image_tag={image.tag_of(ready) or 'none'}"
+                f" source_tag={tag}: rebuild it with `agent-runner workvm image build`"
             )
-        self.outdated = vm.image
+        self.outdated = ready
+        return ready
 
     def _result(self, vm: WorkVm, *, created: bool, started: datetime) -> dict[str, Any]:
         ready_ms = max(0, int((self.deps.now() - started).total_seconds() * 1000))
@@ -1747,6 +1752,7 @@ class WorkVms:
                         self.deps.log(f"runner.workvm orphan_delete_failed slot={slot} {failure(error)}")
                         continue
                     self.deps.log(f"runner.workvm orphan_deleted slot={slot}")
+        await self.image_check()  # an outdated work image is named at every start of the daemon (HOT-60)
 
     async def _statuses(self, slot: int) -> dict[str, str] | None:
         """Lima's status of every instance of the slot; None when Lima cannot list them now."""

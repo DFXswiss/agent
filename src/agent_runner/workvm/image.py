@@ -3,7 +3,7 @@
 `Builder.build(...)` turns `images/workvm.yaml` (or the configured template; its directory is the `images/` tree)
 into a stopped Lima instance in the runner's own Lima home:
 
-1. `limactl` >= 2.3.0; the name `<prefix>wimg-<yyyymmdd>-<6 hex>` (or `<prefix>wimg-<NAME>`) must be free.
+1. `limactl` >= 2.3.0; the name `<prefix>wimg-<yyyymmdd>-<source tag>` (or `<prefix>wimg-<NAME>`) must be free.
 2. `limactl create --name=<prefix>wimg-build-<8 hex>` from the template + `start`.
 3. `bundle`: the `images/` tree as a tar (root-owned entries, no hidden files or caches) copied in and extracted to
    `GUEST_BUNDLE_DIR`; `provision`: `sudo bash <bundle>/images/workvm/provision.sh`.
@@ -22,13 +22,25 @@ Every step is announced as `workvm.image step=<step> name=<instance> seconds=<s>
 stderr tail to `log`, deletes the instance and the partial export and re-raises; a failed file operation (`OSError`)
 becomes `workvm_image_failed <step>` instead of an internal error. `list_images` reads the registry. All effects are
 injected (Lima, clock, now, random source, disk copy, registration), so the tests need neither Lima nor root.
+
+Source tag (HOT-60): an image carries the state of the sources it was built from in its name, `source_tag(images)`:
+the first `TAG_LENGTH` hex digits of SHA-256 over the sorted lines `<sha256(file)>  <path>` of the bundle files the
+work image is made of (`images/workvm.yaml`, everything below `images/workvm/`, `images/no-auto-updates-check.sh`) and
+the pins of `images/versions.json` its provisioning reads (`SOURCE_PINS`), like the golden's cache tag. `tag_of(name)`
+reads it back; a name without one (an image before HOT-60, a `--name` build) has none. `freshness(images, ready)` is
+`current` when the `ready` image carries the runner's own tag, `outdated` otherwise and `missing` without one: the
+daemon logs `runner.alert workvm_image_outdated` and sets `agent_runner_workvm_image_outdated`, `doctor` warns,
+`workvm image list` prints it and the root maintenance (`install.root.ensure_work_image`) builds a new image. Before,
+HOT-45 changed the job helper and the image of the VMs stayed the one of 2026-11-25 for every release after.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import io
+import json
 import os
 import re
 import secrets
@@ -82,6 +94,49 @@ def bundle_members(images: Path) -> list[tuple[str, Path]]:
                 continue
             members.append((f"images/{path.relative_to(images).as_posix()}", path))
     return sorted(members)
+
+
+TAG_LENGTH = 12
+SOURCE_FILES = frozenset({"images/workvm.yaml", NO_AUTO_UPDATES_CHECK})
+SOURCE_DIR = "images/workvm/"
+SOURCE_PINS = ("node", "node_tarball_url", "node_tarball_sha256")
+"""The pins of `images/versions.json` that `images/workvm/provision.sh` reads (`$(version ...)`)."""
+_TAG_RE = re.compile(rf"wimg-[0-9]{{8}}-([0-9a-f]{{{TAG_LENGTH}}})$")
+CURRENT, OUTDATED, MISSING = "current", "outdated", "missing"
+
+
+def source_tag(images: Path) -> str:
+    """The source tag of a work image built from the `images/` tree `images` (module docstring)."""
+    lines = [
+        f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {name}\n"
+        for name, path in bundle_members(images)
+        if name in SOURCE_FILES or name.startswith(SOURCE_DIR)
+    ]
+    versions = json.loads((images / "versions.json").read_text(encoding="utf-8"))
+    pins = json.dumps({key: versions.get(key) for key in SOURCE_PINS}, sort_keys=True)
+    lines.append(f"{hashlib.sha256(pins.encode()).hexdigest()}  images/versions.json#pins\n")
+    return hashlib.sha256("".join(sorted(lines)).encode()).hexdigest()[:TAG_LENGTH]
+
+
+def tag_of(name: str) -> str | None:
+    """The source tag in an image's name; None for a name without one."""
+    found = _TAG_RE.search(name)
+    return found.group(1) if found else None
+
+
+def freshness(tag: str, ready: str | None) -> str:
+    """`current`, `outdated` or `missing` for the `ready` image against the runner's own source tag."""
+    if ready is None:
+        return MISSING
+    return CURRENT if tag_of(ready) == tag else OUTDATED
+
+
+def own_tag(template: Path) -> str | None:
+    """The source tag of the runner's own `images/` tree (the template's directory); None when it cannot be read."""
+    try:
+        return source_tag(template.resolve().parent)
+    except (OSError, ValueError):
+        return None
 
 
 def write_bundle(images: Path, target: Path) -> None:
@@ -167,7 +222,7 @@ class Builder:
             raise RunnerError("workvm_not_installed", "images")
         started = self.clock()
         self.lima.check_version()
-        final = self.lima.name(f"wimg-{suffix or f'{self.now():%Y%m%d}-{self.token_hex(3)}'}")
+        final = self.lima.name(f"wimg-{suffix or f'{self.now():%Y%m%d}-{source_tag(self.images)}'}")
         if self.lima.get(final) is not None:
             raise RunnerError("workvm_image_exists")
         build = self.lima.name(f"wimg-build-{self.token_hex(4)}")

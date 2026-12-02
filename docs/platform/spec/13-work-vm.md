@@ -141,9 +141,14 @@ transcript (input and result) and in the read-only terminal (Claude Code's own r
 - Build: `agent-runner workvm image build` (work account) → `limactl create` + `start` → provision → smoke (`docker
   run --rm hello-world` skipped offline, `python3 --version`, `node --version`, `workvm-job selftest`, `workvm-job
   version` = the runner's `HELPER_VERSION`, `images/no-auto-updates-check.sh`) → stop → rename
-  `<prefix>wimg-<yyyymmdd>-<6 hex>`; record `runner.workvm_image` `ready`. Clones are APFS clones. A VM whose helper
-  is not the runner's `HELPER_VERSION` raises `runner.alert workvm_image_outdated` and the gauge
-  `agent_runner_workvm_image_outdated` (HOT-60): the image must be rebuilt.
+  `<prefix>wimg-<yyyymmdd>-<source tag>`; record `runner.workvm_image` `ready`. Clones are APFS clones.
+- Source tag (HOT-60): the first 12 hex digits of SHA-256 over the files the image is made of (`images/workvm.yaml`,
+  `images/workvm/`, `images/no-auto-updates-check.sh`) and the pins of `images/versions.json` its provisioning reads
+  (`workvm.image.source_tag`), carried in the image's name. When the newest `ready` image does not carry the tag of
+  the runner's own sources, the daemon logs `runner.alert workvm_image_outdated` (at its start and once per image) and
+  sets `agent_runner_workvm_image_outdated`, `doctor` warns (`workvm_image outdated`), `workvm image list` prints
+  `runner.workvm.image.source ... state=outdated`, and the root maintenance builds a new image (like the golden) on a
+  device with work VMs. The VMs keep using the old image until the new one is `ready`.
 
 ## 5. Jobs inside the VM (`workvm-job`)
 The runner runs every command over Lima's SSH (vsock) as `sudo /usr/local/sbin/workvm-job …`:

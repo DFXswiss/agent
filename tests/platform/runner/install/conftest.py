@@ -297,7 +297,8 @@ Reply = str | list[str]
 
 def runner_commands(run: FakeRun, replies: dict[str, Reply]) -> list[str]:
     """Answer `agent-runner <command> … --json` run as the owner by its command (`status`, `image list`,
-    `image build`, `enroll`, `uninstall`): a list of replies is consumed in order, the last one repeats; a command
+    `image build`, `workvm image list`, `workvm image build`, `enroll`, `uninstall`): a list of replies is consumed in
+    order, the last one repeats; a command
     without a reply prints nothing. Returns the commands in call order (other `sudo` calls are not answered here)."""
     seen: list[str] = []
 
@@ -306,7 +307,7 @@ def runner_commands(run: FakeRun, replies: dict[str, Reply]) -> list[str]:
             return
         args = argv[argv.index("agent_runner") + 1 :]
         assert args[-1] == "--json"
-        key = " ".join(args[:2]) if args[0] == "image" else args[0]
+        key = " ".join(args[:2]) if args[0] == "image" else " ".join(args[:3]) if args[0] == "workvm" else args[0]
         seen.append(key)
         reply = replies.get(key, "")
         if isinstance(reply, list):

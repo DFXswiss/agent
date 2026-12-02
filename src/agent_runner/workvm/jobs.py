@@ -22,9 +22,9 @@ from agent_runner.errors import RunnerError
 
 HELPER = "/usr/local/sbin/workvm-job"
 HELPER_VERSION = 2
-"""The helper this runner was written for (`HELPER_VERSION` of `images/workvm/files/usr/local/sbin/workvm-job`): a work
-image with another one was built from older `images/` and lacks fixes of the VM side (HOT-60: HOT-45 never reached the
-VMs because the image was not rebuilt)."""
+"""The helper this runner was written for (`HELPER_VERSION` of `images/workvm/files/usr/local/sbin/workvm-job`); the work
+image's smoke step checks it (HOT-60). Whether the image in use is the one of the runner's sources decides its source
+tag (`image.source_tag`)."""
 HEADER_LIMIT = 4096
 OUTPUT_LIMIT = 32768
 JOB_ID_RE = re.compile(r"^j-[0-9a-f]{12}$")
@@ -199,17 +199,6 @@ def kill_argv(job_id: str, signal: str) -> list[str]:
 
 def list_argv() -> list[str]:
     return ["sudo", "-n", HELPER, "list"]
-
-
-def version_argv() -> list[str]:
-    return ["sudo", "-n", HELPER, "version"]
-
-
-def parse_version(result: ShellResult) -> int | None:
-    """The helper's `HELPER_VERSION`; None for a helper before version 2 (it refuses the command) or any other
-    answer."""
-    text = result.stdout.strip() if result.returncode == 0 and not result.truncated else b""
-    return int(text) if text.isdigit() and len(text) <= 6 else None
 
 
 def parse_list(result: ShellResult) -> list[dict[str, Any]]:

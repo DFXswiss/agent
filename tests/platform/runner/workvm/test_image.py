@@ -172,19 +172,17 @@ def rig(tmp_path: Path) -> Rig:
 
 STEPS = ["create", "start", "bundle", "provision", "smoke", "seal", "stop", "rename"]
 BUILD = f"{PREFIX}wimg-build-abababab"
-FINAL = f"{PREFIX}wimg-20261123-ababab"
-
-
 def test_build_in_self_mode(rig: Rig) -> None:
+    final = f"{PREFIX}wimg-20261123-{image.source_tag(rig.template.parent)}"  # HOT-60: the source tag, not random
     built = rig.builder().build()
-    assert (built.name, built.export) == (FINAL, None)
+    assert (built.name, built.export) == (final, None)
     assert built.seconds >= 0
     names = [(name, values["step"], values["name"]) for name, values in rig.facts]
-    expected = [("workvm.image", step, BUILD) for step in STEPS] + [("workvm.image", "register", FINAL)]
+    expected = [("workvm.image", step, BUILD) for step in STEPS] + [("workvm.image", "register", final)]
     assert names == expected
-    assert rig.registered == [(FINAL, AT)]
-    assert rig.fake.instances == {FINAL: "Stopped"}
-    assert not (rig.fake.home / FINAL / "sock").exists()
+    assert rig.registered == [(final, AT)]
+    assert rig.fake.instances == {final: "Stopped"}
+    assert not (rig.fake.home / final / "sock").exists()
     assert rig.fake.bundle == [
         "images/versions.json",
         "images/workvm.yaml",

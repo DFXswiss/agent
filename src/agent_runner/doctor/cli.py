@@ -341,6 +341,14 @@ def workvm_slots(config: Config, installed: Callable[[Sequence[tuple[int, str, i
     return count if probe(accounts.slot_accounts(config.vm_prefix, count, config.workvm_ssh_port_base)) else 0
 
 
+def own_work_tag(config: Config) -> str | None:
+    """The source tag of the runner's own work image sources (`workvm.image.own_tag`, HOT-60)."""
+    from agent_runner.workvm import image as workvm_image  # noqa: PLC0415 - the daemon's area, only here
+    from agent_runner.workvm import service as workvm_service  # noqa: PLC0415
+
+    return workvm_image.own_tag(config.workvm_template or workvm_service.default_template())
+
+
 def daemon_path(config: Config, ctx: Any) -> str:
     """The `PATH` the daemon (and so the login) searches: the one of the installed plist, else the caller's."""
     plist = service.read_plist(service.plist_path(config, ctx.host))
@@ -380,6 +388,7 @@ def cmd_doctor(args: argparse.Namespace, ctx: Any) -> int:
         checks.check_operator_github(config),
         checks.check_test_mode(config.test_mode),
         checks.check_workvm_volume(config, workvm_slots(config), options.volume, options.fstab),
+        checks.check_workvm_image(facts, workvm_slots(config), own_work_tag(config)),
         *checks.check_sync(facts),
     ]
     return _report(ctx, found)

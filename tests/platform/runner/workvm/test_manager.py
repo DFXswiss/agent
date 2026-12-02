@@ -742,27 +742,30 @@ def test_exec_whose_mirror_outlasts_the_call_starts_nothing_and_the_mirror_goes_
     assert any(line.startswith("runner.workvm push_continues") for line in world.logs)
 
 
-def test_a_work_image_with_an_older_job_helper_raises_the_alarm(world: World) -> None:
-    """HOT-60: HOT-45 changed the helper, the work image was not rebuilt, and nothing said so."""
-    world.helper_version = ShellResult(2, b"", False)  # the helper before version 2 refuses `version`
+def test_a_work_image_of_other_sources_raises_the_alarm_until_a_current_one_is_ready(world: World) -> None:
+    """HOT-60: HOT-45 changed the image's sources, the work image of 2026-11-25 stayed in use, and nothing said so."""
+    world.image = "wp-t-wimg-20261125-20f7d8"  # a name before HOT-60: no source tag
+    world.image_tag = "0123456789ab"
 
-    async def body(vms: WorkVms) -> tuple[int, int]:
-        await request(vms)
-        await request(vms, {"scope": "session"}, session(CHILD))
-        outdated = (await vms.slot_state()).image_outdated
-        world.helper_version = ShellResult(0, f"{jobs.HELPER_VERSION}\n".encode(), False)
-        vm = await records.for_scope(vms.deps.db, task_id=TASK, session_id=None)
-        assert vm is not None
-        await vms._check_helper(vm, vms.deps.shell_for(vm))  # a VM of a rebuilt image became ready
-        return outdated, (await vms.slot_state()).image_outdated
+    async def body(vms: WorkVms) -> tuple[int, int, int]:
+        await vms.reconcile()  # the daemon's start names it
+        first = (await vms.slot_state()).image_outdated
+        second = (await vms.slot_state()).image_outdated
+        await records.set_image(vms.deps.db, "wp-t-wimg-20261202-0123456789ab", "ready", START + timedelta(days=7))
+        return first, second, (await vms.slot_state()).image_outdated
 
-    outdated, current = world.run(body)
-    assert (outdated, current) == (1, 0)
+    assert world.run(body) == (1, 1, 0)
     alarms = [line for line in world.logs if line.startswith("runner.alert workvm_image_outdated")]
     assert alarms == [
-        f"runner.alert workvm_image_outdated image={world.image} helper=unknown"
-        f" expected={jobs.HELPER_VERSION}: rebuild it with `agent-runner workvm image build`"
-    ]  # once per image, not per VM
+        "runner.alert workvm_image_outdated image=wp-t-wimg-20261125-20f7d8 image_tag=none source_tag=0123456789ab:"
+        " rebuild it with `agent-runner workvm image build`"
+    ]  # once per image, not per look
+
+
+def test_without_an_own_source_tag_the_image_is_not_compared(world: World) -> None:
+    world.image = "wp-t-wimg-20261125-20f7d8"
+    assert world.run(lambda vms: vms.slot_state()).image_outdated == 0
+    assert not any("workvm_image_outdated" in line for line in world.logs)
 
 
 def test_exec_obtains_a_vm_implicitly(world: World) -> None:

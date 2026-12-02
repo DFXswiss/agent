@@ -36,7 +36,7 @@ The work VM slots (ADR-059 addendum 4; only on a device with work VMs, `Snapshot
 `agent_runner_workvm_cpu_load_ratio`, `agent_runner_workvm_disk_used_bytes`; the device's admission (05-runner.md
 section 3.8): `agent_runner_admission_active{kind}` and `agent_runner_admission_waiting{kind}` (`session`, `work`,
 `ci`); the alarm of running work VMs that have not answered for 2 minutes, `agent_runner_workvm_unresponsive` (HOT-45);
-`agent_runner_workvm_image_outdated` (1: the work image's job helper is older than the runner's, HOT-60).
+`agent_runner_workvm_image_outdated` (1: the ready work image was built from other sources than the runner's, HOT-60).
 
 The daemon's store connections (HOT-40, `store.pool.stats`; `pool` = `agent-runner`, `agent-runner-read`):
 `agent_runner_store_connections{pool,state}` (`in_use`, `idle`), `agent_runner_store_connections_max{pool}`,
@@ -237,7 +237,7 @@ def _workvm_slots(snapshot: Snapshot) -> list[Metric]:
     unresponsive.add((), slots.unresponsive)
     outdated = _gauge(
         "agent_runner_workvm_image_outdated",
-        "1 when the work image's job helper is older than the runner's (rebuild the work image).",
+        "1 when the ready work image was built from other sources than the runner's (rebuild the work image).",
     )
     outdated.add((), slots.image_outdated)
     return [held, waiting, stopped, memory, cpu, disk, active, queued, unresponsive, outdated]
