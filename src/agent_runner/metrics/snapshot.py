@@ -52,6 +52,8 @@ class DeviceEntry:
     """Scopes whose queue waits (for a key of the needed epoch or a verified log head)."""
     vms_broken: int = 0
     """Workgroup VMs set aside after a failed restart, kept for the analysis (HOT-34, `runner.vm_broken`)."""
+    threads: int | None = None
+    """Threads of the daemon process (`threads.count`); None when not measured."""
 
 
 @dataclass(frozen=True)

@@ -25,7 +25,7 @@ from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from typing import Any
 
-from agent_runner import admission
+from agent_runner import admission, threads
 from agent_runner.github import client as github_client
 from agent_runner.github.quota import Sample
 from agent_runner.metrics import counters, device, outbox, textfile, vm, workvm
@@ -185,6 +185,7 @@ class Sampler:
             held=int(held[0]),
             held_scopes=int(held[1]),
             vms_broken=len(await manager.broken()),
+            threads=threads.count(),
         )
         workvms = await workvm.entries(context, self.tools, at, self.line)
         return Snapshot(
