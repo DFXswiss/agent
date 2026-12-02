@@ -31,15 +31,17 @@ Prefixes are skipped (`VAR=value`, `sudo`, `env`, `time`, `nice`,
 command, as far as it can be resolved deterministically:
 
 - `bash|sh|zsh|dash|ksh FILE` and `python FILE`, `node|tsx|ts-node|bun|deno run|ruby|perl|php|Rscript|lua|pwsh FILE`:
-  the header of FILE when it has a file extension or a `/` (`python app` names a directory or module); `bash -c TEXT`
-  resolves TEXT, `bash -eo pipefail FILE` skips the option's name;
+  the header of FILE - a shell's FILE when it has a file extension or a `/`, an interpreter's only with a file
+  extension (`python app`, `node ./server` name a directory or a module); `bash -c TEXT` resolves TEXT,
+  `bash -eo pipefail FILE` skips the option's name;
 - a command word with a `/` (`./run.sh`, `scripts/ci.py`): the header of that file;
 - `npm|yarn|pnpm run NAME` (also `npm test`, `npm start`, `yarn NAME`, `--prefix`/`-C`/`--dir`/`--cwd`): the
   `agent-resources` entry of NAME in `package.json`, else the script's own command, resolved the same way;
 - `make [TARGET...]` (`-C`, `-f`): the declaration above each target's rule, else the file's own; no target is the
   default goal (`.DEFAULT_GOAL`, else the first rule);
 - `pytest` and `python -m pytest`: the header of the `-c`/`--config-file` file, else of the configuration file pytest
-  finds upwards from `--rootdir`, else from the common ancestor of its path arguments, else from the working directory
+  finds upwards from `--rootdir`, else from the common ancestor of its path arguments (words with a `/`, `::`, `.py`,
+  or `.`), else from the working directory
   (`pytest.ini`, `.pytest.ini`, `pyproject.toml` with `[tool.pytest.ini_options]`, `tox.ini` with `[pytest]`,
   `setup.cfg` with `[tool:pytest]`).
 
@@ -527,12 +529,18 @@ class _Resolver:
             return await self._file(words[0], cwd)
         return None
 
-    async def _file(self, path: str, cwd: str | None, *, named: bool = False) -> Need | None:
-        """The header of the script `path`. A script an interpreter names (`named`) is read only when it has a file
-        extension or a `/` (`python app` and `node server` name a directory or a module: the guest would export a whole
-        directory for it)."""
+    async def _file(self, path: str, cwd: str | None, *, named: str | None = None) -> Need | None:
+        """The header of the script `path`. A script a shell names (`named="shell"`) is read when it has a file
+        extension or a `/` (a shell cannot run a directory); one an interpreter names (`named="interpreter"`) only with
+        a file extension (`python app`, `python src/app` and `node ./server` name a directory or a module: the guest
+        would export a whole directory for it)."""
         found = join(cwd, path)
-        if found is None or (named and "/" not in path and _EXTENSION.search(path) is None):
+        extension = _EXTENSION.search(posixpath.basename(path)) is not None
+        if (
+            found is None
+            or (named == "interpreter" and not extension)
+            or (named == "shell" and not extension and "/" not in path)
+        ):
             return None
         data = (await self.files([found])).get(found)
         return None if data is None else header(found, data)
@@ -549,7 +557,7 @@ class _Resolver:
             elif word.startswith(("-", "+")):
                 index += 1
             else:
-                return await self._file(word, cwd, named=True)
+                return await self._file(word, cwd, named="shell")
         return None
 
     async def _python(self, rest: list[str], cwd: str | None, depth: int) -> Need | None:
@@ -562,7 +570,7 @@ class _Resolver:
             if word in ("-c", "-"):
                 return None
             if not word.startswith("-"):
-                return await self._file(word, cwd, named=True)
+                return await self._file(word, cwd, named="interpreter")
             index += 2 if word in _WITH_ARGUMENT else 1
         return None
 
@@ -575,7 +583,7 @@ class _Resolver:
             if word in _INLINE:
                 return None
             if not word.startswith("-"):
-                return await self._file(word, cwd, named=True)
+                return await self._file(word, cwd, named="interpreter")
             index += 2 if word in _WITH_ARGUMENT else 1
         return None
 
@@ -671,10 +679,17 @@ class _Resolver:
         return None
 
 
+def _looks_like_path(word: str) -> bool:
+    """A pytest argument that names a path: with a `/`, a node ID (`::`), a Python file, or `.`. The value of an
+    option the list does not know (`--reruns 3`, `--html report.html`) is no path, and neither is a bare name
+    (`tests`): pytest would find the same configuration from the working directory upwards in the usual layout."""
+    return "/" in word or "::" in word or word.endswith(".py") or word == "."
+
+
 def _pytest_start(rest: Sequence[str], cwd: str | None) -> str | None:
     """Where pytest starts to look for its configuration: `--rootdir`, else the common ancestor of its path arguments
-    (a file stands for its directory, a node ID `path::test` for its path), else the working directory; None outside
-    the workspace."""
+    (`_looks_like_path`; a file stands for its directory, a node ID `path::test` for its path), else the working
+    directory; None outside the workspace."""
     paths: list[str] = []
     index = 0
     while index < len(rest):
@@ -685,7 +700,7 @@ def _pytest_start(rest: Sequence[str], cwd: str | None) -> str | None:
         if word in _PYTEST_WITH_VALUE:
             index += 2
             continue
-        if not word.startswith("-"):
+        if not word.startswith("-") and _looks_like_path(word):
             path = join(cwd, word.split("::", 1)[0])
             if path is None:
                 return None

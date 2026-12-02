@@ -275,10 +275,11 @@ def test_a_script_named_by_its_interpreter_or_its_path() -> None:
     assert declared("python3 tools/run.py", files) == need(4, 8192, "tools/run.py:1")
     # an interpreter's word without an extension or a `/` names a directory or a module: it is not read
     workspace = Workspace({"app": b"", "tools/app": b"# agent-resources: cpus=2 memory=2GiB\n"})
-    assert asyncio.run(resources.declared("python app", "/workspace", workspace.read)) is None
-    assert asyncio.run(resources.declared("bash app", "/workspace", workspace.read)) is None
+    for command in ("python app", "bash app", "python tools/app", "node ./server", "python src/app"):
+        assert asyncio.run(resources.declared(command, "/workspace", workspace.read)) is None, command
     assert workspace.reads == []
-    assert declared("python tools/app", workspace.files) == need(2, 2048, "tools/app:1")
+    # a shell cannot run a directory: its script with a `/` is read without an extension
+    assert declared("bash tools/app", workspace.files) == need(2, 2048, "tools/app:1")
     assert declared("python -u -W ignore tools/run.py --flag", files) == need(4, 8192, "tools/run.py:1")
     assert declared("/workspace/tools/run.py", files, cwd="/workspace/x") == need(4, 8192, "tools/run.py:1")
 
@@ -460,6 +461,9 @@ def test_pytest_starts_from_its_path_arguments_like_pytest() -> None:
     assert declared("pytest repos/x/tests", files) == x
     assert declared("pytest -k slow -m 'not live' repos/x/tests/test_a.py::test_b", files) == x
     assert declared("pytest -n 4 --tb short repos/x/tests repos/x/more", files) == x
+    # the value of an option pytest's list here does not know is no path
+    assert declared("pytest --reruns 3 --html report.html repos/x/tests", files) == x
+    assert declared("pytest tests", files) == need(1, 1024, "pytest.ini:1")  # a bare name: from the working directory
     assert declared("pytest repos/x repos/y", files) == need(1, 1024, "pytest.ini:1")  # their common ancestor
     assert declared("pytest repos/x .", files) == need(1, 1024, "pytest.ini:1")
     assert declared("pytest --rootdir repos/y repos/x", files) == need(2, 2048, "repos/y/pytest.ini:1")

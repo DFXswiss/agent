@@ -104,10 +104,10 @@ simple command:
 
 | Command | Declaration read |
 |---|---|
-| `bash\|sh\|zsh\|dash\|ksh FILE`, `python FILE`, `node\|tsx\|ts-node\|bun\|deno run\|ruby\|perl\|php\|Rscript\|lua\|pwsh FILE`, a path (`./ci.sh`) | the header of FILE (an interpreter's FILE needs a file extension or a `/`: `python app` names a directory or a module); `bash -c TEXT` resolves TEXT; `bash -eo pipefail FILE` skips the option's name |
+| `bash\|sh\|zsh\|dash\|ksh FILE`, `python FILE`, `node\|tsx\|ts-node\|bun\|deno run\|ruby\|perl\|php\|Rscript\|lua\|pwsh FILE`, a path (`./ci.sh`) | the header of FILE (a shell's FILE needs a file extension or a `/`, an interpreter's a file extension: `python app` and `node ./server` name a directory or a module); `bash -c TEXT` resolves TEXT; `bash -eo pipefail FILE` skips the option's name |
 | `npm\|yarn\|pnpm [run] NAME` (`npm test`, `--prefix`, `-C`, `--dir`, `--cwd`) | the `agent-resources` entry of NAME in that `package.json`, else NAME's own command resolved the same way (at most 4 levels) |
 | `make [TARGET…]` (`-C`, `-f`) | above each target's rule, else the file's own; no target: `.DEFAULT_GOAL`, else the first rule |
-| `pytest`, `python -m pytest` | the header of the `-c`/`--config-file` file, else of the first of `pytest.ini`, `.pytest.ini`, `pyproject.toml` with `[tool.pytest.ini_options]`, `tox.ini` with `[pytest]`, `setup.cfg` with `[tool:pytest]` upwards from `--rootdir`, else from the common ancestor of the path arguments (a file stands for its directory, `path::test` for its path), else from the working directory |
+| `pytest`, `python -m pytest` | the header of the `-c`/`--config-file` file, else of the first of `pytest.ini`, `.pytest.ini`, `pyproject.toml` with `[tool.pytest.ini_options]`, `tox.ini` with `[pytest]`, `setup.cfg` with `[tool:pytest]` upwards from `--rootdir`, else from the common ancestor of the path arguments (words with a `/`, `::` or `.py`, or `.`; a file stands for its directory, `path::test` for its path), else from the working directory |
 
 Anything else (a program on the PATH, inline code, a path outside `/workspace`, a `--workspace` of npm) has no
 declaration. Several declarations in one command need the largest value of each. The files are read from the

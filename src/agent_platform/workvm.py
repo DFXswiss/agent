@@ -38,7 +38,8 @@ RUN_KIND = "workvm.run"
 STATE_KIND = "workvm.state"
 REQUEST_TYPE = "workvm.request"
 RUN_STATES = ("running", "exited", "killed", "timed_out", "lost")
-REASONS = ("released", "idle", "session_ended", "task_closed", "failed", "restart")
+REASONS = ("released", "idle", "session_ended", "task_closed", "failed", "restart", "resized")
+"""`resized`: the VM was replaced by a larger one for a job's resource declaration (ADR-390)."""
 FINAL_STATES = frozenset({"succeeded", "failed", "expired", "duplicate", "denied", "rejected"})
 START_TARGET_MS = 10_000
 MAX_SAFE_INTEGER = 2**53 - 1

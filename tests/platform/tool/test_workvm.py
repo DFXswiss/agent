@@ -180,6 +180,8 @@ def test_session_workvm_refusals(tool: Tool, hub: HubFake, account: User) -> Non
 
 def test_contract_checks_of_the_bodies() -> None:
     assert workvm.parse_state(state_body()) is not None
+    # ADR-390: a VM replaced by a larger one is deleted with reason `resized`
+    assert workvm.parse_state(state_body(state="deleted", reason="resized")) is not None
     assert workvm.parse_run(run_body(exit_code=0, ended_at=at(0))) is not None
     assert workvm.parse_run(run_body(duration_ms=5.0)) is not None  # a JSON 5.0 is the number 5
     for body in (
