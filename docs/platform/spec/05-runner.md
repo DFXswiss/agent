@@ -113,7 +113,7 @@ CPU and disk.
 | `SESSION_IDLE_SECONDS` / `VM_IDLE_SECONDS` | 1800 / 1800 | |
 | `TEXTFILE_DIR` | empty = textfile sink off | node_exporter textfile directory (08 §3) |
 | `MODEL_CATALOG` | packaged `model-catalog.json` | §10.5 |
-| `OPENROUTER_KEY_FILE` | empty | platform devices only; file 0600; refused on org devices (`config_invalid`) |
+| `OPENROUTER_KEY_FILE` | empty | platform devices only; file 0600; refused on org devices (`config_invalid`). This key, the operator's subscription directory and GitHub token file below live on one device's disk: Contradicts [E-50](../KONZEPT.md#e-50) (everything stored centrally), open in [KONZEPT part D](../KONZEPT.md#d-offen) |
 | `OPERATOR_SUBSCRIPTION_DIR` | empty | platform devices only (refused on org devices); directory 0700 of the runner account, not a symlink, holding the operator's subscription token files `<name>.token` (§10.1, ADR-052); alone valid since ADR-079 (the organizations come from the root-signed `org_operator_subscriptions` of the platform log) |
 | `OPERATOR_SUBSCRIPTION_ORGS` | empty = nobody | comma-separated organization IDs whose sessions may use the operator's subscriptions while the platform log has no `org_operator_subscriptions` of the organization (an entry of the log wins; kept for the move into the log, ADR-079 §3); needs `OPERATOR_SUBSCRIPTION_DIR` (the list without it: `config_invalid`) |
 | `OPERATOR_GITHUB_TOKEN_FILE` / `OPERATOR_GITHUB_USERS` | empty / empty | the operator's own GitHub token (absolute path) and the operator's user ID (exactly one UUID; more is `config_invalid` `OPERATOR_GITHUB_USERS:one_user_only`, HOT-14); both or neither, platform devices only, refused on org devices (`config_invalid`); the file is checked at each read (§11.4, KOR-27, ADR-053) |
@@ -302,7 +302,13 @@ Triggers: every WebSocket hint, every 30 s, after reconnect. Steps (each idempot
   may no longer read the scope, with audit `runner.alert {alert:"outbox_discarded",value:<items>}`; held items are not
   part of the outbox backlog.
 - Pull: one cursor per scope (`inbox_cursor`), `GET /v1/device/pull` until empty after each `events`/`prompt`
-  hint and every 30 s.
+  hint and every 30 s. The hub leaves out the events of a scope sealed with an epoch below the first one the device
+  held by the verified log (the epochs whose `epoch_holders` include it; lowered to the epochs of the keys of an
+  invitation package it accepted and to the oldest epoch of a wrap stored for it): the runner could only skip them (`key_missing`), while an event it opens or waits for (`key_waiting`) is
+  always returned. A newly assigned device therefore starts at the events of its own epochs, and its cursor moves past
+  the older ones with the first page. The hub records which scopes a pull in this form drained; the scheduler places
+  a new session on a device that is still catching up on the workgroup only when no other device has room
+  (03-api.md §4.6.2).
 - WebSocket: signed upgrade; heartbeat every 15 s with capacity, sessions, VMs; reconnect backoff 1 s doubling to
   30 s, ±20 % jitter, reset after 30 s stable. Order on reconnect: reconcile → push outbox → pull.
 - Hardware name (`agent_runner.hardware`, determined once per daemon on the first connect): on macOS the runner runs
@@ -593,8 +599,11 @@ The capacity report also carries (all optional for the hub, ADR-075): `cpus` and
 `disk_free_mib` of the volume holding `$LIMA_HOME`, `vms_running`, `sessions_active` (occupying sessions),
 `work_vms_running` (VMs of other runner areas, e.g. work VMs; areas report them through
 `<area>/capacity.py:USAGE`, which returns their VM count and the memory they hold, both counted against the
-budget). The former settings `sessions_per_vm` and `vms_max` are no longer reported (the hub treats their absence
-as no limit). The enrollment body keeps the five base counters. The
+budget), and both inputs of the capacity warning (`contracts/changes/DEVICE-CPU.md`): `memory_free_mib` (the room
+as far as the memory goes, whatever the CPU, at most the RAM above the reserve) and `cpu_load_pct` with `cpu_load_max_pct` (the 1-minute load per core
+and the admission's bound for it in whole percent, the load rounded to the side of the admission's verdict,
+`vm.capacity.cpu_percents`). The former settings `sessions_per_vm` and `vms_max` are no longer reported (the hub
+treats their absence as no limit). The enrollment body keeps the five base counters. The
 live channel announces `log.org_assign` and `vm.choice` (`Agent-Features`, ADR-075).
 
 ### 3.5 Lifecycle rules
@@ -1169,8 +1178,15 @@ the pool whose binding ended, and for any other access. Deltas of different subs
 - Transcript: control tails `…/home/.claude/projects/<cwd-key>/<claude_session_id>.jsonl` as root; `assistant`
   text blocks → `session.output` (one record per message), `tool_use`/`tool_result` pairs → `session.tool`.
   The transcript is display content only; usage comes from the gateway (§10.4).
-- Files: `PostToolUse` + a workspace scan every 5 s (mtime/size, sha256 for changed files ≤ 10 MiB) → `session.file`
-  for changes not already reported. A tree the platform imports (`files/import`: `github.checkout`, results of a
+- Threads (HOT-55): the transcripts of all sessions are followed by one thread, woken by inotify on the project
+  directory (a line written is read at once, at most every 0.2 s); the workspaces of all sessions are scanned by one
+  further thread, and the agents of all sessions are watched by a third (woken when a status file appears; one
+  `tmux list-sessions` for all panes, at most once a second). Without inotify the jobs poll as before.
+- Files: `PostToolUse` + a workspace scan every 5 s while the agent works (mtime/size, sha256 for changed files
+  ≤ 10 MiB) → `session.file` for changes not already reported. A session that waits for a prompt (`idle`) is scanned
+  once after its turn and again only when its transcript grows, it works again or it ends (HOT-55); a file a
+  background job of the agent writes meanwhile is reported then. A walk of t seconds makes the next pass wait at
+  least 10 t. A tree the platform imports (`files/import`: `github.checkout`, results of a
   work VM) becomes the scanner's baseline and is never reported file by file (pending changes are reported before
   the move, under the scanner lock). Dependency, virtual-environment, build and cache directories (`node_modules`,
   `.venv`, `dist`, `target`, …) are not scanned. A pass with more than 100 changed files, and the part beyond 1 000
@@ -1197,8 +1213,8 @@ the pool whose binding ended, and for any other access. Deltas of different subs
   the daemon's event loop (HOT-49): the archive walks (check, git reduction and expansion) run in worker processes
   (`contexts.offload`, two, HOT-40); every other CPU or disk bound step - writing the export as it streams in, in
   pieces of 1 MiB (`bulkio.FileSink`), sealing, cache reads and writes, decryption at a restore, removing the
-  scratch directory - in the thread pool `agent_runner.bulkio` (eight threads, separate from the default executor
-  that short blocking calls of session requests use). A working session is exported again every interval even when
+  scratch directory - in the thread pool `agent_runner.bulkio` (it adds a thread whenever none is idle - no step
+  waits for a place - separate from the default executor that short blocking calls of session requests use). A working session is exported again every interval even when
   its workspace did not change (its transcript does); only an archive whose transcript and workspace are both
   unchanged ends after the check. Upload: `PUT /v1/device/contexts/{object}/chunks/{i}` then `POST …/commit`
   with backoff on transport failures, `unavailable` and `rate_limited`; `404` on the first chunk (a hub without the
@@ -1741,7 +1757,9 @@ KOR-73, ADR-100. Same PTY start; instead of step 3 the runner drives the provide
   login's working directory. Without a sandbox: `no_sandbox`.
 - **Pages** are recognised by structure and address (`login/pages.py`, never the double's markers): `challenge`,
   `email`, `check_email` (link or code from the mail), `register`, `authorize`, `code`; each is handled once, then the
-  runner waits `page_timeout` for another page (`unknown_page` otherwise).
+  runner waits `page_timeout` for another page (`unknown_page` otherwise). Once the address was sent, a check widget
+  left in the page that is invisible or solved by its own answer blocks nothing: the page is `check_email`; a
+  challenge title, stage or heading and any visible unsolved widget stay `challenge`.
 - **Mail:** INBOX + spam folder, sender filter, ≤ 1 MiB, newest first, poll 5 s, ≤ 10 min; the sign-in link
   (`https://` only), else – when the page has a code input – the six-digit code of the mail.
 - **Registration:** `account {name, birth_date?, consents?}` of the root (never stored or logged): name and date of
@@ -1750,7 +1768,11 @@ KOR-73, ADR-100. Same PTY start; instead of step 3 the runner drives the provide
   requester – every 2 s when it changed and after each click, at most 80 per login; a follow-up `{click: {x, y}}`
   (fractions of the picture) of the user's own identity is clicked at that viewport point (an agent's click is
   ignored, `click_refused`); when the check is gone: progress `verified`; `{relay: true}`, no click within 180 s or
-  the pictures used up: `human_check`. Without `extended` in the root the check gives up at once.
+  the pictures used up: `human_check`. Without `extended` in the root the check gives up at once. The owner may send
+  the address from within the check, so while the mail is still awaited the mailbox's turn and the time of the mail
+  start with the check (a check after the mail was read takes no turn). The
+  runner log names how the check ended with the kind of the page seen last (`verify_passed kind=…`,
+  `verify_timeout kind=… why=…`, `verify_relayed`, `verify_frames_used`).
 - **VNC** (ADR-106, a root with `vnc: true`): the check first answers `{step:"needs_human", vnc_available}` and, when
   the sandbox has a screen (a login VM), offers it to the owner (`vnc/screens.py`) until the check is gone or given
   up; while a VNC connection is open no picture is sent and the 180 s start again at every look.
@@ -1994,7 +2016,8 @@ Pipeline for every `request_operation`:
    record stays usable); the operator's account stays the last fallback there. A `github.commit` whose author or
    committer is a company record has that record as both, is signed with its key (`signing:"none"` is
    `identity_forbidden`, a record without key `identity_unavailable`) and names the acting human first as
-   `Co-authored-by` with the login of that human's own primary identity (`identity_unavailable` without one). The
+   `Co-authored-by` with the login of that human's own primary identity; a human without one (none, a copy of the
+   operator's account, or the committing account itself) gets no trailer and the commit goes on (ADR-113 section 3). The
    runner announces the feature `github.enablement`.
 4. Dedupe tag (`04-crypto.md` §4.10) with the current WK epoch.
 5. Encrypted `operation.params` event; `POST /v1/device/operations` (with `triggered_by` = the acting human and, for
@@ -2018,8 +2041,9 @@ Pipeline for every `request_operation`:
 | `github.commit` | uses the snapshot taken in step 3 (no second export) → parent = head of `branch` at GitHub at check time, or the checkout commit if the branch does not exist → compare with the parent tree (`GET /repos/{r}/git/trees/{parent_tree}?recursive=1`; blob and tree SHA-1 computed locally in git object format) → each file's mode from the snapshot (HOT-62: the workspace's `100644`/`100755` for new files, and for existing ones while the directory holds git's modes, `checkout.modes_kept`; a mode-only change is a change) → dedupe fields include the local tree SHA → after acceptance `POST /git/blobs` for changed files → `POST /git/trees` with `base_tree` (+ deletions) → verify returned tree SHA = local (`tree_mismatch`) → `POST /git/commits` (parent as determined) |
 | `github.push` | check fast-forward (`GET /repos/{r}/compare/{head}...{sha}` status `ahead`/`identical`) → `PATCH /repos/{r}/git/refs/heads/{branch}` `force:false` or `POST /git/refs` if missing; the push of a merge commit marks its preparation `pushed` (KOR-48) |
 | `github.merge_base` (KOR-48, ADR-084 §4) | pre-check: `GET /repos/{r}/pulls/{n}` (open, head in the same repository) → base tip `GET /git/ref/heads/{base}` → merge base `GET /compare/{tip}...{head}` (`up_to_date` when equal) → workspace protection (one export, compared with the head's tree and the stored digest; `workspace_dirty`) · executor: the trees of merge base, head and tip (`GET /git/commits`, `GET /git/trees?recursive=1`) → `merge3.merge_entries` → contents from the head's, then the base's tarball, each member checked against its blob SHA (`GET /git/blobs/{sha}` for the rest, ≤ 1000) → line merges (diff3 style) → one plain tar → `files/import?…&replace=true` → merged blobs of protected names `POST /git/blobs` → `runner.merge_prep` (migration `0027_merge_prep`) and `runner.workspace_state`; both pruned after 7 days by `retention` |
+| comment gate (ADR-382; pre-check of `github.comment`, `github.create_pull_request`, `github.update_pull_request` after the repository check, `github.text_gate`) | a comment's text (`body`) against the team rule (one English sentence visible, the rest in `<details>`), without a request; a pull request text against its repository's rule of the pull request text (labels also for one sentence): `GET /repos/{r}/pulls/{n}` (base branch; `404`: the default branch; a new pull request: `base`) → `GET /repos/{r}/contents/{.github/,,docs/}CONTRIBUTING.md?ref=<base>` until one exists → its `Visible summary:` rule, else the team rule; a comment first by its kind (`text_rules.shape`): report and review in one comment `review_mixed`, A38 review shape or review results (a result that belongs to the run named right before it, also in `<details>`) without machine block `review_unmarked`, local CI report block that `agent_cli.local_ci.parse_comment` refuses `local_ci_report_invalid`; an A38 review comment skips the visible rule, a valid report keeps the visible shape `agent a38 run` writes (`EN:`/`DE:`, a title and one sentence each) and review results in it are refused; a pull request text with a review block or review results is refused with `review_unmarked` (`text_rules.pull_shape`) before its visible rule. Refusal: `params_invalid`, pointer `/params/body`, message `comment_rules=<codes>: <rule and fix per code>`; a read failure `upstream_error` |
 | `github.create_pull_request` | `GET /repos/{r}/pulls?head=<owner>:<head>&base=<base>&state=open` (existing ⇒ operation `succeeded` with that PR and `result.existing:true`; MCP status `duplicate`) → else `POST /repos/{r}/pulls` |
-| `github.comment` | `POST /repos/{r}/issues/{n}/comments` (issues and pull requests alike); with `a38_review: true` (FIX-02) first `GET /user` and the A38 guard's verdict on the comment (`agent_cli.a38_review.check_comment`: the pull request, `REVIEW.md` at the base, the head commit time, the changed files, a declared ancestor's history): posted only when the guard would count it, else `params_invalid` with the guard's reasons and nothing posted; the result's `a38` names the run, the head, a second run's signal and `timings_ms` (`queued`, `account`, `check`, `post`, `total` from the operation reaching the runner) |
+| `github.comment` | `POST /repos/{r}/issues/{n}/comments` (issues and pull requests alike); with `a38_review: true` (FIX-02), and for every body with the A38 review marker (ADR-382), first `GET /user` and the A38 guard's verdict on the comment (`agent_cli.a38_review.check_comment`: the pull request, `REVIEW.md` at the base, the head commit time, the changed files, a declared ancestor's history): posted only when the guard would count it, else `params_invalid` with the guard's reasons and nothing posted; the result's `a38` names the run, the head, a second run's signal and `timings_ms` (`queued`, `account`, `check`, `post`, `total` from the operation reaching the runner) |
 | `github.list_issues` | `GET /repos/{r}/issues?state&labels&sort&direction&per_page&page` (one page; entries with `pull_request` are left out; `next_page` from the `Link` header) |
 | `github.get_issue` | `GET /repos/{r}/issues/{n}` → `GET /repos/{r}/issues/{n}/comments?per_page&page` (one page; `comments_total` from the issue's `comments`); cut to 200 KiB (newest comments of the page first, then the body; `truncated`) |
 | `github.create_issue` | `POST /repos/{r}/issues` `{title, body?, labels?}` |

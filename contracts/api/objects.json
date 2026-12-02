@@ -2273,6 +2273,134 @@
       "additionalProperties": false,
       "description": "metadata of a Claude subscription (a claude_subscription credential record, ADR-090); never the token, address, name or note"
     },
+    "operator_subscription": {
+      "type": "object",
+      "description": "one token file of a platform device (KOR-50, ADR-081 section 6) as GET /v1/orgs/{org}/quotas names it: its label, the device's state, whether its quota is readable, used_percent and resets_at of its fullest window of the whole subscription, the latest observed limit and its end, the time of its read (also the entry of a sample of GET /v1/me/subscriptions/history, ADR-091 section 3c)",
+      "properties": {
+        "label": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "usable",
+            "exhausted",
+            "blocked",
+            "deferred",
+            "ignored"
+          ]
+        },
+        "readable": {
+          "type": "boolean"
+        },
+        "used_percent": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "resets_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "limited_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "until": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fetched_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fable": {
+          "type": "object",
+          "description": "for using Fable only (ADR-091 section 3a): used_percent and resets_at of the fullest of the 5 hours, the week and the week of Fable (Fable use counts in all three, the week of Fable is a cap inside the week, 2026-12-02: never freer than the general value), and release, the reset of the last of the 5 hours, the week and the week of Fable at 100 % or more (one without a known reset as the time of the answer; null while none is used up); absent from an older hub",
+          "properties": {
+            "used_percent": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "resets_at": {
+              "anyOf": [
+                {
+                  "$ref": "../common.json#/$defs/time"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "release": {
+              "anyOf": [
+                {
+                  "$ref": "../common.json#/$defs/time"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "used_percent",
+            "resets_at",
+            "release"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "label",
+        "state",
+        "readable",
+        "used_percent",
+        "resets_at",
+        "limited_at",
+        "until",
+        "fetched_at"
+      ],
+      "additionalProperties": false
+    },
     "subscription_reading": {
       "type": "object",
       "properties": {

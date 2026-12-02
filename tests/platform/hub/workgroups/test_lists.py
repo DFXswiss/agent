@@ -50,6 +50,34 @@ def test_workgroup_lists_devices_and_members(desk: Desk) -> None:
     assert (default["is_default"], default["devices"]) == (True, [])
 
 
+def test_device_lists_carry_the_cpu_load_and_warn_by_the_runners_rule(desk: Desk) -> None:
+    """DEVICE-CPU (finding of 2026-12-02): a runner reports its free memory, its CPU load and the admission's bound; the
+    lists carry them and `capacity_low` follows them - the CPU over its bound warns although much memory is free."""
+    busy = {
+        "vm_memory_budget_mib": 499712,
+        "vm_memory_used_mib": 234496,
+        "vm_slots_total": 59,
+        "vm_slots_free": 0,
+        "pool_ready": 0,
+        "cpus": 36,
+        "memory_free_mib": 265216,
+        "cpu_load_pct": 167,
+        "cpu_load_max_pct": 94,
+    }
+    calm = {**busy, "vm_slots_free": 31, "cpu_load_pct": 50}
+    desk.set_capacity(desk.scene.device, busy)
+    desk.set_capacity(desk.scene.other_device, calm)
+    reader = desk.scene.reader.browser
+    for listed in (
+        reader.get(f"/v1/workgroups/{desk.wg}").json()["devices"],
+        reader.get(f"/v1/orgs/{desk.org}/devices").json()["devices"],
+    ):
+        found = {item["device_id"]: item for item in listed}
+        assert (found[desk.scene.device.id]["capacity"], found[desk.scene.device.id]["capacity_low"]) == (busy, True)
+        other = found[desk.scene.other_device.id]
+        assert (other["capacity"], other["capacity_low"]) == (calm, False)
+
+
 def test_device_lists_carry_the_proposed_hardware_name(desk: Desk) -> None:
     """`name_hint` (`agent_hub.device.name_hint`) in every list that names a device to the web; absent without one."""
     desk.execute("UPDATE hub.device SET name_hint = %s WHERE id = %s", "Mac Studio M5 Ultra", desk.scene.device.id)

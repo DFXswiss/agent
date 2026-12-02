@@ -1,6 +1,6 @@
 // U-WEB-ui-tasks (dashboard counters, ADR-108 section 1): the request of one organization's counters (the hub
-// filters without the order, one workgroup), the check of the answer (with the start page's three groups of the open
-// tasks), the sum over organizations and what the counters depend on among the loaded rows.
+// filters without the order, one workgroup), the check of the answer (with the start page's situations of the open
+// tasks, HOT-53), the sum over organizations and what the counters depend on among the loaded rows.
 import { describe, expect, it } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { createStore } from '../../../src/core/store';
@@ -18,6 +18,7 @@ const ANSWER = {
   by_status: { todo: 2, inProgress: 1, completed: 0 },
   by_urgency: { low: 0, normal: 2, high: 0, urgent: 1 },
   by_overview: { working: 1, waiting: 0, no_agent: 2 },
+  by_situation: { answer: 0, person: 0, merge: 1, decision: 0, stuck: 0, paused: 0, result: 1, todo: 0, working: 1 },
   total: 3,
 };
 
@@ -28,14 +29,15 @@ describe('counters', () => {
     expect(countsTarget('o 1', null, null)).toBe('/v1/orgs/o%201/tasks/counts');
     expect(countsTarget('o', 'status=todo&order=urgency', 'w')).toBe('/v1/orgs/o/tasks/counts?status=todo&wg=w');
     expect(countsTarget('o', 'idle', null)).toBe('/v1/orgs/o/tasks/counts?state=idle');
-    expect(countsTarget('o', 'overview=no_agent', null)).toBe('/v1/orgs/o/tasks/counts?overview=no_agent');
+    // the situation filter is the hub's query parameter `situation` (HOT-53)
+    expect(countsTarget('o', 'overview=merge', null)).toBe('/v1/orgs/o/tasks/counts?situation=merge');
   });
 
   it('reads an answer and refuses one of another form', async () => {
     expect(await loadCounts(client(ANSWER), 'o', null, null)).toEqual({
       byStatus: ANSWER.by_status,
       byUrgency: ANSWER.by_urgency,
-      byOverview: ANSWER.by_overview,
+      byOverview: ANSWER.by_situation,
       total: 3,
     });
     for (const bad of [
@@ -45,7 +47,7 @@ describe('counters', () => {
       { ...ANSWER, total: 1.5 },
       { ...ANSWER, by_status: { todo: 1 } },
       { ...ANSWER, by_urgency: 'x' },
-      { ...ANSWER, by_overview: { working: 1 } },
+      { ...ANSWER, by_situation: { working: 1 } },
       { by_status: ANSWER.by_status, by_urgency: ANSWER.by_urgency, by_overview: ANSWER.by_overview },
     ]) {
       await expect(loadCounts(client(bad), 'o', null, null)).rejects.toBeInstanceOf(HubError);
@@ -56,14 +58,14 @@ describe('counters', () => {
     const one: TaskCounts = {
       byStatus: { todo: 1, inProgress: 2, completed: 3 },
       byUrgency: { low: 1, normal: 2, high: 2, urgent: 1 },
-      byOverview: { working: 1, waiting: 1, no_agent: 1 },
+      byOverview: { answer: 1, person: 0, merge: 1, decision: 0, stuck: 0, paused: 0, result: 1, todo: 1, working: 0 },
       total: 6,
     };
     expect(sumCounts([])).toEqual(NO_COUNTS);
     expect(sumCounts([one, one])).toEqual({
       byStatus: { todo: 2, inProgress: 4, completed: 6 },
       byUrgency: { low: 2, normal: 4, high: 4, urgent: 2 },
-      byOverview: { working: 2, waiting: 2, no_agent: 2 },
+      byOverview: { answer: 2, person: 0, merge: 2, decision: 0, stuck: 0, paused: 0, result: 2, todo: 2, working: 0 },
       total: 12,
     });
   });

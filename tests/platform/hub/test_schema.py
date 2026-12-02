@@ -141,7 +141,13 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("offline_since", TS),  # KOR-58, migration 0031 (ADR-087)
         ("name_hint", T),  # migration 0049: the hardware name the runner proposes
     ],
-    "device_presence": [("device_id", U), ("hub_instance", T), ("connected_at", TS), ("last_heartbeat_at", TS)],
+    "device_presence": [
+        ("device_id", U),
+        ("hub_instance", T),
+        ("connected_at", TS),
+        ("last_heartbeat_at", TS),
+        ("inbox_drained", A),  # migration 0061: the scopes the device's last pull drained
+    ],
     "device_enrollment": [("invite_id", T), ("device_id", U), ("request", J), ("created_at", TS), ("certified_at", TS)],
     "invite": [
         ("id", T),
@@ -653,6 +659,17 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("fetched_at", TS),
     ],
     "operator_quota": [("device_id", U), ("at", TS), ("snapshot", J), ("received_at", TS)],
+    # the course of the readings for the chart "net free" (SUB-HISTORY, migration 0061, ADR-091 section 3c)
+    "subscription_sample": [
+        ("credential_id", U),
+        ("owner_id", U),
+        ("bucket", TS),
+        ("at", TS),
+        ("reading", J),
+        ("state", J),
+        ("fable_state", J),
+    ],
+    "operator_sample": [("device_id", U), ("label", T), ("bucket", TS), ("at", TS), ("entry", J)],
     "dfx_issuer": [("device_id", U), ("announced_at", TS)],
     "dfx_key": [
         ("request_id", U),
@@ -926,6 +943,8 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "dfx_key_cost": ("device_id", "session_id"),
     "charge_person_daily": ("org_id", "day", "user_id", "kind"),
     "subscription_usage": ("credential_id", "slot", "user_id", "session_id"),
+    "subscription_sample": ("credential_id", "bucket"),  # SUB-HISTORY, migration 0061
+    "operator_sample": ("device_id", "label", "bucket"),
     "context_chunk": ("object_id", "chunk_index"),
     "attachment_chunk": ("object_id", "chunk_index"),
     "pr_link": ("wg_id", "epoch", "tag"),
@@ -1093,6 +1112,9 @@ def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns:
         ("subscription_need", "(owner_id)"),  # SUB-NEED, migration 0052
         ("subscription_usage", "(user_id, slot)"),  # KOR-75, migration 0042 (ADR-103)
         ("subscription_usage", "(owner_id)"),
+        ("subscription_sample", "(owner_id, bucket)"),  # SUB-HISTORY, migration 0061 (ADR-091 section 3c)
+        ("subscription_sample", "(bucket)"),
+        ("operator_sample", "(bucket)"),
         ("credential", "(owner_id, updated_at DESC, id DESC) WHERE (kind = 'mailbox'::text)"),  # KOR-74, migration 0040
         ("mailbox_use", "USING gin (wgs)"),
         ("pr_link", '(wg_id, created_at DESC, epoch DESC, tag COLLATE "C" DESC)'),
@@ -1214,11 +1236,12 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
             ],
         ),
         ("device_request", "state", ["pending", "delivered", "answered", "failed", "expired"]),
-        # the change notices know every credential kind, the personal rules too (ADR-344, migration 0055)
+        # the change notices know every credential kind, the personal rules (ADR-344, migration 0055) and the KAS
+        # login (migration 0061) too
         (
             "credential_notice",
             "kind",
-            ["github", "anthropic_api_key", "claude_subscription", "mailbox", "dfx_debug", "personal_rules"],
+            ["github", "anthropic_api_key", "claude_subscription", "mailbox", "dfx_debug", "personal_rules", "kas"],
         ),
         ("github_default", "scope", ["org", "wg"]),
         ("metric_sample", "entity_kind", ["device", "vm", "session", "workvm"]),

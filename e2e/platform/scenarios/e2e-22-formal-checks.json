@@ -394,7 +394,7 @@
             "name": "Write",
             "input": {
               "file_path": "${cwd}/repos/octo-org/hello/deploy.env",
-              "content": "TOKEN=ghp_kz22Fake00000000\n"
+              "content": "TOKEN=@@FAKE_TOKEN@@\n"
             }
           }
         ]
@@ -438,7 +438,8 @@
                 "repo": "octo-org/hello",
                 "head": "feature",
                 "base": "main",
-                "title": "Feature kz22-title-a"
+                "title": "Feature kz22-title-a",
+                "body": "Adds the feature."
               }
             }
           }

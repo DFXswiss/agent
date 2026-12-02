@@ -2,8 +2,8 @@
 operation of the session's task, from the operation pipeline (`Pipeline.wait_answer`, RUN-07): at once when it is
 final, else after `wait_seconds` (default 0) with `status:"pending"`. An operation of another task, or one this
 device does not know, is `not_found` - also of a task of another readable workgroup (ADR-089 section 3: parameters
-and results stay with the session's own task). Workgroup level. A guest before HOT-33 gets the answer in the form its
-contracts allow (`guest_features.older_answer`).
+and results stay with the session's own task). Workgroup level. A guest before HOT-33 or ADR-390 gets the answer in
+the form its contracts allow (`guest_features.answer_for`).
 """
 
 from __future__ import annotations
@@ -37,8 +37,7 @@ async def get_operation(call: QueryCall) -> QueryOutcome:
         answer = await pipeline.wait_answer(operation_id, wait)
         assert answer is not None
         async with common.store(call.context) as (conn, _key):
-            if not await guest_features.current_guest(conn, call.session.vm_id, guest_features.FORKS):
-                answer = guest_features.older_answer(answer)  # a guest before HOT-33
+            answer = await guest_features.answer_for(conn, call.session.vm_id, answer)  # before HOT-33 or ADR-390
         return common.ok(answer, 1, target_kind="operation", target_id=operation_id, read_wg_id=scope.wg_id)
 
     return await common.answered(read)

@@ -99,6 +99,9 @@ WAIT_SECONDS = 120.0
 ACCEPT_SECONDS = 10.0
 READY_SECONDS = 30.0
 READY_SLOW_POLL = 1.0
+WORKING_POLL_SECONDS = 1.0
+"""The longest wait between two looks of a prompt queued while its session works: the wait doubles from ``poll`` while
+the session stays ``working`` (HOT-55: a turn can last many minutes; the prompt goes in at most a second after it)."""
 TOOLS_SECONDS = 25.0
 TOOLS_RESTARTS = 2
 TOOLS_UNAVAILABLE = "tools_unavailable"
@@ -404,6 +407,7 @@ class Delivery:
 
     def _wait_ready(self, session_id: str) -> bool:
         waited = 0.0
+        interval = self.poll
         while True:
             session = self._session(session_id)
             if session is None or session.state not in READY_STATES | STARTING_STATES | {"working"}:
@@ -411,11 +415,14 @@ class Delivery:
             if session.state in READY_STATES and self._box(session_id) is not None:
                 return True
             if session.state != "working":
+                interval = self.poll
                 if waited >= self.wait_seconds:
                     return False
                 waited += self.poll
-            if not self._pause(self.poll):
+            if not self._pause(interval):
                 return False
+            if session.state == "working":
+                interval = min(interval * 2, max(WORKING_POLL_SECONDS, self.poll))
 
     def _clear(self, name: str) -> None:
         for _ in range(CLEARS):

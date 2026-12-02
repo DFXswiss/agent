@@ -1313,6 +1313,30 @@
             },
             "type": {
               "type": "string",
+              "const": "task.complete"
+            },
+            "params": {
+              "$ref": "../ops/objects.json#/$defs/params_task_complete"
+            },
+            "idempotency_key": {
+              "$ref": "#/$defs/idempotency_key"
+            }
+          },
+          "required": [
+            "operation_id",
+            "type",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "type": {
+              "type": "string",
               "const": "task.mode"
             },
             "params": {
@@ -2290,6 +2314,9 @@
         },
         "log": {
           "$ref": "../ops/objects.json#/$defs/log_ref"
+        },
+        "resources": {
+          "$ref": "../ops/objects.json#/$defs/workvm_resources"
         }
       },
       "required": [
@@ -2496,7 +2523,8 @@
                 "failed",
                 "restart",
                 "session_paused",
-                "credit_exhausted"
+                "credit_exhausted",
+                "resized"
               ]
             },
             {
@@ -2607,6 +2635,9 @@
         },
         "reason": {
           "$ref": "../ops/objects.json#/$defs/test_run_reason"
+        },
+        "resources": {
+          "$ref": "../ops/objects.json#/$defs/workvm_resources"
         }
       },
       "required": [

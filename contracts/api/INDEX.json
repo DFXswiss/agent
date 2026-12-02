@@ -3249,6 +3249,23 @@
     },
     {
       "method": "GET",
+      "path": "/v1/me/subscriptions/history",
+      "name": "subscriptions-history",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/subscriptions-history.request.json",
+      "response": "api/subscriptions-history.response.json",
+      "read_resource": "me.subscriptions.history",
+      "streaming": false,
+      "owner": "SUB-HISTORY"
+    },
+    {
+      "method": "GET",
       "path": "/v1/subscriptions/{id}",
       "name": "subscription-get",
       "section": "4.8",

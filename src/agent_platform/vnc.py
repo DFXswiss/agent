@@ -54,10 +54,11 @@ PAIRED = '{"type":"paired"}'
 Opener = Callable[[int, str], str | None]
 
 
-def human_only(account: Account) -> None:
-    """Only the user's own identity takes over a screen (module docstring point 1)."""
+def human_only(account: Account, reason: str = "human_only") -> None:
+    """Only the user's own identity takes over a screen (module docstring point 1); another command that only the
+    user's own identity may run names its own `reason`."""
     if account.identity is None:
-        raise PlatformError("invalid_argument", reason="human_only")
+        raise PlatformError("invalid_argument", reason=reason)
 
 
 def open_viewer(port: int, password: str, *, platform: str = sys.platform) -> str | None:

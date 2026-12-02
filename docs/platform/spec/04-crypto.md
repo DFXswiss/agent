@@ -167,12 +167,15 @@ Event kinds, scopes and allowed authors (hub and readers enforce; bodies in `03-
  "ct":"<AES-GCM(k_cred, body, AAD=canonical(header))>","sig":"<Ed25519_author(P‖'credential-sig\\0'‖canonical(header)‖ct)>"}
 ```
 
-`kind` ∈ {`github`, `anthropic_api_key`, `claude_subscription`, `mailbox`, `personal_rules`}. Bodies
-(`contracts/credentials/`): `github {token, login, user_id, scopes, created_at}`, `anthropic_api_key {key}`,
+`kind` ∈ {`github`, `anthropic_api_key`, `claude_subscription`, `mailbox`, `dfx_debug`, `personal_rules`, `kas`}.
+Bodies (`contracts/credentials/`): `github {token, login, user_id, scopes, created_at}`, `anthropic_api_key {key}`,
 `claude_subscription {token, email, kind:"setup_token"|"login_token", expires_at?}` (`login_token`: transferred from
 the user's local Claude Code login by the agent tool, ADR-056), `mailbox {imap_host, imap_port, imap_user,
-imap_password, email}`, `personal_rules {text}` (the user's personal harness rules, at most 20 000 characters, loaded
-into every new session of the user; ADR-344 – no secret, but user content the hub must not read). Authors: the
+imap_password, email}`, `dfx_debug {address, signature, api_url, use?}` (ADR-110), `personal_rules {text}` (the user's
+personal harness rules, at most 20 000 characters, loaded into every new session of the user; ADR-344 – no secret, but
+user content the hub must not read), `kas {login, password}` (the login of the user's KAS account at the mail
+provider; only the user's agent tool uses it, for `subscriptions mailbox --from-kas`, 11-agent-access.md section 8.4;
+devices cache it like every record of the user, no device request uses it). Authors: the
 owner (browser) or a device that holds `CK` and acted on a device request of the owner. `version` = previous version
 + 1 (1 for a new record), set by the author and checked by the hub against `expected_version`.
 
@@ -680,7 +683,7 @@ P1–P4 analogous to L1–L4 with the compiled root key; certifications are vali
 W1 a principal may wrap a scope epoch for itself if it holds the key. W2 a holder may wrap for any principal
 that the verified log entitles to that scope at that epoch (members of the scope, every org admin for a `wg` scope;
 devices assigned; for `cred` scope: the owner and devices assigned to any workgroup in which the owner is an explicit
-member, in orgs in which the owner has consented, §4.7). Holders are the creator of the epoch and every principal that could read the scope while the epoch was
+member, in orgs in which the owner has consented, §4.7; that a new device holds no `CK` until a holder wraps it, and never without consent: Contradicts [E-50](../KONZEPT.md#e-50) (everything stored centrally), open in [KONZEPT part D](../KONZEPT.md#d-offen)). Holders are the creator of the epoch and every principal that could read the scope while the epoch was
 current (so an admin holds what it read by inheritance). Support (ADR-096): a person of the verifier's support roster is
 also a W2 recipient of every epoch of a workgroup with an active release, wrapped by a holder of the org (W1 only for
 readers of the org log: support never wraps). W3 the hub stores a

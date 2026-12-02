@@ -80,7 +80,7 @@ SPEC_GUEST = {
     ("POST", "/v1/sessions/{id}/control"): ("action", ""),
     ("POST", "/v1/sessions/{id}/files/import"): ("dir replace", "files bytes"),
     # known and omitted: contracts/changes/FIX-02.md
-    ("POST", "/v1/sessions/{id}/files/export"): ("dir paths known", "files skipped omitted"),
+    ("POST", "/v1/sessions/{id}/files/export"): ("dir paths known head", "files skipped omitted"),
     # context checkpoints: contracts/changes/KOR-33.md
     ("POST", "/v1/sessions/{id}/context/export"): (
         "workspace_max_bytes transcript_max_bytes",
@@ -281,10 +281,11 @@ SPEC_TOOLS = {
     ),
     "get_subagent_result": ("session_id wait_seconds", "session_id state final_text finished_at instruction_id"),
     # 13-work-vm.md section 3 (contracts/changes/KOR-29.md): the work VM tools, answered through workvm.call;
-    # workvm_exec and workvm_browse also answer a work VM still starting (contracts/changes/KOR-29-implicit-start.md)
+    # workvm_exec and workvm_browse also answer a work VM still starting (contracts/changes/KOR-29-implicit-start.md);
+    # workvm_exec names the size its script declared (contracts/changes/ADR-390.md)
     "workvm_exec": (
         "target command cwd env stdin timeout_seconds wait_seconds sync",
-        "job_id command state exit_code output output_start output_bytes duration_ms synced"
+        "job_id command state exit_code output output_start output_bytes duration_ms synced resources"
         " workvm_id started_at queue_position message",
     ),
     "workvm_output": (
@@ -299,7 +300,8 @@ SPEC_TOOLS = {
     "workvm_sync": ("target direction path", "direction path files bytes deleted skipped"),
     "workvm_browse": (
         "url action selector text wait_ms path",
-        "url final_url status title text screenshot job_id workvm_id state started_at queue_position message",
+        # the starting answer is shared with workvm_exec, whose start names its size (ADR-390)
+        "url final_url status title text screenshot job_id workvm_id state started_at queue_position message resources",
     ),
     # 13-work-vm.md section 13.4 (contracts/changes/KOR-44.md): the platform browser tools, answered through
     # workvm.call; every one answers output_browser (its nested rows: SPEC_NESTED)
@@ -753,12 +755,13 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     "subagent.instruct": ("session_id prompt", "session_id instruction_id", "", None),
     "subagent.stop": ("session_id", "session_id state", "", None),
     "task.set_title": ("title", "", "", None),
+    "task.complete": ("result", "", "", None),
     # ADR-098 section 3 (contracts/changes/KOR-75.md)
     "task.mode": ("mode on quote", "mode on", "", None),
     # 13-work-vm.md section 2 (contracts/changes/KOR-29.md)
     "workvm.request": (
-        "size scope",
-        "workvm_id state scope size cpus memory_mib disk_gib created ready_ms",
+        "size scope command cwd",
+        "workvm_id state scope size cpus memory_mib disk_gib created ready_ms resources",
         "",
         None,
     ),
@@ -766,7 +769,7 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     # KOR-43 (ADR-080 section 1; 13-work-vm.md section 12)
     "test.run": (
         "kind command cwd timeout_seconds size",
-        "run_id state exit_code duration_ms ready_ms summary log tail reason",
+        "run_id state exit_code duration_ms ready_ms summary log tail reason resources",
         "",
         None,
     ),
@@ -850,6 +853,7 @@ SPEC_TEXT_LIMITS = [
     ("subagent.request", "prompt", 32768),
     ("subagent.instruct", "prompt", 32768),
     ("task.set_title", "title", 120),
+    ("task.complete", "result", 280),
     ("human.question", "question", 4000),
     ("human.approval", "question", 4000),
     ("person.request", "text", 4000),

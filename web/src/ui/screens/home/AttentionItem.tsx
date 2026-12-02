@@ -20,6 +20,7 @@ import type { Directory } from '../../../core/tasks/directory';
 import { taskPlacement } from '../../../core/tasks/placement';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
+import { knownPersonName } from '../../names/names';
 import { useAppEnv } from '../../shell/context';
 import { durationLabel, TaskEntry } from '../tasks/TaskItem';
 import { Actions } from './Actions';
@@ -74,7 +75,13 @@ function Item({ org, id, state, userId, directory, now }: AttentionItemProps) {
       testId="attention.item"
     >
       <div className="flex flex-col gap-1 px-2 pb-2 text-sm sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-3">
-        <AgentStateLine attention={row} task={task} now={now} testId="attention.item" />
+        <AgentStateLine
+          attention={row}
+          task={task}
+          now={now}
+          testId="attention.item"
+          person={row.reason === 'assigned' ? knownPersonName(t, directory, row.ref_id) : undefined}
+        />
         <span className="text-gray-700" data-testid="attention.item.since">
           {SINCE[agent] === 'done' || SINCE[agent] === 'none'
             ? t(`attention.since.${SINCE[agent]}`, {

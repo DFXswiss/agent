@@ -58,6 +58,7 @@ import { NoName } from '../../names/names';
 import { useDeviceNames } from '../devices/labels';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import '../../../core/i18n/lazy/names';
+import '../../../core/i18n/lazy/workgroups';
 
 export type Open =
   | { readonly kind: 'create' }
