@@ -1723,7 +1723,7 @@
    "/properties/operator/maxItems": "answer",
    "/properties/step/maximum": "integer",
    "/properties/subscriptions/items/properties/samples/maxItems": "page",
-   "/properties/subscriptions/maxItems": "answer"
+   "/properties/subscriptions/maxItems": "open"
   },
   "contracts/api/subscriptions-usage.response.json": {
    "/$defs/count/maximum": "integer",

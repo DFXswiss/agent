@@ -202,7 +202,7 @@ operator's token files are not records and appear only in `GET /v1/orgs/{org}/qu
    90 days in 6 hours); the chart is the monitoring's (uPlot on wide screens with legend and tooltip, a sparkline of
    every line on a phone, the data table). It stands above the two categories of the page ("DFX Workspace", "View
    only"; 06-web.md §12.3b) with one line per category and provider – each the total that category shows (`sections`),
-   each with its own gaps. Parity: `agent-platform subscriptions history --range --fable` (one line per category).
+   each with its own gaps. Parity: `agent-platform subscriptions history --range --fable` (one line per category and provider).
    - A subscription removed since has no line part any more (its samples go with its record); one added later counts
      from its first measurement; "view only" is the use of today, not of the time of the measurement.
 

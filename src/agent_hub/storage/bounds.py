@@ -58,11 +58,13 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "metric_rollup": ("retention", "5-minute rollups 90 days (monitoring rollup pass)"),
         "subscription_sample": (
             "retention",
-            "one reading per subscription and 5-minute bucket, 90 days (subscriptions.prune_history)",
+            "one reading per subscription and 5-minute bucket, 90 days, the newest of each record whatever its age"
+            " (subscriptions.prune_history)",
         ),
         "operator_sample": (
             "retention",
-            "one reading per token file and 5-minute bucket, 90 days (subscriptions.prune_history)",
+            "one reading per token file and 5-minute bucket, 90 days, the newest of each file a device lists whatever"
+            " its age (subscriptions.prune_history)",
         ),
         "ceremony": ("retention", "passkey ceremonies live 300 s, purged after a day"),
         "request_nonce": ("retention", "request nonces expire with their time window"),
