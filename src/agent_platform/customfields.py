@@ -1,0 +1,705 @@
+"""Custom fields of captured tasks in the agent tool (ADR-455 section 2; twin of the web client's ticket fields): the
+definitions of a topic's fields (`topic field list|add|edit`), the values and labels of a task (`task.fields`), their
+typed parsing from the command line (`task edit|capture --field`) and their view in `task show`.
+
+- **Definitions** are the sealed org-scope `topic.fields` events with the topic ID as `ref`; the newest verified one of
+  a topic wins and carries the full set `{fields: [{id, name, type, min?, max?, options?, unique?, archived?}]}`. A
+  field or option is never removed, only archived (`archived: true`); renaming keeps every value, because values are
+  keyed by IDs. Names are 1-60 characters on one line and unique in the topic (case-insensitive, archived ones
+  included); option labels 1-60 characters and unique in their field; at most `FIELDS_MAX` fields and `OPTIONS_MAX`
+  options per field.
+- **Values** are the sealed workgroup-scope `task.fields` events of a task, `{values: {<field id>: value}, labels:
+  [<label id>]}`; the newest verified one wins and every writer sends the full set. A task whose newest `task.fields`
+  this user cannot open is `locked`: its values are shown as locked and never overwritten from here.
+- **Parsing** `--field "<name>=<value>"` (the name or ID of a field of the task's topic): an integer within the field's
+  range, an option's label (or ID) for a single choice, labels separated by `;` for a multiple choice, a text of one
+  line (at most `TEXT_MAX` characters), a date `YYYY-MM-DD`, or yes/no (also ja/nein, true/false); an empty value
+  clears the field. A new value of an archived field or option, or one that does not fit, is refused; a stored value
+  that no longer fits its definition is kept and shown with `fits: false`.
+- **Unique text** (`unique: true`) is checked here before writing, because the hub cannot compare sealed values: every
+  task of the topic in the workgroups the user reads (hub filter `topic`, the bounded scan of ADR-086) is compared,
+  case-insensitive and trimmed (`unique_taken`).
+- **An older hub** refuses the new kinds with `kind_not_allowed`: `hub_refused` with `reason` `hub_outdated`.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import date
+from typing import Any
+
+from agent_platform.account import Account
+from agent_platform.commands import Context, Tree
+from agent_platform.errors import PlatformError
+from agent_platform.eventio import open_item, post_event, seal, uuid_argument
+from agent_platform.reader import scope_events
+from agent_runner.crypto.ids import is_uuid7, uuid7
+from agent_runner.crypto.log.state import ORG, WG
+
+FIELDS_KIND = "topic.fields"
+VALUES_KIND = "task.fields"
+TYPES = ("integer", "single", "multi", "text", "date", "bool")
+CHOICES = ("single", "multi")
+NAME_RE = re.compile("[^\r\n]{1,60}")
+TEXT_RE = re.compile("[^\r\n]{0,1000}")
+DATE_RE = re.compile("[0-9]{4}-[0-9]{2}-[0-9]{2}")
+FIELDS_MAX = 50
+OPTIONS_MAX = 100
+LABELS_MAX = 20
+INTEGER_MAX = 2**53 - 1
+YES = ("yes", "ja", "true")
+NO = ("no", "nein", "false")
+MULTI_SEPARATOR = ";"
+LOCKED = "locked"
+
+
+def invalid(reason: str) -> PlatformError:
+    return PlatformError("invalid_argument", reason=reason)
+
+
+def outdated() -> PlatformError:
+    """The hub does not know the kinds or routes of ADR-455 yet."""
+    return PlatformError("hub_refused", reason="hub_outdated")
+
+
+def posted(account: Account, event: Mapping[str, Any]) -> int:
+    """`post_event`; an older hub's `kind_not_allowed` becomes `hub_outdated`."""
+    try:
+        return post_event(account, event)
+    except PlatformError as error:
+        if error.fields.get("hub_error") == "kind_not_allowed":
+            raise outdated() from None
+        raise
+
+
+def new_kind_events(account: Account, scope: str, query: dict[str, str]) -> list[Any]:
+    """`scope_events` of a kind of ADR-455: an older hub refuses to read it (`request_invalid`), which means none."""
+    try:
+        return scope_events(account, scope, query)
+    except PlatformError as error:
+        if error.fields.get("hub_error") == "request_invalid":
+            return []
+        raise
+
+
+def folded(text: str) -> str:
+    """The form names, labels and unique texts are compared in: trimmed, case-insensitive."""
+    return text.strip().casefold()
+
+
+def _body(opened: Mapping[str, Any] | None) -> dict[str, Any]:
+    body = opened.get("body") if opened is not None else None
+    return body if isinstance(body, dict) else {}
+
+
+# --- definitions ---
+
+
+def _integer(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and abs(value) <= INTEGER_MAX
+
+
+def _checked_option(option: object) -> dict[str, Any]:
+    if not isinstance(option, dict) or not is_uuid7(option.get("id")):
+        raise invalid("option_invalid")
+    label = option.get("label")
+    if not isinstance(label, str) or NAME_RE.fullmatch(label) is None or not label.strip():
+        raise invalid("option_invalid")
+    found: dict[str, Any] = {"id": option["id"], "label": label}
+    if option.get("archived") is True:
+        found["archived"] = True
+    return found
+
+
+def _checked_range(field: Mapping[str, Any], kind: object) -> dict[str, int]:
+    """`min` and `max` of an integer field (none for another type)."""
+    given = {name: field.get(name) for name in ("min", "max") if field.get(name) is not None}
+    if given and kind != "integer":
+        raise invalid("field_range_invalid")
+    bounds = {name: bound for name, bound in given.items() if _integer(bound) and isinstance(bound, int)}
+    if len(bounds) != len(given) or (len(bounds) == 2 and bounds["min"] > bounds["max"]):
+        raise invalid("field_range_invalid")
+    return bounds
+
+
+def _checked_options(field: Mapping[str, Any], kind: object) -> dict[str, list[dict[str, Any]]]:
+    """`options` of a choice field (1 to `OPTIONS_MAX`, labels and IDs unique; none for another type)."""
+    options = field.get("options")
+    if kind not in CHOICES:
+        if options is not None:
+            raise invalid("options_invalid")
+        return {}
+    if not isinstance(options, list) or not 1 <= len(options) <= OPTIONS_MAX:
+        raise invalid("options_invalid")
+    found = [_checked_option(option) for option in options]
+    labels = [folded(option["label"]) for option in found]
+    ids = [option["id"] for option in found]
+    if len(set(labels)) != len(labels) or len(set(ids)) != len(ids):
+        raise invalid("option_duplicate")
+    return {"options": found}
+
+
+def checked_field(field: object) -> dict[str, Any]:
+    """One definition in its stored form (the checks of `body_topic_fields`; `invalid_argument` with a reason)."""
+    if not isinstance(field, dict) or not is_uuid7(field.get("id")):
+        raise invalid("field_invalid")
+    name, kind = field.get("name"), field.get("type")
+    if not isinstance(name, str) or NAME_RE.fullmatch(name) is None or not name.strip():
+        raise invalid("field_name_invalid")
+    if kind not in TYPES:
+        raise invalid("field_type_invalid")
+    found: dict[str, Any] = {"id": field["id"], "name": name, "type": kind}
+    found.update(_checked_range(field, kind))
+    found.update(_checked_options(field, kind))
+    if field.get("unique") is True:
+        if kind != "text":
+            raise invalid("unique_invalid")
+        found["unique"] = True
+    if field.get("archived") is True:
+        found["archived"] = True
+    return found
+
+
+def checked_definitions(fields: Sequence[object]) -> list[dict[str, Any]]:
+    """The full set of a topic's definitions: each field checked, at most `FIELDS_MAX`, names and IDs unique."""
+    if len(fields) > FIELDS_MAX:
+        raise invalid("fields_too_many")
+    found = [checked_field(field) for field in fields]
+    names = [folded(field["name"]) for field in found]
+    if len(set(names)) != len(names):
+        raise invalid("field_name_taken")
+    if len({field["id"] for field in found}) != len(found):
+        raise invalid("field_invalid")
+    return found
+
+
+def stored_definitions(body: Mapping[str, Any]) -> list[dict[str, Any]] | None:
+    """The definitions of an opened `topic.fields` body, None when it does not fit."""
+    fields = body.get("fields")
+    if not isinstance(fields, list):
+        return None
+    try:
+        return checked_definitions(fields)
+    except PlatformError:
+        return None
+
+
+def newest_definitions(events: Iterable[Mapping[str, Any] | None]) -> dict[str, list[dict[str, Any]]]:
+    """Topic ID -> its fields from opened `topic.fields` events in scope order: the last fitting one of a `ref`
+    wins; an event that did not verify, is locked or does not fit is skipped."""
+    found: dict[str, list[dict[str, Any]]] = {}
+    for opened in events:
+        fields = stored_definitions(_body(opened))
+        if opened is not None and fields is not None:
+            found[str(opened["ref"])] = fields
+    return found
+
+
+def definitions(account: Account, org: str, topic: str | None = None) -> dict[str, list[dict[str, Any]]]:
+    """The field definitions of the organization's topics (of `topic` alone when given)."""
+    ring = account.keys(org)
+    query = {"kinds": FIELDS_KIND, **({"ref": topic} if topic is not None else {})}
+    items = new_kind_events(account, org, query)
+    return newest_definitions(open_item(account, org, (ORG, org), item, ring=ring) for item in items)
+
+
+def find_field(fields: Sequence[Mapping[str, Any]], ref: str) -> dict[str, Any]:
+    """The field named `ref` (its ID, or its name case-insensitive); `field_unknown` otherwise."""
+    for field in fields:
+        if field["id"] == ref or folded(field["name"]) == folded(ref):
+            return dict(field)
+    raise invalid("field_unknown")
+
+
+def find_option(field: Mapping[str, Any], ref: str) -> dict[str, Any]:
+    """The option named `ref` (its ID, or its label case-insensitive); `option_unknown` otherwise."""
+    for option in field.get("options", []):
+        if option["id"] == ref or folded(option["label"]) == folded(ref):
+            return dict(option)
+    raise invalid("option_unknown")
+
+
+def _topic_name(account: Account, org: str, topic: str) -> str:
+    """The name of an existing topic (`topic_unknown` otherwise)."""
+    from agent_platform.tickets import topics  # noqa: PLC0415 - tickets imports this module
+
+    found = topics(account, org).get(topic)
+    if found is None:
+        raise invalid("topic_unknown")
+    return found
+
+
+def field_list(account: Account, org: str, topic: str) -> dict[str, Any]:
+    """`topic field list`: the topic's fields, archived ones marked."""
+    uuid_argument(org)
+    name = _topic_name(account, org, uuid_argument(topic))
+    return {"org_id": org, "topic_id": topic, "topic": name, "fields": definitions(account, org, topic).get(topic, [])}
+
+
+def _post_definitions(account: Account, org: str, topic: str, fields: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    checked = checked_definitions(fields)
+    posted(account, seal(account, org, (ORG, org), FIELDS_KIND, {"fields": checked}, ref=topic))
+    return checked
+
+
+@dataclass(frozen=True)
+class FieldSpec:
+    """What `topic field add` was given."""
+
+    name: str
+    type: str
+    min: int | None = None
+    max: int | None = None
+    options: tuple[str, ...] = ()
+    unique: bool = False
+
+
+def new_field(spec: FieldSpec) -> dict[str, Any]:
+    """A new definition from `spec` (not yet checked against the topic's other fields)."""
+    field: dict[str, Any] = {"id": uuid7(), "name": spec.name.strip(), "type": spec.type}
+    if spec.min is not None:
+        field["min"] = spec.min
+    if spec.max is not None:
+        field["max"] = spec.max
+    if spec.options or spec.type in CHOICES:
+        field["options"] = [{"id": uuid7(), "label": label.strip()} for label in spec.options]
+    if spec.unique:
+        field["unique"] = True
+    return checked_field(field)
+
+
+def field_add(account: Account, org: str, topic: str, spec: FieldSpec) -> dict[str, Any]:
+    """`topic field add`: a new field of the topic."""
+    uuid_argument(org)
+    name = _topic_name(account, org, uuid_argument(topic))
+    field = new_field(spec)
+    fields = _post_definitions(account, org, topic, [*definitions(account, org, topic).get(topic, []), field])
+    return {"org_id": org, "topic_id": topic, "topic": name, "field": field, "fields": fields}
+
+
+UNSET = ""
+"""`--min ''` / `--max ''`: the bound is removed."""
+
+
+@dataclass(frozen=True)
+class FieldChange:
+    """What `topic field edit` was given (None: unchanged)."""
+
+    name: str | None = None
+    min: str | None = None
+    max: str | None = None
+    add_options: tuple[str, ...] = ()
+    rename_options: tuple[str, ...] = ()
+    archive_options: tuple[str, ...] = ()
+    unarchive_options: tuple[str, ...] = ()
+    archived: bool | None = None
+
+    def empty(self) -> bool:
+        return self == FieldChange()
+
+
+def _bound(text: str) -> int | None:
+    if text == UNSET:
+        return None
+    try:
+        return int(text)
+    except ValueError:
+        raise invalid("field_range_invalid") from None
+
+
+def _change_options(options: list[dict[str, Any]], change: FieldChange) -> None:
+    """Adds, renames, archives and offers again options of `options` in place."""
+    options += [{"id": uuid7(), "label": label.strip()} for label in change.add_options]
+
+    def chosen(ref: str) -> dict[str, Any]:
+        target = find_option({"options": options}, ref)
+        return next(option for option in options if option["id"] == target["id"])
+
+    for pair in change.rename_options:
+        ref, sep, label = pair.partition("=")
+        if not sep:
+            raise invalid("option_invalid")
+        chosen(ref)["label"] = label.strip()
+    for refs, archived in ((change.archive_options, True), (change.unarchive_options, False)):
+        for ref in refs:
+            option = chosen(ref)
+            option.pop("archived", None)
+            option.update({"archived": True} if archived else {})
+
+
+def changed_field(field: Mapping[str, Any], change: FieldChange) -> dict[str, Any]:
+    """The definition with `change` applied (module docstring; checked by the caller)."""
+    if change.empty():
+        raise invalid("nothing_to_change")
+    found = {key: value for key, value in field.items() if key != "options"}
+    options = [dict(option) for option in field.get("options", [])]
+    if change.name is not None:
+        found["name"] = change.name.strip()
+    for key, text in (("min", change.min), ("max", change.max)):
+        if text is not None:
+            bound = _bound(text)
+            found.pop(key, None)
+            if bound is not None:
+                found[key] = bound
+    _change_options(options, change)
+    if options or field.get("type") in CHOICES:
+        found["options"] = options
+    if change.archived is not None:
+        found.pop("archived", None)
+        if change.archived:
+            found["archived"] = True
+    return found
+
+
+def field_edit(account: Account, org: str, topic: str, ref: str, change: FieldChange) -> dict[str, Any]:
+    """`topic field edit`: a changed field of the topic (renamed, other bounds, options added, renamed or archived,
+    the field archived or back); never removes anything."""
+    uuid_argument(org)
+    name = _topic_name(account, org, uuid_argument(topic))
+    current = definitions(account, org, topic).get(topic, [])
+    target = find_field(current, ref)
+    field = changed_field(target, change)
+    fields = _post_definitions(account, org, topic, [field if f["id"] == target["id"] else f for f in current])
+    return {"org_id": org, "topic_id": topic, "topic": name, "field": checked_field(field), "fields": fields}
+
+
+# --- values ---
+
+
+@dataclass(frozen=True)
+class Stored:
+    """The newest `task.fields` of a task: its values and labels, or `locked` (None when it has none)."""
+
+    values: dict[str, Any]
+    labels: list[str]
+    locked: bool = False
+
+
+EMPTY = Stored({}, [])
+
+
+def stored_values(body: Mapping[str, Any]) -> Stored | None:
+    """The values and labels of an opened `task.fields` body, None when it does not fit."""
+    values, labels = body.get("values", {}), body.get("labels", [])
+    if not isinstance(values, dict) or not isinstance(labels, list):
+        return None
+    if not all(is_uuid7(key) for key in values) or not all(is_uuid7(label) for label in labels):
+        return None
+    return Stored(dict(values), list(labels))
+
+
+def newest_values(events: Iterable[Mapping[str, Any] | None]) -> dict[str, Stored]:
+    """Task ID -> its newest `task.fields` from opened events in scope order (a locked one is `locked`; one that did
+    not verify or does not fit is skipped)."""
+    found: dict[str, Stored] = {}
+    for opened in events:
+        if opened is None:
+            continue
+        if opened.get("locked"):
+            found[str(opened["task"])] = Stored({}, [], locked=True)
+            continue
+        stored = stored_values(_body(opened))
+        if stored is not None:
+            found[str(opened["task"])] = stored
+    return found
+
+
+def task_values(account: Account, org: str, wg: str, task: str | None = None) -> dict[str, Stored]:
+    """Task ID -> the newest `task.fields` of the workgroup's tasks (of `task` alone when given)."""
+    query = {"kinds": VALUES_KIND, **({"task": task} if task is not None else {})}
+    ring = account.keys(org)
+    items = new_kind_events(account, wg, query)
+    return newest_values(open_item(account, org, (WG, wg), item, ring=ring) for item in items)
+
+
+def fits(field: Mapping[str, Any], value: object) -> bool:
+    """Whether a stored value fits its definition (a value that does not is kept and shown with `fits: false`)."""
+    kind = field.get("type")
+    options = {option["id"] for option in field.get("options", [])}
+    if kind == "integer":
+        low, high = field.get("min"), field.get("max")
+        return _integer(value) and (low is None or value >= low) and (high is None or value <= high)
+    if kind == "single":
+        return isinstance(value, str) and value in options
+    if kind == "multi":
+        return isinstance(value, list) and all(isinstance(item, str) and item in options for item in value)
+    if kind == "text":
+        return isinstance(value, str) and TEXT_RE.fullmatch(value) is not None
+    if kind == "date":
+        return isinstance(value, str) and _date(value) is not None
+    return isinstance(value, bool)
+
+
+def _date(text: str) -> str | None:
+    if DATE_RE.fullmatch(text) is None:
+        return None
+    try:
+        date.fromisoformat(text)
+    except ValueError:
+        return None
+    return text
+
+
+def yes_no(text: str) -> bool | None:
+    """yes/ja/true -> True, no/nein/false -> False (any case), None otherwise."""
+    word = folded(text)
+    return True if word in YES else False if word in NO else None
+
+
+def _choice(field: Mapping[str, Any], ref: str) -> str:
+    option = find_option(field, ref)
+    if option.get("archived"):
+        raise invalid("option_archived")
+    return str(option["id"])
+
+
+def parse_value(field: Mapping[str, Any], text: str) -> object | None:
+    """The value of `text` for the field (module docstring); None clears it."""
+    if field.get("archived"):
+        raise invalid("field_archived")
+    if not text.strip():
+        return None
+    kind = field["type"]
+    value: object
+    if kind == "integer":
+        try:
+            value = int(text.strip())
+        except ValueError:
+            raise invalid("value_invalid") from None
+    elif kind == "single":
+        value = _choice(field, text)
+    elif kind == "multi":
+        parts = [part for part in text.split(MULTI_SEPARATOR) if part.strip()]
+        value = list(dict.fromkeys(_choice(field, part) for part in parts))
+    elif kind == "date":
+        value = text.strip()
+    elif kind == "bool":
+        value = yes_no(text)
+    else:
+        value = text.strip()
+    if not fits(field, value):
+        raise invalid("value_invalid")
+    return value
+
+
+def display(field: Mapping[str, Any] | None, value: object) -> object:
+    """The value as people read it: option labels for a choice, the value itself otherwise."""
+    if field is None or field.get("type") not in CHOICES:
+        return value
+    labels = {option["id"]: option["label"] for option in field.get("options", [])}
+    if isinstance(value, list):
+        return [labels.get(item, item) for item in value]
+    return labels.get(value, value) if isinstance(value, str) else value
+
+
+def assignments(given: Iterable[str]) -> list[tuple[str, str]]:
+    """`<name>=<value>` pairs of `--field` (split at the first `=`); `field_invalid` without one."""
+    found = []
+    for item in given:
+        name, sep, value = item.partition("=")
+        if not sep or not name.strip():
+            raise invalid("field_invalid")
+        found.append((name.strip(), value))
+    return found
+
+
+def assigned(fields: Sequence[Mapping[str, Any]], current: Mapping[str, Any], given: Iterable[str]) -> dict[str, Any]:
+    """The full set of values after `--field` assignments on the topic's fields (an empty value clears)."""
+    values = dict(current)
+    for name, text in assignments(given):
+        field = find_field(fields, name)
+        value = parse_value(field, text)
+        if value is None:
+            values.pop(field["id"], None)
+        else:
+            values[field["id"]] = value
+    return values
+
+
+def with_labels(current: Sequence[str], added: Iterable[str], removed: Iterable[str]) -> list[str]:
+    """The label IDs after adding and removing (order kept, each once, at most `LABELS_MAX`)."""
+    gone = set(removed)
+    found = [label for label in dict.fromkeys([*current, *added]) if label not in gone]
+    if len(found) > LABELS_MAX:
+        raise invalid("labels_too_many")
+    return found
+
+
+def write(account: Account, place: tuple[str, str, str], values: Mapping[str, Any], labels: Sequence[str]) -> None:
+    """A new `task.fields` with the full set for the task `place` = (org, wg, task)."""
+    org, wg, task = place
+    body = {"values": dict(values), "labels": list(labels)}
+    posted(account, seal(account, org, (WG, wg), VALUES_KIND, body, wg=wg, task=task))
+
+
+def unique_values(fields: Sequence[Mapping[str, Any]], values: Mapping[str, Any]) -> dict[str, str]:
+    """Field ID -> the folded text of every unique text field `values` sets."""
+    return {
+        field["id"]: folded(values[field["id"]])
+        for field in fields
+        if field.get("unique") and isinstance(values.get(field["id"]), str)
+    }
+
+
+def topic_tasks(account: Account, org: str, topic: str) -> list[tuple[str, dict[str, Any], Stored]]:
+    """`(wg, task row, stored values)` of every task of the topic in the workgroups the user reads (the hub filter
+    `topic`, the bounded scan of the dashboard)."""
+    from agent_platform.sessions import wg_tasks  # noqa: PLC0415 - sessions imports tickets, which imports this
+
+    state = account.org_log(org).state
+    found = []
+    for wg in sorted(state.workgroups):
+        if not state.can_read(account.user_id, WG, wg):
+            continue
+        rows = wg_tasks(account, wg, None, {"topic": topic})
+        if not rows:
+            continue
+        stored = task_values(account, org, wg)
+        found += [(wg, row, stored.get(str(row.get("task_id")), EMPTY)) for row in rows]
+    return found
+
+
+def check_unique(
+    account: Account, org: str, topic: str, fields: Sequence[Mapping[str, Any]], place: tuple[str, Mapping[str, Any]]
+) -> None:
+    """Refuses (`unique_taken`) a unique text another task of the topic holds; `place` = (task, its new values)."""
+    task, values = place
+    wanted = unique_values(fields, values)
+    if not wanted:
+        return
+    for _wg, row, stored in topic_tasks(account, org, topic):
+        if row.get("task_id") == task:
+            continue
+        held = unique_values(fields, stored.values)
+        if any(held.get(field) == text for field, text in wanted.items()):
+            raise invalid("unique_taken")
+
+
+def view(
+    defined: Mapping[str, list[dict[str, Any]]],
+    topic: str | None,
+    stored: Stored,
+) -> list[dict[str, Any]]:
+    """The fields of a task for `task show`: every field of its topic (archived ones only with a value) with its value,
+    then the values of fields of another topic (`other_topic`); `fits` false for a value that no longer fits."""
+    if stored.locked:
+        return [{"field_id": None, "name": None, "value": LOCKED, "locked": True}]
+    own = defined.get(topic, []) if topic is not None else []
+    every = {field["id"]: field for fields in defined.values() for field in fields}
+    shown: list[dict[str, Any]] = []
+
+    def entry(field_id: str, field: Mapping[str, Any] | None, other: bool) -> dict[str, Any]:
+        value = stored.values.get(field_id)
+        return {
+            "field_id": field_id,
+            "name": None if field is None else field["name"],
+            "type": None if field is None else field["type"],
+            "value": None if value is None else display(field, value),
+            "fits": value is None or (field is not None and fits(field, value)),
+            "archived": bool(field and field.get("archived")),
+            "other_topic": other,
+        }
+
+    for field in own:
+        if not field.get("archived") or field["id"] in stored.values:
+            shown.append(entry(field["id"], field, False))
+    own_ids = {field["id"] for field in own}
+    for field_id in stored.values:
+        if field_id not in own_ids:
+            shown.append(entry(field_id, every.get(field_id), True))
+    return shown
+
+
+# --- commands ---
+
+
+def _list(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    return field_list(account, args.org, args.topic)
+
+
+def _add(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    spec = FieldSpec(
+        name=args.name,
+        type=args.type,
+        min=args.min,
+        max=args.max,
+        options=tuple(args.option or ()),
+        unique=args.unique,
+    )
+    return field_add(account, args.org, args.topic, spec)
+
+
+def _edit(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    change = FieldChange(
+        name=args.name,
+        min=args.min,
+        max=args.max,
+        add_options=tuple(args.add_option or ()),
+        rename_options=tuple(args.rename_option or ()),
+        archive_options=tuple(args.archive_option or ()),
+        unarchive_options=tuple(args.unarchive_option or ()),
+        archived=True if args.archive else False if args.unarchive else None,
+    )
+    return field_edit(account, args.org, args.topic, args.field, change)
+
+
+def register(tree: Tree) -> None:
+    topics = tree.group("topic", "topics of captured tasks")
+    group = tree.group("field", "custom fields of a topic (ADR-455)", topics)
+    sub = tree.command(
+        group,
+        "list",
+        _list,
+        "the custom fields of a topic with their types, bounds and options (archived ones marked)",
+        example="agent-platform topic field list --org <org_id> --topic <topic_id>",
+        words="felder eigene feld thema spalten definition custom fields columns jira definitions",
+        then="agent-platform task edit --task <task_id> --field <name>=<value>",
+    )
+    sub.add_argument("--org", required=True)
+    sub.add_argument("--topic", required=True, help="a topic ID (`topic list`)")
+    sub = tree.command(
+        group,
+        "add",
+        _add,
+        "a new custom field of a topic: integer, single or multi choice, text (optionally unique), date or yes/no",
+        writes=True,
+        example='agent-platform topic field add --org <org_id> --topic <topic_id> --name "Severity" --type integer'
+        " --min 1 --max 10",
+        words="feld anlegen hinzufügen spalte eindeutig auswahl zahl datum ja nein add field column unique choice",
+        then="agent-platform task edit --task <task_id> --field <name>=<value>",
+    )
+    sub.add_argument("--org", required=True)
+    sub.add_argument("--topic", required=True, help="a topic ID (`topic list`)")
+    sub.add_argument("--name", required=True, help="one line, at most 60 characters, unique in the topic")
+    sub.add_argument("--type", required=True, choices=TYPES)
+    sub.add_argument("--min", type=int, help="integer: the smallest value")
+    sub.add_argument("--max", type=int, help="integer: the largest value")
+    sub.add_argument("--option", action="append", help="single/multi: an option's label (repeatable)")
+    sub.add_argument("--unique", action="store_true", help="text: no two tasks of the topic hold the same value")
+    sub = tree.command(
+        group,
+        "edit",
+        _edit,
+        "change a custom field: rename it, change its bounds, add, rename or archive options, archive it",
+        writes=True,
+        example='agent-platform topic field edit --org <org_id> --topic <topic_id> --field "Severity" --max 5',
+        words="feld ändern umbenennen archivieren option edit rename archive field option bounds",
+        then="agent-platform topic field list --org <org_id> --topic <topic_id>",
+    )
+    sub.add_argument("--org", required=True)
+    sub.add_argument("--topic", required=True, help="a topic ID (`topic list`)")
+    sub.add_argument("--field", required=True, help="the field's ID or name")
+    sub.add_argument("--name", help="a new name")
+    sub.add_argument("--min", help="integer: a new smallest value ('' removes it)")
+    sub.add_argument("--max", help="integer: a new largest value ('' removes it)")
+    sub.add_argument("--add-option", action="append", metavar="LABEL", help="a new option (repeatable)")
+    sub.add_argument(
+        "--rename-option", action="append", metavar="ID=LABEL", help="an option's new label (ID or label, repeatable)"
+    )
+    sub.add_argument("--archive-option", action="append", metavar="OPTION", help="archive an option (ID or label)")
+    sub.add_argument("--unarchive-option", action="append", metavar="OPTION", help="offer an archived option again")
+    state = sub.add_mutually_exclusive_group()
+    state.add_argument("--archive", action="store_true", help="archive the field (its values stay)")
+    state.add_argument("--unarchive", action="store_true", help="offer the archived field again")

@@ -21,7 +21,9 @@
   account; the hub's `owner_id` is ignored) and the ticket fields of ADR-107. Status, urgency, person and topic filter
   at the hub; `--mine` (the owner or the person of the owning agent account), `--search`, GitHub organisation and
   repository here because they are sealed. `counts` are the hub's counters per status and urgency
-  (`GET /v1/orgs/{org}/tasks/counts`) summed over the organizations.
+  (`GET /v1/orgs/{org}/tasks/counts`) summed over the organizations. ADR-455: `--label` filters here on the opened
+  `task.fields`; every row carries its `number`, and a saved view's dashboard (`Dashboard.details`) also the sealed
+  GitHub fields, custom field values and labels of each row.
 """
 
 from __future__ import annotations
@@ -33,7 +35,7 @@ from dataclasses import dataclass
 from typing import Any, cast
 from urllib.parse import parse_qsl, urlencode
 
-from agent_platform import identities, tickets
+from agent_platform import customfields, identities, tickets
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
@@ -187,9 +189,7 @@ def search_text(text: str) -> str:
     return unicodedata.normalize("NFKC", text).lower().strip()
 
 
-def _wg_tasks(
-    account: Account, wg: str, state: str | None, extra: dict[str, str] | None = None
-) -> list[dict[str, Any]]:
+def wg_tasks(account: Account, wg: str, state: str | None, extra: dict[str, str] | None = None) -> list[dict[str, Any]]:
     """The rows of a workgroup's list, page by page (at most `OVERVIEW_PAGES`); `extra` the order and the hub's
     ticket filters (default newest activity first)."""
     rows: list[dict[str, Any]] = []
@@ -241,6 +241,8 @@ class Dashboard:
     search: str = ""
     filters: tickets.Filters | None = None
     order: str = "activity"
+    details: bool = False
+    """Every row also carries its sealed fields, custom field values and labels (`task view apply`, ADR-455)."""
 
 
 def _places(account: Account, query: Dashboard) -> list[tuple[str, list[str]]]:
@@ -262,14 +264,16 @@ def _org_rows(account: Account, org: str, wgs: list[str], query: Dashboard) -> l
     hub = dict(parse_qsl(tickets.list_query(account, org, query.filters).lstrip("&")))
     sealed = query.filters is not None and query.filters.sealed()
     names = account.names(org).workgroups
+    label = tickets.label_of(account, org, query.filters)
     rows: list[dict[str, Any]] = []
     for wg in wgs:
         metas_of = metas(account, org, wg)
-        ticket_meta = tickets.ticket_meta(account, org, wg) if sealed else {}
+        ticket_meta = tickets.ticket_meta(account, org, wg) if sealed or query.details else {}
+        stored = customfields.task_values(account, org, wg) if label is not None or query.details else {}
         state = None if query.state == OPEN else query.state
         listed = [
             row
-            for row in _wg_tasks(account, wg, state, {**hub, "order": query.order})
+            for row in wg_tasks(account, wg, state, {**hub, "order": query.order})
             if query.state != OPEN or row.get("state") != "closed"
         ]
         topics = tickets.topics(account, org) if any(row.get("topic_id") for row in listed) else {}
@@ -277,21 +281,28 @@ def _org_rows(account: Account, org: str, wgs: list[str], query: Dashboard) -> l
             task = str(row.get("task_id"))
             if sealed and not cast(tickets.Filters, query.filters).matches(ticket_meta.get(task, {})):
                 continue
+            values = stored.get(task, customfields.EMPTY)
+            if label is not None and label not in values.labels:
+                continue
             title, owner = metas_of.get(task, (None, None))
-            rows.append(
-                {
-                    "task_id": row.get("task_id"),
-                    "org_id": org,
-                    "wg_id": wg,
-                    "workgroup": names.get(wg),
-                    "state": row.get("state"),
-                    "title": title,
-                    "owner_id": owner,
-                    **tickets.row_fields(row, topics),
-                    "created_at": row.get("created_at"),
-                    "last_activity_at": row.get("last_activity_at"),
-                }
-            )
+            found = {
+                "task_id": row.get("task_id"),
+                "number": row.get("number"),
+                "org_id": org,
+                "wg_id": wg,
+                "workgroup": names.get(wg),
+                "state": row.get("state"),
+                "title": title,
+                "owner_id": owner,
+                **tickets.row_fields(row, topics),
+                "created_at": row.get("created_at"),
+                "last_activity_at": row.get("last_activity_at"),
+            }
+            if query.details:
+                meta = ticket_meta.get(task, {})
+                found.update({name: meta.get(name) or None for name in ("github_org", "github_repo")})
+                found.update({"values": values.values, "labels": values.labels, "fields_locked": values.locked})
+            rows.append(found)
     return rows
 
 
@@ -377,6 +388,7 @@ def dashboard_filters(args: Any) -> tickets.Filters | None:
         github_org=args.github_org,
         github_repo=args.repo,
         overview=args.overview,
+        label=args.label,
     )
     return None if found == tickets.Filters() else found
 
@@ -466,6 +478,7 @@ def register(tree: Tree) -> None:
     sub.add_argument("--topic", help="only tasks of this topic (from `topic list`, or none)")
     sub.add_argument("--github-org", help="only tasks of this GitHub organisation")
     sub.add_argument("--repo", help="only tasks of this repository (owner/name)")
+    sub.add_argument("--label", help="only tasks with this label (its name or ID, `label list`)")
     sub.add_argument("--overview", choices=tickets.OVERVIEWS, help=OVERVIEW_HELP)
     sub.add_argument("--order", choices=tickets.ORDERS, help="activity (default), created or urgency")
     group = tree.group("session", "sessions of tasks")

@@ -452,6 +452,9 @@ def _ticket(args: argparse.Namespace, context: Context) -> tickets.Ticket:
         topic=args.topic,
         new_topic=args.new_topic,
         status=getattr(args, "status", None),
+        fields=tuple(args.field or ()),
+        labels=tuple(args.label or ()),
+        unlabels=tuple(getattr(args, "unlabel", None) or ()),
     )
 
 
@@ -810,6 +813,7 @@ def _filter_arguments(sub: Parser) -> None:
     sub.add_argument("--topic", help="only tasks of this topic (from `topic list`, or none)")
     sub.add_argument("--github-org", help="only tasks of this GitHub organisation")
     sub.add_argument("--repo", help="only tasks of this repository (owner/name)")
+    sub.add_argument("--label", help="only tasks with this label (its name or ID, `label list`)")
     sub.add_argument("--overview", choices=tickets.OVERVIEWS, help=sessions.OVERVIEW_HELP)
     sub.add_argument("--search", help="only tasks whose title contains this text (any case)")
     sub.add_argument("--order", choices=tickets.ORDERS, help="activity (default), created or urgency")
@@ -828,7 +832,15 @@ def _ticket_arguments(sub: Parser, *, edit: bool) -> None:
     sub.add_argument("--github-org", help="the GitHub organisation or account" + (" ('' clears)" if edit else ""))
     sub.add_argument("--repo", help="the repository owner/name" + (" ('' clears)" if edit else ""))
     sub.add_argument("--urgency", choices=tickets.URGENCIES, help="default normal" if not edit else None)
+    sub.add_argument(
+        "--field",
+        action="append",
+        metavar="NAME=VALUE",
+        help="a custom field of the topic (`topic field list`), repeatable; an empty value clears it",
+    )
+    sub.add_argument("--label", action="append", metavar="NAME", help="add this label (`label list`), repeatable")
     if edit:
+        sub.add_argument("--unlabel", action="append", metavar="NAME", help="remove this label, repeatable")
         sub.add_argument(
             "--status", choices=tickets.STATUSES, help="completed closes the task; todo/inProgress reopen it"
         )
@@ -854,11 +866,12 @@ def _ticket_commands(tree: Tree, group: Any) -> None:
         group,
         "edit",
         writing(cmd_task_edit),
-        "change a task's status, urgency, person, topic, title, description, GitHub organisation or repository",
+        "change a task's status, urgency, person, topic, title, description, GitHub organisation, repository, custom"
+        " fields or labels",
         example="agent-platform task edit --task <task_id> --status completed",
         words=(
-            "ändern bearbeiten status erledigt zuweisen umhängen dringlichkeit thema repository edit change assign"
-            " done complete reopen urgency"
+            "ändern bearbeiten status erledigt zuweisen umhängen dringlichkeit thema repository feld label edit change"
+            " assign done complete reopen urgency field label"
         ),
         then="agent-platform task show --task <task_id>",
     )

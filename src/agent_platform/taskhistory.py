@@ -1,0 +1,268 @@
+"""The history of a task in the agent tool (ADR-455 section 1; twin of the web's tab "History"): `task history`.
+
+Not a store of its own: it joins two verified sources here.
+
+1. **The audit rows of the task** (`GET /v1/orgs/{org}/audit?task=<id>`), paged from the newest to the start (at most
+   `PAGES` pages of `PAGE` rows; `complete` false and `read_back_to` say how far it read otherwise). Used: `task.create`
+   (created, captured or imported, with the initial status, urgency, person and topic when the hub recorded them -
+   else they are `not recorded`), `task.fields` (status, urgency, person, topic: the new value, the old one is the
+   previous one of the history), `task.close` and `task.link`/`task.unlink`. The other rows (`event.append` among them)
+   add nothing the signed events do not carry.
+2. **The task's signed events** `task.meta` and `task.fields`, verified and opened like every event; consecutive ones
+   are compared field by field (title, description, GitHub organisation, repository, every custom field value, the
+   labels), the author and the time from the signed envelope. An event this user cannot open is an entry `locked`, and
+   the next value of a field after it has the old value `locked` - never an empty one.
+
+Entries come oldest first: `{at, actor_id, actor_kind, actor, by_agent, field, field_id, old, new, source}` - `actor`
+the person's name from the member directory (for an agent account the name of its person), `by_agent` for an agent
+account or a main agent or subagent, `field_id` the custom field's ID (None otherwise), `source` `audit` or `event`.
+A person is shown by name where the directory has one, a topic by its name, a choice by its option's label.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
+from urllib.parse import urlencode
+
+from agent_platform import customfields, labels, tickets
+from agent_platform.account import Account
+from agent_platform.commands import Context, Tree
+from agent_platform.eventio import open_item, rows_of, uuid_argument
+from agent_platform.hub import segment
+from agent_platform.inbox import audit_row
+from agent_platform.orgs import find_org
+from agent_platform.reader import scope_events, scope_seq
+from agent_platform.sessions import task_row
+from agent_platform.tasklinks import SEEN_IN
+from agent_runner.crypto.encoding import parse_time
+from agent_runner.crypto.log.state import AGENT, WG
+
+PAGE = 200
+PAGES = 20
+NOT_RECORDED = "not recorded"
+LOCKED = customfields.LOCKED
+AGENT_ACTORS = ("main_agent", "subagent")
+PLAIN = {"status": "status", "urgency": "urgency", "assignee_id": "person", "topic_id": "topic"}
+EVENT_KINDS = ("task.meta", customfields.VALUES_KIND)
+
+
+def audit_rows(account: Account, org: str, task: str) -> tuple[list[dict[str, Any]], str | None]:
+    """The task's audit rows oldest first and, when the start was not reached, the time of the oldest one read."""
+    rows: list[dict[str, Any]] = []
+    before: str | None = None
+    for _page in range(PAGES):
+        query = {"task": task, "limit": str(PAGE), **({"before": before} if before else {})}
+        answer = account.call("GET", f"/v1/orgs/{segment(org)}/audit?{urlencode(query)}")
+        rows += [row for row in rows_of(answer, "rows") if audit_row(row) and row.get("task_id") == task]
+        following = answer.get("next_before")
+        if not isinstance(following, str):
+            return list(reversed(rows)), None
+        before = following
+    rows.reverse()
+    return rows, rows[0]["at"] if rows else None
+
+
+class Join:
+    """Builds the entries (module docstring) with the names of one organization."""
+
+    def __init__(self, account: Account, org: str) -> None:
+        self.state = account.org_log(org).state
+        self.people = account.names(org).members
+        self.topics = tickets.topics(account, org)
+        self.defined = customfields.definitions(account, org)
+        self.fields = {field["id"]: field for fields in self.defined.values() for field in fields}
+        self.labels = labels.labels(account, org)
+        self.entries: list[tuple[Any, int, dict[str, Any]]] = []
+
+    def person(self, user: object) -> object:
+        return self.people.get(user, user) if isinstance(user, str) else user
+
+    def plain(self, key: str, value: object) -> object:
+        if key == "assignee_id":
+            return self.person(value)
+        if key == "topic_id" and isinstance(value, str):
+            return self.topics.get(value, value)
+        return value
+
+    def add(
+        self, at: object, actor: Mapping[str, Any], field: str, change: tuple[object, object], **extra: Any
+    ) -> None:
+        """One entry; `at` is a checked time (an audit row's, or a verified event's header)."""
+        entry = {
+            "at": at,
+            **actor,
+            "field": field,
+            "field_id": extra.get("field_id"),
+            "old": change[0],
+            "new": change[1],
+            "source": extra["source"],
+        }
+        self.entries.append((parse_time(at), len(self.entries), entry))
+
+    def sorted(self) -> list[dict[str, Any]]:
+        """Oldest first; entries of the same time in the order they were added (audit rows before events)."""
+        return [entry for _when, _n, entry in sorted(self.entries, key=lambda item: (item[0], item[1]))]
+
+    # --- the audit rows ---
+
+    def audit_actor(self, row: Mapping[str, Any]) -> dict[str, Any]:
+        kind = row["actor_kind"]
+        person = row.get("on_behalf_of") if kind in AGENT_ACTORS else row.get("actor_id")
+        return {
+            "actor_id": row.get("actor_id"),
+            "actor_kind": kind,
+            "actor": self.people.get(person) if isinstance(person, str) else None,
+            "by_agent": kind in AGENT_ACTORS or isinstance(row.get("agent_id"), str),
+        }
+
+    def audit(self, rows: list[dict[str, Any]]) -> None:
+        current: dict[str, object] = dict.fromkeys(PLAIN, NOT_RECORDED)
+        for row in rows:
+            actor, detail, action = self.audit_actor(row), row["detail"], row["action"]
+            at = row["at"]
+            if action == "task.create":
+                made = "imported" if detail.get("imported") else "captured" if detail.get("captured") else "created"
+                self.add(at, actor, "task", (None, made), source="audit")
+                current["status"] = "todo" if made != "created" else "inProgress"
+                if "urgency" in detail:  # a hub of ADR-455 records the initial values
+                    current.update({key: detail.get(key) for key in ("urgency", "assignee_id", "topic_id")})
+                for key, name in PLAIN.items():
+                    if current[key] not in (None, NOT_RECORDED):
+                        self.add(at, actor, name, (None, self.plain(key, current[key])), source="audit")
+            elif action == "task.fields":
+                for key, name in PLAIN.items():
+                    if key in detail:
+                        old = current[key]
+                        self.add(at, actor, name, (self.plain(key, old), self.plain(key, detail[key])), source="audit")
+                        current[key] = detail[key]
+            elif action == "task.close":
+                self.add(at, actor, "state", ("open", "closed"), source="audit")
+            elif action in ("task.link", "task.unlink"):
+                kind, direction = detail.get("kind"), detail.get("direction")
+                relation = SEEN_IN.get(str(kind), kind) if direction == "in" else kind
+                link = {"link_id": detail.get("link_id"), "relation": relation, "task_id": detail.get("other_task_id")}
+                change = (None, link) if action == "task.link" else (link, None)
+                self.add(at, actor, "link", change, source="audit")
+
+    # --- the signed events ---
+
+    def event_actor(self, author: str) -> dict[str, Any]:
+        principal = self.state.principals.get(author)
+        kind = principal.kind if principal is not None else None
+        person = self.state.acting(author) if principal is not None else None
+        return {
+            "actor_id": author,
+            "actor_kind": kind,
+            "actor": self.people.get(person) if isinstance(person, str) else None,
+            "by_agent": kind == AGENT,
+        }
+
+    def value(self, field_id: str, value: object) -> object:
+        return customfields.display(self.fields.get(field_id), value)
+
+    def label_names(self, ids: list[str]) -> list[object]:
+        return [row["name"] or row["label_id"] for row in labels.named(self.labels, ids)]
+
+    def events(self, events: list[dict[str, Any]]) -> None:
+        meta: dict[str, object] = {}
+        stored: customfields.Stored | None = None
+        locked = dict.fromkeys(EVENT_KINDS, False)
+        for event in events:
+            actor, at, kind = self.event_actor(str(event["author"])), event["ts"], str(event["kind"])
+            if event.get("locked"):
+                self.add(at, actor, kind, (None, LOCKED), source="event")
+                locked[kind] = True
+                continue
+            body = event["body"] if isinstance(event.get("body"), dict) else {}
+            if kind == "task.meta":
+                for name in tickets.META_FIELDS:
+                    value = body.get(name)
+                    old = LOCKED if locked[kind] else meta.get(name)
+                    if isinstance(value, str) and (value != old):
+                        self.add(at, actor, name, (old, value), source="event")
+                        meta[name] = value
+                locked[kind] = False
+                continue
+            found = customfields.stored_values(body)
+            if found is None:
+                continue
+            before = customfields.EMPTY if stored is None else stored
+            self.values(at, actor, (before, found), locked[kind])
+            stored, locked[kind] = found, False
+
+    def values(
+        self,
+        at: object,
+        actor: dict[str, Any],
+        change: tuple[customfields.Stored, customfields.Stored],
+        was_locked: bool,
+    ) -> None:
+        before, after = change
+        for field_id in dict.fromkeys([*before.values, *after.values]):
+            old, new = before.values.get(field_id), after.values.get(field_id)
+            if old != new or was_locked:
+                if was_locked and new is None:
+                    continue
+                field = self.fields.get(field_id)
+                name = field["name"] if field is not None else field_id
+                shown_old = LOCKED if was_locked else None if old is None else self.value(field_id, old)
+                shown_new = None if new is None else self.value(field_id, new)
+                self.add(at, actor, name, (shown_old, shown_new), field_id=field_id, source="event")
+        if set(before.labels) != set(after.labels) or (was_locked and after.labels):
+            old_labels: object = LOCKED if was_locked else self.label_names(before.labels)
+            self.add(at, actor, "labels", (old_labels, self.label_names(after.labels)), source="event")
+
+
+def task_events(account: Account, org: str, wg: str, task: str) -> tuple[list[dict[str, Any]], int]:
+    """The task's verified `task.meta` and `task.fields` events in scope order, and how many did not verify."""
+    ring = account.keys(org)
+    items = scope_events(account, wg, {"kinds": "task.meta", "task": task})
+    items += customfields.new_kind_events(account, wg, {"kinds": customfields.VALUES_KIND, "task": task})
+    items.sort(key=scope_seq)
+    opened = [open_item(account, org, (WG, wg), item, ring=ring) for item in items]
+    found = [event for event in opened if event is not None and event["task"] == task]
+    return found, len(items) - len(found)
+
+
+def task_history(account: Account, task: str) -> dict[str, Any]:
+    """`task history` (module docstring)."""
+    row = task_row(account, uuid_argument(task))
+    wg = str(row["wg_id"])
+    org = find_org(account, wg)
+    rows, read_back_to = audit_rows(account, org, task)
+    events, unverified = task_events(account, org, wg, task)
+    join = Join(account, org)
+    join.audit(rows)
+    join.events(events)
+    return {
+        "task_id": task,
+        "org_id": org,
+        "wg_id": wg,
+        "entries": join.sorted(),
+        "complete": read_back_to is None,
+        "read_back_to": read_back_to,
+        "unverified": unverified,
+    }
+
+
+# --- commands ---
+
+
+def _history(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    return task_history(account, args.task)
+
+
+def register(tree: Tree) -> None:
+    group = tree.group("task", "tasks (sealed and opened on this computer)")
+    sub = tree.command(
+        group,
+        "history",
+        _history,
+        "the history of a task: who changed which field when, old and new value (audit rows and signed events)",
+        example="agent-platform task history --task <task_id>",
+        words="verlauf historie änderungen wer wann geändert protokoll versionierung history changes who when log",
+        then="agent-platform task show --task <task_id>",
+        trim="last",
+    )
+    sub.add_argument("--task", required=True)

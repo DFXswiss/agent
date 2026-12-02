@@ -345,6 +345,59 @@ Status is `todo` (captured), `inProgress` (an agent was started, or set by hand)
 `completed` closes it, `todo`/`inProgress` reopen it without an agent). Title, description, organisation, repository
 and topic names are encrypted here; the hub sees only status, urgency, the person's ID and the topic's ID.
 
+**Tickets like in Jira** (custom fields, labels, links, history, saved views, import). A topic may define its own
+fields; a task of that topic carries values for them, and any task carries labels of the organization:
+
+```sh
+agent-platform topic field add --org <org_id> --topic <topic_id> --name "Severity" --type integer --min 1 --max 10
+agent-platform topic field add --org <org_id> --topic <topic_id> --name "ID" --type text --unique
+agent-platform topic field add --org <org_id> --topic <topic_id> --name "Phase" --type single --option Analysis --option Fix
+# types: integer, single, multi, text (--unique: no two tasks of the topic hold the same value), date, bool
+agent-platform topic field list --org <org_id> --topic <topic_id>
+agent-platform topic field edit --org <org_id> --topic <topic_id> --field "Phase" --add-option Review
+# --name, --min/--max ('' removes), --rename-option ID=LABEL, --archive-option, --archive|--unarchive: nothing is lost
+agent-platform label create --org <org_id> --name "security" --color red
+agent-platform label list --org <org_id>
+agent-platform label edit --org <org_id> --label security --color orange   # or --name, --archive|--unarchive
+agent-platform task edit --task <task_id> --field "Severity=7" --field "Phase=Fix" --label security
+# an empty value clears a field (--field "Severity="); --unlabel <name> removes a label; yes/no takes ja/nein too
+agent-platform task capture --wg <wg_id> --title "…" --topic <topic_id> --field "ID=SEC-042" --label security
+agent-platform task list --wg <wg_id> --label security             # also task overview --label
+agent-platform task link --task <task_id> --to <other_task_id> --kind blocks
+# kinds: relates, blocks, blocked-by, duplicates, duplicated-by; shown on both tasks
+agent-platform task links --task <task_id>
+agent-platform task unlink --task <task_id> --link <link_id>
+agent-platform task history --task <task_id>    # who changed which field when, old and new value, oldest first
+```
+
+`task show` prints the fields of the task's topic and its labels. Field names, values, label and view names are
+encrypted here; the hub sees only IDs, codes and the links between task IDs. A value of a unique field that another
+task of the topic holds is refused (`unique_taken`).
+
+A list kept elsewhere (a Markdown table, a spreadsheet) comes in with `task import`: export it as CSV with a header
+row, one column per field. It checks every row and changes nothing until `--apply`; re-running the same file changes
+nothing, because rows are matched on the topic's unique field:
+
+```sh
+agent-platform task import --wg <wg_id> --topic <topic_id> --file tasks.csv
+# columns: title, description, status (todo/inProgress/completed, offen/in progress/erledigt), urgency, assignee
+# (user ID, me or a member's exact name), repo, labels (a;b) and the topic's fields by name
+agent-platform task import --wg <wg_id> --topic <topic_id> --file tasks.csv --apply --create-labels
+# --key <field> (default the topic's only unique field), --repo-owner <owner>, --ignore-column <name>
+```
+
+Saved views keep the dashboard's filters, columns and sort on the hub (private, or `--shared` with the organization):
+
+```sh
+agent-platform task view save --org <org_id> --name "Security" --shared --topic <topic_id> --sort number:asc
+# --columns number,title,status,urgency,person,topic,github_org,repository,labels,workgroup,created,last_activity
+# or field:<field_id>; --mode list|table, --width <column>=<pixels>, the filters of task overview, --view <own view>
+# to replace one
+agent-platform task view list --org <org_id>
+agent-platform task view apply --org <org_id> --view Security    # the rows of the view's columns, in its sort
+agent-platform task view delete --org <org_id> --view Security
+```
+
 **Your user's own Mac as an execution device** (optional; DFX devices are the default). When your user wants this
 Mac to run their tasks, connect it – your user never needs a terminal for it (ADR-074):
 

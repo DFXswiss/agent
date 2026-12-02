@@ -1,0 +1,162 @@
+"""Links between tasks in the agent tool (ADR-455 section 4; twin of the web client's links on the task page):
+`task link`, `task unlink` and `task links`.
+
+A link is plaintext metadata at the hub - two task IDs and a code (`relates`, `blocks`, `duplicates`) - so it shows on
+both tasks without a scan. `task link --kind` also takes the other sides `blocked-by` and `duplicated-by`: they swap
+the two tasks (`A blocked-by B` is `B blocks A`, written on B). `POST /v1/tasks/{task}/links {link_id, to_task_id,
+kind}` (a new link ID drawn here, so a repetition of the same request answers the stored link), `DELETE
+/v1/tasks/{task}/links/{link}` and `GET /v1/tasks/{task}/links`, whose rows carry `direction` (`out` or `in` seen from
+the task); `relation` is the kind as read from the task (`blocks` in, for example, is `blocked-by`).
+
+An older hub has none of the three routes: its `404` on a task this user reads is `hub_refused` with `reason`
+`hub_outdated` (the tool reads the task first, so a `404` of the routes cannot mean that the task is unknown; the
+unknown link of `task unlink` is told apart by reading the task's links).
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from agent_platform.account import Account, unverified
+from agent_platform.commands import Context, Tree
+from agent_platform.customfields import invalid, outdated
+from agent_platform.errors import PlatformError
+from agent_platform.eventio import rows_of, uuid_argument
+from agent_platform.hub import segment
+from agent_platform.sessions import task_row
+from agent_runner.crypto.ids import is_uuid7, uuid7
+
+KINDS = ("relates", "blocks", "duplicates")
+INVERSE = {"blocked-by": "blocks", "duplicated-by": "duplicates"}
+CHOICES = (*KINDS, *INVERSE)
+SEEN_IN = {"relates": "relates", "blocks": "blocked-by", "duplicates": "duplicated-by"}
+DIRECTIONS = ("out", "in")
+LINK_FIELDS = ("link_id", "from_task_id", "to_task_id", "kind", "created_by", "created_at", "direction")
+
+
+def _missing_route(error: PlatformError) -> bool:
+    return error.fields.get("hub_error") == "not_found"
+
+
+def link_row(row: dict[str, Any], task: str) -> dict[str, Any] | None:
+    """A link of the hub seen from `task`: with `other_task_id` and `relation`; None when it does not fit."""
+    kind, direction = row.get("kind"), row.get("direction")
+    ends = (row.get("from_task_id"), row.get("to_task_id"))
+    if kind not in KINDS or direction not in DIRECTIONS or not all(is_uuid7(end) for end in ends):
+        return None
+    if not is_uuid7(row.get("link_id")) or ends[0 if direction == "out" else 1] != task:
+        return None
+    other = ends[1] if direction == "out" else ends[0]
+    relation = kind if direction == "out" else SEEN_IN[str(kind)]
+    return {**{key: row.get(key) for key in LINK_FIELDS}, "other_task_id": other, "relation": relation}
+
+
+def _listed(account: Account, task: str) -> list[dict[str, Any]]:
+    try:
+        answer = account.call("GET", f"/v1/tasks/{segment(task)}/links")
+    except PlatformError as error:
+        if _missing_route(error):
+            raise outdated() from None
+        raise
+    return [found for row in rows_of(answer, "links") if (found := link_row(row, task)) is not None]
+
+
+def task_links(account: Account, task: str) -> dict[str, Any]:
+    """`task links`: the task's links in both directions, as the hub lists them (only those whose other task the user
+    reads)."""
+    task_row(account, uuid_argument(task))
+    return {"task_id": task, "links": _listed(account, task)}
+
+
+def task_link(account: Account, task: str, other: str, kind: str) -> dict[str, Any]:
+    """`task link`: a link from `task` to `other` of `kind` (an inverse kind swaps the two tasks)."""
+    if kind not in CHOICES:
+        raise invalid("link_kind_invalid")
+    if uuid_argument(task) == uuid_argument(other):
+        raise invalid("link_self")
+    source, target = (other, task) if kind in INVERSE else (task, other)
+    stored = INVERSE.get(kind, kind)
+    task_row(account, task)
+    task_row(account, other)
+    body = {"link_id": uuid7(), "to_task_id": target, "kind": stored}
+    try:
+        answer = account.call("POST", f"/v1/tasks/{segment(source)}/links", body)
+    except PlatformError as error:
+        if _missing_route(error):
+            raise outdated() from None
+        raise
+    link = answer.get("link")
+    found = link_row({**link, "direction": "out"}, source) if isinstance(link, dict) else None
+    if found is None or found["link_id"] != body["link_id"] or found["to_task_id"] != target:
+        raise unverified("response_invalid")
+    seen = found if source == task else {**found, "direction": "in", "other_task_id": other, "relation": kind}
+    return {"task_id": task, "link": seen}
+
+
+def task_unlink(account: Account, task: str, link: str) -> dict[str, Any]:
+    """`task unlink`: removes the link (from either of its tasks)."""
+    task_row(account, uuid_argument(task))
+    try:
+        answer = account.call("DELETE", f"/v1/tasks/{segment(task)}/links/{segment(uuid_argument(link))}")
+    except PlatformError as error:
+        if _missing_route(error):
+            _listed(account, task)  # an older hub: `hub_outdated`; else the link is unknown
+            raise PlatformError("not_found", reason="link_unknown") from None
+        raise
+    if answer.get("link_id") != link:
+        raise unverified("response_invalid")
+    return {"task_id": task, "link_id": link, "removed": True}
+
+
+# --- commands ---
+
+
+def _link(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    return task_link(account, args.task, args.to, args.kind)
+
+
+def _unlink(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    return task_unlink(account, args.task, args.link)
+
+
+def _links(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    return task_links(account, args.task)
+
+
+def register(tree: Tree) -> None:
+    group = tree.group("task", "tasks (sealed and opened on this computer)")
+    sub = tree.command(
+        group,
+        "link",
+        _link,
+        "link two tasks: relates, blocks, blocked-by, duplicates or duplicated-by (shown on both tasks)",
+        writes=True,
+        example="agent-platform task link --task <task_id> --to <other_task_id> --kind blocks",
+        words="verknüpfen verbinden blockiert abhängig duplikat beziehung link relate block depends duplicate",
+        then="agent-platform task links --task <task_id>",
+    )
+    sub.add_argument("--task", required=True)
+    sub.add_argument("--to", required=True, help="the other task's ID")
+    sub.add_argument("--kind", required=True, choices=CHOICES)
+    sub = tree.command(
+        group,
+        "unlink",
+        _unlink,
+        "remove a link between two tasks",
+        writes=True,
+        example="agent-platform task unlink --task <task_id> --link <link_id>",
+        words="verknüpfung entfernen lösen trennen unlink remove link",
+        then="agent-platform task links --task <task_id>",
+    )
+    sub.add_argument("--task", required=True)
+    sub.add_argument("--link", required=True, help="the link's ID (`task links`)")
+    sub = tree.command(
+        group,
+        "links",
+        _links,
+        "the links of a task in both directions",
+        example="agent-platform task links --task <task_id>",
+        words="verknüpfungen beziehungen blockiert von abhängigkeiten links relations blocked by dependencies",
+        then="agent-platform task show --task <task_id>",
+    )
+    sub.add_argument("--task", required=True)

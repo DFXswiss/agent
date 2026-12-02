@@ -232,6 +232,15 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | task-details | screens/task (tab "Details": the task as a ticket – number, title, workgroup, creator, created, last change, the state of its agent from the attention record, the costs total, the ticket fields and the linked pull requests; 06-web.md §5.2b) | `task show --task`, `task edit --task`, `task charges --task`, `pr list --task` | done |
 | task-topics | screens/tasks (the topics of the organization, chosen or created while capturing; ADR-107 §3) | `topic list --org`, `topic create --org --name --topic` | done |
 | tasks-filters | screens/tasks (filters of the task lists by person, topic, GitHub organisation, repository, urgency and status; ADR-107 §5) | `task list --wg --status --urgency --assignee --topic --github-org --repo` | done |
+| task-history | screens/task (tab "History": who changed which field when, old → new, from the task's audit rows and its signed `task.meta`/`task.fields` events, joined on the client; "locked" for a value the reader cannot open; ADR-455 §1) | `task history --task` | done |
+| topic-fields | screens/task, screens/tasks (dialog "Fields of this topic": the custom fields of a topic – integer, single and multi choice, text optionally unique, date, yes/no – added, renamed, bounds and options changed, archived; sealed `topic.fields`; ADR-455 §2) | `topic field list --org --topic`, `topic field add --org --topic --name --type --min --max --option --unique`, `topic field edit --org --topic --field --name --min --max --add-option --rename-option --archive-option --unarchive-option --archive\|--unarchive` | done |
+| task-custom-fields | screens/task, screens/tasks (the values of the topic's custom fields on the task page and in "Capture task", typed and checked, unique text checked against the topic's tasks; sealed `task.fields`; ADR-455 §2) | `task edit --task --field`, `task capture --wg --topic --field`, `task show --task` | done |
+| labels | screens/tasks, screens/task (the labels of the organization – created, renamed, colored, archived – and the labels of a task; sealed `label.profile` and `task.fields`; ADR-455 §3) | `label list --org`, `label create --org --name --color`, `label edit --org --label --name --color --archive\|--unarchive`, `task edit --task --label --unlabel`, `task capture --label` | done |
+| tasks-label-filter | screens/tasks (filter of the lists and the dashboard by label, applied on the client to the opened `task.fields`; ADR-455 §3) | `task list --wg\|--org --label`, `task overview --label` | done |
+| task-links | screens/task, screens/tasks (links between tasks: relates to, blocks, is blocked by, duplicates, is duplicated by; shown on both tasks; ADR-455 §4) | `task link --task --to --kind`, `task unlink --task --link`, `task links --task` | done |
+| tasks-table | screens/tasks (the view switch "List \| Table" of the dashboard: chosen columns – custom fields of the chosen topic too –, sort and filter per column, inline edit, widths and order; ADR-455 §5) | `task view apply --org --view` (the rows of a view's columns in its sort), `task view save --org --name --columns --sort --width --mode`, `task overview` with its filters, `task edit --task` (inline edit) | done |
+| task-views | screens/tasks ("Views" beside the view switch: save, save as, rename, share, delete, apply; private or shared; sealed `view.profile`; ADR-455 §6) | `task view save --org --name --view --shared --mode --columns --sort --width --wg --state --overview --status --urgency --assignee --topic --github-org --repo --label --mine --search`, `task view list --org`, `task view apply --org --view`, `task view delete --org --view` | done |
+| task-import | – (agent only: the bulk import of a CSV or JSON file, dry run by default, idempotent on a unique field; the web client has no import, ADR-455 §7) | `task import --wg --topic --file --apply --key --repo-owner --create-labels --ignore-column` | done |
 
 ## Routes
 
@@ -248,7 +257,7 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | `DELETE /v1/github-identities/{identity}` | github-accounts, github-company-accounts |
 | `PUT /v1/github-identities/{identity}/primary` | github-accounts |
 | `PUT /v1/github-identities/{identity}/workgroups` | github-company-accounts |
-| `POST /v1/events` | wg-settings, workgroups-rename, org-rename, whiteboard-write, devices-profile, org-join, agent-rename, analysis-adopt, task-fields, task-topics |
+| `POST /v1/events` | wg-settings, workgroups-rename, org-rename, whiteboard-write, devices-profile, org-join, agent-rename, analysis-adopt, task-fields, task-topics, topic-fields, task-custom-fields, labels, tasks-table, task-views |
 | `POST /v1/invites/lookup` | register, org-join |
 | `GET /v1/me` | me-view, passkey-list, notifications-list, credential-rotate |
 | `GET /v1/me/agents` | agents-list |
@@ -308,7 +317,7 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | `GET /v1/orgs/{org}/tasks/counts` | tasks-dashboard |
 | `GET /v1/orgs/{org}/people/agents` | agents-by-person |
 | `GET /v1/orgs/{org}/main-agents` | agents-by-person |
-| `GET /v1/orgs/{org}/audit` | audit, task-model-switch, audit-agent-actor |
+| `GET /v1/orgs/{org}/audit` | audit, task-model-switch, audit-agent-actor, task-history |
 | `GET /v1/orgs/{org}/audit/verify` | audit |
 | `GET /v1/orgs/{org}/billing` | settings-billing, credit-balance, consumption-per-person |
 | `GET /v1/orgs/{org}/quotas` | model-quotas, subscriptions-list |
@@ -332,7 +341,7 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | `GET /v1/platform/log` | devices-assign, platform-invites |
 | `POST /v1/recovery/begin` | recover |
 | `POST /v1/recovery/finish` | recover |
-| `GET /v1/scopes/{scope}/events` | task-view, session-follow, session-terminal, operations, wg-settings, tasks-overview, session-workvm, task-workvm-items, task-waiting, task-guest-errors, platform-browser, task-topics, tasks-filters |
+| `GET /v1/scopes/{scope}/events` | task-view, session-follow, session-terminal, operations, wg-settings, tasks-overview, session-workvm, task-workvm-items, task-waiting, task-guest-errors, platform-browser, task-topics, tasks-filters, task-history, topic-fields, task-custom-fields, labels, tasks-label-filter, tasks-table, task-views |
 | `POST /v1/session/end` | sign-out |
 | `POST /v1/session/renew` | stay-signed-in |
 | `GET /v1/sessions/{session}` | session-view, monitoring, session-workvm, task-runtime, triggered-by |
@@ -342,7 +351,10 @@ Alternatives in a command are written `a\|b` (an escaped bar, as a table cell ne
 | `POST /v1/sessions/{session}/orchestrator` | session-orchestrator |
 | `GET /v1/stream` | session-follow, platform-browser |
 | `POST /v1/tasks` | task-create, task-github-identity, process-analysis, task-capture, task-modes-choose |
-| `PUT /v1/tasks/{task}/fields` | task-fields |
+| `PUT /v1/tasks/{task}/fields` | task-fields, tasks-table |
+| `POST /v1/tasks/{task}/links` | task-links |
+| `GET /v1/tasks/{task}/links` | task-links |
+| `DELETE /v1/tasks/{task}/links/{link}` | task-links |
 | `GET /v1/tasks/{task}` | task-view, task-runtime, task-modes-view, task-details |
 | `GET /v1/tasks/{task}/charges` | task-charges, consumption-per-person, task-details |
 | `POST /v1/tasks/{task}/close` | task-close |

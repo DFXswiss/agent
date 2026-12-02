@@ -1,0 +1,198 @@
+"""Labels of captured tasks in the agent tool (ADR-455 section 3; twin of the web client's labels): `label list`,
+`label create` and `label edit`, and the names `task edit --label/--unlabel` and `task list|overview --label` take.
+
+Labels belong to the organization: sealed org-scope `label.profile` events `{name, color?, archived?}` with the label
+ID as `ref` (the newest verified one of a `ref` wins; every member creates and edits them). A name is 1-50 characters on
+one line and unique in the organization (case-insensitive, archived ones included); `color` is one of `COLORS`. A label
+is never removed, only archived: it stays on the tasks that carry it and is offered no more for new ones. A task
+carries its labels in its `task.fields` (`agent_platform.customfields`, at most 20).
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable, Mapping
+from typing import Any
+
+from agent_platform.account import Account
+from agent_platform.commands import Context, Tree
+from agent_platform.customfields import folded, invalid, new_kind_events, posted
+from agent_platform.eventio import open_item, seal, uuid_argument
+from agent_runner.crypto.ids import uuid7
+from agent_runner.crypto.log.state import ORG
+
+LABEL_KIND = "label.profile"
+COLORS = ("gray", "red", "orange", "yellow", "green", "blue", "purple", "pink")
+NAME_RE = re.compile("[^\r\n]{1,50}")
+
+Label = dict[str, Any]
+
+
+def stored_label(body: Mapping[str, Any]) -> Label | None:
+    """`{name, color, archived}` of an opened `label.profile` body, None when it does not fit."""
+    name, color = body.get("name"), body.get("color")
+    if not isinstance(name, str) or NAME_RE.fullmatch(name) is None:
+        return None
+    if color is not None and color not in COLORS:
+        return None
+    return {"name": name, "color": color, "archived": body.get("archived") is True}
+
+
+def newest_labels(events: Iterable[Mapping[str, Any] | None]) -> dict[str, Label]:
+    """Label ID -> its newest fitting `label.profile` from opened events in scope order."""
+    found: dict[str, Label] = {}
+    for opened in events:
+        body = opened.get("body") if opened is not None else None
+        label = stored_label(body) if isinstance(body, dict) else None
+        if opened is not None and label is not None:
+            found[str(opened["ref"])] = label
+    return found
+
+
+def labels(account: Account, org: str) -> dict[str, Label]:
+    """The labels of the organization by ID."""
+    ring = account.keys(org)
+    items = new_kind_events(account, org, {"kinds": LABEL_KIND})
+    return newest_labels(open_item(account, org, (ORG, org), item, ring=ring) for item in items)
+
+
+def resolve(found: Mapping[str, Label], ref: str, *, offered: bool = False) -> str:
+    """The ID of the label named `ref` (its ID, or its name case-insensitive); `label_unknown` otherwise, and
+    `label_archived` for an archived one when it is to be `offered` for a new use."""
+    for label_id, label in found.items():
+        if label_id == ref or folded(label["name"]) == folded(ref):
+            if offered and label["archived"]:
+                raise invalid("label_archived")
+            return label_id
+    raise invalid("label_unknown")
+
+
+def named(found: Mapping[str, Label], ids: Iterable[str]) -> list[dict[str, Any]]:
+    """The labels `ids` as `{label_id, name, color, archived}` (an unknown ID with its name None)."""
+    shown = []
+    for label_id in ids:
+        label = found.get(label_id, {"name": None, "color": None, "archived": False})
+        shown.append({"label_id": label_id, **label})
+    return shown
+
+
+def _checked_name(found: Mapping[str, Label], name: str, label: str | None = None) -> str:
+    text = name.strip()
+    if NAME_RE.fullmatch(text) is None:
+        raise invalid("label_invalid")
+    if any(folded(other["name"]) == folded(text) for ref, other in found.items() if ref != label):
+        raise invalid("label_taken")
+    return text
+
+
+def _post(account: Account, org: str, label: str, body: Label) -> dict[str, Any]:
+    stored = {key: value for key, value in body.items() if value is not None and value is not False}
+    posted(account, seal(account, org, (ORG, org), LABEL_KIND, stored, ref=label))
+    return {"org_id": org, "label_id": label, **body}
+
+
+def label_list(account: Account, org: str) -> dict[str, Any]:
+    """`label list`: the organization's labels by name (archived ones marked)."""
+    found = labels(account, uuid_argument(org))
+    listed = sorted(named(found, found), key=lambda row: (folded(row["name"]), row["label_id"]))
+    return {"org_id": org, "labels": listed}
+
+
+def label_create(account: Account, org: str, name: str, color: str | None = None) -> dict[str, Any]:
+    """`label create`: a new label of the organization."""
+    found = labels(account, uuid_argument(org))
+    return _post(account, org, uuid7(), {"name": _checked_name(found, name), "color": color, "archived": False})
+
+
+def label_edit(
+    account: Account,
+    org: str,
+    ref: str,
+    *,
+    name: str | None = None,
+    color: str | None = None,
+    archived: bool | None = None,
+) -> dict[str, Any]:
+    """`label edit`: a new name or color, archived or back (`color ''` removes the color)."""
+    if name is None and color is None and archived is None:
+        raise invalid("nothing_to_change")
+    found = labels(account, uuid_argument(org))
+    label = resolve(found, ref)
+    current = found[label]
+    body: Label = {
+        "name": current["name"] if name is None else _checked_name(found, name, label),
+        "color": current["color"] if color is None else (color or None),
+        "archived": current["archived"] if archived is None else archived,
+    }
+    if body["color"] is not None and body["color"] not in COLORS:
+        raise invalid("color_invalid")
+    return _post(account, org, label, body)
+
+
+def created(account: Account, org: str, names: Iterable[str]) -> dict[str, str]:
+    """Creates the labels `names` (none of them may exist yet); folded name -> new label ID."""
+    made: dict[str, str] = {}
+    for name in names:
+        result = label_create(account, org, name)
+        made[folded(name)] = str(result["label_id"])
+    return made
+
+
+# --- commands ---
+
+
+def _list(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    return label_list(account, args.org)
+
+
+def _create(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    return label_create(account, args.org, args.name, args.color)
+
+
+def _edit(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    archived = True if args.archive else False if args.unarchive else None
+    return label_edit(account, args.org, args.label, name=args.name, color=args.color, archived=archived)
+
+
+def register(tree: Tree) -> None:
+    group = tree.group("label", "labels of captured tasks (ADR-455)")
+    sub = tree.command(
+        group,
+        "list",
+        _list,
+        "the labels of an organization (archived ones marked)",
+        example="agent-platform label list --org <org_id>",
+        words="labels etiketten schlagworte markierung liste tags list",
+        then="agent-platform task edit --task <task_id> --label <name>",
+    )
+    sub.add_argument("--org", required=True)
+    sub = tree.command(
+        group,
+        "create",
+        _create,
+        "a new label of an organization",
+        writes=True,
+        example='agent-platform label create --org <org_id> --name "security" --color red',
+        words="label anlegen etikett schlagwort neu create tag new",
+        then="agent-platform task edit --task <task_id> --label security",
+    )
+    sub.add_argument("--org", required=True)
+    sub.add_argument("--name", required=True, help="one line, at most 50 characters, unique in the organization")
+    sub.add_argument("--color", choices=COLORS)
+    sub = tree.command(
+        group,
+        "edit",
+        _edit,
+        "rename a label, change its color, archive it or offer it again",
+        writes=True,
+        example="agent-platform label edit --org <org_id> --label security --color orange",
+        words="label ändern umbenennen farbe archivieren edit rename color archive tag",
+        then="agent-platform label list --org <org_id>",
+    )
+    sub.add_argument("--org", required=True)
+    sub.add_argument("--label", required=True, help="the label's ID or name")
+    sub.add_argument("--name", help="a new name")
+    sub.add_argument("--color", choices=[*COLORS, ""], help="a new color ('' removes it)")
+    state = sub.add_mutually_exclusive_group()
+    state.add_argument("--archive", action="store_true", help="archive it (it stays on its tasks)")
+    state.add_argument("--unarchive", action="store_true", help="offer it again")

@@ -238,6 +238,18 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("no_device", "session_not_running"): (
         "The session runs on no device now; start it again (`agent-platform task prompt`) and run the command again."
     ),
+    ("hub_refused", "hub_outdated"): (
+        "The hub does not support this yet (custom fields, labels, saved views, links or the import of ADR-455); "
+        "nothing was changed. Run the command again once the platform is updated."
+    ),
+    ("invalid_argument", "unique_taken"): (
+        "Another task of the topic already holds this value of a unique field; choose another value, or find that task "
+        "with `agent-platform task list --org <org_id> --topic <topic_id>`."
+    ),
+    ("invalid_argument", "fields_locked"): (
+        "The task's custom fields cannot be opened with the keys of this user, so they are not overwritten from here; "
+        "ask a member who can read them, or set them in the web client."
+    ),
     ("hub_refused", "mode_needs_instruction"): (
         "An agent inside a platform session cannot switch on a mode; ask the person, or use the operation task.mode "
         "with a quote of the instruction."

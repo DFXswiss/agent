@@ -74,7 +74,7 @@ from datetime import datetime
 from typing import Any, cast
 from urllib.parse import urlencode
 
-from agent_platform import attachments, tickets
+from agent_platform import attachments, customfields, tickets
 from agent_platform.account import Account, KeyRing
 from agent_platform.agentnames import agent_fields, read_names, task_names
 from agent_platform.diagnose import WAITING, task_next
@@ -465,9 +465,11 @@ def task_show(account: Account, task: str, limit: int | None = None, before: int
     agents = task_names(account, org, wg, task)
     sealed = tickets.newest_meta(metas).get(task, {})
     names = tickets.topics(account, org) if row.get("topic_id") else {}
+    topic = row.get("topic_id")
     ticket = {
         **tickets.row_fields(row, names),
         **{name: sealed.get(name) or None for name in ("description", "github_org", "github_repo")},
+        **tickets.custom_view(account, org, wg, task, str(topic) if topic else None),
     }
     return {
         "task": {**{key: row.get(key) for key in keys}, **agent_fields(agents, row), **ticket},
@@ -545,6 +547,8 @@ def _listed(account: Account, org: str, wg: str, query: ListQuery) -> tuple[list
     wanted = query.filters or tickets.Filters()
     extra = tickets.list_query(account, org, query.filters) + f"&order={query.order}"
     meta = tickets.ticket_meta(account, org, wg) if wanted.sealed() else None
+    label = tickets.label_of(account, org, query.filters)
+    stored = customfields.task_values(account, org, wg) if label is not None else {}
     named = read_names(account, org, wg)
     needle = query.search.strip().casefold()
 
@@ -552,9 +556,10 @@ def _listed(account: Account, org: str, wg: str, query: ListQuery) -> tuple[list
         task = str(row.get("task_id"))
         is_open = query.state != "open" or row.get("state") != "closed"
         sealed = meta is None or wanted.matches(meta.get(task, {}))
-        return is_open and sealed and needle in named.titles.get(task, "").casefold()
+        labelled = label is None or label in stored.get(task, customfields.EMPTY).labels
+        return is_open and sealed and labelled and needle in named.titles.get(task, "").casefold()
 
-    if query.state == "open" or meta is not None or needle:
+    if query.state == "open" or meta is not None or label is not None or needle:
         scan = extra + ("&state=closed" if query.state == "closed" else "")
         rows, truncated = _scanned_rows(account, wg, keep, scan)
     else:
