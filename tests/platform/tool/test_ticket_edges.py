@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from agent_platform import customfields, labels, sessions, taskhistory, taskimport, taskviews, tickets
+from agent_platform import customfields, labels, sessions, taskhistory, taskimport, tasks, taskviews, tickets
 from agent_platform.errors import PlatformError
 from agent_runner.crypto.ids import uuid7
 
@@ -148,6 +148,15 @@ def test_import_people_and_labels() -> None:
     with pytest.raises(PlatformError) as error:
         taskimport.label_names(known, ";".join(f"l{n}" for n in range(21)), True)  # type: ignore[arg-type]
     assert _reason(error) == "labels_too_many"
+
+
+def test_task_show_refuses_a_page_out_of_range() -> None:
+    """`task show` (touched by ADR-455 for the fields and labels) refuses `--limit 0` and a negative `--before`
+    before it asks the hub."""
+    for limit, before in ((0, None), (5, -1)):
+        with pytest.raises(PlatformError) as error:
+            tasks.task_show(None, T1, limit, before)  # type: ignore[arg-type]
+        assert error.value.code == "invalid_argument"
 
 
 def test_row_filters_of_the_lists(monkeypatch: pytest.MonkeyPatch) -> None:
