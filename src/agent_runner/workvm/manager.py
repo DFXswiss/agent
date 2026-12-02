@@ -2152,8 +2152,10 @@ class WorkVms:
         `TooSmall` (the caller replaces it, or says it is in use) - except the implicit start in flight, which
         `_implicit` starts again larger. After a replacement (`scope`, ADR-390) only the VM of the replaced VM's scope
         counts: a main session whose own VM was replaced does not fall back to the task VM - also in a later call while
-        the start of its own replacement is still in flight (it has no row before the capacity queue grants a slot)."""
-        if scope is None and session.parent_id is None and _start_key(session, "session") in self.starting:
+        the start of its own replacement is still in flight (it has no row before the capacity queue grants a slot) or
+        failed while no call waited for it (`_implicit` answers that failure first)."""
+        own_key = _start_key(session, "session")
+        if scope is None and session.parent_id is None and (own_key in self.starting or own_key in self.start_failed):
             scope = "session"
         if scope is None:
             vm = await self._vm_of(session)
