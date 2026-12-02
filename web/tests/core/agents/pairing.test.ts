@@ -213,6 +213,26 @@ describe('confirmPairing', () => {
     expect(t.hub.rotations).toEqual([]);
   });
 
+  it('rotates the credential key the logs owe for an agent disconnected before, and remembers it', async () => {
+    const t = await confirmWorld();
+    const [first, second] = [await actor('first bot'), await actor('second bot')];
+    t.world.add(first, second);
+    const items = new Map<string, string>();
+    const prefs = new Prefs({
+      getItem: (key) => items.get(key) ?? null,
+      setItem: (key, value) => void items.set(key, value),
+      removeItem: (key) => void items.delete(key),
+    });
+    await confirmPairing({ ...t.context, prefs }, await prepare(t, first, 1));
+    // the user disconnected the first one in the log: it lost the credential key
+    await t.world.batch(t.me, [{ type: 'remove', subject: first.id }]);
+    await confirmPairing({ ...t.context, prefs }, await prepare(t, second, 2));
+    expect(prefs.handledLosses(t.me.id)).toEqual([expect.stringMatching(new RegExp(`^${first.id} `))]);
+    expect(t.hub.rotations.map((rotation) => rotation.epoch)).toEqual([2]);
+    const recipients = t.hub.rotations[0]!.wraps.map((wrap) => wrap.recipient_id).sort();
+    expect(recipients).toEqual([t.me.id, t.device.id, second.id].sort());
+  });
+
   it('lets a member without admin right add a second orchestrator', async () => {
     const t = await confirmWorld({ member: true });
     expect(t.world.state.isAdmin(t.me.id)).toBe(false);
@@ -259,7 +279,7 @@ describe('confirmPairing', () => {
     expect(await codeOf(() => confirmPairing(other.context, prepared))).toBe('header_invalid');
   });
 
-  it('keeps no keys of a batch the hub did not apply (a repeat answered alike)', async () => {
+  it('reads the logs again after a repeat the hub answered alike without applying its batch', async () => {
     const t = await confirmWorld();
     const [first, second] = [await actor('first bot'), await actor('second bot')];
     t.world.add(first, second);

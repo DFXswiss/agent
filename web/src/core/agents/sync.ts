@@ -102,7 +102,7 @@ export function agentAddOf(logs: readonly VerifiedLog[], user: string, id: strin
  */
 function addable(state: OrgState, user: string, agent: string, gen: number, planned: readonly number[]): boolean {
   const known = state.principals.get(agent);
-  if (known !== undefined && (!known.removedWithUser || known.parent !== user)) return false;
+  if (known !== undefined && !known.removedWithUser) return false;
   if (planned.includes(gen)) return false;
   return state
     .agentsOf(user)
