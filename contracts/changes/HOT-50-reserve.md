@@ -22,3 +22,14 @@ the fields absent and judges the room by the memory alone. The journal body `met
 
 Fixtures: `valid/memory-health.json`, `invalid/pressure-over-100.json` under `fixtures/guest/metrics.response/`.
 `tests/platform/contracts/test_ctr02.py` lists the new nested fields.
+
+## `common.json#/$defs/capacity`: the heartbeat's CPU follows the admission by idle cores (no schema change)
+
+DEVICE-CPU reports `cpu_load_pct > cpu_load_max_pct` exactly when the admission refuses for the CPU, and a CPU
+that is short leaves no VM slot free (`vm_slots_free` 0, the hub places elsewhere). Since Release 44 the admission
+judges by the idle cores (`admission.Admission.cpu_ok`), not by the load average: at 02:18 UTC a 36-core host had
+a load of 38.1 over its bound of 34 with 6.5 cores idle. The heartbeat (`vm.lifecycle.VmManager.report`) therefore
+takes the verdict of a session's admission for `vm_slots_free` and for the side of the two numbers
+(`vm.capacity.cpu_percents`, `short`): with idle cores left the load is reported at most at the bound, with no core
+idle at least one percent over it. A runner without the measurement keeps the former rule. Hub and web are
+unchanged: they compare the two numbers as before.
