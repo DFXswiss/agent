@@ -1,4 +1,4 @@
-# ADR-NNN: Harness rules on four levels: platform, organization, workgroup, and the user per workgroup
+# ADR-478: Harness rules on four levels: platform, organization, workgroup, and the user per workgroup
 
 Status: Proposed (2026-12-02); amends ADR-344
 
