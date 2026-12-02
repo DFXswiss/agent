@@ -275,8 +275,12 @@ export function rowsAt(history: History, rows: readonly SubscriptionRow[], at: n
   return rows.map((row) => measured(row, sampleOf(history, row, at), at));
 }
 
+/** A measurement: a token file's sample of a device that never read the file is none (it adds no figure). */
+const measurement = (sample: RecordSample | FileSample | null): RecordSample | FileSample | null =>
+  sample !== null && 'sub' in sample && sample.sub.fetchedAt === null ? null : sample;
+
 /** The lines (`lineOf`) with a subscription measured in the step `[start, end)` or at most `STALE_MS` before `end`
- *  (the step's end, or now for the step that holds now): the others have a gap there. */
+ *  (the step's end, or now for the step that holds now): the others have a gap there, as in the CLI. */
 export function measuredLines(
   history: History,
   rows: readonly SubscriptionRow[],
@@ -285,7 +289,7 @@ export function measuredLines(
 ): Set<string> {
   return new Set(
     rows
-      .filter((row) => fresh(sampleOf(history, row, end), start, end))
+      .filter((row) => fresh(measurement(sampleOf(history, row, end)), start, end))
       .map((row) => lineOf(categoryOf(row), row.provider)),
   );
 }

@@ -493,6 +493,29 @@ describe('rowsAt and historyChart', () => {
     expect(historyChart(history, file, false, T).series[0]!.values).toEqual([30, 50, 50, 50, 50, 50]);
   });
 
+  it('keeps a gap while only a token file never read is reported, as the CLI does', () => {
+    const unread = (at: number) => ({ at: iso(at), entry: entry('seat-x', at, null, { fetched_at: null }) });
+    const stale = parseHistory(
+      {
+        // a record last measured an hour and a half ago (the newest before the range)
+        subscriptions: [{ id: 'pool', samples: [sample(T - 90 * MIN, [win('five_hour', 50)])] }],
+        operator: [
+          {
+            org_id: ORG,
+            subscriptions: [
+              { label: 'seat-x', samples: [unread(T - 28 * MIN), unread(T - 18 * MIN), unread(T - 8 * MIN)] },
+            ],
+          },
+        ],
+      },
+      WINDOW,
+      [ORG],
+    );
+    const rows = [row('pool'), row('operator:seat-x', { source: 'operator', name: 'seat-x' })];
+    expect(historyChart(stale, rows, false, T).series[0]!.values).toEqual([null, null, null, null, null, null]);
+    expect(measuredLines(stale, rows, T - 5 * MIN, T)).toEqual(new Set());
+  });
+
   it('measures the step that holds now at now: no gap just after a step boundary', () => {
     // the 7-day steps of 30 minutes, one minute after a boundary: the window ends 29 minutes in the future
     const now = T + MIN;
