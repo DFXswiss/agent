@@ -191,7 +191,8 @@ inside the registration (§6).
   every output is one JSON object on stdout, every failure has a stable `error` code and a `next` step from fixed
   lists, no secret is ever printed (the invitation link of `org invite` is the one marked secret field). It reuses
   `agent_runner.crypto` (formats) and the runner's signed HTTP client and pins the hub key at pairing.
-- A public guide for agents (`docs/platform/agents.md`; served by the hub as `/agents.md` and shipped inside the
+- A public guide for agents (one source `src/agent_platform/guide.md` since ADR-492, which replaced the committed
+  copies in the documentation and the web client; served by the hub as `/agents.md` and shipped inside the
   tool as `agent-platform guide`, so an agent never needs to take instructions from the hub) says step by step what
   an agent does when its user says "set up agent.dfx.swiss for me".
 

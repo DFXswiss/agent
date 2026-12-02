@@ -90,7 +90,7 @@ def test_no_other_session_shares_a_vm_of_a_test_task(harness: Harness, shared: V
     plain, _ = start(harness, str(uuid.uuid4()), prefer=(own.id,), dedicated=False)  # an ordinary session
     assert len({own.id, other.id, shared.id}) == 3
     assert plain.id == shared.id  # never a VM made for a task
-    child, _ = start(harness, task, prefer=(own.id,))  # a subagent of the same task stays in its parent's VM
+    child, _ = start(harness, task, prefer=(own.id,))  # a subagent of the task: the task's own VM (ADR-112)
     assert child.id == own.id
     assert harness.sql("SELECT dedicated_task_id::text AS t FROM runner.vm WHERE id = %s", (own.id,)) == [{"t": task}]
 

@@ -143,7 +143,7 @@ person's account".
 main agents with name, handle, state, identity, subagents), `agents show --task TASK` (the tree with handles),
 `agents rename --task TASK (--name TEXT | --automatic)` (seals and appends `task.agent_name`), `task list
 --by-person`, and `audit --org ORG --on-behalf-of USER`; audit rows print the actor as in §4. Rows in
-`docs/platform/agent-parity.md` and examples in `docs/platform/agents.md`.
+`docs/platform/agent-parity.md` and examples in the agent guide (`src/agent_platform/guide.md` since ADR-492).
 
 ### 8. Roles
 The agent row and the agent tree show the role of an agent: the rights profile of KOR-51 (ADR-094) – a main
