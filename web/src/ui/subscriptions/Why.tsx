@@ -1,28 +1,26 @@
 // The (i) of every figure of "My subscriptions" (2026-12-02): a button next to "net x% free" of a total (a category or
 // a provider), of a subscription and next to "x% free" of each of its windows; a click or a tap opens the responsive
-// sheet (`Sheet`: a modal dialog, full screen on a phone, keyboard operable, focus back on the button when it closes)
-// with how exactly that figure is computed from the measurements, with the numbers of that line. The texts follow the
-// functions that compute the figure – `factors` and `windowProduct` (`accountFree`) for a subscription and its windows,
-// `headlineParts` (`headlineOf`) for a total – so they show the same numbers the line shows.
-import { type ReactNode, useState } from 'react';
-import { createPortal } from 'react-dom';
+// sheet (`responsive/Explain.tsx`) with how exactly that figure is computed from the measurements, with the numbers of
+// that line. The texts follow the functions that compute the figure – `factors` and `windowProduct` (`accountFree`)
+// for a subscription and its windows, `headlineParts` (`headlineOf`) for a total – so they show the same numbers the
+// line shows.
+import type { ReactNode } from 'react';
 import {
   type AccountFree,
   factors,
   type Factor,
   headlineParts,
   type HeadlinePart,
+  isFable,
   type LeftOut,
   type SubscriptionRow,
   uncountedWindows,
   viewOnly,
 } from '../../core/subscriptions/subscriptions';
-import { Sheet } from '../responsive/Sheet';
-import { BUTTON } from '../settings/sections/credentials/DevicePicker';
+import { Explain as ExplainSheet } from '../responsive/Explain';
 import { percent, useTexts } from './texts';
 
-/** The (i) button and, opened, its sheet titled `title` with `children`. The sheet is rendered into the document body:
- *  a dialog is not part of the markup of the line the button stands in (no line handles its clicks or keys). */
+/** The (i) of a figure of this page: the shared (i) (`responsive/Explain.tsx`) with the texts of this page. */
 export function Explain({
   figure,
   title,
@@ -36,43 +34,15 @@ export function Explain({
   readonly children: ReactNode;
 }) {
   const { t } = useTexts();
-  const [open, setOpen] = useState(false);
   return (
-    <>
-      <button
-        type="button"
-        aria-label={t('subscriptions.why.open', { figure })}
-        aria-haspopup="dialog"
-        // a full touch target (44 × 44) around an icon of the size of the text: the negative margin keeps the line as
-        // high as the text
-        className="-my-3 -mr-3 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded text-blue-800"
-        onClick={() => setOpen(true)}
-        data-testid={testId}
-      >
-        <svg viewBox="0 0 20 20" className="h-4 w-4" aria-hidden="true" focusable="false">
-          <circle cx="10" cy="10" r="8.75" fill="none" stroke="currentColor" strokeWidth="1.5" />
-          <circle cx="10" cy="6" r="1.25" fill="currentColor" />
-          <path d="M10 9v6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-        </svg>
-      </button>
-      {open &&
-        createPortal(
-          <Sheet title={title} testId={`${testId}.sheet`} onClose={() => setOpen(false)}>
-            <div className="flex flex-col gap-2 text-sm" data-testid={`${testId}.text`}>
-              {children}
-            </div>
-            <button
-              type="button"
-              className={`${BUTTON} self-start`}
-              onClick={() => setOpen(false)}
-              data-testid={`${testId}.close`}
-            >
-              {t('subscriptions.why.close')}
-            </button>
-          </Sheet>,
-          document.body,
-        )}
-    </>
+    <ExplainSheet
+      label={t('subscriptions.why.open', { figure })}
+      closeLabel={t('subscriptions.why.close')}
+      title={title}
+      testId={testId}
+    >
+      {children}
+    </ExplainSheet>
   );
 }
 
@@ -125,10 +95,13 @@ function useFactorText() {
 export function WhyAccount({
   row,
   figure,
+  fable,
   now,
 }: {
   readonly row: SubscriptionRow;
   readonly figure: AccountFree;
+  /** The switch "Fable": which windows the figure combines. */
+  readonly fable: boolean;
   readonly now: number;
 }) {
   const { t, rowName, netText, windowName, release } = useTexts();
@@ -154,14 +127,19 @@ export function WhyAccount({
           </p>
         </>
       ) : (
-        <p data-testid="subscriptions.why.other">{t('subscriptions.why.other', { state: row.state! })}</p>
+        // a token file names its state; a record measured by a token file of its name has none of its own
+        <p data-testid="subscriptions.why.other">
+          {row.state === null
+            ? t('subscriptions.why.other.record')
+            : t('subscriptions.why.other', { state: row.state })}
+        </p>
       )}
       {state !== 'usable' && counted.length > 0 && <p>{t('subscriptions.why.windows')}</p>}
       {counted.length > 0 && (
         <ul className="list-disc pl-5">
           {counted.map((factor) => (
             <Item key={factor.window} testId="subscriptions.why.factor">
-              {factorText(factor)}
+              {factor.binds ? factorText(factor) : t('subscriptions.why.factor.within', { factor: factorText(factor) })}
             </Item>
           ))}
         </ul>
@@ -169,15 +147,28 @@ export function WhyAccount({
       {state === 'usable' && (
         <p className="font-semibold tabular-nums" data-testid="subscriptions.why.formula">
           {t('subscriptions.why.formula', {
-            formula: counted.map((factor) => percent(factor.free)).join(' × '),
+            formula: counted
+              .filter((factor) => factor.binds)
+              .map((factor) => percent(factor.free))
+              .join(' × '),
             p: percent(figure.freePercent),
           })}
         </p>
       )}
-      {counted.some((factor) => factor.window.startsWith('weekly:')) && (
+      {/* which windows this view combines (the switch "Fable", ADR-091 section 3a): a token file – also the one a
+          record of its name is measured by (it brings its windows for Fable, `fileFable`), also without a window –
+          names its one fullest window */}
+      {row.source === 'operator' || row.fableWindows !== null ? (
+        <p data-testid="subscriptions.why.file">
+          {t(fable ? 'subscriptions.why.file.fable' : 'subscriptions.why.file')}
+        </p>
+      ) : !fable ? (
+        <p data-testid="subscriptions.why.general">{t('subscriptions.why.general')}</p>
+      ) : counted.some((factor) => isFable(factor.window)) ? (
         <p data-testid="subscriptions.why.fable">{t('subscriptions.why.fable')}</p>
+      ) : (
+        <p data-testid="subscriptions.why.fable">{t('subscriptions.why.fable.none')}</p>
       )}
-      {row.source === 'operator' && <p data-testid="subscriptions.why.file">{t('subscriptions.why.file')}</p>}
       {uncounted.length > 0 && (
         <p data-testid="subscriptions.why.uncounted">
           {t('subscriptions.why.uncounted', { windows: uncounted.map((found) => windowName(found.window)).join(', ') })}
@@ -221,7 +212,9 @@ export function WhyWindow({
             })
           : t('subscriptions.why.window.used', { used: percent(factor.usedPercent), free: percent(factor.free) })}
       </p>
-      <p>{t('subscriptions.why.window.factor')}</p>
+      <p data-testid="subscriptions.why.window.role">
+        {t(factor.binds ? 'subscriptions.why.window.factor' : 'subscriptions.why.window.within')}
+      </p>
       <Measured row={row} now={now} />
     </Explain>
   );
@@ -239,6 +232,7 @@ export function WhyTotal({
   rows,
   free,
   view,
+  fable,
   now,
   testId,
 }: {
@@ -247,6 +241,8 @@ export function WhyTotal({
   /** The total as the line shows it. */
   readonly free: number;
   readonly view: boolean;
+  /** The switch "Fable": which windows every figure combines. */
+  readonly fable: boolean;
   readonly now: number;
   readonly testId: string;
 }) {
@@ -257,6 +253,9 @@ export function WhyTotal({
   const shown = netText(free);
   return (
     <Explain figure={shown} title={t('subscriptions.why.title', { figure: shown, name })} testId={testId}>
+      <p data-testid="subscriptions.why.mode">
+        {t(fable ? 'subscriptions.why.mode.fable' : 'subscriptions.why.mode.general')}
+      </p>
       <p>{t('subscriptions.why.mean')}</p>
       <ul className="list-disc pl-5">
         {counted.map((part) => (

@@ -45,6 +45,8 @@ const MOBILE_DEVICE_SPECS = [
   '**/devices/tickets.spec.ts',
   // the task dashboard (ADR-108): filters and counters over two organizations on a phone too
   '**/devices/dashboard.spec.ts',
+  // the memory and CPU bars of a device card and the (i) of its capacity warning (DEVICE-CPU) on a phone too
+  '**/devices/capacity.spec.ts',
 ];
 /** The volume gate (ADR-086 §4, KOR-35): its own projects, each in a lane of its own (own hub and data set). */
 const VOLUME_SPECS = '**/volume/*.spec.ts';

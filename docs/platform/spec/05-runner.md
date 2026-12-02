@@ -291,7 +291,13 @@ Triggers: every WebSocket hint, every 30 s, after reconnect. Steps (each idempot
   may no longer read the scope, with audit `runner.alert {alert:"outbox_discarded",value:<items>}`; held items are not
   part of the outbox backlog.
 - Pull: one cursor per scope (`inbox_cursor`), `GET /v1/device/pull` until empty after each `events`/`prompt`
-  hint and every 30 s.
+  hint and every 30 s. The hub leaves out the events of a scope sealed with an epoch below the first one the device
+  held by the verified log (the epochs whose `epoch_holders` include it; lowered to the epochs of the keys of an
+  invitation package it accepted and to the oldest epoch of a wrap stored for it): the runner could only skip them (`key_missing`), while an event it opens or waits for (`key_waiting`) is
+  always returned. A newly assigned device therefore starts at the events of its own epochs, and its cursor moves past
+  the older ones with the first page. The hub records which scopes a pull in this form drained; the scheduler places
+  a new session on a device that is still catching up on the workgroup only when no other device has room
+  (03-api.md §4.6.2).
 - WebSocket: signed upgrade; heartbeat every 15 s with capacity, sessions, VMs; reconnect backoff 1 s doubling to
   30 s, ±20 % jitter, reset after 30 s stable. Order on reconnect: reconcile → push outbox → pull.
 - Hardware name (`agent_runner.hardware`, determined once per daemon on the first connect): on macOS the runner runs
@@ -571,8 +577,11 @@ The capacity report also carries (all optional for the hub, ADR-075): `cpus` and
 `disk_free_mib` of the volume holding `$LIMA_HOME`, `vms_running`, `sessions_active` (occupying sessions),
 `work_vms_running` (VMs of other runner areas, e.g. work VMs; areas report them through
 `<area>/capacity.py:USAGE`, which returns their VM count and the memory they hold, both counted against the
-budget). The former settings `sessions_per_vm` and `vms_max` are no longer reported (the hub treats their absence
-as no limit). The enrollment body keeps the five base counters. The
+budget), and both inputs of the capacity warning (`contracts/changes/DEVICE-CPU.md`): `memory_free_mib` (the room
+as far as the memory goes, whatever the CPU) and `cpu_load_pct` with `cpu_load_max_pct` (the 1-minute load per core
+and the admission's bound for it in whole percent, the load rounded to the side of the admission's verdict,
+`vm.capacity.cpu_percents`). The former settings `sessions_per_vm` and `vms_max` are no longer reported (the hub
+treats their absence as no limit). The enrollment body keeps the five base counters. The
 live channel announces `log.org_assign` and `vm.choice` (`Agent-Features`, ADR-075).
 
 ### 3.5 Lifecycle rules
@@ -1147,8 +1156,11 @@ the pool whose binding ended, and for any other access. Deltas of different subs
 - Transcript: control tails `…/home/.claude/projects/<cwd-key>/<claude_session_id>.jsonl` as root; `assistant`
   text blocks → `session.output` (one record per message), `tool_use`/`tool_result` pairs → `session.tool`.
   The transcript is display content only; usage comes from the gateway (§10.4).
-- Files: `PostToolUse` + a workspace scan every 5 s (mtime/size, sha256 for changed files ≤ 10 MiB) → `session.file`
-  for changes not already reported. A tree the platform imports (`files/import`: `github.checkout`, results of a
+- Files: `PostToolUse` + a workspace scan every 5 s while the agent works (mtime/size, sha256 for changed files
+  ≤ 10 MiB) → `session.file` for changes not already reported. A session that waits for a prompt (`idle`) is scanned
+  once after its turn and again only when its transcript grows, it works again or it ends (HOT-55); a file a
+  background job of the agent writes meanwhile is reported then. A walk of t seconds makes the next pass wait at
+  least 10 t. A tree the platform imports (`files/import`: `github.checkout`, results of a
   work VM) becomes the scanner's baseline and is never reported file by file (pending changes are reported before
   the move, under the scanner lock). Dependency, virtual-environment, build and cache directories (`node_modules`,
   `.venv`, `dist`, `target`, …) are not scanned. A pass with more than 100 changed files, and the part beyond 1 000
