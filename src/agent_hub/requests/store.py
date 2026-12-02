@@ -72,6 +72,7 @@ REQUEST_KINDS = frozenset(
         "github.pull_status",
         "vnc.open",
         "mac.restore",
+        "process.profile",
     }
 )
 MAX_ENVELOPE_CT_CHARS = 349526

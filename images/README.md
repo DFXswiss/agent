@@ -38,7 +38,8 @@ nftables rules (`nft -c` first) and enables `agent-guest-harden`, `agent-guest-c
 (resolved from `host.lima.internal` at build time); `/var/lib/agent-golden/install.json` records the mode.
 
 The installer does not start the guest services. Every clone starts them at boot after
-`agent-guest-harden.service`, which limits the Lima default user's sudo to restarting the guest services and moves
+`agent-guest-harden.service`, which replaces cloud-init's sudo grant by the image's own rule (the Lima default user -
+the runner account on the host - has root, production goldens included; ADR-465 section 6) and moves
 the control token from the Lima parameter to `/etc/agent-guest/control-token` (root 0600); both services require
 the harden unit, so a failed hardening leaves them stopped. During the build the installer writes the flag
 `/run/agent-golden-build`, which skips the harden unit until the next boot: a build that needs the services for its
