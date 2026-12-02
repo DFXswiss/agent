@@ -126,8 +126,8 @@ PLACE_WAIT_S = 5.0
 limit of 10 s (`agent_guest.mcp_tools._forward.READ_WAIT_SECONDS`). A read with `wait_seconds` waits that much less
 after a wait for its place, so it still answers within the guest's limit."""
 BUSY = (
-    "Too many reads of this session run at once; this one waited 5 s for a free place. Wait until one of your "
-    "running reads (waits of get_operation or get_subagent_result) has ended, then try again."
+    f"Too many reads of this session run at once; this one waited {PLACE_WAIT_S:g} s for a free place. Wait until one "
+    "of your running reads (waits of get_operation or get_subagent_result) has ended, then try again."
 )
 PENDING_MEMORY = 4096
 WAIT_POLL_S = 0.5
@@ -150,9 +150,11 @@ _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 
 def _shortened(arguments: Mapping[str, Any], waited: float) -> Mapping[str, Any]:
     """The arguments a read is answered with after it waited `waited` seconds for its place: its `wait_seconds`
-    (an int, `get_operation`/`get_subagent_result`) less the started seconds waited, at least 0."""
+    (an int, `get_operation`/`get_subagent_result`) less the started seconds waited, at least 0. A value outside
+    0..`MAX_WAIT_S` stays as asked, so the tool refuses it as before and no shortened value passes its check while the
+    original is sealed."""
     wait = arguments.get("wait_seconds")
-    if type(wait) is not int or waited <= 0:
+    if type(wait) is not int or not 0 <= wait <= MAX_WAIT_S or waited <= 0:
         return arguments
     return {**arguments, "wait_seconds": max(0, wait - math.ceil(waited))}
 
@@ -659,6 +661,9 @@ class Subagents:
     async def _place(places: asyncio.Semaphore) -> float | None:
         """A place for one read: the seconds it waited for it, or None after `PLACE_WAIT_S` without one (HOT-51
         stage 2: a read waits for a running read of its session to end instead of being refused at once)."""
+        if not places.locked():
+            await places.acquire()  # a free place: taken at once, no wait to deduct
+            return 0.0
         began = asyncio.get_running_loop().time()
         try:
             await asyncio.wait_for(places.acquire(), PLACE_WAIT_S)

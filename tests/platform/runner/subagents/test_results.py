@@ -193,6 +193,28 @@ def test_a_read_that_waited_for_its_place_waits_that_much_less() -> None:
     assert shortened(unchanged, 0.0) is unchanged
     assert shortened({"session_id": "c"}, 4.2) == {"session_id": "c"}
     assert shortened({"wait_seconds": True}, 4.2) == {"wait_seconds": True}  # not an int: left to the tool's check
+    # out of range stays as asked: the tool refuses it, no shortened value passes while the original is sealed
+    assert shortened({"wait_seconds": 35}, 5.0) == {"wait_seconds": 35}
+    assert shortened({"wait_seconds": -1}, 5.0) == {"wait_seconds": -1}
+
+
+def test_a_free_place_is_taken_without_a_wait_and_a_taken_one_after_its_wait() -> None:
+    async def body() -> None:
+        places = asyncio.Semaphore(1)
+        assert await controller_module.Subagents._place(places) == 0.0  # free: nothing to deduct
+
+        async def free_later() -> None:
+            await asyncio.sleep(0.05)
+            places.release()
+
+        task = asyncio.ensure_future(free_later())
+        waited = await controller_module.Subagents._place(places)
+        await task
+        assert waited is not None
+        assert waited >= 0.04
+        places.release()
+
+    asyncio.run(body())
     # the guest's limit holds: the longest place wait plus the longest read wait stays within its wait for the answer
     assert controller_module.PLACE_WAIT_S < 10.0  # agent_guest.mcp_tools._forward.READ_WAIT_SECONDS
 
